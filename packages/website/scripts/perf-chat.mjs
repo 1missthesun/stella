@@ -275,7 +275,7 @@ const launchBrowser = async (chromePath, port, gpu) => {
     "--disable-features=Translate,MediaRouter,OptimizationHints",
     "--hide-scrollbars",
     "--mute-audio",
-    ...(gpu ? ["--enable-gpu", "--ignore-gpu-blocklist"] : []),
+    ...(gpu ? ["--enable-gpu", "--ignore-gpu-blocklist", ...(process.platform === "linux" ? ["--use-angle=vulkan"] : [])] : []),
     "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
   const wsUrl = await new Promise((resolve, reject) => {

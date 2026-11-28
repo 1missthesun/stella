@@ -17,6 +17,7 @@ import { CHAT_TEXT } from "../../kit";
 import { alpha, font, look, mixOklch, derive, useTokens, type Tokens } from "../../theme";
 import { Markdown } from "../../chat/Markdown";
 import { lazyScreen } from "../../kit/lazy";
+import { useViewport } from "../../kit/viewport";
 
 // The viewers below load when a tab of their kind first opens; their loading states cover the wait.
 export const MediaTabContent = lazyScreen(() => import("./media-tab/MediaTabContent"), (module) => module.MediaTabContent);
@@ -81,10 +82,11 @@ function PreviewHeader({ id, eyebrow, title, tooltip, actions, status }: { id: s
 }
 
 /** `.right-sidebar__rich` without a variant: `clamp(1rem, 2vw, 1.5rem)` around, 12 on top. */
-const richPad = () => Math.min(24, Math.max(16, window.innerWidth * 0.02));
+const richPad = (w: number) => Math.round(Math.min(24, Math.max(16, w * 0.02)));
 
 function Rich({ id, pad = 12, children, fill }: { id: string; pad?: number | "rich"; children: ReactNode; fill?: string }) {
-  const around = pad === "rich" ? richPad() : pad;
+  const rich = useViewport(richPad, pad === "rich");
+  const around = pad === "rich" ? rich : pad;
   return (
     <col id={id} grow={1} minH={0} w="full" pad={around} pt={pad === "rich" ? 12 : around} clip={0} fill={fill}>
       {children}

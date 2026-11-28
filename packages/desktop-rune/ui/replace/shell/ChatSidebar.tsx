@@ -24,6 +24,7 @@ import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conve
 import { useCapturedChatContext } from "@/shell/use-captured-chat-context";
 import type { LegendContentStyle } from "../../chat/ChatTimeline";
 import { useFileDrop } from "../../chat/use-file-drop";
+import { useViewport } from "../../kit/viewport";
 
 const SIDEBAR_CONTENT_STYLE: LegendContentStyle = { paddingLeft: 10, paddingRight: 10, paddingTop: 8, paddingBottom: 12 };
 
@@ -185,6 +186,7 @@ function AccountScopedChatPanelTab({
   );
 
   const { chatContext, setChatContext, selectedText, setSelectedText } = useCapturedChatContext();
+  const narrowWindow = useViewport((w) => w <= 600);
   const { isDragOver, dropHandlers } = useFileDrop({ setChatContext });
 
   useEffect(() => {
@@ -246,7 +248,7 @@ function AccountScopedChatPanelTab({
           estimatedItemSize={wideLayout ? 140 : undefined}
           extraTail={tail}
         />
-        <col id="chat-sidebar-composer" w="full" shrink={false} align="center" gap={6} px={wideLayout ? 24 : window.innerWidth <= 600 ? 6 : 12}>
+        <col id="chat-sidebar-composer" w="full" shrink={false} align="center" gap={6} px={wideLayout ? 24 : narrowWindow ? 6 : 12}>
           <ConnectorConnectCard compact conversationId={conversationId} />
           <CloudBrowserInterventionCard compact conversationId={conversationId} />
           <ComposerNotice compact conversationId={conversationId} />

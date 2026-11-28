@@ -1,4 +1,5 @@
 import { BrandIcon, Check, ChevronDown, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, KeyRound, Lightbulb, LogIn, LogOut, Press, RefreshCw, Search, Star, T, X, tx } from "../kit/compat";
+import { useViewport } from "../kit/viewport";
 import { useProviderModelPicker } from "./ProviderModelPicker.styles";
 import { useAgentModelPicker } from "./AgentModelPicker.styles";
 import { InAgentModelPicker } from "./model-picker-scope";
@@ -187,6 +188,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
   const s = useProviderModelPicker();
   const sAgent = useAgentModelPicker();
   const inAgentPicker = useContext(InAgentModelPicker);
+  const pickerH = useViewport((_, h) => Math.min(480, Math.max(360, h * 0.6)), !inAgentPicker);
   const sEnginePlace = useEnginePlace();
     const t = useT();
     const credentials = useLlmCredentials();
@@ -843,7 +845,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
         }
         return entries;
     }, [extraSections, sections, sectionOrder, trimmedQuery]);
-    return (<col {...s.modelPickerShell} {...(inAgentPicker ? sAgent.agentModelPicker_modelPickerShell : { h: Math.min(480, Math.max(360, window.innerHeight * 0.6)) })} role="group" label={ariaLabel}>
+    return (<col {...s.modelPickerShell} {...(inAgentPicker ? sAgent.agentModelPicker_modelPickerShell : { h: pickerH })} role="group" label={ariaLabel}>
       <col {...s.modelPickerPaneInner}>
         {hideSelectedTitle ? null : (<row {...s.modelPickerPaneHeader}>
             <row {...s.modelPickerPaneTitle}>

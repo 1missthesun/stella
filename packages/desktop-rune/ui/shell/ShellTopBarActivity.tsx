@@ -8,6 +8,7 @@ import { useT, useTPlural } from "@/shared/i18n";
 import { StellaCharacter } from "../kit/StellaCharacter";
 import { fontSize, look, useTokens } from "../theme";
 import { BODY_TEXT, TextScope } from "../kit/compat";
+import { useViewport } from "../kit/viewport";
 import { mounted, Nothing } from "../app/mount";
 import { Panel } from "./topbar/chrome";
 import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../chat/TextShimmer";
@@ -59,6 +60,8 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width }: 
 
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const menuW = useViewport((w) => Math.min(352, w - 32), open);
+  const menuMaxH = useViewport((_, h) => Math.min(h * 0.6, 512), open);
   const hoverTimer = useRef<number | null>(null);
   const clearHoverTimer = useCallback(() => {
     if (hoverTimer.current !== null) {
@@ -144,8 +147,8 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width }: 
           </box>
         ) : null}
       </row>
-      <Panel id="shell-topbar-activity-menu" anchor="shell-topbar-activity-trigger" open={open} onClose={closeMenu} align="center" gap={6} w={Math.min(352, window.innerWidth - 32)} maxH={Math.min(window.innerHeight * 0.6, 512)} onHover={onHover} modal={pinned}>
-        <col w="full" maxH={Math.min(window.innerHeight * 0.6, 512)} clip={0}>
+      <Panel id="shell-topbar-activity-menu" anchor="shell-topbar-activity-trigger" open={open} onClose={closeMenu} align="center" gap={6} w={menuW} maxH={menuMaxH} onHover={onHover} modal={pinned}>
+        <col w="full" maxH={menuMaxH} clip={0}>
           <TextScope base={BODY_TEXT}>
             <ActivityOverview onNavigate={closeMenu} />
           </TextScope>

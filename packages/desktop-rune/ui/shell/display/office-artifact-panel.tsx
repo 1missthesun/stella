@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useViewport } from "../../kit/viewport";
 import type { OfficePreviewFormat, OfficePreviewRef, OfficePreviewSnapshot } from "@stella/contracts/office-preview";
 import { useT, useTPlural } from "@/shared/i18n";
 import { useOfficePreview } from "@/features/chat/office-preview-store";
@@ -52,16 +53,6 @@ const officeLook = (t: Tokens) =>
     sheetSelected: mixOklch(k.c.foreground, 10, "transparent"),
     rule: mixOklch(k.c.border, 38, "transparent"),
   }));
-
-function useWindowWidth(): number {
-  const [width, setWidth] = useState(() => window.innerWidth);
-  useEffect(() => {
-    const listener = () => setWidth(window.innerWidth);
-    window.addEventListener("resize", listener);
-    return () => window.removeEventListener("resize", listener);
-  }, []);
-  return width;
-}
 
 function StatusPanel({ error, loading }: { error?: string | null; loading?: boolean }) {
   const t = useT();
@@ -151,7 +142,7 @@ export function OfficeArtifactPanel({ previewRef }: { previewRef: OfficePreviewR
   const [zoomPercent, setZoomPercent] = useState(100);
   const [zoomOpen, setZoomOpen] = useState(false);
   const [panelWidth, setPanelWidth] = useState(0);
-  const windowWidth = useWindowWidth();
+  const wideWindow = useViewport((w) => w > NARROW_WINDOW);
   const frameId = `office-artifact-frame-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const format = snapshot?.format ?? formatFromPath(previewRef.sourcePath);
   const kind = kindForFormat(format);
@@ -232,7 +223,7 @@ export function OfficeArtifactPanel({ previewRef }: { previewRef: OfficePreviewR
             </text>
           </col>
         </row>
-        {windowWidth > NARROW_WINDOW ? (
+        {wideWindow ? (
           <text shrink={false} {...look(fontSize.sm, 400)} features="'tnum' 1" textAlign="center" nowrap color={tokens.c.textBase}>
             {countLabel}
           </text>

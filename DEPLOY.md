@@ -183,9 +183,9 @@ cloud-builder builds its container image, so Docker must respond (`docker info`;
 if it hangs, force-quit and reopen Docker Desktop).
 
 Install before deploying with `bun run deps backend` or a full
-`bun install --frozen-lockfile`. Bun skips `patchedDependencies` under
-`--omit peer`, which the backend kind uses, so `deps` applies the skipped
-patches itself, and every cloud-builder deploy script runs
+`bun install --frozen-lockfile`; every `deps` kind installs peers, so kinds
+installed one after another in a checkout link the same copies a full install
+does. Every cloud-builder deploy script runs
 `scripts/check-patched-deps.mjs` first: it refuses when an installed copy lacks
 its patch or when workspaces link different copies of one patched package (two
 copies of `@earendil-works/pi-durable` in one bundle fail every cloud chat turn

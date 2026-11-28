@@ -13,6 +13,7 @@ import { addAgentDisplayPayload, openDisplayPayloadTab } from "@/features/worksp
 import { isDocumentTab, sidebarSections, useSidebarActiveTabId, useSidebarOpenTabs, type SidebarTab } from "@/features/workspace-display/sidebar-sections";
 import { displayTabs, useDisplayPanelOpen, useDisplayTabList } from "@/features/workspace-display/tab-store";
 import type { DisplayTab } from "@/features/workspace-display/types";
+import { CHAT_DISPLAY_TAB_ID } from "@/features/workspace-display/default-tabs";
 import { publicDriveLink, publicFileLink } from "@/features/cloud/file-share-link";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { translateNow, useT } from "@/shared/i18n";
@@ -112,8 +113,9 @@ function TabStage({ visible }: { visible: boolean }) {
   const { tabs } = useDisplayTabList();
   // desktop-ui keeps every section mounted. Here they mount once the stage or any tab opens, so a
   // cold home stays light while an app tab opened from chat still gets the Apps section's app list.
+  // The chat's own tab is there from the first frame (routes/root.tsx), so it doesn't count.
   const [opened, setOpened] = useState(visible);
-  if ((visible || tabs.length > 0) && !opened) setOpened(true);
+  if ((visible || tabs.some((tab) => tab.id !== CHAT_DISPLAY_TAB_ID)) && !opened) setOpened(true);
   // The stage follows the window's geometry (every live-resize step moves the composer); the same
   // element keeps that from re-rendering every mounted section, shown or not.
   const body = useMemo(() => (opened ? <SidebarSectionBody /> : null), [opened]);

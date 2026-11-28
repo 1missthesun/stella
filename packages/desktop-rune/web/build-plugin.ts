@@ -6,9 +6,10 @@ import type { BunPlugin } from "bun";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { replacementFor, resolveSpecifier, viteCompat } from "../host/vite-compat";
+import { replacementFor, resolveSpecifier, viteCompatPlugin } from "../host/vite-compat";
 
-export { viteCompat };
+/** A page module's own URL is its chunk's, beside the View worker and assets it loads. */
+export const viteCompat = viteCompatPlugin({ appPaths: false });
 
 export const RUNE = path.resolve(import.meta.dir, "..");
 export const REPO = path.resolve(RUNE, "../..");

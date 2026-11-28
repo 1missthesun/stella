@@ -177,8 +177,11 @@ function readyImports(src: string): string {
 /**
  * The Bun plugin for building desktop-ui's modules as Vite would. `readyImports` (the desktop
  * UI bundle, which holds every module) settles `import()` of the UI's own modules at once.
+ * `appPaths: false` (the web page) leaves a module's own location (`import.meta.url`,
+ * `__dirname`) to the browser, where it is the chunk's URL, instead of the app folder's files.
  */
-export function viteCompatPlugin(options: { readyImports?: boolean } = {}): BunPlugin {
+export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: boolean } = {}): BunPlugin {
+  const appPaths = options.appPaths ?? true;
   return {
     name: "stella-vite-compat",
     setup(build) {
@@ -221,7 +224,7 @@ export function viteCompatPlugin(options: { readyImports?: boolean } = {}): BunP
 
       build.onLoad({ filter: SOURCE }, (args) => {
         const src = readFileSync(args.path, "utf8");
-        const ownPaths = MODULE_PATHS.test(src);
+        const ownPaths = appPaths && MODULE_PATHS.test(src);
         if (/[\\/]node_modules[\\/]/.test(args.path) && !ownPaths) return undefined;
         const glob = src.includes("import.meta.glob");
         const env = src.includes("import.meta.env");

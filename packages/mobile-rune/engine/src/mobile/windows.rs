@@ -78,7 +78,7 @@ fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
             inner.h = None;
             inner.id = None;
             root = crate::style::paint(root, &inner);
-            root = crate::view::children(s, eng, n, root);
+            root = crate::view::children(s, eng, node, n, root);
             // A layer lifted above the one showing a page (a popover opened over it) paints over
             // the page, as CSS would.
             let mut above_page = false;
@@ -498,12 +498,19 @@ fn poll_inner(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
         job(s, tx);
     }
     let closed = crate::fx::take_closed();
+    let trigger_sync = crate::fx::take_trigger_sync();
+    let lens_sync = crate::fx::take_lens_sync();
     if engine::with(|e| {
         let held = !e.tree.closing.is_empty();
         if held {
             e.tree.finish_closing(&closed);
         }
-        held
+        let triggers_changed = trigger_sync.as_ref().is_some_and(|want| e.tree.sync_morph_triggers(want));
+        let lens_changed = !lens_sync.is_empty();
+        for &n in &lens_sync {
+            e.tree.touch(n);
+        }
+        held || triggers_changed || lens_changed
     }) {
         mark_dirty();
     }

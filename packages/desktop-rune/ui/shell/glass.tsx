@@ -13,25 +13,50 @@ import { alpha, derive, mix, ModeScope, useTokens, type Gradient, type Tokens } 
  */
 export function chromeGlass(t: Tokens) {
   return derive(t, "chrome-glass", (t) => {
-    const base = { dispersion: 0.08, frost: 0.1, frostSigma: 26, perceptual: true, adapt: 0.25 };
-    const controlsTint = t.dark ? mix(t.c.overlaySurface, 12, t.c.background) : t.c.overlaySurface;
-    const composerTint = t.dark ? mix(t.c.overlaySurface, 70, t.c.background) : t.c.overlaySurface;
+    // Fitted to iOS 26.2 regular glass over a photo: about 5 pt of blur, a strong saturation boost
+    // under a dense veil (vivid, not milky), and a narrow rim that bends hard enough to flip the
+    // line behind it, as Apple's lip does.
+    const base = { dispersion: 0.008, frost: 0.2, frostSigma: 17, perceptual: true, adapt: 0.22, bevel: 14 };
+    const controlsTint = t.dark ? mix(t.c.overlaySurface, 54, t.c.background) : t.c.overlaySurface;
+    const composerTint = t.dark ? mix(t.c.overlaySurface, 88, t.c.background) : t.c.overlaySurface;
     const hairline = t.dark ? t.c.border : alpha(t.c.border, 0.6);
     if (t.material.solid) {
       const edge = solidEdge(t);
       const controls: Material = { fill: composerTint, border: edge };
-      return { controls, composer: { fill: composerTint, border: edge } as Material, hairline: edge, sheen: undefined };
+      return { controls, composer: { fill: composerTint, border: edge } as Material, clear: controls, hairline: edge, sheen: undefined };
     }
     const controls: Material = {
-      fx: { glass: { ...base, bevel: 7, depth: 14, magnification: 1.04, saturation: 1.3, rim: t.dark ? 0.3 : 0.08, shadow: t.dark ? 0.15 : 0.05, veil: 0.75, tint: controlsTint } },
+      fx: { glass: { ...base, depth: 60, magnification: 1.03, saturation: t.dark ? 2.8 : 1.9, rim: t.dark ? 0.95 : 0.9, shadow: t.dark ? 0.16 : 0.048, veil: t.dark ? 0.73 : 0.66, tint: controlsTint, interactive: true } },
     };
     const composer: Material = {
-      fx: { glass: { ...base, bevel: 8, depth: 16, magnification: 1.03, saturation: t.dark ? 1.6 : 1.7, rim: t.dark ? 0.2 : 0.04, shadow: 0, veil: t.dark ? 0.8 : 0.82, tint: composerTint } },
-      border: hairline,
+      fx: { glass: { ...base, depth: 50, magnification: 1.025, saturation: t.dark ? 2.2 : 1.9, rim: t.dark ? 0.92 : 0.85, shadow: t.dark ? 0.14 : 0.044, veil: 0.72, tint: composerTint, interactive: false } },
     };
-    /** The phone's dark glass buttons lighten toward the bottom (22 at the top, 33 at the bottom over black); light ones are flat. */
-    const sheen: Gradient | undefined = t.dark ? { angle: 180, stops: [[0, "rgba(255,255,255,0)"], [1, "rgba(255,255,255,0.045)"]] } : undefined;
-    return { controls, composer, hairline, sheen };
+    const clear: Material = {
+      fx: {
+        glass: {
+          // Apple's clear glass is a crisp optical lens: a lightly blurred, gently enlarged
+          // middle inside a curved rim that folds the surroundings into a glassy ring, with a
+          // faint veil that keeps contrast clean over both bright and dark backdrops.
+          bevel: 14,
+          depth: 46,
+          dispersion: 0.004,
+          magnification: 1.25,
+          frost: 0.1,
+          frostSigma: 12.5,
+          saturation: 1.12,
+          perceptual: true,
+          rim: 1.0,
+          shadow: t.dark ? 0.12 : 0.04,
+          veil: 0.08,
+          adapt: 0.35,
+          tint: "#ffffff",
+          interactive: true,
+        },
+      },
+    };
+    /** Subtle top-to-bottom internal sheen handled primarily by the shader's meniscus/rim. */
+    const sheen: Gradient | undefined = t.dark ? { angle: 180, stops: [[0, "rgba(255,255,255,0)"], [1, "rgba(255,255,255,0.022)"]] } : undefined;
+    return { controls, composer, clear, hairline, sheen };
   });
 }
 
@@ -47,7 +72,7 @@ const COMPOSER_GROUP = "chat-composer";
 export function composerGroupGlass(t: Tokens, grows = false): FxLayer | undefined {
   const fx = chromeGlass(t).composer.fx as { glass: Glass } | undefined;
   if (!fx) return undefined;
-  return { glass: { ...fx.glass, group: COMPOSER_GROUP, ...(grows ? { morphFrom: COMPOSER_GLASS_ID } : {}) } };
+  return { glass: { ...fx.glass, group: COMPOSER_GROUP, spacing: 20, ...(grows ? { morphFrom: COMPOSER_GLASS_ID } : {}) } };
 }
 
 /** The faint top-to-bottom lightening inside a dark glass control; nothing in light or solid. Put it first among the control's children. */
@@ -59,9 +84,9 @@ export function GlassSheen({ radius }: { radius: number }) {
 
 const BackdropReport = createContext<((b: Backdrop) => void) | undefined>(undefined);
 
-/** Hysteresis on the backdrop's luminance: dark glass turns light over bright content, light glass turns dark over dark content. */
+/** Hysteresis on the backdrop's luminance: dark glass turns light over bright backdrops, light glass turns dark only over genuinely dark backdrops (preserving translucent light glass over vibrant blues/purples/corals). */
 function flips(dark: boolean, flipped: boolean, lum: number) {
-  return dark ? lum > (flipped ? 0.5 : 0.62) : lum < (flipped ? 0.5 : 0.38);
+  return dark ? lum > (flipped ? 0.58 : 0.70) : lum < (flipped ? 0.30 : 0.22);
 }
 
 /**

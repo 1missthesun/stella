@@ -144,7 +144,7 @@ pub unsafe extern "C" fn sme_create_android(window: *mut c_void, w: f32, h: f32,
     let spec = windows::app_spec((w, h));
     let state = Win { main: true, ..Win::default() };
     // SAFETY: the app passes a live, acquired ANativeWindow and calls on the main thread.
-    let host = unsafe { LayerHost::from_android_native_window(window, &spec, state, (w, h), scale, dark, waker) };
+    let host = unsafe { LayerHost::from_native_window(window, &spec, state, (w, h), scale, dark, waker) };
     match host {
         Ok(host) => {
             let mut host = host.with_compositor(crate::fx::Comp::new(None));
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn sme_surface_created(h: *mut Host, window: *mut c_void, 
         h.window = std::ptr::null_mut();
     }
     // SAFETY: the app passes a live, acquired ANativeWindow on the main thread.
-    match unsafe { h.host.attach_android_native_window(window, (w, ht), scale) } {
+    match unsafe { h.host.attach_native_window(window, (w, ht), scale) } {
         Ok(()) => {
             h.window = window;
             windows::wake_all();

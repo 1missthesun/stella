@@ -288,7 +288,8 @@ export function useHost(p: BoxProps, base: string): Host {
       const q = latest.current;
       if (q.disabled) return;
       e.stopPropagation();
-      q.onDoublePress?.();
+      const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      q.onDoublePress?.({ x: e.clientX - box.left, y: e.clientY - box.top });
     };
   }
   if (p.onContextMenu) {

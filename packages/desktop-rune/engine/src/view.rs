@@ -29,7 +29,7 @@ pub fn build(s: &Win, eng: &Engine, id: u32) -> El {
     build_node(s, eng, id, n)
 }
 
-pub fn children(s: &Win, eng: &Engine, n: &Node, mut e: El) -> El {
+pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
     let toward_web: Vec<(usize, i16)> = if eng.tree.web_above.is_empty() {
         Vec::new()
     } else {
@@ -40,10 +40,29 @@ pub fn children(s: &Win, eng: &Engine, n: &Node, mut e: El) -> El {
             .collect()
     };
     let morph = crate::fx::morph_spring(&n.props);
+    let kin_morph = morph.is_some() && crate::fx::is_kin_morph(eng, &n.props);
     let grow_from = morph.map(|_| source_origin(&n.props));
+    let absorbed = eng.tree.morph_absorbed.contains(&id);
+    let releasing = !absorbed && eng.tree.morph_releasing.contains_key(&id);
+    // A menu morphing out of its button and back (one glass, `fx::unified_trigger`): its content
+    // rides in the blob, moved every frame by `fx::Comp`, inside a box clipped to the blob.
+    let rides = morph.is_some() && !kin_morph && crate::fx::unified_trigger(&eng.tree, id).is_some();
+    let mut inner = rides.then(|| {
+        let w = match n.kind {
+            Kind::Row => row(),
+            Kind::Col | Kind::Window => col(),
+            _ => el(),
+        };
+        let clipped = eng.tree.closing.contains_key(&id) || !crate::fx::ride_settled(id);
+        crate::fx::ride_clip(style::apply(w, &inner_layout(&n.props)), id, n.props.radius.unwrap_or(0.0), clipped)
+    });
     for (i, c) in n.children.iter().enumerate() {
         let Some(child) = eng.tree.get(*c) else {
-            e = e.child(build(s, eng, *c));
+            let ce = build(s, eng, *c);
+            match inner.take() {
+                Some(w) => inner = Some(w.child(ce)),
+                None => e = e.child(ce),
+            }
             continue;
         };
         if child.props.lifted() {
@@ -55,12 +74,68 @@ pub fn children(s: &Win, eng: &Engine, n: &Node, mut e: El) -> El {
             && !toward_web.iter().any(|(j, _)| *j == i)
             && toward_web.iter().any(|(j, order)| paint_order(p) > *order || (paint_order(p) == *order && i > *j));
         let mut ce = if over { build_over(s, eng, *c) } else { build(s, eng, *c) };
-        if let Some(spring) = morph.filter(|_| p.enter.is_none() && p.exit.is_none()) {
-            ce = reveal(ce, spring, grow_from.unwrap_or(([0.5, 0.5], None)));
+        if rides && p.enter.is_none() && p.exit.is_none() {
+            ce = crate::fx::ride(ce, *c);
+        } else if let Some(spring) = morph.filter(|_| p.enter.is_none() && p.exit.is_none()) {
+            ce = if kin_morph {
+                reveal_kin(ce, spring)
+            } else {
+                reveal(ce, spring, grow_from.unwrap_or(([0.5, 0.5], None)))
+            };
+        } else if absorbed {
+            // Gone at once, as UIKit's button icon is when its menu starts out of it.
+            ce = ce.opacity(0.0).scale(0.65);
+            if p.motion.is_none() {
+                ce = ce.motion(rune::Spring::new(0.02, 0.0));
+            }
+        } else if releasing {
+            ce = ce.opacity(p.opacity.unwrap_or(1.0)).scale(p.scale.unwrap_or(1.0));
+            if p.motion.is_none() {
+                ce = ce.motion(rune::Spring::new(0.105, 0.0));
+            }
         }
-        e = e.child(ce);
+        match inner.take() {
+            Some(w) => inner = Some(w.child(ce)),
+            None => e = e.child(ce),
+        }
     }
-    e
+    match inner {
+        Some(w) => e.child(w),
+        None => e,
+    }
+}
+
+/// Whether `id` is a menu morphing out of its button and back (`fx::unified_trigger`), whose
+/// content rides in a box of its own (`children`).
+fn rides(eng: &Engine, id: u32, p: &Props) -> bool {
+    crate::fx::morph_spring(p).is_some() && !crate::fx::is_kin_morph(eng, p) && crate::fx::unified_trigger(&eng.tree, id).is_some()
+}
+
+/// How a riding menu lays out its content: the box the content rides in takes it over.
+fn inner_layout(p: &Props) -> Props {
+    Props {
+        pad: p.pad,
+        px: p.px,
+        py: p.py,
+        pt: p.pt,
+        pr: p.pr,
+        pb: p.pb,
+        pl: p.pl,
+        gap: p.gap,
+        row_gap: p.row_gap,
+        align: p.align.clone(),
+        justify: p.justify.clone(),
+        center: p.center,
+        wrap: p.wrap,
+        columns: p.columns,
+        dir: p.dir.clone(),
+        ..Props::default()
+    }
+}
+
+/// A riding menu itself, its content's layout left to the box inside (`inner_layout`).
+fn outer_layout(p: &Props) -> Props {
+    Props { pad: None, px: None, py: None, pt: None, pr: None, pb: None, pl: None, gap: None, row_gap: None, align: None, justify: None, center: false, wrap: false, columns: None, ..crate::fx::without_chrome(p) }
 }
 
 /// Builds an element CSS would paint over a webview (a positioned later sibling of the
@@ -98,13 +173,23 @@ fn sees_through(p: &Props) -> bool {
 
 /// Brings a `morphFrom` glass's content in with the glass: there to press from the first frame,
 /// growing out of the source's side (see `source_origin`) on the glass's own spring as it fades in.
-/// It's uncovered from the source's edge as it grows, so it stays inside the growing glass.
+/// It's uncovered from the source's edge as it grows, with a brief enter delay so text never
+/// peeks outside the budding glass bridge on the first frames.
 pub fn reveal(e: El, spring: rune::Spring, (from, edge): ([f32; 2], Option<rune::Edge>)) -> El {
-    let mut grow = rune::Transition::scale_anchor(0.8, rune::Vec2::new(from[0], from[1])).allow_small_scale();
+    let mut grow = rune::Transition::scale_anchor(0.58, rune::Vec2::new(from[0], from[1])).allow_small_scale().combined(rune::Transition::opacity());
     if let Some(edge) = edge {
         grow = grow.combined(rune::Transition::reveal(edge));
     }
-    e.transition(grow.springs(rune::SpringPair::new(spring, CONTENT_OUT)))
+    e.transition(grow.springs(rune::SpringPair::new(spring, CONTENT_OUT))).enter_delay(spring.duration * 0.14)
+}
+
+/// Content inside a `kin` group pinch-off (e.g. scroll-to-bottom button budding out of the
+/// composer): rides upward centered inside the emerging glass droplet while scaling & fading cleanly.
+pub fn reveal_kin(e: El, spring: rune::Spring) -> El {
+    let bud = rune::Transition::offset(0.0, 48.0)
+        .combined(rune::Transition::scale(0.42).allow_small_scale())
+        .combined(rune::Transition::opacity());
+    e.transition(bud.springs(rune::SpringPair::new(spring, CONTENT_OUT))).enter_delay(0.025)
 }
 
 /// Where a `morphFrom` element's source sits, in units of the element's size, for its content
@@ -155,14 +240,26 @@ fn closing_props(id: u32, p: &crate::props::Props) -> crate::props::Props {
     crate::fx::without_chrome(&c)
 }
 
+/// A unified morph trigger while absorbed into its open/morphing menu: keeps layout & fx slot
+/// intact while suppressing any own fill/hover/border/shadow behind the morphing surface.
+fn absorbed_props(p: &crate::props::Props) -> crate::props::Props {
+    let mut c = crate::fx::without_chrome(p);
+    c.fill = None;
+    c.gradient = None;
+    c.radial = None;
+    c.hover = None;
+    c
+}
+
 fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     let held;
     let closing = eng.tree.closing.contains_key(&id);
+    let absorbed = !closing && eng.tree.morph_absorbed.contains(&id);
     let p = if closing {
         held = closing_props(id, &n.props);
         &held
-    } else if n.props.keyboard.is_some() || n.props.stage.is_some() {
-        let mut p = std::borrow::Cow::Borrowed(&*n.props);
+    } else if absorbed || n.props.keyboard.is_some() || n.props.stage.is_some() {
+        let mut p = if absorbed { std::borrow::Cow::Owned(absorbed_props(&n.props)) } else { std::borrow::Cow::Borrowed(&*n.props) };
         if let Some(st) = &n.props.stage {
             crate::windows::note_stage_rider(id);
             let (v, sign) = crate::windows::stage_live();
@@ -194,7 +291,13 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     }
     let e = build_kind(s, eng, id, n, p);
     OVER.set(over);
-    let e = if !closing && crate::fx::morphs(p) { style::apply(e, &crate::fx::without_chrome(p)) } else { style::apply(e, p) };
+    let e = if rides(eng, id, p) {
+        style::apply(e, &outer_layout(p))
+    } else if !closing && crate::fx::morphs(p) {
+        style::apply(e, &crate::fx::without_chrome(p))
+    } else {
+        style::apply(e, p)
+    };
     let mut e = handlers(e, id, p, false);
     #[cfg(any(target_os = "ios", target_os = "android"))]
     if marks {
@@ -210,16 +313,21 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
         e = e.transition(rune::Transition::none());
     }
     if closing {
-        e = e.transition(rune::Transition::none()).child_exit(rune::Transition::opacity().springs(rune::SpringPair::new(CONTENT_OUT, CONTENT_OUT)));
+        // A menu going back into its button keeps its rows riding in the shrinking glass
+        // (`fx::move_content`); other closing glass just fades its content.
+        e = e.transition(rune::Transition::none());
+        if crate::fx::unified_trigger(&eng.tree, id).is_none() {
+            e = e.child_exit(rune::Transition::opacity().springs(rune::SpringPair::new(CONTENT_OUT, CONTENT_OUT)));
+        }
     }
     e.key(rune_key(id, p))
 }
 
 fn build_kind(s: &Win, eng: &Engine, id: u32, n: &Node, p: &Props) -> El {
     match n.kind {
-        Kind::Row => crate::fx::over(children(s, eng, n, crate::fx::under(row(), id, p)), id, p),
-        Kind::Col | Kind::Window => crate::fx::over(children(s, eng, n, crate::fx::under(col(), id, p)), id, p),
-        Kind::Box => crate::fx::over(children(s, eng, n, crate::fx::under(el(), id, p)), id, p),
+        Kind::Row => crate::fx::over(children(s, eng, id, n, crate::fx::under(row(), id, p)), id, p),
+        Kind::Col | Kind::Window => crate::fx::over(children(s, eng, id, n, crate::fx::under(col(), id, p)), id, p),
+        Kind::Box => crate::fx::over(children(s, eng, id, n, crate::fx::under(el(), id, p)), id, p),
         Kind::Text => text::build(p),
         Kind::Input => crate::input::build(s, id, p),
         Kind::Image => media::image(eng, id, p),

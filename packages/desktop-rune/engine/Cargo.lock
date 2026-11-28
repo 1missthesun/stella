@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "ab_glyph"
+version = "0.2.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01c0457472c38ea5bd1c3b5ada5e368271cb550be7a4ca4a0b4634e9913f6cc2"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "owned_ttf_parser",
+]
+
+[[package]]
+name = "ab_glyph_rasterizer"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
+
+[[package]]
 name = "accesskit"
 version = "0.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12,9 +28,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "accesskit_android"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "039f2421a22320d0c3ceee3f388a3bd01fe7aeb528b996c3ae34da8ad40a45d5"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "jni 0.21.1",
+ "log",
+]
+
+[[package]]
 name = "accesskit_atspi_common"
 version = "0.21.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -37,7 +65,7 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.27.2"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -68,7 +96,7 @@ dependencies = [
 [[package]]
 name = "accesskit_windows"
 version = "0.35.2"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -110,13 +138,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "aead"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99"
+dependencies = [
+ "crypto-common 0.2.2",
+ "inout 0.2.6",
+]
+
+[[package]]
 name = "aes"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
 dependencies = [
  "cfg-if",
- "cipher",
+ "cipher 0.4.4",
  "cpufeatures 0.2.17",
 ]
 
@@ -126,9 +164,9 @@ version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1"
 dependencies = [
- "aead",
+ "aead 0.5.2",
  "aes",
- "cipher",
+ "cipher 0.4.4",
  "ctr",
  "ghash",
  "subtle",
@@ -921,8 +959,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
+ "cipher 0.5.2",
  "cpufeatures 0.3.1",
  "rand_core",
+]
+
+[[package]]
+name = "chacha20poly1305"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
+dependencies = [
+ "aead 0.6.1",
+ "chacha20",
+ "cipher 0.5.2",
+ "poly1305",
 ]
 
 [[package]]
@@ -946,7 +997,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
 dependencies = [
  "crypto-common 0.1.7",
- "inout",
+ "inout 0.1.4",
+]
+
+[[package]]
+name = "cipher"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+dependencies = [
+ "block-buffer",
+ "crypto-common 0.2.2",
+ "inout 0.2.6",
 ]
 
 [[package]]
@@ -1268,6 +1330,7 @@ version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
+ "getrandom 0.4.3",
  "hybrid-array",
  "rand_core",
 ]
@@ -1301,7 +1364,7 @@ version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835"
 dependencies = [
- "cipher",
+ "cipher 0.4.4",
 ]
 
 [[package]]
@@ -1441,6 +1504,7 @@ dependencies = [
  "block-buffer",
  "const-oid",
  "crypto-common 0.2.2",
+ "ctutils",
 ]
 
 [[package]]
@@ -2219,6 +2283,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gl_generator"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a95dfc23a2b4a9a2f5ab41d194f8bfda3cabec42af4e39f08c339eb2a0c124d"
+dependencies = [
+ "khronos_api",
+ "log",
+ "xml-rs",
+]
+
+[[package]]
 name = "glib"
 version = "0.22.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2277,6 +2352,27 @@ dependencies = [
  "futures-core",
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "glow"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29038e1c483364cc6bb3cf78feee1816002e127c331a1eec55a4d202b9e1adb5"
+dependencies = [
+ "js-sys",
+ "slotmap",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "glutin_wgl_sys"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c4ee00b289aba7a9e5306d57c2d05499b2e5dc427f84ac708bd2c090212cf3e"
+dependencies = [
+ "gl_generator",
 ]
 
 [[package]]
@@ -2655,6 +2751,24 @@ dependencies = [
  "tinyvec",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "hkdf"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
+dependencies = [
+ "hmac",
+]
+
+[[package]]
+name = "hmac"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
+dependencies = [
+ "digest",
 ]
 
 [[package]]
@@ -3209,6 +3323,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inout"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
+dependencies = [
+ "hybrid-array",
+]
+
+[[package]]
 name = "ipconfig"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3555,6 +3678,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "khronos-egl"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6aae1df220ece3c0ada96b8153459b67eebe9ae9212258bb0134ae60416fdf76"
+dependencies = [
+ "libc",
+ "libloading",
+ "pkg-config",
+]
+
+[[package]]
+name = "khronos_api"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+
+[[package]]
 name = "kstring"
 version = "2.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3896,7 +4036,7 @@ dependencies = [
 [[package]]
 name = "naga"
 version = "30.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "arrayvec",
  "bit-set 0.10.0",
@@ -4842,6 +4982,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "owned_ttf_parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
+dependencies = [
+ "ttf-parser",
+]
+
+[[package]]
 name = "oxc_allocator"
 version = "0.159.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5163,7 +5312,7 @@ checksum = "9c4482d912d7671a7cd2089794f90ef3bb5f5f8c738230fb0fcd50fa020f0ed3"
 [[package]]
 name = "parley_engine"
 version = "0.12.0"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "fontique",
  "harfrust",
@@ -5399,6 +5548,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bc6355899e1c9462875b6757c79f3caa011a1fdae12bbb1a2e72dd1f234f8336"
 
 [[package]]
+name = "poly1305"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2d0073b297041425c7c3df6eb4792d598a15323fe63346852b092eca02904c"
+dependencies = [
+ "cpufeatures 0.3.1",
+ "universal-hash 0.6.1",
+]
+
+[[package]]
 name = "polyval"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5407,7 +5566,7 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "opaque-debug",
- "universal-hash",
+ "universal-hash 0.5.1",
 ]
 
 [[package]]
@@ -5879,9 +6038,10 @@ dependencies = [
 [[package]]
 name = "rune"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "accesskit",
+ "accesskit_android",
  "accesskit_atspi_common",
  "accesskit_macos",
  "accesskit_unix",
@@ -5897,9 +6057,11 @@ dependencies = [
  "futures-lite",
  "half",
  "image",
+ "jni-sys 0.3.1",
  "js-sys",
  "libc",
  "libloading",
+ "ndk-sys 0.6.0+11769913",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -5950,7 +6112,7 @@ dependencies = [
 [[package]]
 name = "rune-core"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "js-sys",
  "libc",
@@ -5969,7 +6131,7 @@ dependencies = [
 [[package]]
 name = "rune-edit"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "js-sys",
  "parley",
@@ -5983,7 +6145,7 @@ dependencies = [
 [[package]]
 name = "rune-fx"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "bytemuck",
  "rune-motion",
@@ -5994,13 +6156,14 @@ dependencies = [
 [[package]]
 name = "rune-gpu"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "blake3",
  "bytemuck",
  "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
@@ -6021,7 +6184,7 @@ dependencies = [
 [[package]]
 name = "rune-highlights"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "unicode-ident",
  "wasmparser",
@@ -6030,7 +6193,7 @@ dependencies = [
 [[package]]
 name = "rune-image"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "blake3",
  "image",
@@ -6048,7 +6211,7 @@ dependencies = [
 [[package]]
 name = "rune-kit"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "icu_normalizer",
  "pulldown-cmark",
@@ -6062,7 +6225,7 @@ dependencies = [
 [[package]]
 name = "rune-light"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "bytemuck",
  "rune-staging",
@@ -6072,7 +6235,7 @@ dependencies = [
 [[package]]
 name = "rune-media"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "ash",
  "blake3",
@@ -6107,7 +6270,7 @@ dependencies = [
 [[package]]
 name = "rune-mermaid"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "rune",
 ]
@@ -6115,12 +6278,12 @@ dependencies = [
 [[package]]
 name = "rune-motion"
 version = "0.1.0"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 
 [[package]]
 name = "rune-notify"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "async-channel",
  "async-io",
@@ -6136,7 +6299,7 @@ dependencies = [
 [[package]]
 name = "rune-spell"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "js-sys",
  "objc2-app-kit 0.3.2",
@@ -6155,7 +6318,7 @@ dependencies = [
 [[package]]
 name = "rune-staging"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "wgpu",
  "windows 0.62.2",
@@ -6164,7 +6327,7 @@ dependencies = [
 [[package]]
 name = "rune-taffy"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "stacker",
  "taffy",
@@ -6173,7 +6336,7 @@ dependencies = [
 [[package]]
 name = "rune-text"
 version = "0.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "bytemuck",
  "fontique",
@@ -6202,7 +6365,7 @@ dependencies = [
 [[package]]
 name = "rune-tiny-skia-path"
 version = "0.11.4"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "arrayref",
  "bytemuck",
@@ -6402,9 +6565,11 @@ dependencies = [
 [[package]]
 name = "sctk-adwaita"
 version = "0.10.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
+ "ab_glyph",
  "log",
+ "memmap2",
  "smithay-client-toolkit",
  "tiny-skia",
 ]
@@ -6803,6 +6968,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "spake2"
+version = "0.5.0-pre.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d5601a88f45d069ad786f75c4fb13e7f127b0aadda913fb2cd65948d3c9a561"
+dependencies = [
+ "curve25519-dalek",
+ "getrandom 0.4.3",
+ "hkdf",
+ "rand_core",
+ "sha2",
+]
+
+[[package]]
 name = "spellbook"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6922,14 +7100,21 @@ dependencies = [
 name = "stella-p2p"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "data-encoding",
  "getrandom 0.4.3",
+ "hkdf",
+ "hmac",
  "iroh",
  "iroh-mdns-address-lookup",
  "ndk-context",
+ "reqwest",
  "serde",
  "serde_json",
+ "sha2",
+ "spake2",
  "tokio",
+ "tokio-stream",
 ]
 
 [[package]]
@@ -7759,6 +7944,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7965,6 +8156,16 @@ checksum = "fc1de2c688dc15305988b563c3854064043356019f97a4b46276fe734c4f07ea"
 dependencies = [
  "crypto-common 0.1.7",
  "subtle",
+]
+
+[[package]]
+name = "universal-hash"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96"
+dependencies = [
+ "crypto-common 0.2.2",
+ "ctutils",
 ]
 
 [[package]]
@@ -8480,6 +8681,7 @@ dependencies = [
  "smallvec",
  "thiserror 2.0.21",
  "wgpu-core-deps-apple",
+ "wgpu-core-deps-emscripten",
  "wgpu-core-deps-windows-linux-android",
  "wgpu-hal",
  "wgpu-naga-bridge",
@@ -8496,6 +8698,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wgpu-core-deps-emscripten"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55ccf093bd215ae9dc4f96df293e675513ac1f2569f8293a2911cc34ca3505d1"
+dependencies = [
+ "wgpu-hal",
+]
+
+[[package]]
 name = "wgpu-core-deps-windows-linux-android"
 version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8507,7 +8718,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -8518,13 +8729,18 @@ dependencies = [
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
+ "glow",
+ "glutin_wgl_sys",
  "gpu-allocator",
  "hashbrown 0.17.1",
+ "js-sys",
+ "khronos-egl",
  "libc",
  "libloading",
  "log",
  "naga",
  "naga-types",
+ "ndk-sys 0.6.0+11769913",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-core-graphics",
@@ -8544,10 +8760,14 @@ dependencies = [
  "smallvec",
  "static_assertions",
  "thiserror 2.0.21",
+ "wasm-bindgen",
+ "wayland-sys",
+ "web-sys",
  "wgpu-naga-bridge",
  "wgpu-types",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "windows-result 0.4.1",
 ]
 
 [[package]]
@@ -8991,7 +9211,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/1missthesun/rune?rev=a69ad5544c19a66c06ba6d21940233209b831838#a69ad5544c19a66c06ba6d21940233209b831838"
+source = "git+https://github.com/1missthesun/rune?rev=1f07db2d3820a782f09a505498152b2cfa03deae#1f07db2d3820a782f09a505498152b2cfa03deae"
 dependencies = [
  "ahash",
  "android-activity",

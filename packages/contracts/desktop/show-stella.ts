@@ -86,8 +86,6 @@ export type ShowStellaRecorderResult = {
   error?: string;
 };
 
-export type ShowStellaWord = { text: string; t0: number; t1: number };
-
 export type ShowStellaTranscript = {
   source: string;
   text: string;

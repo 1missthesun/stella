@@ -99,9 +99,6 @@ export const savedValueSealAad = (binding: SavedValueSealBinding): Uint8Array =>
 export const savedValueSealSalt = (aadSha256Hex: string): Uint8Array =>
   new TextEncoder().encode(aadSha256Hex.trim().toLowerCase());
 
-export const isSavedValueDeviceKind = (value: unknown): value is SavedValueDeviceKind =>
-  typeof value === "string" && (SAVED_VALUE_DEVICE_KINDS as readonly string[]).includes(value);
-
 export const parseSavedValuePayload = (text: string): SavedValuePayload | null => {
   try {
     const value = JSON.parse(text) as Partial<SavedValuePayload> | null;

@@ -19,8 +19,6 @@ export const slackGithubPath = (teamId: string, action: SlackGithubAction): stri
 
 export type SlackWorkspaceEngine = "stella" | "claude-code";
 
-export const SLACK_WORKSPACE_ENGINES: readonly SlackWorkspaceEngine[] = ["stella", "claude-code"];
-
 export type SlackWorkspaceModelOption = { id: string; label: string };
 
 export type SlackWorkspaceOptions = {
@@ -54,8 +52,6 @@ export type SlackWorkspacePreviews = {
 };
 
 export type SlackNetworkLevel = "none" | "limited" | "full";
-
-export const SLACK_NETWORK_LEVELS: readonly SlackNetworkLevel[] = ["none", "limited", "full"];
 
 export type SlackNetworkSecret = {
   id: string;

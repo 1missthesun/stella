@@ -77,8 +77,6 @@ export type AnonymousCountEvent =
   | { type: "day1_message"; n: number; engine: AnonymousCountEngine }
   | { type: "turn_error"; kind: TurnErrorKind; engine: AnonymousCountEngine };
 
-export type AnonymousCountEventType = AnonymousCountEvent["type"];
-
 export type AnonymousCountRequest =
   | { type: "engine_chosen" }
   | { type: "first_reply" }

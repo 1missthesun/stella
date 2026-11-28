@@ -114,60 +114,6 @@ export const fetchWithDeadline = async (
 const nullBodyStatus = (status: number): boolean =>
   status === 101 || status === 204 || status === 205 || status === 304;
 
-/** Needs ReadableStream bodies, which React Native's fetch lacks. */
-export const withIdleBody = (
-  response: Response,
-  options: { label: string; idleMs: number; onStall?: (error: RequestTimeoutError) => void },
-): Response => {
-  const source = response.body;
-  if (!source) return response;
-  const reader = source.getReader();
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let stalled = false;
-  const clear = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
-  };
-  const body = new ReadableStream<Uint8Array>({
-    pull: (controller) =>
-      new Promise<void>((resolve) => {
-        clear();
-        timer = setTimeout(() => {
-          stalled = true;
-          const error = new RequestTimeoutError(options.label, options.idleMs, "inactivity");
-          options.onStall?.(error);
-          controller.error(error);
-          void reader.cancel(error).catch(() => undefined);
-          resolve();
-        }, options.idleMs);
-        reader.read().then(
-          (chunk) => {
-            clear();
-            if (stalled) return;
-            if (chunk.done) controller.close();
-            else controller.enqueue(chunk.value);
-            resolve();
-          },
-          (error) => {
-            clear();
-            if (stalled) return;
-            controller.error(error);
-            resolve();
-          },
-        );
-      }),
-    cancel: (reason) => {
-      clear();
-      return reader.cancel(reason);
-    },
-  });
-  return new Response(body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
-  });
-};
-
 const rejectOnAbort = (signal: AbortSignal): Promise<never> =>
   new Promise((_, reject) => {
     if (signal.aborted) reject(abortReason(signal));

@@ -12,11 +12,6 @@ export const P2P_PROTOCOL_VERSION = 1;
 export const P2P_CODE_PREFIX = "stella-p2p1.";
 export const P2P_URL_PREFIX = "stella://p2p?c=";
 
-export const looksLikeP2pCode = (text: string): boolean => {
-  const cleaned = text.replace(/\s+/g, "");
-  return cleaned.startsWith(P2P_CODE_PREFIX) || cleaned.startsWith(P2P_URL_PREFIX + P2P_CODE_PREFIX);
-};
-
 /**
  * A computer's chat as a device shows it: `local_p2p-<first 16 hex of the computer's id>-<rest
  * of its local_ id>`. It stays a private (`local_`) chat to the UI, and the device routes it to

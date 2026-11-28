@@ -21,9 +21,6 @@ export const VIEW_INDEX_ID_PATTERN = /^[\w.:-]{1,160}\/[\w.-]{1,128}$/u;
 
 export const viewIndexId = (conversationId: string, slug: string): string => `${conversationId}/${slug}`;
 
-export const isViewIndexId = (value: unknown): value is string =>
-  typeof value === "string" && VIEW_INDEX_ID_PATTERN.test(value);
-
 /** A view in the Apps list. */
 export type IndexedView = {
   id: string;

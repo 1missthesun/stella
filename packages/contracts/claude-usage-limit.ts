@@ -246,19 +246,6 @@ export const summarizeUsageLimitPauses = (pauses: UsageLimitPauses): UsageLimitS
   };
 };
 
-export const parseUsageLimitSummary = (value: unknown): UsageLimitSummary | null => {
-  if (!value || typeof value !== "object") return null;
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.reply !== "boolean" || typeof raw.tasks !== "number" || !Number.isFinite(raw.tasks)) return null;
-  return {
-    reply: raw.reply,
-    tasks: Math.max(0, Math.floor(raw.tasks)),
-    ...(typeof raw.until === "number" && Number.isFinite(raw.until) ? { until: raw.until } : {}),
-    ...(raw.monthly === true ? { monthly: true as const } : {}),
-    ...(raw.stillLimited === true ? { stillLimited: true as const } : {}),
-  };
-};
-
 export type UsageLimitNotice = {
   title: string;
   description?: string;

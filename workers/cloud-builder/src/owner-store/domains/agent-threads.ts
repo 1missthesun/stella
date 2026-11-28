@@ -1867,7 +1867,7 @@ const agentDirectory = async (
       ),
       ...ctx.db.all<ThreadRow>(
         `SELECT * FROM agent_threads WHERE ${column} = ?
-          ORDER BY updated_at DESC, thread_id DESC LIMIT ?`,
+          ORDER BY updated_at DESC LIMIT ?`,
         args.conversationId,
         DIRECTORY_AGENTS_RECENT,
       ),
@@ -5369,7 +5369,7 @@ const conversationThreadRows = (
   for (const column of ["conversation_id", "origin_conversation_id"] as const) {
     for (const row of db.all<ThreadRow>(
       `SELECT * FROM agent_threads WHERE ${column} = ?${filter}
-        ORDER BY updated_at DESC, thread_id DESC LIMIT ?`,
+        ORDER BY updated_at DESC LIMIT ?`,
       conversationId,
       limit,
     )) {
@@ -5651,6 +5651,14 @@ export const agentThreadsDomain = {
     {
       id: "agent-threads.18-idle",
       statements: ["ALTER TABLE agent_threads ADD COLUMN idle_json TEXT"],
+    },
+    {
+      id: "agent-threads.19-computer-running-index",
+      statements: [
+        `CREATE INDEX agent_threads_computer_running
+           ON agent_threads (origin_device_id, owner_generation, updated_at DESC)
+           WHERE placement = 'computer' AND executor_device_id IS NULL AND status = 'running'`,
+      ],
     },
   ],
   calls: {
@@ -5951,16 +5959,26 @@ export const agentThreadsDomain = {
     "agentThreads.runningIn": async (ctx, raw) => {
       const args = object({ ownerGeneration: generation, conversationId: id(256) })(raw);
       await assertGeneration(ctx, args.ownerGeneration);
-      return ctx.db
-        .all<ThreadRow>(
-          `SELECT * FROM agent_threads
-            WHERE (origin_conversation_id = ? OR (origin_conversation_id IS NULL AND conversation_id = ?))
-              AND parent_thread_id IS NULL AND harness IS NULL AND status IN ${LIVE_STATUSES_SQL}
-            ORDER BY created_at ASC LIMIT ?`,
-          args.conversationId,
-          args.conversationId,
-          RUNNING_AGENT_THREADS_LIMIT,
-        )
+      const matched = new Map<string, ThreadRow>();
+      for (const row of ctx.db.all<ThreadRow>(
+        `SELECT * FROM agent_threads
+          WHERE origin_conversation_id = ?
+            AND parent_thread_id IS NULL AND harness IS NULL AND status IN ${LIVE_STATUSES_SQL}`,
+        args.conversationId,
+      )) {
+        matched.set(row.thread_id, row);
+      }
+      for (const row of ctx.db.all<ThreadRow>(
+        `SELECT * FROM agent_threads
+          WHERE conversation_id = ? AND origin_conversation_id IS NULL
+            AND parent_thread_id IS NULL AND harness IS NULL AND status IN ${LIVE_STATUSES_SQL}`,
+        args.conversationId,
+      )) {
+        matched.set(row.thread_id, row);
+      }
+      return [...matched.values()]
+        .sort((a, b) => a.created_at - b.created_at)
+        .slice(0, RUNNING_AGENT_THREADS_LIMIT)
         .map((row) => ({
           threadId: row.thread_id,
           description: row.description,

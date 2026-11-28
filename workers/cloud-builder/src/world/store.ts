@@ -318,6 +318,7 @@ const paxPayload = (entry: WorldEntry): Uint8Array | null => {
 
 export class WorldSqlStore implements WorldToolFileApi {
   private pendingChanges: PendingChanges | null = null;
+  private readonly changeCounts = new Map<string, number>();
 
   constructor(
     private readonly sql: SqlStorage,
@@ -442,14 +443,19 @@ export class WorldSqlStore implements WorldToolFileApi {
           kind,
         );
       }
-      const count = this.sql
-        .exec<{
-          count: number;
-        }>(
-          "SELECT COUNT(*) AS count FROM world_changes WHERE fork_id = ?",
-          forkId,
-        )
-        .one().count;
+      let count = this.changeCounts.get(forkId);
+      if (count === undefined) {
+        count = this.sql
+          .exec<{
+            count: number;
+          }>(
+            "SELECT COUNT(*) AS count FROM world_changes WHERE fork_id = ?",
+            forkId,
+          )
+          .one().count;
+      } else {
+        count += changes.size;
+      }
       if (count > WORLD_CHANGE_LOG_MAX_ROWS) {
         this.sql.exec("DELETE FROM world_changes WHERE fork_id = ?", forkId);
         this.sql.exec(
@@ -457,6 +463,9 @@ export class WorldSqlStore implements WorldToolFileApi {
           `change_floor:${forkId}`,
           String(revision),
         );
+        this.changeCounts.set(forkId, 0);
+      } else {
+        this.changeCounts.set(forkId, count);
       }
       return { value, revision };
     } finally {

@@ -58,6 +58,7 @@ const ROLE_OF_KIND: Record<string, "user" | "assistant" | "toolResult" | undefin
 const PAGE = 100;
 const APPEND_BATCH_BYTES = 768 * 1024;
 const RETRY_MS = [1_000, 5_000, 15_000, 60_000];
+const KICK_DEBOUNCE_MS = 5_000;
 const RECORD_SLACK_BYTES = 4 * 1024;
 
 const recordKey = (syncId: string, entry: EntryId | number) => `${syncId}:${entry}`;
@@ -100,6 +101,7 @@ export function agentLogSync(options: {
   const running = new Map<number, Promise<void>>();
   const again = new Set<number>();
   const retries = new Map<number, number>();
+  const pendingTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
   const syncOnce = async (harness: Harness, transport: AgentLogTransport, conversationId: ConversationId): Promise<void> => {
     const role = await harness.snapshot(StellaAgentDoc, conversationId, context);
@@ -192,12 +194,29 @@ export function agentLogSync(options: {
     return work;
   };
 
+  const cancelPending = (conversationId: ConversationId) => {
+    const timer = pendingTimers.get(conversationId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      pendingTimers.delete(conversationId);
+    }
+  };
+
   const kick = (conversationId: ConversationId) => {
     if (conversationId === ROOT_CONVERSATION_ID) return;
-    void run(conversationId).catch(options.report);
+    if (pendingTimers.has(conversationId)) return;
+    const timer = setTimeout(() => {
+      pendingTimers.delete(conversationId);
+      void run(conversationId).catch(options.report);
+    }, KICK_DEBOUNCE_MS);
+    if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") {
+      timer.unref();
+    }
+    pendingTimers.set(conversationId, timer);
   };
 
   const flush = async (conversationId: ConversationId): Promise<void> => {
+    cancelPending(conversationId);
     for (let pass = 0; pass < 3; pass += 1) {
       await running.get(conversationId)?.catch(() => undefined);
       await run(conversationId);

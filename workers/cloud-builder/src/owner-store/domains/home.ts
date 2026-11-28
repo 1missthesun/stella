@@ -622,8 +622,15 @@ type LegacyDocRow = { display_path: string; memory_epoch: string; r2_key: string
 
 const LEGACY_IMPORT_TABLE = "memory_legacy_import";
 
-const tableExists = (db: OwnerDbReader, name: string): boolean =>
-  db.one("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?", name) !== null;
+const tableExists = (db: OwnerDbReader, name: string): boolean => {
+  const key = `table-exists:${name}`;
+  const cached = db.memory?.get(key);
+  if (typeof cached === "boolean") return cached;
+  const present =
+    db.one("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?", name) !== null;
+  db.memory?.set(key, present);
+  return present;
+};
 
 const hasLegacyMemory = (db: OwnerDbReader): boolean => tableExists(db, "memory_docs");
 
@@ -639,6 +646,7 @@ const markLegacyImportDone = (db: OwnerDb, now: number, imported: number): void 
        completed_at INTEGER NOT NULL
      )`,
   );
+  db.memory?.set(`table-exists:${LEGACY_IMPORT_TABLE}`, true);
   db.run(
     `INSERT INTO ${LEGACY_IMPORT_TABLE} (id, imported, completed_at) VALUES (1, ?, ?)
      ON CONFLICT (id) DO NOTHING`,
@@ -663,7 +671,10 @@ const eraseLegacyMemory = async (ctx: OwnerContext): Promise<void> => {
       await bucket.delete(keys.slice(index, index + 1_000));
     }
   }
-  for (const table of LEGACY_MEMORY_TABLES) ctx.db.run(`DROP TABLE IF EXISTS ${table}`);
+  for (const table of LEGACY_MEMORY_TABLES) {
+    ctx.db.run(`DROP TABLE IF EXISTS ${table}`);
+    ctx.db.memory?.set(`table-exists:${table}`, false);
+  }
 };
 
 const legacyWorldPath = (displayPath: string): string | null => {

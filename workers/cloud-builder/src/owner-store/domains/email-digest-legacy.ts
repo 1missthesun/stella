@@ -4,8 +4,16 @@ import type { OwnerDbReader, OwnerDomain } from "../registry.js";
 
 const OLD_TABLES = ["email_digests", "email_digest_state", "email_digest_seen"] as const;
 
-const hasTable = (db: OwnerDbReader, name: string): boolean =>
-  Boolean(db.one("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?", name));
+const hasTable = (db: OwnerDbReader, name: string): boolean => {
+  const key = `table-exists:${name}`;
+  const cached = db.memory?.get(key);
+  if (typeof cached === "boolean") return cached;
+  const present = Boolean(
+    db.one("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?", name),
+  );
+  db.memory?.set(key, present);
+  return present;
+};
 
 const parseItems = (json: string): EmailDigest["items"] => {
   try {

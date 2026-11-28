@@ -470,14 +470,16 @@ export class WebContents extends EventEmitter {
   async loadURL(url: string, _options?: unknown): Promise<void> {
     if (this.destroyed) throw new Error("WebContents was destroyed");
     if (this.browser && contentsKindOf(String(url)) === "web") return await this.loadInChromium(String(url));
-    const previous = this.url;
     this.url = String(url);
     this.loading = true;
     this.navigationHistory.push(this.url);
     this.emit("did-start-loading");
     this.emit("did-start-navigation", { url: this.url, isMainFrame: true, isSameDocument: false, frame: this.mainFrame, preventDefault() {} }, this.url, false, true);
+    // The navigation commits before the new page runs anything, as in Electron:
+    // the UI starts as soon as the host sees the URL, so a later `did-navigate`
+    // would read as the page leaving and close what it already opened.
+    this.emit("did-navigate", { url: this.url }, this.url, 200, "OK");
     WebContents.host.onNavigate?.(this, this.url);
-    if (previous && previous !== this.url) this.emit("did-navigate", { url: this.url }, this.url, 200, "OK");
     await new Promise((resolve) => setTimeout(resolve, 0));
     if (this.destroyed) return;
     this.finishLoad();
@@ -554,7 +556,6 @@ export class WebContents extends EventEmitter {
 
   private finishLoad() {
     this.loading = false;
-    this.emit("did-navigate", { url: this.url }, this.url, 200, "OK");
     this.emit("dom-ready");
     this.emit("did-frame-finish-load", {}, true);
     this.emit("did-finish-load");
@@ -566,6 +567,7 @@ export class WebContents extends EventEmitter {
     if (this.livePage) return void this.livePage.reload().catch(() => {});
     this.loading = true;
     this.emit("did-start-loading");
+    this.emit("did-navigate", { url: this.url }, this.url, 200, "OK");
     WebContents.host.onReload?.(this);
     setTimeout(() => { if (!this.destroyed) this.finishLoad(); }, 0);
   }

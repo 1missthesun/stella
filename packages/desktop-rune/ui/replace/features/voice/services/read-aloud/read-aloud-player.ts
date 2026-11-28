@@ -3,6 +3,7 @@
 
 import type { PlayOptions } from "@/features/voice/services/read-aloud/read-aloud-player";
 import { mediaPage, useMediaPage } from "../../../../../host/media-client";
+import { bytesToBase64 } from "../../../../../host/base64";
 
 export * from "@/features/voice/services/read-aloud/read-aloud-player";
 
@@ -65,7 +66,7 @@ const start = async (options: PlayOptions) => {
 export async function playReadAloud(encoded: ArrayBuffer, options: PlayOptions = {}): Promise<void> {
   const { media, id } = await start(options);
   try {
-    await media.invoke("playReadAloud", [Buffer.from(encoded).toString("base64"), id]);
+    await media.invoke("playReadAloud", [bytesToBase64(new Uint8Array(encoded)), id]);
   } catch (error) {
     endedCallbacks.delete(id);
     releaseHold(id);

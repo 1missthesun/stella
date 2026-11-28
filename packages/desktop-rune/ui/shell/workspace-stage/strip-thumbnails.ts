@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { useEffect, useRef, useState } from "react";
 import { useDriveFileVersion } from "@/features/cloud/drive-file-versions";
 import { driveFileLink } from "@/features/cloud/CloudFileSource";
+import { base64ToBytes } from "../../host/base64";
 
 const EDGE_PX = 120;
 const MAX_KEPT = 600;
@@ -165,9 +166,10 @@ export const useDriveStripThumbnail = (kind: StripThumbKind, drivePath: string, 
 
 /** Height over width of a `data:image/png` thumbnail, from its IHDR. */
 export const pngAspect = (url: string): number | null => {
-  const head = url.startsWith("data:image/png;base64,") ? Buffer.from(url.slice(22, 22 + 44), "base64") : null;
+  const head = url.startsWith("data:image/png;base64,") ? base64ToBytes(url.slice(22, 22 + 44)) : null;
   if (!head || head.length < 24) return null;
-  const width = head.readUInt32BE(16);
-  const height = head.readUInt32BE(20);
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
   return width > 0 && height > 0 ? height / width : null;
 };

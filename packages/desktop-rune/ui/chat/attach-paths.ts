@@ -3,6 +3,7 @@ import type { ChatContext } from "@/shared/types/electron";
 import { applyProcessedAttachments, attachFilesToContext } from "@/features/chat/lib/file-attach";
 import { platformCapabilities } from "@/platform/capabilities";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
+import { bytesToBase64 } from "../host/base64";
 
 const MIME_BY_EXT: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", heic: "image/heic", avif: "image/avif", bmp: "image/bmp",
@@ -51,7 +52,7 @@ export async function attachPathsToContext(paths: readonly string[], setChatCont
       if (!shown) return filePath;
       if (!inline.has(filePath)) return { dataUrl: shown.dataUrl, previewUrl: shown.dataUrl, filePath, width: shown.width, height: shown.height };
       const type = attachmentContentType({ declared: "", name: nameOf(filePath) });
-      const bytes = Buffer.from(await Bun.file(filePath).arrayBuffer()).toString("base64");
+      const bytes = bytesToBase64(new Uint8Array(await Bun.file(filePath).arrayBuffer()));
       return { dataUrl: `data:${type};base64,${bytes}`, previewUrl: shown.dataUrl, width: shown.width, height: shown.height };
     }),
   );

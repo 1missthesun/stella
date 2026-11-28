@@ -14,6 +14,7 @@ import WebKit
 ///   drag?…&hold=1 / lift         the same drag left held where it ends (a mid-swipe still), and its lift
 ///   type?text=                   text typed into the focused native field, as the keyboard does
 ///   key?name=return|backspace    a key in the focused native field
+///   select?x=&y=&start=&end=     a UTF-16 range selected in the native text view at x,y
 ///   dark?on=0|1                  the app's appearance
 ///   perf?start=label | stop=label  frame recording (Documents/perf-<label>.json)
 enum DebugDriver {
@@ -115,6 +116,15 @@ enum DebugDriver {
       case "backspace": input.deleteBackward()
       default: input.insertText("\n")
       }
+    case "/select":
+      // What a finger's word selection leaves: the text view under the point with that range selected.
+      var hit = app.hitTest(CGPoint(x: num("x", 0), y: num("y", 0)), with: nil)
+      while let v = hit, !(v is UITextView) { hit = v.superview }
+      guard let tv = hit as? UITextView else { break }
+      tv.becomeFirstResponder()
+      tv.selectedRange = NSRange(location: Int(num("start", 0)), length: Int(num("end", 0) - num("start", 0)))
+      tv.scrollRangeToVisible(tv.selectedRange)
+      tv.delegate?.textViewDidChangeSelection?(tv)
     case "/menu":
       Menus.shared.debugPick(Int(num("pick", 0)))
     case "/webscroll":

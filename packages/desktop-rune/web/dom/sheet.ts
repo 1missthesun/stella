@@ -77,6 +77,7 @@ svg.ri { display: block; overflow: visible; }
 .rmd .mdcb:hover { color: var(--mdca-hover, inherit); }
 .rmd .mdta { position: absolute; z-index: 1; display: flex; align-items: center; padding-left: 6px; border-radius: 6px; transition: opacity 120ms ease; }
 @media (hover: hover) { .rmd .mdta.hov { opacity: 0; } .rmd .mdtable:is(:hover, :focus-within) .mdta.hov { opacity: 1; } }
+@media not (hover: hover) { .rmd .mdta { position: static; justify-content: flex-end; padding-left: 0; margin-bottom: 4px; } }
 .rmd .mdtb { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: center; cursor: pointer; color: inherit; transition: color 150ms ease; }
 .rmd .mdtb:hover { color: var(--mdca-hover, inherit); }
 .rmd pre::-webkit-scrollbar { height: 6px; }

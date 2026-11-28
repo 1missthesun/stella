@@ -2,6 +2,14 @@ import { spawn } from "child_process";
 import type { ToolProcessIdentity } from "../types.js";
 import { terminateProcessTree } from "@stella/node-shared/shared/process-tree.js";
 import { isolateToolProcessLaunch } from "../process-isolation.js";
+import {
+  adoptContainedProcess,
+  createTaskContainment,
+  endContainedProcesses,
+  gatedLaunch,
+  releaseContainment,
+  type TaskContainment,
+} from "../../shared/task-containment.js";
 
 export type SpawnedShell = ReturnType<typeof spawn>;
 
@@ -13,6 +21,32 @@ export type SpawnedPtyShell = {
   close: () => void;
 };
 
+// Each command's own memory scope (Linux) or job (Windows), keyed by the
+// spawned process object; see task-containment.ts. A sandboxed cloud
+// identity already runs inside its own container boundary.
+const shellContainments = new WeakMap<object, TaskContainment>();
+
+const prepareShellContainment = (
+  shell: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  processIdentity: ToolProcessIdentity | undefined,
+) => {
+  const containment: TaskContainment = processIdentity
+    ? { kind: "none" }
+    : createTaskContainment("shell");
+  return { containment, ...gatedLaunch(containment, shell, args, env) };
+};
+
+const adoptShell = (
+  key: object,
+  pid: number | undefined,
+  containment: TaskContainment,
+) => {
+  adoptContainedProcess(containment, pid);
+  shellContainments.set(key, containment);
+};
+
 export const spawnShellProcess = (
   shell: string,
   args: string[],
@@ -21,12 +55,13 @@ export const spawnShellProcess = (
   windowsVerbatimArguments = false,
   processIdentity?: ToolProcessIdentity,
 ) => {
+  const contained = prepareShellContainment(shell, args, env, processIdentity);
   const launch = isolateToolProcessLaunch({
-    command: shell,
-    commandArgs: args,
+    command: contained.command,
+    commandArgs: contained.args,
     identity: processIdentity,
   });
-  return spawn(launch.command, launch.args, {
+  const child = spawn(launch.command, launch.args, {
     cwd,
     env,
     stdio: ["pipe", "pipe", "pipe"],
@@ -40,6 +75,9 @@ export const spawnShellProcess = (
         }
       : {}),
   });
+  adoptShell(child, child.pid, contained.containment);
+  child.once("exit", () => releaseContainment(contained.containment));
+  return child;
 };
 
 const DEFAULT_PTY_COLUMNS = 80;
@@ -106,9 +144,10 @@ export const spawnPtyShellProcess = (
     },
   });
 
+  const contained = prepareShellContainment(shell, args, env, processIdentity);
   const launch = isolateToolProcessLaunch({
-    command: shell,
-    commandArgs: args,
+    command: contained.command,
+    commandArgs: contained.args,
     identity: processIdentity,
   });
   let subprocess: Bun.Subprocess;
@@ -130,6 +169,7 @@ export const spawnPtyShellProcess = (
           }
         : {}),
       onExit: (_subprocess, exitCode, signalCode, error) => {
+        releaseContainment(contained.containment);
         const normalizedError = error
           ? error instanceof Error
             ? error
@@ -142,8 +182,10 @@ export const spawnPtyShellProcess = (
     });
   } catch (error) {
     terminal.close();
+    adoptContainedProcess(contained.containment, undefined);
     throw error;
   }
+  adoptShell(subprocess, subprocess.pid, contained.containment);
 
   let closed = false;
   const close = () => {
@@ -192,13 +234,20 @@ const terminateShellTree = (
 ): Promise<void> => {
   const existing = shellTerminations.get(key);
   if (existing) return existing;
+  const reason = "ending a shell tool command (stop, abort or timeout)";
   const termination = terminateProcessTree(pid, {
     isRootRunning,
     forceAfterMs: 1_000,
-    reason: "ending a shell tool command (stop, abort or timeout)",
-  }).finally(() => {
-    shellTerminations.delete(key);
-  });
+    reason,
+  })
+    .then(() => {
+      // Then what left the tree (setsid, double fork) but not its scope/job.
+      const containment = shellContainments.get(key);
+      return containment ? endContainedProcesses(containment, reason) : undefined;
+    })
+    .finally(() => {
+      shellTerminations.delete(key);
+    });
   shellTerminations.set(key, termination);
   return termination;
 };

@@ -16,6 +16,7 @@ import {
 import type { ToolResult } from "../tools/types.js";
 import { forkTimeoutFiber } from "../cli/effect-runtime.js";
 import { watchNetwork } from "../shared/network-watch.js";
+import { adoptContainedProcess, createTaskContainment, releaseContainment } from "../shared/task-containment.js";
 import { antigravityCliExecutable, antigravityCliKeeper } from "./antigravity-cli-install.js";
 import type { CliLaunch } from "./cli-keeper.js";
 import {
@@ -561,6 +562,10 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
         windowsHide: true,
       },
     );
+    // Its own memory scope (Linux) / job (Windows), as for Claude Code.
+    const containment = createTaskContainment("antigravity");
+    adoptContainedProcess(containment, child.pid);
+    child.once("exit", () => releaseContainment(containment));
     let nextId = 0;
     const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
     const write = (message: Record<string, unknown>) => {

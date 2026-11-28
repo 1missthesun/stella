@@ -25,6 +25,7 @@ import {
 } from "./effect-runtime.js";
 import { watchChildStdio } from "../shared/child-stdio.js";
 import { trackAgentProcess } from "../shared/agent-process-registry.js";
+import { adoptContainedProcess, createTaskContainment, releaseContainment } from "../shared/task-containment.js";
 import { recordTaskProcess } from "../shared/task-processes.js";
 import { sanitizeSensitiveData } from "@stella/contracts/sensitive-data";
 import {
@@ -3007,6 +3008,11 @@ class ClaudeCodeSessionRuntime {
         env: childEnv,
       },
     ) as ClaudeCodeChild;
+    // Its own memory scope (Linux) / job (Windows): a runaway command it runs
+    // is OOM-killed there instead of taking Stella's own cgroup down with it.
+    const containment = createTaskContainment("claude-code");
+    adoptContainedProcess(containment, child.pid);
+    child.once("exit", () => releaseContainment(containment));
     hostLogin?.handOver(child.stdio[CLAUDE_HOST_LOGIN_FD] as Writable | null | undefined);
     watchChildStdio(child, `claude-code ${request.sessionKey}`);
     trackAgentProcess(child, `claude-code ${request.sessionKey}`, {

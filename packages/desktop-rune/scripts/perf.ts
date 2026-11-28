@@ -252,12 +252,15 @@ async function stream() {
     }
   })();
   // The stream ends when React stops committing for 4 s (after at least one assistant row grew).
+  // The model can take over 10 s to its first text, so quiet before the reply mounts doesn't count.
   let lastCount = 0; let quietSince = Date.now(); const end = t0 + 120_000;
   while (Date.now() < end) {
     await sleep(250);
-    const n = (await traceRows()).filter((r) => r[0] === "commit").length;
+    const rows = await traceRows();
+    const n = rows.filter((r) => r[0] === "commit").length;
     if (n !== lastCount) { lastCount = n; quietSince = Date.now(); }
-    if (Date.now() - t0 > 8000 && Date.now() - quietSince > 4000) break;
+    const replied = rows.some((r) => r[0] === "mount" && r[1] === "^md:assistant-");
+    if (replied && Date.now() - t0 > 8000 && Date.now() - quietSince > 4000) break;
   }
   await typer;
   const f = await get("/recstop");

@@ -4,8 +4,9 @@
 // one for a file is the view that runs (an agent's edit arrives as a new result and swaps in, keeping
 // its state). Programs run in PsychoScript's WebAssembly in a worker each (wasm-vm.ts), storage is
 // kept in IndexedDB (storage.ts), and the capabilities are the browser's (capabilities.ts).
-import { ViewSession, type ViewCapabilities, type ViewSnapshot } from "@stella/views/session";
+import { ViewSession, type ViewCapabilities, type ViewRelease, type ViewSnapshot } from "@stella/views/session";
 import type { ViewTheme } from "@stella/views/protocol";
+import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
 import { latestConversationViews, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
 import { isViewPath, viewFileName, viewIdentityFromPath, viewKey, viewTitle } from "@stella/views/paths";
 import { browserCapabilities } from "./capabilities";
@@ -24,6 +25,8 @@ type Entry = {
   storage: MovableViewStorage;
   viewId: string | null;
   refs: number;
+  /** How many of the surfaces holding it are on screen: with none, its frames wait (ViewSession.setVisible). */
+  shown: number;
   closeTimer: ReturnType<typeof setTimeout> | null;
   waitTimer: ReturnType<typeof setTimeout> | null;
   source: string | null;
@@ -114,6 +117,8 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
       id: viewKey(filePath),
       title: view?.title ?? viewTitle(filePath),
       vm,
+      // The Rune renderer (ui/views/ViewRenderer.tsx) draws every optional feature.
+      features: [...VIEW_HOST_FEATURES],
       storage,
       capabilities: caps,
       theme: asWeb(theme),
@@ -124,7 +129,8 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
         if (log.level === "error") console.error(`[view ${viewFileName(filePath)}] ${log.text}`);
       },
     });
-    const entry: Entry = { session, filePath, storage, viewId, refs: 0, closeTimer: null, waitTimer: null, source: null, data: view?.data === undefined ? null : JSON.stringify(view.data) };
+    session.setVisible(false);
+    const entry: Entry = { session, filePath, storage, viewId, refs: 0, shown: 0, closeTimer: null, waitTimer: null, source: null, data: view?.data === undefined ? null : JSON.stringify(view.data) };
     entries.set(filePath, entry);
     if (view) apply(entry);
     else
@@ -154,14 +160,15 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
     }
     const live = entries.get(filePath);
     const storage = new MovableViewStorage(previewStorage(live?.storage ?? null));
-    const session = new ViewSession({ id: viewKey(key), title: version.title, vm, storage, capabilities: caps, theme: asWeb(theme), data: known.get(filePath)?.data ?? null, requestFrame, now });
-    const entry: Entry = { session, filePath: key, storage, viewId: null, refs: 0, closeTimer: null, waitTimer: null, source: null, data: null, preview: version.source };
+    const session = new ViewSession({ id: viewKey(key), title: version.title, vm, features: [...VIEW_HOST_FEATURES], storage, capabilities: caps, theme: asWeb(theme), data: known.get(filePath)?.data ?? null, requestFrame, now });
+    session.setVisible(false);
+    const entry: Entry = { session, filePath: key, storage, viewId: null, refs: 0, shown: 0, closeTimer: null, waitTimer: null, source: null, data: null, preview: version.source };
     entries.set(key, entry);
     apply(entry);
     return entry;
   };
 
-  const attach = (entry: Entry, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void, keepAliveMs: number): (() => void) => {
+  const attach = (entry: Entry, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void, keepAliveMs: number): ViewRelease => {
     if (entry.closeTimer) clearTimeout(entry.closeTimer);
     entry.closeTimer = null;
     entry.refs += 1;
@@ -169,14 +176,24 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
     const off = entry.session.subscribe(listener);
     listener(entry.session.current);
     let released = false;
-    return () => {
+    let shown = false;
+    const setShown = (next: boolean) => {
+      if (released || next === shown) return;
+      shown = next;
+      entry.shown += next ? 1 : -1;
+      entry.session.setVisible(entry.shown > 0);
+    };
+    setShown(true);
+    const release = () => {
       if (released) return;
+      setShown(false);
       released = true;
       off();
       entry.refs -= 1;
       if (entry.refs > 0) return;
       entry.closeTimer = setTimeout(() => close(entry.filePath), keepAliveMs);
     };
+    return Object.assign(release, { setShown });
   };
 
   /** Makes `versionId` the view's newest version again, as a new version (so it can be undone too), on every device. */
@@ -218,14 +235,14 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
   return {
     isViewPath,
     /** Opens (or shares) the view at `filePath` and calls `listener` with each snapshot; returns the release. */
-    subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): () => void {
+    subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease {
       return attach(open(filePath, theme), theme, listener, KEEP_ALIVE_MS);
     },
     history: (filePath: string): readonly ViewVersion[] => history.versions(filePath),
     previewing: (filePath: string): ViewVersion | null => history.preview(filePath),
     setPreview: (filePath: string, versionId: string | null) => history.setPreview(filePath, versionId),
     onHistory: (listener: (filePath: string) => void): (() => void) => history.subscribe(listener),
-    subscribePreview(filePath: string, versionId: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): () => void {
+    subscribePreview(filePath: string, versionId: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease {
       const version = history.find(filePath, versionId);
       if (!version) {
         listener({ status: "failed", tree: null, rev: 0, problem: { phase: "history", message: "That version isn't in this conversation any more." }, keys: [], firstRenderMs: null, swapMs: null });

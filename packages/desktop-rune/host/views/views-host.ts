@@ -7,8 +7,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { ViewSession, type ViewCapabilities, type ViewRun, type ViewSnapshot, type ViewStorage, type ViewVm } from "@stella/views/session";
+import { ViewSession, type ViewCapabilities, type ViewRelease, type ViewRun, type ViewSnapshot, type ViewStorage, type ViewVm } from "@stella/views/session";
 import type { ViewMessage, ViewPost, ViewTheme } from "@stella/views/protocol";
+import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
 import { latestConversationViews, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
 import {
   applyViewRestore,
@@ -53,6 +54,8 @@ const KEEP_ALIVE_MS = 60_000;
 const CARD_VIEWPORT = { width: 606, height: 460 };
 /** A frame the engine doesn't answer in time (an engine without `views.frame`) comes from a timer. */
 const FRAME_FALLBACK_MS = 100;
+/** The Rune renderer (ui/views/ViewRenderer.tsx) draws every optional feature. */
+const FEATURES = [...VIEW_HOST_FEATURES];
 
 export { isViewPath };
 
@@ -425,6 +428,8 @@ type Entry = {
   viewId: string | null;
   watchers: FSWatcher[];
   refs: number;
+  /** How many of the surfaces holding it are on screen: with none, its frames wait (ViewSession.setVisible). */
+  shown: number;
   closeTimer: ReturnType<typeof setTimeout> | null;
   lastSource: string | null;
   lastData: string | null;
@@ -599,6 +604,7 @@ export function createViewsHost(engine: Engine, on: On) {
       id: hash(filePath),
       title: titleFor(filePath),
       vm,
+      features: FEATURES,
       storage,
       capabilities: caps,
       theme,
@@ -610,7 +616,8 @@ export function createViewsHost(engine: Engine, on: On) {
         if (process.env.STELLA_VIEWS_LOG === "1" || log.level === "error") console.error(`[view ${basename(filePath)}] ${log.level}: ${log.text}`);
       },
     });
-    const entry: Entry = { session, filePath, storage, viewId, watchers: [], refs: 0, closeTimer: null, lastSource: null, lastData: data === null ? null : JSON.stringify(data), sourceHash: "", remote };
+    const entry: Entry = { session, filePath, storage, viewId, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: data === null ? null : JSON.stringify(data), sourceHash: "", remote };
+    session.setVisible(false);
     session.subscribe(statusWriter(entry));
     if (process.env.STELLA_VIEWS_LOG === "1") {
       let seen = { first: null as number | null, swap: null as number | null, problem: null as string | null };
@@ -677,8 +684,9 @@ export function createViewsHost(engine: Engine, on: On) {
       // The live view's data is half-written: the conversation's copy.
     }
     const storage = new MovableViewStorage(previewStorage(live?.storage ?? null));
-    const session = new ViewSession({ id: hash(key), title: version.title, vm, storage, capabilities: caps, theme, data, requestFrame, now });
-    const entry: Entry = { session, filePath: key, storage, viewId: null, watchers: [], refs: 0, closeTimer: null, lastSource: null, lastData: null, sourceHash: "", remote: true, preview: version.source };
+    const session = new ViewSession({ id: hash(key), title: version.title, vm, features: FEATURES, storage, capabilities: caps, theme, data, requestFrame, now });
+    const entry: Entry = { session, filePath: key, storage, viewId: null, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: null, sourceHash: "", remote: true, preview: version.source };
+    session.setVisible(false);
     entries.set(key, entry);
     readSource(entry);
     return entry;
@@ -737,7 +745,7 @@ export function createViewsHost(engine: Engine, on: On) {
     if (entry) fn(entry);
   };
 
-  const attach = (entry: Entry, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void, keepAliveMs: number): (() => void) => {
+  const attach = (entry: Entry, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void, keepAliveMs: number): ViewRelease => {
     if (entry.closeTimer) clearTimeout(entry.closeTimer);
     entry.closeTimer = null;
     entry.refs += 1;
@@ -745,8 +753,17 @@ export function createViewsHost(engine: Engine, on: On) {
     const off = entry.session.subscribe(listener);
     listener(entry.session.current);
     let released = false;
-    return () => {
+    let shown = false;
+    const setShown = (next: boolean) => {
+      if (released || next === shown) return;
+      shown = next;
+      entry.shown += next ? 1 : -1;
+      entry.session.setVisible(entry.shown > 0);
+    };
+    setShown(true);
+    const release = () => {
       if (released) return;
+      setShown(false);
       released = true;
       off();
       entry.refs -= 1;
@@ -754,6 +771,7 @@ export function createViewsHost(engine: Engine, on: On) {
       entry.closeTimer = setTimeout(() => close(entry.filePath), keepAliveMs);
       entry.closeTimer.unref?.();
     };
+    return Object.assign(release, { setShown });
   };
 
   /** Makes `target` the view's newest version again, as a new version (so it can be undone too), on every device. */
@@ -788,7 +806,7 @@ export function createViewsHost(engine: Engine, on: On) {
   return {
     isViewPath,
     /** Opens (or shares) the view at `filePath` and calls `listener` with each snapshot; returns the release. */
-    subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): () => void {
+    subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease {
       lastTheme = theme;
       return attach(open(filePath, theme), theme, listener, KEEP_ALIVE_MS);
     },
@@ -801,7 +819,7 @@ export function createViewsHost(engine: Engine, on: On) {
     /** Calls `listener` with each file whose history or preview changed; returns the release. */
     onHistory: (listener: (filePath: string) => void): (() => void) => history.subscribe(listener),
     /** Runs an older version beside the live one (key `viewPreviewKey`, for dispatch and the rest); returns the release. */
-    subscribePreview(filePath: string, versionId: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): () => void {
+    subscribePreview(filePath: string, versionId: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease {
       const version = history.find(filePath, versionId);
       if (!version) {
         listener({ status: "failed", tree: null, rev: 0, problem: { phase: "history", message: "That version isn't in this conversation any more." }, keys: [], firstRenderMs: null, swapMs: null });

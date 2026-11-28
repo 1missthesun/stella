@@ -1,7 +1,7 @@
 // `stella.views` on the web, installed at start (web/entry.ts) so the UI draws views here as it does
 // on the desktop. The host itself (the session, the TSX compiler, the WebAssembly) loads on first
 // use: when a conversation carries a view, or a surface opens one.
-import type { ViewSnapshot } from "@stella/views/session";
+import type { ViewRelease, ViewSnapshot } from "@stella/views/session";
 import type { ViewTheme } from "@stella/views/protocol";
 import { VIEW_TOOL, type ViewToolEvent } from "@stella/views/conversation";
 import { isViewPath } from "@stella/views/paths";
@@ -53,23 +53,37 @@ const whenLoaded = (fn: (h: WebViewsHost) => () => void): (() => void) => {
   };
 };
 
-export const webViews = {
-  isViewPath,
-  subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): () => void {
-    if (host) return host.subscribe(filePath, theme, listener);
-    let release: (() => void) | null = null;
-    let released = false;
-    load().then(
-      (h) => {
-        if (!released) release = h.subscribe(filePath, theme, listener);
-      },
-      (error: unknown) => console.error("[views] the views host didn't load", error),
-    );
-    return () => {
+/** A view hold taken once the host loads, which remembers whether its surface is shown until then. */
+const holdWhenLoaded = (fn: (h: WebViewsHost) => ViewRelease): ViewRelease => {
+  if (host) return fn(host);
+  let release: ViewRelease | null = null;
+  let released = false;
+  let shown = true;
+  load().then(
+    (h) => {
+      if (released) return;
+      release = fn(h);
+      if (!shown) release.setShown?.(false);
+    },
+    (error: unknown) => console.error("[views] the views host didn't load", error),
+  );
+  return Object.assign(
+    () => {
       released = true;
       release?.();
-    };
-  },
+    },
+    {
+      setShown: (next: boolean) => {
+        shown = next;
+        release?.setShown?.(next);
+      },
+    },
+  );
+};
+
+export const webViews = {
+  isViewPath,
+  subscribe: (filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease => holdWhenLoaded((h) => h.subscribe(filePath, theme, listener)),
   snapshot: (filePath: string): ViewSnapshot | null => host?.snapshot(filePath) ?? null,
   dispatch: (filePath: string, handler: number, value?: unknown) => host?.dispatch(filePath, handler, value),
   key: (filePath: string, chord: string) => host?.key(filePath, chord),
@@ -100,8 +114,8 @@ export const webViews = {
       listener("*");
       return off;
     }),
-  subscribePreview: (filePath: string, versionId: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): (() => void) =>
-    whenLoaded((h) => h.subscribePreview(filePath, versionId, theme, listener)),
+  subscribePreview: (filePath: string, versionId: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease =>
+    holdWhenLoaded((h) => h.subscribePreview(filePath, versionId, theme, listener)),
   restore: async (filePath: string, versionId: string) => (await load()).restore(filePath, versionId),
   syncState: (filePath: string) => host?.syncState(filePath) ?? null,
   /** The signed-in account (`account:<userId>`) and its backend, which views' storage syncs and restores publish through. */

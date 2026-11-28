@@ -251,10 +251,11 @@ function adopt(generation: Generation, value: unknown): unknown {
   }
   const forget = own(generation, dispose);
   if (typeof value !== "function") return value;
-  return function (this: unknown, ...args: unknown[]) {
+  // A release can carry methods of its hold (a view's `setShown`): they come along.
+  return Object.assign(function (this: unknown, ...args: unknown[]) {
     forget();
     return (value as Function).apply(this, args);
-  };
+  }, value);
 }
 
 /**

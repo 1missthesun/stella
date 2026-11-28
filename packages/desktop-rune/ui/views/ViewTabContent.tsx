@@ -4,11 +4,11 @@
 // the last good tree on screen with the error under it, so an agent's broken edit never blanks it.
 // While an older version is previewed (ViewHistory.tsx), every surface of the view shows that
 // version's run instead, with a bar to go back or restore it.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { viewPreviewKey } from "@stella/views/history";
-import type { ViewSnapshot } from "@stella/views/session";
+import type { ViewRelease, ViewSnapshot } from "@stella/views/session";
 import { useT } from "@/shared/i18n";
-import { IconButton, Icons, showToast } from "../kit";
+import { IconButton, Icons, showToast, useRetainedSurfaceActive } from "../kit";
 import { font, fontSize, look, mix, radius, useTokens } from "../theme";
 import { PreviewProblem } from "../shell/display/preview-states";
 import { ViewHistoryButton, ViewPreviewBar, ViewUndoButton, useViewHistory } from "./ViewHistory";
@@ -46,15 +46,40 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
   // Input, size and theme go to the run on screen: the previewed version's while there is one.
   const target = preview ? viewPreviewKey(filePath, preview.id) : filePath;
 
+  // A surface out of sight (a tab behind another, a hidden section) tells the host, so the view's
+  // animation frames wait until it is back on screen.
+  // While an older version is previewed, it is on screen instead of the live run.
+  const shown = useRetainedSurfaceActive();
+  const liveShown = shown && !preview;
+  const shownRef = useRef({ live: liveShown, preview: shown });
+  shownRef.current = { live: liveShown, preview: shown };
+  const liveHold = useRef<ViewRelease | null>(null);
+  const previewHold = useRef<ViewRelease | null>(null);
   useEffect(() => {
     if (!views) return;
-    return views.subscribe(filePath, themeRef.current, setLive);
+    const hold = views.subscribe(filePath, themeRef.current, setLive);
+    if (!shownRef.current.live) hold.setShown?.(false);
+    liveHold.current = hold;
+    return () => {
+      liveHold.current = null;
+      hold();
+    };
   }, [views, filePath]);
   useEffect(() => {
     if (!views || !preview) return;
     const id = preview.id;
-    return views.subscribePreview(filePath, id, themeRef.current, (snapshot) => setPreviewed({ id, snapshot }));
+    const hold = views.subscribePreview(filePath, id, themeRef.current, (snapshot) => setPreviewed({ id, snapshot }));
+    if (!shownRef.current.preview) hold.setShown?.(false);
+    previewHold.current = hold;
+    return () => {
+      previewHold.current = null;
+      hold();
+    };
   }, [views, filePath, preview]);
+  useEffect(() => {
+    liveHold.current?.setShown?.(liveShown);
+    previewHold.current?.setShown?.(shown);
+  }, [liveShown, shown]);
   useEffect(() => {
     views?.theme(target, theme);
   }, [views, target, theme]);
@@ -80,28 +105,13 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
   const frame = (body: ReactNode) =>
     card ? (
       <col id={`${scope}-card`} w="full" maxW={640} pad={1} radius={radius["2xl"]} border={tk.c.border} fill={tk.c.background} clip={radius["2xl"]}>
-        <row shrink={false} w="full" align="center" gap={4} pl={14} pr={6} py={6} borderSides={[0, 0, 1, 0]} border={tk.c.border}>
-          <text {...CARD_TITLE} color={tk.c.foreground} grow={1} minW={0} maxLines={1} truncate>
-            {card.title}
-          </text>
-          <ViewUndoButton filePath={filePath} scope={scope} compact />
-          <ViewHistoryButton filePath={filePath} scope={scope} />
-          <ViewShareButton filePath={filePath} renderTrigger={(p) => <IconButton id={p.id} icon={Icons.stella.Share} label={p.label} size={26} active={p.open} onPress={p.toggle} />} />
-          <IconButton id={`${scope}-open`} icon={Icons.stella.Maximize2} label={t("app.chat.endResource.openInPanel")} size={26} onPress={card.onOpen} />
-        </row>
+        <ViewCardHeader filePath={filePath} scope={scope} title={card.title} onOpen={card.onOpen} />
         {bar}
         {body}
       </col>
     ) : (
       <col grow={1} minH={0} w="full" fill={tk.c.background}>
-        {bar ??
-          (versions.length > 1 || canShare ? (
-            <row id={`${scope}-actions`} shrink={false} w="full" align="center" justify="end" gap={4} px={8} pt={6}>
-              <ViewUndoButton filePath={filePath} scope={scope} />
-              <ViewHistoryButton filePath={filePath} scope={scope} />
-              <ViewShareBar filePath={filePath} />
-            </row>
-          ) : null)}
+        {bar ?? (versions.length > 1 || canShare ? <ViewPanelActions filePath={filePath} scope={scope} /> : null)}
         {body}
       </col>
     );
@@ -132,3 +142,32 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
     </col>,
   );
 }
+
+// The surface's own controls depend only on which view it is, so a view drawing every frame
+// doesn't redraw them with it.
+
+const ViewCardHeader = memo(function ViewCardHeader({ filePath, scope, title, onOpen }: { filePath: string; scope: string; title: string; onOpen: () => void }) {
+  const t = useT();
+  const tk = useTokens();
+  return (
+    <row shrink={false} w="full" align="center" gap={4} pl={14} pr={6} py={6} borderSides={[0, 0, 1, 0]} border={tk.c.border}>
+      <text {...CARD_TITLE} color={tk.c.foreground} grow={1} minW={0} maxLines={1} truncate>
+        {title}
+      </text>
+      <ViewUndoButton filePath={filePath} scope={scope} compact />
+      <ViewHistoryButton filePath={filePath} scope={scope} />
+      <ViewShareButton filePath={filePath} renderTrigger={(p) => <IconButton id={p.id} icon={Icons.stella.Share} label={p.label} size={26} active={p.open} onPress={p.toggle} />} />
+      <IconButton id={`${scope}-open`} icon={Icons.stella.Maximize2} label={t("app.chat.endResource.openInPanel")} size={26} onPress={onOpen} />
+    </row>
+  );
+});
+
+const ViewPanelActions = memo(function ViewPanelActions({ filePath, scope }: { filePath: string; scope: string }) {
+  return (
+    <row id={`${scope}-actions`} shrink={false} w="full" align="center" justify="end" gap={4} px={8} pt={6}>
+      <ViewUndoButton filePath={filePath} scope={scope} />
+      <ViewHistoryButton filePath={filePath} scope={scope} />
+      <ViewShareBar filePath={filePath} />
+    </row>
+  );
+});

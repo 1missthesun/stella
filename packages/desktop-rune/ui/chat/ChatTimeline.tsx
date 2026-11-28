@@ -222,19 +222,53 @@ const isOlderPage = (prev: readonly EventRowViewModel[], next: readonly EventRow
 };
 
 /**
- * The rows to draw. A page of older history arrives through a synchronous store, and mounting it at once
- * (markdown, tables, code for every reply) blocked the host for one long task while scrolling up. Such a
- * page is drawn from a deferred copy instead: React renders it as a transition, in slices that yield to
- * input and frames, and commits it whole. Every other change (a new message, a streamed chunk) draws at once.
+ * A conversation's first draw holds its newest rows: enough to fill the window before the rest of the page.
+ * Rows are counted until they hold more text than a tall window shows, so a few long replies stop it early.
  */
-function useShownRows(rows: EventRowViewModel[]) {
-  const deferred = useDeferredValue(rows);
-  const shown = useRef(rows);
-  const next = deferred !== rows && isOlderPage(shown.current, rows) ? shown.current : rows;
+const FIRST_DRAW_ROWS = 12;
+const FIRST_DRAW_CHARS = 4000;
+const NO_ROWS: EventRowViewModel[] = [];
+
+const firstDrawCount = (rows: readonly EventRowViewModel[]) => {
+  let chars = 0;
+  let count = 0;
+  while (count < rows.length && count < FIRST_DRAW_ROWS && chars < FIRST_DRAW_CHARS) {
+    chars += rows[rows.length - 1 - count]!.text.length;
+    count += 1;
+  }
+  return count;
+};
+
+/**
+ * The rows to draw. Mounting a page of rows at once (markdown, tables, code for every reply) is one long task
+ * that holds every keystroke and frame behind it: the first page at launch or on opening a conversation, and a
+ * page of older history while scrolling up. Such pages are drawn from a deferred copy instead: React renders
+ * them as a transition, in slices that yield to input and frames, and commits them whole. A conversation's
+ * first draw shows its newest rows at once meanwhile; an older page keeps the rows already shown. Every other
+ * change (a new message, a streamed chunk) draws at once.
+ */
+function useShownRows(rows: EventRowViewModel[], conversationId: string | null | undefined) {
+  const deferred = useDeferredValue(rows, NO_ROWS);
+  const shown = useRef<{ rows: EventRowViewModel[]; conversationId: string | null | undefined; filling: boolean }>({ rows: NO_ROWS, conversationId, filling: false });
+  const previous = shown.current;
+  const fresh = previous.rows.length === 0 || previous.conversationId !== conversationId;
+  let next = rows;
+  let filling = false;
+  if (deferred !== rows) {
+    const first = fresh ? firstDrawCount(rows) : rows.length;
+    if (first < rows.length) {
+      next = rows.slice(-first);
+      filling = true;
+    } else if (!fresh && isOlderPage(previous.rows, rows)) {
+      next = previous.rows;
+      filling = previous.filling;
+    }
+  }
   useEffect(() => {
-    shown.current = next;
+    shown.current = { rows: next, conversationId, filling };
   });
-  return { rows: next, olderPending: next !== rows };
+  const pending = next !== rows;
+  return { rows: next, pending, olderPending: pending && !filling };
 }
 
 export const ChatTimeline = memo(function ChatTimeline({
@@ -256,7 +290,7 @@ export const ChatTimeline = memo(function ChatTimeline({
 }: ChatTimelineProps) {
   const t = useT();
   const tokens = useTokens();
-  const { rows, olderPending } = useShownRows(incomingRows);
+  const { rows, pending, olderPending } = useShownRows(incomingRows, conversationId);
   const [replyHandoffController] = useState(createReplyHandoffController);
   const askRecords = useConversationUserAskRecords(conversationId);
   const [indicatorVacated, setIndicatorVacated] = useState(false);
@@ -332,7 +366,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       setFlashItemId(listItems[index]!.id);
       return;
     }
-    if (isLoadingOlder || olderPending) return;
+    if (isLoadingOlder || pending) return;
     const progress = jumpPagesRef.current?.requestId === messageJump.requestId ? jumpPagesRef.current : { requestId: messageJump.requestId, pages: 0 };
     jumpPagesRef.current = progress;
     if (!hasOlderEvents || !onLoadOlder || progress.pages >= MESSAGE_JUMP_MAX_PAGES) {
@@ -343,7 +377,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     }
     progress.pages += 1;
     void onLoadOlder();
-  }, [conversationId, hasOlderEvents, isLoadingOlder, list, listItems, messageJump, olderPending, onLoadOlder, t, takesMessageJumps]);
+  }, [conversationId, hasOlderEvents, isLoadingOlder, list, listItems, messageJump, onLoadOlder, pending, t, takesMessageJumps]);
   useEffect(() => {
     if (!flashItemId) return;
     const timer = setTimeout(() => setFlashItemId(null), MESSAGE_JUMP_FLASH_MS);

@@ -16,6 +16,8 @@ import { ViewTable } from "./ViewTable";
 type Dispatch = (handler: number, value?: unknown) => void;
 type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean };
 const RenderCtx = createContext<Ctx>({ dispatch: () => {}, scope: "view" });
+/** Whether this surface is the one that moves the view's List windows (view-front.ts); its own context, so a change re-renders only Lists. */
+const ListFront = createContext(true);
 /** True for the direct children of a Row: there a field, slider or bar with no width shares the row instead of filling it. */
 const InRow = createContext(false);
 const fillMain = (width: unknown, inRow: boolean) => {
@@ -583,8 +585,14 @@ function ViewDisclosure({ p, t, onToggle, children }: { p: Record<string, unknow
   );
 }
 
+/** How close the shown rows may come to a List window's edge before it moves (runtime.js LIST_MARGIN). */
+const LIST_MARGIN = 6;
+/** How long a window move may go unanswered before it is asked for again. */
+const LIST_RETRY_MS = 500;
+
 function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: string; t: Tokens }) {
   const { dispatch } = useContext(RenderCtx);
+  const front = useContext(ListFront);
   const p = node.p ?? {};
   const rows = (Array.isArray(p.rows) ? p.rows : []) as ViewChild[][];
   const keys = (Array.isArray(p.rowKeys) ? p.rowKeys : []) as (string | number)[];
@@ -592,13 +600,19 @@ function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: str
   const estimate = typeof p.estimatedItemHeight === "number" ? p.estimatedItemHeight : 44;
   const bounded = p.height !== undefined || typeof p.grow === "number";
   // A windowed list (VIEW_HOST_FEATURES "listWindows") carries only the rows around what's shown,
-  // from `rowStart` on, of `count`: the rest are placeholders of the estimated height, and the
-  // visible rows go back to the program, which renders the rows around them.
+  // from `rowStart` on, of `count`: the rest are placeholders of the estimated height. When the rows
+  // on screen near the window's edge they go back to the program, which renders the rows around them.
+  // Every surface showing the view draws the same window, so only the surface in front asks (two at
+  // different scroll positions would move it back and forth for ever), one move at a time: the latest
+  // rows go once the window lands.
   const visibleHandler = node.h?.onVisibleRows;
   const start = typeof p.rowStart === "number" ? p.rowStart : 0;
   const count = typeof p.count === "number" ? Math.max(p.count, start + rows.length) : rows.length;
+  const end = start + rows.length;
   const windowed = visibleHandler !== undefined;
-  const lastVisible = useRef<{ first: number; last: number } | null>(null);
+  const shown = useRef<{ first: number; last: number } | null>(null);
+  const asked = useRef<{ at: number; first: number; last: number } | null>(null);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const placeholders = useRef<{ h: number; made: Map<number, ReactNode> }>({ h: -1, made: new Map() });
   if (placeholders.current.h !== estimate + gap) placeholders.current = { h: estimate + gap, made: new Map() };
   const placeholder = (i: number): ReactNode => {
@@ -607,32 +621,71 @@ function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: str
     if (!el) made.set(i, (el = <box key={`~${i}`} w="full" h={estimate + gap} />));
     return el;
   };
-  const report = (visible: { first: number; last: number }) => {
-    lastVisible.current = { first: visible.first, last: visible.last };
-    if (visibleHandler !== undefined) dispatch(visibleHandler, lastVisible.current);
-  };
-  // A new window (or a new run after an edit) that doesn't hold what's on screen asks again.
-  useEffect(() => {
-    const seen = lastVisible.current;
-    if (!windowed || !seen || visibleHandler === undefined) return;
-    if (seen.first < start || seen.last >= start + rows.length) {
-      if (start + rows.length < count || start > 0) dispatch(visibleHandler, seen);
+  const want = () => {
+    const seen = shown.current;
+    if (!front || !seen || visibleHandler === undefined) return;
+    const holds = seen.first >= start && seen.last < end && (start === 0 || seen.first - start >= LIST_MARGIN) && (end >= count || end - 1 - seen.last >= LIST_MARGIN);
+    if (holds) return;
+    const pending = asked.current;
+    const now = Date.now();
+    if (pending && now - pending.at < LIST_RETRY_MS) {
+      retry.current ??= setTimeout(() => {
+        retry.current = null;
+        wantRef.current();
+      }, LIST_RETRY_MS - (now - pending.at));
+      return;
     }
-  }, [windowed, visibleHandler, start, rows.length, count, dispatch]);
-  const row = (r: number) => {
-    const i = start + r;
-    const key = String(keys[r] ?? i);
-    return (
-      <col key={`k${key}`} id={`${id}/r${key}`} w="full" pb={i < count - 1 ? gap : 0}>
-        {p.dividers && i > 0 ? <box h={1} w="full" fill={t.c.border} mb={gap} /> : null}
-        <Children nodes={rows[r]} path={`${path}.r${key}`} />
-      </col>
-    );
+    asked.current = { at: now, first: seen.first, last: seen.last };
+    dispatch(visibleHandler, { first: seen.first, last: seen.last });
+  };
+  const wantRef = useRef(want);
+  wantRef.current = want;
+  const report = (visible: { first: number; last: number }) => {
+    shown.current = { first: visible.first, last: visible.last };
+    wantRef.current();
+  };
+  // A new window that holds the rows asked for answers the move; then (or when this surface comes
+  // to the front, or a new run starts back at the top) check it holds what's on screen now.
+  useEffect(() => {
+    const pending = asked.current;
+    if (pending && pending.first >= start && pending.last < end) asked.current = null;
+    wantRef.current();
+  }, [start, end, count]);
+  useEffect(() => {
+    asked.current = null;
+    wantRef.current();
+  }, [front]);
+  useEffect(
+    () => () => {
+      if (retry.current) clearTimeout(retry.current);
+    },
+    [],
+  );
+  // The last window that held what this surface shows. Where the current window doesn't reach
+  // (another surface in front moved it, or a move is on its way), the surface draws those rows
+  // rather than blank ones until its own come.
+  const kept = useRef<{ start: number; rows: ViewChild[][]; keys: (string | number)[]; count: number } | null>(null);
+  const seen = shown.current;
+  if (!windowed || !seen || (seen.first >= start && seen.last < end) || kept.current?.count !== count) kept.current = { start, rows, keys, count };
+  const row = (i: number, nodes: ViewChild[] | undefined, key: string) => (
+    <col key={`k${key}`} id={`${id}/r${key}`} w="full" pb={i < count - 1 ? gap : 0}>
+      {p.dividers && i > 0 ? <box h={1} w="full" fill={t.c.border} mb={gap} /> : null}
+      <Children nodes={nodes} path={`${path}.r${key}`} />
+    </col>
+  );
+  const old = kept.current.rows === rows ? null : kept.current;
+  const live = old ? new Set(keys.map(String)) : null;
+  const outside = (i: number): ReactNode => {
+    if (old && i >= old.start && i < old.start + old.rows.length) {
+      const key = String(old.keys[i - old.start] ?? i);
+      if (!live!.has(key)) return row(i, old.rows[i - old.start], key);
+    }
+    return placeholder(i);
   };
   const body: ReactNode[] = [];
-  for (let i = 0; i < start; i++) body.push(placeholder(i));
-  for (let r = 0; r < rows.length; r++) body.push(row(r));
-  for (let i = start + rows.length; i < count; i++) body.push(placeholder(i));
+  for (let i = 0; i < start; i++) body.push(outside(i));
+  for (let r = 0; r < rows.length; r++) body.push(row(start + r, rows[r], String(keys[r] ?? start + r)));
+  for (let i = end; i < count; i++) body.push(outside(i));
   const list = (
     <list estimate={estimate} overscan={[6, 10]} growth={false} {...(windowed ? { onVisibleRows: report } : {})}>
       {body}
@@ -651,7 +704,7 @@ export function slotNodes(value: unknown): ViewChild[] | null {
 }
 
 /** The whole view: the tree, scrolled when taller than its room, with the dispatch context. */
-export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number }) {
+export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean }) {
   useEffect(loadIconCatalog, []);
   // The catalog arriving re-renders every node through the context, past their memo.
   const icons = useSyncExternalStore(subscribeCatalog, catalogReady);
@@ -663,9 +716,11 @@ export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight }: { tree: V
   const shown = useMemo(() => centreViewContent(tree), [tree]);
   return (
     <RenderCtx.Provider value={ctx}>
-      <col id={`${scope}-root`} {...sizing} w="full" scrollY {...(onSize ? { onLayout: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
-        {shown === null ? null : <ViewNodeView node={shown} path="" />}
-      </col>
+      <ListFront.Provider value={front}>
+        <col id={`${scope}-root`} {...sizing} w="full" scrollY {...(onSize ? { onLayout: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
+          {shown === null ? null : <ViewNodeView node={shown} path="" />}
+        </col>
+      </ListFront.Provider>
     </RenderCtx.Provider>
   );
 }

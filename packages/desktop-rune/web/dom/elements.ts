@@ -247,12 +247,22 @@ export function List(raw: ListProps) {
       frame = 0;
       const scroller = el.closest(".sy") as HTMLElement | null;
       const view = (scroller ?? document.documentElement).getBoundingClientRect();
+      // Rows stack down the list: find the first one reaching into view, then walk to the last
+      // (a windowed View List has thousands of rows; reading every rect each frame adds up).
       const rows = el.children;
+      let lo = 0;
+      let hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid]!.getBoundingClientRect().bottom > view.top) hi = mid;
+        else lo = mid + 1;
+      }
       let first = -1;
       let lastRow = -1;
-      for (let i = 0; i < rows.length; i++) {
+      for (let i = lo; i < rows.length; i++) {
         const r = rows[i]!.getBoundingClientRect();
-        if (r.bottom > view.top && r.top < view.bottom) {
+        if (r.top >= view.bottom) break;
+        if (r.bottom > view.top) {
           if (first < 0) first = i;
           lastRow = i;
         }

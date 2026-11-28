@@ -3,12 +3,15 @@
 // engine's metrics (commit generation → frame) and the host trace (STELLA_RUNE_TRACE=1, host/services/trace.ts).
 //
 //   bun scripts/perf.ts [--name pf] [--email <test account>] [--n 5] [--only launch,scroll,...] [--out <file.json>] [--keep]
+//                       [--mode production|development]
 //
 // Scenarios: launch (cold launch → first paint → composer mounted → chat rows → composer takes a key),
 // scroll (wheel through the long chat), stream (a real reply streaming while keys are typed), viewers (image,
 // PDF, HTML, markdown: tab tap → item drawn, then tab switches), detach (viewer → own window, live resize),
 // settings (open, search, section switch), idle (CPU and PSS of the whole process tree).
 // Times are ms; "settled" is when the app stopped committing (no commit for 300 ms).
+// The UI runs in production mode (React's production build), as installed Stella does; `--mode development`
+// measures what a dev session runs, which is markedly slower.
 
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -23,6 +26,7 @@ const EMAIL = flag("--email", "agent-rune-chat-mwwqr3b9@test.stella.local")!;
 const N = Number(flag("--n", "5"));
 const ONLY = new Set((flag("--only", "launch,scroll,stream,viewers,detach,settings,idle")!).split(","));
 const OUT = flag("--out", path.join(os.tmpdir(), `rune-perf-${Date.now()}.json`))!;
+const MODE = flag("--mode", "production")!;
 const FIXTURES = flag("--fixtures", path.join(ROOT, "scripts/perf-fixtures"))!;
 const RUN_DIR = `/tmp/sr-${RUN}`;
 
@@ -34,7 +38,7 @@ const median = (v: (number | null)[]) => pct(v.filter((x): x is number => x != n
 
 // ---------------------------------------------------------------- session
 const session = (cmd: string[], env: Record<string, string> = {}) => {
-  const r = spawnSync("bun", [path.join(ROOT, "scripts/session.ts"), ...cmd, "--name", RUN], { cwd: ROOT, encoding: "utf8", env: { ...process.env, STELLA_RUNE_TRACE: "1", ...env } });
+  const r = spawnSync("bun", [path.join(ROOT, "scripts/session.ts"), ...cmd, "--name", RUN], { cwd: ROOT, encoding: "utf8", env: { ...process.env, STELLA_RUNE_TRACE: "1", STELLA_RUNE_UI_MODE: MODE, ...env } });
   if (r.status !== 0) throw new Error(`session ${cmd[0]} failed: ${r.stderr.slice(-800)}`);
   return r.stdout;
 };
@@ -145,7 +149,7 @@ const cpuOver = async (ms: number, during?: () => Promise<unknown>) => {
 const memory = () => { const m = byRole(pss); return { totalPssMB: r1(Object.values(m).reduce((a, b) => a + b, 0)), byRole: Object.fromEntries(Object.entries(m).map(([k, v]) => [k, r1(v)])) }; };
 
 // ---------------------------------------------------------------- scenarios
-const results: Record<string, any> = { at: new Date().toISOString(), run: RUN, n: N, git: spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim(), load: os.loadavg() };
+const results: Record<string, any> = { at: new Date().toISOString(), run: RUN, mode: MODE, n: N, git: spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim(), load: os.loadavg() };
 
 const start = (fresh: boolean) => {
   if (existsSync(path.join(RUN_DIR, "run.json"))) session(["stop"]);

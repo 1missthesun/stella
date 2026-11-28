@@ -2,7 +2,7 @@
 // driver (Documents/driver.txt) and the trace the app records (perf-<label>.json with the
 // engine's per-tick phases, jstrace-<label>.json, marks.json). The app must be installed and
 // signed in, with a long chat (scroll) and Drive files (viewer).
-//   bun scripts/bench-ios.ts --udid <udid> --out <dir> [--runs 3] [--only launch,drawer,...]
+//   bun scripts/bench-ios.ts --udid <udid> --out <dir> [--runs 3] [--only drawer,scroll,typing,tabs,files,resume,idle,stream]
 // Writes <out>/runs.json (every recording) and <out>/summary.json (medians per metric).
 
 import { spawnSync } from "node:child_process";
@@ -42,6 +42,7 @@ const P = {
   gear: [W - 31, 81],
   tab: (i: number) => [W * (0.182 + 0.212 * i), H - 53] as const,
   composer: [W / 2 - 20, H - 117],
+  send: [W - 34, H - 112],
   chatMid: [W / 2, H * 0.45],
   below: [W / 2, H * 0.93],
 };
@@ -240,6 +241,16 @@ async function main() {
       const a = { scenario: "idle", cpuPct: r1(((cpuS(after) - cpuS(before)) / 10) * 100), rssMB: r1(Number(after.trim().split(/\s+/)[1] ?? 0) / 1024) };
       results.push(a);
       console.log(`idle: cpu ${a.cpuPct}% over 10 s, rss ${a.rssMB} MB`);
+    }
+    // A real reply streaming in at the end of the chat (sent from the composer; costs one turn).
+    if (want("stream")) {
+      drv(tap(P.composer));
+      await sleep(1200);
+      drv(`type?text=${encodeURIComponent("Write about 250 words on how tides work, in three short paragraphs.")}`);
+      await sleep(600);
+      await record("stream", async () => { drv(tap(P.send)); await sleep(14000); });
+      drv("blur");
+      await sleep(8000);
     }
   }
   fs.writeFileSync(path.join(out, "runs.json"), JSON.stringify(results, null, 1));

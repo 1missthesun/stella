@@ -21,6 +21,10 @@ import { phoneGlass, rt } from "./rn";
 const HEIGHT = 44;
 const INSET = 7;
 const MARK = HEIGHT - INSET * 2;
+// Each idle drift step is a whole engine frame on the phone, so the always-visible pill mark
+// drifts at 2 steps a second (sub-pixel at this size) instead of the desktop's 8; poses and blinks
+// still run at full frame rate.
+const AMBIENT_FPS = 2;
 const LABEL = rt(15, 600, -0.2);
 
 export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: number }) {
@@ -91,7 +95,7 @@ export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: num
         >
           <GlassSheen radius={HEIGHT / 2} />
           <box key={`pop-${pop}`} w={MARK} h={MARK} center shrink={false} enter={pop > 0 ? { scale: 1.18, dur: 0.38, bounce: 0.35 } : undefined}>
-            <StellaCharacter size={MARK} state={markState} shape={busy ? "star" : "pebble"} eyeColor={tk.c.background} />
+            <StellaCharacter size={MARK} state={markState} shape={busy ? "star" : "pebble"} eyeColor={tk.c.background} ambientFps={AMBIENT_FPS} />
           </box>
           {showLabel ? (
             <box key={label} minW={0} shrink enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>

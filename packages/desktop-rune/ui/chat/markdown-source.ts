@@ -1,6 +1,4 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
+import { parseMarkdown } from "./parse-markdown";
 import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
 import { parseFileLinkTarget } from "@stella/contracts/local-file-links";
 import { parseStellaAppUrl } from "@stella/contracts/workspace-apps";
@@ -27,8 +25,6 @@ type Node = {
 };
 
 type Edit = { start: number; end: number; text: string };
-
-const parser = unified().use(remarkParse).use(remarkGfm);
 
 const SKIP = new Set(["code", "inlineCode", "html", "math", "inlineMath"]);
 
@@ -108,7 +104,7 @@ export function prepareChatMarkdown(text: string, options: { hideHorizontalRules
     }
     for (const child of node.children ?? []) visit(child);
   };
-  visit(parser.parse(text) as Node);
+  visit(parseMarkdown(text) as Node);
   let out = text;
   for (const edit of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
   if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);

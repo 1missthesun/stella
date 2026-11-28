@@ -1,10 +1,6 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
+import { parseMarkdown } from "./parse-markdown";
 
 type Node = { type: string; value?: string; children?: Node[]; spread?: boolean };
-
-const parser = unified().use(remarkParse).use(remarkGfm);
 
 type Piece = { text: string } | { breaks: number };
 
@@ -70,7 +66,7 @@ export function markdownPlainText(source: string): string {
         for (const child of node.children ?? []) walk(child);
     }
   };
-  walk(parser.parse(source) as Node);
+  walk(parseMarkdown(source) as Node);
   let out = "";
   let pending = 0;
   for (const piece of pieces) {

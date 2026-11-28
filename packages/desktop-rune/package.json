@@ -17,9 +17,9 @@
     "react": "^19.3.0",
     "react-reconciler": "0.34.0",
     "scheduler": "^0.28.0",
-    "remark-gfm": "^4.0.1",
-    "remark-parse": "^11.0.0",
-    "unified": "^11.0.5"
+    "mdast-util-from-markdown": "^2.0.3",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",

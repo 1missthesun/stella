@@ -239,7 +239,7 @@ pub extern "C" fn sme_frame(h: *mut Host) -> SmeFrame {
     if let (Some(t0), Some(t_frame), Some(t_sync)) = (t0, t_frame, t_sync) {
         let us = |a: std::time::Instant, b: std::time::Instant| b.saturating_duration_since(a).as_micros().min(u32::MAX as u128) as u32;
         let now = std::time::Instant::now();
-        crate::trace::frame(crate::trace::Tick { total: us(t0, now), stage: us(t0, t_frame), sync: us(t_sync, now), drew: f.drew, phases: f.phases });
+        crate::trace::frame(crate::trace::Tick { total: us(t0, now), stage: us(t0, t_frame), sync: us(t_sync, now), drew: f.drew, animating: f.animating || crate::stage::moving(), phases: f.phases });
     }
     if f.drew {
         crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).forget_pending();

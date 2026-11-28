@@ -88,7 +88,9 @@ function analyze(label: string, perf: any, js: any): Rec {
   const ticks: number[][] = eng?.frames ?? [];
   const drawn = ticks.filter((t) => t[c("drew")] === 1);
   const at = ticks.map((t) => t[c("at")]!);
-  const gaps = at.slice(1).map((v, i) => v - at[i]!);
+  // Only a gap the earlier tick asked to close at once can miss a vsync: after a rest the
+  // display link sleeps until a wake, and that wait is idle time.
+  const gaps = at.slice(1).map((v, i) => v - at[i]!).filter((_, i) => c("cont") < 0 || ticks[i + 1]![c("cont")] === 1);
   const nominal = q(gaps.filter((g) => g < 40), 0.5) || 16.67;
   const budget = nominal;
   const missed = gaps.reduce((n, g) => n + (g > nominal * 1.5 ? Math.round(g / nominal) - 1 : 0), 0);
@@ -102,6 +104,7 @@ function analyze(label: string, perf: any, js: any): Rec {
     label,
     ticks: ticks.length,
     drawn: drawn.length,
+    drawnPerSec: at.length > 1 ? r1(drawn.length / ((at[at.length - 1]! - at[0]!) / 1000)) : null,
     vsyncMs: r1(nominal),
     missedVsyncs: missed,
     worstGapMs: r1(Math.max(0, ...gaps)),
@@ -284,6 +287,7 @@ async function main() {
     else if (s === "idle") summary[s] = { cpuPct: pick(rs, (r) => r.cpuPct), rssMB: pick(rs, (r) => r.rssMB) };
     else summary[s] = {
       frameP50: pick(rs, (r) => r.frameMs.p50), frameP95: pick(rs, (r) => r.frameMs.p95), frameP99: pick(rs, (r) => r.frameMs.p99), frameMax: pick(rs, (r) => r.frameMs.max),
+      cpuPct: pick(rs, (r) => r.cpuPct), drawnPerSec: pick(rs, (r) => r.drawnPerSec),
       missedVsyncs: pick(rs, (r) => r.missedVsyncs), worstGapMs: pick(rs, (r) => r.worstGapMs), overBudget: pick(rs, (r) => r.overBudget),
       updateP95: pick(rs, (r) => r.phases.update.p95), prepareMax: pick(rs, (r) => r.phases.prepare.max), encodeP95: pick(rs, (r) => r.phases.encode.p95),
       viewP95: pick(rs, (r) => r.phases.view.p95), drainP95: pick(rs, (r) => r.phases.drain.p95),

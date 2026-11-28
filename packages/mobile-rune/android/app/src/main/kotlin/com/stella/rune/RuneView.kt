@@ -117,7 +117,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
         onFirstFrame?.invoke()
       }
     }
-    if (animating || recording) {
+    if (animating) {
       scheduled = true
       Choreographer.getInstance().postFrameCallback(this)
     } else if (wakeAfter >= 0) {

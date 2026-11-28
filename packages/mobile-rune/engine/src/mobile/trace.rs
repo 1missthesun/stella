@@ -52,11 +52,13 @@ pub fn view_done(t: Option<Instant>) {
     }
 }
 
-const COLUMNS: [&str; 14] = ["at", "total", "stage", "acquire", "update", "poll", "drain", "view", "prepare", "encode", "submit", "sync", "ops", "drew"];
+/// `cont`: the tick before asked for this one (it was animating), so the gap between them is the
+/// display's; a tick after a rest follows a wake, and its gap is idle time, not a missed frame.
+const COLUMNS: [&str; 15] = ["at", "total", "stage", "acquire", "update", "poll", "drain", "view", "prepare", "encode", "submit", "sync", "ops", "drew", "cont"];
 
 #[derive(Default)]
 struct Rec {
-    frames: Vec<[f64; 14]>,
+    frames: Vec<[f64; 15]>,
     commits: Vec<serde_json::Value>,
 }
 
@@ -64,6 +66,7 @@ static REC: Mutex<Option<Rec>> = Mutex::new(None);
 
 pub fn start() {
     *REC.lock().unwrap_or_else(|e| e.into_inner()) = Some(Rec { frames: Vec::with_capacity(4096), commits: Vec::with_capacity(1024) });
+    ASKED.store(false, Ordering::Relaxed);
     ON.store(true, Ordering::Relaxed);
 }
 
@@ -80,14 +83,19 @@ pub struct Tick {
     pub stage: u32,
     pub sync: u32,
     pub drew: bool,
+    /// It asked for the next tick right away.
+    pub animating: bool,
     pub phases: rune::embed::FramePhases,
 }
+
+static ASKED: AtomicBool = AtomicBool::new(false);
 
 pub fn frame(t: Tick) {
     let at = crate::metrics::epoch_ms();
     let (poll, drain, view, ops) = (POLL_US.with(|c| c.replace(0)), DRAIN_US.with(|c| c.replace(0)), VIEW_US.with(|c| c.replace(0)), OPS.with(|c| c.replace(0)));
     let commits = if t.drew { crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).take_commits(at, 3000.0) } else { Vec::new() };
     let mut guard = REC.lock().unwrap_or_else(|e| e.into_inner());
+    let cont = ASKED.swap(t.animating, Ordering::Relaxed);
     let Some(rec) = guard.as_mut() else { return };
     let p = t.phases;
     rec.frames.push([
@@ -105,6 +113,7 @@ pub fn frame(t: Tick) {
         t.sync as f64,
         ops as f64,
         if t.drew { 1.0 } else { 0.0 },
+        if cont { 1.0 } else { 0.0 },
     ]);
     for (generation, ack, t0, kind, received, applied, ev) in commits {
         let mut v = json!({

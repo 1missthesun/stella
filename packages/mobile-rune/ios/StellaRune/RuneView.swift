@@ -172,7 +172,7 @@ final class RuneView: UIView {
         #endif
       }
     }
-    if !f.animating && !recording && !KeyboardWatch.shared.moving {
+    if !f.animating && !KeyboardWatch.shared.moving {
       l.isPaused = true
       if f.wake_after >= 0 {
         wakeTimer?.invalidate()

@@ -123,7 +123,10 @@ function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPr
   const tokens = useTokens();
   const backdrop = useGlassBackdrop();
   const glass = composerGroupGlass(tokens, true);
-  const solid = chromeGlass(tokens).controls;
+  const chrome = chromeGlass(tokens);
+  const solid = chrome.controls;
+  // Over the phone's plain chat background the bare glass all but vanishes; packages/mobile rings it, lifts it and tints the chevron.
+  const phone = onPhone();
   return (
     <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
       {shown ? (
@@ -137,7 +140,8 @@ function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPr
           radius={SCROLL_BUTTON_SIZE / 2}
           fx={glass}
           fill={glass ? undefined : solid.fill}
-          border={glass ? undefined : solid.border}
+          border={glass ? (phone ? chrome.hairline : undefined) : solid.border}
+          shadow={phone ? [2, 6, tokens.dark ? "#00000059" : "#0000001f"] : undefined}
           onBackdrop={backdrop}
           pressScale={0.95}
           hoverGroup
@@ -148,7 +152,7 @@ function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPr
         >
           <GlassSheen radius={SCROLL_BUTTON_SIZE / 2} />
           <box hoverColor={tokens.c.textStrong}>
-            <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={tokens.c.textWeak} />
+            <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={phone ? tokens.c.primary : tokens.c.textWeak} />
           </box>
         </box>
       ) : null}

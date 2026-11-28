@@ -262,6 +262,7 @@ async function stream() {
   await typer;
   const f = await get("/recstop");
   const tr = await traceRows();
+  const work = await get<{ renderCount?: number; updateCalls?: number; updateChanged?: number; renders?: Record<string, number> }>("/trace?renders=6");
   const ms = newMetrics();
   for (const m of commits(ms)) if (m.event === "input" && m.input_to_frame_ms != null) typing.push(m.input_to_frame_ms);
   const mountAt = (name: string) => { const m = tr.find((r) => r[0] === "mount" && r[1] === name); return m ? (frameOfGen(ms, Number(m[4])) ?? m[2]) - t0 : undefined; };
@@ -273,6 +274,8 @@ async function stream() {
     typingDuringStream: { n: typing.length, p50: r1(pct(typing, 50)), p95: r1(pct(typing, 95)), max: r1(pct(typing, 100)) },
     frames: { fps: r1(f.fps), p95: r1(f.interval_p95_ms), max: r1(f.interval_max_ms), frameCpuP95: r1(f.frame_cpu_p95_ms), frames: f.frames },
     react: traceStats(tr),
+    // Component renders and host prop updates (calls, and how many changed anything) over the reply.
+    work: { renders: work.renderCount, updateCalls: work.updateCalls, updateChanged: work.updateChanged, top: work.renders },
   };
   log("stream", JSON.stringify(results.stream));
 }

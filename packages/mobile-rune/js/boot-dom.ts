@@ -10,6 +10,14 @@ import { installDom } from "../../desktop-rune/host/dom";
 
 const env = __native.env;
 
+// Native preference stores cut a key at a NUL (UserDefaults keeps "a" of "a\u0000b"), and the UI
+// joins key parts with one (the saved owner identity's account key), so keys go to native storage
+// with each NUL as a private-use character no key otherwise contains.
+const NUL = /\u0000/g;
+const NUL_STORED = /\uE000/g;
+const toStored = (key: string) => key.replace(NUL, "\uE000");
+const fromStored = (key: string) => key.replace(NUL_STORED, "\u0000");
+
 /** localStorage over the app's own storage (UserDefaults on iOS), so values survive restarts. */
 function nativeUiState() {
   // A phone follows the system's light and dark mode until the person picks one (the desktop
@@ -20,14 +28,14 @@ function nativeUiState() {
       const out: Record<string, string> = {};
       for (const k of __native.storageKeys()) {
         const v = __native.storageGet(k);
-        if (v !== null) out[k] = v;
+        if (v !== null) out[fromStored(k)] = v;
       }
       return out;
     },
     apply(changes: Record<string, string | null>) {
       for (const [k, v] of Object.entries(changes)) {
-        if (v === null) __native.storageRemove(k);
-        else __native.storageSet(k, v);
+        if (v === null) __native.storageRemove(toStored(k));
+        else __native.storageSet(toStored(k), v);
       }
     },
     clear() { for (const k of __native.storageKeys()) __native.storageRemove(k); },

@@ -223,7 +223,7 @@ export const refreshAuthSession = async (options: RefreshOptions = {}) => {
   }
   const systemApi = window.electronAPI?.system;
   const version = ++refreshVersion;
-  if (!options.silent) {
+  if (!options.silent && !(allowCached && currentSession.data)) {
     setCurrentSession({ snapshot: currentSession.snapshot, isPending: true });
     emit();
   }

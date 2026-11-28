@@ -1,6 +1,7 @@
 // Dev measurements (STELLA_TRACE=1): milestones for the app's marks file (`__stellaTrace.mark`)
 // and, while a perf recording runs (the app calls `__stellaTraceCtl`), every JS task's run time
-// by entry point plus the bridge's render/op/byte counts, written to Documents/jstrace-<label>.json.
+// by entry point plus the bridge's render/op/byte counts, written to Documents/jstrace-<label>.json;
+// the "launch" recording runs from boot to the chat on screen.
 import { stats } from "../../desktop-rune/host/bridge";
 
 const ENTRIES = ["__runeEvent", "__timerFire", "__fetchEvent", "__wsEvent"] as const;
@@ -29,7 +30,10 @@ export function installTrace() {
     };
   }
   g.__stellaTrace = {
-    mark: (name: string) => __native.post(JSON.stringify({ cmd: "trace.mark", name })),
+    mark: (name: string) => {
+      __native.post(JSON.stringify({ cmd: "trace.mark", name }));
+      if (name === "chat.ready" && rec?.label === "launch") g.__stellaTraceCtl("launch", false);
+    },
   };
   g.__stellaTraceCtl = (label: string, on: boolean) => {
     if (on) {
@@ -43,4 +47,5 @@ export function installTrace() {
     const out = { label, durMs: __native.now() - r.t0, busy: r.busy, count: r.count, bridge: delta, tasks: r.tasks };
     __native.writeFile(`${__native.env.documents}/jstrace-${label}.json`, JSON.stringify(out));
   };
+  g.__stellaTraceCtl("launch", true);
 }

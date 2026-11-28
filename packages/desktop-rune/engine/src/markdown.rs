@@ -402,7 +402,7 @@ fn code_frame(n: u32, md: Markdown, v: &Value) -> Markdown {
             actions = actions.group_opacity(0.0, 1.0);
         }
         let floating = match f.actions_at {
-            Some([top, right]) => Some(actions.pin(None, Some(top), Some(right), None).raise()),
+            Some([top, right]) => Some(actions.pin(None, Some(top), Some(right), None).paint_order(1)),
             None => {
                 head = head.child(actions);
                 None
@@ -469,7 +469,7 @@ fn table_frame(n: u32, md: Markdown, v: &Value) -> Markdown {
             actions = actions.group_opacity(0.0, 1.0);
         }
         let [top, right] = f.actions_at.unwrap_or([6.0, 0.0]);
-        rune::col().key(format!("table-{}", t.index)).w_full().hover_group().child(table).child(actions.pin(None, Some(top), Some(right), None).raise())
+        rune::col().key(format!("table-{}", t.index)).w_full().hover_group().child(table).child(actions.pin(None, Some(top), Some(right), None).paint_order(1))
     })
 }
 

@@ -16,7 +16,7 @@ export function chromeGlass(t: Tokens) {
     // Fitted to iOS 26.2 regular glass over a photo: about 5 pt of blur, a strong saturation boost
     // under a dense veil (vivid, not milky), and a narrow rim that bends hard enough to flip the
     // line behind it, as Apple's lip does.
-    const base = { dispersion: 0.008, frost: 0.2, frostSigma: 24, perceptual: true, adapt: 0.22, bevel: 14 };
+    const base = { dispersion: 0.008, frost: 0.2, frostSigma: 17, perceptual: true, adapt: 0.22, bevel: 14 };
     const controlsTint = t.dark ? mix(t.c.overlaySurface, 54, t.c.background) : t.c.overlaySurface;
     const composerTint = t.dark ? mix(t.c.overlaySurface, 88, t.c.background) : t.c.overlaySurface;
     const hairline = t.dark ? t.c.border : alpha(t.c.border, 0.6);
@@ -42,7 +42,7 @@ export function chromeGlass(t: Tokens) {
           dispersion: 0.004,
           magnification: 1.45,
           frost: 0.1,
-          frostSigma: 22,
+          frostSigma: 14,
           saturation: 1.12,
           perceptual: true,
           rim: 1.0,

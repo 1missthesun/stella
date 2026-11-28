@@ -36,7 +36,8 @@ function PlaceTiles({ onPick }: { onPick: () => void }) {
       open: () => sidebarSections.openSectionTab(section),
       ...(section === "email" && emailUnseen > 0 ? { count: emailUnseen } : {}),
     })),
-    { key: "trash", label: "Trash", open: openTrashDisplayTab },
+    // Trash lists what the desktop moved aside; a build without it (the web page) has no tile.
+    ...(window.electronAPI?.display?.listTrash ? [{ key: "trash", label: "Trash", open: openTrashDisplayTab }] : []),
   ];
   return (
     <box id="new-tab-menu-places" w="full" pad={8} columns={4} gap={2} rowGap={2}>

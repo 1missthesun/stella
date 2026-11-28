@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import type { ChatListBinding } from "./use-chat-scroll-management";
 import { buildChatTimelineItems, type ChatTimelineItem } from "@/features/chat/lib/chat-timeline-items";
@@ -213,8 +213,32 @@ const TimelineRow = memo(
     sameItem(a.item, b.item),
 );
 
+/** `next` is `prev` with older rows added in front: a history page arrived. */
+const isOlderPage = (prev: readonly EventRowViewModel[], next: readonly EventRowViewModel[]) => {
+  const offset = next.length - prev.length;
+  if (offset <= 0 || prev.length === 0) return false;
+  for (let index = 0; index < prev.length; index += 1) if (next[offset + index]!.id !== prev[index]!.id) return false;
+  return true;
+};
+
+/**
+ * The rows to draw. A page of older history arrives through a synchronous store, and mounting it at once
+ * (markdown, tables, code for every reply) blocked the host for one long task while scrolling up. Such a
+ * page is drawn from a deferred copy instead: React renders it as a transition, in slices that yield to
+ * input and frames, and commits it whole. Every other change (a new message, a streamed chunk) draws at once.
+ */
+function useShownRows(rows: EventRowViewModel[]) {
+  const deferred = useDeferredValue(rows);
+  const shown = useRef(rows);
+  const next = deferred !== rows && isOlderPage(shown.current, rows) ? shown.current : rows;
+  useEffect(() => {
+    shown.current = next;
+  });
+  return { rows: next, olderPending: next !== rows };
+}
+
 export const ChatTimeline = memo(function ChatTimeline({
-  rows,
+  rows: incomingRows,
   conversationId,
   hasOlderEvents,
   isLoadingOlder,
@@ -232,6 +256,7 @@ export const ChatTimeline = memo(function ChatTimeline({
 }: ChatTimelineProps) {
   const t = useT();
   const tokens = useTokens();
+  const { rows, olderPending } = useShownRows(incomingRows);
   const [replyHandoffController] = useState(createReplyHandoffController);
   const askRecords = useConversationUserAskRecords(conversationId);
   const [indicatorVacated, setIndicatorVacated] = useState(false);
@@ -307,7 +332,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       setFlashItemId(listItems[index]!.id);
       return;
     }
-    if (isLoadingOlder) return;
+    if (isLoadingOlder || olderPending) return;
     const progress = jumpPagesRef.current?.requestId === messageJump.requestId ? jumpPagesRef.current : { requestId: messageJump.requestId, pages: 0 };
     jumpPagesRef.current = progress;
     if (!hasOlderEvents || !onLoadOlder || progress.pages >= MESSAGE_JUMP_MAX_PAGES) {
@@ -318,7 +343,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     }
     progress.pages += 1;
     void onLoadOlder();
-  }, [conversationId, hasOlderEvents, isLoadingOlder, list, listItems, messageJump, onLoadOlder, t, takesMessageJumps]);
+  }, [conversationId, hasOlderEvents, isLoadingOlder, list, listItems, messageJump, olderPending, onLoadOlder, t, takesMessageJumps]);
   useEffect(() => {
     if (!flashItemId) return;
     const timer = setTimeout(() => setFlashItemId(null), MESSAGE_JUMP_FLASH_MS);
@@ -414,7 +439,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     <ReplyHandoffContext.Provider value={replyHandoffController}>
       {viewport(
         <>
-          {isLoadingOlder && hasOlderEvents ? <HistoryStatus /> : null}
+          {(isLoadingOlder && hasOlderEvents) || olderPending ? <HistoryStatus /> : null}
           <list w="full" estimate={estimatedItemSize} growth={MESSAGE_GROWTH}>
             {listItems.map((item) => (
               <TimelineRow

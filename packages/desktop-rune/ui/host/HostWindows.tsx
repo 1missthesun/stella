@@ -3,7 +3,7 @@
 // Chromium pages (in-app browser tabs in a WebContentsView, popups they open) are drawn from their
 // frames where main placed them, and every window draws the message boxes main raises for it.
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { WindowSnapshot } from "../../host/electron/browser-window";
 import { MessageBoxes } from "./MessageBoxes";
 import { MediaWindow } from "./MediaWebView";
@@ -32,14 +32,20 @@ export function HostWindows({ renderApp, skip, chrome }: HostWindowsProps) {
   return (
     <>
       <MediaWindow />
-      {windows.map((w) => (
-        <HostWindow key={w.id} window={w} chrome={w.kind === "app" ? chrome?.(w) : undefined}>
-          {w.browser ? <HostBrowserView contentsId={w.contentsId} w="full" h="full" /> : w.kind === "app" ? renderApp(w) : <HostWebView window={w} />}
-        </HostWindow>
-      ))}
+      {windows.map((w) => <HostWindowEntry key={w.id} window={w} renderApp={renderApp} chrome={chrome} />)}
     </>
   );
 }
+
+/** One of `HostWindows`' windows, rendered again only when its own snapshot changes: resizing one
+ *  window (a new snapshot every step) leaves every other window's tree alone. */
+const HostWindowEntry = memo(function HostWindowEntry({ window: w, renderApp, chrome }: { window: WindowSnapshot } & Pick<HostWindowsProps, "renderApp" | "chrome">) {
+  return (
+    <HostWindow window={w} chrome={w.kind === "app" ? chrome?.(w) : undefined}>
+      {w.browser ? <HostBrowserView contentsId={w.contentsId} w="full" h="full" /> : w.kind === "app" ? renderApp(w) : <HostWebView window={w} />}
+    </HostWindow>
+  );
+});
 
 export function HostWindow({ window: w, chrome, children }: { window: WindowSnapshot; chrome?: WindowChrome; children?: ReactNode }) {
   useEffect(() => {

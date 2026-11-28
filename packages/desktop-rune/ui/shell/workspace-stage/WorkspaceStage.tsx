@@ -50,6 +50,8 @@ const STAGE_TOP = SHELL_TOPBAR_HEIGHT - 1;
 /** `@container file-viewer (min-width: 760px)`, against the viewer's content box (inside its 1px border). */
 const WIDE_VIEWER = 760;
 const NARROW_VIEWER = 460;
+/** Which of the viewer's layouts a width gets: all a viewer's content reads of its width. */
+const widthBand = (width: number): "narrow" | "mid" | "wide" => (width <= NARROW_VIEWER ? "narrow" : width >= WIDE_VIEWER ? "wide" : "mid");
 
 const glyph = (name: string, d: string[]): IconData => ({
   name: `viewer/${name}`,
@@ -209,13 +211,12 @@ const errorText = (err: unknown, fallback: string): string => (err instanceof Er
 
 type Placement = FileViewerMode | "window";
 
-function ViewerHeader({ item, placement, width, onDrag, onDetach, onClose, onDock }: { item: DisplayTab; placement: Placement; width: number; onDrag?: (d: DragEvent) => void; onDetach: (() => void) | null; onClose: () => void; onDock?: () => void }) {
+function ViewerHeader({ item, placement, narrow, onDrag, onDetach, onClose, onDock }: { item: DisplayTab; placement: Placement; narrow: boolean; onDrag?: (d: DragEvent) => void; onDetach: (() => void) | null; onClose: () => void; onDock?: () => void }) {
   const t = useT();
   const tk = useTokens();
   const l = stageLook(tk);
   const stage = placement === "stage";
   const detached = placement === "window";
-  const narrow = width <= NARROW_VIEWER;
   const { detail: meta, actions } = useViewerItem(item.id);
   const drivePath = item.payload?.cloudDrivePath ?? null;
   const path = drivePath ?? payloadPath(item.payload);
@@ -702,7 +703,7 @@ function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: 
         <ViewerHeader
           item={framed}
           placement={mode}
-          width={width}
+          narrow={width <= NARROW_VIEWER}
           onDrag={onHeaderDrag}
           onDetach={detachable ? () => void popOutViewer(framed.id, floatRect) : null}
           onClose={() => fileViewer.close()}
@@ -719,33 +720,42 @@ function DetachedViewerFrame({ name, item, bodies }: { name: string; item: Displ
   const t = useTokens();
   const windows = useHostWindows();
   const snapshot = windows.find((w) => w.frameName === name);
-  const [width, setWidth] = useState(snapshot?.bounds.width ?? 800);
   if (!snapshot) return null;
-  const dock = () => {
-    window.electronAPI?.window?.show?.();
-    flushSync(() => fileViewer.dock(name));
-  };
   return stella.windowPortal(
     <HostWindow window={{ ...snapshot, title: item.title }} chrome={{ titlebar: 40, trafficLights: window.electronAPI?.platform === "darwin" ? [13, 13] : undefined, dark: t.dark }}>
-      <col
-        id="file-viewer-window"
-        role="dialog"
-        label={item.title}
-        w="full"
-        h="full"
-        fill={t.c.background}
-        keys={STEP_CHORDS}
-        onKey={(k) => stepViewer(k.chord, item.id)}
-        onSize={(r) => setWidth(r.w)}
-        onContextMenu={(at) => itemMenu(item.id, at, snapshot.engineId)}
-      >
-        <ViewerHeader item={item} placement="window" width={width} onDetach={null} onClose={() => fileViewer.closeDetached(name)} onDock={dock} />
-        <ViewerMain item={item} bodies={bodies} surface={name} wide={width >= WIDE_VIEWER} idBase="file-viewer-window" />
-      </col>
+      <DetachedViewerBody name={name} item={item} bodies={bodies} engineId={snapshot.engineId} />
     </HostWindow>,
     name,
   );
 }
+
+/** The detached viewer's content. Its window's snapshot changes on every step of a live resize; the
+ *  content reads its width from its own layout, so it renders only when the item or bodies change. */
+const DetachedViewerBody = memo(function DetachedViewerBody({ name, item, bodies, engineId }: { name: string; item: DisplayTab; bodies: PlacedBody[]; engineId: string }) {
+  const t = useTokens();
+  const [band, setBand] = useState(() => widthBand(stella.host?.windows.snapshot().find((w) => w.frameName === name)?.bounds.width ?? 800));
+  const dock = () => {
+    window.electronAPI?.window?.show?.();
+    flushSync(() => fileViewer.dock(name));
+  };
+  return (
+    <col
+      id="file-viewer-window"
+      role="dialog"
+      label={item.title}
+      w="full"
+      h="full"
+      fill={t.c.background}
+      keys={STEP_CHORDS}
+      onKey={(k) => stepViewer(k.chord, item.id)}
+      onSize={(r) => setBand(widthBand(r.w))}
+      onContextMenu={(at) => itemMenu(item.id, at, engineId)}
+    >
+      <ViewerHeader item={item} placement="window" narrow={band === "narrow"} onDetach={null} onClose={() => fileViewer.closeDetached(name)} onDock={dock} />
+      <ViewerMain item={item} bodies={bodies} surface={name} wide={band === "wide"} idBase="file-viewer-window" />
+    </col>
+  );
+});
 
 type PlacedBody = { item: DisplayTab; surface: ViewerSurface; active: boolean };
 

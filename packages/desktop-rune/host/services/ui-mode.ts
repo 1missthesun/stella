@@ -9,7 +9,8 @@ export const uiBuildMode = (): "production" | "development" => {
   return process.env.STELLA_LAUNCHER === "1" ? "production" : "development";
 };
 
-const REACT_MODULES = ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "react-reconciler", "react-reconciler/constants"];
+// The reconciler requires `scheduler` only when a renderer is created, after NODE_ENV is restored: load it here too.
+const REACT_MODULES = ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "react-reconciler", "react-reconciler/constants", "scheduler"];
 
 /** Loads React's packages in the build of the UI mode; runs before anything else requires React. */
 export function pinReactBuild() {

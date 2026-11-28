@@ -14,6 +14,7 @@ const { pinReactBuild } = await import("./services/ui-mode");
 
 bootMark("host-start");
 pinReactBuild();
+void import("../ui/theme/system-font").then((font) => font.prefetchSystemFontFamily());
 // The host and UI bundles' paths are relative to the app folder they run from
 // (scripts/lib/module-paths.mjs): they may have been built in another folder.
 defineAppRoot(path.resolve(import.meta.dir, "../../.."));

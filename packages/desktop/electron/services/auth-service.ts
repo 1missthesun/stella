@@ -439,6 +439,24 @@ export class AuthService {
 
   private invalidateCredentialEpoch() {
     this.credentialEpoch += 1;
+    this.notifyAccountChange();
+  }
+
+  private readonly accountListeners = new Set<() => void>();
+  private accountNotify: ReturnType<typeof setTimeout> | null = null;
+
+  /** `listener` runs (once per burst, after it) when the account, its credentials or the backend may have changed. */
+  onAccountChange(listener: () => void): () => void {
+    this.accountListeners.add(listener);
+    return () => this.accountListeners.delete(listener);
+  }
+
+  private notifyAccountChange() {
+    if (this.accountNotify || this.accountListeners.size === 0) return;
+    this.accountNotify = setTimeout(() => {
+      this.accountNotify = null;
+      for (const listener of [...this.accountListeners]) listener();
+    }, 0);
   }
 
   private getBearerToken(): string {
@@ -787,6 +805,7 @@ export class AuthService {
       return;
     }
     this.hostHasConnectedAccount = hasConnectedAccount;
+    this.notifyAccountChange();
     this.options.runnerTarget
       .getRunner()
       ?.setHasConnectedAccount(hasConnectedAccount);
@@ -1379,12 +1398,14 @@ export class AuthService {
   }
 
   configurePiRuntime(config: { backendUrl: string }) {
+    const backendBefore = this.getBackendUrl();
     this.pendingBackendUrl = readConfiguredBackendUrl(config.backendUrl);
     if (this.pendingBackendUrl) {
       this.setAuthStorageItem(BACKEND_URL_STORAGE_KEY, this.pendingBackendUrl);
     }
     const runner = this.options.runnerTarget.getRunner();
     runner?.setBackendUrl(this.getBackendUrl());
+    if (this.getBackendUrl() !== backendBefore) this.notifyAccountChange();
     this.hydrateSessionStateFromDisk();
     if (this.hostAuthToken) {
       runner?.setAuthToken(this.hostAuthToken);

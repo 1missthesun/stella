@@ -44,6 +44,7 @@ import {
 import { removeWorktree } from "./dir-links.js";
 import { DRAFT_AGENTS_DIR, installCheckoutGuard } from "./checkout-guard.js";
 import { ReleaseChannel } from "./release-channel.js";
+import { watchGitState } from "./git-watch.js";
 import {
   MERGE_WAIT_MS,
   classifyMerge,
@@ -117,6 +118,8 @@ type AppSourceServiceOptions = {
   hasConnectedAccount: () => boolean;
   getBackendUrl: () => string | null;
   getAuthToken: TokenProvider;
+  /** Calls `listener` when the signed-in account, its credentials or the backend may have changed; returns an unsubscribe. */
+  onAccountChange?: (listener: () => void) => () => void;
   log: (event: string, data: Record<string, unknown>) => void;
   /** The fork holds this checkout's HEAD: just pushed there, or found there when the fork is fetched (at launch). */
   onForkCurrent?: (cwd: string) => void | Promise<void>;
@@ -164,7 +167,11 @@ type SourceAccess = {
   upstream: AppSourceRemote;
 };
 
-const STATE_POLL_MS = 10_000;
+/**
+ * Git state is read when git changes (git-watch.ts), on focus and after every action; this slow pass
+ * only catches what a watcher can miss (a filesystem without change events, a watcher that died).
+ */
+const STATE_SAFETY_POLL_MS = 5 * 60_000;
 const AUTO_APPLY_QUIET_MS = 1_500;
 const AUTO_APPLY_RETRY_MS = 500;
 const AUTO_UPDATE_POLL_MS = 5_000;
@@ -346,6 +353,9 @@ export class AppSourceService {
   private upstreamTracked = false;
   private linkedCheckout: boolean | null = null;
   private linkedCheck: Promise<void> | null = null;
+  private gitDirs: { gitDir: string; commonDir: string } | null = null;
+  private stopGitWatch: (() => void) | null = null;
+  private stopAccountWatch: (() => void) | null = null;
   private merge: MergeRecord | null | undefined;
   private offers = new Map<string, Offer>();
   private catchingUp = false;
@@ -399,12 +409,12 @@ export class AppSourceService {
     app.on("browser-window-focus", this.onFocus);
     const poll = setInterval(() => {
       if (this.options.isAnyWindowVisible()) void this.refresh();
-      this.followBackend();
-      void this.followOwner();
-      if (this.syncWanted && steadyNow() >= this.syncNotBefore) void this.syncFork();
-    }, STATE_POLL_MS);
+      this.followAccount();
+      this.retrySync();
+    }, STATE_SAFETY_POLL_MS);
     poll.unref?.();
     this.timers = [poll];
+    this.stopAccountWatch = this.options.onAccountChange?.(() => this.followAccount()) ?? null;
     if (this.options.installed && this.options.launcherPreparesOnRelaunch) {
       const tidy = setTimeout(() => {
         this.queue = this.queue.then(() => this.tidyPackages());
@@ -414,7 +424,10 @@ export class AppSourceService {
     }
     this.syncNotBefore = steadyNow() + LAUNCH_SYNC_DELAY_MS;
     this.wantSync("launch");
-    void this.checkLinkedCheckout().then(() => this.followBackend());
+    void this.checkLinkedCheckout().then(() => {
+      this.followBackend();
+      this.watchGit();
+    });
     void installCheckoutGuard(this.options.stellaAppDir, this.options.log).catch(
       (error: unknown) =>
         this.options.log("app-source.checkout-guard-failed", {
@@ -439,7 +452,32 @@ export class AppSourceService {
     ]).catch(() => null);
     const [gitDir = "", commonDir = ""] = dirs?.code === 0 ? dirs.stdout.trim().split("\n") : [];
     this.linkedCheckout = Boolean(gitDir && commonDir && path.resolve(gitDir) !== path.resolve(commonDir));
+    if (gitDir && commonDir) this.gitDirs = { gitDir, commonDir };
     if (this.linkedCheckout) this.options.log("app-source.linked-worktree", { commonDir });
+  }
+
+  private watchGit() {
+    if (this.disposed || this.stopGitWatch || !this.gitDirs) return;
+    this.stopGitWatch = watchGitState(this.gitDirs.gitDir, this.gitDirs.commonDir, () => this.onGitChanged(), {
+      log: this.options.log,
+    });
+  }
+
+  private onGitChanged() {
+    if (this.disposed) return;
+    // With no window visible nothing shows the state; focusing one reads it again.
+    if (this.options.isAnyWindowVisible()) void this.refresh();
+    // A sync waits while a draft's worktree exists; its removal shows up here.
+    this.retrySync();
+  }
+
+  private followAccount() {
+    this.followBackend();
+    void this.followOwner();
+  }
+
+  private retrySync() {
+    if (this.syncWanted && !this.syncTimer && steadyNow() >= this.syncNotBefore) void this.syncFork();
   }
 
   private backendUrl(): string | null {
@@ -464,6 +502,10 @@ export class AppSourceService {
     this.disposed = true;
     this.preparer.pause();
     app.removeListener("browser-window-focus", this.onFocus);
+    this.stopGitWatch?.();
+    this.stopGitWatch = null;
+    this.stopAccountWatch?.();
+    this.stopAccountWatch = null;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers = [];
     if (this.syncTimer) clearTimeout(this.syncTimer);

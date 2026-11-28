@@ -534,6 +534,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             hasConnectedAccount: () => services.authService.getHostHasConnectedAccount(),
             getBackendUrl: () => services.authService.getBackendUrl(),
             getAuthToken: (request) => services.authService.getBackendToken(request),
+            onAccountChange: (listener) => services.authService.onAccountChange(listener),
             log: (event, data) => getMainLogger()?.process(event, data),
             beforeAction: assertHeadSigned,
             afterApply: signHead,

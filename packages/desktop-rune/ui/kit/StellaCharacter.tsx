@@ -72,9 +72,9 @@ const fakeAnimate = (el: Node, live: Set<Running>) => (frames: Keyframe[], optio
   };
 };
 
-const sampleFrame = (run: Running): Keyframe | null => {
+const sampleFrame = (run: Running, at: number): Keyframe | null => {
   if (run.done) return null;
-  const now = run.pausedAt ?? performance.now();
+  const now = run.pausedAt ?? at;
   const local = now - run.start - run.delay;
   if (local < 0) return run.frames[0] ?? null;
   const iteration = Math.floor(local / run.duration);
@@ -99,8 +99,8 @@ const within = (el: unknown, root: Node) => {
 const pct = (value: string, axis: "x" | "y") => (axis === "x" ? VIEW_X : VIEW_Y) + (parseFloat(value) / 100) * VIEW_SPAN;
 
 /** A layer span's CSS transform (`translateY(%) scale(sx, sy)` about a % origin) in viewBox units. */
-const spanTransform = (span: Node): { transform: string; opacity: number } => {
-  const frame = animations.has(span) ? sampleFrame(animations.get(span)!) : null;
+const spanTransform = (span: Node, at: number): { transform: string; opacity: number } => {
+  const frame = animations.has(span) ? sampleFrame(animations.get(span)!, at) : null;
   const css = String(frame?.transform ?? span.style.getPropertyValue("transform") ?? "");
   const opacity = frame?.opacity !== undefined ? Number(frame.opacity) : 1;
   if (!css || css === "none") return { transform: "", opacity };
@@ -117,13 +117,14 @@ const spanTransform = (span: Node): { transform: string; opacity: number } => {
 
 const escape = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
-const serialize = (el: Node, resolve: (value: string) => string): string => {
+/** The drawing at time `at`, with WAAPI runs sampled then. */
+const serialize = (el: Node, resolve: (value: string) => string, at: number): string => {
   if (el.style.getPropertyValue("display") === "none") return "";
   const raw = el.tagName.toLowerCase();
-  const kids = el.childNodes.map((child) => serialize(child, resolve)).join("");
+  const kids = el.childNodes.map((child) => serialize(child, resolve, at)).join("");
   if (raw === "svg") return kids;
   if (raw === "span") {
-    const { transform, opacity } = spanTransform(el);
+    const { transform, opacity } = spanTransform(el, at);
     if (!transform && opacity === 1) return kids;
     return `<g${transform ? ` transform="${transform}"` : ""}${opacity !== 1 ? ` opacity="${opacity}"` : ""}>${kids}</g>`;
   }
@@ -139,6 +140,32 @@ const serialize = (el: Node, resolve: (value: string) => string): string => {
 // idle drift, which moves less than a device pixel a step, steps a few times a second instead of
 // at the display rate. Blinks, poses and gestures still run at full rate.
 const AMBIENT_FPS = 8;
+
+// A mark this small runs the rig at 30 fps (its `maxFps` default), so its WAAPI runs (the working
+// dots' bounce) are sampled on the same 30 fps grid. A 1.5 s bounce is then the same 45 drawings
+// every cycle: each is sent once, as the tags it changes in the drawing before, and by its key
+// after (`media::keep_drawing`), rather than as ~20 KB of SVG on every display frame.
+const SMALL_MARK = 48;
+const SMALL_STEP_MS = 1000 / 30;
+/** Distinct drawings a small mark names before it starts over with new keys (under the engine's 64). */
+const KEPT_DRAWINGS = 48;
+let drawingSeq = 0;
+
+/** `next` as edits to `prev`'s tags (`[index, text, …]` over `split("<")`), when that is shorter. */
+const tagEdits = (prev: string, next: string): (number | string)[] | null => {
+  const a = prev.split("<");
+  const b = next.split("<");
+  if (a.length !== b.length) return null;
+  const edits: (number | string)[] = [];
+  let bytes = 0;
+  for (let i = 0; i < b.length; i++) {
+    if (a[i] === b[i]) continue;
+    edits.push(i, b[i]!);
+    bytes += b[i]!.length;
+    if (bytes > next.length / 2) return null;
+  }
+  return edits;
+};
 
 /** Whether the app is in the background, where nothing it draws is seen. */
 function useDocumentHidden() {
@@ -198,6 +225,12 @@ export function StellaCharacter({ size, state = "idle", shape = "star", ink = "a
     let last = "";
     let raf = 0;
     const root = mark.el as unknown as Node;
+    const small = size !== null && size <= SMALL_MARK;
+    const born = performance.now();
+    let lastStep = -1;
+    const drawings = new Map<string, number>();
+    let keyedFor: HostElement | null = null;
+    let shown: number | undefined;
     const feed = changeFeed();
     // With the host's change feed, a frame is drawn only after the rig changed its own subtree
     // (the ambient motion steps ~16 times a second) or while a WAAPI run moves, instead of
@@ -212,12 +245,35 @@ export function StellaCharacter({ size, state = "idle", shape = "star", ink = "a
       const keepGoing = !motion.current.paused && (!feed || animating());
       if (keepGoing) raf = requestAnimationFrame(draw);
       if (feed && !dirty && !keepGoing) return;
+      const now = performance.now();
+      const step = small ? Math.floor((now - born) / SMALL_STEP_MS) : -1;
+      if (feed && !dirty && small && step === lastStep) return;
+      lastStep = step;
       dirty = false;
-      const next = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${serialize(root, resolve)}</svg>`;
+      const at = small ? born + step * SMALL_STEP_MS : now;
+      const next = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${serialize(root, resolve, at)}</svg>`;
       if (next === last) return;
+      const prevSvg = last;
       last = next;
-      if (vector.current) vector.current.set({ svg: next });
-      else setSvg(next);
+      const target = vector.current;
+      if (!target) setSvg(next);
+      else if (!small) target.set({ svg: next });
+      else {
+        if (keyedFor !== target) shown = undefined;
+        if (keyedFor !== target || drawings.size >= KEPT_DRAWINGS) {
+          drawings.clear();
+          keyedFor = target;
+        }
+        const key = drawings.get(next);
+        if (key !== undefined) target.set({ svg: undefined, svgKey: key, svgBase: undefined, svgEdits: undefined });
+        else {
+          const edits = shown !== undefined && prevSvg ? tagEdits(prevSvg, next) : null;
+          drawings.set(next, ++drawingSeq);
+          if (edits) target.set({ svg: undefined, svgKey: drawingSeq, svgBase: shown, svgEdits: edits });
+          else target.set({ svg: next, svgKey: drawingSeq, svgBase: undefined, svgEdits: undefined });
+        }
+        shown = key ?? drawingSeq;
+      }
     };
     // Drawn right after the rig's frame (a microtask), so its changes show on the same frame.
     let queued = false;

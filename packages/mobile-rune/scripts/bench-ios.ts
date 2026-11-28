@@ -121,22 +121,34 @@ function analyze(label: string, perf: any, js: any): Rec {
 }
 
 let seq = 0;
+const appPid = () => sh("xcrun", ["simctl", "spawn", udid, "launchctl", "list"]).split("\n").find((l) => l.includes(bundle))?.split(/\s+/)[0];
+/** The app process's CPU time so far, in seconds (`ps` time is [[h:]m:]s.cc). */
+const cpuSeconds = (pid: string | undefined) => {
+  if (!pid) return NaN;
+  const [t] = sh("ps", ["-o", "time=", "-p", pid]).trim().split(/\s+/);
+  return (t ?? "").split(":").map(Number).reduce((a, b) => a * 60 + b, 0);
+};
+
 async function record(name: string, steps: () => Promise<void>): Promise<Rec> {
   const label = `${name}-${++seq}`;
   const d = docs();
   for (const f of [`perf-${label}.json`, `jstrace-${label}.json`]) fs.rmSync(path.join(d, f), { force: true });
   drv(`perf?start=${label}`);
   await sleep(250);
+  const pid = appPid();
+  const cpu0 = cpuSeconds(pid);
+  const t0 = Date.now();
   await steps();
+  const cpuPct = r1(((cpuSeconds(pid) - cpu0) / ((Date.now() - t0) / 1000)) * 100);
   drv(`perf?stop=${label}`);
   const perf = await waitFile(path.join(d, `perf-${label}.json`));
   const js = await waitFile(path.join(d, `jstrace-${label}.json`), 2000);
   fs.mkdirSync(path.join(out, "raw"), { recursive: true });
   if (perf) fs.writeFileSync(path.join(out, "raw", `perf-${label}.json`), JSON.stringify(perf));
   if (js) fs.writeFileSync(path.join(out, "raw", `jstrace-${label}.json`), JSON.stringify(js));
-  const a = { scenario: name, ...analyze(label, perf, js) };
+  const a = { scenario: name, cpuPct, ...analyze(label, perf, js) };
   results.push(a);
-  console.log(`${label}: frame p50 ${(a as any).frameMs.p50} p95 ${(a as any).frameMs.p95} max ${(a as any).frameMs.max} ms, missed ${(a as any).missedVsyncs}, worst gap ${(a as any).worstGapMs} ms`);
+  console.log(`${label}: frame p50 ${(a as any).frameMs.p50} p95 ${(a as any).frameMs.p95} max ${(a as any).frameMs.max} ms, missed ${(a as any).missedVsyncs}, worst gap ${(a as any).worstGapMs} ms, cpu ${cpuPct}%`);
   return a;
 }
 
@@ -239,7 +251,7 @@ async function main() {
       console.log(`resume: foreground → frame ${a.foregroundToFrameMs} ms`);
     }
     if (want("idle")) {
-      const pid = sh("xcrun", ["simctl", "spawn", udid, "launchctl", "list"]).split("\n").find((l) => l.includes(bundle))?.split(/\s+/)[0];
+      const pid = appPid();
       await sleep(2000);
       const before = pid ? sh("ps", ["-o", "time=,rss=", "-p", pid]) : "";
       await sleep(10000);

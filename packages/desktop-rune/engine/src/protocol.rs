@@ -72,20 +72,34 @@ impl Cur<'_> {
     }
 }
 
-fn decode_props(j: &[u8]) -> serde_json::Result<(Props, Option<u64>)> {
-    if !j.windows(6).any(|w| w == b"\"svg\":") {
+fn decode_props(id: u32, j: &[u8]) -> serde_json::Result<(Props, Option<u64>)> {
+    let keyed = j.windows(9).any(|w| w == b"\"svgKey\":");
+    if !keyed && !j.windows(6).any(|w| w == b"\"svg\":") {
         return Ok((serde_json::from_slice(j)?, None));
     }
     let mut v: serde_json::Value = serde_json::from_slice(j)?;
-    let svg = v.as_object_mut().and_then(|o| o.remove("svg"));
+    let mut svg = v.as_object_mut().and_then(|o| o.remove("svg"));
+    let key = v.as_object_mut().and_then(|o| o.remove("svgKey"));
+    let base = v.as_object_mut().and_then(|o| o.remove("svgBase")).and_then(|b| b.as_u64());
+    let edits = v.as_object_mut().and_then(|o| o.remove("svgEdits"));
+    if let Some(k) = key.as_ref().and_then(|k| k.as_u64()) {
+        let svg_text = svg.and_then(|s| s.as_str().map(str::to_owned));
+        let edits = base.zip(edits.as_ref().and_then(|e| e.as_array()));
+        svg = crate::media::keep_drawing(id, k, svg_text, edits).map(serde_json::Value::String);
+    }
     let rest = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         v.to_string().hash(&mut h);
         h.finish()
     };
-    if let (Some(svg), Some(o)) = (svg, v.as_object_mut()) {
-        o.insert("svg".into(), svg);
+    if let Some(o) = v.as_object_mut() {
+        if let Some(svg) = svg {
+            o.insert("svg".into(), svg);
+        }
+        if let Some(key) = key {
+            o.insert("svgKey".into(), key);
+        }
     }
     Ok((serde_json::from_value(v)?, Some(rest)))
 }
@@ -103,7 +117,7 @@ fn decode(frame: &[u8]) -> Vec<Op> {
             2 => {
                 let (Some(id), Some(n)) = (c.u32(), c.u32()) else { break };
                 let Some(j) = c.bytes(n as usize) else { break };
-                let (props, svg_rest) = decode_props(j).unwrap_or_else(|e| {
+                let (props, svg_rest) = decode_props(id, j).unwrap_or_else(|e| {
                     eprintln!("stella-engine: bad props for node {id}: {e}");
                     (Props::default(), None)
                 });

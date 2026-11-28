@@ -755,6 +755,9 @@ pub struct Props {
     pub fit: Option<String>,
     pub tint: Option<C>,
     pub svg: Option<String>,
+    /// `<vector>`: names its `svg`, so a drawing sent before comes back as its key alone
+    /// (`media::keep_drawing`).
+    pub svg_key: Option<u64>,
     pub name: Option<String>,
     pub view: Option<f32>,
     pub view_box: Option<[f32; 2]>,

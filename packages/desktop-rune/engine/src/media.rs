@@ -19,6 +19,8 @@ thread_local! {
     static PARKED: RefCell<Vec<Parked>> = const { RefCell::new(Vec::new()) };
     /// `<vector svg>` rasters by node, with the hash of what they show.
     static RASTERS: RefCell<HashMap<u32, (u64, rune::Pixels)>> = RefCell::new(HashMap::new());
+    /// Small keyed vectors' rasters by drawing, so a pose drawn before shows without a raster.
+    static PICTURES: RefCell<HashMap<u32, Kept<(u32, u32, Arc<Vec<u8>>)>>> = RefCell::new(HashMap::new());
     /// Nodes laid out from an image still decoding (an unsized `<image>`, a markdown picture):
     /// they build again once one lands.
     static SIZING: RefCell<HashMap<u32, Vec<rune::image::Image>>> = RefCell::new(HashMap::new());
@@ -283,6 +285,100 @@ pub fn icon(p: &Props) -> El {
     e
 }
 
+/// The fewest drawings and rasters a keyed `<vector>` keeps: more than its sender reuses keys for
+/// (StellaCharacter's `KEPT_DRAWINGS`), so a key it sends alone is always still here.
+const KEPT_DRAWINGS: usize = 64;
+
+/// Least recently used entries, dropped beyond a count.
+struct Kept<T> {
+    tick: u64,
+    items: HashMap<u64, (u64, T)>,
+}
+
+impl<T: Clone> Kept<T> {
+    fn new() -> Self {
+        Self { tick: 0, items: HashMap::new() }
+    }
+    fn get(&mut self, k: u64) -> Option<T> {
+        self.tick += 1;
+        let t = self.tick;
+        self.items.get_mut(&k).map(|e| {
+            e.0 = t;
+            e.1.clone()
+        })
+    }
+    fn put(&mut self, k: u64, v: T) {
+        self.tick += 1;
+        self.items.insert(k, (self.tick, v));
+        if self.items.len() > KEPT_DRAWINGS
+            && let Some(old) = self.items.iter().min_by_key(|(_, e)| e.0).map(|(k, _)| *k)
+        {
+            self.items.remove(&old);
+        }
+    }
+}
+
+/// Keyed `<vector>` drawings by node (props decode off the frame thread, in send order).
+static DRAWINGS: std::sync::Mutex<Option<HashMap<u32, Kept<Arc<str>>>>> = std::sync::Mutex::new(None);
+
+/// Node `id`'s drawing `key`: `svg` when it came with one, or kept drawing `base` with `edits`
+/// (`[index, text, …]` replacing its `<`-separated tags), kept for the key's next use; else the
+/// one it came with before. An animated drawing cycling through the same poses (Stella's mark
+/// bouncing) then sends each pose once as the few tags it moves, and its key after.
+pub fn keep_drawing(id: u32, key: u64, svg: Option<String>, edits: Option<(u64, &Vec<serde_json::Value>)>) -> Option<String> {
+    let mut d = DRAWINGS.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = d.get_or_insert_with(HashMap::new).entry(id).or_insert_with(Kept::new);
+    let svg = svg.or_else(|| {
+        let (base, edits) = edits?;
+        let Some(base) = kept.get(base) else {
+            eprintln!("stella-engine: vector {id}: drawing {base} isn't kept");
+            return None;
+        };
+        let mut tags: Vec<&str> = base.split('<').collect();
+        for pair in edits.chunks(2) {
+            if let [i, text] = pair
+                && let (Some(i), Some(text)) = (i.as_u64(), text.as_str())
+                && let Some(tag) = tags.get_mut(i as usize)
+            {
+                *tag = text;
+            }
+        }
+        Some(tags.join("<"))
+    });
+    match svg {
+        Some(svg) => {
+            kept.put(key, Arc::from(svg.as_str()));
+            Some(svg)
+        }
+        None => {
+            let svg = kept.get(key).map(|s| s.to_string());
+            if svg.is_none() {
+                eprintln!("stella-engine: vector {id}: drawing {key} isn't kept");
+            }
+            svg
+        }
+    }
+}
+
+/// Rasterizes `svg` into `into`, or, for a small keyed vector, shows the raster of the same
+/// drawing at the same size from before.
+fn raster_kept(n: u32, svg: &str, px: u32, h: u64, keyed: bool, into: &rune::Pixels) {
+    if !keyed {
+        return raster_svg(n, svg, px, into);
+    }
+    if let Some((w, ht, rgba)) = PICTURES.with(|m| m.borrow_mut().get_mut(&n).and_then(|k| k.get(h))) {
+        into.set(w, ht, rgba.as_ref().clone());
+        return;
+    }
+    match rune::image::svg_rgba(svg.as_bytes(), px) {
+        Ok((w, ht, rgba)) => {
+            PICTURES.with(|m| m.borrow_mut().entry(n).or_insert_with(Kept::new).put(h, (w, ht, Arc::new(rgba.clone()))));
+            into.set(w, ht, rgba);
+        }
+        Err(e) => eprintln!("stella-engine: vector {n}: {}", e.0),
+    }
+}
+
 /// `<vector svg>`: a whole SVG document rasterized into the node's own pixels on each change
 /// (gradients, clip paths, transforms), replaced in place.
 fn vector_raster_key(svg: &str, p: &Props) -> (u32, u64) {
@@ -317,7 +413,7 @@ pub fn repaint_vector(n: u32, p: &Props) -> bool {
         if entry.0 != h {
             entry.0 = h;
             if px <= INLINE_RASTER_PX {
-                raster_svg(n, svg, px, &entry.1);
+                raster_kept(n, svg, px, h, p.svg_key.is_some(), &entry.1);
             } else {
                 raster_later(n, svg.to_owned(), px, entry.1.clone());
             }
@@ -336,8 +432,8 @@ fn vector_svg(n: u32, svg: &str, p: &Props) -> El {
             entry.0 = h;
             // The first picture draws with the node; a change (an animated drawing's next pose)
             // rasterizes off the frame thread and lands on a later frame.
-            if first {
-                raster_svg(n, svg, px, &entry.1);
+            if first || (p.svg_key.is_some() && px <= INLINE_RASTER_PX) {
+                raster_kept(n, svg, px, h, p.svg_key.is_some(), &entry.1);
             } else {
                 raster_later(n, svg.to_owned(), px, entry.1.clone());
             }
@@ -484,6 +580,10 @@ pub fn forget(n: u32) {
         });
     }
     RASTERS.with(|m| m.borrow_mut().remove(&n));
+    PICTURES.with(|m| m.borrow_mut().remove(&n));
+    if let Some(d) = DRAWINGS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        d.remove(&n);
+    }
     SIZING.with(|m| m.borrow_mut().remove(&n));
 }
 

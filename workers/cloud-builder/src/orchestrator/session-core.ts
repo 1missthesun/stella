@@ -258,7 +258,9 @@ export abstract class OrchestratorSessionCore extends DurableObject<Env> {
         restoreMs: Math.round(performance.now() - restoreStartedAt),
         totalMs: Math.round(performance.now() - wakeStartedAt),
       };
-      log("info", "conversation_wake_timing", this.wakeTiming);
+      if (this.wakeTiming.totalMs >= 100) {
+        log("info", "conversation_wake_timing", this.wakeTiming);
+      }
     });
     this.readerReady = wake;
     // Not awaited inside blockConcurrencyWhile: OwnerGate calls back into this object while it registers.

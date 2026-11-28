@@ -53,7 +53,7 @@
     },
     "traces": {
       "enabled": true,
-      "head_sampling_rate": 0.01,
+      "head_sampling_rate": 0.002,
     },
   },
   "vars": {
@@ -321,7 +321,7 @@
       },
       "traces": {
         "enabled": true,
-        "head_sampling_rate": 0.05,
+        "head_sampling_rate": 0.01,
         "persist": true,
       },
     },
@@ -672,7 +672,7 @@
         },
         "traces": {
           "enabled": true,
-          "head_sampling_rate": 0.01,
+          "head_sampling_rate": 0.002,
         },
       },
       "vars": {

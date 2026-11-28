@@ -241,7 +241,7 @@ const logCallerAuthenticated = (
   credential: "ticket" | "legacy_token" | "bearer",
   ms: number,
 ): void => {
-  if (!socket && ms < SLOW_CALLER_AUTH_MS) return;
+  if (ms < SLOW_CALLER_AUTH_MS) return;
   log("info", "conversation_caller_authenticated", { requestId, socket, credential, ms });
 };
 
@@ -908,6 +908,25 @@ const APP_SLUG = "[a-z][a-z0-9-]{0,31}";
 const BROKER_SESSION_ID = "(?:[A-Za-z0-9._~-]|%3[Aa]){1,160}";
 const { tinyControl } = CLOUD_BUILDER_BODY_LIMITS;
 
+const SLOW_REQUEST_LOG_MS = 1_000;
+const ROUTINE_REQUEST_SAMPLE_RATE = 0.02;
+
+const isRoutineRequestLogPath = (path: string): boolean =>
+  path === "/api/rpc/agentLogs.append" ||
+  path === "/api/rpc/claudeSessions.append" ||
+  path === "/api/rpc/owner.identity" ||
+  path === "/api/rpc/drive.list" ||
+  path === "/api/rpc/drive.fileUrl" ||
+  path === "/api/rpc/memory.files.list" ||
+  path === "/api/rpc/computerThreads.running" ||
+  path === "/owners/me/apps" ||
+  path === "/api/socket-ticket" ||
+  path === "/api/auth/token" ||
+  path === "/api/auth/get-session" ||
+  path === "/api/user-asks" ||
+  path.endsWith("/history/query") ||
+  path.endsWith("/pi-brain");
+
 const app = new Hono<RouterEnv>();
 
 app.use(async (c, next) => {
@@ -917,17 +936,27 @@ app.use(async (c, next) => {
   try {
     await next();
   } finally {
-    log(c.res.status >= 500 ? "error" : "info", "request", {
-      requestId,
-      method: c.req.method,
-      path: c.req.path.startsWith("/workspace-apps/")
-        ? "/workspace-apps/[session]"
-        : c.req.path.startsWith("/drive-pages/")
-          ? "/drive-pages/[session]"
-          : new URL(c.req.url).pathname,
-      status: c.res.status,
-      ms: Date.now() - startedAt,
-    });
+    const ms = Date.now() - startedAt;
+    const status = c.res.status;
+    const path = c.req.path.startsWith("/workspace-apps/")
+      ? "/workspace-apps/[session]"
+      : c.req.path.startsWith("/drive-pages/")
+        ? "/drive-pages/[session]"
+        : new URL(c.req.url).pathname;
+    if (
+      status >= 400 ||
+      ms >= SLOW_REQUEST_LOG_MS ||
+      !isRoutineRequestLogPath(path) ||
+      Math.random() < ROUTINE_REQUEST_SAMPLE_RATE
+    ) {
+      log(status >= 500 ? "error" : "info", "request", {
+        requestId,
+        method: c.req.method,
+        path,
+        status,
+        ms,
+      });
+    }
   }
 });
 
@@ -1323,14 +1352,17 @@ const localTurn = (operation: "begin" | "finish" | "tool", maxBytes: number) => 
       `/local-turns/${operation}`,
       auth.caller,
     );
-    log("info", "conversation_local_turn_request_timing", {
-      requestId: c.var.requestId,
-      operation,
-      status: response.status,
-      authMs,
-      durableObjectMs: Math.round(performance.now() - forwardStartedAt),
-      totalMs: Math.round(performance.now() - timingStartedAt),
-    });
+    const totalMs = Math.round(performance.now() - timingStartedAt);
+    if (response.status >= 400 || totalMs >= 500) {
+      log(response.status >= 500 ? "error" : "info", "conversation_local_turn_request_timing", {
+        requestId: c.var.requestId,
+        operation,
+        status: response.status,
+        authMs,
+        durableObjectMs: Math.round(performance.now() - forwardStartedAt),
+        totalMs,
+      });
+    }
     return response;
   });
 };

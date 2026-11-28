@@ -318,8 +318,12 @@ impl Tree {
             }
             Op::Remove { parent, child } if parent != 0 && !self.closing.contains_key(&child) && self.nodes.get(&child).is_some_and(|n| crate::fx::morphs(&n.props)) => {
                 self.live_moved = true;
-                for c in self.nodes.get_mut(&child).map(|n| std::mem::take(&mut n.children)).unwrap_or_default() {
-                    self.destroy(c);
+                // A menu going back into its button keeps its rows, which ride inside the shrinking
+                // glass (`fx::move_content`); other closing glass lets its content go at once.
+                if crate::fx::unified_trigger(self, child).is_none() {
+                    for c in self.nodes.get_mut(&child).map(|n| std::mem::take(&mut n.children)).unwrap_or_default() {
+                        self.destroy(c);
+                    }
                 }
                 self.closing.insert(child, std::time::Instant::now());
                 self.touch(child);

@@ -672,6 +672,39 @@ thread_local! {
     static LENS_SYNC: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Live transforms of unified morphs' content, by element node.
     static CONTENT: std::cell::RefCell<HashMap<u32, std::rc::Rc<ContentLive>>> = std::cell::RefCell::new(HashMap::new());
+    /// The blob each unified morph's content is clipped to, by menu node.
+    static CLIPS: std::cell::RefCell<HashMap<u32, std::rc::Rc<ClipLive>>> = std::cell::RefCell::new(HashMap::new());
+    /// Unified morphs settled open: their content lies as laid out, unclipped.
+    static SETTLED: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
+}
+
+/// The box a unified morph's content rides in (`view::children`), drawn as the blob: its rect
+/// (in the menu's points) and corner radius set every frame by `move_content`, so it clips the
+/// rows to exactly the glass's shape on every frame of the morph, both ways.
+pub struct ClipLive {
+    rect: rune::Live<[f32; 4]>,
+    radius: rune::Live<f32>,
+}
+
+fn clip_live(node: u32) -> std::rc::Rc<ClipLive> {
+    CLIPS.with(|c| c.borrow_mut().entry(node).or_insert_with(|| std::rc::Rc::new(ClipLive { rect: rune::Live::new([0.0; 4]), radius: rune::Live::new(0.0) })).clone())
+}
+
+/// Whether the unified morph `node` has settled open (its content no longer rides).
+pub fn ride_settled(node: u32) -> bool {
+    SETTLED.with(|s| s.borrow().contains(&node))
+}
+
+/// Makes `w`, the box holding unified morph `node`'s content, follow its blob while `clipped`
+/// (the morph moving), clipped to it with the glass's continuous corners.
+pub fn ride_clip(w: El, node: u32, radius: f32, clipped: bool) -> El {
+    let w = w.key(format!("ride-clip-{node}"));
+    if !clipped {
+        return w;
+    }
+    let c = clip_live(node);
+    let r = radius.max(1.0);
+    w.radius(r).continuous_corners().clip_rounded(r).live_rect(&c.rect).live_radius(&c.radius)
 }
 
 /// How the content of a unified morph (a menu's rows) is drawn while the glass morphs: `Comp` sets it every frame so the content rides inside the blob,
@@ -739,11 +772,27 @@ pub fn ride(e: El, node: u32) -> El {
 /// until it's nearly grown and faded in over its first 60 ms, as UIKit's menus are.
 fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[Ride]) {
     let mut live: HashSet<u32> = HashSet::new();
+    let mut clips: HashSet<u32> = HashSet::new();
     for r in rides {
-        if r.closing {
-            continue;
-        }
         let Some(n) = eng.tree.get(r.node) else { continue };
+        let Some(([ex, ey, ew, eh], _)) = rt.presented(&crate::view::rune_key(r.node, &n.props)) else { continue };
+        clips.insert(r.node);
+        let clip = clip_live(r.node);
+        // Where the box the rows ride in was drawn last frame (it carries them), and where it goes.
+        let drawn = rt.presented(&format!("ride-clip-{}", r.node)).map_or([ex, ey], |([x, y, _, _], _)| [x, y]);
+        let shift = match &r.next {
+            Some(pose) => {
+                let s = pose.shape;
+                clip.rect.set([s.rect.x - ex, s.rect.y - ey, s.rect.w, s.rect.h]);
+                clip.radius.set(s.radius);
+                [s.rect.x - ex, s.rect.y - ey]
+            }
+            None => {
+                clip.rect.set([0.0, 0.0, ew, eh]);
+                clip.radius.set(n.props.radius.unwrap_or(0.0));
+                [0.0; 2]
+            }
+        };
         let (tc, [tw, th]) = (centre(r.to), [r.to.rect.w.max(1.0), r.to.rect.h.max(1.0)]);
         for &c in &n.children {
             let Some(child) = eng.tree.get(c) else { continue };
@@ -754,25 +803,37 @@ fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[R
                 l.home.set(None);
                 continue;
             };
+            // Where the row lies as laid out (its box at the menu's own place, nothing applied).
             let home = match l.home.get() {
                 Some(h) => h,
                 None => {
                     let Some(([x, y, w, h], _)) = rt.presented(&crate::view::rune_key(c, &child.props)) else { continue };
                     let a = l.applied.get();
-                    let h = [x + w * 0.5 - a[0], y + h * 0.5 - a[1]];
+                    let h = [x + w * 0.5 - a[0] - (drawn[0] - ex), y + h * 0.5 - a[1] - (drawn[1] - ey)];
                     l.home.set(Some(h));
                     h
                 }
             };
             let bc = centre(pose.shape);
-            // The rows fit the blob; the glass over them (`CONTENT_LENS`) magnifies them optically.
+            // The rows fit the blob, going back as they came, centred in it; the glass over them
+            // (`CONTENT_LENS`) magnifies them optically while it grows.
             let k = (pose.shape.rect.w / tw).min(pose.shape.rect.h / th).clamp(0.05, 1.4);
-            let offset = [bc[0] - tc[0] + (k - 1.0) * (home[0] - tc[0]), bc[1] - tc[1] + (k - 1.0) * (home[1] - tc[1])];
-            let blur = RIDE_BLUR * (1.0 - smoothstep(0.09, 0.17, pose.tau));
-            let opacity = smoothstep(0.0, 0.06, pose.tau);
+            let offset = [
+                bc[0] - tc[0] + (k - 1.0) * (home[0] - tc[0]) - shift[0],
+                bc[1] - tc[1] + (k - 1.0) * (home[1] - tc[1]) - shift[1],
+            ];
+            let (blur, opacity) = if r.closing {
+                // As UIKit's, they dim at once and linger faint and blurred inside the shrinking
+                // glass for about 70 ms more.
+                let t = pose.tau;
+                (RIDE_BLUR * smoothstep(0.02, 0.07, t), 0.5 * (1.0 - smoothstep(0.0, 0.017, t)) + 0.5 * (1.0 - smoothstep(0.03, 0.1, t)))
+            } else {
+                (RIDE_BLUR * (1.0 - smoothstep(0.09, 0.17, pose.tau)), smoothstep(0.0, 0.06, pose.tau))
+            };
             l.set(k, offset, blur, opacity);
         }
     }
+    CLIPS.with(|m| m.borrow_mut().retain(|n, _| clips.contains(n)));
     CONTENT.with(|m| {
         m.borrow_mut().retain(|n, l| {
             let keep = live.contains(n);
@@ -794,15 +855,15 @@ pub fn take_lens_sync() -> Vec<u32> {
 /// the rows swim up big through the drop (about 1.6x in the middle, curling at the rim) while it
 /// grows, and settle to their own size as it lands.
 fn content_bulge(tau: f32) -> f32 {
-    0.38 * (1.0 - smoothstep(0.16, 0.23, tau))
+    0.38 * (1.0 - smoothstep(0.185, 0.23, tau))
 }
 
 /// A pass-through lens that only magnifies what is under it, by `bulge`.
 fn content_lens(bulge: f32) -> LensParams {
     LensParams {
         // The rows curl round the drop's rim (refracted by its bevel) while it bulges.
-        bevel: 18.0,
-        depth: 24.0 * (bulge / 0.38).min(1.0),
+        bevel: 22.0,
+        depth: 44.0 * (bulge / 0.38).min(1.0),
         dispersion: 0.0,
         magnification: 1.0,
         frost: 0.0,
@@ -1501,6 +1562,17 @@ impl Compositor<Win> for Comp {
                 layers[mi].opacity = 0.0;
             }
         }
+        // Menus whose content stops riding (settled open) or starts again (closing) lay it out
+        // afresh: unclipped at rest, in the blob while it moves.
+        let want_settled: HashSet<u32> = rides.iter().filter(|r| !r.closing && r.next.is_none()).map(|r| r.node).collect();
+        SETTLED.with(|l| {
+            let mut l = l.borrow_mut();
+            if *l != want_settled {
+                LENS_SYNC.with(|s| s.borrow_mut().extend(l.symmetric_difference(&want_settled).copied()));
+                *l = want_settled;
+                moving = true;
+            }
+        });
         let want_lensed: HashSet<u32> = lensing.keys().copied().collect();
         LENSED.with(|l| {
             let mut l = l.borrow_mut();

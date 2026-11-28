@@ -44,12 +44,25 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
     let grow_from = morph.map(|_| source_origin(&n.props));
     let absorbed = eng.tree.morph_absorbed.contains(&id);
     let releasing = !absorbed && eng.tree.morph_releasing.contains_key(&id);
-    // A menu morphing out of its button (one glass, `fx::unified_trigger`): its content rides in
-    // the blob, moved every frame by `fx::Comp`.
-    let rides = morph.is_some() && !kin_morph && !eng.tree.closing.contains_key(&id) && crate::fx::unified_trigger(&eng.tree, id).is_some();
+    // A menu morphing out of its button and back (one glass, `fx::unified_trigger`): its content
+    // rides in the blob, moved every frame by `fx::Comp`, inside a box clipped to the blob.
+    let rides = morph.is_some() && !kin_morph && crate::fx::unified_trigger(&eng.tree, id).is_some();
+    let mut inner = rides.then(|| {
+        let w = match n.kind {
+            Kind::Row => row(),
+            Kind::Col | Kind::Window => col(),
+            _ => el(),
+        };
+        let clipped = eng.tree.closing.contains_key(&id) || !crate::fx::ride_settled(id);
+        crate::fx::ride_clip(style::apply(w, &inner_layout(&n.props)), id, n.props.radius.unwrap_or(0.0), clipped)
+    });
     for (i, c) in n.children.iter().enumerate() {
         let Some(child) = eng.tree.get(*c) else {
-            e = e.child(build(s, eng, *c));
+            let ce = build(s, eng, *c);
+            match inner.take() {
+                Some(w) => inner = Some(w.child(ce)),
+                None => e = e.child(ce),
+            }
             continue;
         };
         if child.props.lifted() {
@@ -81,9 +94,48 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
                 ce = ce.motion(rune::Spring::new(0.105, 0.0));
             }
         }
-        e = e.child(ce);
+        match inner.take() {
+            Some(w) => inner = Some(w.child(ce)),
+            None => e = e.child(ce),
+        }
     }
-    e
+    match inner {
+        Some(w) => e.child(w),
+        None => e,
+    }
+}
+
+/// Whether `id` is a menu morphing out of its button and back (`fx::unified_trigger`), whose
+/// content rides in a box of its own (`children`).
+fn rides(eng: &Engine, id: u32, p: &Props) -> bool {
+    crate::fx::morph_spring(p).is_some() && !crate::fx::is_kin_morph(eng, p) && crate::fx::unified_trigger(&eng.tree, id).is_some()
+}
+
+/// How a riding menu lays out its content: the box the content rides in takes it over.
+fn inner_layout(p: &Props) -> Props {
+    Props {
+        pad: p.pad,
+        px: p.px,
+        py: p.py,
+        pt: p.pt,
+        pr: p.pr,
+        pb: p.pb,
+        pl: p.pl,
+        gap: p.gap,
+        row_gap: p.row_gap,
+        align: p.align.clone(),
+        justify: p.justify.clone(),
+        center: p.center,
+        wrap: p.wrap,
+        columns: p.columns,
+        dir: p.dir.clone(),
+        ..Props::default()
+    }
+}
+
+/// A riding menu itself, its content's layout left to the box inside (`inner_layout`).
+fn outer_layout(p: &Props) -> Props {
+    Props { pad: None, px: None, py: None, pt: None, pr: None, pb: None, pl: None, gap: None, row_gap: None, align: None, justify: None, center: false, wrap: false, columns: None, ..crate::fx::without_chrome(p) }
 }
 
 /// Builds an element CSS would paint over a webview (a positioned later sibling of the
@@ -168,10 +220,6 @@ pub fn reveal_chrome(e: El, spring: rune::Spring) -> El {
 /// How fast a closing `morphFrom` glass's content goes, ahead of the glass shrinking back.
 const CONTENT_OUT: rune::Spring = rune::Spring::new(0.045, 0.0);
 
-/// How fast a menu going back into its button loses its rows: as UIKit's, they dim at once and
-/// linger faint and blurred inside the shrinking glass for about 70 ms more.
-const UNIFIED_OUT: rune::Spring = rune::Spring::new(0.13, 0.0);
-
 /// A closing `morphFrom` element (`Tree::closing`): its glass morphing back, nothing to press,
 /// focus or dismiss.
 fn closing_props(id: u32, p: &crate::props::Props) -> crate::props::Props {
@@ -233,7 +281,13 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     }
     let e = build_kind(s, eng, id, n, p);
     OVER.set(over);
-    let e = if !closing && crate::fx::morphs(p) { style::apply(e, &crate::fx::without_chrome(p)) } else { style::apply(e, p) };
+    let e = if rides(eng, id, p) {
+        style::apply(e, &outer_layout(p))
+    } else if !closing && crate::fx::morphs(p) {
+        style::apply(e, &crate::fx::without_chrome(p))
+    } else {
+        style::apply(e, p)
+    };
     let mut e = handlers(e, id, p, false);
     #[cfg(feature = "webview")]
     if eng.tree.clippers.contains(&id) {
@@ -245,18 +299,12 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
         e = e.transition(rune::Transition::none());
     }
     if closing {
-        // A menu going back into its button: its rows blur out as they shrink toward it, gone
-        // in about 100 ms (UIKit's); other closing glass just fades its content.
-        let out = if crate::fx::unified_trigger(&eng.tree, id).is_some() {
-            let (from, _) = source_origin(p);
-            rune::Transition::opacity()
-                .combined(rune::Transition::blur(6.0))
-                .combined(rune::Transition::scale_anchor(0.7, rune::Vec2::new(from[0], from[1])).allow_small_scale())
-                .springs(rune::SpringPair::new(UNIFIED_OUT, UNIFIED_OUT))
-        } else {
-            rune::Transition::opacity().springs(rune::SpringPair::new(CONTENT_OUT, CONTENT_OUT))
-        };
-        e = e.transition(rune::Transition::none()).child_exit(out);
+        // A menu going back into its button keeps its rows riding in the shrinking glass
+        // (`fx::move_content`); other closing glass just fades its content.
+        e = e.transition(rune::Transition::none());
+        if crate::fx::unified_trigger(&eng.tree, id).is_none() {
+            e = e.child_exit(rune::Transition::opacity().springs(rune::SpringPair::new(CONTENT_OUT, CONTENT_OUT)));
+        }
     }
     e.key(rune_key(id, p))
 }

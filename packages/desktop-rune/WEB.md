@@ -7,7 +7,7 @@ env) is desktop-ui's. desktop-ui's own web build (`packages/desktop/scripts/buil
 is what stella.sh served before; it stays for per-user renderers of checkouts from before Rune.
 
 ```
-VITE_STELLA_BACKEND_URL=<backend> bun packages/desktop-rune/web/build.ts [--out DIR] [--script-src SRC]... [--no-minify]
+VITE_STELLA_BACKEND_URL=<backend> bun packages/desktop-rune/web/build.ts [--out DIR] [--script-src SRC]... [--no-minify] [--metafile FILE]
 ```
 
 The default `--out` is `packages/website/public/chat-app`, where the website's `build:chat`
@@ -26,9 +26,9 @@ largest today is the Views WebAssembly at 9.2 MiB.
 | `web/dom/host.ts` | Props every element shares: layout and paint (`style.ts`), enter/exit/layout motion, scroll (pinning, edge fades, `onAtBottom`), anchored and modal top-layer content, press/hover/focus/keys/focus groups, drag, file drop, tooltips, `ref.set(patch)`. |
 | `web/engine.ts` | `stella.engine`: scroll, focus, input selection, clipboard, file dialogs (a file input; picked files get virtual paths), downloads for saved files, notifications, popup menus (`dom/menu.ts`), fonts, page background, media and webview commands. |
 | `web/globals.ts`, `web/shims/` | `process`, `Buffer`, a small `Bun` and `node:` stand-ins for the modules `ui/` reaches through shared code. |
-| `web/replace/` | Stands in for a `packages/desktop-rune/<path>` module on the web: system fonts, font files, the backdrop (a canvas painted once per theme and stretched by the compositor, or CSS radial gradients on low-power devices, as desktop-ui's `ShiftingGradient`), the static home's look writer and `StellaCharacter` (desktop-ui's DOM rig, not the engine's SVG frames). |
+| `web/replace/` | Stands in for a `packages/desktop-rune/<path>` module on the web: system fonts, font files, the backdrop (a canvas painted once per theme and stretched by the compositor, or CSS radial gradients on low-power devices, as desktop-ui's `ShiftingGradient`), the static home's look writer, `StellaCharacter` (desktop-ui's DOM rig, not the engine's SVG frames), and empty stand-ins that keep what the page can never show out of its bundle: `ui/app/AuxWindow.tsx` (the page is the only window: no voice, Show Stella, region capture or companion surfaces) and `ui/replace/features/app-source/AppSourceNotifications.tsx` (Stella's own source updates need `electronAPI.appSource`). |
 | `web/static-home/` | The pre-rendered home: `shell.html` (markup, CSS and an inline script injected before `#root`), `palette.ts` (the look it paints, saved by the app in localStorage for the next load) and `adopt.ts` (hands the draft, selection and focus to the app's composer once it is stable, then fades out). |
-| `web/build.ts` | `Bun.build` of `web/entry.ts` with `host/vite-compat.ts`, then desktop-ui's `index.html` with the static home, the built entry (preloaded, run after the static home's first frame), fonts stylesheet, preconnect and CSP sources (including the inline scripts' hashes), `canvas-host.html` and `public/`. `--no-static-home` leaves the home out. |
+| `web/build.ts` | `Bun.build` of `web/entry.ts` with `host/vite-compat.ts` (`appPaths: false`, so a module's `import.meta.url` is its chunk's URL, which the View worker and WebAssembly resolve against), then desktop-ui's `index.html` with the static home, the theme bootstrap inlined, a `modulepreload` for every chunk of the boot graph (read from Bun's metafile: the entry, `ui/App` and what they import, so the browser fetches them at once rather than three levels deep), the built entry (run after the static home's first frame), fonts stylesheet, preconnect and CSP sources (including the inline scripts' hashes), `canvas-host.html` and `public/`. `--no-static-home` leaves the home out; `--metafile FILE` writes the metafile for size analysis. |
 
 Stella Views (`web/views/`) cost nothing until a conversation carries a view or a surface opens
 one: `stella.views` is a small stand-in, and the host, the TSX compiler, the view worker and the
@@ -37,32 +37,43 @@ WebAssembly load on first use.
 Behaviour that only the web has comes from the same desktop-ui modules the web build uses
 today, because `ui/` imports them: `VITE_STELLA_WEB_BUILD=1` capabilities (cloud execution, no
 local runtime), `#ott` sign-in handoff (`global/auth/services/auth-session.ts`),
-`web-renderer-switch` (per-user renderers), the theme bootstrap (`public/stella-boot.js`, run
-by index.html before the app). What the web can't do degrades as desktop-ui's web build does:
+`web-renderer-switch` (per-user renderers), the theme bootstrap (`public/stella-boot.js`, inlined
+in index.html before the app). What the web can't do degrades as desktop-ui's web build does:
 other windows render nothing, native menus are DOM menus, tray and window commands are no-ops.
 
 ## Measured against desktop-ui's web build
 
 `packages/website/scripts/perf-chat.mjs --variants old=…,new=… --runs 9` (4× CPU, fast 4G,
-ABBA), both built with their static home, medians (2026-11-27, master e2ea10e7e, omarchy):
+ABBA, a fresh test account), both built with their static home, medians (2026-11-28, omarchy):
 
 | | desktop-ui | Rune |
 |---|---|---|
-| Cold: first typeable composer (the static home) | 1208 ms | 668 ms |
-| Cold: the app's composer typeable | 2259 ms | 2681 ms |
-| Warm: first typeable composer | 464 ms | 408 ms |
-| Warm: the app's composer typeable | 687 ms | 859 ms |
+| Cold: first typeable composer (the static home) | 1200 ms | 484 ms |
+| Cold: the app's composer typeable | 2167 ms | 1587 ms |
+| Warm: first typeable composer | 448 ms | 212 ms |
+| Warm: the app's composer typeable | 676 ms | 511 ms |
 | Composer moves on a cold load | 0 px | 0 px |
-| Blocking time after typeable (cold) | 407 ms | 312 ms |
-| DOM nodes on the home | 248 | 363 |
-| Script / style / layout (cold) | 976 / 122 / 28 ms | 1163 / 203 / 55 ms |
-| JS transferred / requests | 869 KB / 79 | 780 KB / 11 |
-| Keystroke p90 | 88 ms | 88 ms |
+| Blocking time after typeable (cold) | 383 ms | 117 ms |
+| DOM nodes on the home (cold) | 565 | 237 |
+| Script / style / layout (cold) | 885 / 117 / 27 ms | 625 / 53 / 28 ms |
+| JS transferred / requests | 872 KB / 80 | 676 KB / 10 |
+| JS heap (cold) | 18.8 MB | 13.6 MB |
+| Keystroke p90 | 88 ms | 80 ms |
 
-The page is typeable much sooner and moves less code, but the app itself takes over about
-400 ms later cold (170 ms warm): more script, style and layout work while it boots and a larger
-home DOM. The static home holds the draft until then, so nothing typed is lost. (The 2026-11-26
-run measured the app's composer at 3378 ms for desktop-ui and 2396 ms for Rune.)
+Through the website's real `/chat` page (`--start-next`), the app's composer is typeable at
+1655 ms cold. The 2026-11-28 boot work took Rune's cold takeover from 2366 to 1639 ms against
+the master before it (11-run ABBA): the boot graph preloaded at once and the theme bootstrap
+inlined (the entry used to find App and its imports three requests deep, after a
+parser-blocking script), the aux-window surfaces, release catalogue and desktop-only notices
+out of the bundle, sidebar sections mounted when a section tab opens, and the time-zone report
+moved off the first render. What is left is mostly React's first render of the shell (about
+450 ms of main-thread work at 4× CPU after the JS arrives). An early `get-session` fetch from
+the page was tried and measured no gain: the render, not the session, is the critical path.
+
+Measuring: perf-chat's test account must stay empty (a conversation with a live View costs
+about 3 ms of work per keystroke at 4× CPU, so it skews typing). A direct load fetches the
+201 KB favicon during the JS download; stella.sh frames `/chat-app/index.html`, so real loads
+don't.
 
 The static home (`web/static-home/`) is desktop-ui's `--static-home` for the Rune page: the
 empty chat's docked composer in the look the app saved for the next load, typeable before the

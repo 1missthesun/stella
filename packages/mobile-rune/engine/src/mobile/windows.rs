@@ -207,6 +207,17 @@ pub fn backdrop_reach(e: rune::El, pt: f32) -> rune::El {
     e.effect_backdrop_reach(pt)
 }
 
+/// What the compositor's effect slots read below them this frame (`Renderer::set_backdrop_reads`):
+/// a glass group's lead copies around the whole union it draws and the members it draws none,
+/// so the group's glass shares one split with the bars'.
+pub fn backdrop_reads(ui: &mut rune::render::Renderer, reads: impl IntoIterator<Item = (u32, Option<[f32; 4]>)>) {
+    ui.set_backdrop_reads(reads);
+}
+
+pub fn touch_hold_after(e: rune::El, secs: f32) -> rune::El {
+    e.touch_hold_after(secs)
+}
+
 pub fn note_keyboard_rider(id: u32) {
     RIDERS.with(|r| {
         r.borrow_mut().insert(id);

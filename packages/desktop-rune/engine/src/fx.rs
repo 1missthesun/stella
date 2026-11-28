@@ -27,6 +27,11 @@ const OCCLUDER: f32 = 3.0;
 
 /// How far a lens's shadow and rim may paint past its shape, in points.
 const GLASS_BLEED: f32 = 24.0;
+/// How far past its shape a lens reads, before its frost: its bleed and rim bend.
+const GLASS_REACH: f32 = GLASS_BLEED + 16.0;
+/// How far a group's union bulges past its members' shapes where they bridge (rune-fx
+/// prepares a union's bounds 28 pt out).
+const UNION_BRIDGE: f32 = 28.0;
 
 #[derive(Clone, Debug)]
 pub enum Effect {
@@ -394,7 +399,7 @@ fn layer_slot(id: u32, i: usize, s: &FxSpec, p: &Props) -> El {
         // A lens reads the page only around itself (its rim bend and frost); a morphing one is
         // drawn between two rects, so it keeps the whole copy.
         if morph.is_none() && lens.magnification >= 1.0 {
-            e = crate::windows::backdrop_reach(e, GLASS_BLEED + 4.0 * lens.frost_blur_pt() + 16.0);
+            e = crate::windows::backdrop_reach(e, GLASS_REACH + 4.0 * lens.frost_blur_pt());
         }
     }
     // A fade would draw the lens in a layer of its own, with no backdrop to bend; the morph is
@@ -417,6 +422,25 @@ fn window_has_fx(window: Option<u32>) -> Option<bool> {
 
 fn effect_mark(i: &Instance) -> u32 {
     (i.border[0] as u32 & 0xFFFF) | ((i.border[1] as u32 & 0xFFFF) << 16)
+}
+
+/// Where a lens reads below it, in points: its drawn shapes' bounds and how far past them.
+struct Reach {
+    bounds: [f32; 4],
+    pt: f32,
+    scale: f32,
+}
+
+impl Reach {
+    fn cover(&mut self, r: rune_fx::Rect, by: f32) {
+        let b = &mut self.bounds;
+        *b = [b[0].min(r.x - by), b[1].min(r.y - by), b[2].max(r.x + r.w + by), b[3].max(r.y + r.h + by)];
+    }
+
+    fn px(&self) -> [f32; 4] {
+        let (b, e, k) = (self.bounds, self.pt, self.scale);
+        [(b[0] - e) * k, (b[1] - e) * k, (b[2] + e) * k, (b[3] + e) * k]
+    }
 }
 
 /// One `fx` layer on screen this frame: its index among the frame's instances and the FxRenderer layer.
@@ -686,6 +710,7 @@ impl Compositor<Win> for Comp {
         let mut closed: Vec<u32> = Vec::new();
         let mut moving = false;
         let mut grouped: Vec<(String, usize, Shape)> = Vec::new();
+        let mut reaches: Vec<Option<Reach>> = Vec::new();
         crate::engine::read(|eng| {
             for (n, i) in f.rt.instances.iter().enumerate() {
                 if i.params[1] != KIND_EFFECT {
@@ -702,6 +727,7 @@ impl Compositor<Win> for Comp {
                         let watch = matches!(s.effect, Effect::Glass { .. }) && p.on.iter().any(|h| h == "backdrop") && !watched.iter().any(|w| w.1 == node);
                         let mut shape = Shape::rounded(x, y, w, h, r);
                         let mut alpha = 1.0;
+                        let mut reach = None;
                         let fx = match &s.effect {
                             Effect::Glass { lens, merge, group, morph } => {
                                 let mut lens = *lens;
@@ -766,6 +792,15 @@ impl Compositor<Win> for Comp {
                                 if let Some(g) = group {
                                     grouped.push((g.clone(), layers.len(), shape));
                                 }
+                                // A minifying lens reads past its edges, so it keeps its element's copy.
+                                if lens.magnification >= 1.0 {
+                                    let mut r = Reach { bounds: [f32::MAX, f32::MAX, f32::MIN, f32::MIN], pt: GLASS_REACH + 4.0 * lens.frost_blur_pt(), scale: k };
+                                    r.cover(shape.rect, 0.0);
+                                    if let Some(second) = lens.second {
+                                        r.cover(second.rect, 0.0);
+                                    }
+                                    reach = Some(r);
+                                }
                                 Fx::lens(lens)
                             }
                             Effect::Fill(fill) => Fx::fill(*fill),
@@ -776,6 +811,7 @@ impl Compositor<Win> for Comp {
                             watched.push((layers.len(), node));
                         }
                         shown.push(OnScreen { instance: n as u32, layer: layers.len() });
+                        reaches.push(reach);
                         layers.push(l);
                         slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch));
                     }
@@ -830,6 +866,9 @@ impl Compositor<Win> for Comp {
                 if m.1 != lead && layers[m.1].opacity > 0.0 {
                     union.push(m.2);
                     layers[m.1].opacity = 0.0;
+                    if let Some(r) = reaches[lead].as_mut() {
+                        r.cover(m.2.rect, UNION_BRIDGE);
+                    }
                 }
             }
             if !union.is_empty() {
@@ -881,6 +920,14 @@ impl Compositor<Win> for Comp {
         }
         let swap = &mut self.swap;
         let clear = f.rt.clear_color();
+        // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
+        // reads only around what it draws: the union of its group and the path of its morph.
+        let reads = shown.iter().filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
+            (false, _) => Some((o.instance, None)),
+            (true, Some(r)) => Some((o.instance, Some(r.px()))),
+            (true, None) => None,
+        });
+        crate::windows::backdrop_reads(f.ui, reads);
         f.prepare_ui();
         let Gpu { fx, lights: lits, blit, clear: clear_tex, .. } = gpu;
         f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |phase, s: &EffectSite<'_>| {

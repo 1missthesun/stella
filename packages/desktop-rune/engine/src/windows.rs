@@ -1096,6 +1096,15 @@ pub fn backdrop_reach(e: rune::El, _pt: f32) -> rune::El {
     e
 }
 
+/// What the compositor's effect slots read below them this frame, on the phone; desktops copy
+/// the whole target for each.
+pub fn backdrop_reads(_ui: &mut rune::render::Renderer, _reads: impl IntoIterator<Item = (u32, Option<[f32; 4]>)>) {}
+
+/// A finger's long-press time on this element: touch holds keep Rune's own on desktops.
+pub fn touch_hold_after(e: rune::El, _secs: f32) -> rune::El {
+    e
+}
+
 /// An element riding the phone's keyboard: nothing to follow on desktops.
 pub fn note_keyboard_rider(_id: u32) {}
 

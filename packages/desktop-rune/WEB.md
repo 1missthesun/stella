@@ -25,7 +25,7 @@ largest today is the Views WebAssembly at 9.2 MiB.
 | `web/dom/hosted-html.ts` | A `<webview html>` (canvases, Office previews) runs in `canvas-host.html`, a sandboxed opaque origin under the canvas policy, as desktop-ui's web build hosts canvases, with the element's `preload` put before the page's scripts. A srcdoc frame would share the chat's origin (storage, session) and its script policy, which refuses the page's inline scripts. The canvas preload (`ui/shell/display/canvas-tab/CanvasFrame.tsx`) hands the action port to the page's bridge as if from the parent. |
 | `web/dom/host.ts` | Props every element shares: layout and paint (`style.ts`), enter/exit/layout motion, scroll (pinning, edge fades, `onAtBottom`), anchored and modal top-layer content, press/hover/focus/keys/focus groups, drag, file drop, tooltips, `ref.set(patch)`. |
 | `web/engine.ts` | `stella.engine`: scroll, focus, input selection, clipboard, file dialogs (a file input; picked files get virtual paths), downloads for saved files, notifications, popup menus (`dom/menu.ts`), fonts, page background, media and webview commands. |
-| `web/globals.ts`, `web/shims/` | `process`, `Buffer`, a small `Bun` and `node:` stand-ins for the modules `ui/` reaches through shared code. |
+| `web/globals.ts`, `web/shims/` | `process`, a small `Bun` and `node:` stand-ins for the modules `ui/` reaches through shared code. There is no `Buffer`: `ui/` encodes base64 with `ui/host/base64.ts`, and the shared code that reaches for `Buffer` checks for it first. |
 | `web/replace/` | Stands in for a `packages/desktop-rune/<path>` module on the web: system fonts, font files, the backdrop (a canvas painted once per theme and stretched by the compositor, or CSS radial gradients on low-power devices, as desktop-ui's `ShiftingGradient`), the static home's look writer, `StellaCharacter` (desktop-ui's DOM rig, not the engine's SVG frames), and empty stand-ins that keep what the page can never show out of its bundle: `ui/app/AuxWindow.tsx` (the page is the only window: no voice, Show Stella, region capture or companion surfaces) and `ui/replace/features/app-source/AppSourceNotifications.tsx` (Stella's own source updates need `electronAPI.appSource`). |
 | `web/static-home/` | The pre-rendered home: `shell.html` (markup, CSS and an inline script injected before `#root`), `palette.ts` (the look it paints, saved by the app in localStorage for the next load) and `adopt.ts` (hands the draft, selection and focus to the app's composer once it is stable, then fades out). |
 | `web/build.ts` | `Bun.build` of `web/entry.ts` with `host/vite-compat.ts` (`appPaths: false`, so a module's `import.meta.url` is its chunk's URL, which the View worker and WebAssembly resolve against), then desktop-ui's `index.html` with the static home, the theme bootstrap inlined, a `modulepreload` for every chunk of the boot graph (read from Bun's metafile: the entry, `ui/App` and what they import, so the browser fetches them at once rather than three levels deep), the built entry (run after the static home's first frame), fonts stylesheet, preconnect and CSP sources (including the inline scripts' hashes), `canvas-host.html` and `public/`. `--no-static-home` leaves the home out; `--metafile FILE` writes the metafile for size analysis. |
@@ -70,8 +70,18 @@ moved off the first render. What is left is mostly React's first render of the s
 450 ms of main-thread work at 4× CPU after the JS arrives). An early `get-session` fetch from
 the page was tried and measured no gain: the render, not the session, is the critical path.
 
-Measuring: perf-chat's test account must stay empty (a conversation with a live View costs
-about 3 ms of work per keystroke at 4× CPU, so it skews typing). A direct load fetches the
+A second pass the same day took the page's JS from 676 to 660 KB (57 KB less to parse before
+the app runs) with no visual change: no `Buffer` polyfill, Markdown parsed by
+`ui/chat/parse-markdown.ts` (micromark and mdast-util-from-markdown with GFM, without unified
+and remark), and Stella's mark fitting a shape's face only when it first wears that shape. The
+composer's send button reads whether the draft can be sent inside the composer, so the first
+character typed (and clearing the draft) re-renders only the composer, not the whole chat: 25%
+less script per empty-to-one-character change at 4× CPU. A keystroke never re-renders a View
+in the conversation. The cold takeover is unchanged (1611 → 1614 ms, noise): it is React's
+first render and `en.json` (123 KB) on the boot path. The mark in the top bar keeps its
+ambient motion while the window is focused and rests while it is not.
+
+Measuring: perf-chat's test account must stay empty: its numbers above are for the empty home. A direct load fetches the
 201 KB favicon during the JS download; stella.sh frames `/chat-app/index.html`, so real loads
 don't.
 

@@ -229,7 +229,9 @@ async function scroll() {
   results.scroll = { median: summarize(out, ["fps", "p50", "p95", "p99", "max", "janks", "frameCpuP95"]), reactMedian: summarize(out.map((o) => o.react), ["commits", "commitMsP95", "taskMsP95", "longTasks", "reactMsTotal", "hostEvents"]), runs: out };
 }
 
-function summarize(rows: any[], keys: string[]) { return Object.fromEntries(keys.map((k) => [k, r1(median(rows.map((r) => r?.[k] ?? null)))])); }
+/** Medians of `keys` (dotted paths such as `fromRelease.ready`) over `rows`. */
+function summarize(rows: any[], keys: string[]) { return Object.fromEntries(keys.map((k) => [k, r1(median(rows.map((r) => k.split(".").reduce((v, part) => v?.[part], r) ?? null)))])); }
+const OPENED = ["pressFrame", "ready", "settled", "fromRelease.ready", "fromRelease.settled"];
 
 const PROMPT = "Write a detailed markdown guide (about 700 words) to brewing pour-over coffee: an intro paragraph, a table of 6 grind sizes, three fenced code blocks of pseudo-code timers, bulleted tips and a numbered recipe. Answer directly; don't use tools or start agents.";
 
@@ -312,8 +314,13 @@ const timeTap = async (el: El, watch?: string, window?: string) => {
   const ms = newMetrics();
   const press = commits(ms).find((m) => m.event === "press");
   const tr = await traceRows();
+  // A scripted tap holds the pointer down 80 ms and the app acts on release: `ready` and `settled` count from
+  // the request, `fromRelease` from when the release reached the engine (what a person waits for).
+  const releasedAt = press ? Number(press.frame_at) - Number(press.input_to_frame_ms) : NaN;
+  const readyAt = gen != null ? (frameOfGen(ms, gen) ?? NaN) : NaN;
   return {
-    pressFrame: r1(press?.input_to_frame_ms), ready: gen != null ? r1((frameOfGen(ms, gen) ?? NaN) - t0) : null, settled: r1((settled ?? NaN) - t0),
+    pressFrame: r1(press?.input_to_frame_ms), ready: gen != null ? r1(readyAt - t0) : null, settled: r1((settled ?? NaN) - t0),
+    fromRelease: { ready: gen != null ? r1(readyAt - releasedAt) : null, settled: r1((settled ?? NaN) - releasedAt) },
     react: traceStats(tr),
   };
 };
@@ -341,7 +348,7 @@ async function viewers() {
       const closed = await close();
       runs.push({ open, close: closed && { pressFrame: closed.pressFrame, settled: closed.settled } });
     }
-    out[kind] = { firstOpen: runs[0].open, reopen: summarize(runs.slice(1).map((r) => r.open), ["pressFrame", "ready", "settled"]), close: summarize(runs.map((r) => r.close), ["pressFrame", "settled"]), runs };
+    out[kind] = { firstOpen: runs[0].open, reopen: summarize(runs.slice(1).map((r) => r.open), OPENED), close: summarize(runs.map((r) => r.close), ["pressFrame", "settled", "fromRelease.settled"]), runs };
     log(`viewer ${kind}`, JSON.stringify({ first: { pressFrame: runs[0].open.pressFrame, ready: runs[0].open.ready, settled: runs[0].open.settled }, reopen: out[kind].reopen, close: out[kind].close }));
   }
   // Tab switches between open viewers, and the docked viewer expanding to the stage and back.
@@ -358,7 +365,7 @@ async function viewers() {
     const stage = expand ? await timeTap(expand) : null;
     const dock = stage ? await timeTap((await find((e) => e.key === "file-viewer-docked-mode"))!).catch(() => null) : null;
     await close();
-    out.tabSwitch = { ...summarize(switches, ["pressFrame", "ready", "settled"]), runs: switches };
+    out.tabSwitch = { ...summarize(switches, OPENED), runs: switches };
     out.expand = stage && { pressFrame: stage.pressFrame, settled: stage.settled, back: dock && { pressFrame: dock.pressFrame, settled: dock.settled } };
     log("viewer tab switch", JSON.stringify({ tabSwitch: summarize(switches, ["pressFrame", "ready", "settled"]), expand: out.expand }));
   }
@@ -428,14 +435,14 @@ async function settings() {
     const sections = (await elements()).filter((e) => /^settings-tab-/.test(e.key ?? ""));
     const switches: any[] = [];
     for (const s of sections.slice(1, 5)) switches.push(await timeTap(s));
-    runs.push({ menu: { pressFrame: menu.pressFrame, ready: menu.ready, settled: menu.settled }, open, search: searchRun, switch: summarize(switches, ["pressFrame", "settled"]), switchRuns: switches.map((s) => s.settled) });
+    runs.push({ menu: { pressFrame: menu.pressFrame, ready: menu.ready, settled: menu.settled, fromRelease: menu.fromRelease }, open, search: searchRun, switch: summarize(switches, ["pressFrame", "settled"]), switchRuns: switches.map((s) => s.settled) });
     await input([{ type: "key", name: "Escape" }]);
     await settle();
     log(`settings ${i + 1}`, JSON.stringify({ open: open && { pressFrame: open.pressFrame, ready: open.ready, settled: open.settled }, search: searchRun && { keyP95: searchRun.keyP95, settled: searchRun.settled }, switch: runs.at(-1).switch }));
   }
   results.settings = {
-    menu: summarize(runs.map((r) => r.menu), ["pressFrame", "ready", "settled"]),
-    open: summarize(runs.map((r) => r.open), ["pressFrame", "ready", "settled"]),
+    menu: summarize(runs.map((r) => r.menu), OPENED),
+    open: summarize(runs.map((r) => r.open), OPENED),
     search: summarize(runs.map((r) => r.search), ["keyP95", "settled"]),
     sectionSwitch: summarize(runs.map((r) => r.switch), ["pressFrame", "settled"]),
     runs,

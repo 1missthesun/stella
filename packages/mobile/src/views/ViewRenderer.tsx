@@ -953,7 +953,9 @@ function WindowedList({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: 
   const height = sizeOf(p.height);
   if (height === undefined && typeof p.grow !== "number") return <WindowedRows node={node} onVisibleRows={onVisibleRows} />;
   return (
-    <ViewScrollArea style={listScrollStyle(height, p.grow)} nestedScrollEnabled removeClippedSubviews>
+    // No removeClippedSubviews: the window already keeps off-screen rows out, and on iOS it blanked
+    // the whole list for seconds during fling bursts.
+    <ViewScrollArea style={listScrollStyle(height, p.grow)} nestedScrollEnabled>
       <WindowedRows node={node} onVisibleRows={onVisibleRows} />
     </ViewScrollArea>
   );

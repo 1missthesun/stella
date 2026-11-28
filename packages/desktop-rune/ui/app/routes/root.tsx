@@ -27,7 +27,7 @@ import { MobileActivityNotificationsBridge } from "@/global/mobile/MobileActivit
 import { ScheduleZoneReporter } from "@/features/schedule/use-schedule-zone";
 import { useDictationToggleBridge } from "@/shell/root-chrome/use-dictation-toggle-bridge";
 import { CompanionBridge } from "@/shell/companion/use-companion-bridge";
-import { AppSourceNotifications } from "@/features/app-source/AppSourceNotifications";
+import { AppSourceNotifications } from "../../replace/features/app-source/AppSourceNotifications";
 import { EmailNotifications } from "@/features/email/EmailNotifications";
 import { MemorySyncNotifications } from "@/features/cloud/MemorySyncNotifications";
 import { SavedValuesNotifications } from "@/features/saved-values/SavedValuesNotifications";

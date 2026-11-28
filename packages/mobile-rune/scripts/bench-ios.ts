@@ -2,7 +2,7 @@
 // driver (Documents/driver.txt) and the trace the app records (perf-<label>.json with the
 // engine's per-tick phases, jstrace-<label>.json, marks.json). The app must be installed and
 // signed in, with a long chat (scroll) and Drive files (viewer).
-//   bun scripts/bench-ios.ts --udid <udid> --out <dir> [--runs 3] [--only drawer,scroll,typing,tabs,files,resume,idle,stream]
+//   bun scripts/bench-ios.ts --udid <udid> --out <dir> [--runs 3] [--only drawer,scroll,typing,tabs,files,resume,idle,stream] [--cold-shaders]
 // Writes <out>/runs.json (every recording) and <out>/summary.json (medians per metric).
 
 import { spawnSync } from "node:child_process";
@@ -17,6 +17,7 @@ const udid = arg("--udid")!;
 const out = path.resolve(arg("--out", "bench-out")!);
 const runs = Number(arg("--runs", "3"));
 const only = arg("--only")?.split(",");
+const coldShaders = process.argv.includes("--cold-shaders");
 const bundle = arg("--bundle", "com.stella.rune.dev")!;
 if (!udid) throw new Error("--udid required");
 fs.mkdirSync(out, { recursive: true });
@@ -143,6 +144,12 @@ async function coldLaunch(): Promise<Rec> {
   sh("xcrun", ["simctl", "terminate", udid, bundle]);
   await sleep(800);
   const d = docs();
+  // iOS drops an app's compiled-shader cache when the app is updated; this replays that launch.
+  if (coldShaders) {
+    for (const c of ["com.apple.metal", "com.apple.gpuarchiver", "com.apple.metalfe"]) {
+      fs.rmSync(path.join(d, "..", "Library", "Caches", bundle, c), { recursive: true, force: true });
+    }
+  }
   fs.rmSync(path.join(d, "marks.json"), { force: true });
   fs.rmSync(path.join(d, "driver.txt"), { force: true });
   const env = { ...process.env, SIMCTL_CHILD_STELLA_PUSH: "0", SIMCTL_CHILD_STELLA_TRACE: "1" };

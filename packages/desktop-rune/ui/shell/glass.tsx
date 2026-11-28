@@ -34,21 +34,21 @@ export function chromeGlass(t: Tokens) {
     const clear: Material = {
       fx: {
         glass: {
-          // Apple's clear glass is a magnifier: a lightly blurred, enlarged middle inside a wide,
-          // smooth rim that bends the surroundings into a ring, with a faint veil that lightens
-          // more over bright backdrops.
-          bevel: 26,
-          depth: 40,
+          // Apple's clear glass is a crisp optical lens: a lightly blurred, gently enlarged
+          // middle inside a curved rim that folds the surroundings into a glassy ring, with a
+          // faint veil that keeps contrast clean over both bright and dark backdrops.
+          bevel: 14,
+          depth: 46,
           dispersion: 0.004,
-          magnification: 1.45,
+          magnification: 1.25,
           frost: 0.1,
-          frostSigma: 14,
+          frostSigma: 12.5,
           saturation: 1.12,
           perceptual: true,
           rim: 1.0,
           shadow: t.dark ? 0.12 : 0.04,
-          veil: 0.12,
-          adapt: 0.45,
+          veil: 0.08,
+          adapt: 0.35,
           tint: "#ffffff",
           interactive: true,
         },

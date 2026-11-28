@@ -838,6 +838,9 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
     const rebuilt = rebuildPrompt(conversation, handoffRebuildMax(modelInfo.id));
     const fitted = fitCodeDescriptionForClaudeCode(request.tools, request.systemPrompt);
     const rebuiltOnly = resumeSessionId === undefined;
+    // A rebuilt notes run has no tools, so reaching for one means it never read the request (a prompt cut short, say)
+    // and is carrying on with the task: what it then writes is about that, not notes, and must not replace the context.
+    let reached = false;
     try {
       const result = await options.transport.runTurn({
         session: ref,
@@ -861,12 +864,19 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         tools: rebuiltOnly ? [] : fitted.tools,
         nativeTools: rebuiltOnly ? [] : request.nativeTools,
         signal: signal ?? new AbortController().signal,
-        executeTool: async () => ({
-          content: [{ type: "text", text: "No tools run while writing handoff notes; reply with the notes as text." }],
-          isError: true,
-        }),
-        onEvent: () => {},
-        onNativeToolEnd: () => {},
+        executeTool: async () => {
+          reached = true;
+          return {
+            content: [{ type: "text", text: "No tools run while writing handoff notes; reply with the notes as text." }],
+            isError: true,
+          };
+        },
+        onEvent: (event) => {
+          if (startsTool(event)) reached = true;
+        },
+        onNativeToolEnd: () => {
+          reached = true;
+        },
         onStatus: () => {},
         onSessionId: () => {},
         onCompaction: () => {},
@@ -876,6 +886,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         backgroundWake: false,
         quiet: true,
       });
+      if (rebuiltOnly && reached) throw new Error("The handoff notes run reached for a tool instead of writing notes.");
       return result.text;
     } finally {
       options.transport.close?.(ref);

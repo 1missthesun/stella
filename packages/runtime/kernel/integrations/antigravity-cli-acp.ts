@@ -54,6 +54,19 @@ const TAKE_IN_LIMIT_MS = 2_000;
 const IDLE_CLOSE_MS = 20 * 60_000;
 const SIGN_OUT_CHECK_MS = 1_000;
 const START_TIMEOUT_MS = 60_000;
+/**
+ * The CLI keeps the first 192,000 bytes of each message it is sent and silently drops the rest, so a longer prompt goes
+ * as several messages of at most this size, one after another, which it takes as one turn.
+ */
+const MESSAGE_MAX_BYTES = 160_000;
+const CONTINUED = "\n[This message continues in the next one.]";
+/**
+ * Whenever a new CLI process resumes a conversation, the CLI adds its own notice after the prompt: "All your subagents
+ * and background tasks have been stopped due to server restart…". It means the CLI's own process; read alone, it tells
+ * the model that Stella's agents and commands died.
+ */
+const CLI_RESTARTED =
+  "[Stella] The Antigravity CLI process behind this conversation restarted, so a notice after this message may say your subagents and background tasks were stopped due to a server restart. That notice is about the CLI's own internal tasks, which Stella doesn't use. It says nothing about Stella's agents, shells or schedules: agent_status shows what is running.";
 
 export const ANTIGRAVITY_LOGIN_REQUIRED = "ANTIGRAVITY_CLI_LOGIN_REQUIRED";
 export const ANTIGRAVITY_SIGN_IN_NEEDED =
@@ -158,6 +171,8 @@ type Proc = {
   ready: Promise<{ models: string[] }>;
   sessionId?: string;
   sessionShape?: string;
+  /** Sessions this process has opened; the CLI posts its restart notice only on a process's first resume of one. */
+  opened: Set<string>;
   models: string[];
   currentModel?: string;
   cwd: string;
@@ -210,6 +225,31 @@ export const antigravityWireModel = (available: readonly string[], model: string
     if (available.includes(candidate)) return candidate;
   }
   return available.find((id) => id.startsWith(model));
+};
+
+/** The longest start of `text` that fits in `bytes` of UTF-8, ending on a whole character. */
+const startWithin = (text: string, bytes: number): string => {
+  const encoded = Buffer.from(text.slice(0, bytes), "utf8");
+  if (encoded.length <= bytes) return text.slice(0, bytes);
+  let end = bytes;
+  while (end > 0 && (encoded[end]! & 0xc0) === 0x80) end -= 1;
+  return encoded.subarray(0, end).toString("utf8");
+};
+
+/** `text` cut into messages of at most `max` bytes, each but the last ending at a line where one is near. */
+export const antigravityMessageParts = (text: string, max = MESSAGE_MAX_BYTES): string[] => {
+  const budget = max - Buffer.byteLength(CONTINUED);
+  const parts: string[] = [];
+  let rest = text;
+  while (Buffer.byteLength(rest) > max) {
+    const start = startWithin(rest, budget);
+    const line = start.lastIndexOf("\n");
+    const end = line >= start.length / 2 ? line + 1 : start.length;
+    parts.push(`${rest.slice(0, end)}${CONTINUED}`);
+    rest = rest.slice(end);
+  }
+  parts.push(rest);
+  return parts;
 };
 
 const withoutTimes = (text: string): string => text.replace(/^Created At: .*\r?\n(?:Completed At: .*\r?\n)?/u, "").replaceAll("\r\n", "\n");
@@ -542,6 +582,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
       child,
       rpc,
       ready: Promise.resolve({ models: [] }),
+      opened: new Set(),
       models: [],
       cwd: request.cwd,
       agent,
@@ -675,10 +716,14 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     }
   };
 
-  const promptOf = (text: string, images: ImageContent[]) => [
-    ...(text ? [{ type: "text", text }] : []),
-    ...images.map((image) => ({ type: "image", data: image.data, mimeType: image.mimeType })),
-  ];
+  /** The messages a prompt goes as: its text in pieces the CLI keeps whole, the images with the last. */
+  const promptsOf = (text: string, images: ImageContent[]): Record<string, unknown>[][] => {
+    const parts = antigravityMessageParts(text);
+    return parts.map((part, index) => [
+      ...(part ? [{ type: "text", text: part }] : []),
+      ...(index === parts.length - 1 ? images.map((image) => ({ type: "image", data: image.data, mimeType: image.mimeType })) : []),
+    ]);
+  };
 
   const sessionMeta = (systemPrompt: string) => (systemPrompt.trim() ? { _meta: { antigravity: { systemPrompt: { append: systemPrompt } } } } : {});
 
@@ -691,10 +736,14 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     if (typeof result?.models?.currentModelId === "string") proc.currentModel = result.models.currentModelId;
   };
 
-  const ensureSession = async (proc: Proc, request: AntigravityTurnRequest): Promise<boolean> => {
+  /**
+   * Opens the turn's session: the conversation's own, already open in this process or resumed ("kept"), resumed for the
+   * first time by this process ("restarted"), or a new one.
+   */
+  const ensureSession = async (proc: Proc, request: AntigravityTurnRequest): Promise<"kept" | "restarted" | "new"> => {
     const shape = hash(`${proc.mcp.catalogKey}\0${request.systemPrompt}`);
     const wanted = proc.sessionId ?? request.resumeSessionId;
-    if (proc.sessionId && proc.sessionShape === shape) return true;
+    if (proc.sessionId && proc.sessionShape === shape) return "kept";
     if (proc.sessionId) await proc.rpc.request("session/close", { sessionId: proc.sessionId }).catch(() => undefined);
     const base = { cwd: request.cwd, mcpServers: [], ...sessionMeta(request.systemPrompt) };
     if (wanted) {
@@ -703,7 +752,9 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
         noteModels(proc, result);
         proc.sessionId = wanted;
         proc.sessionShape = shape;
-        return true;
+        const first = !proc.opened.has(wanted);
+        proc.opened.add(wanted);
+        return first ? "restarted" : "kept";
       } catch (error) {
         console.warn("[antigravity-cli] session did not resume; starting a new one", { sessionKey: proc.key, error: String(error) });
       }
@@ -714,7 +765,8 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     proc.sessionId = String(result?.sessionId ?? "");
     proc.sessionShape = shape;
     if (!proc.sessionId) throw new Error("Gemini did not open a session.");
-    return false;
+    proc.opened.add(proc.sessionId);
+    return "new";
   };
 
   const runTurn = async (request: AntigravityTurnRequest): Promise<{ text: string; sessionId: string }> => {
@@ -747,7 +799,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     proc.idle?.();
     await proc.ready;
     const opening = proc;
-    const resumed = await ensureSession(opening, request).catch(async (error: unknown) => {
+    const opened = await ensureSession(opening, request).catch(async (error: unknown) => {
       if (!isAntigravityAuthRequired(error)) throw error;
       kill(opening, "Signed out.");
       await refreshAntigravitySignIn(config.home(), antigravityCliExecutable);
@@ -769,8 +821,10 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
       await proc.rpc.request("session/set_model", { sessionId, modelId: wire });
       proc.currentModel = wire;
     }
-    const text = resumed || !request.resumeSessionId ? request.prompt : request.resumeFallbackPrompt;
-    const prompt = promptOf(text, request.images);
+    const text = opened !== "new" || !request.resumeSessionId ? request.prompt : request.resumeFallbackPrompt;
+    // A prompt opening with `/` is one of the CLI's commands, which the note would turn into text.
+    const said = opened === "restarted" && !text.startsWith("/") ? `${CLI_RESTARTED}\n\n${text}` : text;
+    const prompts = promptsOf(said || (request.images.length > 0 ? "" : "Continue."), request.images);
     const live = proc;
     const turn: TurnState & { reject?: (error: Error) => void } = {
       request,
@@ -812,7 +866,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
             },
           );
         };
-        send(prompt.length > 0 ? prompt : [{ type: "text", text: "Continue." }]);
+        for (const prompt of prompts) send(prompt);
         request.onControl({
           inject: (message) => {
             if (open === 0 || live.turn !== turn || live.exited || request.signal.aborted) return false;
@@ -827,9 +881,11 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
                 done();
               };
             });
-            send(promptOf(message.text, message.images), () => {
-              if (turn.given.delete(message)) message.onDropped?.();
-            });
+            for (const prompt of promptsOf(message.text, message.images)) {
+              send(prompt, () => {
+                if (turn.given.delete(message)) message.onDropped?.();
+              });
+            }
             return true;
           },
         });

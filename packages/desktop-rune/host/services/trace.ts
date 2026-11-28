@@ -99,7 +99,9 @@ export const traceUpdate = (label: string, changed: boolean) => {
 /** Components React rendered since the last reset, by name (mounts included), read from each commit's fiber tree
  *  through the DevTools hook: a subtree React reused untouched is skipped, as React DevTools does. */
 let renders = new Map<string, number>();
-type Fiber = { tag: number; type: any; flags: number; alternate: Fiber | null; child: Fiber | null; sibling: Fiber | null };
+/** The renders whose props were unchanged: the component's own state, store or context changed. Each starts a cascade. */
+let triggers = new Map<string, number>();
+type Fiber = { tag: number; type: any; flags: number; memoizedProps: unknown; alternate: Fiber | null; child: Fiber | null; sibling: Fiber | null };
 const COMPONENT_TAGS = new Set([0, 1, 11, 14, 15]);
 const fiberName = (f: Fiber): string => {
   const t = f.type;
@@ -111,6 +113,7 @@ const countRenders = (fiber: Fiber | null) => {
     if (COMPONENT_TAGS.has(f.tag) && (fresh || (f.flags & 1) === 1)) {
       const name = fiberName(f);
       renders.set(name, (renders.get(name) ?? 0) + 1);
+      if (!fresh && f.memoizedProps === f.alternate!.memoizedProps) triggers.set(name, (triggers.get(name) ?? 0) + 1);
     }
     if (fresh || f.child !== f.alternate!.child) countRenders(f.child);
   }
@@ -133,7 +136,8 @@ export function traceRoute(q: URLSearchParams) {
   if (!TRACE) return { enabled: false };
   const top = [...updates].sort((a, b) => b[1][0] - a[1][0]).slice(0, Number(q.get("updates") ?? 40));
   const topRenders = [...renders].sort((a, b) => b[1] - a[1]).slice(0, Number(q.get("renders") ?? 40));
-  const out = { enabled: true, rows, renders: Object.fromEntries(topRenders), renderCount: [...renders.values()].reduce((a, n) => a + n, 0), updates: Object.fromEntries(top), updateCalls: [...updates.values()].reduce((a, u) => a + u[0], 0), updateChanged: [...updates.values()].reduce((a, u) => a + u[1], 0) };
+  const topTriggers = [...triggers].sort((a, b) => b[1] - a[1]).slice(0, 25);
+  const out = { enabled: true, rows, renders: Object.fromEntries(topRenders), triggers: Object.fromEntries(topTriggers), renderCount: [...renders.values()].reduce((a, n) => a + n, 0), updates: Object.fromEntries(top), updateCalls: [...updates.values()].reduce((a, u) => a + u[0], 0), updateChanged: [...updates.values()].reduce((a, u) => a + u[1], 0) };
   if (q.get("watch") !== null) setWatch(q.get("watch")!.split(","));
   else if (q.get("reset") === "1") setWatch(DEFAULT_WATCH_ALL);
   if (q.get("reset") === "1") {
@@ -141,6 +145,7 @@ export function traceRoute(q: URLSearchParams) {
     seen.clear();
     updates = new Map();
     renders = new Map();
+    triggers = new Map();
   }
   return out;
 }

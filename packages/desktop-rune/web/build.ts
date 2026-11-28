@@ -1,6 +1,6 @@
 // The web build of ui/ (stella.sh/chat's /chat-app): the Rune UI on the DOM host (web/dom), with
 // desktop-ui's web page around it (index.html, public/, fonts, canvas host) and its web env.
-// bun packages/desktop-rune/web/build.ts [--out <dir>] [--script-src <source>]... [--no-minify] [--no-static-home]
+// bun packages/desktop-rune/web/build.ts [--out <dir>] [--script-src <source>]... [--no-minify] [--no-static-home] [--metafile <file>]
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -45,8 +45,15 @@ const app = await Bun.build({
   minify: !process.argv.includes("--no-minify"),
   sourcemap: "none",
   naming: { entry: `${ASSETS}/[name]-[hash].[ext]`, chunk: `${ASSETS}/[name]-[hash].[ext]`, asset: `${ASSETS}/[name]-[hash].[ext]` },
-  define: { "process.env.NODE_ENV": JSON.stringify("production"), "import.meta.hot": "undefined", __STELLA_VIEW_WORKER__: JSON.stringify(viewWorkerFile) },
+  define: {
+    "process.env.NODE_ENV": JSON.stringify("production"),
+    "import.meta.hot": "undefined",
+    __STELLA_VIEW_WORKER__: JSON.stringify(viewWorkerFile),
+    // The component gallery is a desktop development page (ui/App.tsx); the web never shows it.
+    "process.env.STELLA_RUNE_GALLERY": "undefined",
+  },
   plugins: [webPlugin, viteCompat],
+  metafile: true,
   throw: false,
 });
 if (!app.success) {
@@ -55,10 +62,39 @@ if (!app.success) {
 }
 
 const { css: fontCssFile, emitFile } = await buildFonts(outDir, ASSETS);
+const metafileOut = flag("--metafile");
+if (metafileOut) fs.writeFileSync(path.resolve(metafileOut), JSON.stringify(app.metafile));
 
 const rel = (file: string) => path.relative(outDir, file).split(path.sep).join("/");
 const entry = app.outputs.find((o) => o.kind === "entry-point");
 if (!entry) throw new Error("The build produced no entry.");
+
+/**
+ * Every chunk the first screen waits for: the entry, the modules entry.ts always imports while it
+ * boots (ui/App, the per-user renderer switch) and everything those import statically. index.html
+ * preloads them all at once; left to the module loader they arrive in three round trips, each
+ * level found only once the one above it has downloaded.
+ */
+function bootChunks(): string[] {
+  const outputs = app.metafile?.outputs ?? {};
+  const fileOf = (key: string) => path.resolve(outDir, key);
+  const keyOf = (file: string) => Object.keys(outputs).find((key) => fileOf(key) === file);
+  const bootModules = new Set([path.join(path.dirname(WEB), "ui", "App.tsx"), path.join(UI_ROOT, "src", "platform", "web-renderer-switch.ts")]);
+  const roots = [keyOf(entry!.path), ...Object.entries(outputs).filter(([, o]) => o.entryPoint && bootModules.has(path.resolve(o.entryPoint))).map(([key]) => key)];
+  if (roots.length !== 1 + bootModules.size || roots.some((key) => !key)) throw new Error("The build's metafile is missing a boot chunk.");
+  const seen = new Set<string>();
+  const visit = (key: string) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    for (const dep of outputs[key]?.imports ?? []) {
+      if (dep.kind !== "import-statement") continue;
+      // Import paths in Bun's metafile are output keys (relative to outdir), like the keys themselves.
+      if (dep.path in outputs) visit(dep.path);
+    }
+  };
+  for (const key of roots) visit(key!);
+  return [...seen].map((key) => rel(fileOf(key)));
+}
 
 const originOf = (value: unknown) => {
   try {
@@ -68,7 +104,6 @@ const originOf = (value: unknown) => {
   }
 };
 const backend = originOf(env.VITE_STELLA_BACKEND_URL);
-
 const firstVisitLook = (isDark: boolean): StaticHomeLook => {
   const custom = getThemeById("custom");
   if (!custom) throw new Error("The theme catalog has no custom theme.");
@@ -92,26 +127,30 @@ let html = fs.readFileSync(path.join(UI_ROOT, "index.html"), "utf8");
 const entryTag = /<script\s+type="module"\s+src="([^"]+)"><\/script>/.exec(html);
 if (!entryTag) throw new Error("index.html has no module script entry.");
 const entryScript = `<script type="module" crossorigin src="./${rel(entry.path)}"></script>`;
-const entryPreload = `<link rel="modulepreload" crossorigin href="./${rel(entry.path)}">`;
+const preloads = (staticHome ? bootChunks() : bootChunks().slice(1)).map((file) => `<link rel="modulepreload" crossorigin href="./${file}">`);
 /** Runs the app once the static home has painted: a cached bundle would otherwise run before the first frame. */
 const entryAfterPaint = `<script>(()=>{let started=false;const start=()=>{if(started)return;started=true;const s=document.createElement("script");s.type="module";s.crossOrigin="anonymous";s.src=${JSON.stringify(`./${rel(entry.path)}`)};document.head.appendChild(s)};requestAnimationFrame(()=>setTimeout(start,0));setTimeout(start,100)})()</script>`;
 if (staticHome) {
   const markup = staticHomeMarkup();
   html = html.replace(/(\s*)<div id="root">/, (match, indent: string) => `${indent}${markup.trim().split("\n").join(indent)}${match}`);
 }
+// The theme bootstrap blocks the parser, so as a file it costs a round trip before the page's
+// stylesheet, fonts and modules are requested.
+const BOOT_SCRIPT = /<script src="\/(stella-boot\.js)"><\/script>/;
 html = html
   .replace(LAUNCH_RESCUE, "")
+  .replace(BOOT_SCRIPT, (_m, file: string) => `<script>${fs.readFileSync(path.join(publicDir, file), "utf8").trim()}</script>`)
   .replace(entryTag[0], () => (staticHome ? "" : entryScript))
   .replace(/(url\(\s*"|href=")\/(src\/[^"]+)"/g, (_m, head: string, ref: string) => `${head}./${emitFile(path.join(UI_ROOT, ref))}"`)
   .replace(/(<(?:link|script|img)\b[^>]*?\s(?:href|src)=")\/([^"]*)"/g, (match, head: string, ref: string) => (fs.existsSync(path.join(publicDir, ref)) ? `${head}./${ref}"` : match))
   .replace("</head>", [
     ...(backend ? [`  <link rel="preconnect" href="${backend}" crossorigin="anonymous">`] : []),
     `  <link rel="stylesheet" href="./${fontCssFile}">`,
-    ...(staticHome ? [`  ${entryPreload}`] : []),
+    ...preloads.map((tag) => `  ${tag}`),
     "</head>",
   ].join("\n  "))
   .replace("</body>", () => (staticHome ? `  ${entryAfterPaint}\n  </body>` : "</body>"));
-if (staticHome) scriptSources.push(...[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]!).digest("base64")}'`));
+scriptSources.push(...[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]!).digest("base64")}'`));
 if (scriptSources.length) html = html.replace(/(<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*?script-src )/, (m) => `${m}${scriptSources.join(" ")} `);
 fs.writeFileSync(path.join(outDir, "index.html"), html);
 fs.writeFileSync(path.join(outDir, CANVAS_HOST_FILE), CANVAS_HOST_HTML);

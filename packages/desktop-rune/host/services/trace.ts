@@ -39,7 +39,8 @@ const seen = new Set<string>();
 export const setWatch = (sources: string[]) => {
   watch = sources.filter(Boolean).map((name) => ({ name, re: new RegExp(name) }));
 };
-setWatch([...DEFAULT_WATCH, ...(process.env.STELLA_RUNE_TRACE_WATCH ?? "").split(",")]);
+const DEFAULT_WATCH_ALL = [...DEFAULT_WATCH, ...(process.env.STELLA_RUNE_TRACE_WATCH ?? "").split(",")];
+setWatch(DEFAULT_WATCH_ALL);
 
 let pendingMounts: { name: string; id: string }[] = [];
 /** A created element's id: queued if it is the first match of a watched pattern since the last reset. */
@@ -88,14 +89,58 @@ export function instrumentReact(config: { scheduleMicrotask: (fn: () => void) =>
   config.scheduleMicrotask = (fn) => micro(timed(fn, "react.sync"));
 }
 
-/** `/trace`: the rows since the last reset (`?reset=1` clears them and the watch's seen set; `?watch=a,b` replaces the patterns). */
+/** Host-element prop updates since the last reset, by element (`id`, else type): [commitUpdate calls, ones that changed what the engine draws]. */
+let updates = new Map<string, [number, number]>();
+export const traceUpdate = (label: string, changed: boolean) => {
+  const u = updates.get(label);
+  if (u) { u[0]++; if (changed) u[1]++; } else updates.set(label, [1, changed ? 1 : 0]);
+};
+
+/** Components React rendered since the last reset, by name (mounts included), read from each commit's fiber tree
+ *  through the DevTools hook: a subtree React reused untouched is skipped, as React DevTools does. */
+let renders = new Map<string, number>();
+type Fiber = { tag: number; type: any; flags: number; alternate: Fiber | null; child: Fiber | null; sibling: Fiber | null };
+const COMPONENT_TAGS = new Set([0, 1, 11, 14, 15]);
+const fiberName = (f: Fiber): string => {
+  const t = f.type;
+  return t?.displayName ?? t?.name ?? t?.type?.displayName ?? t?.type?.name ?? t?.render?.name ?? "anonymous";
+};
+const countRenders = (fiber: Fiber | null) => {
+  for (let f = fiber; f; f = f.sibling) {
+    const fresh = f.alternate === null;
+    if (COMPONENT_TAGS.has(f.tag) && (fresh || (f.flags & 1) === 1)) {
+      const name = fiberName(f);
+      renders.set(name, (renders.get(name) ?? 0) + 1);
+    }
+    if (fresh || f.child !== f.alternate!.child) countRenders(f.child);
+  }
+};
+export function traceRenders(reconciler: { injectIntoDevTools(...args: never[]): unknown }) {
+  if (!TRACE) return;
+  (globalThis as Record<string, unknown>).__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    supportsFiber: true,
+    inject: () => 1,
+    onCommitFiberRoot: (_id: number, root: { current: Fiber }) => countRenders(root.current.child),
+    onCommitFiberUnmount() {},
+    onPostCommitFiberRoot() {},
+  };
+  (reconciler.injectIntoDevTools as () => unknown)();
+}
+
+/** `/trace`: the rows since the last reset (`?reset=1` clears them and the watch's seen set and restores the default
+ *  patterns; `?watch=a,b` replaces the patterns). */
 export function traceRoute(q: URLSearchParams) {
   if (!TRACE) return { enabled: false };
-  const out = { enabled: true, rows };
+  const top = [...updates].sort((a, b) => b[1][0] - a[1][0]).slice(0, Number(q.get("updates") ?? 40));
+  const topRenders = [...renders].sort((a, b) => b[1] - a[1]).slice(0, Number(q.get("renders") ?? 40));
+  const out = { enabled: true, rows, renders: Object.fromEntries(topRenders), renderCount: [...renders.values()].reduce((a, n) => a + n, 0), updates: Object.fromEntries(top), updateCalls: [...updates.values()].reduce((a, u) => a + u[0], 0), updateChanged: [...updates.values()].reduce((a, u) => a + u[1], 0) };
   if (q.get("watch") !== null) setWatch(q.get("watch")!.split(","));
+  else if (q.get("reset") === "1") setWatch(DEFAULT_WATCH_ALL);
   if (q.get("reset") === "1") {
     rows = [];
     seen.clear();
+    updates = new Map();
+    renders = new Map();
   }
   return out;
 }

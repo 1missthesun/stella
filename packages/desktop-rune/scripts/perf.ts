@@ -86,7 +86,7 @@ const settle = async (quietMs = 300, maxMs = 15_000) => {
     if (c.length !== seen) { seen = c.length; last = Date.now(); lastFrame = c.at(-1)?.frame_at; }
     if (Date.now() - last >= quietMs) break;
   }
-  return lastFrame;
+  return lastFrame ?? commits(newMetrics()).at(-1)?.frame_at;
 };
 
 /** React work in a trace: commits, ops, bytes, long tasks (≥16.7 ms) and task duration percentiles. */
@@ -145,12 +145,17 @@ const cpuOver = async (ms: number, during?: () => Promise<unknown>) => {
 const memory = () => { const m = byRole(pss); return { totalPssMB: r1(Object.values(m).reduce((a, b) => a + b, 0)), byRole: Object.fromEntries(Object.entries(m).map(([k, v]) => [k, r1(v)])) }; };
 
 // ---------------------------------------------------------------- scenarios
-const results: Record<string, unknown> = { at: new Date().toISOString(), run: RUN, n: N, git: spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim(), load: os.loadavg() };
+const results: Record<string, any> = { at: new Date().toISOString(), run: RUN, n: N, git: spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim(), load: os.loadavg() };
 
 const start = (fresh: boolean) => {
   if (existsSync(path.join(RUN_DIR, "run.json"))) session(["stop"]);
+  // A start rewrites metrics.jsonl: read it from the first line this launch wrote.
+  metricsOffset = Infinity;
+  const at = Date.now();
   session(["start", "--email", EMAIL, ...(fresh ? [] : ["--keep-data"])], { W: "1400", H: "940" });
-  markMetrics();
+  const all = readMetrics();
+  const first = all.findIndex((m) => Number(m.at ?? m.frame_at ?? 0) >= at);
+  metricsOffset = first < 0 ? all.length : first;
 };
 
 /** Taps a composer and types one key repeatedly until the UI answers with an `input` commit; its frame time. */
@@ -231,7 +236,7 @@ async function stream() {
   await input([{ type: "tap", ...centre(box) }]);
   await input([{ type: "paste", text: PROMPT }]);
   await sleep(200);
-  await traceReset();
+  await traceReset(["^chat-row:", "^md:assistant-"]);
   markMetrics();
   const t0 = Date.now();
   await input([{ type: "key", name: "Enter" }]);
@@ -259,11 +264,12 @@ async function stream() {
   const tr = await traceRows();
   const ms = newMetrics();
   for (const m of commits(ms)) if (m.event === "input" && m.input_to_frame_ms != null) typing.push(m.input_to_frame_ms);
-  const rowMount = tr.find((r) => r[0] === "mount" && r[1] === "^chat-row:");
-  firstDelta = rowMount ? rowMount[2] - t0 : undefined;
+  const mountAt = (name: string) => { const m = tr.find((r) => r[0] === "mount" && r[1] === name); return m ? (frameOfGen(ms, Number(m[4])) ?? m[2]) - t0 : undefined; };
+  const userRow = mountAt("^chat-row:");
+  firstDelta = mountAt("^md:assistant-");
   await input([{ type: "key", name: "a", cmd: true }, { type: "key", name: "Backspace" }]);
   results.stream = {
-    durationMs: Date.now() - t0, firstRowMs: r1(firstDelta),
+    durationMs: Date.now() - t0, userRowMs: r1(userRow), firstReplyTextMs: r1(firstDelta),
     typingDuringStream: { n: typing.length, p50: r1(pct(typing, 50)), p95: r1(pct(typing, 95)), max: r1(pct(typing, 100)) },
     frames: { fps: r1(f.fps), p95: r1(f.interval_p95_ms), max: r1(f.interval_max_ms), frameCpuP95: r1(f.frame_cpu_p95_ms), frames: f.frames },
     react: traceStats(tr),
@@ -287,8 +293,12 @@ const timeTap = async (el: El, watch?: string, window?: string) => {
   const t0 = Date.now();
   await input([{ type: "tap", ...centre(el) }], window);
   let gen: number | undefined;
-  for (let k = 0; k < 400 && watch && gen == null; k++) { gen = mountGen(await traceRows(), watch); if (gen == null) await sleep(20); }
-  const settled = await settle();
+  const settling = settle();
+  let done = false;
+  void settling.then(() => { done = true; });
+  for (let k = 0; k < 400 && watch && gen == null && !done; k++) { gen = mountGen(await traceRows(), watch); if (gen == null) await sleep(20); }
+  if (watch && gen == null) gen = mountGen(await traceRows(), watch);
+  const settled = await settling;
   const ms = newMetrics();
   const press = commits(ms).find((m) => m.event === "press");
   const tr = await traceRows();
@@ -302,27 +312,45 @@ async function viewers() {
   const dir = path.join(run().homeDir, ".stella/outputs/perf");
   mkdirSync(dir, { recursive: true });
   for (const f of readdirSync(FIXTURES)) copyFileSync(path.join(FIXTURES, f), path.join(dir, f));
-  const chatTab = await waitFor((e) => e.key === "topbar-tab-chat" || (e.role === "button" && e.label === "Chat"));
   const out: Record<string, any> = {};
+  const tabOf: Record<string, string> = {};
+  const close = async () => { const x = await find((e) => e.key === "file-viewer-docked-close"); return x ? timeTap(x) : null; };
+  // Each kind: its tab opens the docked viewer (first time, then reopened after closing it).
   for (const [kind, payload] of Object.entries(FIXTURE_PAYLOADS(dir))) {
     const before = new Set((await tabTargets()).map((e) => e.key));
     await send(payload);
     let tab: El | undefined;
     for (let k = 0; k < 100 && !tab; k++) { tab = (await tabTargets()).find((e) => !before.has(e.key)); if (!tab) await sleep(30); }
     if (!tab) { out[kind] = { error: "no tab" }; continue; }
+    tabOf[kind] = tab.key!;
     await settle();
     const runs: any[] = [];
     for (let i = 0; i < Math.min(N, 3); i++) {
-      const open = await timeTap(tab, "^file-viewer-item-");
-      const back = await timeTap((await find((e) => e.key === chatTab.key))!, "^chat-row:");
-      runs.push({ open, back });
-      tab = (await tabTargets()).find((e) => e.key === tab!.key) ?? tab;
+      const t = (await find((e) => e.key === tabOf[kind]))!;
+      const open = await timeTap(t, "^file-viewer-item-");
+      const closed = await close();
+      runs.push({ open, close: closed && { pressFrame: closed.pressFrame, settled: closed.settled } });
     }
-    out[kind] = {
-      firstOpen: runs[0].open, reopen: summarize(runs.slice(1).map((r) => r.open), ["pressFrame", "ready", "settled"]),
-      switchBack: summarize(runs.map((r) => r.back), ["pressFrame", "settled"]), runs,
-    };
-    log(`viewer ${kind}`, JSON.stringify({ first: runs[0].open, back: out[kind].switchBack }));
+    out[kind] = { firstOpen: runs[0].open, reopen: summarize(runs.slice(1).map((r) => r.open), ["pressFrame", "ready", "settled"]), close: summarize(runs.map((r) => r.close), ["pressFrame", "settled"]), runs };
+    log(`viewer ${kind}`, JSON.stringify({ first: { pressFrame: runs[0].open.pressFrame, ready: runs[0].open.ready, settled: runs[0].open.settled }, reopen: out[kind].reopen, close: out[kind].close }));
+  }
+  // Tab switches between open viewers, and the docked viewer expanding to the stage and back.
+  const kinds = Object.keys(tabOf);
+  if (kinds.length > 1) {
+    await timeTap((await find((e) => e.key === tabOf[kinds[0]!]))!);
+    const switches: any[] = [];
+    for (let i = 1; i <= kinds.length * 2; i++) {
+      const k = kinds[i % kinds.length]!;
+      const r = await timeTap((await find((e) => e.key === tabOf[k]))!, "^file-viewer-item-");
+      switches.push({ to: k, pressFrame: r.pressFrame, ready: r.ready, settled: r.settled });
+    }
+    const expand = await find((e) => e.key === "file-viewer-docked-mode");
+    const stage = expand ? await timeTap(expand) : null;
+    const dock = stage ? await timeTap((await find((e) => e.key === "file-viewer-docked-mode"))!).catch(() => null) : null;
+    await close();
+    out.tabSwitch = { ...summarize(switches, ["pressFrame", "ready", "settled"]), runs: switches };
+    out.expand = stage && { pressFrame: stage.pressFrame, settled: stage.settled, back: dock && { pressFrame: dock.pressFrame, settled: dock.settled } };
+    log("viewer tab switch", JSON.stringify({ tabSwitch: summarize(switches, ["pressFrame", "ready", "settled"]), expand: out.expand }));
   }
   results.viewers = out;
 }
@@ -333,30 +361,33 @@ async function detach() {
   await input([{ type: "tap", ...centre(tabs[0]!) }]);
   await settle();
   const btn = await waitFor((e) => e.key === "file-viewer-docked-detach");
-  const windowsBefore = new Set(Object.keys(await get("/windows")));
+  const winIds = () => evalHost(`return electron.BrowserWindow.getAllWindows().map((w) => w.id)`) as Promise<number[]>;
+  const before = new Set(await winIds());
   const open = await timeTap(btn, "^file-viewer-");
-  const after = await get<Record<string, any>>("/windows");
-  const id = Object.keys(after).find((k) => !windowsBefore.has(k));
+  const id = (await winIds()).find((k) => !before.has(k));
   const out: any = { open, window: id };
-  if (id) {
-    const win = after[id];
-    const engineId = win?.engineId ?? win?.id ?? id;
+  if (id != null) {
+    const w = `electron.BrowserWindow.getAllWindows().find((w) => w.id === ${id})`;
     await settle();
-    const b0 = await evalHost(`return globalThis.stella.engine.window.getBounds(${JSON.stringify(engineId)})`).catch(() => null);
+    const b0 = await evalHost(`return ${w}.getBounds()`).catch(() => null);
     if (b0) {
       await get("/recstart?label=resize");
+      markMetrics();
       const t = Date.now();
       const cpu = await cpuOver(3000, async () => {
         for (let i = 0; Date.now() - t < 3000; i++) {
           const dw = Math.round(Math.sin(i / 12) * 220);
-          await evalHost(`globalThis.stella.engine.window.setBounds(${JSON.stringify(engineId)}, { width: ${b0.width + dw}, height: ${b0.height - Math.round(dw / 2)} }); return 1`);
+          await evalHost(`${w}.setBounds({ x: ${b0.x}, y: ${b0.y}, width: ${b0.width + dw}, height: ${b0.height - Math.round(dw / 2)} }); return 1`);
           await sleep(16);
         }
       });
       const f = await get("/recstop");
-      await evalHost(`globalThis.stella.engine.window.setBounds(${JSON.stringify(engineId)}, { width: ${b0.width}, height: ${b0.height} }); return 1`);
-      out.resize = { fps: r1(f.fps), p50: r1(f.interval_p50_ms), p95: r1(f.interval_p95_ms), max: r1(f.interval_max_ms), frameCpuP95: r1(f.frame_cpu_p95_ms), cpu };
+      const resizeCommits = commits(newMetrics()).length;
+      await evalHost(`${w}.setBounds(${JSON.stringify(b0)}); return 1`);
+      out.resize = { fps: r1(f.fps), p50: r1(f.interval_p50_ms), p95: r1(f.interval_p95_ms), max: r1(f.interval_max_ms), frameCpuP95: r1(f.frame_cpu_p95_ms), commits: resizeCommits, cpu };
     }
+    await evalHost(`${w}.close(); return 1`).catch(() => null);
+    await settle();
   }
   results.detach = out;
   log("detach", JSON.stringify(out));
@@ -365,10 +396,10 @@ async function detach() {
 async function settings() {
   const runs: any[] = [];
   for (let i = 0; i < Math.min(N, 3); i++) {
-    const btn = await waitFor((e) => e.role === "button" && (e.label === "Settings" || e.label === "Account"));
-    const menu = await timeTap(btn);
-    const item = await waitFor((e) => e.role !== "group" && /^Settings$/i.test(e.label ?? e.text ?? ""), 5000).catch(() => undefined);
-    const open = item ? await timeTap(item, "^settings-") : null;
+    const btn = await waitFor((e) => e.key === "shell-settings-menu-trigger");
+    const menu = await timeTap(btn, "^settings-menu-");
+    const item = await waitFor((e) => e.key === "settings-menu-settings", 5000).catch(() => undefined);
+    const open = item ? await timeTap(item, "^settings-search-input") : null;
     const search = await find((e) => e.key === "settings-search-input");
     let searchRun: any = null;
     if (search) {
@@ -387,12 +418,13 @@ async function settings() {
     const sections = (await elements()).filter((e) => /^settings-tab-/.test(e.key ?? ""));
     const switches: any[] = [];
     for (const s of sections.slice(1, 5)) switches.push(await timeTap(s));
-    runs.push({ menu, open, search: searchRun, switch: summarize(switches, ["pressFrame", "settled"]), switchRuns: switches.map((s) => s.settled) });
+    runs.push({ menu: { pressFrame: menu.pressFrame, ready: menu.ready, settled: menu.settled }, open, search: searchRun, switch: summarize(switches, ["pressFrame", "settled"]), switchRuns: switches.map((s) => s.settled) });
     await input([{ type: "key", name: "Escape" }]);
     await settle();
     log(`settings ${i + 1}`, JSON.stringify({ open: open && { pressFrame: open.pressFrame, ready: open.ready, settled: open.settled }, search: searchRun && { keyP95: searchRun.keyP95, settled: searchRun.settled }, switch: runs.at(-1).switch }));
   }
   results.settings = {
+    menu: summarize(runs.map((r) => r.menu), ["pressFrame", "ready", "settled"]),
     open: summarize(runs.map((r) => r.open), ["pressFrame", "ready", "settled"]),
     search: summarize(runs.map((r) => r.search), ["keyP95", "settled"]),
     sectionSwitch: summarize(runs.map((r) => r.switch), ["pressFrame", "settled"]),

@@ -6,7 +6,7 @@ import Reconciler from "react-reconciler";
 import { ConcurrentRoot, ContinuousEventPriority, DefaultEventPriority, DiscreteEventPriority } from "react-reconciler/constants";
 import { createContext, type ReactNode } from "react";
 import { blob, command, commitCtx, currentGeneration, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./bridge";
-import { TRACE, instrumentReact, traceCommitted, traceCreated, traceSpan } from "./services/trace";
+import { TRACE, instrumentReact, traceCommitted, traceCreated, traceRenders, traceSpan, traceUpdate } from "./services/trace";
 
 type Handlers = Record<string, (...args: any[]) => void>;
 /** Props set through a ref, outside React. They stay over React's until set again. */
@@ -415,6 +415,7 @@ const config: any = {
   removeChildFromContainer: (_: Container, c: Instance) => { release(c); ops.remove(0, c.id); },
   commitUpdate(inst: Instance, _type: string, _old: any, next: any) {
     const json = serialize(inst, next);
+    if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, json !== inst.json);
     if (json !== inst.json) { inst.json = json; ops.props(inst.id, json); }
   },
   commitTextUpdate(inst: Instance, _old: string, text: string) {
@@ -483,6 +484,7 @@ const reconciler = Reconciler(config) as ReturnType<typeof Reconciler> & {
   updateContainerSync(el: ReactNode, root: unknown, parent: null, cb: null): void;
   flushSyncWork(): void;
 };
+traceRenders(reconciler);
 const container: Container = { id: 0, scope: "" };
 // A concurrent root batches a task's updates into one render, as createRoot does in a browser;
 // discrete element events flush before returning, so each one is answered by its own commit.

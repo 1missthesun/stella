@@ -2,6 +2,7 @@ import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayou
 import { flushSync } from "react-dom";
 import { type DisplayTabPayload, normalizeDisplayPayload } from "@stella/contracts/desktop/display-payload";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
+import { isViewPath } from "@stella/views/paths";
 import type { ChatContext } from "@/shared/types/electron";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
@@ -768,8 +769,12 @@ const MAX_WARM_FRAMES = 3;
 const MAX_WARM_PDFS = 3;
 const MAX_WARM_MEDIA = 2;
 
-const warmBucketOf = (kind: DisplayTab["kind"]): "skip" | "frame" | "pdf" | "media" | "light" => {
-  switch (kind) {
+/** A Stella View is a running program, not a page to keep warm: a closed one lets go (its host keeps the run a minute, so reopening is still instant) instead of running hidden for good. */
+const isStellaView = (tab: DisplayTab): boolean => tab.payload?.kind === "canvas-html" && isViewPath(tab.payload.filePath);
+
+const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "media" | "light" => {
+  if (isStellaView(tab)) return "skip";
+  switch (tab.kind) {
     case "app":
     case "chat":
     case "home":
@@ -790,7 +795,7 @@ const warmBucketOf = (kind: DisplayTab["kind"]): "skip" | "frame" | "pdf" | "med
 
 const sameIdList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, index) => id === b[index]);
 
-const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>, kindOf: (id: string) => DisplayTab["kind"] | null): readonly string[] => {
+const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>, tabOf: (id: string) => DisplayTab | null): readonly string[] => {
   const kept: string[] = [];
   let warmCount = 0;
   let frames = 0;
@@ -798,13 +803,13 @@ const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>
   let media = 0;
   for (let i = recent.length - 1; i >= 0; i -= 1) {
     const id = recent[i]!;
-    const kind = kindOf(id);
-    if (!kind) continue;
+    const tab = tabOf(id);
+    if (!tab) continue;
     if (openDocIds.has(id)) {
       kept.push(id);
       continue;
     }
-    const bucket = warmBucketOf(kind);
+    const bucket = warmBucketOf(tab);
     if (bucket === "skip" || warmCount >= MAX_WARM_VIEWERS) continue;
     if (bucket === "frame" && frames >= MAX_WARM_FRAMES) continue;
     if (bucket === "pdf" && pdfs >= MAX_WARM_PDFS) continue;
@@ -830,10 +835,10 @@ const useKeptIds = (fileId: string | null, detached: readonly { name: string; fi
     if (!detachedIds.has(prevId) && prevId !== fileId) closedDetached.add(prevId);
   }
   prevDetachedRef.current = detached.map((viewer) => viewer.fileId);
-  const kindById = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab.kind] as const)), [tabs]);
-  let next = recent.filter((id) => kindById.has(id) && !closedDetached.has(id));
-  if (fileId && kindById.has(fileId)) next = [...next.filter((id) => id !== fileId), fileId];
-  const trimmed = trimWarmPool(next, openDocIds, (id) => kindById.get(id) ?? null);
+  const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab] as const)), [tabs]);
+  let next = recent.filter((id) => tabById.has(id) && !closedDetached.has(id));
+  if (fileId && tabById.has(fileId)) next = [...next.filter((id) => id !== fileId), fileId];
+  const trimmed = trimWarmPool(next, openDocIds, (id) => tabById.get(id) ?? null);
   if (!sameIdList(trimmed, recent)) setRecent(trimmed);
   return trimmed;
 };

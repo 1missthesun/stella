@@ -44,13 +44,16 @@ export function lazyScreen<M, P extends object>(load: () => PromiseLike<M>, pick
   function Lazy(props: P) {
     const promise = start();
     const [, settled] = useReducer((n: number) => n + 1, 0);
+    // Keyed on what this render saw, not the status when the effect runs: the module can settle
+    // between the two, and a render that drew nothing must still be followed by one that draws.
+    const pending = promise.status === "pending";
     useEffect(() => {
-      if (promise.status !== "pending") return;
+      if (!pending) return;
       let live = true;
       const done = () => { if (live) settled(); };
       promise.then(done, done);
       return () => { live = false; };
-    }, [promise]);
+    }, [promise, pending]);
     if (promise.status === "rejected") throw promise.reason;
     if (promise.status !== "fulfilled") return null;
     return createElement(pick(promise.value as M), props);

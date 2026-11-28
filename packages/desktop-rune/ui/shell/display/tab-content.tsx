@@ -275,6 +275,11 @@ export const PdfTabContent = ({ filePath, title }: { filePath: string; title?: s
 };
 
 const DOCUMENT_TEXT = { ...CHAT_TEXT, lineHeight: 1.7 };
+/**
+ * A document is drawn formatted up to this length; past it, as plain text. The engine lays Markdown out
+ * natively and the source pass skips text without links, so documents go far beyond a chat reply's bound.
+ */
+const DOCUMENT_PLAIN_TEXT_FROM = 200_000;
 
 export const MarkdownTabContent = (props: { filePath: string; title?: string }) => {
   const [attempt, setAttempt] = useState(0);
@@ -321,7 +326,7 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
             </text>
           ) : (
             <col maxW={760}>
-              <Markdown text={markdown} cacheKey={`document:${filePath}`} chat={DOCUMENT_TEXT} />
+              <Markdown text={markdown} cacheKey={`document:${filePath}`} chat={DOCUMENT_TEXT} plainTextFrom={DOCUMENT_PLAIN_TEXT_FROM} />
             </col>
           )}
         </col>

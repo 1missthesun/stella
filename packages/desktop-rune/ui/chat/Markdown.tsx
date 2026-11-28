@@ -24,6 +24,8 @@ interface MarkdownProps {
   onContextMenu?: (at: { x: number; y: number }) => void;
   /** Inside the timeline's selection group: a selection runs on across messages, as the page's does. */
   joinSelection?: boolean;
+  /** Text this long or longer is drawn as plain text, unparsed (a chat reply's bound by default). */
+  plainTextFrom?: number;
 }
 
 const openWeb = (url: string) => {
@@ -47,7 +49,7 @@ const openLocal = (filePath: string) => {
 };
 
 /** desktop-ui's chat `Markdown` (Streamdown, static) on the engine's Markdown, with Stella's file and app links. */
-export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalRules = false, hiddenFilePaths, chat: chatOverride, onContextMenu, joinSelection = false }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalRules = false, hiddenFilePaths, chat: chatOverride, onContextMenu, joinSelection = false, plainTextFrom }: MarkdownProps) {
   const t = useTokens();
   const surface = useChatSurfaceLook();
   const chat = chatOverride ?? surface.markdown;
@@ -93,7 +95,7 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
     },
     [openFile],
   );
-  if (shouldUseBoundedMarkdownPlaintext(text.length)) {
+  if (plainTextFrom === undefined ? shouldUseBoundedMarkdownPlaintext(text.length) : text.length >= plainTextFrom) {
     return (
       <text {...surface.text} color={t.c.chatAssistantBubbleText} features={BUBBLE_FEATURES} selectable onContextMenu={onContextMenu}>
         {text}

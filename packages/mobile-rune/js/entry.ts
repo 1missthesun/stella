@@ -53,10 +53,12 @@ try {
     listenForPairingLinks();
   }
   render(createElement(app.Root), { t0: performance.timeOrigin + (t0 - __native.now()) + performance.now() });
+  __native.post(JSON.stringify({ cmd: "firstContent" }));
   (globalThis as { __stellaTrace?: { mark(name: string): void } }).__stellaTrace?.mark("js.first.render");
   console.info(`[phone] first render ${(__native.now() - t0).toFixed(1)} ms after app start`);
   // Dev launches can pass STELLA_PUSH=0 to leave notifications alone (no permission prompt).
   if (env.env.STELLA_PHONE_UI !== "probe" && env.env.STELLA_PUSH !== "0") startPush();
 } catch (e) {
   console.error("[phone] boot failed", e);
+  __native.post(JSON.stringify({ cmd: "firstContent" }));
 }

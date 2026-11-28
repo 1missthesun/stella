@@ -28,6 +28,7 @@ final class App {
     Trace.mark("fonts.registered")
     #endif
     let vc = RootController()
+    window.backgroundColor = .systemBackground
     window.rootViewController = vc
     window.makeKeyAndVisible()
     let rune = vc.rune
@@ -143,6 +144,7 @@ final class App {
         UNUserNotificationCenter.current().setBadgeCount(Int(m["label"] as? String ?? "") ?? 0)
       }
     case "firstContent":
+      rune?.contentRendered()
       if firstContentMs == 0 {
         firstContentMs = (CACurrentMediaTime() - processStart) * 1000
         AppLog.shared.write("info", String(format: "first content %.1f ms after process start", firstContentMs))

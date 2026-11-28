@@ -29,8 +29,20 @@ final class RuneView: UIView {
   /// until the app is back in the foreground.
   private(set) var backgrounded = false
 
+  /// Until the UI's first render is drawn the view stays hidden and the window (the launch
+  /// screen's colour) shows: frames drawn before it are empty, and the launch cross-fade would
+  /// show them as a dark flash.
+  private var contentPending = true
+
+  func contentRendered() {
+    guard contentPending else { return }
+    contentPending = false
+    wake()
+  }
+
   override init(frame: CGRect) {
     super.init(frame: frame)
+    isHidden = true
     watchAppearance()
     isMultipleTouchEnabled = true
     backgroundColor = .black
@@ -152,6 +164,12 @@ final class RuneView: UIView {
       if !drewFirst {
         drewFirst = true
         onFirstFrame?()
+      }
+      if !contentPending, isHidden {
+        isHidden = false
+        #if STELLA_DEV
+        Trace.mark("content.visible")
+        #endif
       }
     }
     if !f.animating && !recording && !KeyboardWatch.shared.moving {

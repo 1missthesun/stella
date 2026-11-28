@@ -160,6 +160,7 @@ final class App {
         AppLog.shared.write("info", String(format: "first content %.1f ms after process start", firstContentMs))
       }
     case "perf.start":
+      perfFrom = (CACurrentMediaTime(), Memory.cpuMs())
       rune?.resetRecording()
       rune?.recording = true
       #if STELLA_DEV
@@ -184,13 +185,17 @@ final class App {
     }
   }
 
+  /// When the recording started and the process's CPU time then (ms); a launch recording runs from process start.
+  private lazy var perfFrom: (at: CFTimeInterval, cpuMs: Double) = (processStart, 0)
+
   private func writePerf(label: String) {
     guard let r = rune else { return }
+    let wallMs = (CACurrentMediaTime() - perfFrom.at) * 1000
     let times = r.frameTimes
     var gaps: [Double] = []
     for i in 1..<max(1, times.count) { gaps.append((times[i] - times[i - 1]) * 1000) }
     let cpu = r.frameCpuUs.map { Double($0) / 1000 }
-    var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "kb": r.frameKb, "rssMB": Memory.residentMB()]
+    var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "periodMs": r.framePeriods.map { $0 * 1000 }, "kb": r.frameKb, "rssMB": Memory.residentMB(), "wallMs": wallMs, "processCpuMs": Memory.cpuMs() - perfFrom.cpuMs]
     #if STELLA_DEV
     obj["engine"] = Trace.stopEngine()
     obj["frameAt"] = times.map { ($0 - processStart) * 1000 }
@@ -433,6 +438,14 @@ enum AppFonts {
 }
 
 enum Memory {
+  /// CPU time all of the process's threads have used so far (user and system), in ms.
+  static func cpuMs() -> Double {
+    var u = rusage()
+    getrusage(RUSAGE_SELF, &u)
+    let ms = { (t: timeval) in Double(t.tv_sec) * 1000 + Double(t.tv_usec) / 1000 }
+    return ms(u.ru_utime) + ms(u.ru_stime)
+  }
+
   static func residentMB() -> Double {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)

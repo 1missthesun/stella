@@ -20,6 +20,12 @@ final class RuneView: UIView {
   private(set) var ticks = 0
   private(set) var frameCpuUs: [UInt64] = []
   private(set) var frameTimes: [CFTimeInterval] = []
+  /// The display's frame period when each recorded frame was drawn (8.3 ms at 120 Hz).
+  private(set) var framePeriods: [CFTimeInterval] = []
+  /// Fingers on the screen. While one is down the display link keeps ticking, as a scroll
+  /// view's tracking does: a link paused between touch moves lets ProMotion drop the refresh
+  /// rate, and each move then waits for a slow vsync.
+  private var fingers = Set<UInt64>()
   /// Per recorded frame: the keyboard overlap drawn, the focused field's bottom, the real keyboard's top.
   private(set) var frameKb: [[Double]] = []
   var recording = false
@@ -78,7 +84,7 @@ final class RuneView: UIView {
     }
     let link = CADisplayLink(target: self, selector: #selector(tick))
     if #available(iOS 15.0, *) {
-      link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+      link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
     }
     link.add(to: .main, forMode: .common)
     self.link = link
@@ -104,6 +110,7 @@ final class RuneView: UIView {
     wakeTimer = nil
     link?.isPaused = true
     downAt.removeAll()
+    fingers.removeAll()
     #if STELLA_DEV
     Trace.mark("app.background")
     #endif
@@ -114,6 +121,7 @@ final class RuneView: UIView {
     guard backgrounded else { return }
     backgrounded = false
     downAt.removeAll()
+    fingers.removeAll()
     #if STELLA_DEV
     Trace.mark("app.foreground")
     #endif
@@ -154,6 +162,7 @@ final class RuneView: UIView {
       if recording {
         frameCpuUs.append(f.cpu_us)
         frameTimes.append(l.timestamp)
+        framePeriods.append(l.targetTimestamp - l.timestamp)
         #if STELLA_DEV
         frameKb.append([Double(KeyboardWatch.shared.liveValue), Double(NativeFields.shared.focusedBottom ?? -1), Double(KeyboardWatch.shared.realKeyboardTop())])
         #endif
@@ -172,7 +181,7 @@ final class RuneView: UIView {
         #endif
       }
     }
-    if !f.animating && !KeyboardWatch.shared.moving {
+    if !f.animating && !KeyboardWatch.shared.moving && fingers.isEmpty {
       l.isPaused = true
       if f.wake_after >= 0 {
         wakeTimer?.invalidate()
@@ -184,6 +193,7 @@ final class RuneView: UIView {
   func resetRecording() {
     frameCpuUs.removeAll()
     frameTimes.removeAll()
+    framePeriods.removeAll()
     frameKb.removeAll()
   }
 
@@ -234,6 +244,7 @@ final class RuneView: UIView {
     for t in touches {
       let p = t.location(in: self)
       let id = UInt64(UInt(bitPattern: ObjectIdentifier(t).hashValue))
+      track(id, phase)
       sme_touch(host, id, phase, Float(p.x), Float(p.y), t.timestamp)
     }
     wake()
@@ -241,11 +252,16 @@ final class RuneView: UIView {
 
   private var downAt: [ObjectIdentifier: CGPoint] = [:]
 
+  private func track(_ id: UInt64, _ phase: UInt32) {
+    if phase <= 1 { fingers.insert(id) } else { fingers.remove(id) }
+  }
+
   /// A synthetic finger (the dev debug driver): phase 0 began, 1 moved, 2 ended, 3 cancelled.
   /// `time`: when the finger was there (a scripted gesture's own timeline), else now.
   func inject(id: UInt64, phase: UInt32, at p: CGPoint, time: Double? = nil) {
     guard let host else { return }
     if phase == 2 { NativeFields.shared.lastTouchEnd = CACurrentMediaTime() }
+    track(id, phase)
     sme_touch(host, id, phase, Float(p.x), Float(p.y), time ?? CACurrentMediaTime())
     wake()
   }

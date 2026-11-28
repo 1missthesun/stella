@@ -109,11 +109,17 @@ pub unsafe extern "C" fn sme_create(layer: *mut c_void, w: f32, h: f32, scale: f
     let waker: Waker = Arc::new(move || wake(ctx as *mut c_void));
     let spec = windows::app_spec((w, h));
     let state = Win { main: true, ..Win::default() };
+    // Started before the host builds its own pipelines so the two compile side by side. Metal
+    // layers draw `Bgra8Unorm` (sRGB-encoded by the renderer); a different format just builds anew.
+    let comp = match rune::embed::shared_device() {
+        Ok(device) => crate::fx::Comp::prewarmed(None, device, wgpu::TextureFormat::Bgra8Unorm, vec![crate::fx::Comp::frosted_glass()]),
+        Err(_) => crate::fx::Comp::new(None),
+    };
     // SAFETY: the app passes its view's live CAMetalLayer and calls on the main thread.
     let host = unsafe { LayerHost::from_core_animation_layer(layer, &spec, state, (w, h), scale, dark, waker) };
     match host {
         Ok(host) => {
-            let mut host = host.with_compositor(crate::fx::Comp::new(None));
+            let mut host = host.with_compositor(comp);
             // The drawers blur the page and panel (layer blur on isolated layers) and the glass
             // blurs its backdrop: compiled after the first frame instead of on the first open.
             host.set_prewarm_effects(rune::PrewarmEffects::ALL);

@@ -58,13 +58,8 @@ final class App {
         KeyboardWatch.shared.prewarm(in: w)
       }
     }
-    #if STELLA_DEV
-    Trace.mark("engine.create.start")
-    #endif
-    rune.start(dark: dark)
-    #if STELLA_DEV
-    Trace.mark("engine.created")
-    #endif
+    // The bundle evaluates on its own thread while the engine starts here; what it sends the
+    // engine before then waits in the bridge `sme_init` made.
     js.onAppCommand = { [weak self] m in self?.command(m) }
     let res = Bundle.main.resourceURL!
     let env: [String: Any] = [
@@ -85,6 +80,18 @@ final class App {
       "env": ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("STELLA_") },
     ]
     js.start(bundle: res.appendingPathComponent("app.js"), env: env)
+    #if STELLA_DEV
+    Trace.mark("engine.create.start")
+    #endif
+    rune.start(dark: dark)
+    #if STELLA_DEV
+    Trace.mark("engine.created")
+    if ProcessInfo.processInfo.environment["STELLA_TRACE"] == "1" {
+      rune.recording = true
+      sme_trace_start()
+      Trace.recordingLaunch = true
+    }
+    #endif
     KeyboardWatch.shared.start()
     #if STELLA_DEV
     DebugDriver.start()
@@ -163,6 +170,11 @@ final class App {
     #if STELLA_DEV
     case "trace.mark":
       if let name = m["name"] as? String { Trace.mark(name) }
+      if m["name"] as? String == "chat.ready", Trace.recordingLaunch {
+        Trace.recordingLaunch = false
+        rune?.recording = false
+        writePerf(label: "launch")
+      }
     #endif
     default:
       AppLog.shared.write("warn", "unknown app command \(cmd)")
@@ -433,6 +445,8 @@ enum Memory {
 /// the first frame, "chat.ready" from TS, background/foreground. Each mark also gets a
 /// "<name>.frame" mark at the next frame drawn after it, when it reached the screen.
 enum Trace {
+  /// STELLA_TRACE=1: frames are recorded from boot until "chat.ready" (Documents/perf-launch.json).
+  static var recordingLaunch = false
   private static var marks: [[Any]] = [["process.start", 0.0], ["process.exec", execOffsetMs()]]
 
   /// When the kernel started this process, relative to `processStart` (which Swift sets lazily,

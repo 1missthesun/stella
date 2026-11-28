@@ -465,11 +465,55 @@ pub struct Comp {
     morphs: HashMap<u32, Morph>,
     /// The main window's hot swap transition (`swapfx`).
     swap: crate::swapfx::Swap,
+    /// A renderer being built with all its pipelines on another thread (`Comp::prewarmed`).
+    warming: Option<std::sync::mpsc::Receiver<(wgpu::Device, wgpu::TextureFormat, FxRenderer)>>,
 }
 
 impl Comp {
     pub fn new(window: Option<u32>) -> Comp {
-        Comp { window, engaged: Cell::new(false), gpu: None, animating: false, morphs: HashMap::new(), swap: Default::default() }
+        Comp { window, engaged: Cell::new(false), gpu: None, animating: false, morphs: HashMap::new(), swap: Default::default(), warming: None }
+    }
+
+    /// Like `new`, compiling the pipelines `effects` (each in its slot) draw with for `format`
+    /// on `device` on another thread meanwhile. On a cold Metal shader cache (the first launch
+    /// after an update) the first frame would otherwise compile them on the drawing thread.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub fn prewarmed(window: Option<u32>, device: wgpu::Device, format: wgpu::TextureFormat, effects: Vec<(Fx, FxSlot)>) -> Comp {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let built = std::thread::Builder::new().name("fx-prewarm".into()).spawn(move || {
+            let mut fx = FxRenderer::new(&device, format, FxOptions { dither: true });
+            fx.add_format(&device, wgpu::TextureFormat::Rgba16Float);
+            fx.warm(&effects);
+            tx.send((device, format, fx)).ok();
+        });
+        Comp { warming: built.is_ok().then_some(rx), ..Comp::new(window) }
+    }
+
+    /// Frosted Liquid Glass that reads its backdrop's brightness, as the app's bars and pills
+    /// draw it: the effect to prewarm.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub fn frosted_glass() -> (Fx, FxSlot) {
+        (Fx::lens(LensParams { frost: 1.0, ..LensParams::default() }), FxSlot::default().measure(true))
+    }
+
+    /// The prewarmed renderer when it was built for `device` and `format`, waiting for it when
+    /// `wait`; `Err` while it is still being built otherwise.
+    fn take_warmed(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, wait: bool) -> Result<Option<FxRenderer>, ()> {
+        let Some(rx) = self.warming.take() else { return Ok(None) };
+        let built = if wait {
+            rx.recv().ok()
+        } else {
+            match rx.try_recv() {
+                Ok(built) => Some(built),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.warming = Some(rx);
+                    return Err(());
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            }
+        };
+        // Taken before any `release_gpu`, so `device` is still the one it was warmed on.
+        Ok(built.and_then(|(d, f, fx)| (d == *device && f == format).then_some(fx)))
     }
 }
 
@@ -623,6 +667,7 @@ impl Compositor<Win> for Comp {
 
     fn release_gpu(&mut self) {
         self.gpu = None;
+        self.warming = None;
         self.swap.release_gpu();
     }
 
@@ -795,7 +840,14 @@ impl Compositor<Win> for Comp {
         let key = f.device_key();
         if self.gpu.as_ref().is_none_or(|g| g.key != key || g.format != f.format) {
             self.gpu = None;
-            let mut fx = FxRenderer::new(device, f.format, FxOptions { dither: true });
+            let draws_fx = !layers.is_empty() || !lights.is_empty() || (self.window.is_none() && (crate::swapfx::active() || crate::swapfx::warm_wanted()));
+            let Ok(warmed) = self.take_warmed(device, f.format, draws_fx) else {
+                let clear = f.rt.clear_color();
+                f.prepare_ui();
+                f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |_, _| {});
+                return;
+            };
+            let mut fx = warmed.unwrap_or_else(|| FxRenderer::new(device, f.format, FxOptions { dither: true }));
             fx.add_format(device, wgpu::TextureFormat::Rgba16Float);
             let clear = device
                 .create_texture(&wgpu::TextureDescriptor {

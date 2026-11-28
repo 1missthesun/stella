@@ -14,6 +14,14 @@ const REPO_ROOT = resolve(import.meta.dir, "../../..");
 // is built elsewhere (scripts/build-app-bundle.mjs, scripts/lib/module-paths.mjs).
 const AT_APP = atAppRoot(REPO_ROOT);
 const assetUrl = (path: string) => `export default ${AT_APP.url(fromRoot(REPO_ROOT, path))};`;
+/**
+ * A lazily imported JSON file, read from the app folder when it is imported. The path is a call Bun
+ * can't resolve at build time, so the bundle doesn't carry every file a glob names: `AT_APP.path`'s
+ * literal fallback put all 28 of desktop-ui's locale catalogs (5.5 MB of JSON, 7.3 MB once escaped to
+ * ASCII) into the UI boot bundle and its bytecode, resident in the host for good.
+ */
+const appFileAtRuntime = (path: string) =>
+  `(globalThis.__stellaAppPath ?? ((relative) => ${JSON.stringify(`${REPO_ROOT}/`)} + relative))(${JSON.stringify(fromRoot(REPO_ROOT, path))})`;
 const REPLACE_DIR = resolve(import.meta.dir, "../ui/replace");
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".json"];
 const ASSET = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|mov|wasm|pdf|txt|md|html)$/i;
@@ -108,7 +116,7 @@ function querySuffix(o: GlobOptions): string {
   return `?${new URLSearchParams(o.query)}`;
 }
 
-function rewriteGlobs(src: string, file: string): string {
+function rewriteGlobs(src: string, file: string, appPaths: boolean): string {
   const hoisted: string[] = [];
   let out = "";
   let at = 0;
@@ -139,7 +147,8 @@ function rewriteGlobs(src: string, file: string): string {
         entries.push(`${JSON.stringify(key)}: ${name}`);
       } else {
         const pick = options.import && options.import !== "*" ? `.then((m) => m[${JSON.stringify(options.import)}])` : "";
-        const target = path.endsWith(".json") && !suffix ? AT_APP.path(fromRoot(REPO_ROOT, path)) : spec;
+        // The web page bundles lazy JSON (its own chunk); the desktop reads it from the app folder.
+        const target = path.endsWith(".json") && !suffix ? (appPaths ? appFileAtRuntime(path) : AT_APP.path(fromRoot(REPO_ROOT, path))) : spec;
         entries.push(`${JSON.stringify(key)}: () => import(${target})${pick}`);
       }
     }
@@ -230,7 +239,7 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
         const env = src.includes("import.meta.env");
         const ready = !!options.readyImports && src.includes("import(");
         if (!glob && !env && !ownPaths && !ready) return undefined;
-        let contents = glob ? rewriteGlobs(src, args.path) : src;
+        let contents = glob ? rewriteGlobs(src, args.path, appPaths) : src;
         if (ready) contents = readyImports(contents);
         if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, `(${JSON.stringify(viteEnv())})`);
         if (ownPaths) contents = relocateModulePaths(contents, args.path, REPO_ROOT, AT_APP);

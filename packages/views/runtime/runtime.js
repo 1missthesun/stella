@@ -66,6 +66,8 @@ const __sv_main = (() => {
   let seen = new Set();
   const dirty = new Set();
   let current = null;
+  /** The component whose output is being turned into nodes (`current` is only set while its function runs). */
+  let owner = "";
   let hookIndex = 0;
   /** Signature the compiler stamps on the next useState/useReducer call (its binding and initial value). */
   let pendingKey = null;
@@ -188,7 +190,13 @@ const __sv_main = (() => {
       hookIndex = savedIndex;
     }
     const mine = [];
-    renderInto(result, ipath, mine);
+    const outerOwner = owner;
+    owner = ipath;
+    try {
+      renderInto(result, ipath, mine);
+    } finally {
+      owner = outerOwner;
+    }
     inst.out = mine;
     inst.props = props;
     for (const child of mine) out.push(child);
@@ -234,9 +242,13 @@ const __sv_main = (() => {
     if (type === "Canvas" && typeof props.draw === "function") (p || (p = {})).commands = drawCommands(props);
     if (type === "List" && Array.isArray(props.items) && typeof props.renderItem === "function") {
       const keyOf = typeof props.itemKey === "function" ? props.itemKey : (item, i) => (item && (item.id ?? item.key)) ?? i;
+      const count = props.items.length;
+      // A host that windows lists gets the rows around what it shows (`rowStart` on, of `count`)
+      // and says where the user scrolled; others get every row.
+      const shown = listWindows ? listWindow(path, props, count) : { from: 0, to: count };
       const rows = [];
       const keys = [];
-      for (let i = 0; i < props.items.length; i++) {
+      for (let i = shown.from; i < shown.to; i++) {
         const item = props.items[i];
         const key = keyOf(item, i);
         keys.push(key);
@@ -248,6 +260,11 @@ const __sv_main = (() => {
       delete p.items;
       p.rows = rows;
       p.rowKeys = keys;
+      if (listWindows) {
+        p.rowStart = shown.from;
+        p.count = count;
+        (hs || (hs = {})).onVisibleRows = handlerFor(path, "onVisibleRows", (visible) => moveListWindow(path, visible));
+      }
     }
     if (type === "Table" && Array.isArray(props.rows) && typeof props.renderCell === "function") {
       const columns = Array.isArray(props.columns) ? props.columns : [];
@@ -276,6 +293,42 @@ const __sv_main = (() => {
       if (c.length) node.c = c;
     }
     return node;
+  }
+
+  // ------------------------------------------------------------------ list windows
+
+  /** Rows rendered past each edge of what the host shows, and how close the edge may come before it moves. */
+  const LIST_AHEAD = 24;
+  const LIST_MARGIN = 6;
+  /** Each windowed List's rendered rows by node path, with the component that renders it; null when the host draws every row. */
+  let listWindows = null;
+
+  function listWindow(path, props, count) {
+    let w = listWindows.get(path);
+    if (!w) {
+      const estimate = typeof props.estimatedItemHeight === "number" && props.estimatedItemHeight > 0 ? props.estimatedItemHeight : 44;
+      const height = typeof props.height === "number" ? props.height : viewport.height > 0 ? viewport.height : 800;
+      w = { from: 0, to: Math.ceil(height / estimate) + LIST_AHEAD, count, owner: "" };
+      listWindows.set(path, w);
+    }
+    w.owner = owner;
+    w.count = count;
+    const from = Math.min(w.from, Math.max(0, count - (w.to - w.from)));
+    return { from: Math.max(0, from), to: Math.min(count, Math.max(from, 0) + (w.to - w.from)) };
+  }
+
+  /** The host shows rows `first`..`last` of a windowed List: render around them once they near an edge. */
+  function moveListWindow(path, visible) {
+    const w = listWindows && listWindows.get(path);
+    if (!w || !visible) return;
+    const first = Math.max(0, Math.floor(Number(visible.first) || 0));
+    const last = Math.max(first, Math.floor(Number(visible.last) || 0));
+    const topOk = w.from === 0 || first - w.from >= LIST_MARGIN;
+    const bottomOk = w.to >= w.count || w.to - 1 - last >= LIST_MARGIN;
+    if (first >= w.from && last < w.to && topOk && bottomOk) return;
+    w.from = Math.max(0, first - LIST_AHEAD);
+    w.to = Math.min(Math.max(w.count, last + 1), last + 1 + LIST_AHEAD);
+    schedule(w.owner || undefined);
   }
 
   /** Host events carry one JSON value; handlers that take richer arguments are adapted here. */
@@ -350,6 +403,7 @@ const __sv_main = (() => {
     renderAll = false;
     handlerIds = usedHandlerIds;
     for (const [path, inst] of instances) if (!seen.has(path)) unmount(path, inst);
+    if (listWindows) for (const [path, w] of listWindows) if (!instances.has(w.owner)) listWindows.delete(path);
     rev += 1;
     const keys = Array.from(keyHandlers.keys());
     const message = { t: "render", rev, tree: out.length === 0 ? null : out.length === 1 ? out[0] : { t: "Column", c: out } };
@@ -484,7 +538,12 @@ const __sv_main = (() => {
   }
 
   const useData = () => data;
-  const useViewport = () => viewport;
+  /** Components that read the viewport: only a change they can see renders again. */
+  const viewportReaders = new Set();
+  const useViewport = () => {
+    if (current) viewportReaders.add(current.path);
+    return viewport;
+  };
   const useTheme = () => theme;
 
   function useFrame(fn) {
@@ -725,7 +784,11 @@ const __sv_main = (() => {
       case "viewport":
         if (message.width !== viewport.width || message.height !== viewport.height) {
           viewport = { width: message.width, height: message.height };
-          schedule();
+          // A surface resizing (a window dragged) re-renders only views that read their size.
+          for (const path of viewportReaders) {
+            if (instances.has(path)) schedule(path);
+            else viewportReaders.delete(path);
+          }
         }
         return;
       case "theme":
@@ -802,6 +865,7 @@ const __sv_main = (() => {
     storage = input.storage && typeof input.storage === "object" ? { ...input.storage } : {};
     data = input.data === undefined ? null : input.data;
     restore = input.restore || {};
+    listWindows = Array.isArray(input.features) && input.features.indexOf("listWindows") >= 0 ? new Map() : null;
     const module = { exports: {} };
     try {
       factory(requireModule, module.exports, module, consoleShim, stella, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, h, FRAGMENT, hookKey);

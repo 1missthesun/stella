@@ -4,6 +4,7 @@
 // (an agent's edit) swaps in place: the old run hands over its hook state and the new one starts
 // from it, so the view keeps what the user did.
 import { compileView, describeError, withPosition, type CompiledView } from "./compile";
+import { shareTree } from "./share";
 import {
   VIEW_LIMITS,
   VIEW_PROTOCOL,
@@ -14,6 +15,7 @@ import {
   type ViewPost,
   type ViewTheme,
   type ViewHookState,
+  type ViewHostFeature,
 } from "./protocol";
 
 export type ViewExit = { kind: "finished" | "failed" | "stopped"; message?: string };
@@ -95,6 +97,12 @@ export type ViewSnapshot = {
   swapMs: number | null;
 };
 
+/**
+ * A host's hold on a view for one surface: calling it lets go; `setShown` says whether that
+ * surface is on screen (it starts shown), so a view no surface shows stops drawing frames.
+ */
+export type ViewRelease = (() => void) & { setShown?: (shown: boolean) => void };
+
 export type ViewSessionOptions = {
   id: string;
   title: string;
@@ -104,6 +112,8 @@ export type ViewSessionOptions = {
   theme: ViewTheme;
   viewport?: { width: number; height: number };
   data?: unknown;
+  /** What this platform's renderer can do beyond the basics (see VIEW_HOST_FEATURES). */
+  features?: ViewHostFeature[];
   /** The platform's frame clock: calls `fn` once on the next display frame. */
   requestFrame: (fn: (time: number) => void) => void;
   now: () => number;
@@ -128,6 +138,9 @@ export class ViewSession {
   private data: unknown;
   private frameWanted = false;
   private lastFrame: number | null = null;
+  /** No surface shows the view: frames wait (like a browser's rAF in a background tab), and `frameParked` says one is owed. */
+  private hidden = false;
+  private frameParked = false;
   private stateWaiter: ((hooks: ViewHookState | null) => void) | null = null;
   private loadStartedAt = 0;
   private disposed = false;
@@ -229,6 +242,7 @@ export class ViewSession {
     this.run = null;
     previous?.stop();
     this.frameWanted = false;
+    this.frameParked = false;
     this.lastFrame = null;
     if (!this.storageCache) this.storageCache = await this.options.storage.load().catch(() => ({}));
     const input: ViewInput = {
@@ -238,6 +252,7 @@ export class ViewSession {
       storage: this.storageCache,
       data: this.data,
       ...(restore ? { restore } : {}),
+      ...(this.options.features?.length ? { features: this.options.features } : {}),
     };
     let firstTree = true;
     try {
@@ -293,7 +308,7 @@ export class ViewSession {
       case "render": {
         if (firstTree) this.freshIfStateBreaks = false;
         const elapsed = this.options.now() - this.loadStartedAt;
-        const next: Partial<ViewSnapshot> = { status: "running", tree: post.tree, rev: this.snapshot.rev + 1 };
+        const next: Partial<ViewSnapshot> = { status: "running", tree: shareTree(this.snapshot.tree, post.tree), rev: this.snapshot.rev + 1 };
         if (firstTree) {
           next.problem = null;
           if (this.snapshot.firstRenderMs === null) next.firstRenderMs = elapsed;
@@ -341,11 +356,33 @@ export class ViewSession {
     this.options.onLog?.(entry);
   }
 
+  /**
+   * Whether any surface shows the view. A hidden view keeps running (its timers, storage and
+   * input), but its frame requests wait until it is shown again, so an animation in a tab or card
+   * out of sight costs nothing.
+   */
+  setVisible(visible: boolean) {
+    if (this.hidden === !visible) return;
+    this.hidden = !visible;
+    if (visible && this.frameParked) {
+      this.frameParked = false;
+      this.wantFrame();
+    }
+  }
+
   private wantFrame() {
     if (this.frameWanted) return;
+    if (this.hidden) {
+      this.frameParked = true;
+      return;
+    }
     this.frameWanted = true;
     this.options.requestFrame((time) => {
       this.frameWanted = false;
+      if (this.hidden) {
+        this.frameParked = true;
+        return;
+      }
       const dt = this.lastFrame === null ? 0 : time - this.lastFrame;
       this.lastFrame = time;
       this.deliver({ t: "frame", time, dt });

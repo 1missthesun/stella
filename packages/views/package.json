@@ -20,6 +20,7 @@
     "./chart": "./src/chart.ts",
     "./format": "./src/format.ts",
     "./layout": "./src/layout.ts",
+    "./share": "./src/share.ts",
     "./links": "./src/links.ts",
     "./network": "./src/network.ts"
   },

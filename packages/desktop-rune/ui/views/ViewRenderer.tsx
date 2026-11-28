@@ -2,7 +2,7 @@
 // kit, so views look like the rest of Stella and follow its theme. Handlers in the tree are ids;
 // every event goes back to the view's program through `dispatch`. The same file renders on the
 // web through the DOM host.
-import { createContext, memo, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { VIEW_CENTRE_PROP, centreViewContent } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
@@ -584,23 +584,64 @@ function ViewDisclosure({ p, t, onToggle, children }: { p: Record<string, unknow
 }
 
 function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: string; t: Tokens }) {
+  const { dispatch } = useContext(RenderCtx);
   const p = node.p ?? {};
   const rows = (Array.isArray(p.rows) ? p.rows : []) as ViewChild[][];
   const keys = (Array.isArray(p.rowKeys) ? p.rowKeys : []) as (string | number)[];
   const gap = typeof p.gap === "number" ? p.gap : 0;
+  const estimate = typeof p.estimatedItemHeight === "number" ? p.estimatedItemHeight : 44;
   const bounded = p.height !== undefined || typeof p.grow === "number";
-  const body = rows.map((row, i) => (
-    <col key={String(keys[i] ?? i)} id={`${id}/r${String(keys[i] ?? i)}`} w="full" pb={i < rows.length - 1 ? gap : 0}>
-      {p.dividers && i > 0 ? <box h={1} w="full" fill={t.c.border} mb={gap} /> : null}
-      <Children nodes={row} path={`${path}.r${String(keys[i] ?? i)}`} />
-    </col>
-  ));
-  if (!bounded) return <col w="full">{body}</col>;
+  // A windowed list (VIEW_HOST_FEATURES "listWindows") carries only the rows around what's shown,
+  // from `rowStart` on, of `count`: the rest are placeholders of the estimated height, and the
+  // visible rows go back to the program, which renders the rows around them.
+  const visibleHandler = node.h?.onVisibleRows;
+  const start = typeof p.rowStart === "number" ? p.rowStart : 0;
+  const count = typeof p.count === "number" ? Math.max(p.count, start + rows.length) : rows.length;
+  const windowed = visibleHandler !== undefined;
+  const lastVisible = useRef<{ first: number; last: number } | null>(null);
+  const placeholders = useRef<{ h: number; made: Map<number, ReactNode> }>({ h: -1, made: new Map() });
+  if (placeholders.current.h !== estimate + gap) placeholders.current = { h: estimate + gap, made: new Map() };
+  const placeholder = (i: number): ReactNode => {
+    const made = placeholders.current.made;
+    let el = made.get(i);
+    if (!el) made.set(i, (el = <box key={`~${i}`} w="full" h={estimate + gap} />));
+    return el;
+  };
+  const report = (visible: { first: number; last: number }) => {
+    lastVisible.current = { first: visible.first, last: visible.last };
+    if (visibleHandler !== undefined) dispatch(visibleHandler, lastVisible.current);
+  };
+  // A new window (or a new run after an edit) that doesn't hold what's on screen asks again.
+  useEffect(() => {
+    const seen = lastVisible.current;
+    if (!windowed || !seen || visibleHandler === undefined) return;
+    if (seen.first < start || seen.last >= start + rows.length) {
+      if (start + rows.length < count || start > 0) dispatch(visibleHandler, seen);
+    }
+  }, [windowed, visibleHandler, start, rows.length, count, dispatch]);
+  const row = (r: number) => {
+    const i = start + r;
+    const key = String(keys[r] ?? i);
+    return (
+      <col key={`k${key}`} id={`${id}/r${key}`} w="full" pb={i < count - 1 ? gap : 0}>
+        {p.dividers && i > 0 ? <box h={1} w="full" fill={t.c.border} mb={gap} /> : null}
+        <Children nodes={rows[r]} path={`${path}.r${key}`} />
+      </col>
+    );
+  };
+  const body: ReactNode[] = [];
+  for (let i = 0; i < start; i++) body.push(placeholder(i));
+  for (let r = 0; r < rows.length; r++) body.push(row(r));
+  for (let i = start + rows.length; i < count; i++) body.push(placeholder(i));
+  const list = (
+    <list estimate={estimate} overscan={[6, 10]} growth={false} {...(windowed ? { onVisibleRows: report } : {})}>
+      {body}
+    </list>
+  );
+  if (!bounded) return windowed ? <col w="full">{list}</col> : <col w="full">{body}</col>;
   return (
     <col id={`${id}-scroll`} scrollY w="full" minH={0} {...(size(p.height) !== undefined ? { h: size(p.height) } : {})} {...(typeof p.grow === "number" ? { grow: p.grow } : {})}>
-      <list estimate={typeof p.estimatedItemHeight === "number" ? p.estimatedItemHeight : 44} overscan={[6, 10]} growth={false}>
-        {body}
-      </list>
+      {list}
     </col>
   );
 }

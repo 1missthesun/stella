@@ -78,7 +78,18 @@ export type ViewInput = {
   data: unknown;
   /** Hook state from the run this one replaces (hot swap). */
   restore?: ViewHookState;
+  /** What the host's renderer can do beyond the basics (VIEW_HOST_FEATURES). */
+  features?: ViewHostFeature[];
 };
+
+/**
+ * Optional renderer abilities a host declares in `ViewInput.features`.
+ * - `listWindows`: a List node may carry only some rows (`rows` from `rowStart`, of `count`) and an
+ *   `onVisibleRows` handler; the renderer reports `{ first, last }` (item indices, `last` inclusive)
+ *   as the user scrolls, and the program renders the rows around them. Without it every row comes.
+ */
+export const VIEW_HOST_FEATURES = ["listWindows"] as const;
+export type ViewHostFeature = (typeof VIEW_HOST_FEATURES)[number];
 
 /** Every host capability a program can call (`stella.*` in the authoring API). */
 export const VIEW_CALL_METHODS = [

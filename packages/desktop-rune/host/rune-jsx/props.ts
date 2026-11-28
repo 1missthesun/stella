@@ -35,6 +35,7 @@ export type Cursor =
 export type KeyEvent = { key: string; chord: string; mods: Mods };
 export type InputKeyEvent = KeyEvent & { value: string; start: number; end: number; length: number };
 export type Layout = { x: number; y: number; w: number; h: number };
+export type PressCurve = { dur?: number; bounce?: number; ease?: [number, number, number, number]; delay?: number; stiffness?: number; damping?: number; mass?: number };
 export type ScrollPos = { x: number; y: number; maxX: number; maxY: number; viewport: [number, number] };
 /** `onBackdrop`: perceptual (sRGB) luminance behind a glass element and its standard deviation, 0..1. */
 export type Backdrop = { lum: number; contrast: number };
@@ -148,6 +149,8 @@ export type BoxProps = {
   /** This element's colour while its nearest hover group is hovered. */
   hoverColor?: Color; hoverOpacity?: [number, number]; hoverGroup?: boolean;
   pressScale?: number;
+  /** The curves `pressScale` sinks on (`down`) and comes back on (`up`): a tween when `ease` is given, a stiffness/damping spring when `stiffness` is, else a `dur`/`bounce` spring; `delay` in seconds. */
+  pressMotion?: { down: PressCurve; up: PressCurve };
   focusRing?: { width?: number; offset?: number; color: Color; radius?: number };
   focusFill?: Color; focusBorder?: Color;
   disabled?: boolean;

@@ -20,13 +20,16 @@ pub fn tick(_s: &mut Win, _tx: &mut Tx) {}
 
 /// `control.elements` answers with the laid-out elements (what the desktop's control port dumps),
 /// which the phone's own harness reads through the bridge.
-pub fn command(_s: &mut Win, tx: &mut Tx, rid: Option<u64>, cmd: &str, _v: &Value) -> Result<Value, String> {
+/// With `key`, only the elements whose key is that (the phone's message menu reads its bubble's rect).
+pub fn command(_s: &mut Win, tx: &mut Tx, rid: Option<u64>, cmd: &str, v: &Value) -> Result<Value, String> {
     match cmd {
         "control.elements" => {
+            let key = v.get("key").and_then(|k| k.as_str()).map(str::to_owned);
             tx.read_elements(move |_: &mut Win, els, _| {
                 let list: Vec<Value> = els
                     .iter()
-                    .map(|e| json!({ "key": e.key, "path": e.path, "role": e.role, "label": e.label, "text": e.text, "rect": e.rect, "opacity": e.opacity, "focused": e.focused }))
+                    .filter(|e| key.as_deref().is_none_or(|k| e.key.as_deref() == Some(k)))
+                    .map(|e| json!({ "key": e.key, "path": e.path, "role": e.role, "label": e.label, "text": e.text, "rect": e.rect, "target": e.target, "opacity": e.opacity, "focused": e.focused }))
                     .collect();
                 crate::engine::reply(rid, Ok(json!(list)));
             });

@@ -15,6 +15,17 @@ pub fn spring(dur: f32, bounce: f32) -> Spring {
 
 const INSTANT: f32 = 0.001;
 
+fn curve(c: crate::props::CurveP) -> Anim {
+    let shape = if let Some([x1, y1, x2, y2]) = c.ease {
+        rune::Curve::tween(c.dur.unwrap_or(0.3).max(0.0), rune::Easing::cubic(x1, y1, x2, y2))
+    } else if let Some(k) = c.stiffness {
+        rune::Curve::from(Spring::from_stiffness_damping(k, c.damping.unwrap_or(10.0), c.mass.unwrap_or(1.0)))
+    } else {
+        rune::Curve::from(spring(c.dur.unwrap_or(0.3), c.bounce.unwrap_or(0.0)))
+    };
+    Anim { delay: c.delay.max(0.0), ..Anim::new(shape) }
+}
+
 /// `"N%"` or `"full"` as a fraction of the parent.
 fn frac(s: &Option<Size>) -> Option<f32> {
     match s {
@@ -271,6 +282,9 @@ pub fn states(mut e: El, p: &Props) -> El {
     }
     if let Some(s) = p.press_scale {
         e = e.press_scale(s);
+    }
+    if let Some(m) = p.press_motion {
+        e = e.press_motion(curve(m.down), curve(m.up));
     }
     if let Some(f) = p.focus_ring {
         e = e.focus_ring(f.width, f.offset, f.color.0);

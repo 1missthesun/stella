@@ -345,6 +345,27 @@ fn dur_default() -> f32 {
     0.3
 }
 
+/// One curve: a tween when `ease` (a cubic Bézier) is given, a stiffness/damping spring when
+/// `stiffness` is, else a duration/bounce spring; `delay` holds it back that many seconds.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CurveP {
+    pub dur: Option<f32>,
+    pub bounce: Option<f32>,
+    pub ease: Option<[f32; 4]>,
+    pub delay: f32,
+    pub stiffness: Option<f32>,
+    pub damping: Option<f32>,
+    pub mass: Option<f32>,
+}
+
+/// `pressMotion`: the curves `pressScale` sinks on (`down`) and comes back on (`up`).
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct PressMotionP {
+    pub down: CurveP,
+    pub up: CurveP,
+}
+
 /// A presence effect: a named preset or explicit values (`opacity`, `scale`, `x`, `y`, `blur`).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
@@ -635,6 +656,7 @@ pub struct Props {
     pub hover_opacity: Option<(f32, f32)>,
     pub hover_group: bool,
     pub press_scale: Option<f32>,
+    pub press_motion: Option<PressMotionP>,
     pub focus_ring: Option<FocusRingP>,
     pub focus_fill: Option<C>,
     pub focus_border: Option<C>,

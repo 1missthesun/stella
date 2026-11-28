@@ -127,8 +127,19 @@ function buildShape(
 ): CharacterShape {
   const prof = starProfile(puff, opts);
   const ring = profileToRing(prof, C, CENTER);
-  const face = fitFace(ring, CENTER, C);
-  return { label, puff, profile: prof, ring, path: toPath(ring), face };
+  // The face fit searches the outline (the costly part of a shape), so it runs when a mark first
+  // wears the shape rather than for every shape when the module loads.
+  let face: CharacterShape["face"] | undefined;
+  return {
+    label,
+    puff,
+    profile: prof,
+    ring,
+    path: toPath(ring),
+    get face() {
+      return (face ??= fitFace(ring, CENTER, C));
+    },
+  };
 }
 
 export const SHAPES = {

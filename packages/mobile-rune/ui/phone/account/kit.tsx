@@ -27,10 +27,26 @@ export const ACCOUNT_TEXT = {
 } as const;
 
 /** SettingsScroll inDrawer: one scrolling column under the status bar, in from the gutters. */
-export function DrawerPage({ id, insets, enter, children }: { id: string; insets: PhoneInsets; enter?: "left" | "right"; children: ReactNode }) {
+/** A page shown again (the drawer's root, back from a sub-page) comes in as a new one would from the left. */
+const backIn = (odd: boolean): Loop => ({
+  kind: "sequence",
+  period: 0.24 + (odd ? 0.001 : 0),
+  times: 1,
+  ease: "easeOut",
+  frames: [
+    { at: 0, x: -25, opacity: 0 },
+    { at: 1, x: 0, opacity: 1 },
+  ],
+});
+const BACK_IN = [backIn(false), backIn(true)] as const;
+
+/** `shownAgain`: how many times the page came back into view while mounted (each plays `backIn`). */
+export function DrawerPage({ id, insets, enter, hidden, shownAgain = 0, children }: { id: string; insets: PhoneInsets; enter?: "left" | "right"; hidden?: boolean; shownAgain?: number; children: ReactNode }) {
   return (
     <col
       id={id}
+      hidden={hidden}
+      loop={shownAgain > 0 ? BACK_IN[shownAgain % 2] : undefined}
       absolute={{ left: 0, top: 0, right: 0, bottom: 0 }}
       scrollY
       pt={insets.top + BRAND_TOP}

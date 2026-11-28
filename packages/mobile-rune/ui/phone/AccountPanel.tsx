@@ -50,6 +50,7 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
   const t = useT();
   const [page, setPage] = useState<Page>("root");
   const [moved, setMoved] = useState(false);
+  const [backs, setBacks] = useState(0);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [rise, setRise] = useState({ open, gen: 0 });
   if (rise.open !== open) setRise({ open, gen: open ? rise.gen + 1 : rise.gen });
@@ -65,6 +66,7 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
   const go = (next: Page) => {
     tapLight();
     setMoved(true);
+    if (next === "root") setBacks((n) => n + 1);
     setPage(next);
   };
 
@@ -79,11 +81,11 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
 
   return (
     <col grow={1} minH={0} w="full">
-      {page === "root" ? (
-        <DrawerPage key="root" id="phone-account-root" insets={insets} enter={moved ? "left" : undefined}>
-          <AccountRoot play={open && !moved} odd={rise.gen % 2 === 1} escalationLabel={signedIn && escalation.available ? t(urgencyLabelKey(escalation.policy.ceiling)) : undefined} onOpen={go} onFeedback={() => setFeedbackOpen(true)} />
-        </DrawerPage>
-      ) : (
+      {/* Stays mounted under a sub-page, so coming back finds it where it was scrolled to. */}
+      <DrawerPage key="root" id="phone-account-root" insets={insets} hidden={page !== "root"} shownAgain={backs}>
+        <AccountRoot play={open && !moved} odd={rise.gen % 2 === 1} escalationLabel={signedIn && escalation.available ? t(urgencyLabelKey(escalation.policy.ceiling)) : undefined} onOpen={go} onFeedback={() => setFeedbackOpen(true)} />
+      </DrawerPage>
+      {page === "root" ? null : (
         <DrawerPage key={`sub:${page}`} id={`phone-account-${page}`} insets={insets} enter="right">
           <PanelPageHeader back={t("mobile.nav.account")} onBack={() => go("root")} title={pageTitle} />
           {page === "subscription" ? <SubscriptionPage /> : null}

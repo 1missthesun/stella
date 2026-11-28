@@ -2,6 +2,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, us
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import type { ChatListBinding } from "./use-chat-scroll-management";
 import { buildChatTimelineItems, type ChatTimelineItem } from "@/features/chat/lib/chat-timeline-items";
+import { eventRowEqual } from "@/features/chat/lib/row-equality";
 import { timestampHeaders } from "@/features/chat/lib/message-time-labels";
 import type { EventRowViewModel } from "@/features/chat/conversation-row-types";
 import { shownAgentLabelIds } from "@/features/chat/lib/assistant-row-content";
@@ -157,6 +158,61 @@ function WorkingIndicatorRow({ indicator, onVacated }: { indicator: InlineWorkin
   );
 }
 
+type TimelineRowProps = {
+  item: TimelineListItem;
+  conversationId: string | null | undefined;
+  latestMedia: boolean;
+  liveViews: string;
+  flash: boolean;
+  indicator: InlineWorkingIndicatorMountProps | undefined;
+  onVacated: (vacated: boolean) => void;
+};
+
+const sameItem = (a: TimelineListItem, b: TimelineListItem) => {
+  if (a === b) return true;
+  if (a.id !== b.id || a.type !== b.type || a.gapAfter !== b.gapAfter || a.timeHeaderMs !== b.timeHeaderMs) return false;
+  if (a.type === "message" && b.type === "message") return eventRowEqual(a.row, b.row);
+  if (a.type === "ask-record" && b.type === "ask-record") return a.record === b.record;
+  return true;
+};
+
+/** One timeline entry. The list rebuilds its items whenever any row changes (every streamed
+ *  chunk), so each entry compares its own row and renders only when that row changed. */
+const TimelineRow = memo(
+  function TimelineRow({ item, conversationId, latestMedia, liveViews, flash, indicator, onVacated }: TimelineRowProps) {
+    return (
+      <col id={`chat-row:${item.id}`} w="full" arrivesWhole={item.type === "message"}>
+        {item.type === "ask-record" ? (
+          <UserAskRecordCard record={item.record} />
+        ) : item.type === "working-indicator" ? (
+          indicator ? <WorkingIndicatorRow indicator={indicator} onVacated={onVacated} /> : null
+        ) : (
+          <>
+            {item.timeHeaderMs === undefined ? null : <ChatTimeDivider timestampMs={item.timeHeaderMs} />}
+            <box w="full">
+              {item.row.kind === "user" ? (
+                <UserMessageRow row={item.row} />
+              ) : (
+                <AssistantMessageRow row={item.row} conversationId={conversationId} latestMedia={latestMedia} liveViews={liveViews} />
+              )}
+              {flash ? <JumpFlash /> : null}
+            </box>
+          </>
+        )}
+        {item.gapAfter > 0 ? <box h={item.gapAfter} /> : null}
+      </col>
+    );
+  },
+  (a, b) =>
+    a.conversationId === b.conversationId &&
+    a.latestMedia === b.latestMedia &&
+    a.liveViews === b.liveViews &&
+    a.flash === b.flash &&
+    a.indicator === b.indicator &&
+    a.onVacated === b.onVacated &&
+    sameItem(a.item, b.item),
+);
+
 export const ChatTimeline = memo(function ChatTimeline({
   rows,
   conversationId,
@@ -286,24 +342,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   const maxW = contentMaxWidth(contentContainerStyle);
   const scrollId = list?.scrollId;
 
-  const renderItem = (item: TimelineListItem) => {
-    if (item.type === "ask-record") return <UserAskRecordCard record={item.record} />;
-    if (item.type === "working-indicator") return indicator ? <WorkingIndicatorRow indicator={indicator} onVacated={setIndicatorVacated} /> : null;
-    return (
-      <>
-        {item.timeHeaderMs === undefined ? null : <ChatTimeDivider timestampMs={item.timeHeaderMs} />}
-        <box w="full">
-          {item.row.kind === "user" ? (
-            <UserMessageRow row={item.row} />
-          ) : (
-            <AssistantMessageRow row={item.row} conversationId={conversationId} latestMedia={item.row.id === latestMediaRowId} liveViews={liveViewsByRow.get(item.row.id) ?? ""} />
-          )}
-          {flashItemId === item.id ? <JumpFlash /> : null}
-        </box>
-      </>
-    );
-  };
-
   const tail = extraTail ? (
     <col w="full" gap={6} mt={!tailPulledUp && tailFilled ? EXTRA_TAIL_GAP : 0} onSize={(r) => setTailFilled(r.h > 0)}>
       {extraTail}
@@ -379,10 +417,16 @@ export const ChatTimeline = memo(function ChatTimeline({
           {isLoadingOlder && hasOlderEvents ? <HistoryStatus /> : null}
           <list w="full" estimate={estimatedItemSize} growth={MESSAGE_GROWTH}>
             {listItems.map((item) => (
-              <col key={item.id} id={`chat-row:${item.id}`} w="full" arrivesWhole={item.type === "message"}>
-                {renderItem(item)}
-                {item.gapAfter > 0 ? <box h={item.gapAfter} /> : null}
-              </col>
+              <TimelineRow
+                key={item.id}
+                item={item}
+                conversationId={conversationId}
+                latestMedia={item.type === "message" && item.row.id === latestMediaRowId}
+                liveViews={item.type === "message" ? (liveViewsByRow.get(item.row.id) ?? "") : ""}
+                flash={flashItemId === item.id}
+                indicator={item.type === "working-indicator" ? indicator : undefined}
+                onVacated={setIndicatorVacated}
+              />
             ))}
           </list>
           {tail}

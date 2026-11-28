@@ -54,6 +54,13 @@ fn bg(eng: &Engine, node: u32) -> rune::Color {
 }
 
 pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
+    let t = crate::trace::begin();
+    let el = view_inner(s, cx);
+    crate::trace::view_done(t);
+    el
+}
+
+fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
     let dark = cx.system_dark();
     let node = s.node;
     let safe = cx.safe_area();
@@ -281,6 +288,8 @@ fn drain() {
     if batches.is_empty() {
         return;
     }
+    let t = crate::trace::begin();
+    let n_ops: usize = batches.iter().map(|Msg::Batch(ops, _)| ops.len()).sum();
     let mut cmds: Vec<serde_json::Value> = Vec::new();
     let mut added = Vec::new();
     let mut gone = Vec::new();
@@ -337,6 +346,7 @@ fn drain() {
         crate::commands::route(v);
     }
     mark_dirty();
+    crate::trace::drain_done(t, n_ops);
 }
 
 pub(crate) fn mark_dirty() {
@@ -452,7 +462,14 @@ pub fn post(job: Job) {
     wake_all();
 }
 
-pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
+pub fn poll(s: &mut Win, now: f64, tx: &mut Tx) -> bool {
+    let t = crate::trace::begin();
+    let changed = poll_inner(s, now, tx);
+    crate::trace::poll_done(t);
+    changed
+}
+
+fn poll_inner(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
     flush_outbox();
     drain();
     let jobs = std::mem::take(&mut *JOBS.lock().unwrap_or_else(|e| e.into_inner()));

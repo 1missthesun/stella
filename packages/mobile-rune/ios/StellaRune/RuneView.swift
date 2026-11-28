@@ -92,6 +92,9 @@ final class RuneView: UIView {
     wakeTimer = nil
     link?.isPaused = true
     downAt.removeAll()
+    #if STELLA_DEV
+    Trace.mark("app.background")
+    #endif
     App.shared.js.deliver(line: #"{"t":"app.visible","visible":false}"#)
   }
 
@@ -99,6 +102,9 @@ final class RuneView: UIView {
     guard backgrounded else { return }
     backgrounded = false
     downAt.removeAll()
+    #if STELLA_DEV
+    Trace.mark("app.foreground")
+    #endif
     if let host {
       // Whatever changed while away (size, safe area, appearance) and a whole fresh frame.
       let size = bounds.size
@@ -140,6 +146,9 @@ final class RuneView: UIView {
         frameKb.append([Double(KeyboardWatch.shared.liveValue), Double(NativeFields.shared.focusedBottom ?? -1), Double(KeyboardWatch.shared.realKeyboardTop())])
         #endif
       }
+      #if STELLA_DEV
+      Trace.drew(at: CACurrentMediaTime())
+      #endif
       if !drewFirst {
         drewFirst = true
         onFirstFrame?()

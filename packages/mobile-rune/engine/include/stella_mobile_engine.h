@@ -34,6 +34,9 @@ void sme_keyboard_frame(SmeHost *h, float height);
 void sme_accessibility(SmeHost *h, bool reduce_transparency, bool increase_contrast, bool reduce_motion);
 void sme_touch(SmeHost *h, uint64_t id, uint32_t phase, float x, float y, double time);
 void sme_field_event(uint32_t node, const uint8_t *json, size_t len);
+/** Frame trace for measurements: start, then stop hands its JSON to `out` before returning. */
+void sme_trace_start(void);
+void sme_trace_stop(sme_event_cb out, void *ctx);
 
 #ifdef __cplusplus
 }

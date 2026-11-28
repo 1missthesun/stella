@@ -16,6 +16,7 @@ import { installBackButton } from "../ui/phone/back";
 import { restoreComputerMode } from "../ui/computer/computer-mode";
 import { listenForPairingLinks } from "../ui/computer/ConnectComputer";
 import { installJsPerf } from "./jsperf";
+import { installTrace } from "./trace";
 import { phoneConversationCache } from "./conversation-cache";
 import { phoneChatEvidence } from "./chat-evidence";
 
@@ -25,6 +26,7 @@ try {
   void listen();
   const env = __native.env;
   if (env.env.STELLA_JSPERF === "1") installJsPerf();
+  if (env.env.STELLA_TRACE === "1") installTrace();
   // The chat's cache of the last session (what Electron's SQLite store is on a computer), so a
   // launch shows the latest messages at once and syncs on top.
   const conversationCache = phoneConversationCache();
@@ -51,6 +53,7 @@ try {
     listenForPairingLinks();
   }
   render(createElement(app.Root), { t0: performance.timeOrigin + (t0 - __native.now()) + performance.now() });
+  (globalThis as { __stellaTrace?: { mark(name: string): void } }).__stellaTrace?.mark("js.first.render");
   console.info(`[phone] first render ${(__native.now() - t0).toFixed(1)} ms after app start`);
   // Dev launches can pass STELLA_PUSH=0 to leave notifications alone (no permission prompt).
   if (env.env.STELLA_PHONE_UI !== "probe" && env.env.STELLA_PUSH !== "0") startPush();

@@ -100,10 +100,16 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     install(ctx, env: env)
     ready.signal()
     let t0 = CACurrentMediaTime()
+    #if STELLA_DEV
+    Trace.mark("js.eval.start", at: t0)
+    #endif
     do {
       let src = try String(contentsOf: bundle, encoding: .utf8)
       ctx.evaluateScript(src, withSourceURL: bundle)
       evalMs = (CACurrentMediaTime() - t0) * 1000
+      #if STELLA_DEV
+      Trace.mark("js.eval.end")
+      #endif
       log.write("info", String(format: "bundle evaluated in %.1f ms (%d KB)", evalMs, src.utf8.count / 1024))
     } catch {
       log.write("error", "no bundle at \(bundle.path): \(error)")
@@ -142,6 +148,16 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     }
     return JSValue(jsValueRef: arr, in: context)
   }
+
+  #if STELLA_DEV
+  /// Starts or stops the JS side's trace (js/trace.ts, installed by STELLA_TRACE=1).
+  func traceControl(label: String, on: Bool) {
+    perform { [weak self] in
+      guard let f = self?.context.globalObject.objectForKeyedSubscript("__stellaTraceCtl"), f.isObject else { return }
+      f.call(withArguments: [label, on])
+    }
+  }
+  #endif
 
   private func call(_ name: String, _ args: [Any]) {
     context.globalObject.objectForKeyedSubscript(name)?.call(withArguments: args)

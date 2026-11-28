@@ -113,7 +113,10 @@ pub unsafe extern "C" fn sme_create(layer: *mut c_void, w: f32, h: f32, scale: f
     let host = unsafe { LayerHost::from_core_animation_layer(layer, &spec, state, (w, h), scale, dark, waker) };
     match host {
         Ok(host) => {
-            let host = host.with_compositor(crate::fx::Comp::new(None));
+            let mut host = host.with_compositor(crate::fx::Comp::new(None));
+            // The drawers blur the page and panel (layer blur on isolated layers) and the glass
+            // blurs its backdrop: compiled after the first frame instead of on the first open.
+            host.set_prewarm_effects(rune::PrewarmEffects::ALL);
             Box::into_raw(Box::new(Host { host }))
         }
         Err(e) => {
@@ -138,7 +141,8 @@ pub unsafe extern "C" fn sme_create_android(window: *mut c_void, w: f32, h: f32,
     let host = unsafe { LayerHost::from_android_native_window(window, &spec, state, (w, h), scale, dark, waker) };
     match host {
         Ok(host) => {
-            let host = host.with_compositor(crate::fx::Comp::new(None));
+            let mut host = host.with_compositor(crate::fx::Comp::new(None));
+            host.set_prewarm_effects(rune::PrewarmEffects::ALL);
             Box::into_raw(Box::new(Host { host, window }))
         }
         Err(e) => {
@@ -216,12 +220,20 @@ fn host<'a>(h: *mut Host) -> Option<&'a mut Host> {
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_frame(h: *mut Host) -> SmeFrame {
     let Some(h) = host(h) else { return SmeFrame { drew: false, animating: false, wake_after: -1.0, cpu_us: 0 } };
+    let t0 = crate::trace::begin();
     crate::stage::step();
+    let t_frame = crate::trace::begin();
     let f = h.host.frame();
+    let t_sync = crate::trace::begin();
+    crate::native::sync();
+    if let (Some(t0), Some(t_frame), Some(t_sync)) = (t0, t_frame, t_sync) {
+        let us = |a: std::time::Instant, b: std::time::Instant| b.saturating_duration_since(a).as_micros().min(u32::MAX as u128) as u32;
+        let now = std::time::Instant::now();
+        crate::trace::frame(crate::trace::Tick { total: us(t0, now), stage: us(t0, t_frame), sync: us(t_sync, now), drew: f.drew, phases: f.phases });
+    }
     if f.drew {
         crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).forget_pending();
     }
-    crate::native::sync();
     crate::view_frames::after_frame();
     let haptics = h.host.take_haptics();
     for hp in haptics {
@@ -358,4 +370,17 @@ pub extern "C" fn sme_accessibility(h: *mut Host, reduce_transparency: bool, inc
         rt.set_system_reduced_motion(reduce_motion);
         windows::wake_all();
     }
+}
+
+/// Starts recording the frame trace (`mobile/trace.rs`).
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_trace_start() {
+    crate::trace::start();
+}
+
+/// Stops the frame trace and hands its JSON to `out` (synchronously, on this thread).
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_trace_stop(out: EventCb, ctx: *mut c_void) {
+    let s = crate::trace::stop();
+    out(ctx, s.as_ptr(), s.len());
 }

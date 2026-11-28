@@ -253,6 +253,11 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
 
   useReadAloud(messages);
 
+  const chatReady = messages.length > 0 && !conversation.history.isInitialLoading && !scroll.isOpeningScroll;
+  useEffect(() => {
+    if (chatReady) (globalThis as { __stellaTrace?: { mark(name: string): void } }).__stellaTrace?.mark("chat.ready");
+  }, [chatReady]);
+
   const overdueStop = useOverdueStop({ working: Boolean(conversation.streaming.isStreaming), messageId: conversation.streaming.pendingUserMessageId, stop: composer.onStop });
   const indicatorProps = useMemo(
     () =>

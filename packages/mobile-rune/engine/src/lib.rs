@@ -68,6 +68,8 @@ mod input;
 mod native;
 #[path = "mobile/stage.rs"]
 mod stage;
+#[path = "mobile/trace.rs"]
+mod trace;
 #[path = "mobile/view_frames.rs"]
 mod view_frames;
 #[path = "mobile/windows.rs"]

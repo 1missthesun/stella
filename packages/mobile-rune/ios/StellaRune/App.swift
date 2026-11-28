@@ -24,6 +24,9 @@ final class App {
     setvbuf(stderr, nil, _IOLBF, 0)
     #endif
     AppFonts.registerBundled()
+    #if STELLA_DEV
+    Trace.mark("fonts.registered")
+    #endif
     let vc = RootController()
     window.rootViewController = vc
     window.makeKeyAndVisible()
@@ -44,6 +47,9 @@ final class App {
     let dark = window.traitCollection.userInterfaceStyle == .dark
     rune.onFirstFrame = { [weak self] in
       self?.firstFrameMs = (CACurrentMediaTime() - processStart) * 1000
+      #if STELLA_DEV
+      Trace.mark("frame.first")
+      #endif
       AppLog.shared.write("info", String(format: "first frame %.1f ms after process start", self?.firstFrameMs ?? 0))
       // Once launch has settled, and only if nothing has taken focus by then.
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -51,7 +57,13 @@ final class App {
         KeyboardWatch.shared.prewarm(in: w)
       }
     }
+    #if STELLA_DEV
+    Trace.mark("engine.create.start")
+    #endif
     rune.start(dark: dark)
+    #if STELLA_DEV
+    Trace.mark("engine.created")
+    #endif
     js.onAppCommand = { [weak self] m in self?.command(m) }
     let res = Bundle.main.resourceURL!
     let env: [String: Any] = [
@@ -138,10 +150,18 @@ final class App {
     case "perf.start":
       rune?.resetRecording()
       rune?.recording = true
+      #if STELLA_DEV
+      sme_trace_start()
+      js.traceControl(label: m["label"] as? String ?? "run", on: true)
+      #endif
       rune?.wake()
     case "perf.stop":
       rune?.recording = false
       writePerf(label: m["label"] as? String ?? "run")
+    #if STELLA_DEV
+    case "trace.mark":
+      if let name = m["name"] as? String { Trace.mark(name) }
+    #endif
     default:
       AppLog.shared.write("warn", "unknown app command \(cmd)")
     }
@@ -153,7 +173,12 @@ final class App {
     var gaps: [Double] = []
     for i in 1..<max(1, times.count) { gaps.append((times[i] - times[i - 1]) * 1000) }
     let cpu = r.frameCpuUs.map { Double($0) / 1000 }
-    let obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "kb": r.frameKb, "rssMB": Memory.residentMB()]
+    var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "kb": r.frameKb, "rssMB": Memory.residentMB()]
+    #if STELLA_DEV
+    obj["engine"] = Trace.stopEngine()
+    obj["frameAt"] = times.map { ($0 - processStart) * 1000 }
+    js.traceControl(label: label, on: false)
+    #endif
     if let d = try? JSONSerialization.data(withJSONObject: obj) {
       let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("perf-\(label).json")
       try? d.write(to: url)
@@ -173,6 +198,9 @@ final class RootController: UIViewController {
 final class AppDelegate: UIResponder, UIApplicationDelegate {
   var window: UIWindow?
   func application(_ app: UIApplication, didFinishLaunchingWithOptions opts: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    #if STELLA_DEV
+    Trace.mark("app.didFinishLaunching")
+    #endif
     Push.shared.setUp()
     let w = UIWindow(frame: UIScreen.main.bounds)
     window = w
@@ -397,3 +425,63 @@ enum Memory {
     return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
   }
 }
+
+#if STELLA_DEV
+/// Dev-build trace milestones (ms after process start) in Documents/marks.json: launch, JS boot,
+/// the first frame, "chat.ready" from TS, background/foreground. Each mark also gets a
+/// "<name>.frame" mark at the next frame drawn after it, when it reached the screen.
+enum Trace {
+  private static var marks: [[Any]] = [["process.start", 0.0], ["process.exec", execOffsetMs()]]
+
+  /// When the kernel started this process, relative to `processStart` (which Swift sets lazily,
+  /// at the app delegate): the part of launch before any of the app's code runs.
+  private static func execOffsetMs() -> Double {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.size
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return 0 }
+    let tv = info.kp_proc.p_starttime
+    let started = Double(tv.tv_sec) + Double(tv.tv_usec) / 1e6
+    let nowWall = Date().timeIntervalSince1970
+    return ((CACurrentMediaTime() - processStart) - (nowWall - started)) * 1000
+  }
+  private static var awaiting: [String] = []
+  private static let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("marks.json")
+
+  static func mark(_ name: String, at t: CFTimeInterval = CACurrentMediaTime()) {
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { mark(name, at: t) }
+      return
+    }
+    marks.append([name, (t - processStart) * 1000])
+    awaiting.append(name)
+    write()
+    App.shared.rune?.wake()
+  }
+
+  /// A frame was drawn (RuneView, after presenting).
+  static func drew(at t: CFTimeInterval) {
+    guard !awaiting.isEmpty else { return }
+    for n in awaiting where !n.hasSuffix(".frame") { marks.append([n + ".frame", (t - processStart) * 1000]) }
+    awaiting.removeAll()
+    write()
+  }
+
+  private static func write() {
+    if let d = try? JSONSerialization.data(withJSONObject: marks) { try? d.write(to: file) }
+  }
+
+  private final class Box { var json: Any = NSNull() }
+
+  /// The engine's frame trace (mobile/trace.rs) since `sme_trace_start`.
+  static func stopEngine() -> Any {
+    let box = Box()
+    sme_trace_stop({ ctx, ptr, len in
+      guard let ctx, let ptr else { return }
+      let b = Unmanaged<Box>.fromOpaque(ctx).takeUnretainedValue()
+      b.json = (try? JSONSerialization.jsonObject(with: Data(bytes: ptr, count: len))) ?? NSNull()
+    }, Unmanaged.passUnretained(box).toOpaque())
+    return box.json
+  }
+}
+#endif

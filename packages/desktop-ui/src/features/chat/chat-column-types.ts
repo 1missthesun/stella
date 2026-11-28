@@ -8,6 +8,7 @@ import type {
 export type { EventRecord };
 import type { ChatContext } from "@/shared/types/electron";
 import type { ComposerMessageStore } from "@/features/chat/hooks/use-composer-message-state";
+import type { ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
 
 export type ChatColumnConversation = {
   extraTail?: ReactNode;
@@ -75,11 +76,8 @@ export type ChatColumnComposer = {
 
 export type ChatColumnScroll = {
   list: ChatListBinding;
-  showScrollButton: boolean;
-  isAtBottom: boolean;
-  isNearBottom: boolean;
-  isFollowingLatest: boolean;
-  isUserScrolling: boolean;
+  /** Where the list stands; read one flag with `useChatScrollFlag`. */
+  flags: ChatScrollFlagStore;
   noteManualScroll: () => void;
   getIsFollowing: () => boolean;
   scrollToBottom: (behavior?: "instant" | "smooth") => void;

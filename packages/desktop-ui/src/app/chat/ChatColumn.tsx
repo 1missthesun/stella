@@ -28,6 +28,10 @@ import { useOverdueStop } from "@/features/chat/hooks/use-overdue-stop";
 import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply-peek";
 import { useDeferredChatMessages } from "@/features/chat/hooks/use-deferred-chat-messages";
 import {
+  useChatScrollFlag,
+  type ChatScrollFlagStore,
+} from "@/features/chat/chat-scroll-flags";
+import {
   useComposerMessage,
   type ComposerMessageStore,
 } from "@/features/chat/hooks/use-composer-message-state";
@@ -66,6 +70,27 @@ const StoreBackedComposer = memo(function StoreBackedComposer({
     />
   );
 });
+
+/** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
+function ScrollToBottomButton({
+  flags,
+  hidden,
+  label,
+  onPress,
+}: {
+  flags: ChatScrollFlagStore;
+  hidden: boolean;
+  label: string;
+  onPress: () => void;
+}) {
+  const show = useChatScrollFlag(flags, "showScrollButton");
+  if (!show || hidden) return null;
+  return (
+    <button className="scroll-to-bottom" onClick={onPress} aria-label={label}>
+      <ChevronDown size={16} strokeWidth={2.5} />
+    </button>
+  );
+}
 
 const AboveComposerCards = memo(function AboveComposerCards({
   conversationId,
@@ -149,28 +174,13 @@ export const ChatColumn = memo(function ChatColumn({
     dragStartRef.current = null;
   }, []);
 
-  const {
-    showScrollButton,
-    scrollToBottom,
-    thumbRef,
-    list,
-    isFollowingLatest,
-    isNearBottom,
-    isUserScrolling,
-  } = scroll;
+  // The scroll flags are read only where they draw something, so scrolling doesn't render this column.
+  const { scrollToBottom, thumbRef, list, flags } = scroll;
 
   const liveMessages = useChatMessages();
-  const messages = useDeferredChatMessages(
-    liveMessages,
-    isUserScrolling,
-    conversationId,
-  );
+  const messages = useDeferredChatMessages(liveMessages, flags, conversationId);
 
-  const assistantReplyPeek = useAssistantReplyPeek({
-    messages,
-    isFollowingLatest,
-    isNearBottom,
-  });
+  const assistantReplyPeek = useAssistantReplyPeek({ messages, flags });
 
   useReadAloud(messages);
 
@@ -324,15 +334,12 @@ export const ChatColumn = memo(function ChatColumn({
                 />
               </MessageReplyContext.Provider>
 
-              {showScrollButton && !assistantReplyPeek.visible && (
-                <button
-                  className="scroll-to-bottom"
-                  onClick={() => scrollToBottom("smooth")}
-                  aria-label={t("app.chat.column.scrollToBottom")}
-                >
-                  <ChevronDown size={16} strokeWidth={2.5} />
-                </button>
-              )}
+              <ScrollToBottomButton
+                flags={flags}
+                hidden={assistantReplyPeek.visible}
+                label={t("app.chat.column.scrollToBottom")}
+                onPress={() => scrollToBottom("smooth")}
+              />
             </div>
             <ConversationFocusOverlay
               conversationId={conversationId}

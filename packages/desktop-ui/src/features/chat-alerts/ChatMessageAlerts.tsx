@@ -4,6 +4,7 @@ import type { MessageRecord } from "@stella/contracts/local-chat";
 import { isUiHiddenChatMessagePayload } from "@stella/contracts/chat-event-visibility";
 import { useChatMessages } from "@/context/use-chat-messages";
 import { useChatRuntime } from "@/context/use-chat-runtime";
+import { useChatScrollFlag } from "@/features/chat/chat-scroll-flags";
 import { uiState } from "@/platform/ui-state";
 import { messageSoundPreferences, playMessageSound } from "./message-sound";
 
@@ -154,8 +155,10 @@ export function ChatMessageAlerts({
   const windowAttention = useSyncExternalStore(subscribeWindowAttention, readWindowAttention);
   const summary = useMemo(() => summarize(messages), [messages]);
   const loaded = conversationId !== null && !chat.conversation.isInitialLoading;
+  const watching = windowAttention && isOnChatRoute;
   const attentive =
-    windowAttention && isOnChatRoute && chat.scroll.isNearBottom;
+    useChatScrollFlag(watching ? chat.scroll.flags : null, "isNearBottom", false) &&
+    watching;
 
   const [seen, setSeen] = useState<Seen | null>(null);
 

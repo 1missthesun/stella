@@ -1,6 +1,8 @@
 import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import type { ChatListBinding } from "./use-chat-scroll-management";
+import { useChatScrollFlag, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
+import type { BoxProps } from "../rune";
 import { buildChatTimelineItems, type ChatTimelineItem } from "@/features/chat/lib/chat-timeline-items";
 import { eventRowEqual } from "@/features/chat/lib/row-equality";
 import { timestampHeaders } from "@/features/chat/lib/message-time-labels";
@@ -51,6 +53,13 @@ type ChatTimelineProps = {
   /** The sidebar look (`.chat-conversation-surface--sidebar`); unset inherits ChatVariantContext. */
   variant?: ChatVariant;
 };
+
+/** The timeline's scroll box, pinned to the end while the list follows the latest message. Following
+ *  flips as the user scrolls, and only this box renders with it: its content is the timeline's last element. */
+function FollowingScrollBox({ flags, ...box }: BoxProps & { id?: string; children?: ReactNode; flags: ChatScrollFlagStore | undefined }) {
+  const follow = useChatScrollFlag(flags, "isFollowingLatest", true);
+  return <col {...box} stickBottom={follow} />;
+}
 
 /**
  * desktop-ui lays a new or longer message out whole at once and only the pinned scroll eases after it
@@ -427,12 +436,12 @@ export const ChatTimeline = memo(function ChatTimeline({
   );
 
   const viewport = (children: ReactNode) => (
-    <col
+    <FollowingScrollBox
+      flags={list?.flags}
       id={scrollId}
       w="full"
       h="full"
       scrollY
-      stickBottom={list?.follow ?? true}
       selectionGroup
       scrollFade={{ top: { size: SESSION_TOP_FADE, linear: true }, ...(padding.pb > 0 ? { bottom: { size: padding.pb, stops: SESSION_END_FADE_STOPS } } : {}) }}
       onScroll={list?.onScroll}
@@ -444,7 +453,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       <col w="full" maxW={maxW} selfAlign="center" {...(alignItemsAtEnd ? { minH: "full", justify: "end" } : {})} {...padding}>
         {children}
       </col>
-    </col>
+    </FollowingScrollBox>
   );
 
   if (isLoadingHistory && rows.length === 0) {

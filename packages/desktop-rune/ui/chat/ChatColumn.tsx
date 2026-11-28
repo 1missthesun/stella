@@ -19,6 +19,7 @@ import { canSubmitDraft, type ChatColumnProps, type ComposerSubmittable } from "
 import { useOverdueStop } from "@/features/chat/hooks/use-overdue-stop";
 import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply-peek";
 import { useDeferredChatMessages } from "@/features/chat/hooks/use-deferred-chat-messages";
+import { useChatScrollFlag, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
 import { useComposerMessage, type ComposerMessageStore } from "@/features/chat/hooks/use-composer-message-state";
 import { CATCH_UP_ENABLED } from "@stella/contracts/catch-up";
 import { useT } from "@/shared/i18n";
@@ -95,6 +96,12 @@ function useComposerAreaReport() {
     };
     return { chatAbove: on("above"), chatComposer: on("composer") };
   }, [report]);
+}
+
+/** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
+function ScrollToBottomSlot({ flags, hidden, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; onPress: () => void }) {
+  const show = useChatScrollFlag(flags, "showScrollButton");
+  return show && !hidden ? <ScrollToBottomButton onPress={onPress} /> : null;
 }
 
 function ScrollToBottomButton({ onPress }: { onPress: () => void }) {
@@ -193,7 +200,8 @@ function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle 
 export const ChatColumn = memo(function ChatColumn({ conversation, composer, scroll, composerEntering, conversationId }: ChatColumnProps) {
   useStaticHomeLook(useTokens());
   const focus = useConversationFocus(conversationId);
-  const { noteManualScroll, showScrollButton, scrollToBottom, list, isFollowingLatest, isNearBottom, isUserScrolling } = scroll;
+  // The scroll flags (`scroll.flags`) are read only where they draw something, so scrolling doesn't render this column.
+  const { noteManualScroll, scrollToBottom, list, flags } = scroll;
   const bindThumb = scroll.thumbRef as unknown as (handle: ChatScrollThumbHandle | null) => void;
 
   const dragStartRef = useRef<number | null>(null);
@@ -222,8 +230,8 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   useEffect(() => {
     globalThis.stella.views?.offerMessages?.(liveMessages, conversationId);
   }, [liveMessages, conversationId]);
-  const messages = useDeferredChatMessages(liveMessages, isUserScrolling, conversationId);
-  const assistantReplyPeek = useAssistantReplyPeek({ messages, isFollowingLatest, isNearBottom });
+  const messages = useDeferredChatMessages(liveMessages, flags, conversationId);
+  const assistantReplyPeek = useAssistantReplyPeek({ messages, flags });
 
   useReadAloud(messages);
 
@@ -331,7 +339,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                   onLoadOlder={conversation.history.loadOlder}
                 />
               </MessageReplyContext.Provider>
-              {showScrollButton && !assistantReplyPeek.visible ? <ScrollToBottomButton onPress={() => scrollToBottom("smooth")} /> : null}
+              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} onPress={() => scrollToBottom("smooth")} />
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>

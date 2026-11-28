@@ -135,16 +135,12 @@ function AccountScopedChatPanelTab({
   });
   const { scrollToBottom: scrollSidebarToBottom } = sidebarScroll;
 
-  const assistantReplyPeek = useAssistantReplyPeek({ messages, isFollowingLatest: sidebarScroll.isFollowingLatest, isNearBottom: sidebarScroll.isNearBottom });
+  const assistantReplyPeek = useAssistantReplyPeek({ messages, flags: sidebarScroll.flags });
 
   const sidebarScrollApi = useMemo<ChatColumnScroll>(
     () => ({
       list: sidebarScroll.list as unknown as ChatColumnScroll["list"],
-      showScrollButton: sidebarScroll.showScrollButton,
-      isAtBottom: sidebarScroll.isAtBottom,
-      isNearBottom: sidebarScroll.isNearBottom,
-      isFollowingLatest: sidebarScroll.isFollowingLatest,
-      isUserScrolling: sidebarScroll.isUserScrolling,
+      flags: sidebarScroll.flags,
       noteManualScroll: sidebarScroll.noteManualScroll,
       getIsFollowing: sidebarScroll.getIsFollowing,
       scrollToBottom: sidebarScroll.scrollToBottom,
@@ -152,11 +148,7 @@ function AccountScopedChatPanelTab({
     }),
     [
       sidebarScroll.list,
-      sidebarScroll.showScrollButton,
-      sidebarScroll.isAtBottom,
-      sidebarScroll.isNearBottom,
-      sidebarScroll.isFollowingLatest,
-      sidebarScroll.isUserScrolling,
+      sidebarScroll.flags,
       sidebarScroll.noteManualScroll,
       sidebarScroll.getIsFollowing,
       sidebarScroll.scrollToBottom,

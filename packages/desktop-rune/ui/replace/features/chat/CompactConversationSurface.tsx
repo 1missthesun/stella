@@ -45,7 +45,7 @@ export function CompactConversationSurface({
   estimatedItemSize = 96,
   extraTail,
 }: CompactConversationSurfaceProps) {
-  const paintedMessages = useDeferredChatMessages(messages, scroll.isUserScrolling, conversationId);
+  const paintedMessages = useDeferredChatMessages(messages, scroll.flags, conversationId);
   return (
     <col id={`chat-viewport-region-${variant}`} grow={showConversation ? 1 : undefined} minH={0} w="full" clip={0}>
       {showConversation ? (

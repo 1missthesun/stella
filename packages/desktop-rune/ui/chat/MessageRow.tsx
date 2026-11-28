@@ -21,6 +21,8 @@ import { truncateChipLabel } from "@/features/chat/composer-context";
 import { primaryCopyAttachment } from "@/app/chat/message-copy-attachment";
 import { messageMenu } from "@/app/chat/message-context-menu";
 import { contextMenu } from "./context-menu";
+import { HeldBubble } from "./held-bubble";
+import { onPhone } from "../shell/phone";
 import { markdownPlainText } from "./markdown-plain-text";
 import { shouldUseBoundedMarkdownPlaintext } from "@/features/chat/streaming/markdown-chunks";
 import { useT } from "@/shared/i18n";
@@ -321,53 +323,50 @@ export const UserMessageRow = memo(
         w="full"
         gap={PART_GAP}
         hoverGroup
-        onContextMenu={contextMenu(messageMenu({ text, messageKey: row.id, copyAttachment, onReply: reply, sendFailed: Boolean(row.sendFailed) }))}
+        onContextMenu={onPhone() ? undefined : contextMenu(messageMenu({ text, messageKey: row.id, copyAttachment, onReply: reply, sendFailed: Boolean(row.sendFailed) }))}
       >
         {chips.length > 0 ? <UserContextChips chips={chips} /> : null}
         <AttachmentTileRow items={tiles} align="end" maxW="85%" />
         {text.trim() || chips.length > 0 || tiles.length > 0 ? (
           <row w="full" minW={0} justify="end" align="start" gap={4}>
-            <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />
+            {onPhone() ? null : <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />}
             {text.trim() ? (
-              <col
-                maxW={surface.user.maxW}
-                minW={0}
-                w="fit"
-                mt={reaction ? 14 : 0}
-                py={surface.user.py}
-                px={surface.user.px}
-                radius={surface.user.radius}
-                fill={tokens.c.chatUserBubbleFill}
-                loop={pop.loop}
+              <HeldBubble
+                message={{ role: "user", messageKey: row.id, text, shown: text, onReply: reply, readAloud: false }}
+                bubble={{ maxW: surface.user.maxW, minW: 0, w: "fit", mt: reaction ? 14 : 0, py: surface.user.py, px: surface.user.px, radius: surface.user.radius, fill: tokens.c.chatUserBubbleFill, loop: pop.loop }}
               >
-                {reaction ? (
-                  <box
-                    key={reaction}
-                    absolute={{ top: -14, left: -12 }}
-                    raise={1}
-                    minW={28}
-                    h={28}
-                    px={5}
-                    center
-                    radius={radius.full}
-                    fill={reactionLook(tokens).fill}
-                    border={reactionLook(tokens).border}
-                    borderWidth={2}
-                    shadow={[1, 3, "#0000001f"]}
-                    role="img"
-                    label={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
-                    title={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
-                    enter={freshReaction ? { opacity: 0, scale: 0.4, dur: 0.32, bounce: 0.15 } : undefined}
-                  >
-                    <text size={15} lineHeight={15}>
-                      {reaction}
-                    </text>
-                  </box>
-                ) : null}
-                <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
-                  <UserMessageBody text={text} />
-                </ChatTextColor.Provider>
-              </col>
+                {(lifted) => (
+                  <>
+                    {reaction && !lifted ? (
+                      <box
+                        key={reaction}
+                        absolute={{ top: -14, left: -12 }}
+                        raise={1}
+                        minW={28}
+                        h={28}
+                        px={5}
+                        center
+                        radius={radius.full}
+                        fill={reactionLook(tokens).fill}
+                        border={reactionLook(tokens).border}
+                        borderWidth={2}
+                        shadow={[1, 3, "#0000001f"]}
+                        role="img"
+                        label={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
+                        title={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
+                        enter={freshReaction ? { opacity: 0, scale: 0.4, dur: 0.32, bounce: 0.15 } : undefined}
+                      >
+                        <text size={15} lineHeight={15}>
+                          {reaction}
+                        </text>
+                      </box>
+                    ) : null}
+                    <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
+                      <UserMessageBody text={text} />
+                    </ChatTextColor.Provider>
+                  </>
+                )}
+              </HeldBubble>
             ) : null}
           </row>
         ) : null}
@@ -505,8 +504,9 @@ export const AssistantMessageRow = memo(
     const inlineImageStrip = inlineImages.length > 0 ? <InlineGeneratedImageStrip conversationId={conversationId} payloads={inlineImages} /> : null;
     if (!assistantRowHasVisibleContent(row)) return null;
     const menu = contextMenu(messageMenu({ text: hasBody ? text : "", messageKey: row.id, renderedText: () => (!hasBody ? null : shouldUseBoundedMarkdownPlaintext(bodyText.length) ? bodyText : markdownPlainText(bodyText)), onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }));
+    const phone = onPhone();
     return (
-      <col w="full" hoverGroup onContextMenu={menu}>
+      <col w="full" hoverGroup onContextMenu={phone ? undefined : menu}>
         <col w="full" gap={PART_GAP} loop={pop.loop}>
           {row.voiceSession ? <VoiceSessionCard durationMs={row.voiceSession.durationMs} /> : null}
           {conversationId && (pillRefs.length > 0 || pillCompletions.length > 0) ? <ReplyPreview refs={pillRefs} completions={pillCompletions} conversationId={conversationId} /> : null}
@@ -514,14 +514,19 @@ export const AssistantMessageRow = memo(
           {row.scheduleNotice ? <ScheduleNotices first={row.scheduleNotice} run={row.scheduleNoticeRun} /> : null}
           {hasBody ? (
             <row w="full" minW={0} align="start" gap={4}>
-              <col w="fit" maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble}>
-                <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
-                  {row.welcome ? <WelcomeMessage /> : <Markdown text={bodyText} cacheKey={row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} joinSelection />}
-                  {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} part="documents" /> : null}
-                  {replyFiles.length > 0 ? <FilePills files={replyFiles} variant="bubble" /> : null}
-                </ChatTextColor.Provider>
-              </col>
-              {!row.isIntraTurn ? <MessageActions text={text} messageKey={row.id} showReadAloud align="start" timestampMs={row.timestampMs} onReply={reply ?? undefined} /> : null}
+              <HeldBubble
+                message={{ role: "assistant", messageKey: row.id, text, shown: bodyText, onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }}
+                bubble={{ w: "fit", maxW: surface.assistant.maxW, minW: 0, py: surface.assistant.py, px: surface.assistant.px, radius: surface.assistant.radius, fill: tokens.c.chatAssistantBubbleFillTop, gradient: tokens.gradient.assistantBubble }}
+              >
+                {(lifted) => (
+                  <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
+                    {row.welcome ? <WelcomeMessage /> : <Markdown text={bodyText} cacheKey={lifted ? `${row.cacheKey ?? row.id}:held` : row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={phone ? undefined : menu} joinSelection />}
+                    {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} part="documents" /> : null}
+                    {replyFiles.length > 0 ? <FilePills files={replyFiles} variant="bubble" /> : null}
+                  </ChatTextColor.Provider>
+                )}
+              </HeldBubble>
+              {!row.isIntraTurn && !phone ? <MessageActions text={text} messageKey={row.id} showReadAloud align="start" timestampMs={row.timestampMs} onReply={reply ?? undefined} /> : null}
             </row>
           ) : null}
           {liveViewCards.map((payload) => (

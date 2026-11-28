@@ -57,7 +57,12 @@ export type GlyphName =
   | "chevron-down"
   | "activity"
   | "laptop"
-  | "alert-circle";
+  | "alert-circle"
+  | "copy"
+  | "crop"
+  | "share"
+  | "speaker-wave"
+  | "stop";
 
 const GLYPHS: Record<GlyphName, string> = {
   // person.crop.circle
@@ -110,6 +115,16 @@ const GLYPHS: Record<GlyphName, string> = {
   activity: g(`<path d="M12.00 7.20L12.00 2.60" opacity="1"/><path d="M8.61 8.61L5.35 5.35" opacity="0.88"/><path d="M7.20 12.00L2.60 12.00" opacity="0.76"/><path d="M8.61 15.39L5.35 18.65" opacity="0.64"/><path d="M12.00 16.80L12.00 21.40" opacity="0.52"/><path d="M15.39 15.39L18.65 18.65" opacity="0.4"/><path d="M16.80 12.00L21.40 12.00" opacity="0.3"/><path d="M15.39 8.61L18.65 5.35" opacity="0.22"/>`, 2.2),
   // laptopcomputer
   laptop: g(`<rect x="4.6" y="5" width="14.8" height="10.4" rx="1.6"/><path d="M2.2 18.6h19.6"/>`, 1.7),
+  // doc.on.doc
+  copy: g(`<path d="M8.6 6.4V5.4A2.4 2.4 0 0 1 11 3h7.6A2.4 2.4 0 0 1 21 5.4V13a2.4 2.4 0 0 1-2.4 2.4h-1"/><rect x="3" y="8.6" width="14" height="12.4" rx="2.4"/>`, 1.7),
+  // crop
+  crop: g(`<path d="M6.6 2.6v13.2a1.6 1.6 0 0 0 1.6 1.6h13.2"/><path d="M2.6 6.6h13.2a1.6 1.6 0 0 1 1.6 1.6v13.2"/>`, 1.7),
+  // square.and.arrow.up
+  share: g(`<path d="M12 2.8v11.4M8.1 6.7 12 2.8l3.9 3.9"/><path d="M8.7 9.6H7.3a2.3 2.3 0 0 0-2.3 2.3v6.9a2.3 2.3 0 0 0 2.3 2.3h9.4a2.3 2.3 0 0 0 2.3-2.3v-6.9a2.3 2.3 0 0 0-2.3-2.3h-1.4"/>`, 1.7),
+  // speaker.wave.2
+  "speaker-wave": g(`<path d="M3.4 9.4v5.2c0 .6.4 1 1 1h2.7l4.3 3.6c.6.5 1.5.1 1.5-.7V5.5c0-.8-.9-1.2-1.5-.7L7.1 8.4H4.4c-.6 0-1 .4-1 1Z"/><path d="M16.1 9.1a4.1 4.1 0 0 1 0 5.8M18.8 6.4a8 8 0 0 1 0 11.2"/>`, 1.7),
+  // stop.fill
+  stop: `<rect x="5.2" y="5.2" width="13.6" height="13.6" rx="2.6" fill="currentColor"/>`,
   // exclamationmark.circle
   "alert-circle": g(`<circle cx="12" cy="12" r="9"/><path d="M12 7.4v5.6"/><circle cx="12" cy="16.4" r="1.05" fill="currentColor" stroke="none"/>`, 1.7),
 };

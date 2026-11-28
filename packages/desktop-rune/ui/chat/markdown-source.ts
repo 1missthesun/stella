@@ -58,6 +58,13 @@ const cache = new Map<string, string>();
 const CACHE_LIMIT = 400;
 
 /**
+ * Text that holds a Markdown link, reference, definition or `<scheme:…>` autolink. Only those can carry a
+ * file or app target (GFM's bare autolinks are web and email addresses), so text without one needs no
+ * parse unless images or rules are being hidden: the parse cost most of a chat's mount.
+ */
+const MAY_LINK = /\]\s*[([]|\[[^\]\n]+\]:|<[A-Za-z][A-Za-z0-9+.-]{1,31}:/;
+
+/**
  * desktop-ui's remark pass over chat Markdown (`remarkStellaFileLinks`, hidden files, hidden
  * rules) applied to the source itself, so the engine's Markdown draws the result: file and app
  * links become `stella-file:` / `stella-app:` links with their display labels, hidden file
@@ -65,6 +72,7 @@ const CACHE_LIMIT = 400;
  */
 export function prepareChatMarkdown(text: string, options: { hideHorizontalRules?: boolean; hiddenFilePaths?: readonly string[] } = {}): string {
   const hidden = options.hiddenFilePaths ?? [];
+  if (!options.hideHorizontalRules && hidden.length === 0 && !MAY_LINK.test(text)) return text;
   const key = `${options.hideHorizontalRules ? 1 : 0}\u0001${hidden.join("\0")}\u0001${text}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;

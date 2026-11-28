@@ -101,6 +101,16 @@ impl Metrics {
         self.log(v);
     }
 
+    /// An event the host may acknowledge; entries a commit never claimed are dropped once
+    /// `PENDING_EVENTS_KEPT` newer ones arrived.
+    pub fn remember_event(&mut self, seq: u32, input: f64, sent: f64, name: &str) {
+        const PENDING_EVENTS_KEPT: u32 = 1024;
+        if self.pending_events.len() >= PENDING_EVENTS_KEPT as usize {
+            self.pending_events.retain(|s, _| seq.wrapping_sub(*s) < PENDING_EVENTS_KEPT);
+        }
+        self.pending_events.insert(seq, (input, sent, name.to_owned()));
+    }
+
     pub fn on_commit(&mut self, generation: u32, ack: u32, t0: f64, kind: u8, received: f64, applied: f64) {
         self.commits_seen += 1;
         self.pending.push(Pending { generation, ack, t0, kind, received, applied });

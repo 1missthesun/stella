@@ -20,6 +20,25 @@ thread_local! {
     static OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Building inside a `style::lands_whole` element: what sets no `enter`/`exit` lands whole too.
     static WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The size each `size` listener last reported, so a rect that only moved (content scrolling
+    /// under a viewport, a window move) sends nothing to the host.
+    static SIZES: std::cell::RefCell<std::collections::HashMap<u32, [f32; 2]>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/** A destroyed node's `size` memory. */
+pub fn forget_size(n: u32) {
+    SIZES.with_borrow_mut(|m| m.remove(&n));
+}
+
+/// Whether `r`'s size differs from what node `n` last reported; records it.
+fn size_changed(n: u32, r: [f32; 4]) -> bool {
+    SIZES.with_borrow_mut(|m| m.insert(n, [r[2], r[3]]) != Some([r[2], r[3]]))
+}
+
+fn size_event(n: u32, r: [f32; 4]) {
+    if size_changed(n, r) {
+        element_event(n, "size", json!({ "w": r[2], "h": r[3] }), None);
+    }
 }
 
 pub fn build(s: &Win, eng: &Engine, id: u32) -> El {
@@ -312,12 +331,28 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                 element_event(n, "focusWithin", json!({ "within": within }), Some(tx))
             }),
             // On a webview this takes the place of its slot's own layout handler (`webview::slot`).
-            "layout" => e.on_layout(move |s: &mut Win, r: [f32; 4]| {
+            // One layout handler per element serves both `layout` (every rect change) and `size`
+            // (size changes only): a second `on_layout` would replace the first.
+            "layout" => {
+                let sized = p.on.iter().any(|h| h == "size");
+                e.on_layout(move |s: &mut Win, r: [f32; 4]| {
+                    #[cfg(feature = "webview")]
+                    crate::webview::laid_out(n, s.node, r);
+                    #[cfg(not(feature = "webview"))]
+                    let _ = s;
+                    element_event(n, "layout", json!({ "x": r[0], "y": r[1], "w": r[2], "h": r[3] }), None);
+                    if sized {
+                        size_event(n, r);
+                    }
+                })
+            }
+            "size" if p.on.iter().any(|h| h == "layout") => e,
+            "size" => e.on_layout(move |s: &mut Win, r: [f32; 4]| {
                 #[cfg(feature = "webview")]
                 crate::webview::laid_out(n, s.node, r);
                 #[cfg(not(feature = "webview"))]
                 let _ = s;
-                element_event(n, "layout", json!({ "x": r[0], "y": r[1], "w": r[2], "h": r[3] }), None)
+                size_event(n, r);
             }),
             "farFromBottom" => {
                 let min = p.far_from_bottom.unwrap_or(180.0);

@@ -164,6 +164,12 @@ pub fn send(v: serde_json::Value) {
 
 /// An element event: `{t:"ev", n, e, seq, at, input, ...extra}`. `seq` lets the next commit
 /// acknowledge it (input-to-photon metrics).
+/// The events whose commit carries their `seq` back (host/reconciler.ts DISCRETE).
+const ACKED_EVENTS: &[&str] = &[
+    "press", "doublePress", "dismiss", "input", "submit", "key", "keyRaw", "paste", "link", "linkContextMenu", "contextMenu", "dropFiles", "focus",
+    "focusWithin", "selection",
+];
+
 pub fn element_event(node: u32, name: &str, extra: serde_json::Value, tx: Option<&mut Tx>) {
     let input = tx.and_then(|t| t.input_time()).map(epoch_of);
     if input.is_some() {
@@ -174,7 +180,11 @@ pub fn element_event(node: u32, name: &str, extra: serde_json::Value, tx: Option
         let mut m = METRICS.lock().unwrap_or_else(|e| e.into_inner());
         m.event_seq += 1;
         let seq = m.event_seq;
-        m.pending_events.insert(seq, (input.unwrap_or(now), now, name.to_owned()));
+        // Only events the host answers with an acknowledging commit are kept for input→frame
+        // metrics; layout, scroll and hover reports are never acknowledged and used to pile up.
+        if ACKED_EVENTS.contains(&name) {
+            m.remember_event(seq, input.unwrap_or(now), now, name);
+        }
         seq
     };
     let mut v = serde_json::json!({ "t": "ev", "n": node, "e": name, "seq": seq, "at": now, "input": input });

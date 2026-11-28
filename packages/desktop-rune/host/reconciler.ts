@@ -73,7 +73,7 @@ const ARGS: Record<string, (e: ElementEvent) => unknown[]> = {
   hover: (e) => [e.inside], focus: (e) => [e.focused, e.visible], focusWithin: (e) => [e.within],
   input: (e) => [e.value], submit: (e) => [e.value], link: (e) => [e.href], dropFiles: (e) => [e.paths],
   dropHover: (e) => [e.over], atBottom: (e) => [e.atBottom], farFromBottom: (e) => [e.far], title: (e) => [e.title], error: (e) => [e.error],
-  layout: (e) => [{ x: e.x, y: e.y, w: e.w, h: e.h }],
+  layout: (e) => [{ x: e.x, y: e.y, w: e.w, h: e.h }], size: (e) => [{ w: e.w, h: e.h }],
 };
 
 function payload(e: ElementEvent): unknown[] {
@@ -225,9 +225,10 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
     out[k] = v;
   }
   const size = inst.handlers.size;
-  if (size) {
-    // `onSize` rides the engine's layout events and fires only when the size changes: content
-    // moving under a scroll changes every rect it reports, never its size.
+  // The engine's `size` event fires only when the size changes, so content moving under a scroll
+  // sends nothing. An `id`'d element rides its layout events instead: those are replayed to an
+  // element remounted under the same id, which the engine never reports again.
+  if (size && typeof props.id === "string") {
     delete inst.handlers.size;
     on.splice(on.indexOf("size"), 1);
     const layout = inst.handlers.layout;

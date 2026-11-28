@@ -188,6 +188,7 @@ impl Tree {
 
     fn destroy(&mut self, id: u32) {
         if let Some(n) = self.nodes.remove(&id) {
+            crate::view::forget_size(id);
             self.closing.remove(&id);
             self.removed.push(id);
             self.lifted.remove(&id);

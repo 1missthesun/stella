@@ -20,8 +20,7 @@ const tabButtonProps = (tab: SettingsTab, isActive: boolean) => ({
   id: `settings-tab-${tab}`,
   type: "button" as const,
   role: "tab",
-  "aria-selected": isActive,
-  "aria-controls": `settings-tabpanel-${tab}`,
+  selected: isActive,
   tabIndex: isActive ? 0 : -1,
 });
 
@@ -48,7 +47,7 @@ export function SettingsRailNav({
             {groupTabs.map(({ key, labelKey, Icon }) => {
               const isActive = activeTab === key;
               return (
-                <Press {...s.settingsRailItem} key={key} {...tabButtonProps(key, isActive)} hoverGroup onPress={() => onSelect(key)} {...(isActive ? s.settingsRailItemActive : null)}>
+                <Press {...s.settingsRailItem} key={key} {...tabButtonProps(key, isActive)} label={t(labelKey)} hoverGroup onPress={() => onSelect(key)} {...(isActive ? s.settingsRailItemActive : null)}>
                   <box {...s.settingsRailItemIcon} {...(isActive ? { opacity: 1, hoverOpacity: undefined } : null)}>
                     <Icon size={16} strokeWidth={1.75} />
                   </box>

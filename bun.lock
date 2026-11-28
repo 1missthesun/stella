@@ -126,6 +126,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@stella/contracts": "workspace:*",
+        "@stella/node-shared": "workspace:*",
         "@stella/theme": "workspace:*",
         "@stella/views": "workspace:*",
         "mdast-util-from-markdown": "^2.0.3",

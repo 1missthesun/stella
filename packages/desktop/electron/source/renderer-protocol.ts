@@ -3,7 +3,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import { app, protocol, session, utilityProcess, webContents } from "electron";
-import { RENDERER_ORIGIN, RENDERER_SCHEME, SOURCE_DATA_ARG } from "./origin.js";
+import { RENDERER_ORIGIN, RENDERER_SCHEME, SOURCE_DATA_ARG } from "@stella/node-shared/renderer/origin.js";
 import { MEDIA_SCHEME_PRIVILEGES, serveMediaProtocol } from "./media-protocol.js";
 import { CANVAS_SCHEME_PRIVILEGES, serveCanvasProtocol } from "./canvas-protocol.js";
 import type { RanImports } from "./renderer-source.js";

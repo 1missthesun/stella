@@ -1,8 +1,8 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { DirectoryLinkError, linkDirectory, removeScratchDir } from "./dir-links.js";
-import { git, gitRaw, run } from "./git.js";
+import { DirectoryLinkError, linkDirectory, removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
+import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
 
 export type GateResult = { ok: true } | { ok: false; output: string };
 

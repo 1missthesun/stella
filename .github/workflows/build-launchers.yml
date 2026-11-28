@@ -11,7 +11,9 @@ on:
       - "packages/desktop/electron/services/app-source/dir-links.ts"
       - "packages/desktop/electron/services/app-source/update-gate.ts"
       - "packages/desktop/electron/services/app-source/update-merge.ts"
-      - "packages/desktop/electron/services/app-source/draft-deps.ts"
+      - "packages/node-shared/app-source/dir-links.ts"
+      - "packages/node-shared/app-source/draft-deps.ts"
+      - "packages/node-shared/app-source/git.ts"
   workflow_dispatch:
     inputs:
       publish:

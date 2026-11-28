@@ -1,5 +1,5 @@
 import { app, shell } from "electron";
-import { RENDERER_ORIGIN } from "./origin.js";
+import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
 
 const WORKSPACE_APP_ROOT = /^\/workspace-apps\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\//;
 

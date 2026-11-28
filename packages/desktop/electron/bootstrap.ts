@@ -16,7 +16,7 @@ import { initMainProcessLogging } from "./observability/main-logger.js";
 import {
   getTotalSystemMemoryMb,
   isLowMemoryWindowsDevice,
-} from "./resource-profile.js";
+} from "@stella/node-shared/shared/resource-profile.js";
 import {
   desktopStellaDataMode,
   resolveDesktopStellaDataDirPath,
@@ -32,7 +32,7 @@ import {
 } from "./bootstrap/dev-harness-options.js";
 import { connectLauncher } from "./launcher-client.js";
 import { startLinuxRealtimeLimitCheck } from "./linux-realtime-limit.js";
-import { applyDesktopIdentityEnv } from "./source/env.js";
+import { applyDesktopIdentityEnv } from "@stella/node-shared/renderer/env.js";
 import { applySelfHostedServerEnv } from "./services/self-host-service.js";
 import { resolveRendererBuildMode } from "./source/renderer-protocol.js";
 const __dirname = import.meta.dirname;

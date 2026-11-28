@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { CANVAS_HOST_FILE, CANVAS_HOST_HTML } from "@stella/contracts/canvas-host";
 import { createTailwindBuild, cssModule, isTailwindStylesheet } from "./css.js";
-import { envDefines, loadRendererEnv, pairedAppsHosts, type RendererEnv } from "./env.js";
+import { envDefines, loadRendererEnv, pairedAppsHosts, type RendererEnv } from "@stella/node-shared/renderer/env.js";
 import { createModuleGraph, isInNodeModules, SOURCE_EXTENSIONS } from "./modules.js";
 import { createRouteTreeGenerator } from "./routes.js";
 import type { SourceTools } from "./tools.js";

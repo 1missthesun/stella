@@ -2,7 +2,7 @@ import { app, type BrowserWindow } from "electron";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { fstatSync } from "node:fs";
 import net from "node:net";
-import { git, gitRaw } from "./services/app-source/git.js";
+import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
 
 export const LAUNCHER_RELAUNCH_EXIT_CODE = 75;
 const SIGNED_NOTES_REF = "stella-signed";

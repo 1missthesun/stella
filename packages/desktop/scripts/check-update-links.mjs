@@ -3,8 +3,8 @@
 // real, against a real installed checkout, on the platform at hand.
 //
 // It runs the app's own code (bundled from packages/desktop/electron/services/
-// app-source with esbuild, the way main is), so run it with the runtime
-// Stella uses, Electron as Node:
+// app-source and packages/node-shared/app-source with esbuild, the way main
+// is), so run it with the runtime Stella uses, Electron as Node:
 //
 //   ELECTRON_RUN_AS_NODE=1 <app>/node_modules/electron/dist/electron[.exe] \
 //     <app>/packages/desktop/scripts/check-update-links.mjs [options]
@@ -44,6 +44,7 @@ const report = (step, ok, data = {}) => {
 
 const { build } = await import(pathToFileURL(path.join(app, "node_modules", "esbuild", "lib", "main.js")).href);
 const source = path.join(app, "packages", "desktop", "electron", "services", "app-source");
+const sharedSource = path.join(app, "packages", "node-shared", "app-source");
 // Never fs.rmSync here: on Windows it follows a junction a failed run left
 // behind into the checkout's packages. Links first, then the async rm.
 const clearScratchBase = async () => {
@@ -66,8 +67,11 @@ fs.mkdirSync(scratchBase, { recursive: true });
 const bundle = path.join(scratchBase, "app-source-check.mjs");
 await build({
   stdin: {
-    contents: ["dir-links", "update-gate", "update-merge", "update-plan", "draft-deps", "git"]
-      .map((name) => `export * from ${JSON.stringify(path.join(source, `${name}.ts`).replaceAll("\\", "/"))};`)
+    contents: [
+      ...["update-gate", "update-merge", "update-plan"].map((name) => path.join(source, `${name}.ts`)),
+      ...["dir-links", "draft-deps", "git"].map((name) => path.join(sharedSource, `${name}.ts`)),
+    ]
+      .map((file) => `export * from ${JSON.stringify(file.replaceAll("\\", "/"))};`)
       .join("\n"),
     resolveDir: source,
     loader: "ts",

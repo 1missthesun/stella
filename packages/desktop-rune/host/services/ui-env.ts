@@ -3,7 +3,7 @@
 // main's build-time defines both see it.
 
 import path from "node:path";
-import { loadRendererEnv } from "../../../desktop/electron/source/env";
+import { loadRendererEnv } from "@stella/node-shared/renderer/env";
 import { uiBuildMode } from "./ui-mode";
 
 const DESKTOP_UI = path.resolve(import.meta.dir, "../../../desktop-ui");

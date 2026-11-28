@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDirectoryLink, linkDirectorySync, removeDirectoryLinkSync, removeTree } from "./dir-links.js";
+import { forkDelayed, sleep } from "../shared/effect-timers.js";
 import { git } from "./git.js";
 
 export type DraftDependencies = { mode: "ready" | "linked" | "installed"; ms: number };
@@ -118,19 +119,17 @@ const install = (bun: string, cwd: string, timeoutMs: number) =>
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-2000);
     });
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    const cancelKill = forkDelayed(timeoutMs, () => child.kill());
     child.on("error", (error) => {
-      clearTimeout(timer);
+      cancelKill();
       reject(error);
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
+      cancelKill();
       if (code === 0) resolve();
       else reject(new Error(`Installing the draft's packages failed. ${stderr.trim().slice(-400)}`));
     });
   });
-
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const withLock = async <T>(lock: string, timeoutMs: number, work: () => Promise<T>): Promise<T> => {
   const until = performance.now() + timeoutMs;
@@ -160,7 +159,7 @@ const withLock = async <T>(lock: string, timeoutMs: number, work: () => Promise<
         continue;
       }
       if (performance.now() > until) throw new Error("Timed out waiting for another install of the draft's packages.");
-      await delay(500);
+      await sleep(500);
     }
   }
   try {

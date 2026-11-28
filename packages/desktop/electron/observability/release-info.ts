@@ -2,7 +2,7 @@ import { open } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
-import { gitRaw } from "../services/app-source/git.js";
+import { gitRaw } from "@stella/node-shared/app-source/git.js";
 
 const RELEASE_LABEL = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 const UPSTREAM_REF = "refs/remotes/stella-upstream/main";

@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setProtectedStorageProviderOverride } from "../../../node-shared/shared/protected-storage";
+import { setProtectedStorageProviderOverride } from "@stella/node-shared/shared/protected-storage";
 import { safeStorage } from "../electron/safe-storage";
 
 const requireAvailable = () => {

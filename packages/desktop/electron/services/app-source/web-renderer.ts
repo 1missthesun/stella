@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { WEB_RENDERER_UPLOAD_PREFIX } from "@stella/contracts/backend/app-source";
-import { git, gitRaw, run } from "./git.js";
+import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
 
 export type WebRendererDeps = {
   getBackendUrl: () => string | null;

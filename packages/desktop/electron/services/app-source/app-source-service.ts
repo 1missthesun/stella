@@ -40,8 +40,8 @@ import {
   isDraftName,
   listWorktrees,
   run,
-} from "./git.js";
-import { removeWorktree } from "./dir-links.js";
+} from "@stella/node-shared/app-source/git.js";
+import { removeWorktree } from "@stella/node-shared/app-source/dir-links.js";
 import { DRAFT_AGENTS_DIR, installCheckoutGuard } from "./checkout-guard.js";
 import { ReleaseChannel } from "./release-channel.js";
 import { watchGitState } from "./git-watch.js";

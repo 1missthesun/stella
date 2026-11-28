@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { constants, setPriority } from "node:os";
-import { waitForAppHydration } from "@stella/node-shared/integrations/app-hydration";
+import { waitForAppHydration } from "../integrations/app-hydration.js";
 
 export type GitResult = { code: number; stdout: string; stderr: string };
 

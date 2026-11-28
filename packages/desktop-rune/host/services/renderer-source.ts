@@ -4,7 +4,7 @@
 
 import { serveCanvasProtocol } from "../../../desktop/electron/source/canvas-protocol";
 import { serveMediaProtocol } from "../../../desktop/electron/source/media-protocol";
-import { RENDERER_ORIGIN } from "../../../desktop/electron/source/origin";
+import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin";
 
 export type RendererApplyOutcome =
   | { mode: "none" | "hot" }

@@ -1,8 +1,8 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { git, gitRaw, run } from "./git.js";
-import { removeScratchDir } from "./dir-links.js";
-import { ensurePackageSet, ignoreLinkedModules, linkPackageSet } from "./draft-deps.js";
+import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
+import { removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
+import { ensurePackageSet, ignoreLinkedModules, linkPackageSet } from "@stella/node-shared/app-source/draft-deps.js";
 import { copyEnvFiles } from "./update-gate.js";
 
 export type ModelResolve = (request: { system: string; user: string }) => Promise<string>;

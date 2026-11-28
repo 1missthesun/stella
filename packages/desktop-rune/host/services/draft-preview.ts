@@ -33,9 +33,9 @@ import { scopeUiFacing } from "./ui-scope";
 import { rendererApiFor } from "./renderer-api";
 import type { UiHost } from "./ui-host";
 import { previewPage } from "./draft-preview-page";
-import { DRAFT_REF_PREFIX, isDraftName, listWorktrees } from "../../../desktop/electron/services/app-source/git";
-import { prepareDraftDependencies } from "../../../desktop/electron/services/app-source/draft-deps";
-import { getSourceUrl } from "../../../desktop/electron/windows/window-load";
+import { DRAFT_REF_PREFIX, isDraftName, listWorktrees } from "@stella/node-shared/app-source/git";
+import { prepareDraftDependencies } from "@stella/node-shared/app-source/draft-deps";
+import { getSourceUrl } from "@stella/node-shared/renderer/window-url";
 import { mainContext } from "./main-context";
 
 export type DraftPreview = {

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@stella/contracts": "workspace:*",
+    "@stella/node-shared": "workspace:*",
     "@stella/theme": "workspace:*",
     "@stella/views": "workspace:*",
     "react": "^19.3.0",

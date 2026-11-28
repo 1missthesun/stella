@@ -93,6 +93,15 @@ The old tree stays on screen until then:
 - The launcher channel on fd 3 works: Bun's `new net.Socket({ fd })` closes at once, so
   `electron/fd-socket.ts` adopts the descriptor when a launcher started the app.
 
+## Shared with Electron main
+
+Host code that needs master's non-Electron services imports them from `@stella/node-shared`,
+never by path into `packages/desktop/electron`: app checkout git, draft worktree dependencies and
+directory links (`app-source/git`, `app-source/draft-deps`, `app-source/dir-links`), the renderer
+origin, `.env` loading and window URLs (`renderer/origin`, `renderer/env`, `renderer/window-url`).
+What still comes from `packages/desktop/electron` is Electron main itself and the modules the
+plugin replaces or wraps (`OVERRIDES` in `electron/plugin.ts`).
+
 ## Master-code changes the Rune branch depends on
 
 These live on rune/desktop only and go to master at ship time:

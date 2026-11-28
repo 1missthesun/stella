@@ -34,6 +34,7 @@ final class App {
     let rune = vc.rune
     self.rune = rune
     NativeFields.shared.container = rune
+    NativeWebViews.shared.container = rune
     let me = Unmanaged.passUnretained(self).toOpaque()
     sme_init({ ctx, ptr, len in
       guard let ptr else { return }
@@ -103,6 +104,8 @@ final class App {
     switch m["t"] as? String {
     case "field", "place", "hideField", "fieldGone", "setText", "select", "focusField", "blurField":
       NativeFields.shared.handle(m)
+    case "web", "webPlace", "webHide", "webCuts", "webGone", "webEval", "webLoad":
+      NativeWebViews.shared.handle(m)
     case "haptic":
       Haptics.play(m["kind"] as? String ?? "")
     case "cmd":

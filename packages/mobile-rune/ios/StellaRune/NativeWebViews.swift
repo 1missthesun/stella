@@ -1,0 +1,288 @@
+import SafariServices
+import UIKit
+import WebKit
+
+/// `<webview>` on iOS: a `WKWebView` placed over the box Rune lays out for it, as text fields are
+/// (NativeFields). Rune keeps the box in layout and paints its fill; the page scrolls, zooms and
+/// follows the window's light or dark scheme (`prefers-color-scheme`) on its own. A link to
+/// another page opens in Safari's in-app view (or with the system, for `mailto:` and the like)
+/// rather than replacing the page. The page talks to its element as on the desktop: what it posts
+/// through `window.__stellaBridge` (and its `preload` script, run before its own) arrives as the
+/// element's `message`, and `webview.post` reaches it as a `message` event.
+///
+/// What Rune paints over the page (a button laid on it, a popover opened from one) is cut out of
+/// the view (`webCuts`), so it shows and takes its touches there. Engine messages: web /
+/// webPlace / webHide / webCuts / webGone (engine/src/mobile/native.rs, webview.rs), webLoad / webEval (engine/src/mobile/commands.rs).
+final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+  static let shared = NativeWebViews()
+
+  weak var container: UIView?
+
+  /// Takes only the touches that land on the page itself: where Rune draws over it (a button
+  /// laid on the page shows through its transparent background), the touch is Rune's.
+  private final class PageView: WKWebView {
+    var n: UInt32 = 0
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+      guard let hit = super.hitTest(point, with: event) else { return nil }
+      guard let rune = superview as? RuneView, let host = rune.host else { return hit }
+      let p = convert(point, to: rune)
+      return sme_web_hit(host, n, Float(p.x), Float(p.y)) ? hit : nil
+    }
+  }
+
+  /// The desktop's PARENT_SHIM (desktop-rune/engine/src/webview.rs) over WebKit's message handler.
+  private static let bridge = WKUserScript(source: """
+    (() => {
+      if (window.__stellaBridge) return;
+      const post = (data, targetOrigin) => window.webkit.messageHandlers.stella.postMessage(JSON.stringify({ data, targetOrigin: targetOrigin ?? "*" }));
+      const host = { postMessage: post };
+      window.__stellaBridge = { post, receive(data, origin) { window.dispatchEvent(new MessageEvent("message", { data, origin: origin ?? "stella://host" })); } };
+      if (window.parent === window) {
+        try { Object.defineProperty(window, "parent", { get: () => host, configurable: true }); } catch {}
+        try { Object.defineProperty(window, "top", { get: () => host, configurable: true }); } catch {}
+      }
+    })();
+    """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+
+  private final class Page {
+    let view: WKWebView
+    var url: String?
+    var html: String?
+    var preload: String?
+    /// Rects Rune paints over the page, in the view's points, with their corner radii
+    /// (top-left, top-right, bottom-right, bottom-left).
+    var cuts: [(CGRect, [CGFloat])] = []
+    init(view: WKWebView) { self.view = view }
+  }
+
+  private var pages: [UInt32: Page] = [:]
+
+  func handle(_ m: [String: Any]) {
+    guard let t = m["t"] as? String else { return }
+    let n = (m["n"] as? NSNumber)?.uint32Value ?? 0
+    switch t {
+    case "web":
+      configure(n, m)
+    case "webPlace":
+      guard let page = pages[n], let r = m["rect"] as? [NSNumber], r.count == 4 else { return }
+      let frame = CGRect(x: CGFloat(r[0].doubleValue), y: CGFloat(r[1].doubleValue), width: CGFloat(r[2].doubleValue), height: CGFloat(r[3].doubleValue))
+      if page.view.frame != frame {
+        // Exactly where this frame drew the box, so the page rides the sheet's spring with it.
+        let resized = page.view.frame.size != frame.size
+        UIView.performWithoutAnimation { page.view.frame = frame }
+        if resized { mask(page) }
+      }
+      page.view.isHidden = false
+    case "webCuts":
+      guard let page = pages[n], let cuts = m["cuts"] as? [[NSNumber]] else { return }
+      page.cuts = cuts.filter { $0.count == 8 }.map { c in
+        let v = c.map { CGFloat($0.doubleValue) }
+        return (CGRect(x: v[0], y: v[1], width: v[2], height: v[3]), Array(v[4...7]))
+      }
+      mask(page)
+    case "webEval":
+      pages[n]?.view.evaluateJavaScript(m["js"] as? String ?? "")
+    case "webLoad":
+      guard let page = pages[n] else { return }
+      page.html = nil
+      page.url = nil
+      load(page, m)
+    case "webHide":
+      pages[n]?.view.isHidden = true
+    case "webGone":
+      guard let page = pages.removeValue(forKey: n) else { return }
+      page.view.stopLoading()
+      page.view.navigationDelegate = nil
+      page.view.uiDelegate = nil
+      page.view.configuration.userContentController.removeScriptMessageHandler(forName: "stella")
+      page.view.removeFromSuperview()
+    default:
+      break
+    }
+  }
+
+  /// Leaves the cuts to Rune: the page shows everywhere else.
+  private func mask(_ page: Page) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    guard !page.cuts.isEmpty else {
+      page.view.layer.mask = nil
+      return
+    }
+    let shape = (page.view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+    let path = CGMutablePath()
+    path.addRect(page.view.bounds)
+    for (r, k) in page.cuts { addRoundedRect(path, r, k) }
+    shape.frame = page.view.bounds
+    shape.fillRule = .evenOdd
+    shape.path = path
+    page.view.layer.mask = shape
+  }
+
+  private func addRoundedRect(_ path: CGMutablePath, _ r: CGRect, _ k: [CGFloat]) {
+    let limit = min(r.width, r.height) / 2
+    let (tl, tr, br, bl) = (min(k[0], limit), min(k[1], limit), min(k[2], limit), min(k[3], limit))
+    path.move(to: CGPoint(x: r.minX + tl, y: r.minY))
+    path.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: tr)
+    path.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: br)
+    path.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.minY), radius: bl)
+    path.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY), radius: tl)
+    path.closeSubpath()
+  }
+
+  private func configure(_ n: UInt32, _ m: [String: Any]) {
+    let page = pages[n] ?? make(n)
+    let view = page.view
+    let transparent = m["transparent"] as? Bool ?? false
+    view.backgroundColor = transparent ? .clear : (color(m["fill"]) ?? .systemBackground)
+    view.scrollView.backgroundColor = view.backgroundColor
+    let radius = CGFloat((m["radius"] as? NSNumber)?.doubleValue ?? 0)
+    view.layer.cornerRadius = radius
+    view.layer.masksToBounds = radius > 0
+    view.accessibilityLabel = m["label"] as? String
+    let preload = m["preload"] as? String
+    if preload != page.preload {
+      page.preload = preload
+      let scripts = view.configuration.userContentController
+      scripts.removeAllUserScripts()
+      scripts.addUserScript(Self.bridge)
+      if let preload {
+        scripts.addUserScript(WKUserScript(source: preload, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      }
+      // Scripts apply from the next load on.
+      page.html = nil
+      page.url = nil
+    }
+    load(page, m)
+  }
+
+  private func load(_ page: Page, _ m: [String: Any]) {
+    let view = page.view
+    if let html = m["html"] as? String {
+      if html != page.html {
+        page.html = html
+        page.url = nil
+        view.loadHTMLString(html, baseURL: nil)
+      }
+    } else if let s = m["url"] as? String, s != page.url, let url = URL(string: s) {
+      page.url = s
+      page.html = nil
+      if url.isFileURL {
+        view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+      } else {
+        view.load(URLRequest(url: url))
+      }
+    }
+  }
+
+  private func make(_ n: UInt32) -> Page {
+    let config = WKWebViewConfiguration()
+    config.userContentController.add(self, name: "stella")
+    config.userContentController.addUserScript(Self.bridge)
+    config.allowsInlineMediaPlayback = true
+    config.dataDetectorTypes = [.link, .phoneNumber]
+    let view = PageView(frame: .zero, configuration: config)
+    view.n = n
+    view.isOpaque = false
+    view.isHidden = true
+    view.navigationDelegate = self
+    view.uiDelegate = self
+    view.scrollView.showsVerticalScrollIndicator = false
+    view.scrollView.showsHorizontalScrollIndicator = false
+    view.scrollView.contentInsetAdjustmentBehavior = .never
+    let page = Page(view: view)
+    pages[n] = page
+    container?.addSubview(view)
+    return page
+  }
+
+  /// What the page posted through `window.__stellaBridge`.
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard let view = message.webView as? PageView, let body = message.body as? String,
+          let data = body.data(using: .utf8),
+          var v = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+    v["e"] = "message"
+    event(view.n, v)
+  }
+
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    guard let view = webView as? PageView else { return }
+    event(view.n, ["e": "load", "phase": "started", "url": webView.url?.absoluteString ?? "about:blank"])
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard let view = webView as? PageView else { return }
+    if let title = webView.title, !title.isEmpty { event(view.n, ["e": "title", "title": title]) }
+    event(view.n, ["e": "load", "phase": "finished", "url": webView.url?.absoluteString ?? "about:blank"])
+  }
+
+  private func event(_ n: UInt32, _ v: [String: Any]) {
+    guard pages[n] != nil, let data = try? JSONSerialization.data(withJSONObject: v) else { return }
+    data.withUnsafeBytes { raw in
+      sme_web_event(n, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
+    }
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+    guard action.navigationType == .linkActivated, let url = action.request.url, !sameDocument(url, webView.url) else {
+      decisionHandler(.allow)
+      return
+    }
+    decisionHandler(.cancel)
+    open(url)
+  }
+
+  /// `target="_blank"` links and `window.open`.
+  func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    if let url = action.request.url { open(url) }
+    return nil
+  }
+
+  /// Whether `url` only moves within the page showing (an in-page `#anchor`).
+  private func sameDocument(_ url: URL, _ current: URL?) -> Bool {
+    guard let current, url.fragment != nil else { return false }
+    var a = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    var b = URLComponents(url: current, resolvingAgainstBaseURL: false)
+    a?.fragment = nil
+    b?.fragment = nil
+    return a?.string == b?.string
+  }
+
+  private func open(_ url: URL) {
+    if url.scheme == "http" || url.scheme == "https" {
+      var top = container?.window?.rootViewController
+      while let presented = top?.presentedViewController { top = presented }
+      top?.present(SFSafariViewController(url: url), animated: true)
+    } else {
+      UIApplication.shared.open(url)
+    }
+  }
+
+  #if STELLA_DEV
+  private var shown: WKWebView? { pages.values.map(\.view).first { !$0.isHidden && $0.window != nil } }
+
+  func debugScroll(to y: CGFloat) {
+    shown?.scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: true)
+  }
+
+  func debugEval(_ js: String) {
+    shown?.evaluateJavaScript(js) { result, error in
+      AppLog.shared.write("info", "driver: webjs → \(error.map { "\($0)" } ?? result.map { "\($0)" } ?? "nil")")
+    }
+  }
+  #endif
+
+  private func color(_ v: Any?) -> UIColor? {
+    guard var s = v as? String else { return nil }
+    if s.hasPrefix("#") { s.removeFirst() }
+    var n: UInt64 = 0
+    guard Scanner(string: s).scanHexInt64(&n) else { return nil }
+    switch s.count {
+    case 6: return UIColor(red: CGFloat((n >> 16) & 0xff) / 255, green: CGFloat((n >> 8) & 0xff) / 255, blue: CGFloat(n & 0xff) / 255, alpha: 1)
+    case 8: return UIColor(red: CGFloat((n >> 24) & 0xff) / 255, green: CGFloat((n >> 16) & 0xff) / 255, blue: CGFloat((n >> 8) & 0xff) / 255, alpha: CGFloat(n & 0xff) / 255)
+    default: return nil
+    }
+  }
+}

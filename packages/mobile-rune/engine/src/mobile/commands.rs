@@ -83,6 +83,33 @@ pub fn route(v: Value) {
             crate::native::send(m);
             reply(rid, Ok(Value::Null));
         }
+        // A page's commands (the desktop's webview.rs): the app runs them in the page's web view.
+        c if c.starts_with("webview.") && c != "webview.colorScheme" => {
+            let js = match c {
+                "webview.post" => Some(format!("window.__stellaBridge && window.__stellaBridge.receive({}, {});", v.get("data").cloned().unwrap_or(Value::Null), json!(v.get("origin")))),
+                "webview.eval" => Some(s(&v, "js").to_owned()),
+                "webview.back" => Some("history.back()".to_owned()),
+                "webview.forward" => Some("history.forward()".to_owned()),
+                "webview.reload" => Some("location.reload()".to_owned()),
+                _ => None,
+            };
+            let n = target(&v);
+            match (c, n) {
+                (_, None) => reply(rid, Err("no target".into())),
+                ("webview.load", Some(n)) => crate::native::send(json!({ "t": "webLoad", "n": n, "url": s(&v, "url") })),
+                ("webview.loadHtml", Some(n)) => crate::native::send(json!({ "t": "webLoad", "n": n, "html": s(&v, "html") })),
+                _ => {}
+            }
+            if let (Some(n), Some(js)) = (n, js) {
+                crate::native::send(json!({ "t": "webEval", "n": n, "js": js }));
+            }
+            if n.is_some() {
+                reply(rid, Ok(Value::Null));
+            }
+        }
+        // The app's web views follow its window's light or dark on their own.
+        #[cfg(not(target_os = "android"))]
+        "webview.colorScheme" => reply(rid, Ok(Value::Null)),
         "quit" | "menu.setApplicationMenu" | "tray.create" | "tray.setMenu" | "tray.setTooltip" | "tray.setIcon" | "tray.destroy" | "shortcut.register" | "shortcut.unregister" | "shortcut.unregisterAll" | "app.setAppUserModelId" => {
             reply(rid, Ok(Value::Null))
         }

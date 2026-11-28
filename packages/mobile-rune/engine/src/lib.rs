@@ -66,6 +66,9 @@ mod control;
 mod input;
 #[path = "mobile/native.rs"]
 mod native;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+#[path = "mobile/webview.rs"]
+mod webview;
 #[path = "mobile/stage.rs"]
 mod stage;
 #[path = "mobile/trace.rs"]

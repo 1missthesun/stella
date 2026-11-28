@@ -196,6 +196,10 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     OVER.set(over);
     let e = if !closing && crate::fx::morphs(p) { style::apply(e, &crate::fx::without_chrome(p)) } else { style::apply(e, p) };
     let mut e = handlers(e, id, p, false);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if marks {
+        e = crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]));
+    }
     #[cfg(feature = "webview")]
     if eng.tree.clippers.contains(&id) {
         e = crate::webview::clipper(e, id, if p.scroll_x || p.scroll_y { 0.0 } else { p.clip.unwrap_or(0.0) });
@@ -227,7 +231,9 @@ fn build_kind(s: &Win, eng: &Engine, id: u32, n: &Node, p: &Props) -> El {
         Kind::Markdown => media::markdown(id, p),
         #[cfg(feature = "webview")]
         Kind::Webview => crate::webview::slot(id),
-        #[cfg(not(feature = "webview"))]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        Kind::Webview => crate::webview::slot(s, id, p),
+        #[cfg(not(any(feature = "webview", target_os = "ios", target_os = "android")))]
         Kind::Webview => el(),
         Kind::List => list(id, n),
     }

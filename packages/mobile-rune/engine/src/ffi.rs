@@ -231,7 +231,11 @@ pub extern "C" fn sme_frame(h: *mut Host) -> SmeFrame {
     let t_frame = crate::trace::begin();
     let f = h.host.frame();
     let t_sync = crate::trace::begin();
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    crate::webview::check_seen();
     crate::native::sync();
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    crate::webview::sync();
     if let (Some(t0), Some(t_frame), Some(t_sync)) = (t0, t_frame, t_sync) {
         let us = |a: std::time::Instant, b: std::time::Instant| b.saturating_duration_since(a).as_micros().min(u32::MAX as u128) as u32;
         let now = std::time::Instant::now();
@@ -298,6 +302,29 @@ pub extern "C" fn sme_touch(h: *mut Host, id: u64, phase: u32, x: f32, y: f32, t
         };
         h.host.runtime_mut().touch(id, phase, x, y, time);
     }
+}
+
+/// Whether a touch at window point (`x`, `y`) is for web view `node`'s page rather than for
+/// something Rune draws over it.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_web_hit(h: *mut Host, node: u32, x: f32, y: f32) -> bool {
+    let Some(h) = host(h) else { return true };
+    crate::native::web_hit(h.host.runtime().element_at(x, y).as_ref(), node)
+}
+
+/// Web view `node`'s page event, as JSON: `{"e":"message","data":…,"targetOrigin":…}` (what the
+/// page posted to its host), `{"e":"load","phase":"started"|"finished","url":…}`,
+/// `{"e":"title","title":…}`. The element gets it as the desktop's webview gives it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sme_web_event(node: u32, json: *const u8, len: usize) {
+    if json.is_null() {
+        return;
+    }
+    // SAFETY: the caller passes `len` readable bytes.
+    let data = unsafe { std::slice::from_raw_parts(json, len) };
+    let Ok(serde_json::Value::Object(mut v)) = serde_json::from_slice::<serde_json::Value>(data) else { return };
+    let Some(serde_json::Value::String(name)) = v.remove("e") else { return };
+    windows::post(Box::new(move |_s: &mut Win, tx: &mut rune::Tx| engine::element_event(node, &name, serde_json::Value::Object(v), Some(tx))));
 }
 
 /// A native text field's event, as JSON: `{"e":"input","value":…,"start":…,"end":…}`,

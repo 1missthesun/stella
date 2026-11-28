@@ -1,11 +1,15 @@
 #if STELLA_DEV
 import JavaScriptCore
 import UIKit
+import WebKit
 
 /// Drives the app from the outside in dev builds, so the Simulator can be exercised without the
 /// host's mouse. Each line appended to `Documents/driver.txt` (the app's data container) is one
 /// `<action>?…` command, also accepted as a `stella-rune://debug/<action>?…` deep link:
 ///   tap?x=&y=                    a finger tap (points), through Rune's touch handling or a native field
+///                                (a web page's own taps are logged, not made)
+///   webscroll?y=                 the shown web page scrolled to y (points), as a finger would
+///   webjs?js=                    JavaScript run in the shown web page (e.g. a link's click())
 ///   drag?x=&y=&dx=&dy=&ms=       a finger drag over ms milliseconds, released moving (flings)
 ///   drag?…&hold=1 / lift         the same drag left held where it ends (a mid-swipe still), and its lift
 ///   type?text=                   text typed into the focused native field, as the keyboard does
@@ -46,7 +50,12 @@ enum DebugDriver {
       let p = CGPoint(x: num("x", 0), y: num("y", 0))
       // A native field takes the tap itself (its hit view may be one of its own subviews).
       var hit = app.hitTest(p, with: nil)
-      while let v = hit, v !== app, !(v is UITextView), !(v is UITextField) { hit = v.superview }
+      while let v = hit, v !== app, !(v is UITextView), !(v is UITextField), !(v is WKWebView) { hit = v.superview }
+      if hit is WKWebView {
+        // A page takes the tap itself; the driver can't tap inside a web view.
+        AppLog.shared.write("info", "driver: tap at \(Int(p.x)),\(Int(p.y)) is the page's")
+        return true
+      }
       if let field = hit, field !== app {
         NativeFields.shared.lastTouchEnd = CACurrentMediaTime()
         field.becomeFirstResponder()
@@ -108,6 +117,10 @@ enum DebugDriver {
       }
     case "/menu":
       Menus.shared.debugPick(Int(num("pick", 0)))
+    case "/webscroll":
+      NativeWebViews.shared.debugScroll(to: num("y", 0))
+    case "/webjs":
+      NativeWebViews.shared.debugEval(q["js"] ?? "")
     case "/dark":
       App.shared.window?.overrideUserInterfaceStyle = q["on"] == "1" ? .dark : .light
     case "/a11y":

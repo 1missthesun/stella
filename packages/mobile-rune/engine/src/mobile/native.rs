@@ -1,7 +1,8 @@
 //! What the engine asks of the app's native side, as JSON messages through the app's native
 //! callback (`ffi::sme_create`): text fields to place over Rune boxes (`field`, `place`,
-//! `fieldGone`, `setText`, `focusField`, `blurField`), haptics, the clipboard, the share sheet
-//! and URLs. All on the main thread, during or right after a frame.
+//! `hideField`, `fieldGone`, `setText`, `focusField`, `blurField`), web views placed the same
+//! way (`web`, `webPlace`, `webHide`, `webGone`), haptics, the clipboard, the share sheet and
+//! URLs. All on the main thread, during or right after a frame.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -36,6 +37,10 @@ thread_local! {
     static VOTES: RefCell<HashMap<u32, u8>> = RefCell::new(HashMap::new());
     /// Frames left to re-check covers after a commit, since a pick reads the last presented frame.
     static RECHECK: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// The placed views that are web views (`webview.rs`) rather than text fields.
+    static WEBS: RefCell<std::collections::HashSet<u32>> = RefCell::new(Default::default());
+    /// Web views whose box doesn't show (a hidden ancestor, clipped away): hidden whatever covers them.
+    static UNSEEN: RefCell<std::collections::HashSet<u32>> = RefCell::new(Default::default());
     /// Each field's window, element key and drawn rect, which the frame writes as it draws.
     static DRAWN: RefCell<HashMap<u32, (u32, String, rune::Live<[f32; 4]>)>> = RefCell::new(HashMap::new());
 }
@@ -113,6 +118,61 @@ fn hex(c: Option<crate::props::C>) -> Option<String> {
     c.map(|c| c.0.hex())
 }
 
+/// The message `field` names for a text field, or its web view twin for a web view.
+fn verb(n: u32, field: &'static str) -> &'static str {
+    if !WEBS.with(|w| w.borrow().contains(&n)) {
+        return field;
+    }
+    match field {
+        "place" => "webPlace",
+        "hideField" => "webHide",
+        "fieldGone" => "webGone",
+        other => other,
+    }
+}
+
+/// Sends web view `n`'s page and look when they changed: its `url` or inline `html`, the script
+/// run before the page's own (`preload`), the fill
+/// shown under the page (while it loads, and where a transparent page shows through) and its
+/// corner radius.
+pub fn describe_web(n: u32, p: &Props) {
+    WEBS.with(|w| w.borrow_mut().insert(n));
+    let hash = |h: &String| {
+        use std::hash::{Hash, Hasher};
+        let mut s = std::collections::hash_map::DefaultHasher::new();
+        h.hash(&mut s);
+        s.finish()
+    };
+    let look = json!({
+        "t": "web",
+        "n": n,
+        "id": p.id,
+        "url": p.url,
+        "html": p.html.as_ref().map(hash),
+        "preload": p.preload.as_ref().map(hash),
+        "fill": hex(p.fill),
+        "transparent": p.transparent,
+        "radius": p.radius,
+        "label": p.label,
+    })
+    .to_string();
+    let changed = LOOKS.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.get(&n) == Some(&look) {
+            false
+        } else {
+            l.insert(n, look.clone());
+            true
+        }
+    });
+    if changed {
+        let mut v: Value = serde_json::from_str(&look).unwrap_or(Value::Null);
+        v["html"] = json!(p.html);
+        v["preload"] = json!(p.preload);
+        send(v);
+    }
+}
+
 /// Sends the field's look when it changed: text style, colours, placeholder, padding, kind.
 pub fn describe(n: u32, p: &Props, value: &str) {
     let style = crate::text::style_of(p);
@@ -175,8 +235,8 @@ pub fn place(window: u32, n: u32, key: &str, r: [f32; 4]) {
     });
     if moved {
         MOVED.with(|m| m.borrow_mut().insert(n));
-        if !COVERED.with(|c| c.borrow().contains(&n)) {
-            send(json!({ "t": "place", "n": n, "window": window, "rect": r }));
+        if !COVERED.with(|c| c.borrow().contains(&n)) && !UNSEEN.with(|u| u.borrow().contains(&n)) {
+            send(json!({ "t": verb(n, "place"), "n": n, "window": window, "rect": r }));
         }
         note_commit();
     }
@@ -252,12 +312,49 @@ pub fn check_covers<S: 'static>(tx: &mut rune::Tx) {
                 eprintln!("stella-engine: field {n} ({key}) covered={covered} by {:?}", picked.as_ref().map(|p| (p.key().map(str::to_owned), p.path().to_owned())));
             }
             if covered {
-                send(json!({ "t": "hideField", "n": n }));
+                send(json!({ "t": verb(n, "hideField"), "n": n }));
+            } else if UNSEEN.with(|u| u.borrow().contains(&n)) {
             } else if let Some(rect) = RECTS.with(|m| m.borrow().get(&n).copied()) {
-                send(json!({ "t": "place", "n": n, "window": window, "rect": rect }));
+                send(json!({ "t": verb(n, "place"), "n": n, "window": window, "rect": rect }));
             }
         });
     }
+}
+
+pub fn webs() -> Vec<u32> {
+    WEBS.with(|w| w.borrow().iter().copied().collect())
+}
+
+/// Hides web view `n` while its box doesn't show, and places it again when it does.
+pub fn set_unseen(n: u32, unseen: bool) {
+    let changed = UNSEEN.with(|u| if unseen { u.borrow_mut().insert(n) } else { u.borrow_mut().remove(&n) });
+    if !changed {
+        return;
+    }
+    if unseen {
+        send(json!({ "t": "webHide", "n": n }));
+    } else if !COVERED.with(|c| c.borrow().contains(&n))
+        && let (Some((window, _)), Some(rect)) = (KEYS.with(|k| k.borrow().get(&n).cloned()), RECTS.with(|m| m.borrow().get(&n).copied()))
+    {
+        send(json!({ "t": "webPlace", "n": n, "window": window, "rect": rect }));
+    }
+}
+
+/// Each shown web view's window and its rect (window points) as last placed.
+pub fn web_rects() -> Vec<(u32, u32, [f32; 4])> {
+    webs()
+        .into_iter()
+        .filter(|n| !COVERED.with(|c| c.borrow().contains(n)) && !UNSEEN.with(|u| u.borrow().contains(n)))
+        .filter_map(|n| Some((n, KEYS.with(|k| k.borrow().get(&n).map(|(w, _)| *w))?, RECTS.with(|r| r.borrow().get(&n).copied())?)))
+        .collect()
+}
+
+/// Whether web view `n`'s page is what the last frame showed at `picked` (the topmost element
+/// at a touch): not where Rune draws something over the page (a button laid on it), whose
+/// touches are Rune's.
+pub fn web_hit(picked: Option<&rune::Picked>, n: u32) -> bool {
+    let Some(key) = KEYS.with(|k| k.borrow().get(&n).map(|(_, key)| key.clone())) else { return true };
+    picked.is_some_and(|p| picked_is(p, &key))
 }
 
 /// The field's node left the tree.
@@ -267,13 +364,15 @@ pub fn forget(n: u32) {
     HEIGHTS.with(|h| h.borrow_mut().remove(&n));
     KEYS.with(|k| k.borrow_mut().remove(&n));
     COVERED.with(|c| c.borrow_mut().remove(&n));
+    UNSEEN.with(|u| u.borrow_mut().remove(&n));
     VOTES.with(|v| v.borrow_mut().remove(&n));
     PATHS.with(|m| m.borrow_mut().remove(&n));
     MOVED.with(|m| m.borrow_mut().remove(&n));
     DRAWN.with(|d| d.borrow_mut().remove(&n));
     if had {
-        send(json!({ "t": "fieldGone", "n": n }));
+        send(json!({ "t": verb(n, "fieldGone"), "n": n }));
     }
+    WEBS.with(|w| w.borrow_mut().remove(&n));
 }
 
 pub fn height_of(n: u32) -> Option<f32> {

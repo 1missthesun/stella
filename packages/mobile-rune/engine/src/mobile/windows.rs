@@ -63,6 +63,8 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
 fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
     let dark = cx.system_dark();
     let node = s.node;
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    crate::webview::begin_build(node);
     let safe = cx.safe_area();
     let root = engine::read(|eng| {
         let mut root = col().key("stella-root").w_full().h_full().fill(s.bg.unwrap_or_else(|| bg(eng, node)));
@@ -77,8 +79,13 @@ fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
             inner.id = None;
             root = crate::style::paint(root, &inner);
             root = crate::view::children(s, eng, n, root);
+            // A layer lifted above the one showing a page (a popover opened over it) paints over
+            // the page, as CSS would.
+            let mut above_page = false;
             for l in eng.tree.lifted_in(node) {
-                let mut layer = build(s, eng, l);
+                let has_page = eng.tree.web_above.contains(&l) || eng.tree.get(l).is_some_and(|n| n.kind == Kind::Webview);
+                let mut layer = if above_page && !has_page { crate::view::build_over(s, eng, l) } else { build(s, eng, l) };
+                above_page |= has_page;
                 if eng.tree.get(l).is_some_and(|n| n.props.dir.is_none()) {
                     match eng.tree.dir_of(l) {
                         Some("rtl") => layer = layer.dir(rune::Direction::Rtl),
@@ -340,6 +347,8 @@ fn drain() {
         crate::media::forget(*n);
         crate::surface::forget(*n);
         crate::native::forget(*n);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        crate::webview::forget(*n);
         forget_selection(*n);
     }
     for v in cmds {

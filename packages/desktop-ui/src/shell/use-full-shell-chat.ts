@@ -575,8 +575,10 @@ export function useFullShellChat({
     displayMessages.length > 0 &&
     isPlacingInitialScroll;
   // A chat holding only Stella's welcome opens on its first line, not its
-  // end; the first message sent from there follows as usual.
+  // end; the first message sent from there follows as usual. Only once its
+  // history is in: a chat still loading may show the welcome before the rest.
   const welcomeOnly =
+    !isInitialLoadingMessages &&
     displayMessages.length === 1 &&
     Boolean(
       parseWelcomeMark(

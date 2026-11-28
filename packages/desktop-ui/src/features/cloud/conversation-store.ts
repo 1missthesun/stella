@@ -39,6 +39,12 @@ import {
 
 export type ConversationState = ConversationViewState & {
   recordsSource?: "none" | "cached-stale" | "canonical";
+  /**
+   * The server is replaying the records up to the head `ready` announced. They are published
+   * together when it reaches that head, so a chat never shows the opening slice of its own
+   * history (one message, then two...).
+   */
+  catchingUp?: boolean;
 };
 
 const initialState = (conversationId: string): ConversationState => ({
@@ -47,6 +53,8 @@ const initialState = (conversationId: string): ConversationState => ({
 });
 
 const OLDER_CONTINUE_RETRY_MS = 3_500;
+/** How long the opening replay is held back before whatever has arrived is shown anyway. */
+const CATCH_UP_HOLD_MS = 1_500;
 const OLDER_CONTINUE_RETRIES = 20;
 
 class ConversationStore {
@@ -67,6 +75,8 @@ class ConversationStore {
   } | null = null;
   private olderRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private teardownTimer: ReturnType<typeof setTimeout> | null = null;
+  private catchUpSeq: number | null = null;
+  private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
   private authorityRetired = false;
   private paused = false;
   private cacheHydrationStarted = false;
@@ -264,6 +274,7 @@ class ConversationStore {
     this.olderTimer = null;
     this.dropOlderPartial();
     this.cache.retire();
+    this.endCatchUp();
     this.state = initialState(this.conversationId);
     this.emit();
   }
@@ -373,8 +384,10 @@ class ConversationStore {
     if (this.olderTimer) clearTimeout(this.olderTimer);
     this.olderTimer = null;
     this.dropOlderPartial();
+    this.endCatchUp();
     this.patch({
       status: "idle",
+      catchingUp: false,
       live: null,
       loadingOlder: false,
       recordsSource:
@@ -391,6 +404,12 @@ class ConversationStore {
     this.emit();
   }
 
+  private endCatchUp(): void {
+    this.catchUpSeq = null;
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
+  }
+
   private onEvent(event: ConversationSocketEvent): void {
     if (this.authorityRetired) return;
     switch (event.type) {
@@ -405,6 +424,7 @@ class ConversationStore {
         }
         const terminal = event.status === "blocked" && !event.retryable;
         if (terminal) this.purgeCache();
+        if (terminal) this.endCatchUp();
         this.patch({
           status: event.status,
           statusMessage: message,
@@ -412,6 +432,7 @@ class ConversationStore {
           ...(terminal
             ? {
                 records: EMPTY_RECORDS,
+                catchingUp: false,
                 recordsSource: "none" as const,
                 epoch: null,
                 headSeq: -1,
@@ -439,7 +460,19 @@ class ConversationStore {
         if (dropCached) this.purgeCache();
         const oldest = records[0]?.seq ?? event.ready.windowStartSeq;
         this.cacheContainsUnverifiedRecords = false;
+        this.endCatchUp();
+        const catchingUp = (records.at(-1)?.seq ?? -1) < event.ready.headSeq;
+        if (catchingUp) {
+          this.catchUpSeq = event.ready.headSeq;
+          this.catchUpTimer = setTimeout(() => {
+            this.catchUpTimer = null;
+            if (this.catchUpSeq === null) return;
+            this.catchUpSeq = null;
+            this.patch({ catchingUp: false });
+          }, CATCH_UP_HOLD_MS);
+        }
         this.patch({
+          catchingUp,
           title: event.ready.title,
           epoch: event.ready.epoch,
           headSeq: event.ready.headSeq,
@@ -477,7 +510,9 @@ class ConversationStore {
       case "reset":
         this.dropOlderPartial();
         this.purgeCache();
+        this.endCatchUp();
         this.patch({
+          catchingUp: false,
           records: EMPTY_RECORDS,
           recordsSource: "none",
           live: null,
@@ -506,13 +541,19 @@ class ConversationStore {
       pendingPrompts.resolve(this.authority, record);
     }
     this.cacheContainsUnverifiedRecords = false;
-    this.patch({
+    const next: Partial<ConversationState> = {
       records: appended.records,
       recordsSource: "canonical",
       hasOlder: appended.hasOlder,
       live: liveTurnAfterRecords(this.state.live, appended.fresh),
       headSeq: appended.headSeq,
-    });
+    };
+    if (this.catchUpSeq !== null && (appended.records.at(-1)?.seq ?? -1) < this.catchUpSeq) {
+      this.state = { ...this.state, ...next };
+    } else {
+      if (this.catchUpSeq !== null) this.endCatchUp();
+      this.patch({ ...next, catchingUp: false });
+    }
     this.scheduleCacheWrite();
   }
 

@@ -384,9 +384,10 @@ export function useCloudChatBridge({
   const isAwaitingFirstHistory = Boolean(
     enabled &&
       conversationId &&
-      (conversation.state.recordsSource ?? "none") === "none" &&
-      conversation.state.epoch === null &&
-      conversation.state.status !== "blocked",
+      conversation.state.status !== "blocked" &&
+      (((conversation.state.recordsSource ?? "none") === "none" &&
+        conversation.state.epoch === null) ||
+        conversation.state.catchingUp),
   );
   const webShell = isWebShell();
   const completeRecords = useMemo(

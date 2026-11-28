@@ -26,7 +26,7 @@ export const sessionRevokedBy = (
   return !!holder.sessionId && revocations.sessionIds.includes(holder.sessionId);
 };
 
-const REVOCATION_CACHE_MS = 5_000;
+const REVOCATION_CACHE_MS = 30_000;
 const REVOCATION_LOOKUP_TIMEOUT_MS = 8_000;
 const REVOCATION_STALE_FALLBACK_MS = 10 * 60_000;
 const CACHE_MAX = 10_000;

@@ -389,9 +389,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       };
     }
     noteCallerIdentity(db, input.caller);
-    const changes = this.sqlChanges();
     const response = await store.call(input.name, input.args, input.caller);
-    if (changes === null || this.sqlChanges() !== changes) {
+    if (store.consumeDeadlinesDirty()) {
       await this.scheduleAlarm(Date.now());
     }
     return response;
@@ -534,16 +533,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     };
   }
 
-  private sqlChanges(): number | null {
-    try {
-      return this.ctx.storage.sql
-        .exec<{ n: number }>("SELECT total_changes() AS n")
-        .one().n;
-    } catch {
-      return null;
-    }
-  }
-
   async claudeSessionCommit(input: {
     staged: unknown;
     caller: OwnerCaller;
@@ -562,12 +551,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       };
     }
     noteCallerIdentity(db, input.caller);
-    const changes = this.sqlChanges();
     const response = await store.internalCall(
       "claudeSessions.commitStaged",
       input.staged,
     );
-    if (changes === null || this.sqlChanges() !== changes) {
+    if (store.consumeDeadlinesDirty()) {
       await this.scheduleAlarm(Date.now());
     }
     return response;
@@ -1119,6 +1107,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     try {
       const state = readOwnerState(ctx.db);
       const enforcement = enforcementForSnapshot(ctx);
+      const sandboxAccess = cloudSandboxAccess(ctx);
       const owned: OwnerSnapshot = {
         v: OWNER_SNAPSHOT_VERSION,
         ownerId: this.ownerId(),
@@ -1134,7 +1123,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
           budgetMicroCents: 0,
         },
         ...snapshotDevices(ctx.db),
-        ...snapshotEngines(ctx.db, { cloudSandbox: cloudSandboxAccess(ctx).enabled, ownerMode, ...(managedModels === undefined ? {} : { managedModels }) }),
+        ...snapshotEngines(ctx.db, { cloudSandbox: sandboxAccess.enabled, ownerMode, ...(managedModels === undefined ? {} : { managedModels }) }),
         ...snapshotTimeZone(ctx.db),
         fetchedAt: now,
         ttlMs: SNAPSHOT_TTL_MS,
@@ -1154,7 +1143,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       return {
         ...owned,
         plan: billing.plan,
-        cloudSandbox: cloudSandboxAccess(ctx),
+        cloudSandbox: sandboxAccess,
         identityLevel: billing.identityLevel,
         allowance: billing.allowance,
         ...(billing.usageLimit ? { usageLimit: billing.usageLimit } : {}),
@@ -2395,6 +2384,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   async alarm(): Promise<void> {
     this.ensureSchema();
+    this.invalidateCachedAlarm();
     const now = Date.now();
     try {
       const pendingFence = await this.modelGrants().pendingFenceBarrier();

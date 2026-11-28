@@ -83,7 +83,22 @@ type OwnerStateRow = {
 const toIdentityLevel = (value: unknown): IdentityLevel =>
   value === 2 || value === 3 ? value : 1;
 
+const OWNER_STATE_CACHE_KEY = "account:owner_state";
+const REVOKED_SESSIONS_CACHE_KEY = "account:revoked_sessions";
+
+type CachedRevokedSessions = { entries: Array<{ sessionId: string; untilMs: number }> };
+
+const invalidateOwnerState = (db: OwnerDb): void => {
+  db.memory?.delete(OWNER_STATE_CACHE_KEY);
+};
+
+const invalidateRevokedSessions = (db: OwnerDb): void => {
+  db.memory?.delete(REVOKED_SESSIONS_CACHE_KEY);
+};
+
 export const readOwnerState = (db: OwnerDb): OwnerState => {
+  const cached = db.memory?.get(OWNER_STATE_CACHE_KEY) as OwnerState | undefined;
+  if (cached) return cached;
   let row = db.one<OwnerStateRow>("SELECT * FROM owner_state WHERE id = 1");
   if (!row) {
     db.run(
@@ -93,7 +108,7 @@ export const readOwnerState = (db: OwnerDb): OwnerState => {
     );
     row = db.one<OwnerStateRow>("SELECT * FROM owner_state WHERE id = 1")!;
   }
-  return {
+  const state: OwnerState = {
     generation: row.generation,
     writable: row.writable === 1 && row.deletion_hold !== 1,
     closed: row.closed === 1,
@@ -105,6 +120,8 @@ export const readOwnerState = (db: OwnerDb): OwnerState => {
         ? { requestId: row.purge_request_id, mode: row.purge_mode }
         : null,
   };
+  db.memory?.set(OWNER_STATE_CACHE_KEY, state);
+  return state;
 };
 
 export const noteCallerIdentity = (
@@ -115,14 +132,27 @@ export const noteCallerIdentity = (
   const identityLevel = caller.identityLevel ?? state.identityLevel;
   if (state.identityLevel === identityLevel) return;
   db.run("UPDATE owner_state SET is_anonymous = 0, identity_level = ? WHERE id = 1", identityLevel);
+  invalidateOwnerState(db);
 };
 
-export const readSessionRevocations = (db: OwnerDb): SessionRevocations => ({
-  minIatMs: readOwnerState(db).minIatMs,
-  sessionIds: db
-    .all<{ session_id: string }>("SELECT session_id FROM revoked_sessions WHERE until_ms > ?", Date.now())
-    .map((row) => row.session_id),
-});
+export const readSessionRevocations = (db: OwnerDb): SessionRevocations => {
+  const now = Date.now();
+  let cached = db.memory?.get(REVOKED_SESSIONS_CACHE_KEY) as CachedRevokedSessions | undefined;
+  if (!cached) {
+    const entries = db
+      .all<{ session_id: string; until_ms: number }>(
+        "SELECT session_id, until_ms FROM revoked_sessions WHERE until_ms > ?",
+        now,
+      )
+      .map((row) => ({ sessionId: row.session_id, untilMs: row.until_ms }));
+    cached = { entries };
+    db.memory?.set(REVOKED_SESSIONS_CACHE_KEY, cached);
+  }
+  return {
+    minIatMs: readOwnerState(db).minIatMs,
+    sessionIds: cached.entries.filter((entry) => entry.untilMs > now).map((entry) => entry.sessionId),
+  };
+};
 
 export const callerSessionRevoked = (db: OwnerDb, caller: SessionHolder): boolean =>
   sessionRevokedBy(readSessionRevocations(db), caller);
@@ -149,6 +179,7 @@ export const forgetConversationSocket = (db: OwnerDb, conversationId: string): v
 export const setDeletionHold = (db: OwnerDb, hold: boolean): void => {
   readOwnerState(db);
   db.run("UPDATE owner_state SET deletion_hold = ? WHERE id = 1", hold ? 1 : 0);
+  invalidateOwnerState(db);
 };
 
 export const beginOwnerPurge = (ctx: OwnerContext, mode: OwnerPurgeMode): void => {
@@ -168,6 +199,7 @@ export const beginOwnerPurge = (ctx: OwnerContext, mode: OwnerPurgeMode): void =
       state.purge?.requestId ?? `close:${ctx.ownerId}`,
     );
   }
+  invalidateOwnerState(ctx.db);
   ctx.jobs.schedule(ACCOUNT_PURGE_JOB, ctx.now, {}, { id: ACCOUNT_PURGE_JOB_ID });
 };
 
@@ -225,17 +257,20 @@ const runAccountPurge = async (ctx: OwnerContext, payload: unknown): Promise<voi
     purge.mode,
     purge.mode === "reset" ? 0 : 1,
   );
+  invalidateOwnerState(ctx.db);
 };
 
 const isSessionId = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 256;
 
-const holdRevokedSession = (db: OwnerDb, sessionId: string, now: number): void =>
+const holdRevokedSession = (db: OwnerDb, sessionId: string, now: number): void => {
   db.run(
     "INSERT OR REPLACE INTO revoked_sessions (session_id, until_ms) VALUES (?, ?)",
     sessionId,
     now + REVOKED_SESSION_HOLD_MS,
   );
+  invalidateRevokedSessions(db);
+};
 
 const parseSessionsRevoked = (args: unknown): { minIatMs: number; sessionIds: string[] } => {
   const { minIatMs, sessionIds = [] } = (args ?? {}) as { minIatMs?: unknown; sessionIds?: unknown };
@@ -268,7 +303,9 @@ export const accountDomain: OwnerDomain = {
       const { minIatMs, sessionIds } = parseSessionsRevoked(args);
       readOwnerState(ctx.db);
       ctx.db.run("UPDATE owner_state SET min_iat_ms = MAX(min_iat_ms, ?) WHERE id = 1", minIatMs);
+      invalidateOwnerState(ctx.db);
       ctx.db.run("DELETE FROM revoked_sessions WHERE until_ms <= ?", ctx.now);
+      invalidateRevokedSessions(ctx.db);
       for (const sessionId of sessionIds) holdRevokedSession(ctx.db, sessionId, ctx.now);
       return null;
     },
@@ -278,6 +315,7 @@ export const accountDomain: OwnerDomain = {
         throw new RpcError("BAD_REQUEST", "sessionId is required.");
       }
       ctx.db.run("DELETE FROM revoked_sessions WHERE until_ms <= ?", ctx.now);
+      invalidateRevokedSessions(ctx.db);
       holdRevokedSession(ctx.db, sessionId, ctx.now);
       return null;
     },

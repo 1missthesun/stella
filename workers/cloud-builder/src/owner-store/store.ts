@@ -38,6 +38,35 @@ const JOB_DEFAULT_MAX_ATTEMPTS = 20;
 const CONTRACTING_STATEMENT = /\bDROP\s+(?:TABLE|COLUMN)\b|\bRENAME\b/i;
 const JOB_MAX_BACKOFF_MS = 60 * 60_000;
 const JOB_RETRY_BASE_MS = 5_000;
+// Cloudflare WebSocket Hibernation caps serialized attachments at 2,048 bytes.
+// Keep generous headroom for V8 structured-clone framing and auth updates.
+const LIVE_ATTACHMENT_MAX_JSON_CHARS = 1_350;
+
+// Write-only / operational tables not read by any live view. Writing solely to
+// these tables skips cold-wake view flushes; trackingReader removes any table
+// that a view ever reads, keeping this safe if future views add dependencies.
+const INITIAL_NON_VIEW_TABLES = [
+  "owner_rate_limits",
+  "agent_log_records",
+  "agent_log_holders",
+  "claude_sessions",
+  "claude_session_files",
+  "claude_session_chunks",
+  "claude_session_supersessions",
+  "risk_signals",
+  "risk_score",
+  "owner_fence_leases",
+  "owner_jobs",
+  "billing_receipts",
+  "billing_cost_ledger",
+  "billing_cost_daily",
+  "conversation_sockets",
+  "revoked_sessions",
+  "agent_dispatch_prompts",
+  "agent_cancel_receipts",
+  "agent_message_receipts",
+  "drive_uploads",
+] as const;
 
 const PLATFORM_DDL = [
   `CREATE TABLE IF NOT EXISTS _owner_migrations (
@@ -72,6 +101,30 @@ type LiveAttachment = {
   caller: OwnerCaller;
   auth?: LiveAuth;
   closed?: true;
+  /** Compact JSON map `{ [subId]: hash }` kept in Hibernation attachment to avoid SQLite hash writes. */
+  hashes?: string;
+};
+
+const parseAttachmentHashes = (raw: string | undefined): Record<string, string> => {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+};
+
+const trySerializeAttachment = (socket: WebSocket, attachment: LiveAttachment): boolean => {
+  if (JSON.stringify(attachment).length > LIVE_ATTACHMENT_MAX_JSON_CHARS) return false;
+  try {
+    socket.serializeAttachment(attachment);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const liveAuthDeadline = (attachment: LiveAttachment): number => {
@@ -156,6 +209,10 @@ const writeTargets = (query: string): string[] | null => {
 
 type ViewDeps = { tables: ReadonlySet<string> | null; clock: boolean; at: number };
 
+type EvaluatedView =
+  | { hash: string; ok: true; value: unknown; tables: Set<string>; clock: boolean }
+  | { hash: string; ok: false; error: ReturnType<typeof toBackendError>; tables: null; clock: boolean };
+
 const subKey = (connId: string, subId: string): string => `${connId}\u0000${subId}`;
 
 export class OwnerStore {
@@ -169,10 +226,13 @@ export class OwnerStore {
   private schemaReady = false;
   private dirty = false;
   private dirtyTables: Set<string> | null = new Set();
+  private deadlinesDirty = false;
   private flushQueued = false;
   private cancelFlush: (() => void) | null = null;
   private lastFlushAt = 0;
   private knownTables: Set<string> | null = null;
+  private liveSubsCache: Map<string, Map<string, LiveSubRow>> | null = null;
+  private readonly nonViewTables = new Set<string>(INITIAL_NON_VIEW_TABLES);
   private readonly queryTables = new Map<string, string[]>();
   private readonly writeTables = new Map<string, string[] | null>();
   private readonly viewDeps = new Map<string, ViewDeps>();
@@ -257,21 +317,44 @@ export class OwnerStore {
   }
 
   private noteWrite(query: string): void {
-    this.dirty = true;
-    if (this.dirtyTables === null) return;
     let targets = this.writeTables.get(query);
     if (targets === undefined) {
       targets = writeTargets(query);
       if (this.writeTables.size >= QUERY_TABLES_CACHE_MAX) this.writeTables.clear();
       this.writeTables.set(query, targets);
     }
-    const known = this.tables();
-    if (targets === null || targets.some((table) => !known.has(table))) {
+    if (targets === null) {
+      this.deadlinesDirty = true;
+      this.dirty = true;
       this.forgetSchema();
       this.dirtyTables = null;
       return;
     }
-    for (const table of targets) this.dirtyTables.add(table);
+    if (
+      targets.includes("owner_jobs") ||
+      targets.includes("dispatches") ||
+      targets.includes("device_presence")
+    ) {
+      this.deadlinesDirty = true;
+    }
+    if (targets.every((table) => this.nonViewTables.has(table))) return;
+    this.dirty = true;
+    if (this.dirtyTables === null) return;
+    const known = this.tables();
+    if (targets.some((table) => !known.has(table))) {
+      this.forgetSchema();
+      this.dirtyTables = null;
+      return;
+    }
+    for (const table of targets) {
+      if (!this.nonViewTables.has(table)) this.dirtyTables.add(table);
+    }
+  }
+
+  consumeDeadlinesDirty(): boolean {
+    const dirty = this.deadlinesDirty;
+    this.deadlinesDirty = false;
+    return dirty;
   }
 
   private forgetSchema(): void {
@@ -313,7 +396,10 @@ export class OwnerStore {
   ): OwnerDb {
     const sql = this.sql;
     const exec = <T extends Record<string, SqlValue>>(query: string, params: SqlValue[]) => {
-      for (const table of this.readTables(query)) tables.add(table);
+      for (const table of this.readTables(query)) {
+        tables.add(table);
+        this.nonViewTables.delete(table);
+      }
       const cursor = sql.exec<T>(query, ...params);
       const rows = cursor.toArray();
       stats.rowsRead += cursor.rowsRead;
@@ -351,10 +437,12 @@ export class OwnerStore {
           Math.max(0, Math.floor(runAt)),
           encodeJson(payload),
         );
+        this.deadlinesDirty = true;
         return id;
       },
       cancel: (id) => {
         this.sql.exec("DELETE FROM owner_jobs WHERE id = ?", id);
+        this.deadlinesDirty = true;
       },
     };
   }
@@ -469,19 +557,38 @@ export class OwnerStore {
     });
   }
 
+  private loadLiveSubs(): Map<string, Map<string, LiveSubRow>> {
+    if (this.liveSubsCache !== null) return this.liveSubsCache;
+    const byConn = new Map<string, Map<string, LiveSubRow>>();
+    for (const row of this.sql
+      .exec<LiveSubRow>("SELECT * FROM owner_live_subs ORDER BY conn_id")
+      .toArray()) {
+      let subs = byConn.get(row.conn_id);
+      if (!subs) {
+        subs = new Map();
+        byConn.set(row.conn_id, subs);
+      }
+      subs.set(row.sub_id, row);
+    }
+    this.liveSubsCache = byConn;
+    return byConn;
+  }
+
   watching(view: string): boolean {
     const sockets = this.liveSockets();
     if (sockets.length === 0) return false;
     this.ensureSchema();
-    const open = new Set<string>();
+    const byConn = this.loadLiveSubs();
     for (const socket of sockets) {
       const attachment = this.liveAttachment(socket);
-      if (attachment) open.add(attachment.connId);
+      if (!attachment) continue;
+      const subs = byConn.get(attachment.connId);
+      if (!subs) continue;
+      for (const row of subs.values()) {
+        if (row.view === view) return true;
+      }
     }
-    return this.sql
-      .exec<{ conn_id: string }>("SELECT conn_id FROM owner_live_subs WHERE view = ?", view)
-      .toArray()
-      .some((row) => open.has(row.conn_id));
+    return false;
   }
 
   /** `getWebSockets()` keeps a socket this side closed until its peer answers the close, which a vanished peer never does. */
@@ -580,7 +687,7 @@ export class OwnerStore {
         if (caller.expiresAtMs <= attachment.caller.expiresAtMs) {
           const attempt =
             attachment.auth?.phase === "reauth_requested" ? attachment.auth.attempt + 1 : 1;
-          socket.serializeAttachment({
+          const next: LiveAttachment = {
             kind: "live",
             connId: attachment.connId,
             caller: attachment.caller,
@@ -589,15 +696,25 @@ export class OwnerStore {
               attempt,
               askAgainAtMs: this.liveReauthRetryAt(attempt, now),
             },
-          } satisfies LiveAttachment);
+            ...(attachment.hashes ? { hashes: attachment.hashes } : {}),
+          };
+          if (!trySerializeAttachment(socket, next)) {
+            const { hashes: _dropped, ...withoutHashes } = next;
+            socket.serializeAttachment(withoutHashes);
+          }
           return true;
         }
-        socket.serializeAttachment({
+        const next: LiveAttachment = {
           kind: "live",
           connId: attachment.connId,
           caller,
           auth: { phase: "authenticated" },
-        } satisfies LiveAttachment);
+          ...(attachment.hashes ? { hashes: attachment.hashes } : {}),
+        };
+        if (!trySerializeAttachment(socket, next)) {
+          const { hashes: _dropped, ...withoutHashes } = next;
+          socket.serializeAttachment(withoutHashes);
+        }
         return true;
       }
       case "sub": {
@@ -605,14 +722,11 @@ export class OwnerStore {
           this.closeLive(socket, LIVE_CLOSE.protocol, "bad_frame");
           return true;
         }
-        const count =
-          this.sql
-            .exec<{ n: number }>(
-              "SELECT COUNT(*) AS n FROM owner_live_subs WHERE conn_id = ?",
-              attachment.connId,
-            )
-            .toArray()[0]?.n ?? 0;
-        if (count >= LIVE_MAX_SUBSCRIPTIONS) {
+        const byConn = this.loadLiveSubs();
+        let connSubs = byConn.get(attachment.connId);
+        const existing = connSubs?.get(frame.id);
+        const count = connSubs?.size ?? 0;
+        if (!existing && count >= LIVE_MAX_SUBSCRIPTIONS) {
           this.send(socket, {
             t: "error",
             id: frame.id,
@@ -622,33 +736,89 @@ export class OwnerStore {
           });
           return true;
         }
-        this.sql.exec(
-          `INSERT INTO owner_live_subs (conn_id, sub_id, view, args, hash)
-             VALUES (?, ?, ?, ?, NULL)
-           ON CONFLICT (conn_id, sub_id) DO UPDATE SET
-             view = excluded.view, args = excluded.args, hash = NULL`,
-          attachment.connId,
-          frame.id,
-          frame.view,
-          encodeJson(frame.args),
-        );
-        this.pushSubscription(socket, attachment, {
+        const argsJson = encodeJson(frame.args);
+        const evaluated = this.evaluateView(frame.view, argsJson, attachment.caller, now);
+        this.viewDeps.set(subKey(attachment.connId, frame.id), {
+          tables: evaluated.tables,
+          clock: evaluated.clock,
+          at: now,
+        });
+        const hashes = parseAttachmentHashes(attachment.hashes);
+        hashes[frame.id] = evaluated.hash;
+        const storedInAttachment = trySerializeAttachment(socket, {
+          ...attachment,
+          hashes: JSON.stringify(hashes),
+        });
+        const sqlHash = storedInAttachment ? null : evaluated.hash;
+        if (
+          !existing ||
+          existing.view !== frame.view ||
+          existing.args !== argsJson ||
+          existing.hash !== sqlHash
+        ) {
+          this.sql.exec(
+            `INSERT INTO owner_live_subs (conn_id, sub_id, view, args, hash)
+               VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (conn_id, sub_id) DO UPDATE SET
+               view = excluded.view, args = excluded.args, hash = excluded.hash`,
+            attachment.connId,
+            frame.id,
+            frame.view,
+            argsJson,
+            sqlHash,
+          );
+        }
+        if (!connSubs) {
+          connSubs = new Map();
+          byConn.set(attachment.connId, connSubs);
+        }
+        connSubs.set(frame.id, {
           conn_id: attachment.connId,
           sub_id: frame.id,
           view: frame.view,
-          args: encodeJson(frame.args),
-          hash: null,
+          args: argsJson,
+          hash: sqlHash,
         });
-        return true;
-      }
-      case "unsub":
-        this.sql.exec(
-          "DELETE FROM owner_live_subs WHERE conn_id = ? AND sub_id = ?",
-          attachment.connId,
-          String(frame.id),
+        this.send(
+          socket,
+          evaluated.ok
+            ? { t: "value", id: frame.id, value: evaluated.value }
+            : { t: "error", id: frame.id, error: evaluated.error },
         );
-        this.viewDeps.delete(subKey(attachment.connId, String(frame.id)));
-        return true;
+        return frame.view === "devices.list";
+      }
+      case "unsub": {
+        const subId = String(frame.id);
+        const connSubs = this.loadLiveSubs().get(attachment.connId);
+        const removedView = connSubs?.get(subId)?.view;
+        if (connSubs?.delete(subId)) {
+          if (connSubs.size === 0) this.liveSubsCache?.delete(attachment.connId);
+          this.sql.exec(
+            "DELETE FROM owner_live_subs WHERE conn_id = ? AND sub_id = ?",
+            attachment.connId,
+            subId,
+          );
+        }
+        this.viewDeps.delete(subKey(attachment.connId, subId));
+        if (attachment.hashes) {
+          const hashes = parseAttachmentHashes(attachment.hashes);
+          if (subId in hashes) {
+            delete hashes[subId];
+            const encoded = Object.keys(hashes).length > 0 ? JSON.stringify(hashes) : undefined;
+            const next: LiveAttachment = encoded
+              ? { ...attachment, hashes: encoded }
+              : {
+                  kind: "live",
+                  connId: attachment.connId,
+                  caller: attachment.caller,
+                  ...(attachment.auth ? { auth: attachment.auth } : {}),
+                  ...(attachment.closed ? { closed: true } : {}),
+                };
+            trySerializeAttachment(socket, next);
+          }
+        }
+        return removedView === "devices.list";
+      }
       default:
         this.closeLive(socket, LIVE_CLOSE.protocol, "bad_frame");
         return true;
@@ -669,7 +839,10 @@ export class OwnerStore {
   }
 
   private dropConnection(connId: string): void {
-    this.sql.exec("DELETE FROM owner_live_subs WHERE conn_id = ?", connId);
+    const hadRows = this.liveSubsCache === null || this.liveSubsCache.delete(connId);
+    if (hadRows) {
+      this.sql.exec("DELETE FROM owner_live_subs WHERE conn_id = ?", connId);
+    }
     const prefix = subKey(connId, "");
     for (const key of this.viewDeps.keys()) {
       if (key.startsWith(prefix)) this.viewDeps.delete(key);
@@ -709,38 +882,95 @@ export class OwnerStore {
     this.ensureSchema();
     const now = Date.now();
     this.lastFlushAt = now;
-    const byConn = new Map<string, { socket: WebSocket; attachment: LiveAttachment }>();
+    const byConn = new Map<
+      string,
+      {
+        socket: WebSocket;
+        attachment: LiveAttachment;
+        hashes: Record<string, string>;
+        pendingHashUpdates: Array<{ row: LiveSubRow; hash: string }>;
+      }
+    >();
     for (const socket of sockets) {
       const attachment = this.liveAttachment(socket);
-      if (attachment) byConn.set(attachment.connId, { socket, attachment });
+      if (attachment) {
+        byConn.set(attachment.connId, {
+          socket,
+          attachment,
+          hashes: parseAttachmentHashes(attachment.hashes),
+          pendingHashUpdates: [],
+        });
+      }
     }
-    const rows = this.sql
-      .exec<LiveSubRow>("SELECT * FROM owner_live_subs ORDER BY conn_id")
-      .toArray();
-    const orphaned = new Set<string>();
+    const subsByConn = this.loadLiveSubs();
+    const orphaned: string[] = [];
     const stats = { rowsRead: 0 };
+    const evaluatedCache = new Map<string, EvaluatedView>();
+    let totalSubs = 0;
     let rerun = 0;
-    for (const row of rows) {
-      const live = byConn.get(row.conn_id);
+    for (const [connId, subs] of subsByConn) {
+      totalSubs += subs.size;
+      const live = byConn.get(connId);
       if (!live) {
-        orphaned.add(row.conn_id);
+        orphaned.push(connId);
         continue;
       }
-      const deps = this.viewDeps.get(subKey(row.conn_id, row.sub_id));
-      const stale =
-        !deps ||
-        written === null ||
-        deps.tables === null ||
-        [...written].some((table) => deps.tables!.has(table)) ||
-        (deps.clock && now - deps.at >= CLOCK_VIEW_REFRESH_MS);
-      if (!stale) continue;
-      rerun += 1;
-      this.pushSubscription(live.socket, live.attachment, row, stats);
+      for (const row of subs.values()) {
+        const key = subKey(row.conn_id, row.sub_id);
+        const deps = this.viewDeps.get(key);
+        const stale =
+          !deps ||
+          written === null ||
+          deps.tables === null ||
+          [...written].some((table) => deps.tables!.has(table)) ||
+          (deps.clock && now - deps.at >= CLOCK_VIEW_REFRESH_MS);
+        if (!stale) continue;
+        rerun += 1;
+        const evalKey = `${row.view}\u0000${row.args}\u0000${live.attachment.caller.subject}`;
+        let evaluated = evaluatedCache.get(evalKey);
+        if (!evaluated) {
+          evaluated = this.evaluateView(row.view, row.args, live.attachment.caller, now, stats);
+          evaluatedCache.set(evalKey, evaluated);
+        }
+        this.viewDeps.set(key, {
+          tables: evaluated.tables,
+          clock: evaluated.clock,
+          at: now,
+        });
+        const previousHash = live.hashes[row.sub_id] ?? row.hash;
+        if (evaluated.hash === previousHash) continue;
+        live.hashes[row.sub_id] = evaluated.hash;
+        live.pendingHashUpdates.push({ row, hash: evaluated.hash });
+        this.send(
+          live.socket,
+          evaluated.ok
+            ? { t: "value", id: row.sub_id, value: evaluated.value }
+            : { t: "error", id: row.sub_id, error: evaluated.error },
+        );
+      }
+    }
+    for (const live of byConn.values()) {
+      if (live.pendingHashUpdates.length === 0) continue;
+      const saved = trySerializeAttachment(live.socket, {
+        ...live.attachment,
+        hashes: JSON.stringify(live.hashes),
+      });
+      if (!saved) {
+        for (const { row, hash } of live.pendingHashUpdates) {
+          row.hash = hash;
+          this.sql.exec(
+            "UPDATE owner_live_subs SET hash = ? WHERE conn_id = ? AND sub_id = ?",
+            hash,
+            row.conn_id,
+            row.sub_id,
+          );
+        }
+      }
     }
     for (const connId of orphaned) this.dropConnection(connId);
     if (stats.rowsRead >= FLUSH_LOG_ROWS) {
       this.log("info", "owner_views_flushed", {
-        subscriptions: rows.length,
+        subscriptions: totalSubs,
         rerun,
         rowsRead: stats.rowsRead,
         written: written === null ? "*" : [...written].slice(0, 12),
@@ -748,25 +978,22 @@ export class OwnerStore {
     }
   }
 
-  private pushSubscription(
-    socket: WebSocket,
-    attachment: LiveAttachment,
-    row: LiveSubRow,
+  private evaluateView(
+    view: string,
+    argsJson: string,
+    caller: OwnerCaller,
+    now: number,
     stats: { rowsRead: number } = { rowsRead: 0 },
-  ): void {
-    let frame: LiveServerFrame;
-    let hash: string;
-    const key = subKey(row.conn_id, row.sub_id);
+  ): EvaluatedView {
     const tables = new Set<string>();
     let clock = false;
-    const now = Date.now();
     try {
-      const def = this.registry.views.get(row.view);
-      if (!def) throw new RpcError("NOT_FOUND", `Unknown view ${row.view}.`);
-      const args = def.parse(JSON.parse(row.args));
+      const def = this.registry.views.get(view);
+      if (!def) throw new RpcError("NOT_FOUND", `Unknown view ${view}.`);
+      const args = def.parse(JSON.parse(argsJson));
       const viewContext: OwnerViewContext = {
         ownerId: this.ownerIdOf(),
-        caller: attachment.caller,
+        caller,
         db: this.trackingReader(tables, stats),
         env: this.env,
         get now() {
@@ -776,29 +1003,29 @@ export class OwnerStore {
       };
       const value = def.read(viewContext, args as never);
       const text = encodeJson(value);
-      hash = valueHash(text);
-      frame = { t: "value", id: row.sub_id, value: JSON.parse(text) };
-      this.viewDeps.set(key, { tables, clock, at: now });
+      return {
+        ok: true,
+        hash: valueHash(text),
+        value: JSON.parse(text),
+        tables,
+        clock,
+      };
     } catch (error) {
       if (!(error instanceof RpcError)) {
         this.log("error", "owner_view_failed", {
-          view: row.view,
+          view,
           message: error instanceof Error ? error.message : String(error),
         });
       }
       const backendError = toBackendError(error);
-      hash = `error:${backendError.code}`;
-      frame = { t: "error", id: row.sub_id, error: backendError };
-      this.viewDeps.set(key, { tables: null, clock, at: now });
+      return {
+        ok: false,
+        hash: `error:${backendError.code}`,
+        error: backendError,
+        tables: null,
+        clock,
+      };
     }
-    if (hash === row.hash) return;
-    this.sql.exec(
-      "UPDATE owner_live_subs SET hash = ? WHERE conn_id = ? AND sub_id = ?",
-      hash,
-      row.conn_id,
-      row.sub_id,
-    );
-    this.send(socket, frame);
   }
 
   private send(socket: WebSocket, frame: LiveServerFrame): void {
@@ -857,14 +1084,18 @@ export class OwnerStore {
       if (expiresAtMs <= now) {
         this.closeLive(socket, LIVE_CLOSE.unauthenticated, "token_expired");
       } else if (liveAuthDeadline(attachment) <= now) {
-        socket.serializeAttachment({
+        const next: LiveAttachment = {
           ...attachment,
           auth: {
             phase: "reauth_requested",
             attempt: attachment.auth?.phase === "reauth_requested" ? attachment.auth.attempt : 0,
             askAgainAtMs: expiresAtMs,
           },
-        } satisfies LiveAttachment);
+        };
+        if (!trySerializeAttachment(socket, next)) {
+          const { hashes: _dropped, ...withoutHashes } = next;
+          socket.serializeAttachment(withoutHashes);
+        }
         this.send(socket, { t: "reauth", expiresAtMs });
       }
     }

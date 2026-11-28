@@ -26,12 +26,12 @@ export type SqlValue = string | number | null | ArrayBuffer;
 export type OwnerDbReader = {
   all<T extends Record<string, SqlValue>>(query: string, ...params: SqlValue[]): T[];
   one<T extends Record<string, SqlValue>>(query: string, ...params: SqlValue[]): T | null;
+  memory?: Map<string, unknown>;
 };
 
 export type OwnerDb = OwnerDbReader & {
   run(query: string, ...params: SqlValue[]): void;
   transaction?<T>(fn: () => T): T;
-  memory?: Map<string, unknown>;
 };
 
 export type OwnerJobs = {

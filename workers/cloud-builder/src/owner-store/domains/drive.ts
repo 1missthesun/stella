@@ -993,6 +993,9 @@ const finalizeUpload = async (
 const fileVersion = (r2Key: string): string =>
   createHash("sha256").update(r2Key).digest("base64url").slice(0, 22);
 
+// Durable Object SQLite caps bound parameters at 100 (`space` + 90 paths = 91).
+const DRIVE_VERSIONS_SQL_CHUNK = 90;
+
 const fileVersions = (
   db: OwnerDbReader,
   space: string,
@@ -1010,12 +1013,16 @@ const fileVersions = (
   }
   const normalized = [...new Set(lookup.values())];
   if (normalized.length === 0) return versions;
-  const rows = db.all<{ path: string; r2_key: string }>(
-    `SELECT path, r2_key FROM drive_files WHERE space = ? AND path IN (${normalized.map(() => "?").join(", ")})`,
-    space,
-    ...normalized,
-  );
-  const byPath = new Map(rows.map((row) => [row.path, fileVersion(row.r2_key)]));
+  const byPath = new Map<string, string>();
+  for (let index = 0; index < normalized.length; index += DRIVE_VERSIONS_SQL_CHUNK) {
+    const chunk = normalized.slice(index, index + DRIVE_VERSIONS_SQL_CHUNK);
+    const rows = db.all<{ path: string; r2_key: string }>(
+      `SELECT path, r2_key FROM drive_files WHERE space = ? AND path IN (${chunk.map(() => "?").join(", ")})`,
+      space,
+      ...chunk,
+    );
+    for (const row of rows) byPath.set(row.path, fileVersion(row.r2_key));
+  }
   for (const [requested, path] of lookup) versions[requested] = byPath.get(path) ?? null;
   return versions;
 };

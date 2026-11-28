@@ -1082,6 +1082,13 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     await this.scheduleAlarm(now);
   }
 
+  private alarmBackoffCache: AlarmBackoff | null | undefined = undefined;
+  private cachedAlarmAt: number | null | undefined = undefined;
+
+  protected invalidateCachedAlarm(): void {
+    this.cachedAlarmAt = undefined;
+  }
+
   protected async scheduleAlarm(
     now: number,
     options: {
@@ -1150,8 +1157,11 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     for (const [column, at] of Object.entries(rows ?? {})) {
       add(`dispatch_${column}`, at);
     }
-    const backoff =
-      (await this.ctx.storage.get<AlarmBackoff>(ALARM_BACKOFF_KEY)) ?? null;
+    if (this.alarmBackoffCache === undefined) {
+      this.alarmBackoffCache =
+        (await this.ctx.storage.get<AlarmBackoff>(ALARM_BACKOFF_KEY)) ?? null;
+    }
+    const backoff = this.alarmBackoffCache;
     const heldUntil = (source: string): number =>
       backoff && backoff.until > now && backoff.sources.includes(source)
         ? backoff.until
@@ -1160,7 +1170,10 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     for (const [source, at] of deadlines) {
       next = Math.min(next, Math.max(at, heldUntil(source)));
     }
-    const existingAlarm = await this.ctx.storage.getAlarm();
+    if (this.cachedAlarmAt === undefined || options.afterAlarm) {
+      this.cachedAlarmAt = await this.ctx.storage.getAlarm();
+    }
+    const existingAlarm = this.cachedAlarmAt;
     if (options.preserveExisting !== false && existingAlarm !== null) {
       next = Math.min(next, existingAlarm);
     }
@@ -1178,10 +1191,12 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
           const until =
             now + Math.min(ALARM_MAX_BACKOFF_MS, ALARM_MIN_DELAY_MS * 2 ** over);
           next = Math.max(next, until);
-          await this.ctx.storage.put(ALARM_BACKOFF_KEY, {
+          const nextBackoff: AlarmBackoff = {
             until,
             sources: [...new Set([...hot, ...(backoff?.sources ?? [])])],
-          } satisfies AlarmBackoff);
+          };
+          await this.ctx.storage.put(ALARM_BACKOFF_KEY, nextBackoff);
+          this.alarmBackoffCache = nextBackoff;
           if ((over & (over - 1)) === 0) {
             log("error", "owner_alarm_hot_loop", {
               ownerId: this.ownerId(),
@@ -1192,6 +1207,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
         }
       } else if (stored > 0 || backoff) {
         await this.ctx.storage.delete([ALARM_HOT_STREAK_KEY, ALARM_BACKOFF_KEY]);
+        this.alarmBackoffCache = null;
       }
     }
     if (!Number.isFinite(next)) return;
@@ -1199,7 +1215,9 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     if (existingAlarm === at || (existingAlarm !== null && existingAlarm > now && existingAlarm === next)) return;
     try {
       await this.ctx.storage.setAlarm(at);
+      this.cachedAlarmAt = at;
     } catch {
+      this.cachedAlarmAt = undefined;
     }
   }
 

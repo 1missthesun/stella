@@ -81,6 +81,7 @@ fn message(error: &PsychoScriptError) -> String {
     match error {
         PsychoScriptError::Syntax { reason, .. } | PsychoScriptError::Runtime { reason, .. } => reason.clone(),
         PsychoScriptError::Timeout { timeout_ms, .. } => format!("The view computed for more than {timeout_ms} ms without waiting"),
+        PsychoScriptError::SliceBudget { budget_ms, .. } => format!("The view computed for more than {budget_ms} ms without waiting"),
         PsychoScriptError::MemoryLimitExceeded { max_heap_bytes, .. } => {
             format!("The view used more than {} MB of memory", max_heap_bytes / (1024 * 1024))
         }

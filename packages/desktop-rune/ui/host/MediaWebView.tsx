@@ -2,7 +2,7 @@
 // host wants it: WebKit starts no page and holds back microphone capture and timers in a window
 // that is not on screen, and a background window counts as shown without a Stella window open.
 
-import { useSyncExternalStore } from "react";
+import { memo, useSyncExternalStore } from "react";
 
 const MEDIA_WINDOW = "stella-media";
 const noSubscribe = () => () => {};
@@ -13,7 +13,7 @@ const useMediaWanted = () => {
   return useSyncExternalStore(media ? (l) => media.subscribe(l) : noSubscribe, media ? () => media.wanted() : never);
 };
 
-export function MediaWindow() {
+export const MediaWindow = memo(function MediaWindow() {
   const media = stella.host?.media;
   const wanted = useMediaWanted();
   if (!media || !wanted) return null;
@@ -33,4 +33,4 @@ export function MediaWindow() {
       />
     </window>
   );
-}
+});

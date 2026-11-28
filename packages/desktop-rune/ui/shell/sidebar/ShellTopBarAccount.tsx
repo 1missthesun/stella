@@ -13,6 +13,7 @@ import { DropdownMenu, Icons, MenuItem, MenuSeparator } from "../../kit";
 import { fontSize, look, useTokens } from "../../theme";
 import { GroupIcon, TopbarButton } from "../topbar/chrome";
 import { useSettingsMenu, type SettingsDestination } from "../topbar/use-settings-menu";
+import { useViewport } from "../../kit/viewport";
 
 const LABEL = look(fontSize.sm, 500, { lh: 1 });
 
@@ -49,6 +50,7 @@ export const ShellTopBarAccount = ({ onSignIn }: { onSignIn?: () => void }) => {
   const tk = useTokens();
   const { user: accountUser, hasConnectedAccount } = useCurrentUser();
   const { user: sessionUser } = useAuthSessionState();
+  const maxW = useViewport((w) => Math.min(240, w * 0.32));
   const { nickname } = useNickname();
   const sessionPaused = useAuthBootstrapState().status === "reauth_required";
   const selfHosted = useSelfHostedServer();
@@ -97,7 +99,7 @@ export const ShellTopBarAccount = ({ onSignIn }: { onSignIn?: () => void }) => {
   };
 
   return (
-    <row id="shell-topbar-account" h="full" align="center" gap={8} shrink minW={0} maxW={Math.min(240, window.innerWidth * 0.32)} noWindowDrag>
+    <row id="shell-topbar-account" h="full" align="center" gap={8} shrink minW={0} maxW={maxW} noWindowDrag>
       <DropdownMenu
         id="shell-settings-menu"
         open={open}

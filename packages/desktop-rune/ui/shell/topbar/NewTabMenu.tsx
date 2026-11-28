@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { useAppSourceState } from "@/features/app-source/app-source-store";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
 import { openTrashDisplayTab } from "@/shell/display/default-tabs";
@@ -9,6 +9,7 @@ import { Icons, type IconData } from "../../kit";
 import { derive, fontSize, look, mixOklch, useTokens } from "../../theme";
 import { GroupIcon, Panel } from "./chrome";
 import { WorkList } from "../sidebar-sections/FilesSection";
+import { useViewport } from "../../kit/viewport";
 
 const PLACE_ICON: Record<string, IconData> = {
   files: Icons.stella.Folder,
@@ -78,8 +79,10 @@ function PlaceTiles({ onPick }: { onPick: () => void }) {
 }
 
 /** The + button and desktop-ui's `NewTabMenu`: search everything, or open a place. */
-export function NewTabMenu({ open, onOpenChange, anchorFill, emailDot, dot }: { open: boolean; onOpenChange: (open: boolean) => void; anchorFill: { newHover: string; newOpen: string; strong: string; rest: string }; emailDot: boolean; dot: (key: string) => ReactNode }) {
+export const NewTabMenu = memo(function NewTabMenu({ open, onOpenChange, anchorFill, emailDot, dot }: { open: boolean; onOpenChange: (open: boolean) => void; anchorFill: { newHover: string; newOpen: string; strong: string; rest: string }; emailDot: boolean; dot: (key: string) => ReactNode }) {
   const t = useTokens();
+  const panelW = useViewport((w) => Math.min(360, w - 24), open);
+  const listMaxH = useViewport((_, h) => Math.min(480, h - 96), open);
   return (
     <>
       <box
@@ -106,11 +109,11 @@ export function NewTabMenu({ open, onOpenChange, anchorFill, emailDot, dot }: { 
           {emailDot ? dot("email") : null}
         </box>
       </box>
-      <Panel id="new-tab-menu-popover" anchor="topbar-tabs-new" open={open} onClose={() => onOpenChange(false)} side="bottom" align="start" w={Math.min(360, window.innerWidth - 24)} radius={14} label="Open">
-        <col id="new-tab-menu" w="full" maxH={Math.min(480, window.innerHeight - 96)}>
+      <Panel id="new-tab-menu-popover" anchor="topbar-tabs-new" open={open} onClose={() => onOpenChange(false)} side="bottom" align="start" w={panelW} radius={14} label="Open">
+        <col id="new-tab-menu" w="full" maxH={listMaxH}>
           <WorkList section="home" embedded onPick={() => onOpenChange(false)} idleContent={<PlaceTiles onPick={() => onOpenChange(false)} />} />
         </col>
       </Panel>
     </>
   );
-}
+});

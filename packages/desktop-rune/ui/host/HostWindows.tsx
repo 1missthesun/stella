@@ -37,15 +37,29 @@ export function HostWindows({ renderApp, skip, chrome }: HostWindowsProps) {
   );
 }
 
-/** One of `HostWindows`' windows, rendered again only when its own snapshot changes: resizing one
- *  window (a new snapshot every step) leaves every other window's tree alone. */
-const HostWindowEntry = memo(function HostWindowEntry({ window: w, renderApp, chrome }: { window: WindowSnapshot } & Pick<HostWindowsProps, "renderApp" | "chrome">) {
+type EntryProps = { window: WindowSnapshot } & Pick<HostWindowsProps, "renderApp" | "chrome">;
+
+/** Snapshots that differ at most in the window's own bounds, which its tree never reads: the
+ *  engine owns a live window's size, and `HostWindow` takes bounds only to open it. */
+const sameButBounds = (a: WindowSnapshot, b: WindowSnapshot) => {
+  if (a === b) return true;
+  for (const key of Object.keys(a) as (keyof WindowSnapshot)[]) {
+    if (key === "bounds" || a[key] === b[key]) continue;
+    if (key === "views" && JSON.stringify(a.views) === JSON.stringify(b.views)) continue;
+    return false;
+  }
+  return Object.keys(a).length === Object.keys(b).length;
+};
+
+/** One of `HostWindows`' windows, rendered again only when its own snapshot changes in a way its
+ *  tree reads: resizing a window (a new snapshot every step) renders no window's tree. */
+const HostWindowEntry = memo(function HostWindowEntry({ window: w, renderApp, chrome }: EntryProps) {
   return (
     <HostWindow window={w} chrome={w.kind === "app" ? chrome?.(w) : undefined}>
       {w.browser ? <HostBrowserView contentsId={w.contentsId} w="full" h="full" /> : w.kind === "app" ? renderApp(w) : <HostWebView window={w} />}
     </HostWindow>
   );
-});
+}, (a: EntryProps, b: EntryProps) => a.renderApp === b.renderApp && a.chrome === b.chrome && sameButBounds(a.window, b.window));
 
 export function HostWindow({ window: w, chrome, children }: { window: WindowSnapshot; chrome?: WindowChrome; children?: ReactNode }) {
   useEffect(() => {

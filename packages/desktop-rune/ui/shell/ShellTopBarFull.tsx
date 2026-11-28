@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useState, type Dispatch, type SetStateAction } from "react";
 import { getPlatform } from "@/platform/electron/platform";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { NotificationBell } from "../features/notifications/NotificationBell";
@@ -25,12 +25,28 @@ function columns(width: number, rightContent: number) {
   return { left, middle, right };
 }
 
+/** The right column's controls; memoized so a live window resize lays them out without rendering them. */
+const TopBarControls = memo(function TopBarControls({ isWin, onSignIn, onContent }: { isWin: boolean; onSignIn?: () => void; onContent: Dispatch<SetStateAction<number>> }) {
+  const { hasConnectedAccount } = useAuthSessionState();
+  const pad = isWin ? 0 : 12;
+  return (
+    <row gap={4} align="center" h="full" onSize={(r) => onContent((w) => (Math.abs(w - (r.w + pad)) < 0.5 ? w : r.w + pad))}>
+      <ShellTopBarUpdatePill />
+      <GlobalExecutionTargetControl />
+      <NotificationBell />
+      <GlobalModelsControl placement="topbar" />
+      <ShellTopBarAccount onSignIn={onSignIn} />
+      {!hasConnectedAccount ? <SettingsMenuButton /> : null}
+      {isWin ? <WindowControls useWindowsIcons /> : null}
+    </row>
+  );
+});
+
 /** desktop-ui's `ShellTopBarFull`: tabs on the left, Stella's activity in the middle, controls on the right. */
 export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: { onSignIn?: () => void }) {
   const platform = getPlatform();
   const isMac = platform === "darwin";
   const isWin = platform === "win32";
-  const { hasConnectedAccount } = useAuthSessionState();
   const [width, setWidth] = useState(0);
   const [rightContent, setRightContent] = useState(0);
   const { left, middle, right } = columns(width, rightContent);
@@ -53,15 +69,7 @@ export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: { onS
       </row>
       <ShellTopBarActivity width={middle} />
       <row id="shell-topbar-full-right" w={right} h="full" align="center" justify="end" pr={isWin ? 0 : 12} windowDrag>
-        <row gap={4} align="center" h="full" onSize={(r) => setRightContent((w) => (Math.abs(w - (r.w + (isWin ? 0 : 12))) < 0.5 ? w : r.w + (isWin ? 0 : 12)))}>
-          <ShellTopBarUpdatePill />
-          <GlobalExecutionTargetControl />
-          <NotificationBell />
-          <GlobalModelsControl placement="topbar" />
-          <ShellTopBarAccount onSignIn={onSignIn} />
-          {!hasConnectedAccount ? <SettingsMenuButton /> : null}
-          {isWin ? <WindowControls useWindowsIcons /> : null}
-        </row>
+        <TopBarControls isWin={isWin} onSignIn={onSignIn} onContent={setRightContent} />
       </row>
     </row>
   );

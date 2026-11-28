@@ -1,5 +1,5 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { openTabNotch } from "./open-tab-notch";
 import { useWindowKeys } from "../window-keys";
 
@@ -113,7 +113,7 @@ function OpenTabSurface({ t }: { t: Tokens }) {
 type Drag = { id: string; from: number; target: number; dx: number; slots: { x: number; w: number }[]; settling: boolean };
 
 /** desktop-ui's `ShellTopBarTabs`: pinned Chat, the open tabs (notched into the stage), reorder by drag, and + to open more. */
-export function ShellTopBarTabs({ room }: { room: number }) {
+export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: number }) {
   const tk = useTokens();
   const l = tabLook(tk);
   const tabs = useSidebarOpenTabs();
@@ -130,13 +130,12 @@ export function ShellTopBarTabs({ room }: { room: number }) {
   const isOpenElsewhere = (tab: SidebarTab) => isDocumentTab(tab) && (viewer.fileId === tab.location || viewer.detached.some((entry) => entry.fileId === tab.location));
   const [menuOpen, setMenuOpenState] = useState(false);
   const emailUnseen = useEmailUnseenCount();
-  const setMenuOpen = (next: boolean) => {
+  const setMenuOpen = useCallback((next: boolean) => {
     setMenuOpenState(next);
     if (next) displaySearchStore.open();
     else displaySearchStore.close();
-  };
+  }, []);
   const widths = useRef(new Map<string, { x: number; w: number }>());
-  const [sizes, setSizes] = useState<Record<string, number>>({});
   const [labelWidths, setLabelWidths] = useState<Record<string, number>>({});
   const [drag, setDrag] = useState<Drag | null>(null);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -259,7 +258,10 @@ export function ShellTopBarTabs({ room }: { room: number }) {
   };
 
   const emailTabOpen = tabs.some((tab) => tab.kind === "email");
-  const dot = (key: string) => <box key={key} absolute={{ top: -3, right: -4 }} w={6} h={6} radius={3} fill={tk.c.primary} shadows={[{ spread: 1.5, color: tk.c.background }]} inert />;
+  const dot = useCallback(
+    (key: string) => <box key={key} absolute={{ top: -3, right: -4 }} w={6} h={6} radius={3} fill={tk.c.primary} shadows={[{ spread: 1.5, color: tk.c.background }]} inert />,
+    [tk],
+  );
 
   return (
     <row id="topbar-tabs" h="full" align="center" gap={2} minW={0} shrink>
@@ -300,9 +302,8 @@ export function ShellTopBarTabs({ room }: { room: number }) {
           {tabs.map((tab, index) => {
             const active = tab.id === shownTabId;
             const title = titles.get(tab.id) ?? "";
-            const width = sizes[tab.id] ?? TAB_MAX;
-            const compact = width < TAB_COMPACT;
-            const tight = !compact && width < TAB_TIGHT;
+            const compact = tabWidth < TAB_COMPACT;
+            const tight = !compact && tabWidth < TAB_TIGHT;
             const dragging = drag?.id === tab.id;
             const viewing = !active && isOpenElsewhere(tab);
             const color = active || viewing || dragging ? l.strong : l.rest;
@@ -326,7 +327,6 @@ export function ShellTopBarTabs({ room }: { room: number }) {
                 onLayout={(r) => {
                   widths.current.set(tab.id, { x: r.x, w: r.w });
                   if (tab.id === shownTabId) syncNotch();
-                  setSizes((s) => (Math.abs((s[tab.id] ?? -1) - r.w) < 0.5 ? s : { ...s, [tab.id]: r.w }));
                 }}
               >
                 {active ? (
@@ -372,7 +372,7 @@ export function ShellTopBarTabs({ room }: { room: number }) {
                   role="button"
                   label={`Close ${title}`}
                   title={`Close ${title}`}
-                  absolute={compact ? { top: 11, left: width / 2 - 8 } : tight ? { top: 11, left: 9 } : { top: 11, right: 6 }}
+                  absolute={compact ? { top: 11, left: tabWidth / 2 - 8 } : tight ? { top: 11, left: 9 } : { top: 11, right: 6 }}
                   w={16}
                   h={16}
                   radius={5}
@@ -393,4 +393,4 @@ export function ShellTopBarTabs({ room }: { room: number }) {
       <NewTabMenu open={menuOpen} onOpenChange={setMenuOpen} anchorFill={l} emailDot={!emailTabOpen && emailUnseen > 0} dot={dot} />
     </row>
   );
-}
+});

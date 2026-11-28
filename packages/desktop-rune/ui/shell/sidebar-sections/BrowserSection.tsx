@@ -278,9 +278,13 @@ export function BrowserSection() {
   const [localError, setLocalError] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [addressFocused, setAddressFocused] = useState(false);
-  const [surfaceRect, setSurfaceRect] = useState<Rect | null>(null);
-  const [pageRect, setPageRect] = useState<Rect | null>(null);
+  // Where the native page goes: read from layout, never rendered, so a live resize (or this section
+  // laid out while hidden) places the page without rendering the section again.
+  const surfaceRect = useRef<Rect | null>(null);
+  const pageRect = useRef<Rect | null>(null);
+  const showPage = useRef(false);
   const [chromeWidth, setChromeWidth] = useState(0);
+  const chromeWidthNow = useRef(0);
   const tabWidths = useRef(new Map<string, number>());
   const [frozenWidths, setFrozenWidths] = useState<Map<string, number> | null>(null);
   const shownRef = useRef(false);
@@ -356,16 +360,18 @@ export function BrowserSection() {
 
   const shouldShow = visible && Boolean(activeTabId) && !state.error && !localError;
 
-  useEffect(() => {
+  const placePage = useCallback(() => {
     const api = browserViewApi();
     if (!api) return;
-    if (!shouldShow || !pageRect || !surfaceRect) {
+    const page = pageRect.current;
+    const surface = surfaceRect.current;
+    if (!showPage.current || !page || !surface) {
       if (shownRef.current) void api.hide();
       shownRef.current = false;
       lastKeyRef.current = "";
       return;
     }
-    const layout = { pageBounds: toBounds(pageRect), surfaceBounds: toBounds(surfaceRect) };
+    const layout = { pageBounds: toBounds(page), surfaceBounds: toBounds(surface) };
     if (layout.pageBounds.width <= 0 || layout.pageBounds.height <= 0 || layout.surfaceBounds.width <= 0 || layout.surfaceBounds.height <= 0) return;
     const key = boundsKey(layout);
     if (key === lastKeyRef.current && shownRef.current) return;
@@ -375,7 +381,14 @@ export function BrowserSection() {
       shownRef.current = true;
       void api.show(layout);
     }
-  }, [pageRect, shouldShow, surfaceRect]);
+  }, []);
+  useEffect(() => {
+    showPage.current = shouldShow;
+    placePage();
+  }, [placePage, shouldShow]);
+  useEffect(() => {
+    if (visible) setChromeWidth(chromeWidthNow.current);
+  }, [visible]);
 
   const requestExtension = useCallback(async () => {
     const api = browserViewApi();
@@ -451,10 +464,10 @@ export function BrowserSection() {
   const barWidth = chromeWidth * LOADING_BAR;
 
   return (
-    <col id="browser-section" role="region" label="Browser" grow={1} minW={0} minH={0} clip={0} onLayout={setSurfaceRect}>
+    <col id="browser-section" role="region" label="Browser" grow={1} minW={0} minH={0} clip={0} onLayout={(r) => { surfaceRect.current = r; placePage(); }}>
       {activeTab ? (
         <>
-          <col id="browser-section-chrome" shrink={false} raise={2} fill={chromeFill} border={tk.c.borderWeak} borderSides={[0, 0, 1, 0]} onSize={(r) => setChromeWidth(r.w)}>
+          <col id="browser-section-chrome" shrink={false} raise={2} fill={chromeFill} border={tk.c.borderWeak} borderSides={[0, 0, 1, 0]} onSize={(r) => { chromeWidthNow.current = r.w; if (visible) setChromeWidth(r.w); }}>
             <row id="browser-section-tabs" role="tablist" label="Browser tabs" align="end" gap={2} minW={0} h={32} pt={4} px={6} scrollX onHover={(inside) => (!inside ? setFrozenWidths(null) : undefined)}>
               {state.tabs.map((tab) => (
                 <BrowserTabShell key={tab.id} tab={tab} active={tab.id === activeTab.id} frozenWidth={frozenWidths?.get(tab.id) ?? null} others={state.tabs.filter((entry) => entry.id !== tab.id)} onLayout={(id, w) => tabWidths.current.set(id, w)} onClose={closeTab} />
@@ -493,7 +506,7 @@ export function BrowserSection() {
             ) : null}
           </col>
           {loginBannerDismissed ? null : <BrowserLoginBanner state={state} busy={loginBusy} onConnect={() => void requestExtension()} onReconnect={reconnectLogins} onDismiss={dismissLoginBanner} />}
-          <col id="browser-section-page" role="document" grow={1} minW={0} minH={0} clip={0} fill={tk.c.background} onLayout={setPageRect}>
+          <col id="browser-section-page" role="document" grow={1} minW={0} minH={0} clip={0} fill={tk.c.background} onLayout={(r) => { pageRect.current = r; placePage(); }}>
             {error ? <BrowserPageError error={error} onRetry={retryPage} /> : null}
           </col>
         </>

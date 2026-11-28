@@ -30,6 +30,7 @@ import { BrowserAttachmentTray } from "./BrowserAttachmentTray";
 import { panelSurface } from "./surfaces";
 import { attachPathsToContext } from "./attach-paths";
 import { rune } from "./engine";
+import { useViewport } from "../kit/viewport";
 
 const MemoComposerMicButton = memo(ComposerMicButton);
 const MemoComposerSubmitButton = memo(ComposerSubmitButton);
@@ -108,8 +109,17 @@ export const composerShellLook = (t: ReturnType<typeof useTokens>) =>
  * than one line in the pill layout, measured by a hidden copy at the pill field's width.
  */
 function usePillExpansion(message: string) {
+  // The field's width matters only while there is text to measure: an empty composer keeps it
+  // aside, so a window resize doesn't render the composer on every step.
+  const fieldW = useRef(0);
   const [pillFieldW, setPillFieldW] = useState(0);
   const [pillTextH, setPillTextH] = useState(0);
+  const typing = message.length > 0;
+  if (typing && pillFieldW !== fieldW.current) setPillFieldW(fieldW.current);
+  const notePillFieldW = (w: number) => {
+    fieldW.current = w;
+    if (typing) setPillFieldW(w);
+  };
   const expanded = message.length > 0 && pillFieldW > 0 && pillTextH > LINE + 0.5;
   const measure =
     pillFieldW > 0 && message.length > 0 ? (
@@ -117,7 +127,7 @@ function usePillExpansion(message: string) {
         {message.endsWith("\n") ? `${message} ` : message}
       </text>
     ) : null;
-  return { expanded, measure, notePillFieldW: setPillFieldW };
+  return { expanded, measure, notePillFieldW };
 }
 
 function ComposerImpl({
@@ -149,7 +159,8 @@ function ComposerImpl({
   const modelMentionMenuRef = useRef<ComposerModelMentionMenuHandle | null>(null);
   const [modelMentionTrigger, setModelMentionTrigger] = useState<ComposerModelMentionTrigger | null>(null);
   const [focused, setFocused] = useState(false);
-  const [composerW, setComposerW] = useState(0);
+  const [narrow, setNarrow] = useState(false);
+  const narrowWindow = useViewport((w) => w <= COMPOSER_NARROW_W);
   const caretRef = useRef<number | null>(null);
   const valueRef = useRef(message);
   valueRef.current = message;
@@ -243,17 +254,16 @@ function ComposerImpl({
 
   const look = composerShellLook(tokens);
   const mentionMarks = useMentionMarks(message, tokens);
-  const narrow = composerW > 0 && composerW < COMPOSER_NARROW_W;
   const capped = !(variant === "sidebar" || (variant === "full" && narrow));
   const shellMaxW = capped ? COMPOSER_MAX_W : undefined;
   const column = sidebar
-    ? { gap: 6, pt: 4, pb: 8, px: capped ? COMPOSER_CAPPED_PAD_X : window.innerWidth <= COMPOSER_NARROW_W ? 6 : 12 }
+    ? { gap: 6, pt: 4, pb: 8, px: capped ? COMPOSER_CAPPED_PAD_X : narrowWindow ? 6 : 12 }
     : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : MIN_COMPOSER_SHELL_HEIGHT / 2;
   const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} buttonHidden />;
   const field = (
-    <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onLayout={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
+    <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
       {pill.measure}
       <ComposerTextarea
         id={inputId}
@@ -314,7 +324,7 @@ function ComposerImpl({
   );
 
   return (
-    <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setComposerW(r.w)}>
+    <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
       <ComposerLeadRow replyPeek={replyPeek} catchUpConversationId={catchUp && !sidebar ? conversationId : null} maxW={shellMaxW} />
       <col
         w="full"

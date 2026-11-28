@@ -5,11 +5,14 @@ import { ScrollView, View, type LayoutChangeEvent, type NativeScrollEvent, type 
 export type ViewScrollPort = {
   /** The view the band is measured in: everything the scroller scrolls. */
   readonly content: RefObject<View | null>;
-  /** The band of `content` on screen. */
-  band(): { top: number; height: number };
+  /** The band of `content` on screen, and how fast it's moving (points per ms, down positive; 0 once scrolling pauses). */
+  band(): { top: number; height: number; velocity: number };
   /** Called when the band moves or the content changes size. */
   subscribe(listener: () => void): () => void;
 };
+
+/** A gap between scroll events this long means the scroll has paused. */
+const SCROLL_PAUSE_MS = 120;
 
 const Port = createContext<ViewScrollPort | null>(null);
 
@@ -23,7 +26,7 @@ export const useViewScrollPort = () => useContext(Port);
  */
 export function ViewScrollArea({ ref, contentStyle, children, onScroll, onLayout, ...props }: ScrollViewProps & { ref?: Ref<ScrollView>; contentStyle?: StyleProp<ViewStyle>; children?: ReactNode }) {
   const content = useRef<View>(null);
-  const at = useRef({ top: 0, height: 0 });
+  const at = useRef({ top: 0, height: 0, velocity: 0, time: 0 });
   const listeners = useRef(new Set<() => void>());
   const [watched, setWatched] = useState(false);
   const notify = useCallback(() => {
@@ -32,7 +35,10 @@ export function ViewScrollArea({ ref, contentStyle, children, onScroll, onLayout
   const port = useMemo<ViewScrollPort>(
     () => ({
       content,
-      band: () => at.current,
+      band: () => {
+        const { top, height, velocity, time } = at.current;
+        return { top, height, velocity: Date.now() - time < SCROLL_PAUSE_MS ? velocity : 0 };
+      },
       subscribe: (listener) => {
         listeners.current.add(listener);
         setWatched(true);
@@ -46,7 +52,12 @@ export function ViewScrollArea({ ref, contentStyle, children, onScroll, onLayout
   );
   const scrolled = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      at.current = { top: e.nativeEvent.contentOffset.y, height: e.nativeEvent.layoutMeasurement.height };
+      const top = e.nativeEvent.contentOffset.y;
+      const time = Date.now();
+      const prior = at.current;
+      const elapsed = time - prior.time;
+      const velocity = elapsed > 0 && elapsed < SCROLL_PAUSE_MS ? (top - prior.top) / elapsed : 0;
+      at.current = { top, height: e.nativeEvent.layoutMeasurement.height, velocity, time };
       notify();
       onScroll?.(e);
     },
@@ -54,7 +65,7 @@ export function ViewScrollArea({ ref, contentStyle, children, onScroll, onLayout
   );
   const laidOut = useCallback(
     (e: LayoutChangeEvent) => {
-      at.current = { top: at.current.top, height: e.nativeEvent.layout.height };
+      at.current = { ...at.current, height: e.nativeEvent.layout.height };
       notify();
       onLayout?.(e);
     },

@@ -944,9 +944,9 @@ function ListRow({ row, index, last, gap, dividers, onHeight }: { row: ViewChild
 /**
  * A windowed List (VIEW_HOST_FEATURES "listWindows") carries only the rows around what's shown,
  * from `rowStart` on, of `count`. The rows outside it are one spacer above and one below, as tall
- * as those rows were when last drawn (the estimate for rows never drawn), so moving the window
- * doesn't move what's on screen. The rows in the scroller's band go back to the program, which
- * renders the rows around them.
+ * as those rows were when last drawn (rows never drawn take the first rows' average height), so
+ * moving the window barely moves what's on screen. When the rows on screen near an edge of the
+ * window, they go back to the program, which renders the rows around them.
  */
 function WindowedList({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: number }) {
   const p = node.p ?? {};
@@ -959,8 +959,19 @@ function WindowedList({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: 
   );
 }
 
+/** Rows the runtime keeps rendered past each side of the reported ones, and how close the reported rows may come to the window's edge (runtime.js LIST_AHEAD, LIST_MARGIN). */
+const LIST_MARGIN = 6;
+/** While scrolling, the rows this far ahead count as shown too, so they're drawn before they arrive. */
+const LIST_LEAD_MS = 250;
+/** Rows drawn before the height of rows never drawn is settled, from their average. */
+const LIST_SAMPLE = 8;
+/** How long a window move may go unanswered before it's asked for again. */
+const LIST_RETRY_MS = 500;
+
 function WindowedRows({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: number }) {
-  const { dispatch } = useRender();
+  // Only the surface in front drives the window: a card under the full-screen view shares its run,
+  // and two surfaces reporting different rows would move the one window back and forth for ever.
+  const { dispatch, modals: front } = useRender();
   const port = useViewScrollPort();
   const p = node.p ?? {};
   const rows = (Array.isArray(p.rows) ? p.rows : []) as ViewChild[][];
@@ -969,62 +980,92 @@ function WindowedRows({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: 
   const estimate = typeof p.estimatedItemHeight === "number" && p.estimatedItemHeight > 0 ? p.estimatedItemHeight : 44;
   const start = typeof p.rowStart === "number" ? p.rowStart : 0;
   const count = typeof p.count === "number" ? Math.max(p.count, start + rows.length) : start + rows.length;
+  const end = start + rows.length;
   const box = useRef<View>(null);
-  // Each row's drawn height (gap and divider included) by item index.
+  // Each drawn row's height (gap and divider included) by item index, and the height rows never
+  // drawn take: the estimate until LIST_SAMPLE rows are drawn, then their average, kept from then
+  // on so the spacers don't creep as more rows are seen.
   const heights = useRef(new Map<number, number>());
-  const reported = useRef<{ first: number; last: number } | null>(null);
-  const heightOf = (i: number) => heights.current.get(i) ?? (i < count - 1 ? estimate + gap : estimate);
+  const unseen = useRef<number | null>(null);
+  const unseenHeight = unseen.current ?? estimate + gap;
+  const heightOf = (i: number) => heights.current.get(i) ?? unseenHeight;
   const span = (from: number, to: number) => {
     let h = 0;
     for (let i = from; i < to; i++) h += heightOf(i);
     return h;
   };
-  const report = (visible: { first: number; last: number }) => {
-    reported.current = visible;
-    dispatch(onVisibleRows, visible);
+  // The window on screen, and the move asked for and not yet answered (at most one at a time, so
+  // a fling doesn't queue a move per row; the latest rows go once the window lands).
+  const shown = useRef({ start, end, count });
+  shown.current = { start, end, count };
+  const asked = useRef<{ at: number; start: number; end: number } | null>(null);
+
+  const ask = (first: number, last: number) => {
+    asked.current = { at: Date.now(), start, end };
+    dispatch(onVisibleRows, { first, last });
   };
-  // The rows in the band the scroller shows, found by walking the rows' heights down the list.
-  const showAll = () => {
-    if (count > 0 && reported.current?.last !== count - 1) report({ first: 0, last: count - 1 });
+  const holds = (first: number, last: number) => {
+    const w = shown.current;
+    return first >= w.start && last < w.end && (w.start === 0 || first - w.start >= LIST_MARGIN) && (w.end >= w.count || w.end - 1 - last >= LIST_MARGIN);
   };
+  const want = (first: number, last: number) => {
+    if (holds(first, last)) return;
+    const pending = asked.current;
+    if (pending && pending.start === shown.current.start && pending.end === shown.current.end && Date.now() - pending.at < LIST_RETRY_MS) return;
+    ask(first, last);
+  };
+  // The rows in the scroller's band (stretched ahead while it moves), found by walking the rows'
+  // heights down the list.
   const measure = () => {
-    const content = port?.content.current;
-    // Outside every scroller (or somewhere it can't be measured from), the whole list counts as shown.
-    if (!port || !content || !box.current) return showAll();
-    box.current.measureLayout(content, (_x, y, _w, h) => {
-      const band = port.band();
-      const top = Math.max(0, band.top - y);
-      const bottom = Math.min(h, band.top + band.height - y);
-      if (bottom <= top || count === 0) return;
-      let at = 0;
-      let first = -1;
-      let last = -1;
-      for (let i = 0; i < count && at < bottom; i++) {
-        const end = at + heightOf(i);
-        if (first < 0 && end > top) first = i;
-        last = i;
-        at = end;
-      }
-      if (first < 0) return;
-      const seen = reported.current;
-      if (seen && seen.first === first && seen.last === last) return;
-      report({ first, last });
-    }, showAll);
+    if (!front || count === 0) return;
+    // Outside every scroller, the whole list counts as shown.
+    if (!port) return want(0, count - 1);
+    const content = port.content.current;
+    if (!content || !box.current) return;
+    // A measure that fails (mid-unmount) is retried by the next scroll or layout.
+    box.current.measureLayout(
+      content,
+      (_x, y, _w, h) => {
+        const band = port.band();
+        const lead = Math.min(band.height, Math.abs(band.velocity) * LIST_LEAD_MS);
+        const top = Math.max(0, band.top - y - (band.velocity < 0 ? lead : 0));
+        const bottom = Math.min(h, band.top + band.height - y + (band.velocity > 0 ? lead : 0));
+        if (bottom <= top) return;
+        let at = 0;
+        let first = -1;
+        let last = -1;
+        for (let i = 0; i < count && at < bottom; i++) {
+          const next = at + heightOf(i);
+          if (first < 0 && next > top) first = i;
+          last = i;
+          at = next;
+        }
+        if (first >= 0) want(first, last);
+      },
+      () => undefined,
+    );
   };
   const measureRef = useRef(measure);
   measureRef.current = measure;
   useEffect(() => port?.subscribe(() => measureRef.current()), [port]);
-  // A new window (or a new run after an edit, back at the top) that doesn't hold what's on screen asks again.
+  // A new window (the one asked for, or a new run after an edit, back at the top), or this surface
+  // coming back in front: check it holds what's on screen.
   useEffect(() => {
-    const seen = reported.current;
-    if (!seen) return;
-    if ((seen.first < start || seen.last >= start + rows.length) && (start > 0 || start + rows.length < count)) dispatch(onVisibleRows, seen);
-  }, [onVisibleRows, start, rows.length, count, dispatch]);
-  const noteHeight = useCallback((index: number, h: number) => {
-    heights.current.set(index, h);
-  }, []);
+    asked.current = null;
+    measureRef.current();
+  }, [start, end, count, front]);
+  const noteHeight = useCallback(
+    (index: number, h: number) => {
+      heights.current.set(index, h);
+      if (unseen.current === null && heights.current.size >= Math.min(LIST_SAMPLE, count)) {
+        let sum = 0;
+        for (const v of heights.current.values()) sum += v;
+        unseen.current = sum / heights.current.size;
+      }
+    },
+    [count],
+  );
   const dividers = Boolean(p.dividers);
-  const end = start + rows.length;
   return (
     <View ref={box} style={{ alignSelf: "stretch" }} onLayout={() => measureRef.current()}>
       {start > 0 ? <View style={{ height: span(0, start) }} /> : null}

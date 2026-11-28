@@ -5,7 +5,8 @@
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, ContinuousEventPriority, DefaultEventPriority, DiscreteEventPriority } from "react-reconciler/constants";
 import { createContext, type ReactNode } from "react";
-import { blob, command, commitCtx, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./bridge";
+import { blob, command, commitCtx, currentGeneration, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./bridge";
+import { TRACE, instrumentReact, traceCommitted, traceCreated, traceSpan } from "./services/trace";
 
 type Handlers = Record<string, (...args: any[]) => void>;
 /** Props set through a ref, outside React. They stay over React's until set again. */
@@ -325,6 +326,7 @@ function dispatchElement(e: ElementEvent) {
   const fn = inst?.handlers[e.e];
   if (!fn) return;
   const discrete = DISCRETE.has(e.e);
+  const traceStart = TRACE ? performance.now() : 0;
   const previous = currentPriority;
   pressKeys = e.e === "press" && e.keys === true;
   currentPriority = discrete ? DiscreteEventPriority : CONTINUOUS.has(e.e) ? ContinuousEventPriority : DefaultEventPriority;
@@ -340,6 +342,7 @@ function dispatchElement(e: ElementEvent) {
   } finally {
     currentPriority = previous;
     pressKeys = false;
+    if (TRACE) traceSpan("event", e.e, traceStart, e.n, inst?.react.id ?? inst?.type);
   }
 }
 
@@ -356,6 +359,8 @@ function release(inst: Instance) {
   instances.delete(inst.id);
   dropSrc(inst);
 }
+
+let commitTrace: { start: number; ops: number; bytes: number } | null = null;
 
 const config: any = {
   rendererPackageName: "stella-rune",
@@ -383,6 +388,7 @@ const config: any = {
       }
     }
     ops.create(inst.id, type);
+    if (TRACE) traceCreated(props.id);
     inst.json = serialize(inst, props);
     ops.props(inst.id, inst.json);
     if (typeof props.id === "string" && inst.handlers.layout) {
@@ -428,11 +434,19 @@ const config: any = {
   getRootHostContext: () => ({}),
   getChildHostContext: (ctx: object) => ctx,
   getPublicInstance: (i: Instance) => i,
-  prepareForCommit: () => null,
+  prepareForCommit: () => {
+    if (TRACE) commitTrace = { start: performance.now(), ops: stats.ops, bytes: stats.bytes };
+    return null;
+  },
   resetAfterCommit: () => {
     stats.renders++;
     joinTask();
     flushFrame(true);
+    if (TRACE && commitTrace) {
+      traceSpan("commit", "commit", commitTrace.start, stats.ops - commitTrace.ops, stats.bytes - commitTrace.bytes);
+      traceCommitted(currentGeneration());
+      commitTrace = null;
+    }
     if (fresh.length && (swapping || gone.size)) queueMicrotask(replayFresh);
     else if (!swapping) { fresh = []; gone.clear(); }
   },
@@ -460,6 +474,8 @@ const config: any = {
   prepareScopeUpdate() {}, getInstanceFromScope: () => null,
   bindToConsole: (methodName: string, args: unknown[]) => (console as any)[methodName].bind(console, ...args),
 };
+
+instrumentReact(config);
 
 // @types/react-reconciler (0.32) lags the 0.34 runtime's sync APIs; type what we use.
 const reconciler = Reconciler(config) as ReturnType<typeof Reconciler> & {

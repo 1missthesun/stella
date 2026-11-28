@@ -350,6 +350,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
       command({ cmd: "scrollTo", target: "chat-scroll", y: Number(q.get("y") ?? 0), spring: Number(q.get("spring") ?? 0) });
       return true;
     },
+    async trace(q) { return (await import("./services/trace")).traceRoute(q); },
     async stats() { return { ...stats, swaps: swapN, liveGenerations: ui.liveGenerations(), rss_mb: process.memoryUsage().rss / 1048576, heap_mb: process.memoryUsage().heapUsed / 1048576 }; },
     async swap(q) {
       const n = Number(q.get("n") ?? 1);

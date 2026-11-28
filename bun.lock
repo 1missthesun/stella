@@ -132,6 +132,7 @@
         "react-reconciler": "0.34.0",
         "remark-gfm": "^4.0.1",
         "remark-parse": "^11.0.0",
+        "scheduler": "^0.28.0",
         "unified": "^11.0.5",
       },
       "devDependencies": {

@@ -46,6 +46,8 @@ export const ops = {
 /** What the next commit answers: which engine event (ack), when the work started (t0), and kind (1 = hot swap). */
 export const commitCtx = { ack: 0, t0: 0, kind: 0 };
 let generation = 0;
+/** The generation of the last sealed commit. */
+export const currentGeneration = () => generation;
 
 let outFd = -1;
 function fdOut(): number {

@@ -1,0 +1,103 @@
+// Host performance trace, on only under STELLA_RUNE_TRACE=1 (scripts/perf.ts sets it): React work per
+// scheduler task, commit phases (ops and bytes sent), engine element events, and the commits that first
+// mount elements whose id matches a watched pattern. Everything stays in memory until the control
+// route `/trace` reads it. Off, nothing is wrapped and every hook is a constant `false` check.
+//
+// Rows are `[kind, name, start epoch ms, duration ms, a, b]`:
+//   task   react.task | react.sync    React render + commit work in one scheduler task / microtask
+//   commit commit                     commit phase; a = ops, b = bytes queued for the engine
+//   event  <element event>            one engine element event, its handlers and sync re-render
+//   mount  <pattern>                  a = the engine commit generation that first carries the element, b = its id
+//   mark   <name>                     a UI mark (`globalThis.__stellaTrace.mark`)
+
+export const TRACE = process.env.STELLA_RUNE_TRACE === "1";
+
+type Row = [kind: string, name: string, at: number, dur: number, a?: number | string, b?: number | string];
+
+const MAX_ROWS = 200_000;
+let rows: Row[] = [];
+const origin = performance.timeOrigin;
+const epoch = (t: number) => origin + t;
+
+const push = (row: Row) => {
+  if (rows.length >= MAX_ROWS) rows = rows.slice(MAX_ROWS / 2);
+  rows.push(row);
+};
+
+export const traceSpan = (kind: string, name: string, start: number, a?: number | string, b?: number | string) => {
+  push([kind, name, epoch(start), performance.now() - start, a, b]);
+};
+
+export const traceMark = (name: string, a?: number | string, b?: number | string) => {
+  push(["mark", name, epoch(performance.now()), 0, a, b]);
+};
+
+/** Ids watched for their first mount; `STELLA_RUNE_TRACE_WATCH` adds comma-separated regex sources. */
+const DEFAULT_WATCH = ["^composer-input:", "^chat-row:", "^settings-", "^viewer", "^docked-viewer", "^display-", "^workspace-"];
+let watch: { name: string; re: RegExp }[] = [];
+const seen = new Set<string>();
+export const setWatch = (sources: string[]) => {
+  watch = sources.filter(Boolean).map((name) => ({ name, re: new RegExp(name) }));
+};
+setWatch([...DEFAULT_WATCH, ...(process.env.STELLA_RUNE_TRACE_WATCH ?? "").split(",")]);
+
+let pendingMounts: { name: string; id: string }[] = [];
+/** A created element's id: queued if it is the first match of a watched pattern since the last reset. */
+export const traceCreated = (id: unknown) => {
+  if (typeof id !== "string") return;
+  for (const w of watch) {
+    if (seen.has(w.name) || !w.re.test(id)) continue;
+    seen.add(w.name);
+    pendingMounts.push({ name: w.name, id });
+  }
+};
+/** At a commit: the queued mounts land in the engine commit `generation`. */
+export const traceCommitted = (generation: number) => {
+  if (!pendingMounts.length) return;
+  const at = epoch(performance.now());
+  for (const m of pendingMounts) push(["mount", m.name, at, 0, generation, m.id]);
+  pendingMounts = [];
+};
+
+/** Wraps a scheduler callback (and the continuations it returns) so each run is one `react.task` span. */
+const timed = <F extends (...args: any[]) => any>(fn: F, name: string): F => {
+  const run = ((...args: any[]) => {
+    const start = performance.now();
+    try {
+      const next = fn(...args);
+      return typeof next === "function" ? timed(next, name) : next;
+    } finally {
+      traceSpan("task", name, start);
+    }
+  }) as F;
+  return run;
+};
+
+/** Before `Reconciler(config)`: times React's scheduler tasks and sync-lane microtasks. */
+export function instrumentReact(config: { scheduleMicrotask: (fn: () => void) => void }) {
+  if (!TRACE) return;
+  // The CJS exports object (mutable, unlike an ESM namespace); the reconciler reads it when `Reconciler(config)` runs.
+  const scheduler = require("scheduler") as { unstable_scheduleCallback: (p: number, cb: (...a: any[]) => any, o?: unknown) => unknown };
+  const schedule = scheduler.unstable_scheduleCallback;
+  if (!(schedule as { traced?: boolean }).traced) {
+    const wrapped = (p: number, cb: (...a: any[]) => any, o?: unknown) => schedule(p, timed(cb, "react.task"), o);
+    (wrapped as { traced?: boolean }).traced = true;
+    scheduler.unstable_scheduleCallback = wrapped;
+  }
+  const micro = config.scheduleMicrotask;
+  config.scheduleMicrotask = (fn) => micro(timed(fn, "react.sync"));
+}
+
+/** `/trace`: the rows since the last reset (`?reset=1` clears them and the watch's seen set; `?watch=a,b` replaces the patterns). */
+export function traceRoute(q: URLSearchParams) {
+  if (!TRACE) return { enabled: false };
+  const out = { enabled: true, rows };
+  if (q.get("watch") !== null) setWatch(q.get("watch")!.split(","));
+  if (q.get("reset") === "1") {
+    rows = [];
+    seen.clear();
+  }
+  return out;
+}
+
+if (TRACE) (globalThis as { __stellaTrace?: unknown }).__stellaTrace = { mark: traceMark };

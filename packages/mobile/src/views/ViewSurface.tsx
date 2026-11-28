@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, Share, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import type { IndexedViewSource } from "@stella/contracts/backend/view-index";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ViewTheme } from "@stella/views/protocol";
@@ -18,6 +18,7 @@ import { closeAppView, closeViewFullScreen, conversationViewId, openViewFullScre
 import { HeaderButton, ViewPreviewBar, ViewUndoButton, ViewVersionList } from "./ViewHistory";
 import { ViewIcon } from "./ViewIcon";
 import { ViewRoot } from "./ViewRenderer";
+import { ViewScrollArea } from "./view-scroll";
 import { mix } from "./view-style";
 
 /** How tall a view's chat card grows before it scrolls. */
@@ -74,15 +75,16 @@ function ViewBody({ session, snapshot, colors, dark, covered, scroll, onArea }: 
   const layout = (e: LayoutChangeEvent) => onArea(e.nativeEvent.layout.width, e.nativeEvent.layout.height);
   return (
     <KeyChords session={session} keys={snapshot.keys} autoFocus={scroll === "fill"} fill={scroll === "fill"}>
-      <ScrollView
+      <ViewScrollArea
         style={scroll === "card" ? { maxHeight: CARD_MAX_H } : { flex: 1 }}
-        contentContainerStyle={{ padding: CARD_PAD, ...(scroll === "fill" ? { flexGrow: 1 } : {}) }}
+        contentContainerStyle={scroll === "fill" ? { flexGrow: 1 } : undefined}
+        contentStyle={{ padding: CARD_PAD, ...(scroll === "fill" ? { flexGrow: 1 } : {}) }}
         nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
         onLayout={layout}
       >
         <ViewRoot tree={snapshot.tree} dispatch={dispatch} colors={colors} dark={dark} modals={!covered} />
-      </ScrollView>
+      </ViewScrollArea>
       {problem ? <ProblemStrip message={problem.message} onRestart={restart} colors={colors} /> : null}
     </KeyChords>
   );

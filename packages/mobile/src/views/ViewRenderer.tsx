@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Modal,
   Platform,
@@ -53,6 +53,7 @@ import { ViewCanvas } from "./ViewCanvas";
 import { ViewChart } from "./ViewChart";
 import { ViewIcon } from "./ViewIcon";
 import { ViewTable } from "./ViewTable";
+import { ViewScrollArea, useViewScrollPort } from "./view-scroll";
 import { boxStyle, familyFor, mix, optionList, paintFor, radiusOf, sizeOf, textOf, variantStyle, type Paint } from "./view-style";
 
 type Dispatch = (handler: number, value?: unknown) => void;
@@ -303,16 +304,16 @@ function ViewScroll({ node }: { node: ViewNode }) {
     );
   }
   return (
-    <ScrollView
+    <ViewScrollArea
       ref={ref}
       style={[outer, { minHeight: 0 }]}
-      contentContainerStyle={inner}
+      contentStyle={inner}
       nestedScrollEnabled
       keyboardShouldPersistTaps="handled"
       onContentSizeChange={p.stickToBottom ? () => ref.current?.scrollToEnd({ animated: false }) : undefined}
     >
       <Kids node={node} />
-    </ScrollView>
+    </ViewScrollArea>
   );
 }
 
@@ -764,9 +765,9 @@ function BottomSheet({ open, onClose, title, children, scroll = true }: { open: 
   const { colors, dark } = useRender();
   const insets = useSafeAreaInsets();
   const body = scroll ? (
-    <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: Math.max(20, insets.bottom + 8), gap: 14 }} keyboardShouldPersistTaps="handled">
+    <ViewScrollArea style={{ flexGrow: 0 }} contentStyle={{ paddingHorizontal: 20, paddingBottom: Math.max(20, insets.bottom + 8), gap: 14 }} keyboardShouldPersistTaps="handled">
       {children}
-    </ScrollView>
+    </ViewScrollArea>
   ) : (
     children
   );
@@ -907,23 +908,131 @@ function ViewDisclosure({ p, onToggle, children }: { p: Record<string, unknown>;
 }
 
 function ViewList({ node }: { node: ViewNode }) {
-  const { colors } = useRender();
+  const visibleHandler = node.h?.onVisibleRows;
+  if (visibleHandler !== undefined) return <WindowedList node={node} onVisibleRows={visibleHandler} />;
   const p = node.p ?? {};
   const rows = (Array.isArray(p.rows) ? p.rows : []) as ViewChild[][];
   const keys = (Array.isArray(p.rowKeys) ? p.rowKeys : []) as (string | number)[];
   const gap = typeof p.gap === "number" ? p.gap : 0;
-  const body = rows.map((row, i) => (
-    <View key={String(keys[i] ?? i)} style={{ paddingBottom: i < rows.length - 1 ? gap : 0 }}>
-      {p.dividers && i > 0 ? <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginBottom: gap }} /> : null}
-      <ViewChildren nodes={row} />
-    </View>
-  ));
+  const body = rows.map((row, i) => <ListRow key={String(keys[i] ?? i)} row={row} index={i} last={i === rows.length - 1} gap={gap} dividers={Boolean(p.dividers)} />);
   const height = sizeOf(p.height);
   if (height === undefined && typeof p.grow !== "number") return <View style={{ alignSelf: "stretch" }}>{body}</View>;
   return (
-    <ScrollView style={{ alignSelf: "stretch", minHeight: 0, ...(height !== undefined ? { height } : {}), ...(typeof p.grow === "number" ? { flexGrow: p.grow } : {}) }} nestedScrollEnabled removeClippedSubviews>
+    <ScrollView style={listScrollStyle(height, p.grow)} nestedScrollEnabled removeClippedSubviews>
       {body}
     </ScrollView>
+  );
+}
+
+const listScrollStyle = (height: number | `${number}%` | undefined, grow: unknown): ViewStyle => ({
+  alignSelf: "stretch",
+  minHeight: 0,
+  ...(height !== undefined ? { height } : {}),
+  ...(typeof grow === "number" ? { flexGrow: grow } : {}),
+});
+
+function ListRow({ row, index, last, gap, dividers, onHeight }: { row: ViewChild[]; index: number; last: boolean; gap: number; dividers: boolean; onHeight?: (index: number, height: number) => void }) {
+  const { colors } = useRender();
+  return (
+    <View style={{ paddingBottom: last ? 0 : gap }} onLayout={onHeight ? (e) => onHeight(index, e.nativeEvent.layout.height) : undefined}>
+      {dividers && index > 0 ? <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginBottom: gap }} /> : null}
+      <ViewChildren nodes={row} />
+    </View>
+  );
+}
+
+/**
+ * A windowed List (VIEW_HOST_FEATURES "listWindows") carries only the rows around what's shown,
+ * from `rowStart` on, of `count`. The rows outside it are one spacer above and one below, as tall
+ * as those rows were when last drawn (the estimate for rows never drawn), so moving the window
+ * doesn't move what's on screen. The rows in the scroller's band go back to the program, which
+ * renders the rows around them.
+ */
+function WindowedList({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: number }) {
+  const p = node.p ?? {};
+  const height = sizeOf(p.height);
+  if (height === undefined && typeof p.grow !== "number") return <WindowedRows node={node} onVisibleRows={onVisibleRows} />;
+  return (
+    <ViewScrollArea style={listScrollStyle(height, p.grow)} nestedScrollEnabled removeClippedSubviews>
+      <WindowedRows node={node} onVisibleRows={onVisibleRows} />
+    </ViewScrollArea>
+  );
+}
+
+function WindowedRows({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: number }) {
+  const { dispatch } = useRender();
+  const port = useViewScrollPort();
+  const p = node.p ?? {};
+  const rows = (Array.isArray(p.rows) ? p.rows : []) as ViewChild[][];
+  const keys = (Array.isArray(p.rowKeys) ? p.rowKeys : []) as (string | number)[];
+  const gap = typeof p.gap === "number" ? p.gap : 0;
+  const estimate = typeof p.estimatedItemHeight === "number" && p.estimatedItemHeight > 0 ? p.estimatedItemHeight : 44;
+  const start = typeof p.rowStart === "number" ? p.rowStart : 0;
+  const count = typeof p.count === "number" ? Math.max(p.count, start + rows.length) : start + rows.length;
+  const box = useRef<View>(null);
+  // Each row's drawn height (gap and divider included) by item index.
+  const heights = useRef(new Map<number, number>());
+  const reported = useRef<{ first: number; last: number } | null>(null);
+  const heightOf = (i: number) => heights.current.get(i) ?? (i < count - 1 ? estimate + gap : estimate);
+  const span = (from: number, to: number) => {
+    let h = 0;
+    for (let i = from; i < to; i++) h += heightOf(i);
+    return h;
+  };
+  const report = (visible: { first: number; last: number }) => {
+    reported.current = visible;
+    dispatch(onVisibleRows, visible);
+  };
+  // The rows in the band the scroller shows, found by walking the rows' heights down the list.
+  const showAll = () => {
+    if (count > 0 && reported.current?.last !== count - 1) report({ first: 0, last: count - 1 });
+  };
+  const measure = () => {
+    const content = port?.content.current;
+    // Outside every scroller (or somewhere it can't be measured from), the whole list counts as shown.
+    if (!port || !content || !box.current) return showAll();
+    box.current.measureLayout(content, (_x, y, _w, h) => {
+      const band = port.band();
+      const top = Math.max(0, band.top - y);
+      const bottom = Math.min(h, band.top + band.height - y);
+      if (bottom <= top || count === 0) return;
+      let at = 0;
+      let first = -1;
+      let last = -1;
+      for (let i = 0; i < count && at < bottom; i++) {
+        const end = at + heightOf(i);
+        if (first < 0 && end > top) first = i;
+        last = i;
+        at = end;
+      }
+      if (first < 0) return;
+      const seen = reported.current;
+      if (seen && seen.first === first && seen.last === last) return;
+      report({ first, last });
+    }, showAll);
+  };
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
+  useEffect(() => port?.subscribe(() => measureRef.current()), [port]);
+  // A new window (or a new run after an edit, back at the top) that doesn't hold what's on screen asks again.
+  useEffect(() => {
+    const seen = reported.current;
+    if (!seen) return;
+    if ((seen.first < start || seen.last >= start + rows.length) && (start > 0 || start + rows.length < count)) dispatch(onVisibleRows, seen);
+  }, [onVisibleRows, start, rows.length, count, dispatch]);
+  const noteHeight = useCallback((index: number, h: number) => {
+    heights.current.set(index, h);
+  }, []);
+  const dividers = Boolean(p.dividers);
+  const end = start + rows.length;
+  return (
+    <View ref={box} style={{ alignSelf: "stretch" }} onLayout={() => measureRef.current()}>
+      {start > 0 ? <View style={{ height: span(0, start) }} /> : null}
+      {rows.map((row, r) => (
+        <ListRow key={`k${String(keys[r] ?? start + r)}`} row={row} index={start + r} last={start + r === count - 1} gap={gap} dividers={dividers} onHeight={noteHeight} />
+      ))}
+      {end < count ? <View style={{ height: span(end, count) }} /> : null}
+    </View>
   );
 }
 

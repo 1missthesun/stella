@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppState } from "react-native";
 import { ViewSession, type ViewSnapshot, type ViewStorage } from "@stella/views/session";
-import type { ViewTheme } from "@stella/views/protocol";
+import { VIEW_HOST_FEATURES, type ViewTheme } from "@stella/views/protocol";
 import { viewFileName, viewIdentityFromPath, viewKey, viewLiveKey } from "@stella/views/paths";
 import { ViewHistory, previewStorage, restoreCardArgs, restoredVersion, viewPreviewKey, viewVersionId, type ViewVersion } from "@stella/views/history";
 import { ViewStorageSync, backendViewStorageRemote, normalizeViewStorageRecord, syncedViewId, viewSlugFromPath, type ViewStorageDisk } from "@stella/views/storage-sync";
@@ -306,6 +306,8 @@ class Entry {
       vm: nativeViewVm,
       storage: this.storage,
       capabilities: viewCapabilities,
+      // ViewRenderer windows Lists: it draws the rows around what's on screen and says where that is.
+      features: [...VIEW_HOST_FEATURES],
       theme,
       data: ref.data ?? null,
       requestFrame,

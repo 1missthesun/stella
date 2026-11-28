@@ -15,7 +15,7 @@ import { useChatMessages } from "@/context/use-chat-messages";
 import { Composer } from "@/app/chat/Composer";
 import { buildInlineWorkingIndicatorProps } from "@/features/chat/working-indicator-state";
 import { useReadAloud } from "@/features/voice/services/read-aloud/use-read-aloud";
-import type { ChatColumnProps } from "@/features/chat/chat-column-types";
+import { canSubmitDraft, type ChatColumnProps, type ComposerSubmittable } from "@/features/chat/chat-column-types";
 import { useOverdueStop } from "@/features/chat/hooks/use-overdue-stop";
 import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply-peek";
 import { useDeferredChatMessages } from "@/features/chat/hooks/use-deferred-chat-messages";
@@ -53,11 +53,11 @@ const SCROLL_BUTTON_SIZE = 32;
 const SCROLL_BUTTON_BOTTOM = 28;
 const SCROLLBAR_W = 10;
 
-type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message"> & { messageStore: ComposerMessageStore };
+type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message" | "canSubmit"> & { messageStore: ComposerMessageStore; submittable: ComposerSubmittable };
 
-const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, ...props }: StoreBackedComposerProps) {
+const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, submittable, ...props }: StoreBackedComposerProps) {
   const message = useComposerMessage(messageStore);
-  return <Composer {...props} message={message} />;
+  return <Composer {...props} message={message} canSubmit={canSubmitDraft(submittable, message)} />;
 });
 
 const AboveComposerCards = memo(function AboveComposerCards({ conversationId, onLayout }: { conversationId: string | null; onLayout: (r: Layout) => void }) {
@@ -274,7 +274,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
         selectedText={composer.selectedText}
         setSelectedText={composer.setSelectedText}
         isStreaming={conversation.streaming.isStreaming}
-        canSubmit={composer.canSubmit}
+        submittable={composer.submittable}
         focusRequestId={composer.focusRequestId}
         conversationId={conversationId}
         onSend={composer.onSend}

@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { deriveComposerState } from "@/features/chat/composer-context";
+import { canSubmitDraft } from "@/features/chat/chat-column-types";
 import { conversationTabs } from "@/features/chat/services/conversation-tabs-store";
 import { useConversationActivity } from "@/features/chat/hooks/use-conversation-activity";
 import { newestSequence, placeInConversation } from "@/features/chat/lib/message-order";
@@ -96,7 +97,6 @@ const useOwnDeviceId = (enabled: boolean) => {
   }, [enabled]);
   return enabled ? deviceId : null;
 };
-const hasNonWhitespaceText = (text: string) => text.trim().length > 0;
 export function useFullShellChat({
   activeConversationId,
   isOnChatRoute,
@@ -113,10 +113,6 @@ export function useFullShellChat({
   } = useCloudConversationSession();
   const { store: composerMessageStore, setMessage } =
     useComposerMessageStore();
-  const hasComposerText = useComposerMessageSelector(
-    composerMessageStore,
-    hasNonWhitespaceText,
-  );
   const [composerFocusRequestId, setComposerFocusRequestId] = useState(0);
   const { chatContext, setChatContext, selectedText, setSelectedText } =
     useCapturedChatContext();
@@ -675,13 +671,22 @@ export function useFullShellChat({
     setSelectedText,
   ]);
   const hasUnsentAttachments = useHasUnsentBrowserAttachments();
-  const { canSubmit } = deriveComposerState({
-    hasMessage: hasComposerText || hasUnsentAttachments,
-    chatContext,
-    selectedText,
-    conversationId: activeConversationId,
-    requireConversationId: true,
-  });
+  // The draft's text is left to the composer (it follows the draft anyway): following it here
+  // would re-render the whole chat on the first character and on clearing the draft.
+  const submitWith = (hasMessage: boolean) =>
+    deriveComposerState({
+      hasMessage,
+      chatContext,
+      selectedText,
+      conversationId: activeConversationId,
+      requireConversationId: true,
+    }).canSubmit;
+  const canSubmitWithText = submitWith(true);
+  const canSubmitWithoutText = submitWith(hasUnsentAttachments);
+  const submittable = useMemo(
+    () => ({ withText: canSubmitWithText, withoutText: canSubmitWithoutText }),
+    [canSubmitWithText, canSubmitWithoutText],
+  );
   const autoSendDraftReady = useComposerMessageSelector(
     composerMessageStore,
     (text) =>
@@ -690,13 +695,14 @@ export function useFullShellChat({
   );
   useEffect(() => {
     const text = pendingAutoSendTextRef.current;
-    if (!text || !canSubmit || isStreaming) return;
+    if (!text || isStreaming) return;
     if (composerMessageStore.getSnapshot() !== text) return;
+    if (!canSubmitDraft(submittable, text)) return;
     pendingAutoSendTextRef.current = null;
     void handleSend();
   }, [
     autoSendDraftReady,
-    canSubmit,
+    submittable,
     handleSend,
     isStreaming,
     composerMessageStore,
@@ -779,7 +785,7 @@ export function useFullShellChat({
       setChatContext,
       selectedText,
       setSelectedText,
-      canSubmit,
+      submittable,
       focusRequestId: composerFocusRequestId,
       requestFocus: () => setComposerFocusRequestId((id) => id + 1),
       onSend: handleSend,
@@ -792,7 +798,7 @@ export function useFullShellChat({
       setChatContext,
       selectedText,
       setSelectedText,
-      canSubmit,
+      submittable,
       composerFocusRequestId,
       handleSend,
       cancelCurrentStream,

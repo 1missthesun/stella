@@ -51,6 +51,11 @@ export type ChatColumnConversation = {
   };
 };
 
+export type ComposerSubmittable = { withText: boolean; withoutText: boolean };
+
+export const canSubmitDraft = (submittable: ComposerSubmittable, message: string): boolean =>
+  message.trim().length > 0 ? submittable.withText : submittable.withoutText;
+
 export type ChatColumnComposer = {
   messageStore: ComposerMessageStore;
   setMessage: Dispatch<SetStateAction<string>>;
@@ -58,7 +63,10 @@ export type ChatColumnComposer = {
   setChatContext: Dispatch<SetStateAction<ChatContext | null>>;
   selectedText: string | null;
   setSelectedText: Dispatch<SetStateAction<string | null>>;
-  canSubmit: boolean;
+  /** Whether a send goes through with text in the draft, and with none (an attachment or context
+   * alone). The composer, which follows the draft, picks one, so typing doesn't re-render the
+   * column's owner. */
+  submittable: ComposerSubmittable;
   focusRequestId?: number;
   requestFocus?: () => void;
   onSend: () => void;

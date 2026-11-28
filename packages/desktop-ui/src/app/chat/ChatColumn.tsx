@@ -23,7 +23,7 @@ import { Composer } from "./Composer";
 import { buildInlineWorkingIndicatorProps } from "@/features/chat/working-indicator-state";
 import { useFileDrop } from "@/features/chat/hooks/use-file-drop";
 import { useReadAloud } from "@/features/voice/services/read-aloud/use-read-aloud";
-import type { ChatColumnProps } from "@/features/chat/chat-column-types";
+import { canSubmitDraft, type ChatColumnProps, type ComposerSubmittable } from "@/features/chat/chat-column-types";
 import { useOverdueStop } from "@/features/chat/hooks/use-overdue-stop";
 import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply-peek";
 import { useDeferredChatMessages } from "@/features/chat/hooks/use-deferred-chat-messages";
@@ -49,15 +49,22 @@ const FULL_CHAT_CONTENT_STYLE: LegendContentStyle = {
 
 type StoreBackedComposerProps = Omit<
   ComponentProps<typeof Composer>,
-  "message"
-> & { messageStore: ComposerMessageStore };
+  "message" | "canSubmit"
+> & { messageStore: ComposerMessageStore; submittable: ComposerSubmittable };
 
 const StoreBackedComposer = memo(function StoreBackedComposer({
   messageStore,
+  submittable,
   ...props
 }: StoreBackedComposerProps) {
   const message = useComposerMessage(messageStore);
-  return <Composer {...props} message={message} />;
+  return (
+    <Composer
+      {...props}
+      message={message}
+      canSubmit={canSubmitDraft(submittable, message)}
+    />
+  );
 });
 
 const AboveComposerCards = memo(function AboveComposerCards({
@@ -221,7 +228,7 @@ export const ChatColumn = memo(function ChatColumn({
         selectedText={composer.selectedText}
         setSelectedText={composer.setSelectedText}
         isStreaming={conversation.streaming.isStreaming}
-        canSubmit={composer.canSubmit}
+        submittable={composer.submittable}
         focusRequestId={composer.focusRequestId}
         conversationId={conversationId}
         onSend={composer.onSend}

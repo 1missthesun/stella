@@ -267,7 +267,8 @@ async function start() {
       if (!alive(xvfb.pid!)) throw new Error(`Xvfb could not start on ${display}; see ${path.join(RUN_DIR, "host.log")}.`);
       Object.assign(env, {
         DISPLAY: display,
-        VK_ICD_FILENAMES: "/usr/share/vulkan/icd.d/lvp_icd.json",
+        // Software Vulkan (lavapipe) unless the caller names a driver (e.g. NVIDIA's ICD, to measure real GPU memory).
+        VK_ICD_FILENAMES: process.env.STELLA_RUNE_VK_ICD || "/usr/share/vulkan/icd.d/lvp_icd.json",
         STELLA_RUNE_SCREEN_W: String(sw),
         STELLA_RUNE_SCREEN_H: String(sh),
       });

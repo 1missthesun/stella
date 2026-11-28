@@ -657,6 +657,7 @@ pub struct Props {
     pub hover_group: bool,
     pub press_scale: Option<f32>,
     pub press_motion: Option<PressMotionP>,
+    pub hold_after: Option<f32>,
     pub focus_ring: Option<FocusRingP>,
     pub focus_fill: Option<C>,
     pub focus_border: Option<C>,

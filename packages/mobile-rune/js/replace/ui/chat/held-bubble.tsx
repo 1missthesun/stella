@@ -1,6 +1,6 @@
 // The phone's stand-in for desktop-rune/ui/chat/held-bubble.tsx: packages/mobile's press and hold
 // on a message (MessageRow's MessageLongPress). Held 180 ms, the bubble sinks to 0.96 over the
-// next 240 ms; the engine's long press then opens the menu over it with a medium tap.
+// next 240 ms; the long press (420 ms, its minDuration) then opens the menu over it with a medium tap.
 import { useState, type ReactNode } from "react";
 import type { BoxProps } from "rune-jsx/props";
 import { rune } from "../../../../../desktop-rune/ui/chat/engine";
@@ -13,6 +13,7 @@ const PRESS_MOTION = {
   down: { delay: 0.18, dur: 0.24, ease: [0.25, 0.46, 0.45, 0.94] as [number, number, number, number] },
   up: { stiffness: 420, damping: 30 },
 };
+const MESSAGE_HOLD_SECS = 0.42;
 const NOTHING = () => {};
 
 type Rect4 = [number, number, number, number];
@@ -36,7 +37,7 @@ export function HeldBubble({ message, bubble, children }: { message: HeldMessage
   };
   return (
     <>
-      <col id={id} {...bubble} opacity={rect ? 0 : 1} pressScale={MESSAGE_PRESS_SCALE} pressMotion={PRESS_MOTION} onPress={NOTHING} onContextMenu={open}>
+      <col id={id} {...bubble} opacity={rect ? 0 : 1} pressScale={MESSAGE_PRESS_SCALE} pressMotion={PRESS_MOTION} holdAfter={MESSAGE_HOLD_SECS} onPress={NOTHING} onContextMenu={open}>
         {children(false)}
       </col>
       {rect ? (

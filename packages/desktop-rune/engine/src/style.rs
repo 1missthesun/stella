@@ -286,6 +286,9 @@ pub fn states(mut e: El, p: &Props) -> El {
     if let Some(m) = p.press_motion {
         e = e.press_motion(curve(m.down), curve(m.up));
     }
+    if let Some(s) = p.hold_after {
+        e = crate::windows::touch_hold_after(e, s);
+    }
     if let Some(f) = p.focus_ring {
         e = e.focus_ring(f.width, f.offset, f.color.0);
         if let Some(r) = f.radius {

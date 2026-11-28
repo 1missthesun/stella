@@ -151,6 +151,8 @@ export type BoxProps = {
   pressScale?: number;
   /** The curves `pressScale` sinks on (`down`) and comes back on (`up`): a tween when `ease` is given, a stiffness/damping spring when `stiffness` is, else a `dur`/`bounce` spring; `delay` in seconds. */
   pressMotion?: { down: PressCurve; up: PressCurve };
+  /** Seconds a finger held still on this element (or a descendant) takes to become a long press (`onContextMenu`); the platform's 0.5 s otherwise. Phone only. */
+  holdAfter?: number;
   focusRing?: { width?: number; offset?: number; color: Color; radius?: number };
   focusFill?: Color; focusBorder?: Color;
   disabled?: boolean;

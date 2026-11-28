@@ -1,6 +1,6 @@
 import { useChatStorageMode, selectPrivateConversation } from "@/features/chat/services/chat-storage-preference";
 import { Outlet, useMatchRoute, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChatRuntimeProvider } from "@/context/chat-runtime";
 import { ChatMessageAlerts } from "@/features/chat-alerts/ChatMessageAlerts";
 import { FirstReplyCounter } from "@/features/anonymous-counts/FirstReplyCounter";
@@ -19,7 +19,8 @@ import { retireCloudConversationClientAuthority } from "@/features/cloud/convers
 import { cloudAttachmentsStore } from "@/features/cloud/cloud-composer-store";
 import { retireCloudExecutionClientAuthority } from "@/features/cloud/cloud-execution-store";
 import type { WorkspaceStageHandle } from "@/shell/workspace-stage/WorkspaceStage";
-import { fileViewer } from "@/features/workspace-display/file-viewer-store";
+import { fileViewer, useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
+import { useTabStageVisible } from "@/features/workspace-display/tab-stage-visible";
 import { CHAT_DISPLAY_TAB_ID, ensureChatDisplayTab, openChatDisplayTab } from "@/shell/display/default-tabs";
 import { STELLA_COMPOSE_TEXT_EVENT, type StellaComposeTextDetail } from "@/shared/lib/stella-orb-chat";
 import { useRestrictedStellaModelReset } from "@/global/settings/hooks/use-restricted-stella-model-reset";
@@ -44,6 +45,7 @@ import { CloudStartupFailure } from "../../shell/CloudStartupFailure";
 import { SHELL_TOPBAR_HEIGHT } from "../../shell/metrics";
 import { mounted, Nothing } from "../mount";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
+import { CoveredSurface } from "../../kit";
 
 const glob = <T,>(modules: Record<string, Record<string, unknown>>, name: string) => mounted<T>(modules, name, Nothing as never);
 const ChatColumn = mounted<ChatColumnProps>(import.meta.glob("../../chat/ChatColumn.tsx", { eager: true }), "ChatColumn", Nothing);
@@ -409,6 +411,28 @@ export function RootLayout() {
   );
 }
 
+/** How long a cover's entrance runs (the viewer's expand, the stage's fade) before what it covers counts as hidden. */
+const COVER_SETTLE_MS = 320;
+
+/** The chat column is out of sight while another route shows, a stage tab covers it or the viewer is expanded
+ *  over it; its live content (View cards) then pauses. It counts as covered once the cover has finished
+ *  arriving, and as shown again the moment the cover starts to leave, so nothing freezes in view. */
+function ChatCover({ isOnChatRoute, children }: { isOnChatRoute: boolean; children: ReactNode }) {
+  const viewerExpanded = useFileViewerStageOpen();
+  const stageShown = useTabStageVisible();
+  const hidden = !isOnChatRoute || viewerExpanded || stageShown;
+  const [covered, setCovered] = useState(hidden);
+  useEffect(() => {
+    if (!hidden) {
+      setCovered(false);
+      return;
+    }
+    const timer = setTimeout(() => setCovered(true), COVER_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [hidden]);
+  return <CoveredSurface covered={covered && hidden}>{children}</CoveredSurface>;
+}
+
 /** desktop-ui's `RootChrome`: the chat surface and route outlet under the top bar, the stage, and the shell's dialogs. */
 function RootChrome({ conversationId }: { conversationId: string | null }) {
   useRestrictedStellaModelReset();
@@ -561,12 +585,14 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
       <col id="content-area" grow={1} minW={0} h="full" onLayout={onShellLayout}>
         <box absolute={{ left: 0, top: 0, right: 0 }} h={SHELL_TOPBAR_HEIGHT} windowDrag />
         <col id="persistent-chat-surface" absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0, bottom: 0 }} hidden={!isOnChatRoute}>
-          <ChatColumn
-            conversation={chat.conversation}
-            composer={chat.composer}
-            scroll={chat.scroll}
-            conversationId={conversationId}
-          />
+          <ChatCover isOnChatRoute={isOnChatRoute}>
+            <ChatColumn
+              conversation={chat.conversation}
+              composer={chat.composer}
+              scroll={chat.scroll}
+              conversationId={conversationId}
+            />
+          </ChatCover>
         </col>
         <col id="route-outlet-surface" absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0, bottom: 0 }} hidden={isOnChatRoute}>
           {isOnChatRoute ? null : <Outlet />}

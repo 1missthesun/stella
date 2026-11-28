@@ -133,6 +133,19 @@ export function RetainedSurface({ id, active, children, grow, layered }: { id?: 
   );
 }
 
+const Covered = createContext(false);
+
+/** Whether something opaque (the expanded viewer, the tab stage) sits over this surface: it is laid out and
+ *  drawn underneath, but nobody sees it, so live content (a View's animation frames) can wait. */
+export const useSurfaceCovered = () => useContext(Covered);
+
+/** Marks its content as covered while `covered`, on top of any cover around it. Unlike `RetainedSurface`
+ *  it changes nothing on screen: the content stays drawn, so the cover can animate away over it. */
+export function CoveredSurface({ covered, children }: { covered: boolean; children: ReactNode }) {
+  const outer = useSurfaceCovered();
+  return <Covered.Provider value={outer || covered}>{children}</Covered.Provider>;
+}
+
 /** Stella's star mark: the small cut at 20pt and under, the full one with its core light above. */
 export function StellaMark({ id, size = 16, label }: { id?: string; size?: number; label?: string }) {
   return <Icon id={id} icon={size <= 20 ? Icons.mark.stellaSmall : Icons.mark.stella} size={size} title={label} />;

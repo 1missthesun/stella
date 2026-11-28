@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { viewPreviewKey } from "@stella/views/history";
 import type { ViewRelease, ViewSnapshot } from "@stella/views/session";
 import { useT } from "@/shared/i18n";
-import { IconButton, Icons, showToast, useRetainedSurfaceActive } from "../kit";
+import { IconButton, Icons, showToast, useRetainedSurfaceActive, useSurfaceCovered } from "../kit";
 import { font, fontSize, look, mix, radius, useTokens } from "../theme";
 import { PreviewProblem } from "../shell/display/preview-states";
 import { ViewHistoryButton, ViewPreviewBar, ViewUndoButton, useViewHistory } from "./ViewHistory";
@@ -46,10 +46,10 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
   // Input, size and theme go to the run on screen: the previewed version's while there is one.
   const target = preview ? viewPreviewKey(filePath, preview.id) : filePath;
 
-  // A surface out of sight (a tab behind another, a hidden section) tells the host, so the view's
-  // animation frames wait until it is back on screen.
+  // A surface out of sight (a tab behind another, a hidden section, a chat card under the expanded
+  // viewer) tells the host, so the view's animation frames wait until it is back on screen.
   // While an older version is previewed, it is on screen instead of the live run.
-  const shown = useRetainedSurfaceActive();
+  const shown = useRetainedSurfaceActive() && !useSurfaceCovered();
   const liveShown = shown && !preview;
   const shownRef = useRef({ live: liveShown, preview: shown });
   shownRef.current = { live: liveShown, preview: shown };

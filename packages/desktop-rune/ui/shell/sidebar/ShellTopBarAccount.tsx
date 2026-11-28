@@ -49,7 +49,7 @@ export const ShellTopBarAccount = ({ onSignIn }: { onSignIn?: () => void }) => {
   const t = useT();
   const tk = useTokens();
   const { user: accountUser, hasConnectedAccount } = useCurrentUser();
-  const { user: sessionUser } = useAuthSessionState();
+  const { user: sessionUser, isLoading: sessionIsLoading } = useAuthSessionState();
   const maxW = useViewport((w) => Math.min(240, w * 0.32));
   const { nickname } = useNickname();
   const sessionPaused = useAuthBootstrapState().status === "reauth_required";
@@ -58,6 +58,9 @@ export const ShellTopBarAccount = ({ onSignIn }: { onSignIn?: () => void }) => {
   const pendingSignOutRef = useRef(false);
   const { destinations, connectHint, applyPendingPopover, popovers } = useSettingsMenu("shell-topbar-account");
   const user = { email: accountUser?.email ?? sessionUser?.email ?? undefined, name: accountUser?.name ?? sessionUser?.name ?? undefined };
+
+  // Until the stored session is read back, neither: a signed-in reload would flash "Sign in".
+  if (!hasConnectedAccount && sessionIsLoading) return null;
 
   if (!hasConnectedAccount) {
     return (

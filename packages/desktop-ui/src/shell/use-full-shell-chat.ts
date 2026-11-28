@@ -492,9 +492,14 @@ export function useFullShellChat({
   const isLoadingNewerMessages = isPrivateChat
     ? localMessageFeed.isLoadingNewer
     : false;
-  const isInitialLoadingMessages = isPrivateChat
-    ? localMessageFeed.isInitialLoading
-    : cloudChat.isInitialLoading;
+  // No conversation yet: the shell is still finding the one to open (the session, the account's
+  // main conversation, the chat picked locally). That is loading too, not an empty chat, so a
+  // reload never flashes "Start a conversation" before the history arrives.
+  const isInitialLoadingMessages =
+    activeConversationId === null ||
+    (isPrivateChat
+      ? localMessageFeed.isInitialLoading
+      : cloudChat.isInitialLoading);
   const loadOlderMessages = isPrivateChat
     ? localMessageFeed.loadOlder
     : cloudChat.conversation.loadOlder;

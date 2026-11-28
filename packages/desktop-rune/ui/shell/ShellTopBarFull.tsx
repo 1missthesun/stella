@@ -27,7 +27,7 @@ function columns(width: number, rightContent: number) {
 
 /** The right column's controls; memoized so a live window resize lays them out without rendering them. */
 const TopBarControls = memo(function TopBarControls({ isWin, onSignIn, onContent }: { isWin: boolean; onSignIn?: () => void; onContent: Dispatch<SetStateAction<number>> }) {
-  const { hasConnectedAccount } = useAuthSessionState();
+  const { hasConnectedAccount, isLoading: sessionIsLoading } = useAuthSessionState();
   const pad = isWin ? 0 : 12;
   return (
     <row gap={4} align="center" h="full" onSize={(r) => onContent((w) => (Math.abs(w - (r.w + pad)) < 0.5 ? w : r.w + pad))}>
@@ -36,7 +36,8 @@ const TopBarControls = memo(function TopBarControls({ isWin, onSignIn, onContent
       <NotificationBell />
       <GlobalModelsControl placement="topbar" />
       <ShellTopBarAccount onSignIn={onSignIn} />
-      {!hasConnectedAccount ? <SettingsMenuButton /> : null}
+      {/* The signed-out settings button waits for the stored session too (ShellTopBarAccount). */}
+      {!hasConnectedAccount && !sessionIsLoading ? <SettingsMenuButton /> : null}
       {isWin ? <WindowControls useWindowsIcons /> : null}
     </row>
   );

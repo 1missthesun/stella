@@ -165,10 +165,19 @@ function usePauseWhenHidden(id: string) {
   }, [active, id]);
 }
 
+/** Why the engine couldn't play `url`, kept until the clip changes. */
+function usePlaybackFailure(url: string | null) {
+  const [failed, setFailed] = useState<{ url: string | null; message: string } | null>(null);
+  const onError = useCallback((message: string) => setFailed({ url, message }), [url]);
+  return [failed?.url === url ? failed.message : null, onError] as const;
+}
+
 function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) {
   const t = useT();
   const tk = useTokens();
-  const { url, failure } = useMediaStream(filePath, "video");
+  const { url, failure: loadFailure } = useMediaStream(filePath, "video");
+  const [playFailure, onError] = usePlaybackFailure(url);
+  const failure = loadFailure ?? playFailure;
   const id = `media-video-${filePath}`;
   usePauseWhenHidden(id);
   const remote = url && !url.startsWith("stella-media:") ? url : null;
@@ -183,6 +192,7 @@ function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) 
           src={remote ?? filePath}
           onFullSize={() => fileViewer.expand()}
           onMore={saveAs ? () => void saveAs(filePath, filenameOf(filePath)) : undefined}
+          onError={onError}
         />
       )}
       {!viewer ? (
@@ -200,7 +210,9 @@ function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) 
 function AudioView({ filePath, viewer }: { filePath: string; viewer: boolean }) {
   const t = useT();
   const tk = useTokens();
-  const { url, failure } = useMediaStream(filePath, "audio file");
+  const { url, failure: loadFailure } = useMediaStream(filePath, "audio file");
+  const [playFailure, onError] = usePlaybackFailure(url);
+  const failure = loadFailure ?? playFailure;
   const id = `media-audio-${filePath}`;
   usePauseWhenHidden(id);
   const remote = url && !url.startsWith("stella-media:") ? url : null;
@@ -210,7 +222,7 @@ function AudioView({ filePath, viewer }: { filePath: string; viewer: boolean }) 
         {failure ? (
           <EmptyState motif="unavailable" size="compact" title={t("shell.display.media.audioUnavailable")} body={failure} />
         ) : url ? (
-          <AudioPlayer key={url} id={id} src={remote ?? filePath} />
+          <AudioPlayer key={url} id={id} src={remote ?? filePath} onError={onError} />
         ) : null}
         <text {...look(12, 400)} color={tk.c.textWeak} textAlign="center" truncate>
           {filenameOf(filePath)}

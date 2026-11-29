@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { RUNE_INSTALL_FILTER } from "../packages/desktop/scripts/lib/install-set.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, fallback = "") => {
@@ -114,7 +115,10 @@ try {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.cpSync(path.join(tree, relative), to, { verbatimSymlinks: true });
   }
-  log(`installed packages in ${run(process.execPath, ["install", "--frozen-lockfile", "--ignore-scripts"], app, { STELLA_SKIP_DESKTOP_POSTINSTALL: "1" })}s`);
+  // The Rune install set (packages/desktop/scripts/lib/install-set.mjs): every boot bundle builds
+  // from what a Rune install has, nothing Electron's renderer or main process alone uses.
+  const installArgs = ["install", "--frozen-lockfile", "--ignore-scripts", ...RUNE_INSTALL_FILTER];
+  log(`installed packages in ${run(process.execPath, installArgs, app, { STELLA_SKIP_DESKTOP_POSTINSTALL: "1" })}s`);
   // Output folders made before any build.
   for (const dir of ["host", "ui"]) fs.mkdirSync(path.join(app, "packages", "desktop-rune", ".cache", dir), { recursive: true });
   fs.mkdirSync(path.join(app, "packages", "desktop", "dist-electron", "runtime-bytecode"), { recursive: true });

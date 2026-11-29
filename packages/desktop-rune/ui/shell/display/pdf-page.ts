@@ -1,4 +1,3 @@
-import { dirname } from "node:path";
 import type { Shadow, Tokens } from "../../theme/tokens";
 
 export const PDF_SCHEME = "stella-pdf";
@@ -8,10 +7,12 @@ const PAGE_RAIL_THUMB_WIDTH = 76;
 /** WebView2 serves a custom scheme as `http://<scheme>.localhost`; WKWebView and WebKitGTK as `<scheme>://localhost`. */
 export const pdfViewerUrl = (path: string) => (process.platform === "win32" ? `http://${PDF_SCHEME}.localhost/${path}` : `${PDF_SCHEME}://localhost/${path}`);
 
-const reactPdf = Bun.resolveSync("react-pdf", import.meta.dir);
-/** The system WebViews (WebKit, WebView2) lag Chromium's newest built-ins, which pdf.js's modern build expects. */
-const PDFJS = Bun.resolveSync("pdfjs-dist/legacy/build/pdf.min.mjs", dirname(reactPdf));
-const PDFJS_WORKER = Bun.resolveSync("pdfjs-dist/legacy/build/pdf.worker.min.mjs", dirname(reactPdf));
+/**
+ * The system WebViews (WebKit, WebView2) lag Chromium's newest built-ins, which pdf.js's modern build expects.
+ * desktop-rune declares the pdfjs-dist react-pdf pins, so Electron's react-pdf and this page show PDFs the same way.
+ */
+const PDFJS = Bun.resolveSync("pdfjs-dist/legacy/build/pdf.min.mjs", import.meta.dir);
+const PDFJS_WORKER = Bun.resolveSync("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.dir);
 
 const cssShadow = (shadows: Shadow[]) => shadows.map((s) => `${s.inset ? "inset " : ""}${s.x}px ${s.y}px ${s.blur}px ${s.spread ?? 0}px ${s.color}`).join(", ");
 

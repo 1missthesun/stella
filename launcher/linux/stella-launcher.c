@@ -2591,7 +2591,9 @@ static char *prepare_with(int rune, int quiet) {
     char *head = NULL, *result = NULL;
     free(lock);
     if (!lock_hash) goto out;
-    if (!S.bun_lock_hash || strcmp(S.bun_lock_hash, lock_hash) != 0 || !file_exists(electron_pkg)) {
+    /* Rune installs leave Electron out (install-deps.mjs), so only Electron's
+     * own runs reinstall for a missing Electron package: switching back to it. */
+    if (!S.bun_lock_hash || strcmp(S.bun_lock_hash, lock_hash) != 0 || (!rune && !file_exists(electron_pkg))) {
         StrList env = base_environment();
         /* install-deps.mjs (newer app sources) starts bun's cache from a
          * per-platform seed and fetches Electron and the prepare-install

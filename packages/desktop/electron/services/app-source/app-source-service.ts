@@ -4,6 +4,7 @@ import { promises as fs } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import { app } from "electron";
+import { installSetArgs } from "../../../scripts/lib/install-set.mjs";
 import {
   BackendClient,
   BackendRequestError,
@@ -1271,7 +1272,10 @@ export class AppSourceService {
     if (!(await fs.stat(script).catch(() => null))) return;
     const startedAt = Date.now();
     try {
-      const result = await run(process.execPath, [script, cwd], {
+      // Under Rune it also removes what Electron left: its packages, its binary and the
+      // renderer's caches, including this one in userData (source/renderer-protocol.ts).
+      const rendererCache = path.join(app.getPath("userData"), "Renderer Source Cache");
+      const result = await run(process.execPath, [script, cwd, "--renderer-cache", rendererCache], {
         cwd,
         env: { ELECTRON_RUN_AS_NODE: "1" },
         timeoutMs: 10 * 60_000,
@@ -1290,7 +1294,7 @@ export class AppSourceService {
 
   private async install(cwd: string) {
     const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
-    const result = await run(bun, ["install"], {
+    const result = await run(bun, ["install", ...installSetArgs(cwd)], {
       cwd,
       env: this.options.launcherPreparesOnRelaunch
         ? { STELLA_SKIP_BROWSER_HYDRATE: "1", STELLA_SKIP_OFFICE_HYDRATE: "1" }

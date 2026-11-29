@@ -18,7 +18,9 @@ enum Prepare {
         let app = paths.app
         let lockHash = try sha256File(app.appendingPathComponent("bun.lock"))
         let electronPackage = app.appendingPathComponent("node_modules/electron/package.json")
-        if state.current.bunLockHash != lockHash || !FileManager.default.fileExists(atPath: electronPackage.path) {
+        // Rune installs leave Electron out (install-deps.mjs), so only Electron's
+        // own runs reinstall for a missing Electron package: switching back to it.
+        if state.current.bunLockHash != lockHash || (!rune && !FileManager.default.fileExists(atPath: electronPackage.path)) {
             progress("Installing Stella's dependencies…")
             // install-deps.mjs (newer app sources) starts bun's cache from a
             // per-platform seed and runs prepare-install alongside; older

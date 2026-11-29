@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Aplikacje w chmurze",
       "removeView": "Usuń z aplikacji",
       "viewOpenFailed": "Nie udało się otworzyć tego widoku.",
-      "viewRemoveFailed": "Nie udało się usunąć tego widoku."
+      "viewRemoveFailed": "Nie udało się usunąć tego widoku.",
+      "tabApps": "Aplikacje",
+      "addToApps": "Dodaj do aplikacji",
+      "hideView": "Ukryj",
+      "addedToApps": "Dodano do aplikacji",
+      "movedToViews": "Przeniesiono do widoków",
+      "moveFailed": "Nie udało się przenieść tego widoku.",
+      "viewsEmptyTitle": "Brak widoków",
+      "viewsEmptyBody": "Tu są przechowywane raporty, porównania i inne widoki tworzone przez Stellę.",
+      "emptyBodyWithViews": "Poproś Stellę o aplikację albo dodaj jeden ze swoich widoków do aplikacji."
     },
     "chat": {
       "activityPill": {

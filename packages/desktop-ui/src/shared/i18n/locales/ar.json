@@ -18,7 +18,16 @@
       "cloudAppsHeading": "تطبيقات السحابة",
       "removeView": "إزالة من التطبيقات",
       "viewOpenFailed": "تعذّر فتح هذا العرض.",
-      "viewRemoveFailed": "تعذّرت إزالة هذا العرض."
+      "viewRemoveFailed": "تعذّرت إزالة هذا العرض.",
+      "tabApps": "التطبيقات",
+      "addToApps": "إضافة إلى التطبيقات",
+      "hideView": "إخفاء",
+      "addedToApps": "تمت الإضافة إلى التطبيقات",
+      "movedToViews": "تم النقل إلى العروض",
+      "moveFailed": "تعذّر نقل هذا العرض.",
+      "viewsEmptyTitle": "لا توجد عروض بعد",
+      "viewsEmptyBody": "تُحفظ هنا التقارير والمقارنات والعروض الأخرى التي تصنعها Stella.",
+      "emptyBodyWithViews": "اطلب من Stella أن تبني لك تطبيقًا، أو أضف أحد عروضك إلى التطبيقات."
     },
     "chat": {
       "activityPill": {

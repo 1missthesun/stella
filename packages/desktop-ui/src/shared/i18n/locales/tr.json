@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Bulut uygulamaları",
       "removeView": "Uygulamalardan kaldır",
       "viewOpenFailed": "Bu görünüm açılamadı.",
-      "viewRemoveFailed": "Bu görünüm kaldırılamadı."
+      "viewRemoveFailed": "Bu görünüm kaldırılamadı.",
+      "tabApps": "Uygulamalar",
+      "addToApps": "Uygulamalara ekle",
+      "hideView": "Gizle",
+      "addedToApps": "Uygulamalara eklendi",
+      "movedToViews": "Görünümlere taşındı",
+      "moveFailed": "Bu görünüm taşınamadı.",
+      "viewsEmptyTitle": "Henüz görünüm yok",
+      "viewsEmptyBody": "Stella'nın hazırladığı raporlar, karşılaştırmalar ve diğer görünümler burada saklanır.",
+      "emptyBodyWithViews": "Stella'dan size bir uygulama yapmasını isteyin ya da görünümlerinizden birini Uygulamalara ekleyin."
     },
     "chat": {
       "activityPill": {

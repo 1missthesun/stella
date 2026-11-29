@@ -18,7 +18,16 @@
       "cloudAppsHeading": "雲端應用程式",
       "removeView": "從應用程式中移除",
       "viewOpenFailed": "無法開啟此檢視。",
-      "viewRemoveFailed": "無法移除此檢視。"
+      "viewRemoveFailed": "無法移除此檢視。",
+      "tabApps": "應用程式",
+      "addToApps": "加入應用程式",
+      "hideView": "隱藏",
+      "addedToApps": "已加入應用程式",
+      "movedToViews": "已移至檢視",
+      "moveFailed": "無法移動此檢視。",
+      "viewsEmptyTitle": "尚無檢視",
+      "viewsEmptyBody": "Stella 製作的報告、比較和其他檢視都保存在這裡。",
+      "emptyBodyWithViews": "請 Stella 幫你做一個應用程式，或把你的某個檢視加入應用程式。"
     },
     "chat": {
       "activityPill": {

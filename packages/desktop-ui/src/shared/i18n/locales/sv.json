@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Molnappar",
       "removeView": "Ta bort från Appar",
       "viewOpenFailed": "Det gick inte att öppna den här vyn.",
-      "viewRemoveFailed": "Det gick inte att ta bort den här vyn."
+      "viewRemoveFailed": "Det gick inte att ta bort den här vyn.",
+      "tabApps": "Appar",
+      "addToApps": "Lägg till i Appar",
+      "hideView": "Dölj",
+      "addedToApps": "Tillagd i Appar",
+      "movedToViews": "Flyttad till Vyer",
+      "moveFailed": "Det gick inte att flytta vyn.",
+      "viewsEmptyTitle": "Inga vyer än",
+      "viewsEmptyBody": "Rapporter, jämförelser och andra vyer som Stella gör sparas här.",
+      "emptyBodyWithViews": "Be Stella bygga en app åt dig, eller lägg till en av dina vyer i Appar."
     },
     "chat": {
       "activityPill": {

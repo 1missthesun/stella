@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Aplikasi cloud",
       "removeView": "Hapus dari Aplikasi",
       "viewOpenFailed": "Tidak dapat membuka tampilan ini.",
-      "viewRemoveFailed": "Tidak dapat menghapus tampilan ini."
+      "viewRemoveFailed": "Tidak dapat menghapus tampilan ini.",
+      "tabApps": "Aplikasi",
+      "addToApps": "Tambahkan ke Aplikasi",
+      "hideView": "Sembunyikan",
+      "addedToApps": "Ditambahkan ke Aplikasi",
+      "movedToViews": "Dipindahkan ke Tampilan",
+      "moveFailed": "Tidak dapat memindahkan tampilan ini.",
+      "viewsEmptyTitle": "Belum ada tampilan",
+      "viewsEmptyBody": "Laporan, perbandingan, dan tampilan lain yang dibuat Stella disimpan di sini.",
+      "emptyBodyWithViews": "Minta Stella membuatkan aplikasi, atau tambahkan salah satu tampilan Anda ke Aplikasi."
     },
     "chat": {
       "activityPill": {

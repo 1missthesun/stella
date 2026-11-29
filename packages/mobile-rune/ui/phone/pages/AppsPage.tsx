@@ -1,25 +1,31 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { IndexedView } from "@stella/contracts/backend/view-index";
 import { CloudAppsSync } from "@/features/cloud/CloudAppsSync";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import { useCloudApps, type CloudAppsState } from "@/features/cloud/use-cloud-apps";
 import { useEmailFeature } from "@/features/email/email-feature";
 import { useEmailUnseenCount } from "@/features/email/email-unseen";
-import { useBackendView } from "@/platform/backend/use-backend-view";
 import { translateNow, useT } from "@/shared/i18n";
 import { showToast } from "@/ui/toast";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { openIndexedView } from "../../../../desktop-rune/ui/apps/open-indexed-view";
+import { setViewKind, useIndexedViews, viewKindOf } from "../../../../desktop-rune/ui/apps/view-kind";
+import { contextMenu } from "../../../../desktop-rune/ui/chat/context-menu";
 import { useViewIcon } from "../../../../desktop-rune/ui/views/ViewRenderer";
 import { glyph } from "../icons";
 import { useStartChatWith } from "../ask";
 import { Dot, GUTTER, Hairline, rt, TEXT, useRn } from "../rn";
 import { topBarOverride } from "../topbar-override";
 import { EmptyState } from "./EmptyState";
+import { TypeStrip, type TypeOption } from "./files/TypeStrip";
 import { EmailPage } from "./email/EmailPage";
 
 // packages/mobile's Apps tab (AppsPage): Email at the top in big type (it pushes the Email page),
-// then the account's Stella Views and its apps as airy rows, or the orbiting empty state.
+// then the account's apps (views kept as apps, and its cloud apps) as airy rows, with its other
+// views (reports, comparisons and other one-offs) a tap away under Views, or the orbiting empty
+// state. Holding a view moves it between Apps and Views.
+
+type Shelf = "apps" | "views";
 
 const EMAIL_TITLE = rt(28, 700, -1, 34);
 const EMOJI = rt(30, 400, 0, 38);
@@ -28,10 +34,16 @@ const openView = (view: IndexedView) => {
   openIndexedView(view).catch(() => showToast(translateNow("app.apps.viewOpenFailed")));
 };
 
-const AppRow = memo(function AppRow({ id, title, glyphNode, quiet = false, error, disabled = false, onPress }: { id: string; title: string; glyphNode: ReactNode; quiet?: boolean; error?: string; disabled?: boolean; onPress: () => void }) {
+const viewMenuFor = (view: IndexedView) =>
+  contextMenu(() => {
+    const app = viewKindOf(view) === "app";
+    return [[{ label: translateNow("contextMenu.open"), run: () => openView(view) }], [{ label: translateNow(app ? "app.apps.removeView" : "app.apps.addToApps"), run: () => setViewKind(view, app ? "view" : "app") }]];
+  });
+
+const AppRow = memo(function AppRow({ id, title, glyphNode, quiet = false, error, disabled = false, onPress, onContextMenu }: { id: string; title: string; glyphNode: ReactNode; quiet?: boolean; error?: string; disabled?: boolean; onPress: () => void; onContextMenu?: ReturnType<typeof contextMenu> }) {
   const c = useRn();
   return (
-    <row id={id} role="button" label={title} focusable={!disabled} minH={66} py={9} gap={16} align="center" pressScale={0.985} onPress={disabled ? undefined : onPress}>
+    <row id={id} role="button" label={title} focusable={!disabled} minH={66} py={9} gap={16} align="center" pressScale={0.985} onPress={disabled ? undefined : onPress} onContextMenu={onContextMenu}>
       <box w={36} center shrink={false}>
         {glyphNode}
       </box>
@@ -52,7 +64,7 @@ const AppRow = memo(function AppRow({ id, title, glyphNode, quiet = false, error
 function ViewRow({ view }: { view: IndexedView }) {
   const c = useRn();
   const icon = useViewIcon(view.icon) ?? glyph("apps");
-  return <AppRow id={`phone-view-${view.id.replace(/[^\w-]/gu, "_").slice(-60)}`} title={view.title} glyphNode={<Icon icon={icon} size={26} strokeWidth={1.75} color={c.text} />} onPress={() => openView(view)} />;
+  return <AppRow id={`phone-view-${view.id.replace(/[^\w-]/gu, "_").slice(-60)}`} title={view.title} glyphNode={<Icon icon={icon} size={26} strokeWidth={1.75} color={c.text} />} onPress={() => openView(view)} onContextMenu={viewMenuFor(view)} />;
 }
 
 function EmailEntry({ onPress }: { onPress: () => void }) {
@@ -84,7 +96,11 @@ function AppsList({ state, views, active, bottom, onEmail }: { state: CloudAppsS
   const c = useRn();
   const t = useT();
   const startChatWith = useStartChatWith();
+  const [shelf, setShelf] = useState<Shelf>("apps");
   const hasViews = (views?.length ?? 0) > 0;
+  const appViews = useMemo(() => views?.filter((view) => viewKindOf(view) === "app") ?? [], [views]);
+  const otherViews = useMemo(() => views?.filter((view) => viewKindOf(view) !== "app") ?? [], [views]);
+  const shelves = useMemo<TypeOption<Shelf>[]>(() => [{ value: "apps", label: t("app.apps.tabApps") }, { value: "views", label: t("app.apps.viewsHeading") }], [t]);
   const apps = state.phase === "ready" || state.apps.length > 0 ? state.apps : state.phase === "loading" ? null : [];
   const error = state.phase === "error" ? state.error : null;
   const email = onEmail ? <EmailEntry onPress={onEmail} /> : null;
@@ -107,20 +123,31 @@ function AppsList({ state, views, active, bottom, onEmail }: { state: CloudAppsS
       </col>
     );
   }
+  // Views only has a strip once there are views; before that Apps is all there is.
+  const on: Shelf = hasViews ? shelf : "apps";
+  const shown = on === "apps" ? appViews : otherViews;
+  const cloud = on === "apps" ? apps : null;
+  const emptyShelf = on === "views" ? otherViews.length === 0 : appViews.length === 0 && apps?.length === 0 && !error;
   return (
     <col id="phone-apps-list" role="list" grow={1} minH={0} scrollY px={GUTTER} pb={bottom + 32}>
       {email}
-      {email && (apps?.length || hasViews) ? <Hairline space={16} /> : <box h={8} />}
-      {views?.map((view) => (
+      {email ? <Hairline space={16} /> : <box h={8} />}
+      {hasViews ? <TypeStrip id="phone-apps-shelf" options={shelves} value={on} onChange={setShelf} /> : null}
+      {emptyShelf ? (
+        <text {...TEXT.listDetail} color={c.textMuted} pt={14}>
+          {t(on === "views" ? "app.apps.viewsEmptyBody" : "app.apps.emptyBodyWithViews")}
+        </text>
+      ) : null}
+      {shown.map((view) => (
         <ViewRow key={view.id} view={view} />
       ))}
-      {hasViews && apps && apps.length > 0 ? <Hairline space={16} /> : null}
-      {error ? (
+      {shown.length > 0 && cloud && cloud.length > 0 ? <Hairline space={16} /> : null}
+      {error && on === "apps" ? (
         <text role="alert" {...TEXT.listDetail} color={c.danger} py={12}>
           {error}
         </text>
       ) : null}
-      {apps?.map((app) => (
+      {cloud?.map((app) => (
         <AppRow
           key={app.appId}
           id={`phone-app-${app.slug}`}
@@ -147,7 +174,7 @@ function AppsList({ state, views, active, bottom, onEmail }: { state: CloudAppsS
 export function AppsPage({ active, bottom }: { active: boolean; bottom: number }) {
   const t = useT();
   const cloudApps = useCloudApps();
-  const views = useBackendView("viewIndex.list", cloudApps.signedIn ? {} : "skip", { keepPreviousValue: true });
+  const views = useIndexedViews();
   const emailOn = useEmailFeature();
   const [email, setEmail] = useState(false);
   const [emailSeen, setEmailSeen] = useState(false);

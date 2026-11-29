@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Pilvisovellukset",
       "removeView": "Poista sovelluksista",
       "viewOpenFailed": "Tätä näkymää ei voitu avata.",
-      "viewRemoveFailed": "Tätä näkymää ei voitu poistaa."
+      "viewRemoveFailed": "Tätä näkymää ei voitu poistaa.",
+      "tabApps": "Sovellukset",
+      "addToApps": "Lisää sovelluksiin",
+      "hideView": "Piilota",
+      "addedToApps": "Lisätty sovelluksiin",
+      "movedToViews": "Siirretty näkymiin",
+      "moveFailed": "Tätä näkymää ei voitu siirtää.",
+      "viewsEmptyTitle": "Ei vielä näkymiä",
+      "viewsEmptyBody": "Stellan tekemät raportit, vertailut ja muut näkymät säilytetään täällä.",
+      "emptyBodyWithViews": "Pyydä Stellaa tekemään sinulle sovellus tai lisää jokin näkymistäsi sovelluksiin."
     },
     "chat": {
       "activityPill": {

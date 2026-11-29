@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Apps en la nube",
       "removeView": "Quitar de Apps",
       "viewOpenFailed": "No se pudo abrir esta vista.",
-      "viewRemoveFailed": "No se pudo quitar esta vista."
+      "viewRemoveFailed": "No se pudo quitar esta vista.",
+      "tabApps": "Apps",
+      "addToApps": "Añadir a Apps",
+      "hideView": "Ocultar",
+      "addedToApps": "Añadido a Apps",
+      "movedToViews": "Movido a Vistas",
+      "moveFailed": "No se pudo mover esta vista.",
+      "viewsEmptyTitle": "Aún no hay vistas",
+      "viewsEmptyBody": "Aquí se guardan los informes, comparativas y otras vistas que crea Stella.",
+      "emptyBodyWithViews": "Pide a Stella que te cree una app, o añade una de tus vistas a Apps."
     },
     "chat": {
       "activityPill": {

@@ -1,7 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import type { SavedValuesListedDevice } from "@stella/contracts/saved-values";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../../../desktop-rune/ui/kit";
+import { useTokens } from "../../../../desktop-rune/ui/theme";
+import { panelSurface } from "../../../../desktop-rune/ui/chat/surfaces";
 import { removeSavedValuesDevice } from "../../saved-values/saved-values";
 import {
   allowSavedValuesJoin,
@@ -144,7 +146,7 @@ function DeviceRow({ device, sameName, busy, onRemove }: { device: SavedValuesLi
   );
 }
 
-function RequestCard({ request }: { request: SavedValuesRequestView }) {
+export function RequestCard({ request }: { request: SavedValuesRequestView }) {
   const t = useT();
   const { busy, run } = useSavedLoginsAction();
   return (
@@ -162,7 +164,7 @@ function RequestCard({ request }: { request: SavedValuesRequestView }) {
   );
 }
 
-function WaitingCard({ waiting }: { waiting: Waiting }) {
+export function WaitingCard({ waiting }: { waiting: Waiting }) {
   const t = useT();
   const { busy, run } = useSavedLoginsAction();
   const name = waiting.answeredBy ?? "";
@@ -252,10 +254,19 @@ function CodeLine({ name, code }: { name: string; code: string }) {
   );
 }
 
+/** Cards drawn above the chat's composer (SavedLoginsChatCards) sit over the scrolling chat, so they take the ask card's solid panel surface. */
+export const SavedLoginsInChat = createContext(false);
+
 function Card({ title, line, children }: { title: ReactNode; line?: ReactNode; children?: ReactNode }) {
   const c = useRn();
+  const tokens = useTokens();
+  const inChat = useContext(SavedLoginsInChat);
+  const surface = panelSurface(tokens);
+  const look = inChat
+    ? { gradient: surface.gradient, border: surface.border, shadows: [...tokens.shadow.sm, ...surface.shadows], radius: 22 }
+    : { fill: c.dark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.032)", border: c.border, radius: 13 };
   return (
-    <col w="full" fill={c.dark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.032)"} border={c.border} radius={13} gap={12} pad={15}>
+    <col w="full" {...look} gap={12} pad={15}>
       <col gap={4}>
         {typeof title === "string" ? (
           <text {...LOOK.title} color={c.text}>

@@ -4,6 +4,7 @@ import { UsageLimitChatCard } from "@/features/chat/UsageLimitChatCard";
 import { SafeguardChatCard } from "@/features/chat/SafeguardChatCard";
 import { ComposerNotice } from "@/app/chat/ComposerNotice";
 import { ComputerLinkNotice } from "./ComputerLinkNotice";
+import { SavedLoginsChatCards } from "./SavedLoginsChatCards";
 import { CloudBrowserInterventionCard } from "@/features/cloud/CloudBrowserInterventionCard";
 import { CloudConnectorConnectCard } from "@/features/cloud/CloudConnectorConnectCard";
 import { UserAskList } from "@/features/user-ask/UserAskList";
@@ -82,6 +83,7 @@ const AboveComposerCards = memo(function AboveComposerCards({ conversationId, on
   return (
     <col w="full" onLayout={onLayout}>
       <ComputerLinkNotice conversationId={conversationId} />
+      <SavedLoginsChatCards conversationId={conversationId} />
       <ConnectorConnectCard conversationId={conversationId} />
       <CloudConnectorConnectCard conversationId={conversationId} />
       <CloudBrowserInterventionCard conversationId={conversationId} />

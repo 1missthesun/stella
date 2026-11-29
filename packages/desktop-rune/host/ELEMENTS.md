@@ -543,6 +543,13 @@ view, with wry's options, and is warmed by a hidden controller in that view's wi
 browser and renderer start); views wait for it rather than blocking the UI thread for the seconds
 that takes, and share it.
 
+WebKitGTK's own pop-ups (the context menu, `<select>` lists, tooltips) are GTK override-redirect
+windows. Some compositors' XWayland rules size and move them as new windows (Omarchy's floating
+workspaces open each at 1100×760 mid-screen), which GTK accepts; `engine/src/webview_popups.rs`
+puts a pop-up back where GTK showed it. The context menu keeps the page's own actions (edit, copy,
+copy link or image, spelling, Inspect Element with devtools) and drops navigation and downloads,
+as Electron's menu for an app iframe does; with nothing left, no menu opens.
+
 ## Engine API (`engine` in `host/bridge.ts`)
 
 - `window.*`: focus, show, hide, close, minimize, restore, maximize, unmaximize, toggleMaximize,

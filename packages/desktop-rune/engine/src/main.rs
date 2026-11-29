@@ -50,6 +50,8 @@ mod webview_look;
 #[cfg(all(target_os = "linux", feature = "webview"))]
 mod webview_input;
 #[cfg(all(target_os = "linux", feature = "webview"))]
+mod webview_popups;
+#[cfg(all(target_os = "linux", feature = "webview"))]
 mod xwayland_scale;
 mod windows;
 

@@ -679,6 +679,7 @@ fn ensure_gtk() {
         gtk::glib::set_prgname(Some("electron"));
         let _ = gtk::init();
         atk_bridge::set(false);
+        crate::webview_popups::install();
     }
 }
 
@@ -1104,6 +1105,7 @@ fn build(n: u32, window: u32, p: &Props, r: [f32; 4], b: WebViewBuilder<'_>, sch
         main_frame_navigations(n, &view);
         forward_hover(n, &view);
         enable_webrtc(&view);
+        crate::webview_popups::trim_context_menu(&view);
         crate::webview_look::prepare(&view);
         match (&p.url, &p.html) {
             (Some(u), _) => view.load_url(u).map_err(|e| e.to_string())?,

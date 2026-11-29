@@ -70,28 +70,54 @@ impl Cur<'_> {
     }
 }
 
-/// Hashes a props object's JSON with its `"svg"` string value left out, so two sets that differ
-/// only in the drawing hash the same. 0 when there's no `"svg":"…"` in it.
-fn svg_rest_hash(j: &[u8]) -> u64 {
+/// Hashes a props object's JSON with a `<vector>`'s drawing left out (its `"svg"` string, else its
+/// `"paths"` array), so two sets that differ only in the drawing hash the same. 0 when it has
+/// neither.
+fn drawing_rest_hash(j: &[u8]) -> u64 {
     use std::hash::Hasher;
-    const KEY: &[u8] = b"\"svg\":\"";
-    let Some(at) = j.windows(KEY.len()).position(|w| w == KEY) else { return 0 };
-    let start = at + KEY.len();
-    let mut i = start;
+    let find = |key: &[u8]| j.windows(key.len()).position(|w| w == key).map(|at| at + key.len());
+    let (start, end) = if let Some(start) = find(b"\"svg\":\"") {
+        (start, string_end(j, start))
+    } else if let Some(start) = find(b"\"paths\":[") {
+        (start, array_end(j, start))
+    } else {
+        return 0;
+    };
+    let Some(end) = end else { return 0 };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(&j[..start]);
+    h.write(&j[end..]);
+    h.finish().max(1)
+}
+
+/// The index of the quote closing the JSON string whose contents start at `i`.
+fn string_end(j: &[u8], mut i: usize) -> Option<usize> {
     while i < j.len() {
         match j[i] {
             b'\\' => i += 2,
-            b'"' => break,
+            b'"' => return Some(i),
             _ => i += 1,
         }
     }
-    if i >= j.len() {
-        return 0;
+    None
+}
+
+/// The index of the bracket closing the JSON array whose contents start at `i`.
+fn array_end(j: &[u8], mut i: usize) -> Option<usize> {
+    let mut depth = 1u32;
+    while i < j.len() {
+        match j[i] {
+            b'"' => i = string_end(j, i + 1)?,
+            b'[' | b'{' => depth += 1,
+            b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 { return Some(i); }
+            }
+            _ => {}
+        }
+        i += 1;
     }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    h.write(&j[..start]);
-    h.write(&j[i..]);
-    h.finish().max(1)
+    None
 }
 
 fn decode(frame: &[u8]) -> Vec<Op> {
@@ -112,8 +138,8 @@ fn decode(frame: &[u8]) -> Vec<Op> {
                     Props::default()
                 });
                 let mut props = Box::new(props);
-                if props.svg.is_some() {
-                    props.svg_rest = svg_rest_hash(j);
+                if props.svg.is_some() || props.paths.is_some() {
+                    props.drawing_rest = drawing_rest_hash(j);
                 }
                 Op::Props { id, props }
             }

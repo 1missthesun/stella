@@ -20,6 +20,8 @@ thread_local! {
     static PARKED: RefCell<Vec<Parked>> = const { RefCell::new(Vec::new()) };
     /// `<vector svg>` rasters by node, with the hash of what they show.
     static RASTERS: RefCell<HashMap<u32, (u64, rune::Pixels)>> = RefCell::new(HashMap::new());
+    /// `<vector paths>` shapes by node.
+    static SHAPES: RefCell<HashMap<u32, rune::LiveShape>> = RefCell::new(HashMap::new());
     /// Nodes laid out from an image still decoding (an unsized `<image>`, a markdown picture):
     /// they build again once one lands.
     static SIZING: RefCell<HashMap<u32, Vec<rune::image::Image>>> = RefCell::new(HashMap::new());
@@ -327,26 +329,41 @@ fn rasterize(n: u32, entry: &mut (u64, rune::Pixels), svg: &str, p: &Props) {
     }
 }
 
-/// Redraws a built `<vector svg>`'s raster with `p`'s drawing. The element already holds the
-/// raster's `Pixels`, which wakes the windows showing it, so nothing else needs to rebuild.
-/// False when the vector hasn't been built yet.
+/// Redraws a built `<vector>` with `p`'s drawing. The element already holds the raster's
+/// `Pixels` or the `LiveShape`, which wakes the windows showing it, so nothing else needs to
+/// rebuild. False when the vector hasn't been built yet.
 pub fn redraw_vector(n: u32, p: &Props) -> bool {
-    let Some(svg) = p.svg.as_deref() else { return false };
-    RASTERS.with(|m| {
-        let mut m = m.borrow_mut();
-        let Some(entry) = m.get_mut(&n) else { return false };
-        rasterize(n, entry, svg, p);
-        true
-    })
+    if let Some(svg) = p.svg.as_deref() {
+        return RASTERS.with(|m| {
+            let mut m = m.borrow_mut();
+            let Some(entry) = m.get_mut(&n) else { return false };
+            rasterize(n, entry, svg, p);
+            true
+        });
+    }
+    let Some(live) = SHAPES.with(|m| m.borrow().get(&n).cloned()) else { return false };
+    live.set(paths_shape(p));
+    true
 }
 
 const VECTOR_SCALE: f32 = 2.0;
 
-/// `<vector>`: SVG paths drawn as Rune shapes, rebuilt whenever they change and never cached.
+/// `<vector>`: an SVG document rasterized, or SVG paths drawn as a Rune shape that redraws in place.
 pub fn vector(n: u32, p: &Props) -> El {
     if let Some(svg) = p.svg.as_deref() {
         return vector_svg(n, svg, p);
     }
+    let shape = paths_shape(p);
+    let live = SHAPES.with(|m| {
+        let mut m = m.borrow_mut();
+        let live = m.entry(n).or_default();
+        live.set(shape);
+        live.clone()
+    });
+    rune::canvas(rune::Shape::new()).live_shape(&live)
+}
+
+fn paths_shape(p: &Props) -> rune::Shape {
     let mut shape = rune::Shape::new();
     for path in p.paths.iter().flatten() {
         let alpha = path.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
@@ -362,7 +379,7 @@ pub fn vector(n: u32, p: &Props) -> El {
     if let Some([w, h]) = p.view_box {
         shape = shape.view_box(w, h);
     }
-    rune::canvas(shape)
+    shape
 }
 
 pub fn video(n: u32, p: &Props) -> El {
@@ -441,6 +458,7 @@ pub fn forget(n: u32) {
         });
     }
     RASTERS.with(|m| m.borrow_mut().remove(&n));
+    SHAPES.with(|m| m.borrow_mut().remove(&n));
     SIZING.with(|m| m.borrow_mut().remove(&n));
     DRAWN.with(|d| d.borrow_mut().remove(&n));
 }

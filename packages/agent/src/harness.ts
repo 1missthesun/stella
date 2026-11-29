@@ -135,6 +135,8 @@ export type OpenStellaHarness = {
   ): Promise<void>;
   runPlacedAgent(args: PlacedAgentRun, context: Context): Promise<PlacedAgentResult>;
   steerPlacedAgent(args: { key: string; agentKey: string; message: string }, context: Context): Promise<boolean>;
+  /** Clears the wait left on tasks that had already finished; returns them so the cloud's record can follow. */
+  settleFinishedWaits(context: Context): Promise<Array<{ threadId: string; attempt: number; parentThreadId?: string }>>;
 };
 
 export async function openStellaHarness(options: StellaHarnessOptions, context: Context): Promise<OpenStellaHarness> {
@@ -201,5 +203,6 @@ export async function openStellaHarness(options: StellaHarnessOptions, context: 
     runPlacedAgent: (args, runContext) => agents.runPlacedAgent(harness, args, runContext),
     steerPlacedAgent: (args, steerContext) => agents.steerPlacedAgent(harness, args, steerContext),
     markCatchUp: (threadId, markContext) => agents.markCatchUp(harness, threadId, markContext),
+    settleFinishedWaits: (settleContext) => agents.settleFinishedWaits(harness, settleContext),
   };
 }

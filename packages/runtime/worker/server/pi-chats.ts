@@ -607,13 +607,18 @@ export const piChatsFor = (
           () => session.runnerCell.get()?.pushedDevices(),
         ),
       brain: (conversationId) => brainFor(session, hostBus, conversationId),
-      agentRunEnded: ({ conversationId, threadId, interrupted, waiting, report }) => {
+      agentRunEnded: ({ conversationId, threadId, interrupted, waiting, finished, report }) => {
         const runner = session.runnerCell.get();
         if (!runner) return;
         runner.piTools.agentBrowserEnded(threadId, waiting, report);
         void runner.piTools
           .releaseAgentComputerUse(threadId)
           .catch((error) => console.warn("[pi-chat] stopping the agent's computer-use helper failed", error));
+        // A finished task isn't woken by what it left running (that keeps running); a later turn still hears how it ended.
+        if (finished && !interrupted) {
+          runner.backgroundExits.disarm({ conversationId, agentId: threadId });
+          return;
+        }
         const sessionIds = runner.backgroundExits
           .untold(threadId)
           .filter((shell) => waiting || !shell.stoppedWithTask)
@@ -662,6 +667,22 @@ export const piChatsFor = (
             ...(agent.text.trim() ? { result: agent.text.slice(0, AGENT_REPORT_MAX_CHARS) } : {}),
           });
         })().catch((error) => console.warn("[pi-chat] computer thread waiting record failed", error));
+      },
+      agentFinished: (agent) => {
+        if (agent.conversationId.startsWith("local_")) return;
+        void (async () => {
+          const runner = session.runnerCell.get();
+          if (!runner) return;
+          // The task had already finished, and this attempt adds nothing (no report, no wait). A backend from
+          // before this refuses `finished`, so the end is retried until it is live rather than filed as a report.
+          await runner.computerAgents.complete({
+            agentId: agent.threadId,
+            attemptGeneration: agent.attempt,
+            ownerGeneration: await runner.cloudJournal.ownerGeneration(),
+            status: "completed",
+            finished: true,
+          });
+        })().catch((error) => console.warn("[pi-chat] computer thread finished record failed", error));
       },
       subagentEnded: (agent) => {
         if (agent.conversationId.startsWith("local_")) return;

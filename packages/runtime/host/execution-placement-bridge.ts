@@ -7,6 +7,7 @@ import {
 } from "@stella/contracts/agent-status";
 import { socketCredentialProtocol } from "@stella/contracts/socket-ticket";
 import { waitingResultJson } from "@stella/contracts/agent-waiting";
+import { finishedAgainResultJson } from "@stella/contracts/agent-messaging";
 import { createHash } from "node:crypto";
 import type { BackendClient } from "@stella/contracts/backend/client";
 import {
@@ -119,6 +120,8 @@ export type ExecutionPlacementRunResult = {
   finalText?: string;
   error?: string;
   waitingFor?: string;
+  /** A finished task's run that added nothing: it stays finished, with no report. */
+  finished?: true;
 };
 
 export type ExecutionPlacementClient = Pick<BackendClient, "call">;
@@ -256,8 +259,10 @@ const withOmissionNote = (text: string, omittedChars: number) =>
 const boundedResult = (value: string | undefined) =>
   value ? fitWithinBytes(value, withOmissionNote) : undefined;
 
-const terminalResultJson = (finalText: string, waitingFor?: string) =>
-  fitWithinBytes(finalText, (text, omittedChars) =>
+const terminalResultJson = (finalText: string, waitingFor?: string, finished?: true) =>
+  finished
+    ? finishedAgainResultJson()
+    : fitWithinBytes(finalText, (text, omittedChars) =>
     waitingFor
       ? waitingResultJson(withOmissionNote(text, omittedChars), waitingFor)
       : JSON.stringify({ finalText: withOmissionNote(text, omittedChars) }),
@@ -2053,7 +2058,7 @@ export class ExecutionPlacementBridge {
       const failed = result.status === "error";
       const resultJson =
         result.status === "ok"
-          ? terminalResultJson(result.finalText ?? "", result.waitingFor)
+          ? terminalResultJson(result.finalText ?? "", result.waitingFor, result.finished)
           : undefined;
       this.inbox.markTerminalPending(row.dispatchId, {
         outcome: canceled ? "canceled" : failed ? "failed" : "completed",

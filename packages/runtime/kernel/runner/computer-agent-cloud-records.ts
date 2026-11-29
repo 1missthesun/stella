@@ -28,6 +28,7 @@ type ComputerAgentTerminalPayload = {
   waitingFor?: string;
   wakers?: string[];
   done?: true;
+  finished?: true;
   fallback?: UnrecordedReport;
 };
 
@@ -82,6 +83,8 @@ export type ComputerAgentCloudRecords = {
     waitingFor?: string;
     wakers?: string[];
     done?: true;
+    /** The task had already finished, and this attempt added nothing: no report, no wait. */
+    finished?: true;
     ownerGeneration: string;
     fallback?: UnrecordedReport;
   }) => Promise<void>;
@@ -400,6 +403,7 @@ export const createComputerAgentCloudRecords = (
           ...(payload.waitingFor ? { waitingFor: payload.waitingFor } : {}),
           ...(payload.waitingFor && payload.wakers ? { wakers: payload.wakers.slice(0, 20) } : {}),
           ...(payload.done && !payload.waitingFor ? { done: true } : {}),
+          ...(payload.finished && !payload.waitingFor && !payload.result ? { finished: true } : {}),
         }),
       );
       return;
@@ -746,6 +750,7 @@ export const createComputerAgentCloudRecords = (
           ...(args.waitingFor ? { waitingFor: args.waitingFor } : {}),
           ...(args.waitingFor && args.wakers ? { wakers: args.wakers } : {}),
           ...(args.done && !args.waitingFor ? { done: true as const } : {}),
+          ...(args.finished && !args.waitingFor && !args.result ? { finished: true as const } : {}),
           ...(args.fallback ? { fallback: args.fallback } : {}),
         } satisfies ComputerAgentTerminalPayload,
       });

@@ -286,6 +286,12 @@ export type AgentRunEnd = {
   waiting?: true;
   waitingFor?: string;
   wakers?: string[];
+  /**
+   * The task is finished once this run ends: its finished report goes with it (`answer`), or (with an
+   * empty `answer`) it had already gone and this turn, woken by its own command or monitor or by a
+   * teammate's note, added nothing, so it stays finished with no wait and no report.
+   */
+  finished?: true;
 };
 
 export const agentRunOutcome = (
@@ -387,7 +393,7 @@ export type PlacedAgentRun = {
 };
 
 export type PlacedAgentResult = { threadId: string } & (
-  | { status: "ok"; finalText: string; waitingFor?: string }
+  | { status: "ok"; finalText: string; waitingFor?: string; finished?: true }
   | { status: "moved"; where: string }
   | { status: "error"; error: string }
   | { status: "canceled"; error: string; stopped?: true }
@@ -1244,7 +1250,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             const toParentAgent = self.agentType !== "orchestrator";
             const reportDone = () => {
               const result = withNote(done!.text);
-              end = { answer: result };
+              end = { answer: result, finished: true };
               if (agent) {
                 delete agent.waiting;
                 delete agent.owesStarter;
@@ -1294,7 +1300,15 @@ export function stellaAgents(host: StellaAgentsHost) {
                 checkpoint: { phase: "report", status: "completed", waiting: true, waitingFor, ...(send.length ? { notes: send } : {}) },
               };
             };
-            if (passOn || agent.reported.includes(settled.answer)) return idle();
+            // A finished task's turn that sends nothing new (its report is in) stays finished: never waiting.
+            const finishedAgain = (): { status: "running"; checkpoint: ReporterState } => {
+              delete agent.waiting;
+              end = { answer: "", finished: true };
+              return { status: "running", checkpoint: { phase: "report", status: "completed", ...(send.length ? { notes: send } : {}) } };
+            };
+            if (passOn) return idle();
+            // Another input of the same run already reported this answer; if that was its finished report, this one adds nothing.
+            if (agent.reported.includes(settled.answer)) return agent.finished === true ? finishedAgain() : idle();
             agent.reported.push(settled.answer);
             const nudged = reporter.input.nudge === true || isIdleStopNudge(message);
             const live = wakersAtEnd === undefined ? undefined : wakersAtEnd.length > 0;
@@ -1331,13 +1345,15 @@ export function stellaAgents(host: StellaAgentsHost) {
               (standingAtEnd?.elsewhereWaitingOnYou.length ?? 0) > 0 || (await helpersWaitingOnStarter(tx, agentConversationId)).length > 0;
             if (quiet && nudged && !finished && !owedHelpers && reporter.input.backstop === true && live === false) {
               const result = withNote(silentEndReport(said?.lastWords));
-              end = { answer: result };
+              end = { answer: result, finished: true };
               delete agent.waiting;
               agent.finished = true;
               return next(completedReport({ threadId, description, result, toParentAgent }), "completed");
             }
             // Reminded after its starter's message, it had nothing to send, and nothing of its own is live: it is done.
-            if (quiet && nudged && !owedHelpers && reporter.input.backstop !== true && live === false) agent.finished = true;
+            const doneNow = quiet && nudged && !owedHelpers && reporter.input.backstop !== true && live === false;
+            if (doneNow) agent.finished = true;
+            if ((finished || doneNow) && !owedHelpers) return finishedAgain();
             return idle();
           }, context);
         } finally {
@@ -3070,6 +3086,43 @@ export function stellaAgents(host: StellaAgentsHost) {
     }, context);
   };
 
+  /**
+   * Tasks that had sent their finished report but were left recorded as waiting by builds before a
+   * finished task's quiet turn kept it finished: their wait is cleared here, and each is returned (with
+   * the attempt that ended waiting) so the cloud's record of that attempt can be settled as finished too.
+   */
+  const settleFinishedWaits = async (
+    harness: Harness,
+    context: Context,
+  ): Promise<Array<{ threadId: string; attempt: number; parentThreadId?: string }>> => {
+    const root = await harness.root(context);
+    const stale = (await agentTree(harness, root.id, context)).filter(
+      ({ record }) => record.finished === true && record.waiting !== undefined && !record.remote && !record.away && record.conversationId >= 0,
+    );
+    const settled: Array<{ threadId: string; attempt: number; parentThreadId?: string }> = [];
+    for (const agent of stale) {
+      const cleared = await harness.commit(async (tx) => {
+        const record = (await tx.doc(StellaAgentsDoc, agent.parentConversationId)).agents[agent.threadId];
+        if (record?.finished !== true || record.waiting === undefined) return false;
+        // A turn of it running (or on its way) clears the wait itself when it is delivered.
+        if ((await tx.doc(LiveDoc, record.conversationId as ConversationId)).run !== undefined) return false;
+        if ((await liveReporters(tx, agent.parentConversationId)).some((reporter) => reporter.input.threadId === agent.threadId)) return false;
+        // A helper of it waiting on its reply is a real wait, reminded where it is seen.
+        if ((await helpersWaitingOnStarter(tx, record.conversationId as ConversationId)).length > 0) return false;
+        delete record.waiting;
+        return true;
+      }, context);
+      if (cleared) {
+        settled.push({
+          threadId: agent.threadId,
+          attempt: Math.max(1, agent.given),
+          ...(agent.parentThreadId ? { parentThreadId: agent.parentThreadId } : {}),
+        });
+      }
+    }
+    return settled;
+  };
+
   const treeAgent = async (harness: Harness, threadId: string, context: Context): Promise<TreeAgent | undefined> =>
     (await agentTree(harness, (await harness.root(context)).id, context)).find((agent) => agent.threadId === threadId);
 
@@ -3324,6 +3377,8 @@ export function stellaAgents(host: StellaAgentsHost) {
       const current = (await tx.doc(StellaAgentsDoc, root.id)).agents[threadId];
       if (!current) return [];
       delete current.away;
+      // A run of it starts here: whatever it waited on before is over (as a turn delivered to it clears it).
+      delete current.waiting;
       if (current.carried?.runKey === args.runKey) return [...current.carried.messages];
       delete current.stopped;
       delete current.paused;
@@ -3351,8 +3406,10 @@ export function stellaAgents(host: StellaAgentsHost) {
     const markFinished = (finished: boolean) =>
       harness.commit(async (tx) => {
         const current = (await tx.doc(StellaAgentsDoc, root.id)).agents[threadId];
-        if (current && finished) current.finished = true;
-        else if (current) delete current.finished;
+        if (current && finished) {
+          current.finished = true;
+          delete current.waiting;
+        } else if (current) delete current.finished;
         return undefined;
       }, context);
     let content = [...carried, args.prompt].join("\n\n");
@@ -3514,7 +3571,10 @@ export function stellaAgents(host: StellaAgentsHost) {
         return { threadId, status: "ok", finalText: silentEndReport(turn.lastWords) };
       }
       // Reminded after its starter's message, it had nothing to send, and nothing of its own is live: it is done.
-      if (!turn.sent && nudged && !backstop && !owedHelpers && wakers?.length === 0) await markFinished(true);
+      const doneNow = !turn.sent && nudged && !backstop && !owedHelpers && wakers?.length === 0;
+      if (doneNow) await markFinished(true);
+      // A finished task's run that sends nothing new (its report is in) stays finished: never waiting.
+      if ((finished || doneNow) && !owedHelpers) return { threadId, status: "ok", finalText: "", finished: true };
       return { threadId, status: "ok", finalText: "", waitingFor: idleWaitingFor(wakers) };
     }
   };
@@ -3890,6 +3950,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     runPlacedAgent,
     steerPlacedAgent,
     markCatchUp,
+    settleFinishedWaits,
   };
 }
 

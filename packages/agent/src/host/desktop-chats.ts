@@ -324,6 +324,8 @@ export type DesktopChatsOptions = {
     threadId: string;
     interrupted: boolean;
     waiting: boolean;
+    /** The task is finished: nothing it left running wakes it any more. */
+    finished?: boolean;
     report?: string;
   }): void;
   agentWaiting?(agent: {
@@ -343,6 +345,8 @@ export type DesktopChatsOptions = {
     outcome: AgentAttemptOutcome;
     text?: string;
   }): void;
+  /** A task that had already sent its finished report ended a later turn with nothing new: it stays finished, with no report. */
+  agentFinished?(agent: { conversationId: string; threadId: string; attempt: number }): void;
   agentReported?(agent: {
     conversationId: string;
     threadId: string;
@@ -1705,6 +1709,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           recheckWaiting,
           runPlacedAgent,
           steerPlacedAgent,
+          settleFinishedWaits,
         } =
           await openStellaHarness(
           {
@@ -1723,7 +1728,7 @@ export function desktopChats(options: DesktopChatsOptions) {
               cloudStored: !conversationId.startsWith("local_"),
             }),
             agents: (() => {
-              const { agentStarted, agentReported, agentStopped, subagentEnded, agentRunEnded, agentWaiting } = options;
+              const { agentStarted, agentReported, agentStopped, subagentEnded, agentRunEnded, agentWaiting, agentFinished } = options;
               const attempts = async (threadId: string) => {
                 if (!opened) return 1;
                 const state = await opened.harness.snapshot(StellaAgentsDoc, opened.root.id, context);
@@ -1798,7 +1803,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                     attempt: run.attempt,
                   });
                 },
-                ...(subagentEnded || agentRunEnded || agentWaiting
+                ...(subagentEnded || agentRunEnded || agentWaiting || agentFinished
                   ? {
                       endAgentRun: async (run, _context, end) => {
                         const outcome = agentRunOutcome(end);
@@ -1807,6 +1812,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                           threadId: run.threadId,
                           interrupted: outcome === undefined,
                           waiting: end?.waiting === true,
+                          finished: end?.finished === true,
                           ...(end?.answer ? { report: end.answer } : {}),
                         });
                         if (end?.waitingFor !== undefined && agentWaiting && opened) {
@@ -1825,6 +1831,17 @@ export function desktopChats(options: DesktopChatsOptions) {
                               ...(end.wakers ? { wakers: end.wakers } : {}),
                             });
                           }
+                        }
+                        if (end?.finished && !end.answer) {
+                          // Its report is already in: the attempt this turn opened ends finished, with no report and no wait.
+                          const state =
+                            run.parentConversationId === opened?.root.id
+                              ? await opened.harness.snapshot(StellaAgentsDoc, opened.root.id, context)
+                              : undefined;
+                          if (state?.agents[run.threadId]?.origin === undefined) {
+                            agentFinished?.({ conversationId, threadId: run.threadId, attempt: run.attempt });
+                          }
+                          return;
                         }
                         if (!run.parentThreadId || !outcome || end?.waiting || !subagentEnded) return;
                         subagentEnded({
@@ -1950,6 +1967,14 @@ export function desktopChats(options: DesktopChatsOptions) {
                 ...accountRefs.map((ref) => ensureModel(ref).catch((error: unknown) => options.report(error))),
               ]).then(() => undefined);
         void modelsReady.then(() => harness.resume());
+        if (options.agentFinished && !conversationId.startsWith("local_")) {
+          const { agentFinished } = options;
+          void settleFinishedWaits(context)
+            .then((settled) => {
+              for (const agent of settled) agentFinished({ conversationId, threadId: agent.threadId, attempt: agent.attempt });
+            })
+            .catch((error: unknown) => options.report(error));
+        }
         const journal = options.journal?.(conversationId);
         const ungatedMirror = journal
           ? await journalMirror({
@@ -2840,11 +2865,13 @@ export function desktopChats(options: DesktopChatsOptions) {
       const result = await chat.runPlacedAgent({ ...placedRun, ...(runsOn ? { runsOn } : {}), signal: placed.cancel.signal }, context);
       if (result.status !== "moved") await noteAgentThread(result.threadId, conversationId).catch((error: unknown) => options.report(error));
       if (result.status !== "moved") {
+        const record = (await chat.harness.snapshot(StellaAgentsDoc, chat.root.id, context).catch(() => undefined))?.agents[result.threadId];
         options.agentRunEnded?.({
           conversationId,
           threadId: result.threadId,
           interrupted: result.status === "canceled",
           waiting: result.status === "ok" && result.waitingFor !== undefined,
+          finished: result.status === "ok" && record?.finished === true,
           ...(result.status === "ok" && result.finalText ? { report: result.finalText } : {}),
         });
       }

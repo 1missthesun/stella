@@ -69,6 +69,8 @@ export class ConversationArchive {
   private readonly inFlight = new Set<Promise<unknown>>();
 
   private sealed = false;
+  private rolling: Promise<void> | null = null;
+  private rerunAt: number | null = null;
 
   seal(): void {
     this.sealed = true;
@@ -165,12 +167,25 @@ export class ConversationArchive {
   async maybeRollover(now: number): Promise<void> {
     if (!this.bucket) return;
     if (this.sealed || this.journal.isDeleted()) return;
-    return this.track(
+    if (this.rolling) {
+      this.rerunAt = Math.max(this.rerunAt ?? now, now);
+      return await this.rolling;
+    }
+    const rolling = this.track(
       (async () => {
-        await this.rollover(now);
-        await this.archivePiEntries(now);
-      })(),
+        for (let at: number | null = now; at !== null; ) {
+          this.rerunAt = null;
+          await this.rollover(at);
+          await this.archivePiEntries(at);
+          at = this.sealed || this.journal.isDeleted() ? null : this.rerunAt;
+        }
+      })().finally(() => {
+        this.rolling = null;
+        this.rerunAt = null;
+      }),
     );
+    this.rolling = rolling;
+    return await rolling;
   }
 
   private async archivePiEntries(now: number): Promise<void> {
@@ -362,7 +377,7 @@ export class ConversationArchive {
       rows: count,
       createdAt: now,
     };
-    this.journal.insertSegment({
+    const claimed = this.journal.insertSegment({
       first_seq: firstSeq,
       last_seq: lastSeq,
       rows: count,
@@ -371,8 +386,9 @@ export class ConversationArchive {
       state: "uploading",
       created_at: now,
     });
+    if (!claimed) return null;
     await this.upload(key, header, firstSeq, lastSeq);
-    this.journal.commitSegment(firstSeq, lastSeq);
+    if (!this.journal.commitSegment(firstSeq, lastSeq, key)) return null;
     this.log("info", "conversation_segment_committed", {
       firstSeq,
       lastSeq,
@@ -401,7 +417,7 @@ export class ConversationArchive {
       pending.first_seq,
       pending.last_seq,
     );
-    this.journal.commitSegment(pending.first_seq, pending.last_seq);
+    if (!this.journal.commitSegment(pending.first_seq, pending.last_seq, pending.r2_key)) return;
     this.log("info", "conversation_segment_recovered", {
       firstSeq: pending.first_seq,
       lastSeq: pending.last_seq,
@@ -473,7 +489,7 @@ export class ConversationArchive {
           cursor = row.seq + 1;
         }
       }
-      if (cursor <= coldEnd) {
+      if (cursor <= coldEnd || cursor < this.journal.head().windowStartSeq) {
         return {
           records,
           complete: false,

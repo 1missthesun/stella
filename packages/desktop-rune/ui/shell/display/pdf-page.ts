@@ -44,7 +44,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--background);-web
 .document{display:flex;flex-direction:column;align-items:center;gap:16px}
 .page-wrap{width:100%;display:flex;justify-content:center}
 .page{background:white;box-shadow:0 0 0 1px var(--border);border-radius:var(--radius-sm);overflow:hidden;flex:none}
-canvas{display:block}
+canvas{display:block;width:100%;height:100%}
 @media (max-width:594px){.rail{display:none}}
 `;
 
@@ -60,20 +60,46 @@ const docEl = document.querySelector(".document");
 const theme = document.getElementById("theme");
 const wantRail = document.body.dataset.rail === "true";
 let pdf = null, sizes = [], current = 1, jumpUntil = 0, width = 0;
-const pages = [], thumbs = [], drawn = new Map();
+const pages = [], thumbs = [], jobs = new Map(), nearPages = new Set();
 
-const draw = async (canvas, n, cssWidth) => {
-  const key = canvas.dataset.key = n + "@" + cssWidth;
-  const page = await pdf.getPage(n);
-  if (canvas.dataset.key !== key) return;
+/** Frees a canvas's backing store now rather than whenever it is collected. */
+const release = (canvas) => { canvas.width = 0; canvas.height = 0; };
+
+/**
+ * Draws the page into a fresh canvas and swaps it in only once pdf.js has finished,
+ * so a page on screen keeps its last bitmap (stretched to the box) instead of going blank while it re-renders.
+ */
+const draw = async (box, cssWidth) => {
+  const had = jobs.get(box);
+  if (had && had.width === cssWidth) return;
+  had?.task?.cancel();
+  const job = { width: cssWidth, task: null };
+  jobs.set(box, job);
+  const page = await pdf.getPage(Number(box.dataset.n));
+  if (jobs.get(box) !== job) return;
   const base = page.getViewport({ scale: 1 });
   const viewport = page.getViewport({ scale: cssWidth / base.width });
   const ratio = window.devicePixelRatio || 1;
+  const canvas = document.createElement("canvas");
   canvas.width = Math.floor(viewport.width * ratio);
   canvas.height = Math.floor(viewport.height * ratio);
-  canvas.style.width = Math.floor(viewport.width) + "px";
-  canvas.style.height = Math.floor(viewport.height) + "px";
-  await page.render({ canvas, viewport, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined }).promise.catch(() => {});
+  job.task = page.render({ canvas, viewport, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined });
+  const done = await job.task.promise.then(() => true, () => false);
+  if (jobs.get(box) !== job) return release(canvas);
+  job.task = null;
+  if (!done) { jobs.delete(box); return release(canvas); }
+  const old = box.firstChild;
+  if (old) { box.replaceChild(canvas, old); release(old); } else box.appendChild(canvas);
+};
+
+/** Drops a page's bitmap once it is far from view, so a long document holds a few pages' pixels, not all of them. */
+const forget = (box) => {
+  const job = jobs.get(box);
+  if (!job) return;
+  job.task?.cancel();
+  jobs.delete(box);
+  const canvas = box.firstChild;
+  if (canvas) { box.removeChild(canvas); release(canvas); }
 };
 
 const sizeBox = (box, n, cssWidth) => {
@@ -82,28 +108,29 @@ const sizeBox = (box, n, cssWidth) => {
   box.style.height = Math.floor((cssWidth * h) / w) + "px";
 };
 
-const visible = new IntersectionObserver((entries) => {
+// The scroll panes are the roots: under the default (viewport) root their clipping cancels rootMargin,
+// so a page only began drawing once it was already on screen and showed white until pdf.js finished.
+const near = new IntersectionObserver((entries) => {
   for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    const box = entry.target;
-    const n = Number(box.dataset.n);
-    const cssWidth = box.dataset.thumb ? THUMB : width;
-    if (drawn.get(box) === cssWidth) continue;
-    drawn.set(box, cssWidth);
-    draw(box.firstChild, n, cssWidth);
+    if (entry.isIntersecting) { nearPages.add(entry.target); draw(entry.target, width); }
+    else nearPages.delete(entry.target);
   }
-}, { rootMargin: "800px 0px" });
+}, { root: scroll, rootMargin: "100% 0px" });
+
+const far = new IntersectionObserver((entries) => {
+  for (const entry of entries) if (!entry.isIntersecting) forget(entry.target);
+}, { root: scroll, rootMargin: "300% 0px" });
+
+const nearThumbs = new IntersectionObserver((entries) => {
+  for (const entry of entries) if (entry.isIntersecting) draw(entry.target, THUMB);
+}, { root: rail, rootMargin: "100% 0px" });
 
 const layoutPages = () => {
   const next = Math.floor(scroll.getBoundingClientRect().width);
   if (next <= 0 || next === width) return;
   width = next;
-  for (let i = 0; i < pages.length; i++) {
-    sizeBox(pages[i], i + 1, width);
-    drawn.delete(pages[i]);
-    visible.unobserve(pages[i]);
-    visible.observe(pages[i]);
-  }
+  for (let i = 0; i < pages.length; i++) sizeBox(pages[i], i + 1, width);
+  for (const box of nearPages) draw(box, width);
 };
 
 const setCurrent = (n) => {
@@ -168,12 +195,12 @@ try {
     const box = document.createElement("div");
     box.className = "page";
     box.dataset.n = String(n);
-    box.appendChild(document.createElement("canvas"));
     sizeBox(box, n, width);
     wrap.appendChild(box);
     docEl.appendChild(wrap);
     pages.push(box);
-    visible.observe(box);
+    near.observe(box);
+    far.observe(box);
   }
   if (wantRail && count > 1) {
     rail.hidden = false;
@@ -187,7 +214,6 @@ try {
       box.className = "rail-thumb";
       box.dataset.n = String(n);
       box.dataset.thumb = "true";
-      box.appendChild(document.createElement("canvas"));
       sizeBox(box, n, THUMB);
       const label = document.createElement("span");
       label.textContent = String(n);
@@ -195,7 +221,7 @@ try {
       button.addEventListener("click", () => goTo(n));
       rail.appendChild(button);
       thumbs.push(button);
-      visible.observe(box);
+      nearThumbs.observe(box);
     }
   }
   post({ type: "stella:pdf-loaded", numPages: count });

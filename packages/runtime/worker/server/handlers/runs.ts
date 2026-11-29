@@ -14,7 +14,6 @@ import {
   RunnerUnavailableError,
   WorkerNotInitializedError,
 } from "../errors.js";
-import { isFramedAgentMessage } from "@stella/contracts/agent-directory";
 import {
   cancelPiPlacedAgent,
   markPlacementReconciled,
@@ -335,6 +334,7 @@ const scheduleFireThroughCloud = async (
   if (!runner?.getStellaSiteAuth()) return undefined;
   const scheduleId = /^schedule:(.+):\d+$/u.exec(message.messageId)?.[1];
   try {
+    const { isFramedAgentMessage } = await import("@stella/contracts/agent-directory");
     const delivery = await runner.agentThreads.message({
       messageId: message.messageId,
       to: message.threadId,

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { activityIndicatorTransition, selectActivityIndicatorLabel, ACTIVITY_INDICATOR_SPAWN_BEAT_MS, type ActivityIndicatorPhase } from "@stella/contracts/activity-indicator";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { countPausedActivityRows, deriveRunningActivityIndicatorEntries } from "@/features/chat/lib/event-transforms";
@@ -22,7 +22,7 @@ const LABEL = look(fontSize.sm, 500, { lh: 1.3 });
 const LABEL_SHIMMER_MS = 1900;
 
 /** desktop-ui's `ShellTopBarActivity`: Stella's mark in the middle of the bar, what she's doing, and the activity menu. */
-export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width }: { width: number }) {
+export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, onTriggerWidth }: { width: number; onTriggerWidth?: Dispatch<SetStateAction<number>> }) {
   const t = useT();
   const tk = useTokens();
   const tPlural = useTPlural();
@@ -112,6 +112,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width }: 
         disabled={!hasActivity}
         focusable={hasActivity}
         hidden={width <= 34}
+        onSize={onTriggerWidth ? (r) => onTriggerWidth((w) => (Math.abs(w - r.w) < 0.5 ? w : r.w)) : undefined}
         noWindowDrag
         maxW="100%"
         minW={0}

@@ -45,6 +45,8 @@ const TAB_TRAIL = 26;
 const CLOSE_RIGHT = 6;
 const FOOT = 8;
 const SETTLE_MS = 170;
+const FOOT_REACH = 7;
+const STRIP_ID = "topbar-tabs-strip";
 
 const LABEL = look(fontSize.sm, 500, { lh: 26 / fontSize.sm });
 
@@ -139,9 +141,28 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
   const [labelWidths, setLabelWidths] = useState<Record<string, number>>({});
   const [drag, setDrag] = useState<Drag | null>(null);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const edges = useRef({ chatRight: 0, stripRight: 0 });
+  const edges = useRef({ chatRight: 0, stripLeft: 0, stripRight: 0, scrollX: 0 });
   const syncNotch = () => openTabNotch.set(shownTabId ? (widths.current.get(shownTabId) ?? null) : null, edges.current.chatRight, edges.current.stripRight);
   useEffect(syncNotch);
+
+  // desktop-ui's `revealOpenTab`: when the open tab changes or the strip is resized, scroll the open tab (feet included) into view.
+  const revealPending = useRef(false);
+  const reveal = () => {
+    const reordering = drag !== null && (drag.dx !== 0 || drag.target !== drag.from);
+    if (!revealPending.current || !shownTabId || reordering) return;
+    const tab = widths.current.get(shownTabId);
+    const { stripLeft, stripRight, scrollX } = edges.current;
+    if (!tab || stripRight <= stripLeft) return;
+    revealPending.current = false;
+    const over = tab.x + tab.w + FOOT_REACH - stripRight;
+    const under = stripLeft - tab.x;
+    const next = over > 0.5 ? scrollX + Math.min(over, Math.max(0, -under)) : under > 0.5 ? scrollX - under : scrollX;
+    if (Math.abs(next - scrollX) > 0.5) void stella.engine.scroll.to(STRIP_ID, 0, { x: Math.max(0, next), animate: true });
+  };
+  useEffect(() => {
+    revealPending.current = true;
+    reveal();
+  }, [shownTabId, tabs.length, drag === null]);
 
   useEffect(() => () => {
     if (settleTimer.current) clearTimeout(settleTimer.current);
@@ -298,7 +319,31 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
             {chatNeedsRoom ? null : <text {...LABEL} nowrap color={chatActive ? l.strong : l.rest} hoverColor={chatActive ? l.strong : l.hover}>Chat</text>}
           </row>
         </row>
-        <row id="topbar-tabs-strip" h="full" align="stretch" gap={TAB_GAP} minW={0} shrink scrollX pr={STRIP_PAD_RIGHT} mr={STRIP_OVERHANG} noWindowDrag onLayout={(r) => { edges.current.stripRight = r.x + r.w; syncNotch(); }}>
+        <row
+          id={STRIP_ID}
+          h="full"
+          align="stretch"
+          gap={TAB_GAP}
+          minW={0}
+          shrink
+          scrollX
+          pr={STRIP_PAD_RIGHT}
+          mr={STRIP_OVERHANG}
+          noWindowDrag
+          onLayout={(r) => {
+            edges.current.stripLeft = r.x;
+            edges.current.stripRight = r.x + r.w;
+            syncNotch();
+            reveal();
+          }}
+          onSize={() => {
+            revealPending.current = true;
+            reveal();
+          }}
+          onScroll={(e) => {
+            edges.current.scrollX = e.x;
+          }}
+        >
           {tabs.map((tab, index) => {
             const active = tab.id === shownTabId;
             const title = titles.get(tab.id) ?? "";
@@ -325,8 +370,12 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
                 motion={{ dur: 0.16 }}
                 instant={!(drag && !(dragging && !drag.settling))}
                 onLayout={(r) => {
+                  const resized = widths.current.get(tab.id)?.w !== r.w;
                   widths.current.set(tab.id, { x: r.x, w: r.w });
-                  if (tab.id === shownTabId) syncNotch();
+                  if (tab.id !== shownTabId) return;
+                  syncNotch();
+                  if (resized) revealPending.current = true;
+                  reveal();
                 }}
               >
                 {active ? (

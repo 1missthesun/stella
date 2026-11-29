@@ -50,6 +50,9 @@ export async function bootElectronMain(options: ElectronMainOptions): Promise<vo
   bootMark("engine-settled");
   await import("../../../desktop/electron/main.ts");
   bootMark("electron-entry-imported");
+  // Main has settled userData by now; WebView2 would otherwise keep page data beside the engine
+  // binary, which every engine update replaces.
+  if (live && process.platform === "win32") void live.webview.dataDir(path.join(app.getPath("userData"), "WebView2")).catch(() => {});
   await new Promise((resolve) => setImmediate(resolve));
   app.markReady();
   console.error(`[host] Electron main evaluated in ${(performance.now() - started).toFixed(0)} ms`);

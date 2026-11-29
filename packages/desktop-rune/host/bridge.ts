@@ -488,6 +488,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       zoom: (target: string, factor: number) => request("webview.zoom", { target, factor }),
       /** Every page prefers this color scheme (the app's), as Chromium gives an iframe its owner's. */
       colorScheme: (dark: boolean) => request("webview.colorScheme", { dark }),
+      /** Where pages keep storage, cookies and cache (WebView2 only); set before any page opens. */
+      dataDir: (dir: string) => request("webview.dataDir", { dir }),
       url: (target: string) => request<string | null>("webview.url", { target }),
       /** Why a native view shows or hides: its rect, whether it fits its scroll viewport (`clip`), and the overlays covering it. */
       state: (target: string) =>

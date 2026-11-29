@@ -319,6 +319,8 @@ export const webEngine: Engine = {
     blur: async (id) => { frameOf(id)?.blur(); },
     zoom: async () => {},
     colorScheme: async () => {},
+    // The browser keeps page data itself.
+    dataDir: async () => {},
     url: async (id) => {
       const f = frameOf(id);
       try { return f?.contentWindow?.location.href ?? f?.src ?? null; } catch { return f?.src ?? null; }

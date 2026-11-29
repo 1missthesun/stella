@@ -795,6 +795,16 @@ fn create(n: u32, window: u32, p: &Props, r: [f32; 4]) -> Result<WebView, String
     build(n, window, p, r, WebViewBuilder::new(), &p.protocols)
 }
 
+/// Where pages keep their storage, cookies and cache: a folder under Stella's user data the host
+/// names before any page opens. Only WebView2 takes one; without it WebView2 keeps its data
+/// beside the engine binary, a folder every engine update replaces.
+pub fn set_data_dir(dir: &str) {
+    #[cfg(target_os = "windows")]
+    win_env::set_data_dir(dir);
+    #[cfg(not(target_os = "windows"))]
+    let _ = dir;
+}
+
 /// Starts WebView2 a second after the main window first commits, so the first page anyone opens
 /// (the welcome guide, a canvas, an app) doesn't wait seconds for it. The warm controller keeps
 /// WebView2's browser and one renderer up until the first view, the memory Electron spends on
@@ -836,6 +846,7 @@ pub fn prewarm(window: u32, tx: &mut rune::Tx) {
 #[cfg(target_os = "windows")]
 mod win_env {
     use std::cell::RefCell;
+    use std::path::PathBuf;
     use std::time::Instant;
 
     use webview2_com::Microsoft::Web::WebView2::Win32::{CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions};
@@ -854,6 +865,52 @@ mod win_env {
 
     thread_local! {
         static ENV: RefCell<State> = const { RefCell::new(State::Idle) };
+        static DATA_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub fn set_data_dir(dir: &str) {
+        let dir = (!dir.trim().is_empty()).then(|| PathBuf::from(dir.trim()));
+        DATA_DIR.with(|d| *d.borrow_mut() = dir);
+    }
+
+    /// The data folder the environment starts with. The first time, it takes over the folder
+    /// WebView2 kept beside an earlier engine binary (`<exe>.WebView2` in this or a sibling
+    /// `stella-engine-<version>` folder, newest first), so sign-ins and storage survive the move.
+    fn data_dir() -> Option<PathBuf> {
+        let dir = DATA_DIR.with(|d| d.borrow().clone())?;
+        if !dir.exists() {
+            if let Some(old) = legacy_data_dir() {
+                if let Some(parent) = dir.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                match std::fs::rename(&old, &dir) {
+                    Ok(()) => eprintln!("stella-engine: WebView2 data moved from {} to {}", old.display(), dir.display()),
+                    Err(e) => eprintln!("stella-engine: WebView2 data left at {} ({e}); starting fresh in {}", old.display(), dir.display()),
+                }
+            }
+        }
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            eprintln!("stella-engine: WebView2 data folder {} unavailable ({e}); using WebView2's default", dir.display());
+            return None;
+        }
+        Some(dir)
+    }
+
+    fn legacy_data_dir() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        let name = format!("{}.WebView2", exe.file_name()?.to_string_lossy());
+        let own = exe.parent()?.to_path_buf();
+        let mut candidates = vec![own.join(&name)];
+        if let Some(runtimes) = own.parent() {
+            for entry in std::fs::read_dir(runtimes).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path != own && entry.file_name().to_string_lossy().starts_with("stella-engine-") {
+                    candidates.push(path.join(&name));
+                }
+            }
+        }
+        let modified = |p: &PathBuf| std::fs::metadata(p.join("EBWebView")).or_else(|_| std::fs::metadata(p)).and_then(|m| m.modified()).ok();
+        candidates.into_iter().filter(|p| p.is_dir()).max_by_key(|p| modified(p))
     }
 
     /// Whether views can be built now; on first ask, starts the environment, warmed in `parent`.
@@ -901,8 +958,9 @@ mod win_env {
             }
             Ok(())
         }));
-        // Same arguments and language as wry's `create_environment` (no data directory, autoplay on).
+        // Same arguments and language as wry's `create_environment` (autoplay on), in Stella's own data folder.
         let options = CoreWebView2EnvironmentOptions::default();
+        let data = data_dir().map(|d| HSTRING::from(d.as_os_str())).unwrap_or_default();
         // SAFETY: COM calls on the UI thread, an STA like wry's; handlers run from its message loop.
         let started = unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -910,7 +968,7 @@ mod win_env {
             let mut lang = [0u16; MAX_LOCALE_NAME as usize];
             let len = LCIDToLocaleName(u32::from(GetUserDefaultUILanguage()), Some(&mut lang), LOCALE_ALLOW_NEUTRAL_NAMES);
             options.set_language(String::from_utf16_lossy(&lang[..(len.max(1) as usize - 1)]));
-            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &HSTRING::new(), &ICoreWebView2EnvironmentOptions::from(options), &done)
+            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &data, &ICoreWebView2EnvironmentOptions::from(options), &done)
         };
         if let Err(e) = started {
             eprintln!("stella-engine: WebView2 environment failed: {e}");

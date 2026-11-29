@@ -214,7 +214,10 @@ export type ClaudeCodeTurnSpec = {
   backgroundWake: boolean;
   quiet: boolean;
   compact?: true;
-  /** Resume `resumeSessionId` into a throwaway copy, leaving that session as it was. Only for transports that `forks`. */
+  /**
+   * Resume `resumeSessionId` into a throwaway copy, leaving that session as it was. Only for transports that `forks`.
+   * A transport whose copy doesn't open throws an error with `forkUnavailable: true`, and the run is written out instead.
+   */
   fork?: true;
   /** A side run answered in text alone: no tool runs, and nothing of it joins the conversation's own session. */
   textOnly?: true;
@@ -224,6 +227,11 @@ export type ClaudeCodeTransport = {
   runTurn(spec: ClaudeCodeTurnSpec): Promise<{ text: string; sessionId: string }>;
   /** Whether `runTurn` takes `fork`. */
   forks?: boolean;
+  /**
+   * Makes the copy that `session`'s next `fork` turn resumes, for a transport that copies a session ahead of the turn.
+   * False when `sessionId` can't be copied here (it isn't on this computer, say): the run is written out instead.
+   */
+  prepareFork?(session: ClaudeCodeSessionRef, sessionId: string): Promise<boolean>;
   preflight?(session: ClaudeCodeSessionRef): Promise<void>;
   resume?(session: ClaudeCodeSessionRef, args: { held?: string; lastReply?: string }): Promise<{ sessionId?: string; restored?: boolean }>;
   hydrate?(session: ClaudeCodeSessionRef, transcript: (meta: ClaudeCodeTranscriptMeta) => string): Promise<string>;
@@ -805,7 +813,8 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
   /**
    * Answer a background handoff's notes request off to the side, leaving the conversation's own session and any turn
    * running in it alone. A transport that forks resumes a copy of that session, so the request reuses its cached
-   * context; otherwise a throwaway session is written from the request's messages, or, without that, rebuilt as text.
+   * context and goes as one short message; otherwise, or when the copy can't be made or opened, a throwaway session is
+   * written from the request's messages, or, without that, rebuilt as text.
    */
   const handoffNotes = async (
     session: Session,
@@ -833,15 +842,13 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
             return undefined;
           })
       : undefined;
-    const fork = options.transport.forks === true && held !== undefined;
-    const resumeSessionId = fork ? held : await written?.();
     const rebuilt = rebuildPrompt(conversation, handoffRebuildMax(modelInfo.id));
     const fitted = fitCodeDescriptionForClaudeCode(request.tools, request.systemPrompt);
-    const rebuiltOnly = resumeSessionId === undefined;
-    // A rebuilt notes run has no tools, so reaching for one means it never read the request (a prompt cut short, say)
-    // and is carrying on with the task: what it then writes is about that, not notes, and must not replace the context.
-    let reached = false;
-    try {
+    const run = async (resumeSessionId: string | undefined, fork: boolean): Promise<string> => {
+      const rebuiltOnly = resumeSessionId === undefined;
+      // A rebuilt notes run has no tools, so reaching for one means it never read the request (a prompt cut short, say)
+      // and is carrying on with the task: what it then writes is about that, not notes, and must not replace the context.
+      let reached = false;
       const result = await options.transport.runTurn({
         session: ref,
         ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -888,6 +895,26 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       });
       if (rebuiltOnly && reached) throw new Error("The handoff notes run reached for a tool instead of writing notes.");
       return result.text;
+    };
+    try {
+      const forkable =
+        options.transport.forks === true &&
+        held !== undefined &&
+        (!options.transport.prepareFork ||
+          (await options.transport.prepareFork(ref, held).catch((error: unknown) => {
+            report(error);
+            return false;
+          })));
+      if (forkable) {
+        try {
+          return await run(held, true);
+        } catch (error) {
+          if (signal?.aborted || (error as { forkUnavailable?: unknown } | undefined)?.forkUnavailable !== true) throw error;
+          report(error);
+          options.transport.close?.(ref);
+        }
+      }
+      return await run(await written?.(), false);
     } finally {
       options.transport.close?.(ref);
     }

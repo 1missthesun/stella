@@ -40,6 +40,7 @@ import {
   ANTIGRAVITY_MCP_TOKEN_ENV,
   createAntigravityProfile,
 } from "./antigravity-profile.js";
+import { antigravityForkConfig, forkAntigravitySession, removeAntigravityFork } from "./antigravity-session-fork.js";
 
 const MCP_TOOL_PREFIX = `mcp_${ANTIGRAVITY_MCP_SERVER_NAME}_`;
 const NATIVE_PREFIX = "agy_";
@@ -86,6 +87,11 @@ export type AntigravityTurnRequest = {
   cwd: string;
   env: Record<string, string>;
   resumeSessionId?: string;
+  /**
+   * Resume the copy of `resumeSessionId` that `fork` made for this session key, in a process of its own, leaving the
+   * conversation and any turn running in it alone. A copy that doesn't open fails the turn with `forkUnavailable`.
+   */
+  fork?: true;
   model: string;
   thinkingLevel: ModelThinkingLevel;
   systemPrompt: string;
@@ -181,6 +187,8 @@ type Proc = {
   allowedTools: string;
   mcp: { host: ClaudeCodeToolMcpHost; catalogKey: string; socketPath: string; token: string; server: net.Server };
   binary: CliLaunch;
+  /** The home of the conversation copy this process runs in, removed when it exits. */
+  fork?: string;
   turn?: TurnState;
   idle?: () => void;
   networkLost?: { at: number; quietSince: number; cancelCheck: () => void };
@@ -276,6 +284,8 @@ const resultText = (update: Record<string, any>): string => {
 
 export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
   const procs = new Map<string, Proc>();
+  /** Conversation copies made for a session key, waiting for its turn's process. */
+  const forks = new Map<string, { sessionId: string; home: string }>();
   const profile = createAntigravityProfile(config.home);
 
   let stopNetworkWatch: (() => void) | undefined;
@@ -538,22 +548,25 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     return { host, catalogKey: hash(stableJson(tools.map((tool) => [tool.name, tool.description, tool.parameters]))), socketPath, token, server };
   };
 
-  const spawnProc = async (request: AntigravityTurnRequest, launch: CliLaunch): Promise<Proc> => {
+  /** Starts the CLI for a turn, in `fork` (a conversation copy's home) when given; the sign-in is always `config.home()`'s. */
+  const spawnProc = async (request: AntigravityTurnRequest, launch: CliLaunch, fork?: string): Promise<Proc> => {
     const home = config.home();
+    const cliHome = fork ?? home;
     const startedAt = Date.now();
     const key = request.ref.sessionKey;
     let current: Proc | undefined;
     const agent = await profile.prepare(request.nativeTools, request.tools.map((tool) => tool.name));
+    if (fork) await antigravityForkConfig(home, fork);
     const mcp = await startMcp(key, request.tools, () => current);
     const allowedTools = allowedToolsOf(request);
     const child = spawn(
       launch.executable,
-      [...antigravityAcpArgs(home), "--agent", agent, ...(request.ref.role === "worker" ? ["--dangerously-skip-permissions"] : [])],
+      [...antigravityAcpArgs(cliHome), "--agent", agent, ...(request.ref.role === "worker" ? ["--dangerously-skip-permissions"] : [])],
       {
         cwd: request.cwd,
         env: {
           ...request.env,
-          ...antigravityCliEnv(home),
+          ...antigravityCliEnv(cliHome),
           [ANTIGRAVITY_MCP_SOCKET_ENV]: mcp.socketPath,
           [ANTIGRAVITY_MCP_TOKEN_ENV]: mcp.token,
           [ANTIGRAVITY_ALLOWED_TOOLS_ENV]: allowedTools,
@@ -594,6 +607,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
       allowedTools,
       mcp,
       binary: launch,
+      ...(fork ? { fork } : {}),
       exited: false,
       stderr: "",
     };
@@ -640,6 +654,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
       proc.exited = true;
       if (!started) antigravityCliKeeper.noteLaunchFailed(launch.executable);
       unwatchFile(signInRecord, closeOnSignOut);
+      if (proc.fork) void removeAntigravityFork(proc.fork);
       for (const waiting of pending.values()) waiting.reject(new Error(`Gemini stopped (${detail}).`));
       pending.clear();
       kill(proc, `Gemini stopped (${detail}).${proc.stderr.trim() ? ` ${proc.stderr.trim().slice(-500)}` : ""}`);
@@ -761,6 +776,11 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
         proc.opened.add(wanted);
         return first ? "restarted" : "kept";
       } catch (error) {
+        // A copy that doesn't open is no reason to answer from an empty conversation: the caller writes it out instead.
+        if (request.fork && !isAntigravityAuthRequired(error)) {
+          throw Object.assign(new Error(`The copy of the Antigravity conversation didn't open: ${String(error)}`), { forkUnavailable: true });
+        }
+        if (request.fork) throw error;
         console.warn("[antigravity-cli] session did not resume; starting a new one", { sessionKey: proc.key, error: String(error) });
       }
     }
@@ -799,6 +819,17 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     if (proc && proc.mcp.catalogKey !== hash(stableJson(request.tools.map((tool) => [tool.name, tool.description, tool.parameters])))) {
       kill(proc, "Stella's tools changed.");
       proc = undefined;
+    }
+    if (!proc && request.fork) {
+      const copy = forks.get(key);
+      if (!copy || copy.sessionId !== request.resumeSessionId) {
+        throw Object.assign(new Error("No copy of the Antigravity conversation was made for this run."), { forkUnavailable: true });
+      }
+      forks.delete(key);
+      proc = await spawnProc(request, launch, copy.home).catch(async (error: unknown) => {
+        await removeAntigravityFork(copy.home);
+        throw error;
+      });
     }
     proc ??= await spawnProc(request, launch);
     proc.idle?.();
@@ -929,9 +960,28 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
     }
   };
 
+  const dropFork = (sessionKey: string) => {
+    const copy = forks.get(sessionKey);
+    if (!copy) return;
+    forks.delete(sessionKey);
+    void removeAntigravityFork(copy.home);
+  };
+
   return {
     runTurn,
+    /**
+     * Copies the conversation `sessionId` for the next turn of `sessionKey` to resume with `fork`. False when it isn't
+     * on this computer or can't be copied.
+     */
+    async fork(sessionKey: string, sessionId: string): Promise<boolean> {
+      dropFork(sessionKey);
+      const home = await forkAntigravitySession(config.home(), sessionId);
+      if (!home) return false;
+      forks.set(sessionKey, { sessionId, home });
+      return true;
+    },
     close(sessionKey: string) {
+      dropFork(sessionKey);
       const proc = procs.get(sessionKey);
       if (!proc) return;
       if (proc.turn) {
@@ -941,6 +991,7 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
       kill(proc, "Closed.");
     },
     closeAll() {
+      for (const key of [...forks.keys()]) dropFork(key);
       for (const proc of [...procs.values()]) kill(proc, "Closed.");
     },
     liveSessionId(sessionKey: string): string | undefined {

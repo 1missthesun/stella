@@ -55,6 +55,7 @@ import { accessSync, constants as fsConstants, mkdirSync, readdirSync, readFileS
 import { spawn, type ChildProcess } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
+import { forkDelayed, forkEvery, sleep } from "@stella/node-shared/shared/effect-timers.js";
 import { logProcessSignal, readProcessCommand, readProcessIdentity } from "@stella/node-shared/shared/process-identity.js";
 import {
   attachProcessesToScope,
@@ -111,8 +112,6 @@ const byteOverride = (name: string): number | null => {
   const value = Number(raw);
   return Number.isSafeInteger(value) ? value : null;
 };
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // ---------------------------------------------------------------------------
 // Linux: transient systemd user scopes
@@ -459,7 +458,7 @@ const openGate = (gate: string) => {
   try {
     writeFileSync(gate, "");
   } catch {}
-  setTimeout(() => removeGate(gate), GATE_CLEANUP_MS).unref?.();
+  forkDelayed(GATE_CLEANUP_MS, () => removeGate(gate));
 };
 
 const removeGate = (gate: string) => {
@@ -549,7 +548,7 @@ const sweepLinuxScope = async (scope: LinuxScope, reason: string) => {
 // Windows: Job Objects through Bun FFI
 // ---------------------------------------------------------------------------
 
-type WindowsJob = { handle: unknown; closed: boolean; watch?: ReturnType<typeof setInterval> };
+type WindowsJob = { handle: unknown; closed: boolean; stopWatch?: () => void };
 
 type Kernel32 = {
   CreateJobObjectW: (attributes: null, name: null) => unknown;
@@ -606,7 +605,7 @@ const windowsFfiLoad: Promise<WindowsFfi | null> | null =
 const closeWindowsJob = (job: WindowsJob) => {
   if (job.closed || !windowsFfi) return;
   job.closed = true;
-  if (job.watch) clearInterval(job.watch);
+  job.stopWatch?.();
   windowsFfi.kernel32.CloseHandle(job.handle);
 };
 
@@ -739,10 +738,10 @@ export const adoptContainedProcess = (containment: TaskContainment, pid: number 
     const release = () => {
       if (released || !gate) return;
       released = true;
-      clearTimeout(releaseTimer);
+      cancelReleaseTimer?.();
       openGate(gate);
     };
-    const releaseTimer = gate ? setTimeout(release, GATE_RELEASE_MS) : undefined;
+    const cancelReleaseTimer = gate ? forkDelayed(GATE_RELEASE_MS, release) : undefined;
     containment.moved = moveIntoScope(containment, pid, readCgroup("self"), release).catch(() => {
       release();
       return false;
@@ -791,6 +790,5 @@ export const releaseContainment = (containment: TaskContainment): void => {
   };
   check();
   if (job.closed) return;
-  job.watch = setInterval(check, JOB_EMPTY_POLL_MS);
-  job.watch.unref?.();
+  job.stopWatch = forkEvery(JOB_EMPTY_POLL_MS, check);
 };

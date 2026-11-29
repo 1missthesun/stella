@@ -12,6 +12,7 @@
 
 import net from "node:net";
 import path from "node:path";
+import { forkDelayed } from "@stella/node-shared/shared/effect-timers.js";
 
 const CALL_TIMEOUT_MS = 2_000;
 const RECONNECT_BACKOFF_MS = 30_000;
@@ -237,7 +238,7 @@ const decodeJobRemoved = (body: Buffer): { unit: string; result: string } | null
 // Connection
 // ---------------------------------------------------------------------------
 
-type Pending = { resolve: (ok: boolean) => void; timer: ReturnType<typeof setTimeout> };
+type Pending = { resolve: (ok: boolean) => void; cancelTimer: () => void };
 
 class ManagerConnection {
   private socket: net.Socket | null = null;
@@ -257,7 +258,7 @@ class ManagerConnection {
     this.ready = null;
     this.inbound = Buffer.alloc(0);
     for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
+      pending.cancelTimer();
       pending.resolve(false);
     }
     this.pending.clear();
@@ -275,13 +276,12 @@ class ManagerConnection {
       let authText = "";
       const socket = net.createConnection(this.socketPath);
       this.socket = socket;
-      const timer = setTimeout(() => finish(false), CALL_TIMEOUT_MS);
-      timer.unref?.();
+      const cancelTimer = forkDelayed(CALL_TIMEOUT_MS, () => finish(false));
       let settled = false;
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        cancelTimer();
         if (!ok) {
           this.failedAt = Date.now();
           this.fail();
@@ -341,7 +341,7 @@ class ManagerConnection {
         const pending = this.pending.get(message.replySerial);
         if (!pending) continue;
         this.pending.delete(message.replySerial);
-        clearTimeout(pending.timer);
+        pending.cancelTimer();
         if (message.type === ERROR) this.lastError = message.errorName;
         pending.resolve(message.type === METHOD_RETURN);
       }
@@ -356,16 +356,15 @@ class ManagerConnection {
     this.serial = (this.serial % 0x7fffffff) + 1;
     const serial = this.serial;
     return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => {
+      const cancelTimer = forkDelayed(CALL_TIMEOUT_MS, () => {
         this.pending.delete(serial);
         resolve(false);
-      }, CALL_TIMEOUT_MS);
-      timer.unref?.();
-      this.pending.set(serial, { resolve, timer });
+      });
+      this.pending.set(serial, { resolve, cancelTimer });
       socket.write(encodeMethodCall(serial, member, body), (error) => {
         if (!error) return;
         this.pending.delete(serial);
-        clearTimeout(timer);
+        cancelTimer();
         resolve(false);
       });
     });
@@ -388,12 +387,11 @@ class ManagerConnection {
       const settle = (result: string | null) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        cancelTimer();
         if (this.jobWaiters.get(unit) === settle) this.jobWaiters.delete(unit);
         resolve(result);
       };
-      const timer = setTimeout(() => settle(null), CALL_TIMEOUT_MS);
-      timer.unref?.();
+      const cancelTimer = forkDelayed(CALL_TIMEOUT_MS, () => settle(null));
       // Registered before the call goes out: the signal can arrive in the
       // same read as the reply.
       this.jobWaiters.set(unit, settle);

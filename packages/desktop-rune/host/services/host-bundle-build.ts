@@ -1,7 +1,7 @@
 // Builds the host bundle (host-bundle.ts) from the sources as they are and records it, unless a
 // file it read changed while it built.
 
-import { unlinkSync } from "node:fs";
+import { renameSync } from "node:fs";
 import path from "node:path";
 import { hostBundlePlugin } from "../electron/plugin";
 import { buildFolder, discardFolder, recordBuild, stampAll } from "./source-stamps";
@@ -87,7 +87,7 @@ const result = await Bun.build({
   minify: { whitespace: true, syntax: true, identifiers: false },
   sourcemap: "external",
   outdir: folder.path,
-  external: ["react", "react/*", "sucrase", "*.node"],
+  external: ["react", "react/*", "*.node"],
   plugins: [await hostBundlePlugin(externals, pageInputs)],
   metafile: true,
 } as Parameters<typeof Bun.build>[0]);
@@ -108,7 +108,8 @@ const mapFile = `${file}.map`;
 const map = JSON.parse(await Bun.file(mapFile).text()) as { sources?: string[]; sourcesContent?: unknown[]; mappings: string; names?: string[] };
 const transparent = transparentColumnRanges(map);
 await Bun.write(`${file}.transparent.json`, JSON.stringify(transparent));
-// Remove the external sourcemap so Bun/JSC never parses it into resident RAM (~25+ MB) during stack walks.
-unlinkSync(mapFile);
+// Move the sourcemap aside so Bun never parses it into resident RAM (~25+ MB) during stack walks; it
+// stays beside the bundle for decoding a logged `app.js:<line>:<column>` by hand.
+renameSync(mapFile, `${mapFile}.offline`);
 await recordBuild(HOST_CACHE_DIR, folder.name, path.basename(file), hostBundleKey(), stamps);
 console.error(`[host] host bundle built in ${Date.now() - startedAt} ms (${inputs.length} files)`);

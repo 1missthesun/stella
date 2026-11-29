@@ -267,41 +267,45 @@ export async function listen(extra?: (e: EngineEvent) => void) {
   const stream = inFd === 0 ? Bun.stdin.stream() : Bun.file(inFd).stream();
   const dec = new TextDecoder();
   const parseChunk = (Bun as { JSONL?: { parseChunk?: (input: Uint8Array) => { values: EngineEvent[]; read: number; error: Error | null } } }).JSONL?.parseChunk;
+  const emit = (e: EngineEvent) => {
+    stats.events++;
+    dispatch(e);
+    extra?.(e);
+  };
   if (typeof parseChunk === "function") {
-    let carry: Uint8Array | null = null;
+    // Bun's native JSONL parser over whole lines only: the bytes after a chunk's last newline wait
+    // for the next one, so a large event split over many chunks is parsed once, not per chunk.
+    let pending: Uint8Array[] = [];
+    let pendingLength = 0;
     for await (const chunk of stream) {
-      let data: Uint8Array;
-      if (carry && carry.length > 0) {
-        data = new Uint8Array(carry.length + chunk.length);
-        data.set(carry, 0);
-        data.set(chunk, carry.length);
-        carry = null;
-      } else {
-        data = chunk;
+      const nl = chunk.lastIndexOf(10);
+      if (nl < 0) {
+        pending.push(chunk.slice());
+        pendingLength += chunk.length;
+        continue;
       }
-      const res = parseChunk(data);
-      for (let i = 0; i < res.values.length; i++) {
-        const e = res.values[i]!;
-        stats.events++;
-        dispatch(e);
-        extra?.(e);
-      }
-      if (res.error) {
-        // Recover past a malformed line without losing the rest of the chunk.
-        const rest = dec.decode(data.subarray(res.read));
-        const lines = rest.split("\n");
-        const tail = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line) continue;
-          let e: EngineEvent;
-          try { e = JSON.parse(line); } catch (err) { console.error("[bridge] bad event", line, err); continue; }
-          stats.events++;
-          dispatch(e);
-          extra?.(e);
+      let data = chunk.subarray(0, nl + 1);
+      if (pendingLength > 0) {
+        const joined = new Uint8Array(pendingLength + data.length);
+        let at = 0;
+        for (const part of pending) {
+          joined.set(part, at);
+          at += part.length;
         }
-        carry = tail ? enc.encode(tail) : null;
-      } else if (res.read < data.length) {
-        carry = data.slice(res.read);
+        joined.set(data, at);
+        data = joined;
+      }
+      pending = nl + 1 < chunk.length ? [chunk.slice(nl + 1)] : [];
+      pendingLength = pending[0]?.length ?? 0;
+      const res = parseChunk(data);
+      for (let i = 0; i < res.values.length; i++) emit(res.values[i]!);
+      if (!res.error) continue;
+      // A malformed line: the rest of these lines one by one, so only that line is lost.
+      for (const line of dec.decode(data.subarray(res.read)).split("\n")) {
+        if (!line) continue;
+        let e: EngineEvent;
+        try { e = JSON.parse(line); } catch (err) { console.error("[bridge] bad event", line, err); continue; }
+        emit(e);
       }
     }
     process.exit(0);
@@ -316,9 +320,7 @@ export async function listen(extra?: (e: EngineEvent) => void) {
       if (!line) continue;
       let e: EngineEvent;
       try { e = JSON.parse(line); } catch (err) { console.error("[bridge] bad event", line, err); continue; }
-      stats.events++;
-      dispatch(e);
-      extra?.(e);
+      emit(e);
     }
   }
   process.exit(0);

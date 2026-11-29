@@ -2,6 +2,7 @@ import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
 import { parseFileLinkTarget } from "@stella/contracts/local-file-links";
 import { parseStellaAppUrl } from "@stella/contracts/workspace-apps";
 import { basenameOf } from "@/features/workspace-display/path-to-viewer";
+import { markdownInlineText } from "./markdown-inline-text";
 
 export const STELLA_FILE_SCHEME = "stella-file:";
 export const STELLA_APP_SCHEME = "stella-app:";
@@ -47,47 +48,15 @@ const CACHE_LIMIT = 400;
 const MAY_LINK = /\]\s*[([]|\[[^\]\n]+\]:|<[A-Za-z][A-Za-z0-9+.-]{1,31}:/;
 const MAY_HR = /^[ \t]{0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/m;
 const FENCE_OPEN = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/;
+/** A fence inside a list item sits at the item's content indent, which can be any depth. */
+const FENCE_OPEN_IN_LIST = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const LIST_ITEM = /^[ ]{0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+const NESTED_LIST_ITEM = /^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
 const HR_LINE = /^[ ]{0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const SETEXT_DASH = /^[ ]{0,3}-+[ \t]*$/;
 const LINK_DEF = /^[ ]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|([^\s]+))/;
 
 const normalizeRef = (ref: string) => ref.trim().replace(/\s+/g, " ").toLowerCase();
-
-/** Plain text of an inline Markdown link label (strips backticks and backslash escapes). */
-function labelText(raw: string): string {
-  let out = "";
-  let i = 0;
-  while (i < raw.length) {
-    const ch = raw[i]!;
-    if (ch === "\\" && i + 1 < raw.length) {
-      out += raw[i + 1]!;
-      i += 2;
-      continue;
-    }
-    if (ch === "`") {
-      let ticks = 1;
-      while (i + ticks < raw.length && raw[i + ticks] === "`") ticks++;
-      const close = raw.indexOf("`".repeat(ticks), i + ticks);
-      if (close >= 0) {
-        let inner = raw.slice(i + ticks, close);
-        if (inner.length >= 2 && inner.startsWith(" ") && inner.endsWith(" ") && /[^ ]/.test(inner)) inner = inner.slice(1, -1);
-        out += inner;
-        i = close + ticks;
-        continue;
-      }
-      out += "`".repeat(ticks);
-      i += ticks;
-      continue;
-    }
-    if (ch === "*" || ch === "_" || ch === "~") {
-      i++;
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
-}
 
 /** Parses `(...)` starting at `open` (`(`). Returns `{ url, end }` (end is exclusive of `)`) or null. */
 function parseInlineDest(text: string, open: number): { url: string; end: number } | null {
@@ -202,7 +171,13 @@ export function prepareChatMarkdown(text: string, options: { hideHorizontalRules
   const scanRanges: Array<[number, number]> = [];
   let fenceChar = "";
   let fenceLen = 0;
+  let fenceInList = false;
   let prevNonBlankParagraph = false;
+  // Inside a list, indented lines are the items' content (nested items, continuation paragraphs),
+  // not indented code. A list runs until an unindented line that isn't an item follows a blank.
+  let inList = false;
+  let prevBlank = false;
+  let prevListItem = false;
   let blockStart = -1;
   let pos = 0;
   const len = text.length;
@@ -219,7 +194,7 @@ export function prepareChatMarkdown(text: string, options: { hideHorizontalRules
     const line = text.slice(pos, lineEnd).replace(/\r$/, "");
 
     if (fenceChar) {
-      const trimmed = line.replace(/^[ ]{0,3}/, "");
+      const trimmed = line.replace(fenceInList ? /^[ \t]*/ : /^[ ]{0,3}/, "");
       if (trimmed.startsWith(fenceChar.repeat(fenceLen)) && /^[`~ \t]*$/.test(trimmed) && trimmed[0] === fenceChar) {
         fenceChar = "";
         fenceLen = 0;
@@ -232,30 +207,44 @@ export function prepareChatMarkdown(text: string, options: { hideHorizontalRules
     const blank = /^[ \t]*$/.test(line);
     if (blank) {
       prevNonBlankParagraph = false;
+      prevBlank = true;
+      prevListItem = false;
       if (blockStart < 0) blockStart = pos;
       pos = nextPos;
       continue;
     }
 
-    // 4-space / tab indented code block (only when not continuing a paragraph).
-    if (!prevNonBlankParagraph && (/^ {4}/.test(line) || /^\t/.test(line))) {
+    const afterBlank = prevBlank;
+    const afterListItem = prevListItem;
+    prevBlank = false;
+    const rule = HR_LINE.test(line);
+    const listItem = !rule && (LIST_ITEM.test(line) || (inList && NESTED_LIST_ITEM.test(line)));
+    prevListItem = listItem;
+    if (listItem) inList = true;
+    else if (afterBlank && !/^[ \t]/.test(line)) inList = false;
+
+    // 4-space / tab indented code block (only when not continuing a paragraph or inside a list).
+    if (!inList && !prevNonBlankParagraph && (/^ {4}/.test(line) || /^\t/.test(line))) {
       flushRange(pos);
       pos = nextPos;
       continue;
     }
 
-    const fence = FENCE_OPEN.exec(line);
+    const fence = (inList && !listItem ? FENCE_OPEN_IN_LIST : FENCE_OPEN).exec(line);
     if (fence && !(fence[1]![0] === "`" && fence[2]!.includes("`"))) {
       flushRange(pos);
       fenceChar = fence[1]![0]!;
       fenceLen = fence[1]!.length;
+      fenceInList = inList;
       prevNonBlankParagraph = false;
       pos = nextPos;
       continue;
     }
 
-    // Thematic break (not a setext heading underline right after a paragraph line).
-    if (HR_LINE.test(line) && !(prevNonBlankParagraph && SETEXT_DASH.test(line))) {
+    // Thematic break (not a setext heading underline right after a paragraph line; an unindented
+    // one right after a list item's first line ends the list instead).
+    const setext = prevNonBlankParagraph && SETEXT_DASH.test(line) && !(afterListItem && !/^[ \t]/.test(line));
+    if (rule && !setext) {
       if (checkHr) {
         flushRange(pos);
         edits.push({ start: pos, end: lineEnd, text: "" });
@@ -288,12 +277,12 @@ export function prepareChatMarkdown(text: string, options: { hideHorizontalRules
     const rewriteLink = (start: number, end: number, rawLabel: string, url: string) => {
       const slug = parseStellaAppUrl(url);
       if (slug) {
-        edits.push({ start, end, text: link(labelText(rawLabel).trim() || slug, `${STELLA_APP_SCHEME}${encodeURIComponent(slug)}`) });
+        edits.push({ start, end, text: link(markdownInlineText(rawLabel).trim() || slug, `${STELLA_APP_SCHEME}${encodeURIComponent(slug)}`) });
         return;
       }
       const path = parseFileLinkTarget(url);
       if (path) {
-        const label = labelText(rawLabel).trim();
+        const label = markdownInlineText(rawLabel).trim();
         edits.push({ start, end, text: link(label && label !== path ? label : fileLabel(path), `${STELLA_FILE_SCHEME}${encodeURIComponent(path)}`) });
       }
     };

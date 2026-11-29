@@ -1,111 +1,66 @@
-// Plain text for chat Markdown (paragraphs separated by a blank line, other blocks by a line break,
-// table cells by tabs, no Markdown syntax). Uses Bun 1.4+'s native Rust `Bun.markdown.render` on
-// desktop Rune (zero micromark/mdast bundle cost, ~20x faster) with a pure-TS fallback for web.
+// Plain text for chat Markdown, from Bun's native Markdown parser (no micromark/mdast in the
+// desktop UI). The web build swaps in an mdast walk (web/replace/ui/chat/markdown-plain-text.ts).
 
-type Piece = { text: string } | { breaks: number };
+type Render = (source: string, callbacks: Record<string, (children: string) => string>, options?: Record<string, boolean>) => string;
 
-function joinPieces(pieces: Piece[]): string {
-  let out = "";
-  let pending = 0;
-  for (let i = 0; i < pieces.length; i++) {
-    const piece = pieces[i]!;
-    if ("breaks" in piece) {
-      pending = Math.max(pending, piece.breaks);
-      continue;
-    }
-    if (out && pending) out += "\n".repeat(pending);
-    out += piece.text;
-    pending = 0;
-  }
-  return out;
-}
+// Each block comes back wrapped in break marks (one line or a blank line), so nested blocks keep
+// their order in the returned string; runs of marks collapse to the widest when it is joined.
+const LINE = "\uE001";
+const PARA = "\uE002";
+const MARK_RUN = /[\uE001\uE002]+/g;
 
-type BunMarkdownRender = (
-  source: string,
-  callbacks: Record<string, (children: string, meta?: any) => string>,
-  options?: Record<string, boolean>,
-) => string;
+const block = (mark: string, text = "") => `${mark}${text}${mark}`;
+const same = (children: string) => children;
+const none = () => "";
 
-function bunMarkdownPlainText(render: BunMarkdownRender, source: string): string {
-  const pieces: Piece[] = [];
-  const block = (breaks: number, text?: string) => {
-    pieces.push({ breaks });
-    if (text !== undefined) pieces.push({ text });
-    pieces.push({ breaks });
-  };
-  render(
-    source,
-    {
-      paragraph: (children) => {
-        block(2, children);
-        return "";
-      },
-      heading: (children) => {
-        block(1, children);
-        return "";
-      },
-      code: (children) => {
-        block(1, children.replace(/\n$/, ""));
-        return "";
-      },
-      hr: () => {
-        block(1);
-        return "";
-      },
-      table: (children) => {
-        block(1, children.replace(/\n$/, ""));
-        return "";
-      },
-      thead: (children) => children,
-      tbody: (children) => children,
-      tr: (children) => `${children.replace(/\t$/, "")}\n`,
-      th: (children) => `${children}\t`,
-      td: (children) => `${children}\t`,
-      list: () => {
-        pieces.push({ breaks: 1 });
-        return "";
-      },
-      listItem: (children) => {
-        block(1, children);
-        return "";
-      },
-      blockquote: (children) => children,
-      codespan: (children) => children,
-      strong: (children) => children,
-      emphasis: (children) => children,
-      strikethrough: (children) => children,
-      link: (children) => children,
-      image: () => "",
-      html: () => "",
-      softbreak: () => "\n",
-      hardbreak: () => "\n",
-      text: (children) => children,
-    },
-    { tables: true, strikethrough: true, tasklists: true },
-  );
-  return joinPieces(pieces);
-}
-
-/** Lightweight browser fallback when Bun.markdown is unavailable. */
-function fallbackPlainText(source: string): string {
-  return source
-    .replace(/```[^\n]*\n([\s\S]*?)```/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^[ \t]*(?:[-*+]|\d+\.)\s+/gm, "")
-    .replace(/(\*\*|__|\*|_|~~)(.*?)\1/g, "$2")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
+const CALLBACKS: Record<string, (children: string) => string> = {
+  paragraph: (children) => block(PARA, children),
+  heading: (children) => block(LINE, children),
+  code: (children) => block(LINE, children.replace(/\n$/, "")),
+  hr: () => block(LINE),
+  table: (children) => block(LINE, children.replace(/\n$/, "")),
+  thead: same,
+  tbody: same,
+  tr: (children) => `${children.replace(/\t$/, "")}\n`,
+  th: (children) => `${children}\t`,
+  td: (children) => `${children}\t`,
+  list: (children) => block(LINE, children),
+  listItem: (children) => block(LINE, children),
+  blockquote: same,
+  codespan: same,
+  strong: same,
+  emphasis: same,
+  strikethrough: same,
+  link: same,
+  image: none,
+  html: none,
+  softbreak: () => "\n",
+  hardbreak: () => "\n",
+  text: same,
+};
+const OPTIONS = { tables: true, strikethrough: true, tasklists: true };
 
 /**
  * The text a browser's `innerText` gives for chat Markdown as Streamdown draws it: paragraphs
  * apart by a blank line, other blocks by a line break, table cells by tabs, no Markdown syntax.
  */
 export function markdownPlainText(source: string): string {
-  const render = (globalThis as { Bun?: { markdown?: { render?: BunMarkdownRender } } }).Bun?.markdown?.render;
-  if (typeof render === "function") return bunMarkdownPlainText(render, source);
-  return fallbackPlainText(source);
+  const render = (Bun as unknown as { markdown: { render: Render } }).markdown.render;
+  const marked = render(source, CALLBACKS, OPTIONS);
+  let out = "";
+  let pending = 0;
+  let at = 0;
+  for (const run of marked.matchAll(MARK_RUN)) {
+    const text = marked.slice(at, run.index);
+    if (text) {
+      if (out && pending) out += "\n".repeat(pending);
+      out += text;
+      pending = 0;
+    }
+    pending = Math.max(pending, run[0].includes(PARA) ? 2 : 1);
+    at = run.index! + run[0].length;
+  }
+  const tail = marked.slice(at);
+  if (tail) out += (out && pending ? "\n".repeat(pending) : "") + tail;
+  return out;
 }

@@ -22,11 +22,13 @@ defineAppRoot(path.resolve(import.meta.dir, "../../.."));
 type Host = typeof import("./app");
 const fromBundle = (file: string): Host | null => {
   try {
+    const host = require(file) as Host;
+    // Which columns of the bundle are host wrapper code, for ui-scope.ts (the bundle's sourcemap is set aside).
     try {
       const transparent = JSON.parse(readFileSync(`${file}.transparent.json`, "utf8")) as Record<string, Array<[number, number]>>;
       (globalThis as Record<string, unknown>).__stellaHostBundle = { file, transparent };
     } catch {}
-    return require(file) as Host;
+    return host;
   } catch (error) {
     console.error("[host] host bundle failed to load, running the sources:", error);
     return null;

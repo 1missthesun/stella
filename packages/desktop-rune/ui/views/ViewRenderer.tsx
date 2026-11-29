@@ -747,14 +747,13 @@ export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = tru
   return (
     <RenderCtx.Provider value={ctx}>
       <ListFront.Provider value={front}>
-        <col id={`${scope}-root`} {...sizing} w="full" scrollY>
-          <col w="full" {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
-            {shown === null ? null : (
-              <ViewDrawBoundary tree={shown}>
-                <ViewNodeView node={shown} path="" />
-              </ViewDrawBoundary>
-            )}
-          </col>
+        {/* The room the view has (its `useViewport`), not its content's height. */}
+        <col id={`${scope}-root`} {...sizing} w="full" scrollY {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
+          {shown === null ? null : (
+            <ViewDrawBoundary tree={shown}>
+              <ViewNodeView node={shown} path="" />
+            </ViewDrawBoundary>
+          )}
         </col>
       </ListFront.Provider>
     </RenderCtx.Provider>

@@ -39,12 +39,11 @@ const lockPath = path.join(outDir, ".build.lock");
 const LOCK_STALE_MS = 10 * 60_000;
 const KEEP_PREVIOUS = 1;
 
-// Native addons and lazy-loaded compilers stay outside the bundle.
+// Native addons and modules resolved at runtime stay outside the bundle.
 const EXTERNALS = [
   "electron",
   "undici",
   "esbuild",
-  "sucrase",
   "@silvia-odwyer/photon-node",
   "mac-screen-capture-permissions",
   "uiohook-napi",

@@ -81,7 +81,7 @@ const field = (value: unknown, key: string): unknown =>
 
 const legacyRefusal = (status: number, body: unknown) => ({
   ok: false as const,
-  status: (status === 400 || status === 503 ? status : 409) as 400 | 409 | 503,
+  status: (status === 400 ? 400 : status === 503 || status >= 500 ? 503 : 409) as 400 | 409 | 503,
   ...(typeof field(body, "code") === "string"
     ? { code: field(body, "code") as string }
     : {}),

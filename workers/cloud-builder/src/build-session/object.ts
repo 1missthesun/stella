@@ -28,6 +28,7 @@ import {
 import type { Env } from "./shared/env.js";
 import {
   AgentTurnAuthorityLostError,
+  OwnerFenceUnavailableError,
   OwnerPurgeFenceError,
 } from "./shared/errors.js";
 import {
@@ -274,6 +275,9 @@ export class BuildSessionObject extends DurableObject<Env> {
           425,
         );
       } catch (error) {
+        if (error instanceof OwnerFenceUnavailableError) {
+          return json({ error: "Owner fence is unavailable; try again." }, 503);
+        }
         if (error instanceof OwnerPurgeFenceError) {
           return json({ error: "Owner cloud activity is being purged." }, 409);
         }
@@ -298,6 +302,9 @@ export class BuildSessionObject extends DurableObject<Env> {
     } catch (error) {
       await this.host.unregisterTurn(turn);
       await this.host.releaseOwnerGate(turn);
+      if (error instanceof OwnerFenceUnavailableError) {
+        return json({ error: "Owner fence is unavailable; try again." }, 503);
+      }
       if (error instanceof OwnerPurgeFenceError) {
         return json({ error: "Owner cloud activity is being purged." }, 409);
       }

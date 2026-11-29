@@ -19,6 +19,19 @@ export class OwnerPurgeFenceError extends Error {
   }
 }
 
+// The fence couldn't answer (the call threw, a 5xx, no lease capacity): nothing is known about a purge, so callers retry.
+export class OwnerFenceUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super("The owner fence could not be reached.", cause === undefined ? undefined : { cause });
+    this.name = "OwnerFenceUnavailableError";
+  }
+}
+
+export const ownerFenceRefusalError = (refusal: { status: number; code?: string }): Error =>
+  refusal.status >= 500 || refusal.code === "lease_capacity"
+    ? new OwnerFenceUnavailableError()
+    : new OwnerPurgeFenceError();
+
 export class TurnStateOwnerCallError extends Error {
   constructor(
     readonly status: number,

@@ -36,7 +36,9 @@ import {
 } from "./shared/keys.js";
 import {
   AgentTurnAuthorityLostError,
+  OwnerFenceUnavailableError,
   OwnerPurgeFenceError,
+  ownerFenceRefusalError,
   TurnStateOwnerCallError,
 } from "./shared/errors.js";
 import type {
@@ -704,8 +706,10 @@ export const assertTurnWritable = async (
     ownerGeneration: turn.ownerGeneration,
     generation: turn.ownerPurgeGeneration,
     leaseId: turn.ownerPurgeLeaseId,
+  }).catch((error: unknown) => {
+    throw new OwnerFenceUnavailableError(error);
   });
-  if (!result.ok) throw new OwnerPurgeFenceError();
+  if (!result.ok) throw ownerFenceRefusalError(result);
 };
 
 const assertAgentTurnActive = async (

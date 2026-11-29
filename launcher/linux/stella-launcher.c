@@ -2289,6 +2289,28 @@ static int engine_available(void) {
     return ok;
 }
 
+/* The Rune engine draws through X11 whenever DISPLAY is set (XWayland under a
+ * Wayland session; packages/desktop-rune/engine/src/main.rs linux_backend), and
+ * winit loads libxkbcommon-x11 when it opens the first window: without it the
+ * engine panics before Stella is up. Such a system keeps Electron, which carries
+ * its own, until the library is installed. */
+static int engine_libraries_present(void) {
+    static int known = -1;
+    const char *display = getenv("DISPLAY"), *backend = getenv("STELLA_RUNE_BACKEND");
+    void *lib;
+    if (known >= 0) return known;
+    if (!display || !*display || (backend && !strcmp(backend, "wayland"))) return known = 1;
+    lib = dlopen("libxkbcommon-x11.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) lib = dlopen("libxkbcommon-x11.so", RTLD_LAZY | RTLD_LOCAL);
+    if (lib) {
+        dlclose(lib);
+        return known = 1;
+    }
+    LOG("launcher: libxkbcommon-x11 is not installed, and Stella's engine needs it on X11; starting Electron "
+        "(install libxkbcommon-x11-0 or libxkbcommon-x11)");
+    return known = 0;
+}
+
 /* Rune is the engine wherever the source supports it. --engine, the
  * environment and the files <root>/electron-engine and <root>/rune-engine
  * choose one by hand. */
@@ -2304,7 +2326,7 @@ static int engine_requested(void) {
     flag = xasprintf("%s/rune-engine", P.root);
     on = file_exists(flag);
     free(flag);
-    return on || engine_available();
+    return on || (engine_available() && engine_libraries_present());
 }
 
 static int install_engine_asset(const char *version, const char *url, const char *sha, const char *member, int show_progress);

@@ -121,6 +121,20 @@ ensure_linux_libraries() {
   fi
 }
 
+# Stella's engine draws through X11 (XWayland under Wayland) and loads
+# libxkbcommon-x11 when it starts; without it the launcher keeps Electron.
+ensure_engine_libraries() {
+  ldconfig_bin="$(command -v ldconfig || echo /sbin/ldconfig)"
+  [ -x "$ldconfig_bin" ] || return 0
+  "$ldconfig_bin" -p 2>/dev/null | grep -q "libxkbcommon-x11.so" && return 0
+  echo "Stella needs libxkbcommon-x11. Installing it (this asks for your password)..."
+  if have pacman; then sudo pacman -S --needed --noconfirm libxkbcommon-x11 || true
+  elif have apt-get; then sudo apt-get install -y libxkbcommon-x11-0 || true
+  elif have dnf; then sudo dnf install -y libxkbcommon-x11 || true
+  elif have zypper; then sudo zypper --non-interactive install libxkbcommon-x11-0 || true
+  fi
+}
+
 # Without sudo: name the GStreamer decoders when they are known to be missing.
 suggest_media_plugins() {
   have gst-inspect-1.0 || return 0
@@ -168,6 +182,7 @@ install_linux() {
 
   echo "Installed the Stella launcher to $target"
   ensure_linux_libraries "$target"
+  ensure_engine_libraries
   echo "Starting Stella. It finishes installing and adds Stella to your application menu."
   nohup "$target" </dev/null >/dev/null 2>&1 &
 }

@@ -10,11 +10,11 @@ import { useViewerItem, viewerItems } from "@/features/workspace-display/viewer-
 import type { DisplayTab } from "@/features/workspace-display/types";
 import { publicDriveLink, publicFileLink } from "@/features/cloud/file-share-link";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
-import { translateNow, useT } from "@/shared/i18n";
+import { translateNow, useLocale, useT } from "@/shared/i18n";
 import { fileMenu, linkMenu, type MenuBuilder, type MenuSection } from "@/platform/context-menu";
 import { openExternalUrl } from "@/platform/electron/open-external";
 import { ViewerItemContext, ViewerSurfaceContext } from "@/shell/workspace-stage/viewer-item-context";
-import { showSibling, useViewerSiblings } from "@/shell/workspace-stage/viewer-siblings";
+import { showSibling, useViewerSiblings, type StripSet } from "@/shell/workspace-stage/viewer-siblings";
 import { useGeometry } from "../../replace/shell/workspace-stage/viewer-geometry";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../kit";
@@ -29,6 +29,7 @@ import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
 import { undoTarget, type ViewVersion } from "@stella/views/history";
 import { restoreViewVersion, useViewHistory, versionAuthor, versionTime } from "../../views/ViewHistory";
 import { isViewFile } from "../../views/ViewTabContent";
+import { FLUSH_SET_GAP, FlushSheetEdge, FlushTileMarks, flushCorners, flushRadius, shortWhen, type Corners } from "./flush-cuts";
 import { deferStripThumbnails, pngAspect, useDriveStripThumbnail, useStripThumbnail } from "./strip-thumbnails";
 
 type DragEvent = { phase: string; dx: number; dy: number; x: number; y: number };
@@ -94,7 +95,6 @@ function viewerGlass(t: Tokens) {
 const stripLook = (t: Tokens) =>
   derive(t, "phone-viewer-strip", (k) => ({
     item: mixOklch(k.c.foreground, 8, "transparent"),
-    itemRing: mixOklch(k.c.foreground, 18, "transparent"),
     empty: mixOklch(k.c.foreground, 10, "transparent"),
   }));
 
@@ -214,7 +214,7 @@ function PageThumb({ source, size }: { source: ThumbSource; size: number }) {
 
 const filmstripItemId = (entry: FileEntry) => `phone-viewer-strip-item-${entry.id}`;
 
-function FilmstripTile({ entry, current, fromId, near }: { entry: FileEntry; current: boolean; fromId: string; near: boolean }) {
+function FilmstripTile({ entry, current, fromId, near, corners, cut }: { entry: FileEntry; current: boolean; fromId: string; near: boolean; corners: Corners; cut: boolean }) {
   const t = useTokens();
   const l = stripLook(t);
   const source = thumbSourceOf(entry);
@@ -229,21 +229,11 @@ function FilmstripTile({ entry, current, fromId, near }: { entry: FileEntry; cur
       w={STRIP_TILE}
       h={STRIP_TILE}
       shrink={false}
-      radius={11}
-      clip={11}
+      clip={0}
       center
       fill={l.item}
-      opacity={current ? 1 : 0.82}
-      scale={current ? 1.02 : 1}
-      pressScale={0.93}
-      shadows={
-        current
-          ? [
-              { x: 0, y: 0, blur: 0, spread: 1.2, color: t.c.background },
-              { x: 0, y: 0, blur: 0, spread: 2.75, color: t.c.primary },
-            ]
-          : [{ x: 0, y: 0, blur: 0, spread: 1, color: l.itemRing, inset: true }]
-      }
+      opacity={current ? 1 : 0.86}
+      pressScale={0.94}
       motion={{ dur: 0.16 }}
       onPress={current ? undefined : () => showSibling(fromId, entry)}
     >
@@ -265,12 +255,13 @@ function FilmstripTile({ entry, current, fromId, near }: { entry: FileEntry; cur
           <Icon icon={Icons.stella.Play} size={9} color="#ffffff" />
         </box>
       ) : null}
+      <FlushTileMarks t={t} current={current} corners={corners} cut={cut} vertical={false} />
     </box>
   );
 }
 
 /** Floating horizontal Liquid Glass filmstrip: 0 px when closed, smoothly revealed above the 3-element row on tap. */
-function FloatingFilmstrip({ item, items, index }: { item: DisplayTab; items: readonly FileEntry[]; index: number }) {
+function FloatingFilmstrip({ item, items, index, sets, set }: { item: DisplayTab; items: readonly FileEntry[]; index: number; sets: readonly StripSet[]; set: StripSet | null }) {
   const current = items[index] ?? null;
 
   useLayoutEffect(() => {
@@ -283,13 +274,17 @@ function FloatingFilmstrip({ item, items, index }: { item: DisplayTab; items: re
 
   return (
     <AdaptiveGlass>
-      <FloatingFilmstripShell item={item} items={items} index={index} />
+      <FloatingFilmstripShell item={item} items={items} index={index} sets={sets} set={set} />
     </AdaptiveGlass>
   );
 }
 
-function FloatingFilmstripShell({ item, items, index }: { item: DisplayTab; items: readonly FileEntry[]; index: number }) {
+const STRIP_RADIUS = flushRadius(STRIP_TILE);
+
+function FloatingFilmstripShell({ item, items, index, sets, set }: { item: DisplayTab; items: readonly FileEntry[]; index: number; sets: readonly StripSet[]; set: StripSet | null }) {
   const t = useTokens();
+  const locale = useLocale();
+  const caption = sets.length > 1 && set ? shortWhen(set.at, locale) : null;
   const material = viewerGlass(t);
   const backdrop = useGlassBackdrop();
   return (
@@ -313,11 +308,34 @@ function FloatingFilmstripShell({ item, items, index }: { item: DisplayTab; item
       exit={{ opacity: 0, y: 10, scale: 0.97, dur: 0.16 }}
     >
       <GlassSheen radius={22} />
-      <row id="phone-viewer-filmstrip-list" role="list" align="center" gap={10} px={6} py={6} minW={0} maxW="100%" clip={14} scrollX>
-        {items.map((entry, at) => (
-          <FilmstripTile key={entry.id} entry={entry} current={entry.id === item.id} fromId={item.id} near={Math.abs(at - index) <= NEAR_ITEMS} />
-        ))}
+      <row id="phone-viewer-filmstrip-list" role="list" align="center" gap={FLUSH_SET_GAP} px={6} py={6} minW={0} maxW="100%" clip={14} scrollX>
+        {sets.map((run) => {
+          const count = run.end - run.start;
+          return (
+            <row key={run.key} role="group" label={shortWhen(run.at, locale)} shrink={false} radius={STRIP_RADIUS} clip={STRIP_RADIUS}>
+              {items.slice(run.start, run.end).map((entry, offset) => (
+                <FilmstripTile
+                  key={entry.id}
+                  entry={entry}
+                  current={entry.id === item.id}
+                  fromId={item.id}
+                  near={Math.abs(run.start + offset - index) <= NEAR_ITEMS}
+                  corners={flushCorners(STRIP_RADIUS, offset, count, false)}
+                  cut={offset > 0}
+                />
+              ))}
+              <FlushSheetEdge t={t} radius={STRIP_RADIUS} />
+            </row>
+          );
+        })}
       </row>
+      {caption ? (
+        <row id="phone-viewer-filmstrip-when" selfAlign="center" shrink={false} minW={52} justify="start" pl={2} pr={4} inert>
+          <text size={10} weight={500} lineHeight={12} color={t.c.textWeak} nowrap>
+            {caption}
+          </text>
+        </row>
+      ) : null}
     </row>
   );
 }
@@ -1078,7 +1096,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const chromeGone = useDelayedHidden(!immersive, 220);
 
   const { detail: meta } = useViewerItem(shown?.id ?? null);
-  const { items: siblings, index: siblingIndex } = useViewerSiblings(shown?.id ?? "", shown?.kind ?? "text");
+  const { items: siblings, index: siblingIndex, sets: siblingSets, set: siblingSet } = useViewerSiblings(shown?.id ?? "", shown?.kind ?? "text");
   const hasSiblings = siblingIndex !== -1 && siblings.length > 1;
 
   // Collapse filmstrip, options menu, and immersive mode whenever the viewer closes so every open starts completely uncluttered.
@@ -1249,7 +1267,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
           hidden={chromeGone}
           inert={immersive}
         >
-          {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} /> : null}
+          {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} sets={siblingSets} set={siblingSet} /> : null}
           <FloatingThumbBar
             item={shown}
             viewportWidth={geo.viewportWidth}

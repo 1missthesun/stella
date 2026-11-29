@@ -37,6 +37,7 @@ import { DRAFT_REF_PREFIX, isDraftName, listWorktrees } from "@stella/node-share
 import { prepareDraftDependencies } from "@stella/node-shared/app-source/draft-deps";
 import { getSourceUrl } from "@stella/node-shared/renderer/window-url";
 import { mainContext } from "./main-context";
+import { UI_EXTERNALS } from "./host-modules";
 
 export type DraftPreview = {
   view: WebContentsView;
@@ -171,7 +172,7 @@ class Preview {
     this.loader = createUiLoader({
       entry: path.join(ui, "ui/App.tsx"),
       tsconfig: path.join(ui, "tsconfig.build.json"),
-      external: ["react", "react/jsx-runtime", "react/jsx-dev-runtime"],
+      external: UI_EXTERNALS,
       builder: path.join(ui, "host/services/ui-build-child.ts"),
       requireFrom: HOST_ENTRY,
       firstGeneration: n * GENERATIONS_PER_PREVIEW,

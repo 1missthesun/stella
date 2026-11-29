@@ -134,6 +134,7 @@ export const releasePiCompute = async (
     sessionId: record.sessionId,
     daemonDirectory: record.daemonDirectory,
     release: { warm: options.warm === true },
+    holder: record.sessionId,
     log: piLog(host),
   });
   const brokerKey = turnBrokerStorageKey(record);
@@ -189,7 +190,8 @@ export const openPiComputeLease = async (
 
   const attachWorld = async (target: { sandboxId: string; sessionId: string }) => {
     const started = Date.now();
-    await acquireAgentContainerSlot(host.env, owner.ownerId, target.sandboxId);
+    // Held as this attempt's (its session), so an earlier attempt's late release leaves this one's hold in place.
+    await acquireAgentContainerSlot(host.env, owner.ownerId, target.sandboxId, target.sessionId);
     sandbox = sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId });
     if (isSlackConversationId(owner.conversationId) && slackEnvironmentsEnabled(host.env)) {
       const egress = await egressForConversation(host.env as Cloudflare.Env, owner.conversationId);

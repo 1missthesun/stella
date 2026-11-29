@@ -31,6 +31,10 @@ type AgentReportInboxOptions = {
 
 const RETRY_MS = 5_000;
 
+/** The backend no longer holds this report for this device (delivered or purged): nothing is left to acknowledge. */
+const isGoneError = (error: unknown): boolean =>
+  Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === "NOT_FOUND");
+
 const OUTCOMES = new Set<AgentReportOutcome>([
   "completed",
   "failed",
@@ -140,11 +144,18 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
               },
             },
       );
-      await options.acknowledge({
-        deviceId: options.deviceId,
-        ownerGeneration: report.ownerGeneration,
-        reportId: report.reportId,
-      });
+      try {
+        await options.acknowledge({
+          deviceId: options.deviceId,
+          ownerGeneration: report.ownerGeneration,
+          reportId: report.reportId,
+        });
+      } catch (error) {
+        if (!isGoneError(error)) throw error;
+        // It is in Stella's transcript, and the backend's row is already settled or purged (a reset or another
+        // device took it): retrying would only fail again every few seconds, for good.
+        console.warn("[agent-report-inbox] report is no longer held for this device; not retrying", report.reportId);
+      }
     } catch (error) {
       console.warn(
         "[agent-report-inbox] delivery will retry",

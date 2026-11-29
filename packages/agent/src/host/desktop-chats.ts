@@ -367,6 +367,8 @@ export type DesktopChatsOptions = {
   runningCommands?(threadId: string): Promise<{ id: string; command: string }[]>;
   handoffAtTokens?: number;
   wakeSources?(threadId: string): Promise<string[]>;
+  /** Whether the task started a background command, monitor or schedule since `since` (epoch ms). */
+  startedWakeSince?(threadId: string, since: number): Promise<boolean>;
   localLog?(conversationId: string): DesktopLocalLog | undefined;
   usageLimits?: {
     note(args: {
@@ -1796,6 +1798,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                 ...(options.endedCommands ? { endedCommands: options.endedCommands } : {}),
                 ...(options.runningCommands ? { runningCommands: options.runningCommands } : {}),
                 ...(options.wakeSources ? { wakeSources: options.wakeSources } : {}),
+                ...(options.startedWakeSince ? { startedWakeSince: options.startedWakeSince } : {}),
                 execution: execution.host,
                 ...(agentLog && agentLogTransport
                   ? {

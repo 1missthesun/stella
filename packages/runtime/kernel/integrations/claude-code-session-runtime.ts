@@ -1,6 +1,6 @@
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
 import { spawn } from "child_process";
-import { claudeCodeQuitting, markClaudeCodeQuitting } from "./claude-code-quitting.js";
+import { claudeCodeQuitting, claudeCodeResumed, markClaudeCodeQuitting } from "./claude-code-quitting.js";
 import { signalOwnChild } from "@stella/node-shared/shared/process-identity.js";
 import {
   claudeUsageLimitOf,
@@ -2302,8 +2302,9 @@ class ClaudeCodeSessionRuntime {
           // Stella is quitting and stopped the CLI with it: a retry would start
           // another one in a closing worker and could end the task. The turn
           // stays open until Stella closes it, and resumes after the restart.
-          await waitUntil(undefined, request.abortSignal, new Promise<void>(() => {}));
-          throw error;
+          // If the quit is called off (an app came back first), the stopped
+          // CLI is recovered below like any other failure.
+          await waitUntil(undefined, request.abortSignal, claudeCodeResumed());
         }
         const recoverable = asRecoverableStepError(error);
         const hasPossibleSideEffects = Boolean(

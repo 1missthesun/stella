@@ -2434,14 +2434,16 @@ const controlAgent = async (
     });
     throw error;
   }
-  if (input.kind === "stop") holdInputsForStop(ctx, input.thread.thread_id, input.commandId);
+  // A stop that an input superseded while it was on its way (that input runs now) holds nothing after it, and stays
+  // recorded as superseded.
+  if (input.kind === "stop" && !stopSuperseded(ctx.db, input.commandId)) holdInputsForStop(ctx, input.thread.thread_id, input.commandId);
   const result = await commandResult(ctx, input, executor, deviceId, routed);
   if ("hold" in routed) {
     holdCommand(ctx, input, deviceId, routed.hold);
   }
   ctx.db.run(
-    `UPDATE agent_commands SET state = ?, outcome = ?, result_json = ?, updated_at = ?,
-       delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END
+    `UPDATE agent_commands SET state = CASE WHEN state = 'superseded' THEN state ELSE ? END, outcome = ?, result_json = ?,
+       updated_at = ?, delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END
      WHERE command_id = ?`,
     "hold" in routed ? "pending" : "delivered",
     "hold" in routed && routed.hold === "stopped" ? STOP_HELD : result.outcome,
@@ -2616,6 +2618,38 @@ const supersedeHeldStops = (ctx: OwnerContext, threadId: string, commandId: stri
 
 const STOP_HELD = HELD_WHILE_STOPPED;
 const MAX_STOP_FOLLOWS = 3;
+
+/** A message (or a model switch) came after this stop and runs on: the stop is over, whatever it was still doing. */
+const stopSuperseded = (db: OwnerDbReader, commandId: string): boolean => readCommand(db, commandId)?.state === "superseded";
+
+/**
+ * A stop went on to an attempt that began while its cancel was in flight and never dispatched: the input that began
+ * it was acknowledged but never ran, so it is held again (as one sent while stopped) for the agent's resume.
+ */
+const holdUndispatchedInput = (ctx: OwnerContext, thread: ThreadRow, turn: TurnRow | null, stopCommandId: string): void => {
+  if (!turn?.client_msg_id) return;
+  const undispatched =
+    ctx.db.one<{ turn_id: string }>("SELECT turn_id FROM agent_dispatch_prompts WHERE turn_id = ?", turn.turn_id) !== null;
+  if (!undispatched) return;
+  const input = ctx.db.one<{ command_id: string }>(
+    "SELECT command_id FROM agent_commands WHERE command_id = ? AND thread_id = ? AND kind IN ('message', 'resume') AND state = 'delivered'",
+    turn.client_msg_id,
+    thread.thread_id,
+  );
+  if (input) {
+    ctx.db.run(
+      "UPDATE agent_commands SET state = 'pending', outcome = ?, updated_at = ? WHERE command_id = ?",
+      STOP_HELD,
+      ctx.now,
+      input.command_id,
+    );
+    logCommand(ctx, thread.thread_id, "command_routed", `stop_held_inputs:${stopCommandId}:${turn.turn_id}`, "owner:command-outbox", {
+      commandId: stopCommandId,
+      command: "stop",
+      heldInputs: [turn.client_msg_id],
+    });
+  }
+};
 
 const stoppedByStop = (thread: Pick<ThreadRow, "status" | "error_message">): boolean =>
   agentStanding(recordedAgentFacts({ status: thread.status, errorMessage: thread.error_message })).state === "stopped";
@@ -2914,11 +2948,17 @@ const routeStop = async (
       const follows = input.stopFollows ?? 0;
       const cancelRequestId = follows === 0 ? input.commandId : `${input.commandId}:g${thread.attempt_generation}`.slice(0, 128);
       const stopped = await stopCloudAttempt(ctx, thread, input.ownerGeneration, cancelRequestId, input.source);
+      // Superseded while the cancel was in flight: the input after it began the attempt running now, which is not this
+      // stop's to end. It stopped what it was sent to stop.
+      if (stopSuperseded(ctx.db, input.commandId)) return { outcome: "stopped" };
       // An attempt that began while the cancel was in flight is the one running now: the stop goes on to it.
       const after = readThread(ctx.db, thread.thread_id);
       if (after && after.attempt_generation !== thread.attempt_generation && ACTIVE_STATUSES.has(after.status) && follows < MAX_STOP_FOLLOWS) {
         const next = threadExecutor(after);
-        return await routeStop(ctx, { ...input, thread: after, stopFollows: follows + 1 }, next, executorDevice(ctx, next));
+        const began = runningTurn(ctx.db, after);
+        const routed = await routeStop(ctx, { ...input, thread: after, stopFollows: follows + 1 }, next, executorDevice(ctx, next));
+        if (!stopSuperseded(ctx.db, input.commandId)) holdUndispatchedInput(ctx, after, began, input.commandId);
+        return routed;
       }
       if (stopped === "changed") throw threadChanged(thread.thread_id);
       return { outcome: "stopped" };

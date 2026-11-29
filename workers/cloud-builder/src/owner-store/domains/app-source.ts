@@ -337,7 +337,13 @@ const updatePrepared = (ctx: OwnerContext, args: AppSourceCalls["appSource.updat
   limitUpdates(ctx, "appSource.updatePrepared");
   const row = updateRowFor(ctx, args.version);
   if (args.result) {
-    if (row.result_sha === null || row.result_device_id === args.deviceId) {
+    // The one result is the claim holder's (or anyone's while no claim is live), so a computer whose claim passed on
+    // can't record over, or publish against, the merge of the computer that took it. Recording it again is harmless.
+    const open =
+      row.preparer_device_id === null ||
+      row.preparer_device_id === args.deviceId ||
+      ctx.now - (row.preparer_at ?? 0) >= UPDATE_PREPARER_STALE_MS;
+    if ((row.result_sha === null && open) || row.result_device_id === args.deviceId) {
       ctx.db.run(
         `UPDATE app_source_update SET result_sha = ?, result_base = ?, result_device_id = ?,
            result_device = ?, unresolved = NULL, updated_at = ? WHERE id = 1`,
@@ -349,8 +355,12 @@ const updatePrepared = (ctx: OwnerContext, args: AppSourceCalls["appSource.updat
       );
     }
   } else if (row.result_sha === null && row.preparer_device_id === args.deviceId) {
+    // Its model merge gave up, so nobody is merging any more: the claim passes on at once, as a quiet computer's does,
+    // and the next computer to start a merge task takes it (keeping what was unresolved, at the same starting point)
+    // instead of waiting on this one, which may itself be waiting on that computer's update.
     ctx.db.run(
-      "UPDATE app_source_update SET unresolved = ?, updated_at = ? WHERE id = 1",
+      // preparer_at 0: no live claim (as a missing one reads), however the computers' clocks differ.
+      "UPDATE app_source_update SET unresolved = ?, preparer_at = 0, updated_at = ? WHERE id = 1",
       JSON.stringify(args.unresolved ?? []),
       ctx.now,
     );

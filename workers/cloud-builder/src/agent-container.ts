@@ -76,15 +76,22 @@ export const acquireAgentContainerSlot = async (
   env: GateEnv,
   ownerId: string,
   sandboxId: string,
+  holder?: string,
 ): Promise<{ running: number }> => {
-  const slot = await ownerGateStub(env.OWNER_GATES, ownerId).acquireAgentContainer({ sandboxId });
+  const slot = await ownerGateStub(env.OWNER_GATES, ownerId).acquireAgentContainer({ sandboxId, ...(holder ? { holder } : {}) });
   if (!slot.ok) throw new AgentContainerRefusedError();
   return { running: slot.running };
 };
 
-export const releaseAgentContainerSlot = async (env: GateEnv, ownerId: string, sandboxId: string): Promise<void> => {
+/** Gives back a container's hold; with `holder`, only if that attempt still holds it (see `acquireAgentContainerSlot`). */
+export const releaseAgentContainerSlot = async (
+  env: GateEnv,
+  ownerId: string,
+  sandboxId: string,
+  holder?: string,
+): Promise<void> => {
   await ownerGateStub(env.OWNER_GATES, ownerId)
-    .releaseAgentContainer({ sandboxId })
+    .releaseAgentContainer({ sandboxId, ...(holder ? { holder } : {}) })
     .catch(() => undefined);
 };
 
@@ -229,10 +236,12 @@ export const releaseAgentContainer = async (args: {
   sessionId: string;
   daemonDirectory: string;
   release: SandboxReleaseOptions;
+  /** The attempt whose hold this gives back (as it acquired it); a later attempt's hold on the same sandbox stays. */
+  holder?: string;
   log?: Log;
 }): Promise<void> => {
   const { sandbox } = args;
-  if (args.ownerId) await releaseAgentContainerSlot(args.env, args.ownerId, args.sandboxId);
+  if (args.ownerId) await releaseAgentContainerSlot(args.env, args.ownerId, args.sandboxId, args.holder);
   if (!(await agentContainerRunning(sandbox, args.log))) {
     await sandbox.release({ ...args.release, sessionId: args.sessionId }).catch(() => undefined);
     return;

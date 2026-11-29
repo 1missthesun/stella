@@ -1367,6 +1367,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   async acquireAgentContainer(input: {
     sandboxId: string;
+    /** The attempt (its sandbox session) taking the container; a release names it to drop only its own hold. */
+    holder?: string;
     now?: number;
   }): Promise<{ ok: boolean; running: number }> {
     this.ensureSchema();
@@ -1392,10 +1394,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       return { ok: false, running };
     }
     sql.exec(
-      `INSERT INTO agent_containers (sandbox_id, acquired_at) VALUES (?, ?)
-       ON CONFLICT(sandbox_id) DO UPDATE SET acquired_at = excluded.acquired_at`,
+      `INSERT INTO agent_containers (sandbox_id, acquired_at, holder) VALUES (?, ?, ?)
+       ON CONFLICT(sandbox_id) DO UPDATE SET acquired_at = excluded.acquired_at, holder = excluded.holder`,
       sandboxId,
       now,
+      input.holder?.trim() || null,
     );
     return {
       ok: true,
@@ -1403,10 +1406,24 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     };
   }
 
-  async releaseAgentContainer(input: { sandboxId: string }): Promise<void> {
+  /**
+   * Drops a container's hold. With a `holder`, only that attempt's own: a later attempt on the same sandbox took the
+   * hold over, and an earlier attempt's late release (as the sandbox ignores one for an older session) leaves it, so
+   * the live container stays counted and in the purge inventory.
+   */
+  async releaseAgentContainer(input: { sandboxId: string; holder?: string }): Promise<void> {
     this.ensureSchema();
     const sandboxId = input.sandboxId?.trim() ?? "";
     if (!sandboxId) return;
+    const holder = input.holder?.trim();
+    if (holder) {
+      this.ctx.storage.sql.exec(
+        `DELETE FROM agent_containers WHERE sandbox_id = ? AND (holder IS NULL OR holder = ?)`,
+        sandboxId,
+        holder,
+      );
+      return;
+    }
     this.ctx.storage.sql.exec(
       `DELETE FROM agent_containers WHERE sandbox_id = ?`,
       sandboxId,

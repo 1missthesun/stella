@@ -40,6 +40,7 @@ export function desktopAgentsHost(
     endedCommands?: StellaAgentsHost["endedCommands"];
     runningCommands?: StellaAgentsHost["runningCommands"];
     wakeSources?: StellaAgentsHost["wakeSources"];
+    startedWakeSince?: StellaAgentsHost["startedWakeSince"];
     execution?: StellaAgentsHost["execution"];
     agentLog?: StellaAgentsHost["agentLog"];
   } = {},
@@ -71,6 +72,7 @@ export function desktopAgentsHost(
     ...(options.endedCommands ? { endedCommands: options.endedCommands } : {}),
     ...(options.runningCommands ? { runningCommands: options.runningCommands } : {}),
     ...(options.wakeSources ? { wakeSources: options.wakeSources } : {}),
+    ...(options.startedWakeSince ? { startedWakeSince: options.startedWakeSince } : {}),
     ...(options.agentLog ? { agentLog: options.agentLog } : {}),
     directoryProblem: async (directory) => {
       const found = await stat(directory).catch(() => undefined);

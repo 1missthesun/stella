@@ -432,6 +432,19 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
         "INSERT INTO gate_schema_state (id, version) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET version = excluded.version",
       );
     }
+    if (currentVersion < 2) {
+      // Which attempt holds each agent container (its sandbox session), so a stale attempt's release can't drop a
+      // later attempt's live container from the inventory.
+      const containerColumns = sql
+        .exec<{ name: string }>("PRAGMA table_info(agent_containers)")
+        .toArray();
+      if (!containerColumns.some((column) => column.name === "holder")) {
+        sql.exec("ALTER TABLE agent_containers ADD COLUMN holder TEXT");
+      }
+      sql.exec(
+        "INSERT INTO gate_schema_state (id, version) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET version = excluded.version",
+      );
+    }
     this.schemaReady = true;
     const schemaMs = Math.round(performance.now() - startedAt);
     if (schemaMs >= 50) {

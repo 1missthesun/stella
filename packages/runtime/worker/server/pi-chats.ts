@@ -43,10 +43,11 @@ import { brainFor } from "./pi-brain.js";
 import { cloudJournalFor } from "./pi-journal.js";
 import {
   claudeCodeBackgroundOf,
+  claudeCodeBackgroundStartedSince,
   takeStoppedClaudeCodeBackground,
   type StoppedClaudeCodeBackground,
 } from "./claude-code-background.js";
-import { markClaudeCodeQuitting } from "../../kernel/integrations/claude-code-quitting.js";
+import { clearClaudeCodeQuitting, markClaudeCodeQuitting } from "../../kernel/integrations/claude-code-quitting.js";
 import { piUserReminders } from "./pi-reminders.js";
 import { piModelUsage } from "./pi-usage.js";
 import {
@@ -410,6 +411,16 @@ export const quitPiChats = async (session: OpenSession, stop: () => Promise<unkn
   await closing;
 };
 
+/**
+ * The shutdown `quitPiChats` began was abandoned (an app attached again, or work keeps the worker up):
+ * the session records its commands again and Claude Code turns retry failures instead of holding for
+ * a restart that is no longer coming.
+ */
+export const cancelPiChatsQuit = (session: OpenSession): void => {
+  quittingSessions.delete(session);
+  clearClaudeCodeQuitting();
+};
+
 export const terminatePiChatCommands = async (session: OpenSession): Promise<void> => {
   const chats = await chatsBySession.get(session)?.catch(() => undefined);
   await chats?.terminateCommands();
@@ -634,6 +645,7 @@ export const piChatsFor = (
           .filter((shell) => shell.agentId === threadId)
           .map((shell) => ({ id: shell.sessionId, command: shell.command.slice(0, HANDOFF_COMMAND_MAX_CHARS) })),
       wakeSources: (threadId) => taskWakeSources(session, hostBus, threadId),
+      startedWakeSince: (threadId, since) => taskStartedWakeSince(session, hostBus, threadId, since),
       agentStarted: (agent) => {
         session.runnerCell.get()?.backgroundExits.disarm({ conversationId: agent.conversationId, agentId: agent.threadId });
         session.runnerCell.get()?.piTools.agentBrowserStarted(agent.threadId);
@@ -890,6 +902,22 @@ const taskWakeSources = async (session: OpenSession, hostBus: HostBus.Interface,
     recheckOnceListed(session, hostBus, threadId);
   }
   return found;
+};
+
+/** Whether the task started something that can wake it (a background command, monitor or schedule) at or after `since`. */
+const taskStartedWakeSince = async (session: OpenSession, hostBus: HostBus.Interface, threadId: string, since: number): Promise<boolean> => {
+  const runner = session.runnerCell.get();
+  if (runner?.runningTaskShells().some((shell) => shell.agentId === threadId && shell.startedAt >= since)) return true;
+  if (runner?.backgroundExits.untold(threadId).some((shell) => shell.startedAt >= since)) return true;
+  if (claudeCodeBackgroundStartedSince(threadId, since)) return true;
+  const listed = await listWakeJobs(hostBus);
+  return (listed?.jobs ?? []).some(
+    (job) =>
+      job.enabled &&
+      (job.payload.kind === "task" || job.payload.kind === "watch") &&
+      job.payload.threadId === threadId &&
+      job.createdAt >= since,
+  );
 };
 
 const listWakeJobs = async (hostBus: HostBus.Interface): Promise<{ jobs: LocalCronJobRecord[]; complete: boolean } | undefined> =>

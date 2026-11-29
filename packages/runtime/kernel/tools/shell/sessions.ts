@@ -348,6 +348,7 @@ export const watchShellExit = (
 export type UntoldTaskShell = {
   sessionId: string;
   command: string;
+  startedAt: number;
   ended: boolean;
   stoppedWithTask?: boolean;
 };
@@ -361,6 +362,7 @@ export const listUntoldTaskShells = (
     .map((shell) => ({
       sessionId: shell.id,
       command: shell.command,
+      startedAt: shell.startedAt,
       ended: !shell.running && shell.pendingInteractions === 0,
       ...(shell.stoppedWithTask ? { stoppedWithTask: true } : {}),
     }));

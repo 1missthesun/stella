@@ -28,6 +28,7 @@ export const createRuntimeWorkerServer = (
   peer: WorkerPeerLike,
 ): {
   interruptWork: () => Promise<void>;
+  resumeWork: () => void;
   holdsWorkerAlive: () => boolean;
   prefetchRunner: () => void;
   shutdown: () => Promise<void>;
@@ -96,6 +97,8 @@ export const createRuntimeWorkerServer = (
 
   const interruptWork = (): Promise<void> => sessions.interruptWork();
 
+  const resumeWork = (): void => sessions.resumeWork();
+
   const prefetchRunner = (): void => {
     forkDelayed(0, () => {
       runnerModule.prefetch();
@@ -114,5 +117,5 @@ export const createRuntimeWorkerServer = (
     await sessions.shutdown();
   };
 
-  return { interruptWork, holdsWorkerAlive, prefetchRunner, shutdown };
+  return { interruptWork, resumeWork, holdsWorkerAlive, prefetchRunner, shutdown };
 };

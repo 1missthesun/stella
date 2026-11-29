@@ -49,13 +49,81 @@ const TYPECHECKS: string[][] = [
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const STRUCTURED = /\.json$/i;
+
+/** Rewrites `text` outside its JSON strings, a character at a time (`step` returns what to emit and how far to go). */
+const outsideStrings = (text: string, step: (index: number) => { emit: string; next: number }) => {
+  let out = "";
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] === '"') {
+      let end = index + 1;
+      while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      out += text.slice(index, end + 1);
+      index = end + 1;
+      continue;
+    }
+    const { emit, next } = step(index);
+    out += emit;
+    index = next;
+  }
+  return out;
+};
+
+/** JSONC (tsconfig, VS Code settings) as strict JSON: comments, then trailing commas, dropped; strings untouched. */
+const jsoncToJson = (text: string) => {
+  const uncommented = outsideStrings(text, (index) => {
+    if (text.startsWith("//", index)) {
+      const end = text.indexOf("\n", index);
+      return { emit: "", next: end < 0 ? text.length : end };
+    }
+    if (text.startsWith("/*", index)) {
+      const end = text.indexOf("*/", index + 2);
+      return { emit: " ", next: end < 0 ? text.length : end + 2 };
+    }
+    return { emit: text[index]!, next: index + 1 };
+  });
+  return outsideStrings(uncommented, (index) => {
+    if (uncommented[index] !== ",") return { emit: uncommented[index]!, next: index + 1 };
+    let after = index + 1;
+    while (after < uncommented.length && /\s/.test(uncommented[after]!)) after += 1;
+    const closes = uncommented[after] === "}" || uncommented[after] === "]";
+    return { emit: closes ? "" : ",", next: index + 1 };
+  });
+};
+
+/** Valid JSON, or valid JSONC (the comments and trailing commas `.json` config files often carry). */
 const parsesAsJson = (text: string) => {
   try {
     JSON.parse(text);
     return true;
   } catch {
-    return false;
+    try {
+      JSON.parse(jsoncToJson(text));
+      return true;
+    } catch {
+      return false;
+    }
   }
+};
+
+/** A TOML or INI file (`[package]`, `[[bin]]`, `[core]`): its table headers start it with `[`, but it is no JSON. */
+const looksLikeTomlOrIni = (text: string) =>
+  text
+    .split("\n")
+    .some((line) => /^\s*\[\[?\s*[\w.\-"' ]+\s*\]\]?\s*([#;].*)?$/.test(line)) &&
+  text.split("\n").some((line) => /^\s*[\w.\-"']+\s*=/.test(line));
+
+/**
+ * Whether a recorded resolution (rerere keeps no path for it) is a JSON document that doesn't parse: shaped like one
+ * whole object or array, no TOML or INI, and not valid JSON or JSONC either.
+ */
+const brokenJsonDocument = (text: string) => {
+  const trimmed = text.trim();
+  const first = trimmed[0];
+  const last = trimmed.at(-1);
+  if (!((first === "{" && last === "}") || (first === "[" && last === "]"))) return false;
+  if (first === "[" && looksLikeTomlOrIni(trimmed)) return false;
+  return !parsesAsJson(trimmed);
 };
 
 /**
@@ -75,9 +143,10 @@ const keepsShape = async (
 };
 
 /**
- * Drops recorded resolutions that are broken JSON (a `{`/`[` file that doesn't
- * parse), so neither a background merge nor a merge task replays them.
- * Resolutions are only a cache: losing one costs a fresh resolve.
+ * Drops recorded resolutions that are broken JSON (a whole `{…}`/`[…]` document
+ * that parses as neither JSON nor JSONC, and is no TOML or INI), so neither a
+ * background merge nor a merge task replays them. Resolutions are only a cache:
+ * losing one costs a fresh resolve.
  */
 export const dropBrokenResolutions = async (commonDir: string, log: Log) => {
   const cache = path.join(commonDir, "rr-cache");
@@ -88,7 +157,7 @@ export const dropBrokenResolutions = async (commonDir: string, log: Log) => {
     const files = await fs.readdir(dir).catch(() => [] as string[]);
     for (const name of files.filter((file) => /^postimage(\.\d+)?$/.test(file))) {
       const text = await fs.readFile(path.join(dir, name), "utf8").catch(() => "");
-      if (!/^\s*[[{]/.test(text) || parsesAsJson(text)) continue;
+      if (!brokenJsonDocument(text)) continue;
       await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
       dropped += 1;
       break;

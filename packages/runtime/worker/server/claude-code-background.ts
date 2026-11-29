@@ -33,6 +33,8 @@ const write = (file: string, entries: Record<string, Entry>) => {
 };
 
 const live = new Map<string, Entry>();
+/** When each live background task was first seen (epoch ms), by session and task id. */
+const firstSeen = new Map<string, Map<string, number>>();
 
 export const noteClaudeCodeBackground = (
   stellaDataDir: string,
@@ -42,6 +44,11 @@ export const noteClaudeCodeBackground = (
   if (!ref.threadId) return;
   const file = fileOf(stellaDataDir);
   const entries = read(file);
+  const seen = firstSeen.get(ref.sessionKey) ?? new Map<string, number>();
+  const now = Date.now();
+  const next = new Map(tasks.map((task) => [task.id, seen.get(task.id) ?? now] as const));
+  if (next.size > 0) firstSeen.set(ref.sessionKey, next);
+  else firstSeen.delete(ref.sessionKey);
   if (tasks.length === 0) {
     live.delete(ref.sessionKey);
     if (entries[ref.sessionKey]?.worker !== WORKER) return;
@@ -62,6 +69,13 @@ export const noteClaudeCodeBackground = (
 
 export const claudeCodeBackgroundOf = (threadId: string): ClaudeCodeBackgroundTaskInfo[] =>
   [...live.values()].filter((entry) => entry.threadId === threadId).flatMap((entry) => entry.tasks);
+
+/** Whether the task has a live background command or monitor that started at or after `since` (epoch ms). */
+export const claudeCodeBackgroundStartedSince = (threadId: string, since: number): boolean =>
+  [...live.entries()].some(
+    ([sessionKey, entry]) =>
+      entry.threadId === threadId && entry.tasks.some((task) => (firstSeen.get(sessionKey)?.get(task.id) ?? 0) >= since),
+  );
 
 export const takeStoppedClaudeCodeBackground = (stellaDataDir: string): StoppedClaudeCodeBackground[] => {
   const file = fileOf(stellaDataDir);

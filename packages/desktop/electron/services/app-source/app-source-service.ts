@@ -844,7 +844,8 @@ export class AppSourceService {
    */
   private async claimMergeTask(cwd: string, version: string, head: string) {
     const known = this.mergeFor(version, head);
-    if (known === "mine" || known === "own") return known;
+    // A claim of its own whose model merge gave up has passed on: it is taken again (or found taken) like anyone's.
+    if (known === "own" || (known === "mine" && this.ownsMerge(version))) return known;
     const me = this.options.getDeviceId?.();
     const baseUrl = this.backendUrl();
     if (!me || !baseUrl || !this.options.hasConnectedAccount()) return "none";
@@ -1984,11 +1985,16 @@ export class AppSourceService {
     const key = `${version}:${record.to ?? "unresolved"}`;
     if (this.reported.has(key)) return;
     const update = this.update?.version === version ? this.update : null;
-    if (update?.result || (gaveUp && !this.ownsMerge(version))) return;
+    if ((update?.result && !this.recordedAsMine(update.result, record.to)) || (gaveUp && !this.ownsMerge(version))) return;
     this.reported.add(key);
     if (!(await this.publishResult(version, head, merged ? record.to : null, record.unresolved))) {
       this.reported.delete(key);
     }
+  }
+
+  /** The account's recorded result is this merge, recorded from here (its tag may still need pushing). */
+  private recordedAsMine(result: { sha: string; deviceId: string }, to: string | null | undefined) {
+    return Boolean(to) && result.sha === to && result.deviceId === this.options.getDeviceId?.();
   }
 
   private async publishResult(version: string, base: string, to: string | null, unresolved?: string[]) {
@@ -2000,7 +2006,25 @@ export class AppSourceService {
     // could not use it.
     if (this.mergeFor(version, base) === "own") return true;
     try {
+      const record = () =>
+        this.backendClient(baseUrl).call("appSource.updatePrepared", {
+          version,
+          deviceId: me,
+          device: accountDeviceName(),
+          base,
+          result: to,
+          ...(to ? {} : { unresolved: (unresolved ?? []).slice(0, 200) }),
+        });
+      const { update: next } = await record();
+      this.update = next;
       if (to) {
+        // The backend records one result, for the claim's holder: only a merge it took as the account's is published,
+        // so a computer whose claim passed on (it went quiet past the claim's limit) never replaces the tag of the
+        // merge that is recorded. Recording first, then pushing, keeps the tag and the record the same merge.
+        if (next.result?.sha !== to || next.result.deviceId !== me) {
+          this.options.log("app-source.update-share-superseded", { version: version.slice(0, 12) });
+          return true;
+        }
         const fork = (await this.sourceAccess())?.fork;
         if (!fork) throw new Error("No fork to share the merged version through.");
         await git(
@@ -2008,16 +2032,9 @@ export class AppSourceService {
           ["push", "--quiet", fork.remote, `+${to}:refs/tags/${updateResultTag(version)}`],
           { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
         );
+        // Recorded again now the tag is there, so a computer that looked for it in between fetches it on this change.
+        this.update = (await record()).update;
       }
-      const { update: next } = await this.backendClient(baseUrl).call("appSource.updatePrepared", {
-        version,
-        deviceId: me,
-        device: accountDeviceName(),
-        base,
-        result: to,
-        ...(to ? {} : { unresolved: (unresolved ?? []).slice(0, 200) }),
-      });
-      this.update = next;
       this.options.log("app-source.update-shared", { version: version.slice(0, 12), merged: Boolean(to) });
       return true;
     } catch (error) {
@@ -2032,7 +2049,7 @@ export class AppSourceService {
     const version = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim();
     if (!version || mergeDraftName(version) !== name || !(await isAncestor(cwd, version, to))) return;
     const update = this.update?.version === version ? this.update : null;
-    if (update?.result) return;
+    if (update?.result && !this.recordedAsMine(update.result, to)) return;
     const base = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${to}^1`])).stdout.trim();
     if (!base) return;
     await Promise.race([this.publishResult(version, base, to), delay(6_000)]);

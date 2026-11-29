@@ -452,6 +452,12 @@ export type StellaAgentsHost = {
   endedCommands?(threadId: string): Promise<string | undefined>;
   runningCommands?(threadId: string): Promise<{ id: string; command: string }[]>;
   wakeSources?(threadId: string): Promise<string[]>;
+  /**
+   * Whether the task started something since `since` (epoch ms) that can wake it: a background
+   * command, a monitor or a schedule aimed at it. A finished task's later turn that did is a promised
+   * follow-up, not a quiet end.
+   */
+  startedWakeSince?(threadId: string, since: number): Promise<boolean>;
   directory?: AgentDirectoryHost;
   agentDirectory?(threadId: string): string;
   directoryProblem?(directory: string): Promise<string | undefined>;
@@ -1088,6 +1094,8 @@ export function stellaAgents(host: StellaAgentsHost) {
         let settled: SettledSubmissionRecord | undefined;
         let refused: string | undefined;
         let end: AgentRunEnd = {};
+        // What the task starts from here on (a command, monitor or schedule) is this run's own work.
+        const runStartedAt = Date.now();
         let submitted = false;
         let ownSubmission: unknown;
         let switchesAtSubmit = 0;
@@ -1223,6 +1231,12 @@ export function stellaAgents(host: StellaAgentsHost) {
                 })
               : undefined;
           const wakersAtEnd = standingAtEnd?.wakers;
+          const wasFinished =
+            answered !== undefined && (await runtime.snapshot(StellaAgentsDoc, runtime.conversationId, context))?.agents[threadId]?.finished === true;
+          const startedWork =
+            wasFinished && wakersAtEnd !== undefined && wakersAtEnd.length > 0
+              ? await (host.startedWakeSince?.(threadId, runStartedAt) ?? Promise.resolve(false)).catch(() => false)
+              : false;
           const hostNote = answered !== undefined ? await host.runNote?.(run, context).catch(() => undefined) : undefined;
           await runtime.commit(async (tx) => {
             const send = await settleNotes(tx, agentConversationId);
@@ -1314,6 +1328,9 @@ export function stellaAgents(host: StellaAgentsHost) {
             const live = wakersAtEnd === undefined ? undefined : wakersAtEnd.length > 0;
             const said = turn as Awaited<ReturnType<typeof turnToStarter>> | undefined;
             const owes = said !== undefined && (said.tookStarter || agent.owesStarter === true);
+            // Its report was in, but this run started something that wakes it (a command, monitor or schedule): that is a
+            // promised follow-up, so it waits for it like any task rather than ending finished with its wake disarmed.
+            if (startedWork) delete agent.finished;
             // Its report is already in and nothing from its starter came since (a teammate's note woke it): a quiet end owes nothing.
             const finished = agent.finished === true && !owes;
             delete agent.owesStarter;
@@ -3403,6 +3420,8 @@ export function stellaAgents(host: StellaAgentsHost) {
     let nudged = false;
     let backstop = false;
     let tookStarter = false;
+    // What the task starts from here on (a command, monitor or schedule) is this run's own work.
+    const runStartedAt = Date.now();
     const markFinished = (finished: boolean) =>
       harness.commit(async (tx) => {
         const current = (await tx.doc(StellaAgentsDoc, root.id)).agents[threadId];
@@ -3551,6 +3570,16 @@ export function stellaAgents(host: StellaAgentsHost) {
         (tx) => takeWaitingOnYou(tx, agent.id, standing?.elsewhereWaitingOnYou ?? [], turn.messaged),
         context,
       );
+      // Its report was in, but this run started something that wakes it: a promised follow-up it waits for like any task.
+      if (
+        !tookStarter &&
+        wakers !== undefined &&
+        wakers.length > 0 &&
+        (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true &&
+        (await (host.startedWakeSince?.(threadId, runStartedAt) ?? Promise.resolve(false)).catch(() => false))
+      ) {
+        await markFinished(false);
+      }
       // Its report is already in and nothing from its starter came since (a teammate's note woke it): a quiet end owes nothing.
       const finished = !tookStarter && (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true;
       const remind = !turn.sent && !nudged && !finished && (turn.tookStarter || wakers?.length === 0);

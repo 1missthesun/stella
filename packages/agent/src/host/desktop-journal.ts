@@ -76,6 +76,9 @@ export type JournalReadRecord = {
 
 const AGENT_OPERATION = /^pia:/;
 
+/** How long after another computer's turns its context checkpoint may still be published (a compaction's summary). */
+const CHECKPOINT_PUBLISH_LAG_MS = 10 * 60_000;
+
 export type DesktopJournal = {
   deviceId: string;
   start(): Promise<JournalStart>;
@@ -465,18 +468,21 @@ export async function journalMirror(args: {
   };
 
   // Another computer's turns came in since this one last looked: it may have handed its context on, and its checkpoint
-  // is what keeps this computer's context as short as its own. Starts set, so a chat opened here looks once.
-  let checkpointUnchecked = true;
+  // is what keeps this computer's context as short as its own. That checkpoint can land a while after its turns (it is
+  // published once its summary is written), so a look that finds none soon after an import looks again on the next
+  // turn, until one comes far enough after the import that it would be in. Starts at 0, so a chat opened here looks once.
+  let importedAt: number | undefined = 0;
+  const noteImported = () => {
+    importedAt = Date.now();
+  };
   const adoptCheckpoint = async (): Promise<boolean> => {
-    if (!checkpointUnchecked) return false;
-    checkpointUnchecked = false;
-    try {
-      const { checkpoint } = await journal.start();
-      return checkpoint ? await adoptJournalCheckpoint(harness, root, checkpoint, context) : false;
-    } catch (error) {
-      checkpointUnchecked = true;
-      throw error;
-    }
+    const since = importedAt;
+    if (since === undefined) return false;
+    const lookedAt = Date.now();
+    const { checkpoint } = await journal.start();
+    const adopted = checkpoint ? await adoptJournalCheckpoint(harness, root, checkpoint, context) : false;
+    if (importedAt === since && (adopted || lookedAt - since >= CHECKPOINT_PUBLISH_LAG_MS)) importedAt = undefined;
+    return adopted;
   };
 
   const importNow = async () => {
@@ -501,7 +507,7 @@ export async function journalMirror(args: {
         });
         if (safeguard) {
           if (safeguard.e === "card") {
-            if ((await importJournal(harness, root, messages, record.seq - 1, context, start.seed)) > 0) checkpointUnchecked = true;
+            if ((await importJournal(harness, root, messages, record.seq - 1, context, start.seed)) > 0) noteImported();
             messages = [];
             await args.onSafeguardCard?.(safeguard.card, {
               seq: record.seq,
@@ -586,7 +592,7 @@ export async function journalMirror(args: {
         messages.push(message);
       }
       const through: number = page.records.at(-1)?.seq ?? after;
-      if ((await importJournal(harness, root, messages, through, context, start.seed)) > 0) checkpointUnchecked = true;
+      if ((await importJournal(harness, root, messages, through, context, start.seed)) > 0) noteImported();
       if (page.complete || through <= after) break;
       after = through;
     }

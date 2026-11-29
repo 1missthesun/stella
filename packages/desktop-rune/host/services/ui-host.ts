@@ -77,8 +77,29 @@ export type UiHost = {
 
 const FRAME_INTERVAL_MS = 1000 / 60;
 
+/**
+ * How many image previews decode at once. Each holds the whole file plus its decoded pixels (a 12 MP photo is ~48 MB
+ * decoded), so a drop of 20–30 photos runs through a short queue instead of all at once.
+ */
+const PREVIEW_CONCURRENCY = 2;
+let previewsRunning = 0;
+const previewsWaiting: Array<() => void> = [];
+
 /** Decodes and scales an image off the JS thread using Bun's native Rust `Bun.Image` (no WASM worker or heap retention). */
 async function imagePreview(file: string, maxEdge: number): Promise<ImagePreview | null> {
+  if (previewsRunning < PREVIEW_CONCURRENCY) previewsRunning += 1;
+  else await new Promise<void>((resolve) => previewsWaiting.push(resolve));
+  try {
+    return await decodePreview(file, maxEdge);
+  } finally {
+    // The slot passes straight to the next waiting preview, or is given back.
+    const next = previewsWaiting.shift();
+    if (next) next();
+    else previewsRunning -= 1;
+  }
+}
+
+async function decodePreview(file: string, maxEdge: number): Promise<ImagePreview | null> {
   try {
     const bytes = await Bun.file(file).bytes();
     const img = new Bun.Image(bytes);

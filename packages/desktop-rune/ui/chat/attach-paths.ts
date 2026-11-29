@@ -24,6 +24,21 @@ export const fileFromPath = (filePath: string): File => {
 type SetChatContext = Dispatch<SetStateAction<ChatContext | null>>;
 
 const PREVIEW_MAX_EDGE_PX = 1024;
+const PREVIEW_CONCURRENCY = 2;
+
+/** `items.map(run)` with at most `limit` running at once, results in order. */
+const mapLimit = async <T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> => {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await run(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+};
 const PREVIEW_IMAGE_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"]);
 
 const nameOf = (filePath: string) => filePath.split(/[\\/]/).pop() ?? filePath;
@@ -46,16 +61,16 @@ export async function attachPathsToContext(paths: readonly string[], setChatCont
   const inline = new Set(options?.inline ?? []);
   const images = paths.filter(isPreviewImage);
   const others = paths.filter((filePath) => !isPreviewImage(filePath));
-  const decoded = await Promise.all(
-    images.map(async (filePath): Promise<Screenshot | string> => {
-      const shown = await preview(filePath, PREVIEW_MAX_EDGE_PX);
-      if (!shown) return filePath;
-      if (!inline.has(filePath)) return { dataUrl: shown.dataUrl, previewUrl: shown.dataUrl, filePath, width: shown.width, height: shown.height };
-      const type = attachmentContentType({ declared: "", name: nameOf(filePath) });
-      const bytes = bytesToBase64(new Uint8Array(await Bun.file(filePath).arrayBuffer()));
-      return { dataUrl: `data:${type};base64,${bytes}`, previewUrl: shown.dataUrl, width: shown.width, height: shown.height };
-    }),
-  );
+  // A few at a time: each image's bytes (and an inline one's base64) are held while it is read, so a drop of many
+  // large photos never reads them all at once. The host queues its decodes the same way.
+  const decoded = await mapLimit(images, PREVIEW_CONCURRENCY, async (filePath): Promise<Screenshot | string> => {
+    const shown = await preview(filePath, PREVIEW_MAX_EDGE_PX);
+    if (!shown) return filePath;
+    if (!inline.has(filePath)) return { dataUrl: shown.dataUrl, previewUrl: shown.dataUrl, filePath, width: shown.width, height: shown.height };
+    const type = attachmentContentType({ declared: "", name: nameOf(filePath) });
+    const bytes = bytesToBase64(new Uint8Array(await Bun.file(filePath).arrayBuffer()));
+    return { dataUrl: `data:${type};base64,${bytes}`, previewUrl: shown.dataUrl, width: shown.width, height: shown.height };
+  });
   const screenshots = decoded.filter((entry): entry is Screenshot => typeof entry !== "string");
   const undecoded = decoded.filter((entry): entry is string => typeof entry === "string");
   applyProcessedAttachments({ screenshots, files: [] }, setChatContext);

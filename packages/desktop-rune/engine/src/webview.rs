@@ -879,15 +879,26 @@ mod win_env {
     /// `stella-engine-<version>` folder, newest first), so sign-ins and storage survive the move.
     fn data_dir() -> Option<PathBuf> {
         let dir = DATA_DIR.with(|d| d.borrow().clone())?;
-        if !dir.exists() {
-            if let Some(old) = legacy_data_dir() {
-                if let Some(parent) = dir.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                match std::fs::rename(&old, &dir) {
-                    Ok(()) => eprintln!("stella-engine: WebView2 data moved from {} to {}", old.display(), dir.display()),
-                    Err(e) => eprintln!("stella-engine: WebView2 data left at {} ({e}); starting fresh in {}", old.display(), dir.display()),
-                }
+        if !dir.exists()
+            && let Some(old) = legacy_data_dir()
+        {
+            if let Some(parent) = dir.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match std::fs::rename(&old, &dir) {
+                Ok(()) => eprintln!("stella-engine: WebView2 data moved from {} to {}", old.display(), dir.display()),
+                Err(e) => match copy_legacy(&old, &dir) {
+                    Ok(()) => {
+                        eprintln!("stella-engine: WebView2 data copied from {} to {} (move failed: {e})", old.display(), dir.display());
+                        let _ = std::fs::remove_dir_all(&old);
+                    }
+                    // `dir` stays missing, so the next start tries again; this one keeps the
+                    // sign-ins and storage by running from the old folder in place.
+                    Err(copy) => {
+                        eprintln!("stella-engine: WebView2 data stays at {} this time (move: {e}; copy: {copy})", old.display());
+                        return Some(old);
+                    }
+                },
             }
         }
         if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -895,6 +906,40 @@ mod win_env {
             return None;
         }
         Some(dir)
+    }
+
+    /// Copies a legacy data folder to `dir` when it can't be renamed there (another volume, a
+    /// file held open): into a sibling `.partial` folder first, renamed into place only once the
+    /// whole copy landed, so a failed copy never leaves a `dir` that ends the migration. Caches
+    /// WebView2 rebuilds by itself stay behind.
+    fn copy_legacy(old: &std::path::Path, dir: &std::path::Path) -> std::io::Result<()> {
+        const CACHES: &[&str] = &["Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "Crashpad"];
+        fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+            std::fs::create_dir_all(to)?;
+            for entry in std::fs::read_dir(from)? {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                let target = to.join(entry.file_name());
+                if kind.is_dir() {
+                    if CACHES.iter().any(|c| entry.file_name() == *c) {
+                        continue;
+                    }
+                    copy_tree(&entry.path(), &target)?;
+                } else if kind.is_file() {
+                    std::fs::copy(entry.path(), &target)?;
+                }
+            }
+            Ok(())
+        }
+        let mut partial = dir.as_os_str().to_owned();
+        partial.push(".partial");
+        let partial = PathBuf::from(partial);
+        let _ = std::fs::remove_dir_all(&partial);
+        let copied = copy_tree(old, &partial).and_then(|()| std::fs::rename(&partial, dir));
+        if copied.is_err() {
+            let _ = std::fs::remove_dir_all(&partial);
+        }
+        copied
     }
 
     fn legacy_data_dir() -> Option<PathBuf> {

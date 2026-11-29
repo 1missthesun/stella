@@ -195,6 +195,8 @@ const BUNDLED_PROVIDER_DATA_IDS = [
 ];
 
 const CHUNK_LOAD_EXPR = (relPath) => `globalThis.__stellaRuntimeChunk(${JSON.stringify(relPath)})`;
+// `import()` of an absolute path as a file URL: an ESM loader reads a bare Windows path's `C:` as a URL scheme.
+const fileUrlOf = (pathExpr) => `require("node:url").pathToFileURL(${pathExpr}).href`;
 
 /**
  * Builds cold sibling lazy chunks beside `entry-<stamp>.js`:
@@ -335,14 +337,14 @@ const bundle = async (stagingDir) => {
             build.onLoad({ filter: /packages[/\\]agent[/\\]src[/\\]provider[/\\]lazy-upstream\.ts$/ }, (args) => {
               const source = readFileSync(args.path, "utf8").replace(
                 /import\("@earendil-works\/pi-ai\/providers\/([a-z0-9-]+)"\)/g,
-                (_m, id) => `import(${CHUNK_LOAD_EXPR(`providers/${id}.js`)})`,
+                (_m, id) => `import(${fileUrlOf(CHUNK_LOAD_EXPR(`providers/${id}.js`))})`,
               );
               return { contents: source, loader: "ts" };
             });
             build.onLoad({ filter: /packages[/\\]runtime[/\\]kernel[/\\]tools[/\\]defs[/\\]view\.ts$/ }, (args) => {
               let source = readFileSync(args.path, "utf8").replace(
                 /import\("@stella\/views\/icons"\)/g,
-                `import(globalThis.__stellaAppPath("packages/views/src/icons.ts"))`,
+                `import(${fileUrlOf(`globalThis.__stellaAppPath("packages/views/src/icons.ts")`)})`,
               );
               if (MODULE_PATHS.test(source)) {
                 source = relocateModulePaths(source, args.path, repoRoot, AT_APP);

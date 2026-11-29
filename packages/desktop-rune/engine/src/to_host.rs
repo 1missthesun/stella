@@ -39,6 +39,9 @@ struct Queue {
     most: usize,
     superseded: u64,
     closed: bool,
+    /// The writer took a batch off `lines` and hasn't finished writing it: an empty queue isn't
+    /// delivered yet.
+    writing: bool,
 }
 
 struct Out {
@@ -62,6 +65,7 @@ pub fn start(mut w: Box<dyn Write + Send>) {
         loop {
             {
                 let mut q = out.queue.lock().unwrap_or_else(|e| e.into_inner());
+                q.writing = false;
                 while q.lines.is_empty() && !q.closed {
                     out.drained.notify_all();
                     q = out.ready.wait(q).unwrap_or_else(|e| e.into_inner());
@@ -82,6 +86,7 @@ pub fn start(mut w: Box<dyn Write + Send>) {
                     q.bytes -= line.len() + ENTRY;
                     buf.extend_from_slice(&line);
                 }
+                q.writing = true;
             }
             let began = Instant::now();
             let ok = w.write_all(&buf).and_then(|_| w.flush()).is_ok();
@@ -156,12 +161,12 @@ pub fn push(line: Vec<u8>, key: Option<Key>) -> bool {
     true
 }
 
-/// Waits up to `limit` for what is queued to reach the host.
+/// Waits up to `limit` for what is queued, and the batch being written, to reach the host.
 pub fn flush(limit: Duration) {
     let Some(out) = OUT.get() else { return };
     let until = Instant::now() + limit;
     let mut q = out.queue.lock().unwrap_or_else(|e| e.into_inner());
-    while !q.lines.is_empty() && !out.dead.load(Ordering::Acquire) {
+    while (!q.lines.is_empty() || q.writing) && !out.dead.load(Ordering::Acquire) {
         let Some(left) = until.checked_duration_since(Instant::now()) else { return };
         q = out.drained.wait_timeout(q, left).unwrap_or_else(|e| e.into_inner()).0;
     }

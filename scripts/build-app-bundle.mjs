@@ -163,6 +163,15 @@ try {
       outputs.push(`packages/desktop/dist-electron/runtime-bytecode/${name}`);
     }
   }
+  // The build's lazy chunks (provider catalogues and SDKs, sucrase, ajv): a build whose
+  // current.json names a chunks folder that isn't there is refused and the worker runs the
+  // sources, which a first start has no packages for yet.
+  if (current.chunksDir !== undefined) {
+    if (typeof current.chunksDir !== "string" || !/^chunks-[0-9a-f]+$/.test(current.chunksDir) || !fs.existsSync(path.join(bytecodeDir, current.chunksDir))) {
+      fail(`The runtime bytecode names chunks ${JSON.stringify(current.chunksDir)} that it didn't build.`);
+    }
+    collect(`packages/desktop/dist-electron/runtime-bytecode/${current.chunksDir}`);
+  }
 
   // The early packages as plain folders in the Rune package's node_modules, where the host and
   // its bundles resolve them from, out of a staging copy.

@@ -11,6 +11,7 @@ import path from "node:path";
 const { defineAppRoot } = await import("../../../scripts/lib/module-paths.mjs");
 const { bootMark } = await import("./services/boot-trace");
 const { currentHostBundle } = await import("./services/host-bundle");
+const { holdBuild } = await import("./services/source-stamps");
 const { pinReactBuild } = await import("./services/ui-mode");
 
 bootMark("host-start");
@@ -23,6 +24,8 @@ type Host = typeof import("./app");
 const fromBundle = (file: string): Host | null => {
   try {
     (globalThis as Record<string, unknown>).__stellaHostBundleDir = path.dirname(file);
+    // The bundle reads lazy-sucrase.js and lazy-zod.js beside it later: a newer build mustn't remove them meanwhile.
+    holdBuild(file);
     const host = require(file) as Host;
     // Which columns of the bundle are host wrapper code, for ui-scope.ts (the bundle's sourcemap is set aside).
     try {

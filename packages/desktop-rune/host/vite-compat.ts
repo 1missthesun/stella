@@ -24,73 +24,61 @@ const appFileAtRuntime = (path: string) =>
   `(globalThis.__stellaAppPath ?? ((relative) => ${JSON.stringify(`${REPO_ROOT}/`)} + relative))(${JSON.stringify(fromRoot(REPO_ROOT, path))})`;
 
 /**
- * Large static prose/HTML contract modules loaded lazily from the app checkout on Desktop Rune
- * (`appPaths: true`, including Stage 1 app bundles where all `packages/contracts/*` files ship).
- * Keeps ~386 KB of source + ~900 KB of bytecode out of `App.js` + `App.js.jsc` and unallocated
- * until the user opens Meet Stella, What's New, Legal, or Email.
+ * Large static prose/HTML contract modules the UI reads only once a page opens (Meet Stella, What's
+ * New, Legal, Email). On Desktop Rune (`appPaths`, Stage 1 app bundles included: they ship every
+ * `packages/contracts` file) the bundle holds a stub instead, which loads the module from the app
+ * folder on first use: ~386 KB of source and ~900 KB of bytecode stay out of `App.js` + `App.js.jsc`.
+ * The stub serves the module's own exports, read at build time; `eager` names string constants the
+ * UI reads at boot, inlined from the source so reading them loads nothing.
  */
-const LAZY_PROSE_CONTRACTS: Readonly<
-  Record<string, { exports: readonly string[]; inline?: Record<string, string> }>
-> = {
-  "packages/contracts/meet-stella-guide.ts": {
-    exports: ["MEET_STELLA_GUIDE_HTML"],
-  },
-  "packages/contracts/stella-releases.ts": {
-    exports: [
-      "noteProduct",
-      "noteText",
-      "releaseDateLabel",
-      "releaseHeadline",
-      "releaseKey",
-      "releaseSummary",
-      "stellaReleases",
-    ],
-  },
-  "packages/contracts/legal-text.ts": {
-    exports: [
-      "ACCOUNT_DELETION",
-      "AI_DATA_SHARING",
-      "LEGAL_LAST_UPDATED",
-      "LEGAL_TITLES",
-      "PRIVACY_LAST_UPDATED",
-      "PRIVACY_POLICY",
-      "TERMS_OF_SERVICE",
-    ],
-  },
-  "packages/contracts/email-page.ts": {
-    exports: [
-      "EMAIL_HANDLED_SHOWN_MS",
-      "EMAIL_PAGE_CHECK_ACTION",
-      "EMAIL_PAGE_FRAME_HTML",
-      "EMAIL_PAGE_LIMITS",
-      "EMAIL_PAGE_OFF_ACTION",
-      "EMAIL_PAGE_RULE_REMOVE_PREFIX",
-      "EMAIL_PAGE_SECTIONS",
-      "applyEmailPageUpdate",
-      "describeEmailPage",
-      "emailPageActions",
-      "emptyEmailPage",
-      "gmailThreadUrl",
-      "isEmailPageHostAction",
-      "readEmailPage",
-    ],
-    inline: { EMAIL_PAGE_CANVAS: "email" },
-  },
+const LAZY_PROSE_CONTRACTS: Readonly<Record<string, { eager?: readonly string[] }>> = {
+  "packages/contracts/meet-stella-guide.ts": {},
+  "packages/contracts/stella-releases.ts": {},
+  "packages/contracts/legal-text.ts": {},
+  "packages/contracts/email-page.ts": { eager: ["EMAIL_PAGE_CANVAS"] },
 };
 
-function lazyProseStub(filePath: string, spec: { exports: readonly string[]; inline?: Record<string, string> }): string {
-  const lines = [
-    `let _m;`,
-    `const _l = () => (_m ??= require(${appFileAtRuntime(filePath)}));`,
-    `Object.defineProperty(exports, "__esModule", { value: true });`,
-  ];
-  for (const [k, v] of Object.entries(spec.inline ?? {})) {
-    lines.push(`exports[${JSON.stringify(k)}] = ${JSON.stringify(v)};`);
+const proseScanner = new Bun.Transpiler({ loader: "ts" });
+
+/**
+ * The stub for a lazy prose module, or null to bundle it as usual (a default export, an
+ * `export *`, or an eager name that isn't a plain string constant).
+ *
+ * The module is loaded with a `require` of its own (`createRequire`): the UI module registry's
+ * `require` reads `C:` in a Windows path as one of its tags. It is loaded again when its file
+ * changed since this process last loaded it, so a swapped-in UI shows an edited release note or
+ * legal text rather than the copy an earlier generation cached.
+ */
+function lazyProseStub(filePath: string, src: string, eager: readonly string[]): string | null {
+  if (/^\s*export\s*\*/m.test(src)) return null;
+  const { exports } = proseScanner.scan(src);
+  if (exports.includes("default")) return null;
+  const inline: Record<string, string> = {};
+  for (const name of eager) {
+    const literal = src.match(new RegExp(`^export const ${name}\\s*=\\s*("(?:[^"\\\\\\n]|\\\\.)*")\\s*;?\\s*$`, "m"))?.[1];
+    if (literal === undefined) return null;
+    inline[name] = JSON.parse(literal) as string;
   }
-  lines.push(
-    `for (const _k of ${JSON.stringify(spec.exports)}) Object.defineProperty(exports, _k, { enumerable: true, get: () => _l()[_k] });`,
-  );
-  return lines.join("\n");
+  const lazy = exports.filter((name) => !(name in inline));
+  return [
+    `let _m;`,
+    `const _l = () => (_m ??= (() => {`,
+    `  const file = ${appFileAtRuntime(filePath)};`,
+    `  const loaded = (globalThis.__stellaLazyAppModules ??= new Map());`,
+    `  let stamp = "";`,
+    `  try { const s = require("node:fs").statSync(file); stamp = s.mtimeMs + ":" + s.size; } catch {}`,
+    `  const hit = loaded.get(file);`,
+    `  if (hit && hit.stamp === stamp) return hit.exports;`,
+    `  const load = require("node:module").createRequire(file);`,
+    `  delete load.cache[load.resolve(file)];`,
+    `  const mod = load(file);`,
+    `  loaded.set(file, { stamp, exports: mod });`,
+    `  return mod;`,
+    `})());`,
+    `Object.defineProperty(exports, "__esModule", { value: true });`,
+    ...Object.entries(inline).map(([name, value]) => `exports[${JSON.stringify(name)}] = ${JSON.stringify(value)};`),
+    `for (const _k of ${JSON.stringify(lazy)}) Object.defineProperty(exports, _k, { enumerable: true, get: () => _l()[_k] });`,
+  ].join("\n");
 }
 const REPLACE_DIR = resolve(import.meta.dir, "../ui/replace");
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".json"];
@@ -296,12 +284,10 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
       });
 
       build.onLoad({ filter: SOURCE }, (args) => {
-        if (appPaths) {
-          const rel = fromRoot(REPO_ROOT, args.path);
-          const lazySpec = LAZY_PROSE_CONTRACTS[rel];
-          if (lazySpec) return { contents: lazyProseStub(args.path, lazySpec), loader: "js" };
-        }
         const src = readFileSync(args.path, "utf8");
+        const lazyProse = appPaths ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
+        const stub = lazyProse ? lazyProseStub(args.path, src, lazyProse.eager ?? []) : null;
+        if (stub !== null) return { contents: stub, loader: "js" };
         const ownPaths = appPaths && MODULE_PATHS.test(src);
         if (/[\\/]node_modules[\\/]/.test(args.path) && !ownPaths) return undefined;
         const glob = src.includes("import.meta.glob");

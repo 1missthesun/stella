@@ -134,6 +134,8 @@ export interface Interface {
   readonly current: () => OpenSession | null;
   readonly interruptWork: () => Promise<void>;
   readonly holdsWorkerAlive: () => boolean;
+  /** A turn or a host request is running in the current session. */
+  readonly hasWork: () => boolean;
 }
 
 export const requireSession = <E extends Error>(
@@ -514,5 +516,6 @@ export const make = (deps: {
     current: () => currentSession,
     interruptWork,
     holdsWorkerAlive,
+    hasWork: hasSessionWork,
   };
 };

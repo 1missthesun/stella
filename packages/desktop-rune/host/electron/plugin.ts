@@ -146,7 +146,8 @@ const _proxy = new Proxy({}, {
   get(_t, p, r) { return Reflect.get(_load(), p, r); },
   has(_t, p) { return Reflect.has(_load(), p); },
   ownKeys() { return Reflect.ownKeys(_load()); },
-  getOwnPropertyDescriptor(_t, p) { return Reflect.getOwnPropertyDescriptor(_load(), p); },
+  // A proxy may only report a property it lacks as configurable (zod's __esModule isn't).
+  getOwnPropertyDescriptor(_t, p) { const d = Reflect.getOwnPropertyDescriptor(_load(), p); if (d) d.configurable = true; return d; },
 });
 Object.defineProperty(exports, "__esModule", { value: true });
 Object.defineProperty(exports, "z", { enumerable: true, get: () => _load().z });

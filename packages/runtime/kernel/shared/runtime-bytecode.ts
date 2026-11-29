@@ -43,7 +43,7 @@ export const RUNTIME_BYTECODE_DIR_PARTS = [
   "runtime-bytecode",
 ] as const;
 
-export const RUNTIME_BYTECODE_FORMAT = 1;
+export const RUNTIME_BYTECODE_FORMAT = 2;
 
 const STAMP_ROOTS = [
   "packages/runtime",
@@ -171,6 +171,7 @@ export type RuntimeBytecodeBuild = {
   readonly format: number;
   readonly stamp: string;
   readonly file: string;
+  readonly chunksDir?: string;
   readonly platform: string;
   readonly arch: string;
   readonly bunVersion: string;
@@ -287,7 +288,10 @@ export const checkRuntimeBytecode = (
   if (
     !existsSync(loaderPath) ||
     !existsSync(path.join(dir, build.file)) ||
-    !existsSync(path.join(dir, `${build.file}.jsc`))
+    !existsSync(path.join(dir, `${build.file}.jsc`)) ||
+    (typeof build.chunksDir === "string" &&
+      (!/^chunks-[0-9a-f]+$/.test(build.chunksDir) ||
+        !existsSync(path.join(dir, build.chunksDir))))
   ) {
     return { usable: false, reason: "files", stamp: build.stamp };
   }

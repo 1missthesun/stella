@@ -11,8 +11,9 @@ use crate::props::Props;
 
 thread_local! {
     static CACHE: RefCell<Option<ImageCache>> = const { RefCell::new(None) };
-    /// Live image handles by source, so a re-render keeps the decoded pixels.
-    static IMAGES: RefCell<HashMap<String, rune::image::Image>> = RefCell::new(HashMap::new());
+    /// Live image handles by source with an access counter for LRU eviction, so a re-render keeps
+    /// visible decoded pixels while old images and freed blobs release their memory.
+    static IMAGES: RefCell<ImageStore> = RefCell::new(ImageStore::default());
     static ICONS: RefCell<HashMap<(String, u64), &'static Icon>> = RefCell::new(HashMap::new());
     static PLAYERS: RefCell<HashMap<u32, (String, Player)>> = RefCell::new(HashMap::new());
     /// Players of removed nodes, paused, for an element remounted by a hot swap to take back.
@@ -29,9 +30,46 @@ thread_local! {
     static RESIZED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
-const MAX_IMAGES: usize = 512;
+const MAX_IMAGES: usize = 64;
+const EVICT_IMAGES: usize = 16;
 /// How long a removed node's player waits for its remounted element.
 const PARK_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
+#[derive(Default)]
+struct ImageStore {
+    tick: u64,
+    map: HashMap<String, (u64, rune::image::Image)>,
+}
+
+impl ImageStore {
+    fn get(&mut self, key: &str) -> Option<rune::image::Image> {
+        let entry = self.map.get_mut(key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.0 = self.tick;
+        Some(entry.1.clone())
+    }
+
+    fn insert(&mut self, key: String, img: rune::image::Image) {
+        if !self.map.contains_key(&key) && self.map.len() >= MAX_IMAGES {
+            let drop_n = (self.map.len() - (MAX_IMAGES - EVICT_IMAGES)).max(1);
+            let mut order: Vec<(u64, String)> = self.map.iter().map(|(k, (t, _))| (*t, k.clone())).collect();
+            order.sort_unstable_by_key(|(t, _)| *t);
+            for (_, k) in order.into_iter().take(drop_n) {
+                self.map.remove(&k);
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.map.insert(key, (self.tick, img));
+    }
+
+    fn forget_blob(&mut self, id: u32) -> bool {
+        let exact = format!("blob:{id}");
+        let svg_prefix = format!("blob:{id}\0");
+        let before = self.map.len();
+        self.map.retain(|k, _| k != &exact && !k.starts_with(&svg_prefix));
+        self.map.len() != before
+    }
+}
 
 struct Parked {
     src: String,
@@ -67,7 +105,7 @@ fn fit(p: &Props) -> SurfaceFit {
 }
 
 pub fn load(eng: &Engine, src: &str, size: f32) -> Option<rune::image::Image> {
-    if let Some(img) = IMAGES.with(|m| m.borrow().get(src).cloned()) {
+    if let Some(img) = IMAGES.with(|m| m.borrow_mut().get(src)) {
         return Some(img);
     }
     let img = CACHE.with(|c| {
@@ -80,14 +118,14 @@ pub fn load(eng: &Engine, src: &str, size: f32) -> Option<rune::image::Image> {
         let path = src.strip_prefix("file://").unwrap_or(src);
         Some(cache.file(path, size.max(16.0), 2.0))
     })?;
-    IMAGES.with(|m| {
-        let mut m = m.borrow_mut();
-        if m.len() >= MAX_IMAGES {
-            m.clear();
-        }
-        m.insert(src.to_owned(), img.clone());
-    });
+    IMAGES.with(|m| m.borrow_mut().insert(src.to_owned(), img.clone()));
     Some(img)
+}
+
+/// Evicts any decoded image cached for `blob:<id>` (and sized SVG variants of it) when the host
+/// frees the blob.
+pub fn forget_blob(id: u32) -> bool {
+    IMAGES.with(|m| m.borrow_mut().forget_blob(id))
 }
 
 /// Whether `src` is an SVG: a `.svg`/`.svgz` file, or blob bytes that are SVG markup or gzip.
@@ -106,7 +144,7 @@ fn is_svg(eng: &Engine, src: &str) -> bool {
 fn drawn_svg(eng: &Engine, n: u32, src: &str) -> Option<rune::image::Image> {
     let (side, scale) = DRAWN.with(|d| d.borrow().get(&n).copied())?;
     let key = format!("{src}\0{}", (side * scale).ceil());
-    if let Some(img) = IMAGES.with(|m| m.borrow().get(&key).cloned()) {
+    if let Some(img) = IMAGES.with(|m| m.borrow_mut().get(&key)) {
         return Some(img);
     }
     let img = CACHE.with(|c| {
@@ -118,13 +156,7 @@ fn drawn_svg(eng: &Engine, n: u32, src: &str) -> Option<rune::image::Image> {
         }
         Some(cache.file(src.strip_prefix("file://").unwrap_or(src), side, scale))
     })?;
-    IMAGES.with(|m| {
-        let mut m = m.borrow_mut();
-        if m.len() >= MAX_IMAGES {
-            m.clear();
-        }
-        m.insert(key, img.clone());
-    });
+    IMAGES.with(|m| m.borrow_mut().insert(key, img.clone()));
     Some(img)
 }
 
@@ -400,9 +432,17 @@ pub fn forget(n: u32) {
             p.retain(|e| e.at.elapsed() < PARK_FOR);
             p.push(Parked { src, playing, at: std::time::Instant::now(), player });
         });
+    } else {
+        PARKED.with(|p| {
+            let mut p = p.borrow_mut();
+            if !p.is_empty() {
+                p.retain(|e| e.at.elapsed() < PARK_FOR);
+            }
+        });
     }
     RASTERS.with(|m| m.borrow_mut().remove(&n));
     SIZING.with(|m| m.borrow_mut().remove(&n));
+    DRAWN.with(|d| d.borrow_mut().remove(&n));
 }
 
 pub fn markdown(n: u32, p: &Props) -> El {

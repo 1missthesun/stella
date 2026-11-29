@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { BackendClient } from "@stella/contracts/backend/client";
 import { compileView, lintView } from "@stella/views/compile";
-import { iconProblems } from "@stella/views/icons";
 import { awaitViewStatus, liveViewHost, readViewRestoreMark, readViewStatus, tellViewRestore, viewDataPath, viewFilePathFor, viewSourceHash } from "@stella/views/files";
 import { viewIndexId, type IndexedViewSource } from "@stella/contracts/backend/view-index";
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
@@ -213,6 +212,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       await fs.writeFile(`${filePath}.tmp`, source, "utf8");
       await fs.rename(`${filePath}.tmp`, filePath);
 
+      const { iconProblems } = await import("@stella/views/icons");
       const problems = [...lintView(source), ...iconProblems(source)].map((p) => withLine(`line ${p.line ?? "?"}: ${p.message}`, p.line, source));
       const compiled = compileView(source, `${slug}.view.tsx`);
       if (!compiled.ok) problems.unshift(withLine(`line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`, compiled.error.line, source));

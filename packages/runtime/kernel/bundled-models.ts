@@ -1,66 +1,90 @@
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
-import { CEREBRAS_MODELS } from "@earendil-works/pi-ai/providers/cerebras.models";
-import { GITHUB_COPILOT_MODELS } from "@earendil-works/pi-ai/providers/github-copilot.models";
-import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
-import { HUGGINGFACE_MODELS } from "@earendil-works/pi-ai/providers/huggingface.models";
-import { KIMI_CODING_MODELS } from "@earendil-works/pi-ai/providers/kimi-coding.models";
-import { META_MODELS } from "@earendil-works/pi-ai/providers/meta.models";
-import { MINIMAX_CN_MODELS } from "@earendil-works/pi-ai/providers/minimax-cn.models";
-import { MINIMAX_MODELS } from "@earendil-works/pi-ai/providers/minimax.models";
-import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
-import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
-import { OPENCODE_GO_MODELS } from "@earendil-works/pi-ai/providers/opencode-go.models";
-import { OPENCODE_MODELS } from "@earendil-works/pi-ai/providers/opencode.models";
-import { OPENROUTER_MODELS } from "@earendil-works/pi-ai/providers/openrouter.models";
-import { VERCEL_AI_GATEWAY_MODELS } from "@earendil-works/pi-ai/providers/vercel-ai-gateway.models";
-import { XAI_MODELS } from "@earendil-works/pi-ai/providers/xai.models";
-import { XIAOMI_TOKEN_PLAN_AMS_MODELS } from "@earendil-works/pi-ai/providers/xiaomi-token-plan-ams.models";
-import { XIAOMI_TOKEN_PLAN_CN_MODELS } from "@earendil-works/pi-ai/providers/xiaomi-token-plan-cn.models";
-import { XIAOMI_TOKEN_PLAN_SGP_MODELS } from "@earendil-works/pi-ai/providers/xiaomi-token-plan-sgp.models";
-import { XIAOMI_MODELS } from "@earendil-works/pi-ai/providers/xiaomi.models";
-import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 
-type Catalog = Record<string, object>;
-
-const CATALOGS: Readonly<Record<string, Catalog>> = {
-  anthropic: ANTHROPIC_MODELS,
-  cerebras: CEREBRAS_MODELS,
-  "github-copilot": GITHUB_COPILOT_MODELS,
-  google: GOOGLE_MODELS,
-  huggingface: HUGGINGFACE_MODELS,
-  "kimi-coding": KIMI_CODING_MODELS,
-  meta: META_MODELS,
-  minimax: MINIMAX_MODELS,
-  "minimax-cn": MINIMAX_CN_MODELS,
-  openai: OPENAI_MODELS,
-  opencode: OPENCODE_MODELS,
-  "opencode-go": OPENCODE_GO_MODELS,
-  openrouter: OPENROUTER_MODELS,
-  "vercel-ai-gateway": VERCEL_AI_GATEWAY_MODELS,
-  xai: XAI_MODELS,
-  xiaomi: XIAOMI_MODELS,
-  "xiaomi-token-plan-ams": XIAOMI_TOKEN_PLAN_AMS_MODELS,
-  "xiaomi-token-plan-cn": XIAOMI_TOKEN_PLAN_CN_MODELS,
-  "xiaomi-token-plan-sgp": XIAOMI_TOKEN_PLAN_SGP_MODELS,
-  zai: ZAI_MODELS,
-};
+const BUNDLED_PROVIDERS = [
+  "anthropic",
+  "cerebras",
+  "github-copilot",
+  "google",
+  "huggingface",
+  "kimi-coding",
+  "meta",
+  "minimax",
+  "minimax-cn",
+  "openai",
+  "opencode",
+  "opencode-go",
+  "openrouter",
+  "vercel-ai-gateway",
+  "xai",
+  "xiaomi",
+  "xiaomi-token-plan-ams",
+  "xiaomi-token-plan-cn",
+  "xiaomi-token-plan-sgp",
+  "zai",
+] as const;
 
 const CHATGPT_PROVIDER = "chatgpt";
 
-const chatModels = (catalog: Catalog): Model<Api>[] =>
-  (Object.values(catalog) as (Model<Api> & { type?: string })[]).filter(
-    (model) => model.type === undefined || model.type === "chat",
+type ProviderCatalogGroups = Record<string, Record<string, Model<Api> & { type?: string }>>;
+
+const resolveProviderDataDir = (): string => {
+  const g = globalThis as {
+    __stellaAppPath?: (relative: string) => string;
+    __stellaRuntimeBytecode?: { chunksDir?: string };
+    Bun?: { resolveSync?: (specifier: string, parent: string) => string };
+  };
+  if (g.__stellaRuntimeBytecode?.chunksDir) {
+    const chunkDataDir = path.join(
+      g.__stellaRuntimeBytecode.chunksDir,
+      "provider-data",
+    );
+    if (fs.existsSync(chunkDataDir)) return chunkDataDir;
+  }
+  const baseDir = g.__stellaAppPath
+    ? g.__stellaAppPath("packages/runtime")
+    : path.resolve(import.meta.dirname, "..");
+  if (typeof g.Bun?.resolveSync === "function") {
+    return path.join(
+      path.dirname(g.Bun.resolveSync("@earendil-works/pi-ai/models", baseDir)),
+      "providers",
+      "data",
+    );
+  }
+  const req = createRequire(path.join(baseDir, "package.json"));
+  return path.join(
+    path.dirname(req.resolve("@earendil-works/pi-ai/models")),
+    "providers",
+    "data",
   );
+};
+
+const readProviderChatModels = (dataDir: string, providerId: string): Model<Api>[] => {
+  const groups = JSON.parse(
+    fs.readFileSync(path.join(dataDir, `${providerId}.json`), "utf8"),
+  ) as ProviderCatalogGroups;
+  const byId = new Map<string, Model<Api>>();
+  for (const models of Object.values(groups)) {
+    for (const model of Object.values(models)) {
+      if (model.type === "chat") {
+        byId.set(model.id, model);
+      }
+    }
+  }
+  return [...byId.values()];
+};
 
 export const bundledModels = (): Map<string, Model<Api>[]> => {
+  const dataDir = resolveProviderDataDir();
   const bundled = new Map<string, Model<Api>[]>();
-  for (const [providerId, catalog] of Object.entries(CATALOGS)) {
-    bundled.set(providerId, chatModels(catalog));
+  for (const providerId of BUNDLED_PROVIDERS) {
+    bundled.set(providerId, readProviderChatModels(dataDir, providerId));
   }
   bundled.set(
     CHATGPT_PROVIDER,
-    chatModels(OPENAI_CODEX_MODELS).map((model) => ({
+    readProviderChatModels(dataDir, "openai-codex").map((model) => ({
       ...model,
       provider: CHATGPT_PROVIDER,
       api: "chatgpt-responses" as Api,

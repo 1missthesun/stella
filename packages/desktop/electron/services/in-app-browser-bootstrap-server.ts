@@ -111,20 +111,42 @@ export type InAppBrowserBootstrapResult = Readonly<{
   capabilityExpiresAt: number;
 }>;
 
-const capabilityString = z.string().trim().min(1).max(512);
-const ensureRequestSchema = z.strictObject({
-  action: z.literal("ensure"),
-  token: z.unknown(),
-  sessionId: capabilityString,
-  turnId: capabilityString,
-  ownerLeaseId: capabilityString,
-  ownerLeaseIssuedAt: z.number().int().positive(),
-  recover: z.boolean().optional(),
-});
-const extensionStatusRequestSchema = z.strictObject({
-  action: z.literal("extension_status"),
-  token: z.unknown(),
-});
+let cachedBootstrapSchemas: {
+  ensureRequest: z.ZodType<{
+    action: "ensure";
+    token: unknown;
+    sessionId: string;
+    turnId: string;
+    ownerLeaseId: string;
+    ownerLeaseIssuedAt: number;
+    recover?: boolean | undefined;
+  }>;
+  extensionStatusRequest: z.ZodType<{
+    action: "extension_status";
+    token: unknown;
+  }>;
+} | null = null;
+
+const getBootstrapSchemas = () => {
+  if (cachedBootstrapSchemas) return cachedBootstrapSchemas;
+  const capabilityString = z.string().trim().min(1).max(512);
+  cachedBootstrapSchemas = {
+    ensureRequest: z.strictObject({
+      action: z.literal("ensure"),
+      token: z.unknown(),
+      sessionId: capabilityString,
+      turnId: capabilityString,
+      ownerLeaseId: capabilityString,
+      ownerLeaseIssuedAt: z.number().int().positive(),
+      recover: z.boolean().optional(),
+    }),
+    extensionStatusRequest: z.strictObject({
+      action: z.literal("extension_status"),
+      token: z.unknown(),
+    }),
+  };
+  return cachedBootstrapSchemas;
+};
 
 const sameToken = (received: unknown, expected: string) => {
   if (typeof received !== "string") return false;
@@ -326,7 +348,8 @@ export class InAppBrowserBootstrapServer {
       if (action === "ensure" || action === "extension_status") {
         request.action = action;
       }
-      const statusRequest = extensionStatusRequestSchema.safeParse(parsed);
+      const schemas = getBootstrapSchemas();
+      const statusRequest = schemas.extensionStatusRequest.safeParse(parsed);
       if (
         statusRequest.success &&
         this.options.getExtensionStatus &&
@@ -336,7 +359,7 @@ export class InAppBrowserBootstrapServer {
         this.reply(socket, true, undefined, { connected }, request);
         return;
       }
-      const payload = ensureRequestSchema.safeParse(parsed);
+      const payload = schemas.ensureRequest.safeParse(parsed);
       if (
         !payload.success ||
         !sameToken(payload.data.token, this.options.token)

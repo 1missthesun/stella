@@ -14,6 +14,7 @@ import { rendererApiFor, type ElectronApi } from "./renderer-api";
 import { mediaPage, voicePage, type MediaPage } from "../media/media-page";
 import type { P2pApi } from "@stella/contracts/p2p";
 import { p2pApi } from "./p2p";
+import { scheduleHostShrink } from "./memory-trim";
 
 export type ImagePreview = { dataUrl: string; width: number; height: number };
 
@@ -87,6 +88,7 @@ async function imagePreview(file: string, maxEdge: number): Promise<ImagePreview
     const preview = scale < 1 ? img.resize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))) : img;
     const opaque = /\.jpe?g$/i.test(file);
     const dataUrl = await (opaque ? preview.jpeg({ quality: 80 }) : preview.webp()).dataurl();
+    scheduleHostShrink();
     return { dataUrl, width, height };
   } catch {
     return null;

@@ -1,5 +1,5 @@
 import type { WorkerPeerLike } from "../peer-broker.js";
-import { forkDelayed } from "../effect-runtime.js";
+import { forkDelayed, type WorkerTimerHandle } from "../effect-runtime.js";
 import * as HostBus from "./host-bus.js";
 import * as ModelCatalog from "./model-catalog.js";
 import * as RunnerModule from "./runner-module.js";
@@ -13,6 +13,16 @@ import { voiceHandlers } from "./handlers/voice.js";
 import { mcpHandlers } from "./handlers/mcp.js";
 import { runnerOpsHandlers } from "./handlers/runner-ops.js";
 import { piChatHandlers } from "./handlers/pi-chat.js";
+
+const BOOT_TRIM_DELAY_MS = 5_000;
+const IDLE_TRIM_DELAY_MS = 6_000;
+const IDLE_TRIM_MIN_INTERVAL_MS = 30_000;
+
+const reclaimBunMemory = (): void => {
+  const bun = (globalThis as { Bun?: { gc?: (sync?: boolean) => void; shrink?: () => void } }).Bun;
+  bun?.gc?.(true);
+  bun?.shrink?.();
+};
 
 export const createRuntimeWorkerServer = (
   peer: WorkerPeerLike,
@@ -33,16 +43,44 @@ export const createRuntimeWorkerServer = (
     sessions,
   };
 
-  attachWorkerRpcHandlers(peer, ctx, {
-    ...lifecycleHandlers,
-    ...chatHandlers,
-    ...runsHandlers,
-    ...localChatHandlers,
-    ...voiceHandlers,
-    ...mcpHandlers,
-    ...runnerOpsHandlers,
-    ...piChatHandlers,
-  });
+  let shuttingDown = false;
+  let idleTrimTimer: WorkerTimerHandle | null = null;
+  let lastTrimAt = 0;
+
+  const runIdleTrim = (): void => {
+    idleTrimTimer = null;
+    if (shuttingDown || sessions.holdsWorkerAlive()) return;
+    lastTrimAt = Date.now();
+    try {
+      sessions.current()?.storage?.db?.exec("PRAGMA shrink_memory;");
+    } catch {
+      // Best-effort SQLite page cache reclaim.
+    }
+    reclaimBunMemory();
+  };
+
+  const scheduleIdleTrim = (delayMs = IDLE_TRIM_DELAY_MS, force = false): void => {
+    if (shuttingDown) return;
+    if (!force && lastTrimAt > 0 && Date.now() - lastTrimAt < IDLE_TRIM_MIN_INTERVAL_MS) return;
+    idleTrimTimer?.cancel();
+    idleTrimTimer = forkDelayed(delayMs, runIdleTrim);
+  };
+
+  attachWorkerRpcHandlers(
+    peer,
+    ctx,
+    {
+      ...lifecycleHandlers,
+      ...chatHandlers,
+      ...runsHandlers,
+      ...localChatHandlers,
+      ...voiceHandlers,
+      ...mcpHandlers,
+      ...runnerOpsHandlers,
+      ...piChatHandlers,
+    },
+    () => scheduleIdleTrim(),
+  );
 
   const holdsWorkerAlive = (): boolean => sessions.holdsWorkerAlive();
 
@@ -52,14 +90,16 @@ export const createRuntimeWorkerServer = (
     forkDelayed(0, () => {
       runnerModule.prefetch();
     });
+    scheduleIdleTrim(BOOT_TRIM_DELAY_MS, true);
   };
 
-  let shuttingDown = false;
   const shutdown = async (): Promise<void> => {
     if (shuttingDown) {
       return;
     }
     shuttingDown = true;
+    idleTrimTimer?.cancel();
+    idleTrimTimer = null;
     modelCatalog.dispose();
     await sessions.shutdown();
   };

@@ -137,11 +137,36 @@ const SHARED_WITH_UI = /^(react|react-dom|react-reconciler|scheduler)(\/|$)/;
 const ZOD_LOCALES = /[\\/]node_modules[\\/]zod[\\/]v4[\\/]locales[\\/]index\.js$/;
 const ZOD_LOCALE = /^zod\/v4\/locales\/[\w-]+\.cjs$/;
 const SUCRASE_LOADER = /[\\/]packages[\\/]views[\\/]src[\\/]sucrase-loader\.ts$/;
-const LAZY_SUCRASE_SOURCE = `let _fn; export const loadSucraseTransform = () => (_fn ??= require("sucrase").transform);`;
+const LAZY_SUCRASE_SOURCE = `let _fn; export const loadSucraseTransform = () => (_fn ??= require(require("node:path").join(globalThis.__stellaHostBundleDir, "lazy-sucrase.js")).transform);`;
+/** Lazy CJS facade for sibling `lazy-zod.js`: keeps ~300 KB of zod out of app.js + app.js.jsc and unparsed at boot. */
+const LAZY_ZOD_SOURCE = `const _path = require("node:path");
+let _z;
+const _load = () => (_z ??= require(_path.join(globalThis.__stellaHostBundleDir, "lazy-zod.js")));
+const _proxy = new Proxy({}, {
+  get(_t, p, r) { return Reflect.get(_load(), p, r); },
+  has(_t, p) { return Reflect.has(_load(), p); },
+  ownKeys() { return Reflect.ownKeys(_load()); },
+  getOwnPropertyDescriptor(_t, p) { return Reflect.getOwnPropertyDescriptor(_load(), p); },
+});
+Object.defineProperty(exports, "__esModule", { value: true });
+Object.defineProperty(exports, "z", { enumerable: true, get: () => _load().z });
+Object.defineProperty(exports, "default", { enumerable: true, get: () => _load().default ?? _load() });
+Object.defineProperty(exports, "__stellaLazyZod", { enumerable: false, value: _proxy });
+`;
 const lazyZodLocales = (file: string) =>
   [...readFileSync(file, "utf8").matchAll(/export \{ default as (\w+) \} from "\.\/([\w-]+)\.js";/g)]
     .map(([, name, locale]) => `export const ${name} = (...args) => require(${JSON.stringify(`zod/v4/locales/${locale}.cjs`)}).default(...args);`)
     .join("\n");
+
+export function zodLazyLocalesPlugin(): BunPlugin {
+  return {
+    name: "stella-zod-lazy-locales",
+    setup(build) {
+      build.onResolve({ filter: ZOD_LOCALE }, (args) => ({ path: args.path, external: true }));
+      build.onLoad({ filter: ZOD_LOCALES }, (args) => ({ contents: lazyZodLocales(args.path), loader: "js" }));
+    },
+  };
+}
 const LOADERS: Record<string, "ts" | "tsx" | "js" | "jsx"> = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "jsx" };
 
 /**
@@ -225,6 +250,8 @@ export async function hostBundlePlugin(externals: Set<string>, pageInputs: Set<s
         if (text === undefined) throw new Error(`browser-script page ${args.path} was not prebuilt`);
         return { contents: `export default ${JSON.stringify(text)};`, loader: "js" };
       });
+      build.onResolve({ filter: /^zod$/ }, () => ({ path: "zod", namespace: "rune-lazy-zod" }));
+      build.onLoad({ filter: /.*/, namespace: "rune-lazy-zod" }, () => ({ contents: LAZY_ZOD_SOURCE, loader: "js" }));
       build.onResolve({ filter: ZOD_LOCALE }, (args) => ({ path: args.path, external: true }));
       build.onLoad({ filter: ZOD_LOCALES }, (args) => ({ contents: lazyZodLocales(args.path), loader: "js" }));
       build.onLoad({ filter: SUCRASE_LOADER }, () => ({ contents: LAZY_SUCRASE_SOURCE, loader: "js" }));

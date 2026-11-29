@@ -30,6 +30,7 @@ mod markdown;
 mod media;
 mod metrics;
 mod mic;
+mod power_watch;
 mod props;
 mod protocol;
 mod services;

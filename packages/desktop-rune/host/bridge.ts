@@ -142,6 +142,10 @@ export function flushFrame(commit = true) {
   write(buf.subarray(0, len));
   stats.frames++; stats.bytes += len;
   len = 4;
+  if (buf.length > (1 << 20)) {
+    buf = new Uint8Array(1 << 16);
+    view = new DataView(buf.buffer);
+  }
 }
 
 /** Sends an imperative command right away, outside a commit. */
@@ -194,6 +198,7 @@ export type EngineEvent =
   | { t: "shortcut"; accelerator: string; accel: string }
   | { t: "notification"; id: string | null; action: string; reply?: string | null }
   | { t: "appearance"; dark: boolean; accentColor?: string }
+  | { t: "power"; kind: "suspend" | "resume" }
   /** A link the system opened with the app (macOS Apple Event; Windows/Linux the launch's own `stella://` arguments). Later launches' links come through the host's single-instance lock. */
   | { t: "open-url"; url: string }
   | { t: "rec"; result: unknown }

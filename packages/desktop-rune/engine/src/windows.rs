@@ -576,6 +576,7 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
             open(node, &props);
         }
     }
+    let had_closed = !freed.is_empty();
     for (node, slot) in freed {
         engine::with(|e| e.rebound.retain(|_, now| *now != node));
         #[cfg(feature = "webview")]
@@ -587,6 +588,9 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
                 h.close();
             }
         }
+    }
+    if had_closed {
+        crate::trim::schedule();
     }
 }
 
@@ -631,6 +635,7 @@ fn drain(polling: u32) {
     let mut cmds: Vec<serde_json::Value> = Vec::new();
     let mut added = Vec::new();
     let mut gone = Vec::new();
+    let mut freed_blobs = Vec::new();
     let mut queue = held.into_iter();
     while let Some(Msg::Batch(ops, received_at)) = queue.next() {
         if crate::swapfx::hold_commit() && ops.iter().any(|op| matches!(op, Op::Commit { kind: 1, .. })) {
@@ -661,7 +666,9 @@ fn drain(polling: u32) {
                         e.blobs.insert(id, bytes);
                     }
                     Op::FreeBlob { id } => {
-                        e.blobs.remove(&id);
+                        if e.blobs.remove(&id).is_some() {
+                            freed_blobs.push(id);
+                        }
                     }
                     op => {
                         let root_child = match &op {
@@ -685,9 +692,24 @@ fn drain(polling: u32) {
             }
         });
     }
+    if !freed_blobs.is_empty() {
+        for id in freed_blobs {
+            crate::media::forget_blob(id);
+        }
+        crate::trim::schedule();
+    }
     engine::with(|e| e.tree.settle());
     windows_changed(added, gone);
-    let removed = engine::with(|e| std::mem::take(&mut e.tree.removed));
+    let removed = engine::with(|e| {
+        let removed = std::mem::take(&mut e.tree.removed);
+        for n in &removed {
+            e.scrolled.remove(n);
+            for slot in e.windows.values_mut() {
+                slot.typed.remove(n);
+            }
+        }
+        removed
+    });
     for n in &removed {
         #[cfg(feature = "webview")]
         crate::webview::close(*n);

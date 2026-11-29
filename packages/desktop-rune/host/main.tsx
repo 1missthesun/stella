@@ -22,6 +22,7 @@ defineAppRoot(path.resolve(import.meta.dir, "../../.."));
 type Host = typeof import("./app");
 const fromBundle = (file: string): Host | null => {
   try {
+    (globalThis as Record<string, unknown>).__stellaHostBundleDir = path.dirname(file);
     const host = require(file) as Host;
     // Which columns of the bundle are host wrapper code, for ui-scope.ts (the bundle's sourcemap is set aside).
     try {

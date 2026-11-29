@@ -3,7 +3,7 @@
 
 import { renameSync } from "node:fs";
 import path from "node:path";
-import { hostBundlePlugin } from "../electron/plugin";
+import { hostBundlePlugin, zodLazyLocalesPlugin } from "../electron/plugin";
 import { buildFolder, discardFolder, recordBuild, stampAll } from "./source-stamps";
 import { HOST_CACHE_DIR, hostBundleKey } from "./host-bundle";
 
@@ -75,31 +75,57 @@ function transparentColumnRanges(map: { sources?: string[]; mappings: string }):
 const ENTRY = path.resolve(import.meta.dir, "../app.tsx");
 const BUILD_TOOLS = ["host-bundle-build.ts", "host-bundle.ts", "source-stamps.ts", "../electron/plugin.ts", "../main.tsx", "../../../../scripts/lib/module-paths.mjs"].map((f) => path.resolve(import.meta.dir, f));
 
+const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 const startedAt = Date.now();
 const externals = new Set<string>();
 const pageInputs = new Set<string>();
 const folder = await buildFolder(HOST_CACHE_DIR);
-const result = await Bun.build({
-  entrypoints: [ENTRY],
-  target: "bun",
-  format: "cjs",
-  bytecode: true,
-  minify: { whitespace: true, syntax: true, identifiers: false },
-  sourcemap: "external",
-  outdir: folder.path,
-  external: ["react", "react/*", "*.node"],
-  plugins: [await hostBundlePlugin(externals, pageInputs)],
-  metafile: true,
-} as Parameters<typeof Bun.build>[0]);
+const sucraseEntry = Bun.resolveSync("sucrase", path.join(REPO_ROOT, "packages/views"));
+const zodEntry = Bun.resolveSync("zod", path.join(REPO_ROOT, "packages/desktop-rune"));
+const [result, sucraseResult, zodResult] = await Promise.all([
+  Bun.build({
+    entrypoints: [ENTRY],
+    target: "bun",
+    format: "cjs",
+    bytecode: true,
+    minify: { whitespace: true, syntax: true, identifiers: false },
+    sourcemap: "external",
+    outdir: folder.path,
+    external: ["react", "react/*", "*.node"],
+    plugins: [await hostBundlePlugin(externals, pageInputs)],
+    metafile: true,
+  } as Parameters<typeof Bun.build>[0]),
+  Bun.build({
+    entrypoints: [sucraseEntry],
+    target: "bun",
+    format: "cjs",
+    minify: { whitespace: true, syntax: true, identifiers: false },
+    sourcemap: "none",
+    outdir: folder.path,
+    naming: { entry: "lazy-sucrase.js" },
+  }),
+  Bun.build({
+    entrypoints: [zodEntry],
+    target: "bun",
+    format: "cjs",
+    minify: { whitespace: true, syntax: true, identifiers: false },
+    sourcemap: "none",
+    outdir: folder.path,
+    naming: { entry: "lazy-zod.js" },
+    plugins: [zodLazyLocalesPlugin()],
+  }),
+]);
 const file = result.outputs.find((o) => o.path.endsWith(".js"))?.path;
 const inputs = Object.keys((result as { metafile?: { inputs: Record<string, unknown> } }).metafile?.inputs ?? {})
   .filter((f) => !f.includes(":"))
   .map((f) => path.resolve(f));
 const bytecode = file ? await Bun.file(`${file}.jsc`).exists() : false;
-const stamps = result.success && file ? await stampAll([...inputs, ...pageInputs, ...externals], BUILD_TOOLS) : null;
+const lazyReady = sucraseResult.success && zodResult.success && (await Bun.file(path.join(folder.path, "lazy-sucrase.js")).exists()) && (await Bun.file(path.join(folder.path, "lazy-zod.js")).exists());
+const stamps = result.success && lazyReady && file ? await stampAll([...inputs, ...pageInputs, ...externals], BUILD_TOOLS) : null;
 const changedWhileBuilding = !stamps || Object.values(stamps).some((stamp) => Number(stamp.split(":")[0]) > startedAt);
-if (!result.success || !file || !bytecode || !stamps || changedWhileBuilding) {
+if (!result.success || !lazyReady || !file || !bytecode || !stamps || changedWhileBuilding) {
   if (!result.success) console.error("[host] host bundle build failed:", result.logs.map(String).join("\n"));
+  else if (!lazyReady) console.error("[host] host lazy chunk build failed:", [...sucraseResult.logs, ...zodResult.logs].map(String).join("\n"));
   else if (!bytecode) console.error("[host] the host bundle came out without bytecode");
   await discardFolder(folder.path);
   process.exit(1);

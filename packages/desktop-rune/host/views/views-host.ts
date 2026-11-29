@@ -43,6 +43,7 @@ import { requireViewOpenableUrl } from "@stella/views/links";
 import { publicFetch } from "./public-fetch";
 import type { engine as BridgeEngine, onEngineEvent as BridgeOn } from "../bridge";
 import { mainContext } from "../services/main-context";
+import { scheduleHostShrink } from "../services/memory-trim";
 import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER } from "@stella/contracts/backend/views";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "../../../desktop-ui/src/shared/lib/stella-send-message";
 import { LLM_ROUTE_FAILURE_MARKERS } from "@stella/contracts/llm-route-failure";
@@ -89,6 +90,7 @@ function engineVm(engine: Engine, on: On): ViewVm {
         stop: () => {
           off();
           engine.views.stop(id);
+          scheduleHostShrink();
         },
       };
       return run;

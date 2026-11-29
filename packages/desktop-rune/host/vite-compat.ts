@@ -22,6 +22,76 @@ const assetUrl = (path: string) => `export default ${AT_APP.url(fromRoot(REPO_RO
  */
 const appFileAtRuntime = (path: string) =>
   `(globalThis.__stellaAppPath ?? ((relative) => ${JSON.stringify(`${REPO_ROOT}/`)} + relative))(${JSON.stringify(fromRoot(REPO_ROOT, path))})`;
+
+/**
+ * Large static prose/HTML contract modules loaded lazily from the app checkout on Desktop Rune
+ * (`appPaths: true`, including Stage 1 app bundles where all `packages/contracts/*` files ship).
+ * Keeps ~386 KB of source + ~900 KB of bytecode out of `App.js` + `App.js.jsc` and unallocated
+ * until the user opens Meet Stella, What's New, Legal, or Email.
+ */
+const LAZY_PROSE_CONTRACTS: Readonly<
+  Record<string, { exports: readonly string[]; inline?: Record<string, string> }>
+> = {
+  "packages/contracts/meet-stella-guide.ts": {
+    exports: ["MEET_STELLA_GUIDE_HTML"],
+  },
+  "packages/contracts/stella-releases.ts": {
+    exports: [
+      "noteProduct",
+      "noteText",
+      "releaseDateLabel",
+      "releaseHeadline",
+      "releaseKey",
+      "releaseSummary",
+      "stellaReleases",
+    ],
+  },
+  "packages/contracts/legal-text.ts": {
+    exports: [
+      "ACCOUNT_DELETION",
+      "AI_DATA_SHARING",
+      "LEGAL_LAST_UPDATED",
+      "LEGAL_TITLES",
+      "PRIVACY_LAST_UPDATED",
+      "PRIVACY_POLICY",
+      "TERMS_OF_SERVICE",
+    ],
+  },
+  "packages/contracts/email-page.ts": {
+    exports: [
+      "EMAIL_HANDLED_SHOWN_MS",
+      "EMAIL_PAGE_CHECK_ACTION",
+      "EMAIL_PAGE_FRAME_HTML",
+      "EMAIL_PAGE_LIMITS",
+      "EMAIL_PAGE_OFF_ACTION",
+      "EMAIL_PAGE_RULE_REMOVE_PREFIX",
+      "EMAIL_PAGE_SECTIONS",
+      "applyEmailPageUpdate",
+      "describeEmailPage",
+      "emailPageActions",
+      "emptyEmailPage",
+      "gmailThreadUrl",
+      "isEmailPageHostAction",
+      "readEmailPage",
+    ],
+    inline: { EMAIL_PAGE_CANVAS: "email" },
+  },
+};
+
+function lazyProseStub(filePath: string, spec: { exports: readonly string[]; inline?: Record<string, string> }): string {
+  const lines = [
+    `let _m;`,
+    `const _l = () => (_m ??= require(${appFileAtRuntime(filePath)}));`,
+    `Object.defineProperty(exports, "__esModule", { value: true });`,
+  ];
+  for (const [k, v] of Object.entries(spec.inline ?? {})) {
+    lines.push(`exports[${JSON.stringify(k)}] = ${JSON.stringify(v)};`);
+  }
+  lines.push(
+    `for (const _k of ${JSON.stringify(spec.exports)}) Object.defineProperty(exports, _k, { enumerable: true, get: () => _l()[_k] });`,
+  );
+  return lines.join("\n");
+}
 const REPLACE_DIR = resolve(import.meta.dir, "../ui/replace");
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".json"];
 const ASSET = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|mov|wasm|pdf|txt|md|html)$/i;
@@ -226,6 +296,11 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
       });
 
       build.onLoad({ filter: SOURCE }, (args) => {
+        if (appPaths) {
+          const rel = fromRoot(REPO_ROOT, args.path);
+          const lazySpec = LAZY_PROSE_CONTRACTS[rel];
+          if (lazySpec) return { contents: lazyProseStub(args.path, lazySpec), loader: "js" };
+        }
         const src = readFileSync(args.path, "utf8");
         const ownPaths = appPaths && MODULE_PATHS.test(src);
         if (/[\\/]node_modules[\\/]/.test(args.path) && !ownPaths) return undefined;

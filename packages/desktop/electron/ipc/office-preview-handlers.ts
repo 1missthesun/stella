@@ -167,25 +167,35 @@ export const filterOfficePreviewSnapshotsForMobile = (
     isMobileOfficePreviewPathAllowed(policy, snapshot.sourcePath),
   );
 
-const officePreviewRefArtifactSchema = z.looseObject({
-  kind: z.literal("office"),
-  previewRef: z.looseObject({ sourcePath: z.string() }),
-});
+let cachedOfficeArtifactSchemas: {
+  previewRef: z.ZodType<{ kind: "office"; previewRef: { sourcePath: string } }>;
+  fileArtifact: z.ZodType<{ kind: "file-artifact"; filePath: string; artifactKind: "office-document" | "office-spreadsheet" | "office-slides" }>;
+} | null = null;
 
-const officeFileArtifactSchema = z.looseObject({
-  kind: z.literal("file-artifact"),
-  filePath: z.string(),
-  artifactKind: z.enum([
-    "office-document",
-    "office-spreadsheet",
-    "office-slides",
-  ]),
-});
+const getOfficeArtifactSchemas = () => {
+  cachedOfficeArtifactSchemas ??= {
+    previewRef: z.looseObject({
+      kind: z.literal("office"),
+      previewRef: z.looseObject({ sourcePath: z.string() }),
+    }),
+    fileArtifact: z.looseObject({
+      kind: z.literal("file-artifact"),
+      filePath: z.string(),
+      artifactKind: z.enum([
+        "office-document",
+        "office-spreadsheet",
+        "office-slides",
+      ]),
+    }),
+  };
+  return cachedOfficeArtifactSchemas;
+};
 
 const officePreviewArtifactPath = (payload: unknown): string | null => {
-  const previewRef = officePreviewRefArtifactSchema.safeParse(payload);
+  const schemas = getOfficeArtifactSchemas();
+  const previewRef = schemas.previewRef.safeParse(payload);
   if (previewRef.success) return previewRef.data.previewRef.sourcePath;
-  const fileArtifact = officeFileArtifactSchema.safeParse(payload);
+  const fileArtifact = schemas.fileArtifact.safeParse(payload);
   if (fileArtifact.success) return fileArtifact.data.filePath;
   return null;
 };

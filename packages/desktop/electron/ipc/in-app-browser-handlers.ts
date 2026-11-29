@@ -46,10 +46,51 @@ type RegisterInAppBrowserHandlersOptions = {
   ) => boolean;
 };
 
-const recordSchema = z.record(z.string(), z.unknown());
+let cachedSchemas: {
+  record: z.ZodType<Record<string, unknown>>;
+  connectPayload: z.ZodType<{ reconnect?: boolean }>;
+  createTabPayload: z.ZodType<{ url?: string; ownerId?: string; activate?: boolean }>;
+  ownerScopePayload: z.ZodType<{ ownerId?: string }>;
+  extensionRouting: z.ZodType<{ preferredKey: string | null; disabledKeys: string[] }>;
+  bounds: z.ZodType<{ x: number; y: number; width: number; height: number }>;
+} | null = null;
+
+const getSchemas = () => {
+  if (cachedSchemas) return cachedSchemas;
+  const optionalStringField = z.string().optional().catch(undefined);
+  cachedSchemas = {
+    record: z.record(z.string(), z.unknown()),
+    connectPayload: z
+      .object({
+        reconnect: z.boolean().optional().catch(undefined),
+      })
+      .catch({}),
+    createTabPayload: z
+      .object({
+        url: optionalStringField,
+        ownerId: optionalStringField,
+        activate: z.boolean().optional().catch(undefined),
+      })
+      .catch({}),
+    ownerScopePayload: z
+      .object({ ownerId: optionalStringField })
+      .catch({}),
+    extensionRouting: z.strictObject({
+      preferredKey: z.string().min(1).max(4096).nullable(),
+      disabledKeys: z.array(z.string().min(1).max(4096)).max(64),
+    }),
+    bounds: z.looseObject({
+      x: z.number().finite(),
+      y: z.number().finite(),
+      width: z.number().finite(),
+      height: z.number().finite(),
+    }),
+  };
+  return cachedSchemas;
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
-  recordSchema.safeParse(value).success;
+  getSchemas().record.safeParse(value).success;
 
 const requireObject = (value: unknown, label: string) => {
   if (!isRecord(value)) {
@@ -72,47 +113,15 @@ const requireString = (
   return value;
 };
 
-const optionalStringField = z.string().optional().catch(undefined);
-
-const connectPayloadSchema = z
-  .object({
-    reconnect: z.boolean().optional().catch(undefined),
-  })
-  .catch({});
-
-const createTabPayloadSchema = z
-  .object({
-    url: optionalStringField,
-    ownerId: optionalStringField,
-    activate: z.boolean().optional().catch(undefined),
-  })
-  .catch({});
-
-const ownerScopePayloadSchema = z
-  .object({ ownerId: optionalStringField })
-  .catch({});
-
-const extensionRoutingSchema = z.strictObject({
-  preferredKey: z.string().min(1).max(4096).nullable(),
-  disabledKeys: z.array(z.string().min(1).max(4096)).max(64),
-});
-
 const ownerField = (record: Record<string, unknown>) =>
   record.ownerId === undefined
     ? {}
     : { ownerId: requireString(record.ownerId, "ownerId") };
 
-const boundsSchema = z.looseObject({
-  x: z.number().finite(),
-  y: z.number().finite(),
-  width: z.number().finite(),
-  height: z.number().finite(),
-});
-
 const parseLayout = (value: unknown): BrowserViewLayout => {
   const payload = requireObject(value, "Browser layout");
   const parseBounds = (candidate: unknown, label: string) => {
-    const parsed = boundsSchema.safeParse(candidate);
+    const parsed = getSchemas().bounds.safeParse(candidate);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       if (!issue || issue.path.length === 0) {
@@ -150,7 +159,7 @@ export const registerInAppBrowserHandlers = (
 
   register(IPC_BROWSER_VIEW_GET_STATE, () => options.service.getState());
   register(IPC_BROWSER_VIEW_CONNECT, async (payload) => {
-    const record = connectPayloadSchema.parse(payload);
+    const record = getSchemas().connectPayload.parse(payload);
     const state = record.reconnect
       ? await options.service.reconnectExtension()
       : await options.service.connect();
@@ -164,7 +173,7 @@ export const registerInAppBrowserHandlers = (
     options.service.show(parseLayout(payload)),
   );
   register(IPC_BROWSER_VIEW_SET_OWNER_SCOPE, (payload) => {
-    const record = ownerScopePayloadSchema.parse(payload);
+    const record = getSchemas().ownerScopePayload.parse(payload);
     return options.service.setOwnerScope(record.ownerId);
   });
   register(IPC_BROWSER_VIEW_SET_LAYOUT, (payload) =>
@@ -172,7 +181,7 @@ export const registerInAppBrowserHandlers = (
   );
   register(IPC_BROWSER_VIEW_HIDE, () => options.service.hide());
   register(IPC_BROWSER_VIEW_CREATE_TAB, async (payload) => {
-    const record = createTabPayloadSchema.parse(payload);
+    const record = getSchemas().createTabPayload.parse(payload);
     await options.service.createTab({
       ...(record.url !== undefined ? { url: record.url } : {}),
       ...(record.ownerId !== undefined ? { ownerId: record.ownerId } : {}),
@@ -232,7 +241,7 @@ export const registerInAppBrowserHandlers = (
     options.extensionClients.get(),
   );
   register(IPC_BROWSER_EXTENSION_SET_ROUTING, (payload) =>
-    options.extensionClients.setRouting(extensionRoutingSchema.parse(payload)),
+    options.extensionClients.setRouting(getSchemas().extensionRouting.parse(payload)),
   );
 
   return () => {

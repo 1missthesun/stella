@@ -11,13 +11,19 @@ import { currentBuild, stampOf } from "./source-stamps";
 export const HOST_CACHE_DIR = path.resolve(import.meta.dir, "../../.cache/host");
 const BUILDER = path.join(import.meta.dir, "host-bundle-build.ts");
 
-export const hostBundleKey = () => JSON.stringify({ bun: `${Bun.version}+${Bun.revision}`, platform: process.platform, arch: process.arch });
+export const hostBundleKey = () => JSON.stringify({ v: 2, bun: `${Bun.version}+${Bun.revision}`, platform: process.platform, arch: process.arch });
 
 export async function currentHostBundle(): Promise<string | null> {
   if (process.env.STELLA_RUNE_HOST_BUNDLE === "0") return null;
   const build = await currentBuild(HOST_CACHE_DIR).catch(() => null);
   if (!build || build.key !== hostBundleKey()) return null;
-  return (await stampOf(build.file)) && (await stampOf(`${build.file}.jsc`)) ? build.file : null;
+  const dir = path.dirname(build.file);
+  return (await stampOf(build.file)) &&
+    (await stampOf(`${build.file}.jsc`)) &&
+    (await stampOf(path.join(dir, "lazy-sucrase.js"))) &&
+    (await stampOf(path.join(dir, "lazy-zod.js")))
+    ? build.file
+    : null;
 }
 
 let builder: Subprocess | null = null;

@@ -5,7 +5,6 @@
  * send headers.
  */
 
-import { z } from "zod";
 import {
   acquireSharedMicrophone,
   type SharedMicrophoneLease,
@@ -36,30 +35,21 @@ const estimateBase64Pcm16Seconds = (
   return byteLength / PCM16_BYTES_PER_SAMPLE / sampleRate;
 };
 
-const eventRecordSchema = z.record(z.string(), z.unknown());
-
 const isEventRecord = (value: unknown): value is Record<string, unknown> =>
-  eventRecordSchema.safeParse(value).success;
-
-const functionCallOutputItemSchema = z.looseObject({
-  type: z.literal("function_call_output"),
-});
-
-const audioContentPartSchema = z.looseObject({
-  type: z.enum(["input_audio", "audio"]),
-});
-
-const audioContentItemSchema = z.looseObject({
-  content: z
-    .array(z.unknown())
-    .refine((parts) =>
-      parts.some((part) => audioContentPartSchema.safeParse(part).success),
-    ),
-});
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isBillableTextInputItem = (item: unknown): boolean => {
-  if (functionCallOutputItemSchema.safeParse(item).success) return false;
-  return !audioContentItemSchema.safeParse(item).success;
+  if (!isEventRecord(item)) return true;
+  if (item.type === "function_call_output") return false;
+  if (Array.isArray(item.content)) {
+    const hasAudio = item.content.some(
+      (part) =>
+        isEventRecord(part) &&
+        (part.type === "input_audio" || part.type === "audio"),
+    );
+    if (hasAudio) return false;
+  }
+  return true;
 };
 
 export interface XaiWebSocketTransportOptions {

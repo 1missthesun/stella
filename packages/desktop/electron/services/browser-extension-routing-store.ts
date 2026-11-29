@@ -15,58 +15,86 @@ const UNPROFILED_KEY_PREFIXES = ["browser:", "bundle:"];
 const isUnprofiledKey = (key: string) =>
   UNPROFILED_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
 
-const nullableString = z.string().nullable().catch(null);
-
-const knownClientSchema = z.object({
-  key: z.string().min(1),
-  browser: z.string().catch(""),
-  profile: nullableString,
-  email: nullableString,
-  lastSeenAtMs: z.number().finite().catch(0),
-});
-
-export type KnownBrowserExtensionClient = z.infer<typeof knownClientSchema>;
-
-const storeSchema = z.object({
-  version: z.literal(1),
-  preferredKey: z.string().min(1).nullable().catch(null),
-  disabledKeys: z.array(z.string().min(1)).catch([]),
-  known: z
-    .array(z.unknown())
-    .catch([])
-    .transform((entries) =>
-      entries.flatMap((entry) => {
-        const parsed = knownClientSchema.safeParse(entry);
-        return parsed.success ? [parsed.data] : [];
-      }),
-    ),
-});
+export type KnownBrowserExtensionClient = {
+  key: string;
+  browser: string;
+  profile: string | null;
+  email: string | null;
+  lastSeenAtMs: number;
+};
 
 export type BrowserExtensionRoutingRecord = BrowserExtensionRouting & {
   known: KnownBrowserExtensionClient[];
 };
 
-const daemonClientSchema = z.object({
-  key: z.string().min(1),
-  browser: z.string().catch(""),
-  profile: nullableString.optional().transform((value) => value ?? null),
-  email: nullableString.optional().transform((value) => value ?? null),
-  connectedAtMs: z.number().finite().optional().catch(undefined),
-  enabled: z.boolean().catch(true),
-  inUse: z.boolean().catch(false),
-});
+export type DaemonExtensionClient = {
+  key: string;
+  browser: string;
+  profile: string | null;
+  email: string | null;
+  connectedAtMs?: number | undefined;
+  enabled: boolean;
+  inUse: boolean;
+};
 
-export type DaemonExtensionClient = z.infer<typeof daemonClientSchema>;
+let cachedRoutingSchemas: {
+  store: z.ZodType<{
+    version: 1;
+    preferredKey: string | null;
+    disabledKeys: string[];
+    known: KnownBrowserExtensionClient[];
+  }>;
+  daemonClient: z.ZodType<DaemonExtensionClient>;
+} | null = null;
+
+const getRoutingSchemas = () => {
+  if (cachedRoutingSchemas) return cachedRoutingSchemas;
+  const nullableString = z.string().nullable().catch(null);
+  const knownClientSchema = z.object({
+    key: z.string().min(1),
+    browser: z.string().catch(""),
+    profile: nullableString,
+    email: nullableString,
+    lastSeenAtMs: z.number().finite().catch(0),
+  });
+  cachedRoutingSchemas = {
+    store: z.object({
+      version: z.literal(1),
+      preferredKey: z.string().min(1).nullable().catch(null),
+      disabledKeys: z.array(z.string().min(1)).catch([]),
+      known: z
+        .array(z.unknown())
+        .catch([])
+        .transform((entries) =>
+          entries.flatMap((entry) => {
+            const parsed = knownClientSchema.safeParse(entry);
+            return parsed.success ? [parsed.data] : [];
+          }),
+        ),
+    }),
+    daemonClient: z.object({
+      key: z.string().min(1),
+      browser: z.string().catch(""),
+      profile: nullableString.optional().transform((value) => value ?? null),
+      email: nullableString.optional().transform((value) => value ?? null),
+      connectedAtMs: z.number().finite().optional().catch(undefined),
+      enabled: z.boolean().catch(true),
+      inUse: z.boolean().catch(false),
+    }),
+  };
+  return cachedRoutingSchemas;
+};
 
 export const parseDaemonExtensionClients = (
   data: unknown,
 ): DaemonExtensionClient[] => {
   if (!data || typeof data !== "object" || !("clients" in data)) return [];
   const { clients } = data as { clients: unknown };
-  if (!Array.isArray(clients)) return [];
+  if (!Array.isArray(clients) || clients.length === 0) return [];
+  const { daemonClient } = getRoutingSchemas();
   const byKey = new Map<string, DaemonExtensionClient>();
   for (const entry of clients) {
-    const parsed = daemonClientSchema.safeParse(entry);
+    const parsed = daemonClient.safeParse(entry);
     if (!parsed.success) continue;
     const existing = byKey.get(parsed.data.key);
     if (!existing || (parsed.data.inUse && !existing.inUse)) {
@@ -90,7 +118,8 @@ export const readBrowserExtensionRouting = (
 ): BrowserExtensionRoutingRecord => {
   try {
     const raw: unknown = readPrivateJsonValueSync(storePath(stellaDataDir));
-    const parsed = storeSchema.safeParse(raw);
+    if (raw == null) return emptyRecord();
+    const parsed = getRoutingSchemas().store.safeParse(raw);
     if (!parsed.success) return emptyRecord();
     return {
       preferredKey: parsed.data.preferredKey,

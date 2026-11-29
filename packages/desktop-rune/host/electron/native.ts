@@ -255,14 +255,27 @@ onEngine("appearance", (event) => nativeTheme.setSystemAppearance(event.dark));
 
 class PowerMonitor extends EventEmitter {
   private sleepWatcher: ChildProcess | null = null;
+  private watchingSleep = false;
   constructor() {
     super();
     this.setMaxListeners(0);
     this.on("newListener", (event: string) => {
-      if ((event === "suspend" || event === "resume") && !this.sleepWatcher && process.platform === "linux") this.watchSleep();
+      if ((event === "suspend" || event === "resume") && !this.watchingSleep && process.platform === "linux") {
+        this.watchingSleep = true;
+        this.watchSleep();
+      }
     });
   }
   private watchSleep() {
+    if (engine()) {
+      void request<boolean>("power.watch").catch(() => {
+        if (!this.sleepWatcher) this.watchSleepGdbus();
+      });
+      return;
+    }
+    this.watchSleepGdbus();
+  }
+  private watchSleepGdbus() {
     // gdbus has to end with the host however the host ends, including the engine signalling the
     // host's whole process group: the kernel's parent-death signal (setpriv) does that; a shell
     // that stops it when our end of its stdin closes is the fallback. gdbus blocks SIGTERM.
@@ -307,6 +320,8 @@ class PowerMonitor extends EventEmitter {
 }
 
 export const powerMonitor = new PowerMonitor();
+
+onEngine("power", (event) => powerMonitor.emit(event.kind));
 
 const blockers = new Map<number, { type: string; child: ChildProcess | null }>();
 let nextBlocker = 1;

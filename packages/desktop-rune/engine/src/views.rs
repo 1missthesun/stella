@@ -72,6 +72,7 @@ impl LiveHandler for Handler {
                 runs.remove(&self.id);
             }
         });
+        crate::trim::schedule();
         self.emit(event);
     }
     fn on_gpu_canvas(&self, _key: Option<String>, _state: GpuCanvasState) {}
@@ -100,6 +101,7 @@ pub fn command(cmd: &str, rid: Option<u64>, v: &Value) {
         "views.stop" => id_of(v).map(|id| {
             if let Some(run) = with_runs(|runs| runs.remove(&id)) {
                 run.live.stop();
+                crate::trim::schedule();
             }
             Value::Null
         }),

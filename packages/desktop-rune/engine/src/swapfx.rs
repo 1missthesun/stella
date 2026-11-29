@@ -1033,6 +1033,7 @@ impl Swap {
             self.bound = None;
             self.recs = 0;
             self.land_at = None;
+            crate::trim::schedule();
         }
     }
 

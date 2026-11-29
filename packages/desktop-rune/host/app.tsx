@@ -14,6 +14,7 @@ import { createUiLoader } from "./services/ui-loader";
 import { appUiSpec } from "./services/app-ui-spec";
 import { scopeUiFacing } from "./services/ui-scope";
 import { installRendererErrorRouting } from "./services/renderer-errors";
+import { scheduleHostShrink } from "./services/memory-trim";
 import { holdDeliveries, releaseDeliveries } from "./electron/ipc";
 import type { RuneServices } from "./services/boot";
 import type { ControlContext } from "./services/control";
@@ -95,6 +96,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   const t_loaded = now();
   render(root(), { t0: t_boot });
   bootMark("ui-rendered");
+  scheduleHostShrink(8_000, true);
   if (!options.bundled) setTimeout(() => void import("./services/host-bundle").then((b) => b.buildHostBundle()), 10_000).unref();
   console.error(`[ui] boot ${(t_loaded - t_boot).toFixed(1)} ms load+bundle, first commit ${(now() - t_loaded).toFixed(1)} ms, ${stats.ops} ops / ${stats.bytes} bytes`);
 

@@ -22,8 +22,15 @@ export const attachWorkerRpcHandlers = (
   peer: WorkerPeerLike,
   ctx: WorkerRpcContext,
   handlers: WorkerRpcHandlers,
+  onSettled?: () => void,
 ): void => {
   for (const [method, handler] of Object.entries(handlers)) {
-    peer.registerRequestHandler(method, async (params) => handler(params, ctx));
+    peer.registerRequestHandler(method, async (params) => {
+      try {
+        return await handler(params, ctx);
+      } finally {
+        onSettled?.();
+      }
+    });
   }
 };

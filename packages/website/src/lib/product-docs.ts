@@ -163,14 +163,15 @@ const APPS_FILES_MEDIA = (): string => `## Documents
 - Stella creates and edits real Word, Excel and PowerPoint files (formatting, formulas, charts, proofreading) and PDFs, ready for the apps you already use, with a live preview while she works.
 - Files, pages and apps open in one viewer you can resize or pull out into its own window: images, audio, video, PDFs, Office files, text and logs.
 
-## Canvases
-- For reports, dashboards, plans and interactive pieces, Stella writes a web page (a canvas). It opens in the viewer and shows as a preview card under the reply, on the computer and the phone.
-- Buttons and forms in a canvas send your choice straight back to the chat.
-- Canvases are private by default. Make one public to get a link anyone can open, and make it private again any time.
+## Views
+- For reports, plans, dashboards, trackers, small tools and games, Stella builds a view: a native mini-app she draws herself, not a web page. It shows live in the chat on the computer, the web and the phone, and changes within moments as she edits it.
+- Every view stays in Apps on all your devices, and what you enter in it stays in sync between them. Undo a change or go back to an earlier version, and share a view as a link.
+- Canvases, the web pages Stella made before views, still open in the viewer, and their buttons still send your choice to the chat.
 
 ## Apps
-- Stella builds working apps and sites: real projects on your computer (including ones with a separate frontend and server) that stay running while you use them, under Apps.
-- Cloud apps are hosted by Stella, so they open in Apps on your computer, the web and your phone.
+- Ask Stella for an app and she builds it as a view, so it opens in Apps on your computer, the web and your phone.
+- For sites and apps with their own server, Stella builds real projects on your computer that stay running while you use them, under Apps.
+- Cloud apps made before views still open in Apps.
 
 ## Research and maps
 Stella searches and reads the web and answers with sources, and shows places, routes and maps in the chat.
@@ -309,8 +310,8 @@ export const PRODUCT_DOCS: ProductDoc[] = [
   },
   {
     slug: "apps-files-and-media",
-    title: "Documents, canvases, apps and media",
-    covers: "Word, Excel, PowerPoint and PDF, the file viewer, interactive canvases and share links, local and cloud apps, and image, video, music, speech and 3D generation.",
+    title: "Documents, views, apps and media",
+    covers: "Word, Excel, PowerPoint and PDF, the file viewer, views and their share links, apps, and image, video, music, speech and 3D generation.",
     body: APPS_FILES_MEDIA,
   },
   {

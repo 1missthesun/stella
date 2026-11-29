@@ -11,6 +11,7 @@ import { useSelfHostedServer, useServerDiscovery, useServerFeature } from "@/pla
 import { openExternalUrl } from "@/platform/electron/open-external";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { useT } from "@/shared/i18n";
+import { setRealtimeVoiceVisible, useRealtimeVoiceAvailable, useRealtimeVoiceSetting } from "../../js/ui-replace/shared/lib/realtime-voice-visibility";
 import { Icon } from "../../../desktop-rune/ui/kit";
 import { AppearancePage } from "./account/AppearancePage";
 import { FeedbackSheet } from "./account/FeedbackSheet";
@@ -24,7 +25,7 @@ import { SubscriptionPage, SubscriptionSummaryCard } from "./account/Subscriptio
 import { phoneAlert, phoneSheet } from "./ask";
 import { glyph } from "./icons";
 import type { PhoneInsets } from "./insets";
-import { DrawerTitle, Hairline, NavRow, PanelPageHeader, PRESS, SectionLabel, TEXT, useRn } from "./rn";
+import { DrawerTitle, Hairline, NavRow, PanelPageHeader, PRESS, SectionLabel, TEXT, Toggle, ToggleRow, useRn } from "./rn";
 import { useWarmMount } from "./stage";
 
 // packages/mobile's SettingsContent in the left drawer: who is signed in, the plan, the App,
@@ -129,6 +130,8 @@ function AccountRoot({
   const selfHosted = useSelfHostedServer();
   const billing = useServerFeature("billing");
   const push = useServerFeature("push");
+  const voiceAvailable = useRealtimeVoiceAvailable();
+  const voiceOn = useRealtimeVoiceSetting();
   const { resetProfile } = useCloudBrowserActions();
   const [resetting, setResetting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -298,6 +301,11 @@ function AccountRoot({
             onPress={() => onOpen("appearance")}
           />
           {push || signedIn ? <NavRow id="phone-account-notifications" label={t("mobile.settings.notificationsSection")} trailing={escalationLabel} onPress={() => onOpen("notifications")} /> : null}
+          {voiceAvailable ? (
+            <ToggleRow label={t("settings.voiceAgent.title")} sub={t("settings.voiceAgent.description")}>
+              <Toggle id="phone-account-voice" label={t("settings.voiceAgent.title")} value={voiceOn} onChange={(next) => void setRealtimeVoiceVisible(next)} />
+            </ToggleRow>
+          ) : null}
         </col>
       </Rise>
 

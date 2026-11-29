@@ -38,6 +38,7 @@ final class App {
     self.rune = rune
     NativeFields.shared.container = rune
     NativeWebViews.shared.container = rune
+    VoicePeer.shared.container = rune
     let me = Unmanaged.passUnretained(self).toOpaque()
     sme_init({ ctx, ptr, len in
       guard let ptr else { return }
@@ -131,7 +132,7 @@ final class App {
 
   /// Commands from TS (through the engine's `native` commands or `__native.post`).
   func command(_ m: [String: Any]) {
-    if Pickers.shared.handle(m) || Menus.shared.handle(m) || Push.shared.handle(m) || Mic.shared.handle(m) || SignIn.shared.handle(m) || Store.shared.handle(m) || QRScanner.shared.handle(m) || VideoPoster.shared.handle(m) || PdfPages.shared.handle(m) || FileThumbs.shared.handle(m) { return }
+    if Pickers.shared.handle(m) || Menus.shared.handle(m) || Push.shared.handle(m) || Mic.shared.handle(m) || VoicePeer.shared.handle(m) || SignIn.shared.handle(m) || Store.shared.handle(m) || QRScanner.shared.handle(m) || VideoPoster.shared.handle(m) || PdfPages.shared.handle(m) || FileThumbs.shared.handle(m) { return }
     let cmd = (m["cmd"] as? String) ?? (m["t"] as? String) ?? ""
     switch cmd {
     case "clipboard.writeText", "clipboard.writeHTML":
@@ -204,6 +205,7 @@ final class App {
     reloads += 1
     NativeFields.shared.removeAll()
     NativeWebViews.shared.removeAll()
+    _ = VoicePeer.shared.handle(["cmd": "voice.close"])
     let next = JSRuntime()
     next.onAppCommand = { [weak self] m in self?.command(m) }
     js = next

@@ -26,6 +26,8 @@ final class Mic {
   private var running = false
   private var live = false
   private var observers: [NSObjectProtocol] = []
+  /// A live voice call (VoicePeer) owns the microphone and the session meanwhile.
+  private var heldForVoice = false
   // `queue`.
   private var prepared = false
   private var converter: AVAudioConverter?
@@ -83,8 +85,21 @@ final class Mic {
   /// Sets the session up and prepares the engine while nothing records (never asks for the
   /// microphone: that waits for the first tap).
   func prewarm() {
-    guard !running, UIApplication.shared.applicationState == .active, AVAudioApplication.shared.recordPermission == .granted else { return }
+    guard !running, !heldForVoice, UIApplication.shared.applicationState == .active, AVAudioApplication.shared.recordPermission == .granted else { return }
     queue.async { try? self.prepare() }
+  }
+
+  /// Live voice takes the microphone (`true`): dictation stops and hands the session back, and
+  /// warms up again once the call is over (`false`).
+  func holdForVoice(_ held: Bool) {
+    guard held != heldForVoice else { return }
+    heldForVoice = held
+    if held {
+      if running { finish(reason: "ended") }
+      queue.async { self.release() }
+    } else {
+      prewarm()
+    }
   }
 
   private func start(_ m: [String: Any], gen: Int) {

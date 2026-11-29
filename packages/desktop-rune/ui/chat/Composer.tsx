@@ -13,7 +13,6 @@ import { DictationCancelButton, DictationRecordingBar } from "./DictationRecordi
 import { applyComposerModelMention, findComposerModelMentionTrigger, type ComposerModelMentionMenuHandle, type ComposerModelMentionOption, type ComposerModelMentionTrigger } from "@/app/chat/ComposerModelMentionMenu";
 import { ComposerModelMentionMenu } from "./ComposerModelMentionMenu";
 import { MiniModelPicker } from "./MiniModelPicker";
-import { useUiState } from "@/context/ui-state";
 import { useStellaModelsSignIn } from "@/global/auth/hooks/use-stella-models-sign-in";
 import { platformCapabilities } from "@/platform/capabilities";
 import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility";
@@ -32,6 +31,7 @@ import { panelSurface } from "./surfaces";
 import { attachPathsToContext } from "./attach-paths";
 import { rune } from "./engine";
 import { onPhone } from "../shell/phone";
+import { useRealtimeVoiceToggle } from "./realtime-voice-toggle";
 
 const MemoComposerMicButton = memo(ComposerMicButton);
 const MemoComposerSubmitButton = memo(ComposerSubmitButton);
@@ -164,7 +164,6 @@ function ComposerImpl({
   const t = useT();
   const tokens = useTokens();
   const glassBackdrop = useGlassBackdrop();
-  const { state: uiState } = useUiState();
   const voiceVisible = useRealtimeVoiceVisible() && !sidebar;
   const inputId = `composer-input:${useId()}`;
   const modelMentionMenuRef = useRef<ComposerModelMentionMenuHandle | null>(null);
@@ -250,9 +249,7 @@ function ComposerImpl({
 
   const hasAttachedChips = hasAttachedComposerChips(chatContext, selectedText);
   const showRealtimeVoice = voiceVisible && Boolean(conversationId) && !hasText && !hasAttachedChips && !dictationInFlight;
-  const toggleRealtimeVoice = useCallback(() => {
-    window.electronAPI?.voice?.toggleRtc?.();
-  }, []);
+  const realtimeVoice = useRealtimeVoiceToggle(conversationId);
 
   const onKey = (event: InputKeyEvent) => {
     if (modelMentionTrigger && modelMentionMenuRef.current?.handleKeyDown({ key: event.key, preventDefault: () => {} } as never) === true) return;
@@ -339,7 +336,7 @@ function ComposerImpl({
               onFocus={(isFocused) => isFocused && dictation.prewarm()}
               title={dictation.error ? t("app.chat.composer.dictationError", { error: dictation.error }) : undefined}
             />
-            {showRealtimeVoice ? <ComposerRealtimeVoiceButton active={Boolean(uiState.isVoiceRtcActive)} onPress={toggleRealtimeVoice} /> : null}
+            {showRealtimeVoice ? <ComposerRealtimeVoiceButton active={realtimeVoice.active} onPress={realtimeVoice.toggle} /> : null}
           </row>
           {/* packages/mobile's pill composer shows its send button only once there is something to send. */}
           {showRealtimeVoice || (onPhone() && !isExpanded && !canSubmitWithDictation) ? null : <MemoComposerSubmitButton disabled={!canSubmitWithDictation} animated onPress={submitComposer} />}

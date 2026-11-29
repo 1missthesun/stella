@@ -382,6 +382,9 @@ struct LauncherState: Codable {
     /// Set while the app folder is a first install's app bundle (no git, no packages): the commit
     /// it was built from, which hydration checks out.
     var bundleCommit: String?
+    /// The manifest's `history` for that commit (a git pack on the CDN), if it has one.
+    var bundleHistory: String?
+    var bundleHistorySha256: String?
 
     static func load(_ paths: LauncherPaths) -> LauncherState {
         guard let data = try? Data(contentsOf: paths.stateFile),

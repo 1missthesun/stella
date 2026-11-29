@@ -16,39 +16,8 @@ enum Prepare {
         progress: (String) -> Void
     ) throws -> ElectronIdentity.Resolved {
         let app = paths.app
-        let lockHash = try sha256File(app.appendingPathComponent("bun.lock"))
-        let electronPackage = app.appendingPathComponent("node_modules/electron/package.json")
-        // Rune installs leave Electron out (install-deps.mjs), so only Electron's
-        // own runs reinstall for a missing Electron package: switching back to it.
-        if state.current.bunLockHash != lockHash || (!rune && !FileManager.default.fileExists(atPath: electronPackage.path)) {
-            progress("Installing Stella's dependencies…")
-            // install-deps.mjs (newer app sources) starts bun's cache from a
-            // per-platform seed and runs prepare-install alongside; older
-            // sources get a plain bun install.
-            let installDeps = app.appendingPathComponent("packages/desktop/scripts/install-deps.mjs")
-            let seeded = FileManager.default.fileExists(atPath: installDeps.path)
-            log("prepare: \(seeded ? "install-deps.mjs" : "bun install --frozen-lockfile") (lock \(lockHash.prefix(12)))")
-            let started = Date()
-            var installEnv = env
-            installEnv["STELLA_SKIP_BROWSER_HYDRATE"] = "1"
-            installEnv["STELLA_SKIP_OFFICE_HYDRATE"] = "1"
-            // baseEnvironment() strips the engine choice; install-deps.mjs
-            // skips Electron and its bundle for Rune.
-            if rune { installEnv["STELLA_LAUNCHER_ENGINE"] = "rune" }
-            // Stella is already up: what install-deps holds back for its start
-            // (Claude Code and Antigravity) can go now.
-            if let hydration { installEnv["STELLA_APP_HYDRATION"] = hydration.path }
-            state.forgetDeps(paths)
-            let result = try Shell.run(runtimes.bunBin.path,
-                                       seeded ? [installDeps.path] : ["install", "--frozen-lockfile"],
-                                       cwd: app, env: installEnv, outputFile: paths.installLog,
-                                       timeout: 30 * 60)
-            guard result.code == 0 else {
-                throw LauncherError("bun install failed (exit \(result.code)):\n\(lastLines(result.stderr, 20))")
-            }
-            log("prepare: bun install finished in \(Int(Date().timeIntervalSince(started)))s")
-            state.update(paths) { $0.bunLockHash = lockHash }
-        }
+        try packages(paths: paths, bunBin: runtimes.bunBin, env: env, rune: rune, state: state,
+                     hydration: hydration, progress: progress)
 
         let head = try runtimes.git.run(["rev-parse", "HEAD"], cwd: app)
         let script = app.appendingPathComponent("packages/desktop/scripts/prepare-install.mjs")
@@ -68,6 +37,58 @@ enum Prepare {
 
         if rune || hydration != nil { return ElectronIdentity.Resolved(app: paths.app, pendingVersion: nil) }
         return try ElectronIdentity.ensure(paths: paths, env: env, progress: progress)
+    }
+
+    /// The packages for bun.lock (install-deps.mjs), unless the state says they are in. It needs
+    /// no git, so hydration runs it beside its checkout.
+    static func packages(
+        paths: LauncherPaths,
+        bunBin: URL,
+        env: [String: String],
+        rune: Bool,
+        state: StateStore,
+        hydration: URL? = nil,
+        progress: (String) -> Void
+    ) throws {
+        let app = paths.app
+        let lockHash = try sha256File(app.appendingPathComponent("bun.lock"))
+        let electronPackage = app.appendingPathComponent("node_modules/electron/package.json")
+        // Rune installs leave Electron out (install-deps.mjs), so only Electron's
+        // own runs reinstall for a missing Electron package: switching back to it.
+        guard state.current.bunLockHash != lockHash || (!rune && !FileManager.default.fileExists(atPath: electronPackage.path))
+        else { return }
+        progress("Installing Stella's dependencies…")
+        // install-deps.mjs (newer app sources) starts bun's cache from a
+        // per-platform seed and runs prepare-install alongside; older
+        // sources get a plain bun install.
+        let installDeps = app.appendingPathComponent("packages/desktop/scripts/install-deps.mjs")
+        let seeded = FileManager.default.fileExists(atPath: installDeps.path)
+        log("prepare: \(seeded ? "install-deps.mjs" : "bun install --frozen-lockfile") (lock \(lockHash.prefix(12)))")
+        let started = Date()
+        var installEnv = env
+        installEnv["STELLA_SKIP_BROWSER_HYDRATE"] = "1"
+        installEnv["STELLA_SKIP_OFFICE_HYDRATE"] = "1"
+        // baseEnvironment() strips the engine choice; install-deps.mjs
+        // skips Electron and its bundle for Rune.
+        if rune { installEnv["STELLA_LAUNCHER_ENGINE"] = "rune" }
+        // Stella is already up: what install-deps holds back for its start
+        // (Claude Code and Antigravity) can go now.
+        if let hydration { installEnv["STELLA_APP_HYDRATION"] = hydration.path }
+        // Hydration installs beside its git checkout: until .git is in place, the
+        // scripts' git (prepare-install's HEAD) must not find a repository above it.
+        if !FileManager.default.fileExists(atPath: app.appendingPathComponent(".git").path) {
+            installEnv["GIT_CEILING_DIRECTORIES"] = app.deletingLastPathComponent().path
+        }
+        state.forgetDeps(paths)
+        let result = try Shell.run(bunBin.path,
+                                   seeded ? [installDeps.path] : ["install", "--frozen-lockfile"],
+                                   cwd: app, env: installEnv, outputFile: paths.installLog,
+                                   timeout: 30 * 60)
+        guard result.code == 0 else {
+            throw LauncherError("bun install failed (exit \(result.code)):\n\(lastLines(result.stderr, 20))")
+        }
+        log("prepare: bun install finished in \(Int(Date().timeIntervalSince(started)))s")
+        state.update(paths) { $0.bunLockHash = lockHash }
     }
 
     static func lastLines(_ text: String, _ count: Int) -> String {

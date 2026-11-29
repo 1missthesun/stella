@@ -447,11 +447,13 @@ final class Launcher {
             }
             if let manifest {
                 do {
-                    let commit = try Install.installBundle(
+                    let bundle = try Install.installBundle(
                         paths: paths, manifest: manifest, prefetchEngine: options.engineBin == nil, progress: status)
                     var fresh = LauncherState()
                     fresh.installedAt = ISO8601DateFormatter().string(from: Date())
-                    fresh.bundleCommit = commit
+                    fresh.bundleCommit = bundle.commit
+                    fresh.bundleHistory = bundle.history?.ref
+                    fresh.bundleHistorySha256 = bundle.history?.sha256
                     state.replace(fresh)
                     state.update(paths) { _ in }
                 } catch {
@@ -621,6 +623,26 @@ final class Launcher {
         }
 
         hydrationStep("git")
+        // The packages install while git checks the commit out: neither needs the other
+        // (prepare-install, which reads HEAD, runs once both are done).
+        let packagesBeside = DispatchGroup()
+        if let bun {
+            packagesBeside.enter()
+            // Taken here: tools() below sets the git it reads.
+            let env = baseEnvironment()
+            let thread = Thread { [self] in
+                defer { packagesBeside.leave() }
+                do {
+                    try Prepare.packages(paths: paths, bunBin: bun.bin, env: env, rune: rune, state: state,
+                                         hydration: paths.hydrationFile, progress: { _ in })
+                } catch {
+                    log("hydrate: packages beside git failed (\(error)); trying again after it")
+                }
+            }
+            thread.qualityOfService = .utility
+            thread.start()
+        }
+        defer { packagesBeside.wait() }
         let (git, signer) = try tools(quiet: bundleStage)
         let remote: String
         var auth: [String: String] = [:]
@@ -645,10 +667,15 @@ final class Launcher {
         _ = try hgit(["init", "-q"])
         _ = try hgit(["symbolic-ref", "HEAD", "refs/heads/\(main)"])
         _ = try hgit(["remote", "add", upstream, remote])
-        let fetchStarted = Date()
-        try git.run(gd + ["fetch", "-q", "--no-tags", upstream, "+refs/heads/\(branch):refs/remotes/\(upstream)/\(branch)"],
-                    cwd: app, extraEnv: auth)
-        log("hydrate: fetched \(branch) in \(String(format: "%.1f", Date().timeIntervalSince(fetchStarted)))s")
+        if hydrateHistory(git: git, gitDir: hydrateDir, commit: commit) {
+            // The upstream's branch as of the bundle; Stella fetches what came after.
+            _ = try hgit(["update-ref", "refs/remotes/\(upstream)/\(branch)", commit])
+        } else {
+            let fetchStarted = Date()
+            try git.run(gd + ["fetch", "-q", "--no-tags", upstream, "+refs/heads/\(branch):refs/remotes/\(upstream)/\(branch)"],
+                        cwd: app, extraEnv: auth)
+            log("hydrate: fetched \(branch) in \(String(format: "%.1f", Date().timeIntervalSince(fetchStarted)))s")
+        }
         if try git.raw(gd + ["cat-file", "-e", "\(commit)^{commit}"], cwd: app).code != 0 {
             // The branch moved past the bundle's commit without keeping it: ask for it by name.
             try git.run(gd + ["fetch", "-q", "--no-tags", upstream, commit], cwd: app, extraEnv: auth)
@@ -671,16 +698,57 @@ final class Launcher {
         try signer.signHead(git: git, app: app, expected: commit)
         // A signed checkout: from here on the launcher treats it as installed,
         // and installs what is missing before the window if this run stops.
-        state.update(paths) { $0.bundleCommit = nil }
+        state.update(paths) {
+            $0.bundleCommit = nil
+            $0.bundleHistory = nil
+            $0.bundleHistorySha256 = nil
+        }
         placed = false
 
         hydrationStep("packages")
+        packagesBeside.wait()
         guard let bun else { throw LauncherError("Bun is not set up yet.") }
         let runtimes = Runtimes(bunBin: bun.bin, bunVersion: bun.version, git: git)
         self.runtimes = runtimes
         _ = try Prepare.run(paths: paths, runtimes: runtimes, env: baseEnvironment(), rune: rune, state: state,
                             hydration: paths.hydrationFile, progress: { _ in })
         succeeded = true
+    }
+
+    /// The bundle's history from the CDN, one pack indexed into gitDir: what the upstream fetch
+    /// gets, without waiting on it (Artifacts serves a fresh fetch at ~1.5 MB/s, ~50 s for
+    /// Stella's history; the pack is a third of the size from the CDN). True once gitDir holds
+    /// the commit.
+    private func hydrateHistory(git: GitTool, gitDir: URL, commit: String) -> Bool {
+        let current = state.current
+        guard let ref = current.bundleHistory, let sha = current.bundleHistorySha256 else { return false }
+        let fm = FileManager.default
+        let started = Date()
+        let packDir = gitDir.appendingPathComponent("objects/pack")
+        let pack = packDir.appendingPathComponent("pack-stella-history.pack")
+        do {
+            try fm.createDirectory(at: packDir, withIntermediateDirectories: true)
+            if Install.isURL(ref) {
+                guard let url = URL(string: ref) else { throw LauncherError("Bad history pack URL \(ref).") }
+                try Net.download(url, to: pack, sha256: sha)
+            } else {
+                try? fm.removeItem(at: pack)
+                try fm.copyItem(at: URL(fileURLWithPath: ref), to: pack)
+                guard try sha256File(pack) == sha.lowercased() else { throw LauncherError("Checksum mismatch for \(ref).") }
+            }
+            _ = try git.run(["--git-dir", gitDir.path, "index-pack", pack.path], cwd: paths.app)
+            guard try git.raw(["--git-dir", gitDir.path, "cat-file", "-e", "\(commit)^{commit}"], cwd: paths.app).code == 0 else {
+                throw LauncherError("The history pack has no \(commit.prefix(12)).")
+            }
+            log("hydrate: history from the app bundle in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
+            return true
+        } catch {
+            log("hydrate: no history from the app bundle (\(error)); fetching it")
+            for ext in ["pack", "idx", "rev"] {
+                try? fm.removeItem(at: packDir.appendingPathComponent("pack-stella-history.\(ext)"))
+            }
+            return false
+        }
     }
 
     /// Rune is the engine wherever the source supports it; --engine, the environment and the files

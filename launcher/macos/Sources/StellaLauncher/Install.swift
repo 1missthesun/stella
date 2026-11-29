@@ -341,9 +341,15 @@ enum Install {
     ///
     ///   { format, commit, platforms: { <platform>: { file, url?, sha256, bytes, files, backend,
     ///     engine?: { version, url, sha256, member?, app? } } } }
+    /// An app bundle in place: its commit, and the manifest's history pack of it when it has one.
+    struct InstalledBundle {
+        let commit: String
+        let history: (ref: String, sha256: String)?
+    }
+
     static func installBundle(
         paths: LauncherPaths, manifest: String, prefetchEngine: Bool, progress: (String) -> Void
-    ) throws -> String {
+    ) throws -> InstalledBundle {
         let fm = FileManager.default
         let started = Date()
         let data: Data
@@ -399,7 +405,11 @@ enum Install {
             throw error
         }
         log("install: app bundle in place in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
-        return commit
+        let history = json["history"] as? [String: Any]
+        if let file = (history?["url"] as? String) ?? (history?["file"] as? String), let sha = history?["sha256"] as? String {
+            return InstalledBundle(commit: commit, history: (resolve(manifest: manifest, ref: file), sha))
+        }
+        return InstalledBundle(commit: commit, history: nil)
     }
 
     static func isURL(_ value: String) -> Bool { value.hasPrefix("https://") || value.hasPrefix("http://") }

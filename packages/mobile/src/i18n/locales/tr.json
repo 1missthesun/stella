@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Görünümler",
+      "removeView": "Uygulamalardan kaldır",
+      "tabApps": "Uygulamalar",
+      "addToApps": "Uygulamalara ekle",
+      "moveFailed": "Bu görünüm taşınamadı.",
+      "viewsEmptyBody": "Stella'nın hazırladığı raporlar, karşılaştırmalar ve diğer görünümler burada saklanır.",
+      "emptyBodyWithViews": "Stella'dan size bir uygulama yapmasını isteyin ya da görünümlerinizden birini Uygulamalara ekleyin."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

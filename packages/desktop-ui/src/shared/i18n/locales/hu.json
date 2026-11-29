@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Felhőalkalmazások",
       "removeView": "Eltávolítás az Appokból",
       "viewOpenFailed": "Ezt a nézetet nem sikerült megnyitni.",
-      "viewRemoveFailed": "Ezt a nézetet nem sikerült eltávolítani."
+      "viewRemoveFailed": "Ezt a nézetet nem sikerült eltávolítani.",
+      "tabApps": "Appok",
+      "addToApps": "Hozzáadás az appokhoz",
+      "hideView": "Elrejtés",
+      "addedToApps": "Hozzáadva az appokhoz",
+      "movedToViews": "Áthelyezve a nézetekhez",
+      "moveFailed": "Nem sikerült áthelyezni ezt a nézetet.",
+      "viewsEmptyTitle": "Még nincsenek nézetek",
+      "viewsEmptyBody": "A Stella által készített jelentések, összehasonlítások és más nézetek itt maradnak meg.",
+      "emptyBodyWithViews": "Kérd meg Stellát, hogy készítsen neked egy appot, vagy add hozzá valamelyik nézetedet az appokhoz."
     },
     "chat": {
       "activityPill": {

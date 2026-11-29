@@ -1,8 +1,16 @@
 import { mixOklch, sheet } from "../../theme";
 
-export const useAppsSection = sheet((c) => ({
+export const useAppsSection = sheet((c, t) => ({
   appsSectionBody: { grow: 1, shrink: true, minW: 0, minH: 0 },
   appsSectionLibrary: { absolute: { left: 0, top: 0, right: 0, bottom: 0 }, clip: 0, minH: 0 },
+  appsSectionScroll: { grow: 1, shrink: true, minH: 0, clip: 0 },
+  appsShelfTabsWrap: { shrink: false, pt: 10, pb: 2, px: 10 },
+  appsShelfTabs: { w: "full", pad: 2, gap: 2, radius: 8, fill: mixOklch(c.foreground, 6, c.background) },
+  appsShelfTab: { grow: 1, h: 26, px: 10, center: true, radius: 6, hoverFill: mixOklch(c.foreground, 5, "transparent") },
+  appsShelfTab_on: { fill: c.background, shadows: t.shadow.xsBorder, hoverFill: undefined },
+  appsShelfTabLabel: { color: c.textWeak, size: 12, weight: 500 },
+  appsShelfTabLabel_on: { color: c.textStrong },
+  appsSectionCardAction: { pr: 6, shrink: false },
   appsSectionGrid: { gap: 2 },
   cloudAppsLibrary: { pt: 8, pb: 7, px: 10, border: c.borderWeak, borderSides: [0, 0, 1, 0] },
   cloudAppsLibraryHeading: { pb: 3, px: 9, align: "center", justify: "between", gap: 8, minH: 28, color: c.textWeak, size: 12, weight: 500 },

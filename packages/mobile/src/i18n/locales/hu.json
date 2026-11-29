@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Nézetek",
+      "removeView": "Eltávolítás az Appokból",
+      "tabApps": "Appok",
+      "addToApps": "Hozzáadás az appokhoz",
+      "moveFailed": "Nem sikerült áthelyezni ezt a nézetet.",
+      "viewsEmptyBody": "A Stella által készített jelentések, összehasonlítások és más nézetek itt maradnak meg.",
+      "emptyBodyWithViews": "Kérd meg Stellát, hogy készítsen neked egy appot, vagy add hozzá valamelyik nézetedet az appokhoz."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

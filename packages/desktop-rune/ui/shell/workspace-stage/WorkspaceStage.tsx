@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { type DisplayTabPayload, normalizeDisplayPayload } from "@stella/contracts/desktop/display-payload";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { isViewPath } from "@stella/views/paths";
+import { ViewKindMenuItem } from "../../apps/ViewKindMenuItem";
 import type { ChatContext } from "@/shared/types/electron";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
@@ -416,6 +417,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onDetach, onClose, onDo
                 {item.payload?.kind === "url" ? "Copy link" : "Copy path"}
               </MenuItem>
             ) : null}
+            {filePath && isViewPath(filePath) ? <ViewKindMenuItem filePath={filePath} /> : null}
             {remove ? (
               <>
                 <MenuSeparator />

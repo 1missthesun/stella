@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "视图",
+      "removeView": "从应用中移除",
+      "tabApps": "应用",
+      "addToApps": "添加到应用",
+      "moveFailed": "无法移动此视图。",
+      "viewsEmptyBody": "Stella 制作的报告、对比和其他视图都保存在这里。",
+      "emptyBodyWithViews": "让 Stella 为你做一个应用，或把你的某个视图添加到应用。"
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

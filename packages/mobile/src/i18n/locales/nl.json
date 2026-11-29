@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Weergaven",
+      "removeView": "Verwijderen uit Apps",
+      "tabApps": "Apps",
+      "addToApps": "Toevoegen aan Apps",
+      "moveFailed": "Kan deze weergave niet verplaatsen.",
+      "viewsEmptyBody": "Rapporten, vergelijkingen en andere weergaven die Stella maakt, worden hier bewaard.",
+      "emptyBodyWithViews": "Vraag Stella een app voor je te bouwen, of voeg een van je weergaven toe aan Apps."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

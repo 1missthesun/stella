@@ -18,7 +18,16 @@
       "cloudAppsHeading": "クラウドアプリ",
       "removeView": "アプリから削除",
       "viewOpenFailed": "このビューを開けませんでした。",
-      "viewRemoveFailed": "このビューを削除できませんでした。"
+      "viewRemoveFailed": "このビューを削除できませんでした。",
+      "tabApps": "アプリ",
+      "addToApps": "アプリに追加",
+      "hideView": "非表示",
+      "addedToApps": "アプリに追加しました",
+      "movedToViews": "ビューに移動しました",
+      "moveFailed": "このビューを移動できませんでした。",
+      "viewsEmptyTitle": "ビューはまだありません",
+      "viewsEmptyBody": "Stella が作ったレポートや比較などのビューはここに保存されます。",
+      "emptyBodyWithViews": "Stella にアプリを作ってもらうか、ビューをアプリに追加しましょう。"
     },
     "chat": {
       "activityPill": {

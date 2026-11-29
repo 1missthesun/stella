@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "العروض",
+      "removeView": "إزالة من التطبيقات",
+      "tabApps": "التطبيقات",
+      "addToApps": "إضافة إلى التطبيقات",
+      "moveFailed": "تعذّر نقل هذا العرض.",
+      "viewsEmptyBody": "تُحفظ هنا التقارير والمقارنات والعروض الأخرى التي تصنعها Stella.",
+      "emptyBodyWithViews": "اطلب من Stella أن تبني لك تطبيقًا، أو أضف أحد عروضك إلى التطبيقات."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Chế độ xem",
+      "removeView": "Xóa khỏi Ứng dụng",
+      "tabApps": "Ứng dụng",
+      "addToApps": "Thêm vào Ứng dụng",
+      "moveFailed": "Không thể chuyển chế độ xem này.",
+      "viewsEmptyBody": "Báo cáo, bảng so sánh và các chế độ xem khác Stella tạo được lưu ở đây.",
+      "emptyBodyWithViews": "Nhờ Stella tạo ứng dụng cho bạn, hoặc thêm một chế độ xem của bạn vào Ứng dụng."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

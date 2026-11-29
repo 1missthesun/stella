@@ -1,14 +1,19 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ActionSheetIOS,
   ActivityIndicator,
+  Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
 } from "react-native";
 import { useIsFocused, useRouter } from "expo-router";
-import type { IndexedView } from "@stella/contracts/backend/view-index";
+import { indexedViewKind, type IndexedView, type ViewKind } from "@stella/contracts/backend/view-index";
 import { useT } from "../i18n";
-import { useBackendView } from "../lib/backend";
+import { getBackendClient, useBackendView } from "../lib/backend";
+import { notifyError, notifySuccess } from "../lib/haptics";
 import { AppViewHost } from "../views/ViewSurface";
 import { openAppView } from "../views/view-host";
 import { ViewIcon } from "../views/ViewIcon";
@@ -26,7 +31,10 @@ import { useAiryList } from "./airy-list";
 import { Dot, Hairline } from "./chat-settings/kit";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icon";
+import { SegmentedControl } from "./SegmentedControl";
 import { Text } from "./Text";
+
+type Shelf = "apps" | "views";
 
 export function AppsPage() {
   const colors = useColors();
@@ -42,10 +50,51 @@ export function AppsPage() {
   const signedIn = Boolean(session.data?.user);
   const viewIndex = useBackendView("viewIndex.list", signedIn ? {} : "skip", { rememberFor: session.data?.user?.id ?? null, persist: true });
   // A backend without Stella Views answers viewIndex.list with an error: that account has no views.
-  const views = viewIndex.value ?? (viewIndex.error ? [] : undefined);
+  const indexFailed = Boolean(viewIndex.error);
+  const allViews = useMemo(() => viewIndex.value ?? (indexFailed ? [] : undefined), [viewIndex.value, indexFailed]);
+  // Apps lists the views that are apps (and Cloud Apps); Views keeps the reports and other one-offs.
+  const [shelf, setShelf] = useState<Shelf>("apps");
+  // A move shows at once; the index's own list takes over when it says the same.
+  const [moving, setMoving] = useState<ReadonlyMap<string, ViewKind>>(new Map());
+  const kindOf = useCallback((view: IndexedView): ViewKind => moving.get(view.id) ?? indexedViewKind(view), [moving]);
+  const move = useCallback(
+    (view: IndexedView, kind: ViewKind) => {
+      setMoving((current) => new Map(current).set(view.id, kind));
+      getBackendClient()
+        .call("viewIndex.setKind", { id: view.id, kind })
+        .then(() => notifySuccess())
+        .catch(() => {
+          notifyError();
+          setMoving((current) => {
+            const next = new Map(current);
+            next.delete(view.id);
+            return next;
+          });
+          Alert.alert(t("app.apps.moveFailed"));
+        });
+    },
+    [t],
+  );
+  // A move is done once the index lists the view in its new list (or no longer lists it).
+  useEffect(() => {
+    if (!allViews || moving.size === 0) return;
+    const byId = new Map(allViews.map((view) => [view.id, view]));
+    const done = [...moving].filter(([id, kind]) => {
+      const view = byId.get(id);
+      return !view || indexedViewKind(view) === kind;
+    });
+    if (done.length === 0) return;
+    setMoving((current) => {
+      const next = new Map(current);
+      for (const [id] of done) next.delete(id);
+      return next;
+    });
+  }, [allViews, moving]);
+  const anyViews = (allViews?.length ?? 0) > 0;
+  const views = useMemo(() => allViews?.filter((view) => (kindOf(view) === "app") === (shelf === "apps")), [allViews, kindOf, shelf]);
   const hasViews = (views?.length ?? 0) > 0;
 
-  if (!page && !hasViews) {
+  if (!page && !anyViews) {
     return session.isPending || signedIn ? (
       <ActivityIndicator color={colors.textMuted} style={local.loading} />
     ) : (
@@ -53,11 +102,13 @@ export function AppsPage() {
     );
   }
 
-  const apps = page?.apps ?? (hasViews ? [] : null);
+  const allApps = page?.apps ?? (anyViews ? [] : null);
+  // Cloud Apps (from before views) are apps.
+  const apps = shelf === "apps" ? allApps : [];
   const error = page?.error ?? null;
   const opening = page?.opening ?? null;
   const open = page?.open;
-  const empty = !hasViews && views !== undefined && apps?.length === 0 && !error;
+  const empty = !anyViews && allViews !== undefined && allApps?.length === 0 && !error;
   const email =
     emailOn && !wide ? (
       <EmailEntry onPress={() => router.push(MAIN_TAB_HREFS.email)} />
@@ -88,10 +139,28 @@ export function AppsPage() {
       showsVerticalScrollIndicator={false}
     >
       {email}
-      {email && (apps || hasViews) ? <Hairline space={16} /> : <View style={local.lead} />}
+      {email ? <Hairline space={16} /> : <View style={local.lead} />}
+      {anyViews || (allApps?.length ?? 0) > 0 ? (
+        <View style={local.shelf}>
+          <SegmentedControl
+            accessibilityLabel={t("mobile.nav.apps")}
+            options={[
+              { value: "apps", label: t("app.apps.tabApps") },
+              { value: "views", label: t("app.apps.viewsHeading") },
+            ]}
+            value={shelf}
+            onChange={setShelf}
+          />
+        </View>
+      ) : null}
       {views?.map((view) => (
-        <ViewRow key={view.id} view={view} />
+        <ViewRow key={view.id} view={view} isApp={kindOf(view) === "app"} onMove={move} />
       ))}
+      {!hasViews && (apps?.length ?? 0) === 0 && allViews !== undefined && anyViews ? (
+        <Text style={[styles.detail, local.shelfEmpty]} maxFontSizeMultiplier={CONTENT_MAX_FONT_SCALE}>
+          {t(shelf === "apps" ? "app.apps.emptyBodyWithViews" : "app.apps.viewsEmptyBody")}
+        </Text>
+      ) : null}
       {hasViews && apps && apps.length > 0 ? <Hairline space={16} /> : null}
       <AppViewHost />
       {apps === null && !hasViews && !error ? (
@@ -159,14 +228,32 @@ export function AppsPage() {
   );
 }
 
-function ViewRow({ view }: { view: IndexedView }) {
+function ViewRow({ view, isApp, onMove }: { view: IndexedView; isApp: boolean; onMove: (view: IndexedView, kind: ViewKind) => void }) {
   const colors = useColors();
   const styles = useAiryList();
+  const t = useT();
+  const moveLabel = t(isApp ? "app.apps.removeView" : "app.apps.addToApps");
+  const move = () => onMove(view, isApp ? "view" : "app");
+  // Press and hold: Add to Apps / Remove from Apps.
+  const showMenu = () => {
+    if (Platform.OS === "ios") {
+      ActionSheetIOS.showActionSheetWithOptions({ title: view.title, options: [moveLabel, t("mobile.common.cancel")], cancelButtonIndex: 1 }, (index) => {
+        if (index === 0) move();
+      });
+      return;
+    }
+    Alert.alert(view.title, undefined, [{ text: moveLabel, onPress: move }, { text: t("mobile.common.cancel"), style: "cancel" }], { cancelable: true });
+  };
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={view.title}
+      accessibilityActions={[{ name: "move", label: moveLabel }]}
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === "move") move();
+      }}
       onPress={() => openAppView(view)}
+      onLongPress={showMenu}
       style={({ pressed }) => [styles.row, local.row, pressed && styles.pressed]}
       testID={`mobile-view-${view.slug}`}
     >
@@ -227,6 +314,8 @@ function EmailEntry({ onPress }: { onPress: () => void }) {
 const local = StyleSheet.create({
   screen: { flex: 1 },
   lead: { height: 8 },
+  shelf: { paddingBottom: 8 },
+  shelfEmpty: { paddingVertical: 24, textAlign: "center" },
   loading: { marginTop: 32 },
   error: { paddingVertical: 12 },
   row: { minHeight: 66 },

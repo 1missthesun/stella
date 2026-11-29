@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Cloud-apps",
       "removeView": "Fjern fra Apps",
       "viewOpenFailed": "Kunne ikke åbne denne visning.",
-      "viewRemoveFailed": "Kunne ikke fjerne denne visning."
+      "viewRemoveFailed": "Kunne ikke fjerne denne visning.",
+      "tabApps": "Apps",
+      "addToApps": "Føj til Apps",
+      "hideView": "Skjul",
+      "addedToApps": "Føjet til Apps",
+      "movedToViews": "Flyttet til Visninger",
+      "moveFailed": "Kunne ikke flytte denne visning.",
+      "viewsEmptyTitle": "Ingen visninger endnu",
+      "viewsEmptyBody": "Rapporter, sammenligninger og andre visninger, Stella laver, gemmes her.",
+      "emptyBodyWithViews": "Bed Stella om at bygge en app til dig, eller føj en af dine visninger til Apps."
     },
     "chat": {
       "activityPill": {

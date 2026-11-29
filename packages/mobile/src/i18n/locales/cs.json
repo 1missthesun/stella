@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Zobrazení",
+      "removeView": "Odebrat z aplikací",
+      "tabApps": "Aplikace",
+      "addToApps": "Přidat do aplikací",
+      "moveFailed": "Toto zobrazení se nepodařilo přesunout.",
+      "viewsEmptyBody": "Zde se uchovávají přehledy, srovnání a další zobrazení, která Stella vytvoří.",
+      "emptyBodyWithViews": "Požádejte Stellu o aplikaci, nebo přidejte některé ze svých zobrazení do aplikací."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Vistas",
+      "removeView": "Quitar de Apps",
+      "tabApps": "Apps",
+      "addToApps": "Añadir a Apps",
+      "moveFailed": "No se pudo mover esta vista.",
+      "viewsEmptyBody": "Aquí se guardan los informes, comparativas y otras vistas que crea Stella.",
+      "emptyBodyWithViews": "Pide a Stella que te cree una app, o añade una de tus vistas a Apps."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

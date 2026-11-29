@@ -6,27 +6,72 @@ import { useT } from "@/shared/i18n";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
 import type { IndexedView } from "@stella/contracts/backend/view-index";
-import { useBackendView } from "@/platform/backend/use-backend-view";
 import { CloudAppsLibrary } from "../../apps/CloudAppsLibrary";
 import { ViewsLibrary } from "../../apps/ViewsLibrary";
+import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
 import { EmptyState, Icon, Icons } from "../../kit";
 import { Press, T, tx } from "../../kit/compat";
 import { useAppsSection } from "../../global/shared/apps-section.styles";
 
 const LOADING_REVEAL_MS = 400;
 
-/** The Apps list: the account's Stella Views, then its Cloud Apps while it has any, or why it is empty. */
+type Shelf = "apps" | "views";
+
+/**
+ * The Apps section: Apps lists the views that are apps (tools the user comes back to) and any
+ * Cloud Apps; Views keeps every other view (reports, comparisons and other one-offs) to find again.
+ * With nothing in either, it says why.
+ */
 export function AppsSection() {
   const s = useAppsSection();
   const cloudApps = useCloudApps();
-  const views = useBackendView("viewIndex.list", cloudApps.signedIn ? {} : "skip", { keepPreviousValue: true });
+  const views = useIndexedViews();
+  const [shelf, setShelf] = useState<Shelf>("apps");
+  const hasAny = cloudApps.signedIn && ((views.value?.length ?? 0) > 0 || cloudApps.apps.length > 0);
   return (
     <col id="apps-section" {...s.appsSectionBody}>
-      <col {...s.appsSectionLibrary} scrollY>
-        <AppsLibraryBody state={cloudApps} views={views.value} viewsFailed={views.status === "error"} />
+      {hasAny ? <ShelfTabs shelf={shelf} onChange={setShelf} /> : null}
+      <col {...s.appsSectionScroll} scrollY>
+        <AppsLibraryBody state={cloudApps} views={views.value} viewsFailed={views.status === "error"} shelf={hasAny ? shelf : "apps"} />
       </col>
       <CloudAppsSync state={cloudApps} />
     </col>
+  );
+}
+
+function ShelfTabs({ shelf, onChange }: { shelf: Shelf; onChange: (shelf: Shelf) => void }) {
+  const t = useT();
+  const s = useAppsSection();
+  const tabs: { id: Shelf; label: string }[] = [
+    { id: "apps", label: t("app.apps.tabApps") },
+    { id: "views", label: t("app.apps.viewsHeading") },
+  ];
+  return (
+    <row {...s.appsShelfTabsWrap}>
+      <row id="apps-shelf-tabs" role="tablist" {...s.appsShelfTabs} focusGroup>
+        {tabs.map((tab) => {
+          const on = tab.id === shelf;
+          return (
+            <box
+              key={tab.id}
+              id={`apps-shelf-${tab.id}`}
+              role="tab"
+              checked={on}
+              focusable
+              cursor="pointer"
+              {...s.appsShelfTab}
+              {...(on ? s.appsShelfTab_on : {})}
+              onPress={() => (on ? undefined : onChange(tab.id))}
+              motion={{ dur: 0.2, bounce: 0 }}
+            >
+              <T {...tx(s.appsShelfTabLabel, on && s.appsShelfTabLabel_on)} nowrap>
+                {tab.label}
+              </T>
+            </box>
+          );
+        })}
+      </row>
+    </row>
   );
 }
 
@@ -41,7 +86,7 @@ function useDelayed(active: boolean, ms: number) {
   return active && elapsed;
 }
 
-function AppsLibraryBody({ state, views, viewsFailed }: { state: CloudAppsState; views: readonly IndexedView[] | undefined; viewsFailed: boolean }) {
+function AppsLibraryBody({ state, views, viewsFailed, shelf }: { state: CloudAppsState; views: readonly IndexedView[] | undefined; viewsFailed: boolean; shelf: Shelf }) {
   const t = useT();
   const s = useAppsSection();
   const hasViews = (views?.length ?? 0) > 0;
@@ -51,11 +96,14 @@ function AppsLibraryBody({ state, views, viewsFailed }: { state: CloudAppsState;
 
   if (!state.signedIn) return <EmptyState motif="apps" title={t("app.apps.signedOutTitle")} body={t("app.apps.signedOutBody")} action={{ label: t("common.signIn"), icon: Icons.stella.LogIn, onClick: SIGN_IN_TOAST_ACTION.onClick }} />;
   if (hasViews || state.apps.length > 0) {
-    const both = hasViews && state.apps.length > 0;
+    const listed = (views ?? []).filter((view) => (viewKindOf(view) === "app") === (shelf === "apps"));
+    // Cloud Apps (from before views) are apps.
+    const cloudApps = shelf === "apps" ? state.apps : [];
+    if (listed.length === 0 && cloudApps.length === 0) return shelf === "apps" ? <AppsEmpty hasViews /> : <EmptyState motif="apps" title={t("app.apps.viewsEmptyTitle")} body={t("app.apps.viewsEmptyBody")} />;
     return (
       <>
-        {views ? <ViewsLibrary views={views} {...(both ? { heading: t("app.apps.viewsHeading") } : {})} /> : null}
-        {state.apps.length > 0 ? <CloudAppsLibrary state={{ ...state, phase: "ready" } as CloudAppsState} heading={t("app.apps.cloudAppsHeading")} /> : null}
+        <ViewsLibrary views={listed} />
+        {cloudApps.length > 0 ? <CloudAppsLibrary state={{ ...state, phase: "ready" } as CloudAppsState} heading={t("app.apps.cloudAppsHeading")} /> : null}
         {state.phase === "error" ? (
           <row {...s.appsSectionRefreshError} role="alert">
             <T {...tx(s.appsSectionRefreshError)}>{t("app.apps.refreshError")}</T>
@@ -79,7 +127,7 @@ function AppsLibraryBody({ state, views, viewsFailed }: { state: CloudAppsState;
   );
 }
 
-function AppsEmpty() {
+function AppsEmpty({ hasViews = false }: { hasViews?: boolean }) {
   const navigate = useNavigate();
   const t = useT();
   const compose = useCallback(
@@ -94,7 +142,7 @@ function AppsEmpty() {
     <EmptyState
       motif="apps"
       title={t("app.apps.emptyTitle")}
-      body={t("app.apps.emptyBody")}
+      body={t(hasViews ? "app.apps.emptyBodyWithViews" : "app.apps.emptyBody")}
       action={{ label: t("app.apps.exampleHabits"), icon: Icons.stella.Wand2, onClick: () => compose(t("app.apps.exampleHabitsPrompt")) }}
       secondaryAction={{ label: t("app.apps.exampleIdeas"), icon: Icons.stella.Lightbulb, onClick: () => compose(t("app.apps.exampleIdeasPrompt")) }}
     />

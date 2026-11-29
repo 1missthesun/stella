@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Views",
+      "removeView": "Remove from Apps",
+      "tabApps": "Apps",
+      "addToApps": "Add to Apps",
+      "moveFailed": "Couldn't move this view.",
+      "viewsEmptyBody": "Reports, comparisons and other views Stella makes are kept here.",
+      "emptyBodyWithViews": "Ask Stella to build you an app, or add one of your views to Apps."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

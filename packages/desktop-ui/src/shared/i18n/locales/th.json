@@ -18,7 +18,16 @@
       "cloudAppsHeading": "แอปบนคลาวด์",
       "removeView": "นำออกจากแอป",
       "viewOpenFailed": "เปิดมุมมองนี้ไม่ได้",
-      "viewRemoveFailed": "นำมุมมองนี้ออกไม่ได้"
+      "viewRemoveFailed": "นำมุมมองนี้ออกไม่ได้",
+      "tabApps": "แอป",
+      "addToApps": "เพิ่มไปยังแอป",
+      "hideView": "ซ่อน",
+      "addedToApps": "เพิ่มไปยังแอปแล้ว",
+      "movedToViews": "ย้ายไปยังมุมมองแล้ว",
+      "moveFailed": "ย้ายมุมมองนี้ไม่ได้",
+      "viewsEmptyTitle": "ยังไม่มีมุมมอง",
+      "viewsEmptyBody": "รายงาน การเปรียบเทียบ และมุมมองอื่น ๆ ที่ Stella สร้างจะเก็บไว้ที่นี่",
+      "emptyBodyWithViews": "ขอให้ Stella สร้างแอปให้คุณ หรือเพิ่มมุมมองของคุณไปยังแอป"
     },
     "chat": {
       "activityPill": {

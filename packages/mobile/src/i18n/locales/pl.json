@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Widoki",
+      "removeView": "Usuń z aplikacji",
+      "tabApps": "Aplikacje",
+      "addToApps": "Dodaj do aplikacji",
+      "moveFailed": "Nie udało się przenieść tego widoku.",
+      "viewsEmptyBody": "Tu są przechowywane raporty, porównania i inne widoki tworzone przez Stellę.",
+      "emptyBodyWithViews": "Poproś Stellę o aplikację albo dodaj jeden ze swoich widoków do aplikacji."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

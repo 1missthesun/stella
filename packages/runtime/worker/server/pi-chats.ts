@@ -683,7 +683,7 @@ export const piChatsFor = (
               ownerGeneration = await runner.cloudJournal.ownerGeneration();
             } catch (error) {
               if (tries >= 12) throw error;
-              await new Promise((resolve) => setTimeout(resolve, Math.min(2_000 * 2 ** tries, 60_000)));
+              await sleepMs(Math.min(2_000 * 2 ** tries, 60_000));
             }
           }
           await runner.computerAgents.complete({

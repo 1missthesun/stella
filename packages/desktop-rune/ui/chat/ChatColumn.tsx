@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { ConnectorConnectCard } from "@/app/chat/ConnectorConnectCard";
 import { UsageLimitChatCard } from "@/features/chat/UsageLimitChatCard";
 import { SafeguardChatCard } from "@/features/chat/SafeguardChatCard";
@@ -29,7 +29,8 @@ import { Icon, Icons, withStroke } from "../kit";
 import { derive, mix, useTokens } from "../theme";
 import { UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
 import { CHAT_TOP_PAD, PHONE_TOPBAR_H, SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
-import { onPhone, usePhoneSafeTop } from "../shell/phone";
+import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, phoneBottomBarBase, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, usePhoneSafeBottom, usePhoneSafeTop, usePhoneViewerChromeHidden } from "../shell/phone";
+import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { AdaptiveGlass, chromeGlass, composerGroupGlass, GlassSheen, useGlassBackdrop } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
 import { COMPOSER_GAP, COMPOSER_NARROW_W, COMPOSER_PAD_TOP, composerShellMaxW } from "./Composer";
@@ -67,8 +68,11 @@ const KEEP_END_PX = 24;
 const SCROLL_BUTTON_SIZE = 32;
 const SCROLL_BUTTON_BOTTOM = 28;
 const SCROLLBAR_W = 10;
+/** The phone viewer's immersive fade (an image or video tapped), which the composer over it shares. */
+const IMMERSIVE_FADE = { dur: 0.22, bounce: 0 };
 
-type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message"> & { messageStore: ComposerMessageStore };
+/** `inputHidden` is the Rune composer's own (desktop-ui's, which the types follow, has none). */
+type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message"> & { messageStore: ComposerMessageStore; inputHidden?: boolean };
 
 const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, ...props }: StoreBackedComposerProps) {
   const message = useComposerMessage(messageStore);
@@ -110,6 +114,7 @@ function useComposerAreaReport() {
   useEffect(() => () => reportComposerArea(null), []);
   return useMemo(() => {
     const on = (part: keyof ComposerAreaParts) => (r: Layout) => {
+      if (part === "above" && onPhone()) notePhoneComposerAbove(r.h);
       parts.current[part] = r;
       report();
     };
@@ -353,6 +358,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   const keepEndRef = useRef(false);
   const onComposerStackLayout = useCallback(
     (r: Layout) => {
+      if (onPhone()) notePhoneComposerStack(r);
       const before = stackHRef.current;
       if (Math.abs(before - r.h) < 0.5) return;
       stackHRef.current = r.h;
@@ -381,9 +387,20 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     current.requestFocus?.();
   }, []);
 
+  // The phone has one composer, this one: over a file or view (PhoneFullscreenViewer) it paints
+  // above the viewer, so a draft, its attachments and a dictation in progress are the same there.
+  // The viewer is a window layer (`fixed`), and only another one stacks over it, so the composer
+  // goes up to the window's top layers too, pinned where it rests over the tab bar and lifted by
+  // the keyboard as the viewer's own row is.
+  const overViewer = onPhone() && Boolean(useFileViewer().fileId);
+  const barBase = phoneBottomBarBase(usePhoneSafeBottom());
+  const viewerImmersive = usePhoneViewerChromeHidden() && overViewer;
+  // Over a viewer opened from another tab only the composer is drawn, not this chat's messages.
+  const timelineAway = useSyncExternalStore(subscribeChatCovered, isChatCovered, isChatCovered) && overViewer;
   const renderComposer = (replyPeek: ComponentProps<typeof Composer>["replyPeek"]) => {
     return (
       <StoreBackedComposer
+        inputHidden={viewerImmersive}
         messageStore={composer.messageStore}
         setMessage={composer.setMessage}
         chatContext={composer.chatContext}
@@ -430,7 +447,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
           <col absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 }} raise={2}>
             <SessionPausedBanner />
           </col>
-          <box grow={1} minH={0} w="full" clip={0} onLayout={reportColumn}>
+          <box grow={1} minH={0} w="full" clip={0} hidden={timelineAway} onLayout={reportColumn}>
             <box w="full" h="full" hidden={scroll.isOpeningScroll} inert={Boolean(focus)}>
               <MessageReplyContext.Provider value={handleReplyToMessage}>
                 <UnderGlassContext.Provider value>
@@ -456,7 +473,16 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>
-          <col absolute={{ left: 0, right: 0, bottom: 0 }} raise={2} onLayout={onComposerStackLayout}>
+          <col
+            absolute={{ left: 0, right: 0, bottom: overViewer ? barBase : 0 }}
+            fixed={overViewer}
+            keyboard={overViewer ? { lift: barBase } : undefined}
+            raise={overViewer ? PHONE_VIEWER_COMPOSER_RAISE : 2}
+            opacity={viewerImmersive ? 0 : 1}
+            motion={overViewer ? IMMERSIVE_FADE : undefined}
+            inert={viewerImmersive}
+            onLayout={onComposerStackLayout}
+          >
             <AboveComposerCards conversationId={conversationId} onLayout={composerArea.chatAbove} />
             <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
               {renderComposer(chatReplyPeek)}

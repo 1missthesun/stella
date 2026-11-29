@@ -3,9 +3,7 @@ import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payloa
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import type { ChatContext } from "@/shared/types/electron";
 import { useChatRuntime } from "@/context/use-chat-runtime";
-import { useUiState } from "@/context/ui-state";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
-import { useComposerMessage } from "@/features/chat/hooks/use-composer-message-state";
 import { DOCKED, fileViewer, VIEWER_SELECTION_SURFACE, type ViewerSurface } from "@/features/workspace-display/file-viewer-store";
 import type { FileEntry } from "@/features/workspace-display/files-index";
 import { useViewerItem, viewerItems } from "@/features/workspace-display/viewer-items";
@@ -19,13 +17,12 @@ import { ViewerItemContext, ViewerSurfaceContext } from "@/shell/workspace-stage
 import { showSibling, useViewerSiblings } from "@/shell/workspace-stage/viewer-siblings";
 import { useGeometry } from "../../replace/shell/workspace-stage/viewer-geometry";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
-import { Composer } from "../../chat/Composer";
 import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../kit";
 import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../glass";
-import { phoneBottomBarBase, setPhoneViewerChromeHidden, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
+import { phoneBottomBarBase, setPhoneViewerChromeHidden, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { SharedLinksPanel, useViewId, ViewLinkPanel } from "../display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
@@ -54,6 +51,8 @@ const OPEN_LANDS_MS = 150;
 const DISMISS_PULL = 76;
 const BAR_CONTROL_H = 44;
 const COMPOSER_PILL_H = 56;
+/** Between the composer's pill (or the cards above it) and the viewer's row over it. */
+const ROW_GAP = 8;
 const STRIP_TILE = 46;
 const NEAR_ITEMS = 18;
 const NOTHING = () => {};
@@ -1022,41 +1021,6 @@ function ViewVersionsPage({ filePath, versions, preview, onPicked }: { filePath:
   );
 }
 
-/**
- * The chat's composer as it stands over the full-bleed viewer: the same runtime, message, place,
- * size and words as the chat's (so opening a file or view leaves one composer where it was, the
- * page appearing under it). The chat's own sits under the opaque viewer, its native text field
- * hidden by the engine (it is covered), so only this one shows.
- */
-const ViewerComposer = memo(function ViewerComposer({ onSent, inputHidden = false }: { onSent: () => void; inputHidden?: boolean }) {
-  const chat = useChatRuntime();
-  const { state } = useUiState();
-  const message = useComposerMessage(chat.composer.messageStore);
-  const handleSend = useCallback(() => {
-    chat.composer.onSend();
-    onSent();
-  }, [chat.composer, onSent]);
-  return (
-    <AdaptiveGlass>
-      <Composer
-        variant="viewer"
-        inputHidden={inputHidden}
-        message={message}
-        setMessage={chat.composer.setMessage}
-        chatContext={chat.composer.chatContext}
-        setChatContext={chat.composer.setChatContext}
-        selectedText={chat.composer.selectedText}
-        setSelectedText={chat.composer.setSelectedText}
-        isStreaming={chat.conversation.streaming.isStreaming}
-        canSubmit={chat.composer.canSubmit}
-        conversationId={state.conversationId}
-        onSend={handleSend}
-        onStop={chat.composer.onStop}
-      />
-    </AdaptiveGlass>
-  );
-});
-
 function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: ViewerSurface; active: boolean }) {
   useLayoutEffect(() => () => viewerItems.setMenu(item.id, null), [item.id]);
   return (
@@ -1077,7 +1041,8 @@ function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: View
  * - Bottom floating Liquid Glass stack:
  *   1. On-demand horizontal Liquid Glass filmstrip (0 px by default, revealed cleanly above the thumb row)
  *   2. Single symmetric 3-element row: circular Back chevron (`‹`) · flexing filename pill (its chevron opens the options menu: Attach, Share, Shared links, Undo, History, Download…) · circular filmstrip toggle (dimmed with nothing to page to)
- *   3. Full-width, full-height Liquid Glass prompt composer anchored at the bottom.
+ * - Under that row, the chat's own composer (ChatColumn paints it above the viewer on the phone), so the
+ *   draft, attachments and a dictation in progress are one and the same in the chat and over any file or view.
  */
 export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: DisplayTab | null; bodies: PhoneViewerPlacedBody[]; onContextMenu: (id: string, at: { x: number; y: number }) => void }) {
   const t = useTokens();
@@ -1153,15 +1118,18 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   }, []);
 
   const placed = bodies;
-  // Lock the composer to the exact same resting Y (and keyboard lift) as Chat above the persistent bottom tab bar.
+  // The row rides the chat's composer (painted over the viewer from ChatColumn), whatever its height
+  // (several lines, attachments, cards above it), with the same keyboard lift.
   const barBase = phoneBottomBarBase(safeBottom);
-  const composerBottom = barBase + 10;
+  const reach = usePhoneComposerReach();
+  const composerTop = barBase + (reach > 0 ? reach : COMPOSER_PILL_H + 10);
+  const rowBottom = composerTop + ROW_GAP;
   // Top is completely free of chrome — inset only clears the status bar cleanly.
   const topInset = safeTop + 8;
-  // Bottom clears the persistent tab bar + 10 pt gap + 56 pt composer + 8 pt gap + 44 pt 3-piece row (+ filmstrip when open).
-  const bottomInset = composerBottom + COMPOSER_PILL_H + 8 + BAR_CONTROL_H + (stripOpen && hasSiblings ? 84 : 20);
+  // Bottom clears the tab bar, the composer, the 3-piece row (and the filmstrip when open).
+  const bottomInset = rowBottom + BAR_CONTROL_H + (stripOpen && hasSiblings ? 84 : 20);
   // Media (images/videos) fit cleanly above the resting 3-piece row with 10 pt breathing room so 100% is visible by default.
-  const mediaBottom = composerBottom + COMPOSER_PILL_H + 8 + BAR_CONTROL_H + 10;
+  const mediaBottom = rowBottom + BAR_CONTROL_H + 10;
   const viewerInsets = useMemo(
     () => ({ top: topInset, bottom: bottomInset, safeTop, mediaBottom, chromeHidden: immersive, onToggleChrome: toggleChrome }),
     [topInset, bottomInset, safeTop, mediaBottom, immersive, toggleChrome],
@@ -1265,7 +1233,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
         <col
           id="phone-viewer-bottom-stack"
           absolute={{ left: 0, right: 0, bottom: 0 }}
-          pb={composerBottom}
+          pb={rowBottom}
           keyboard={{ lift: barBase }}
           raise={CHROME_RAISE}
           enter={NO_PRESENCE}
@@ -1291,7 +1259,6 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
             onClose={() => fileViewer.close()}
             onStatus={flashStatus}
           />
-          <ViewerComposer onSent={() => flashStatus("Sent to Stella")} inputHidden={immersive} />
         </col>
       ) : null}
     </col>

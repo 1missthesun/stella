@@ -30,7 +30,8 @@ import { BrowserAttachmentTray } from "./BrowserAttachmentTray";
 import { panelSurface } from "./surfaces";
 import { attachPathsToContext } from "./attach-paths";
 import { rune } from "./engine";
-import { onPhone } from "../shell/phone";
+import { notePhoneComposerPill, onPhone } from "../shell/phone";
+import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useRealtimeVoiceToggle } from "./realtime-voice-toggle";
 
 const MemoComposerMicButton = memo(ComposerMicButton);
@@ -160,6 +161,10 @@ function ComposerImpl({
 }: ComposerProps) {
   const viewer = variant === "viewer";
   const sidebar = variant === "sidebar" || variant === "sidebar-wide";
+  // The phone's chat composer over a file or view (a window layer of its own, ChatColumn): glass
+  // on its own there, as the chat's glass group has nothing under it to read.
+  const overViewer = Boolean(useFileViewer().fileId) && variant === "full" && onPhone();
+  const loneGlass = viewer || sidebar || overViewer;
   const suggestionsActive = suggestionsRequested && !sidebar && !viewer;
   const t = useT();
   const tokens = useTokens();
@@ -355,8 +360,8 @@ function ComposerImpl({
         minH={pillH}
         pad={1}
         radius={radius}
-        fx={viewer || sidebar ? chromeGlass(tokens).composer.fx : composerGroupGlass(tokens)}
-        fill={chromeGlass(tokens).composer.fill ?? (viewer ? "transparent" : undefined)}
+        fx={loneGlass ? chromeGlass(tokens).composer.fx : composerGroupGlass(tokens)}
+        fill={chromeGlass(tokens).composer.fill ?? (viewer || overViewer ? "transparent" : undefined)}
         onBackdrop={glassBackdrop}
         border={isDragOver ? look.dragBorder : chromeGlass(tokens).composer.border}
         shadows={isDragOver ? look.dragRing : undefined}
@@ -366,6 +371,7 @@ function ComposerImpl({
         // does, as the React Native app's composer does.
         motion={phone ? undefined : SHELL_SPRING}
         layout={phone ? undefined : SHELL_SPRING.dur}
+        onSize={phone && variant === "full" ? (r) => notePhoneComposerPill(r.h + column.pb) : undefined}
       >
         {hasAttachedChips ? (
           <row w="full" wrap pt={8} px={14}>

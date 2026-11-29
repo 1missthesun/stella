@@ -22,6 +22,7 @@ import { AppsPage } from "./pages/AppsPage";
 import { FilesPage } from "./pages/FilesPage";
 import { topBarOverride, useTopBarOverride } from "./topbar-override";
 import { FilesTopBarAccessory } from "./pages/files/top-bar";
+import { AppsTopBarAccessory } from "./pages/apps-shelf";
 
 // The phone's navigation over the shared Stella UI, in place of the desktop's top bar (the phone
 // build swaps `ui/shell/ShellTopBarFull` for this), laid out as packages/mobile's main layout:
@@ -90,9 +91,9 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
           <GlassCircle id="phone-account-button" icon={glyph("person-circle")} iconSize={20} label={tr("mobile.nav.account")} onPress={() => phoneNav.openDrawer("account")} />
         )}
       </box>
-      {tab === "files" ? (
+      {tab === "files" || tab === "apps" ? (
         <row absolute={{ right: EDGE, bottom: 0 }} h={BUTTON} align="center">
-          <FilesTopBarAccessory />
+          {tab === "files" ? <FilesTopBarAccessory /> : <AppsTopBarAccessory />}
         </row>
       ) : null}
       {tab === "chat" ? (
@@ -144,15 +145,7 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
                 w={PILL_W}
                 h={PILL_H}
                 center
-                onPress={() => {
-                  if (fileViewer.getSnapshot().fileId) {
-                    fileViewer.close();
-                    if (!on) phoneNav.selectTab(id);
-                    return;
-                  }
-                  if (on) topBarOverride.reset(id);
-                  else phoneNav.selectTab(id);
-                }}
+                onPress={() => switchTab(tab, id)}
                 pressFill={alpha(t.c.foreground, t.dark ? 0.08 : 0.05)}
               >
                 {on ? <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={PILL_H / 2} fill={pill} /> : null}
@@ -168,6 +161,29 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
 }
 
 const IMMERSIVE_FADE = { dur: 0.22, bounce: 0 };
+
+/** The file or view each tab had open when it was left, open again when it is come back to. */
+const openOnReturn = new Map<PhoneTab, string>();
+
+function switchTab(from: PhoneTab, to: PhoneTab) {
+  const open = fileViewer.getSnapshot().fileId;
+  if (from === to) {
+    // The tab you are on: closes what is open over it, else back to the tab's start.
+    if (open) fileViewer.close();
+    else topBarOverride.reset(to);
+    return;
+  }
+  if (open) {
+    openOnReturn.set(from, open);
+    fileViewer.close();
+  } else openOnReturn.delete(from);
+  phoneNav.selectTab(to);
+  const back = openOnReturn.get(to);
+  if (back) {
+    openOnReturn.delete(to);
+    fileViewer.open(back);
+  }
+}
 
 /** The tab pages over the chat, each kept once visited (as the desktop's sidebar sections are), laid
  * out as packages/mobile's MainDetailSurface: under the top bar, 24 pt from the sides. */

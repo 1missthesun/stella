@@ -109,3 +109,45 @@ export const setPhoneDriveThumbnails = (make: PhoneDriveThumbnails) => {
   driveThumbnails = make;
 };
 export const phoneDriveThumbnail = (kind: "image" | "video" | "pdf", drivePath: string): Promise<string | null> | null => driveThumbnails?.(kind, drivePath) ?? null;
+
+// The phone has one composer, the chat's: over a file or view it paints above the viewer, and the
+// viewer's own row sits on top of it. The chat reports its composer stack (cards above it
+// included) and the composer its pill, so that row rides the composer as it grows.
+type Rect = { x: number; y: number; w: number; h: number };
+let composerStack: Rect | null = null;
+let composerAboveH = 0;
+let composerPillReach: number | null = null;
+let composerReach = 0;
+const composerListeners = new Set<() => void>();
+function republishComposerReach() {
+  if (!composerStack) return;
+  // With nothing above it, the row clears the pill; with cards above, the cards.
+  const next = composerAboveH < 0.5 && composerPillReach !== null ? composerPillReach : composerStack.h;
+  if (Math.abs(composerReach - next) < 0.5) return;
+  composerReach = next;
+  for (const listener of composerListeners) listener();
+}
+export const notePhoneComposerStack = (r: Rect) => {
+  composerStack = r;
+  republishComposerReach();
+};
+export const notePhoneComposerAbove = (h: number) => {
+  composerAboveH = h;
+  republishComposerReach();
+};
+/** The pill's top over the composer's bottom edge: its height and the padding under it. */
+export const notePhoneComposerPill = (reach: number) => {
+  composerPillReach = reach;
+  republishComposerReach();
+};
+const subscribeComposerReach = (listener: () => void) => {
+  composerListeners.add(listener);
+  return () => {
+    composerListeners.delete(listener);
+  };
+};
+const readComposerReach = () => composerReach;
+/** How far the chat's composer reaches up from its bottom edge (its pill, or the cards above it); 0 before it has laid out. */
+export const usePhoneComposerReach = () => useSyncExternalStore(subscribeComposerReach, readComposerReach, readComposerReach);
+/** Paint order of the chat's composer while the phone's full-bleed viewer is open: over the viewer (44) and its row (46), under the tab bar (48). */
+export const PHONE_VIEWER_COMPOSER_RAISE = 47;

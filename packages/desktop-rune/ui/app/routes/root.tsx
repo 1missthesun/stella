@@ -1,7 +1,7 @@
 import { useChatStorageMode, selectPrivateConversation } from "@/features/chat/services/chat-storage-preference";
 import { Outlet, useMatchRoute, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { isChatCovered, subscribeChatCovered } from "../../shell/phone";
+import { isChatCovered, onPhone, subscribeChatCovered } from "../../shell/phone";
 import { ChatRuntimeProvider } from "@/context/chat-runtime";
 import { ChatMessageAlerts } from "@/features/chat-alerts/ChatMessageAlerts";
 import { FirstReplyCounter } from "@/features/anonymous-counts/FirstReplyCounter";
@@ -20,7 +20,7 @@ import { retireCloudConversationClientAuthority } from "@/features/cloud/convers
 import { cloudAttachmentsStore } from "@/features/cloud/cloud-composer-store";
 import { retireCloudExecutionClientAuthority } from "@/features/cloud/cloud-execution-store";
 import type { WorkspaceStageHandle } from "@/shell/workspace-stage/WorkspaceStage";
-import { fileViewer } from "@/features/workspace-display/file-viewer-store";
+import { fileViewer, useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { CHAT_DISPLAY_TAB_ID, ensureChatDisplayTab, openChatDisplayTab } from "@/shell/display/default-tabs";
 import { STELLA_COMPOSE_TEXT_EVENT, type StellaComposeTextDetail } from "@/shared/lib/stella-orb-chat";
 import { useRestrictedStellaModelReset } from "@/global/settings/hooks/use-restricted-stella-model-reset";
@@ -64,6 +64,8 @@ const ContextMenuHost = glob<object>(import.meta.glob("../../replace/platform/co
 const ProviderConnectedDialog = glob<object>(import.meta.glob("../../replace/global/settings/ProviderConnectedDialog.tsx", { eager: true }), "ProviderConnectedDialog");
 const DictationKeyDialog = glob<object>(import.meta.glob("../../replace/features/dictation/components/DictationKeyDialog.tsx", { eager: true }), "DictationKeyDialog");
 const SubscriptionUpgradeDialog = glob<object>(import.meta.glob("../../replace/global/billing/SubscriptionUpgradeDialog.tsx", { eager: true }), "SubscriptionUpgradeDialog");
+
+const SHOWN_AT_ONCE = { dur: 0 };
 
 /** desktop-ui's `RootLayout` (routes/__root.tsx): which conversation the shell shows, and its startup failures. */
 export function RootLayout() {
@@ -551,6 +553,11 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
   const onShellLayout = useCallback((r: { w: number }) => shellBreakpointStore.setWidth(r.w), []);
 
   const chatCovered = useSyncExternalStore(subscribeChatCovered, isChatCovered, isChatCovered);
+  // The phone's one composer lives in the chat: a file or view opened over another tab keeps the
+  // chat drawn (under the viewer) so its composer paints over the viewer. Shown and hidden at once,
+  // or the composer would fade in over a viewer that is already there.
+  const phone = onPhone();
+  const composerOverViewer = phone && Boolean(useFileViewer().fileId);
   return (
     <>
       <CompanionBridge conversationId={conversationId} />
@@ -563,7 +570,7 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
 
       <col id="content-area" grow={1} minW={0} h="full" onLayout={onShellLayout}>
         <box absolute={{ left: 0, top: 0, right: 0 }} h={SHELL_TOPBAR_HEIGHT} windowDrag />
-        <col id="persistent-chat-surface" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!isOnChatRoute || chatCovered}>
+        <col id="persistent-chat-surface" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!isOnChatRoute || (chatCovered && !composerOverViewer)} motion={phone ? SHOWN_AT_ONCE : undefined}>
           <ChatColumn
             conversation={chat.conversation}
             composer={chat.composer}

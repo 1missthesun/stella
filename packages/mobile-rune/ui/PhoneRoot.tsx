@@ -4,6 +4,7 @@ import { chatAtEnd, chatFit } from "../../desktop-rune/ui/chat/chat-at-end";
 import { ToastPlacementContext } from "../../desktop-rune/ui/kit/Toast";
 import { useTokens, WindowPaintsBackground } from "../../desktop-rune/ui/theme";
 import type { HostElement } from "../../desktop-rune/host/reconciler";
+import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { usePhoneInsets } from "./phone/insets";
 import { barBase, PHONE_TOPBAR_H } from "./phone/PhoneChrome";
 import { usePhoneNav } from "./phone/nav";
@@ -39,7 +40,9 @@ export function PhoneRoot() {
   // taken the empty space under its last message (a short chat stays put, as in React Native).
   const slack = useRef(0);
   if (lastKeyboard.current < 1 && insets.keyboard >= 1) {
-    rides.current = chatAtEnd.current;
+    // Over a file or view the chat's composer (painted over the viewer) rises over the keyboard on
+    // its own, the chat under the viewer giving way, while the viewer, fixed to the window, stays put.
+    rides.current = chatAtEnd.current && !fileViewer.getSnapshot().fileId;
     slack.current = chatFit.slack;
   }
   lastKeyboard.current = insets.keyboard;

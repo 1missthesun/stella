@@ -188,7 +188,9 @@ async function start() {
   env.MIMALLOC_PURGE_DELAY = "0";
   // BUN_OPTIONS reaches the host and its Bun children (e.g. `--preload <probe.ts>` to profile a launch);
   // STELLA_RUNE_UI_MODE=production runs the UI as installed Stella does (perf.ts sets it).
-  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|MIMALLOC_|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$)/.test(key) && value) env[key] = value;
+  // PIPEWIRE_NODE points the engine's microphone (and other PipeWire/ALSA clients) at one source, e.g. a
+  // virtual one a proof plays speech into.
+  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|PIPEWIRE_NODE$|MIMALLOC_|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$)/.test(key) && value) env[key] = value;
   const launcherChannel = (() => { try { return process.env.STELLA_LAUNCHER === "1" && fstatSync(3).isSocket(); } catch { return false; } })();
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";

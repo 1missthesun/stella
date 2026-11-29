@@ -1,6 +1,6 @@
 //! Native microphone capture for dictation on Linux and Windows (macOS runs master's
 //! `mic_capture` helper), so a dictation needs no WebView: what Electron's helper streams,
-//! 16 kHz mono signed 16-bit PCM from the default input.
+//! 16 kHz mono signed 16-bit PCM from the default input, lifted by the helper's makeup gain.
 //!
 //! - `mic.start {gen}`: opens the default input; any other capture stops first.
 //! - `mic.stop {gen}`: sends what is left, then `ended`.
@@ -61,14 +61,15 @@ mod imp {
         }
         let at = Instant::now();
         let spawned = std::thread::Builder::new().name("stella-mic".into()).spawn(move || {
-            let pending = Arc::new(Mutex::new(Vec::<i16>::new()));
+            let pending = Arc::new(Mutex::new(Vec::<f32>::new()));
             let failed = Arc::new(Mutex::new(None::<String>));
             let stream = match open(pending.clone(), failed.clone()) {
                 Ok(stream) => stream,
                 Err(message) => return emit(generation, json!({ "kind": "failed", "message": message })),
             };
             let mut live = false;
-            let flush = |live: &mut bool| {
+            let mut gain = MakeupGain::new();
+            let mut flush = |live: &mut bool| {
                 let pcm = std::mem::take(&mut *pending.lock().unwrap_or_else(|e| e.into_inner()));
                 if pcm.is_empty() {
                     return;
@@ -77,7 +78,7 @@ mod imp {
                     *live = true;
                     emit(generation, json!({ "kind": "live", "ms": at.elapsed().as_secs_f64() * 1000.0 }));
                 }
-                emit(generation, json!({ "kind": "audio", "pcm": base64(&pcm) }));
+                emit(generation, json!({ "kind": "audio", "pcm": base64(&gain.process(&pcm)) }));
             };
             while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(CHUNK) {
                 flush(&mut live);
@@ -96,7 +97,7 @@ mod imp {
         }
     }
 
-    fn open(pending: Arc<Mutex<Vec<i16>>>, failed: Arc<Mutex<Option<String>>>) -> Result<cpal::Stream, String> {
+    fn open(pending: Arc<Mutex<Vec<f32>>>, failed: Arc<Mutex<Option<String>>>) -> Result<cpal::Stream, String> {
         let device = cpal::default_host().default_input_device().ok_or("No microphone is connected.")?;
         let supported = device.default_input_config().map_err(|e| format!("The microphone could not be opened: {e}"))?;
         let format = supported.sample_format();
@@ -117,7 +118,7 @@ mod imp {
     fn build<T: SizedSample + Send + 'static>(
         device: &cpal::Device,
         config: &cpal::StreamConfig,
-        pending: Arc<Mutex<Vec<i16>>>,
+        pending: Arc<Mutex<Vec<f32>>>,
         failed: Arc<Mutex<Option<String>>>,
     ) -> Result<cpal::Stream, cpal::BuildStreamError>
     where
@@ -162,7 +163,7 @@ mod imp {
             Downsampler { step, edge: step, sum: 0.0, count: 0, last: 0.0 }
         }
 
-        fn push(&mut self, sample: f32, out: &mut Vec<i16>) {
+        fn push(&mut self, sample: f32, out: &mut Vec<f32>) {
             self.sum += sample;
             self.count += 1;
             self.edge -= 1.0;
@@ -172,9 +173,48 @@ mod imp {
                     self.sum = 0.0;
                     self.count = 0;
                 }
-                out.push((self.last.clamp(-1.0, 1.0) * i16::MAX as f32) as i16);
+                out.push(self.last);
                 self.edge += self.step;
             }
+        }
+    }
+
+    /// Master's `MakeupGain` (packages/native/src/mic_capture.swift). Laptop and headset
+    /// microphones hand over speech around -40 dBFS; this lifts it to the level the waveform
+    /// (whose room-noise floor assumes it) and the recognizers expect, and never clips a loud
+    /// voice: up to 4x, eased down per chunk so the chunk's peak stays under 0.8, recovering
+    /// by 1.3x a second.
+    struct MakeupGain {
+        gain: f32,
+    }
+
+    impl MakeupGain {
+        const FULL: f32 = 4.0;
+        const CEILING: f32 = 0.8;
+        const RECOVERY_PER_SECOND: f32 = 1.3;
+
+        fn new() -> Self {
+            MakeupGain { gain: Self::FULL }
+        }
+
+        fn process(&mut self, samples: &[f32]) -> Vec<i16> {
+            let peak = samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+            let start = self.gain;
+            let mut end = Self::FULL.min(self.gain * Self::RECOVERY_PER_SECOND.powf(samples.len() as f32 / RATE as f32));
+            if peak * end > Self::CEILING {
+                end = Self::CEILING / peak;
+            }
+            self.gain = end;
+            let len = samples.len() as f32;
+            samples
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let blend = (i + 1) as f32 / len;
+                    let limited = (s * (start + (end - start) * blend)).clamp(-1.0, 1.0);
+                    (if limited < 0.0 { limited * 32768.0 } else { limited * 32767.0 }) as i16
+                })
+                .collect()
         }
     }
 

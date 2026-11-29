@@ -87,8 +87,9 @@ The old tree stays on screen until then:
   - media and canvas protocols are still served;
   - interface changes reach the UI swap.
 - `MicrophoneCapture` is replaced (`services/microphone-capture.ts`): on Linux and Windows the
-  engine captures dictation's microphone (`engine/src/mic.rs`, 16 kHz mono s16le as master's
-  macOS helper streams), so dictation and its prewarm on composer focus start no WebView; macOS
+  engine captures dictation's microphone (`engine/src/mic.rs`, 16 kHz mono s16le with the helper's
+  makeup gain, as master's macOS helper streams: dictation's waveform subtracts a room-noise floor
+  that assumes it), so dictation and its prewarm on composer focus start no WebView; macOS
   keeps master's helper. `ui/replace/.../native-microphone.ts` reports native capture everywhere.
 - The launcher channel on fd 3 works: Bun's `new net.Socket({ fd })` closes at once, so
   `electron/fd-socket.ts` adopts the descriptor when a launcher started the app.

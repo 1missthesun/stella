@@ -25,6 +25,7 @@ import {
   connectPlanOfferEnabled,
   openConnectPlan,
 } from "@/features/chat/connect-plan/connect-plan";
+import { router } from "../../app/route-store";
 
 type Translate = ReturnType<typeof useT>;
 type Busy = "checkout" | "portal" | "credit" | null;
@@ -73,12 +74,7 @@ const getBillingReturnUrl = async (): Promise<string> => {
 };
 
 const openSignInDialog = () => {
-  void import("@/router").then(({ router }) => {
-    void router.navigate({
-      to: ".",
-      search: (prev: { dialog?: "auth" | "connect" }) => ({ ...prev, dialog: "auth" as const }),
-    });
-  });
+  void router.navigate({ to: ".", search: (prev) => ({ ...prev, dialog: "auth" }) });
 };
 
 export const RECOMMENDED_PLAN: PaidBillingPlan = "pro";

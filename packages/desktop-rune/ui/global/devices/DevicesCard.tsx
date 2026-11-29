@@ -5,7 +5,7 @@ import { useSelfHost } from "../self-host/self-host.styles";
 import { useSettings } from "../../settings/settings.styles";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "../../app/route-store";
 import type { P2pComputer, P2pDevice } from "@stella/contracts/p2p";
 import { useLocale, useT } from "@/shared/i18n";
 import { settingsDialog } from "@/shell/settings-dialog-store";
@@ -49,7 +49,7 @@ export function DevicesCard() {
   const openChat = (conversationId: string | null) => {
     if (!conversationId) return;
     settingsDialog.close();
-    void navigate({ to: "/chat" as never, search: { c: conversationId } as never });
+    void navigate({ to: "/chat", search: { c: conversationId } });
   };
 
   const openComputer = async (computer: P2pComputer) => openChat(await p2p()!.conversationFor(computer.id));

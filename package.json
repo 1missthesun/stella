@@ -123,7 +123,6 @@
     "@types/mdast": "^4.0.4",
     "@types/node": "^26.6.4",
     "@types/picomatch": "^4.0.3",
-    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
@@ -140,6 +139,8 @@
     "vite": "8.3.2"
   },
   "overrides": {
+    "@anthropic-ai/sdk": "workspace:*",
+    "@google/genai": "workspace:*",
     "@hono/node-server": "^1.19.15",
     "@napi-rs/canvas": "file:./packages/desktop/stubs/no-node-canvas",
     "axios": "^1.13.5",
@@ -147,6 +148,7 @@
     "fast-uri": "^3.1.8",
     "ip-address": "^10.7.4",
     "node-abi": "4.35.0",
+    "openai": "workspace:*",
     "protobufjs": "^7.6.6",
     "proxy-addr": "^2.0.8",
     "qs": "^6.16.0",

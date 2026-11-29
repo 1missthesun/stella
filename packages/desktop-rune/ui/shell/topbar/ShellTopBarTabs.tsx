@@ -1,4 +1,4 @@
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "../../app/route-store";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { openTabNotch } from "./open-tab-notch";
 import { useWindowKeys } from "../window-keys";
@@ -203,7 +203,7 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
   const showChat = () => {
     leaveStageViewer();
     displayTabs.setPanelOpen(false);
-    if (!onChatRoute) void navigate({ to: "/chat" as never });
+    if (!onChatRoute) void navigate({ to: "/chat" });
   };
 
   const onTabDrag = (tab: SidebarTab, index: number, d: { phase: "start" | "move" | "end"; dx: number }) => {

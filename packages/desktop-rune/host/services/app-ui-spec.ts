@@ -2,6 +2,7 @@
 // (scripts/build-boot-bundles.ts) so a prebuilt boot bundle has the key boot asks for.
 
 import { dirname, join, resolve } from "node:path";
+import { UI_EXTERNALS } from "./host-modules";
 
 const ROOT = join(import.meta.dir, "../..");
 
@@ -11,6 +12,6 @@ export const appUiSpec = () => {
     entry,
     dir: dirname(entry),
     tsconfig: join(ROOT, "tsconfig.build.json"),
-    external: ["react", "react/jsx-runtime", "react/jsx-dev-runtime"],
+    external: UI_EXTERNALS,
   };
 };

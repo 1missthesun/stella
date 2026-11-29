@@ -1,0 +1,19 @@
+{
+  "name": "openai",
+  "version": "7.59.0-stella.0",
+  "private": true,
+  "description": "Stella's fetch-based stand-in for the OpenAI SDK surface pi-ai uses; the root package.json overrides the SDK with it.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./error": "./errors.ts",
+    "./error.js": "./errors.ts",
+    "./resources/responses/responses": "./resources/responses/responses.ts",
+    "./resources/responses/responses.js": "./resources/responses/responses.ts",
+    "./resources/chat/completions": "./resources/chat/completions.ts",
+    "./resources/chat/completions.js": "./resources/chat/completions.ts"
+  },
+  "dependencies": {
+    "@stella/provider-http": "workspace:*"
+  }
+}

@@ -7,6 +7,7 @@ import { useT } from "@/shared/i18n";
 import type { P2pPairing } from "@stella/contracts/p2p";
 import { p2p } from "./use-devices";
 import { useDevicesStyles } from "./devices.styles";
+import { qrSvgDataUrl } from "@stella/contracts/qr-code";
 
 type State =
   | { kind: "starting" }
@@ -20,10 +21,7 @@ const remaining = (expiresAt: number, now: number) => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
-const qrFor = async (url: string) => {
-  const { default: QRCode } = await import("qrcode");
-  return await QRCode.toDataURL(url, { width: 400, margin: 1, errorCorrectionLevel: "L", color: { dark: "#000000", light: "#ffffff" } });
-};
+const qrFor = (url: string) => qrSvgDataUrl(url, { width: 400, margin: 1, errorCorrection: "L", dark: "#000000", light: "#ffffff" });
 
 /** This computer's one-time code: a QR code for a phone, a short code to type on another computer,
  *  and the full code for when there's no internet. */
@@ -46,7 +44,7 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
     try {
       const short = await api.createShortCode().catch(() => null);
       const pairing = short ?? (await api.createPairing());
-      const qr = await qrFor(pairing.url);
+      const qr = qrFor(pairing.url);
       if (!live.current) return;
       setState({ kind: "ready", pairing, short: short?.short ?? null, qr });
       if (!short) setOffline(true);

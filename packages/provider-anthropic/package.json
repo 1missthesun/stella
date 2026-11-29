@@ -1,0 +1,15 @@
+{
+  "name": "@anthropic-ai/sdk",
+  "version": "0.129.0-stella.0",
+  "private": true,
+  "description": "Stella's fetch-based stand-in for the Anthropic SDK surface pi-ai uses; the root package.json overrides the SDK with it.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./error": "./errors.ts",
+    "./error.js": "./errors.ts"
+  },
+  "dependencies": {
+    "@stella/provider-http": "workspace:*"
+  }
+}

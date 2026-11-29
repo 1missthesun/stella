@@ -129,6 +129,16 @@ const browserPageText = async (file: string, inputs: Set<string>) => {
 
 /** React is one instance for the host's reconciler and the UI bundle, which requires it too. */
 const SHARED_WITH_UI = /^(react|react-dom|react-reconciler|scheduler)(\/|$)/;
+/**
+ * zod's locale catalogs (~370 KB), which the host bundle would hold because it keeps all of zod's
+ * API for the UI (services/host-modules.ts): each loads from the app's node_modules on first use.
+ */
+const ZOD_LOCALES = /[\\/]node_modules[\\/]zod[\\/]v4[\\/]locales[\\/]index\.js$/;
+const ZOD_LOCALE = /^zod\/v4\/locales\/[\w-]+\.cjs$/;
+const lazyZodLocales = (file: string) =>
+  [...readFileSync(file, "utf8").matchAll(/export \{ default as (\w+) \} from "\.\/([\w-]+)\.js";/g)]
+    .map(([, name, locale]) => `export const ${name} = (...args) => require(${JSON.stringify(`zod/v4/locales/${locale}.cjs`)}).default(...args);`)
+    .join("\n");
 const LOADERS: Record<string, "ts" | "tsx" | "js" | "jsx"> = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "jsx" };
 
 /**
@@ -162,6 +172,8 @@ export async function hostBundlePlugin(externals: Set<string>, pageInputs: Set<s
         if (text === undefined) throw new Error(`browser-script page ${args.path} was not prebuilt`);
         return { contents: `export default ${JSON.stringify(text)};`, loader: "js" };
       });
+      build.onResolve({ filter: ZOD_LOCALE }, (args) => ({ path: args.path, external: true }));
+      build.onLoad({ filter: ZOD_LOCALES }, (args) => ({ contents: lazyZodLocales(args.path), loader: "js" }));
       build.onResolve({ filter: /^[^./]/ }, (args) => {
         if (/^(bun|node):/.test(args.path) || !args.importer) return undefined;
         let resolved: string;

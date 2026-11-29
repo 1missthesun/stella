@@ -8,5 +8,4 @@ export const useGetTheApp = sheet((c) => ({
   getAppPlatform_svg: { w: 14, h: 14 },
   getAppQr: { pad: 8, w: 168, h: 168, radius: 12, fill: "#ffffff", shadows: [{ x: 0, y: 0, blur: 0, spread: 1, color: c.borderWeak }] },
   getAppQr_img: { w: 152, h: 152 },
-  getAppQrPlaceholder: { w: 152, h: 152, radius: 8, fill: "#f2f2f2" },
 }));

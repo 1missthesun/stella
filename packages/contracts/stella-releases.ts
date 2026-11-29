@@ -56,6 +56,23 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-11-28",
+    title: "A faster, lighter Stella, and Views you can use",
+    summary: "Stella on your computer moves to a new engine that opens faster and uses less memory, and Stella can now build small interactive views right in your chat.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Stella on your computer runs on a new, lighter engine: it opens faster, scrolls smoothly and uses less memory. Your chats, settings and sign-in carry over as they are; the first start after the update fetches the new engine once.",
+      "Stella can build small interactive views in the chat, like a tracker, a checklist or a dashboard, and they work on stella.sh too.",
+      "On the Free plan, reaching the limit offers a one-click switch to your ChatGPT, Claude or Gemini plan, with Stella Plus beside it.",
+    ],
+    more: [
+      "Settings › Claude and ChatGPT is now AI plans, and Google's models are called Gemini everywhere.",
+      "A command that runs away inside a task can no longer slow down or stop Stella itself.",
+      "On Windows, opening Stella again brings its window back when it was closed to the tray.",
+      "The web chat on stella.sh opens straight into your chat, without a sign-in flash.",
+    ],
+  },
+  {
     date: "2026-11-27",
     title: "A much bigger Drive, and a guide to meet Stella",
     summary: "Drive holds up to 2 TB with no file limit, a full Drive no longer stops you sending a photo, and Stella's first message comes with a Meet Stella guide.",

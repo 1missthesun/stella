@@ -57,6 +57,21 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-29",
+    title: "Faster first start, steadier sign-in",
+    summary: "A new install of Stella opens in seconds, sign-in no longer fails now and then, and animated views run smoother on Linux.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "A new install opens Stella in a few seconds and finishes setting up behind the window.",
+      { text: "Signing in no longer fails now and then when several requests arrive at once.", product: "Backend" },
+    ],
+    more: [
+      "On Linux, animated views and drawings use much less CPU on fast displays, and the loading shimmer no longer freezes.",
+      "A synced view that breaks while it's being edited keeps showing its last working version.",
+      "A synced view switches to its file as soon as the file arrives on this computer.",
+    ],
+  },
+  {
+    date: "2026-11-29",
     title: "Even less memory, and chats in the cloud work again",
     summary: "Stella uses about a quarter less memory in the background, and chats that run in the cloud answer again.",
     tags: ["Polish", "Fixes"],

@@ -271,6 +271,17 @@ enum Haptics {
 final class KeyboardWatch {
   static let shared = KeyboardWatch()
   private let probe = UIView(frame: .zero)
+  /// The probe's animation, copied once UIKit's commit gives it a begin time, on a layer whose
+  /// clock is stopped: setting its `timeOffset` evaluates the keyboard's curve at any moment.
+  private let scrub: CALayer = {
+    let l = CALayer()
+    l.isHidden = true
+    l.speed = 0
+    return l
+  }()
+  private var scrubbed = false
+  /// Whether the last moving frame's value came off the scrub layer (dev measurements).
+  private(set) var fromScrub = false
   private var target: CGFloat = 0
   private var live: CGFloat = 0
   private var until: CFTimeInterval = 0
@@ -314,6 +325,8 @@ final class KeyboardWatch {
 
   private func move(to overlap: CGFloat, _ info: [AnyHashable: Any]?, in window: UIWindow) {
     if probe.superview !== window { window.addSubview(probe) }
+    if scrub.superlayer !== window.layer { window.layer.addSublayer(scrub) }
+    scrubbed = false
     let end = max(0, overlap.rounded())
     if end != target, let h = App.shared.rune?.host {
       target = end
@@ -347,23 +360,73 @@ final class KeyboardWatch {
     App.shared.rune?.wake()
   }
 
-  /// Rune's display link, right before `sme_frame`: where the keyboard will be when this frame shows.
-  func frame(_ host: OpaquePointer) {
+  /// Rune's display link, right before `sme_frame`: where the keyboard will be when this frame
+  /// shows. `target`: the link's `targetTimestamp`; the frame reaches the screen a refresh after it
+  /// (see `move`), and the keyboard's curve is evaluated at exactly that time, so evenly spaced
+  /// refreshes show it at evenly spaced points of its curve whenever this callback happens to run.
+  func frame(_ host: OpaquePointer, target: CFTimeInterval, scale: CGFloat) {
     let y: CGFloat
     if moving {
-      // Until the animation is committed there is no presentation layer; the model value then is
-      // where the keyboard ends up, not where it is: keep the last value for that tick.
-      guard let p = probe.layer.presentation()?.frame.minY else { return }
-      // An animation run ahead by `timeOffset` wraps back to its start for its last `timeOffset`
-      // (Core Animation plays offset → end, then start → offset): past its end, it has landed.
-      if landed() { y = probe.frame.minY } else { y = p }
+      if let s = scrubbed ? scrubY(at: target + max(frameDuration, 1.0 / 120)) : nil {
+        y = s
+        fromScrub = true
+      } else {
+        fromScrub = false
+        // Until the animation is committed there is no presentation layer; the model value then
+        // is where the keyboard ends up, not where it is: keep the last value for that tick.
+        guard let p = probe.layer.presentation()?.frame.minY else { return }
+        // An animation run ahead by `timeOffset` wraps back to its start for its last
+        // `timeOffset` (Core Animation plays offset → end, then start → offset): past its end,
+        // it has landed.
+        if landed() { y = probe.frame.minY } else { y = p }
+        copyToScrub()
+      }
     } else {
       y = probe.frame.minY
     }
-    let v = max(0, y.rounded())
+    // Device pixels, not points: whole points moved the riders in 3 px steps on a 3x screen,
+    // a frame's movement alternating short and long around the keyboard's smooth slide.
+    let px = max(1, scale)
+    let v = max(0, (y * px).rounded() / px)
     guard v != live else { return }
     live = v
     sme_keyboard_frame(host, Float(v))
+  }
+
+  /// Copies the probe's committed animation onto the stopped scrub layer, at its own begin time
+  /// and without the probe's lead (the scrub evaluates it at the time asked for instead).
+  private func copyToScrub() {
+    guard !scrubbed else { return }
+    let keys = probe.layer.animationKeys() ?? []
+    var anims: [(String, CAAnimation)] = []
+    for key in keys {
+      guard let a = probe.layer.animation(forKey: key), a.beginTime > 0, let c = a.mutableCopy() as? CAAnimation else { return }
+      c.timeOffset = 0
+      anims.append((key, c))
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    scrub.removeAllAnimations()
+    scrub.frame = probe.layer.frame
+    for (key, a) in anims { scrub.add(a, forKey: key) }
+    CATransaction.commit()
+    scrubbed = true
+  }
+
+  /// The keyboard's top on the probe's curve at media time `t`, or nil before the scrub has it.
+  private func scrubY(at t: CFTimeInterval) -> CGFloat? {
+    let local = probe.layer.convertTime(t, from: nil)
+    var end = true
+    for key in scrub.animationKeys() ?? [] {
+      guard let a = scrub.animation(forKey: key) else { continue }
+      if local - a.beginTime < a.duration { end = false }
+    }
+    if end { return probe.frame.minY }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    scrub.timeOffset = local
+    CATransaction.commit()
+    return scrub.presentation()?.frame.minY
   }
 
   private func landed() -> Bool {

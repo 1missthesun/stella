@@ -9,7 +9,7 @@ import { useDisplayTabList } from "@/features/workspace-display/tab-store";
 import { look, useTokens } from "../../../desktop-rune/ui/theme";
 import { Composer } from "../../../desktop-rune/ui/chat/Composer";
 import { AdaptiveGlass, GlassSheen, useGlassBackdrop } from "../../../desktop-rune/ui/shell/glass";
-import { ViewerInsetsContext } from "../../../desktop-rune/ui/shell/phone";
+import { phoneBottomBarBase, ViewerInsetsContext } from "../../../desktop-rune/ui/shell/phone";
 import { ViewTabContent, isViewFile } from "../../../desktop-rune/ui/views/ViewTabContent";
 import type { PhoneInsets } from "./insets";
 import { phoneGlass } from "./rn";
@@ -82,7 +82,6 @@ function useTakeViewsFromViewer() {
 }
 
 const BUTTON = 44;
-const EDGE = 10;
 
 function ViewTitlePill({ title }: { title: string }) {
   const t = useTokens();
@@ -141,9 +140,10 @@ export function PhoneViewScreen({ width, insets, raise, BackButton }: { width: n
     return () => clearTimeout(timer);
   }, [isOpen, view]);
   const current = isOpen ? view : mounted;
-  const bottomPad = Math.max(insets.bottom - 4, 10);
-  // Top of viewport stays completely free of chrome; controls sit in the bottom thumb zone above the composer.
-  const viewerInsets = useMemo(() => ({ top: insets.top + 8, bottom: bottomPad + 56 + 8 + BUTTON + 16, safeTop: insets.top }), [insets.top, bottomPad]);
+  const base = phoneBottomBarBase(insets.bottom);
+  const composerBottom = base + 10;
+  // Top of viewport stays completely free of chrome; controls sit in the bottom thumb zone above the persistent tab bar + composer.
+  const viewerInsets = useMemo(() => ({ top: insets.top + 8, bottom: composerBottom + 56 + 8 + BUTTON + 20, safeTop: insets.top }), [insets.top, composerBottom]);
   return (
     <col
       id="phone-view-screen"
@@ -166,8 +166,8 @@ export function PhoneViewScreen({ width, insets, raise, BackButton }: { width: n
         </col>
       </ViewerInsetsContext.Provider>
       {current && isOpen ? (
-        <col absolute={{ left: 0, right: 0, bottom: 0 }} pb={bottomPad} keyboard={{ lift: bottomPad }} raise={raise + 5}>
-          <row id="phone-view-screen-bar" w="full" px={EDGE} mb={8} gap={8} h={BUTTON} align="center">
+        <col absolute={{ left: 0, right: 0, bottom: 0 }} pb={composerBottom} keyboard={{ lift: base }} raise={raise + 1}>
+          <row id="phone-view-screen-bar" w="full" px={8} mb={8} gap={8} h={BUTTON} align="center">
             <BackButton id="phone-view-screen-back" label={tr("common.back")} onPress={() => phoneViewScreen.close()} />
             <AdaptiveGlass>
               <ViewTitlePill title={current?.title ?? ""} />

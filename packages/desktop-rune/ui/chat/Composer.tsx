@@ -252,7 +252,7 @@ function ComposerImpl({
   const narrow = composerW > 0 && composerW < COMPOSER_NARROW_W;
   const shellMaxW = viewer || variant === "sidebar" || (variant === "full" && narrow) ? undefined : composerShellMaxW(composerW);
   const column = viewer
-    ? { gap: 6, pt: 0, pb: 0, px: 10 }
+    ? { gap: 6, pt: 0, pb: 0, px: 8 }
     : sidebar
       ? { gap: 6, pt: 4, pb: 8, px: variant === "sidebar-wide" ? COMPOSER_PAD_X : window.innerWidth <= COMPOSER_NARROW_W ? 6 : 12 }
       : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: narrow ? 8 : COMPOSER_PAD_X };

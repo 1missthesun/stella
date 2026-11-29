@@ -54,6 +54,11 @@ const subscribeSafeBottom = (listener: () => void) => {
 const readSafeBottom = () => safeBottom;
 export const usePhoneSafeBottom = () => useSyncExternalStore(subscribeSafeBottom, readSafeBottom, readSafeBottom);
 
+/** Shared bottom-bar geometry so Chat, PhoneChrome, the full-bleed viewer and ViewScreen lock to the exact same Y. */
+export const PHONE_BOTTOM_BAR_ROW = 50;
+export const phoneBottomBarPad = (safeBottom: number) => Math.max(safeBottom - 6, 4);
+export const phoneBottomBarBase = (safeBottom: number) => PHONE_BOTTOM_BAR_ROW + phoneBottomBarPad(safeBottom);
+
 /** Floating chrome scroll insets provided by the phone's full-bleed viewer (0 on desktop). */
 export type ViewerInsets = { top: number; bottom: number; safeTop: number };
 const ZERO_VIEWER_INSETS: ViewerInsets = { top: 0, bottom: 0, safeTop: 0 };

@@ -24,7 +24,7 @@ import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../k
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../glass";
-import { usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
+import { phoneBottomBarBase, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { deferStripThumbnails, pngAspect, useDriveStripThumbnail, useStripThumbnail } from "./strip-thumbnails";
 
@@ -34,9 +34,10 @@ export type PhoneViewerPlacedBody = { item: DisplayTab; surface: ViewerSurface; 
 
 const IMMEDIATE_KINDS: ReadonlySet<DisplayTab["kind"]> = new Set(["image", "video", "audio"]);
 
-// Over the phone's tab pages (40), bars (41), view screen (42), drawer veil (60) and chevron (64).
-const VIEWER_RAISE = 70;
-const CHROME_RAISE = 90;
+// Above the phone's tab pages (40), top bar (41) and view screen (42/43), and below the persistent
+// bottom tab bar (48), dialogs (50) and drawer veil (60) so the app's bottom shell stays visible.
+const VIEWER_RAISE = 44;
+const CHROME_RAISE = 46;
 const SHEET_OPEN = { dur: 0.32, bounce: 0 };
 const SHEET_CLOSE = { dur: 0.24, bounce: 0 };
 const DISMISS_PULL = 76;
@@ -288,7 +289,7 @@ function FloatingFilmstripShell({ item, items, index }: { item: DisplayTab; item
       label="Session files"
       selfAlign="center"
       maxW="100%"
-      mx={10}
+      mx={8}
       mb={8}
       radius={22}
       px={10}
@@ -600,7 +601,7 @@ function FloatingThumbBar({
 
   return (
     <>
-      <row id="phone-viewer-thumb-bar" w="full" px={10} mb={8} gap={8} h={BAR_CONTROL_H} align="center">
+      <row id="phone-viewer-thumb-bar" w="full" px={8} mb={8} gap={8} h={BAR_CONTROL_H} align="center">
         <GlassCircleButton id="phone-viewer-back" label="Back" icon={Icons.stella.ChevronLeft} iconSize={20} strokeWidth={2.1} onPress={onClose} />
 
         <AdaptiveGlass>
@@ -927,10 +928,13 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   }, [status]);
 
   const placed = shown && !item ? bodies.map((body) => (body.item.id === shown.id ? { ...body, active: true } : body)) : bodies;
-  const bottomPad = Math.max(safeBottom - 4, 10);
+  // Lock the composer to the exact same resting Y (and keyboard lift) as Chat above the persistent bottom tab bar.
+  const barBase = phoneBottomBarBase(safeBottom);
+  const composerBottom = barBase + 10;
   // Top is completely free of chrome — inset only clears the status bar cleanly.
   const topInset = safeTop + 8;
-  const bottomInset = bottomPad + COMPOSER_PILL_H + 8 + BAR_CONTROL_H + (stripOpen && hasSiblings ? 78 : 16);
+  // Bottom clears the persistent tab bar + 10 pt gap + 56 pt composer + 8 pt gap + 44 pt 3-piece row (+ filmstrip when open).
+  const bottomInset = composerBottom + COMPOSER_PILL_H + 8 + BAR_CONTROL_H + (stripOpen && hasSiblings ? 84 : 20);
   const viewerInsets = useMemo(() => ({ top: topInset, bottom: bottomInset, safeTop }), [topInset, bottomInset, safeTop]);
   const nativeScrollFeather = Boolean(shown && shown.kind !== "image" && shown.kind !== "video" && shown.kind !== "canvas" && shown.kind !== "url" && safeTop > 0);
   const featherH = safeTop + 12;
@@ -1017,9 +1021,9 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
         />
       ) : null}
 
-      {/* 2. Bottom floating Liquid Glass thumb-zone stack: on-demand filmstrip + 3-element row + full-width composer. */}
+      {/* 2. Bottom floating Liquid Glass thumb-zone stack above the persistent bottom tab bar: on-demand filmstrip + 3-element row + full-width composer. */}
       {shown && open ? (
-        <col id="phone-viewer-bottom-stack" absolute={{ left: 0, right: 0, bottom: 0 }} pb={bottomPad} keyboard={{ lift: bottomPad }} raise={CHROME_RAISE}>
+        <col id="phone-viewer-bottom-stack" absolute={{ left: 0, right: 0, bottom: 0 }} pb={composerBottom} keyboard={{ lift: barBase }} raise={CHROME_RAISE}>
           {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} /> : null}
           <FloatingThumbBar
             item={shown}

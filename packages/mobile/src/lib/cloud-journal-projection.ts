@@ -499,11 +499,11 @@ const projectTurn = (
     const storedRefs = storedJournalReplyRefs(record.payload);
     const replyRefs = storedRefs.length
       ? storedRefs
-      : split.refs.length === 0
+      : !value.trim()
         ? []
         : resolveJournalReplyRefs({
           raw: split.refs,
-          recordsBySeq: recordsBySeq(),
+          recordsBySeq: { get: (seq) => recordsBySeq().get(seq) },
           turnUserRecord,
           messageId: projectedMessageId,
         });

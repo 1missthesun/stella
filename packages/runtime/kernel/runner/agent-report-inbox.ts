@@ -24,6 +24,7 @@ type AgentReportInboxOptions = {
     requestId: string;
     text: string;
     agentReport?: AgentReportEnvelope;
+    untilPlaced?: true;
   }) => Promise<void>;
   canStart?: () => boolean;
 };
@@ -125,10 +126,11 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
     try {
       await options.deliver(
         report.kind === "note"
-          ? { conversationId: report.conversationId, requestId: report.reportId, text: report.text }
+          ? { conversationId: report.conversationId, requestId: report.reportId, text: report.text, untilPlaced: true }
           : {
               conversationId: report.conversationId,
               requestId: `agent-report:${report.reportId}`,
+              untilPlaced: true,
               text: agentReportText(report),
               agentReport: {
                 threadId: report.threadId,
@@ -149,12 +151,13 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
         report.reportId,
         error instanceof Error ? error.message : error,
       );
-      if (!retries.has(report.reportId)) {
+      // Delivery lasts until Stella has the report in her transcript, so the inbox may have restarted since it began.
+      if (!stopped && !retries.has(report.reportId)) {
         retries.set(
           report.reportId,
           forkDelayedCall(RETRY_MS, () => {
             retries.delete(report.reportId);
-            void deliver(report, startEpoch);
+            void deliver(report, epoch);
           }),
         );
       }

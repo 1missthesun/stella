@@ -182,6 +182,8 @@ const MODELS_READY_WAIT_MS = 30_000;
 const PLACED_MODELS_WAIT_MS = 120_000;
 const NOTE_APPEND_ATTEMPTS = 20;
 const NOTE_APPEND_RETRY_MS = 15_000;
+const REPORT_PLACED_POLL_MS = 1_000;
+const REPORT_ADMIT_ROUNDS = 8;
 const CLAUDE_SIGN_IN_NOTE_AFTER_MS = 3 * 60_000;
 const CLAUDE_SIGN_IN_EPISODE_GRACE_MS = 45 * 60_000;
 const CLAUDE_SIGN_IN_BACK_AFTER_MS = 60_000;
@@ -412,7 +414,7 @@ export type DesktopEngineAgents = {
   stop(threadId: string): Promise<AgentStopResult | void>;
 };
 
-type DeliveredReport = { requestId: string; text: string; agentReport?: AgentReportEnvelope };
+type DeliveredReport = { requestId: string; text: string; agentReport?: AgentReportEnvelope; untilPlaced?: true };
 
 type Chat = {
   harness: Harness;
@@ -1438,7 +1440,7 @@ export function desktopChats(options: DesktopChatsOptions) {
             if (await noteOnBrain(to, `agent-note:${id}`, framed)) return { outcome: "queued", threadId: to };
             const chat = await ready(to);
             const note: TextContent & { stella: { hidden: true } } = { type: "text", text: framed, stella: { hidden: true } };
-            await chat.root.submit({ type: "input", content: [note], whenBusy: "followUp", requestId: `agent-note:${id}` }, context);
+            await chat.root.submit({ type: "input", content: [note], whenBusy: "followUp", onAbort: "keep", requestId: `agent-note:${id}` }, context);
             return { outcome: "queued", threadId: to };
           }
           const home = (await threadIndex())[to];
@@ -1861,7 +1863,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   const root = await harness.conversation(report.rootConversationId, context);
                   if (!root) return;
                   await root.submit(
-                    { type: "input", content: report.text, whenBusy: "followUp", requestId: report.requestId },
+                    { type: "input", content: report.text, whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
                     context,
                   );
                 },
@@ -1878,7 +1880,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   const root = await harness.conversation(note.rootConversationId, context);
                   if (!root) throw new Error("Stella is not reachable from here.");
                   const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: note.text, stella: { hidden: true } };
-                  await root.submit({ type: "input", content: [hidden], whenBusy: "followUp", requestId: note.requestId }, context);
+                  await root.submit({ type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: note.requestId }, context);
                 },
                 ...(agentReported
                   ? {
@@ -2305,6 +2307,45 @@ export function desktopChats(options: DesktopChatsOptions) {
       }),
     ]);
     clearTimeout(timer);
+  };
+
+  /**
+   * Input its sender can't take back (an agent's report or note) is submitted with `onAbort: "keep"`, so a stop of
+   * Stella's reply leaves it queued. An idle conversation with such input starts a run for it, as it would have for
+   * the same input arriving just after the stop.
+   */
+  const answerKept = async (chat: Pick<Chat, "harness" | "root">): Promise<void> => {
+    const inbox = await chat.harness.snapshot(InboxDoc, chat.root.id, context);
+    if (!inbox?.items.some((item) => item.mode !== "write" && item.onAbort === "keep")) return;
+    if ((await chat.harness.snapshot(LiveDoc, chat.root.id, context))?.run) return;
+    await chat.root.submit({ type: "continue" }, context).catch((error: unknown) => {
+      if (!(error instanceof ConversationBusy)) throw error;
+    });
+  };
+
+  /**
+   * Waits until a kept input is in the transcript (`placed`), or was withdrawn before it got there. While Stella's
+   * brain is on another computer a still-queued input is withdrawn (`elsewhere`), so it is sent to her there instead
+   * of answered here later as well.
+   */
+  const untilPlaced = async (
+    conversationId: string,
+    chat: Chat,
+    submission: Submission,
+  ): Promise<"placed" | "withdrawn" | "elsewhere"> => {
+    for (;;) {
+      const record = await submission.status(context);
+      if (record.type !== "input") return "placed";
+      if (record.status === "placed" || record.status === "done") return "placed";
+      if (record.status === "unanswered") return record.entry === undefined ? "withdrawn" : "placed";
+      if ((await brainHost(conversationId)) !== null) {
+        const withdrawn = await submission.abort(context);
+        if (withdrawn === "aborted") return "elsewhere";
+        continue;
+      }
+      await answerKept(chat);
+      await new Promise((resolve) => setTimeout(resolve, REPORT_PLACED_POLL_MS));
+    }
   };
 
   const submit = async (
@@ -3045,10 +3086,32 @@ export function desktopChats(options: DesktopChatsOptions) {
           ...(report.agentReport ? { agentReport: report.agentReport } : {}),
         },
       };
-      await chat.root.submit(
-        { type: "input", content: [hidden], whenBusy: "followUp", requestId: report.requestId },
-        context,
-      );
+      if (!report.untilPlaced) {
+        await chat.root.submit(
+          { type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
+          context,
+        );
+        return;
+      }
+      // The cloud keeps a report until this computer acknowledges it, so this returns only once the report is in
+      // Stella's transcript: a stop, restart or brain move before that leaves it with the cloud to offer again.
+      for (let round = 0; round < REPORT_ADMIT_ROUNDS; round += 1) {
+        const submission = await chat.root.submit(
+          {
+            type: "input",
+            content: [hidden],
+            whenBusy: "followUp",
+            onAbort: "keep",
+            requestId: round === 0 ? report.requestId : `${report.requestId}:again:${round}`,
+          },
+          context,
+        );
+        const outcome = await untilPlaced(conversationId, chat, submission);
+        if (outcome === "placed") return;
+        if (outcome === "elsewhere") throw new Error("Stella runs on another computer now; the cloud offers this report there.");
+        if (receipt && (await transcriptHasPrompt(chat, receipt))) return;
+      }
+      throw new Error(`Stella's chat withdrew ${report.requestId} ${REPORT_ADMIT_ROUNDS} times before taking it in.`);
     },
     async agentStatus(
       threadId: string,
@@ -3164,6 +3227,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           await modelsSettled(chat);
           for (const engine of cliEngines) engine.abort(request.conversationId);
           await stopStella(chat.harness, chat.root, context);
+          if ((await brainHost(request.conversationId)) === null) await answerKept(chat);
           return { ok: true };
         }
         case "watch":

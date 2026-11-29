@@ -1126,6 +1126,7 @@ export const piDeliverReport = async (
     requestId: report.requestId,
     text: report.text,
     ...(report.agentReport ? { agentReport: report.agentReport } : {}),
+    ...(report.untilPlaced ? { untilPlaced: true as const } : {}),
   });
 
 export const piPlacementCanceled = (

@@ -223,6 +223,8 @@ export type PiReportDelivery = (report: {
   requestId: string;
   text: string;
   agentReport?: import("@stella/contracts/agent-wake-prompt").AgentReportEnvelope;
+  /** Resolve only once the input is in Stella's transcript, for a sender that keeps it until then. */
+  untilPlaced?: true;
 }) => Promise<void>;
 
 export type PiCloudAgentThreads = {

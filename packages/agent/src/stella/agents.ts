@@ -1472,7 +1472,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             await host.deliverReport(delivery, context);
           } else {
             const root = await runtime.conversation(runtime.conversationId, context);
-            await root?.submit({ type: "input", content: report, whenBusy: "followUp", requestId: delivery.requestId }, context);
+            await root?.submit({ type: "input", content: report, whenBusy: "followUp", onAbort: "keep", requestId: delivery.requestId }, context);
           }
           if (host.agentReported && !origin) {
             const state = await runtime.snapshot(StellaAgentsDoc, runtime.conversationId, context);
@@ -2105,7 +2105,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     const stella = await open?.(root);
     if (!stella) return false;
     const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: agentNote.text, stella: { hidden: true } };
-    await stella.submit({ type: "input", content: [hidden], whenBusy: "followUp", requestId: agentNote.requestId }, context);
+    await stella.submit({ type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: agentNote.requestId }, context);
     return true;
   };
 

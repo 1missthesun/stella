@@ -12,8 +12,21 @@ import {
 import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { derive, mixOklch, useTokens } from "../theme";
 import type { VectorPath } from "../../host/rune-jsx/props";
+import { onPhone } from "../shell/phone";
 
 const CONTROL = 32;
+/**
+ * packages/mobile's DictationRecordingBar: 38 pt controls in one 44 pt row, cancel first and the
+ * send button filled with the accent; its SF Symbols (x 17, check 18, arrow-up 17) drawn as large
+ * as these line icons draw at the sizes below.
+ */
+const PHONE = { control: 38, row: 44, x: 23, check: 22, send: 19, stroke: 2.3, sendStroke: 2.8 } as const;
+/** SF Symbols' checkmark is nearly as tall as it is wide; the line set's is a flat tick. */
+const PHONE_CHECK: IconData = {
+  name: "chat/dictation-check-phone",
+  view: 24,
+  body: '<g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 13 10 17.5 18.5 5"/></g>',
+};
 const WAVEFORM_H = 32;
 const WAVEFORM_FILL = 0.94;
 const TNUM = "'tnum' 1";
@@ -45,6 +58,27 @@ export function DictationRecordingBar({ readLevel, elapsedMs, onCancel, onConfir
   const t = useT();
   const c = useTokens().c;
   const look = useDictationLook();
+  if (onPhone()) {
+    return (
+      <col grow={1} minW={0} gap={7} py={1}>
+        <row minW={0} minH={PHONE.row} align="center" gap={8}>
+          {showControls ? <DictationCancelButton onClick={onCancel} /> : null}
+          <DictationWaveform readLevel={readLevel} color={look.wave} />
+          <text shrink={false} px={4} size={12} features={TNUM} color={look.wave} role="status">
+            {formatElapsed(elapsedMs)}
+          </text>
+          {showControls ? (
+            <>
+              <DictationControl icon={PHONE_CHECK} iconSize={PHONE.check} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopAndTranscribe")} label={t("features.dictation.stopAndTranscribeLabel")} onPress={onConfirm} />
+              {onSend ? (
+                <DictationControl icon={withStroke(Icons.stella.ArrowUp, PHONE.sendStroke)} iconSize={PHONE.send} color={c.primaryForeground} hoverColor={c.primaryForeground} fill={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} />
+              ) : null}
+            </>
+          ) : null}
+        </row>
+      </col>
+    );
+  }
   return (
     <col grow={1} minW={0} gap={7} py={1}>
       <row minW={0} minH={36} align="center" gap={8}>
@@ -70,14 +104,16 @@ export function DictationCancelButton({ onClick }: { className?: string; onClick
   const t = useT();
   const c = useTokens().c;
   const look = useDictationLook();
-  return <DictationControl icon={Icons.stella.X} iconSize={16} color={look.controlIcon} hoverColor={c.textStrong} title={t("features.dictation.cancel")} label={t("features.dictation.cancel")} onPress={onClick} />;
+  const phone = onPhone();
+  return <DictationControl icon={phone ? withStroke(Icons.stella.X, PHONE.stroke) : Icons.stella.X} iconSize={phone ? PHONE.x : 16} color={look.controlIcon} hoverColor={c.textStrong} title={t("features.dictation.cancel")} label={t("features.dictation.cancel")} onPress={onClick} />;
 }
 
-function DictationControl({ icon, iconSize, color, hoverColor, title, label, onPress }: { icon: IconData; iconSize: number; color: string; hoverColor: string; title: string; label: string; onPress?: () => void }) {
+function DictationControl({ icon, iconSize, color, hoverColor, fill, title, label, onPress }: { icon: IconData; iconSize: number; color: string; hoverColor: string; fill?: string; title: string; label: string; onPress?: () => void }) {
   const tokens = useTokens();
   const look = useDictationLook();
+  const size = onPhone() ? PHONE.control : CONTROL;
   return (
-    <box role="button" focusable title={title} label={label} shrink={false} w={CONTROL} h={CONTROL} center radius={CONTROL / 2} fill={look.control} hoverColor={hoverColor} motion={{ dur: 0.15, bounce: 0 }} focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }} onPress={onPress}>
+    <box role="button" focusable title={title} label={label} shrink={false} w={size} h={size} center radius={size / 2} fill={fill ?? look.control} hoverColor={hoverColor} motion={{ dur: 0.15, bounce: 0 }} focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }} onPress={onPress}>
       <Icon icon={icon} size={iconSize} color={color} />
     </box>
   );

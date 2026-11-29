@@ -374,7 +374,8 @@ function ComposerImpl({
             {isExpanded ? null : hiddenFileInput}
             {isExpanded ? null : rightControls}
           </row>
-          {isExpanded ? (
+          {/* packages/mobile's dictation takes the toolbar's place: no plus, its own controls in one row. */}
+          {isExpanded && !(phone && dictationBelow) ? (
             <row w="full" align="center" justify="between" pt={2} px={8} pb={6}>
               <row align="center" gap={4}>
                 {addMenu}

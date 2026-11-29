@@ -228,6 +228,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     window = w
     App.shared.boot(in: w)
     Store.shared.start()
+    // Dictation's microphone prepares itself whenever the app comes to the front.
+    Mic.shared.setUp()
     return true
   }
 

@@ -1,4 +1,5 @@
 import AVFoundation
+import QuartzCore
 import UIKit
 
 /// Dictation's microphone: AVAudioEngine's input, converted to the 16 kHz mono s16le frames
@@ -6,20 +7,53 @@ import UIKit
 /// once the engine runs (after the permission prompt the first time) or with why it can't;
 /// audio then arrives as `phone.mic {gen, kind:"audio", pcm}` (base64), and `mic.stop` ends
 /// the generation with `kind:"ended"`.
+///
+/// As packages/mobile's prewarmed recorder: while the app is active and the microphone allowed,
+/// the session is set up and the engine prepared ahead of the tap, so a tap only starts it.
+/// Every AVAudioSession / AVAudioEngine call runs on `queue`, never the main thread the app
+/// draws on. A recording keeps going in the background (UIBackgroundModes audio) until it's
+/// stopped, as the React Native app's does.
 final class Mic {
   static let shared = Mic()
   private let engine = AVAudioEngine()
+  private let queue = DispatchQueue(label: "stella.mic", qos: .userInteractive)
   private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
-  private var converter: AVAudioConverter?
+  // packages/mobile's PREWARMED_RECORDING_OPTIONS: A2DP keeps Bluetooth headphones on their
+  // full-quality output (HFP would switch the route, slowly, and drop it to call quality).
+  private let options: AVAudioSession.CategoryOptions = [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]
+  // Main thread.
   private var gen = 0
   private var running = false
   private var live = false
   private var observers: [NSObjectProtocol] = []
+  // `queue`.
+  private var prepared = false
+  private var converter: AVAudioConverter?
+  // The generation tap frames belong to (0 drops them); the audio thread reads it.
+  private let lock = NSLock()
+  private var tapGen = 0
   #if STELLA_DEV
   /// Dev builds can stand a recording in for the room (`STELLA_MIC_FILE`): the engine still
   /// captures, and its frames are swapped for the file's at the same pace.
   private var stand: (samples: [Int16], at: Int)?
   #endif
+
+  private init() {
+    let nc = NotificationCenter.default
+    nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.prewarm() }
+    nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+      guard let self, !self.running else { return }
+      self.queue.async { self.release() }
+    }
+    // Another part of iOS reset or reconfigured the session: prepare again before the next tap.
+    nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+      guard let self else { return }
+      self.queue.async { self.prepared = false }
+    }
+  }
+
+  /// Called at launch so the app-active observer exists before the first `didBecomeActive`.
+  func setUp() {}
 
   func handle(_ m: [String: Any]) -> Bool {
     switch m["cmd"] as? String {
@@ -30,6 +64,8 @@ final class Mic {
       PhoneRequests.reply(m, nil)
     case "mic.permission":
       PhoneRequests.reply(m, ["status": Mic.permission()])
+    case "mic.prewarm":
+      prewarm()
     default:
       return false
     }
@@ -44,29 +80,61 @@ final class Mic {
     }
   }
 
+  /// Sets the session up and prepares the engine while nothing records (never asks for the
+  /// microphone: that waits for the first tap).
+  func prewarm() {
+    guard !running, UIApplication.shared.applicationState == .active, AVAudioApplication.shared.recordPermission == .granted else { return }
+    queue.async { try? self.prepare() }
+  }
+
   private func start(_ m: [String: Any], gen: Int) {
     if running { finish(reason: "ended") }
     self.gen = gen
+    let begin = {
+      self.queue.async {
+        do {
+          let t0 = CACurrentMediaTime()
+          let wasPrepared = self.prepared
+          try self.prepare()
+          self.setTapGen(gen)
+          try self.engine.start()
+          Mic.log("started in \(Mic.ms(since: t0)) ms (\(wasPrepared ? "prewarmed" : "cold"))")
+          DispatchQueue.main.async {
+            // A newer start owns the running engine now.
+            guard self.gen == gen else { return PhoneRequests.fail(m, "Another dictation started.", code: "superseded") }
+            self.began()
+            PhoneRequests.reply(m, ["sampleRate": 16_000])
+          }
+        } catch {
+          self.setTapGen(0)
+          self.release()
+          DispatchQueue.main.async {
+            PhoneRequests.fail(m, "The microphone could not be opened: \(error.localizedDescription)", code: self.gen == gen ? "failed" : "superseded")
+          }
+        }
+      }
+    }
+    if AVAudioApplication.shared.recordPermission == .granted { return begin() }
     AVAudioApplication.requestRecordPermission { granted in
       DispatchQueue.main.async {
         guard self.gen == gen else { return PhoneRequests.fail(m, "Another dictation started.", code: "superseded") }
         guard granted else {
           return PhoneRequests.fail(m, "Stella can't use the microphone. Turn it on in Settings › Stella.", code: "denied")
         }
-        do {
-          try self.open()
-          PhoneRequests.reply(m, ["sampleRate": 16_000])
-        } catch {
-          self.teardown()
-          PhoneRequests.fail(m, "The microphone could not be opened: \(error.localizedDescription)", code: "failed")
-        }
+        begin()
       }
     }
   }
 
-  private func open() throws {
+  /// `queue`: the session in the dictation category and active, the input tapped and the engine
+  /// prepared. Runs once until something undoes it.
+  private func prepare() throws {
     let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers])
+    if prepared, session.category == .playAndRecord { return }
+    let t0 = CACurrentMediaTime()
+    defer { Mic.log("prepared in \(Mic.ms(since: t0)) ms") }
+    if prepared { release() }
+    try session.setCategory(.playAndRecord, mode: .default, options: options)
     try session.setActive(true)
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
@@ -74,9 +142,8 @@ final class Mic {
       throw NSError(domain: "StellaMic", code: 1, userInfo: [NSLocalizedDescriptionKey: "There's no microphone."])
     }
     converter = AVAudioConverter(from: format, to: target)
-    let g = gen
     input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-      self?.frame(buffer, gen: g)
+      self?.frame(buffer)
     }
     #if STELLA_DEV
     stand = nil
@@ -85,22 +152,60 @@ final class Mic {
     }
     #endif
     engine.prepare()
-    try engine.start()
+    prepared = true
+  }
+
+  /// `queue`: the engine stopped, still prepared for the next tap.
+  private func idle() {
+    setTapGen(0)
+    guard prepared else { return }
+    engine.stop()
+    engine.prepare()
+  }
+
+  /// `queue`: everything undone and the session handed back to other apps.
+  private func release() {
+    setTapGen(0)
+    if prepared {
+      engine.inputNode.removeTap(onBus: 0)
+      engine.stop()
+      engine.reset()
+    }
+    prepared = false
+    converter = nil
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+  }
+
+  private static func ms(since t0: CFTimeInterval) -> Int { Int(((CACurrentMediaTime() - t0) * 1000).rounded()) }
+
+  private static func log(_ line: String) {
+    DispatchQueue.main.async { AppLog.shared.write("info", "[mic] \(line)") }
+  }
+
+  private func setTapGen(_ g: Int) {
+    lock.lock()
+    tapGen = g
+    lock.unlock()
+  }
+
+  /// Main thread: the engine runs for `gen`.
+  private func began() {
     running = true
     live = false
+    // packages/mobile keeps the screen awake while it records (`keepAwake`).
+    UIApplication.shared.isIdleTimerDisabled = true
     observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
       guard let self, self.running, (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
       self.finish(reason: "failed", message: "The microphone was interrupted.")
     })
-    observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-      guard let self, self.running else { return }
-      self.finish(reason: "ended")
-    })
   }
 
   /// One tap buffer → 16 kHz mono s16le → TS. Runs on the audio thread.
-  private func frame(_ buffer: AVAudioPCMBuffer, gen g: Int) {
-    guard let converter, g == gen else { return }
+  private func frame(_ buffer: AVAudioPCMBuffer) {
+    lock.lock()
+    let g = tapGen
+    lock.unlock()
+    guard g != 0, let converter else { return }
     let ratio = target.sampleRate / buffer.format.sampleRate
     let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
     guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
@@ -142,22 +247,20 @@ final class Mic {
 
   private func finish(reason: String, message: String? = nil) {
     let g = gen
-    teardown()
+    for o in observers { NotificationCenter.default.removeObserver(o) }
+    observers = []
+    let wasRunning = running
+    running = false
+    UIApplication.shared.isIdleTimerDisabled = false
+    // Ready for the next tap while the app is in front; handed back to other apps otherwise.
+    let inFront = UIApplication.shared.applicationState == .active
+    queue.async {
+      if wasRunning, inFront { self.idle() } else { self.release() }
+    }
+    if wasRunning { Mic.log("\(reason)") }
     var ev: [String: Any] = ["gen": g, "kind": reason]
     if let message { ev["message"] = message }
     PhoneRequests.event("mic", ev)
-  }
-
-  private func teardown() {
-    for o in observers { NotificationCenter.default.removeObserver(o) }
-    observers = []
-    if running {
-      engine.inputNode.removeTap(onBus: 0)
-      engine.stop()
-    }
-    running = false
-    converter = nil
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 
   #if STELLA_DEV

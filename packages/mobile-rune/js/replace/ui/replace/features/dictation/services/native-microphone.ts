@@ -38,8 +38,13 @@ export const nativeMicrophoneReady = (): boolean => true;
 
 export const reportDictationReady = async (_ready: boolean): Promise<void> => {};
 
-/** iOS needs no pre-roll warm-up: AVAudioEngine starts within a frame of the tap. */
-export const armNativeMicrophone = (_captureId: string): void => {};
+/**
+ * The app keeps the microphone prepared while it's in front (Mic.swift, as packages/mobile's
+ * prewarmed recorder); a finger landing on the mic makes sure it is, so the tap only starts it.
+ */
+export const armNativeMicrophone = (_captureId: string): void => {
+  phonePost({ cmd: "mic.prewarm" });
+};
 
 export const discardNativeCapture = (_captureId: string): void => {};
 

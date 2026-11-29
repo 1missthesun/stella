@@ -3,8 +3,14 @@ import type { InputKeyEvent } from "../../host/rune-jsx/props";
 import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { APP_TRACKING } from "../kit/compat";
 import { derive, fontSize, mix, mixOklch, useTokens } from "../theme";
+import { onPhone } from "../shell/phone";
 
 const BUTTON = 32;
+/**
+ * The phone's icons drawn as large as packages/mobile's SF Symbols in the same 32 pt buttons
+ * (plus 17 semibold, mic 20, arrow-up 15); the desktop keeps desktop-ui's 16.
+ */
+const phoneIcons = () => (onPhone() ? { plus: 21, mic: 20, send: 18, stroke: 2, plusStroke: 2.3, sendStroke: 2.6 } : { plus: 16, mic: 16, send: 16, stroke: 1.75, plusStroke: 1.75, sendStroke: 1.75 });
 const SPINNER: IconData = {
   name: "composer/spinner",
   view: 24,
@@ -69,7 +75,7 @@ export function ComposerAddButton({ children, ...props }: ButtonBase) {
   const look = primitiveLook(tokens);
   return (
     <IconButton {...props} disabled={props.disabled ?? !props.onPress} fill={look.addFill} hoverFill={look.addHover} hoverColor={tokens.c.textBase}>
-      {children ?? <Icon icon={withStroke(Icons.stella.Plus, 1.75)} size={16} color={tokens.c.textWeak} />}
+      {children ?? <Icon icon={withStroke(Icons.stella.Plus, phoneIcons().plusStroke)} size={phoneIcons().plus} color={tokens.c.textWeak} />}
     </IconButton>
   );
 }
@@ -81,7 +87,7 @@ export function ComposerMicButton({ isTranscribing, title, children, ...props }:
   const color = isTranscribing ? tokens.c.textStrong : tokens.c.textBase;
   return (
     <IconButton {...props} title={computedTitle} hoverFill={look.ghostHover} hoverColor={tokens.c.textStrong} disabledOpacity={isTranscribing ? 1 : 0.45}>
-      {children ?? (isTranscribing ? <Icon icon={SPINNER} size={16} color={color} spin={0.85} /> : <Icon icon={withStroke(Icons.stella.Mic, 1.75)} size={16} color={color} />)}
+      {children ?? (isTranscribing ? <Icon icon={SPINNER} size={16} color={color} spin={0.85} /> : <Icon icon={withStroke(Icons.stella.Mic, phoneIcons().stroke)} size={phoneIcons().mic} color={color} />)}
     </IconButton>
   );
 }
@@ -125,7 +131,7 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
       focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}
       onPress={canSubmit ? onPress : undefined}
     >
-      {children ?? <Icon icon={withStroke(Icons.stella.ArrowUp, 1.75)} size={16} color={tokens.c.primaryForeground} />}
+      {children ?? <Icon icon={withStroke(Icons.stella.ArrowUp, phoneIcons().sendStroke)} size={phoneIcons().send} color={tokens.c.primaryForeground} />}
     </box>
   );
 }

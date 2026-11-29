@@ -24,6 +24,8 @@
   <key>UIStatusBarStyle</key><string>UIStatusBarStyleDefault</string>
   <key>UIViewControllerBasedStatusBarAppearance</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Stella listens while you dictate a message.</string>
+  <!-- A dictation keeps recording while the user is in another app, as the React Native app's does. -->
+  <key>UIBackgroundModes</key><array><string>audio</string></array>
   <key>NSPhotoLibraryUsageDescription</key><string>Stella attaches the photos you pick to your message.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Stella finds your computers on this network and connects to them directly.</string>
   <key>NSBonjourServices</key><array><string>_stella-p2p._udp</string></array>

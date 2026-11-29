@@ -55,6 +55,7 @@ import {
   OwnerGateSnapshotError,
   log,
   snapshotAllowsCloudSandbox,
+  cloudTurnRefusal,
   dispatchSummary,
   fail,
 } from "./support.js";
@@ -472,6 +473,8 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     if (offered.length >= FAILOVER_MAX_DEVICES) return [];
     const skip = new Set([...offered, row.requested_executor_device_id]);
     const required = JSON.parse(row.required_capabilities) as ExecutionCapability[];
+    const pick = snapshot.picked ?? snapshot.execution;
+    const cloudRunsPick = !snapshot.picked && !cloudTurnRefusal(snapshot, snapshot.execution, "chat");
     const ranked: Array<{ presence: DevicePresenceState; rank: number[] }> = [];
     for (const device of snapshot.devices ?? []) {
       if (skip.has(device.deviceId)) continue;
@@ -491,10 +494,12 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       ) {
         continue;
       }
+      const runsPick = runsExecutionOn(presence, pick);
+      if (!runsPick && cloudRunsPick) continue;
       ranked.push({
         presence,
         rank: [
-          runsExecutionOn(presence, snapshot.execution) ? 1 : 0,
+          runsPick ? 1 : 0,
           device.brainHome ? 1 : 0,
           own ? 1 : 0,
           presence.lastSeenAt,

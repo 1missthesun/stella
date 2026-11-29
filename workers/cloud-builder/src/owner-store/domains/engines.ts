@@ -649,7 +649,7 @@ const connectedPlanDefault = (
 export const snapshotEngines = (
   db: OwnerDbReader,
   options: { cloudSandbox: boolean; ownerMode?: boolean; managedModels?: boolean },
-): Pick<OwnerSnapshot, "execution" | "connectedEngines" | "connectedProviders" | "cloudClaudeLoginEnded"> => {
+): Pick<OwnerSnapshot, "execution" | "picked" | "connectedEngines" | "connectedProviders" | "cloudClaudeLoginEnded"> => {
   const connectedEngines = connectedEnginesOf(db);
   const connectedProviders = connectedProvidersOf(db);
   const loginEnded = cloudClaudeLoginEnded(db);
@@ -663,11 +663,10 @@ export const snapshotEngines = (
     options.ownerMode === true &&
     selection.engine === "stella" &&
     (selection.model === DEFAULT_EXECUTION.model || options.managedModels === false);
+  const standsIn = !runnable || prefersOwnPlan;
   return {
-    execution:
-      runnable && !prefersOwnPlan
-        ? selection
-        : connectedPlanDefault(db, connectedEngines, options.cloudSandbox && !loginEnded),
+    execution: standsIn ? connectedPlanDefault(db, connectedEngines, options.cloudSandbox && !loginEnded) : selection,
+    ...(standsIn ? { picked: selection } : {}),
     connectedEngines,
     connectedProviders,
     ...(loginEnded ? { cloudClaudeLoginEnded: true as const } : {}),

@@ -40,6 +40,7 @@ import {
   type AgentDirectorySessionRow,
   type AgentMessageSender,
 } from "@stella/contracts/agent-directory";
+import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
 import type { LocalAgentPause } from "@stella/contracts/agent-pause";
 import type { AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import { PLACED_AGENT_STOPPED, PLACED_CALL_PREFIX } from "../stella/agents.ts";
@@ -1159,19 +1160,39 @@ export function desktopChats(options: DesktopChatsOptions) {
     return await check?.().catch(() => undefined);
   };
 
+  const pickProblem = async (pick: ModelPick | undefined): Promise<string | undefined> => {
+    if (pick?.kind === "engine") return await engineProblem(pick.engine);
+    if (pick?.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID && !(await hasOwnKey(pick.provider, pick.modelId))) {
+      return "This computer isn't signed in to ChatGPT.";
+    }
+    return undefined;
+  };
+
+  /**
+   * What answers a turn here when the picked model can't, best first. The pick itself stays as it is, so the next turn
+   * on a computer that runs it is back on it.
+   */
+  const STAND_INS: readonly ModelPick[] = [
+    { kind: "engine", engine: CLAUDE_CODE_PROVIDER_ID, modelId: "opus" },
+    { kind: "direct", provider: CHATGPT_PROVIDER_ID, modelId: DEFAULT_CODEX_MODEL },
+    { kind: "engine", engine: ANTIGRAVITY_CLI_PROVIDER_ID, modelId: "default" },
+    { kind: "stella", alias: STELLA_DEFAULT_ALIAS },
+  ];
+
   const pickedModel = async (): Promise<ModelRef> => {
     const pick = parseModelPick(options.stellaModel?.());
-    if (pick?.kind !== "engine") return await modelOfPick(pick, "orchestrator");
-    const problem = await engineProblem(pick.engine);
+    const problem = await pickProblem(pick);
     if (!problem) return await modelOfPick(pick, "orchestrator");
-    if (pick.engine === CLAUDE_CODE_PROVIDER_ID || (await engineProblem(CLAUDE_CODE_PROVIDER_ID))) {
-      return await modelOfPick(pick, "orchestrator");
+    for (const standIn of STAND_INS) {
+      if (await pickProblem(standIn)) continue;
+      console.info("[pi-chat] The picked model can't run on this computer; another one answers here.", {
+        picked: options.stellaModel?.(),
+        problem,
+        standIn,
+      });
+      return await modelOfPick(standIn, "orchestrator");
     }
-    console.info("[pi-chat] The picked model can't run on this computer; Claude Code answers here.", {
-      picked: `${pick.engine}/${pick.modelId}`,
-      problem,
-    });
-    return await modelOfPick({ kind: "engine", engine: CLAUDE_CODE_PROVIDER_ID, modelId: "opus" }, "orchestrator");
+    return await modelOfPick(pick, "orchestrator");
   };
 
   const agentModel = async (
@@ -2339,6 +2360,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     const inbox = await chat.harness.snapshot(InboxDoc, chat.root.id, context);
     if (!inbox?.items.some((item) => item.mode !== "write" && item.onAbort === "keep")) return;
     if ((await chat.harness.snapshot(LiveDoc, chat.root.id, context))?.run) return;
+    await followPickedModel(chat);
     await chat.root.submit({ type: "continue" }, context).catch((error: unknown) => {
       if (!(error instanceof ConversationBusy)) throw error;
     });

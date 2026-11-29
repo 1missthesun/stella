@@ -30,6 +30,8 @@ export type OwnerSnapshot = {
   usageLimit?: StellaUsageLimit;
   billingUnavailable?: true;
   execution: CloudExecutionSelection;
+  /** The account's own model pick, when the cloud can't run it and `execution` stands in for it there. */
+  picked?: CloudExecutionSelection;
   timeZone?: string;
   pairedDevices?: Array<{
     mobileDeviceId: string;

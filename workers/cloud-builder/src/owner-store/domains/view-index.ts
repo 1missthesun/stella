@@ -1,10 +1,16 @@
-// The account's Stella Views, for the Apps list (`@stella/contracts/backend/view-index`): one row
-// per view (`<conversationId>/<slug>`) with its newest version. Every way a version lands records
+// The account's Stella Views, for the Apps and Views lists (`@stella/contracts/backend/view-index`):
+// one row per view (`<conversationId>/<slug>`) with its newest version and which list it is in. Every way a version lands records
 // here: the orchestrator's `view` tool on a computer (`viewIndex.record`), the cloud orchestrator's
 // (`cloud-view-tool.ts`, internal) and a task's view card (`conversations.publishView`). A version
 // older than the row's newest is ignored, so versions arriving out of order settle on the newest.
 // A shared view's link follows each new version (`refreshViewShare`).
+//
+// Kind: `kind` is the list the view is in (null = a view, as every row from before kinds is), and
+// `agent_kind` what Stella last made it as. The user moves a view with `viewIndex.setKind`, which
+// writes `kind` alone; a version changes `kind` only when Stella gives a different kind than her
+// last, so an edit that repeats the kind out of habit never undoes the user's choice.
 import {
+  indexedViewKind,
   VIEW_INDEX_ID_PATTERN,
   VIEW_INDEX_LIMITS,
   viewIndexId,
@@ -12,10 +18,11 @@ import {
   type IndexedView,
   type IndexedViewSource,
   type ViewIndexRecordArgs,
+  type ViewKind,
 } from "@stella/contracts/backend/view-index";
 import { VIEW_CLOCK_SKEW_MS } from "@stella/views/conversation";
 import { viewIdentityFromPath } from "@stella/views/paths";
-import { empty, json, number, object, optional, string } from "../args.js";
+import { empty, json, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDb, OwnerDbReader, OwnerDomain } from "../registry.js";
@@ -43,6 +50,14 @@ export const VIEW_INDEX_MIGRATION = {
   ],
 };
 
+export const VIEW_INDEX_KIND_MIGRATION = {
+  id: "viewIndex.2-kind",
+  statements: [
+    "ALTER TABLE view_index ADD COLUMN kind TEXT",
+    "ALTER TABLE view_index ADD COLUMN agent_kind TEXT",
+  ],
+};
+
 /** Versions a burst of edits can produce, with room. */
 const RECORD_RATE = { count: 240, windowMs: 60_000 };
 const SLUG_PATTERN = /^[\w.-]{1,128}$/u;
@@ -61,6 +76,8 @@ type Row = {
   created_at: number;
   updated_at: number;
   removed_at: number | null;
+  kind: string | null;
+  agent_kind: string | null;
   conversation_title: string | null;
 };
 
@@ -68,6 +85,7 @@ const encoder = new TextEncoder();
 
 const toView = (row: Row): IndexedView => ({
   id: row.id,
+  kind: indexedViewKind(row),
   conversationId: row.conversation_id,
   slug: row.slug,
   filePath: row.file_path,
@@ -134,7 +152,8 @@ export const assertOwnViewPath = (db: OwnerDbReader, conversationId: string, slu
 
 /**
  * Records one version of a view. Newer than the row's newest (or the first): it becomes the view's
- * version and the view returns to the list if it was taken off. Older: nothing changes.
+ * version and the view returns to its list if it was taken off. Older: nothing changes. A kind
+ * different from the one Stella gave last moves the view to that list, even with the same source.
  */
 export const recordViewVersion = async (ctx: OwnerContext, args: ViewIndexRecordArgs): Promise<RecordedVersion> => {
   const id = viewIndexId(args.conversationId, args.slug);
@@ -151,10 +170,13 @@ export const recordViewVersion = async (ctx: OwnerContext, args: ViewIndexRecord
   }
   assertOwnViewPath(ctx.db, args.conversationId, args.slug, args.filePath);
   const createdAt = boundedViewTime(args.createdAt, ctx.now);
-  const existing = ctx.db.one<{ version: number; updated_at: number; source: string; data_json: string | null; title: string; removed_at: number | null }>(
-    "SELECT version, updated_at, source, data_json, title, removed_at FROM view_index WHERE id = ?",
+  const existing = ctx.db.one<{ version: number; updated_at: number; source: string; data_json: string | null; title: string; removed_at: number | null; agent_kind: string | null }>(
+    "SELECT version, updated_at, source, data_json, title, removed_at, agent_kind FROM view_index WHERE id = ?",
     id,
   );
+  // Stella's kind counts only when it differs from the one she gave last (none given counts as a view).
+  const newKind: ViewKind | null = existing && args.kind !== undefined && args.kind !== indexedViewKind({ kind: existing.agent_kind }) ? args.kind : null;
+  if (newKind) ctx.db.run("UPDATE view_index SET kind = ?, agent_kind = ? WHERE id = ?", newKind, newKind, id);
   // A row stamped ahead of the server's clock (before times were bounded) holds no version back.
   if (existing && boundedViewTime(existing.updated_at, ctx.now) > createdAt) return { recorded: false, version: existing.version };
   if (
@@ -185,8 +207,8 @@ export const recordViewVersion = async (ctx: OwnerContext, args: ViewIndexRecord
   } else {
     ctx.db.run(
       `INSERT INTO view_index
-         (id, conversation_id, slug, file_path, title, icon, source, data_json, version, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         (id, conversation_id, slug, file_path, title, icon, source, data_json, version, created_at, updated_at, kind, agent_kind)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
       id,
       args.conversationId,
       args.slug,
@@ -197,6 +219,8 @@ export const recordViewVersion = async (ctx: OwnerContext, args: ViewIndexRecord
       dataJson,
       createdAt,
       createdAt,
+      args.kind ?? null,
+      args.kind ?? null,
     );
   }
   const version = (existing?.version ?? 0) + 1;
@@ -224,6 +248,7 @@ const recordArgs = object({
   // Sized loosely: data too big for the index is dropped, not refused (see recordViewVersion).
   data: optional(json({ maxBytes: 4 * 1024 * 1024 })),
   createdAt: number({ min: 0 }),
+  kind: optional(literal("view", "app")),
 });
 
 const record = async (ctx: OwnerContext, args: ViewIndexRecordArgs): Promise<RecordedVersion> => {
@@ -236,16 +261,25 @@ const remove = (ctx: OwnerContext, args: { id: string }): { removed: true } => {
   return { removed: true };
 };
 
+/** Moves a view to Apps or Views (the user's choice, or Stella's at their request); a view taken off its list comes back. */
+export const setViewKind = (db: OwnerDb, id: string, kind: ViewKind): { kind: ViewKind } => {
+  const row = db.one<{ id: string }>("SELECT id FROM view_index WHERE id = ?", id);
+  if (!row) throw new RpcError("NOT_FOUND", "That view isn't in your account any more.");
+  db.run("UPDATE view_index SET kind = ?, removed_at = NULL WHERE id = ?", kind, id);
+  return { kind };
+};
+
 /** Forgets every view a deleted conversation made. */
 export const deleteConversationViewIndex = (db: OwnerDb, conversationId: string): void => {
   db.run("DELETE FROM view_index WHERE conversation_id = ?", conversationId);
 };
 
 const idArg = string({ min: 3, max: 300, pattern: VIEW_INDEX_ID_PATTERN });
+const setKindArgs = object({ id: idArg, kind: literal("view", "app") });
 
 export const viewIndexDomain = {
   name: "viewIndex",
-  migrations: [VIEW_INDEX_MIGRATION],
+  migrations: [VIEW_INDEX_MIGRATION, VIEW_INDEX_KIND_MIGRATION],
   calls: {
     "viewIndex.record": {
       scope: "owner",
@@ -257,6 +291,11 @@ export const viewIndexDomain = {
       scope: "owner",
       parse: object({ id: idArg }),
       handler: remove,
+    },
+    "viewIndex.setKind": {
+      scope: "owner",
+      parse: setKindArgs,
+      handler: (ctx: OwnerContext, args: { id: string; kind: ViewKind }) => setViewKind(ctx.db, args.id, args.kind),
     },
   },
   views: {
@@ -274,6 +313,11 @@ export const viewIndexDomain = {
     "viewIndex.record": (ctx: OwnerContext, args: unknown) => recordViewVersion(ctx, recordArgs(args) as ViewIndexRecordArgs),
     // The cloud orchestrator's `view` tool showing a view by its slug (a task's, or one of its own).
     "viewIndex.get": (ctx: OwnerContext, args: unknown) => readIndexedView(ctx.db, object({ id: idArg })(args).id),
+    // The cloud orchestrator's `view` tool moving a view by its slug, at the user's request.
+    "viewIndex.setKind": (ctx: OwnerContext, args: unknown) => {
+      const parsed = setKindArgs(args);
+      return setViewKind(ctx.db, parsed.id, parsed.kind);
+    },
   },
   purge: (ctx) => {
     ctx.db.run("DELETE FROM view_index");

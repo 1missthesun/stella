@@ -10,6 +10,8 @@ export type CloudViewRequest = {
   source: string;
   data?: unknown;
   createdAt: number;
+  /** Where the task made it to be listed: Apps or Views (`ViewIndexRecordArgs.kind`). */
+  kind?: "view" | "app";
 };
 
 export type CloudViewResponse = { ok: true; posted: boolean } | { ok: false; error: string };

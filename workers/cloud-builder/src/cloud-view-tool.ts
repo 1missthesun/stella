@@ -4,7 +4,7 @@
 // (@stella/views/conversation). So the tool checks the source with the same compiler and lint the
 // devices use, keeps a copy in the user's Drive, and says honestly where it shows.
 import type { TSchema } from "@sinclair/typebox";
-import { viewIndexId, type IndexedViewSource } from "@stella/contracts/backend/view-index";
+import { isViewKind, viewIndexId, type IndexedViewSource } from "@stella/contracts/backend/view-index";
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import { compileView, lintView } from "@stella/views/compile";
 import { iconProblems } from "@stella/views/icons";
@@ -74,6 +74,9 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     let title = typeof args.title === "string" ? args.title.trim() : "";
     let source = typeof args.source === "string" ? args.source : "";
     const slugArg = typeof args.slug === "string" ? args.slug.trim() : "";
+    if (args.kind !== undefined && !isViewKind(args.kind)) return failure('kind is "app" or "view".');
+    const kind = isViewKind(args.kind) ? args.kind : undefined;
+    let moved = "";
     // A view that already exists (a task's, or an earlier one of Stella's) is shown by its slug alone.
     let shown: IndexedViewSource | null = null;
     if (!source.trim() && slugArg) {
@@ -87,6 +90,16 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
       title ||= shown.title;
       source = shown.source;
       args = { slug: wanted, title, source, ...(shown.data !== undefined ? { data: shown.data } : {}) };
+      // Showing it with a kind moves it there for the user.
+      if (kind) {
+        const list = kind === "app" ? "Apps" : "Views";
+        try {
+          await context.ownerInternal("viewIndex.setKind", { id: viewIndexId(context.conversationId, wanted), kind });
+          moved = ` It is in the user's ${list} now.`;
+        } catch {
+          moved = ` It couldn't be moved to ${list}.`;
+        }
+      }
     }
     if (!title) return failure("title is required.");
     if (!source.trim()) return failure("source is required.");
@@ -155,6 +168,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
           source,
           ...(hasData ? { data: args.data } : {}),
           createdAt,
+          ...(kind ? { kind } : {}),
         });
       } catch {
         // The version still reaches the devices through this call; only the Apps list misses it.
@@ -164,7 +178,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     const text =
       problems.length > 0
         ? `View "${title}" has problems, so the user's devices keep showing its last good version (or an error, if it never ran). Fix them and call view again with the same slug and the whole file:\n${problems.join("\n")}`
-        : `View "${title}" compiled cleanly and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where} Nothing renders in the cloud, so there is no on-screen check here; a runtime error shows on the card. To change it, call view again with slug "${slug}" and the whole new file: open copies swap to it and keep their state.`;
+        : `View "${title}" compiled cleanly and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where} Nothing renders in the cloud, so there is no on-screen check here; a runtime error shows on the card. To change it, call view again with slug "${slug}" and the whole new file: open copies swap to it and keep their state.${moved}`;
     return {
       content: [{ type: "text", text }],
       details: {

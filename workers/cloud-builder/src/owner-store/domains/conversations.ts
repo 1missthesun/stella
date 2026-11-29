@@ -27,7 +27,7 @@ import {
   VIEW_CARD_TYPE,
   viewCardGroup,
 } from "@stella/contracts/view-card";
-import { empty, json, number, object, optional, string } from "../args.js";
+import { empty, json, literal, number, object, optional, string } from "../args.js";
 import { assertOwnViewPath, boundedViewTime, recordViewVersion } from "./view-index.js";
 import { RpcError } from "../errors.js";
 import {
@@ -479,6 +479,7 @@ const publishViewArgs = object({
   data: optional(json({ maxBytes: VIEW_CARD_MAX_DATA_BYTES })),
   createdAt: number({ min: 0 }),
   restoredFrom: optional(number({ min: 0 })),
+  kind: optional(literal("view", "app")),
 });
 
 /** Puts a task's view (or the user's restore of one) into the user's chat as a view card, so every device shows it. */
@@ -489,9 +490,10 @@ const publishView = async (ctx: OwnerContext, args: PublishViewArgs): Promise<{ 
   assertOwnViewPath(ctx.db, args.conversationId, args.slug, args.filePath);
   // The card's times order the view's versions on every device: bounded by the server's clock.
   const createdAt = boundedViewTime(args.createdAt, ctx.now);
+  const { kind, ...cardArgs } = args;
   const card = parseViewCard({
     type: VIEW_CARD_TYPE,
-    ...args,
+    ...cardArgs,
     createdAt,
     ...(args.restoredFrom !== undefined ? { restoredFrom: Math.min(args.restoredFrom, createdAt) } : {}),
   });
@@ -508,6 +510,7 @@ const publishView = async (ctx: OwnerContext, args: PublishViewArgs): Promise<{ 
       source: card.source,
       ...(card.data !== undefined ? { data: card.data } : {}),
       createdAt: card.createdAt,
+      ...(kind !== undefined ? { kind } : {}),
     });
   } catch (error) {
     console.error(JSON.stringify({

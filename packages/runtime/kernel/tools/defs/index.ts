@@ -12,7 +12,7 @@ import { editTool } from "./edit.js";
 import { createExecCommandTool } from "./exec-command.js";
 import { grepTool } from "./grep.js";
 import { createHtmlTool } from "./html.js";
-import { cloudSessionViewIndexer, cloudSessionViewLookup, cloudSessionViewPublisher, createViewTool, hostRendersViews } from "./view.js";
+import { cloudSessionViewIndexer, cloudSessionViewKindSetter, cloudSessionViewLookup, cloudSessionViewPublisher, createViewTool, hostRendersViews } from "./view.js";
 import { createDriveTool } from "./drive.js";
 import { createDriveTransferTools } from "./drive-transfer.js";
 import { createImageGenTool } from "./image-gen.js";
@@ -128,7 +128,11 @@ export const buildBuiltinTools = (
         rendersHere: hostRendersViews(),
         ...(publish ? { publish } : {}),
         ...(options.getCloudBackendAuth
-          ? { index: cloudSessionViewIndexer(options.getCloudBackendAuth), lookup: cloudSessionViewLookup(options.getCloudBackendAuth) }
+          ? {
+              index: cloudSessionViewIndexer(options.getCloudBackendAuth),
+              lookup: cloudSessionViewLookup(options.getCloudBackendAuth),
+              setKind: cloudSessionViewKindSetter(options.getCloudBackendAuth),
+            }
           : {}),
       }),
     );

@@ -4,7 +4,7 @@ import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { BackendClient } from "@stella/contracts/backend/client";
 import { compileView, lintView } from "@stella/views/compile";
 import { awaitViewStatus, liveViewHost, readViewRestoreMark, readViewStatus, tellViewRestore, viewDataPath, viewFilePathFor, viewSourceHash } from "@stella/views/files";
-import { viewIndexId, type IndexedViewSource } from "@stella/contracts/backend/view-index";
+import { isViewKind, viewIndexId, type IndexedViewSource, type ViewKind } from "@stella/contracts/backend/view-index";
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import type { ToolContext, ToolDefinition } from "../types.js";
 import { htmlCanvasSlug } from "./html-def.js";
@@ -18,6 +18,8 @@ export type PublishedView = {
   source: string;
   data?: unknown;
   createdAt: number;
+  /** Apps or Views, when the caller gave one (`ViewIndexRecordArgs.kind`). */
+  kind?: ViewKind;
 };
 
 /** Saves a version of a task's view in the user's conversation (out of sight: Stella shows it if she chooses); resolves to an error message when it couldn't. */
@@ -25,6 +27,9 @@ export type ViewPublisher = (view: PublishedView, context: ToolContext) => Promi
 
 /** Records a version of one of Stella's own views in the account's view index (the Apps list). */
 export type ViewIndexer = (view: PublishedView, context: ToolContext) => Promise<void>;
+
+/** Moves a view between Apps and Views in the account's view index, at the user's request. */
+export type ViewKindSetter = (conversationId: string, slug: string, kind: ViewKind) => Promise<void>;
 
 /** The newest version of a view in the account's view index (wherever it was made), or null. */
 export type ViewLookup = (conversationId: string, slug: string) => Promise<IndexedViewSource | null>;
@@ -39,6 +44,8 @@ export type ViewToolOptions = {
   index?: ViewIndexer;
   /** Where Stella finds a view made elsewhere (a task on another computer or in the cloud) to show it. */
   lookup?: ViewLookup;
+  /** How Stella moves a view she shows by its slug to Apps or Views. */
+  setKind?: ViewKindSetter;
   /** How long to wait for an open view to run the new source. */
   statusWaitMs?: number;
 };
@@ -61,14 +68,13 @@ export const cloudSessionViewPublisher =
   async (view, context) => {
     const auth = getCloudBackendAuth();
     if (!auth) return { error: "this computer isn't signed in to Stella Cloud" };
-    if (!context.conversationId || !context.agentId) return { error: "this task has no chat to show it in" };
+    const { conversationId, agentId } = context;
+    if (!conversationId || !agentId) return { error: "this task has no chat to show it in" };
     const client = new BackendClient({ baseUrl: auth.baseUrl, getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken });
+    const publish = (version: PublishedView) =>
+      client.call("conversations.publishView", { conversationId, agentId, ...version });
     try {
-      return await client.call("conversations.publishView", {
-        conversationId: context.conversationId,
-        agentId: context.agentId,
-        ...view,
-      });
+      return await withoutKindOnOldServers(view, publish);
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) };
     } finally {
@@ -103,20 +109,49 @@ export const cloudSessionViewIndexer =
   (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewIndexer =>
   async (view, context) => {
     const auth = getCloudBackendAuth();
-    if (!auth || !context.conversationId) return;
+    const { conversationId } = context;
+    if (!auth || !conversationId) return;
     const client = new BackendClient({
       baseUrl: auth.baseUrl,
       getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken,
       fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(INDEX_TIMEOUT_MS) }),
     });
     try {
-      await client.call("viewIndex.record", { conversationId: context.conversationId, ...view });
+      await withoutKindOnOldServers(view, (version) => client.call("viewIndex.record", { conversationId, ...version }));
     } finally {
       client.dispose();
     }
   };
 
 const INDEX_TIMEOUT_MS = 15_000;
+
+/** Stella moves a view she shows by its slug through the user's Stella Cloud session. */
+export const cloudSessionViewKindSetter =
+  (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewKindSetter =>
+  async (conversationId, slug, kind) => {
+    const auth = getCloudBackendAuth();
+    if (!auth) throw new Error("this computer isn't signed in to Stella Cloud");
+    const client = new BackendClient({ baseUrl: auth.baseUrl, getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken });
+    try {
+      await client.call("viewIndex.setKind", { id: viewIndexId(conversationId, slug), kind });
+    } finally {
+      client.dispose();
+    }
+  };
+
+/**
+ * A server from before kinds refuses a version that names one: the version still lands there,
+ * without it, in the one list that server has.
+ */
+async function withoutKindOnOldServers<T>(view: PublishedView, send: (view: PublishedView) => Promise<T>): Promise<T> {
+  try {
+    return await send(view);
+  } catch (error) {
+    if (view.kind === undefined || !/\bkind is not allowed\b/u.test(error instanceof Error ? error.message : String(error))) throw error;
+    const { kind: _kind, ...rest } = view;
+    return await send(rest);
+  }
+}
 
 /** Views made on another computer or in the cloud, from the account's view index through the user's Stella Cloud session. */
 export const cloudSessionViewLookup =
@@ -180,8 +215,11 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       let title = typeof args.title === "string" ? args.title.trim() : "";
       let source = typeof args.source === "string" ? args.source : "";
       const slugArg = typeof args.slug === "string" ? args.slug.trim() : "";
+      if (args.kind !== undefined && !isViewKind(args.kind)) return { error: 'kind is "app" or "view".' };
+      const kind = isViewKind(args.kind) ? args.kind : undefined;
       // Stella shows a view that already exists (a task's, or one of her own) by its slug alone.
       let shown: FoundView | null = null;
+      let moved = "";
       if (!source.trim()) {
         if (task || !slugArg) return { error: "source is required." };
         const slug = htmlCanvasSlug(slugArg, title || slugArg);
@@ -193,6 +231,13 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         title ||= shown.title || slug;
         source = shown.source;
         args = { slug, title, source, ...(shown.data !== undefined ? { data: shown.data } : {}) };
+        // Showing it with a kind moves it there for the user.
+        if (kind && options.setKind && context.conversationId) {
+          moved = await options
+            .setKind(context.conversationId, slug, kind)
+            .then(() => ` It is in the user's ${kind === "app" ? "Apps" : "Views"} now.`)
+            .catch((error: unknown) => ` It couldn't be moved to ${kind === "app" ? "Apps" : "Views"} (${error instanceof Error ? error.message : String(error)}).`);
+        }
       }
       if (!title) return { error: "title is required." };
       if (!source.trim()) return { error: "source is required." };
@@ -238,11 +283,11 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       // view card that no chat shows by itself: Stella shows it, by its slug, when she chooses.
       const published =
         task && options.publish && problems.length === 0
-          ? await options.publish({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt }, context)
+          ? await options.publish({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt, ...(kind ? { kind } : {}) }, context)
           : null;
       // Stella's own good versions go to the Apps list in the background: the chat doesn't wait on it.
       if (!task && !shown && options.index && problems.length === 0) {
-        void options.index({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt }, context).catch((error: unknown) => {
+        void options.index({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt, ...(kind ? { kind } : {}) }, context).catch((error: unknown) => {
           console.error(`[views] couldn't add "${title}" to Apps: ${error instanceof Error ? error.message : String(error)}`);
         });
       }
@@ -251,14 +296,14 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         !task || problems.length > 0
           ? ""
           : published && "posted" in published && published.posted
-            ? " It is in the user's Apps on every device but not in their chat."
+            ? " It is kept for the user on every device but isn't in their chat."
             : published && "error" in published
               ? ` It couldn't reach the user's other devices (${published.error}).`
               : " It isn't in the user's chat.";
       const link = task && problems.length === 0 ? ` Name it in your report by its slug "${slug}"; Stella shows it in the chat when it helps.` : "";
       const ms = Math.round(run?.renderMs ?? 0);
       const result =
-        problems.length > 0
+        (problems.length > 0
           ? `View "${title}" saved at ${where}, but it has problems; fix them in the file (the open view keeps its last good version until then):\n${problems.join("\n")}`
           : notRendered
             ? `View "${title}" saved at ${where}, but it hasn't rendered: ${notRendered}.${chat}${link}`
@@ -270,7 +315,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
                 : `View "${title}" is on screen (rendered in ${ms} ms); saved at ${where}.${chat}${link}`
               : options.rendersHere
                 ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`
-                : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`;
+                : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`) + moved;
       // Other devices (the phone, the web chat) run the newest version of each slug from this
       // call's arguments, which sync as written; tool results are redacted on the way to the cloud.
       return {

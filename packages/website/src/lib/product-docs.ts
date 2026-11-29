@@ -165,7 +165,7 @@ const APPS_FILES_MEDIA = (): string => `## Documents
 
 ## Views
 - For reports, plans, dashboards, trackers, small tools and games, Stella builds a view: a native mini-app she draws herself, not a web page. It shows live in the chat on the computer, the web and the phone, and changes within moments as she edits it.
-- Every view stays in Apps on all your devices, and what you enter in it stays in sync between them. Undo a change or go back to an earlier version, and share a view as a link.
+- Every view is kept on all your devices: tools you come back to in Apps, reports and other one-off views in Views. Move one between the two with Add to Apps or Remove from Apps. What you enter in a view stays in sync between your devices. Undo a change or go back to an earlier version, and share a view as a link.
 - Canvases, the web pages Stella made before views, still open in the viewer, and their buttons still send your choice to the chat.
 
 ## Apps

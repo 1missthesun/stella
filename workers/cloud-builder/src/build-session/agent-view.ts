@@ -26,6 +26,7 @@ export const serveAgentViewRequest = async (
       source: body.source,
       ...(body.data !== undefined ? { data: body.data } : {}),
       createdAt: body.createdAt,
+      ...(body.kind !== undefined ? { kind: body.kind } : {}),
     },
     ownerGeneration: turn.ownerGeneration,
   })) as RpcResponse<{ posted: boolean }>;

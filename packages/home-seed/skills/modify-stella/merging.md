@@ -4,7 +4,7 @@ These follow the draft lifecycle in `SKILL.md` (start, check, finish), with the 
 
 ## Rebase, merge, or undo for the user
 
-Stella does the mechanical version of these itself. When the user presses one of these buttons it classifies the work first: a fast-forward applies, and so does a three-way merge with no conflict whose result still builds Electron main and preload. You are sent one of these **only when there is a judgement to make** — real conflicting files, or a clean merge whose result does not build.
+Stella does the mechanical version of these itself. When the user presses one of these buttons it classifies the work first: a fast-forward applies, and so does a three-way merge with no conflict whose result still builds (the Rune host, or Electron's main and preload). You are sent one of these **only when there is a judgement to make** — real conflicting files, or a clean merge whose result does not build.
 
 When that happens you get a brief, not a chat message. It already names the shas, the merge base, the conflicting files or the build output, and the draft to use. The user pressed a button; they did not type a request, so do not answer as though they asked you a question, and **never tell them something conflicted** — all they are told is that Stella is working on it.
 
@@ -24,5 +24,5 @@ When that happens you get a brief, not a chat message — it already names the u
 
 1. Use the draft name from the brief, `update-<sha12>` (the first 12 characters of `git -C "$STELLA_APP_DIR" rev-parse refs/remotes/stella-upstream/main`), and start it as usual.
 2. In the draft, `git merge refs/remotes/stella-upstream/main`. Resolve every conflict keeping the user's changes: take the new version's code, then carry the user's changes over onto it so both work.
-3. `bun "$STELLA_APP_DIR/packages/desktop/scripts/draft-deps.ts" .` (it links the packages for the merged dependencies, installing them once if they are new), then run all three typechecks (renderer, runtime, main/preload) and check the UI in a preview, as in "Check it", even if no conflict touched the UI.
+3. `bun "$STELLA_APP_DIR/packages/desktop/scripts/draft-deps.ts" .` (it links the packages for the merged dependencies, installing them once if they are new), then run every typecheck under "Start a draft" (on Electron, its own list under "Electron") and check the UI in a preview, as in "Check it", even if no conflict touched the UI.
 4. Finish as usual, but keep the merge commit: commit the merge resolution (`git commit --no-edit` after `git add`), and do not squash or rebase it.

@@ -21,7 +21,8 @@ that we publish, plus a private fork per user.
 - A change the user asks for is made by an agent in a draft (a git worktree
   under the drafts dir), checked in a preview window inside the running app,
   and applied when the user clicks Update. A finished draft that changes only
-  `packages/desktop-ui/src` is added without the click, once the user's hands
+  the interface (`packages/desktop-rune/ui`, and the `packages/desktop-ui/src`
+  it shares; on Electron only the latter) is added without the click, once the user's hands
   are off the app. Applying fast-forwards the checkout and pushes it to the
   user's fork; Undo reverts. The agent workflow is the seeded skill
   `packages/home-seed/skills/modify-stella/SKILL.md`.

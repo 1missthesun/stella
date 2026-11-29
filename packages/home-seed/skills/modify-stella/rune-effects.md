@@ -1,28 +1,8 @@
-# Changing Stella's interface on Rune
+# Rune effects: glass, metal, light
 
-Read this with the modify-stella skill when Stella runs on Rune (`STELLA_LAUNCHER_ENGINE=rune`).
-Paths are in `packages/desktop-rune/`. A native engine draws every window, and `ui/` is the whole
-interface. Change the look there, not in `packages/desktop-ui/src`: Rune imports desktop-ui's
-stores, hooks and i18n, but none of its components or CSS. A finished draft that only touches
-`ui/` is added by Stella and swaps into the running window in under a second, with no restart and
-no engine build.
+Read this only when the user asks for glass, metal, a material, a glow or a lit look; ordinary colours and gradients stay `fill` and `gradient`. Paths are in `packages/desktop-rune/`; every key, fill and preset is in `host/ELEMENTS.md`, "Effects: fx, light, lit".
 
-- Elements are the engine's (`col`, `row`, `box`, `text`, `input`, ...), not HTML or CSS. Props
-  are in `host/ELEMENTS.md`, types in `host/rune-jsx/props.ts`; colours and sizes come from
-  `useTokens()` in `ui/theme`. The chat composer is `ui/chat/Composer.tsx`.
-- Typecheck from the draft root: `bun packages/desktop-rune/scripts/typecheck.ts`.
-- Check in the skill's preview: `stella-preview://<name>` runs the draft's `ui/` in an off-screen
-  engine window of its own and shows it in the tab (a new one, or `goto` in one you have open),
-  which you click, type into and screenshot as usual. Edits under `ui/` rebuild it by themselves (`tab.reload()` does too); a broken one shows
-  its error over the last good frame. The window takes the tab's size. Computer use never drives
-  Stella's own window, so look through the preview.
-
-## Effects: glass, metal, light
-
-GPU effects are props on a `col`, `row` or `box`, painted in its shape (`radius`). Use them when
-the user asks for glass, metal, a material, a glow or a lit look; ordinary colours and gradients
-stay `fill` and `gradient`. Every key, fill and preset: `host/ELEMENTS.md`, "Effects: fx, light,
-lit".
+GPU effects are props on a `col`, `row` or `box`, painted in its shape (`radius`).
 
 - Liquid Glass refracts whatever is behind the element. Give it no `fill` or `gradient` of its own
   (the lens is the surface; `tint` + `veil` colour it), and no `clip` (it cuts the glass's shadow).

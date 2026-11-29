@@ -63,12 +63,79 @@ const localPackageFiles = (root: string): string[] => {
   }
 };
 
+const readManifest = (file: string) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")) as {
+      name?: string;
+      overrides?: Record<string, unknown>;
+      dependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+    };
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Workspace packages that installed packages resolve into: the root overrides
+ * that point at a workspace (the provider SDK stand-ins pi-ai imports), and the
+ * workspace packages those depend on. A package set's `.bun` entries link to
+ * them inside the set, and Bun resolves an import from an installed package by
+ * its real path, so the set needs their source, not only their manifests.
+ */
+const sharedWorkspaceDirs = (root: string): string[] => {
+  const byName = new Map<string, string>();
+  for (const dir of workspaceDirs(root)) {
+    const name = readManifest(path.join(root, dir, "package.json"))?.name;
+    if (name) byName.set(name, dir);
+  }
+  const overrides = readManifest(path.join(root, "package.json"))?.overrides ?? {};
+  const pending = Object.entries(overrides)
+    .filter(([, spec]) => typeof spec === "string" && spec.startsWith("workspace:"))
+    .map(([name]) => name);
+  const dirs = new Set<string>();
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    const dir = byName.get(name);
+    if (!dir || dirs.has(dir)) continue;
+    dirs.add(dir);
+    const manifest = readManifest(path.join(root, dir, "package.json"));
+    for (const deps of [manifest?.dependencies, manifest?.optionalDependencies, manifest?.peerDependencies]) {
+      for (const [dep, spec] of Object.entries(deps ?? {})) if (spec.startsWith("workspace:")) pending.push(dep);
+    }
+  }
+  return [...dirs].sort();
+};
+
+const sourceFiles = (root: string, dir: string): string[] => {
+  const files: string[] = [];
+  const walk = (relative: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(path.join(root, relative), { withFileTypes: true, encoding: "utf8" });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === "node_modules") continue;
+      const child = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) walk(child);
+      else if (entry.isFile()) files.push(child);
+    }
+  };
+  walk(dir);
+  return files.sort();
+};
+
 const manifestFiles = (root: string) => [
-  "bun.lock",
-  "package.json",
-  ...workspaceDirs(root).map((dir) => `${dir}/package.json`),
-  ...patchFiles(root),
-  ...localPackageFiles(root),
+  ...new Set([
+    "bun.lock",
+    "package.json",
+    ...workspaceDirs(root).map((dir) => `${dir}/package.json`),
+    ...patchFiles(root),
+    ...localPackageFiles(root),
+    ...sharedWorkspaceDirs(root).flatMap((dir) => sourceFiles(root, dir)),
+  ]),
 ];
 
 export const dependencyFingerprint = (root: string): string => {

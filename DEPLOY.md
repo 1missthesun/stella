@@ -693,7 +693,13 @@ after the app-source publish; stella.sh after the website deploy.
    (`app-<platform>.json`), and `assemble` writes `<commit>/app-bundle.json`
    and moves `app-bundles/<namespace>/app-bundle.json` (60 s) to it. A
    manifest left on an older commit still installs: the app then offers the
-   newer version as an update. Local check: `build --source file://<bare
+   newer version as an update. `assemble` also publishes the commit's git
+   history as one pack (`<commit>/history-<sha256>.pack`, `history.json`
+   beside it; built once per commit, `--force-history` rebuilds it) and
+   lists it as the manifest's `history`: launchers from 140 index it instead
+   of fetching the history from Artifacts, which serves a fresh fetch at
+   ~1.5 MB/s (~50 s of a ~52 s hydration). Without it they fetch as before.
+   Local check: `build --source file://<bare
    repo of a published tree> --out <dir> --base-url <server>`, `assemble`
    with the same flags, then a launcher with
    `STELLA_LAUNCHER_BUNDLE_MANIFEST=<server>/app-bundle.json` (a first

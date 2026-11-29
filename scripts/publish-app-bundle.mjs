@@ -6,7 +6,7 @@
 //
 //   node scripts/publish-app-bundle.mjs build --namespace <ns> [--commit <sha>] [--out <dir>] [--upload] [--force]
 //   node scripts/publish-app-bundle.mjs upload --namespace <ns> --dir <dir>
-//   node scripts/publish-app-bundle.mjs assemble --namespace <ns> [--commit <sha>] [--out <dir>] [--force]
+//   node scripts/publish-app-bundle.mjs assemble --namespace <ns> [--commit <sha>] [--out <dir>] [--force] [--force-history]
 //
 // build: fetches the namespace's upstream (the backend's bootstrap, as a launcher does) at its
 // tip or --commit and builds this platform's bundle into <out>/<commit>/: the archive, named by
@@ -14,7 +14,11 @@
 // upload: puts a build's <dir> in R2, archives before entries (a CI publish job).
 // assemble: gathers the published entries of <commit> (default: the upstream tip) into
 // <commit>/app-bundle.json and the namespace's app-bundle.json, the manifest the backend's
-// APP_BUNDLE_MANIFEST_URL names. A platform without an entry keeps the clone install.
+// APP_BUNDLE_MANIFEST_URL names. A platform without an entry keeps the clone install. It also
+// publishes <commit>'s whole history as one git pack (history-<sha256>.pack, the manifest's
+// `history`), which hydration indexes instead of fetching it from the upstream: Artifacts serves
+// a fresh fetch at ~1.5 MB/s with barely any deltas (96 MB, ~50 s), the repacked history is
+// ~37 MB from the CDN. Built once per commit (<commit>/history.json), reused after that.
 //
 // R2 keys: app-bundles/<ns>/<commit>/… (immutable) and app-bundles/<ns>/app-bundle.json (moves).
 // Uploads use `aws s3` when R2_ENDPOINT and R2_BUCKET are set (CI), else `wrangler r2`.
@@ -99,6 +103,52 @@ const upstreamTip = async () => {
   const tip = line.split(/\s+/)[0];
   if (!/^[0-9a-f]{40}$/.test(tip)) fail(`The upstream of ${namespace} has no main branch.`);
   return tip;
+};
+
+/**
+ * `commit`'s whole history as one pack, deltas computed afresh (Artifacts' own pack barely has
+ * any), in <outDir>/<commit>/: history-<sha256>.pack and history.json, the manifest's entry.
+ */
+const buildHistory = async (commit, outDir) => {
+  const { remote, env } = await upstreamAccess();
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-history-"));
+  try {
+    const gitDir = path.join(work, "repo.git");
+    const git = (gitArgs, options = {}) => run("git", ["--git-dir", gitDir, ...gitArgs], { env, ...options });
+    git(["init", "-q", "--bare"]);
+    const started = Date.now();
+    git(["-c", "protocol.version=2", "fetch", "-q", "--no-tags", remote, commit]);
+    if (git(["rev-parse", "FETCH_HEAD^{commit}"]) !== commit) fail(`Fetched something other than ${commit}.`);
+    const staged = path.join(work, "history.pack");
+    const fd = fs.openSync(staged, "w");
+    try {
+      const packed = spawnSync(
+        "git",
+        ["--git-dir", gitDir, "pack-objects", "--revs", "--stdout", "--no-reuse-delta", "--window=250", "--depth=50", "-q"],
+        { env, input: `${commit}\n`, stdio: ["pipe", fd, "pipe"], maxBuffer: 1 << 26 },
+      );
+      if (packed.status !== 0) fail(`git pack-objects exited ${packed.status}: ${String(packed.stderr ?? "").slice(-600)}`);
+    } finally {
+      fs.closeSync(fd);
+    }
+    // The pack must give a repository holding the commit and everything it reaches.
+    const check = path.join(work, "check.git");
+    run("git", ["init", "-q", "--bare", check]);
+    run("git", ["--git-dir", check, "index-pack", "--stdin"], { input: fs.readFileSync(staged), stdio: ["pipe", "ignore", "pipe"] });
+    run("git", ["--git-dir", check, "update-ref", "refs/heads/main", commit]);
+    run("git", ["--git-dir", check, "fsck", "--connectivity-only", "--no-dangling", "--no-progress"]);
+    const sha256 = sha256File(staged);
+    const bytes = fs.statSync(staged).size;
+    const file = `history-${sha256.slice(0, 16)}.pack`;
+    fs.mkdirSync(path.join(outDir, commit), { recursive: true });
+    fs.copyFileSync(staged, path.join(outDir, commit, file));
+    const entry = { file, url: `${baseUrl}/${commit}/${file}`, sha256, bytes };
+    fs.writeFileSync(path.join(outDir, commit, "history.json"), `${JSON.stringify(entry, null, 2)}\n`);
+    log(`history of ${commit.slice(0, 12)}: ${(bytes / 1e6).toFixed(1)} MB pack in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    return entry;
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 };
 
 /** The published files of `commit` (the tip when null) in `dir`, without .git. */
@@ -230,10 +280,27 @@ if (mode === "assemble") {
   const found = Object.keys(platforms);
   if (!found.length) fail(`No platform is published for ${commit.slice(0, 12)}.`);
   const missing = PLATFORMS.filter((key) => !platforms[key]);
-  const manifest = { format: 1, commit, platforms };
-  const text = `${JSON.stringify(manifest, null, 2)}\n`;
   const target = local ?? fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-manifest-"));
   fs.mkdirSync(path.join(target, commit), { recursive: true });
+  // Launchers that predate `history` ignore it and fetch the history from the upstream.
+  let history = has("force-history")
+    ? null
+    : local
+      ? fs.existsSync(path.join(local, commit, "history.json")) ? readJson(path.join(local, commit, "history.json")) : null
+      : await getJson(`${baseUrl}/${commit}/history.json`);
+  if (history && !local) {
+    const head = await fetch(history.url, { method: "HEAD", signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (!head?.ok || Number(head.headers.get("content-length")) !== history.bytes) history = null;
+  }
+  if (!history) {
+    history = await buildHistory(commit, target);
+    if (!local) {
+      r2Put(`${prefix}/${commit}/${history.file}`, path.join(target, commit, history.file), "application/x-git-packed-objects", IMMUTABLE);
+      r2Put(`${prefix}/${commit}/history.json`, path.join(target, commit, "history.json"), "application/json", "no-cache");
+    }
+  }
+  const manifest = { format: 1, commit, history, platforms };
+  const text = `${JSON.stringify(manifest, null, 2)}\n`;
   fs.writeFileSync(path.join(target, commit, "app-bundle.json"), text);
   fs.writeFileSync(path.join(target, "app-bundle.json"), text);
   if (!local) {

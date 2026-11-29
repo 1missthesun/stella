@@ -2600,6 +2600,29 @@ static void install_desktop_entry(void) {
     free(installed);
 }
 
+/* The cache says which bun.lock node_modules was installed for. It goes,
+ * durably, before anything changes node_modules or when the lock moves. */
+static void forget_deps(void) {
+    pthread_mutex_lock(&state_lock);
+    free(S.bun_lock_hash);
+    S.bun_lock_hash = NULL;
+    free(S.prepared_head);
+    S.prepared_head = NULL;
+    pthread_mutex_unlock(&state_lock);
+    state_save();
+}
+
+static void forget_deps_if_lock_moved(void) {
+    char *lock = xasprintf("%s/bun.lock", P.app);
+    char *actual = sha256_file(lock);
+    free(lock);
+    if (S.bun_lock_hash && (!actual || strcmp(actual, S.bun_lock_hash) != 0)) {
+        LOG("prepare: bun.lock moved, so the installed dependencies no longer count");
+        forget_deps();
+    }
+    free(actual);
+}
+
 /* Returns Electron's binary. With rune set (the Rune engine starts instead)
  * Electron is neither fetched nor needed, and this returns "". */
 /* `quiet` is hydration's run (a thread, Stella already open from its app
@@ -2637,6 +2660,7 @@ static char *prepare_with(int rune, int quiet) {
         /* Stella is already up: what install-deps holds back for its start
          * (Claude Code and Antigravity) can go now. */
         if (quiet) env_set(&env, "STELLA_APP_HYDRATION", P.hydration_file);
+        forget_deps();
         if (run_cmd(argv, P.app, env.items, P.install_log, 30 * 60, &r) != 0) {
             sl_free(&env);
             free(install_deps);
@@ -2985,6 +3009,7 @@ static void handle_sign(Electron *e, const mj_value *msg) {
     head = sign_head(commit);
     if (head) {
         char *q = mj_quote(head);
+        forget_deps_if_lock_moved();
         line = xasprintf("{\"op\":\"sign-result\",\"id\":%s,\"ok\":true,\"commit\":%s}\n", id_text, q);
         free(q);
         free(head);
@@ -3294,6 +3319,7 @@ static int return_to_known_good(void) {
         free(commit);
     }
     free(head); free(known_tree); free(head_tree);
+    forget_deps();
     signed_head = sign_head(NULL);
     if (!signed_head) return -1;
     free(signed_head);

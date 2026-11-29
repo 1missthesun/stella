@@ -934,6 +934,7 @@ final class Launcher {
         do {
             guard let git, let signer else { throw LauncherError("git is not set up yet.") }
             let head = try signer.signHead(git: git, app: paths.app, expected: message["commit"] as? String)
+            state.forgetDepsIfLockMoved(paths)
             process.send(["op": "sign-result", "id": id, "ok": true, "commit": head])
         } catch {
             log("signing: refused: \(error)")
@@ -1109,6 +1110,7 @@ final class Launcher {
             try git.run(["merge", "--ff-only", commit], cwd: app)
             log("recovery: returned to known-good tree \(knownTree.prefix(12)) as \(commit.prefix(12))")
         }
+        state.forgetDeps(paths)
         try signer.signHead(git: git, app: app, expected: nil)
     }
 

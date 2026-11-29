@@ -424,4 +424,20 @@ final class StateStore {
         change(&state)
         state.save(paths)
     }
+
+    /// The cache says which bun.lock node_modules was installed for. It goes,
+    /// durably, before anything changes node_modules or when the lock moves.
+    func forgetDeps(_ paths: LauncherPaths) {
+        update(paths) {
+            $0.bunLockHash = nil
+            $0.preparedHead = nil
+        }
+    }
+
+    func forgetDepsIfLockMoved(_ paths: LauncherPaths) {
+        guard let known = current.bunLockHash else { return }
+        if (try? sha256File(paths.app.appendingPathComponent("bun.lock"))) == known { return }
+        log("prepare: bun.lock moved, so the installed dependencies no longer count")
+        forgetDeps(paths)
+    }
 }

@@ -3232,6 +3232,28 @@ static string signHead(const string &expected) {
     return head;
 }
 
+// The cache says which bun.lock node_modules was installed for. It goes,
+// durably, before anything changes node_modules or when the lock moves.
+static void forgetDeps() {
+    std::lock_guard<std::recursive_mutex> lock(gStateLock);
+    S.bunLockHash.clear();
+    S.preparedHead.clear();
+    S.save();
+}
+
+static void forgetDepsIfLockMoved() {
+    std::lock_guard<std::recursive_mutex> lock(gStateLock);
+    if (S.bunLockHash.empty()) return;
+    string actual;
+    try {
+        actual = sha256File(P.app() + L"\\bun.lock");
+    } catch (const LauncherError &) {
+    }
+    if (actual == S.bunLockHash) return;
+    LOG("prepare: bun.lock moved, so the installed dependencies no longer count");
+    forgetDeps();
+}
+
 // Electron keeps its own name: it decides app.isPackaged from the executable's
 // name, and launcher runs are source runs.
 // With rune (the Rune engine starts instead) Electron is neither fetched nor
@@ -3270,6 +3292,7 @@ static wstring prepare(bool rune, bool quiet = false) {
         if (quiet) env[L"STELLA_APP_HYDRATION"] = P.hydrationFile();
         vector<wstring> argv = seeded ? vector<wstring>{gBunBin, installDeps}
                                       : vector<wstring>{gBunBin, L"install", L"--frozen-lockfile"};
+        forgetDeps();
         CmdResult r = runCmd(argv, app, env, P.installLog(), 30 * 60, L"", seeded);
         if (r.timedOut) fail("bun install timed out after 30 minutes:\n" + lastLines(r.err, 20));
         if (r.code != 0) fail(format("bun install failed (exit %lu):\n", r.code) + lastLines(r.err, 20));
@@ -3686,6 +3709,7 @@ static void handleSign(const mj_value *message, ElectronProcess &process) {
     const char *commit = mj_get_string(message, "commit");
     try {
         string head = signHead(commit ? commit : "");
+        forgetDepsIfLockMoved();
         char *q = mj_quote(head.c_str());
         process.send(format("{\"op\":\"sign-result\",\"id\":%s,\"ok\":true,\"commit\":%s}", idText.c_str(), q));
         free(q);
@@ -3899,6 +3923,7 @@ static void returnToKnownGood() {
         gGit->run({"merge", "--ff-only", commit}, app);
         LOG("recovery: returned to known-good tree %s as %s", short12(knownTree).c_str(), short12(commit).c_str());
     }
+    forgetDeps();
     signHead("");
 }
 

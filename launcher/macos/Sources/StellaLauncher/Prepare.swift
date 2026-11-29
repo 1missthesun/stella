@@ -38,6 +38,7 @@ enum Prepare {
             // Stella is already up: what install-deps holds back for its start
             // (Claude Code and Antigravity) can go now.
             if let hydration { installEnv["STELLA_APP_HYDRATION"] = hydration.path }
+            state.forgetDeps(paths)
             let result = try Shell.run(runtimes.bunBin.path,
                                        seeded ? [installDeps.path] : ["install", "--frozen-lockfile"],
                                        cwd: app, env: installEnv, outputFile: paths.installLog,

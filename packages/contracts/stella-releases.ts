@@ -57,6 +57,23 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-29",
+    title: "Even less memory, and chats in the cloud work again",
+    summary: "Stella uses about a quarter less memory in the background, and chats that run in the cloud answer again.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Chats that run in the cloud answer again; for a few hours they stopped before replying.",
+      "Stella's background work uses about a quarter less memory, and Stella gives memory back when it's idle.",
+    ],
+    more: [
+      "Stopping a cloud chat no longer cancels a newer message you sent right after.",
+      "A finished task that wakes up and starts something new waits for it again instead of stopping early.",
+      "When two of your computers get the same update, the second no longer waits on a merge the first gave up on.",
+      "Opening many image previews at once no longer slows Stella down.",
+      "Claude Code tasks no longer stall after Stella started to quit and then stayed open.",
+    ],
+  },
+  {
+    date: "2026-11-29",
     title: "Lighter on your computer",
     summary: "Views you've scrolled past stop drawing, scrolling a chat takes about half the work, and image previews use less memory.",
     tags: ["Polish", "Fixes"],

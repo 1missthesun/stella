@@ -10,7 +10,7 @@ const BUTTON = 32;
  * The phone's icons drawn as large as packages/mobile's SF Symbols in the same 32 pt buttons
  * (plus 17 semibold, mic 20, arrow-up 15); the desktop keeps desktop-ui's 16.
  */
-const phoneIcons = () => (onPhone() ? { plus: 21, mic: 20, send: 18, stroke: 2, plusStroke: 2.3, sendStroke: 2.6 } : { plus: 16, mic: 16, send: 16, stroke: 1.75, plusStroke: 1.75, sendStroke: 1.75 });
+const phoneIcons = () => (onPhone() ? { plus: 21, mic: 20, send: 18, voice: 19, stroke: 2, plusStroke: 2.3, sendStroke: 2.6 } : { plus: 16, mic: 16, send: 16, voice: 17, stroke: 1.75, plusStroke: 1.75, sendStroke: 1.75 });
 const SPINNER: IconData = {
   name: "composer/spinner",
   view: 24,
@@ -98,7 +98,7 @@ export function ComposerRealtimeVoiceButton({ active = false, title, children, .
   const computedTitle = title ?? (active ? "Stop realtime voice conversation" : "Start realtime voice conversation");
   return (
     <IconButton {...props} title={computedTitle} checked={active} fill={active ? look.ghostHover : undefined} hoverFill={look.ghostHover} hoverColor={tokens.c.textStrong}>
-      {children ?? <Icon icon={withStroke(Icons.stella.AudioLines, 1.75)} size={17} color={active ? tokens.c.textStrong : tokens.c.textBase} />}
+      {children ?? <Icon icon={withStroke(Icons.stella.AudioLines, phoneIcons().stroke)} size={phoneIcons().voice} color={active || onPhone() ? tokens.c.textStrong : tokens.c.textBase} />}
     </IconButton>
   );
 }

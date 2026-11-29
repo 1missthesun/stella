@@ -55,6 +55,21 @@ export const CHATGPT_ENGINE_MODELS: readonly EngineModelOption[] = [
   },
 ];
 
+/**
+ * ChatGPT picks saved before GPT-6.2 move to their successor once (desktop
+ * preferences and the account's cloud selection); a later pick of the older
+ * model sticks. Raise CHATGPT_MODEL_GENERATION when adding entries.
+ */
+export const CHATGPT_REPLACED_MODELS: Readonly<Record<string, string>> = {
+  "gpt-6.1-sol": "gpt-6.2-sol",
+  "gpt-6-astra": "gpt-6.2-astra",
+};
+
+export const CHATGPT_MODEL_GENERATION = 1;
+
+export const chatGptModelSuccessor = (id: string): string =>
+  Object.hasOwn(CHATGPT_REPLACED_MODELS, id) ? CHATGPT_REPLACED_MODELS[id]! : id;
+
 export const ANTIGRAVITY_MODEL_IDS: readonly string[] = [
   "gemini-4-neon",
   "gemini-4-carbon",

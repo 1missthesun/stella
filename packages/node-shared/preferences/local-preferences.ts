@@ -18,6 +18,10 @@ import {
   type CodexServiceTier,
 } from "@stella/contracts/agent-engine";
 import {
+  CHATGPT_MODEL_GENERATION,
+  chatGptModelSuccessor,
+} from "@stella/contracts/engine-model-catalog";
+import {
   DEFAULT_REASONING_EFFORT,
   normalizeReasoningEffortLevel,
   type ReasoningEffortLevel,
@@ -64,6 +68,8 @@ export type LocalPreferences = {
   useNativeClaudeCodeRuntime: boolean;
   codexModel: string;
   codexModelExplicit: boolean;
+  /** Which CHATGPT_REPLACED_MODELS upgrade these preferences have had. */
+  chatGptModelGeneration: number;
   codexReasoningEffort: ReasoningEffort;
   codexServiceTier: CodexServiceTier;
   claudeCodeModel: string;
@@ -132,6 +138,7 @@ const DEFAULT_PREFERENCES: LocalPreferences = {
   useNativeClaudeCodeRuntime: false,
   codexModel: DEFAULT_CODEX_MODEL,
   codexModelExplicit: false,
+  chatGptModelGeneration: CHATGPT_MODEL_GENERATION,
   codexReasoningEffort: DEFAULT_REASONING_EFFORT,
   codexServiceTier: DEFAULT_CODEX_SERVICE_TIER,
   claudeCodeModel: DEFAULT_CLAUDE_CODE_MODEL,
@@ -198,7 +205,22 @@ const RETIRED_OPENAI_CODEX_MODELS = new Set([
 const prefsPath = (stellaDataDir: string) =>
   path.join(stellaDataDir, "preferences.json");
 
-const normalizeStoredPreferences = (
+const chatGptModelGenerationOf = (value: unknown): number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+
+const upgradeChatGptRoutes = (
+  map: Record<string, string>,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(map).map(([agentType, model]) => [
+      agentType,
+      model.startsWith("chatgpt/")
+        ? `chatgpt/${chatGptModelSuccessor(model.slice("chatgpt/".length))}`
+        : model,
+    ]),
+  );
+
+const normalizeCurrentPreferences = (
   parsed: Partial<LocalPreferences>,
 ): LocalPreferences => ({
   ...DEFAULT_PREFERENCES,
@@ -222,6 +244,7 @@ const normalizeStoredPreferences = (
           .useNativeAgentRuntimes === true,
   codexModel: normalizeCodexModel(parsed.codexModel),
   codexModelExplicit: parsed.codexModelExplicit === true,
+  chatGptModelGeneration: chatGptModelGenerationOf(parsed.chatGptModelGeneration),
   codexReasoningEffort: normalizeReasoningEffort(parsed.codexReasoningEffort),
   codexServiceTier: normalizeCodexServiceTier(parsed.codexServiceTier),
   claudeCodeModel: normalizeClaudeCodeModel(parsed.claudeCodeModel),
@@ -283,6 +306,22 @@ const normalizeStoredPreferences = (
     parsed.userAskEscalationPolicy,
   ),
 });
+
+const normalizeStoredPreferences = (
+  parsed: Partial<LocalPreferences>,
+): LocalPreferences => {
+  const prefs = normalizeCurrentPreferences(parsed);
+  if (chatGptModelGenerationOf(parsed.chatGptModelGeneration) >= CHATGPT_MODEL_GENERATION) {
+    return prefs;
+  }
+  return {
+    ...prefs,
+    defaultModels: upgradeChatGptRoutes(prefs.defaultModels),
+    modelOverrides: upgradeChatGptRoutes(prefs.modelOverrides),
+    codexModel: chatGptModelSuccessor(prefs.codexModel),
+    chatGptModelGeneration: CHATGPT_MODEL_GENERATION,
+  };
+};
 
 /**
  * Linux stamps mtime from a coarse clock, so two writes a few ms apart can share

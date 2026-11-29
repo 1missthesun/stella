@@ -6,6 +6,7 @@ import {
   type LegacyCloudExecutionSelection,
 } from "@stella/contracts/agent-engine";
 import { isAccountProviderId, isComputerOnlyProviderId } from "@stella/contracts/backend/providers";
+import { CHATGPT_REPLACED_MODELS } from "@stella/contracts/engine-model-catalog";
 import {
   DEFAULT_REASONING_EFFORT,
   REASONING_EFFORT_LEVELS,
@@ -264,6 +265,23 @@ export const ENGINE_PLAN_PICKS_MIGRATION = {
          AND json_extract(${column}, '$.engine') IN ('anthropic', 'chatgpt')`,
     ),
   ],
+};
+
+/** Moves saved ChatGPT picks to their GPT-6.2 successors once; a later pick of the older model sticks. */
+export const ENGINE_CHATGPT_GPT_6_2_MIGRATION = {
+  id: "engines.11-chatgpt-gpt-6.2",
+  statements: Object.entries(CHATGPT_REPLACED_MODELS).flatMap(([from, to]) =>
+    [
+      ["engine_settings", "execution"],
+      ["engine_settings", "legacy_execution"],
+      ["engine_plan_picks", "execution"],
+    ].map(
+      ([table, column]) => `UPDATE ${table} SET ${column} = json_set(${column}, '$.model', '${to}')
+       WHERE json_valid(${column})
+         AND json_extract(${column}, '$.engine') = 'chatgpt'
+         AND json_extract(${column}, '$.model') = '${from}'`,
+    ),
+  ),
 };
 
 const CONNECT_TTL_MS = 15 * 60_000;
@@ -1867,6 +1885,7 @@ export const enginesDomain = {
     ENGINE_CLAUDE_ONE_CHOICE_MIGRATION,
     ENGINE_CLAUDE_LOGIN_END_MIGRATION,
     ENGINE_PLAN_PICKS_MIGRATION,
+    ENGINE_CHATGPT_GPT_6_2_MIGRATION,
   ],
   views: {
     "engines.get": {

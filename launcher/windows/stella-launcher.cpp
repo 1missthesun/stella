@@ -412,6 +412,8 @@ struct State {
     // Set while the app folder is a first install's app bundle (no git, no
     // packages): the commit it was built from, which hydration checks out.
     string bundleCommit;
+    // The manifest's `history` for that commit (a git pack on the CDN), if it has one.
+    string bundleHistory, bundleHistorySha256;
 
     static State load() {
         State s;
@@ -423,6 +425,8 @@ struct State {
         if (const char *v = mj_get_string(json, "installedAt")) s.installedAt = v;
         if (const char *v = mj_get_string(json, "caughtUpTo")) s.caughtUpTo = v;
         if (const char *v = mj_get_string(json, "bundleCommit")) s.bundleCommit = v;
+        if (const char *v = mj_get_string(json, "bundleHistory")) s.bundleHistory = v;
+        if (const char *v = mj_get_string(json, "bundleHistorySha256")) s.bundleHistorySha256 = v;
         mj_free(json);
         return s;
     }
@@ -440,6 +444,8 @@ struct State {
         };
         add("bunLockHash", bunLockHash);
         add("bundleCommit", bundleCommit);
+        add("bundleHistory", bundleHistory);
+        add("bundleHistorySha256", bundleHistorySha256);
         add("caughtUpTo", caughtUpTo);
         add("installedAt", installedAt);
         add("preparedHead", preparedHead);
@@ -3625,20 +3631,15 @@ static void forgetDepsIfLockMoved() {
     forgetDeps();
 }
 
-// Electron keeps its own name: it decides app.isPackaged from the executable's
-// name, and launcher runs are source runs.
-// With rune (the Rune engine starts instead) Electron is neither fetched nor
-// needed, and this returns "".
-// quiet is hydration's run (a thread, Stella already open from its app bundle
-// under Rune): no progress, and nothing to return but "".
-static wstring prepare(bool rune, bool quiet = false) {
+// The packages for bun.lock (install-deps.mjs), unless the state says they are
+// in. baseEnv is the environment to start from, when another thread took it.
+static void preparePackages(bool rune, bool quiet, const Env *baseEnv = nullptr) {
     wstring app = P.app();
     string lockHash = sha256File(app + L"\\bun.lock");
-    string knownLock, knownHead;
+    string knownLock;
     {
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         knownLock = S.bunLockHash;
-        knownHead = S.preparedHead;
     }
     // Rune installs leave Electron out (install-deps.mjs), so only Electron's
     // own runs reinstall for a missing Electron package: switching back to it.
@@ -3652,7 +3653,7 @@ static wstring prepare(bool rune, bool quiet = false) {
         LOG("prepare: %s (lock %s)", seeded ? "install-deps.mjs" : "bun install --frozen-lockfile",
             short12(lockHash).c_str());
         ULONGLONG started = GetTickCount64();
-        Env env = baseEnvironment();
+        Env env = baseEnv ? *baseEnv : baseEnvironment();
         env[L"STELLA_SKIP_BROWSER_HYDRATE"] = L"1";
         env[L"STELLA_SKIP_OFFICE_HYDRATE"] = L"1";
         // baseEnvironment() strips the engine choice; install-deps.mjs skips
@@ -3661,6 +3662,12 @@ static wstring prepare(bool rune, bool quiet = false) {
         // Stella is already up: what install-deps holds back for its start
         // (Claude Code and Antigravity) can go now.
         if (quiet) env[L"STELLA_APP_HYDRATION"] = P.hydrationFile();
+        // Hydration installs beside its git checkout: until .git is in place, the
+        // scripts' git (prepare-install's HEAD) must not find a repository above it.
+        if (!exists(app + L"\\.git")) {
+            size_t slash = app.find_last_of(L"\\/");
+            if (slash != wstring::npos && slash > 0) env[L"GIT_CEILING_DIRECTORIES"] = app.substr(0, slash);
+        }
         vector<wstring> argv = seeded ? vector<wstring>{gBunBin, installDeps}
                                       : vector<wstring>{gBunBin, L"install", L"--frozen-lockfile"};
         forgetDeps();
@@ -3671,6 +3678,22 @@ static wstring prepare(bool rune, bool quiet = false) {
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         S.bunLockHash = lockHash;
         S.save();
+    }
+}
+
+// Electron keeps its own name: it decides app.isPackaged from the executable's
+// name, and launcher runs are source runs.
+// With rune (the Rune engine starts instead) Electron is neither fetched nor
+// needed, and this returns "".
+// quiet is hydration's run (a thread, Stella already open from its app bundle
+// under Rune): no progress, and nothing to return but "".
+static wstring prepare(bool rune, bool quiet = false) {
+    wstring app = P.app();
+    preparePackages(rune, quiet);
+    string knownHead;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        knownHead = S.preparedHead;
     }
 
     string head = gGit->run({"rev-parse", "HEAD"}, app);
@@ -4507,7 +4530,17 @@ static void bundleInstall(const string &manifest) {
         mj_free(json);
         fail("the app bundle manifest has no " + key + " bundle");
     }
-    string commit = commitV, url = bundleResolve(manifest, fileV), sha = shaV;
+    string commit = commitV, url = bundleResolve(manifest, fileV), sha = shaV, historyUrl, historySha;
+    {
+        const mj_value *history = mj_get(json, "history");
+        const char *historyFile = mj_get_string(history, "url");
+        if (!historyFile) historyFile = mj_get_string(history, "file");
+        const char *historyShaV = mj_get_string(history, "sha256");
+        if (historyFile && historyShaV) {
+            historyUrl = bundleResolve(manifest, historyFile);
+            historySha = historyShaV;
+        }
+    }
     startBundleEnginePrefetch(mj_get(platform, "engine"));
     mj_free(json);
 
@@ -4541,6 +4574,8 @@ static void bundleInstall(const string &manifest) {
         S = State();
         S.installedAt = isoNow();
         S.bundleCommit = commit;
+        S.bundleHistory = historyUrl;
+        S.bundleHistorySha256 = historySha;
         S.save();
     }
     LOG("install: app bundle in place in %.1fs", (GetTickCount64() - started) / 1000.0);
@@ -4574,6 +4609,70 @@ static void hydrationStep(const char *step) {
     LOG("hydrate: %s", step);
 }
 
+// The bundle's history from the CDN, one pack indexed into gitDir: what the
+// upstream fetch gets, without waiting on it (Artifacts serves a fresh fetch at
+// ~1.5 MB/s, ~50 s for Stella's history; the pack is a third of the size from
+// the CDN). True once gitDir holds the commit.
+static bool hydrateHistory(const wstring &gitDir, const string &commit) {
+    string url, sha;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        url = S.bundleHistory;
+        sha = S.bundleHistorySha256;
+    }
+    if (url.empty() || sha.empty()) return false;
+    ULONGLONG started = GetTickCount64();
+    wstring packDir = gitDir + L"\\objects\\pack", pack = packDir + L"\\pack-stella-history.pack";
+    string gd = utf8(gitDir);
+    try {
+        mkdirs(packDir);
+        if (isURL(url)) {
+            download(url, pack, sha);
+        } else {
+            if (!CopyFileW(wide(url).c_str(), pack.c_str(), FALSE)) fail("could not copy the history pack " + url);
+            if (_stricmp(sha256File(pack).c_str(), sha.c_str()) != 0) fail("Checksum mismatch for " + url + ".");
+        }
+        gGit->run({"--git-dir", gd, "index-pack", utf8(pack)}, P.app());
+        if (gGit->raw({"--git-dir", gd, "cat-file", "-e", commit + "^{commit}"}, P.app()).code != 0)
+            fail("the history pack has no " + short12(commit));
+        LOG("hydrate: history from the app bundle in %.1fs", (GetTickCount64() - started) / 1000.0);
+        return true;
+    } catch (const LauncherError &e) {
+        LOG("hydrate: no history from the app bundle (%s); fetching it", e.message.c_str());
+        for (const wchar_t *ext : {L"pack", L"idx", L"rev"}) DeleteFileW((packDir + L"\\pack-stella-history." + ext).c_str());
+        return false;
+    }
+}
+
+// The packages install while git checks the commit out: neither needs the other
+// (prepare-install, which reads HEAD, runs once both are done).
+class PackagesBeside {
+public:
+    explicit PackagesBeside(bool rune) {
+        if (gBunBin.empty()) return;
+        // Taken here: ensureGit() sets the gGit it reads.
+        Env env = baseEnvironment();
+        thread_ = std::thread([rune, env]() {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            tChildPriority = BELOW_NORMAL_PRIORITY_CLASS;
+            try {
+                preparePackages(rune, true, &env);
+            } catch (const LauncherError &e) {
+                LOG("hydrate: packages beside git failed (%s); trying again after it", e.message.c_str());
+            } catch (...) {
+                LOG("hydrate: packages beside git failed; trying again after it");
+            }
+        });
+    }
+    ~PackagesBeside() { join(); }
+    void join() {
+        if (thread_.joinable()) thread_.join();
+    }
+
+private:
+    std::thread thread_;
+};
+
 // Stage 2: PortableGit, the git checkout of the bundle's commit, its signature, the packages.
 static void hydrate(bool rune) {
     wstring app = P.app(), gitDir = app + L"\\.git-hydrate", finalDir = app + L"\\.git";
@@ -4587,6 +4686,7 @@ static void hydrate(bool rune) {
     bool placed = false;
     try {
         hydrationStep("git");
+        PackagesBeside packages(rune);
         ensureGit(false);
         string remote;
         vector<std::pair<wstring, wstring>> auth;
@@ -4615,7 +4715,10 @@ static void hydrate(bool rune) {
         hgit({"config", "core.longpaths", "true"});
         hgit({"symbolic-ref", "HEAD", string("refs/heads/") + kUpstreamBranch});
         hgit({"remote", "add", kUpstreamRemoteName, remote});
-        {
+        if (hydrateHistory(gitDir, commit)) {
+            // The upstream's branch as of the bundle; Stella fetches what came after.
+            hgit({"update-ref", string("refs/remotes/") + kUpstreamRemoteName + "/" + branch, commit});
+        } else {
             ULONGLONG started = GetTickCount64();
             gGit->run({"--git-dir", gd, "fetch", "-q", "--no-tags", kUpstreamRemoteName,
                        "+refs/heads/" + branch + ":refs/remotes/" + kUpstreamRemoteName + "/" + branch},
@@ -4646,11 +4749,14 @@ static void hydrate(bool rune) {
         {
             std::lock_guard<std::recursive_mutex> lock(gStateLock);
             S.bundleCommit.clear();
+            S.bundleHistory.clear();
+            S.bundleHistorySha256.clear();
             S.save();
         }
         placed = false;
 
         hydrationStep("packages");
+        packages.join();
         prepare(rune, true);
     } catch (...) {
         removeTree(gitDir);

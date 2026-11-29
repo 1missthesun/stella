@@ -57,6 +57,19 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-29",
+    title: "Lighter on your computer",
+    summary: "Views you've scrolled past stop drawing, scrolling a chat takes about half the work, and image previews use less memory.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Views you've scrolled out of sight stop drawing, so a chat full of live views barely uses the processor.",
+      "Scrolling a chat takes about half the work it did, and image previews use less memory.",
+    ],
+    more: [
+      "Opening Stella no longer leaves a \"Couldn't load activity\" notice in the bell; ones already there clear themselves.",
+    ],
+  },
+  {
+    date: "2026-11-29",
     title: "Smoother on Linux, lighter while tasks run, and steadier fallbacks",
     summary: "Stella on Linux no longer freezes when the desktop stalls, uses less memory while tasks run, and keeps your chat on the computer you picked.",
     tags: ["Polish", "Fixes"],

@@ -142,6 +142,7 @@ secrets only reach Previews created afterwards.
 | Other workers | That worker's deploy | Immediately |
 | Mobile JS/TS | OTA (`publish-ota.sh`) | Downloaded on launch, applied on the next cold start |
 | Mobile native (`app.json`, native modules, plugins, `patches/`) | EAS store build + submit | Store update |
+| First-install app bundles (after each app-source publish) | `scripts/publish-app-bundle.mjs` / `publish-app-bundles.yml` | New installs open from them instead of cloning first |
 | `launcher/` | `build-launchers.yml` with `publish=true` | Installed launchers self-update; new downloads |
 | `packages/native/` | Push to master (workflow publishes to R2) | Next launcher prepare (see below) |
 | `packages/stella-browser/cli` | Push to master (dev channel), then `promote-stella-browser.yml` | Next launcher prepare after promotion |
@@ -664,6 +665,40 @@ after the app-source publish; stella.sh after the website deploy.
    plain `bun install`. With `--out`, the seeds stay beside the tree in
    `<out>.deps-seed/`; add `--deps-seed-base-url <url>` to point the tree
    at a local server.
+   **App bundles** (after every app-source publish): a first install on Rune
+   downloads an app bundle (the published commit plus its prebuilt Rune
+   boot bundles, runtime bytecode and React; `scripts/build-app-bundle.mjs`),
+   opens Stella from it in a few seconds, and checks the commit out, signs it
+   and installs the packages behind the open window. Without one it clones
+   and installs before the window, as before. The backend offers
+   `APP_BUNDLE_MANIFEST_URL` (wrangler vars:
+   `https://dl.stella.sh/app-bundles/<namespace>/app-bundle.json`); a missing
+   manifest or platform just means the clone path. Each bundle is built from
+   the namespace's upstream commit on its own platform, with the Bun
+   `launcher.json` pins there (`scripts/publish-app-bundle.mjs` downloads and
+   checks it; the runtime bytecode is only taken by that exact Bun binary):
+   ```
+   # on each machine (omarchy linux-x64, the Mac darwin-arm64, the Gram win-x64)
+   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-bundle.mjs build --namespace stella-app-prod --upload
+   # the platforms no machine here builds (linux-arm64, darwin-x64, win-arm64)
+   gh workflow run publish-app-bundles.yml --ref master -f namespace=stella-app-prod -f platforms=linux-arm64,darwin-x64,win-arm64 -f publish=true
+   # once every platform is up (the workflow's publish job also assembles)
+   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-bundle.mjs assemble --namespace stella-app-prod
+   ```
+   Pass the same `--commit <upstream sha>` everywhere if the upstream may
+   move while you build; `assemble` refuses a commit that isn't the tip
+   (first installs would open an old Stella and update at once). Archives go
+   to `app-bundles/<namespace>/<commit>/app-<platform>-<sha256>.tar.gz`
+   (immutable, named by content), each platform's entry beside them
+   (`app-<platform>.json`), and `assemble` writes `<commit>/app-bundle.json`
+   and moves `app-bundles/<namespace>/app-bundle.json` (60 s) to it. A
+   manifest left on an older commit still installs: the app then offers the
+   newer version as an update. Local check: `build --source file://<bare
+   repo of a published tree> --out <dir> --base-url <server>`, `assemble`
+   with the same flags, then a launcher with
+   `STELLA_LAUNCHER_BUNDLE_MANIFEST=<server>/app-bundle.json` (a first
+   install logs `install: starting stella-engine … from the app bundle`, then
+   `hydrate: done`).
 2. **Launchers** (only when `launcher/` changed): a push only builds and
    self-tests them. Publish with `gh workflow run build-launchers.yml --ref master -f publish=true`.
    It signs and notarizes macOS (DMG + zip), signs `Stella.exe`, builds the Linux

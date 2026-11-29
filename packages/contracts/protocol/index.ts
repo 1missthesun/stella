@@ -155,10 +155,24 @@ export const NOTIFICATION_NAMES = {
   MODEL_CATALOG_UPDATED: "modelCatalog.updated",
 } as const;
 
+/** The values of Node's `process.platform`, spelled out so browser builds need no Node types. */
+export type RuntimePlatform =
+  | "aix"
+  | "android"
+  | "darwin"
+  | "freebsd"
+  | "haiku"
+  | "linux"
+  | "openbsd"
+  | "sunos"
+  | "win32"
+  | "cygwin"
+  | "netbsd";
+
 export type RuntimeInitializeParams = {
   clientName: string;
   clientVersion: string;
-  platform: NodeJS.Platform;
+  platform: RuntimePlatform;
   protocolVersion: string;
   isDev: boolean;
   stellaAppDir: string;

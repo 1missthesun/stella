@@ -154,6 +154,7 @@ type AgentRecord = {
   held?: string[];
   stopped?: true;
   paused?: true;
+  stops?: number;
   steers?: Array<{ key: string; message: string }>;
   carried?: { runKey: string; messages: string[]; settled?: true };
   moved?: true;
@@ -517,7 +518,10 @@ const markStopped = async (
 ): Promise<void> => {
   await store.commit(async (tx) => {
     const agent = (await tx.doc(StellaAgentsDoc, starter)).agents[threadId];
-    if (agent) agent.stopped = true;
+    if (agent) {
+      agent.stopped = true;
+      agent.stops = (agent.stops ?? 0) + 1;
+    }
     return undefined;
   }, context);
 };
@@ -639,7 +643,13 @@ type ReporterInput = {
   backstop?: true;
   after?: number;
   owed?: string[];
+  /** The agent's stop count when this input was sent: a stop after it is newer than the input, whoever sent it. */
+  stops?: number;
 };
+
+const stopsOf = (agent: AgentRecord | undefined): number => agent?.stops ?? 0;
+const stoppedSince = (agent: AgentRecord, input: Pick<ReporterInput, "stops">): boolean =>
+  input.stops !== undefined && stopsOf(agent) > input.stops;
 
 const reporterSender = (input: Pick<ReporterInput, "fromUser" | "report" | "note" | "wake">): AgentInputSender =>
   input.report || input.note || input.wake ? "other" : input.fromUser ? "user" : "starter";
@@ -938,8 +948,10 @@ export function stellaAgents(host: StellaAgentsHost) {
       ? switchToTool(execution, host.rootPlacement, (args, api, context) => agentSwitch(args, api, context))
       : undefined;
   const nextTurn = async (tx: Tx, home: ConversationId, input: ReporterInput): Promise<void> => {
-    const reporter = await tx.createTask(Reporter, input, { ownership: { kind: "conversation" }, background: true, conversationId: home });
-    (await tx.doc(StellaAgentsDoc, home)).calls[`turn:${reporter}`] = { threadId: input.threadId, reporter };
+    const state = await tx.doc(StellaAgentsDoc, home);
+    const stamped = { ...input, stops: stopsOf(state.agents[input.threadId]) };
+    const reporter = await tx.createTask(Reporter, stamped, { ownership: { kind: "conversation" }, background: true, conversationId: home });
+    state.calls[`turn:${reporter}`] = { threadId: input.threadId, reporter };
   };
   /**
    * A helper's turn ended waiting on its starter's reply. A starter that is running, or has an input
@@ -977,7 +989,11 @@ export function stellaAgents(host: StellaAgentsHost) {
         if (carried === undefined) {
           await runtime.commit(async (tx) => {
             const agent = (await tx.doc(StellaAgentsDoc, runtime.conversationId)).agents[threadId];
-            if (agent && wasStopped(agent) && agentInputAction("stopped", reporterSender(reporter.input)) === "hold") {
+            if (
+              agent &&
+              wasStopped(agent) &&
+              (stoppedSince(agent, reporter.input) || agentInputAction("stopped", reporterSender(reporter.input)) === "hold")
+            ) {
               agent.held = [...(agent.held ?? []), message];
               return { status: "terminal", outcome: { status: "completed", result: null } };
             }
@@ -1726,7 +1742,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     }
     const reporter = await tx.createTask(
       Reporter,
-      { threadId, conversationId: child.id, message: args.prompt },
+      { threadId, conversationId: child.id, message: args.prompt, stops: 0 },
       { ownership: { kind: "conversation" }, background: true, conversationId: parentConversationId },
     );
     state.calls[args.callKey] = { threadId, reporter };
@@ -2200,7 +2216,13 @@ export function stellaAgents(host: StellaAgentsHost) {
         if (state.calls[key]) return undefined;
         const reporter = await tx.createTask(
           Reporter,
-          { threadId: lead, conversationId: target.record.conversationId, message: formatAgentMessage(from, text), note: true },
+          {
+            threadId: lead,
+            conversationId: target.record.conversationId,
+            message: formatAgentMessage(from, text),
+            note: true,
+            stops: stopsOf(state.agents[lead]),
+          },
           { ownership: { kind: "conversation" }, background: true, conversationId: target.parentConversationId },
         );
         state.calls[key] = { threadId: lead, reporter };
@@ -2365,7 +2387,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         if (!agent) throw new Error(`No agent ${threadId} here. agent_status lists the ones you started.`);
         const reporter = await tx.createTask(
           Reporter,
-          { threadId, conversationId: agent.conversationId, message: framed },
+          { threadId, conversationId: agent.conversationId, message: framed, stops: stopsOf(agent) },
           { ownership: { kind: "conversation" }, background: true },
         );
         state.calls[String(api.taskId)] = { threadId, reporter };
@@ -2719,6 +2741,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             conversationId: agentConversationId,
             message: text,
             note: true,
+            stops: stopsOf(state.agents[threadId]),
           },
           { ownership: { kind: "conversation" }, background: true, conversationId: target.parentConversationId },
         );
@@ -3218,6 +3241,7 @@ export function stellaAgents(host: StellaAgentsHost) {
           ...(args.report ? { report: true as const } : {}),
           ...(args.note ? { note: true as const } : {}),
           ...(args.wake ? { wake: true as const } : {}),
+          stops: stopsOf(agent),
         },
         { ownership: { kind: "conversation" }, background: true, conversationId: home },
       );

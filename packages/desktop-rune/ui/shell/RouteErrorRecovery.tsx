@@ -1,4 +1,4 @@
-import type { ErrorComponentProps } from "@tanstack/react-router";
+import type { ErrorComponentProps } from "../app/route-store";
 import { CrashSurface } from "./CrashSurface";
 
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));

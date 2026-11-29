@@ -1,5 +1,4 @@
 import { useChatStorageMode, selectPrivateConversation } from "@/features/chat/services/chat-storage-preference";
-import { Outlet, useMatchRoute, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChatRuntimeProvider } from "@/context/chat-runtime";
 import { ChatMessageAlerts } from "@/features/chat-alerts/ChatMessageAlerts";
@@ -33,8 +32,8 @@ import { EmailNotifications } from "@/features/email/EmailNotifications";
 import { MemorySyncNotifications } from "@/features/cloud/MemorySyncNotifications";
 import { SavedValuesNotifications } from "@/features/saved-values/SavedValuesNotifications";
 import { useDisplayPayloadRouting } from "@/shell/root-chrome/use-display-payload-routing";
-import { useLastLocationRestore } from "@/shell/root-chrome/use-last-location-restore";
-import { usePersistLastLocation } from "@/shell/root-chrome/use-persist-last-location";
+import { useLastLocationRestore } from "../../replace/shell/root-chrome/use-last-location-restore";
+import { usePersistLastLocation } from "../../replace/shell/root-chrome/use-persist-last-location";
 import { shellBreakpointStore } from "@/shell/shell-breakpoints";
 import { platformCapabilities } from "@/platform/capabilities";
 import type { ChatColumnProps } from "@/features/chat/chat-column-types";
@@ -46,6 +45,7 @@ import { SHELL_TOPBAR_HEIGHT } from "../../shell/metrics";
 import { mounted, Nothing } from "../mount";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
 import { CoveredSurface } from "../../kit";
+import { Outlet, useNavigate, useRouter, useRouterState } from "../route-store";
 
 const glob = <T,>(modules: Record<string, Record<string, unknown>>, name: string) => mounted<T>(modules, name, Nothing as never);
 const ChatColumn = mounted<ChatColumnProps>(import.meta.glob("../../chat/ChatColumn.tsx", { eager: true }), "ChatColumn", Nothing);
@@ -87,8 +87,7 @@ export function RootLayout() {
     retryAuthBootstrap,
     refreshMainConversation,
   } = cloudSession;
-  const matchRoute = useMatchRoute();
-  const isOnChatRoute = Boolean(matchRoute({ to: "/chat" }));
+  const isOnChatRoute = useRouterState({ select: (s) => s.location.pathname === "/chat" });
   const routerConversationId = useRouterState({
     select: (s) =>
       s.location.pathname === "/chat"
@@ -464,10 +463,7 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
     (next: "auth" | "connect" | undefined) => {
       void navigate({
         to: ".",
-        search: (prev: Record<string, unknown> | undefined) => ({
-          ...(prev ?? {}),
-          dialog: next,
-        }),
+        search: (prev) => ({ ...prev, dialog: next }),
       });
     },
     [navigate],

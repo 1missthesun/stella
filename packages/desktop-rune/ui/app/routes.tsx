@@ -1,6 +1,4 @@
-import { createRootRoute, createRoute, Outlet, redirect, useNavigate, type AnyRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { router, routerFor } from "@/router";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import { useCloudApps } from "@/features/cloud/use-cloud-apps";
 import { SETTINGS_TAB_KEYS, type SettingsTab } from "@/global/settings/settings-tabs";
@@ -9,6 +7,7 @@ import { RouteErrorRecovery } from "../shell/RouteErrorRecovery";
 import { lazyScreen } from "../kit/lazy";
 import { Nothing } from "./mount";
 import { RootLayout } from "./routes/root";
+import { router, useNavigate, useParams, type RouteStore, type RouteTree, type Search } from "./route-store";
 
 // Both routes bounce to /chat (root.tsx): Settings and Billing open as dialogs.
 const BillingScreen = lazyScreen(() => import("../replace/global/billing/BillingScreen"), (module) => module.BillingScreen);
@@ -29,57 +28,47 @@ function AppsStatus({ error }: { error: boolean }) {
   );
 }
 
-const rootRoute = createRootRoute({
-  validateSearch: (search: Record<string, unknown>): RootSearch =>
-    search.dialog === "auth" || search.dialog === "connect" ? { dialog: search.dialog } : {},
-  component: RootLayout,
-});
-
-const indexRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/",
-  beforeLoad: () => {
-    throw redirect({ to: "/chat" as never });
-  },
-});
-
-const chatRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/chat",
-  validateSearch: (search: Record<string, unknown>): ChatSearch => (typeof search.c === "string" ? { c: search.c } : {}),
-  component: Nothing,
-});
-
-const appsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/apps", component: Outlet });
-
 function CloudAppDeepLink() {
-  const { slug } = appSlugRoute.useParams();
+  const { slug } = useParams();
   const navigate = useNavigate();
   const cloudApps = useCloudApps();
   const app = cloudApps.apps.find((candidate) => candidate.slug === slug);
   useEffect(() => {
     if (cloudApps.phase === "loading") return;
     if (cloudApps.phase === "ready" && app) openCloudAppPanel(app);
-    void navigate({ to: "/chat" as never, replace: true });
+    void navigate({ to: "/chat", replace: true });
   }, [app, cloudApps.phase, navigate]);
   return <AppsStatus error={cloudApps.phase === "error"} />;
 }
 
-const appSlugRoute = createRoute({ getParentRoute: () => appsRoute, path: "$slug", component: CloudAppDeepLink });
+/** desktop-ui's route ids (routes/*.tsx), drawn on Rune. */
+const routeTree: RouteTree = {
+  root: {
+    component: RootLayout,
+    validateSearch: (search: Search): RootSearch =>
+      search.dialog === "auth" || search.dialog === "connect" ? { dialog: search.dialog } : {},
+  },
+  routes: [
+    { path: "/", redirect: () => ({ to: "/chat" }) },
+    {
+      path: "/chat",
+      component: Nothing,
+      validateSearch: (search: Search): ChatSearch => (typeof search.c === "string" ? { c: search.c } : {}),
+    },
+    { path: "/apps" },
+    { path: "/apps/$slug", component: CloudAppDeepLink },
+    { path: "/billing", component: BillingScreen as unknown as () => null },
+    {
+      path: "/settings",
+      component: SettingsApp as unknown as () => null,
+      validateSearch: (search: Search): SettingsSearch => (isSettingsTab(search.tab) ? { tab: search.tab } : {}),
+    },
+  ],
+  notFound: Nothing,
+  error: RouteErrorRecovery,
+};
 
-const billingRoute = createRoute({ getParentRoute: () => rootRoute, path: "/billing", component: BillingScreen as unknown as () => null });
+router.setRoutes(routeTree);
 
-const settingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/settings",
-  validateSearch: (search: Record<string, unknown>): SettingsSearch => (isSettingsTab(search.tab) ? { tab: search.tab } : {}),
-  component: SettingsApp as unknown as () => null,
-});
-
-const routeTree = rootRoute.addChildren([indexRoute, chatRoute, appsRoute.addChildren([appSlugRoute]), billingRoute, settingsRoute]);
-
-/** desktop-ui's router (memory history, the persisted route) over the same route ids, drawn on Rune. */
-export function appRouter(): AnyRouter {
-  router.update({ ...router.options, defaultErrorComponent: RouteErrorRecovery, defaultNotFoundComponent: Nothing });
-  return routerFor(routeTree as never) as unknown as AnyRouter;
-}
+/** The app's router, over this UI generation's routes. */
+export const appRouter = (): RouteStore => router;

@@ -5,14 +5,13 @@ import { feedbackDialog } from "@/shell/sidebar-sections/feedback-dialog-store";
 import { settingsDialog } from "@/shell/settings-dialog-store";
 import { Icons, type IconData } from "../../kit";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
+import { router } from "../../app/route-store";
 
 const ConnectorsPopover = lazyScreen(() => import("../sidebar-sections/ConnectorsPopover"), (module) => module.ConnectorsPopover);
 const ThemePicker = lazyScreen(() => import("../../replace/global/settings/ThemePicker"), (module) => module.ThemePicker);
 
 const openPhoneDialog = () => {
-  void import("@/router").then(({ router }) => {
-    void router.navigate({ to: ".", search: (prev: Record<string, unknown>) => ({ ...prev, dialog: "connect" }) } as never);
-  });
+  void router.navigate({ to: ".", search: (prev) => ({ ...prev, dialog: "connect" }) });
 };
 
 export type SettingsDestination = { id: string; label: string; icon: IconData; onSelect: () => void; hint?: boolean };

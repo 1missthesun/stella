@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "../app/route-store";
 import { useT } from "@/shared/i18n";
 import { useChatComputer } from "../global/devices/use-devices";
 import { APP_TRACKING } from "../kit/compat";
@@ -53,7 +53,7 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
           radius={radius.full}
           hoverFill={tokens.c.surfaceInset}
           label={t("devices.chat.back")}
-          onPress={() => void navigate({ to: "/chat" as never, search: {} as never })}
+          onPress={() => void navigate({ to: "/chat", search: {} })}
         >
           <text size={12} weight={500} tracking={APP_TRACKING} color={tokens.c.textBase} nowrap>
             {t("devices.chat.back")}

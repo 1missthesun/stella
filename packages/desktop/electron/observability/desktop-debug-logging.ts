@@ -8,11 +8,11 @@ import {
   rename,
   rm,
   stat,
-  writeFile,
 } from "node:fs/promises";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { resolveLogPaths } from "@stella/node-shared/observability/log-paths";
+import { ZipFileWriter } from "@stella/node-shared/shared/zip";
 import { resolveAppInstall } from "../app-identity.js";
 
 const MAX_LOG_AGE_DAYS = 7;
@@ -263,33 +263,21 @@ export const writeDebugZip = async (
   entries: DebugExportEntry[],
 ): Promise<void> => {
   const temporary = `${output}.${process.pid}.tmp`;
+  let zip: ZipFileWriter | null = null;
   try {
-    const { BlobReader, BlobWriter, ZipWriter } = await import(
-      "@zip.js/zip.js"
-    );
-    const writer = new ZipWriter(new BlobWriter("application/zip"));
-    await writer.add(
-      "manifest.json",
-      new BlobReader(
-        new Blob([JSON.stringify(manifest, null, 2)], {
-          type: "application/json",
-        }),
-      ),
-    );
+    zip = await ZipFileWriter.create(temporary, { flag: "wx", mode: 0o600 });
+    await zip.add("manifest.json", JSON.stringify(manifest, null, 2));
     for (const entry of entries) {
-      const data = await readFile(entry.filePath);
-      await writer.add(
-        entry.name,
-        new BlobReader(new Blob([new Uint8Array(data)])),
-      );
+      await zip.add(entry.name, await readFile(entry.filePath), {
+        modified: new Date(entry.mtimeMs),
+      });
     }
-    const zip = await writer.close();
-    await writeFile(temporary, new Uint8Array(await zip.arrayBuffer()), {
-      flag: "wx",
-      mode: 0o600,
-    });
+    const finished = zip;
+    zip = null;
+    await finished.close();
     await rename(temporary, output);
   } catch (error) {
+    await zip?.abandon();
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }

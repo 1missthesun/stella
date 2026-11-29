@@ -194,12 +194,6 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
   return {
     name: "stella-vite-compat",
     setup(build) {
-      // The UI is a client, as in Chromium; Bun's `bun` condition would make the router a server.
-      build.onResolve({ filter: /^@tanstack\/router-core\/isServer$/ }, (args) => {
-        const pkg = Bun.resolveSync("@tanstack/router-core/package.json", args.importer);
-        return { path: join(dirname(pkg), "dist/esm/isServer/client.js") };
-      });
-
       build.onResolve({ filter: /^@\// }, (args) => {
         const path = resolveSpecifier(args.path, args.importer);
         return path ? { path: replacementFor(path, args.importer) ?? path } : undefined;

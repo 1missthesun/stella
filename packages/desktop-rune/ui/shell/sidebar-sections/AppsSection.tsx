@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "../../app/route-store";
 import { useCallback, useEffect, useState } from "react";
 import { CloudAppsSync } from "@/features/cloud/CloudAppsSync";
 import { useCloudApps, type CloudAppsState } from "@/features/cloud/use-cloud-apps";

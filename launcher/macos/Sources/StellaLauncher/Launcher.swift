@@ -597,8 +597,10 @@ final class Launcher {
             hydrationFinished = true
             hydrationLock.unlock()
         }
-        // Behind the open window: never ahead of it for the CPU (Shell.run passes it on).
-        thread.qualityOfService = .utility
+        // Default, not utility (Shell.run passes it on): utility keeps git and bun on the
+        // efficiency cores with throttled I/O, so any other load on the Mac stretched a 3 s
+        // hydration to 35 s (and the old fetch path's checkout from 0.3 to 10 s).
+        thread.qualityOfService = .default
         thread.start()
     }
 
@@ -639,7 +641,7 @@ final class Launcher {
                     log("hydrate: packages beside git failed (\(error)); trying again after it")
                 }
             }
-            thread.qualityOfService = .utility
+            thread.qualityOfService = .default
             thread.start()
         }
         defer { packagesBeside.wait() }

@@ -50,7 +50,9 @@ export function useOtherComputers(): {
 } {
   const t = useT();
   const { hasConnectedAccount } = useAuthSessionState();
-  const [thisDeviceId, setThisDeviceId] = useState<string | null>(null);
+  // undefined until the local identity is read; null when there is none (a phone or the web on
+  // the account has no Stella device of its own, so every computer on the account is another).
+  const [thisDeviceId, setThisDeviceId] = useState<string | null | undefined>(undefined);
   const list = useBackendValue("devices.list", hasConnectedAccount ? {} : "skip");
   useEffect(() => {
     let live = true;
@@ -69,7 +71,7 @@ export function useOtherComputers(): {
       computerName(find(deviceId)?.label) || t(`${C}.otherComputer`);
     return {
       computers:
-        thisDeviceId === null
+        thisDeviceId === undefined
           ? []
           : devices
               .filter((device) => device.online && device.deviceId !== thisDeviceId)

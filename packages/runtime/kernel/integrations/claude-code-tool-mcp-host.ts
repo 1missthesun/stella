@@ -12,7 +12,7 @@ import {
   type CallToolResult,
   type JSONRPCMessage,
   type McpTransport as Transport,
-} from "./mcp-server.js";
+} from "@stella/mcp-server";
 
 import type {
   ToolMetadata,

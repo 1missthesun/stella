@@ -66,6 +66,7 @@
     "@sinclair/typebox": "0.34.52",
     "@stella/agent": "workspace:*",
     "@stella/contracts": "workspace:*",
+    "@stella/mcp-server": "workspace:*",
     "@stella/node-shared": "workspace:*",
     "@stella/views": "workspace:*",
     "ajv": "^8.20.0",

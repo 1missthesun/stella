@@ -163,6 +163,10 @@
       "name": "@stella/home-seed",
       "version": "0.0.0",
     },
+    "packages/mcp-server": {
+      "name": "@stella/mcp-server",
+      "version": "0.0.0",
+    },
     "packages/mobile": {
       "name": "stella-mobile",
       "version": "1.0.0",
@@ -333,6 +337,7 @@
         "@sinclair/typebox": "0.34.52",
         "@stella/agent": "workspace:*",
         "@stella/contracts": "workspace:*",
+        "@stella/mcp-server": "workspace:*",
         "@stella/node-shared": "workspace:*",
         "@stella/views": "workspace:*",
         "ajv": "^8.20.0",
@@ -1563,6 +1568,8 @@
     "@stella/executor-cloud": ["@stella/executor-cloud@workspace:packages/executor-cloud"],
 
     "@stella/home-seed": ["@stella/home-seed@workspace:packages/home-seed"],
+
+    "@stella/mcp-server": ["@stella/mcp-server@workspace:packages/mcp-server"],
 
     "@stella/model-catalog": ["@stella/model-catalog@workspace:packages/model-catalog"],
 

@@ -1,0 +1,10 @@
+{
+  "name": "@stella/mcp-server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Tools-only MCP server with the wire behavior of @modelcontextprotocol/sdk's Server.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  }
+}

@@ -24,13 +24,13 @@ const formatTime = (seconds: number): string => {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 };
 
-type Clock = { playing: boolean; current: number; duration: number; buffered: [number, number][] };
+type Clock = { playing: boolean; current: number; duration: number; buffered: [number, number][]; error: string | null };
 
 const sameRanges = (a: [number, number][], b: [number, number][]) => a.length === b.length && a.every((r, i) => r[0] === b[i]![0] && r[1] === b[i]![1]);
 
 /** The engine player's position, read often while it plays and rarely while it rests. */
 function useMediaClock(id: string): [Clock, (next: Partial<Clock>) => void] {
-  const [clock, setClock] = useState<Clock>({ playing: false, current: 0, duration: 0, buffered: [] });
+  const [clock, setClock] = useState<Clock>({ playing: false, current: 0, duration: 0, buffered: [], error: null });
   const playingRef = useRef(false);
   useEffect(() => {
     let live = true;
@@ -44,8 +44,10 @@ function useMediaClock(id: string): [Clock, (next: Partial<Clock>) => void] {
           setClock((prev) => {
             const duration = state.duration ?? prev.duration;
             const buffered = sameRanges(prev.buffered, state.buffered ?? []) ? prev.buffered : (state.buffered ?? []);
-            const next = { playing: state.playing, current: state.time, duration, buffered };
-            return prev.playing === next.playing && prev.current === next.current && prev.duration === next.duration && prev.buffered === next.buffered ? prev : next;
+            const next = { playing: state.playing, current: state.time, duration, buffered, error: state.error ?? null };
+            return prev.playing === next.playing && prev.current === next.current && prev.duration === next.duration && prev.buffered === next.buffered && prev.error === next.error
+              ? prev
+              : next;
           });
         })
         .catch(() => undefined)
@@ -66,8 +68,15 @@ function useMediaClock(id: string): [Clock, (next: Partial<Clock>) => void] {
   return [clock, patch];
 }
 
-function useTransport(id: string) {
+/** The engine player's transport; `onError` hears once why a clip can't play. */
+function useTransport(id: string, onError?: (message: string) => void) {
   const [clock, patch] = useMediaClock(id);
+  const reported = useRef<string | null>(null);
+  useEffect(() => {
+    if (!clock.error || reported.current === clock.error) return;
+    reported.current = clock.error;
+    onError?.(clock.error);
+  }, [clock.error, onError]);
   const toggle = useCallback(() => {
     if (clock.playing) {
       patch({ playing: false });
@@ -93,10 +102,10 @@ function useTransport(id: string) {
 }
 
 /** desktop-ui's `AudioPlayer`: round play button, scrubber with a knob on hover, elapsed and remaining time. */
-export function AudioPlayer({ id, src }: { id: string; src: string }) {
+export function AudioPlayer({ id, src, onError }: { id: string; src: string; onError?: (message: string) => void }) {
   const t = useT();
   const tk = useTokens();
-  const { clock, toggle, seekRatio } = useTransport(id);
+  const { clock, toggle, seekRatio } = useTransport(id, onError);
   const [hover, setHover] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
   const trackW = useRef(0);
@@ -213,6 +222,7 @@ export function VideoPlayer({
   onTapSurface,
   onFullSize,
   onMore,
+  onError,
 }: {
   id: string;
   src: string;
@@ -221,9 +231,10 @@ export function VideoPlayer({
   onTapSurface?: () => void;
   onFullSize: () => void;
   onMore?: () => void;
+  onError?: (message: string) => void;
 }) {
   const t = useT();
-  const { clock, toggle, seekRatio } = useTransport(id);
+  const { clock, toggle, seekRatio } = useTransport(id, onError);
   const [muted, setMuted] = useState(false);
   const [awake, setAwake] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

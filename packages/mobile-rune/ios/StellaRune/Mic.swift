@@ -55,7 +55,14 @@ final class Mic {
   }
 
   /// Called at launch so the app-active observer exists before the first `didBecomeActive`.
-  func setUp() {}
+  /// Media (`<audio>`, `<video>`) plays through the ringer switch from the start, as the React
+  /// Native app's (expo-audio `playsInSilentMode`); dictation's playAndRecord does too.
+  func setUp() {
+    queue.async {
+      let session = AVAudioSession.sharedInstance()
+      if session.category != .playAndRecord { try? session.setCategory(.playback, mode: .default) }
+    }
+  }
 
   func handle(_ m: [String: Any]) -> Bool {
     switch m["cmd"] as? String {

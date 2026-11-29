@@ -42,6 +42,8 @@ pub fn route(v: Value) {
             reply(rid, Ok(Value::Null));
         }
         "mark" => reply(rid, Ok(Value::Null)),
+        // Durations and posters of local clips (the desktop's), off the engine thread.
+        "media.probe" => crate::media::probe(rid, &v),
         "stage" => {
             crate::stage::command(&v);
             reply(rid, Ok(Value::Null));
@@ -286,6 +288,22 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
                 }
                 let (a, b) = crate::view::selection16(&state.edit);
                 return Ok(json!({ "value": state.edit.text, "start": a, "end": b }));
+            }
+            // `<audio>` and `<video>` transport, as the desktop's: the player's state after the edit.
+            "media.play" | "media.pause" | "media.seek" | "media.state" => {
+                let n = node.ok_or("no target")?;
+                let p = crate::media::player(n).ok_or("no player")?;
+                match cmd.as_str() {
+                    "media.play" => p.play(),
+                    "media.pause" => p.pause(),
+                    "media.seek" => p.seek(v.get("time").and_then(|t| t.as_f64()).unwrap_or(0.0)),
+                    _ => {}
+                }
+                let error = match p.state() {
+                    rune::PlayerState::Failed(e) => Some(e),
+                    _ => None,
+                };
+                return Ok(json!({ "time": p.time(), "duration": p.duration(), "playing": p.is_playing(), "buffered": p.buffered(), "error": error }));
             }
             c if c.starts_with("control.") => return crate::control::command(st, tx, rid, c, &v),
             "scrollRun" => {

@@ -2688,6 +2688,18 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
     const settled = await submission.wait(context);
     if (settled.status === "unanswered") {
+      // Stella's brain is on another computer: this one stopped its own run and sent the message on to her
+      // there, where she answers it in the conversation. That is the run's outcome, not a failure.
+      const handedOn = chat.mirror?.handedOn(turn.requestId);
+      if (handedOn) {
+        if (await handedOn) return { status: "ok", finalText: "" };
+        return {
+          status: "error",
+          finalText: "",
+          error: "Stella runs on another computer right now, and this message couldn't reach her there. Send it again in a moment.",
+        };
+      }
+      if (settled.reason === "aborted") return { status: "error", finalText: "", error: "Stopped." };
       return { status: "error", finalText: "", error: unansweredText(settled) || "The turn did not finish." };
     }
     const answer = settled.type === "input" ? settled.answer : undefined;

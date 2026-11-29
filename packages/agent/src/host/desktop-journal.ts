@@ -195,6 +195,11 @@ export type JournalMirror = {
   importNow(): Promise<void>;
   remoteTurns(): PiRemoteTurn[];
   turnOpen(): boolean;
+  /**
+   * A message Stella runs elsewhere for: this computer stopped its own run and sent the message on.
+   * Resolves true once it reached her there, false if it couldn't; undefined for a message it kept.
+   */
+  handedOn(clientMsgId: string): Promise<boolean> | undefined;
   delivered(withinMs: number): Promise<boolean>;
   standing: Promise<boolean>;
   sync(): void;
@@ -310,6 +315,7 @@ export async function journalMirror(args: {
   let again = false;
   let stopped = false;
   const relayed = new Set<string>();
+  const handedOn = new Map<string, Promise<boolean>>();
   const unsent = new Map<string, { attempts: number; said: string }>();
   let unsentRetry: ReturnType<typeof setTimeout> | undefined;
 
@@ -326,17 +332,17 @@ export async function journalMirror(args: {
     unsentRetry.unref?.();
   };
 
-  const relayTyped = async (outgoing: RelayedMessage): Promise<void> => {
+  const relayTyped = async (outgoing: RelayedMessage): Promise<boolean> => {
     const relay = journal.relay;
-    if (!relay) return;
+    if (!relay) return false;
     const clientMsgId = outgoing.clientMsgId;
     let failure: unknown;
     for (const delay of RELAY_DELAYS_MS) {
-      if (stopped) return;
+      if (stopped) return false;
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       try {
         await relay(outgoing);
-        return;
+        return true;
       } catch (error) {
         failure = error;
       }
@@ -363,6 +369,7 @@ export async function journalMirror(args: {
       await tx.appendEntry(root.id, { kind: AssistantEntry.kind, model: [notice] });
       return undefined;
     }, context);
+    return false;
   };
 
   const doc = async (): Promise<Readonly<JournalSyncState>> =>
@@ -810,7 +817,12 @@ export async function journalMirror(args: {
                       await save((current) => {
                         current.relayed = [...(current.relayed ?? []).filter((id) => id !== relayId), relayId].slice(-50);
                       });
-                      void relayTyped(typed).catch(report);
+                      const sent = relayTyped(typed).catch((failure: unknown) => {
+                        report(failure);
+                        return false;
+                      });
+                      handedOn.set(relayId, sent);
+                      if (handedOn.size > PAGE) handedOn.delete(handedOn.keys().next().value!);
                       await root.abort(context).catch(report);
                     } else {
                       await stopStella(harness, root, context).catch(report);
@@ -912,6 +924,7 @@ export async function journalMirror(args: {
     importNow,
     remoteTurns,
     turnOpen: () => [...known.values()].some((turn) => turn.s === "held" || turn.s === "beginning"),
+    handedOn: (clientMsgId) => handedOn.get(clientMsgId),
     async delivered(withinMs) {
       const deadline = performance.now() + withinMs;
       for (;;) {

@@ -739,6 +739,9 @@ class ViewDrawBoundary extends Component<{ tree: ViewChild; children: ReactNode 
   }
 }
 
+/** Each edge of the view's room fades in as content runs past it, so a view taller than a card or the panel reads as scrolling, not cut off. */
+const ROOT_FADE = { top: { size: 20, linear: true }, bottom: { size: 40, linear: true } };
+
 /** The whole view: the tree, scrolled when taller than its room, with the dispatch context. */
 export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true, subscribeCanvas }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean; subscribeCanvas?: SubscribeCanvas }) {
   useEffect(loadIconCatalog, []);
@@ -754,7 +757,7 @@ export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = tru
     <RenderCtx.Provider value={ctx}>
       <ListFront.Provider value={front}>
         {/* The room the view has (its `useViewport`), not its content's height. */}
-        <col id={`${scope}-root`} {...sizing} w="full" scrollY {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
+        <col id={`${scope}-root`} {...sizing} w="full" scrollY scrollFade={ROOT_FADE} {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
           {shown === null ? null : (
             <ViewDrawBoundary tree={shown}>
               <ViewNodeView node={shown} path="" />

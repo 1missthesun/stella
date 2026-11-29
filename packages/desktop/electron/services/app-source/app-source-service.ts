@@ -667,7 +667,12 @@ export class AppSourceService {
       const row = (await this.readRecent(cwd, await this.recentLog(cwd))).find(
         (entry) => entry.commit.sha === sha,
       );
-      const base = row?.base ?? (await git(cwd, ["rev-parse", `${sha}^`]));
+      const base = row
+        ? row.base
+        : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${sha}^1^{commit}`])).stdout.trim();
+      if (!base) {
+        throw new PlainFailure("nothing", "There is no earlier version to go back to.");
+      }
       const subject = await git(cwd, ["log", "-1", "--format=%s", sha]);
       const merge = await gitRaw(cwd, [
         "merge-tree",
@@ -2560,8 +2565,10 @@ export class AppSourceService {
     const lines = log.split("\n").filter(Boolean).map((line) => line.split("\0"));
     const position = new Map(lines.map(([sha = ""], index) => [sha, index]));
     const rows: RecentRow[] = [];
+    const unmoved = new WeakSet<RecentRow>();
     let arrival: number | undefined;
-    let move: { last: number; row: RecentRow | null } | null = null;
+    let move: { last: number; row: RecentRow | null; from: string | null } | null = null;
+    let exhausted = true;
     for (const [index, line] of lines.entries()) {
       const [sha = "", subject = "", seconds = "0", tree = "", parents = ""] = line;
       const [firstParent = "", ...others] = parents.split(" ").filter(Boolean);
@@ -2569,7 +2576,12 @@ export class AppSourceService {
       if (moved) {
         arrival = moved.at;
         const from = position.get(moved.from);
-        move = { last: from !== undefined && from > index ? from - 1 : index, row: null };
+        move =
+          from !== undefined
+            ? { last: from > index ? from - 1 : index, row: null, from: null }
+            : /^0+$/.test(moved.from) || !(await isAncestor(cwd, moved.from, sha))
+              ? { last: index, row: null, from: null }
+              : { last: lines.length - 1, row: null, from: moved.from };
       } else if (move && index > move.last) {
         move = null;
       }
@@ -2583,17 +2595,24 @@ export class AppSourceService {
               others.some((parent) => published.has(parent))
             ? "version"
             : "change";
-      const joins =
-        move?.row && move.row.commit.kind === kind
+      const previous = rows.at(-1);
+      const joins = move
+        ? move.row?.commit.kind === kind
           ? move.row
-          : kind === "version" && rows.at(-1)?.commit.kind === "version"
-            ? rows.at(-1)!
-            : null;
+          : null
+        : kind === "version" &&
+            previous?.commit.kind === "version" &&
+            unmoved.has(previous)
+          ? previous
+          : null;
       if (joins) {
         joins.base = firstParent;
         continue;
       }
-      if (rows.length >= RECENT_COUNT) break;
+      if (rows.length >= RECENT_COUNT) {
+        exhausted = false;
+        break;
+      }
       const change = await this.changeOf(cwd, sha);
       const row: RecentRow = {
         commit: {
@@ -2609,7 +2628,9 @@ export class AppSourceService {
       };
       rows.push(row);
       if (move) move.row = row;
+      else unmoved.add(row);
     }
+    if (exhausted && move?.from && move.row) move.row.base = move.from;
     return rows;
   }
 

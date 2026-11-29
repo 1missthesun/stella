@@ -57,6 +57,28 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-29",
+    title: "Smoother on Linux, lighter while tasks run, and steadier fallbacks",
+    summary: "Stella on Linux no longer freezes when the desktop stalls, uses less memory while tasks run, and keeps your chat on the computer you picked.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Stella on Linux no longer freezes after the desktop stalls or while it's busy, and menus in pages inside Stella open at their normal size.",
+      "Stella uses much less memory and redraws less while tasks run, especially on fast refresh-rate screens.",
+      "When the computer you chose for a chat is away, another one that runs your model takes over, and the chat goes back once your computer returns.",
+    ],
+    more: [
+      "GPT-6.2 Sol is now the default ChatGPT model and GPT-6.2 Astra the top one; earlier picks move over once.",
+      "A computer standing in for another answers on its best signed-in model instead of failing for a missing sign-in.",
+      "Reports from your tasks are no longer lost when you press Stop or Stella restarts.",
+      "Moving a chat onto Gemini starts right away instead of waiting to shorten its history first.",
+      "Views a task makes stay in Apps until Stella shows them in her reply.",
+      "The dictation waveform moves again on Linux and Windows.",
+      "PDFs no longer flash white while you scroll.",
+      "Messages you send from your phone no longer show as aborted when Stella answers them on another computer.",
+      { text: "The launcher draws its own window instead of a web page, so it uses far less memory while Stella runs.", product: "Launcher" },
+    ],
+  },
+  {
+    date: "2026-11-29",
     title: "Views for every visual, and updates that show their progress",
     summary: "Charts, trackers and other visuals Stella makes are now views you can use right in the chat, and Update shows how far along a new version is.",
     tags: ["Polish", "Fixes"],

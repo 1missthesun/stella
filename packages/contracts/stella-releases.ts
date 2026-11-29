@@ -57,6 +57,16 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-29",
+    title: "Undo just the last update",
+    summary: "Undo on a \"Stella updated\" notification takes back only that update, and tall views show when there's more to scroll.",
+    tags: ["Fixes"],
+    highlights: [
+      "Undo on \"Stella updated\" takes back just that update, and says so plainly when there's no earlier version to go back to.",
+      "A view taller than its space fades at the edge, so a list under a drawing reads as scrollable instead of cut off.",
+    ],
+  },
+  {
+    date: "2026-11-29",
     title: "Smoother live views",
     summary: "Animated views and drawings use far less of your computer, and a failed update leaves Stella exactly as it was.",
     tags: ["Polish", "Fixes"],

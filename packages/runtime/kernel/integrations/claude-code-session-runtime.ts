@@ -368,6 +368,7 @@ type ClaudeCodeSession = {
   mcpHost?: ClaudeCodeToolMcpHost;
   mcpToolCatalogKey?: string;
   settingsPath?: string;
+  settingsText?: string;
   activeMcpTurn?: ClaudeCodeToolMcpActiveTurn;
   activeNativeToolUseCorrelator?: ClaudeNativeToolUseCorrelator;
   modelOverride?: string;
@@ -1356,12 +1357,15 @@ const parseDataUrlAttachment = (attachment: {
     return null;
   }
 };
+// Each session object gets its own folder: several can carry the same Claude
+// session id (a handoff fork, a replaced session), and one closing must not
+// remove the files another one's process is launched with.
 const ensureArtifactDir = (session: ClaudeCodeSession) => {
   if (!session.artifactDir) {
     session.artifactDir = path.join(
       os.tmpdir(),
       "stella-claude-code",
-      session.sessionId,
+      `${session.sessionId}-${crypto.randomUUID().slice(0, 8)}`,
     );
   }
   fs.mkdirSync(session.artifactDir, { recursive: true });
@@ -1845,6 +1849,18 @@ export const getClaudeCodeModelFallbackFromStreamEvent = (
     `The rest of this session runs on ${toModel}.`;
   return { fromModel, toModel, text };
 };
+/**
+ * Writes the session's `--settings` file unless it is already there, so every
+ * launch (a retry included) finds it even after something removed the folder.
+ */
+const writeSessionSettings = (session: ClaudeCodeSession) => {
+  if (session.settingsText === undefined) return;
+  const settingsPath = path.join(ensureArtifactDir(session), "claude-code-settings.json");
+  if (session.settingsPath === settingsPath && fs.existsSync(settingsPath)) return;
+  fs.writeFileSync(settingsPath, session.settingsText, { encoding: "utf8", mode: 0o600 });
+  fs.chmodSync(settingsPath, 0o600);
+  session.settingsPath = settingsPath;
+};
 const cleanupSessionArtifacts = (session: ClaudeCodeSession) => {
   if (!session.artifactDir) {
     return;
@@ -1879,6 +1895,7 @@ const cleanupSessionMcpHost = (session: ClaudeCodeSession) => {
   session.mcpHost = undefined;
   session.mcpToolCatalogKey = undefined;
   session.settingsPath = undefined;
+  session.settingsText = undefined;
   session.activeMcpTurn = undefined;
   if (host) {
     void host.close().catch(() => {});
@@ -2279,6 +2296,13 @@ class ClaudeCodeSessionRuntime {
         return result;
       } catch (error) {
         if (request.abortSignal?.aborted) {
+          throw error;
+        }
+        if (claudeCodeQuitting()) {
+          // Stella is quitting and stopped the CLI with it: a retry would start
+          // another one in a closing worker and could end the task. The turn
+          // stays open until Stella closes it, and resumes after the restart.
+          await waitUntil(undefined, request.abortSignal, new Promise<void>(() => {}));
           throw error;
         }
         const recoverable = asRecoverableStepError(error);
@@ -2834,6 +2858,7 @@ class ClaudeCodeSessionRuntime {
         session.mcpHost = undefined;
         session.mcpToolCatalogKey = undefined;
         session.settingsPath = undefined;
+        session.settingsText = undefined;
       }
       return undefined;
     }
@@ -2842,6 +2867,7 @@ class ClaudeCodeSessionRuntime {
       .update(JSON.stringify([request.tools, Boolean(request.denyTools)]))
       .digest("hex");
     if (session.mcpHost && session.mcpToolCatalogKey === catalogKey) {
+      writeSessionSettings(session);
       return session.mcpHost;
     }
     this.resetStreamingProcess(request.sessionKey, session);
@@ -2854,20 +2880,13 @@ class ClaudeCodeSessionRuntime {
       getActiveTurn: () => activeMcpTurnFor(session),
     });
     session.mcpToolCatalogKey = catalogKey;
-    session.settingsPath = path.join(
-      ensureArtifactDir(session),
-      "claude-code-settings.json",
+    session.settingsText = buildClaudeCodeRedactingSettings(
+      session.mcpHost.postToolUseHook,
+      session.mcpHost.claudeToolNames,
+      request.denyTools === true,
     );
-    fs.writeFileSync(
-      session.settingsPath,
-      buildClaudeCodeRedactingSettings(
-        session.mcpHost.postToolUseHook,
-        session.mcpHost.claudeToolNames,
-        request.denyTools === true,
-      ),
-      { encoding: "utf8", mode: 0o600 },
-    );
-    fs.chmodSync(session.settingsPath, 0o600);
+    session.settingsPath = undefined;
+    writeSessionSettings(session);
     return session.mcpHost;
   }
   async ensureStreamingProcess(

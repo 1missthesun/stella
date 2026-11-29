@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 /** Whether this UI runs as the phone app (packages/mobile-rune sets `stella.phone` before the UI loads). */
 export const onPhone = (): boolean => Boolean((globalThis as { stella?: { phone?: unknown } }).stella?.phone);
@@ -20,8 +20,8 @@ export const subscribeChatCovered = (listener: () => void) => {
 };
 export const isChatCovered = () => chatCovered;
 
-// The phone's status bar height (its safe area's top), which the phone's chrome publishes for
-// shared UI that reaches the top of the screen (the file viewer's top sheet).
+// The phone's status bar and home-indicator safe insets, published by PhoneChrome for shared UI
+// that spans the full screen (the full-bleed file viewer).
 let safeTop = 0;
 const safeTopListeners = new Set<() => void>();
 export function setPhoneSafeTop(next: number) {
@@ -37,6 +37,28 @@ const subscribeSafeTop = (listener: () => void) => {
 };
 const readSafeTop = () => safeTop;
 export const usePhoneSafeTop = () => useSyncExternalStore(subscribeSafeTop, readSafeTop, readSafeTop);
+
+let safeBottom = 0;
+const safeBottomListeners = new Set<() => void>();
+export function setPhoneSafeBottom(next: number) {
+  if (Math.abs(safeBottom - next) < 0.5) return;
+  safeBottom = next;
+  for (const listener of safeBottomListeners) listener();
+}
+const subscribeSafeBottom = (listener: () => void) => {
+  safeBottomListeners.add(listener);
+  return () => {
+    safeBottomListeners.delete(listener);
+  };
+};
+const readSafeBottom = () => safeBottom;
+export const usePhoneSafeBottom = () => useSyncExternalStore(subscribeSafeBottom, readSafeBottom, readSafeBottom);
+
+/** Floating chrome scroll insets provided by the phone's full-bleed viewer (0 on desktop). */
+export type ViewerInsets = { top: number; bottom: number; safeTop: number };
+const ZERO_VIEWER_INSETS: ViewerInsets = { top: 0, bottom: 0, safeTop: 0 };
+export const ViewerInsetsContext = createContext<ViewerInsets>(ZERO_VIEWER_INSETS);
+export const useViewerInsets = () => useContext(ViewerInsetsContext);
 
 // The phone's Files tab keeps Drive pictures it has shown in its caches: a picture's file there, by Drive path,
 // lets the file viewer's strip show it without downloading it again.

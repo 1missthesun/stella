@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { setChatCovered, setPhoneSafeTop } from "../../../desktop-rune/ui/shell/phone";
+import { setChatCovered, setPhoneSafeBottom, setPhoneSafeTop } from "../../../desktop-rune/ui/shell/phone";
 import { useT } from "@/shared/i18n";
 import { Icon, RetainedSurface } from "../../../desktop-rune/ui/kit";
 import { alpha, useTokens } from "../../../desktop-rune/ui/theme";
@@ -360,6 +360,7 @@ export const ShellTopBarFull = memo(function PhoneChrome(_props: { onSignIn?: ()
   // A tab page is opaque over the chat: the chat isn't drawn under it.
   useLayoutEffect(() => setChatCovered(tab !== "chat"), [tab]);
   useLayoutEffect(() => setPhoneSafeTop(insets.top), [insets.top]);
+  useLayoutEffect(() => setPhoneSafeBottom(insets.bottom), [insets.bottom]);
   // The chat-settings drawer belongs to the chat; leaving it closes the drawer (RN's MainLayout).
   useEffect(() => {
     if (tab !== "chat" && phoneNav.get().drawer === "chat-settings") phoneNav.closeDrawer();

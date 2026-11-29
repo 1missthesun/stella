@@ -15,6 +15,7 @@ import { useT } from "@/shared/i18n";
 import { ViewerItemContext, useRegisterViewerActions } from "@/shell/workspace-stage/viewer-item-context";
 import { Button, EmptyState, useRetainedSurfaceActive } from "../../../kit";
 import { look, useTokens } from "../../../theme";
+import { onPhone, useViewerInsets } from "../../phone";
 import { AudioPlayer, VideoPlayer } from "./MediaControls";
 
 const filenameOf = (filePath: string): string => filePath.split(/[\\/]/).pop() ?? filePath;
@@ -115,7 +116,7 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
           grow={1}
           minH={0}
           w="full"
-          clip={6}
+          clip={viewer && onPhone() ? 0 : 6}
           center
           cursor={zoomed ? "grab" : "default"}
           onSize={zoom.onFrame}
@@ -129,10 +130,12 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
           <image
             src={active.url}
             fit="contain"
+            w={viewer && onPhone() ? "full" : undefined}
+            h={viewer && onPhone() ? "full" : undefined}
             maxW="full"
             maxH="full"
             selfAlign="center"
-            radius={6}
+            radius={viewer && onPhone() ? 0 : 6}
             onSize={zoom.onImage}
             scale={zoom.view.scale}
             x={zoom.view.x}
@@ -366,10 +369,12 @@ function DownloadView({ filePath, label, variant, viewer }: { filePath: string; 
 
 function TextView({ text, viewer }: { text: string; viewer: boolean }) {
   const tk = useTokens();
+  const insets = useViewerInsets();
+  const phoneViewer = viewer && onPhone();
   return (
     <col grow={1} minH={0} w="full" gap={10}>
       {!viewer ? <MediaActions copyText={text} /> : null}
-      <col grow={1} minH={0} scrollY py={14} px={4}>
+      <col grow={1} minH={0} scrollY pt={phoneViewer ? insets.top + 12 : 14} pb={phoneViewer ? insets.bottom + 20 : 14} px={phoneViewer ? 16 : 4}>
         <text {...look(13, 400, { lh: 1.55 })} color={tk.c.textBase} selectable>
           {text}
         </text>
@@ -439,12 +444,14 @@ export const MediaTabContent = ({ item }: { item: MediaTabItem }) => {
   useViewerMediaActions(item, remove);
 
   if (inViewer) {
+    const phone = onPhone();
+    const edgeToEdge = phone && item.asset.kind === "image";
     return (
       <col id={`media-tab-${item.id}`} grow={1} minH={0} w="full">
-        <col grow={1} minH={0} pt={4} pr={10} pb={8} pl={10} align="center" justify="center">
+        <col grow={1} minH={0} pt={edgeToEdge ? 0 : 4} pr={edgeToEdge ? 0 : 10} pb={edgeToEdge ? 0 : 8} pl={edgeToEdge ? 0 : 10} align="center" justify="center">
           <MediaPreview asset={item.asset} viewer prompt={item.prompt} onSwipe={step} />
         </col>
-        {item.prompt ? (
+        {item.prompt && !edgeToEdge ? (
           <col maxW={72 * 7} selfAlign="center" px={16} pb={8}>
             <HeroPrompt text={item.prompt} viewer />
           </col>

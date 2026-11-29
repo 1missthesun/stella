@@ -79,11 +79,13 @@ type ComposerProps = {
   replyPeek?: AssistantReplyPeekProps | null;
   catchUp?: boolean;
   suggestionsActive?: boolean;
-  /** `.chat-sidebar-composer` / `.chat-sidebar-form` (chat-sidebar.css); `sidebar-wide` is `.chat-panel-tab--wide`. */
+  /** `.chat-sidebar-composer` / `.chat-sidebar-form` (chat-sidebar.css); `sidebar-wide` is `.chat-panel-tab--wide`; `viewer` floats inside the phone full-bleed viewer. */
   variant?: ComposerVariant;
+  /** Optional placeholder override (e.g. inside the phone file viewer). */
+  placeholderOverride?: string;
 };
 
-export type ComposerVariant = "full" | "sidebar" | "sidebar-wide";
+export type ComposerVariant = "full" | "sidebar" | "sidebar-wide" | "viewer";
 
 /** `.composer-shell`'s look: panel surface, primary-tinted border while focused, a glow ring on file drag. */
 export const composerShellLook = (t: ReturnType<typeof useTokens>) =>
@@ -133,9 +135,11 @@ function ComposerImpl({
   catchUp = false,
   suggestionsActive: suggestionsRequested = true,
   variant = "full",
+  placeholderOverride,
 }: ComposerProps) {
-  const sidebar = variant !== "full";
-  const suggestionsActive = suggestionsRequested && !sidebar;
+  const viewer = variant === "viewer";
+  const sidebar = variant === "sidebar" || variant === "sidebar-wide";
+  const suggestionsActive = suggestionsRequested && !sidebar && !viewer;
   const t = useT();
   const tokens = useTokens();
   const glassBackdrop = useGlassBackdrop();
@@ -175,7 +179,9 @@ function ComposerImpl({
 
   const composerState = deriveComposerState({ message, chatContext, selectedText, conversationId, requireConversationId: !sidebar });
   // The phone says what packages/mobile's chat does ("Message Stella") where the desktop says "Do anything".
-  const placeholder = t(onPhone() && composerState.placeholderKey === "app.chat.composer.placeholder.default" ? "mobile.chat.composerPlaceholder" : composerState.placeholderKey);
+  const placeholder =
+    placeholderOverride ??
+    t(onPhone() && composerState.placeholderKey === "app.chat.composer.placeholder.default" ? "mobile.chat.composerPlaceholder" : composerState.placeholderKey);
   const dictationInFlight = dictation.isRecording || dictation.isTranscribing;
   const canSubmitWithDictation = canSubmit || dictationInFlight;
   useDictationPaste({ active: dictationInFlight, setMessage, setChatContext });
@@ -244,10 +250,12 @@ function ComposerImpl({
   const look = composerShellLook(tokens);
   const mentionMarks = useMentionMarks(message, tokens);
   const narrow = composerW > 0 && composerW < COMPOSER_NARROW_W;
-  const shellMaxW = variant === "sidebar" || (variant === "full" && narrow) ? undefined : composerShellMaxW(composerW);
-  const column = sidebar
-    ? { gap: 6, pt: 4, pb: 8, px: variant === "sidebar-wide" ? COMPOSER_PAD_X : window.innerWidth <= COMPOSER_NARROW_W ? 6 : 12 }
-    : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: narrow ? 8 : COMPOSER_PAD_X };
+  const shellMaxW = viewer || variant === "sidebar" || (variant === "full" && narrow) ? undefined : composerShellMaxW(composerW);
+  const column = viewer
+    ? { gap: 6, pt: 0, pb: 0, px: 10 }
+    : sidebar
+      ? { gap: 6, pt: 4, pb: 8, px: variant === "sidebar-wide" ? COMPOSER_PAD_X : window.innerWidth <= COMPOSER_NARROW_W ? 6 : 12 }
+      : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: narrow ? 8 : COMPOSER_PAD_X };
   // packages/mobile's pill is 56 pt tall (formPill: minHeight 56, 11 pt above and below its 32 pt controls).
   const pillH = onPhone() ? PHONE_PILL_H : MIN_COMPOSER_SHELL_HEIGHT;
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : pillH / 2;
@@ -320,14 +328,14 @@ function ComposerImpl({
     <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setComposerW(r.w)}>
       <ComposerLeadRow replyPeek={replyPeek} catchUpConversationId={catchUp && !sidebar ? conversationId : null} maxW={shellMaxW} />
       <col
-        id={sidebar ? undefined : COMPOSER_GLASS_ID}
+        id={viewer ? "viewer-composer-glass" : sidebar ? undefined : COMPOSER_GLASS_ID}
         w="full"
         maxW={shellMaxW}
         minH={pillH}
         pad={1}
         radius={radius}
-        fx={sidebar ? chromeGlass(tokens).composer.fx : composerGroupGlass(tokens)}
-        fill={chromeGlass(tokens).composer.fill}
+        fx={viewer || sidebar ? chromeGlass(tokens).composer.fx : composerGroupGlass(tokens)}
+        fill={chromeGlass(tokens).composer.fill ?? (viewer ? "transparent" : undefined)}
         onBackdrop={glassBackdrop}
         border={isDragOver ? look.dragBorder : chromeGlass(tokens).composer.border}
         shadows={isDragOver ? look.dragRing : undefined}

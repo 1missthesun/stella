@@ -12,6 +12,7 @@ import { useRegisterViewerNav } from "@/shell/workspace-stage/viewer-item-contex
 import { useDisplayFileBytes } from "@/shared/hooks/use-display-file-data";
 import { useT } from "@/shared/i18n";
 import { fontSize, look, useTokens } from "../../../../../../desktop-rune/ui/theme";
+import { useViewerInsets } from "../../../../../../desktop-rune/ui/shell/phone";
 import { PreviewBoundary, PreviewProblem } from "../../../../../../desktop-rune/ui/shell/display/preview-states";
 import { phoneRequest } from "../../../../../ui/native/app";
 import type { Magnify, ScrollPos } from "../../../../../../desktop-rune/host/rune-jsx/props";
@@ -23,8 +24,8 @@ type PdfViewerCardProps = {
   onPageChange?: (page: number, total: number) => void;
 };
 
-const PAGE_GAP = 12;
-const PAD = 12;
+const PAGE_GAP = 10;
+const PAD = 8;
 /** Pages drawn ahead of and behind the ones on screen. */
 const AHEAD = 2;
 const RENDERING_AT_ONCE = 2;
@@ -107,19 +108,22 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
   }, [bytes, filePath, t]);
 
   // The unzoomed layout: a zoom draws it `zoom` times larger, pads and gaps included.
+  const viewerInsets = useViewerInsets();
+  const topPad = PAD + viewerInsets.top;
+  const bottomPad = PAD + viewerInsets.bottom;
   const pageWidth = Math.max(0, size.w - PAD * 2);
   const layout = useMemo(() => {
     const tops: number[] = [];
     const heights: number[] = [];
-    let y = PAD;
+    let y = topPad;
     for (const [w, h] of doc?.pages ?? []) {
       tops.push(y);
       const height = pageWidth * (h / Math.max(1, w));
       heights.push(height);
       y += height + PAGE_GAP;
     }
-    return { tops, heights, height: y - PAGE_GAP + PAD };
-  }, [doc, pageWidth]);
+    return { tops, heights, height: y - PAGE_GAP + bottomPad };
+  }, [doc, pageWidth, topPad, bottomPad]);
 
   const total = doc?.pages.length ?? 0;
   // The page at the middle of the screen (1-based), the pages on it, and the run of pages near it.
@@ -356,9 +360,9 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
       const top = layout.tops[page - 1];
       if (top === undefined) return;
       const z = zoomNow.current;
-      void stella.engine.scroll.to(scrollId, Math.max(0, (top - PAD) * z), { x: pos.current.x, animate: true }).catch(() => {});
+      void stella.engine.scroll.to(scrollId, Math.max(0, (top - topPad) * z), { x: pos.current.x, animate: true }).catch(() => {});
     },
-    [layout, scrollId],
+    [layout, scrollId, topPad],
   );
 
   useRegisterViewerNav(
@@ -425,7 +429,8 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
         <col
           w={size.w * zoom}
           px={PAD * zoom}
-          py={PAD * zoom}
+          pt={topPad * zoom}
+          pb={bottomPad * zoom}
           gap={PAGE_GAP * zoom}
           shrink={false}
           origin={[0, 0]}
@@ -438,7 +443,7 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
           {pages}
         </col>
       ) : (
-        <text py={28} px={16} textAlign="center" {...look(fontSize.base, 400)} color={tokens.c.mutedForeground}>
+        <text py={topPad + 28} px={16} textAlign="center" {...look(fontSize.base, 400)} color={tokens.c.mutedForeground}>
           {t("app.chat.pdfViewer.loading")}
         </text>
       )}

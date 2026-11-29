@@ -1,11 +1,18 @@
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useT } from "@/shared/i18n";
+import { useChatRuntime } from "@/context/use-chat-runtime";
+import { useUiState } from "@/context/ui-state";
+import { useComposerMessage } from "@/features/chat/hooks/use-composer-message-state";
 import { onEngineEvent } from "../../../desktop-rune/host/bridge";
 import { fileViewer, useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useDisplayTabList } from "@/features/workspace-display/tab-store";
 import { look, useTokens } from "../../../desktop-rune/ui/theme";
+import { Composer } from "../../../desktop-rune/ui/chat/Composer";
+import { AdaptiveGlass, GlassSheen, useGlassBackdrop } from "../../../desktop-rune/ui/shell/glass";
+import { ViewerInsetsContext } from "../../../desktop-rune/ui/shell/phone";
 import { ViewTabContent, isViewFile } from "../../../desktop-rune/ui/views/ViewTabContent";
 import type { PhoneInsets } from "./insets";
+import { phoneGlass } from "./rn";
 
 // A Stella View opened on the phone (from the Apps tab, or a chat card's open button): the whole
 // screen, as an app is on a phone, rather than the desktop's floating viewer. It is the shared
@@ -75,8 +82,47 @@ function useTakeViewsFromViewer() {
 }
 
 const BUTTON = 44;
-const EDGE = 10;
-const BAR_H = 52;
+const EDGE = 12;
+
+function ViewTitlePill({ title, maxW }: { title: string; maxW: number }) {
+  const t = useTokens();
+  const m = phoneGlass(t);
+  const backdrop = useGlassBackdrop();
+  return (
+    <row h={40} maxW={maxW} px={14} align="center" justify="center" shrink radius={20} fx={m.fx} fill={m.fill ?? "transparent"} border={m.border} onBackdrop={backdrop}>
+      <GlassSheen radius={20} />
+      <text role="heading" {...look(14, 600, { em: -0.015 })} color={t.c.textStrong} maxLines={1} truncate>
+        {title}
+      </text>
+    </row>
+  );
+}
+
+function ViewComposerBar() {
+  const chat = useChatRuntime();
+  const { state } = useUiState();
+  const message = useComposerMessage(chat.composer.messageStore);
+  const handleSend = useCallback(() => chat.composer.onSend(), [chat.composer]);
+  return (
+    <AdaptiveGlass>
+      <Composer
+        variant="viewer"
+        placeholderOverride="Ask Stella about this view…"
+        message={message}
+        setMessage={chat.composer.setMessage}
+        chatContext={chat.composer.chatContext}
+        setChatContext={chat.composer.setChatContext}
+        selectedText={chat.composer.selectedText}
+        setSelectedText={chat.composer.setSelectedText}
+        isStreaming={chat.conversation.streaming.isStreaming}
+        canSubmit={chat.composer.canSubmit}
+        conversationId={state.conversationId}
+        onSend={handleSend}
+        onStop={chat.composer.onStop}
+      />
+    </AdaptiveGlass>
+  );
+}
 
 export function PhoneViewScreen({ width, insets, raise, BackButton }: { width: number; insets: PhoneInsets; raise: number; BackButton: (p: { id: string; label: string; onPress: () => void }) => ReactNode }) {
   useTakeViewsFromViewer();
@@ -95,6 +141,8 @@ export function PhoneViewScreen({ width, insets, raise, BackButton }: { width: n
     return () => clearTimeout(timer);
   }, [isOpen, view]);
   const current = isOpen ? view : mounted;
+  const bottomPad = Math.max(insets.bottom - 4, 10);
+  const viewerInsets = useMemo(() => ({ top: insets.top + 64, bottom: bottomPad + 72, safeTop: insets.top }), [insets.top, bottomPad]);
   return (
     <col
       id="phone-view-screen"
@@ -108,24 +156,26 @@ export function PhoneViewScreen({ width, insets, raise, BackButton }: { width: n
       motion={{ dur: 0.38, bounce: 0.06 }}
       inert={!isOpen}
       hidden={!current}
-      pt={insets.top}
-      pb={insets.bottom}
-      keyboard={{ pad: [insets.bottom, 0] }}
       pl={insets.left}
       pr={insets.right}
     >
-      <row id="phone-view-screen-bar" shrink={false} h={BAR_H} align="center" px={EDGE} gap={8} raise>
+      <ViewerInsetsContext.Provider value={viewerInsets}>
+        <col grow={1} minH={0} w="full" pt={viewerInsets.top} pb={viewerInsets.bottom}>
+          {current ? <ViewTabContent key={current.filePath} filePath={current.filePath} /> : null}
+        </col>
+      </ViewerInsetsContext.Provider>
+      <row id="phone-view-screen-bar" absolute={{ left: EDGE, right: EDGE, top: insets.top + 6 }} h={BUTTON} align="center" justify="between" gap={8} raise={raise + 4}>
         <BackButton id="phone-view-screen-back" label={tr("common.back")} onPress={() => phoneViewScreen.close()} />
-        <row grow={1} minW={0} h="full" center>
-          <text role="heading" {...look(17, 600)} color={t.c.foreground} maxLines={1} truncate>
-            {current?.title ?? ""}
-          </text>
-        </row>
-        <box w={BUTTON} h={BUTTON} />
+        <AdaptiveGlass>
+          <ViewTitlePill title={current?.title ?? ""} maxW={Math.max(140, width - EDGE * 2 - BUTTON * 2 - 20)} />
+        </AdaptiveGlass>
+        <box w={BUTTON} h={BUTTON} shrink={false} inert />
       </row>
-      <col grow={1} minH={0} w="full">
-        {current ? <ViewTabContent key={current.filePath} filePath={current.filePath} /> : null}
-      </col>
+      {current && isOpen ? (
+        <col absolute={{ left: 0, right: 0, bottom: 0 }} pb={bottomPad} keyboard={{ lift: bottomPad }} raise={raise + 5}>
+          <ViewComposerBar />
+        </col>
+      ) : null}
     </col>
   );
 }

@@ -154,10 +154,12 @@ export type ComposerTextareaProps = {
   onKey?: (e: InputKeyEvent) => void;
   onFocus?: (focused: boolean, keyboard: boolean) => void;
   onLayout?: (r: { x: number; y: number; w: number; h: number }) => void;
+  /** Overrides the 14/1.5 text (the phone composer sets packages/mobile's 16 pt). */
+  text?: { size: number; lineHeight: number; tracking: number };
 };
 
 /** `.chat-composer-field.chat-composer-textarea`: 14/1.5, strong text, weaker placeholder, wraps. */
-export function ComposerTextarea({ tone = "default", disabled, color, ...props }: ComposerTextareaProps) {
+export function ComposerTextarea({ tone = "default", disabled, color, text, ...props }: ComposerTextareaProps) {
   const tokens = useTokens();
   return (
     <input
@@ -165,9 +167,9 @@ export function ComposerTextarea({ tone = "default", disabled, color, ...props }
       multiline
       spellcheck
       readOnly={disabled}
-      size={fontSize.md}
-      lineHeight={fontSize.md * 1.5}
-      tracking={APP_TRACKING}
+      size={text?.size ?? fontSize.md}
+      lineHeight={text?.lineHeight ?? fontSize.md * 1.5}
+      tracking={text?.tracking ?? APP_TRACKING}
       color={color ?? (tone === "orb" ? tokens.c.foreground : tokens.c.textStrong)}
       placeholderColor={tokens.c.textWeaker}
       caretColor={tokens.c.textStrong}

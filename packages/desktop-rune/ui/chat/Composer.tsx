@@ -42,6 +42,11 @@ const PHONE_PILL_H = 56;
 const EXPANDED_RADIUS = 20;
 const SHELL_SPRING = { dur: 0.35, bounce: 0 };
 const LINE = fontSize.md * 1.5;
+/** packages/mobile's composer TextInput: Manrope 16, -0.2 tracking, a 22 pt line in the pill and 24 once expanded. */
+const PHONE_TEXT = { size: 16, tracking: -0.2, pillLine: 22, expandedLine: 24 } as const;
+/** The field's text in the pill: the desktop's 14/1.5, or the phone's 16/22. */
+const pillText = () =>
+  onPhone() ? { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.pillLine, tracking: PHONE_TEXT.tracking } : { size: fontSize.md, lineHeight: LINE, tracking: APP_TRACKING };
 const PILL_INPUT_PAD_X = 4;
 export const COMPOSER_NARROW_W = 600;
 export const COMPOSER_PAD_TOP = 4;
@@ -105,10 +110,23 @@ export const composerShellLook = (t: ReturnType<typeof useTokens>) =>
 function usePillExpansion(message: string) {
   const [pillFieldW, setPillFieldW] = useState(0);
   const [pillTextH, setPillTextH] = useState(0);
-  const expanded = message.length > 0 && pillFieldW > 0 && pillTextH > LINE + 0.5;
+  const text = pillText();
+  const overflows = message.length > 0 && pillFieldW > 0 && pillTextH > text.lineHeight + 0.5;
+  // packages/mobile's composer, once expanded, stays expanded until its draft is empty
+  // (`useEffect(() => { if (expanded && draftEmpty) setExpanded(false) })`), so deleting back
+  // to one line doesn't fold it back into the pill mid-edit.
+  const [held, setHeld] = useState(false);
+  const phone = onPhone();
+  const empty = message.length === 0;
+  useEffect(() => {
+    if (!phone) return;
+    if (overflows) setHeld(true);
+    else if (empty) setHeld(false);
+  }, [phone, overflows, empty]);
+  const expanded = phone ? !empty && (overflows || held) : overflows;
   const measure =
     pillFieldW > 0 && message.length > 0 ? (
-      <text absolute={{ left: 0, top: 0 }} w={pillFieldW - PILL_INPUT_PAD_X * 2} size={fontSize.md} lineHeight={LINE} tracking={APP_TRACKING} hidden inert onSize={(r) => setPillTextH(r.h)}>
+      <text absolute={{ left: 0, top: 0 }} w={pillFieldW - PILL_INPUT_PAD_X * 2} size={text.size} lineHeight={text.lineHeight} tracking={text.tracking} hidden inert onSize={(r) => setPillTextH(r.h)}>
         {message.endsWith("\n") ? `${message} ` : message}
       </text>
     ) : null;
@@ -249,7 +267,8 @@ function ComposerImpl({
     ? { gap: 6, pt: 4, pb: 8, px: variant === "sidebar-wide" ? COMPOSER_PAD_X : window.innerWidth <= COMPOSER_NARROW_W ? 6 : 12 }
     : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: narrow ? 8 : COMPOSER_PAD_X };
   // packages/mobile's pill is 56 pt tall (formPill: minHeight 56, 11 pt above and below its 32 pt controls).
-  const pillH = onPhone() ? PHONE_PILL_H : MIN_COMPOSER_SHELL_HEIGHT;
+  const phone = onPhone();
+  const pillH = phone ? PHONE_PILL_H : MIN_COMPOSER_SHELL_HEIGHT;
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : pillH / 2;
   const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} buttonHidden />;
@@ -261,9 +280,10 @@ function ComposerImpl({
         value={message}
         placeholder={placeholder}
         disabled={!conversationId && !platformCapabilities.website}
+        text={phone ? (isExpanded ? { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.expandedLine, tracking: PHONE_TEXT.tracking } : pillText()) : undefined}
         minH={isExpanded ? 36 : sidebar ? 26 : 28}
-        pt={isExpanded ? 10 : sidebar ? 2 : 3.5}
-        pb={isExpanded ? 2 : sidebar ? 2 : 3.5}
+        pt={isExpanded ? 10 : sidebar ? 2 : phone ? 3 : 3.5}
+        pb={isExpanded ? 2 : sidebar ? 2 : phone ? 3 : 3.5}
         px={isExpanded ? 16 : PILL_INPUT_PAD_X}
         maxH={INPUT_MAX_H}
         marks={mentionMarks}
@@ -315,7 +335,6 @@ function ComposerImpl({
     </row>
   );
 
-  const phone = onPhone();
   return (
     <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setComposerW(r.w)}>
       <ComposerLeadRow replyPeek={replyPeek} catchUpConversationId={catchUp && !sidebar ? conversationId : null} maxW={shellMaxW} />
@@ -344,7 +363,11 @@ function ComposerImpl({
           </row>
         ) : null}
         <BrowserAttachmentTray />
-        <col w="full" gap={isExpanded ? 8 : 0} role="form" label="chat-composer">
+        {/* The phone's shell takes its new size in one frame (above), so what changes inside it
+            does too: without this, controls that move between the pill row and the expanded
+            toolbar fade out where they were (below a shell that has already shrunk to the pill)
+            while their new copies fade in. */}
+        <col w="full" gap={isExpanded ? 8 : 0} role="form" label="chat-composer" instant={phone}>
           <row w="full" align="center" gap={8} minH={isExpanded ? undefined : pillH - 2} py={isExpanded ? 0 : onPhone() ? 11 : 6} px={isExpanded ? 0 : sidebar ? 6 : 8}>
             {isExpanded ? hiddenFileInput : <box key="add">{addMenu}</box>}
             {field}

@@ -11,7 +11,7 @@ import { flushSync } from "react-dom";
 import { useRegisterViewerNav } from "@/shell/workspace-stage/viewer-item-context";
 import { useDisplayFileBytes } from "@/shared/hooks/use-display-file-data";
 import { useT } from "@/shared/i18n";
-import { fontSize, look, useTokens } from "../../../../../../desktop-rune/ui/theme";
+import { alpha, fontSize, look, useTokens } from "../../../../../../desktop-rune/ui/theme";
 import { PreviewBoundary, PreviewProblem } from "../../../../../../desktop-rune/ui/shell/display/preview-states";
 import { phoneRequest } from "../../../../../ui/native/app";
 import type { Magnify, ScrollPos } from "../../../../../../desktop-rune/host/rune-jsx/props";
@@ -386,7 +386,9 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
       const h = layout.heights[index]! * zoom;
       return (
         // Instant: a page's picture and tile follow its new size at once, never springing to it.
-        <box key={index} w={w} h={h} shrink={false} fill="#ffffff" radius={4} border={tokens.c.border} instant>
+        // Paper only once its picture is in: an empty page waits in the theme's own surface, so
+        // a dark app never flashes blank white sheets while PDFKit renders.
+        <box key={index} w={w} h={h} shrink={false} fill={picture || !tokens.dark ? "#ffffff" : alpha(tokens.c.textStrong, 0.06)} radius={4} border={tokens.c.border} instant>
           {picture ? <image src={picture} w="full" h="full" fit="stretch" radius={4} /> : null}
           {tile && tile.zoom === zoom ? (
             <image
@@ -400,7 +402,7 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
         </box>
       );
     });
-  }, [doc, pageWidth, zoom, pictures, tiles, layout, tokens.c.border]);
+  }, [doc, pageWidth, zoom, pictures, tiles, layout, tokens.c.border, tokens.c.textStrong, tokens.dark]);
 
   if (error) {
     return <PreviewProblem error={error} missing={Boolean(fileError) && fileMissing} {...(fileMissing ? {} : { onRetry })} />;

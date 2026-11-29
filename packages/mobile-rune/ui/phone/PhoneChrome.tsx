@@ -52,14 +52,25 @@ const ViewBackButton = ({ id, label, onPress }: { id: string; label: string; onP
 
 const TITLE_KEYS: Record<Exclude<PhoneTab, "chat">, string> = { schedule: "mobile.activityHub.tabs.schedule", apps: "mobile.nav.apps", files: "mobile.activityHub.tabs.files" };
 
-function TopBar({ width, insets, tab, shown }: { width: number; insets: PhoneInsets; tab: PhoneTab; shown: PhoneDrawer }) {
+/** packages/mobile's topBarFade: the bar is gone by 22 % of the drawer's progress, and back from there as it shuts. */
+const TOPBAR_FADE = held([[0, 1], [0.22, 0]]);
+
+function TopBar({ width, insets, tab, shown, st }: { width: number; insets: PhoneInsets; tab: PhoneTab; shown: PhoneDrawer; st: Stage }) {
   const c = useRn();
   const tr = useT();
   const lane = Math.max(0, width - 2 * (EDGE + BUTTON + 8));
   const live = shown !== null;
   const o = useTopBarOverride(tab);
+  const h = insets.top + PHONE_TOPBAR_H;
+  const base = stageFollow(st, 0, h);
+  // The drawer's own button is handed off to its floating chevron (RN's `handedOff`).
+  const handed = (side: Exclude<PhoneDrawer, null>) => ({ opacity: shown === side ? 0 : 1, motion: INSTANT, fadeThrough: true });
+  // RN's top bar sits in the page: it rides the page's slide and shrink and fades on the drawer's
+  // progress, every piece together. Faded through rather than as one layer, so each button's
+  // glass fades with its glyph (a layer has no scene behind it for the glass to read, and the
+  // glass came back only once the fade had landed).
   return (
-    <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={insets.top + PHONE_TOPBAR_H} raise={SHEET_RAISE + 1} opacity={live ? 0 : 1} motion={{ dur: live ? 0.12 : 0.3, bounce: 0 }} inert={live}>
+    <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={h} raise={SHEET_RAISE + 1} stage={{ ...base.stage, opacity: TOPBAR_FADE }} origin={base.origin} motion={INSTANT} fadeThrough inert={live}>
       <row absolute={{ left: EDGE + BUTTON + 8, right: EDGE + BUTTON + 8, bottom: 0 }} h={BUTTON} center>
         {tab === "chat" ? (
           <StatusPill maxWidth={lane} />
@@ -69,7 +80,7 @@ function TopBar({ width, insets, tab, shown }: { width: number; insets: PhoneIns
           </text>
         )}
       </row>
-      <box absolute={{ left: EDGE, bottom: 0 }}>
+      <box absolute={{ left: EDGE, bottom: 0 }} {...handed("account")}>
         {o.back ? (
           <GlassCircle id="phone-topbar-back" icon={glyph("chevron-left")} iconSize={20} label={o.back.label} onPress={o.back.onPress} />
         ) : (
@@ -82,7 +93,7 @@ function TopBar({ width, insets, tab, shown }: { width: number; insets: PhoneIns
         </row>
       ) : null}
       {tab === "chat" ? (
-        <box absolute={{ right: EDGE, bottom: 0 }}>
+        <box absolute={{ right: EDGE, bottom: 0 }} {...handed("chat-settings")}>
           <GlassCircle id="phone-chat-settings-button" icon={glyph("gear")} iconSize={20} label={tr("mobile.nav.chatSettingsLabel")} onPress={() => phoneNav.openDrawer("chat-settings")} />
         </box>
       ) : null}
@@ -368,7 +379,7 @@ export const ShellTopBarFull = memo(function PhoneChrome(_props: { onSignIn?: ()
     <>
       <TabPages insets={insets} tab={tab} st={st} />
       <TopTaper insets={insets} tab={tab} st={st} />
-      <TopBar width={size.w} insets={insets} tab={tab} shown={shown} />
+      <TopBar width={size.w} insets={insets} tab={tab} shown={shown} st={st} />
       <BottomBar insets={insets} tab={tab} st={st} />
       <StageVeil st={st} />
       <PhoneViewScreen width={size.w} insets={insets} raise={SHEET_RAISE + 2} BackButton={ViewBackButton} />

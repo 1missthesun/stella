@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use rune::{El, Spring};
 use rune::compose::{Compositor, DeviceKey, Frame};
-use rune::render::{EffectPhase, EffectSite, Instance, KIND_EFFECT};
+use rune::render::{EffectPhase, EffectSite, Instance, KIND_EFFECT, KIND_LAYER, KIND_LAYER_END};
 use rune_fx::{Fx, FxBlend, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, GlassUnion, LensParams, ParamKind, Rgb, Shape, Stops, Value};
 use rune_light::{Light, LightRenderer, Prim, Scene, Settings};
 use serde::Deserialize;
@@ -1315,7 +1315,16 @@ impl Compositor<Win> for Comp {
                     }
                 }
             }
+            // How many isolated layers enclose the record: a glass inside one (a page or sheet mid-fade)
+            // refracts that layer's own half-drawn target, not the scene behind it, so what it sees
+            // then is no reading of its backdrop for the `backdrop` event.
+            let mut isolated = 0u32;
             for (n, i) in f.rt.instances.iter().enumerate() {
+                if i.params[1] == KIND_LAYER {
+                    isolated += 1;
+                } else if i.params[1] == KIND_LAYER_END {
+                    isolated = isolated.saturating_sub(1);
+                }
                 if i.params[1] != KIND_EFFECT {
                     continue;
                 }
@@ -1327,7 +1336,7 @@ impl Compositor<Win> for Comp {
                 match i.uv[1] {
                     LAYER => {
                         let Some(s) = p.fx.as_ref().and_then(|l| l.0.get(i.uv[0] as usize)) else { continue };
-                        let watch = matches!(s.effect, Effect::Glass { .. }) && p.on.iter().any(|h| h == "backdrop") && !watched.iter().any(|w| w.1 == node);
+                        let watch = isolated == 0 && matches!(s.effect, Effect::Glass { .. }) && p.on.iter().any(|h| h == "backdrop") && !watched.iter().any(|w| w.1 == node);
                         let mut shape = Shape::rounded(x, y, w, h, r);
                         let mut alpha = 1.0;
                         let mut reach = None;
@@ -1571,7 +1580,9 @@ impl Compositor<Win> for Comp {
                             }
                             Effect::Fill(fill) => Fx::fill(*fill),
                         };
-                        let mut l = fx.on(shape).at(t).seed(s.seed).reduced(reduced).opacity(s.opacity * alpha);
+                        // A backdrop slot under a fading ancestor (`fade_through`) carries that fade in its record's
+                        // `fill[3]` (`Instance::effect_opacity`) rather than a layer, which would hide the scene it reads.
+                        let mut l = fx.on(shape).at(t).seed(s.seed).reduced(reduced).opacity(s.opacity * alpha * i.fill[3].clamp(0.0, 1.0));
                         l.place = rune_fx::Place::Over;
                         if is_glass {
                             glass_layer_nodes.push((layers.len(), node));

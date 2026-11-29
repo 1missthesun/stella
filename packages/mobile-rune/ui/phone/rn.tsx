@@ -333,14 +333,18 @@ export function WordChoice<T extends string>({ options, value, onChange, look: t
 }
 
 /**
- * The phone's round glass controls: chromeGlass's, with a dark rim as quiet as packages/mobile's
- * iOS glass (a dark grey disc with no bright edge) instead of the desktop's lit one.
+ * The phone's round glass controls: chromeGlass's, with the dark rim at native iOS 26 glass's
+ * strength over a dark page: a ~1 pt sliver lit to about +33/255 at the top-left and bottom-right
+ * grazing corners, fading out toward top-right and bottom-left (measured on `.glassEffect()` over
+ * black). The desktop's lit rim is brighter than that; R7's 0.07 hid it altogether.
  */
+const PHONE_DARK_RIM = 0.75;
+
 export function phoneGlass(t: Tokens) {
   return derive(t, "rn-phone-glass", (t) => {
     const m = chromeGlass(t).controls;
     const glass = m.fx && "glass" in m.fx ? m.fx.glass : undefined;
-    return { ...m, fx: glass && t.dark ? { ...m.fx, glass: { ...glass, rim: 0.07 } } : m.fx };
+    return { ...m, fx: glass && t.dark ? { ...m.fx, glass: { ...glass, rim: PHONE_DARK_RIM } } : m.fx };
   });
 }
 

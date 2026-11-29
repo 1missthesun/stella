@@ -70,9 +70,12 @@ const CANVAS_PRELOAD = `(() => {
 /**
  * Chromium's backdrop for an iframe: transparent when the page's used color scheme is the
  * embedder's, otherwise opaque in the page's canvas colour (white for a page that sets none).
- * Before the page reports, it is a page that sets none.
+ * Until the page reports (`null`), nothing: as in Chromium, a document that hasn't committed
+ * paints no canvas, so a dark app shows no white sheet while a slow page loads (the phone's
+ * WKWebView takes a second or more to report a dark page as dark).
  */
-const pageBackdrop = (scheme: string, appDark: boolean): string | undefined => {
+const pageBackdrop = (scheme: string | null, appDark: boolean): string | undefined => {
+  if (scheme === null) return undefined;
   const offered = scheme.split(/\s+/).filter((s) => s === "light" || s === "dark");
   const used = offered.includes(appDark ? "dark" : "light") ? (appDark ? "dark" : "light") : (offered[0] ?? "light");
   if ((used === "dark") === appDark) return undefined;
@@ -157,7 +160,7 @@ export function CanvasFrame({
   const activeRef = useRef(active);
   activeRef.current = active;
   const appDark = useTokens().dark;
-  const [scheme, setScheme] = useState("normal");
+  const [scheme, setScheme] = useState<string | null>(null);
 
   useEffect(() => {
     host.post({ type: "stella:canvas-visibility", active });

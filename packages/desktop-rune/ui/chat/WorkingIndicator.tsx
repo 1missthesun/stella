@@ -18,11 +18,18 @@ import {
   type WorkingIndicatorCharacterState,
 } from "@/features/chat/working-indicator-state";
 import { radius, useTokens } from "../theme";
+import { onPhone } from "../shell/phone";
 import { SwapText } from "./SwapText";
 import { CHAT_ACTIVITY_SHIMMER_GROUP } from "./TextShimmer";
 import { useChatSurfaceLook } from "./chat-text";
 
 const INDICATOR_MARK_SIZE_PX = 24;
+/**
+ * packages/mobile WorkingIndicator: a full pill (4 pt above and below a 28 pt Stella, 13 pt at
+ * the sides, 8 pt to the label) with a hairline border, the label 14 pt medium on a 20 pt line.
+ */
+const PHONE_HAIRLINE = 1 / (globalThis.devicePixelRatio || 3);
+const PHONE_PILL = { mark: 28, py: 4, px: 13, dotsPx: 8, gap: 8, text: { size: 14, weight: 500, lineHeight: 20, tracking: -0.1 } } as const;
 
 interface WorkingIndicatorProps {
   status?: string;
@@ -95,26 +102,29 @@ export function WorkingIndicator({
   const held = useMinimumVisibleValue(liveDisplay, liveDisplay.reasoning ? 0 : minimumVisibleMs, (a, b) => a.status === b.status && a.characterState === b.characterState);
   const dotsOnly = held.characterState === "thinking" && !held.status && !compacting;
   const surface = useChatSurfaceLook();
+  const pill = onPhone() ? PHONE_PILL : null;
+  const mark = pill?.mark ?? INDICATOR_MARK_SIZE_PX;
 
   return (
     <row
       align="center"
-      gap={dotsOnly ? 0 : 8}
-      px={surface.assistant.px}
-      py={surface.assistant.py}
-      radius={surface.assistant.radius}
+      gap={dotsOnly ? 0 : (pill?.gap ?? 8)}
+      px={pill ? (dotsOnly ? pill.dotsPx : pill.px) : surface.assistant.px}
+      py={pill?.py ?? surface.assistant.py}
+      radius={pill ? radius.full : surface.assistant.radius}
       fill={t.c.chatAssistantBubbleFillTop}
       gradient={t.gradient.assistantBubble}
+      {...(pill ? { border: t.c.border, borderWidth: PHONE_HAIRLINE } : {})}
       maxW="full"
       minW={0}
     >
-      <box w={INDICATOR_MARK_SIZE_PX} h={surface.line} center shrink={false}>
-        <StellaCharacter size={INDICATOR_MARK_SIZE_PX} state={held.characterState} eyeColor={t.c.background} paused={animationPaused} />
+      <box w={mark} h={pill ? mark : surface.line} center shrink={false}>
+        <StellaCharacter size={mark} state={held.characterState} eyeColor={t.c.background} paused={animationPaused} />
       </box>
       {dotsOnly ? null : (
         <SwapText
           text={compacting ? WORKING_INDICATOR_COMPACTING_TEXT : held.status}
-          look={{ ...surface.text, weight: 500 }}
+          look={pill ? pill.text : { ...surface.text, weight: 500 }}
           active={animationActive}
           animateInitial={false}
           shimmerGroup={CHAT_ACTIVITY_SHIMMER_GROUP}

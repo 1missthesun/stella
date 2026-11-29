@@ -197,6 +197,8 @@ export type BoxProps = {
   loop?: Loop;
   /** Changes inside land at once (search results). */
   instant?: boolean;
+  /** Its opacity fades each paint beneath it rather than the subtree as one layer, so Liquid Glass inside fades with its glyphs (a layer has no scene behind it for the glass to read). */
+  fadeThrough?: boolean;
   /** Shared-element motion: mounting in the commit that removes another element with this id, it starts where that one was drawn and springs (on `motion`) to its own place. A selection pill rendered only in the selected segment slides between them. */
   matched?: string;
   /** The `matched` element moves in its destination's paint order and clips (under the labels drawn after it) rather than above the window. */

@@ -8,6 +8,7 @@ import {
 } from "@/features/chat/working-indicator-state";
 import { useT } from "@/shared/i18n";
 import { fontSize, radius, useTokens } from "../theme";
+import { onPhone } from "../shell/phone";
 import { WorkingIndicator } from "./WorkingIndicator";
 import { useReplyHandoffController } from "@/app/chat/reply-handoff";
 import { useChatSurfaceLook } from "./chat-text";
@@ -191,7 +192,10 @@ export function InlineWorkingIndicator({
   const phase: InlineIndicatorPhase = leaving ? (handingOff ? "handoff" : "leaving") : showInner ? (entering ? "entering" : "shown") : reserving ? "reserved" : "vacated";
   useLayoutEffect(() => onPhase?.(phase), [onPhase, phase]);
 
-  const minHeight = useChatSurfaceLook().line + 16;
+  // The phone's slot is packages/mobile's WORKING_INDICATOR_SLOT_HEIGHT: the 36 pt pill and 1 pt either side.
+  const surfaceLine = useChatSurfaceLook().line;
+  const phone = onPhone();
+  const minHeight = phone ? 38 : surfaceLine + 16;
   const leaveLook = handingOff ? { opacity: 0, y: -5, scale: 0.97 } : { opacity: 0, y: -3, scale: 0.94, blur: 2 };
   return (
     <row
@@ -220,8 +224,8 @@ export function InlineWorkingIndicator({
         />
       ) : null}
       {showInner && onStop && !leaving ? (
-        <box ml={4} px={10} py={4} radius={radius["3xl"]} hoverColor={tokens.c.textStrong} hoverGroup enter={{ opacity: 0, y: 4, dur: 0.4 }} onPress={onStop} role="button" focusable label={t("app.chat.composer.stop")}>
-          <text size={fontSize.sm} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong}>
+        <box ml={phone ? 0 : 4} px={phone ? 12 : 10} py={phone ? 6 : 4} radius={radius["3xl"]} hoverColor={tokens.c.textStrong} hoverGroup enter={{ opacity: 0, y: 4, dur: 0.4 }} onPress={onStop} role="button" focusable label={t("app.chat.composer.stop")}>
+          <text {...(phone ? { size: fontSize.md, weight: 500, lineHeight: 20 } : { size: fontSize.sm })} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong}>
             {t("app.chat.composer.stop")}
           </text>
         </box>

@@ -136,8 +136,11 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     let page = pages[n] ?? make(n)
     let view = page.view
     let transparent = m["transparent"] as? Bool ?? false
+    // Before its first paint (and past its edges) a page shows these, never WebKit's white: clear
+    // over Rune's own box, or the box's fill, or the app's theme (the window carries it).
     view.backgroundColor = transparent ? .clear : (color(m["fill"]) ?? .systemBackground)
     view.scrollView.backgroundColor = view.backgroundColor
+    view.underPageBackgroundColor = view.backgroundColor
     let radius = CGFloat((m["radius"] as? NSNumber)?.doubleValue ?? 0)
     view.layer.cornerRadius = radius
     view.layer.masksToBounds = radius > 0

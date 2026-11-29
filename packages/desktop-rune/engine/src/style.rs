@@ -404,6 +404,9 @@ pub fn motion(mut e: El, p: &Props) -> El {
     if p.instant {
         e = e.instant_changes();
     }
+    if p.fade_through {
+        e = e.fade_through();
+    }
     if let Some(id) = &p.matched {
         e = e.matched(id.clone());
         if p.matched_in_place {

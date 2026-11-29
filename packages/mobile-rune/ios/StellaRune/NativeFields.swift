@@ -216,9 +216,14 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
       tf.isEnabled = !((m["readOnly"] as? Bool) ?? false)
     }
     field.view.semanticContentAttribute = (m["dir"] as? String) == "rtl" ? .forceRightToLeft : .unspecified
-    field.placeholder.text = m["placeholder"] as? String
+    // The placeholder keeps the text's tracking, as Rune draws it (its stand-in while the field
+    // is covered sits exactly where this label does, so the two never double up).
+    let placeholderColor = color(m["placeholderColor"]) ?? .placeholderText
+    var placeholderAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: placeholderColor]
+    if let tr = (m["tracking"] as? NSNumber)?.doubleValue { placeholderAttrs[.kern] = tr }
     field.placeholder.font = font
-    field.placeholder.textColor = color(m["placeholderColor"]) ?? .placeholderText
+    field.placeholder.textColor = placeholderColor
+    field.placeholder.attributedText = (m["placeholder"] as? String).map { NSAttributedString(string: $0, attributes: placeholderAttrs) }
     refreshPlaceholder(field)
     layoutPlaceholder(field)
     reportHeight(field)

@@ -123,7 +123,31 @@ pub fn build(s: &Win, n: u32, p: &Props) -> El {
     }
     let window = s.node;
     let key = rune_key(n, p);
-    e = e.drawn_rect_into(&native::drawn_rect(window, n, &key));
+    e = e.drawn_rect_into(&native::drawn_rect(window, n, &key)).child(standin(n, p, &value));
     let e = style::apply(e, &Props { on: p.on.iter().filter(|h| h.as_str() != "press").cloned().collect(), ..p.clone() });
     handlers(e, n, p, true)
+}
+
+/// The field's text (or its placeholder) drawn by Rune where the text view shows it, seen only
+/// while the text view is hidden because something Rune draws covers the field (`native`'s
+/// cover check): a drawer's veil and blur, a tab page sliding over. So the text stays on the
+/// composer as the page moves aside and back, under the same blur, instead of blinking out
+/// while it's covered and back in a frame or two after.
+fn standin(n: u32, p: &Props, value: &str) -> El {
+    let (content, color) = if value.is_empty() {
+        (p.placeholder.clone().unwrap_or_default(), p.placeholder_color.or(p.color))
+    } else if p.secure {
+        ("\u{2022}".repeat(value.chars().count()), p.color)
+    } else {
+        (value.to_owned(), p.color)
+    };
+    let look = Props {
+        color,
+        max_lines: if p.multiline { p.max_lines } else { None },
+        truncate: if p.multiline { None } else { Some(crate::props::TruncateP::On(true)) },
+        selectable: false,
+        ..p.clone()
+    };
+    let len = content.len();
+    text::apply(rune::text(content), &look, len).w_full().inert().live_opacity(&native::standin(n))
 }

@@ -83,6 +83,16 @@ const ASSISTANT_RUN_GAP = 6;
 const USER_RUN_GAP = 8;
 const CARD_RUN_GAP = 8;
 const EXTRA_TAIL_GAP = 14;
+/**
+ * packages/mobile ChatPane: every list row ends 10 pt above the next (MESSAGE_LIST_GAP), an
+ * assistant row pads 2 pt above and below its bubble (ASSISTANT_ROW_PAD_VERTICAL), and the
+ * working indicator's tail starts 2 pt down (chatTail). The phone's chat is tighter than the
+ * desktop's on purpose.
+ */
+const PHONE_ROW_GAP = 10;
+const PHONE_ASSISTANT_PAD = 2;
+const phonePad = (item: ChatTimelineItem): number =>
+  item.type === "working-indicator" || (item.type === "message" && item.row.kind === "assistant") ? PHONE_ASSISTANT_PAD : 0;
 const CONTENT_MAX_W = 800;
 const SESSION_TOP_FADE = 24;
 const SESSION_END_FADE_STOPS: [number, number][] = [
@@ -165,7 +175,7 @@ function WorkingIndicatorRow({ indicator, onVacated }: { indicator: InlineWorkin
   useEffect(() => onVacated(phase === "vacated"), [onVacated, phase]);
   const vacated = phase === "vacated";
   return (
-    <box w="full" pt={vacated ? 0 : phase === "leaving" ? 0 : 4} h={vacated ? 0 : undefined} clip={vacated ? 0 : undefined} motion={phase === "leaving" ? { dur: 0.22, bounce: 0 } : undefined}>
+    <box w="full" pt={vacated || phase === "leaving" || onPhone() ? 0 : 4} h={vacated ? 0 : undefined} clip={vacated ? 0 : undefined} motion={phase === "leaving" ? { dur: 0.22, bounce: 0 } : undefined}>
       <InlineWorkingIndicator {...indicator} onPhase={setPhase} />
     </box>
   );
@@ -245,13 +255,16 @@ export const ChatTimeline = memo(function ChatTimeline({
   const listItems = useMemo<TimelineListItem[]>(() => {
     const items = buildChatTimelineItems({ rows, includeWorkingIndicator: Boolean(indicator), askRecords });
     const timeHeaders = timestampHeaders(items.flatMap((item) => (item.type === "message" ? [{ id: item.id, timestampMs: item.row.timestampMs }] : [])));
+    const phone = onPhone();
     return items.map((item, index) => {
       const next = items[index + 1];
       const timeHeaderMs = item.type === "message" ? timeHeaders.get(item.id) : undefined;
       if (!next) return { ...item, gapAfter: 0, timeHeaderMs };
       if (item.type === "working-indicator") return { ...item, gapAfter: 0 };
-      const gap = item.type === "message" ? gapAfterRow(item.row, next.type === "message" ? next.row : undefined) : ROW_GAP;
-      const gapAfter = tailPulledUp && next.type === "working-indicator" ? gap - EXTRA_TAIL_GAP : gap;
+      const gap = phone
+        ? phonePad(item) + PHONE_ROW_GAP + phonePad(next)
+        : item.type === "message" ? gapAfterRow(item.row, next.type === "message" ? next.row : undefined) : ROW_GAP;
+      const gapAfter = tailPulledUp && next.type === "working-indicator" ? Math.max(0, gap - EXTRA_TAIL_GAP) : gap;
       return item.type === "message" ? { ...item, gapAfter, timeHeaderMs } : { ...item, gapAfter };
     });
   }, [askRecords, indicator, rows, tailPulledUp]);

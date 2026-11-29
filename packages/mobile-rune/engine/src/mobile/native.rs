@@ -43,6 +43,79 @@ thread_local! {
     static UNSEEN: RefCell<std::collections::HashSet<u32>> = RefCell::new(Default::default());
     /// Each field's window, element key and drawn rect, which the frame writes as it draws.
     static DRAWN: RefCell<HashMap<u32, (u32, String, rune::Live<[f32; 4]>)>> = RefCell::new(HashMap::new());
+    /// The opacity of each field's stand-in: its text (or placeholder) drawn by Rune, shown while
+    /// the text view is hidden under something Rune draws (`input::build`).
+    static STANDINS: RefCell<HashMap<u32, rune::Live<f32>>> = RefCell::new(HashMap::new());
+    /// Hand-offs between a text view and its stand-in, each done at the sync after the frame
+    /// numbered with it: the one taking over shows first and the other goes a frame later, so
+    /// the text overlaps itself for a frame rather than blinking out.
+    static HANDOFFS: RefCell<Vec<(u64, Handoff)>> = const { RefCell::new(Vec::new()) };
+    /// Frames synced so far.
+    static SYNCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+enum Handoff {
+    /// Hide the text view: its stand-in has been drawn since.
+    Hide(u32),
+    /// Drop the stand-in: the text view has shown since.
+    Standin(u32),
+}
+
+/// The opacity of field `n`'s stand-in, which its box draws (`input::build`).
+pub fn standin(n: u32) -> rune::Live<f32> {
+    STANDINS.with(|m| m.borrow_mut().entry(n).or_insert_with(|| rune::Live::new(0.0)).clone())
+}
+
+fn hand_off(h: Handoff) {
+    // Two syncs on: the sync ending the frame after the one this change can first be drawn in.
+    let at = SYNCS.with(|c| c.get()) + 2;
+    HANDOFFS.with(|q| q.borrow_mut().push((at, h)));
+    RECHECK.with(|c| c.set(c.get().max(3)));
+}
+
+fn run_handoffs() {
+    let now = SYNCS.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    });
+    let due: Vec<Handoff> = HANDOFFS.with(|q| {
+        let mut q = q.borrow_mut();
+        let (due, rest): (Vec<_>, Vec<_>) = q.drain(..).partition(|(at, _)| *at <= now);
+        *q = rest;
+        due.into_iter().map(|(_, h)| h).collect()
+    });
+    for h in due {
+        match h {
+            // Still covered (an uncover since would have dropped it): hide the text view.
+            Handoff::Hide(n) => {
+                if COVERED.with(|c| c.borrow().contains(&n)) {
+                    send(json!({ "t": "hideField", "n": n }));
+                }
+            }
+            Handoff::Standin(n) => {
+                if !COVERED.with(|c| c.borrow().contains(&n)) {
+                    STANDINS.with(|m| {
+                        if let Some(l) = m.borrow().get(&n) {
+                            l.set(0.0);
+                        }
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Builds field `n` again, so its stand-in shows the text it has now.
+fn rebuild(n: u32) {
+    crate::engine::with(|e| e.tree.touch(n));
+    crate::engine::with(|e| {
+        let d: Vec<u32> = e.tree.dirty.drain().collect();
+        for w in d {
+            if let Some(slot) = e.windows.get_mut(&w) {
+                slot.dirty = true;
+            }
+        }
+    });
 }
 
 /// Where the frame draws field `n`: written while it draws (`El::drawn_rect_into`), through the
@@ -64,6 +137,7 @@ pub fn drawn_rect(window: u32, n: u32, key: &str) -> rune::Live<[f32; 4]> {
 /// the same Core Animation transaction the frame presents in (its Metal layer presents with
 /// the transaction), so the text never comes loose from its box.
 pub fn sync() {
+    run_handoffs();
     let fields: Vec<(u32, u32, String, [f32; 4])> = DRAWN.with(|d| d.borrow().iter().map(|(n, (w, k, r))| (*n, *w, k.clone(), r.get())).collect());
     for (n, window, key, r) in fields {
         if r[2] > 0.0 || r[3] > 0.0 {
@@ -311,11 +385,23 @@ pub fn check_covers<S: 'static>(tx: &mut rune::Tx) {
             if std::env::var_os("STELLA_DEBUG_COVERS").is_some() {
                 eprintln!("stella-engine: field {n} ({key}) covered={covered} by {:?}", picked.as_ref().map(|p| (p.key().map(str::to_owned), p.path().to_owned())));
             }
-            if covered {
+            let web = WEBS.with(|w| w.borrow().contains(&n));
+            if covered && !web {
+                // The stand-in takes over under whatever covers the field (it slides, blurs and
+                // fades with the page), and the text view hides once it's drawn.
+                standin(n).set(1.0);
+                rebuild(n);
+                hand_off(Handoff::Hide(n));
+                _tx.wake_after(std::time::Duration::from_millis(16));
+            } else if covered {
                 send(json!({ "t": verb(n, "hideField"), "n": n }));
             } else if UNSEEN.with(|u| u.borrow().contains(&n)) {
             } else if let Some(rect) = RECTS.with(|m| m.borrow().get(&n).copied()) {
                 send(json!({ "t": verb(n, "place"), "n": n, "window": window, "rect": rect }));
+                if !web {
+                    hand_off(Handoff::Standin(n));
+                    _tx.wake_after(std::time::Duration::from_millis(16));
+                }
             }
         });
     }
@@ -369,6 +455,7 @@ pub fn forget(n: u32) {
     PATHS.with(|m| m.borrow_mut().remove(&n));
     MOVED.with(|m| m.borrow_mut().remove(&n));
     DRAWN.with(|d| d.borrow_mut().remove(&n));
+    STANDINS.with(|m| m.borrow_mut().remove(&n));
     if had {
         send(json!({ "t": verb(n, "fieldGone"), "n": n }));
     }

@@ -689,6 +689,9 @@ pub struct Props {
     #[serde(rename = "loop")]
     pub loop_: Option<LoopP>,
     pub instant: bool,
+    /// Its opacity applies to each paint beneath it rather than as one layer (`El::fade_through`),
+    /// so Liquid Glass inside fades with its glyphs instead of vanishing until the fade lands.
+    pub fade_through: bool,
     /// Shared-element motion (`El::matched`): mounting with the id of an element that leaves in
     /// the same commit, it starts where that one was drawn and springs (on `motion`) to its place.
     pub matched: Option<String>,

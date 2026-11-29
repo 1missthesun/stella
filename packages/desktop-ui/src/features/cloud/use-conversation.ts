@@ -56,6 +56,7 @@ import type { SocketStatus } from "./conversation-socket";
 import { reportCloudReadiness } from "./cloud-readiness-timing";
 import { presentCloudUsageLimit } from "./usage-limit-notice";
 import { getExecutionTargetSnapshot } from "../execution-placement/execution-target-store";
+import { isComputerOnlyProviderId } from "@stella/contracts/backend/providers";
 import {
   AttachmentUploadFailedError,
   browserAttachmentUploads,
@@ -656,7 +657,10 @@ export const useConversation = (
         ...(uploadIds.length ? { uploadIds } : {}),
         ...(context ? { context } : {}),
         locale: locale !== "en" ? locale : null,
-        execution: selectedExecution ? { ...selectedExecution } : null,
+        execution:
+          selectedExecution && !isComputerOnlyExecution(selectedExecution)
+            ? { ...selectedExecution }
+            : null,
         executionTarget: getExecutionTargetSnapshot(),
       };
       const entry = pendingPrompts.add(
@@ -779,6 +783,15 @@ export const useConversation = (
     retryConnection,
   };
 };
+
+/**
+ * A model that runs only on a computer (Antigravity) can't be a cloud turn's execution override:
+ * the outbox refuses to store one (its provider isn't an account provider), which left every send
+ * "Not sent" before it reached the network. The turn goes without it, as packages/mobile's
+ * `parseCloudModelSelection` does, and runs on the account's cloud selection.
+ */
+const isComputerOnlyExecution = (execution: { engine: string; provider: string }): boolean =>
+  execution.engine === "provider" && isComputerOnlyProviderId(execution.provider);
 
 class SendFailure extends Error {
   constructor(

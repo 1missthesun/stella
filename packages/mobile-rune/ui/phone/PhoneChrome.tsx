@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { PHONE_BOTTOM_BAR_ROW, phoneBottomBarBase, phoneBottomBarPad, setChatCovered, setPhoneSafeBottom, setPhoneSafeTop } from "../../../desktop-rune/ui/shell/phone";
+import { PHONE_BOTTOM_BAR_ROW, phoneBottomBarBase, phoneBottomBarPad, setChatCovered, setPhoneSafeBottom, setPhoneSafeTop, usePhoneViewerChromeHidden } from "../../../desktop-rune/ui/shell/phone";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useT } from "@/shared/i18n";
 import { Icon, RetainedSurface } from "../../../desktop-rune/ui/kit";
@@ -106,6 +106,7 @@ function TopTaper({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
 function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st: Stage }) {
   const t = useTokens();
   const tr = useT();
+  const chromeHidden = usePhoneViewerChromeHidden();
   const pad = barPad(insets.bottom);
   const bg = t.c.background;
   const pill = alpha(t.c.textStrong, t.dark ? 0.12 : 0.07);
@@ -113,7 +114,7 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
   // The React Native app's bar: flush with the bottom edge over the app's own background,
   // which fades in over its top 10 points; no glass.
   return (
-    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} pb={pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }}>
+    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} pb={pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} opacity={chromeHidden ? 0 : 1} motion={{ dur: 0.22, bounce: 0 }} keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0 || chromeHidden} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }}>
       <row id="phone-bottom-bar" role="tablist" w="full" maxW={BAR_MAX_W} selfAlign="center" h={BAR_ROW} px={34} align="center" justify="center">
         {PHONE_TABS.map((id) => {
           const on = id === tab;

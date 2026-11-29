@@ -143,7 +143,10 @@ export function PhoneViewScreen({ width, insets, raise, BackButton }: { width: n
   const base = phoneBottomBarBase(insets.bottom);
   const composerBottom = base + 10;
   // Top of viewport stays completely free of chrome; controls sit in the bottom thumb zone above the persistent tab bar + composer.
-  const viewerInsets = useMemo(() => ({ top: insets.top + 8, bottom: composerBottom + 56 + 8 + BUTTON + 20, safeTop: insets.top }), [insets.top, composerBottom]);
+  const viewerInsets = useMemo(
+    () => ({ top: insets.top + 8, bottom: composerBottom + 56 + 8 + BUTTON + 20, safeTop: insets.top, mediaBottom: composerBottom + 56 + 8 + BUTTON + 10, chromeHidden: false }),
+    [insets.top, composerBottom],
+  );
   return (
     <col
       id="phone-view-screen"

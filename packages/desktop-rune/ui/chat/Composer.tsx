@@ -83,6 +83,8 @@ type ComposerProps = {
   variant?: ComposerVariant;
   /** Optional placeholder override (e.g. inside the phone file viewer). */
   placeholderOverride?: string;
+  /** Hides the native text input overlay while its host bar fades out (e.g. phone immersive media mode). */
+  inputHidden?: boolean;
 };
 
 export type ComposerVariant = "full" | "sidebar" | "sidebar-wide" | "viewer";
@@ -136,6 +138,7 @@ function ComposerImpl({
   suggestionsActive: suggestionsRequested = true,
   variant = "full",
   placeholderOverride,
+  inputHidden = false,
 }: ComposerProps) {
   const viewer = variant === "viewer";
   const sidebar = variant === "sidebar" || variant === "sidebar-wide";
@@ -264,39 +267,41 @@ function ComposerImpl({
   const field = (
     <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onLayout={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
       {pill.measure}
-      <ComposerTextarea
-        id={inputId}
-        value={message}
-        placeholder={placeholder}
-        disabled={!conversationId && !platformCapabilities.website}
-        minH={isExpanded ? 36 : sidebar ? 26 : 28}
-        pt={isExpanded ? 10 : sidebar ? 2 : 3.5}
-        pb={isExpanded ? 2 : sidebar ? 2 : 3.5}
-        px={isExpanded ? 16 : PILL_INPUT_PAD_X}
-        maxH={INPUT_MAX_H}
-        marks={mentionMarks}
-        pasteAsEvent={PASTE_AS_ATTACHMENT}
-        keys={modelMentionTrigger ? MENU_KEYS : canStop && !dictationInFlight ? STOP_KEYS : NO_KEYS}
-        onKey={onKey}
-        onInput={(value) => {
-          valueRef.current = value;
-          setMessage(value);
-          refreshModelMentionTrigger(value, caretRef.current ?? value.length);
-        }}
-        onSelection={(sel) => {
-          caretRef.current = sel.start;
-          refreshModelMentionTrigger(valueRef.current, sel.start);
-        }}
-        onSubmit={() => {
-          if (modelMentionTrigger) return;
-          submitComposer();
-        }}
-        onPaste={onPaste}
-        onFocus={(isFocused) => {
-          if (isFocused) dictation.prewarm();
-          else setModelMentionTrigger(null);
-        }}
-      />
+      {inputHidden ? null : (
+        <ComposerTextarea
+          id={inputId}
+          value={message}
+          placeholder={placeholder}
+          disabled={!conversationId && !platformCapabilities.website}
+          minH={isExpanded ? 36 : sidebar ? 26 : 28}
+          pt={isExpanded ? 10 : sidebar ? 2 : 3.5}
+          pb={isExpanded ? 2 : sidebar ? 2 : 3.5}
+          px={isExpanded ? 16 : PILL_INPUT_PAD_X}
+          maxH={INPUT_MAX_H}
+          marks={mentionMarks}
+          pasteAsEvent={PASTE_AS_ATTACHMENT}
+          keys={modelMentionTrigger ? MENU_KEYS : canStop && !dictationInFlight ? STOP_KEYS : NO_KEYS}
+          onKey={onKey}
+          onInput={(value) => {
+            valueRef.current = value;
+            setMessage(value);
+            refreshModelMentionTrigger(value, caretRef.current ?? value.length);
+          }}
+          onSelection={(sel) => {
+            caretRef.current = sel.start;
+            refreshModelMentionTrigger(valueRef.current, sel.start);
+          }}
+          onSubmit={() => {
+            if (modelMentionTrigger) return;
+            submitComposer();
+          }}
+          onPaste={onPaste}
+          onFocus={(isFocused) => {
+            if (isFocused) dictation.prewarm();
+            else setModelMentionTrigger(null);
+          }}
+        />
+      )}
     </box>
   );
   const rightControls = (

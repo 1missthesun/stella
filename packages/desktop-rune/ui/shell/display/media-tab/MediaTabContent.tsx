@@ -97,15 +97,36 @@ function MediaActions({ filePath, copyText, copyImage, extra }: { filePath?: str
 function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]; viewer: boolean; prompt?: string; onSwipe: (direction: "next" | "previous") => void }) {
   const t = useT();
   const tk = useTokens();
+  const insets = useViewerInsets();
+  const phoneViewer = viewer && onPhone();
   const { files, error, missing, missingMessages } = useDisplayFileBlobs(filePaths, "Media preview requires the Electron host runtime.");
   const [activeIndex, setActiveIndex] = useState(0);
   const zoom = useImageZoom(activeIndex);
   const zoomed = zoom.view.scale > 1;
+  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (tapTimer.current) clearTimeout(tapTimer.current); }, []);
+  const handlePress = useCallback(() => {
+    if (!phoneViewer || !insets.onToggleChrome) return;
+    if (tapTimer.current) clearTimeout(tapTimer.current);
+    tapTimer.current = setTimeout(() => {
+      tapTimer.current = null;
+      insets.onToggleChrome?.();
+    }, 210);
+  }, [phoneViewer, insets]);
+  const handleDoublePress = useCallback(() => {
+    if (tapTimer.current) {
+      clearTimeout(tapTimer.current);
+      tapTimer.current = null;
+    }
+    zoom.toggle();
+  }, [zoom]);
   const safeIndex = Math.max(0, Math.min(activeIndex, files.length - 1));
   const active = files[safeIndex];
   const path = filePaths[safeIndex] ?? "";
+  const stageTop = phoneViewer ? (insets.chromeHidden ? 0 : insets.safeTop + 6) : 0;
+  const stageBottom = phoneViewer ? (insets.chromeHidden ? 0 : insets.mediaBottom) : 0;
   return (
-    <col grow={1} minH={0} w="full" gap={viewer ? 0 : 10} align="center">
+    <col grow={1} minH={0} w="full" gap={viewer ? 0 : 10} align="center" pt={stageTop} pb={stageBottom} layout={phoneViewer ? 0.24 : undefined}>
       {!viewer ? <MediaActions filePath={path} copyImage={active} extra={[{ label: t("shell.display.media.expand"), run: () => fileViewer.expand() }]} /> : null}
       {active ? (
         <box
@@ -120,7 +141,8 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
           center
           cursor={zoomed ? "grab" : "default"}
           onSize={zoom.onFrame}
-          onDoublePress={zoom.toggle}
+          onPress={phoneViewer ? handlePress : undefined}
+          onDoublePress={handleDoublePress}
           onMagnify={zoom.onMagnify}
           onDrag={(d) => {
             if (zoom.onDrag(d) || d.phase !== "end" || Math.abs(d.dx) < 80 || Math.abs(d.dx) < Math.abs(d.dy)) return;
@@ -284,19 +306,26 @@ function usePauseWhenHidden(id: string) {
 function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) {
   const t = useT();
   const tk = useTokens();
+  const insets = useViewerInsets();
+  const phoneViewer = viewer && onPhone();
   const { url, failure } = useMediaStream(filePath, "video");
   const id = `media-video-${filePath}`;
   usePauseWhenHidden(id);
   const remote = url && !url.startsWith("stella-media:") ? url : null;
   const saveAs = window.electronAPI?.system?.saveFileAs;
+  const stageTop = phoneViewer ? (insets.chromeHidden ? 0 : insets.safeTop + 6) : 0;
+  const stageBottom = phoneViewer ? (insets.chromeHidden ? 0 : insets.mediaBottom) : 0;
   return (
-    <col grow={1} minH={0} w="full" gap={10}>
+    <col grow={1} minH={0} w="full" gap={phoneViewer ? 0 : 10} pt={stageTop} pb={stageBottom} layout={phoneViewer ? 0.24 : undefined}>
       {failure ? (
         <EmptyState motif="unavailable" title={t("shell.display.media.videoUnavailable")} body={failure} />
       ) : (
         <VideoPlayer
           id={id}
           src={remote ?? filePath}
+          radius={phoneViewer ? 0 : 8}
+          chromeHidden={phoneViewer ? insets.chromeHidden : false}
+          onTapSurface={phoneViewer ? insets.onToggleChrome : undefined}
           onFullSize={() => fileViewer.expand()}
           onMore={saveAs ? () => void saveAs(filePath, filenameOf(filePath)) : undefined}
         />

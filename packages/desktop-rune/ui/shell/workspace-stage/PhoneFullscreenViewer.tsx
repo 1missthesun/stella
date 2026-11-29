@@ -24,7 +24,7 @@ import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../k
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../glass";
-import { phoneBottomBarBase, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
+import { phoneBottomBarBase, setPhoneViewerChromeHidden, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { deferStripThumbnails, pngAspect, useDriveStripThumbnail, useStripThumbnail } from "./strip-thumbnails";
 
@@ -224,13 +224,13 @@ function FilmstripTile({ entry, current, fromId, near }: { entry: FileEntry; cur
       center
       fill={l.item}
       opacity={current ? 1 : 0.82}
-      scale={current ? 1.03 : 1}
+      scale={current ? 1.02 : 1}
       pressScale={0.93}
       shadows={
         current
           ? [
-              { x: 0, y: 0, blur: 0, spread: 1.5, color: t.c.background },
-              { x: 0, y: 0, blur: 0, spread: 3.2, color: t.c.primary },
+              { x: 0, y: 0, blur: 0, spread: 1.2, color: t.c.background },
+              { x: 0, y: 0, blur: 0, spread: 2.75, color: t.c.primary },
             ]
           : [{ x: 0, y: 0, blur: 0, spread: 1, color: l.itemRing, inset: true }]
       }
@@ -292,8 +292,8 @@ function FloatingFilmstripShell({ item, items, index }: { item: DisplayTab; item
       mx={8}
       mb={8}
       radius={22}
-      px={10}
-      py={8}
+      px={7}
+      py={4}
       fx={material.fx}
       // Transparent fill marks the glass pill as painting over WKWebView so webCuts cuts its rounded shape cleanly.
       fill={material.fill ?? "transparent"}
@@ -303,7 +303,7 @@ function FloatingFilmstripShell({ item, items, index }: { item: DisplayTab; item
       exit={{ opacity: 0, y: 10, scale: 0.97, dur: 0.16 }}
     >
       <GlassSheen radius={22} />
-      <row id="phone-viewer-filmstrip-list" role="list" align="center" gap={9} px={3} py={3} minW={0} maxW="100%" clip={12} scrollX>
+      <row id="phone-viewer-filmstrip-list" role="list" align="center" gap={10} px={6} py={6} minW={0} maxW="100%" clip={14} scrollX>
         {items.map((entry, at) => (
           <FilmstripTile key={entry.id} entry={entry} current={entry.id === item.id} fromId={item.id} near={Math.abs(at - index) <= NEAR_ITEMS} />
         ))}
@@ -598,6 +598,7 @@ function FloatingThumbBar({
   });
 
   const menuW = Math.min(286, Math.max(220, viewportWidth - 40));
+  const menuGone = useDelayedHidden(menuOpen, 150);
 
   return (
     <>
@@ -629,9 +630,10 @@ function FloatingThumbBar({
         ) : null}
       </row>
 
-      {menuOpen ? (
+      {!menuGone ? (
         <AppModeScope>
           <FilenameOptionsMenu
+            open={menuOpen}
             width={menuW}
             onDismiss={closeMenu}
             attachment={attachment}
@@ -728,8 +730,9 @@ function FilenameMenuTrigger({
   );
 }
 
-/** Liquid Glass options menu anchored directly above the center filename pill (unified iOS 26 morph). */
+/** Liquid Glass options popover anchored cleanly above the center filename pill (fixed final layout, pure GPU transform, zero pill absorption or text jitter). */
 function FilenameOptionsMenu({
+  open,
   width,
   onDismiss,
   attachment,
@@ -750,6 +753,7 @@ function FilenameOptionsMenu({
   armed,
   onDelete,
 }: {
+  open: boolean;
   width: number;
   onDismiss: () => void;
   attachment: { added: boolean; toggle: () => void } | null;
@@ -778,17 +782,23 @@ function FilenameOptionsMenu({
       role="menu"
       anchor={{ to: "phone-viewer-title-pill", side: "top", align: "center", gap: 10 }}
       raise={layer.menu}
-      modal={{ clickOutside: true }}
-      onDismiss={onDismiss}
+      modal={open ? { clickOutside: true } : undefined}
+      onDismiss={open ? onDismiss : undefined}
       w={width}
       pad={7}
       radius={MENU_GLASS_RADIUS}
       border={g.border}
-      fx={g.morph}
+      fx={g.fx}
       // Transparent fill marks the menu as painting over WKWebView so webCuts cuts its rounded Liquid Glass box cleanly.
       fill={g.fill ?? "transparent"}
       shadows={g.shadows}
-      enter={g.morph ? undefined : g.enter}
+      origin={[0.5, 1]}
+      scale={open ? 1 : 0.94}
+      y={open ? 0 : 8}
+      opacity={open ? 1 : 0}
+      motion={{ dur: open ? 0.18 : 0.14, bounce: 0 }}
+      enter={{ scale: 0.94, y: 8, opacity: 0, dur: 0.18, bounce: 0 }}
+      inert={!open}
     >
       {attachment ? (
         <OptionsMenuRow
@@ -839,7 +849,7 @@ function FilenameOptionsMenu({
 }
 
 /** Anchored full-width Liquid Glass prompt bar inside the full-bleed viewer, backed by the live chat runtime. */
-const ViewerComposer = memo(function ViewerComposer({ onSent }: { onSent: () => void }) {
+const ViewerComposer = memo(function ViewerComposer({ onSent, inputHidden = false }: { onSent: () => void; inputHidden?: boolean }) {
   const chat = useChatRuntime();
   const { state } = useUiState();
   const message = useComposerMessage(chat.composer.messageStore);
@@ -852,6 +862,7 @@ const ViewerComposer = memo(function ViewerComposer({ onSent }: { onSent: () => 
       <Composer
         variant="viewer"
         placeholderOverride="Ask Stella about this…"
+        inputHidden={inputHidden}
         message={message}
         setMessage={chat.composer.setMessage}
         chatContext={chat.composer.chatContext}
@@ -902,19 +913,36 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const [pull, setPull] = useState<number | null>(null);
   const [stripOpen, setStripOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [chromeHidden, setChromeHidden] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+
+  const isVisualMedia = shown?.kind === "image" || shown?.kind === "video";
+  const immersive = Boolean(open && isVisualMedia && chromeHidden);
+  const chromeGone = useDelayedHidden(!immersive, 220);
 
   const { detail: meta } = useViewerItem(shown?.id ?? null);
   const { items: siblings, index: siblingIndex } = useViewerSiblings(shown?.id ?? "", shown?.kind ?? "text");
   const hasSiblings = siblingIndex !== -1 && siblings.length > 1;
 
-  // Collapse filmstrip and options menu whenever the viewer closes so every open starts completely uncluttered.
+  // Collapse filmstrip, options menu, and immersive mode whenever the viewer closes so every open starts completely uncluttered.
   useEffect(() => {
     if (!open) {
       setStripOpen(false);
       setMenuOpen(false);
+      setChromeHidden(false);
     }
   }, [open]);
+
+  // Leaving images/videos (e.g. switching to HTML/PDF/code) always restores the bottom chrome.
+  useEffect(() => {
+    if (!isVisualMedia) setChromeHidden(false);
+  }, [isVisualMedia]);
+
+  // Sync immersive state to PhoneChrome's persistent bottom tab bar.
+  useLayoutEffect(() => {
+    setPhoneViewerChromeHidden(immersive);
+  }, [immersive]);
+  useEffect(() => () => setPhoneViewerChromeHidden(false), []);
 
   useEffect(() => {
     setStatus(null);
@@ -927,6 +955,11 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
     return () => clearTimeout(timer);
   }, [status]);
 
+  const toggleChrome = useCallback(() => {
+    setMenuOpen(false);
+    setChromeHidden((v) => !v);
+  }, []);
+
   const placed = shown && !item ? bodies.map((body) => (body.item.id === shown.id ? { ...body, active: true } : body)) : bodies;
   // Lock the composer to the exact same resting Y (and keyboard lift) as Chat above the persistent bottom tab bar.
   const barBase = phoneBottomBarBase(safeBottom);
@@ -935,7 +968,12 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const topInset = safeTop + 8;
   // Bottom clears the persistent tab bar + 10 pt gap + 56 pt composer + 8 pt gap + 44 pt 3-piece row (+ filmstrip when open).
   const bottomInset = composerBottom + COMPOSER_PILL_H + 8 + BAR_CONTROL_H + (stripOpen && hasSiblings ? 84 : 20);
-  const viewerInsets = useMemo(() => ({ top: topInset, bottom: bottomInset, safeTop }), [topInset, bottomInset, safeTop]);
+  // Media (images/videos) fit cleanly above the resting 3-piece row with 10 pt breathing room so 100% is visible by default.
+  const mediaBottom = composerBottom + COMPOSER_PILL_H + 8 + BAR_CONTROL_H + 10;
+  const viewerInsets = useMemo(
+    () => ({ top: topInset, bottom: bottomInset, safeTop, mediaBottom, chromeHidden: immersive, onToggleChrome: toggleChrome }),
+    [topInset, bottomInset, safeTop, mediaBottom, immersive, toggleChrome],
+  );
   const nativeScrollFeather = Boolean(shown && shown.kind !== "image" && shown.kind !== "video" && shown.kind !== "canvas" && shown.kind !== "url" && safeTop > 0);
   const featherH = safeTop + 12;
 
@@ -1023,7 +1061,18 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
 
       {/* 2. Bottom floating Liquid Glass thumb-zone stack above the persistent bottom tab bar: on-demand filmstrip + 3-element row + full-width composer. */}
       {shown && open ? (
-        <col id="phone-viewer-bottom-stack" absolute={{ left: 0, right: 0, bottom: 0 }} pb={composerBottom} keyboard={{ lift: barBase }} raise={CHROME_RAISE}>
+        <col
+          id="phone-viewer-bottom-stack"
+          absolute={{ left: 0, right: 0, bottom: 0 }}
+          pb={composerBottom}
+          keyboard={{ lift: barBase }}
+          raise={CHROME_RAISE}
+          opacity={immersive ? 0 : 1}
+          y={immersive ? 18 : 0}
+          motion={{ dur: 0.22, bounce: 0 }}
+          hidden={chromeGone}
+          inert={immersive}
+        >
           {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} /> : null}
           <FloatingThumbBar
             item={shown}
@@ -1039,7 +1088,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
             onClose={() => fileViewer.close()}
             onStatus={flashStatus}
           />
-          <ViewerComposer onSent={() => flashStatus("Sent to Stella")} />
+          <ViewerComposer onSent={() => flashStatus("Sent to Stella")} inputHidden={immersive} />
         </col>
       ) : null}
     </col>

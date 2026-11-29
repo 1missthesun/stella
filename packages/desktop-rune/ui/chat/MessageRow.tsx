@@ -60,6 +60,8 @@ import { useBubblePop } from "./bubble-pop";
 type Translate = ReturnType<typeof useT>;
 
 export const PART_GAP = 8;
+/** Between consecutive assistant bubbles, and between answered question cards and the bubble beside them. */
+export const ASSISTANT_RUN_GAP = 6;
 const BUBBLE_MAX_FRACTION = 0.85;
 const CHIP_GAP = 6;
 
@@ -498,7 +500,13 @@ export const AssistantMessageRow = memo(
         <col w="full" gap={PART_GAP} loop={pop.loop}>
           {row.voiceSession ? <VoiceSessionCard durationMs={row.voiceSession.durationMs} /> : null}
           {conversationId && (pillRefs.length > 0 || pillCompletions.length > 0) ? <ReplyPreview refs={pillRefs} completions={pillCompletions} conversationId={conversationId} /> : null}
-          {row.askRecords?.map((record) => <UserAskRecordCard key={record.id} record={record} />)}
+          {row.askRecords?.length ? (
+            <col w="full" gap={ASSISTANT_RUN_GAP} mb={hasBody && !row.scheduleNotice ? ASSISTANT_RUN_GAP - PART_GAP : 0}>
+              {row.askRecords.map((record) => (
+                <UserAskRecordCard key={record.id} record={record} />
+              ))}
+            </col>
+          ) : null}
           {row.scheduleNotice ? <ScheduleNotices first={row.scheduleNotice} run={row.scheduleNoticeRun} /> : null}
           {hasBody ? (
             <row w="full" minW={0} align="start" gap={4}>

@@ -19,7 +19,7 @@ import { Icon, Icons, withStroke } from "../kit";
 import { derive, fontSize, mixOklch, radius, useTokens } from "../theme";
 import { ChatTimeDivider } from "./ChatTimeDivider";
 import { InlineWorkingIndicator, type InlineIndicatorPhase, type InlineWorkingIndicatorMountProps } from "./InlineWorkingIndicator";
-import { AssistantMessageRow, UserMessageRow, rowViewPayloads } from "./MessageRow";
+import { ASSISTANT_RUN_GAP, AssistantMessageRow, UserMessageRow, rowViewPayloads } from "./MessageRow";
 import { UserAskRecordCard } from "./UserAskRecordCard";
 import { panelSurface } from "./surfaces";
 import { isViewFile } from "../views/ViewTabContent";
@@ -75,7 +75,6 @@ const MESSAGE_JUMP_MAX_PAGES = 8;
 const MESSAGE_JUMP_FLASH_MS = 1_800;
 const MESSAGE_JUMP_VIEW_POSITION = 0.2;
 const ROW_GAP = 20;
-const ASSISTANT_RUN_GAP = 6;
 const USER_RUN_GAP = 8;
 const CARD_RUN_GAP = 8;
 const EXTRA_TAIL_GAP = 14;
@@ -101,6 +100,18 @@ const gapAfterRow = (current: EventRowViewModel, next: EventRowViewModel | undef
   if (current.kind === "assistant" && next.kind === "assistant") return ASSISTANT_RUN_GAP;
   if (current.kind === "user" && next.kind === "user") return USER_RUN_GAP;
   return ROW_GAP;
+};
+
+/** An answered question card sits on the assistant's side, so it keeps the assistant's tight run
+ *  gap to an assistant message or another card beside it; a user bubble still gets the turn gap. */
+const gapAfterItem = (current: ChatTimelineItem, next: ChatTimelineItem): number => {
+  const nextRow = next.type === "message" ? next.row : undefined;
+  if (current.type === "message") {
+    if (next.type === "ask-record") return current.row.kind === "assistant" ? ASSISTANT_RUN_GAP : ROW_GAP;
+    return gapAfterRow(current.row, nextRow);
+  }
+  if (next.type === "ask-record") return ASSISTANT_RUN_GAP;
+  return nextRow?.kind === "assistant" && !hasReplyPreview(nextRow) ? ASSISTANT_RUN_GAP : ROW_GAP;
 };
 
 type TimelineListItem = ChatTimelineItem & { gapAfter: number; timeHeaderMs?: number };
@@ -313,7 +324,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       const timeHeaderMs = item.type === "message" ? timeHeaders.get(item.id) : undefined;
       if (!next) return { ...item, gapAfter: 0, timeHeaderMs };
       if (item.type === "working-indicator") return { ...item, gapAfter: 0 };
-      const gap = item.type === "message" ? gapAfterRow(item.row, next.type === "message" ? next.row : undefined) : ROW_GAP;
+      const gap = gapAfterItem(item, next);
       const gapAfter = tailPulledUp && next.type === "working-indicator" ? gap - EXTRA_TAIL_GAP : gap;
       return item.type === "message" ? { ...item, gapAfter, timeHeaderMs } : { ...item, gapAfter };
     });
@@ -467,7 +478,13 @@ export const ChatTimeline = memo(function ChatTimeline({
     return fallback(
       <>
         {askRecords.length > 0
-          ? askRecords.map((record) => <UserAskRecordCard key={record.id} record={record} />)
+          ? (
+              <col w="full" align="center" gap={ASSISTANT_RUN_GAP}>
+                {askRecords.map((record) => (
+                  <UserAskRecordCard key={record.id} record={record} />
+                ))}
+              </col>
+            )
           : (emptyState ?? (
               <text py={40} px={20} size={fontSize.md} color={tokens.c.textWeaker} textAlign="center">
                 {t("app.chat.timeline.empty")}

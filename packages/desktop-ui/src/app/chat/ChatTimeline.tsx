@@ -125,6 +125,26 @@ const gapAfterRow = (
   return ROW_GAP;
 };
 
+/** An answered question card sits on the assistant's side, so it keeps the
+ *  assistant's tight run gap to an assistant message or another card beside it;
+ *  a user bubble still gets the turn gap. */
+const gapAfterItem = (
+  current: ChatTimelineItem,
+  next: ChatTimelineItem,
+): number => {
+  const nextRow = next.type === "message" ? next.row : undefined;
+  if (current.type === "message") {
+    if (next.type === "ask-record") {
+      return current.row.kind === "assistant" ? ASSISTANT_RUN_GAP : ROW_GAP;
+    }
+    return gapAfterRow(current.row, nextRow);
+  }
+  if (next.type === "ask-record") return ASSISTANT_RUN_GAP;
+  return nextRow?.kind === "assistant" && !hasReplyPreview(nextRow)
+    ? ASSISTANT_RUN_GAP
+    : ROW_GAP;
+};
+
 type TimelineListItem = ChatTimelineItem & {
   gapAfter: number;
   timeHeaderMs?: number;
@@ -245,16 +265,15 @@ export const ChatTimeline = memo(function ChatTimeline({
           timeHeaderMs,
         };
       }
+      if (item.type === "working-indicator") return { ...item, gapAfter: 0 };
       if (item.type === "message") {
-        const nextRow = next?.type === "message" ? next.row : undefined;
         return {
           ...item,
-          gapAfter: gapAfterRow(item.row, nextRow),
+          gapAfter: gapAfterItem(item, next),
           timeHeaderMs,
         };
       }
-      if (item.type === "working-indicator") return { ...item, gapAfter: 0 };
-      return { ...item, gapAfter: ROW_GAP };
+      return { ...item, gapAfter: gapAfterItem(item, next) };
     });
   }, [askRecords, indicator, rows]);
   const latestMediaRowId = useMemo(() => {

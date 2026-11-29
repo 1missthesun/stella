@@ -186,6 +186,8 @@ export const ownerEventBase = (
 const finishesAttempt = (event: OwnerEvent): boolean =>
   event.kind === "thread.completed" || (event.kind === "turn.event" && event.terminal === true);
 
+const ownerEventIdentity = (event: OwnerEvent): string => `${event.kind}\u0000${event.key}`;
+
 const capOwnerEventDebt = (events: OwnerEvent[]): OwnerEvent[] => {
   let excess = events.length - OWNER_EVENT_DEBT_MAX;
   if (excess <= 0) return events;
@@ -229,7 +231,14 @@ export const retryOwnerEventDebt = async (host: SessionCoreHost): Promise<void> 
   if (!debt || debt.length === 0) return;
   try {
     await deliverOwnerEvents(host.env, debt);
-    await host.ctx.storage.delete(OWNER_EVENT_DEBT_KEY);
+    // Events deferred while this batch was in flight were appended to the stored debt: remove only what was sent.
+    const sent = new Set(debt.map(ownerEventIdentity));
+    await host.ctx.blockConcurrencyWhile(async () => {
+      const current = (await host.ctx.storage.get<OwnerEvent[]>(OWNER_EVENT_DEBT_KEY)) ?? [];
+      const left = current.filter((event) => !sent.has(ownerEventIdentity(event)));
+      if (left.length === 0) await host.ctx.storage.delete(OWNER_EVENT_DEBT_KEY);
+      else if (left.length !== current.length) await host.ctx.storage.put(OWNER_EVENT_DEBT_KEY, left);
+    });
   } catch (error) {
     log("error", "owner_events_retry_failed", {
       events: debt.length,

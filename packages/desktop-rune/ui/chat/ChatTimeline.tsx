@@ -50,6 +50,8 @@ type ChatTimelineProps = {
   onLoadOlder?: () => boolean | void | Promise<boolean>;
   /** The sidebar look (`.chat-conversation-surface--sidebar`); unset inherits ChatVariantContext. */
   variant?: ChatVariant;
+  /** When rows last landed settled (a reopen's catch-up, a reconnect's sync): they appear in place. */
+  settledLandingAt?: number;
 };
 
 /** The timeline runs under floating glass chrome at both ends, so it shows there instead of fading out. */
@@ -61,6 +63,11 @@ export const UnderGlassContext = createContext(false);
  * but draw whole, unclipped and unfeathered, so a message never reads as growing open.
  */
 const MESSAGE_GROWTH = { edge: "none", clip: false } as const;
+/**
+ * How long after a settled landing the rows keep still heights. Caught-up messages land in one
+ * commit at their full height, so the pinned end moves once instead of gliding with each row.
+ */
+const SETTLED_LANDING_MS = 600;
 
 export const CHAT_DRAW_DISTANCE_COLD_PX = 300;
 export const CHAT_DRAW_DISTANCE_WARM_PX = 1_200;
@@ -161,6 +168,18 @@ function WorkingIndicatorRow({ indicator, onVacated }: { indicator: InlineWorkin
   );
 }
 
+/** True from a settled landing until its rows have laid out still. */
+function useSettledLanding(at: number | undefined): boolean {
+  const [, setEnded] = useState(0);
+  const settling = at !== undefined && performance.now() - at < SETTLED_LANDING_MS;
+  useEffect(() => {
+    if (!settling || at === undefined) return;
+    const timer = setTimeout(() => setEnded((n) => n + 1), Math.max(0, at + SETTLED_LANDING_MS - performance.now()) + 16);
+    return () => clearTimeout(timer);
+  }, [settling, at]);
+  return settling;
+}
+
 type KeyState = { keys: Map<string, string>; sent: Map<string, { key: string; text: string }> };
 
 /**
@@ -210,8 +229,10 @@ export const ChatTimeline = memo(function ChatTimeline({
   takesMessageJumps = false,
   onLoadOlder,
   variant,
+  settledLandingAt,
 }: ChatTimelineProps) {
   const t = useT();
+  const settling = useSettledLanding(settledLandingAt);
   const tokens = useTokens();
   const [replyHandoffController] = useState(createReplyHandoffController);
   const askRecords = useConversationUserAskRecords(conversationId);
@@ -419,7 +440,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       {viewport(
         <>
           {isLoadingOlder && hasOlderEvents ? <HistoryStatus /> : null}
-          <list w="full" estimate={estimatedItemSize} growth={MESSAGE_GROWTH}>
+          <list w="full" estimate={estimatedItemSize} growth={settling ? false : MESSAGE_GROWTH}>
             {listItems.map((item) => (
               <col key={rowKeys.get(item.id) ?? item.id} id={`chat-row:${rowKeys.get(item.id) ?? item.id}`} w="full" arrivesWhole={item.type === "message"}>
                 {renderItem(item)}

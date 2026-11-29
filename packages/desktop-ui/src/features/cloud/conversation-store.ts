@@ -1,6 +1,7 @@
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { conversationBrainChanged } from "@/features/execution-placement/conversation-brain-signal";
 import { conversationJournalAdvanced } from "./journal-advanced";
+import { noteCaughtUpRecords } from "@/features/chat/lib/message-entry-animation-state";
 import type { JournalRecord } from "@stella/contracts/conversation-protocol";
 import {
   EMPTY_JOURNAL_RECORDS as EMPTY_RECORDS,
@@ -464,6 +465,8 @@ class ConversationStore {
         conversationBrainChanged(this.conversationId);
         return;
       case "records":
+        // Caught-up records land settled, without the entrance a live message plays.
+        if (event.catchUp) noteCaughtUpRecords(this.conversationId, event.records);
         this.appendRecords(event.records);
         conversationJournalAdvanced(this.conversationId);
         return;

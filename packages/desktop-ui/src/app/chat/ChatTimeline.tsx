@@ -81,6 +81,8 @@ type ChatTimelineProps = {
   contentContainerStyle?: LegendContentStyle;
   takesMessageJumps?: boolean;
   onLoadOlder?: () => boolean | void | Promise<boolean>;
+  /** When rows last landed settled (a catch-up), so they appear in place without easing in. */
+  settledLandingAt?: number;
 };
 
 const MESSAGE_JUMP_MAX_PAGES = 8;

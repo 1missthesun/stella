@@ -44,7 +44,17 @@ export type SocketStatusEvent = {
 
 export type ConversationSocketEvent =
   | { type: "ready"; ready: ReadyFrame }
-  | { type: "records"; records: JournalRecord[] }
+  | {
+      type: "records";
+      records: JournalRecord[];
+      /**
+       * Records the socket caught up on rather than saw happen: the burst a (re)connect replays
+       * after `ready`, a resume or gap backfill, and whatever arrived while the app was hidden or
+       * just after it came back. They come as one event, so a client lands them as one settled
+       * commit instead of animating each in as if it were live.
+       */
+      catchUp?: boolean;
+    }
   | {
       type: "older";
       records: JournalRecord[];
@@ -92,6 +102,12 @@ const BASE_BACKOFF_MS = 250;
 const BACKOFF_RESET_MS = 30_000;
 const RESUME_GRACE_MS = 1_500;
 const MAX_NO_PROGRESS_BACKFILLS = 3;
+/** A catch-up burst is over once no record has come for this long (or the replay reached `ready`'s head). */
+const CATCH_UP_SETTLE_MS = 120;
+/** After the app comes back, records already on their way (queued while it was suspended) are catch-up too. */
+const RESUME_CATCH_UP_MS = 1_000;
+/** The longest a (re)connect's replay counts as catch-up when it never reaches `ready`'s head. */
+const READY_CATCH_UP_MS = 3_000;
 const PROBE_TIMEOUT_MS = 5_000;
 const OPEN_TIMEOUT_MS = 20_000;
 const KEEPALIVE_INTERVAL_MS = SOCKET_STALE_MS / 3;
@@ -183,6 +199,12 @@ export class ConversationSocket {
   private authRetryUsed = false;
   private reauthInFlight = false;
   private connecting = false;
+  /** `ready`'s head while its replay is still arriving. */
+  private catchUpThroughSeq: number | null = null;
+  /** Records that come before this are catch-up. */
+  private catchUpUntilMs = 0;
+  private catchUpRecords: JournalRecord[] = [];
+  private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: ConversationSocketOptions) {
     this.options = options;
@@ -217,6 +239,7 @@ export class ConversationSocket {
   }
 
   stop(): void {
+    this.settleCatchUp();
     this.stopped = true;
     this.clearTimers();
     const socket = this.socket;
@@ -298,6 +321,7 @@ export class ConversationSocket {
 
   wake(): void {
     if (this.stopped) return;
+    this.catchUpUntilMs = steadyNow() + RESUME_CATCH_UP_MS;
     const socket = this.socket;
     if (this.connecting || socket?.readyState === WebSocket.CONNECTING) return;
     if (!socket || socket.readyState !== WebSocket.OPEN) {
@@ -514,6 +538,7 @@ export class ConversationSocket {
   }
 
   private forceReconnect(): void {
+    this.settleCatchUp();
     const socket = this.socket;
     this.socket = null;
     if (socket) {
@@ -530,6 +555,7 @@ export class ConversationSocket {
   }
 
   private handleClose(code: number): void {
+    this.settleCatchUp();
     this.clearTimers();
     this.gapPending = false;
     this.noProgressBackfills = 0;
@@ -660,6 +686,10 @@ export class ConversationSocket {
 
     this.options.onEvent({ type: "ready", ready });
     this.setStatus("live", { retryable: true });
+    if (ready.headSeq > this.lastSeq) {
+      this.catchUpThroughSeq = ready.headSeq;
+      this.catchUpUntilMs = Math.max(this.catchUpUntilMs, steadyNow() + READY_CATCH_UP_MS);
+    }
     this.armResumeGrace();
   }
 
@@ -688,6 +718,7 @@ export class ConversationSocket {
   }
 
   private resetStream(reason: string): void {
+    this.dropCatchUp();
     this.lastSeq = -1;
     this.ahead.clear();
     this.gapPending = false;
@@ -754,7 +785,7 @@ export class ConversationSocket {
     const before = this.lastSeq;
     const applied: JournalRecord[] = [];
     for (const record of frame.records) this.collect(record, applied);
-    this.flush(applied);
+    this.flush(applied, true);
     const throughSeq = this.ahead.size
       ? Math.min(frame.toSeq, Math.min(...this.ahead.keys()) - 1)
       : frame.toSeq;
@@ -779,6 +810,7 @@ export class ConversationSocket {
   }
 
   private failGapRecovery(): void {
+    this.settleCatchUp();
     const socket = this.socket;
     this.socket = null;
     this.stopped = true;
@@ -832,11 +864,60 @@ export class ConversationSocket {
     }
   }
 
-  private flush(applied: JournalRecord[]): void {
+  private flush(applied: JournalRecord[], backfilled = false): void {
     if (!applied.length) return;
     this.headSeq = Math.max(this.headSeq, this.lastSeq);
+    if (
+      backfilled ||
+      this.catchUpRecords.length > 0 ||
+      !this.isActive() ||
+      steadyNow() < this.catchUpUntilMs
+    ) {
+      this.holdForCatchUp(applied);
+      return;
+    }
     this.options.onEvent({ type: "records", records: applied });
     this.armResumeGrace();
+  }
+
+  /**
+   * Gathers a catch-up burst (one record per frame from the server) into one event: it goes out
+   * as soon as the replay reaches `ready`'s head, or once records stop coming.
+   */
+  private holdForCatchUp(applied: JournalRecord[]): void {
+    this.catchUpRecords.push(...applied);
+    if (
+      this.catchUpThroughSeq !== null &&
+      this.lastSeq >= this.catchUpThroughSeq &&
+      this.ahead.size === 0
+    ) {
+      // Caught up with what the server had at `ready`: what comes next is live.
+      this.catchUpThroughSeq = null;
+      this.catchUpUntilMs = 0;
+      this.settleCatchUp();
+      return;
+    }
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = setTimeout(() => {
+      this.catchUpTimer = null;
+      this.settleCatchUp();
+    }, CATCH_UP_SETTLE_MS);
+  }
+
+  private settleCatchUp(): void {
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
+    const records = this.catchUpRecords;
+    if (!records.length) return;
+    this.catchUpRecords = [];
+    this.options.onEvent({ type: "records", records, catchUp: true });
+    this.armResumeGrace();
+  }
+
+  private dropCatchUp(): void {
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
+    this.catchUpRecords = [];
   }
 
   private requestGap(throughSeq: number): boolean {

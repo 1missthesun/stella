@@ -30,7 +30,10 @@ import {
   applyDevHarnessOptions,
   resolveDevHarnessOptions,
 } from "./bootstrap/dev-harness-options.js";
-import { connectLauncher } from "./launcher-client.js";
+import {
+  connectLauncher,
+  handOverToStagedLauncherAtStart,
+} from "./launcher-client.js";
 import { startLinuxRealtimeLimitCheck } from "./linux-realtime-limit.js";
 import { applyDesktopIdentityEnv } from "@stella/node-shared/renderer/env.js";
 import { applySelfHostedServerEnv } from "./services/self-host-service.js";
@@ -102,7 +105,12 @@ export const bootstrapMainProcess = () => {
     return;
   }
 
-  connectLauncher();
+  connectLauncher({ appDir: stellaAppDir });
+  // Before logging starts Electron's crash reporter, whose handler an exit this early leaves behind.
+  if (handOverToStagedLauncherAtStart()) {
+    app.exit(0);
+    return;
+  }
   initMainProcessLogging(stellaAppDir);
   installBrokenPipeGuards();
   startLinuxRealtimeLimitCheck();

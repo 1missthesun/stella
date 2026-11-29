@@ -27,6 +27,8 @@ final class LauncherUpdater {
     static let requirement =
         "anchor apple generic and certificate leaf[subject.OU] = \"\(Deployment.appleTeamID)\" and identifier \"com.stella.launcher\""
     static let interval: TimeInterval = 6 * 60 * 60
+    /// After a check that failed.
+    static let retryInterval: TimeInterval = 60 * 60
 
     static var ownVersion: Int {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
@@ -35,6 +37,8 @@ final class LauncherUpdater {
 
     private let paths: LauncherPaths
     private let base: String?
+    private let selfTest: Bool
+    private let checkInterval: TimeInterval
     private let requirement: String
     private let queue = DispatchQueue(label: "launcher-update", qos: .utility)
     private let lock = NSLock()
@@ -59,6 +63,8 @@ final class LauncherUpdater {
 
     init(paths: LauncherPaths, selfTest: Bool) {
         self.paths = paths
+        self.selfTest = selfTest
+        checkInterval = max(5, Options.seconds("STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS", Self.interval))
         let env = ProcessInfo.processInfo.environment
         let override = (env["STELLA_LAUNCHER_UPDATE_URL"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !override.isEmpty {
@@ -77,13 +83,54 @@ final class LauncherUpdater {
         return staged
     }
 
+    var updatesOn: Bool { base != nil && !stopped }
+
+    /// The launcher now in this bundle's place when it is newer than this one, whoever put it
+    /// there (this launcher's updater, an earlier one, the user dragging in a new copy): the
+    /// bundle's Info.plist read from disk, not the one this process started with.
+    var stagedOnDisk: Int? {
+        guard Self.ownVersion > 0, !selfTest else { return nil }
+        lock.lock()
+        let mine = staged
+        lock.unlock()
+        let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
+        let onDisk = (NSDictionary(contentsOf: plist)?["CFBundleVersion"] as? String)
+            .flatMap { Int($0.trimmingCharacters(in: .whitespaces)) } ?? 0
+        let newest = max(mine ?? 0, onDisk)
+        return newest > Self.ownVersion ? newest : nil
+    }
+
+    /// Checks now (on the update queue, after any check already running) and waits for it.
+    func checkNow(timeout: TimeInterval, progress: @escaping (String, Double, Double) -> Void) -> CheckOutcome {
+        guard base != nil else { return .off }
+        lock.lock()
+        progressHandler = progress
+        lock.unlock()
+        let done = DispatchSemaphore(value: 0)
+        var outcome: CheckOutcome = .timedOut
+        queue.async { [self] in
+            let result = check()
+            lock.lock()
+            outcome = result
+            lastProgress = nil
+            lock.unlock()
+            done.signal()
+        }
+        let finished = done.wait(timeout: .now() + timeout) == .success
+        lock.lock()
+        progressHandler = nil
+        let result = finished ? outcome : .timedOut
+        lock.unlock()
+        return result
+    }
+
     func start() {
         guard let base else {
             log("update: off (version \(Self.ownVersion))")
             return
         }
         let delay = Options.seconds("STELLA_LAUNCHER_UPDATE_DELAY_SECONDS", 0)
-        log("update: version \(Self.ownVersion); checking \(base) in \(Int(delay))s, then every \(Int(Self.interval / 3600))h")
+        log("update: version \(Self.ownVersion); checking \(base) in \(Int(delay))s, then every \(Int(checkInterval))s")
         firstCheck.enter()
         schedule(after: delay)
     }
@@ -134,7 +181,12 @@ final class LauncherUpdater {
             lastProgress = nil
             lock.unlock()
             if first { firstCheck.leave() }
-            if !stopped { schedule(after: Self.interval) }
+            // Wall-clock time: a Mac that sleeps still checks when it's awake.
+            if case .failed = outcome {
+                if !stopped { schedule(after: min(checkInterval, Self.retryInterval)) }
+            } else if !stopped {
+                schedule(after: checkInterval)
+            }
         }
     }
 
@@ -158,7 +210,7 @@ final class LauncherUpdater {
         log("update: checking")
         do {
             let latest = try fetchVersion(base)
-            let current = max(Self.ownVersion, stagedVersion ?? 0)
+            let current = max(Self.ownVersion, stagedVersion ?? 0, stagedOnDisk ?? 0)
             guard latest > current else {
                 log("update: up to date (latest \(latest), have \(current))")
                 return .current

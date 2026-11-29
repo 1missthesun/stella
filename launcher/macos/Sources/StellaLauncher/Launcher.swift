@@ -54,6 +54,10 @@ final class Launcher {
     private let hold = HoldWindow()
     private let updater: LauncherUpdater
     private var lastHold: [String: Any]?
+    /// The coming start is the one a launcher handing over to this one asked for (--start).
+    private var handedOverStart = false
+    /// The update hold Stella left for its relaunch, for a launcher that takes over.
+    private var restartHold: [String: Any]?
     private let state: StateStore
     /// Hydration's thread sets git and the signer while the launcher's may read them.
     private let toolsLock = NSLock()
@@ -138,7 +142,11 @@ final class Launcher {
             case .close:
                 return closeCode
             case .start:
-                if firstStart || !options.startNow || recoveryCount > 0 { updateBeforeStart(quiet: firstStart) }
+                if firstStart || !options.startNow || recoveryCount > 0 {
+                    updateBeforeStart(quiet: firstStart)
+                } else {
+                    handedOverStart = true
+                }
             case .repair:
                 ui.capture("repairing.png", after: 1.5)
                 if let failure = repair() {
@@ -263,7 +271,57 @@ final class Launcher {
         let changes: OutsideChanges
     }
 
+    /// Before each start of Stella other than Start in the window (updateBeforeStart): an
+    /// update's relaunch, a crash restart, or the --start a launcher handing over to this one
+    /// asked for. A launcher staged since this one started takes over, so a launcher that runs
+    /// for weeks still moves on; a check still running right after a handover gets 1.5 s to
+    /// finish; a version of Stella that needs a newer launcher than this one gets it first when
+    /// one is published.
+    private func updateBeforeRestart(handedOver: Bool, hold: [String: Any]?) {
+        if handedOver {
+            if case .timedOut = updater.waitForFirstCheck(timeout: 1.5, progress: { _, _, _ in }) {
+                log("launcher: the update check is still running; starting the current version")
+            }
+        }
+        let minimum = launcherMinimum()
+        if minimum > LauncherUpdater.ownVersion, (updater.stagedOnDisk ?? 0) < minimum {
+            if updater.updatesOn {
+                log("update: this version of Stella needs launcher \(minimum) or newer (this is \(LauncherUpdater.ownVersion)); checking now")
+                _ = updater.checkNow(timeout: 120) { [ui] status, from, to in
+                    ui.update(show: .reveal) {
+                        $0.phase = .starting
+                        $0.status = status
+                        $0.progress = from
+                        $0.progressTo = to
+                    }
+                }
+            }
+            if (updater.stagedOnDisk ?? 0) < minimum {
+                log("update: no launcher \(minimum) or newer is available; starting Stella with \(LauncherUpdater.ownVersion)")
+            }
+        }
+        guard let version = updater.stagedOnDisk else { return }
+        if updater.handOver(to: version, hold: hold) {
+            log("launcher: exit 0 (handed over to \(version))")
+            exit(0)
+        }
+        log("launcher: handing over to \(version) failed; starting the current version")
+    }
+
+    /// launcher.json "minimumLauncher": the oldest launcher this version of Stella runs right
+    /// with (0 when it doesn't say).
+    private func launcherMinimum() -> Int {
+        let manifest = paths.app.appendingPathComponent("packages/desktop/launcher.json")
+        guard let data = try? Data(contentsOf: manifest),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let minimum = (json["minimumLauncher"] as? NSNumber)?.intValue, minimum > 0
+        else { return 0 }
+        return minimum
+    }
+
     private func launch() -> (reason: String, output: [String], kind: FailureKind)? {
+        // A relaunch or crash restart goes round again; a start after a recovery choice doesn't count.
+        var restart = handedOverStart
         while true {
             ui.update {
                 $0.phase = .starting
@@ -271,6 +329,12 @@ final class Launcher {
                 $0.progress = 0
                 $0.progressTo = 0.05
             }
+            if restart {
+                updateBeforeRestart(handedOver: handedOverStart, hold: restartHold)
+                handedOverStart = false
+                restartHold = nil
+            }
+            restart = true
             do {
                 let electronApp = try prepareForLaunch()
                 if let version = electronApp.pendingVersion { retryIdentityInBackground(version) }
@@ -284,10 +348,7 @@ final class Launcher {
                     return nil
                 case .relaunch:
                     log("launcher: relaunch requested")
-                    if let version = updater.stagedVersion, updater.handOver(to: version, hold: lastHold) {
-                        log("launcher: exit 0 (handed over to \(version))")
-                        exit(0)
-                    }
+                    restartHold = lastHold
                 case let .crashed(sinceReady, detail, output):
                     let now = Date()
                     if sinceReady < options.stableSeconds {
@@ -700,6 +761,9 @@ final class Launcher {
         env["VITE_STELLA_BACKEND_URL"] = backend
         env["STELLA_LAUNCHER_DATA_DIR"] = paths.root.path
         env["STELLA_LAUNCHER_VERSION"] = String(LauncherUpdater.ownVersion)
+        // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
+        // hands over for launchers without this (launcher-handover.ts).
+        env["STELLA_LAUNCHER_HANDOVER"] = "1"
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_ID")
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_NAME")
         if options.backend == nil, let server = paths.server {

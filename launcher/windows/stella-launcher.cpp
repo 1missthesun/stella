@@ -1296,6 +1296,9 @@ static Env electronEnvironment(const wstring &pipeName) {
     env[L"VITE_STELLA_BACKEND_URL"] = backendURL();
     env[L"STELLA_LAUNCHER_DATA_DIR"] = P.root;
     env[L"STELLA_LAUNCHER_VERSION"] = std::to_wstring(kLauncherVersion);
+    // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
+    // hands over for launchers without this (launcher-handover.ts).
+    env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";
     env.erase(L"STELLA_LAUNCHER_SERVER_ID");
     env.erase(L"STELLA_LAUNCHER_SERVER_NAME");
     if (!O.backendOverride && gHasServer) {
@@ -2846,6 +2849,11 @@ static CheckResult gFirstCheck = CheckResult::Off;
 static string gCheckStatus;
 static double gCheckFrom = 0, gCheckTo = 0;
 static unsigned gCheckSeq = 0;
+// The update thread checks on its schedule or when asked (checkForUpdateNow).
+static std::condition_variable gCheckWake;
+static bool gUpdatesOn = false, gCheckRequested = false;
+static unsigned gChecksDone = 0;
+static CheckResult gLastCheck = CheckResult::Off;
 
 static void reportUpdate(const string &status, double from, double to) {
     std::lock_guard<std::mutex> lock(gCheckLock);
@@ -2916,6 +2924,8 @@ static void stageUpdate(const wstring &update, unsigned long long version) {
     LOG("update: staged %llu at %s", version, utf8(installed).c_str());
 }
 
+static unsigned long long stagedLauncherVersion();
+
 static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
     LOG("update: checking %s/VERSION (this is %llu)", utf8(base).c_str(), kLauncherVersion);
     HttpResponse r = http(base + L"/VERSION", L"GET", string(), L"");
@@ -2926,6 +2936,8 @@ static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
         std::lock_guard<std::mutex> lock(gUpdateLock);
         staged = gStagedVersion;
     }
+    unsigned long long onDisk = stagedLauncherVersion();
+    if (onDisk > staged) staged = onDisk;
     if (available <= kLauncherVersion || available <= staged) {
         LOG("update: up to date (available %llu%s)", available, staged ? format(", staged %llu", staged).c_str() : "");
         return CheckResult::Current;
@@ -2976,11 +2988,26 @@ static void startUpdateChecks() {
     while (!base.empty() && base.back() == L'/') base.pop_back();
     bool skipSignature = overridden && trim(utf8(envVar(L"STELLA_LAUNCHER_UPDATE_SKIP_SIGNATURE"))) == "1";
     double delay = envSeconds(L"STELLA_LAUNCHER_UPDATE_DELAY_SECONDS", 0);
+    double interval = envSeconds(L"STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS", kUpdateIntervalMs / 1000.0);
+    if (interval < 5) interval = 5;
     gFirstCheck = CheckResult::Pending;
-    std::thread([base, skipSignature, delay]() {
+    gUpdatesOn = true;
+    // At start, then every six hours for as long as Stella runs (an hour after a check that
+    // failed), on wall-clock time so a computer that sleeps still checks when it's awake; a
+    // launcher staged here takes over at Stella's next start (updateBeforeRestart).
+    std::thread([base, skipSignature, delay, interval]() {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (delay > 0) Sleep((DWORD)(delay * 1000));
+        auto wall = []() { return (double)time(nullptr); };
+        double due = wall() + delay;
         for (;;) {
+            {
+                std::unique_lock<std::mutex> lock(gCheckLock);
+                while (!gCheckRequested && wall() < due) {
+                    double left = due - wall();
+                    gCheckWake.wait_for(lock, std::chrono::milliseconds((long long)((left > 300 ? 300 : left) * 1000) + 1));
+                }
+                gCheckRequested = false;
+            }
             CheckResult result = CheckResult::Failed;
             try {
                 result = checkForUpdate(base, skipSignature);
@@ -2992,16 +3019,124 @@ static void startUpdateChecks() {
             {
                 std::lock_guard<std::mutex> lock(gCheckLock);
                 if (gFirstCheck == CheckResult::Pending) gFirstCheck = result;
+                gLastCheck = result;
+                gChecksDone++;
                 gCheckStatus.clear();
             }
-            Sleep(kUpdateIntervalMs);
+            gCheckWake.notify_all();
+            due = wall() + (result == CheckResult::Failed && interval > 3600 ? 3600 : interval);
         }
     }).detach();
 }
 
+// Asks the update thread to check now and waits for that check, showing what it does;
+// Pending when it takes longer than timeout.
+static CheckResult checkForUpdateNow(double timeout) {
+    if (!gUpdatesOn) return CheckResult::Off;
+    unsigned done;
+    {
+        std::lock_guard<std::mutex> lock(gCheckLock);
+        done = gChecksDone;
+        gCheckRequested = true;
+    }
+    gCheckWake.notify_all();
+    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)(timeout * 1000);
+    unsigned seen = 0;
+    for (;;) {
+        CheckResult result = CheckResult::Pending;
+        string status;
+        double from, to;
+        unsigned seq;
+        {
+            std::lock_guard<std::mutex> lock(gCheckLock);
+            if (gChecksDone != done) result = gLastCheck;
+            status = gCheckStatus;
+            from = gCheckFrom;
+            to = gCheckTo;
+            seq = gCheckSeq;
+        }
+        if (!status.empty() && seq != seen) {
+            seen = seq;
+            progress(status, from, to);
+        }
+        if (result != CheckResult::Pending || GetTickCount64() >= deadline) return result;
+        Sleep(100);
+    }
+}
+
+struct FileIdentity {
+    bool known = false;
+    DWORD volume = 0, indexHigh = 0, indexLow = 0, sizeHigh = 0, sizeLow = 0;
+    FILETIME written = {0, 0};
+    bool sameFile(const FileIdentity &o) const {
+        return known && o.known && volume == o.volume && indexHigh == o.indexHigh && indexLow == o.indexLow;
+    }
+    bool sameContent(const FileIdentity &o) const {
+        return sameFile(o) && sizeHigh == o.sizeHigh && sizeLow == o.sizeLow &&
+               written.dwLowDateTime == o.written.dwLowDateTime && written.dwHighDateTime == o.written.dwHighDateTime;
+    }
+};
+
+static FileIdentity fileIdentity(const wstring &path) {
+    FileIdentity id;
+    HANDLE h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return id;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (GetFileInformationByHandle(h, &info)) {
+        id.known = true;
+        id.volume = info.dwVolumeSerialNumber;
+        id.indexHigh = info.nFileIndexHigh;
+        id.indexLow = info.nFileIndexLow;
+        id.sizeHigh = info.nFileSizeHigh;
+        id.sizeLow = info.nFileSizeLow;
+        id.written = info.ftLastWriteTime;
+    }
+    CloseHandle(h);
+    return id;
+}
+
+// This launcher's own image, taken at start: staging moves it aside, so a file at the
+// installed path that isn't this one is a launcher something else put there.
+static FileIdentity gOwnImage;
+
+static void rememberOwnImage() {
+    wchar_t self[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameW(nullptr, self, (DWORD)(sizeof(self) / sizeof(self[0])));
+    if (n > 0 && n < sizeof(self) / sizeof(self[0])) gOwnImage = fileIdentity(self);
+}
+
+// The launcher at the installed path when it is newer than this one, whoever put it
+// there (this launcher's update thread, an earlier one, the installer); 0 if none. A
+// file probed before isn't run again.
+static unsigned long long stagedLauncherVersion() {
+    static std::mutex probeLock;
+    static FileIdentity probed;
+    static unsigned long long probedVersion = 0;
+    if (kLauncherVersion == 0 || O.selfTest) return 0;
+    wstring installed = installedLauncher();
+    FileIdentity id = fileIdentity(installed);
+    if (!id.known || id.sameFile(gOwnImage)) return 0;
+    std::lock_guard<std::mutex> lock(probeLock);
+    if (!id.sameContent(probed)) {
+        unsigned long long version = 0;
+        try {
+            CmdResult probe = runCmd({installed, L"--version"}, installDir(), currentEnvironment(), L"", 30);
+            if (!probe.timedOut && probe.code == 0 && !parseVersion(probe.out, version)) version = 0;
+        } catch (const LauncherError &e) {
+            LOG("update: could not ask %s its version: %s", utf8(installed).c_str(), e.message.c_str());
+        }
+        probed = id;
+        probedVersion = version;
+    }
+    return probedVersion > kLauncherVersion ? probedVersion : 0;
+}
+
 static bool handOverToUpdate(bool show = false) {
+    unsigned long long version = stagedLauncherVersion();
     std::lock_guard<std::mutex> lock(gUpdateLock);
-    if (gStagedVersion <= kLauncherVersion) return false;
+    if (gStagedVersion > version) version = gStagedVersion;
+    if (version <= kLauncherVersion) return false;
     wstring exe = installedLauncher();
     vector<wstring> argv = {exe, L"--start", L"--after", std::to_wstring(GetCurrentProcessId())};
     if (show) argv.push_back(L"--show");
@@ -3020,7 +3155,7 @@ static bool handOverToUpdate(bool show = false) {
         LOG("update: could not start %s (error %lu); relaunching Stella here", utf8(exe).c_str(), GetLastError());
         return false;
     }
-    LOG("update: handing over to %llu (pid %lu)", gStagedVersion, pi.dwProcessId);
+    LOG("update: handing over to %llu (pid %lu)", version, pi.dwProcessId);
     AllowSetForegroundWindow(pi.dwProcessId);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
@@ -3028,8 +3163,11 @@ static bool handOverToUpdate(bool show = false) {
 }
 
 static bool hasStagedUpdate() {
-    std::lock_guard<std::mutex> lock(gUpdateLock);
-    return gStagedVersion > kLauncherVersion;
+    {
+        std::lock_guard<std::mutex> lock(gUpdateLock);
+        if (gStagedVersion > kLauncherVersion) return true;
+    }
+    return stagedLauncherVersion() > 0;
 }
 
 static bool firstCheckPending() {
@@ -3098,6 +3236,50 @@ static bool updateBeforeStart(bool quiet = false) {
     } else if (result == CheckResult::Pending) {
         fallBack("Update is slow. Starting the current version…");
     }
+    return false;
+}
+
+// launcher.json "minimumLauncher": the oldest launcher this version of Stella runs
+// right with (0 when it doesn't say).
+static unsigned long long launcherMinimum() {
+    string text;
+    if (!readFile(P.app() + L"\\packages\\desktop\\launcher.json", text)) return 0;
+    mj_value *json = mj_parse(text.data(), text.size());
+    double minimum = 0;
+    if (!json || !mj_get_number(json, "minimumLauncher", &minimum)) minimum = 0;
+    mj_free(json);
+    return minimum > 0 && minimum < 1e15 ? (unsigned long long)minimum : 0;
+}
+
+// Before each start of Stella other than Start in the window (updateBeforeStart): an
+// update's relaunch, a crash restart, or the --start a launcher handing over to this one
+// asked for. A launcher staged since this one started takes over, so a launcher that runs
+// for weeks still moves on; a check still running right after a handover gets 1.5 s to
+// finish; a version of Stella that needs a newer launcher than this one gets it first
+// when one is published. True when the staged launcher took over.
+static bool updateBeforeRestart(bool handedOver) {
+    if (handedOver && gUpdatesOn) {
+        ULONGLONG deadline = GetTickCount64() + 1500;
+        while (GetTickCount64() < deadline && firstCheckPending()) Sleep(100);
+    }
+    unsigned long long minimum = launcherMinimum();
+    auto staged = []() {
+        unsigned long long version = stagedLauncherVersion();
+        std::lock_guard<std::mutex> lock(gUpdateLock);
+        return gStagedVersion > version ? gStagedVersion : version;
+    };
+    if (minimum > kLauncherVersion && staged() < minimum) {
+        if (gUpdatesOn) {
+            LOG("update: this version of Stella needs launcher %llu or newer (this is %llu); checking now", minimum,
+                kLauncherVersion);
+            checkForUpdateNow(120);
+        }
+        if (staged() < minimum)
+            LOG("update: no launcher %llu or newer is available; starting Stella with %llu", minimum, kLauncherVersion);
+    }
+    if (!hasStagedUpdate()) return false;
+    if (handOverToUpdate()) return true;
+    LOG("launcher: handing over failed; starting the current version");
     return false;
 }
 
@@ -4511,7 +4693,7 @@ static int run() {
     // update step), a failure, or --recovery. A self-test still shows (and captures) it.
     Choice next = O.start || (!O.recovery && !O.selfTest) ? Choice::Retry : gUi->idle();
     if (next == Choice::Quit || next == Choice::None) return 0;
-    bool checkUpdate = !O.start, quietCheck = !O.start && !O.recovery && !O.selfTest;
+    bool checkUpdate = !O.start, quietCheck = !O.start && !O.recovery && !O.selfTest, handedOver = O.start;
     LOG("launcher: %s", O.recovery ? "recovery window" : "starting Stella");
     vector<ULONGLONG> crashTimes;
     string lastReason;
@@ -4520,6 +4702,8 @@ static int run() {
         bool failed = false;
         string reason;
         vector<string> output;
+        // Not after a recovery choice in the window: what was chosen runs here.
+        bool restart = next == Choice::Retry;
         try {
             if (next == Choice::Repair) {
                 string why = repair(lastReason, lastOutput);
@@ -4558,7 +4742,11 @@ static int run() {
                     LOG("launcher: handed over to the update at Start");
                     return 0;
                 }
+            } else if (restart && updateBeforeRestart(handedOver)) {
+                LOG("launcher: handed over to the update before starting Stella again");
+                return 0;
             }
+            handedOver = false;
             wstring electron = prepareForLaunch();
             gUi->starting("Starting Stella…", 0.94, 1, false);
             Outcome outcome = supervise(electron);
@@ -4568,7 +4756,6 @@ static int run() {
                 return 0;
             case OutcomeKind::Relaunch:
                 LOG("launcher: relaunch requested");
-                if (handOverToUpdate()) return 0;
                 continue;
             case OutcomeKind::Crashed: {
                 ULONGLONG now = GetTickCount64();
@@ -4631,6 +4818,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (AttachConsole(ATTACH_PARENT_PROCESS)) gConsole = GetStdHandle(STD_ERROR_HANDLE);
 
     P = Paths::resolve();
+    rememberOwnImage();
     mkdirs(P.logs());
     gLogFile = CreateFileW(P.launcherLog().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);

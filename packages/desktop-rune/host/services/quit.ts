@@ -14,8 +14,11 @@ type Runner = { stop(options: { shutdownRuntime?: boolean; quit?: boolean; exitT
 export function installQuitHandling() {
   const state = mainContext()?.state as { processRuntime?: { registerCleanup(phase: string, key: string, run: () => Promise<void>): void }; stellaHostRunner?: Runner | null } | undefined;
   state?.processRuntime?.registerCleanup("before-quit", "rune-runtime-quit", async () => {
-    const { isRelaunching } = require("../../../desktop/electron/launcher-client.ts") as { isRelaunching(): boolean };
-    if (isRelaunching()) return;
+    const { isRelaunching, relaunchKeepsRuntime } = require("../../../desktop/electron/launcher-client.ts") as {
+      isRelaunching(): boolean;
+      relaunchKeepsRuntime(): boolean;
+    };
+    if (isRelaunching() && relaunchKeepsRuntime()) return;
     await state.stellaHostRunner?.stop({ shutdownRuntime: true, quit: true, exitTimeoutMs: RUNTIME_EXIT_TIMEOUT_MS });
   });
 

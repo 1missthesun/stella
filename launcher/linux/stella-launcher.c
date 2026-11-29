@@ -586,7 +586,9 @@ static const char *USAGE =
     "(the engine; by default Rune wherever the source pins a stella-engine build for this platform),\n"
     "STELLA_LAUNCHER_ENGINE_BIN (a local stella-engine binary; implies rune),\n"
     "STELLA_LAUNCHER_MIRROR_URL (where GitHub runtime downloads are tried first; \"off\" for none),\n"
-    "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 180 by default).\n";
+    "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 180 by default),\n"
+    "STELLA_LAUNCHER_UPDATE_URL (check this launcher/stable/ instead, even for a local build or a test root),\n"
+    "STELLA_LAUNCHER_UPDATE_DELAY_SECONDS, STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS (6 hours by default).\n";
 
 static void parse_options(int argc, char **argv) {
     int i;
@@ -1986,6 +1988,9 @@ static StrList electron_environment(void) {
     char version[24];
     snprintf(version, sizeof version, "%d", LAUNCHER_VERSION);
     env_set(&env, "STELLA_LAUNCHER_VERSION", version);
+    /* Moves onto a staged launcher itself before every start (update_before_restart):
+     * Stella hands over for launchers without this (launcher-handover.ts). */
+    env_set(&env, "STELLA_LAUNCHER_HANDOVER", "1");
     env_unset(&env, "STELLA_LAUNCHER_SERVER_ID");
     env_unset(&env, "STELLA_LAUNCHER_SERVER_NAME");
     if (!O.backend && g_server) {
@@ -3337,6 +3342,15 @@ static CheckResult g_first_check = CHECK_OFF;
 static const char *g_update_status;
 static double g_update_from, g_update_to;
 static unsigned g_update_seq;
+/* The update thread checks on its schedule or when asked (check_for_update_now). */
+static GCond g_update_cond;
+static int g_updates_on, g_check_requested;
+static unsigned g_checks_done;
+static CheckResult g_last_check = CHECK_OFF;
+
+/* The running image, to tell a launcher staged at bin/stella-launcher from this one. */
+static struct stat g_own_exe;
+static int g_own_exe_known;
 
 static void update_report(const char *status, double from, double to) {
     g_mutex_lock(&g_update_lock);
@@ -3442,6 +3456,8 @@ static char *sum_for(const char *sums, const char *name) {
     return NULL;
 }
 
+static int staged_launcher_version(void);
+
 static CheckResult update_check(const char *base) {
     char *url = xasprintf("%s/VERSION", base), *text = fetch_text(url), *end;
     long published = text ? strtol(text, &end, 10) : -1;
@@ -3453,7 +3469,7 @@ static CheckResult update_check(const char *base) {
         LOG("update: no published version (%s)", text ? text : "unreachable");
         goto out;
     }
-    if (published <= LAUNCHER_VERSION || published <= g_staged_version) {
+    if (published <= LAUNCHER_VERSION || published <= g_staged_version || published <= staged_launcher_version()) {
         LOG("update: %ld is current", published);
         result = CHECK_CURRENT;
         goto out;
@@ -3509,19 +3525,39 @@ out:
     return result;
 }
 
+static double wall_seconds(void) { return (double)g_get_real_time() / G_USEC_PER_SEC; }
+
+/* Checks at start, then every six hours (STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS)
+ * for as long as Stella runs, and an hour after a check that failed. The schedule
+ * is wall-clock time, so a computer that sleeps at night still checks when it is
+ * awake; a launcher staged here takes over at Stella's next start
+ * (update_before_restart). */
 static gpointer updater(gpointer data) {
     const char *base = data;
-    unsigned delay = (unsigned)env_seconds("STELLA_LAUNCHER_UPDATE_DELAY_SECONDS", 0);
-    if (delay) sleep(delay);
+    double interval = env_seconds("STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS", 6 * 60 * 60);
+    double due = wall_seconds() + env_seconds("STELLA_LAUNCHER_UPDATE_DELAY_SECONDS", 0);
+    if (interval < 5) interval = 5;
     for (;;) {
         CheckResult result;
+        g_mutex_lock(&g_update_lock);
+        while (!g_check_requested && wall_seconds() < due) {
+            double left = due - wall_seconds();
+            if (left > 300) left = 300;
+            g_cond_wait_until(&g_update_cond, &g_update_lock,
+                              g_get_monotonic_time() + (gint64)(left * G_TIME_SPAN_SECOND) + 1);
+        }
+        g_check_requested = 0;
+        g_mutex_unlock(&g_update_lock);
         LOG("update: checking %s", base);
         result = update_check(base);
         g_mutex_lock(&g_update_lock);
         if (g_first_check == CHECK_PENDING) g_first_check = result;
+        g_last_check = result;
+        g_checks_done++;
         g_update_status = NULL;
+        g_cond_broadcast(&g_update_cond);
         g_mutex_unlock(&g_update_lock);
-        sleep(6 * 60 * 60);
+        due = wall_seconds() + (result == CHECK_FAILED && interval > 60 * 60 ? 60 * 60 : interval);
     }
     return NULL;
 }
@@ -3531,7 +3567,40 @@ static void updater_start(void) {
     int custom = url && *url;
     if (LAUNCHER_VERSION <= 0 || O.self_test || (P.isolated && !custom)) return;
     g_first_check = CHECK_PENDING;
+    g_updates_on = 1;
     g_thread_new("update", updater, xstrdup(custom ? url : UPDATE_BASE_URL));
+}
+
+/* Asks the update thread to check now and waits for that check, showing what it
+ * does. CHECK_PENDING when it takes longer than timeout. */
+static CheckResult check_for_update_now(double timeout) {
+    double deadline = now_seconds() + timeout;
+    unsigned done, seen = 0;
+    if (!g_updates_on) return CHECK_OFF;
+    g_mutex_lock(&g_update_lock);
+    done = g_checks_done;
+    g_check_requested = 1;
+    g_cond_broadcast(&g_update_cond);
+    g_mutex_unlock(&g_update_lock);
+    for (;;) {
+        CheckResult result = CHECK_PENDING;
+        const char *status;
+        double from, to;
+        unsigned seq;
+        g_mutex_lock(&g_update_lock);
+        if (g_checks_done != done) result = g_last_check;
+        status = g_update_status;
+        from = g_update_from;
+        to = g_update_to;
+        seq = g_update_seq;
+        g_mutex_unlock(&g_update_lock);
+        if (status && seq != seen) {
+            seen = seq;
+            progress_show(status, from, to);
+        }
+        if (result != CHECK_PENDING || now_seconds() >= deadline) return result;
+        g_usleep(100000);
+    }
 }
 
 static CheckResult wait_first_check(double timeout) {
@@ -3558,17 +3627,100 @@ static CheckResult wait_first_check(double timeout) {
     }
 }
 
+/* The launcher at bin/stella-launcher when it is newer than this one, whoever put
+ * it there (this launcher's update thread, an earlier one, a second copy opened
+ * from the menu); 0 if there is none. A file probed before isn't run again. */
+static int staged_launcher_version(void) {
+    static GMutex lock;
+    static struct stat probed;
+    static int probed_version = -1;
+    struct stat st;
+    char *installed;
+    int version = 0;
+    if (LAUNCHER_VERSION <= 0 || O.self_test) return 0;
+    installed = installed_launcher();
+    g_mutex_lock(&lock);
+    if (stat(installed, &st) == 0 && S_ISREG(st.st_mode) &&
+        !(g_own_exe_known && st.st_dev == g_own_exe.st_dev && st.st_ino == g_own_exe.st_ino)) {
+        if (probed_version >= 0 && st.st_dev == probed.st_dev && st.st_ino == probed.st_ino &&
+            st.st_size == probed.st_size && st.st_mtim.tv_sec == probed.st_mtim.tv_sec &&
+            st.st_mtim.tv_nsec == probed.st_mtim.tv_nsec) {
+            version = probed_version;
+        } else {
+            version = probe_version(installed);
+            probed = st;
+            probed_version = version;
+        }
+    }
+    g_mutex_unlock(&lock);
+    free(installed);
+    return version > LAUNCHER_VERSION ? version : 0;
+}
+
+/* Replaces this launcher with the staged one (the lock is close-on-exec, so it
+ * takes the lock over); returns only when that fails. */
 static void hand_over_if_updated(int show) {
     char *installed;
-    if (g_staged_version <= LAUNCHER_VERSION) return;
+    int version = staged_launcher_version();
+    if (!version) return;
     installed = installed_launcher();
-    LOG("update: handing over to %d", g_staged_version);
+    LOG("update: handing over to %d", version);
     {
         char *argv[] = {installed, "--start", show ? "--show" : NULL, NULL};
         execv(installed, argv);
     }
     LOG("update: could not start %s: %s", installed, strerror(errno));
     free(installed);
+}
+
+/* launcher.json "minimumLauncher": the oldest launcher this version of Stella
+ * runs right with (0 when it doesn't say). */
+static int launcher_minimum(void) {
+    char *path = xasprintf("%s/packages/desktop/launcher.json", P.app);
+    char *text = read_file(path, NULL);
+    mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
+    double minimum = 0;
+    if (json && !mj_get_number(json, "minimumLauncher", &minimum)) minimum = 0;
+    mj_free(json);
+    free(text);
+    free(path);
+    return minimum > 0 && minimum < 1e9 ? (int)minimum : 0;
+}
+
+/* Before each start of Stella other than Start in the window (update_before_start):
+ * an update's relaunch, a crash restart, or the start a launcher handing over to
+ * this one asked for. A launcher staged since this one started takes over, so a
+ * launcher that runs for weeks still moves on; a check still running right after
+ * a handover gets 1.5 s to finish; a version of Stella that needs a newer launcher
+ * than this one gets it first when one is published. */
+static void update_before_restart(int handed_over) {
+    int minimum = launcher_minimum(), staged;
+    if (handed_over && g_updates_on) {
+        double deadline = now_seconds() + 1.5;
+        for (;;) {
+            CheckResult result;
+            g_mutex_lock(&g_update_lock);
+            result = g_first_check;
+            g_mutex_unlock(&g_update_lock);
+            if (result != CHECK_PENDING || now_seconds() >= deadline) break;
+            g_usleep(100000);
+        }
+    }
+    staged = staged_launcher_version();
+    if (minimum > LAUNCHER_VERSION && staged < minimum) {
+        if (g_updates_on) {
+            LOG("update: this version of Stella needs launcher %d or newer (this is %d); checking now", minimum,
+                LAUNCHER_VERSION);
+            check_for_update_now(120);
+            staged = staged_launcher_version();
+        }
+        if (staged < minimum)
+            LOG("update: no launcher %d or newer is available; starting Stella with %d", minimum, LAUNCHER_VERSION);
+    }
+    if (staged) {
+        hand_over_if_updated(0);
+        LOG("launcher: handing over failed; starting the current version");
+    }
 }
 
 static void fall_back(const char *message) {
@@ -3591,7 +3743,7 @@ static void update_before_start(int quiet) {
             if (result != CHECK_PENDING || now_seconds() >= deadline) break;
             g_usleep(100000);
         }
-        if (g_staged_version > LAUNCHER_VERSION) {
+        if (staged_launcher_version()) {
             progress_show("Starting the updated Stella…", 0.95, 1);
             hand_over_if_updated(1);
             LOG("launcher: handing over failed; starting the current version");
@@ -3605,7 +3757,7 @@ static void update_before_start(int quiet) {
         progress_show("Checking for updates…", 0, 0.05);
         result = wait_first_check(120);
     }
-    if (g_staged_version > LAUNCHER_VERSION) {
+    if (staged_launcher_version()) {
         progress_show("Starting the updated Stella…", 0.95, 1);
         hand_over_if_updated(1);
         fall_back("Update failed. Starting the current version…");
@@ -4150,7 +4302,7 @@ static int launcher_run(void) {
     /* Opening Stella starts it; the window shows only for real work (an install
      * or update step), a failure, or --recovery. */
     Command command = g_ui && O.recovery && !O.self_test ? CMD_NONE : CMD_START;
-    int check_update = !O.start, quiet_check = !O.start && !O.recovery;
+    int check_update = !O.start, quiet_check = !O.start && !O.recovery, handed_over = O.start;
     char *title = NULL;
     char *reason = NULL;
     StrList output = {0};
@@ -4216,7 +4368,9 @@ static int launcher_run(void) {
         } else {
             ui_step("Starting Stella…", 0, 0.05);
             if (check_update) update_before_start(quiet_check);
+            else update_before_restart(handed_over);
         }
+        handed_over = 0;
         check_update = 0;
         quiet_check = 0;
         command = CMD_NONE;
@@ -4254,7 +4408,6 @@ static int launcher_run(void) {
                                             : "launcher: relaunch requested");
                 sl_free(&outcome.output);
                 free(outcome.detail);
-                hand_over_if_updated(0);
                 command = CMD_START;
                 continue;
             case OUT_CRASHED: {
@@ -4598,6 +4751,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     paths_resolve();
+    g_own_exe_known = stat("/proc/self/exe", &g_own_exe) == 0;
     mkdirs(P.logs, 0755);
     log_file = fopen(P.launcher_log, "a");
     if (log_file) fcntl(fileno(log_file), F_SETFD, FD_CLOEXEC);

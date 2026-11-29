@@ -92,10 +92,20 @@ same chats, settings and sign-in open.
 - Old launcher (Electron only), new source: Electron. The source keeps the `electron` dependency
   and the Electron main process, so a launcher that hasn't updated itself yet still starts Stella.
 - New launcher, old source (or a source without a pin for the platform): Electron.
-- Launchers update themselves from R2 `launcher/stable` (checked at start and every 6 hours, and
-  handed over before the app starts), so installs move to Rune at the first launcher start after
-  the new launcher is published. That self-update is the one-time step; nothing else is asked of
-  the user.
+- Launchers update themselves from R2 `launcher/stable` (checked at start and every 6 hours while
+  Stella runs, an hour after a failed check), so installs move to Rune at the first start of
+  Stella after the new launcher is published and staged. A launcher hands over to a newer one
+  staged on disk before every start: the first, an Update's relaunch and a crash restart. That
+  self-update is the one-time step; nothing else is asked of the user.
+- Launchers from before that (they hand over only at their own cold start, which a Stella left
+  open never has) are moved on by Stella: on an Update's relaunch, and at startup when the
+  resident launcher is older than the one staged, `electron/launcher-handover.ts` starts the
+  staged launcher (`--start`, waiting for the old launcher to exit and free its lock) and exits
+  0, so the old launcher exits instead of starting Stella again. Launchers that hand over
+  themselves set `STELLA_LAUNCHER_HANDOVER=1` and Stella leaves it to them.
+- `launcher.json` may set `"minimumLauncher": <version>` when a source needs a newer launcher:
+  before starting it, a launcher older than that checks for an update at once and hands over to
+  what it stages (it starts the source itself when nothing newer is published).
 - Under Rune nothing Electron-side is fetched or started: `install-deps.mjs` skips Electron's
   binary download (`STELLA_SKIP_ELECTRON_BINARY`) when `STELLA_LAUNCHER_ENGINE=rune`, and the Mac
   launcher skips the Electron identity bundle.

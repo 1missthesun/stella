@@ -187,11 +187,12 @@ const __sv_main = (() => {
         const pv = activeCollector.childProviders || (activeCollector.childProviders = []);
         pv.push(ppath);
       }
-      const had = providerValues.has(ppath);
-      const prevVal = had ? providerValues.get(ppath) : undefined;
+      // Keyed by place, holding which context and what value it gave last render: a Provider of
+      // another context in the same place (a conditional swapping them) counts as a change too.
+      const prev = providerValues.get(ppath);
       const nextVal = node.props.value;
-      providerValues.set(ppath, nextVal);
-      const changed = had && !Object.is(prevVal, nextVal);
+      const changed = prev !== undefined && (prev.id !== type.$$provider || !Object.is(prev.value, nextVal));
+      if (prev === undefined || changed) providerValues.set(ppath, { id: type.$$provider, value: nextVal });
       contextStack.push({ context: type.$$provider, value: nextVal });
       if (changed) contextChangedDepth++;
       try {
@@ -251,6 +252,26 @@ const __sv_main = (() => {
     const pv = col.childProviders;
     if (pv) {
       for (let i = 0; i < pv.length; i++) seenProviders.add(pv[i]);
+    }
+  }
+
+  /** Adds what a cached host element registered (handlers, keys, child components, providers) to the collector around it. */
+  function mergeCollector(into, from) {
+    if (from.ownHandlers) {
+      const oh = into.ownHandlers || (into.ownHandlers = []);
+      for (let i = 0; i < from.ownHandlers.length; i++) oh.push(from.ownHandlers[i]);
+    }
+    if (from.ownKeys) {
+      const ok = into.ownKeys || (into.ownKeys = []);
+      for (let i = 0; i < from.ownKeys.length; i++) ok.push(from.ownKeys[i]);
+    }
+    if (from.childInsts) {
+      const ch = into.childInsts || (into.childInsts = []);
+      for (let i = 0; i < from.childInsts.length; i++) ch.push(from.childInsts[i]);
+    }
+    if (from.childProviders) {
+      const pv = into.childProviders || (into.childProviders = []);
+      for (let i = 0; i < from.childProviders.length; i++) pv.push(from.childProviders[i]);
     }
   }
 
@@ -373,17 +394,21 @@ const __sv_main = (() => {
       for (let i = 0; i < mine.length; i++) {
         const m = mine[i];
         if (isCacheableNode(m)) {
-          if (!refIds) {
-            refIds = [];
-            wireRefs = mine.slice();
+          if (!wireRefs) wireRefs = mine.slice();
+          // A node a child component (or a cached host element) already defined this render keeps
+          // its id: this component refers to it without owning it. Its owner can only re-render or
+          // unmount when this component re-renders too, so the id outlives this reference.
+          if (m.$d !== undefined) {
+            wireRefs[i] = { $r: m.$d };
+            continue;
           }
           const rid = nextRefId++;
           m.$d = rid;
-          refIds.push(rid);
+          (refIds || (refIds = [])).push(rid);
           wireRefs[i] = { $r: rid };
         }
       }
-      if (refIds) {
+      if (wireRefs) {
         inst.refIds = refIds;
         inst.wireRefs = wireRefs;
         pendingSent.push(inst);
@@ -417,20 +442,7 @@ const __sv_main = (() => {
         activeHostNext.set(hkey, cached);
         // Propagate preserved handlers/children into the parent collector and active maps.
         preserveCollector(cached);
-        if (activeCollector) {
-          if (cached.ownHandlers) {
-            const oh = activeCollector.ownHandlers || (activeCollector.ownHandlers = []);
-            for (let i = 0; i < cached.ownHandlers.length; i++) oh.push(cached.ownHandlers[i]);
-          }
-          if (cached.childInsts) {
-            const ch = activeCollector.childInsts || (activeCollector.childInsts = []);
-            for (let i = 0; i < cached.childInsts.length; i++) ch.push(cached.childInsts[i]);
-          }
-          if (cached.childProviders) {
-            const pv = activeCollector.childProviders || (activeCollector.childProviders = []);
-            for (let i = 0; i < cached.childProviders.length; i++) pv.push(cached.childProviders[i]);
-          }
-        }
+        if (activeCollector) mergeCollector(activeCollector, cached);
         if (useTreeRefs) {
           if (cached.sent && cached.wireRef) return cached.wireRef;
           if (!cached.refIds && isCacheableNode(cached.node)) {
@@ -545,20 +557,7 @@ const __sv_main = (() => {
 
     if (hostEntry) {
       hostEntry.node = node;
-      if (savedCollector) {
-        if (hostEntry.ownHandlers) {
-          const oh = savedCollector.ownHandlers || (savedCollector.ownHandlers = []);
-          for (let i = 0; i < hostEntry.ownHandlers.length; i++) oh.push(hostEntry.ownHandlers[i]);
-        }
-        if (hostEntry.childInsts) {
-          const ch = savedCollector.childInsts || (savedCollector.childInsts = []);
-          for (let i = 0; i < hostEntry.childInsts.length; i++) ch.push(hostEntry.childInsts[i]);
-        }
-        if (hostEntry.childProviders) {
-          const pv = savedCollector.childProviders || (savedCollector.childProviders = []);
-          for (let i = 0; i < hostEntry.childProviders.length; i++) pv.push(hostEntry.childProviders[i]);
-        }
-      }
+      if (savedCollector) mergeCollector(savedCollector, hostEntry);
       if (!activeHostNext) activeHostNext = new Map();
       activeHostNext.set(hkey, hostEntry);
     }
@@ -598,6 +597,9 @@ const __sv_main = (() => {
     if (first >= w.from && last < w.to && topOk && bottomOk) return;
     w.from = Math.max(0, first - LIST_AHEAD);
     w.to = Math.min(Math.max(w.count, last + 1), last + 1 + LIST_AHEAD);
+    // The List's own path is dirty too, so a cached host element holding it (a memoized
+    // `<List>` or a `<Scroll>` around one) renders again with the new rows.
+    dirty.add(path);
     schedule(w.owner || undefined);
   }
 
@@ -616,7 +618,23 @@ const __sv_main = (() => {
   const num2 = (v) => (typeof v === "number" && v === v && v !== Infinity && v !== -Infinity ? Math.round(v * 100) / 100 : 0);
   const num3 = (v) => (typeof v === "number" && v === v && v !== Infinity && v !== -Infinity ? Math.round(v * 1000) / 1000 : 0);
 
+  // Fixed-point values outside the fast range: NaN and ±Infinity are 0 (as the tuple encoding has
+  // them), finite values clamp to what a 32-bit integer holds, and angles wrap to one turn so a
+  // rotation that keeps growing (`g.rotate(time)`) keeps turning.
+  const FIXED_MAX = 2147483647;
+  function fixedBig(v, unit) {
+    if (typeof v !== "number" || v !== v || v === Infinity || v === -Infinity) return 0;
+    const scaled = Math.round(v * unit);
+    return scaled > FIXED_MAX ? FIXED_MAX : scaled < -FIXED_MAX ? -FIXED_MAX : scaled;
+  }
+  const TURN = Math.PI * 2;
+  function angleBig(v) {
+    if (typeof v !== "number" || v !== v || v === Infinity || v === -Infinity) return 0;
+    return Math.round((v % TURN) * 1000);
+  }
+
   // Shared Graphics recorders: reused across every Canvas frame to eliminate per-frame closure churn.
+  // Outside a draw (a view that kept `g` and calls it from a timer) they record nothing.
   // Compact mode writes pure integers (1/100 pt coords, 1/1000 angle/scale/alpha, pool indices) so
   // PsychoScript's JSON writer hits its zero-allocation integer fast path for every element of `a`.
   let cmdFlat = null;
@@ -653,14 +671,16 @@ const __sv_main = (() => {
     width: 0,
     height: 0,
     clear(color) {
+      if (cmdFlat === null) return gCompact;
       cmdFlat.push(18, color ? internColor(String(color)) : -1);
       return gCompact;
     },
     rect(x, y, w, h, style) {
-      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iw = typeof w === "number" && w > -2e7 && w < 2e7 ? (w * 100 + (w < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const ih = typeof h === "number" && h > -2e7 && h < 2e7 ? (h * 100 + (h < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      const iw = typeof w === "number" && w > -2e7 && w < 2e7 ? (w * 100 + (w < 0 ? -0.5 : 0.5)) | 0 : fixedBig(w, 100);
+      const ih = typeof h === "number" && h > -2e7 && h < 2e7 ? (h * 100 + (h < 0 ? -0.5 : 0.5)) | 0 : fixedBig(h, 100);
       if (style && typeof style.fill === "string" && style.fill !== "" && !style.stroke && style.opacity === undefined && style.radius === undefined) {
         const f = style.fill;
         cmdFlat.push(3, ix, iy, iw, ih, f === c0 ? i0 : f === c1 ? i1 : internColor(f));
@@ -670,9 +690,10 @@ const __sv_main = (() => {
       return gCompact;
     },
     circle(x, y, r, style) {
-      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const ir = typeof r === "number" && r > -2e7 && r < 2e7 ? (r * 100 + (r < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      const ir = typeof r === "number" && r > -2e7 && r < 2e7 ? (r * 100 + (r < 0 ? -0.5 : 0.5)) | 0 : fixedBig(r, 100);
       if (style && typeof style.fill === "string" && style.fill !== "" && !style.stroke && style.opacity === undefined) {
         const f = style.fill;
         cmdFlat.push(1, ix, iy, ir, f === c0 ? i0 : f === c1 ? i1 : internColor(f));
@@ -682,10 +703,11 @@ const __sv_main = (() => {
       return gCompact;
     },
     ellipse(x, y, rx, ry, style) {
-      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const irx = typeof rx === "number" && rx > -2e7 && rx < 2e7 ? (rx * 100 + (rx < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iry = typeof ry === "number" && ry > -2e7 && ry < 2e7 ? (ry * 100 + (ry < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      const irx = typeof rx === "number" && rx > -2e7 && rx < 2e7 ? (rx * 100 + (rx < 0 ? -0.5 : 0.5)) | 0 : fixedBig(rx, 100);
+      const iry = typeof ry === "number" && ry > -2e7 && ry < 2e7 ? (ry * 100 + (ry < 0 ? -0.5 : 0.5)) | 0 : fixedBig(ry, 100);
       if (style && typeof style.fill === "string" && style.fill !== "" && !style.stroke && style.opacity === undefined) {
         const f = style.fill;
         cmdFlat.push(5, ix, iy, irx, iry, f === c0 ? i0 : f === c1 ? i1 : internColor(f));
@@ -695,67 +717,78 @@ const __sv_main = (() => {
       return gCompact;
     },
     line(x1, y1, x2, y2, style) {
-      const ix1 = typeof x1 === "number" && x1 > -2e7 && x1 < 2e7 ? (x1 * 100 + (x1 < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iy1 = typeof y1 === "number" && y1 > -2e7 && y1 < 2e7 ? (y1 * 100 + (y1 < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const ix2 = typeof x2 === "number" && x2 > -2e7 && x2 < 2e7 ? (x2 * 100 + (x2 < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iy2 = typeof y2 === "number" && y2 > -2e7 && y2 < 2e7 ? (y2 * 100 + (y2 < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ix1 = typeof x1 === "number" && x1 > -2e7 && x1 < 2e7 ? (x1 * 100 + (x1 < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x1, 100);
+      const iy1 = typeof y1 === "number" && y1 > -2e7 && y1 < 2e7 ? (y1 * 100 + (y1 < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y1, 100);
+      const ix2 = typeof x2 === "number" && x2 > -2e7 && x2 < 2e7 ? (x2 * 100 + (x2 < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x2, 100);
+      const iy2 = typeof y2 === "number" && y2 > -2e7 && y2 < 2e7 ? (y2 * 100 + (y2 < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y2, 100);
       cmdFlat.push(7, ix1, iy1, ix2, iy2, pushStyle(style));
       return gCompact;
     },
     path(d, style) {
+      if (cmdFlat === null) return gCompact;
       cmdFlat.push(8, pushPool(String(d)), pushStyle(style));
       return gCompact;
     },
     polyline(points, style) {
+      if (cmdFlat === null) return gCompact;
       const n = points ? points.length : 0;
       cmdFlat.push(9, pushStyle(style), n);
       for (let i = 0; i < n; i++) {
         const v = points[i];
-        cmdFlat.push(typeof v === "number" && v > -2e7 && v < 2e7 ? (v * 100 + (v < 0 ? -0.5 : 0.5)) | 0 : 0);
+        cmdFlat.push(typeof v === "number" && v > -2e7 && v < 2e7 ? (v * 100 + (v < 0 ? -0.5 : 0.5)) | 0 : fixedBig(v, 100));
       }
       return gCompact;
     },
     text(text, x, y, style) {
-      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
       cmdFlat.push(10, pushPool(String(text)), ix, iy, pushStyle(style));
       return gCompact;
     },
     image(src, x, y, w, h) {
-      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iw = typeof w === "number" && w > -2e7 && w < 2e7 ? (w * 100 + (w < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const ih = typeof h === "number" && h > -2e7 && h < 2e7 ? (h * 100 + (h < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      const iw = typeof w === "number" && w > -2e7 && w < 2e7 ? (w * 100 + (w < 0 ? -0.5 : 0.5)) | 0 : fixedBig(w, 100);
+      const ih = typeof h === "number" && h > -2e7 && h < 2e7 ? (h * 100 + (h < 0 ? -0.5 : 0.5)) | 0 : fixedBig(h, 100);
       cmdFlat.push(11, pushPool(String(src)), ix, iy, iw, ih);
       return gCompact;
     },
     save() {
+      if (cmdFlat === null) return gCompact;
       cmdFlat.push(12);
       return gCompact;
     },
     restore() {
+      if (cmdFlat === null) return gCompact;
       cmdFlat.push(13);
       return gCompact;
     },
     translate(x, y) {
-      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
       cmdFlat.push(14, ix, iy);
       return gCompact;
     },
     rotate(radians) {
-      const ir = typeof radians === "number" && radians > -2e6 && radians < 2e6 ? (radians * 1000 + (radians < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ir = typeof radians === "number" && radians > -2e6 && radians < 2e6 ? (radians * 1000 + (radians < 0 ? -0.5 : 0.5)) | 0 : angleBig(radians);
       cmdFlat.push(15, ir);
       return gCompact;
     },
     scale(x, y) {
-      const ix = typeof x === "number" && x > -2e6 && x < 2e6 ? (x * 1000 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
-      const iy = y === undefined ? ix : typeof y === "number" && y > -2e6 && y < 2e6 ? (y * 1000 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e6 && x < 2e6 ? (x * 1000 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 1000);
+      const iy = y === undefined ? ix : typeof y === "number" && y > -2e6 && y < 2e6 ? (y * 1000 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 1000);
       cmdFlat.push(16, ix, iy);
       return gCompact;
     },
     alpha(a) {
-      const ia = typeof a === "number" && a > -2e6 && a < 2e6 ? (a * 1000 + (a < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (cmdFlat === null) return gCompact;
+      const ia = typeof a === "number" && a > -2e6 && a < 2e6 ? (a * 1000 + (a < 0 ? -0.5 : 0.5)) | 0 : fixedBig(a, 1000);
       cmdFlat.push(17, ia);
       return gCompact;
     },
@@ -764,26 +797,27 @@ const __sv_main = (() => {
   const gLegacy = {
     width: 0,
     height: 0,
-    clear(color) { cmdLegacy.push(["clear", color || null]); return gLegacy; },
-    rect(x, y, w, h, style) { cmdLegacy.push(["rect", num2(x), num2(y), num2(w), num2(h), style || {}]); return gLegacy; },
-    circle(x, y, r, style) { cmdLegacy.push(["circle", num2(x), num2(y), num2(r), style || {}]); return gLegacy; },
-    ellipse(x, y, rx, ry, style) { cmdLegacy.push(["ellipse", num2(x), num2(y), num2(rx), num2(ry), style || {}]); return gLegacy; },
-    line(x1, y1, x2, y2, style) { cmdLegacy.push(["line", num2(x1), num2(y1), num2(x2), num2(y2), style || {}]); return gLegacy; },
-    path(d, style) { cmdLegacy.push(["path", String(d), style || {}]); return gLegacy; },
+    clear(color) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["clear", color || null]); return gLegacy; },
+    rect(x, y, w, h, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["rect", num2(x), num2(y), num2(w), num2(h), style || {}]); return gLegacy; },
+    circle(x, y, r, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["circle", num2(x), num2(y), num2(r), style || {}]); return gLegacy; },
+    ellipse(x, y, rx, ry, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["ellipse", num2(x), num2(y), num2(rx), num2(ry), style || {}]); return gLegacy; },
+    line(x1, y1, x2, y2, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["line", num2(x1), num2(y1), num2(x2), num2(y2), style || {}]); return gLegacy; },
+    path(d, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["path", String(d), style || {}]); return gLegacy; },
     polyline(points, style) {
+      if (cmdLegacy === null) return gLegacy;
       const pts = [];
       if (points) for (let i = 0; i < points.length; i++) pts.push(num2(points[i]));
       cmdLegacy.push(["poly", pts, style || {}]);
       return gLegacy;
     },
-    text(text, x, y, style) { cmdLegacy.push(["text", String(text), num2(x), num2(y), style || {}]); return gLegacy; },
-    image(src, x, y, w, h) { cmdLegacy.push(["image", String(src), num2(x), num2(y), num2(w), num2(h)]); return gLegacy; },
-    save() { cmdLegacy.push(["save"]); return gLegacy; },
-    restore() { cmdLegacy.push(["restore"]); return gLegacy; },
-    translate(x, y) { cmdLegacy.push(["translate", num2(x), num2(y)]); return gLegacy; },
-    rotate(radians) { cmdLegacy.push(["rotate", num3(radians)]); return gLegacy; },
-    scale(x, y) { const sx = num2(x); cmdLegacy.push(["scale", sx, y === undefined ? sx : num2(y)]); return gLegacy; },
-    alpha(a) { cmdLegacy.push(["alpha", num2(a)]); return gLegacy; },
+    text(text, x, y, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["text", String(text), num2(x), num2(y), style || {}]); return gLegacy; },
+    image(src, x, y, w, h) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["image", String(src), num2(x), num2(y), num2(w), num2(h)]); return gLegacy; },
+    save() { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["save"]); return gLegacy; },
+    restore() { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["restore"]); return gLegacy; },
+    translate(x, y) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["translate", num2(x), num2(y)]); return gLegacy; },
+    rotate(radians) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["rotate", num3(radians)]); return gLegacy; },
+    scale(x, y) { if (cmdLegacy === null) return gLegacy; const sx = num2(x); cmdLegacy.push(["scale", sx, y === undefined ? sx : num2(y)]); return gLegacy; },
+    alpha(a) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["alpha", num2(a)]); return gLegacy; },
   };
 
   function drawCommands(props) {
@@ -947,7 +981,10 @@ const __sv_main = (() => {
       renderInto(h(root, null), "", out);
     } catch (error) {
       dirty.clear();
-      renderAll = false;
+      // What this pass changed is half done: the next render starts over from the root and is
+      // sent whole, not as canvas patches against the tree before it.
+      renderAll = true;
+      lastTree = null;
       for (let i = 0; i < pendingSent.length; i++) {
         pendingSent[i].out = null;
         pendingSent[i].el = null;

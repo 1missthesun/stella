@@ -469,14 +469,19 @@ export function ViewCanvas({
   const h = typeof p.height === "number" ? p.height : 150;
   const [shown, setShown] = useState(w);
   const scale = p.fit ? shown / w : 1;
-  const scene = useMemo(() => buildScene(p.commands, paint, w, h), [p.commands, paint, w, h]);
+  // The last frame drawn directly, over the commands the tree had then: until the tree brings new
+  // commands, a render (a theme change, a resize) draws that frame, not the older one in `p`.
+  const direct = useRef<{ base: unknown; commands: unknown } | null>(null);
+  if (direct.current && direct.current.base !== p.commands) direct.current = null;
+  const commands = direct.current ? direct.current.commands : p.commands;
+  const scene = useMemo(() => buildScene(commands, paint, w, h), [commands, paint, w, h]);
   const fill = scene.background ?? paint(p.background);
 
   const vecRef = useRef<HostElement | null>(null);
   const usedDirect = useRef(false);
   const lastDirectPaths = useRef<Path[] | null>(null);
-  const live = useRef({ paint, w, h, overlaysLen: scene.overlays.length, background: scene.background });
-  live.current = { paint, w, h, overlaysLen: scene.overlays.length, background: scene.background };
+  const live = useRef({ paint, w, h, base: p.commands, overlaysLen: scene.overlays.length, background: scene.background });
+  live.current = { paint, w, h, base: p.commands, overlaysLen: scene.overlays.length, background: scene.background };
 
   const cid = typeof p.$c === "number" ? p.$c : null;
   useEffect(() => {
@@ -488,6 +493,7 @@ export function ViewCanvas({
       const next = buildScene(commands, cur.paint, cur.w, cur.h);
       if (next.overlays.length > 0 || cur.overlaysLen > 0 || next.background !== cur.background) return false;
       usedDirect.current = true;
+      direct.current = { base: cur.base, commands };
       lastDirectPaths.current = next.paths;
       vec.set({ paths: next.paths });
       return true;

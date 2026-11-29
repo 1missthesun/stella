@@ -107,6 +107,8 @@ export type ViewRelease = (() => void) & { setShown?: (shown: boolean) => void }
 export type ViewCanvasListener = (commands: unknown) => boolean;
 
 const hasCanvasCache = new WeakMap<ViewNode, boolean>();
+/** How long canvas frames drawn directly must pause before the tree catches up with them. */
+const CANVAS_SETTLE_MS = 200;
 
 function resolveNodeRefs(node: ViewChild | null, refMap: Map<number, ViewNode>): ViewChild | null {
   if (node === null || typeof node === "string") return node;
@@ -326,6 +328,9 @@ export class ViewSession {
   private canvasListeners = new Map<number, Set<ViewCanvasListener>>();
   private latestCanvas = new Map<number, unknown>();
   private latestCanvasRev = 0;
+  /** Folds canvas frames the surfaces drew directly into the tree once frames stop (see `onPost`). */
+  private canvasSettle: ReturnType<typeof setTimeout> | null = null;
+  private lastDirectCanvasAt = 0;
   private storageCache: Record<string, unknown> | null = null;
   private viewport: { width: number; height: number };
   private theme: ViewTheme;
@@ -392,12 +397,16 @@ export class ViewSession {
     set.add(listener);
     return () => {
       set!.delete(listener);
-      if (set!.size === 0) this.canvasListeners.delete(canvasId);
+      if (set!.size === 0 && this.canvasListeners.get(canvasId) === set) this.canvasListeners.delete(canvasId);
     };
   }
 
   private materializeCanvas(): boolean {
-    if (this.latestCanvas.size === 0 || !this.snapshot.tree) return false;
+    if (this.latestCanvas.size === 0) return false;
+    if (!this.snapshot.tree) {
+      this.latestCanvas.clear();
+      return false;
+    }
     const nextTree = applyCanvasUpdates(this.snapshot.tree, this.latestCanvas, this.canvasNodes);
     const rev = Math.max(this.snapshot.rev + 1, this.latestCanvasRev);
     this.latestCanvas.clear();
@@ -414,6 +423,32 @@ export class ViewSession {
 
   private notifyUi() {
     for (const listener of this.listeners) listener(this.snapshot);
+  }
+
+  /**
+   * Frames every surface drew directly leave the tree behind what is on screen. Once they stop for
+   * a moment the tree catches up and the surfaces hear it, so a canvas that remounts (a List row
+   * scrolling back, a theme change rebuilding it) or a surface reading `current` draws the last
+   * frame, not the one before the direct frames.
+   */
+  private settleCanvasSoon() {
+    this.lastDirectCanvasAt = this.options.now();
+    if (this.canvasSettle) return;
+    const check = () => {
+      const quiet = this.options.now() - this.lastDirectCanvasAt;
+      if (quiet < CANVAS_SETTLE_MS) {
+        this.canvasSettle = setTimeout(check, CANVAS_SETTLE_MS - quiet);
+        return;
+      }
+      this.canvasSettle = null;
+      if (this.materializeCanvas()) this.notifyUi();
+    };
+    this.canvasSettle = setTimeout(check, CANVAS_SETTLE_MS);
+  }
+
+  private cancelCanvasSettle() {
+    if (this.canvasSettle) clearTimeout(this.canvasSettle);
+    this.canvasSettle = null;
   }
 
   /**
@@ -470,6 +505,7 @@ export class ViewSession {
     this.canvasNodes.clear();
     this.latestCanvas.clear();
     this.latestCanvasRev = 0;
+    this.cancelCanvasSettle();
     if (!this.storageCache) this.storageCache = await this.options.storage.load().catch(() => ({}));
     const input: ViewInput = {
       protocol: VIEW_PROTOCOL,
@@ -533,7 +569,10 @@ export class ViewSession {
     switch (post.t) {
       case "render": {
         if (firstTree) this.freshIfStateBreaks = false;
-        this.latestCanvas.clear();
+        // Canvas frames the surfaces drew directly go into the tree first, so sharing compares the
+        // new tree against what is on screen: a canvas going back to an earlier drawing is a change.
+        this.materializeCanvas();
+        this.cancelCanvasSettle();
         const resolved = resolveNodeRefs(post.tree, this.refMap);
         if (Array.isArray(post.drop)) {
           for (let i = 0; i < post.drop.length; i++) this.refMap.delete(post.drop[i]!);
@@ -572,7 +611,11 @@ export class ViewSession {
           }
         }
         this.latestCanvasRev = Math.max(this.latestCanvasRev, this.snapshot.rev + 1);
-        if (allDirect) return;
+        if (allDirect) {
+          this.settleCanvasSoon();
+          return;
+        }
+        this.cancelCanvasSettle();
         if (this.materializeCanvas()) this.notifyUi();
         return;
       }
@@ -753,5 +796,6 @@ export class ViewSession {
     this.refMap.clear();
     this.canvasNodes.clear();
     this.latestCanvas.clear();
+    this.cancelCanvasSettle();
   }
 }

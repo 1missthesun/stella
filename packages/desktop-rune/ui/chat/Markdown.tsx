@@ -14,6 +14,7 @@ import { markdownStyle, useCodeActions, useTableActions, type ChatText } from ".
 import { fetchedImageSources, prepareChatMarkdown, stellaAppSlug, stellaFilePath } from "./markdown-source";
 import { BUBBLE_FEATURES, CHAT_TABLE_HEADER_WEIGHT, useChatSurfaceLook } from "./chat-text";
 import { rune } from "./engine";
+import { onPhone } from "../shell/phone";
 
 interface MarkdownProps {
   text: string;
@@ -28,6 +29,8 @@ interface MarkdownProps {
 
 const openWeb = (url: string) => {
   if (maybeHandleCanvasShareUrl(url)) return;
+  // A phone opens a reply's web link in a Safari sheet, as packages/mobile's `openWebLink` does.
+  if (onPhone()) return void rune().shell.openExternal(url, { inApp: true });
   const api = window.electronAPI?.browserView;
   if (!api) {
     void window.electronAPI?.system?.openExternal(url);

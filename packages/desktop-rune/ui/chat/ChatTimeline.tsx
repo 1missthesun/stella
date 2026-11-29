@@ -1,4 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { onPhone } from "../shell/phone";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import { chatFit } from "./chat-at-end";
 import type { ChatListBinding } from "./use-chat-scroll-management";
@@ -75,6 +76,8 @@ export const CHAT_DRAW_DISTANCE_WARM_PX = 1_200;
 const MESSAGE_JUMP_MAX_PAGES = 8;
 const MESSAGE_JUMP_FLASH_MS = 1_800;
 const MESSAGE_JUMP_VIEW_POSITION = 0.2;
+/** packages/mobile `useChatScroll`: following a new reply stops with its top 56 pt under the 42 pt top bar. */
+const PHONE_REPLY_TOP = 42 + 56;
 const ROW_GAP = 20;
 const ASSISTANT_RUN_GAP = 6;
 const USER_RUN_GAP = 8;
@@ -253,6 +256,11 @@ export const ChatTimeline = memo(function ChatTimeline({
     });
   }, [askRecords, indicator, rows, tailPulledUp]);
   const rowKeys = useContinuousKeys(listItems);
+  const heldReplyId = useMemo(() => {
+    if (!onPhone()) return null;
+    const last = listItems.findLast((item) => item.type === "message");
+    return last?.type === "message" && last.row.kind === "assistant" && last.row.arrivedAt !== undefined ? last.id : null;
+  }, [listItems]);
   const latestMediaRowId = useMemo(() => {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];
@@ -442,7 +450,7 @@ export const ChatTimeline = memo(function ChatTimeline({
           {isLoadingOlder && hasOlderEvents ? <HistoryStatus /> : null}
           <list w="full" estimate={estimatedItemSize} growth={settling ? false : MESSAGE_GROWTH}>
             {listItems.map((item) => (
-              <col key={rowKeys.get(item.id) ?? item.id} id={`chat-row:${rowKeys.get(item.id) ?? item.id}`} w="full" arrivesWhole={item.type === "message"}>
+              <col key={rowKeys.get(item.id) ?? item.id} id={`chat-row:${rowKeys.get(item.id) ?? item.id}`} w="full" arrivesWhole={item.type === "message"} followStop={item.id === heldReplyId ? PHONE_REPLY_TOP : undefined}>
                 {renderItem(item)}
                 {item.gapAfter > 0 ? <box h={item.gapAfter} /> : null}
               </col>

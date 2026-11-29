@@ -12,6 +12,8 @@ import WebKit
 ///   webjs?js=                    JavaScript run in the shown web page (e.g. a link's click())
 ///   drag?x=&y=&dx=&dy=&ms=       a finger drag over ms milliseconds, released moving (flings)
 ///   drag?…&hold=1 / lift         the same drag left held where it ends (a mid-swipe still), and its lift
+///   move?dx=&dy=&ms=[&hold=1]    the held finger carried on from where it rests
+///   drag/move …&after=ms         the same, started ms later
 ///   type?text=                   text typed into the focused native field, as the keyboard does
 ///   key?name=return|backspace    a key in the focused native field
 ///   select?x=&y=&start=&end=     a UTF-16 range selected in the native text view at x,y
@@ -67,25 +69,31 @@ enum DebugDriver {
         app.inject(id: 9001, phase: 2, at: p)
         NativeFields.shared.tapOutside(at: p)
       }
-    case "/drag":
-      let x = num("x", 200), y = num("y", 500), dx = num("dx", 0), dy = num("dy", -300), ms = max(16, num("ms", 250))
+    case "/drag", "/move":
+      // `move` carries on the held finger from where it rests; `after=` (ms) starts either later.
+      let from = url.path == "/move" ? held : nil
+      if url.path == "/move" && from == nil { return true }
+      let x = from.map { Double($0.x) } ?? num("x", 200), y = from.map { Double($0.y) } ?? num("y", 500)
+      let dx = num("dx", 0), dy = num("dy", -300), ms = max(16, num("ms", 250)), after = num("after", 0) / 1000
       let steps = max(2, Int(ms / 8))
-      let t0 = CACurrentMediaTime()
       let hold = q["hold"] == "1"
-      app.inject(id: 9002, phase: 0, at: CGPoint(x: x, y: y), time: t0)
-      if hold { held = CGPoint(x: x + dx, y: y + dy) }
-      for i in 1...steps {
-        let f = Double(i) / Double(steps)
-        // Each event carries its moment on the gesture's timeline, as a real touch's timestamp
-        // does, even when the main thread hands several over at once.
-        DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000 * f) {
-          app.inject(id: 9002, phase: i == steps && !hold ? 2 : 1, at: CGPoint(x: x + dx * f, y: y + dy * f), time: t0 + ms / 1000 * f)
+      held = hold ? CGPoint(x: x + dx, y: y + dy) : nil
+      DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+        let t0 = CACurrentMediaTime()
+        if from == nil { app.inject(id: 9002, phase: 0, at: CGPoint(x: x, y: y), time: t0) }
+        for i in 1...steps {
+          let f = Double(i) / Double(steps)
+          // Each event carries its moment on the gesture's timeline, as a real touch's timestamp
+          // does, even when the main thread hands several over at once.
+          DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000 * f) {
+            app.inject(id: 9002, phase: i == steps && !hold ? 2 : 1, at: CGPoint(x: x + dx * f, y: y + dy * f), time: t0 + ms / 1000 * f)
+          }
         }
       }
     case "/lift":
       if let p = held {
         held = nil
-        app.inject(id: 9002, phase: 2, at: p, time: CACurrentMediaTime())
+        DispatchQueue.main.asyncAfter(deadline: .now() + num("after", 0) / 1000) { app.inject(id: 9002, phase: 2, at: p, time: CACurrentMediaTime()) }
       }
     case "/pinch":
       // Two fingers about (x, y) moving from `from` to `to` points apart, horizontally, while

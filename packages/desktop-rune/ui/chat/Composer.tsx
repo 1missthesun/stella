@@ -156,14 +156,16 @@ function ComposerImpl({
   onSendRef.current = onSend;
   const focusInput = useCallback(() => void rune().focus(inputId), [inputId]);
 
+  // packages/mobile's composer never takes the keyboard back after dictation, and a send puts it away.
   const dictation = useDictation({
     setMessage,
-    onTranscriptCommitted: focusInput,
+    onTranscriptCommitted: onPhone() ? undefined : focusInput,
     onCommit: () => onSendRef.current(),
   });
 
   const submitComposer = () => {
     if (!canSubmit && !dictation.isRecording && !dictation.isTranscribing) return;
+    if (onPhone()) void rune().blur();
     if (dictation.isRecording || dictation.isTranscribing) {
       dictation.commitAndSend();
       return;
@@ -183,8 +185,10 @@ function ComposerImpl({
   const modelPinned = useComposerModelPinned() && !sidebar;
   const isExpanded = pill.expanded || dictation.isRecordingVisible || modelPinned;
 
+  const focusedRequest = useRef(0);
   useEffect(() => {
-    if (!focusRequestId || dictation.isRecording) return;
+    if (!focusRequestId || focusRequestId === focusedRequest.current || dictation.isRecording) return;
+    focusedRequest.current = focusRequestId;
     focusInput();
   }, [dictation.isRecording, focusInput, focusRequestId]);
 

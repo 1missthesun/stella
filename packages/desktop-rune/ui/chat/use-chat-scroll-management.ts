@@ -128,6 +128,7 @@ export function useChatScrollManagement({
   const followRef = useRef(true);
   const followRearmBlockedRef = useRef(false);
   const programmaticUntilRef = useRef(0);
+  const handRef = useRef(false);
   const gestureRef = useRef<{ id: number; direction: HistoryScrollDirection; at: number } | null>(null);
   const actionIdRef = useRef(0);
 
@@ -245,6 +246,9 @@ export function useChatScrollManagement({
       const next: Metrics = { y: pos.y, maxY: pos.maxY, viewport: pos.viewport[1] };
       const prev = metricsRef.current;
       metricsRef.current = next;
+      // A phone drops its keyboard as a drag starts on the chat (UIKit's `keyboardDismissMode = .onDrag`).
+      if (pos.byHand && !handRef.current && onPhone()) void engine().blur();
+      handRef.current = pos.byHand === true;
       // The viewport shrank or grew under a list that follows its end (the phone's keyboard rising,
       // a window resized): it stays on the latest message, frame by frame as the edge moves.
       if (prev && Math.abs(next.viewport - prev.viewport) >= 0.5 && followRef.current && prev.maxY - prev.y <= AT_END_PX && next.maxY - next.y > AT_END_PX) {

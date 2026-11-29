@@ -125,11 +125,48 @@ export const panelBlurTracks = (dark: boolean): StageTracks => {
  */
 export const PANEL_DIM: StageTracks = { opacity: held([[0, 1], [0.4, 0]]), hideAbove: 0.4 };
 
-/** Where the drawer itself sits (DrawerPanel): it grows from 0.95 and eases in from a little behind (its fade is `PANEL_DIM`). */
-export const panelTracks = (sign: number, travel: number): StageTracks => ({
-  x: held([[0, -sign * travel * 0.18], [1, 0]]),
-  scale: held([[0, 0.95], [1, 1]]),
-});
+const PANEL_SCALE = 0.95;
+const PANEL_LAG = 0.18;
+
+/**
+ * The drawer drawn only where the page doesn't cover it. While the page (opaque, its corners
+ * painted over) is still taller than the drawer, all that shows of the drawer is the band beside
+ * the page's edge: a clipping box (`frame`) slides back over the drawer to end a little under the
+ * page, past the reach of the drawer's own blur, and the drawer (`panel`, where it sits: growing
+ * from 0.95 and easing in from a little behind) slides forward by as much, so it stays put. From
+ * there on nothing is clipped. Otherwise the drawer, its blur and its veil are each drawn across
+ * the screen under the page.
+ */
+export function revealTracks(sign: number, travel: number, windowW: number, dark: boolean): { frame: StageTracks; panel: StageTracks } {
+  const reach = travel + (windowW / 2) * (1 - DRAWER_SCALE);
+  const overlap = revealOverlap(dark);
+  const d = (v: number) => (v <= REVEAL_UNTIL ? Math.max(0, travel - v * reach - overlap) : 0);
+  const lag = (v: number) => -sign * travel * PANEL_LAG * (1 - v);
+  const at = [0, REVEAL_UNTIL, REVEAL_UNTIL + 1e-4, 1];
+  return {
+    frame: { x: held(at.map((v) => [v, -sign * d(v)])) },
+    panel: { x: held(at.map((v) => [v, lag(v) + sign * d(v)])), scale: held([[0, PANEL_SCALE], [1, 1]]) },
+  };
+}
+
+/**
+ * The page's own background, drawn only over what `revealTracks` leaves of the drawer under the
+ * page: while the drawer is cut to the band beside the page's edge, the rest of the page sits on
+ * the window's background, the same colour, so the card slides aside (clipped by the page) and
+ * covers that band alone rather than the whole screen each frame.
+ */
+export function pageCardTracks(windowW: number, dark: boolean): StageTracks {
+  const band = Math.ceil(revealOverlap(dark) / DRAWER_SCALE) + 2;
+  const aside = -Math.max(0, windowW - band);
+  return { x: held([[0, aside], [REVEAL_UNTIL, aside], [REVEAL_UNTIL + 1e-4, 0], [1, 0]]), signed: true };
+}
+
+/** Up to where the drawer is cut to the band beside the page: until the page, shrinking from 1 and the drawer growing from 0.95, are the same height. */
+const REVEAL_UNTIL = (1 - PANEL_SCALE) / (1 - DRAWER_SCALE + (1 - PANEL_SCALE));
+/** How far the drawer reaches under the page's edge: past the pull of its own blur at its clip. */
+const revealOverlap = (dark: boolean) => 2 + BLUR_REACH * blurMaterial(dark).sigma * PANEL_INTENSITY;
+/** How many standard deviations of the drawer's blur still pull in what lies past its clip. */
+const BLUR_REACH = 7;
 
 /** Tells the engine the drawer's travel, which a finger's travel is measured against. */
 let sentTravel = 0;

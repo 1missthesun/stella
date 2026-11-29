@@ -36,7 +36,8 @@ export type KeyEvent = { key: string; chord: string; mods: Mods };
 export type InputKeyEvent = KeyEvent & { value: string; start: number; end: number; length: number };
 export type Layout = { x: number; y: number; w: number; h: number };
 export type PressCurve = { dur?: number; bounce?: number; ease?: [number, number, number, number]; delay?: number; stiffness?: number; damping?: number; mass?: number };
-export type ScrollPos = { x: number; y: number; maxX: number; maxY: number; viewport: [number, number] };
+/** `byHand`: a finger or the wheel moved it, not momentum or the app. */
+export type ScrollPos = { x: number; y: number; maxX: number; maxY: number; viewport: [number, number]; byHand?: boolean };
 /** `onBackdrop`: perceptual (sRGB) luminance behind a glass element and its standard deviation, 0..1. */
 export type Backdrop = { lum: number; contrast: number };
 export type Drag = { phase: "start" | "move" | "end"; dx: number; dy: number; x: number; y: number };
@@ -226,6 +227,8 @@ export type BoxProps = {
   scrollFade?: { top?: FadeEdge; bottom?: FadeEdge };
   /** Opts a viewport, list or row out of scroll anchoring (CSS `overflow-anchor: none`). */
   noScrollAnchor?: boolean;
+  /** Inside a `stickBottom` viewport: following its end stops once this box's top would rise above this many points below the viewport's top. */
+  followStop?: number;
   /** Distance from the bottom past which `onFarFromBottom(true)` fires (default 180). */
   farFromBottom?: number;
   /** A list row whose content arrives complete (a sent message): its height glides on the growth spring alone. */

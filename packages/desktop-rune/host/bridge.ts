@@ -434,7 +434,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       stop: () => request<{ stopped: boolean }>("inputhook.stop"),
     },
     shell: {
-      openExternal: (url: string) => request("shell.openExternal", { url }),
+      /** `inApp`: on a phone, a web page opens in a Safari sheet over the app rather than in Safari. */
+      openExternal: (url: string, options?: { inApp?: boolean }) => request("shell.openExternal", { url, ...options }),
       /** Resolves "" on success, else the error (Electron's contract). */
       openPath: (path: string) => request("shell.openPath", { path }).then(() => "", (e: Error) => e.message),
       showItemInFolder: (path: string) => request("shell.showItemInFolder", { path }),

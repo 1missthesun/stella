@@ -360,7 +360,7 @@ pub fn motion(mut e: El, p: &Props) -> El {
         e = e.offset(p.x.unwrap_or(0.0), p.y.unwrap_or(0.0));
     }
     if let Some(s) = p.scale {
-        e = e.scale(s);
+        e = e.scale(s).scale_in_flight(p.scale_in_flight);
     }
     if let Some(r) = p.rotate {
         e = e.rotate(r);
@@ -599,6 +599,9 @@ pub fn scroll(mut e: El, p: &Props) -> El {
     }
     if p.no_scroll_anchor {
         e = e.no_scroll_anchor();
+    }
+    if let Some(at) = p.follow_stop {
+        e = e.follow_stop(at);
     }
     if p.arrives_whole {
         e = e.arrives_whole();

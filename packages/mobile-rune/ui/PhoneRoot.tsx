@@ -7,7 +7,7 @@ import type { HostElement } from "../../desktop-rune/host/reconciler";
 import { usePhoneInsets } from "./phone/insets";
 import { barBase, PHONE_TOPBAR_H } from "./phone/PhoneChrome";
 import { usePhoneNav } from "./phone/nav";
-import { drawerTravel, noteWindowSize, pageTracks, setDrawerHost, useStageBackground, useWindowSize } from "./phone/stage";
+import { drawerTravel, noteWindowSize, pageCardTracks, pageTracks, setDrawerHost, useStageBackground, useWindowSize } from "./phone/stage";
 import { ConnectComputerLayer } from "./computer/ConnectComputer";
 
 
@@ -54,6 +54,7 @@ export function PhoneRoot() {
   const zones = useDrawerSwipeZones(size.w);
   const live = shown !== null;
   const tracks = useMemo(() => pageTracks(travel), [travel]);
+  const card = useMemo(() => pageCardTracks(size.w, t.dark), [size.w, t.dark]);
   const stageBg = useStageBackground();
   const hostRef = useCallback((el: HostElement | null) => setDrawerHost(el), []);
 
@@ -67,12 +68,12 @@ export function PhoneRoot() {
         h="full"
         stage={tracks}
         clip={live ? 0 : undefined}
-        fill={live ? (stageBg ?? t.c.background) : undefined}
         edgeDrag={zones}
         stageDrag="open"
         onEdgeDrag={zones ? noop : undefined}
         onSize={(r) => noteWindowSize(r.w, r.h)}
       >
+        <box id="phone-stage-card" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} fill={stageBg ?? t.c.background} stage={card} motion={{ dur: 0 }} hidden={!live} inert />
         <col
           id="phone-safe-area"
           w="full"

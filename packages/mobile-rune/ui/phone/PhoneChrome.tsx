@@ -11,7 +11,7 @@ import { glyph, tabIcon } from "./icons";
 import { PhoneViewScreen } from "./ViewScreen";
 import { GlassCircle, BRAND_TOP, BRAND_ROW, TEXT, useRn } from "./rn";
 import { StatusPill } from "./StatusPill";
-import { DRAWER_RADIUS, DRAWER_SCALE, drawerTravel, held, PAGE_RADIUS, pageBlurTracks, pageTracks, PANEL_DIM, panelBlurTracks, panelTracks, sideOf, signOf, setStageBackground, blurMaterial, stageFollow, useDrawerHost, useStage, useWindowSize, veilTrack, type Stage, type StageTracks } from "./stage";
+import { DRAWER_RADIUS, DRAWER_SCALE, drawerTravel, held, PAGE_RADIUS, pageBlurTracks, pageTracks, PANEL_DIM, panelBlurTracks, revealTracks, sideOf, signOf, setStageBackground, blurMaterial, stageFollow, useDrawerHost, useStage, useWindowSize, veilTrack, type Stage, type StageTracks } from "./stage";
 import { AccountPanel } from "./AccountPanel";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
 import { SchedulePage } from "./pages/SchedulePage";
@@ -90,13 +90,13 @@ function TopBar({ width, insets, tab, shown }: { width: number; insets: PhoneIns
   );
 }
 
-/** The app's background behind the top bar, solid through the status bar and the buttons' middle
- * and fading out just under them, so a message scrolled up passes beneath Stella's status instead of
- * through it (packages/mobile ChatPane's top taper). */
+/** The app's background behind the top bar: solid through the status bar, then fading out over the
+ * bar and just under it, so the chat shows through behind the floating buttons and Stella's status
+ * (packages/mobile ChatPane's top taper). */
 function TopTaper({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st: Stage }) {
   const bg = useTokens().c.background;
   const h = insets.top + PHONE_TOPBAR_H + TAPER_TAIL;
-  const solid = (insets.top + PHONE_TOPBAR_H * 0.85) / h;
+  const solid = insets.top / h;
   return <box id="phone-top-taper" fixed absolute={{ left: 0, top: 0, right: 0 }} h={h} {...stageFollow(st, 0, h)} raise={SHEET_RAISE - 1} hidden={tab !== "chat"} inert gradient={{ angle: 180, stops: [[0, bg], [solid, bg], [1, alpha(bg, 0)]] }} />;
 }
 
@@ -169,38 +169,40 @@ function DrawerPanel({ side, width, insets, children }: { side: Exclude<PhoneDra
   const ours = shown === side;
   const open = drawer === side;
   const sign = signOf(side);
-  const tracks = useMemo(() => panelTracks(sign, travel), [sign, travel]);
   const t = useTokens();
+  const reveal = useMemo(() => revealTracks(sign, travel, size.w, t.dark), [sign, travel, size.w, t.dark]);
   const bg = t.c.background;
   const focus = useMemo(() => panelBlurTracks(t.dark), [t.dark]);
   const m = blurMaterial(t.dark);
+  const at = sideOf(side) === "start" ? { left: 0, top: 0, bottom: 0 } : { right: 0, top: 0, bottom: 0 };
   return (
-    <col
-      id={`phone-drawer-${sideOf(side)}`}
-      role="dialog"
-      absolute={sideOf(side) === "start" ? { left: 0, top: 0, bottom: 0 } : { right: 0, top: 0, bottom: 0 }}
-      w={width}
-      stage={tracks}
-      // Shown and hidden at once: an eased `hidden` would fade the whole drawer in a layer of its own.
-      motion={INSTANT}
-      hidden={!ours}
-      inert={!open}
-      // RN's close pan, alongside the drawer's own scroll: a finger moving toward the page (away
-      // from the far edge) pulls it shut, ahead of the scroll view under it.
-      edgeDrag={open ? (sideOf(side) === "start" ? { right: size.w } : { left: size.w }) : undefined}
-      stageDrag="close"
-      onEdgeDrag={open ? noop : undefined}
-    >
-      <col w="full" h="full" pl={sideOf(side) === "start" ? insets.left : 0} pr={sideOf(side) === "end" ? insets.right : 0}>
-        {children}
+    // Shown and hidden at once: an eased `hidden` would fade the whole drawer in a layer of its own.
+    <box id={`phone-drawer-${sideOf(side)}-reveal`} absolute={at} w={width} clip={0} stage={reveal.frame} motion={INSTANT} hidden={!ours}>
+      <col
+        id={`phone-drawer-${sideOf(side)}`}
+        role="dialog"
+        absolute={{ left: 0, top: 0, bottom: 0 }}
+        w={width}
+        stage={reveal.panel}
+        motion={INSTANT}
+        inert={!open}
+        // RN's close pan, alongside the drawer's own scroll: a finger moving toward the page (away
+        // from the far edge) pulls it shut, ahead of the scroll view under it.
+        edgeDrag={open ? (sideOf(side) === "start" ? { right: size.w } : { left: size.w }) : undefined}
+        stageDrag="close"
+        onEdgeDrag={open ? noop : undefined}
+      >
+        <col w="full" h="full" pl={sideOf(side) === "start" ? insets.left : 0} pr={sideOf(side) === "end" ? insets.right : 0}>
+          {children}
+        </col>
+        {/* packages/mobile's SidebarTopFade: the background solid under the status bar, fading out 14 pt below it. */}
+        <box absolute={{ left: 0, top: 0, right: 0 }} h={insets.top + 14} inert gradient={{ angle: 180, stops: [[0, bg], [insets.top / (insets.top + 14), bg], [1, alpha(bg, 0)]] }} />
+        {/* DrawerPanel's focus blur: the drawer starts blurred in the theme's material (BlurView at
+            intensity 34) and sharpens as it opens, gone from 97 %; then its fade in from the background. */}
+        <box id={`phone-drawer-${sideOf(side)}-blur`} absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} backdropBlur={m.sigma * 0.34} fill={m.tint} stage={focus} hidden={!ours} inert />
+        <box id={`phone-drawer-${sideOf(side)}-dim`} absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} fill={bg} stage={PANEL_DIM} hidden={!ours} inert />
       </col>
-      {/* packages/mobile's SidebarTopFade: the background solid under the status bar, fading out 14 pt below it. */}
-      <box absolute={{ left: 0, top: 0, right: 0 }} h={insets.top + 14} inert gradient={{ angle: 180, stops: [[0, bg], [insets.top / (insets.top + 14), bg], [1, alpha(bg, 0)]] }} />
-      {/* DrawerPanel's focus blur: the drawer starts blurred in the theme's material (BlurView at
-          intensity 34) and sharpens as it opens, gone from 97 %; then its fade in from the background. */}
-      <box id={`phone-drawer-${sideOf(side)}-blur`} absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} backdropBlur={m.sigma * 0.34} fill={m.tint} stage={focus} hidden={!ours} inert />
-      <box id={`phone-drawer-${sideOf(side)}-dim`} absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} fill={bg} stage={PANEL_DIM} hidden={!ours} inert />
-    </col>
+    </box>
   );
 }
 

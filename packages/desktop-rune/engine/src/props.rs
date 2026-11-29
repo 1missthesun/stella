@@ -295,6 +295,7 @@ impl StageP {
         }
         if let Some(k) = at(&self.scale) {
             out.scale = Some(k);
+            out.scale_in_flight = v.fract().abs() > 1e-4;
         }
         if let Some(o) = at(&self.opacity) {
             out.opacity = Some(o.clamp(0.0, 1.0));
@@ -667,6 +668,9 @@ pub struct Props {
     pub x: Option<f32>,
     pub y: Option<f32>,
     pub scale: Option<f32>,
+    /// Set by the stage while it moves `scale` between rests (`StageP::apply`).
+    #[serde(skip)]
+    pub scale_in_flight: bool,
     pub rotate: Option<f32>,
     pub origin: Option<[f32; 2]>,
     pub motion: Option<MotionP>,
@@ -716,6 +720,7 @@ pub struct Props {
     pub edge_fade: Option<f32>,
     pub scroll_fade: Option<ScrollFadeP>,
     pub no_scroll_anchor: bool,
+    pub follow_stop: Option<f32>,
     pub far_from_bottom: Option<f32>,
     pub sticky: Option<String>,
     pub sticky_inset: Option<f32>,

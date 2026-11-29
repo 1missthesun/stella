@@ -91,6 +91,11 @@
         "add": "إضافة",
         "dictationError": "الإملاء: {error}",
         "stop": "إيقاف",
+        "send": "إرسال",
+        "dictate": "ابدأ الإملاء",
+        "transcribing": "جارٍ النسخ…",
+        "voiceStart": "ابدأ محادثة صوتية",
+        "voiceStop": "أنهِ المحادثة الصوتية",
         "placeholder": {
           "capturing": "جارٍ التقاط الشاشة…",
           "recording": "اسأل عن التسجيل…",

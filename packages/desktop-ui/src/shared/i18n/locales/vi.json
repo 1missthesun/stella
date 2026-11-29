@@ -71,6 +71,11 @@
         "add": "Thêm",
         "dictationError": "Đọc chính tả: {error}",
         "stop": "Dừng",
+        "send": "Gửi",
+        "dictate": "Bắt đầu đọc chính tả",
+        "transcribing": "Đang chép lời…",
+        "voiceStart": "Bắt đầu trò chuyện bằng giọng nói",
+        "voiceStop": "Kết thúc trò chuyện bằng giọng nói",
         "placeholder": {
           "capturing": "Đang chụp màn hình…",
           "recording": "Hỏi về bản ghi…",

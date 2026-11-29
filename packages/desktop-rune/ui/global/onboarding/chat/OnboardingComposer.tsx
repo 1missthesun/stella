@@ -24,7 +24,7 @@ export function OnboardingComposer({ value, onChange, onSend, disabled = false }
       disabled={disabled}
       canSubmit={canSubmit}
       leading={<ComposerAddButton title={t("app.chat.composer.add")} disabled />}
-      trailing={<ComposerSubmitButton label={t("onboarding.chat.send")} disabled={!canSubmit} animated onPress={send} />}
+      trailing={<ComposerSubmitButton disabled={!canSubmit} animated onPress={send} />}
     />
   );
 }

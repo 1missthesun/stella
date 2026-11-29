@@ -83,6 +83,11 @@
         "add": "Добавить",
         "dictationError": "Диктовка: {error}",
         "stop": "Стоп",
+        "send": "Отправить",
+        "dictate": "Начать диктовку",
+        "transcribing": "Расшифровка…",
+        "voiceStart": "Начать голосовой разговор",
+        "voiceStop": "Завершить голосовой разговор",
         "placeholder": {
           "capturing": "Захват экрана…",
           "recording": "Спросите о записи…",

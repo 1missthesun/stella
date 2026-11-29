@@ -75,6 +75,11 @@
         "add": "Lägg till",
         "dictationError": "Diktering: {error}",
         "stop": "Stoppa",
+        "send": "Skicka",
+        "dictate": "Starta diktering",
+        "transcribing": "Transkriberar…",
+        "voiceStart": "Starta röstsamtal",
+        "voiceStop": "Avsluta röstsamtal",
         "placeholder": {
           "capturing": "Fångar skärmen…",
           "recording": "Fråga om inspelningen…",

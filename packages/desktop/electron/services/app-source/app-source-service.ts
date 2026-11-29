@@ -266,7 +266,18 @@ class RendererRejected extends Error {
   }
 }
 
-type ApplyPhase = "planned" | "signed" | "holding" | "installed" | "relaunching";
+/**
+ * How far an apply got. Until "kept" a failure puts the checkout back where it was;
+ * from "kept" on the change stays (its draft branch is gone, its records are written).
+ */
+type ApplyPhase =
+  | "planned"
+  | "moved"
+  | "installing"
+  | "swapping"
+  | "taken-back"
+  | "kept"
+  | "relaunching";
 
 type FoundDraft = Omit<AppSourceDraftOffer, "kind" | "key" | "adding" | "summary"> & {
   subject: string;
@@ -1130,22 +1141,28 @@ export class AppSourceService {
     if (restart && (install || restartsRuntime(paths)) && (await this.waitForReply())) this.mark("reply");
     try {
       await this.moveHead(cwd, from, to);
-      phase = "signed";
+      phase = "moved";
       this.mark("sign");
       const settled = () =>
         (settle?.() ?? Promise.resolve()).catch((error: unknown) =>
           this.options.log("app-source.settle-failed", { message: errorMessage(error) }),
         );
       if (restart) {
-        const settling = settled();
-        this.options.log("app-source.applied", { files: paths.length });
         holding = this.options.beforeRelaunch?.() ?? Promise.resolve(null);
-        phase = "holding";
         if (install) {
+          phase = "installing";
           await this.install(cwd);
           this.mark("install");
         }
-        phase = "installed";
+        const lockHash =
+          install && this.options.launcherPreparesOnRelaunch
+            ? createHash("sha256")
+                .update(await fs.readFile(path.join(cwd, "bun.lock")))
+                .digest("hex")
+            : undefined;
+        phase = "kept";
+        this.options.log("app-source.applied", { files: paths.length });
+        const settling = settled();
         const [, setUp] = await Promise.all([
           prebuildElectronBundles(
             cwd,
@@ -1160,18 +1177,14 @@ export class AppSourceService {
         this.mark("prebuild");
         if (this.options.launcherPreparesOnRelaunch) {
           this.options.reportPrepared?.({
-            ...(install
-              ? {
-                  lockHash: createHash("sha256")
-                    .update(await fs.readFile(path.join(cwd, "bun.lock")))
-                    .digest("hex"),
-                }
-              : {}),
+            ...(lockHash ? { lockHash } : {}),
             ...(setUp ? { head: to } : {}),
           });
         }
         await settling;
-        await (await holding)?.commit();
+        await (await holding)?.commit().catch((error: unknown) =>
+          this.options.log("app-source.hold-commit-failed", { message: errorMessage(error) }),
+        );
         this.mark("hold");
         phase = "relaunching";
         this.logTimeline("relaunch");
@@ -1181,9 +1194,13 @@ export class AppSourceService {
       }
       const covered = await covering;
       this.mark("cover");
+      phase = "swapping";
       const swap = async () => {
         const outcome = (await this.options.applyRendererChanges(paths)) ?? { mode: "none" as const };
-        if (outcome.mode === "failed") await this.takeBack(cwd, from, to, paths, outcome);
+        if (outcome.mode === "failed") {
+          phase = "taken-back";
+          await this.takeBack(cwd, from, to, paths, outcome);
+        }
         return outcome;
       };
       const outcome = await (covered ? covered.reveal(swap) : swap());
@@ -1194,6 +1211,7 @@ export class AppSourceService {
           outcome.error,
         );
       }
+      phase = "kept";
       this.options.log("app-source.applied", {
         files: paths.length,
         renderer: outcome.mode,
@@ -1206,12 +1224,94 @@ export class AppSourceService {
       await settled();
     } catch (error) {
       this.options.log("app-source.apply-stopped", { phase, message: errorMessage(error) });
+      if (phase === "moved" || phase === "installing" || phase === "swapping") {
+        await this.rollBack(cwd, from, to, phase, paths);
+      }
       if (phase !== "relaunching") {
         await (await holding)?.release();
         await (await covering)?.cancel();
       }
       throw error;
     }
+  }
+
+  /**
+   * Undoes an apply that stopped before it was kept: the checkout goes back to `from`,
+   * the packages `from` needs go back in if an install ran, and a renderer the swap
+   * may have half-changed is reloaded from `from`.
+   */
+  private async rollBack(
+    cwd: string,
+    from: string,
+    to: string,
+    phase: "moved" | "installing" | "swapping",
+    paths: string[],
+  ) {
+    const left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+    let reinstalled: boolean | undefined;
+    if (phase === "installing" && !left) {
+      reinstalled = await this.install(cwd).then(
+        () => true,
+        (error: unknown) => {
+          this.options.log("app-source.rollback-install-failed", { message: errorMessage(error) });
+          return false;
+        },
+      );
+    }
+    let renderer: string | undefined;
+    if (phase === "swapping") {
+      renderer = await Promise.resolve()
+        .then(() => this.options.applyRendererChanges(paths, { reload: true }))
+        .then((outcome) => outcome?.mode ?? "none", errorMessage);
+    }
+    this.options.log("app-source.apply-rolled-back", {
+      to: to.slice(0, 12),
+      phase,
+      restored: !left,
+      ...(left ? { message: left } : {}),
+      ...(reinstalled === undefined ? {} : { reinstalled }),
+      ...(renderer ? { renderer } : {}),
+    });
+  }
+
+  /**
+   * Puts HEAD, the index and every path that differs between `from` and `to` back to
+   * `from`, whatever a later step left in them (a bun install rewriting a tracked file,
+   * a half-checked-out tree). Paths the change didn't touch keep what they have.
+   * Returns null once the checkout matches `from` again, or what is still off.
+   */
+  private async restoreCheckout(cwd: string, from: string, to: string): Promise<string | null> {
+    const literal = { env: { GIT_LITERAL_PATHSPECS: "1" } };
+    const changed = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to]))
+      .split("\0")
+      .filter(Boolean);
+    const reset = await gitRaw(cwd, ["reset", "--quiet", "--soft", from]);
+    if (reset.code !== 0) return reset.stderr.trim() || "Could not move HEAD back.";
+    if (changed.length > 0) {
+      const restored = await gitRaw(
+        cwd,
+        [
+          "restore",
+          `--source=${from}`,
+          "--staged",
+          "--worktree",
+          "--pathspec-from-file=-",
+          "--pathspec-file-nul",
+        ],
+        { ...literal, input: `${changed.join("\0")}\0` },
+      );
+      if (restored.code !== 0) return restored.stderr.trim() || "Could not restore the changed files.";
+    }
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    if (head !== from) return `HEAD is ${head.slice(0, 12)}, not ${from.slice(0, 12)}.`;
+    const touched = new Set(changed);
+    const status = await gitRaw(cwd, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no"]);
+    if (status.code !== 0) return status.stderr.trim() || "Could not read the checkout's status.";
+    const off = status.stdout
+      .split("\0")
+      .map((entry) => entry.slice(3))
+      .filter((file) => touched.has(file));
+    return off.length > 0 ? `Still changed: ${off.slice(0, 5).join(", ")}` : null;
   }
 
   private async takeBack(
@@ -1221,7 +1321,8 @@ export class AppSourceService {
     paths: string[],
     failure: Extract<RendererApplyOutcome, { mode: "failed" }>,
   ) {
-    await git(cwd, ["reset", "--keep", from]);
+    const left = await this.restoreCheckout(cwd, from, to);
+    if (left) this.options.log("app-source.take-back-incomplete", { to: to.slice(0, 12), message: left });
     await this.options.afterApply?.(cwd);
     let restored = (await this.options.applyRendererChanges(paths, { reload: failure.reloaded })) ?? {
       mode: "none" as const,
@@ -1312,11 +1413,12 @@ export class AppSourceService {
     try {
       await this.options.afterApply?.(cwd);
     } catch (error) {
-      const restored = await gitRaw(cwd, ["reset", "--keep", from]);
+      const left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
       this.options.log("app-source.apply-rolled-back", {
         to: to.slice(0, 12),
-        restored: restored.code === 0,
-        ...(restored.code === 0 ? {} : { message: restored.stderr.trim() }),
+        phase: "sign",
+        restored: !left,
+        ...(left ? { message: left } : {}),
       });
       throw error;
     }
@@ -1360,7 +1462,7 @@ export class AppSourceService {
     });
     if (result.code !== 0) {
       throw new Error(
-        `The change is applied, but bun install failed: ${result.stderr.trim().slice(-400)}`,
+        `bun install failed: ${result.stderr.trim().slice(-400)}`,
       );
     }
   }

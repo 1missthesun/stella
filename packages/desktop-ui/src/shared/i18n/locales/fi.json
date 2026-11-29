@@ -75,6 +75,11 @@
         "add": "Lisää",
         "dictationError": "Sanelu: {error}",
         "stop": "Pysäytä",
+        "send": "Lähetä",
+        "dictate": "Aloita sanelu",
+        "transcribing": "Litteroidaan…",
+        "voiceStart": "Aloita puhekeskustelu",
+        "voiceStop": "Lopeta puhekeskustelu",
         "placeholder": {
           "capturing": "Kaapataan näyttöä…",
           "recording": "Kysy tallenteesta…",

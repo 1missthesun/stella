@@ -79,6 +79,11 @@
         "add": "Aggiungi",
         "dictationError": "Dettatura: {error}",
         "stop": "Ferma",
+        "send": "Invia",
+        "dictate": "Avvia la dettatura",
+        "transcribing": "Trascrizione…",
+        "voiceStart": "Avvia una conversazione vocale",
+        "voiceStop": "Termina la conversazione vocale",
         "placeholder": {
           "capturing": "Acquisizione dello schermo…",
           "recording": "Chiedi della registrazione…",

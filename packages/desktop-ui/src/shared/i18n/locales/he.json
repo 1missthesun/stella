@@ -79,6 +79,11 @@
         "add": "הוסף",
         "dictationError": "הכתבה: {error}",
         "stop": "עצור",
+        "send": "שליחה",
+        "dictate": "התחל הכתבה",
+        "transcribing": "מתמלל…",
+        "voiceStart": "התחל שיחה קולית",
+        "voiceStop": "סיים שיחה קולית",
         "placeholder": {
           "capturing": "מצלם את המסך…",
           "recording": "שאלו על ההקלטה…",

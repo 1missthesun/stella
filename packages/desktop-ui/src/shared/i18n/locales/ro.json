@@ -79,6 +79,11 @@
         "add": "Adaugă",
         "dictationError": "Dictare: {error}",
         "stop": "Oprește",
+        "send": "Trimite",
+        "dictate": "Pornește dictarea",
+        "transcribing": "Se transcrie…",
+        "voiceStart": "Începe o conversație vocală",
+        "voiceStop": "Încheie conversația vocală",
         "placeholder": {
           "capturing": "Se capturează ecranul…",
           "recording": "Întreabă despre înregistrare…",

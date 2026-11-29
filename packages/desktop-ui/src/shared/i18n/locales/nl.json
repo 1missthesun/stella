@@ -75,6 +75,11 @@
         "add": "Toevoegen",
         "dictationError": "Dictee: {error}",
         "stop": "Stoppen",
+        "send": "Versturen",
+        "dictate": "Dictee starten",
+        "transcribing": "Transcriberen…",
+        "voiceStart": "Spraakgesprek starten",
+        "voiceStop": "Spraakgesprek beëindigen",
         "placeholder": {
           "capturing": "Scherm vastleggen…",
           "recording": "Vraag over de opname…",

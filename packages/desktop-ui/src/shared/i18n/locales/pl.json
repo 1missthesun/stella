@@ -83,6 +83,11 @@
         "add": "Dodaj",
         "dictationError": "Dyktowanie: {error}",
         "stop": "Zatrzymaj",
+        "send": "Wyślij",
+        "dictate": "Rozpocznij dyktowanie",
+        "transcribing": "Transkrypcja…",
+        "voiceStart": "Rozpocznij rozmowę głosową",
+        "voiceStop": "Zakończ rozmowę głosową",
         "placeholder": {
           "capturing": "Przechwytywanie ekranu…",
           "recording": "Zapytaj o nagranie…",

@@ -75,6 +75,11 @@
         "add": "Hinzufügen",
         "dictationError": "Diktat: {error}",
         "stop": "Stopp",
+        "send": "Senden",
+        "dictate": "Diktat starten",
+        "transcribing": "Wird transkribiert…",
+        "voiceStart": "Sprachunterhaltung starten",
+        "voiceStop": "Sprachunterhaltung beenden",
         "placeholder": {
           "capturing": "Bildschirm wird erfasst…",
           "recording": "Frag zur Aufnahme…",

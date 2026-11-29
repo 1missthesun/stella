@@ -71,6 +71,11 @@
         "add": "Tambah",
         "dictationError": "Dikte: {error}",
         "stop": "Berhenti",
+        "send": "Kirim",
+        "dictate": "Mulai dikte",
+        "transcribing": "Mentranskripsi…",
+        "voiceStart": "Mulai percakapan suara",
+        "voiceStop": "Akhiri percakapan suara",
         "placeholder": {
           "capturing": "Menangkap layar…",
           "recording": "Tanyakan tentang rekaman…",

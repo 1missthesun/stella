@@ -71,6 +71,11 @@
         "add": "追加",
         "dictationError": "音声入力: {error}",
         "stop": "停止",
+        "send": "送信",
+        "dictate": "音声入力を開始",
+        "transcribing": "文字起こし中…",
+        "voiceStart": "音声会話を開始",
+        "voiceStop": "音声会話を終了",
         "placeholder": {
           "capturing": "画面をキャプチャ中…",
           "recording": "録画について質問…",

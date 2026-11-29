@@ -340,7 +340,7 @@ final class LauncherUpdater {
         config.activates = false
         config.addsToRecentItems = false
         config.arguments = args
-        config.environment = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("STELLA_") }
+        config.environment = ProcessInfo.processInfo.environment.filter { Self.handoverEnvironment.contains($0.key) }
 
         InstanceLock.release()
         let opened = DispatchSemaphore(value: 0)
@@ -370,6 +370,28 @@ final class LauncherUpdater {
         Thread.sleep(forTimeInterval: 2)
         return true
     }
+
+    /// What a handover gives the next launcher, which Launch Services starts with a fresh
+    /// environment: the launcher's own settings, then what it hands Stella on purpose (the releases
+    /// override, a data folder, a test root's harness and browser bridge). Nothing else named
+    /// STELLA_* goes along: what a launcher sets for Stella is set again by the next one, and
+    /// whatever started this launcher (Stella, an agent's shell) may have left its own behind.
+    /// packages/desktop/electron/launcher-handover.ts keeps the same list
+    /// (scripts/invariants/native-launcher-handover-env.mjs).
+    static let handoverEnvironment: Set<String> = [
+        "STELLA_LAUNCHER_ROOT", "STELLA_LAUNCHER_KEY_FILE", "STELLA_LAUNCHER_BACKEND_URL",
+        "STELLA_LAUNCHER_ENGINE", "STELLA_LAUNCHER_ENGINE_BIN", "STELLA_LAUNCHER_BUNDLE_MANIFEST",
+        "STELLA_LAUNCHER_MIRROR_URL", "STELLA_LAUNCHER_UPDATE_URL", "STELLA_LAUNCHER_UPDATE_REQUIREMENT",
+        "STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS", "STELLA_LAUNCHER_UPDATE_DELAY_SECONDS",
+        "STELLA_LAUNCHER_READY_TIMEOUT_SECONDS", "STELLA_LAUNCHER_STABLE_SECONDS",
+        "STELLA_LAUNCHER_PREPARE_TIMEOUT_SECONDS", "STELLA_LAUNCHER_IDENTITY_RETRY_SECONDS",
+        "STELLA_LAUNCHER_REPAIR_SECONDS", "STELLA_LAUNCHER_ELECTRON_IDENTITY_URL",
+        "STELLA_LAUNCHER_UNSIGNED_ELECTRON",
+        "STELLA_RELEASES_URL", "STELLA_DATA_DIR", "STELLA_DEV_HARNESS", "STELLA_DEV_HARNESS_STORAGE_KEY",
+        "STELLA_DEV_HARNESS_STORAGE_KEY_FILE", "STELLA_DEV_HARNESS_SESSION_TOKEN",
+        "STELLA_V2_DEV_USER_DATA_DIR", "STELLA_REMOTE_DEBUG_PORT", "STELLA_BROWSER_BRIDGE",
+        "STELLA_BROWSER_SOCKET_DIR", "STELLA_BROWSER_EXT_PORT",
+    ]
 
     private static let toolEnv = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
 

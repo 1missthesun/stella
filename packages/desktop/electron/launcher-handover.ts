@@ -187,6 +187,23 @@ const CHILD_ONLY = [
   /^(NODE_OPTIONS|GIT_CEILING_DIRECTORIES|CHROME_DESKTOP|VITE_STELLA_BACKEND_URL)$/,
 ];
 
+// What the macOS launcher's own handover passes to the next one (`handoverEnvironment` in
+// launcher/macos/Sources/StellaLauncher/Updater.swift; scripts/invariants/native-launcher-handover-env.mjs
+// keeps the two the same): its settings and what it hands Stella on purpose, no other STELLA_* variable.
+const MAC_HANDOVER_ENVIRONMENT = new Set([
+  "STELLA_LAUNCHER_ROOT", "STELLA_LAUNCHER_KEY_FILE", "STELLA_LAUNCHER_BACKEND_URL",
+  "STELLA_LAUNCHER_ENGINE", "STELLA_LAUNCHER_ENGINE_BIN", "STELLA_LAUNCHER_BUNDLE_MANIFEST",
+  "STELLA_LAUNCHER_MIRROR_URL", "STELLA_LAUNCHER_UPDATE_URL", "STELLA_LAUNCHER_UPDATE_REQUIREMENT",
+  "STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS", "STELLA_LAUNCHER_UPDATE_DELAY_SECONDS",
+  "STELLA_LAUNCHER_READY_TIMEOUT_SECONDS", "STELLA_LAUNCHER_STABLE_SECONDS",
+  "STELLA_LAUNCHER_PREPARE_TIMEOUT_SECONDS", "STELLA_LAUNCHER_IDENTITY_RETRY_SECONDS",
+  "STELLA_LAUNCHER_REPAIR_SECONDS", "STELLA_LAUNCHER_ELECTRON_IDENTITY_URL",
+  "STELLA_LAUNCHER_UNSIGNED_ELECTRON", "STELLA_RELEASES_URL", "STELLA_DATA_DIR", "STELLA_DEV_HARNESS",
+  "STELLA_DEV_HARNESS_STORAGE_KEY", "STELLA_DEV_HARNESS_STORAGE_KEY_FILE",
+  "STELLA_DEV_HARNESS_SESSION_TOKEN", "STELLA_V2_DEV_USER_DATA_DIR", "STELLA_REMOTE_DEBUG_PORT",
+  "STELLA_BROWSER_BRIDGE", "STELLA_BROWSER_SOCKET_DIR", "STELLA_BROWSER_EXT_PORT",
+]);
+
 const cleanedEnvironment = () => {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -256,10 +273,11 @@ export const findStagedLauncher = (appDir: string | null): StagedLauncher | null
       if (!launcher) return null;
       const to = bundleVersion(launcher.bundle);
       if (!to || to <= from) return null;
-      // As the launcher's own handover: Stella's variables, the ones only a launcher sets left out.
+      // As the launcher's own handover: its settings and what it hands Stella on purpose, less what
+      // the resident launcher set for this Stella (STELLA_LAUNCHER_ENGINE=rune among them).
       const env: NodeJS.ProcessEnv = {};
       for (const [key, value] of Object.entries(cleanedEnvironment())) {
-        if (key.startsWith("STELLA_") && value !== undefined) env[key] = value;
+        if (MAC_HANDOVER_ENVIRONMENT.has(key) && value !== undefined) env[key] = value;
       }
       if (testRoot) env.STELLA_LAUNCHER_ROOT = root;
       plan = { from, to, target: launcher.bundle, waitFor: launcher.pid, root, env, mayChangeEngine: mayChangeEngine(root, appDir) };

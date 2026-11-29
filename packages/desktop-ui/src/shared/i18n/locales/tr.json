@@ -75,6 +75,11 @@
         "add": "Ekle",
         "dictationError": "Dikte: {error}",
         "stop": "Durdur",
+        "send": "Gönder",
+        "dictate": "Dikteyi başlat",
+        "transcribing": "Yazıya dökülüyor…",
+        "voiceStart": "Sesli sohbet başlat",
+        "voiceStop": "Sesli sohbeti bitir",
         "placeholder": {
           "capturing": "Ekran yakalanıyor…",
           "recording": "Kayıt hakkında sor…",

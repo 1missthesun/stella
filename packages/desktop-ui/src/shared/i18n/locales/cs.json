@@ -83,6 +83,11 @@
         "add": "Přidat",
         "dictationError": "Diktování: {error}",
         "stop": "Zastavit",
+        "send": "Odeslat",
+        "dictate": "Spustit diktování",
+        "transcribing": "Přepisuji…",
+        "voiceStart": "Zahájit hlasový rozhovor",
+        "voiceStop": "Ukončit hlasový rozhovor",
         "placeholder": {
           "capturing": "Zachytávám obrazovku…",
           "recording": "Zeptejte se na záznam…",

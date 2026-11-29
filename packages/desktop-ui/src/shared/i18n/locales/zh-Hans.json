@@ -71,6 +71,11 @@
         "add": "添加",
         "dictationError": "听写：{error}",
         "stop": "停止",
+        "send": "发送",
+        "dictate": "开始听写",
+        "transcribing": "正在转写…",
+        "voiceStart": "开始语音对话",
+        "voiceStop": "结束语音对话",
         "placeholder": {
           "capturing": "正在截取屏幕…",
           "recording": "询问这段录制…",

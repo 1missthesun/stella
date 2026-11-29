@@ -71,6 +71,11 @@
         "add": "추가",
         "dictationError": "받아쓰기: {error}",
         "stop": "중지",
+        "send": "보내기",
+        "dictate": "받아쓰기 시작",
+        "transcribing": "텍스트로 변환 중…",
+        "voiceStart": "음성 대화 시작",
+        "voiceStop": "음성 대화 종료",
         "placeholder": {
           "capturing": "화면 캡처 중…",
           "recording": "녹화에 대해 질문하기…",

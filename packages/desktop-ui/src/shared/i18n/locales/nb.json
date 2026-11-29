@@ -75,6 +75,11 @@
         "add": "Legg til",
         "dictationError": "Diktering: {error}",
         "stop": "Stopp",
+        "send": "Send",
+        "dictate": "Start diktering",
+        "transcribing": "Transkriberer…",
+        "voiceStart": "Start talesamtale",
+        "voiceStop": "Avslutt talesamtale",
         "placeholder": {
           "capturing": "Tar opp skjermen…",
           "recording": "Spør om opptaket…",

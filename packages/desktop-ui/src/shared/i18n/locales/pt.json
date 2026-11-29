@@ -79,6 +79,11 @@
         "add": "Adicionar",
         "dictationError": "Ditado: {error}",
         "stop": "Parar",
+        "send": "Enviar",
+        "dictate": "Começar a ditar",
+        "transcribing": "Transcrevendo…",
+        "voiceStart": "Iniciar conversa por voz",
+        "voiceStop": "Encerrar conversa por voz",
         "placeholder": {
           "capturing": "A capturar o ecrã…",
           "recording": "Pergunte sobre a gravação…",

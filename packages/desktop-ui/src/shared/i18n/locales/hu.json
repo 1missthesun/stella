@@ -75,6 +75,11 @@
         "add": "Hozzáadás",
         "dictationError": "Diktálás: {error}",
         "stop": "Leállítás",
+        "send": "Küldés",
+        "dictate": "Diktálás indítása",
+        "transcribing": "Átírás…",
+        "voiceStart": "Hangbeszélgetés indítása",
+        "voiceStop": "Hangbeszélgetés befejezése",
         "placeholder": {
           "capturing": "Képernyő rögzítése…",
           "recording": "Kérdezz a felvételről…",

@@ -43,6 +43,26 @@ export function installJsPerf() {
     rafBy.set(where, (rafBy.get(where) ?? 0) + 1);
     return raf(cb);
   };
+  // Timer time by where the timer was made: which code keeps the thread busy.
+  const timerBy = new Map<string, { ms: number; n: number }>();
+  for (const name of ["setTimeout", "setInterval"] as const) {
+    const make = g[name];
+    g[name] = (fn: (...a: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (typeof fn !== "function") return make(fn, ms, ...args);
+      const where = `${name} ${(new Error().stack ?? "").split("\n").slice(1, 5).map((l) => l.trim().replace(/@.*\//, "@")).join(" < ")}`;
+      return make((...a: unknown[]) => {
+        const t0 = __native.now();
+        try {
+          return fn(...a);
+        } finally {
+          const e = timerBy.get(where) ?? { ms: 0, n: 0 };
+          e.ms += __native.now() - t0;
+          e.n += 1;
+          timerBy.set(where, e);
+        }
+      }, ms, ...args);
+    };
+  }
   let last = { ...stats };
   setInterval(() => {
     const total = Object.values(busy).reduce((a, b) => a + b, 0);
@@ -54,6 +74,8 @@ export function installJsPerf() {
     timers.clear();
     for (const [k, n] of big) console.info(`[jsperf] big props ${n} bytes: ${k}`);
     big.clear();
+    for (const [k, e] of [...timerBy].sort((a, b) => b[1].ms - a[1].ms).slice(0, 4)) if (e.ms >= 2) console.info(`[jsperf] timer ${e.ms.toFixed(1)}ms/${e.n}: ${k}`);
+    timerBy.clear();
     for (const [k, n] of rafBy) console.info(`[jsperf] raf ${n}x: ${k}`);
     rafBy.clear();
   }, 1000);

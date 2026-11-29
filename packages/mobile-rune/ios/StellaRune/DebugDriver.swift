@@ -150,6 +150,25 @@ enum DebugDriver {
         JSGarbageCollect(App.shared.js.context.jsGlobalContextRef)
         AppLog.shared.write("info", String(format: "gc: footprint %.1f MB", Memory.residentMB()))
       }
+    case "/stall":
+      // Holds the main thread for `ms` every 50 ms, `n` times (`stall?ms=30&n=100`): frames go
+      // late on purpose, to check what the lag recorder writes about it.
+      let ms = Double(q["ms"] ?? "") ?? 30
+      var left = Int(q["n"] ?? "") ?? 100
+      Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { t in
+        Thread.sleep(forTimeInterval: ms / 1000)
+        left -= 1
+        if left <= 0 { t.invalidate() }
+      }
+    case "/js":
+      // JavaScript run in the app's own context (`js?code=…[&out=name]`); what it evaluates to
+      // lands in Documents/js-<name>.txt.
+      let code = q["code"] ?? ""
+      let out = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("js-\(q["out"] ?? "out").txt")
+      App.shared.js.perform {
+        let v = App.shared.js.context.evaluateScript("(function(){ try { var v = (0, eval)(\(Self.literal(code))); return typeof v === 'string' ? v : JSON.stringify(v); } catch (e) { return 'error: ' + e; } })()")
+        try? (v?.toString() ?? "").write(to: out, atomically: true, encoding: .utf8)
+      }
     case "/frames":
       // Frames drawn so far (idle checks: two reads a few seconds apart, without perf recording).
       AppLog.shared.write("info", "frames: \(app.frames) ticks: \(app.ticks)")
@@ -162,6 +181,13 @@ enum DebugDriver {
       AppLog.shared.write("warn", "debug driver: unknown \(url.path)")
     }
     return true
+  }
+
+  /// `s` as a JavaScript string literal.
+  private static func literal(_ s: String) -> String {
+    let d = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data("[\"\"]".utf8)
+    let t = String(decoding: d, as: UTF8.self)
+    return String(t.dropFirst().dropLast())
   }
 
   private static func firstResponder(in view: UIView) -> UIResponder? {

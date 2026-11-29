@@ -17,7 +17,9 @@ import { restoreComputerMode } from "../ui/computer/computer-mode";
 import { listenForPairingLinks } from "../ui/computer/ConnectComputer";
 import { installJsPerf } from "./jsperf";
 import { installTrace } from "./trace";
+import { installReplay } from "./replay";
 import { phoneConversationCache } from "./conversation-cache";
+import { installLagReport } from "./lag-report";
 import { phoneChatEvidence } from "./chat-evidence";
 
 const t0 = __native.now();
@@ -25,8 +27,11 @@ const t0 = __native.now();
 try {
   void listen();
   const env = __native.env;
+  // First, so its measure of each task wraps everything installed after it.
+  const lag = installLagReport();
   if (env.env.STELLA_JSPERF === "1") installJsPerf();
   if (env.env.STELLA_TRACE === "1") installTrace();
+  if (env.env.STELLA_REPLAY === "1") installReplay();
   // The chat's cache of the last session (what Electron's SQLite store is on a computer), so a
   // launch shows the latest messages at once and syncs on top.
   const conversationCache = phoneConversationCache();
@@ -41,6 +46,8 @@ try {
   // checks itself and reconnects on `visibilitychange` (use-conversation), timers catch up.
   onEngineEvent("app.visible", ({ visible }) => {
     if (!visible) conversationCache.flush();
+    lag.setVisible(visible);
+    if (!visible) lag.leaving();
     dom.setVisible(visible);
     dom.setFocused(visible);
   });

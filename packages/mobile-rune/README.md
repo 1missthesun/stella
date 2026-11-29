@@ -57,6 +57,38 @@ A prod device build as `com.stella.rune` ("Stella Rune", App Store Connect app 6
 | Stella Views (psychoscript) | Done. Views run in the engine like on the desktop: `engine/src/views.rs` (included by path) runs each program on a thread, `engine/src/mobile/view_frames.rs` makes the display link their frame clock. TS is the web views host (`desktop-rune/web/views/views-host.ts`, conversation-driven, no files) with the phone's VM, storage (JSON files in Documents) and capabilities in `js/replace/web/views/`; `js/views.ts` installs it as `stella.views`. Chat cards, Undo, History and Share links are the shared UI; an opened view (Apps tab, a card's open button) is the full-screen `ui/phone/ViewScreen.tsx`. `STELLA_VIEWS_LOG=1` logs first-tree and swap times. Location is IP-based and notifications aren't wired. | Same; file picks and clipboard reads aren't wired on Android. |
 | Widgets, CarPlay, share extension | Later. These are separate iOS targets that talk to the backend, not to Rune. | n/a |
 
+## The lag recorder
+
+On in every build, TestFlight included (`ios/StellaRune/LagRecorder.swift`, `js/lag-report.ts`). It watches every display-link tick and the JS thread, and when the app stops keeping up it writes one JSON line to `Documents/lag-log.jsonl` (the newest 300 lines). When the file has new lines the app saves it to the signed-in user's own Drive as `Diagnostics/Stella Rune/lag-log-<install>.jsonl`, at most every two minutes and whenever the app leaves the screen. It holds numbers and the app's own code only, nothing from a chat.
+
+Line kinds (every line has `at`, `build`, `device` and `state`):
+
+- `episode`: frames arrived late (8% or more of a second's frames, twice within 5 s), or a 120 Hz display was held below 80 Hz. Ends after 5 good seconds; at most one every two minutes.
+- `jsStall`: the JS thread went 50 ms or more without running (frames can stay on time while typing and taps wait). Covers 30 s from the first stall.
+- `baseline`: what normal looks like, every 15 minutes of use.
+- `state`: Low Power Mode or the thermal state changed.
+
+Read `verdict` first: it is the cause in words, from these rules in order.
+
+1. `state.lowPower` with the display's period at 13 ms or more: Low Power Mode (iOS holds the display at 60 Hz).
+2. `state.thermal` `serious` or `critical`: the phone is hot and iOS is throttling.
+3. Period at 13 ms or more with frames on time: the system capped the display for another reason.
+4. Late frames with `during.lateInsidePct` under 50: the ticks before the late frames finished in time, so the main thread was held outside the engine (UIKit, the keyboard, native code, or the system).
+5. Late frames after ticks that overran: the largest of `submitMs` + `acquireMs` (the GPU: drawing, present, waiting for a drawable), `updateMs` + `drainMs` + `viewMs` (layout and React commits), `encodeMs` (building the draw list).
+
+Then the blocks:
+
+- `during` and `before` (the episode, and the 30 s before it): `ticks`, `drew`, `latePct`, `missed`, `periodMs` (8.3 is 120 Hz, 16.7 is 60 Hz), `gapMaxMs` (longest wait between frames), `startLateMaxMs`, `tickMs`/`tickMaxMs` (the whole tick), and per drawn frame `acquireMs`, `updateMs`, `drainMs`, `viewMs`, `encodeMs`, `submitMs`, `syncMs`; `opsPerS` (bridge ops from React), `effects` (glass and other effect sites on screen), `instances` (draw-list size), `nodes` (elements alive), and how many of the seconds had a finger down, the keyboard up or an effect moving.
+- `js`: `stallMaxMs` (longest the thread went without answering its 250 ms heartbeat), `longestMs` and `longest` (the longest single call into JS and what it was: a timer's delay and the start of its callback, an engine event's type, a socket message's size), `busyPct`, `rendersPerS`, `bridgeKbPerS`, `socketFramesPerS`, `nodes`, `timers`, `repeatingTimers`.
+- `state`: `lowPower`, `thermal`, `battery`, `charging`, `memoryMB`, `memoryWarnings`, `maxHz`, `reduceMotion`, `sinceLaunchS`, `sinceForegroundS`, `cpuPct` (the process over the episode, 100 is one core), `keyboard`, `touching`.
+- `worst`: the ten slowest ticks of an episode, phase by phase.
+
+Dev builds can check it: the driver's `stall?ms=30&n=160` holds the main thread on purpose, and `js?code=…` runs JavaScript in the app (a busy loop in a `setTimeout` makes a JS stall).
+
+### Replaying a real conversation
+
+`STELLA_REPLAY=1` (dev builds, `js/replay.ts`) feeds the app the journal records in `Documents/replay.json` through its normal socket path instead of the backend's: `STELLA_REPLAY_START=<n>` records at launch, the rest as they originally arrived (`STELLA_REPLAY_SPEED` times faster) or on demand with `__stellaReplay.burst(n)`, `pause()`, `resume()`, `state()`. Delete `Documents/conversation-cache` before starting lower than a previous run. `STELLA_JSPERF=1` adds each long timer's creation stack to the log, and `__timerDump()` lists the repeating timers alive.
+
 ## Android path
 
 Branch `rune/mobile-android` (Rune fork branch `stella-mobile-android`):

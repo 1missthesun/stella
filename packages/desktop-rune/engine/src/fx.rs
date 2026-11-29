@@ -1802,6 +1802,20 @@ impl Compositor<Win> for Comp {
             }
         }
         f.prepare_ui();
+        // What this frame has to draw, for the phone's lag recorder (mobile/trace.rs).
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let ls = f.ui.layer_stats();
+            crate::trace::render(crate::trace::Render {
+                effects: shown.len() as u32,
+                effect_layers: layers.len() as u32,
+                instances: f.rt.instances.len() as u32,
+                layer_targets: ls.targets as u32,
+                layer_passes: ls.extra_passes as u32,
+                layer_mb: (ls.bytes >> 20) as u32,
+                fx_animating: self.animating,
+            });
+        }
         let Gpu { fx, lights: lits, blit, clear: clear_tex, .. } = gpu;
         f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |phase, s: &EffectSite<'_>| {
             if s.mark == crate::swapfx::MARK {

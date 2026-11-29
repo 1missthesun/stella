@@ -10,6 +10,15 @@ import UIKit
 /// (js/natives.d.ts): the engine bridge (`push`), timers, fetch, WebSocket, storage, crypto,
 /// logging and app commands. Polyfills for the web APIs are JS (js/polyfills.ts).
 final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDelegate {
+  private static let fileWrites = DispatchQueue(label: "stella.js.file-writes", qos: .utility)
+
+  /// Replaces the file in one step, so a write cut short never leaves half a file.
+  private static func write(_ data: Data, to path: String) -> Bool {
+    let url = URL(fileURLWithPath: path)
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    return (try? data.write(to: url, options: .atomic)) != nil
+  }
+
   private var thread: Thread!
   private var runLoop: CFRunLoop?
   private let ready = DispatchSemaphore(value: 0)
@@ -159,8 +168,39 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   }
   #endif
 
+  /// This thread's work since `lagBusy` last asked, for the lag recorder: every call into JS is
+  /// timed here, and a call returns only once the microtasks it queued have run.
+  private var busyMs = 0.0, longestMs = 0.0, longestWhat = "", socketMessages = 0
+
   private func call(_ name: String, _ args: [Any]) {
+    let t0 = CACurrentMediaTime()
     context.globalObject.objectForKeyedSubscript(name)?.call(withArguments: args)
+    let ms = (CACurrentMediaTime() - t0) * 1000
+    busyMs += ms
+    if name == "__wsEvent", args.count > 1, args[1] as? String == "message" { socketMessages += 1 }
+    if ms > longestMs {
+      longestMs = ms
+      longestWhat = ms < 30 ? String(name.dropFirst(2)) : describe(name, args)
+    }
+  }
+
+  /// What a long call was, from the app's own code and sizes only, never an event's contents
+  /// (which can hold what the user typed): a timer's delay and callback source, an engine
+  /// event's type, a socket or fetch event's kind and size.
+  private func describe(_ name: String, _ args: [Any]) -> String {
+    let label = String(name.dropFirst(2))
+    switch name {
+    case "__timerFire":
+      return "\(label) \(context.globalObject.objectForKeyedSubscript("__timerLabel")?.call(withArguments: [])?.toString() ?? "")"
+    case "__runeEvent":
+      let head = String((args.first as? String ?? "").prefix(300))
+      let type = head.range(of: #""t":"[\w.-]+""#, options: .regularExpression).map { String(head[$0].dropFirst(5).dropLast()) } ?? ""
+      return "\(label) \(type)"
+    default:
+      let kind = args.count > 1 ? (args[1] as? String ?? "") : ""
+      let size = args.count > 2 ? ((args[2] as? String).map { " \($0.utf8.count) bytes" } ?? (args[2] as? JSValue).map { " \($0.forProperty("byteLength")?.toInt32() ?? 0) bytes" } ?? "") : ""
+      return "\(label) \(kind)\(size)"
+    }
   }
 
   private func install(_ ctx: JSContext, env: [String: Any]) {
@@ -195,6 +235,15 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     set("storageGet", { [weak self] (k: String) -> Any in self?.storage.string(forKey: k) ?? NSNull() } as @convention(block) (String) -> Any)
     set("storageSet", { [weak self] (k: String, v: String) in self?.storage.set(v, forKey: k) } as @convention(block) (String, String) -> Void)
     set("storageRemove", { [weak self] (k: String) in self?.storage.removeObject(forKey: k) } as @convention(block) (String) -> Void)
+    set("lagBusy", { [weak self] () -> [Any] in
+      guard let self else { return [0, 0, "", 0] }
+      defer { (self.busyMs, self.longestMs, self.longestWhat, self.socketMessages) = (0, 0, "", 0) }
+      return [self.busyMs, self.longestMs, self.longestWhat, self.socketMessages]
+    } as @convention(block) () -> [Any])
+    set("lagJs", { (json: String) in
+      DispatchQueue.main.async { LagRecorder.shared.jsReport(json) }
+    } as @convention(block) (String) -> Void)
+    set("lagRev", { () -> Int in LagRecorder.shared.revision } as @convention(block) () -> Int)
     set("storageKeys", { [weak self] () -> [String] in
       guard let self else { return [] }
       return Array(self.storage.dictionaryRepresentation().keys).filter { self.storage.string(forKey: $0) != nil }
@@ -228,13 +277,19 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     set("readText", { (path: String) -> Any in
       (try? String(contentsOfFile: path, encoding: .utf8)) ?? NSNull()
     } as @convention(block) (String) -> Any)
+    // File writes go through one serial queue so they land in call order: `writeFile` waits for
+    // its own, `writeFileLater` returns at once and leaves the disk to the queue (the chat cache
+    // rewrites megabytes whenever the conversation changes; the JS thread must not wait on it).
     set("writeFile", { [weak self] (path: String, v: JSValue) -> Bool in
       guard let d = self?.bytes(of: v) else { return false }
-      try? FileManager.default.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
-      return FileManager.default.createFile(atPath: path, contents: d)
+      return JSRuntime.fileWrites.sync { JSRuntime.write(d, to: path) }
     } as @convention(block) (String, JSValue) -> Bool)
+    set("writeFileLater", { [weak self] (path: String, v: JSValue) in
+      guard let d = self?.bytes(of: v) else { return }
+      JSRuntime.fileWrites.async { _ = JSRuntime.write(d, to: path) }
+    } as @convention(block) (String, JSValue) -> Void)
     set("removeFile", { (path: String) -> Bool in
-      (try? FileManager.default.removeItem(atPath: path)) != nil
+      JSRuntime.fileWrites.sync { (try? FileManager.default.removeItem(atPath: path)) != nil }
     } as @convention(block) (String) -> Bool)
     set("fetch", { [weak self] (id: Int, req: [String: Any], body: JSValue) in
       self?.startFetch(id, req, body)

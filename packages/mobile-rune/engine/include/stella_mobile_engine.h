@@ -44,6 +44,21 @@ bool sme_web_hit(SmeHost *h, uint32_t node, float x, float y);
 /// Web view `node`'s page event, as JSON: {"e":"message","data":…,"targetOrigin":…},
 /// {"e":"load","phase":"started"|"finished","url":…}, {"e":"title","title":…}.
 void sme_web_event(uint32_t node, const uint8_t *json, size_t len);
+/** The last tick's main-thread phases (microseconds) and what it drew; kept in every build. */
+typedef struct {
+  uint32_t total_us, stage_us, acquire_us, update_us, poll_us, drain_us, view_us, prepare_us, encode_us, submit_us, sync_us;
+  uint32_t ops;           // bridge ops applied in the tick
+  uint32_t effects;       // effect sites on screen (glass, blur, shimmer)
+  uint32_t effect_layers;
+  uint32_t instances;     // instances in the frame's draw list
+  uint32_t layer_targets; // offscreen layer targets alive
+  uint32_t layer_passes;  // extra render passes they took
+  uint32_t layer_mb;
+  uint32_t nodes;         // elements in the engine's tree
+  uint32_t flags;         // 1 drew, 2 animating, 4 an effect is moving
+} SmeTick;
+void sme_last_tick(SmeTick *out);
+
 /** Frame trace for measurements: start, then stop hands its JSON to `out` before returning. */
 void sme_trace_start(void);
 void sme_trace_stop(sme_event_cb out, void *ctx);

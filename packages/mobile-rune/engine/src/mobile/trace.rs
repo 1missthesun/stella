@@ -1,6 +1,7 @@
 //! Frame trace for measurements: where each drawn frame's main-thread time went and how long
-//! each React commit and input took to reach the screen. Off unless the app starts a recording
-//! (`sme_trace_start`); when off, a frame costs one relaxed atomic load.
+//! each React commit and input took to reach the screen. The recording is off unless the app
+//! starts one (`sme_trace_start`). The last tick's numbers are always kept (`sme_last_tick`, a
+//! handful of clock reads per frame) for the app's lag recorder, which runs in every build.
 
 use std::cell::Cell;
 use std::sync::Mutex;
@@ -27,10 +28,70 @@ fn us(t: Instant) -> u32 {
     t.elapsed().as_micros().min(u32::MAX as u128) as u32
 }
 
-/// Starts a span when tracing, for `poll_done` / `drain_done` / `view_done`.
+/// Starts a span, for `poll_done` / `drain_done` / `view_done`.
 #[inline]
 pub fn begin() -> Option<Instant> {
-    on().then(Instant::now)
+    Some(Instant::now())
+}
+
+/// What the compositor drew on the last frame (`fx.rs`): how much there was to draw, the part of
+/// a frame's cost the clock reads above cannot name.
+#[derive(Clone, Copy, Default)]
+pub struct Render {
+    /// Effect sites on screen (glass, blur, shimmer, lit surfaces).
+    pub effects: u32,
+    /// Distinct effect layers behind them.
+    pub effect_layers: u32,
+    /// Instances in the frame's draw list.
+    pub instances: u32,
+    /// Offscreen layer targets alive and the extra render passes they took this frame.
+    pub layer_targets: u32,
+    pub layer_passes: u32,
+    pub layer_mb: u32,
+    /// The compositor asked for another frame (an effect is moving).
+    pub fx_animating: bool,
+}
+
+thread_local! {
+    static RENDER: Cell<Render> = const { Cell::new(Render { effects: 0, effect_layers: 0, instances: 0, layer_targets: 0, layer_passes: 0, layer_mb: 0, fx_animating: false }) };
+    static LAST: Cell<SmeTick> = const { Cell::new(SmeTick { total_us: 0, stage_us: 0, acquire_us: 0, update_us: 0, poll_us: 0, drain_us: 0, view_us: 0, prepare_us: 0, encode_us: 0, submit_us: 0, sync_us: 0, ops: 0, effects: 0, effect_layers: 0, instances: 0, layer_targets: 0, layer_passes: 0, layer_mb: 0, nodes: 0, flags: 0 }) };
+}
+
+pub fn render(r: Render) {
+    RENDER.with(|c| c.set(r));
+}
+
+/// The last display-link tick, for the app (`sme_last_tick`). Times in microseconds.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SmeTick {
+    pub total_us: u32,
+    pub stage_us: u32,
+    pub acquire_us: u32,
+    pub update_us: u32,
+    pub poll_us: u32,
+    pub drain_us: u32,
+    pub view_us: u32,
+    pub prepare_us: u32,
+    pub encode_us: u32,
+    pub submit_us: u32,
+    pub sync_us: u32,
+    /// Bridge ops applied in this tick (React commits reaching the engine).
+    pub ops: u32,
+    pub effects: u32,
+    pub effect_layers: u32,
+    pub instances: u32,
+    pub layer_targets: u32,
+    pub layer_passes: u32,
+    pub layer_mb: u32,
+    /// Elements in the engine's tree.
+    pub nodes: u32,
+    /// 1 drew, 2 animating (asked for the next tick), 4 an effect is moving.
+    pub flags: u32,
+}
+
+pub fn last() -> SmeTick {
+    LAST.with(|c| c.get())
 }
 
 pub fn poll_done(t: Option<Instant>) {
@@ -54,11 +115,11 @@ pub fn view_done(t: Option<Instant>) {
 
 /// `cont`: the tick before asked for this one (it was animating), so the gap between them is the
 /// display's; a tick after a rest follows a wake, and its gap is idle time, not a missed frame.
-const COLUMNS: [&str; 15] = ["at", "total", "stage", "acquire", "update", "poll", "drain", "view", "prepare", "encode", "submit", "sync", "ops", "drew", "cont"];
+const COLUMNS: [&str; 20] = ["at", "total", "stage", "acquire", "update", "poll", "drain", "view", "prepare", "encode", "submit", "sync", "ops", "drew", "cont", "effects", "instances", "layer_targets", "layer_passes", "nodes"];
 
 #[derive(Default)]
 struct Rec {
-    frames: Vec<[f64; 15]>,
+    frames: Vec<[f64; 20]>,
     commits: Vec<serde_json::Value>,
 }
 
@@ -91,8 +152,37 @@ pub struct Tick {
 static ASKED: AtomicBool = AtomicBool::new(false);
 
 pub fn frame(t: Tick) {
-    let at = crate::metrics::epoch_ms();
     let (poll, drain, view, ops) = (POLL_US.with(|c| c.replace(0)), DRAIN_US.with(|c| c.replace(0)), VIEW_US.with(|c| c.replace(0)), OPS.with(|c| c.replace(0)));
+    let r = RENDER.with(|c| c.get());
+    let nodes = crate::engine::read(|e| e.tree.nodes.len()) as u32;
+    LAST.with(|c| {
+        c.set(SmeTick {
+            total_us: t.total,
+            stage_us: t.stage,
+            acquire_us: t.phases.acquire_us,
+            update_us: t.phases.update_us,
+            poll_us: poll,
+            drain_us: drain,
+            view_us: view,
+            prepare_us: t.phases.prepare_us,
+            encode_us: t.phases.encode_us,
+            submit_us: t.phases.submit_us,
+            sync_us: t.sync,
+            ops,
+            effects: r.effects,
+            effect_layers: r.effect_layers,
+            instances: r.instances,
+            layer_targets: r.layer_targets,
+            layer_passes: r.layer_passes,
+            layer_mb: r.layer_mb,
+            nodes,
+            flags: u32::from(t.drew) | (u32::from(t.animating) << 1) | (u32::from(r.fx_animating) << 2),
+        })
+    });
+    if !on() {
+        return;
+    }
+    let at = crate::metrics::epoch_ms();
     let commits = if t.drew { crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).take_commits(at, 3000.0) } else { Vec::new() };
     let mut guard = REC.lock().unwrap_or_else(|e| e.into_inner());
     let cont = ASKED.swap(t.animating, Ordering::Relaxed);
@@ -114,6 +204,11 @@ pub fn frame(t: Tick) {
         ops as f64,
         if t.drew { 1.0 } else { 0.0 },
         if cont { 1.0 } else { 0.0 },
+        r.effects as f64,
+        r.instances as f64,
+        r.layer_targets as f64,
+        r.layer_passes as f64,
+        nodes as f64,
     ]);
     for (generation, ack, t0, kind, received, applied, ev) in commits {
         let mut v = json!({

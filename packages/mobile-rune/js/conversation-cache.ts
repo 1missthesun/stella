@@ -11,6 +11,11 @@
 // Each conversation is held in memory once read and written to its own file shortly after it
 // changes, trimmed on disk to its latest 1,000 records and 4 MB, as the RN app keeps its journal
 // tail (its window's floor moves up to match).
+//
+// A busy chat changes every few seconds, all day, so a write must cost what is new and nothing
+// more: each record's JSON is made once and kept (records never change once stored), the file is
+// those strings joined, and the bytes reach the disk off the JS thread (`writeFileLater`).
+// Serialising the whole window on every arrival held this thread for tens of milliseconds a time.
 
 import {
   MAX_CLOUD_CONVERSATION_CACHE_CONVERSATIONS,
@@ -25,7 +30,8 @@ import {
 
 const DISK_MAX_RECORDS = 1_000;
 const DISK_MAX_BYTES = 4 * 1024 * 1024;
-const WRITE_DELAY_MS = 400;
+/** A change is on disk within this long of the first unwritten one; backgrounding writes at once. */
+const WRITE_DELAY_MS = 3_000;
 
 type Entry = CloudConversationCacheAuthority &
   CloudConversationCacheVersion & {
@@ -112,29 +118,47 @@ function dropWhere(keep: (r: IndexRow) => boolean): number {
   return gone.length;
 }
 
-/** What goes to disk: the window's latest records within the phone's budget, its floor moved up to the first kept. */
-function onDisk(e: Entry): Entry {
-  let bytes = 0;
-  let from = e.records.length;
-  while (from > 0 && e.records.length - from < DISK_MAX_RECORDS) {
-    const size = JSON.stringify(e.records[from - 1]).length;
-    if (bytes + size > DISK_MAX_BYTES) break;
-    bytes += size;
-    from -= 1;
+/** Each stored record's JSON, made once: records are immutable, so the text never goes stale. */
+const jsonOf = new WeakMap<object, string>();
+function recordJson(record: { seq: number }): string {
+  let text = jsonOf.get(record);
+  if (text === undefined) {
+    text = JSON.stringify(record);
+    jsonOf.set(record, text);
   }
-  if (from === 0) return e;
-  const records = e.records.slice(from);
-  return { ...e, records, floorSeq: records[0]?.seq ?? e.headSeq + 1 };
+  return text;
 }
 
-function flush() {
+/** What goes to disk, as file text: the window's latest records within the phone's budget, its floor moved up to the first kept. */
+function onDisk(e: Entry): string {
+  let bytes = 0;
+  let from = e.records.length;
+  const texts: string[] = [];
+  while (from > 0 && e.records.length - from < DISK_MAX_RECORDS) {
+    const text = recordJson(e.records[from - 1]!);
+    if (bytes + text.length > DISK_MAX_BYTES) break;
+    bytes += text.length;
+    texts.push(text);
+    from -= 1;
+  }
+  texts.reverse();
+  const { records: _records, ...head } = e;
+  const floorSeq = from === 0 ? e.floorSeq : (e.records[from]?.seq ?? e.headSeq + 1);
+  // `records` last, as a plain join: the head is a few short fields.
+  return `${JSON.stringify({ ...head, floorSeq }).slice(0, -1)},"records":[${texts.join(",")}]}`;
+}
+
+function flush(now = false) {
   writeTimer = null;
+  // Off this thread unless the app is going away, when the bytes must be down before it sleeps.
+  // Both go through the same native queue, so a later write never lands before an earlier one.
+  const write = (path: string, text: string) => (!now && __native.writeFileLater ? __native.writeFileLater(path, text) : __native.writeFile(path, text));
   for (const key of dirty) {
     const e = loaded.get(key);
-    if (e) __native.writeFile(pathOf(e.file), JSON.stringify(onDisk(e)));
+    if (e) write(pathOf(e.file), onDisk(e));
   }
   dirty.clear();
-  saveIndex();
+  write(INDEX(), JSON.stringify(rows()));
 }
 
 function scheduleWrite(key: string) {
@@ -224,7 +248,7 @@ export function phoneConversationCache() {
     /** Writes what is waiting now (the app is going to the background). */
     flush() {
       if (writeTimer) clearTimeout(writeTimer);
-      if (dirty.size) flush();
+      if (dirty.size) flush(true);
     },
   };
 }

@@ -426,6 +426,16 @@ pub extern "C" fn sme_accessibility(h: *mut Host, reduce_transparency: bool, inc
     }
 }
 
+/// The last tick's main-thread phases and what it drew (`mobile/trace.rs`), kept in every build
+/// for the app's lag recorder. Main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sme_last_tick(out: *mut crate::trace::SmeTick) {
+    if !out.is_null() {
+        // SAFETY: the caller passes a writable SmeTick.
+        unsafe { *out = crate::trace::last() };
+    }
+}
+
 /// Starts recording the frame trace (`mobile/trace.rs`).
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_trace_start() {

@@ -67,14 +67,31 @@ export const useNotificationToastSpace = (): number =>
     () => toastSpace,
   );
 
-const useMinuteNow = () => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
+// One clock for every reader: a list with a hundred rows keeps one timer, not a hundred, and
+// none at all while nothing reads it.
+const HALF_MINUTE_MS = 30_000;
+const nowListeners = new Set<() => void>();
+let sharedNow = Date.now();
+let nowTimer: ReturnType<typeof setInterval> | null = null;
+const subscribeNow = (listener: () => void) => {
+  nowListeners.add(listener);
+  if (nowTimer === null) {
+    sharedNow = Date.now();
+    nowTimer = setInterval(() => {
+      sharedNow = Date.now();
+      for (const l of [...nowListeners]) l();
+    }, HALF_MINUTE_MS);
+  }
+  return () => {
+    nowListeners.delete(listener);
+    if (!nowListeners.size && nowTimer !== null) {
+      clearInterval(nowTimer);
+      nowTimer = null;
+    }
+  };
 };
+const readNow = () => sharedNow;
+const useMinuteNow = () => useSyncExternalStore(subscribeNow, readNow, readNow);
 
 const startOfDay = (time: number) => {
   const date = new Date(time);

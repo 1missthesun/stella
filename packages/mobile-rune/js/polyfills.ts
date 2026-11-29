@@ -31,25 +31,30 @@ g.console = {
 
 // ------------------------------------------------------------------ timers and time
 
-type TimerEntry = { fn: (...a: any[]) => void; args: any[]; repeats: boolean };
+type TimerEntry = { fn: (...a: any[]) => void; args: any[]; repeats: boolean; ms: number };
 const timers = new Map<number, TimerEntry>();
 let nextTimer = 1;
+let lastTimer: TimerEntry | undefined;
+// The last timer to fire, in the app's own code: its delay and the start of its callback's source.
+// For the lag recorder, which asks only after a timer ran long.
+g.__timerLabel = () => (lastTimer ? `${lastTimer.repeats ? "every" : "after"} ${lastTimer.ms} ms: ${String(lastTimer.fn).replace(/\s+/g, " ").slice(0, 90)}` : "");
 g.__timerFire = (id: number) => {
   const t = timers.get(id);
   if (!t) return;
   if (!t.repeats) timers.delete(id);
+  lastTimer = t;
   try { t.fn(...t.args); } catch (e) { console.error("timer callback failed", e); }
 };
 g.setTimeout = (fn: (...a: any[]) => void, ms = 0, ...args: any[]) => {
   const id = nextTimer++;
   if (typeof fn !== "function") return id;
-  timers.set(id, { fn, args, repeats: false });
+  timers.set(id, { fn, args, repeats: false, ms: Number(ms) || 0 });
   N.setTimer(id, Number(ms) || 0, false);
   return id;
 };
 g.setInterval = (fn: (...a: any[]) => void, ms = 0, ...args: any[]) => {
   const id = nextTimer++;
-  timers.set(id, { fn, args, repeats: true });
+  timers.set(id, { fn, args, repeats: true, ms: Math.max(1, Number(ms) || 0) });
   N.setTimer(id, Math.max(1, Number(ms) || 0), true);
   return id;
 };
@@ -58,6 +63,17 @@ g.clearTimeout = g.clearInterval = (id?: number) => {
   N.clearTimer(id);
 };
 g.__liveTimers = () => { let r = 0; for (const t of timers.values()) if (t.repeats) r++; return `${timers.size}(${r} repeating)`; };
+g.__timerCounts = () => { let r = 0; for (const t of timers.values()) if (t.repeats) r++; return [timers.size, r]; };
+// The repeating timers by period and callback, most numerous first: what keeps the JS thread awake.
+g.__timerDump = () => {
+  const by = new Map<string, number>();
+  for (const t of timers.values()) {
+    if (!t.repeats) continue;
+    const key = `${t.ms}ms ${String(t.fn).replace(/\s+/g, " ").slice(0, 160)}`;
+    by.set(key, (by.get(key) ?? 0) + 1);
+  }
+  return [...by].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n}x ${k}`).join("\n");
+};
 g.setImmediate = (fn: (...a: any[]) => void, ...args: any[]) => g.setTimeout(fn, 0, ...args);
 g.clearImmediate = g.clearTimeout;
 g.queueMicrotask ??= (fn: () => void) => { Promise.resolve().then(fn).catch((e) => console.error("microtask failed", e)); };

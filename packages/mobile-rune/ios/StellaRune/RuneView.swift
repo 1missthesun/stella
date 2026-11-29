@@ -201,6 +201,7 @@ final class RuneView: UIView {
       return
     }
     ticks += 1
+    let began = CACurrentMediaTime()
     KeyboardWatch.shared.frameDuration = l.targetTimestamp - l.timestamp
     KeyboardWatch.shared.frame(host, target: l.targetTimestamp, scale: window?.screen.scale ?? UIScreen.main.scale)
     // Step motion to when this frame reaches the screen, not to when this callback happened to run.
@@ -229,7 +230,9 @@ final class RuneView: UIView {
         #endif
       }
     }
-    if !f.animating && !KeyboardWatch.shared.moving && fingers.isEmpty {
+    let rests = !f.animating && !KeyboardWatch.shared.moving && fingers.isEmpty
+    LagRecorder.shared.tick(l, began: began, frame: f, touching: !fingers.isEmpty, keyboard: KeyboardWatch.shared.moving || KeyboardWatch.shared.liveValue > 0, continues: !rests)
+    if rests {
       l.isPaused = true
       if f.wake_after >= 0 {
         wakeTimer?.invalidate()

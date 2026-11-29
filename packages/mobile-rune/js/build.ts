@@ -38,6 +38,8 @@ for (const [k, v] of Object.entries(env)) if (k.startsWith("VITE_") && typeof v 
 process.env.VITE_STELLA_WEB_BUILD = "1";
 process.env.VITE_STELLA_MOBILE_RUNE = "1";
 process.env.STELLA_UI_BASE_URL = "./";
+// `import.meta.env` is read at run time, so a self-hosted server's address reaches every module (js/launch-server.ts).
+process.env.STELLA_RUNE_ENV_GLOBAL = "__stellaViteEnv";
 
 // The Expo project the backend sends push through (the RN app's), for the phone's Expo push token.
 const easProjectId = process.env.STELLA_MOBILE_EAS_PROJECT_ID ?? (JSON.parse(fs.readFileSync(path.join(REPO, "packages", "mobile", "app.json"), "utf8")) as { expo?: { extra?: { eas?: { projectId?: string } } } }).expo?.extra?.eas?.projectId ?? "";
@@ -205,6 +207,8 @@ const mobilePlugin: BunPlugin = {
     build.onResolve({ filter: /^(react|react-dom|react-reconciler)(\/.*)?$/ }, (a) => ({ path: resolveFrom(a.path, a.path.startsWith("react-reconciler") ? RUNE : UI_ROOT) }));
     // The phone's own files use the desktop's workspace packages (`@stella/views`, `@stella/contracts`), linked under desktop-rune.
     build.onResolve({ filter: /^@stella\// }, (a) => (a.importer.startsWith(MOBILE + path.sep) ? { path: resolveFrom(a.path, RUNE) } : undefined));
+    // The saved logins' crypto (ui/saved-values), at the versions packages/mobile uses.
+    build.onResolve({ filter: /^@noble\// }, (a) => (a.importer.startsWith(MOBILE + path.sep) ? { path: resolveFrom(a.path, path.join(REPO, "packages", "mobile")) } : undefined));
     build.onResolve({ filter: /^bun:/ }, () => ({ path: path.join(JS, "shims", "bun-ffi.ts") }));
     build.onResolve({ filter: /^(node:)?(fs|fs\/promises|crypto|child_process|os|url|path|events|buffer|util)$/ }, (a) => {
       if (a.importer.includes(`${path.sep}node_modules${path.sep}`) && !a.path.startsWith("node:")) return undefined;
@@ -216,6 +220,11 @@ const mobilePlugin: BunPlugin = {
       if (!a.importer.startsWith(RUNE + path.sep) && !a.importer.startsWith(MOBILE + path.sep)) return undefined;
       const file = resolveRelative(a.path, a.importer);
       const replacement = file && replacementOf(file);
+      return replacement && replacement !== a.importer ? { path: replacement } : undefined;
+    });
+    // desktop-rune's `import.meta.glob` stand-ins (vite-compat makes them absolute paths) get the phone's replacements as well.
+    build.onResolve({ filter: new RegExp(`^${RUNE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\/]ui[\\/]replace[\\/]`) }, (a) => {
+      const replacement = replacementOf(a.path);
       return replacement && replacement !== a.importer ? { path: replacement } : undefined;
     });
     // Assets ship in the app bundle: an import is its path there.

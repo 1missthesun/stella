@@ -13,6 +13,15 @@
       ],
       "@stella/contracts/*": [
         "../contracts/*"
+      ],
+      "@noble/ciphers/*": [
+        "../mobile/node_modules/@noble/ciphers/*"
+      ],
+      "@noble/curves/*": [
+        "../mobile/node_modules/@noble/curves/*"
+      ],
+      "@noble/hashes/*": [
+        "../mobile/node_modules/@noble/hashes/*"
       ]
     },
     "typeRoots": [

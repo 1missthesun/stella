@@ -8,6 +8,10 @@ declare const __native: {
     platform: "ios" | "android";
     osVersion: string;
     model: string;
+    /** The phone's name (UIDevice.name: "iPhone" unless the app may read the user's own). */
+    deviceName?: string;
+    /** How many times this process has started the JS again (`app.reload`). */
+    reloads?: number;
     scale: number;
     width: number;
     height: number;
@@ -32,6 +36,10 @@ declare const __native: {
   storageSet(key: string, value: string): void;
   storageRemove(key: string): void;
   storageKeys(): string[];
+  /** The Keychain, this device only (iOS): secrets that must not sit in `storage`. */
+  secureGet?(key: string): string | null;
+  secureSet?(key: string, value: string): boolean;
+  secureRemove?(key: string): void;
   random(count: number): Uint8Array;
   digest(alg: string, data: Uint8Array): Uint8Array;
   hmac(alg: string, key: Uint8Array, data: Uint8Array): Uint8Array;

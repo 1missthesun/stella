@@ -107,6 +107,11 @@ function register(subject: string): Promise<void> {
   return done;
 }
 
+/** Stops this server's notifications to this phone (signing out, or leaving the server: servers.ts). */
+export async function tearDownPush(): Promise<void> {
+  return tearDown();
+}
+
 async function tearDown(): Promise<void> {
   log("signed out: unregistering");
   registeredSubject = null;

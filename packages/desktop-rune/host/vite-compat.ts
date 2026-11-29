@@ -46,6 +46,17 @@ function viteEnv(): Record<string, unknown> {
   return env;
 }
 
+/**
+ * What `import.meta.env` becomes: the build's env as a literal, or, when STELLA_RUNE_ENV_GLOBAL
+ * names a global, that global once the app has set it (the phone sets it as its bundle starts,
+ * from the server the person picked: mobile-rune js/launch-server.ts), else the literal.
+ */
+function envExpression(): string {
+  const literal = JSON.stringify(viteEnv());
+  const global = process.env.STELLA_RUNE_ENV_GLOBAL;
+  return global ? `(globalThis.${global} ?? ${literal})` : `(${literal})`;
+}
+
 /** Finds the end of a balanced bracket run starting at `open` (an index of `(` or `<`). */
 function closeOf(src: string, open: number): number {
   const pairs: Record<string, string> = { "(": ")", "<": ">", "[": "]", "{": "}" };
@@ -191,7 +202,7 @@ export const viteCompat: BunPlugin = {
       const env = src.includes("import.meta.env");
       if (!glob && !env) return undefined;
       let contents = glob ? rewriteGlobs(src, args.path) : src;
-      if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, `(${JSON.stringify(viteEnv())})`);
+      if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, envExpression());
       const ext = args.path.match(SOURCE)![1];
       return { contents, loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
     });

@@ -77,7 +77,10 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
     }
     Haptics.play("light")
     top.present(alert, animated: true)
+    shownSheet = (alert, rid, items.filter { $0["type"] as? String != "separator" && ($0["visible"] as? Bool) != false }.map { $0["id"] as? String })
   }
+  /// The action sheet or alert on screen, for the debug driver's `menu?pick=`.
+  private var shownSheet: (alert: UIAlertController, rid: UInt64?, ids: [String?])?
 
   /// `rect` on a `menu.popup`: the menu a button opens, as packages/mobile's `NativeMenu` (SwiftUI's
   /// `Menu`) does: it grows out of the button in Liquid Glass and sits beside it. An invisible
@@ -110,6 +113,13 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
 
   /// The dev driver's `menu?pick=N`: picks the open menu's Nth item (in reading order), as a tap would.
   func debugPick(_ n: Int) {
+    // A sheet or alert answers its nth item (past the last: Cancel), as tapping it would.
+    if let shown = shownSheet, shown.alert.presentingViewController != nil {
+      shownSheet = nil
+      shown.alert.dismiss(animated: true)
+      Pickers.reply(shown.rid, n >= 0 && n < shown.ids.count ? shown.ids[n] : nil)
+      return
+    }
     func leaves(_ e: [UIMenuElement]) -> [UIAction] { e.flatMap { ($0 as? UIMenu).map { leaves($0.children) } ?? [($0 as? UIAction)].compactMap { $0 } } }
     guard let menu, n >= 0, n < leaves(menu.children).count else { return }
     let ids = picks

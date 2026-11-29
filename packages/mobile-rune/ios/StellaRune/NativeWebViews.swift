@@ -64,6 +64,11 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
 
   private var pages: [UInt32: Page] = [:]
 
+  /// Every page goes: the JS that opened them is being started again.
+  func removeAll() {
+    for n in Array(pages.keys) { handle(["t": "webGone", "n": NSNumber(value: n)]) }
+  }
+
   func handle(_ m: [String: Any]) {
     guard let t = m["t"] as? String else { return }
     let n = (m["n"] as? NSNumber)?.uint32Value ?? 0

@@ -38,6 +38,16 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
   var focusedBottom: CGFloat? { fields.values.first { $0.view.isFirstResponder }?.view.frame.maxY }
   private var byView: [ObjectIdentifier: UInt32] = [:]
 
+  /// Every field goes, keyboard and all: the JS that placed them is being started again.
+  func removeAll() {
+    for f in fields.values {
+      if f.view.isFirstResponder { f.view.resignFirstResponder() }
+      f.view.removeFromSuperview()
+    }
+    fields.removeAll()
+    byView.removeAll()
+  }
+
   func handle(_ m: [String: Any]) {
     guard let t = m["t"] as? String else { return }
     let n = (m["n"] as? NSNumber)?.uint32Value ?? 0

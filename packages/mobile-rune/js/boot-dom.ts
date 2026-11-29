@@ -5,8 +5,11 @@
 // lazy-init wrapping, which drops namespace re-exports (zod's `util`).
 
 import "./polyfills";
+import "./launch-server";
+import "./id-base";
 import "./bun-shim";
 import { installDom } from "../../desktop-rune/host/dom";
+import { isSharedKey, launchServer, REGISTRY_PREFIX, storageScopeFor } from "./servers";
 
 const env = __native.env;
 
@@ -15,8 +18,26 @@ const env = __native.env;
 // with each NUL as a private-use character no key otherwise contains.
 const NUL = /\u0000/g;
 const NUL_STORED = /\uE000/g;
-const toStored = (key: string) => key.replace(NUL, "\uE000");
-const fromStored = (key: string) => key.replace(NUL_STORED, "\u0000");
+
+// Each server keeps its own UI state (its session, its account's caches), as packages/mobile keeps
+// each server's secure store items under its own prefix: Stella's own at the top level, a
+// self-hosted one under `srv.<id>.`. How the app looks is shared (servers.ts `isSharedKey`); the
+// server registry's own keys are never the UI's.
+const scope = storageScopeFor(launchServer.id);
+const toStored = (key: string) => {
+  const k = key.replace(NUL, "\uE000");
+  return scope && !isSharedKey(key) ? `${scope}${k}` : k;
+};
+/** The UI's key for a stored one, or null when it belongs to another server or the registry. */
+const fromStored = (stored: string): string | null => {
+  if (stored.startsWith(REGISTRY_PREFIX)) return null;
+  const key = stored.replace(NUL_STORED, "\u0000");
+  if (scope) {
+    if (key.startsWith(scope)) return key.slice(scope.length);
+    return isSharedKey(key) ? key : null;
+  }
+  return key.startsWith("srv.") ? null : key;
+};
 
 /** localStorage over the app's own storage (UserDefaults on iOS), so values survive restarts. */
 function nativeUiState() {
@@ -27,8 +48,10 @@ function nativeUiState() {
     snapshot() {
       const out: Record<string, string> = {};
       for (const k of __native.storageKeys()) {
+        const key = fromStored(k);
+        if (key === null) continue;
         const v = __native.storageGet(k);
-        if (v !== null) out[fromStored(k)] = v;
+        if (v !== null) out[key] = v;
       }
       return out;
     },
@@ -38,7 +61,9 @@ function nativeUiState() {
         else __native.storageSet(toStored(k), v);
       }
     },
-    clear() { for (const k of __native.storageKeys()) __native.storageRemove(k); },
+    clear() {
+      for (const k of __native.storageKeys()) if (fromStored(k) !== null) __native.storageRemove(k);
+    },
     onChanged: () => () => {},
   };
 }

@@ -5,7 +5,7 @@
 //! springs, carrying the finger's velocity. Elements with a `stage` prop are rebuilt from `v` on
 //! the frame it changes, so nothing waits on TS while it moves: TS hears a swipe start (`swipe`),
 //! where a lifted finger sends it (`release`), and where it comes to rest (`rest`), and sends
-//! `{cmd:"stage", to, sign, travel}` to open or shut it itself.
+//! `{cmd:"stage", to, sign, travel}` to open or shut it itself (`reset` shuts it at once, for a reloaded run).
 
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
@@ -353,9 +353,21 @@ pub fn stage_close_drag(phase: rune::Phase, dx: f32, dy: f32, cancelled: bool) {
     }
 }
 
-/// `{cmd:"stage", travel?, sign?, to?}`: the drawer's travel (points), its side, and a spring
-/// open (`to: 1`) or shut (`to: 0`) from wherever the stage is.
+/// `{cmd:"stage", travel?, sign?, to?, reset?}`: the drawer's travel (points), its side, and a
+/// spring open (`to: 1`) or shut (`to: 0`) from wherever the stage is. `reset` puts it shut at
+/// once, at rest, as a JS run that starts again in the same engine (`app.reload`) expects to find it.
 pub fn command(v: &Value) {
+    if v.get("reset").and_then(|x| x.as_bool()) == Some(true) {
+        STAGE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.vel = 0.0;
+            s.spring = None;
+            s.drag = None;
+            s.stepped = None;
+            s.at_open = false;
+        });
+        set_v(0.0, 1.0);
+    }
     if let Some(t) = v.get("travel").and_then(|x| x.as_f64()) {
         STAGE.with(|s| s.borrow_mut().travel = t as f32);
     }

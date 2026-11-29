@@ -3,7 +3,7 @@
 // out through `__native.post`, `{t:"phone.reply", id, ok, value|error, code?}` back on the
 // engine's event stream. Events the app raises on its own arrive as `phone.<name>`.
 
-import { onEngineEvent } from "../../../desktop-rune/host/bridge";
+import { ID_BASE, onEngineEvent } from "../../../desktop-rune/host/bridge";
 
 export class PhoneRequestError extends Error {
   constructor(message: string, readonly code: string | null) {
@@ -14,7 +14,7 @@ export class PhoneRequestError extends Error {
 type Waiter = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 type Reply = { id: number; ok: boolean; value?: unknown; error?: string; code?: string };
 
-let nextId = 1;
+let nextId = ID_BASE;
 const waiting = new Map<number, Waiter>();
 let listening = false;
 

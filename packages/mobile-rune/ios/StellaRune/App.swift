@@ -10,7 +10,10 @@ let processStart = CACurrentMediaTime()
 final class App {
   static let shared = App()
   var rune: RuneView?
-  let js = JSRuntime()
+  private(set) var js = JSRuntime()
+  /// What the bundle was started with, for a reload; and how many reloads this process has had.
+  private var bootEnv: [String: Any] = [:]
+  private var reloads = 0
   var window: UIWindow?
   var firstFrameMs: Double = 0
   var firstContentMs: Double = 0
@@ -71,6 +74,7 @@ final class App {
       "platform": "ios",
       "osVersion": UIDevice.current.systemVersion,
       "model": UIDevice.current.model,
+      "deviceName": UIDevice.current.name,
       "scale": UIScreen.main.scale,
       "width": window.bounds.width,
       "height": window.bounds.height,
@@ -80,6 +84,8 @@ final class App {
       "args": ProcessInfo.processInfo.arguments,
       "env": ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("STELLA_") },
     ]
+    bootEnv = env
+    Keychain.forgetIfReinstalled()
     js.start(bundle: res.appendingPathComponent("app.js"), env: env)
     #if STELLA_DEV
     Trace.mark("engine.create.start")
@@ -125,7 +131,7 @@ final class App {
 
   /// Commands from TS (through the engine's `native` commands or `__native.post`).
   func command(_ m: [String: Any]) {
-    if Pickers.shared.handle(m) || Menus.shared.handle(m) || Push.shared.handle(m) || Mic.shared.handle(m) || SignIn.shared.handle(m) || Store.shared.handle(m) || QRScanner.shared.handle(m) || VideoPoster.shared.handle(m) || PdfPages.shared.handle(m) { return }
+    if Pickers.shared.handle(m) || Menus.shared.handle(m) || Push.shared.handle(m) || Mic.shared.handle(m) || SignIn.shared.handle(m) || Store.shared.handle(m) || QRScanner.shared.handle(m) || VideoPoster.shared.handle(m) || PdfPages.shared.handle(m) || FileThumbs.shared.handle(m) { return }
     let cmd = (m["cmd"] as? String) ?? (m["t"] as? String) ?? ""
     switch cmd {
     case "clipboard.writeText", "clipboard.writeHTML":
@@ -149,6 +155,8 @@ final class App {
       root.present(sheet, animated: true)
     case "haptic":
       Haptics.play(m["kind"] as? String ?? m["style"] as? String ?? "")
+    case "app.reload":
+      reload()
     case "app.setBadge":
       if #available(iOS 16.0, *) {
         UNUserNotificationCenter.current().setBadgeCount(Int(m["label"] as? String ?? "") ?? 0)
@@ -183,6 +191,33 @@ final class App {
     default:
       AppLog.shared.write("warn", "unknown app command \(cmd)")
     }
+  }
+
+  /// Starts the app's JS again in a fresh runtime, as RN reloads its bundle: after a switch to
+  /// another server, whose address the bundle reads as it starts. The old JS has unmounted its
+  /// UI; the engine and the window stay. The new JS numbers its elements, requests and blobs
+  /// from `reloads` × 10⁸ (`env.reloads`), so nothing the engine still holds from the old one
+  /// (an element fading out, a reply in flight) is mistaken for the new one's.
+  private func reload() {
+    js.onAppCommand = nil
+    js.stop()
+    reloads += 1
+    NativeFields.shared.removeAll()
+    NativeWebViews.shared.removeAll()
+    let next = JSRuntime()
+    next.onAppCommand = { [weak self] m in self?.command(m) }
+    js = next
+    var env = bootEnv
+    env["reloads"] = reloads
+    env["dark"] = window?.traitCollection.userInterfaceStyle == .dark
+    // A dev sign-in's one-time token was spent by the first run.
+    if var vars = env["env"] as? [String: String] {
+      vars.removeValue(forKey: "STELLA_OTT")
+      env["env"] = vars
+    }
+    AppLog.shared.write("info", "reloading the JS (\(reloads))")
+    next.start(bundle: Bundle.main.resourceURL!.appendingPathComponent("app.js"), env: env)
+    rune?.wake()
   }
 
   /// When the recording started and the process's CPU time then (ms); a launch recording runs from process start.

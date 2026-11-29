@@ -12,6 +12,8 @@ import { nativeSignIn, type NativeSignInResult } from "../../../../../../../desk
 import { alpha, font, look, sheet, useTokens } from "../../../../../../../desktop-rune/ui/theme";
 import { usePhoneInsets } from "../../../../../../ui/phone/insets";
 import { UseComputerEntry } from "../../../../../../ui/computer/ConnectComputer";
+import { ConnectServerEntry, SignedOutOfServer } from "../../../../../../ui/servers/ConnectServer";
+import { launchServer } from "../../../../../../js/servers";
 
 const LegalDialog = lazy(() => import("../../../../../../../desktop-rune/ui/global/legal/LegalDialog").then((m) => ({ default: m.LegalDialog })));
 
@@ -44,6 +46,11 @@ const useSignInLook = sheet((c, t) => ({
 type Pending = "apple" | "google" | null;
 
 export function SignInScreen() {
+  // A self-hosted server is signed in to by pairing, as packages/mobile sends it to connect-server.
+  return launchServer.kind === "self-hosted" ? <SignedOutOfServer /> : <HostedSignIn />;
+}
+
+function HostedSignIn() {
   const t = useT();
   const tokens = useTokens();
   const s = useSignInLook();
@@ -129,6 +136,7 @@ export function SignInScreen() {
           styles={{ form: s.form, input: s.input, inputWrapper: s.inputWrapper, button: s.button, extras: s.extras, extrasOpen: s.extrasOpen, extrasInner: s.extrasInner, sent: s.sent, openInbox: s.openInbox, error: s.error }}
         />
         <UseComputerEntry />
+        <ConnectServerEntry />
         <T w="full" size={12} lh={17 / 12} textAlign="center" color={muted} mt={4}>
           {t("mobile.login.legalPrefix")}
           <T underline color={tokens.c.foreground} onPress={() => setLegal("terms")}>{t("mobile.login.legalTerms")}</T>

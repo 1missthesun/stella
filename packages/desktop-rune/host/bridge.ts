@@ -134,7 +134,15 @@ export function command(v: Record<string, unknown>) {
   flushFrame(false);
 }
 
-let nextRid = 1;
+/**
+ * Where this run's element, request and blob numbers start. 1, except when a phone starts its JS
+ * again in the same engine (a switch to another server): then far past the last run's, so the
+ * engine never takes the new run's for something the old one left (an element fading out, a
+ * reply in flight). The phone sets it before anything here evaluates (mobile-rune js/id-base.ts).
+ */
+export const ID_BASE = (globalThis as { __runeIdBase?: number }).__runeIdBase ?? 1;
+
+let nextRid = ID_BASE;
 const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
 
 /** Sends a command and resolves with the engine's reply. */
@@ -146,7 +154,7 @@ export function request<T = void>(cmd: string, args: Record<string, unknown> = {
   });
 }
 
-let nextBlob = 1;
+let nextBlob = ID_BASE;
 /** Hands bytes (an image, a PNG, a response body) to the engine; refer to them as `blob:<id>`. */
 export function blob(data: Uint8Array): number {
   const id = nextBlob++;

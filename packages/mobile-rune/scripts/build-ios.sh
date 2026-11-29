@@ -45,7 +45,18 @@ swift_defines=(); [[ $profile == dist ]] || swift_defines=(-D STELLA_DEV)
 # the binary's __entitlements section, as Xcode builds it (an ad-hoc signature that carries them
 # is refused at launch); a device build signs them in with a real identity.
 entitlements="$here/ios/StellaRune/StellaRune.entitlements"
-link_entitlements=(); [[ $sdk == iphonesimulator ]] && link_entitlements=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$entitlements")
+link_entitlements=()
+if [[ $sdk == iphonesimulator ]]; then
+  # The Keychain (Keychain.swift) refuses an app without an application identifier and keychain
+  # group (errSecMissingEntitlement); Xcode gives a simulator build simulated ones, as here. A device
+  # build gets them from its provisioning profile (package-ios.sh).
+  bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$here/ios/StellaRune/Info.plist")"
+  sim_entitlements="$out/StellaRune.sim.entitlements"
+  cp "$entitlements" "$sim_entitlements"
+  /usr/libexec/PlistBuddy -c "Add :application-identifier string SIMULATOR.$bundle_id" "$sim_entitlements"
+  /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string SIMULATOR.$bundle_id" "$sim_entitlements"
+  link_entitlements=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$sim_entitlements")
+fi
 xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "$swift_target" -sdk "$sdk_path" \
   -import-objc-header "$here/engine/include/stella_mobile_engine.h" \
   "$here"/ios/StellaRune/*.swift \
@@ -53,7 +64,7 @@ xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "
   -Xlinker -dead_strip ${link_entitlements[@]+"${link_entitlements[@]}"} \
   -framework UIKit -framework Metal -framework QuartzCore -framework JavaScriptCore -framework CoreText \
   -framework CoreGraphics -framework CoreVideo -framework CoreMedia -framework AVFoundation -framework IOSurface \
-  -framework Security -framework SafariServices -framework PhotosUI -framework Photos -framework UniformTypeIdentifiers -framework UserNotifications -framework AudioToolbox -framework AuthenticationServices -framework StoreKit \
+  -framework Security -framework SafariServices -framework PhotosUI -framework Photos -framework UniformTypeIdentifiers -framework UserNotifications -framework AudioToolbox -framework AuthenticationServices -framework StoreKit -framework QuickLookThumbnailing \
   -framework CoreFoundation -framework Foundation -framework SystemConfiguration -lc++ -liconv -lresolv \
   -o "$app/StellaRune"
 cp "$here/ios/StellaRune/Info.plist" "$app/Info.plist"

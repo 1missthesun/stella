@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { useEffect, useRef, useState } from "react";
 import { useDriveFileVersion } from "@/features/cloud/drive-file-versions";
 import { driveFileLink } from "@/features/cloud/CloudFileSource";
-import { onPhone, phoneDrivePicture } from "../phone";
+import { onPhone, phoneDrivePicture, phoneDriveThumbnail } from "../phone";
 
 const EDGE_PX = 120;
 const MAX_KEPT = 600;
@@ -59,8 +59,15 @@ const pdfThumb = async (filePath: string): Promise<string | null> => {
 const driveThumb = async (kind: StripThumbKind, drivePath: string): Promise<string | null> => {
   const host = window.electronAPI?.chatEvidence;
   if (!host?.driveCards) {
-    // The phone has no evidence host: a picture shows from its Files tab's cache, or the file itself.
-    if (!onPhone() || kind !== "image") return null;
+    // The phone has no evidence host: its Files tab's thumbnails stand in (a picture, a video's
+    // poster, a PDF's first page), else a picture shows as the file itself.
+    if (!onPhone()) return null;
+    const made = phoneDriveThumbnail(kind, drivePath);
+    if (made) {
+      const path = await made.catch(() => null);
+      if (path || kind !== "image") return path;
+    }
+    if (kind !== "image") return null;
     return phoneDrivePicture(drivePath) ?? (await driveFileLink(drivePath)).url;
   }
   const link = await driveFileLink(drivePath);

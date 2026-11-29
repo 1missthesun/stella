@@ -69,12 +69,33 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   /// in between, and without it each message's effects pile onto the next until React gives up
   /// ("Maximum update depth exceeded").
   func perform(_ block: @escaping () -> Void) {
-    guard let rl = runLoop else { return }
+    guard let rl = runLoop, !stopped else { return }
     CFRunLoopPerformBlock(rl, CFRunLoopMode.defaultMode.rawValue) { [weak self] in
-      self?.fireDueTimers()
+      guard let self, !self.stopped else { return }
+      self.fireDueTimers()
       block()
     }
     CFRunLoopWakeUp(rl)
+  }
+
+  /// Set once `stop()` has ended this runtime: nothing more reaches its JS.
+  private var stopped = false
+
+  /// Ends this runtime for a reload (`app.reload`, a switch to another server): its timers,
+  /// requests and sockets stop, its thread leaves its run loop, and nothing more is delivered to
+  /// its JS. The app has already unmounted its UI, so the engine holds none of its elements.
+  func stop() {
+    perform { [weak self] in
+      guard let self else { return }
+      self.stopped = true
+      for t in self.timers.values { t.invalidate() }
+      self.timers.removeAll()
+      self.repeating.removeAll()
+      for task in self.sockets.values { task.cancel(with: .goingAway, reason: nil) }
+      self.sockets.removeAll()
+      self.session.invalidateAndCancel()
+      if let rl = self.runLoop { CFRunLoopStop(rl) }
+    }
   }
 
   /// Fires the one-shot timers whose time has come, oldest first, each as its own call (so its
@@ -123,9 +144,10 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     } catch {
       log.write("error", "no bundle at \(bundle.path): \(error)")
     }
-    while true {
+    while !stopped {
       autoreleasepool { _ = CFRunLoopRunInMode(.defaultMode, 1e9, false) }
     }
+    log.write("info", "JS runtime stopped")
   }
 
   // MARK: natives
@@ -173,6 +195,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   private var busyMs = 0.0, longestMs = 0.0, longestWhat = "", socketMessages = 0
 
   private func call(_ name: String, _ args: [Any]) {
+    if stopped { return }
     let t0 = CACurrentMediaTime()
     context.globalObject.objectForKeyedSubscript(name)?.call(withArguments: args)
     let ms = (CACurrentMediaTime() - t0) * 1000
@@ -248,6 +271,11 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       guard let self else { return [] }
       return Array(self.storage.dictionaryRepresentation().keys).filter { self.storage.string(forKey: $0) != nil }
     } as @convention(block) () -> [String])
+    // Secrets (the Keychain, this device only): synchronous like storage, for the few values
+    // that must not sit in UserDefaults (saved-logins keys, the phone's device id).
+    set("secureGet", { (k: String) -> Any in Keychain.get(k) ?? NSNull() } as @convention(block) (String) -> Any)
+    set("secureSet", { (k: String, v: String) -> Bool in Keychain.set(k, v) } as @convention(block) (String, String) -> Bool)
+    set("secureRemove", { (k: String) in Keychain.remove(k) } as @convention(block) (String) -> Void)
     set("random", { [weak self] (count: Int) -> JSValue in
       var d = Data(count: count)
       _ = d.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!) }

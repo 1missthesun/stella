@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import { glyph } from "../../icons";
@@ -7,15 +7,18 @@ import type { ThumbnailKind } from "./model";
 import { TextThumbnail } from "./TextThumbnail";
 import { useFileThumbnail, useThumbnailFade } from "./thumbnails";
 
-// packages/mobile's files/FileThumbnail: a picture fills its frame; a document is a white sheet
-// rising from the frame's bottom (a slide deck's sheet sits whole in the middle), showing its
-// opening text, its page preview, or its extension; anything without a picture shows its
-// extension. Office pages and PDFs, which the RN app renders in a WKWebView or as a PDF image, show
-// their extension on the sheet.
+// packages/mobile's files/FileThumbnail: a picture or a video's poster fills its frame (a video
+// with a play badge), a recording shows its waveform, and a document is a white sheet rising from
+// the frame's bottom (a slide deck's sheet sits whole in the middle), showing its opening text, its
+// first page (Quick Look's picture of a PDF or Office file, where RN renders one in a WKWebView or
+// as a PDF image), its page preview, or its extension; anything without a picture shows its
+// extension.
 
 const SLIDES = new Set(["ppt", "pptx"]);
 const SLIDE_ASPECT = 9 / 16;
 const PAGE_INK = "#8b8c92";
+/** RN's Wave: 26 bars on a tile, 9 in a row, at a third and a half of the frame's height. */
+const BARS = { tile: 26, row: 9 } as const;
 
 export type FileThumbnailSize = "tile" | "row";
 
@@ -41,7 +44,15 @@ export const FileThumbnail = memo(function FileThumbnail({ kind, drivePath, vers
   const radius = row ? 10 : 18;
   const fill = frameFill(c.text, c.dark);
 
-  if (kind === "image" || kind === "video" || kind === "audio") {
+  if (kind === "audio") {
+    return (
+      <box w={width} h={height} radius={radius} clip={radius} fill={fill} shrink={false}>
+        {thumbnail?.kind === "audio" ? <Wave peaks={thumbnail.peaks} color={c.text} count={row ? BARS.row : BARS.tile} height={height * (row ? 0.5 : 0.34)} fade={fade} /> : state.status === "none" ? <Extension extension={extension} row={row} /> : null}
+      </box>
+    );
+  }
+
+  if (kind === "image" || kind === "video") {
     const still = thumbnail?.kind === "image" ? thumbnail : null;
     return (
       <box w={width} h={height} radius={radius} clip={radius} fill={fill} shrink={false}>
@@ -72,7 +83,12 @@ export const FileThumbnail = memo(function FileThumbnail({ kind, drivePath, vers
           {text !== null ? (
             <TextThumbnail text={text} extension={extension} width={pageWidth} />
           ) : still ? (
-            <image src={still.path} w={sheetWidth} h={sheetHeight} fit="cover" enter={fade} />
+            still.page ? (
+              // The page across the sheet from its top, as RN draws a PDF's or document's first page.
+              <image src={still.path} w={sheetWidth} h={Math.max(sheetHeight, sheetWidth / still.page)} fit="stretch" enter={fade} />
+            ) : (
+              <image src={still.path} w={sheetWidth} h={sheetHeight} fit="cover" enter={fade} />
+            )
           ) : blank ? (
             <Extension extension={extension} row={row} onPage />
           ) : null}
@@ -81,3 +97,23 @@ export const FileThumbnail = memo(function FileThumbnail({ kind, drivePath, vers
     </box>
   );
 });
+
+/** RN's Wave: the recording's loudest moments in `count` bars, 2.5 wide and 2 apart, centred. */
+function Wave({ peaks, color, count, height, fade }: { peaks: readonly number[]; color: string; count: number; height: number; fade?: { opacity: number; dur: number } }) {
+  const bars = useMemo(() => {
+    const span = peaks.length / count;
+    const values = Array.from({ length: count }, (_, index) => {
+      const from = Math.floor(index * span);
+      return Math.max(0, ...peaks.slice(from, Math.max(from + 1, Math.floor((index + 1) * span))));
+    });
+    const loudest = Math.max(...values, 0.0001);
+    return values.map((value) => Math.max(0.07, value / loudest));
+  }, [count, peaks]);
+  return (
+    <row w="full" h="full" align="center" justify="center" gap={2} enter={fade}>
+      {bars.map((bar, index) => (
+        <box key={index} w={2.5} h={Math.max(2, bar * height)} radius={1.25} fill={color} shrink={false} />
+      ))}
+    </row>
+  );
+}

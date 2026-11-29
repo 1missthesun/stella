@@ -28,7 +28,7 @@ const THUMBNAIL_KINDS: Record<string, ThumbnailKind> = {};
 const kinds = (kind: ThumbnailKind, list: string) => {
   for (const ext of list.split(" ")) THUMBNAIL_KINDS[ext] = kind;
 };
-kinds("image", "png jpg jpeg gif webp bmp svg");
+kinds("image", "png jpg jpeg gif webp bmp svg heic heif avif tif tiff");
 kinds("video", "mp4 mov m4v webm");
 kinds("audio", "mp3 wav m4a aac flac ogg");
 kinds("html", "html htm");

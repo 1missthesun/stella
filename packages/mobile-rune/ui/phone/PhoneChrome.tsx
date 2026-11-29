@@ -14,6 +14,7 @@ import { GlassCircle, BRAND_TOP, BRAND_ROW, TEXT, useRn } from "./rn";
 import { StatusPill } from "./StatusPill";
 import { DRAWER_RADIUS, DRAWER_SCALE, drawerTravel, held, PAGE_RADIUS, pageBlurTracks, pageTracks, PANEL_DIM, panelBlurTracks, revealTracks, sideOf, signOf, setStageBackground, blurMaterial, stageFollow, useDrawerHost, useStage, useWindowSize, veilTrack, type Stage, type StageTracks } from "./stage";
 import { AccountPanel } from "./AccountPanel";
+import { useSavedValuesSync } from "../saved-values/saved-values";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
 import { SchedulePage } from "./pages/SchedulePage";
 import { AppsPage } from "./pages/AppsPage";
@@ -294,6 +295,12 @@ function FloatingChevron({ side, insets }: { side: Exclude<PhoneDrawer, null>; i
   );
 }
 
+/** Keeps this phone's place among the devices holding the account's saved logins, while the app runs (packages/mobile mounts it in its root). */
+function SavedValuesSync() {
+  useSavedValuesSync();
+  return null;
+}
+
 /** Both drawers and their chevrons, rendered into PhoneRoot's drawer host behind the page. */
 function Drawers({ insets }: { insets: PhoneInsets }) {
   const size = useWindowSize();
@@ -301,6 +308,7 @@ function Drawers({ insets }: { insets: PhoneInsets }) {
   const { drawer, shown } = usePhoneNav();
   return (
     <>
+      <SavedValuesSync />
       <DrawerPanel side="account" width={width} insets={insets}>
         <AccountPanel showing={shown === "account"} open={drawer === "account"} width={width} insets={insets} />
       </DrawerPanel>

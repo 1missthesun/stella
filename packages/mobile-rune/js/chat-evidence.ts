@@ -1,4 +1,4 @@
-// The phone's `chatEvidence.driveCards`: the preview cards a reply's Drive pictures, videos and
+// The phone's `chatEvidence.driveCards`: the preview cards a reply's Drive pictures, videos, recordings and
 // pages get under the message (desktop-ui's use-drive-evidence-cards asks for them), which a
 // computer makes in Electron (desktop/electron/services/chat-evidence-service.ts) and the RN app
 // with its own previews (lib/chat-evidence-previews). Without them the phone showed only pages as
@@ -6,7 +6,7 @@
 //
 // A picture is the file itself, kept on disk (the engine decodes it at the size the card draws);
 // a page is the backend's preview image; a video is a frame the app takes natively from the
-// file's link (`media.videoPoster`). Each card is kept per Drive version, in memory and on disk,
+// file's link (`media.videoPoster`); a recording is its waveform (`media.audioPeaks`). Each card is kept per Drive version, in memory and on disk,
 // so a chat scrolled back to or opened again shows its cards at once.
 
 import type { DriveEvidenceSource, EvidenceCard } from "@stella/contracts/chat-evidence";
@@ -15,9 +15,11 @@ import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { isHtmlPagePath } from "@stella/contracts/page-preview";
 import { backendClient } from "@/platform/backend/backend-client";
 import { phoneRequest } from "../ui/native/app";
-import { EVIDENCE_TILE_HEIGHT, EVIDENCE_TILE_WIDTH } from "@stella/contracts/chat-evidence";
+import { EVIDENCE_PEAK_COUNT, EVIDENCE_TILE_HEIGHT, EVIDENCE_TILE_WIDTH } from "@stella/contracts/chat-evidence";
 
 const IMAGE_MAX_BYTES = 16 * 1024 * 1024;
+/** packages/mobile's chat-evidence-previews: a recording up to this size gets its waveform. */
+const AUDIO_MAX_BYTES = 48 * 1024 * 1024;
 const CONCURRENCY = 3;
 const MAX_KEPT = 400;
 const SAVE_AFTER_MS = 1_500;
@@ -26,7 +28,8 @@ const INDEX_VERSION = 1;
 const folder = () => `${__native.env.caches}/chat-evidence`;
 const indexPath = () => `${folder()}/index.json`;
 
-type Kept = Omit<EvidenceCard, "thumbnail"> & { file: string };
+/** `file`: the card's picture in the cache folder (an audio card keeps its waveform in the index, with none). */
+type Kept = Omit<EvidenceCard, "thumbnail"> & { file?: string };
 
 let kept: Map<string, Kept> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -50,18 +53,19 @@ const save = () => {
 const keep = (key: string, card: EvidenceCard) => {
   const cards = keptCards();
   const { thumbnail, ...rest } = card;
-  if (!thumbnail) return;
+  if (!thumbnail && !card.peaks) return;
   cards.delete(key);
-  cards.set(key, { ...rest, file: thumbnail.slice(thumbnail.lastIndexOf("/") + 1) });
+  cards.set(key, thumbnail ? { ...rest, file: thumbnail.slice(thumbnail.lastIndexOf("/") + 1) } : rest);
   while (cards.size > MAX_KEPT) {
     const [oldest, card] = cards.entries().next().value as [string, Kept];
     cards.delete(oldest);
-    __native.removeFile(`${folder()}/${card.file}`);
+    if (card.file) __native.removeFile(`${folder()}/${card.file}`);
   }
   saveTimer ??= setTimeout(save, SAVE_AFTER_MS);
 };
 
 const restored = (card: Kept): EvidenceCard | null => {
+  if (!card.file) return card.peaks ? card : null;
   const path = `${folder()}/${card.file}`;
   const { file: _file, ...rest } = card;
   return __native.readFile(path) ? { ...rest, thumbnail: path } : null;
@@ -105,6 +109,19 @@ const build = async (key: string, file: DriveEvidenceSource): Promise<EvidenceCa
     const out = fileName(key, "jpg");
     if (!(await download(preview.url, out, IMAGE_MAX_BYTES))) return null;
     return { ...base, kind: "page", thumbnail: out, subtitle: formatByteSize(file.sizeBytes) };
+  }
+  if (kind === "audio") {
+    // The recording's waveform (RN's extractPreviewBars), read from a copy that is dropped after.
+    if (file.sizeBytes > AUDIO_MAX_BYTES) return null;
+    const source = fileName(key, `src.${extensionOf(file.drivePath)}`);
+    if (!(await download(file.url, source, AUDIO_MAX_BYTES))) return null;
+    try {
+      const { peaks, durationMs } = await phoneRequest<{ peaks: number[]; durationMs: number }>("media.audioPeaks", { path: source, count: EVIDENCE_PEAK_COUNT });
+      if (peaks.length === 0) return null;
+      return { ...base, kind: "audio", peaks, ...(durationMs > 0 ? { durationMs, subtitle: formatDuration(durationMs) } : {}) };
+    } finally {
+      __native.removeFile(source);
+    }
   }
   if (kind === "video") {
     const poster = await phoneRequest<{ path: string; durationMs: number }>("media.videoPoster", {

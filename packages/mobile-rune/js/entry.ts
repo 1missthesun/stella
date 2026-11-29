@@ -15,6 +15,7 @@ import { startPush } from "../ui/native/push";
 import { installBackButton } from "../ui/phone/back";
 import { restoreComputerMode } from "../ui/computer/computer-mode";
 import { listenForPairingLinks } from "../ui/computer/ConnectComputer";
+import { listenForServerPairingLinks } from "../ui/servers/ConnectServer";
 import { installJsPerf } from "./jsperf";
 import { installTrace } from "./trace";
 import { installReplay } from "./replay";
@@ -42,6 +43,16 @@ try {
     dom.setAppearance({ dark: !!a.dark });
     notePhoneAppearance(a);
   });
+  // After a reload (app.reload, on switching servers) the engine's appearance is already settled
+  // and sends no event, so the new JS asks for it: the safe area and keyboard as they are.
+  if ((env.reloads ?? 0) > 0) {
+    // The engine's drawer stage outlives a run too: the new one starts with it shut.
+    command({ cmd: "stage", reset: true });
+    void engine.appearance.get().then((a: any) => {
+      dom.setAppearance({ dark: !!a.dark });
+      notePhoneAppearance(a);
+    }, () => {});
+  }
   // Backgrounding and coming back, as a browser tab's visibility and focus: the chat socket
   // checks itself and reconnects on `visibilitychange` (use-conversation), timers catch up.
   onEngineEvent("app.visible", ({ visible }) => {
@@ -58,6 +69,7 @@ try {
   if (env.env.STELLA_PHONE_UI !== "probe") {
     restoreComputerMode();
     listenForPairingLinks();
+    listenForServerPairingLinks();
   }
   render(createElement(app.Root), { t0: performance.timeOrigin + (t0 - __native.now()) + performance.now() });
   __native.post(JSON.stringify({ cmd: "firstContent" }));

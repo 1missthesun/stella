@@ -9,6 +9,7 @@ import { barBase, PHONE_TOPBAR_H } from "./phone/PhoneChrome";
 import { usePhoneNav } from "./phone/nav";
 import { drawerTravel, noteWindowSize, pageCardTracks, pageTracks, setDrawerHost, useStageBackground, useWindowSize } from "./phone/stage";
 import { ConnectComputerLayer } from "./computer/ConnectComputer";
+import { ConnectServerLayer } from "./servers/ConnectServer";
 
 
 /**
@@ -90,6 +91,7 @@ export function PhoneRoot() {
         </col>
       </col>
       <ConnectComputerLayer />
+      <ConnectServerLayer />
     </window>
   );
 }

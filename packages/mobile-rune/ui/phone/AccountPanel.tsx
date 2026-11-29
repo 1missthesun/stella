@@ -16,6 +16,9 @@ import { AppearancePage } from "./account/AppearancePage";
 import { FeedbackSheet } from "./account/FeedbackSheet";
 import { DrawerPage, Rise, tapLight } from "./account/kit";
 import { MemoryPage } from "./account/MemoryPage";
+import { SavedLoginsPage } from "./account/SavedLoginsPage";
+import { ServerPage, useServerName } from "./account/ServerPage";
+import { savedValuesNeedsAnswer, useSavedValuesTrust } from "../saved-values/trust";
 import { NotificationsPage, urgencyLabelKey, useUserAskPolicy } from "./account/NotificationsPage";
 import { SubscriptionPage, SubscriptionSummaryCard } from "./account/SubscriptionPage";
 import { phoneAlert, phoneSheet } from "./ask";
@@ -27,7 +30,7 @@ import { useWarmMount } from "./stage";
 // packages/mobile's SettingsContent in the left drawer: who is signed in, the plan, the App,
 // Cloud Home and About sections, Sign out and Delete account, with each setting on its own page.
 
-type Page = "root" | "subscription" | "appearance" | "notifications" | "memory";
+type Page = "root" | "subscription" | "appearance" | "notifications" | "memory" | "saved-logins" | "server";
 
 const SITE_URL = ((import.meta.env.VITE_STELLA_WEB_URL as string | undefined)?.trim() || "https://stella.sh").replace(/\/+$/, "");
 
@@ -77,7 +80,11 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
         ? t("mobile.settings.appearanceSection")
         : page === "notifications"
           ? t("mobile.settings.notificationsSection")
-          : t("mobile.cloudHome.title");
+          : page === "saved-logins"
+            ? t("mobile.savedLogins.section")
+            : page === "server"
+              ? t("mobile.selfHost.serverSection")
+              : t("mobile.cloudHome.title");
 
   return (
     <col grow={1} minH={0} w="full">
@@ -92,6 +99,8 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
           {page === "appearance" ? <AppearancePage /> : null}
           {page === "notifications" ? <NotificationsPage view={escalation} /> : null}
           {page === "memory" ? <MemoryPage signedIn={signedIn} onSignIn={signIn} /> : null}
+          {page === "saved-logins" ? <SavedLoginsPage /> : null}
+          {page === "server" ? <ServerPage shown={showing} /> : null}
         </DrawerPage>
       )}
       <FeedbackSheet open={feedbackOpen} insets={insets} onClose={() => setFeedbackOpen(false)} />
@@ -132,6 +141,8 @@ function AccountRoot({
   const activePrimary = activeTheme ? resolveThemeColors(activeTheme, theme.resolvedColorMode === "dark").colors.primary : null;
   const appearanceValue = t(`mobile.settings.appearance.${theme.colorMode}`);
   const busy = signingOut || deleting;
+  const savedLogins = useSavedValuesTrust();
+  const serverName = useServerName();
 
   const resetCloudBrowser = async () => {
     const choice = await phoneSheet({
@@ -290,12 +301,22 @@ function AccountRoot({
         </col>
       </Rise>
 
-      {signedIn ? (
-        <Rise i={i++} play={play} odd={odd}>
-          <Hairline space={20} />
-          <SectionLabel>{t("mobile.cloudHome.settingsSection")}</SectionLabel>
-          <col gap={2} mt={2}>
-            <NavRow id="phone-account-memory" label={t("settings.memory.title")} chevron onPress={() => onOpen("memory")} />
+      <Rise i={i++} play={play} odd={odd}>
+        <Hairline space={20} />
+        <SectionLabel>{t("mobile.cloudHome.settingsSection")}</SectionLabel>
+        <col gap={2} mt={2}>
+          {signedIn ? <NavRow id="phone-account-memory" label={t("settings.memory.title")} chevron onPress={() => onOpen("memory")} /> : null}
+          {signedIn && savedLogins.standing !== "off" ? (
+            <NavRow
+              id="phone-account-saved-logins"
+              label={t("mobile.savedLogins.section")}
+              trailing={savedLogins.standing === "member" ? String(savedLogins.devices.length) : undefined}
+              attention={savedValuesNeedsAnswer(savedLogins)}
+              onPress={() => onOpen("saved-logins")}
+            />
+          ) : null}
+          <NavRow id="phone-account-server" label={t("mobile.selfHost.serverSection")} trailing={serverName} onPress={() => onOpen("server")} />
+          {signedIn ? (
             <row minH={54} py={6} gap={12} align="center">
               <col grow={1} minW={0} gap={3}>
                 <text {...TEXT.toggleLabel} color={c.text} maxLines={1}>
@@ -320,9 +341,9 @@ function AccountRoot({
                 </text>
               </box>
             </row>
-          </col>
-        </Rise>
-      ) : null}
+          ) : null}
+        </col>
+      </Rise>
 
       <Rise i={i++} play={play} odd={odd}>
         <Hairline space={20} />

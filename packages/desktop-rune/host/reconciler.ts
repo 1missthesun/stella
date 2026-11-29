@@ -5,7 +5,7 @@
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, ContinuousEventPriority, DefaultEventPriority, DiscreteEventPriority } from "react-reconciler/constants";
 import { createContext, type ReactNode } from "react";
-import { blob, command, commitCtx, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./bridge";
+import { blob, command, commitCtx, ID_BASE, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./bridge";
 
 type Handlers = Record<string, (...args: any[]) => void>;
 /** Props set through a ref, outside React. They stay over React's until set again. */
@@ -55,7 +55,7 @@ function scheduleDirectFlush() {
  */
 type Container = { id: 0; scope: string; window?: Record<string, unknown>; windowPrefix?: string };
 
-let nextId = 1;
+let nextId = ID_BASE;
 const instances = new Map<number, Instance>();
 
 function textOf(children: unknown): string | undefined {

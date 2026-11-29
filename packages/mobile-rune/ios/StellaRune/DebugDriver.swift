@@ -18,6 +18,7 @@ import WebKit
 ///   key?name=return|backspace    a key in the focused native field
 ///   select?x=&y=&start=&end=     a UTF-16 range selected in the native text view at x,y
 ///   dark?on=0|1                  the app's appearance
+///   menu?pick=n                  the open menu's, sheet's or alert's nth item (an alert past its last: Cancel)
 ///   perf?start=label | stop=label  frame recording (Documents/perf-<label>.json)
 enum DebugDriver {
   private static var timer: Timer?

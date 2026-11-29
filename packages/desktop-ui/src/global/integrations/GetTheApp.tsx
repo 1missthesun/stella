@@ -1,5 +1,5 @@
-import { type SVGProps, useEffect, useState } from "react";
-import QRCode from "qrcode";
+import { type SVGProps, useMemo, useState } from "react";
+import { qrSvgDataUrl } from "@stella/contracts/qr-code";
 import { useT } from "@/shared/i18n";
 import "./GetTheApp.css";
 
@@ -47,30 +47,21 @@ const AndroidIcon = (props: SVGProps<SVGSVGElement>) => (
 export function GetTheApp() {
   const t = useT();
   const [platform, setPlatform] = useState<StorePlatform>("ios");
-  const [qr, setQr] = useState<Record<StorePlatform, string | null>>({
-    ios: null,
-    android: null,
-  });
-
-  useEffect(() => {
-    let cancelled = false;
-    for (const option of STORE_OPTIONS) {
-      QRCode.toDataURL(option.url, {
-        width: QR_SIZE * 2,
-        margin: 1,
-        color: { dark: "#000000", light: "#ffffff" },
-      })
-        .then((dataUrl) => {
-          if (!cancelled) {
-            setQr((current) => ({ ...current, [option.platform]: dataUrl }));
-          }
-        })
-        .catch(() => undefined);
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const qr = useMemo(
+    () =>
+      Object.fromEntries(
+        STORE_OPTIONS.map((option) => [
+          option.platform,
+          qrSvgDataUrl(option.url, {
+            width: QR_SIZE * 2,
+            margin: 1,
+            dark: "#000000",
+            light: "#ffffff",
+          }),
+        ]),
+      ) as Record<StorePlatform, string>,
+    [],
+  );
 
   const active = STORE_OPTIONS.find((option) => option.platform === platform)!;
 
@@ -100,11 +91,7 @@ export function GetTheApp() {
         })}
       </div>
       <div className="get-app__qr">
-        {qr[platform] ? (
-          <img src={qr[platform]!} alt={t(active.altKey)} draggable={false} />
-        ) : (
-          <span className="get-app__qr-placeholder" />
-        )}
+        <img src={qr[platform]} alt={t(active.altKey)} draggable={false} />
       </div>
     </div>
   );

@@ -67,14 +67,8 @@
   box-shadow: 0 0 0 1px var(--border-weak);
 }
 
-.get-app__qr img,
-.get-app__qr-placeholder {
+.get-app__qr img {
   display: block;
   width: 152px;
   height: 152px;
-}
-
-.get-app__qr-placeholder {
-  border-radius: var(--radius-md);
-  background: #f2f2f2;
 }

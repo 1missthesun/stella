@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import type { ChatContext } from "@/shared/types/electron";
@@ -21,11 +21,17 @@ import { useGeometry } from "../../replace/shell/workspace-stage/viewer-geometry
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Composer } from "../../chat/Composer";
 import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../kit";
+import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../glass";
 import { phoneBottomBarBase, setPhoneViewerChromeHidden, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
+import { SharedLinksPanel, useViewId, ViewLinkPanel } from "../display/canvas-tab/CanvasShareBar";
+import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
+import { undoTarget, type ViewVersion } from "@stella/views/history";
+import { restoreViewVersion, useViewHistory, versionAuthor, versionTime } from "../../views/ViewHistory";
+import { isViewFile } from "../../views/ViewTabContent";
 import { deferStripThumbnails, pngAspect, useDriveStripThumbnail, useStripThumbnail } from "./strip-thumbnails";
 
 type DragEvent = { phase: string; dx: number; dy: number; x: number; y: number };
@@ -34,12 +40,17 @@ export type PhoneViewerPlacedBody = { item: DisplayTab; surface: ViewerSurface; 
 
 const IMMEDIATE_KINDS: ReadonlySet<DisplayTab["kind"]> = new Set(["image", "video", "audio"]);
 
-// Above the phone's tab pages (40), top bar (41) and view screen (42/43), and below the persistent
-// bottom tab bar (48), dialogs (50) and drawer veil (60) so the app's bottom shell stays visible.
+// Above the phone's tab pages (40) and top bar (41), and below the persistent bottom tab bar (48),
+// dialogs (50) and drawer veil (60) so the app's bottom shell stays visible.
 const VIEWER_RAISE = 44;
 const CHROME_RAISE = 46;
-const SHEET_OPEN = { dur: 0.32, bounce: 0 };
-const SHEET_CLOSE = { dur: 0.24, bounce: 0 };
+/** The viewer appears and goes in the frame it's asked to, with no slide; only a pull let go short of dismissing springs back. */
+const INSTANT = { dur: 0 };
+const SNAP_BACK = { dur: 0.28, bounce: 0 };
+/** Mounting by a tap would fade in on Rune's default presence; the viewer and its chrome show whole instead. */
+const NO_PRESENCE = { opacity: 1 };
+/** How long after an item opens everything the viewer mounts lands at once (Rune fades each new element in on its own). */
+const OPEN_LANDS_MS = 150;
 const DISMISS_PULL = 76;
 const BAR_CONTROL_H = 44;
 const COMPOSER_PILL_H = 56;
@@ -320,6 +331,7 @@ function GlassCircleButton({
   iconSize = 19,
   strokeWidth = 2,
   active = false,
+  disabled = false,
   onPress,
 }: {
   id: string;
@@ -328,11 +340,12 @@ function GlassCircleButton({
   iconSize?: number;
   strokeWidth?: number;
   active?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 }) {
   return (
     <AdaptiveGlass>
-      <GlassCircleButtonInner id={id} label={label} icon={icon} iconSize={iconSize} strokeWidth={strokeWidth} active={active} onPress={onPress} />
+      <GlassCircleButtonInner id={id} label={label} icon={icon} iconSize={iconSize} strokeWidth={strokeWidth} active={active} disabled={disabled} onPress={onPress} />
     </AdaptiveGlass>
   );
 }
@@ -344,6 +357,7 @@ function GlassCircleButtonInner({
   iconSize,
   strokeWidth,
   active,
+  disabled,
   onPress,
 }: {
   id: string;
@@ -352,12 +366,13 @@ function GlassCircleButtonInner({
   iconSize: number;
   strokeWidth: number;
   active: boolean;
+  disabled: boolean;
   onPress: () => void;
 }) {
   const t = useTokens();
   const m = viewerGlass(t);
   const backdrop = useGlassBackdrop();
-  const color = active ? t.c.primary : t.c.textStrong;
+  const color = active ? t.c.primary : disabled ? alpha(t.c.textStrong, 0.32) : t.c.textStrong;
   const r = BAR_CONTROL_H / 2;
   return (
     <box
@@ -365,7 +380,8 @@ function GlassCircleButtonInner({
       role="button"
       label={label}
       checked={active}
-      focusable
+      disabled={disabled}
+      focusable={!disabled}
       w={BAR_CONTROL_H}
       h={BAR_CONTROL_H}
       radius={r}
@@ -375,8 +391,8 @@ function GlassCircleButtonInner({
       fill={m.fill ?? "transparent"}
       border={m.border}
       onBackdrop={backdrop}
-      pressScale={0.92}
-      onPress={onPress}
+      pressScale={disabled ? undefined : 0.92}
+      onPress={disabled ? undefined : onPress}
     >
       <GlassSheen radius={r} />
       <Icon icon={strokeWidth ? withStroke(icon, strokeWidth) : icon} size={iconSize} color={color} />
@@ -498,7 +514,13 @@ function FloatingThumbBar({
   }, [menuOpen]);
 
   const canSave = Boolean(filePath && window.electronAPI?.system?.saveFileAs);
-  const canShare = Boolean(drivePath || filePath);
+  const shareService = useCanvasShare();
+  // A Stella View shares as a view (a live link with its own visibility), not as its source file.
+  const viewFile = item.payload?.kind === "canvas-html" && !item.payload.driveBacked && isViewFile(item.payload.filePath) ? item.payload.filePath : null;
+  const canShare = !viewFile && Boolean(drivePath || filePath);
+  // Share and Shared links live here, in the pill's menu, rather than floating over the page.
+  const viewShare = Boolean(shareService && viewFile);
+  const sharedLinks = Boolean(shareService && item.kind === "canvas");
   const canOpenBrowser = item.payload?.kind === "url" || (Boolean(drivePath) && item.kind === "canvas");
   const remove = actions?.remove;
 
@@ -588,7 +610,7 @@ function FloatingThumbBar({
             : null,
         })()),
       );
-      sections.push([{ label: translateNow("contextMenu.copyPublicLink"), run: share }]);
+      if (canShare) sections.push([{ label: translateNow("contextMenu.copyPublicLink"), run: share }]);
     }
     sections.push([{ label: t("contextMenu.closeViewer"), run: onClose }]);
     return sections;
@@ -598,12 +620,13 @@ function FloatingThumbBar({
   });
 
   const menuW = Math.min(286, Math.max(220, viewportWidth - 40));
+  const pageW = Math.min(340, Math.max(menuW, viewportWidth - 24));
   const menuGone = useDelayedHidden(menuOpen, 150);
 
   return (
     <>
       <row id="phone-viewer-thumb-bar" w="full" px={8} mb={8} gap={8} h={BAR_CONTROL_H} align="center">
-        <GlassCircleButton id="phone-viewer-back" label="Back" icon={Icons.stella.ChevronLeft} iconSize={20} strokeWidth={2.1} onPress={onClose} />
+        <GlassCircleButton id="phone-viewer-close" label="Close" icon={Icons.stella.X} iconSize={18} strokeWidth={2.1} onPress={onClose} />
 
         <AdaptiveGlass>
           <FilenameMenuTrigger
@@ -617,17 +640,17 @@ function FloatingThumbBar({
           />
         </AdaptiveGlass>
 
-        {hasSiblings ? (
-          <GlassCircleButton
-            id="phone-viewer-strip-toggle"
-            label={stripOpen ? "Hide files" : "Show files"}
-            icon={CarouselIcon}
-            iconSize={19}
-            strokeWidth={0}
-            active={stripOpen}
-            onPress={onToggleStrip}
-          />
-        ) : null}
+        {/* Always there, so files and views keep one three-piece row; with nothing else to page to it rests dimmed. */}
+        <GlassCircleButton
+          id="phone-viewer-strip-toggle"
+          label={stripOpen ? "Hide files" : "Show files"}
+          icon={CarouselIcon}
+          iconSize={19}
+          strokeWidth={0}
+          active={stripOpen}
+          disabled={!hasSiblings}
+          onPress={onToggleStrip}
+        />
       </row>
 
       {!menuGone ? (
@@ -635,7 +658,11 @@ function FloatingThumbBar({
           <FilenameOptionsMenu
             open={menuOpen}
             width={menuW}
+            pageWidth={pageW}
             onDismiss={closeMenu}
+            viewFile={viewFile}
+            viewShare={viewShare}
+            sharedLinks={sharedLinks}
             attachment={attachment}
             onAttach={handleAttach}
             canShare={canShare}
@@ -731,10 +758,16 @@ function FilenameMenuTrigger({
 }
 
 /** Liquid Glass options popover anchored cleanly above the center filename pill (fixed final layout, pure GPU transform, zero pill absorption or text jitter). */
+type MenuPage = "menu" | "share" | "links" | "history";
+
 function FilenameOptionsMenu({
   open,
   width,
+  pageWidth,
   onDismiss,
+  viewFile,
+  viewShare,
+  sharedLinks,
   attachment,
   onAttach,
   canShare,
@@ -755,7 +788,11 @@ function FilenameOptionsMenu({
 }: {
   open: boolean;
   width: number;
+  pageWidth: number;
   onDismiss: () => void;
+  viewFile: string | null;
+  viewShare: boolean;
+  sharedLinks: boolean;
   attachment: { added: boolean; toggle: () => void } | null;
   onAttach: () => void;
   canShare: boolean;
@@ -775,7 +812,16 @@ function FilenameOptionsMenu({
   onDelete: () => void;
 }) {
   const t = useTokens();
+  const tr = useT();
   const g = menuGlass(t);
+  const [page, setPage] = useState<MenuPage>("menu");
+  useEffect(() => {
+    if (!open) setPage("menu");
+  }, [open]);
+  const history = useViewHistory(viewFile ?? "");
+  const undo = viewFile && !history.preview ? undoTarget(history.versions) : null;
+  const hasHistory = Boolean(viewFile) && history.versions.length > 1;
+  const sub = page !== "menu";
   return (
     <col
       id="phone-viewer-options-menu"
@@ -784,7 +830,7 @@ function FilenameOptionsMenu({
       raise={layer.menu}
       modal={open ? { clickOutside: true } : undefined}
       onDismiss={open ? onDismiss : undefined}
-      w={width}
+      w={sub ? pageWidth : width}
       pad={7}
       radius={MENU_GLASS_RADIUS}
       border={g.border}
@@ -800,6 +846,20 @@ function FilenameOptionsMenu({
       enter={{ scale: 0.94, y: 8, opacity: 0, dur: 0.18, bounce: 0 }}
       inert={!open}
     >
+      {page === "share" && viewFile ? (
+        <MenuSubPage title={tr("shell.display.canvasShare.share")} onBack={() => setPage("menu")}>
+          <ViewSharePage filePath={viewFile} />
+        </MenuSubPage>
+      ) : page === "links" ? (
+        <MenuSubPage title={tr("shell.display.canvasShare.sharedLinks")} onBack={() => setPage("menu")}>
+          <SharedLinksPanel />
+        </MenuSubPage>
+      ) : page === "history" && viewFile ? (
+        <MenuSubPage title={tr("shell.display.viewHistory.title")} onBack={() => setPage("menu")}>
+          <ViewVersionsPage filePath={viewFile} versions={history.versions} preview={history.preview} onPicked={onDismiss} />
+        </MenuSubPage>
+      ) : (
+      <>
       {attachment ? (
         <OptionsMenuRow
           id="phone-viewer-menu-attach"
@@ -809,9 +869,24 @@ function FilenameOptionsMenu({
           onPress={onAttach}
         />
       ) : null}
+      {viewFile ? <AppsMenuRow filePath={viewFile} onDone={onDismiss} /> : null}
+      {viewShare ? <OptionsMenuRow id="phone-viewer-menu-share" icon={Icons.stella.Share} label={tr("shell.display.canvasShare.share")} onPress={() => setPage("share")} /> : null}
+      {sharedLinks ? <OptionsMenuRow id="phone-viewer-menu-shared-links" icon={Icons.stella.Link} label={tr("shell.display.canvasShare.sharedLinks")} onPress={() => setPage("links")} /> : null}
+      {undo && viewFile ? (
+        <OptionsMenuRow
+          id="phone-viewer-menu-undo"
+          icon={Icons.stella.RotateCcw}
+          label={tr("shell.display.viewHistory.undo")}
+          onPress={() => {
+            onDismiss();
+            void restoreViewVersion(tr, viewFile, undo);
+          }}
+        />
+      ) : null}
+      {hasHistory ? <OptionsMenuRow id="phone-viewer-menu-history" icon={Icons.stella.History} label={tr("shell.display.viewHistory.title")} onPress={() => setPage("history")} /> : null}
       {canShare ? (
         <OptionsMenuRow
-          id="phone-viewer-menu-share"
+          id="phone-viewer-menu-share-link"
           icon={sharing ? Icons.stella.LoaderCircle : Icons.stella.Share}
           label="Share link"
           disabled={sharing}
@@ -844,11 +919,115 @@ function FilenameOptionsMenu({
           />
         </>
       ) : null}
+      </>
+      )}
     </col>
   );
 }
 
-/** Anchored full-width Liquid Glass prompt bar inside the full-bleed viewer, backed by the live chat runtime. */
+/** A page inside the pill's menu (Share, Shared links, History): a back row over its content. */
+function MenuSubPage({ title, onBack, children }: { title: string; onBack: () => void; children: ReactNode }) {
+  const t = useTokens();
+  const tr = useT();
+  return (
+    <col w="full" gap={4}>
+      <row
+        id="phone-viewer-menu-back"
+        role="button"
+        label={tr("common.back")}
+        focusable
+        w="full"
+        minH={40}
+        px={8}
+        gap={6}
+        align="center"
+        radius={MENU_GLASS_RADIUS - 7}
+        pressFill={mixOklch(t.c.foreground, t.dark ? 11 : 7, "transparent")}
+        onPress={onBack}
+      >
+        <Icon icon={withStroke(Icons.stella.ChevronLeft, 2)} size={17} color={t.c.textWeak} />
+        <text {...look(15, 600, { em: -0.015 })} color={t.c.textStrong} grow={1} minW={0} nowrap truncate>
+          {title}
+        </text>
+      </row>
+      <col w="full" px={10} pb={8}>
+        {children}
+      </col>
+    </col>
+  );
+}
+
+/** Add to Apps / Remove from Apps, as the Apps page's hold menu does, once the account's index lists the view. */
+function AppsMenuRow({ filePath, onDone }: { filePath: string; onDone: () => void }) {
+  const tr = useT();
+  const view = useIndexedView(useViewId(filePath));
+  if (!view) return null;
+  const app = viewKindOf(view) === "app";
+  return (
+    <OptionsMenuRow
+      id="phone-viewer-menu-apps"
+      icon={Icons.stella.AppWindowMac}
+      label={tr(app ? "app.apps.removeView" : "app.apps.addToApps")}
+      onPress={() => {
+        onDone();
+        void setViewKind(view, app ? "view" : "app");
+      }}
+    />
+  );
+}
+
+function ViewSharePage({ filePath }: { filePath: string }) {
+  return <ViewLinkPanel viewId={useViewId(filePath)} />;
+}
+
+/** The view's versions, newest first; choosing an older one previews it over the view (its bar offers Restore). */
+function ViewVersionsPage({ filePath, versions, preview, onPicked }: { filePath: string; versions: readonly ViewVersion[]; preview: ViewVersion | null; onPicked: () => void }) {
+  const t = useTokens();
+  const tr = useT();
+  const latest = versions.at(-1);
+  if (!latest) return null;
+  const shown = preview ?? latest;
+  return (
+    <col role="list" w="full" gap={2} maxH={320} scrollY>
+      {[...versions].reverse().map((version) => (
+        <row
+          key={version.id}
+          id={`phone-viewer-version-${version.id}`}
+          role="menuitem"
+          focusable
+          w="full"
+          minH={44}
+          px={4}
+          gap={10}
+          align="center"
+          radius={10}
+          pressFill={mixOklch(t.c.foreground, t.dark ? 11 : 7, "transparent")}
+          onPress={() => {
+            globalThis.stella.views?.setPreview?.(filePath, version.id === latest.id ? null : version.id);
+            onPicked();
+          }}
+        >
+          <col grow={1} minW={0} gap={1}>
+            <text {...look(14.5, 500, { em: -0.015 })} color={t.c.textStrong} nowrap truncate>
+              {versionAuthor(tr, version)}
+            </text>
+            <text {...look(12.5, 400)} color={t.c.textWeak} nowrap truncate>
+              {version.id === latest.id ? tr("shell.display.viewHistory.current") : versionTime(version.createdAt)}
+            </text>
+          </col>
+          {version.id === shown.id ? <Icon icon={withStroke(Icons.stella.Check, 2)} size={16} color={t.c.primary} /> : null}
+        </row>
+      ))}
+    </col>
+  );
+}
+
+/**
+ * The chat's composer as it stands over the full-bleed viewer: the same runtime, message, place,
+ * size and words as the chat's (so opening a file or view leaves one composer where it was, the
+ * page appearing under it). The chat's own sits under the opaque viewer, its native text field
+ * hidden by the engine (it is covered), so only this one shows.
+ */
 const ViewerComposer = memo(function ViewerComposer({ onSent, inputHidden = false }: { onSent: () => void; inputHidden?: boolean }) {
   const chat = useChatRuntime();
   const { state } = useUiState();
@@ -861,7 +1040,6 @@ const ViewerComposer = memo(function ViewerComposer({ onSent, inputHidden = fals
     <AdaptiveGlass>
       <Composer
         variant="viewer"
-        placeholderOverride="Ask Stella about this…"
         inputHidden={inputHidden}
         message={message}
         setMessage={chat.composer.setMessage}
@@ -893,11 +1071,12 @@ function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: View
 }
 
 /**
- * Full-bleed edge-to-edge Mobile Rune file viewer (V2 thumb-zone layout):
+ * Full-bleed edge-to-edge Mobile Rune viewer for every file and Stella View (V4 thumb-zone layout),
+ * there the frame it is opened and gone the frame it is closed:
  * - Top of viewport is completely empty (zero floating pills over the content; scroll inset clears only the status bar).
  * - Bottom floating Liquid Glass stack:
  *   1. On-demand horizontal Liquid Glass filmstrip (0 px by default, revealed cleanly above the thumb row)
- *   2. Single symmetric 3-element row: circular Back chevron (`‹`) · flexing filename pill (opens Liquid Glass options menu) · circular carousel/filmstrip toggle
+ *   2. Single symmetric 3-element row: circular Back chevron (`‹`) · flexing filename pill (its chevron opens the options menu: Attach, Share, Shared links, Undo, History, Download…) · circular filmstrip toggle (dimmed with nothing to page to)
  *   3. Full-width, full-height Liquid Glass prompt composer anchored at the bottom.
  */
 export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: DisplayTab | null; bodies: PhoneViewerPlacedBody[]; onContextMenu: (id: string, at: { x: number; y: number }) => void }) {
@@ -906,15 +1085,28 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const safeTop = usePhoneSafeTop();
   const safeBottom = usePhoneSafeBottom();
   const open = Boolean(item);
-  const last = useRef<DisplayTab | null>(item);
-  if (item) last.current = item;
-  const gone = useDelayedHidden(open, 280);
-  const shown = item ?? (gone ? null : last.current);
+  // Opened, the viewer is there in the next frame, over the chat whose composer it keeps in place;
+  // closed, it's gone in the next (no sheet sliding in or out, from below or the side).
+  const shown = item;
   const [pull, setPull] = useState<number | null>(null);
+  const [settling, setSettling] = useState(false);
   const [stripOpen, setStripOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  // The item just opened (or swapped) mounts whole, bar and composer included; after that the
+  // menu, filmstrip and immersive fade keep their motion.
+  const [landedId, setLandedId] = useState<string | null>(null);
+  const shownId = shown?.id ?? null;
+  const justOpened = shownId !== null && landedId !== shownId;
+  useEffect(() => {
+    if (!shownId) {
+      setLandedId(null);
+      return;
+    }
+    const timer = setTimeout(() => setLandedId(shownId), OPEN_LANDS_MS);
+    return () => clearTimeout(timer);
+  }, [shownId]);
 
   const isVisualMedia = shown?.kind === "image" || shown?.kind === "video";
   const immersive = Boolean(open && isVisualMedia && chromeHidden);
@@ -960,7 +1152,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
     setChromeHidden((v) => !v);
   }, []);
 
-  const placed = shown && !item ? bodies.map((body) => (body.item.id === shown.id ? { ...body, active: true } : body)) : bodies;
+  const placed = bodies;
   // Lock the composer to the exact same resting Y (and keyboard lift) as Chat above the persistent bottom tab bar.
   const barBase = phoneBottomBarBase(safeBottom);
   const composerBottom = barBase + 10;
@@ -984,7 +1176,11 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
     }
     if (d.phase === "end" || d.phase === "cancel") {
       setPull(null);
-      if (d.dy > DISMISS_PULL) fileViewer.close();
+      if (d.dy > DISMISS_PULL) {
+        fileViewer.close();
+        return;
+      }
+      setSettling(true);
       return;
     }
     setPull(d.dy > 0 ? d.dy : d.dy * 0.14);
@@ -1001,7 +1197,11 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   }, []);
 
   const dragging = pull !== null;
-  const away = geo.viewportHeight + 24;
+  useEffect(() => {
+    if (!settling) return;
+    const timer = setTimeout(() => setSettling(false), (SNAP_BACK.dur + 0.05) * 1000);
+    return () => clearTimeout(timer);
+  }, [settling]);
   const corner = dragging && pull > 2 ? Math.min(34, pull * 0.45) : 0;
   const flashStatus = useCallback((msg: string) => setStatus(msg), []);
 
@@ -1012,16 +1212,17 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
       label={shown?.title}
       fixed
       inset={0}
-      y={open ? (pull ?? 0) : away}
-      enter={{ y: away }}
-      motion={dragging ? undefined : open ? SHEET_OPEN : SHEET_CLOSE}
-      instant={dragging}
+      y={pull ?? 0}
+      motion={dragging ? undefined : settling ? SNAP_BACK : INSTANT}
+      instant={dragging || justOpened}
+      enter={NO_PRESENCE}
+      exit={NO_PRESENCE}
       raise={VIEWER_RAISE}
       fill={t.c.background}
       radius={corner}
       clip={corner}
       shadows={dragging ? [{ y: -4, blur: 28, color: alpha("#000000", 0.24) }] : undefined}
-      hidden={gone}
+      hidden={!open}
       inert={!open}
       onPress={NOTHING}
       onContextMenu={shown ? (at) => onContextMenu(shown.id, at) : undefined}
@@ -1067,6 +1268,8 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
           pb={composerBottom}
           keyboard={{ lift: barBase }}
           raise={CHROME_RAISE}
+          enter={NO_PRESENCE}
+          exit={NO_PRESENCE}
           opacity={immersive ? 0 : 1}
           y={immersive ? 18 : 0}
           motion={{ dur: 0.22, bounce: 0 }}

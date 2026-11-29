@@ -41,10 +41,10 @@ export function versionTime(ms: number): string {
   return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
 }
 
-const who = (t: T, version: ViewVersion): string =>
+export const versionAuthor = (t: T, version: ViewVersion): string =>
   version.by.kind === "restore" ? t("shell.display.viewHistory.you") : version.by.kind === "task" ? (version.by.title ?? t("shell.display.viewHistory.task")) : t("shell.display.viewHistory.stella");
 
-async function restore(t: T, filePath: string, version: ViewVersion) {
+export async function restoreViewVersion(t: T, filePath: string, version: ViewVersion) {
   const views = globalThis.stella.views;
   const result = await views?.restore?.(filePath, version.id);
   const time = versionTime(version.createdAt);
@@ -84,7 +84,7 @@ export function ViewHistoryButton({ filePath, scope, size = 26 }: { filePath: st
           <col gap={2} minW={0}>
             <row gap={8} align="center" minW={0}>
               <text {...WHO} color={tk.c.textStrong} shrink truncate>
-                {who(t, version)}
+                {versionAuthor(t, version)}
               </text>
               <text {...META} color={tk.c.textWeak} shrink={false} nowrap>
                 {version.id === latest.id ? t("shell.display.viewHistory.current") : versionTime(version.createdAt)}
@@ -108,7 +108,7 @@ export function ViewUndoButton({ filePath, scope, compact = false }: { filePath:
   const { versions, preview } = useViewHistory(filePath);
   const target = preview ? null : undoTarget(versions);
   if (!target) return null;
-  const onPress = () => void restore(t, filePath, target);
+  const onPress = () => void restoreViewVersion(t, filePath, target);
   return compact ? (
     <IconButton id={`${scope}-undo`} icon={Icons.stella.RotateCcw} label={t("shell.display.viewHistory.undo")} size={26} onPress={onPress} />
   ) : (
@@ -139,7 +139,7 @@ export function ViewPreviewBar({ filePath, title, version, snapshot, scope }: { 
       <Icon icon={Icons.stella.History} size={14} color={tk.c.textWeak} />
       <row grow={1} minW={0} gap={6} align="center">
         <text {...BAR} color={tk.c.textStrong} shrink truncate>
-          {who(t, version)}
+          {versionAuthor(t, version)}
         </text>
         <text {...BAR_META} color={tk.c.textWeak} shrink={false} nowrap>
           {time}
@@ -153,7 +153,7 @@ export function ViewPreviewBar({ filePath, title, version, snapshot, scope }: { 
           {t("shell.display.viewHistory.ask")}
         </Button>
       ) : (
-        <Button id={`${scope}-preview-restore`} variant="primary" onPress={() => void restore(t, filePath, version)}>
+        <Button id={`${scope}-preview-restore`} variant="primary" onPress={() => void restoreViewVersion(t, filePath, version)}>
           {t("shell.display.viewHistory.restore")}
         </Button>
       )}

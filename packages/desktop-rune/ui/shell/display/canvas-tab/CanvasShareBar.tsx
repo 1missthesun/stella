@@ -335,7 +335,7 @@ function LinkDetails({
   );
 }
 
-function SharedLinksPanel() {
+export function SharedLinksPanel() {
   const t = useT();
   const tk = useTokens();
   const l = shareLook(tk);
@@ -478,7 +478,7 @@ export function useViewId(filePath: string): string | null {
   return viewId;
 }
 
-function ViewLinkPanel({ viewId }: { viewId: string | null }) {
+export function ViewLinkPanel({ viewId }: { viewId: string | null }) {
   const t = useT();
   const tk = useTokens();
   const share = useCanvasShare();

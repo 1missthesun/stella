@@ -9,7 +9,7 @@ import { elementPortal } from "../../../desktop-rune/host/reconciler";
 import { usePhoneInsets, type PhoneInsets } from "./insets";
 import { PHONE_TABS, phoneNav, usePhoneNav, type PhoneDrawer, type PhoneTab } from "./nav";
 import { glyph, tabIcon } from "./icons";
-import { PhoneViewScreen, phoneViewScreen } from "./ViewScreen";
+import { useDropUnaskedViews } from "./unasked-views";
 import { GlassCircle, BRAND_TOP, BRAND_ROW, TEXT, useRn } from "./rn";
 import { StatusPill } from "./StatusPill";
 import { DRAWER_RADIUS, DRAWER_SCALE, drawerTravel, held, PAGE_RADIUS, pageBlurTracks, pageTracks, PANEL_DIM, panelBlurTracks, revealTracks, sideOf, signOf, setStageBackground, blurMaterial, stageFollow, useDrawerHost, useStage, useWindowSize, veilTrack, type Stage, type StageTracks } from "./stage";
@@ -26,8 +26,8 @@ import { FilesTopBarAccessory } from "./pages/files/top-bar";
 // build swaps `ui/shell/ShellTopBarFull` for this), laid out as packages/mobile's main layout:
 // round glass buttons at the top (account at the start, chat settings at the end) around Stella's
 // status pill or the tab's title, the icon-only bottom bar (Chat, Schedule, Apps, Files), the tab
-// pages, the two drawers that wait behind the page (DrawerStage; PhoneRoot moves the page aside),
-// and the full-screen page an opened Stella View shows in (ViewScreen.tsx).
+// pages and the two drawers that wait behind the page (DrawerStage; PhoneRoot moves the page aside).
+// Files and Stella Views open in the shared full-bleed viewer (desktop-rune PhoneFullscreenViewer).
 
 export { PHONE_TOPBAR_H } from "../../../desktop-rune/ui/shell/metrics";
 import { PHONE_TOPBAR_H } from "../../../desktop-rune/ui/shell/metrics";
@@ -39,7 +39,7 @@ const BAR_FADE = 10;
 const PILL_W = 62;
 const PILL_H = 38;
 const SHEET_RAISE = 40;
-/** Above tab pages (40), top bar (41), view screen (42/43) and full-bleed file viewer (44/45/46), below dialogs (50) and drawer veil (60). */
+/** Above tab pages (40), top bar (41) and the full-bleed viewer of files and views (44/45/46), below dialogs (50) and drawer veil (60). */
 const BOTTOM_BAR_RAISE = 48;
 const TAPER_TAIL = 24;
 /** The floating chevron that a drawer's button becomes: over the page's veil (PhoneRoot) and its chrome. */
@@ -51,8 +51,6 @@ export const barPad = phoneBottomBarPad;
 export const barBase = (i: PhoneInsets) => phoneBottomBarBase(i.bottom);
 /** useTabBottomInset: a tab page's free space at its bottom (the bar and 10 pt over it). */
 export const tabBottomInset = (i: PhoneInsets) => barBase(i) + 10;
-
-const ViewBackButton = ({ id, label, onPress }: { id: string; label: string; onPress: () => void }) => <GlassCircle id={id} icon={glyph("chevron-left")} label={label} onPress={onPress} iconSize={20} />;
 
 const TITLE_KEYS: Record<Exclude<PhoneTab, "chat">, string> = { schedule: "mobile.activityHub.tabs.schedule", apps: "mobile.nav.apps", files: "mobile.activityHub.tabs.files" };
 
@@ -124,10 +122,14 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
   const pill = alpha(t.c.textStrong, t.dark ? 0.12 : 0.07);
   const labels: Record<PhoneTab, string> = { chat: tr("mobile.nav.chat"), schedule: tr("mobile.activityHub.tabs.schedule"), apps: tr("mobile.nav.apps"), files: tr("mobile.activityHub.tabs.files") };
   // The React Native app's bar: flush with the bottom edge over the app's own background,
-  // which fades in over its top 10 points; no glass.
+  // which fades in over its top 10 points; no glass. The dock rides the drawer's stage on every
+  // frame like the top bar, so it takes no spring of its own (a `motion` here springs the stage's
+  // transform too, and the bar trailed the page as a drawer shut). Only the full-bleed viewer's
+  // immersive mode eases, on the fill inside, with the tabs landing at once.
   return (
-    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} pb={pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} opacity={chromeHidden ? 0 : 1} motion={{ dur: 0.22, bounce: 0 }} keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0 || chromeHidden} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }}>
-      <row id="phone-bottom-bar" role="tablist" w="full" maxW={BAR_MAX_W} selfAlign="center" h={BAR_ROW} px={34} align="center" justify="center">
+    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} motion={INSTANT} keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0 || chromeHidden}>
+      <col id="phone-bottom-bar-fill" w="full" h="full" pb={pad} opacity={chromeHidden ? 0 : 1} motion={IMMERSIVE_FADE} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }}>
+      <row id="phone-bottom-bar" role="tablist" w="full" maxW={BAR_MAX_W} selfAlign="center" h={BAR_ROW} px={34} align="center" justify="center" instant>
         {PHONE_TABS.map((id) => {
           const on = id === tab;
           return (
@@ -142,10 +144,8 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
                 h={PILL_H}
                 center
                 onPress={() => {
-                  const viewerOpen = Boolean(fileViewer.getSnapshot().fileId) || phoneViewScreen.isOpen();
-                  if (viewerOpen) {
+                  if (fileViewer.getSnapshot().fileId) {
                     fileViewer.close();
-                    phoneViewScreen.close();
                     if (!on) phoneNav.selectTab(id);
                     return;
                   }
@@ -161,9 +161,12 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
           );
         })}
       </row>
+      </col>
     </col>
   );
 }
+
+const IMMERSIVE_FADE = { dur: 0.22, bounce: 0 };
 
 /** The tab pages over the chat, each kept once visited (as the desktop's sidebar sections are), laid
  * out as packages/mobile's MainDetailSurface: under the top bar, 24 pt from the sides. */
@@ -399,6 +402,7 @@ export const ShellTopBarFull = memo(function PhoneChrome(_props: { onSignIn?: ()
   const host = useDrawerHost();
   const st = useStage();
   const bg = useTokens().c.background;
+  useDropUnaskedViews();
   useEffect(() => setStageBackground(bg), [bg]);
   // A tab page is opaque over the chat: the chat isn't drawn under it.
   useLayoutEffect(() => setChatCovered(tab !== "chat"), [tab]);
@@ -415,7 +419,6 @@ export const ShellTopBarFull = memo(function PhoneChrome(_props: { onSignIn?: ()
       <TopBar width={size.w} insets={insets} tab={tab} shown={shown} st={st} />
       <BottomBar insets={insets} tab={tab} st={st} />
       <StageVeil st={st} />
-      <PhoneViewScreen width={size.w} insets={insets} raise={SHEET_RAISE + 2} BackButton={ViewBackButton} />
       {host ? elementPortal(<Drawers insets={insets} />, host, "phone-drawers") : null}
     </>
   );

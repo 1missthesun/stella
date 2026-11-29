@@ -15,6 +15,7 @@ import { ViewHistoryButton, ViewPreviewBar, ViewUndoButton, useViewHistory } fro
 import { ViewShareBar, ViewShareButton } from "../shell/display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
 import { ViewRoot } from "./ViewRenderer";
+import { onPhone, useViewerInsets } from "../shell/phone";
 
 const PROBLEM = look(fontSize.sm, 400, { lh: 1.5, em: 0, family: font.mono });
 const CARD_TITLE = look(fontSize.sm, 500);
@@ -70,6 +71,11 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
   const dispatch = useCallback((handler: number, value?: unknown) => views?.dispatch(target, handler, value), [views, target]);
   const onSize = useCallback((w: number, h: number) => views?.viewport(target, Math.round(w), Math.round(h)), [views, target]);
   const canShare = useCanvasShare() !== null;
+  // The phone's full-bleed viewer holds Share, Shared links, Undo and History in its title pill's
+  // menu, so the view gets no actions row of its own there, and keeps clear of the status bar and
+  // the viewer's bottom chrome.
+  const phone = onPhone();
+  const insets = useViewerInsets();
   const scope = useMemo(() => `view-${card ? "card-" : ""}${filePath.replace(/[^\w-]/gu, "_").slice(-60)}`, [filePath, card]);
 
   if (!views) return card ? null : <PreviewProblem error={t("shell.display.preview.unavailable")} />;
@@ -93,9 +99,9 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
         {body}
       </col>
     ) : (
-      <col grow={1} minH={0} w="full" fill={tk.c.background}>
+      <col grow={1} minH={0} w="full" fill={tk.c.background} pt={insets.top} pb={insets.bottom}>
         {bar ??
-          (versions.length > 1 || canShare ? (
+          (!phone && (versions.length > 1 || canShare) ? (
             <row id={`${scope}-actions`} shrink={false} w="full" align="center" justify="end" gap={4} px={8} pt={6}>
               <ViewUndoButton filePath={filePath} scope={scope} />
               <ViewHistoryButton filePath={filePath} scope={scope} />

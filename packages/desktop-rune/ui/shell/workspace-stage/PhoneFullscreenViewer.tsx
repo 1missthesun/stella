@@ -20,8 +20,9 @@ import { showSibling, useViewerSiblings } from "@/shell/workspace-stage/viewer-s
 import { useGeometry } from "../../replace/shell/workspace-stage/viewer-geometry";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Composer } from "../../chat/Composer";
-import { DropdownMenu, Icon, Icons, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
-import { alpha, derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
+import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../kit";
+import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
+import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../glass";
 import { usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
@@ -39,19 +40,24 @@ const CHROME_RAISE = 90;
 const SHEET_OPEN = { dur: 0.32, bounce: 0 };
 const SHEET_CLOSE = { dur: 0.24, bounce: 0 };
 const DISMISS_PULL = 76;
-const TOP_CONTROL_H = 44;
-const TOP_GAP = 6;
-const ACTION_PILL_H = 38;
+const BAR_CONTROL_H = 44;
 const COMPOSER_PILL_H = 56;
 const STRIP_TILE = 46;
 const NEAR_ITEMS = 18;
 const NOTHING = () => {};
 
-/** Crisp iOS-style gallery/filmstrip glyph for toggling the on-demand thumbnail strip. */
-const FilmstripIcon: IconData = {
-  name: "viewer/filmstrip",
+/** Crisp horizontal carousel / media-filmstrip glyph (center card flanked by peeking sibling frames). */
+const CarouselIcon: IconData = {
+  name: "viewer/carousel",
   view: 24,
-  body: `<g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="7" height="7" rx="2"/><rect x="13.5" y="4.5" width="7" height="7" rx="2"/><rect x="3.5" y="14.5" width="7" height="7" rx="2"/><rect x="13.5" y="14.5" width="7" height="7" rx="2"/></g>`,
+  body: `<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6.75" y="4.5" width="10.5" height="15" rx="2.5"/><path d="M4 7.25a1.5 1.5 0 0 0-1.5 1.5v6.5a1.5 1.5 0 0 0 1.5 1.5"/><path d="M20 7.25a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5"/></g>`,
+};
+
+/** Subtle upward chevron signaling the center filename pill opens a Liquid Glass options menu above it. */
+const ChevronUpIcon: IconData = {
+  name: "viewer/chevron-up",
+  view: 24,
+  body: `<g fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 14.75 5.5-5.5 5.5 5.5"/></g>`,
 };
 
 /** Liquid Glass material tuned for floating viewer pills over photography, PDFs, HTML and code. */
@@ -66,7 +72,6 @@ function viewerGlass(t: Tokens) {
         ...m.fx,
         glass: {
           ...glass,
-          // Keep the luminous optical rim crisp on photos/documents without feeling heavy on pure black.
           rim: k.dark ? 0.52 : 0.88,
           shadow: k.dark ? 0.2 : 0.075,
         },
@@ -253,10 +258,8 @@ function FilmstripTile({ entry, current, fromId, near }: { entry: FileEntry; cur
   );
 }
 
-/** Floating horizontal Liquid Glass filmstrip: 0 px when closed, smoothly revealed above the bottom action row on tap. */
+/** Floating horizontal Liquid Glass filmstrip: 0 px when closed, smoothly revealed above the 3-element row on tap. */
 function FloatingFilmstrip({ item, items, index }: { item: DisplayTab; items: readonly FileEntry[]; index: number }) {
-  const t = useTokens();
-  const m = viewerGlass(t);
   const current = items[index] ?? null;
 
   useLayoutEffect(() => {
@@ -269,12 +272,14 @@ function FloatingFilmstrip({ item, items, index }: { item: DisplayTab; items: re
 
   return (
     <AdaptiveGlass>
-      <FloatingFilmstripShell item={item} items={items} index={index} material={m} />
+      <FloatingFilmstripShell item={item} items={items} index={index} />
     </AdaptiveGlass>
   );
 }
 
-function FloatingFilmstripShell({ item, items, index, material }: { item: DisplayTab; items: readonly FileEntry[]; index: number; material: ReturnType<typeof viewerGlass> }) {
+function FloatingFilmstripShell({ item, items, index }: { item: DisplayTab; items: readonly FileEntry[]; index: number }) {
+  const t = useTokens();
+  const material = viewerGlass(t);
   const backdrop = useGlassBackdrop();
   return (
     <row
@@ -283,9 +288,9 @@ function FloatingFilmstripShell({ item, items, index, material }: { item: Displa
       label="Session files"
       selfAlign="center"
       maxW="100%"
-      mx={12}
+      mx={10}
       mb={8}
-      radius={20}
+      radius={22}
       px={10}
       py={8}
       fx={material.fx}
@@ -296,7 +301,7 @@ function FloatingFilmstripShell({ item, items, index, material }: { item: Displa
       enter={{ opacity: 0, y: 12, scale: 0.96, dur: 0.24, bounce: 0.08 }}
       exit={{ opacity: 0, y: 10, scale: 0.97, dur: 0.16 }}
     >
-      <GlassSheen radius={20} />
+      <GlassSheen radius={22} />
       <row id="phone-viewer-filmstrip-list" role="list" align="center" gap={9} px={3} py={3} minW={0} maxW="100%" clip={12} scrollX>
         {items.map((entry, at) => (
           <FilmstripTile key={entry.id} entry={entry} current={entry.id === item.id} fromId={item.id} near={Math.abs(at - index) <= NEAR_ITEMS} />
@@ -306,205 +311,65 @@ function FloatingFilmstripShell({ item, items, index, material }: { item: Displa
   );
 }
 
-/** A floating Liquid Glass pill or circular button that cuts out of WKWebView cleanly and adapts to the backdrop. */
-function GlassPillButton({
+/** Symmetric 44 pt circular Liquid Glass button used on the left (back ‹) and right (filmstrip carousel). */
+function GlassCircleButton({
   id,
   label,
   icon,
-  text,
+  iconSize = 19,
+  strokeWidth = 2,
   active = false,
-  disabled = false,
-  spin = false,
-  height = ACTION_PILL_H,
-  iconSize = 15.5,
   onPress,
 }: {
   id: string;
   label: string;
   icon: IconData;
-  text?: string;
-  active?: boolean;
-  disabled?: boolean;
-  spin?: boolean;
-  height?: number;
   iconSize?: number;
+  strokeWidth?: number;
+  active?: boolean;
   onPress: () => void;
 }) {
   return (
     <AdaptiveGlass>
-      <GlassPillButtonInner id={id} label={label} icon={icon} text={text} active={active} disabled={disabled} spin={spin} height={height} iconSize={iconSize} onPress={onPress} />
+      <GlassCircleButtonInner id={id} label={label} icon={icon} iconSize={iconSize} strokeWidth={strokeWidth} active={active} onPress={onPress} />
     </AdaptiveGlass>
   );
 }
 
-function GlassPillButtonInner({
+function GlassCircleButtonInner({
   id,
   label,
   icon,
-  text,
-  active,
-  disabled,
-  spin,
-  height,
   iconSize,
+  strokeWidth,
+  active,
   onPress,
 }: {
   id: string;
   label: string;
   icon: IconData;
-  text?: string;
-  active: boolean;
-  disabled: boolean;
-  spin: boolean;
-  height: number;
   iconSize: number;
+  strokeWidth: number;
+  active: boolean;
   onPress: () => void;
 }) {
   const t = useTokens();
   const m = viewerGlass(t);
   const backdrop = useGlassBackdrop();
   const color = active ? t.c.primary : t.c.textStrong;
-  const r = height / 2;
-  const iconOnly = !text;
+  const r = BAR_CONTROL_H / 2;
   return (
-    <row
+    <box
       id={id}
       role="button"
       label={label}
-      focusable={!disabled}
-      disabled={disabled}
-      h={height}
-      w={iconOnly ? height : undefined}
-      px={iconOnly ? 0 : 13}
-      gap={6}
-      align="center"
-      justify="center"
-      shrink={false}
-      radius={r}
-      fx={m.fx}
-      fill={m.fill ?? "transparent"}
-      border={m.border}
-      onBackdrop={backdrop}
-      opacity={disabled ? 0.45 : 1}
-      pressScale={0.93}
-      onPress={disabled ? undefined : onPress}
-    >
-      <GlassSheen radius={r} />
-      <Icon icon={withStroke(icon, 1.85)} size={iconSize} color={color} spin={spin ? 0.85 : undefined} />
-      {text ? (
-        <text {...look(13, 600, { em: -0.015 })} color={color} nowrap>
-          {text}
-        </text>
-      ) : null}
-    </row>
-  );
-}
-
-/** Floating top Liquid Glass header: close circle + title pill (draggable down to dismiss) + optional thumbnails toggle pill. */
-function FloatingTopHeader({
-  item,
-  safeTop,
-  viewportWidth,
-  status,
-  meta,
-  siblingCount,
-  siblingIndex,
-  stripOpen,
-  onToggleStrip,
-  onPull,
-  onClose,
-}: {
-  item: DisplayTab;
-  safeTop: number;
-  viewportWidth: number;
-  status: string | null;
-  meta: string | null;
-  siblingCount: number;
-  siblingIndex: number;
-  stripOpen: boolean;
-  onToggleStrip: () => void;
-  onPull: (d: DragEvent) => void;
-  onClose: () => void;
-}) {
-  const hasSiblings = siblingCount > 1;
-  // Keep title pill nicely proportioned between close circle (left) and gallery toggle (right).
-  const sideReserve = hasSiblings ? 44 + 74 + 32 : 44 + 44 + 32;
-  const titleMaxW = Math.max(120, viewportWidth - sideReserve - 24);
-  return (
-    <row id="phone-viewer-top-bar" absolute={{ left: 12, right: 12, top: safeTop + TOP_GAP }} h={TOP_CONTROL_H} align="center" justify="between" gap={8} raise={CHROME_RAISE}>
-      <GlassPillButton id="phone-viewer-close" label="Close" icon={Icons.stella.X} height={TOP_CONTROL_H} iconSize={18} onPress={onClose} />
-
-      <AdaptiveGlass>
-        <FloatingTitlePill item={item} maxW={titleMaxW} status={status} meta={meta} onPull={onPull} />
-      </AdaptiveGlass>
-
-      {hasSiblings ? (
-        <AdaptiveGlass>
-          <StripTogglePill count={siblingCount} index={siblingIndex} open={stripOpen} onPress={onToggleStrip} />
-        </AdaptiveGlass>
-      ) : (
-        <box w={TOP_CONTROL_H} h={TOP_CONTROL_H} shrink={false} inert />
-      )}
-    </row>
-  );
-}
-
-function FloatingTitlePill({ item, maxW, status, meta, onPull }: { item: DisplayTab; maxW: number; status: string | null; meta: string | null; onPull: (d: DragEvent) => void }) {
-  const t = useTokens();
-  const m = viewerGlass(t);
-  const backdrop = useGlassBackdrop();
-  const subtitle = status ?? meta;
-  return (
-    <row
-      id="phone-viewer-title-pill"
-      h={TOP_CONTROL_H}
-      maxW={maxW}
-      px={15}
-      gap={7}
-      align="center"
-      justify="center"
-      shrink
-      radius={TOP_CONTROL_H / 2}
-      fx={m.fx}
-      fill={m.fill ?? "transparent"}
-      border={m.border}
-      onBackdrop={backdrop}
-      onDrag={onPull}
-    >
-      <GlassSheen radius={TOP_CONTROL_H / 2} />
-      <DisplayTabIcon kind={item.kind} size={14} color={t.c.textWeak} />
-      <text {...look(13.5, 600, { em: -0.015 })} color={t.c.textStrong} nowrap truncate shrink minW={0}>
-        {item.title}
-      </text>
-      {subtitle ? (
-        <text {...look(12, 500)} color={status ? t.c.primary : t.c.textWeak} nowrap shrink={false} enter="fade">
-          {subtitle}
-        </text>
-      ) : null}
-    </row>
-  );
-}
-
-function StripTogglePill({ count, index, open, onPress }: { count: number; index: number; open: boolean; onPress: () => void }) {
-  const t = useTokens();
-  const m = viewerGlass(t);
-  const backdrop = useGlassBackdrop();
-  const fg = open ? t.c.primary : t.c.textStrong;
-  return (
-    <row
-      id="phone-viewer-strip-toggle"
-      role="button"
-      label={open ? "Hide thumbnails" : "Show thumbnails"}
-      checked={open}
+      checked={active}
       focusable
-      h={TOP_CONTROL_H}
-      minW={TOP_CONTROL_H}
-      px={12}
-      gap={5}
-      align="center"
-      justify="center"
+      w={BAR_CONTROL_H}
+      h={BAR_CONTROL_H}
+      radius={r}
+      center
       shrink={false}
-      radius={TOP_CONTROL_H / 2}
       fx={m.fx}
       fill={m.fill ?? "transparent"}
       border={m.border}
@@ -512,16 +377,467 @@ function StripTogglePill({ count, index, open, onPress }: { count: number; index
       pressScale={0.92}
       onPress={onPress}
     >
-      <GlassSheen radius={TOP_CONTROL_H / 2} />
-      <Icon icon={FilmstripIcon} size={15.5} color={fg} />
-      <text {...look(12.5, 600)} features="'tnum' 1" color={fg} nowrap>
-        {`${index + 1}/${count}`}
+      <GlassSheen radius={r} />
+      <Icon icon={strokeWidth ? withStroke(icon, strokeWidth) : icon} size={iconSize} color={color} />
+    </box>
+  );
+}
+
+/** One row inside the Liquid Glass filename options menu. */
+function OptionsMenuRow({
+  id,
+  icon,
+  label,
+  trailing,
+  active = false,
+  destructive = false,
+  disabled = false,
+  spin = false,
+  onPress,
+}: {
+  id: string;
+  icon: IconData;
+  label: string;
+  trailing?: string;
+  active?: boolean;
+  destructive?: boolean;
+  disabled?: boolean;
+  spin?: boolean;
+  onPress: () => void;
+}) {
+  const t = useTokens();
+  const fg = destructive ? mix(t.c.destructive, 82, t.c.textStrong) : active ? t.c.primary : t.c.textStrong;
+  const iconFg = destructive ? fg : active ? t.c.primary : t.c.textWeak;
+  return (
+    <row
+      id={id}
+      role="menuitem"
+      label={label}
+      disabled={disabled}
+      focusable={!disabled}
+      w="full"
+      minH={44}
+      px={14}
+      gap={12}
+      align="center"
+      radius={MENU_GLASS_RADIUS - 7}
+      pressFill={mixOklch(t.c.foreground, t.dark ? 11 : 7, "transparent")}
+      opacity={disabled ? 0.45 : 1}
+      onPress={disabled ? undefined : onPress}
+    >
+      <Icon icon={withStroke(icon, 1.8)} size={17} color={iconFg} spin={spin ? 0.85 : undefined} />
+      <text {...look(15, 500, { em: -0.015 })} color={fg} grow={1} minW={0} nowrap truncate>
+        {label}
       </text>
+      {trailing ? (
+        <text {...look(13, 500)} color={t.c.textWeak} nowrap shrink={false}>
+          {trailing}
+        </text>
+      ) : null}
     </row>
   );
 }
 
-/** Anchored Liquid Glass prompt bar inside the full-bleed viewer, backed by the live chat runtime. */
+function OptionsMenuDivider() {
+  const t = useTokens();
+  return <box w="full" h={1} my={4} px={10} fill={mixOklch(t.c.foreground, t.dark ? 10 : 8, "transparent")} />;
+}
+
+/**
+ * Single 3-element floating Liquid Glass row right above the composer:
+ * - Left: circular Liquid Glass back chevron (`‹`)
+ * - Center: flexing Liquid Glass filename pill (`[icon] filename [detail] ⌃`) that opens a Liquid Glass options menu upwards
+ * - Right: symmetric circular Liquid Glass carousel/filmstrip toggle button (no numeric count)
+ */
+function FloatingThumbBar({
+  item,
+  viewportWidth,
+  status,
+  meta,
+  hasSiblings,
+  stripOpen,
+  menuOpen,
+  onToggleStrip,
+  onSetMenuOpen,
+  onPull,
+  onClose,
+  onStatus,
+}: {
+  item: DisplayTab;
+  viewportWidth: number;
+  status: string | null;
+  meta: string | null;
+  hasSiblings: boolean;
+  stripOpen: boolean;
+  menuOpen: boolean;
+  onToggleStrip: () => void;
+  onSetMenuOpen: (open: boolean) => void;
+  onPull: (d: DragEvent) => void;
+  onClose: () => void;
+  onStatus: (msg: string) => void;
+}) {
+  const t = useT();
+  const { actions } = useViewerItem(item.id);
+  const drivePath = item.payload?.cloudDrivePath ?? null;
+  const path = drivePath ?? payloadPath(item.payload);
+  const filePath = drivePath ? null : localFilePath(item.payload);
+  const attachment = useViewerChatAttachment(item);
+  const [sharing, setSharing] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [armed, setArmed] = useState(false);
+
+  useEffect(() => {
+    setSharing(false);
+    setOpening(false);
+    setArmed(false);
+  }, [item.id]);
+
+  useEffect(() => {
+    if (!menuOpen) setArmed(false);
+  }, [menuOpen]);
+
+  const canSave = Boolean(filePath && window.electronAPI?.system?.saveFileAs);
+  const canShare = Boolean(drivePath || filePath);
+  const canOpenBrowser = item.payload?.kind === "url" || (Boolean(drivePath) && item.kind === "canvas");
+  const remove = actions?.remove;
+
+  const closeMenu = useCallback(() => onSetMenuOpen(false), [onSetMenuOpen]);
+
+  const download = useCallback(async () => {
+    closeMenu();
+    if (!filePath) return;
+    const result = await window.electronAPI?.system?.saveFileAs?.(filePath, fileNameOf(filePath));
+    if (!result || result.canceled) return;
+    onStatus(result.ok ? "Saved" : (result.error ?? "Couldn't save"));
+  }, [closeMenu, filePath, onStatus]);
+
+  const share = useCallback(() => {
+    closeMenu();
+    if (sharing) return;
+    const link = drivePath
+      ? publicDriveLink(drivePath)
+      : filePath
+        ? publicFileLink(filePath, null).catch(async () => publicFileLink(filePath, await readFileBlob(filePath)))
+        : null;
+    if (!link) return;
+    setSharing(true);
+    const copiedLink = copyTextToClipboard(link);
+    void (async () => {
+      try {
+        await link;
+        onStatus((await copiedLink) ? "Link copied" : "Link ready");
+      } catch (err) {
+        onStatus(errorText(err, "Couldn't share"));
+      } finally {
+        setSharing(false);
+      }
+    })();
+  }, [closeMenu, drivePath, filePath, onStatus, sharing]);
+
+  const openInBrowser = useCallback(() => {
+    closeMenu();
+    if (opening) return;
+    if (item.payload?.kind === "url" && path) {
+      openExternalUrl(path);
+      return;
+    }
+    if (!drivePath) return;
+    setOpening(true);
+    void publicDriveLink(drivePath)
+      .then((url) => openExternalUrl(url))
+      .catch((err) => onStatus(errorText(err, "Couldn't open")))
+      .finally(() => setOpening(false));
+  }, [closeMenu, drivePath, item.payload?.kind, onStatus, opening, path]);
+
+  const copyBody = useCallback(async () => {
+    closeMenu();
+    if (!actions?.copy) return;
+    try {
+      await actions.copy();
+      onStatus("Copied");
+    } catch (err) {
+      onStatus(errorText(err, "Couldn't copy"));
+    }
+  }, [actions, closeMenu, onStatus]);
+
+  const copyPath = useCallback(async () => {
+    closeMenu();
+    if (!path) return;
+    if (await copyTextToClipboard(path)) onStatus(item.payload?.kind === "url" ? "Link copied" : "Path copied");
+  }, [closeMenu, item.payload?.kind, onStatus, path]);
+
+  const handleAttach = useCallback(() => {
+    closeMenu();
+    if (!attachment) return;
+    const next = !attachment.added;
+    attachment.toggle();
+    onStatus(next ? "In chat" : "Removed");
+  }, [attachment, closeMenu, onStatus]);
+
+  const buildMenu: MenuBuilder = async () => {
+    const sections: MenuSection[] = [];
+    if (actions?.copy) sections.push([{ label: actions.copyLabel ?? translateNow("contextMenu.copy"), run: copyBody }]);
+    if (item.payload?.kind === "url" && path) {
+      sections.push(linkMenu(path).slice(1));
+    } else if (filePath || drivePath) {
+      sections.push(
+        ...(await fileMenu(drivePath ? driveLinkTarget(drivePath) : filePath!, {
+          addToChat: attachment
+            ? { label: attachment.added ? translateNow("contextMenu.removeFromChat") : translateNow("contextMenu.addToChat"), run: attachment.toggle }
+            : null,
+        })()),
+      );
+      sections.push([{ label: translateNow("contextMenu.copyPublicLink"), run: share }]);
+    }
+    sections.push([{ label: t("contextMenu.closeViewer"), run: onClose }]);
+    return sections;
+  };
+  useLayoutEffect(() => {
+    viewerItems.setMenu(item.id, buildMenu);
+  });
+
+  const menuW = Math.min(286, Math.max(220, viewportWidth - 40));
+
+  return (
+    <>
+      <row id="phone-viewer-thumb-bar" w="full" px={10} mb={8} gap={8} h={BAR_CONTROL_H} align="center">
+        <GlassCircleButton id="phone-viewer-back" label="Back" icon={Icons.stella.ChevronLeft} iconSize={20} strokeWidth={2.1} onPress={onClose} />
+
+        <AdaptiveGlass>
+          <FilenameMenuTrigger
+            item={item}
+            status={status}
+            meta={meta}
+            attached={Boolean(attachment?.added)}
+            menuOpen={menuOpen}
+            onPress={() => onSetMenuOpen(!menuOpen)}
+            onPull={onPull}
+          />
+        </AdaptiveGlass>
+
+        {hasSiblings ? (
+          <GlassCircleButton
+            id="phone-viewer-strip-toggle"
+            label={stripOpen ? "Hide files" : "Show files"}
+            icon={CarouselIcon}
+            iconSize={19}
+            strokeWidth={0}
+            active={stripOpen}
+            onPress={onToggleStrip}
+          />
+        ) : null}
+      </row>
+
+      {menuOpen ? (
+        <AppModeScope>
+          <FilenameOptionsMenu
+            width={menuW}
+            onDismiss={closeMenu}
+            attachment={attachment}
+            onAttach={handleAttach}
+            canShare={canShare}
+            sharing={sharing}
+            onShare={share}
+            copyLabel={actions?.copy ? (actions.copyLabel ?? "Copy") : null}
+            onCopy={() => void copyBody()}
+            canSave={canSave}
+            onSave={() => void download()}
+            canOpenBrowser={canOpenBrowser}
+            opening={opening}
+            onOpenBrowser={openInBrowser}
+            copyPathLabel={path ? (item.payload?.kind === "url" ? "Copy link" : "Copy path") : null}
+            onCopyPath={() => void copyPath()}
+            canDelete={Boolean(remove)}
+            armed={armed}
+            onDelete={() => {
+              if (!armed) {
+                setArmed(true);
+                return;
+              }
+              closeMenu();
+              remove?.();
+            }}
+          />
+        </AppModeScope>
+      ) : null}
+    </>
+  );
+}
+
+function FilenameMenuTrigger({
+  item,
+  status,
+  meta,
+  attached,
+  menuOpen,
+  onPress,
+  onPull,
+}: {
+  item: DisplayTab;
+  status: string | null;
+  meta: string | null;
+  attached: boolean;
+  menuOpen: boolean;
+  onPress: () => void;
+  onPull: (d: DragEvent) => void;
+}) {
+  const t = useTokens();
+  const m = viewerGlass(t);
+  const backdrop = useGlassBackdrop();
+  const subtitle = status ?? (attached ? "In chat" : meta);
+  return (
+    <row
+      id="phone-viewer-title-pill"
+      role="button"
+      label={`${item.title}, file options`}
+      expanded={menuOpen}
+      focusable
+      grow={1}
+      minW={0}
+      h={BAR_CONTROL_H}
+      px={14}
+      gap={8}
+      align="center"
+      justify="between"
+      radius={BAR_CONTROL_H / 2}
+      fx={m.fx}
+      fill={m.fill ?? "transparent"}
+      border={m.border}
+      onBackdrop={backdrop}
+      pressScale={0.97}
+      onPress={onPress}
+      onDrag={onPull}
+    >
+      <GlassSheen radius={BAR_CONTROL_H / 2} />
+      <row grow={1} minW={0} align="center" gap={7}>
+        <DisplayTabIcon kind={item.kind} size={15} color={t.c.textWeak} />
+        <text {...look(14, 600, { em: -0.015 })} color={t.c.textStrong} nowrap truncate shrink minW={0}>
+          {item.title}
+        </text>
+      </row>
+      <row align="center" gap={6} shrink={false}>
+        {subtitle ? (
+          <text {...look(12.5, 500)} color={status || attached ? t.c.primary : t.c.textWeak} nowrap enter="fade">
+            {subtitle}
+          </text>
+        ) : null}
+        <Icon icon={ChevronUpIcon} size={14} color={menuOpen ? t.c.primary : t.c.textWeak} />
+      </row>
+    </row>
+  );
+}
+
+/** Liquid Glass options menu anchored directly above the center filename pill (unified iOS 26 morph). */
+function FilenameOptionsMenu({
+  width,
+  onDismiss,
+  attachment,
+  onAttach,
+  canShare,
+  sharing,
+  onShare,
+  copyLabel,
+  onCopy,
+  canSave,
+  onSave,
+  canOpenBrowser,
+  opening,
+  onOpenBrowser,
+  copyPathLabel,
+  onCopyPath,
+  canDelete,
+  armed,
+  onDelete,
+}: {
+  width: number;
+  onDismiss: () => void;
+  attachment: { added: boolean; toggle: () => void } | null;
+  onAttach: () => void;
+  canShare: boolean;
+  sharing: boolean;
+  onShare: () => void;
+  copyLabel: string | null;
+  onCopy: () => void;
+  canSave: boolean;
+  onSave: () => void;
+  canOpenBrowser: boolean;
+  opening: boolean;
+  onOpenBrowser: () => void;
+  copyPathLabel: string | null;
+  onCopyPath: () => void;
+  canDelete: boolean;
+  armed: boolean;
+  onDelete: () => void;
+}) {
+  const t = useTokens();
+  const g = menuGlass(t);
+  return (
+    <col
+      id="phone-viewer-options-menu"
+      role="menu"
+      anchor={{ to: "phone-viewer-title-pill", side: "top", align: "center", gap: 10 }}
+      raise={layer.menu}
+      modal={{ clickOutside: true }}
+      onDismiss={onDismiss}
+      w={width}
+      pad={7}
+      radius={MENU_GLASS_RADIUS}
+      border={g.border}
+      fx={g.morph}
+      // Transparent fill marks the menu as painting over WKWebView so webCuts cuts its rounded Liquid Glass box cleanly.
+      fill={g.fill ?? "transparent"}
+      shadows={g.shadows}
+      enter={g.morph ? undefined : g.enter}
+    >
+      {attachment ? (
+        <OptionsMenuRow
+          id="phone-viewer-menu-attach"
+          icon={attachment.added ? Icons.stella.Check : Icons.stella.Plus}
+          label={attachment.added ? "Remove from chat" : "Attach to chat"}
+          active={attachment.added}
+          onPress={onAttach}
+        />
+      ) : null}
+      {canShare ? (
+        <OptionsMenuRow
+          id="phone-viewer-menu-share"
+          icon={sharing ? Icons.stella.LoaderCircle : Icons.stella.Share}
+          label="Share link"
+          disabled={sharing}
+          spin={sharing}
+          onPress={onShare}
+        />
+      ) : null}
+      {copyLabel ? <OptionsMenuRow id="phone-viewer-menu-copy" icon={Icons.stella.Copy} label={copyLabel} onPress={onCopy} /> : null}
+      {canSave ? <OptionsMenuRow id="phone-viewer-menu-save" icon={Icons.stella.Download} label="Download" onPress={onSave} /> : null}
+      {!canSave && canOpenBrowser ? (
+        <OptionsMenuRow
+          id="phone-viewer-menu-open"
+          icon={opening ? Icons.stella.LoaderCircle : Icons.stella.ExternalLink}
+          label="Open in browser"
+          disabled={opening}
+          spin={opening}
+          onPress={onOpenBrowser}
+        />
+      ) : null}
+      {copyPathLabel ? <OptionsMenuRow id="phone-viewer-menu-copy-path" icon={Icons.stella.Link} label={copyPathLabel} onPress={onCopyPath} /> : null}
+      {canDelete ? (
+        <>
+          <OptionsMenuDivider />
+          <OptionsMenuRow
+            id="phone-viewer-menu-delete"
+            icon={Icons.stella.Trash2}
+            label={armed ? "Tap again to delete" : "Delete"}
+            destructive
+            onPress={onDelete}
+          />
+        </>
+      ) : null}
+    </col>
+  );
+}
+
+/** Anchored full-width Liquid Glass prompt bar inside the full-bleed viewer, backed by the live chat runtime. */
 const ViewerComposer = memo(function ViewerComposer({ onSent }: { onSent: () => void }) {
   const chat = useChatRuntime();
   const { state } = useUiState();
@@ -564,249 +880,13 @@ function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: View
   );
 }
 
-/** Contextual floating action pills right above the bottom composer. */
-function FloatingActionRow({ item, onStatus }: { item: DisplayTab; onStatus: (msg: string) => void }) {
-  const t = useT();
-  const tk = useTokens();
-  const { actions } = useViewerItem(item.id);
-  const drivePath = item.payload?.cloudDrivePath ?? null;
-  const path = drivePath ?? payloadPath(item.payload);
-  const filePath = drivePath ? null : localFilePath(item.payload);
-  const attachment = useViewerChatAttachment(item);
-  const [sharing, setSharing] = useState(false);
-  const [opening, setOpening] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [armed, setArmed] = useState(false);
-
-  useEffect(() => {
-    setSharing(false);
-    setOpening(false);
-    setCopied(false);
-    setArmed(false);
-    setMenuOpen(false);
-  }, [item.id]);
-
-  const canSave = Boolean(filePath && window.electronAPI?.system?.saveFileAs);
-  const canShare = Boolean(drivePath || filePath);
-  const canOpenBrowser = item.payload?.kind === "url" || (Boolean(drivePath) && item.kind === "canvas");
-  const remove = actions?.remove;
-  const hasMenu = Boolean(path || remove);
-
-  const download = useCallback(async () => {
-    if (!filePath) return;
-    const result = await window.electronAPI?.system?.saveFileAs?.(filePath, fileNameOf(filePath));
-    if (!result || result.canceled) return;
-    onStatus(result.ok ? "Saved" : (result.error ?? "Couldn't save"));
-  }, [filePath, onStatus]);
-
-  const share = useCallback(() => {
-    if (sharing) return;
-    const link = drivePath
-      ? publicDriveLink(drivePath)
-      : filePath
-        ? publicFileLink(filePath, null).catch(async () => publicFileLink(filePath, await readFileBlob(filePath)))
-        : null;
-    if (!link) return;
-    setSharing(true);
-    const copiedLink = copyTextToClipboard(link);
-    void (async () => {
-      try {
-        await link;
-        onStatus((await copiedLink) ? "Link copied" : "Link ready");
-      } catch (err) {
-        onStatus(errorText(err, "Couldn't share"));
-      } finally {
-        setSharing(false);
-      }
-    })();
-  }, [drivePath, filePath, onStatus, sharing]);
-
-  const openInBrowser = useCallback(() => {
-    if (opening) return;
-    if (item.payload?.kind === "url" && path) {
-      openExternalUrl(path);
-      return;
-    }
-    if (!drivePath) return;
-    setOpening(true);
-    void publicDriveLink(drivePath)
-      .then((url) => openExternalUrl(url))
-      .catch((err) => onStatus(errorText(err, "Couldn't open")))
-      .finally(() => setOpening(false));
-  }, [drivePath, item.payload?.kind, onStatus, opening, path]);
-
-  const copyBody = useCallback(async () => {
-    if (!actions?.copy) return;
-    try {
-      await actions.copy();
-      setCopied(true);
-      onStatus("Copied");
-      setTimeout(() => setCopied(false), 1600);
-    } catch (err) {
-      onStatus(errorText(err, "Couldn't copy"));
-    }
-  }, [actions, onStatus]);
-
-  const copyPath = useCallback(async () => {
-    if (!path) return;
-    if (await copyTextToClipboard(path)) onStatus(item.payload?.kind === "url" ? "Link copied" : "Path copied");
-  }, [item.payload?.kind, onStatus, path]);
-
-  const buildMenu: MenuBuilder = async () => {
-    const sections: MenuSection[] = [];
-    if (actions?.copy) sections.push([{ label: actions.copyLabel ?? translateNow("contextMenu.copy"), run: copyBody }]);
-    if (item.payload?.kind === "url" && path) {
-      sections.push(linkMenu(path).slice(1));
-    } else if (filePath || drivePath) {
-      sections.push(
-        ...(await fileMenu(drivePath ? driveLinkTarget(drivePath) : filePath!, {
-          addToChat: attachment
-            ? { label: attachment.added ? translateNow("contextMenu.removeFromChat") : translateNow("contextMenu.addToChat"), run: attachment.toggle }
-            : null,
-        })()),
-      );
-      sections.push([{ label: translateNow("contextMenu.copyPublicLink"), run: share }]);
-    }
-    sections.push([{ label: t("contextMenu.closeViewer"), run: () => fileViewer.close() }]);
-    return sections;
-  };
-  useLayoutEffect(() => {
-    viewerItems.setMenu(item.id, buildMenu);
-  });
-
-  const handleAttach = useCallback(() => {
-    if (!attachment) return;
-    const next = !attachment.added;
-    attachment.toggle();
-    onStatus(next ? "Added to chat" : "Removed");
-  }, [attachment, onStatus]);
-
-  return (
-    <row id="phone-viewer-actions" selfAlign="center" align="center" gap={8} mb={8}>
-      {attachment ? (
-        <GlassPillButton
-          id="phone-viewer-action-attach"
-          label={attachment.added ? "Remove from chat" : "Attach to chat"}
-          icon={attachment.added ? Icons.stella.Check : Icons.stella.Plus}
-          text={attachment.added ? "In chat" : "Attach"}
-          active={attachment.added}
-          onPress={handleAttach}
-        />
-      ) : null}
-      {canShare ? (
-        <GlassPillButton
-          id="phone-viewer-action-share"
-          label="Share"
-          icon={sharing ? Icons.stella.LoaderCircle : Icons.stella.Share}
-          text="Share"
-          disabled={sharing}
-          spin={sharing}
-          onPress={share}
-        />
-      ) : null}
-      {actions?.copy ? (
-        <GlassPillButton
-          id="phone-viewer-action-copy"
-          label={actions.copyLabel ?? "Copy"}
-          icon={copied ? Icons.stella.Check : Icons.stella.Copy}
-          active={copied}
-          onPress={() => void copyBody()}
-        />
-      ) : null}
-      {canSave ? (
-        <GlassPillButton id="phone-viewer-action-save" label="Download" icon={Icons.stella.Download} onPress={() => void download()} />
-      ) : canOpenBrowser ? (
-        <GlassPillButton
-          id="phone-viewer-action-open"
-          label="Open in browser"
-          icon={opening ? Icons.stella.LoaderCircle : Icons.stella.ExternalLink}
-          disabled={opening}
-          spin={opening}
-          onPress={openInBrowser}
-        />
-      ) : null}
-      {hasMenu ? (
-        <DropdownMenu
-          id="phone-viewer-more-menu"
-          open={menuOpen}
-          onOpenChange={(open) => {
-            setMenuOpen(open);
-            if (!open) setArmed(false);
-          }}
-          side="top"
-          align="end"
-          sideOffset={8}
-          trigger={(trigger) => (
-            <AdaptiveGlass>
-              <MoreTriggerButton id={trigger.id} open={trigger.open} onPress={trigger.toggle} />
-            </AdaptiveGlass>
-          )}
-        >
-          {path ? (
-            <MenuItem icon={Icons.stella.Link} onSelect={() => void copyPath()}>
-              {item.payload?.kind === "url" ? "Copy link" : "Copy path"}
-            </MenuItem>
-          ) : null}
-          {remove ? (
-            <>
-              {path ? <MenuSeparator /> : null}
-              <MenuItem
-                icon={Icons.stella.Trash2}
-                destructive
-                keepOpen={!armed}
-                onSelect={() => {
-                  if (!armed) {
-                    setArmed(true);
-                    return;
-                  }
-                  remove();
-                }}
-              >
-                {armed ? "Tap again to delete" : "Delete"}
-              </MenuItem>
-            </>
-          ) : null}
-        </DropdownMenu>
-      ) : null}
-    </row>
-  );
-}
-
-function MoreTriggerButton({ id, open, onPress }: { id: string; open: boolean; onPress: () => void }) {
-  const t = useTokens();
-  const m = viewerGlass(t);
-  const backdrop = useGlassBackdrop();
-  return (
-    <box
-      id={id}
-      role="button"
-      label="More"
-      focusable
-      w={ACTION_PILL_H}
-      h={ACTION_PILL_H}
-      radius={ACTION_PILL_H / 2}
-      center
-      shrink={false}
-      fx={m.fx}
-      fill={m.fill ?? "transparent"}
-      border={m.border}
-      onBackdrop={backdrop}
-      pressScale={0.93}
-      onPress={onPress}
-    >
-      <GlassSheen radius={ACTION_PILL_H / 2} />
-      <Icon icon={withStroke(Icons.stella.MoreHorizontal, 1.85)} size={16} color={open ? t.c.primary : t.c.textStrong} />
-    </box>
-  );
-}
-
 /**
- * Full-bleed edge-to-edge Mobile Rune file viewer (X in-app sheet / iOS Safari feel):
- * - Content fills 100% of the viewport edge-to-edge with zero opaque bars.
- * - Top floating Liquid Glass header row: Close circle + Title pill + optional Thumbnails toggle.
- * - Bottom floating Liquid Glass stack: on-demand filmstrip (0 px by default) + contextual actions + anchored prompt composer.
- * - Scrollable content receives generous top/bottom insets via ViewerInsetsContext so nothing is ever trapped under floating controls.
+ * Full-bleed edge-to-edge Mobile Rune file viewer (V2 thumb-zone layout):
+ * - Top of viewport is completely empty (zero floating pills over the content; scroll inset clears only the status bar).
+ * - Bottom floating Liquid Glass stack:
+ *   1. On-demand horizontal Liquid Glass filmstrip (0 px by default, revealed cleanly above the thumb row)
+ *   2. Single symmetric 3-element row: circular Back chevron (`‹`) · flexing filename pill (opens Liquid Glass options menu) · circular carousel/filmstrip toggle
+ *   3. Full-width, full-height Liquid Glass prompt composer anchored at the bottom.
  */
 export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: DisplayTab | null; bodies: PhoneViewerPlacedBody[]; onContextMenu: (id: string, at: { x: number; y: number }) => void }) {
   const t = useTokens();
@@ -820,19 +900,24 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const shown = item ?? (gone ? null : last.current);
   const [pull, setPull] = useState<number | null>(null);
   const [stripOpen, setStripOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
 
   const { detail: meta } = useViewerItem(shown?.id ?? null);
   const { items: siblings, index: siblingIndex } = useViewerSiblings(shown?.id ?? "", shown?.kind ?? "text");
   const hasSiblings = siblingIndex !== -1 && siblings.length > 1;
 
-  // Collapse the thumbnail strip whenever the viewer closes so every open starts completely uncluttered (0 px).
+  // Collapse filmstrip and options menu whenever the viewer closes so every open starts completely uncluttered.
   useEffect(() => {
-    if (!open) setStripOpen(false);
+    if (!open) {
+      setStripOpen(false);
+      setMenuOpen(false);
+    }
   }, [open]);
 
   useEffect(() => {
     setStatus(null);
+    setMenuOpen(false);
   }, [shown?.id]);
 
   useEffect(() => {
@@ -843,11 +928,12 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
 
   const placed = shown && !item ? bodies.map((body) => (body.item.id === shown.id ? { ...body, active: true } : body)) : bodies;
   const bottomPad = Math.max(safeBottom - 4, 10);
-  const topInset = safeTop + TOP_GAP + TOP_CONTROL_H + 14;
-  const bottomInset = bottomPad + COMPOSER_PILL_H + 8 + ACTION_PILL_H + (stripOpen && hasSiblings ? 78 : 16);
+  // Top is completely free of chrome — inset only clears the status bar cleanly.
+  const topInset = safeTop + 8;
+  const bottomInset = bottomPad + COMPOSER_PILL_H + 8 + BAR_CONTROL_H + (stripOpen && hasSiblings ? 78 : 16);
   const viewerInsets = useMemo(() => ({ top: topInset, bottom: bottomInset, safeTop }), [topInset, bottomInset, safeTop]);
   const nativeScrollFeather = Boolean(shown && shown.kind !== "image" && shown.kind !== "video" && shown.kind !== "canvas" && shown.kind !== "url" && safeTop > 0);
-  const featherH = safeTop + 14;
+  const featherH = safeTop + 12;
 
   const onPull = useCallback((d: DragEvent) => {
     if (d.phase === "start") {
@@ -860,6 +946,16 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
       return;
     }
     setPull(d.dy > 0 ? d.dy : d.dy * 0.14);
+  }, []);
+
+  const toggleStrip = useCallback(() => {
+    setMenuOpen(false);
+    setStripOpen((v) => !v);
+  }, []);
+
+  const setOptionsMenu = useCallback((next: boolean) => {
+    if (next) setStripOpen(false);
+    setMenuOpen(next);
   }, []);
 
   const dragging = pull !== null;
@@ -888,7 +984,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
       onPress={NOTHING}
       onContextMenu={shown ? (at) => onContextMenu(shown.id, at) : undefined}
     >
-      {/* 1. Edge-to-edge full-screen content canvas (always rendered first so floating chrome sits over any WKWebView). */}
+      {/* 1. Edge-to-edge full-screen content canvas (top of viewport stays 100% clear of floating pills). */}
       <ViewerInsetsContext.Provider value={viewerInsets}>
         <col id="file-viewer-docked-body" grow={1} minW={0} minH={0} w="full" h="full" clip={0}>
           {placed
@@ -906,32 +1002,39 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
           h={featherH}
           raise={CHROME_RAISE - 1}
           inert
-          gradient={{ angle: 180, stops: [[0, t.c.background], [0.45, alpha(t.c.background, 0.86)], [1, alpha(t.c.background, 0)]] }}
+          gradient={{ angle: 180, stops: [[0, t.c.background], [0.5, alpha(t.c.background, 0.84)], [1, alpha(t.c.background, 0)]] }}
         />
       ) : null}
 
-      {/* 2. Top floating Liquid Glass header row (no opaque bar). */}
-      {shown ? (
-        <FloatingTopHeader
-          item={shown}
-          safeTop={safeTop}
-          viewportWidth={geo.viewportWidth}
-          status={status}
-          meta={meta}
-          siblingCount={hasSiblings ? siblings.length : 0}
-          siblingIndex={Math.max(0, siblingIndex)}
-          stripOpen={stripOpen && hasSiblings}
-          onToggleStrip={() => setStripOpen((v) => !v)}
-          onPull={onPull}
-          onClose={() => fileViewer.close()}
+      {/* 1c. Unpainted hit-catcher when the options menu is open so tapping over WKWebView dismisses the menu
+          without adding a webCuts mask (no fill/border/fx => paints() is false, keeping the HTML page fully visible). */}
+      {shown && open && menuOpen ? (
+        <box
+          id="phone-viewer-menu-scrim"
+          absolute={{ left: 0, top: 0, right: 0, bottom: 0 }}
+          raise={layer.menu - 1}
+          onPress={() => setMenuOpen(false)}
         />
       ) : null}
 
-      {/* 3. Bottom floating Liquid Glass stack: on-demand filmstrip + contextual actions + live prompt composer. */}
+      {/* 2. Bottom floating Liquid Glass thumb-zone stack: on-demand filmstrip + 3-element row + full-width composer. */}
       {shown && open ? (
         <col id="phone-viewer-bottom-stack" absolute={{ left: 0, right: 0, bottom: 0 }} pb={bottomPad} keyboard={{ lift: bottomPad }} raise={CHROME_RAISE}>
           {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} /> : null}
-          <FloatingActionRow item={shown} onStatus={flashStatus} />
+          <FloatingThumbBar
+            item={shown}
+            viewportWidth={geo.viewportWidth}
+            status={status}
+            meta={meta}
+            hasSiblings={hasSiblings}
+            stripOpen={stripOpen && hasSiblings}
+            menuOpen={menuOpen}
+            onToggleStrip={toggleStrip}
+            onSetMenuOpen={setOptionsMenu}
+            onPull={onPull}
+            onClose={() => fileViewer.close()}
+            onStatus={flashStatus}
+          />
           <ViewerComposer onSent={() => flashStatus("Sent to Stella")} />
         </col>
       ) : null}

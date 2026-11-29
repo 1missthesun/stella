@@ -2,7 +2,7 @@
 // kit, so views look like the rest of Stella and follow its theme. Handlers in the tree are ids;
 // every event goes back to the view's program through `dispatch`. The same file renders on the
 // web through the DOM host.
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from "react";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { VIEW_CENTRE_PROP, centreViewContent } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
@@ -12,6 +12,8 @@ import type { Cursor } from "../rune";
 import { ViewCanvas } from "./ViewCanvas";
 import { ViewChart } from "./ViewChart";
 import { ViewTable } from "./ViewTable";
+import { PreviewProblem } from "../shell/display/preview-states";
+import { reportRendererError } from "@/platform/diagnostics/report-error";
 
 type Dispatch = (handler: number, value?: unknown) => void;
 type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean };
@@ -703,6 +705,34 @@ export function slotNodes(value: unknown): ViewChild[] | null {
   return slot(value);
 }
 
+type DrawBoundaryState = { error: Error | null; tree: ViewChild };
+
+/**
+ * A tree the host can't draw (a prop shape no component expected) fails inside its own card or
+ * panel, with a retry, instead of taking the app's route down. The next tree the view sends
+ * draws again.
+ */
+class ViewDrawBoundary extends Component<{ tree: ViewChild; children: ReactNode }, DrawBoundaryState> {
+  state: DrawBoundaryState = { error: null, tree: this.props.tree };
+
+  static getDerivedStateFromError(error: Error): Partial<DrawBoundaryState> {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(props: { tree: ViewChild }, state: DrawBoundaryState): Partial<DrawBoundaryState> | null {
+    return props.tree === state.tree ? null : { error: null, tree: props.tree };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    reportRendererError({ kind: "react", message: error.message, ...(error.stack ? { stack: error.stack } : {}), source: info.componentStack?.trim().split("\n")[0]?.trim() ?? "view" });
+  }
+
+  render() {
+    if (this.state.error) return <PreviewProblem size="compact" error={this.state.error.message} onRetry={() => this.setState({ error: null })} />;
+    return this.props.children;
+  }
+}
+
 /** The whole view: the tree, scrolled when taller than its room, with the dispatch context. */
 export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean }) {
   useEffect(loadIconCatalog, []);
@@ -718,7 +748,11 @@ export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = tru
     <RenderCtx.Provider value={ctx}>
       <ListFront.Provider value={front}>
         <col id={`${scope}-root`} {...sizing} w="full" scrollY {...(onSize ? { onLayout: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
-          {shown === null ? null : <ViewNodeView node={shown} path="" />}
+          {shown === null ? null : (
+            <ViewDrawBoundary tree={shown}>
+              <ViewNodeView node={shown} path="" />
+            </ViewDrawBoundary>
+          )}
         </col>
       </ListFront.Provider>
     </RenderCtx.Provider>

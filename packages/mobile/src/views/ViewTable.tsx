@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
-import { estimateTextWidth, formatValue } from "@stella/views/format";
+import { estimateTextWidth, formatValue, tableColumns, type TableColumnSpec as Column } from "@stella/views/format";
 import { SideScroller } from "../components/SideScroller";
 import { Text } from "../components/Text";
 import type { Colors } from "../theme/colors";
@@ -9,14 +9,13 @@ import { fonts } from "../theme/fonts";
 import { ViewIcon } from "./ViewIcon";
 import { mix, sizeOf, type Paint } from "./view-style";
 
-type Column = { key: string; title: string; align?: "start" | "center" | "end"; width?: number | string; format?: string; currency?: string; sortable?: boolean };
 
 
 const cellText = (row: Record<string, unknown>, column: Column) => formatValue(row[column.key], column.format, { currency: column.currency });
 
 export function ViewTable({ node, colors, paint, onRowPress, renderSlot }: { node: ViewNode; colors: Colors; paint: Paint; onRowPress?: (v: unknown) => void; renderSlot: (nodes: ViewChild[]) => ReactNode }) {
   const p = node.p ?? {};
-  const columns = useMemo(() => (Array.isArray(p.columns) ? p.columns : []) as Column[], [p.columns]);
+  const columns = useMemo(() => tableColumns(p.columns), [p.columns]);
   const rows = useMemo(() => (Array.isArray(p.rows) ? p.rows : []) as Record<string, unknown>[], [p.rows]);
   const cells = (Array.isArray(p.cells) ? p.cells : null) as (ViewChild[] | null)[][] | null;
   const initial = p.sort && typeof p.sort === "object" ? (p.sort as { key: string; direction: "asc" | "desc" }) : null;

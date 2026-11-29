@@ -132,3 +132,33 @@ export function estimateTextWidth(text: string, size: number): number {
   }
   return em * size;
 }
+
+/** A `<Table>` column as the devices draw it. */
+export type TableColumnSpec = { key: string; title: string; align?: "start" | "center" | "end"; width?: number | string; format?: string; currency?: string; sortable?: boolean };
+
+const textOf = (v: unknown): string | null => (typeof v === "string" ? v : typeof v === "number" ? String(v) : null);
+
+/**
+ * A `<Table>`'s `columns` prop made safe to draw: views are written by models and only linted,
+ * so a column may name its header `label` or `header`, or leave it out (the key stands in).
+ */
+export function tableColumns(value: unknown): TableColumnSpec[] {
+  if (!Array.isArray(value)) return [];
+  const columns: TableColumnSpec[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const c = raw as Record<string, unknown>;
+    const key = textOf(c.key) ?? "";
+    const title = textOf(c.title) ?? textOf(c.label) ?? textOf(c.header) ?? key;
+    columns.push({
+      key,
+      title,
+      ...(c.align === "start" || c.align === "center" || c.align === "end" ? { align: c.align } : {}),
+      ...(typeof c.width === "number" || typeof c.width === "string" ? { width: c.width } : {}),
+      ...(typeof c.format === "string" ? { format: c.format } : {}),
+      ...(typeof c.currency === "string" ? { currency: c.currency } : {}),
+      ...(c.sortable === true ? { sortable: true } : {}),
+    });
+  }
+  return columns;
+}

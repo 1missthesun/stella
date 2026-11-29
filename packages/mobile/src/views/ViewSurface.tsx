@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { ActivityIndicator, Alert, Modal, Platform, Pressable, Share, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import type { IndexedViewSource } from "@stella/contracts/backend/view-index";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -59,6 +59,33 @@ function FirstProblem({ message, onRestart, colors }: { message: string; onResta
   );
 }
 
+type DrawBoundaryState = { error: Error | null; tree: unknown };
+
+/**
+ * A tree the phone can't draw (a prop shape no component expected) fails inside its own card
+ * or screen, with a retry, instead of taking the chat down. The next tree the view sends draws again.
+ */
+class ViewDrawBoundary extends Component<{ tree: unknown; colors: Colors; children: ReactNode }, DrawBoundaryState> {
+  state: DrawBoundaryState = { error: null, tree: this.props.tree };
+
+  static getDerivedStateFromError(error: Error): Partial<DrawBoundaryState> {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(props: { tree: unknown }, state: DrawBoundaryState): Partial<DrawBoundaryState> | null {
+    return props.tree === state.tree ? null : { error: null, tree: props.tree };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.warn("[views] couldn't draw a view:", error, info.componentStack);
+  }
+
+  render(): ReactNode {
+    if (this.state.error) return <FirstProblem message={this.state.error.message} onRestart={() => this.setState({ error: null })} colors={this.props.colors} />;
+    return this.props.children;
+  }
+}
+
 /** Draws a running view's latest tree, keeping it with an error strip when the program fails. */
 function ViewBody({ session, snapshot, colors, dark, covered, scroll, onArea }: { session: ViewSession | null; snapshot: ViewSnapshot | null; colors: Colors; dark: boolean; covered: boolean; scroll: "card" | "fill"; onArea: (w: number, h: number) => void }) {
   const dispatch = useCallback((handler: number, value?: unknown) => session?.dispatch(handler, value), [session]);
@@ -83,7 +110,9 @@ function ViewBody({ session, snapshot, colors, dark, covered, scroll, onArea }: 
         keyboardShouldPersistTaps="handled"
         onLayout={layout}
       >
-        <ViewRoot tree={snapshot.tree} dispatch={dispatch} colors={colors} dark={dark} modals={!covered} />
+        <ViewDrawBoundary tree={snapshot.tree} colors={colors}>
+          <ViewRoot tree={snapshot.tree} dispatch={dispatch} colors={colors} dark={dark} modals={!covered} />
+        </ViewDrawBoundary>
       </ViewScrollArea>
       {problem ? <ProblemStrip message={problem.message} onRestart={restart} colors={colors} /> : null}
     </KeyChords>

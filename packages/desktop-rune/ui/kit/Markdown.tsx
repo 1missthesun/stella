@@ -3,6 +3,7 @@ import { derive, font, fontSize, mix, radiusUnset, type Tokens, useTokens } from
 import { engine } from "./engine";
 import { STREAMDOWN_ICON } from "./streamdown-icons";
 import { TABLE_ACTIONS, useTableActions } from "./table-actions";
+import { markdownHasTable, tableWidthStyle } from "./markdown-table-width";
 
 type Font = { size: number; weight: number; lineHeight: number; tracking?: number; family?: string };
 
@@ -193,10 +194,17 @@ export function Markdown({ id, text, streaming = false, chat = CHAT_TEXT, highli
   const style = derive(t, `markdown:${chat.size}:${chat.color ?? ""}:${highlight}`, (t) => markdownStyle(t, chat, highlight));
   const tables = useTableActions(id);
   const code = useCodeActions();
-  const withActions = useMemo(() => code.withCopied(tables.withFrame(style)), [style, tables.withFrame, code.withCopied]);
+  // It takes the full width, so its own width is what its tables may take.
+  const hasTable = useMemo(() => markdownHasTable(text), [text]);
+  const [width, setWidth] = useState(0);
+  const textWidth = hasTable && width > 0 ? width : 0;
+  const withActions = useMemo(() => {
+    const framed = code.withCopied(tables.withFrame(style));
+    return textWidth ? { ...framed, ...tableWidthStyle(t, textWidth) } : framed;
+  }, [t, style, tables.withFrame, code.withCopied, textWidth]);
   return (
     <>
-      <markdown id={id} src={text} streaming={streaming} selectable mdStyle={withActions} onLink={onLink} onCodeAction={code.onCodeAction} onTableAction={tables.onTableAction} w="full" />
+      <markdown id={id} src={text} streaming={streaming} selectable mdStyle={withActions} onLink={onLink} onCodeAction={code.onCodeAction} onTableAction={tables.onTableAction} w="full" onSize={hasTable ? (size) => setWidth(size.w) : undefined} />
       {tables.overlay}
     </>
   );

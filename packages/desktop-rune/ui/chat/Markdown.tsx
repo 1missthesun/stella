@@ -10,7 +10,7 @@ import { cloudDriveEntry } from "@/features/workspace-display/derive-conversatio
 import { shouldUseBoundedMarkdownPlaintext } from "@/features/chat/streaming/markdown-chunks";
 import { translateNow } from "@/shared/i18n";
 import { derive, useTokens } from "../theme";
-import { markdownStyle, useCodeActions, useTableActions, type ChatText } from "../kit";
+import { markdownStyle, tableWidthStyle, useCodeActions, useTableActions, type ChatText } from "../kit";
 import { fetchedImageSources, prepareChatMarkdown, stellaAppSlug, stellaFilePath } from "./markdown-source";
 import { BUBBLE_FEATURES, CHAT_TABLE_HEADER_WEIGHT, useChatSurfaceLook } from "./chat-text";
 import { rune } from "./engine";
@@ -26,6 +26,8 @@ interface MarkdownProps {
   joinSelection?: boolean;
   /** Text this long or longer is drawn as plain text, unparsed (a chat reply's bound by default). */
   plainTextFrom?: number;
+  /** The most width the Markdown may take, when its tables need it: they wrap their prose to it, and scroll sideways only when their longest words don't fit (`tableWidthStyle`). */
+  textWidth?: number;
 }
 
 const openWeb = (url: string) => {
@@ -49,7 +51,7 @@ const openLocal = (filePath: string) => {
 };
 
 /** desktop-ui's chat `Markdown` (Streamdown, static) on the engine's Markdown, with Stella's file and app links. */
-export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalRules = false, hiddenFilePaths, chat: chatOverride, onContextMenu, joinSelection = false, plainTextFrom }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalRules = false, hiddenFilePaths, chat: chatOverride, onContextMenu, joinSelection = false, plainTextFrom, textWidth }: MarkdownProps) {
   const t = useTokens();
   const surface = useChatSurfaceLook();
   const chat = chatOverride ?? surface.markdown;
@@ -67,8 +69,9 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
   const code = useCodeActions();
   const mdStyle = useMemo(() => {
     const framed = code.withCopied(tables.withFrame(style));
-    return joinSelection ? { ...framed, joinSelection } : framed;
-  }, [style, tables.withFrame, code.withCopied, joinSelection]);
+    const sized = textWidth ? { ...framed, ...tableWidthStyle(t, textWidth) } : framed;
+    return joinSelection ? { ...sized, joinSelection } : sized;
+  }, [t, style, tables.withFrame, code.withCopied, joinSelection, textWidth]);
   const linkStyles = derive(t, "chat-markdown-links", (t) => [{ prefix: "stella-file:", color: t.c.textInteractive, underline: t.c.textInteractive }]);
   const hiddenKey = hiddenFilePaths?.join("\0") ?? "";
   const source = useMemo(

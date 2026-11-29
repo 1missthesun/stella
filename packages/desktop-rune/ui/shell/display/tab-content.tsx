@@ -13,7 +13,7 @@ import { isPlainTextPath } from "@/features/workspace-display/path-to-viewer";
 import { useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace-stage/viewer-item-context";
 import { usePreviewParser } from "../../replace/shell/display/use-preview-parser";
 import { EmptyState, Icons, useRetainedSurfaceActive, type EmptyStateMotif } from "../../kit";
-import { CHAT_TEXT } from "../../kit";
+import { CHAT_TEXT, markdownHasTable } from "../../kit";
 import { alpha, font, look, mixOklch, derive, useTokens, type Tokens } from "../../theme";
 import { Markdown } from "../../chat/Markdown";
 import { lazyScreen } from "../../kit/lazy";
@@ -294,6 +294,8 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
   const request = useMemo(() => (bytes ? { kind: "markdown" as const, bytes, truncated } : null), [bytes, truncated]);
   const parsed = usePreviewParser(request);
   const markdown = parsed?.result?.text ?? "";
+  const hasTable = useMemo(() => markdownHasTable(markdown), [markdown]);
+  const [textW, setTextW] = useState(0);
   const { actionStatus, handleSave, handleCopy } = useFilePreviewActions({
     sourcePath: filePath,
     ...(parsed?.result && !parsed.result.limited ? { copyText: markdown } : {}),
@@ -325,8 +327,8 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
               {markdown}
             </text>
           ) : (
-            <col maxW={760}>
-              <Markdown text={markdown} cacheKey={`document:${filePath}`} chat={DOCUMENT_TEXT} plainTextFrom={DOCUMENT_PLAIN_TEXT_FROM} />
+            <col w="full" maxW={760} onSize={hasTable ? (size) => setTextW(size.w) : undefined}>
+              <Markdown text={markdown} cacheKey={`document:${filePath}`} chat={DOCUMENT_TEXT} plainTextFrom={DOCUMENT_PLAIN_TEXT_FROM} textWidth={hasTable && textW > 0 ? textW : undefined} />
             </col>
           )}
         </col>

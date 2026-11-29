@@ -1,4 +1,4 @@
-import { Fragment, memo, useId, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { serverNow } from "@stella/contracts/server-clock";
 import { EMAIL_PAGE_CANVAS } from "@stella/contracts/email-page";
 import type { DisplayPayload } from "@stella/contracts/desktop/display-payload";
@@ -28,6 +28,7 @@ import { eventRowEqual } from "@/features/chat/lib/row-equality";
 import { assistantRowHasVisibleContent, shownAgentLabelIds } from "@/features/chat/lib/assistant-row-content";
 import type { AssistantRowViewModel, UserRowViewModel } from "@/features/chat/conversation-row-types";
 import { derive, fontSize, radius, useTokens } from "../theme";
+import { markdownHasTable } from "../kit";
 import { ContextPill, FileAttachmentChip, ImageAttachmentChip, fileAttachmentTypeLabelKey } from "./ComposerContextChips";
 import { AttachmentTileRow, PastedTextTile, type AttachmentTileItem } from "./AttachmentTiles";
 import { ChipPreview, useHoverPreview } from "./HoverPreview";
@@ -394,6 +395,20 @@ function useReplyArrival(justArrived: boolean, finalAnswer: boolean) {
 export const rowViewPayloads = (row: AssistantRowViewModel): DisplayPayload[] =>
   row.viewPayloads ?? (row.resourcePayload?.kind === "canvas-html" && isViewFile(row.resourcePayload.filePath) ? [row.resourcePayload] : []);
 
+/**
+ * The most a reply bubble's text may take, for a reply with a table: the row's width at the
+ * bubble's `maxW`, less its padding. The bubble fits its content, so it can't be measured itself
+ * (a table sized to it would hold it at that width); the row is always the column's full width.
+ * Only a reply with a table listens, so resizing the window doesn't re-render every reply.
+ */
+function useBubbleTableWidth(text: string, bubble: { maxW: `${number}%`; px: number }): { onSize?: (s: { w: number }) => void; textWidth?: number } {
+  const hasTable = useMemo(() => markdownHasTable(text), [text]);
+  const [rowW, setRowW] = useState(0);
+  const onSize = useCallback((s: { w: number }) => setRowW(s.w), []);
+  if (!hasTable) return {};
+  return { onSize, textWidth: rowW > 0 ? (rowW * Number.parseFloat(bubble.maxW)) / 100 - 2 * bubble.px : undefined };
+}
+
 export const AssistantMessageRow = memo(
   function AssistantMessageRow({ row, conversationId, latestMedia = false, liveViews = "" }: { row: AssistantRowViewModel; conversationId?: string | null; latestMedia?: boolean; /** The files of the views this reply shows live (newline-separated): those it was the newest to touch. */ liveViews?: string }) {
     const tokens = useTokens();
@@ -488,6 +503,7 @@ export const AssistantMessageRow = memo(
           return hiddenFileKeySet.has(`local:${filePath}`) || (drivePath !== null && hiddenFileKeySet.has(`cloud:${drivePath}`));
         })
       : text;
+    const tableWidth = useBubbleTableWidth(bodyText, surface.assistant);
     const hasBody = !row.reminder && bodyText.trim().length > 0;
     const inlineImages = (row.inlineImagePayloads ?? []).filter(
       (payload): payload is Extract<DisplayPayload, { kind: "media" }> => payload.kind === "media" && payload.presentation === "inline-image" && payload.asset.kind === "image",
@@ -509,10 +525,10 @@ export const AssistantMessageRow = memo(
           ) : null}
           {row.scheduleNotice ? <ScheduleNotices first={row.scheduleNotice} run={row.scheduleNoticeRun} /> : null}
           {hasBody ? (
-            <row w="full" minW={0} align="start" gap={4}>
+            <row w="full" minW={0} align="start" gap={4} onSize={tableWidth.onSize}>
               <col w="fit" maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble}>
                 <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
-                  {row.welcome ? <WelcomeMessage /> : <Markdown text={bodyText} cacheKey={row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} joinSelection />}
+                  {row.welcome ? <WelcomeMessage /> : <Markdown text={bodyText} cacheKey={row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} joinSelection textWidth={tableWidth.textWidth} />}
                   {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" /> : null}
                   {replyFiles.length > 0 ? <FilePills files={replyFiles} variant="bubble" /> : null}
                 </ChatTextColor.Provider>

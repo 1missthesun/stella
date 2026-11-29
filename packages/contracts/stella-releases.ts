@@ -56,6 +56,27 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-11-29",
+    title: "Views for every visual, and updates that show their progress",
+    summary: "Charts, trackers and other visuals Stella makes are now views you can use right in the chat, and Update shows how far along a new version is.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Every visual Stella makes, from a chart to a small tracker or tool, is now a view you can use right in the chat, on your computer and on stella.sh.",
+      "While a new version gets ready, the Update button shows how far along it is.",
+      "Stopping a task always sticks now, even when a message or a move to another computer is on its way at the same moment.",
+    ],
+    more: [
+      "Stella no longer makes new cloud apps; the apps you already have keep working.",
+      "If an update leaves Stella broken, Undo now also puts back the packages the older version needs.",
+      { text: "The launcher checks for a newer version of itself every few hours and moves onto it the next time Stella starts.", product: "Launcher" },
+      "On Windows, websites inside Stella keep you signed in after Stella's engine updates.",
+      "Stella quits in under a second on Mac and Linux.",
+      "On Windows, computer use and screen readers see what's in Stella's window right away.",
+      "A table with a label column no longer breaks the view it's in.",
+      "Sending from stella.sh no longer ends in \"Not sent\" when the chosen model only runs on a computer.",
+    ],
+  },
+  {
     date: "2026-11-28",
     title: "A faster, lighter Stella, and Views you can use",
     summary: "Stella on your computer moves to a new engine that opens faster and uses less memory, and Stella can now build small interactive views right in your chat.",

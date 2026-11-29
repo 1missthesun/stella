@@ -289,9 +289,11 @@ export function describeError(message: string, stack: string | undefined, view: 
 const KNOWN = new Set<string>(VIEW_MODULE_EXPORTS);
 const IMPORT_RE = /import\s+(type\s+)?([\s\S]*?)\s+from\s+["']([^"']+)["']/gu;
 
+const INTL_RE = /(^|[^\w$.'"`])Intl\s*\./mu;
+
 /**
  * Problems a device would only find when it runs the view: imports from anywhere but
- * "@stella/view", names it doesn't export, and a missing `export default`. Cheap enough for an
+ * "@stella/view", names it doesn't export, a missing `export default`, and `Intl`. Cheap enough for an
  * agent tool to run on every write, where TypeScript isn't available.
  */
 export function lintView(source: string): ViewCompileError[] {
@@ -317,5 +319,15 @@ export function lintView(source: string): ViewCompileError[] {
     }
   }
   if (!/export\s+default\b/u.test(source)) problems.push({ message: "A view must `export default` its root component." });
+  // The view VM has no `Intl` global (a view that uses it fails on every device), but its Date and Number
+  // locale methods take the same options.
+  const intl = INTL_RE.exec(source);
+  if (intl) {
+    problems.push({
+      message:
+        "Views have no `Intl`: use date.toLocaleDateString(undefined, { weekday: \"long\", month: \"long\", day: \"numeric\" }), toLocaleTimeString or toLocaleString, number.toLocaleString(undefined, { maximumFractionDigits: 1 }), or a Table or Chart column's `format`.",
+      line: lineAt(intl.index + intl[1]!.length),
+    });
+  }
   return problems;
 }

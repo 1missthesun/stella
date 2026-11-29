@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
 import { isEngineConnectionUsable } from "@stella/contracts/backend/engines";
 import { isPaidBillingPlan, PLAN_CATALOG } from "@stella/contracts/billing-plans";
 import { ANTIGRAVITY_MODEL_IDS, antigravityModelInUse } from "@stella/contracts/engine-model-catalog";
@@ -52,8 +53,6 @@ export type ConnectPlanFlow =
   | "gemini"
   | "waiting"
   | null;
-
-const CLOUD_CHATGPT_MODEL = "gpt-6.1-sol";
 
 type KeptMessage =
   | { kind: "unsent"; clientMsgId: string; text: string }
@@ -168,7 +167,7 @@ export function useConnectPlan({
     const execution = {
       engine: "chatgpt" as const,
       provider: "chatgpt" as const,
-      model: CLOUD_CHATGPT_MODEL,
+      model: DEFAULT_CODEX_MODEL,
       reasoningEffort: engines?.execution.reasoningEffort ?? DEFAULT_REASONING_EFFORT,
     };
     await cloudEnginesApi.setExecution(execution);

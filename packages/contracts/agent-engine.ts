@@ -3,7 +3,7 @@ import type { ReasoningEffortLevel } from "./reasoning-effort.js";
 export type AgentRuntimeEngine = "default" | "claude_code_local" | "codex_cli";
 
 export const DEFAULT_AGENT_RUNTIME_ENGINE: AgentRuntimeEngine = "default";
-export const DEFAULT_CODEX_MODEL = "gpt-6.1-sol";
+export const DEFAULT_CODEX_MODEL = "gpt-6.2-sol";
 export type CodexServiceTier = "standard" | "fast";
 export const DEFAULT_CODEX_SERVICE_TIER: CodexServiceTier = "standard";
 

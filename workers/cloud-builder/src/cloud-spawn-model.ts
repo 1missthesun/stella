@@ -1,4 +1,4 @@
-import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import { DEFAULT_CODEX_MODEL, type CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import { computerOnlyInCloudMessage, computerOnlyProviderOf, isAccountProviderId } from "@stella/contracts/backend/providers";
 import {
   DEFAULT_REASONING_EFFORT,
@@ -25,7 +25,7 @@ export const DEFAULT_CLOUD_ANTHROPIC_EXECUTION: CloudExecutionSelection = {
 export const DEFAULT_CLOUD_CODEX_EXECUTION: CloudExecutionSelection = {
   engine: "chatgpt",
   provider: "chatgpt",
-  model: "gpt-6.1-sol",
+  model: DEFAULT_CODEX_MODEL,
   reasoningEffort: DEFAULT_REASONING_EFFORT,
 };
 

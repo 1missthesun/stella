@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
-import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import { DEFAULT_CODEX_MODEL, type CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import {
   ANTIGRAVITY_MODEL_IDS,
   antigravityModelInUse,
@@ -131,7 +131,7 @@ const defaultModelFor = (
   engine === "stella"
     ? STELLA_DEFAULT_MODEL
     : (engineModelList(engineModels, engine)[0]?.id ??
-      (engine === "anthropic" ? "default" : "gpt-6.1-sol"));
+      (engine === "anthropic" ? "default" : DEFAULT_CODEX_MODEL));
 
 export function useCloudModelSettings(active: boolean) {
   const t = useT();

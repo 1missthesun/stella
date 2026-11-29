@@ -51,7 +51,7 @@ For how long Update takes (a draft applied until Stella is back and usable), `sc
 
 For cloud-side behavior, [cloud verification](references/cloud.md) describes `cloud-turn.mjs`, `backend-call.mjs`, Previews and executor diagnostics, including how to place a task on a test copy from a cloud chat. Headless execution can prove a cloud claim; it cannot establish the desktop dispatch or browser handoff that it bypasses.
 
-For iOS, read the [iOS reference](features/ios.md). iOS work happens on the Mac: an agent elsewhere moves itself there. `scripts/control-stella-ios.sh` stages disposable source, boots a simulator, builds the dev app against the dev backend (`build`), signs it into a dev test account (`sign-in --plan pro`), and captures framebuffer proof; semantic input comes from XcodeBuildMCP. You may drive the simulator yourself or give the capture to a Mac subagent (GPT `codex/gpt-6.1-sol` is an option for simulator work; never give it code); the agent that owns the code keeps the code. Shut down your simulator and Metro when done.
+For iOS, read the [iOS reference](features/ios.md). iOS work happens on the Mac: an agent elsewhere moves itself there. `scripts/control-stella-ios.sh` stages disposable source, boots a simulator, builds the dev app against the dev backend (`build`), signs it into a dev test account (`sign-in --plan pro`), and captures framebuffer proof; semantic input comes from XcodeBuildMCP. You may drive the simulator yourself or give the capture to a Mac subagent (GPT `codex/gpt-6.2-sol` is an option for simulator work; never give it code); the agent that owns the code keeps the code. Shut down your simulator and Metro when done.
 
 ## Accounts and sign-in
 

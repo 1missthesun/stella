@@ -4,7 +4,7 @@
 // one for a file is the view that runs (an agent's edit arrives as a new result and swaps in, keeping
 // its state). Programs run in PsychoScript's WebAssembly in a worker each (wasm-vm.ts), storage is
 // kept in IndexedDB (storage.ts), and the capabilities are the browser's (capabilities.ts).
-import { ViewSession, type ViewCapabilities, type ViewRelease, type ViewSnapshot } from "@stella/views/session";
+import { ViewSession, type ViewCanvasListener, type ViewCapabilities, type ViewRelease, type ViewSnapshot } from "@stella/views/session";
 import type { ViewTheme } from "@stella/views/protocol";
 import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
 import { latestConversationViews, supersedesConversationView, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
@@ -251,6 +251,10 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
       return attach(openPreview(filePath, version, theme), theme, listener, 5_000);
     },
     restore,
+    subscribeCanvas(filePath: string, canvasId: number, listener: ViewCanvasListener): () => void {
+      const entry = entries.get(filePath);
+      return entry ? entry.session.subscribeCanvas(canvasId, listener) : () => undefined;
+    },
     snapshot: (filePath: string): ViewSnapshot | null => entries.get(filePath)?.session.current ?? null,
     dispatch: (filePath: string, handler: number, value?: unknown) => withEntry(filePath, (e) => e.session.dispatch(handler, value)),
     key: (filePath: string, chord: string) => withEntry(filePath, (e) => e.session.key(chord)),

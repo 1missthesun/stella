@@ -9,14 +9,14 @@ import { viewHrefUrl } from "@stella/views/links";
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Select, Switch, Tabs, TextField, type IconData } from "../kit";
 import { font, fontSize, hex, look, mix, radius as radii, useTokens, type Tokens } from "../theme";
 import type { Cursor } from "../rune";
-import { ViewCanvas } from "./ViewCanvas";
+import { ViewCanvas, type SubscribeCanvas } from "./ViewCanvas";
 import { ViewChart } from "./ViewChart";
 import { ViewTable } from "./ViewTable";
 import { PreviewProblem } from "../shell/display/preview-states";
 import { reportRendererError } from "@/platform/diagnostics/report-error";
 
 type Dispatch = (handler: number, value?: unknown) => void;
-type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean };
+type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean; subscribeCanvas?: SubscribeCanvas };
 const RenderCtx = createContext<Ctx>({ dispatch: () => {}, scope: "view" });
 /** Whether this surface is the one that moves the view's List windows (view-front.ts); its own context, so a change re-renders only Lists. */
 const ListFront = createContext(true);
@@ -32,7 +32,11 @@ const fillMain = (width: unknown, inRow: boolean) => {
 
 export type Paint = (value: unknown) => string | undefined;
 
+const paintCache = new WeakMap<Tokens, Paint>();
+
 export function paintFor(t: Tokens): Paint {
+  const cached = paintCache.get(t);
+  if (cached) return cached;
   const c = t.c;
   const named: Record<string, string> = {
     text: c.foreground,
@@ -46,7 +50,7 @@ export function paintFor(t: Tokens): Paint {
     border: c.border,
     background: c.background,
   };
-  return (value) => {
+  const fn: Paint = (value) => {
     if (typeof value !== "string" || !value) return undefined;
     const token = named[value];
     if (token) return token;
@@ -56,6 +60,8 @@ export function paintFor(t: Tokens): Paint {
       return value;
     }
   };
+  paintCache.set(t, fn);
+  return fn;
 }
 
 const RADIUS: Record<string, number> = { sm: radii.sm, md: radii.md, lg: radii.lg, xl: radii.xl, full: radii.full };
@@ -264,8 +270,8 @@ function Children({ nodes, path }: { nodes: ViewChild[] | undefined; path: strin
 
 export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: ViewChild; path: string }) {
   const t = useTokens();
-  const paint = useMemo(() => paintFor(t), [t]);
-  const { dispatch, scope } = useContext(RenderCtx);
+  const paint = paintFor(t);
+  const { dispatch, scope, subscribeCanvas } = useContext(RenderCtx);
   if (typeof node === "string") {
     return <text {...TEXT_VARIANTS.body} color={t.c.foreground}>{node}</text>;
   }
@@ -418,7 +424,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     case "Chart":
       return <ViewChart p={p} paint={paint} />;
     case "Canvas":
-      return <ViewCanvas p={p} paint={paint} onPointer={fire("onPointer")} />;
+      return <ViewCanvas p={p} paint={paint} onPointer={fire("onPointer")} subscribeCanvas={subscribeCanvas} />;
     default:
       return kids;
   }
@@ -734,11 +740,11 @@ class ViewDrawBoundary extends Component<{ tree: ViewChild; children: ReactNode 
 }
 
 /** The whole view: the tree, scrolled when taller than its room, with the dispatch context. */
-export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean }) {
+export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true, subscribeCanvas }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean; subscribeCanvas?: SubscribeCanvas }) {
   useEffect(loadIconCatalog, []);
   // The catalog arriving re-renders every node through the context, past their memo.
   const icons = useSyncExternalStore(subscribeCatalog, catalogReady);
-  const ctx = useMemo(() => ({ dispatch, scope, icons }), [dispatch, scope, icons]);
+  const ctx = useMemo(() => ({ dispatch, scope, icons, subscribeCanvas }), [dispatch, scope, icons, subscribeCanvas]);
   // In the panel the view fills its room; elsewhere (a chat card) it is as tall as its content
   // up to maxHeight, then scrolls.
   const sizing = maxHeight === undefined ? { grow: 1, minH: 0 } : { maxH: maxHeight };

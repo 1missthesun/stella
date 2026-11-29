@@ -16,25 +16,34 @@ const __sv_main = (() => {
   const host = (name) => ({ $$host: name });
 
   function h(type, props) {
-    const all = props ? { ...props } : {};
     const count = arguments.length - 2;
+    const all = {};
+    let key = null;
+    if (props) {
+      for (const k in props) {
+        if (k === "key") {
+          const kv = props.key;
+          if (kv !== undefined && kv !== null) key = kv;
+        } else {
+          all[k] = props[k];
+        }
+      }
+    }
     if (count === 1) all.children = arguments[2];
     else if (count > 1) {
-      const children = [];
-      for (let i = 2; i < arguments.length; i++) children.push(arguments[i]);
+      const children = new Array(count);
+      for (let i = 0; i < count; i++) children[i] = arguments[i + 2];
       all.children = children;
     }
-    const key = all.key;
-    if (key !== undefined) delete all.key;
-    return { $$v: 1, type, props: all, key: key === undefined || key === null ? null : key };
+    return { $$v: 1, type, props: all, key };
   }
 
   const isElement = (value) => value !== null && typeof value === "object" && value.$$v === 1;
 
+  let nextContextId = 1;
   function createContext(defaultValue) {
-    const context = { $$context: 1, value: defaultValue };
-    context.Provider = { $$provider: context };
-    return context;
+    const id = nextContextId++;
+    return { $$context: id, value: defaultValue, Provider: { $$provider: id } };
   }
 
   function memo(component, equal) {
@@ -47,7 +56,10 @@ const __sv_main = (() => {
     const ak = Object.keys(a);
     const bk = Object.keys(b);
     if (ak.length !== bk.length) return false;
-    for (const k of ak) if (!Object.is(a[k], b[k])) return false;
+    for (let i = 0; i < ak.length; i++) {
+      const k = ak[i];
+      if (!Object.is(a[k], b[k])) return false;
+    }
     return true;
   }
 
@@ -61,19 +73,43 @@ const __sv_main = (() => {
   let data = null;
   let restore = {};
 
-  /** Component instances by path: { type, hooks, out (last host children), props }. */
+  /** Host-advertised protocol capabilities. */
+  let useTreeRefs = false;
+  let useCanvasPatch = false;
+  let useCompactCanvas = false;
+
+  /** Component instances by path: { fn, hooks, out, wireRefs, refIds, el, props, contexts, ownHandlers, ownKeys, childInsts, childProviders, hosts, sent }. */
   let instances = new Map();
   let seen = new Set();
   const dirty = new Set();
   let current = null;
   /** The component whose output is being turned into nodes (`current` is only set while its function runs). */
   let owner = "";
+  /** Active collector (component or cached host entry) recording direct handlers, keys, child components. */
+  let activeCollector = null;
+  /** Active component instance's previous & next host-element cache (for `useMemo(() => <Scroll>...</Scroll>, [])`). */
+  let activeHostPrev = null;
+  let activeHostNext = null;
+  let hostDepth = 0;
   let hookIndex = 0;
   /** Signature the compiler stamps on the next useState/useReducer call (its binding and initial value). */
   let pendingKey = null;
   const hookKey = (key) => { pendingKey = key; };
   let contextStack = [];
+  let providerValues = new Map();
+  let seenProviders = new Set();
+  let contextChangedDepth = 0;
   let effects = [];
+
+  /** Subtree wire-reference bookkeeping (`treeRefs` feature). */
+  let nextRefId = 1;
+  let pendingSent = [];
+  let deadRefs = [];
+
+  /** Stable integer canvas ids by node path (`canvasPatch` feature), plus previous wire tree. */
+  let canvasIds = new Map();
+  let nextCanvasId = 1;
+  let lastTree = null;
 
   /** Handler ids stay the same for the same node path and prop, so unchanged nodes stay equal. */
   let handlerIds = new Map();
@@ -92,6 +128,10 @@ const __sv_main = (() => {
     if (id === undefined) id = nextHandlerId++;
     usedHandlerIds.set(name, id);
     handlers.set(id, fn);
+    if (activeCollector) {
+      const oh = activeCollector.ownHandlers || (activeCollector.ownHandlers = []);
+      oh.push([name, id, fn]);
+    }
     return id;
   }
 
@@ -141,16 +181,29 @@ const __sv_main = (() => {
       return;
     }
     if (type && type.$$provider) {
-      contextStack.push({ context: type.$$provider, value: node.props.value });
+      const ppath = path + "/p";
+      seenProviders.add(ppath);
+      if (activeCollector) {
+        const pv = activeCollector.childProviders || (activeCollector.childProviders = []);
+        pv.push(ppath);
+      }
+      const had = providerValues.has(ppath);
+      const prevVal = had ? providerValues.get(ppath) : undefined;
+      const nextVal = node.props.value;
+      providerValues.set(ppath, nextVal);
+      const changed = had && !Object.is(prevVal, nextVal);
+      contextStack.push({ context: type.$$provider, value: nextVal });
+      if (changed) contextChangedDepth++;
       try {
-        renderInto(node.props.children, path + "/p", out);
+        renderInto(node.props.children, ppath, out);
       } finally {
+        if (changed) contextChangedDepth--;
         contextStack.pop();
       }
       return;
     }
     if (typeof type === "function" || (type && type.$$memo)) {
-      renderComponent(type, node.props, path, out);
+      renderComponent(type, node.props, node, path, out);
       return;
     }
     throw new TypeError("Unknown element type: " + describe(type) + ". Import components from \"@stella/view\".");
@@ -158,27 +211,128 @@ const __sv_main = (() => {
 
   function isDirtyBelow(path) {
     if (renderAll) return true;
-    for (const p of dirty) if (p === path || p.startsWith(path + "/")) return true;
+    if (dirty.size === 0) return false;
+    if (dirty.has(path)) return true;
+    const len = path.length;
+    for (const p of dirty) {
+      if (p.length > len && p.startsWith(path)) {
+        const ch = p.charCodeAt(len);
+        // Sub-paths start with '/', ':' (direct child component), or '@' (slot prop).
+        if (ch === 47 || ch === 58 || ch === 64) return true;
+      }
+    }
     return false;
   }
 
-  function renderComponent(type, props, path, out) {
+  function preserveCollector(col) {
+    const oh = col.ownHandlers;
+    if (oh) {
+      for (let i = 0; i < oh.length; i++) {
+        const e = oh[i];
+        usedHandlerIds.set(e[0], e[1]);
+        handlers.set(e[1], e[2]);
+      }
+    }
+    const ok = col.ownKeys;
+    if (ok) {
+      for (let i = 0; i < ok.length; i++) keyHandlers.set(ok[i][0], ok[i][1]);
+    }
+    const ch = col.childInsts;
+    if (ch) {
+      for (let i = 0; i < ch.length; i++) {
+        const ip = ch[i];
+        const ci = instances.get(ip);
+        if (ci) {
+          seen.add(ip);
+          preserveCollector(ci);
+        }
+      }
+    }
+    const pv = col.childProviders;
+    if (pv) {
+      for (let i = 0; i < pv.length; i++) seenProviders.add(pv[i]);
+    }
+  }
+
+  function releaseRefs(entry) {
+    const ids = entry.refIds;
+    if (ids) {
+      for (let i = 0; i < ids.length; i++) deadRefs.push(ids[i]);
+      entry.refIds = null;
+    }
+    entry.wireRefs = null;
+    entry.wireRef = null;
+    entry.sent = false;
+  }
+
+  function releaseHostMap(map) {
+    if (!map) return;
+    for (const entry of map.values()) releaseRefs(entry);
+  }
+
+  function isCacheableNode(n) {
+    if (!n || typeof n !== "object" || n.$r !== undefined) return false;
+    if (n.c && n.c.length > 0) return true;
+    const p = n.p;
+    return !!(p && (p.rows || p.cells));
+  }
+
+  function renderComponent(type, props, element, path, out) {
     const fn = type.$$memo || type;
     const name = fn.name || "C";
     const ipath = path + ":" + name;
     seen.add(ipath);
+    if (activeCollector) {
+      const ch = activeCollector.childInsts || (activeCollector.childInsts = []);
+      ch.push(ipath);
+    }
     let inst = instances.get(ipath);
     if (!inst || inst.fn !== fn) {
       if (inst) unmount(ipath, inst);
-      inst = { fn, hooks: [], out: null, props: null, contexts: null };
+      inst = {
+        fn,
+        hooks: [],
+        out: null,
+        wireRefs: null,
+        refIds: null,
+        el: null,
+        props: null,
+        contexts: null,
+        ownHandlers: null,
+        ownKeys: null,
+        childInsts: null,
+        childProviders: null,
+        hosts: null,
+        sent: false,
+      };
       instances.set(ipath, inst);
-    } else if (type.$$memo && inst.out && type.equal(inst.props, props) && !isDirtyBelow(ipath) && sameContexts(inst)) {
-      markSeenBelow(ipath);
-      for (const child of inst.out) out.push(child);
+    } else if (
+      inst.out !== null &&
+      contextChangedDepth === 0 &&
+      (element === inst.el || (type.$$memo && type.equal(inst.props, props))) &&
+      !isDirtyBelow(ipath) &&
+      sameContexts(inst)
+    ) {
+      preserveCollector(inst);
+      const src = useTreeRefs && inst.sent && inst.wireRefs ? inst.wireRefs : inst.out;
+      for (let i = 0; i < src.length; i++) out.push(src[i]);
       return;
     }
+    releaseRefs(inst);
     const saved = current;
     const savedIndex = hookIndex;
+    const savedCollector = activeCollector;
+    const savedHostPrev = activeHostPrev;
+    const savedHostNext = activeHostNext;
+    const savedDepth = hostDepth;
+    inst.ownHandlers = null;
+    inst.ownKeys = null;
+    inst.childInsts = null;
+    inst.childProviders = null;
+    activeCollector = inst;
+    activeHostPrev = inst.hosts;
+    activeHostNext = null;
+    hostDepth = 0;
     current = { path: ipath, inst, keys: {} };
     hookIndex = 0;
     inst.contexts = [];
@@ -196,21 +350,53 @@ const __sv_main = (() => {
       renderInto(result, ipath, mine);
     } finally {
       owner = outerOwner;
+      activeCollector = savedCollector;
+      // Release wire refs for any host-cache entries of this component that were not reused.
+      if (activeHostPrev) {
+        for (const [k, oldEntry] of activeHostPrev) {
+          if (!activeHostNext || activeHostNext.get(k) !== oldEntry) releaseRefs(oldEntry);
+        }
+      }
+      inst.hosts = activeHostNext;
+      activeHostPrev = savedHostPrev;
+      activeHostNext = savedHostNext;
+      hostDepth = savedDepth;
     }
     inst.out = mine;
+    inst.el = element;
     inst.props = props;
-    for (const child of mine) out.push(child);
+    // Tag non-root component outputs as cacheable wire refs so a parent re-rendering never
+    // re-serializes a memoized child subtree.
+    if (useTreeRefs && path !== "" && mine.length > 0) {
+      let refIds = null;
+      let wireRefs = null;
+      for (let i = 0; i < mine.length; i++) {
+        const m = mine[i];
+        if (isCacheableNode(m)) {
+          if (!refIds) {
+            refIds = [];
+            wireRefs = mine.slice();
+          }
+          const rid = nextRefId++;
+          m.$d = rid;
+          refIds.push(rid);
+          wireRefs[i] = { $r: rid };
+        }
+      }
+      if (refIds) {
+        inst.refIds = refIds;
+        inst.wireRefs = wireRefs;
+        pendingSent.push(inst);
+      }
+    }
+    for (let i = 0; i < mine.length; i++) out.push(mine[i]);
   }
 
   function sameContexts(inst) {
-    if (!inst.contexts) return true;
-    for (const entry of inst.contexts) if (!Object.is(readContext(entry.context), entry.value)) return false;
+    const ctxs = inst.contexts;
+    if (!ctxs || ctxs.length === 0) return true;
+    for (let i = 0; i < ctxs.length; i++) if (!Object.is(readContext(ctxs[i].context), ctxs[i].value)) return false;
     return true;
-  }
-
-  function markSeenBelow(path) {
-    for (const p of instances.keys()) if (p === path || p.startsWith(path + "/")) seen.add(p);
-    for (const [name, id] of handlerIds) if (name.startsWith(path)) usedHandlerIds.set(name, id);
   }
 
   /** Function props a host node calls while rendering (not handlers). */
@@ -218,79 +404,163 @@ const __sv_main = (() => {
 
   function renderHost(type, element, path) {
     const props = element.props;
+    const depth = hostDepth++;
+    // Only cache host elements inside the top 2 levels of a component (e.g. `useMemo(() => <Scroll>...</Scroll>, [])`
+    // placed directly inside a parent); deep rows inside a List/Column never pay cache-map overhead.
+    const cacheableHost = depth < 3 && type !== "Canvas" && (props.children !== undefined || type === "List" || type === "Table");
+    const hkey = cacheableHost ? path + "#" + depth : "";
+    if (cacheableHost && activeHostPrev) {
+      const cached = activeHostPrev.get(hkey);
+      if (cached && cached.el === element && contextChangedDepth === 0 && !isDirtyBelow(path)) {
+        hostDepth--;
+        if (!activeHostNext) activeHostNext = new Map();
+        activeHostNext.set(hkey, cached);
+        // Propagate preserved handlers/children into the parent collector and active maps.
+        preserveCollector(cached);
+        if (activeCollector) {
+          if (cached.ownHandlers) {
+            const oh = activeCollector.ownHandlers || (activeCollector.ownHandlers = []);
+            for (let i = 0; i < cached.ownHandlers.length; i++) oh.push(cached.ownHandlers[i]);
+          }
+          if (cached.childInsts) {
+            const ch = activeCollector.childInsts || (activeCollector.childInsts = []);
+            for (let i = 0; i < cached.childInsts.length; i++) ch.push(cached.childInsts[i]);
+          }
+          if (cached.childProviders) {
+            const pv = activeCollector.childProviders || (activeCollector.childProviders = []);
+            for (let i = 0; i < cached.childProviders.length; i++) pv.push(cached.childProviders[i]);
+          }
+        }
+        if (useTreeRefs) {
+          if (cached.sent && cached.wireRef) return cached.wireRef;
+          if (!cached.refIds && isCacheableNode(cached.node)) {
+            const rid = nextRefId++;
+            cached.node.$d = rid;
+            cached.refIds = [rid];
+            cached.wireRef = { $r: rid };
+            pendingSent.push(cached);
+          }
+        }
+        return cached.node;
+      }
+    }
+
+    const savedCollector = activeCollector;
+    let hostEntry = null;
+    if (cacheableHost) {
+      hostEntry = { el: element, node: null, wireRef: null, refIds: null, ownHandlers: null, ownKeys: null, childInsts: null, childProviders: null, sent: false };
+      activeCollector = hostEntry;
+    }
+
     const node = { t: type };
     if (element.key !== null) node.k = element.key;
     let p = null;
     let hs = null;
-    for (const name in props) {
-      if (name === "children") continue;
-      const value = props[name];
-      if (value === undefined) continue;
-      if (RENDER_PROPS[name] === 1 && typeof value === "function") continue;
-      if (typeof value === "function") {
-        (hs || (hs = {}))[name] = handlerFor(path, name, wrapHandler(type, name, value, props));
-        continue;
-      }
-      if (isElement(value) || (Array.isArray(value) && value.some(isElement))) {
-        const slot = [];
-        renderInto(value, path + "@" + name, slot);
-        (p || (p = {}))[name] = { $slot: slot };
-        continue;
-      }
-      (p || (p = {}))[name] = value;
-    }
-    if (type === "Canvas" && typeof props.draw === "function") (p || (p = {})).commands = drawCommands(props);
-    if (type === "List" && Array.isArray(props.items) && typeof props.renderItem === "function") {
-      const keyOf = typeof props.itemKey === "function" ? props.itemKey : (item, i) => (item && (item.id ?? item.key)) ?? i;
-      const count = props.items.length;
-      // A host that windows lists gets the rows around what it shows (`rowStart` on, of `count`)
-      // and says where the user scrolled; others get every row.
-      const shown = listWindows ? listWindow(path, props, count) : { from: 0, to: count };
-      const rows = [];
-      const keys = [];
-      for (let i = shown.from; i < shown.to; i++) {
-        const item = props.items[i];
-        const key = keyOf(item, i);
-        keys.push(key);
-        const row = [];
-        renderInto(props.renderItem(item, i), path + "/r" + key, row);
-        rows.push(row);
-      }
-      p = p || {};
-      delete p.items;
-      p.rows = rows;
-      p.rowKeys = keys;
-      if (listWindows) {
-        p.rowStart = shown.from;
-        p.count = count;
-        (hs || (hs = {})).onVisibleRows = handlerFor(path, "onVisibleRows", (visible) => moveListWindow(path, visible));
-      }
-    }
-    if (type === "Table" && Array.isArray(props.rows) && typeof props.renderCell === "function") {
-      const columns = Array.isArray(props.columns) ? props.columns : [];
-      const cells = [];
-      for (let r = 0; r < props.rows.length; r++) {
-        const row = [];
-        for (let c = 0; c < columns.length; c++) {
-          const made = props.renderCell(props.rows[r], columns[c], r);
-          if (made === undefined || made === null) {
-            row.push(null);
-            continue;
-          }
-          const slot = [];
-          renderInto(made, path + "/c" + r + "." + c, slot);
-          row.push(slot);
+    try {
+      for (const name in props) {
+        if (name === "children") continue;
+        const value = props[name];
+        if (value === undefined) continue;
+        if (RENDER_PROPS[name] === 1 && typeof value === "function") continue;
+        if (typeof value === "function") {
+          (hs || (hs = {}))[name] = handlerFor(path, name, wrapHandler(type, name, value, props));
+          continue;
         }
-        cells.push(row);
+        if (isElement(value) || (Array.isArray(value) && value.some(isElement))) {
+          const slot = [];
+          renderInto(value, path + "@" + name, slot);
+          (p || (p = {}))[name] = { $slot: slot };
+          continue;
+        }
+        (p || (p = {}))[name] = value;
       }
-      (p || (p = {})).cells = cells;
+      if (type === "Canvas" && typeof props.draw === "function") {
+        p = p || {};
+        p.commands = drawCommands(props);
+        if (useCanvasPatch) {
+          let cid = canvasIds.get(path);
+          if (cid === undefined) {
+            cid = nextCanvasId++;
+            canvasIds.set(path, cid);
+          }
+          p.$c = cid;
+        }
+      }
+      if (type === "List" && Array.isArray(props.items) && typeof props.renderItem === "function") {
+        const keyOf = typeof props.itemKey === "function" ? props.itemKey : (item, i) => (item && (item.id ?? item.key)) ?? i;
+        const count = props.items.length;
+        // A host that windows lists gets the rows around what it shows (`rowStart` on, of `count`)
+        // and says where the user scrolled; others get every row.
+        const shown = listWindows ? listWindow(path, props, count) : { from: 0, to: count };
+        const rows = [];
+        const keys = [];
+        for (let i = shown.from; i < shown.to; i++) {
+          const item = props.items[i];
+          const key = keyOf(item, i);
+          keys.push(key);
+          const row = [];
+          renderInto(props.renderItem(item, i), path + "/r" + key, row);
+          rows.push(row);
+        }
+        p = p || {};
+        delete p.items;
+        p.rows = rows;
+        p.rowKeys = keys;
+        if (listWindows) {
+          p.rowStart = shown.from;
+          p.count = count;
+          (hs || (hs = {})).onVisibleRows = handlerFor(path, "onVisibleRows", (visible) => moveListWindow(path, visible));
+        }
+      }
+      if (type === "Table" && Array.isArray(props.rows) && typeof props.renderCell === "function") {
+        const columns = Array.isArray(props.columns) ? props.columns : [];
+        const cells = [];
+        for (let r = 0; r < props.rows.length; r++) {
+          const row = [];
+          for (let c = 0; c < columns.length; c++) {
+            const made = props.renderCell(props.rows[r], columns[c], r);
+            if (made === undefined || made === null) {
+              row.push(null);
+              continue;
+            }
+            const slot = [];
+            renderInto(made, path + "/c" + r + "." + c, slot);
+            row.push(slot);
+          }
+          cells.push(row);
+        }
+        (p || (p = {})).cells = cells;
+      }
+      if (p) node.p = p;
+      if (hs) node.h = hs;
+      if (props.children !== undefined && props.children !== null) {
+        const c = [];
+        renderInto(props.children, path, c);
+        if (c.length) node.c = c;
+      }
+    } finally {
+      hostDepth--;
+      activeCollector = savedCollector;
     }
-    if (p) node.p = p;
-    if (hs) node.h = hs;
-    if (props.children !== undefined && props.children !== null) {
-      const c = [];
-      renderInto(props.children, path, c);
-      if (c.length) node.c = c;
+
+    if (hostEntry) {
+      hostEntry.node = node;
+      if (savedCollector) {
+        if (hostEntry.ownHandlers) {
+          const oh = savedCollector.ownHandlers || (savedCollector.ownHandlers = []);
+          for (let i = 0; i < hostEntry.ownHandlers.length; i++) oh.push(hostEntry.ownHandlers[i]);
+        }
+        if (hostEntry.childInsts) {
+          const ch = savedCollector.childInsts || (savedCollector.childInsts = []);
+          for (let i = 0; i < hostEntry.childInsts.length; i++) ch.push(hostEntry.childInsts[i]);
+        }
+        if (hostEntry.childProviders) {
+          const pv = savedCollector.childProviders || (savedCollector.childProviders = []);
+          for (let i = 0; i < hostEntry.childProviders.length; i++) pv.push(hostEntry.childProviders[i]);
+        }
+      }
+      if (!activeHostNext) activeHostNext = new Map();
+      activeHostNext.set(hkey, hostEntry);
     }
     return node;
   }
@@ -341,37 +611,317 @@ const __sv_main = (() => {
     return fn;
   }
 
+  // ------------------------------------------------------------------ canvas draw recorder
+
+  const num2 = (v) => (typeof v === "number" && v === v && v !== Infinity && v !== -Infinity ? Math.round(v * 100) / 100 : 0);
+  const num3 = (v) => (typeof v === "number" && v === v && v !== Infinity && v !== -Infinity ? Math.round(v * 1000) / 1000 : 0);
+
+  // Shared Graphics recorders: reused across every Canvas frame to eliminate per-frame closure churn.
+  // Compact mode writes pure integers (1/100 pt coords, 1/1000 angle/scale/alpha, pool indices) so
+  // PsychoScript's JSON writer hits its zero-allocation integer fast path for every element of `a`.
+  let cmdFlat = null;
+  let cmdPool = null;
+  let cmdColors = null;
+  let c0 = "";
+  let i0 = -1;
+  let c1 = "";
+  let i1 = -1;
+  let cmdLegacy = null;
+
+  function internColor(color) {
+    if (color === c0) return i0;
+    if (color === c1) return i1;
+    let idx = cmdColors.get(color);
+    if (idx === undefined) {
+      idx = cmdPool.length;
+      cmdPool.push(color);
+      cmdColors.set(color, idx);
+    }
+    if (i0 < 0) { c0 = color; i0 = idx; }
+    else if (i1 < 0) { c1 = color; i1 = idx; }
+    return idx;
+  }
+
+  const pushPool = (val) => {
+    const idx = cmdPool.length;
+    cmdPool.push(val);
+    return idx;
+  };
+  const pushStyle = (style) => (style && typeof style === "object" ? pushPool(style) : -1);
+
+  const gCompact = {
+    width: 0,
+    height: 0,
+    clear(color) {
+      cmdFlat.push(18, color ? internColor(String(color)) : -1);
+      return gCompact;
+    },
+    rect(x, y, w, h, style) {
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iw = typeof w === "number" && w > -2e7 && w < 2e7 ? (w * 100 + (w < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const ih = typeof h === "number" && h > -2e7 && h < 2e7 ? (h * 100 + (h < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (style && typeof style.fill === "string" && style.fill !== "" && !style.stroke && style.opacity === undefined && style.radius === undefined) {
+        const f = style.fill;
+        cmdFlat.push(3, ix, iy, iw, ih, f === c0 ? i0 : f === c1 ? i1 : internColor(f));
+      } else {
+        cmdFlat.push(4, ix, iy, iw, ih, pushStyle(style));
+      }
+      return gCompact;
+    },
+    circle(x, y, r, style) {
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const ir = typeof r === "number" && r > -2e7 && r < 2e7 ? (r * 100 + (r < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (style && typeof style.fill === "string" && style.fill !== "" && !style.stroke && style.opacity === undefined) {
+        const f = style.fill;
+        cmdFlat.push(1, ix, iy, ir, f === c0 ? i0 : f === c1 ? i1 : internColor(f));
+      } else {
+        cmdFlat.push(2, ix, iy, ir, pushStyle(style));
+      }
+      return gCompact;
+    },
+    ellipse(x, y, rx, ry, style) {
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const irx = typeof rx === "number" && rx > -2e7 && rx < 2e7 ? (rx * 100 + (rx < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iry = typeof ry === "number" && ry > -2e7 && ry < 2e7 ? (ry * 100 + (ry < 0 ? -0.5 : 0.5)) | 0 : 0;
+      if (style && typeof style.fill === "string" && style.fill !== "" && !style.stroke && style.opacity === undefined) {
+        const f = style.fill;
+        cmdFlat.push(5, ix, iy, irx, iry, f === c0 ? i0 : f === c1 ? i1 : internColor(f));
+      } else {
+        cmdFlat.push(6, ix, iy, irx, iry, pushStyle(style));
+      }
+      return gCompact;
+    },
+    line(x1, y1, x2, y2, style) {
+      const ix1 = typeof x1 === "number" && x1 > -2e7 && x1 < 2e7 ? (x1 * 100 + (x1 < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iy1 = typeof y1 === "number" && y1 > -2e7 && y1 < 2e7 ? (y1 * 100 + (y1 < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const ix2 = typeof x2 === "number" && x2 > -2e7 && x2 < 2e7 ? (x2 * 100 + (x2 < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iy2 = typeof y2 === "number" && y2 > -2e7 && y2 < 2e7 ? (y2 * 100 + (y2 < 0 ? -0.5 : 0.5)) | 0 : 0;
+      cmdFlat.push(7, ix1, iy1, ix2, iy2, pushStyle(style));
+      return gCompact;
+    },
+    path(d, style) {
+      cmdFlat.push(8, pushPool(String(d)), pushStyle(style));
+      return gCompact;
+    },
+    polyline(points, style) {
+      const n = points ? points.length : 0;
+      cmdFlat.push(9, pushStyle(style), n);
+      for (let i = 0; i < n; i++) {
+        const v = points[i];
+        cmdFlat.push(typeof v === "number" && v > -2e7 && v < 2e7 ? (v * 100 + (v < 0 ? -0.5 : 0.5)) | 0 : 0);
+      }
+      return gCompact;
+    },
+    text(text, x, y, style) {
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      cmdFlat.push(10, pushPool(String(text)), ix, iy, pushStyle(style));
+      return gCompact;
+    },
+    image(src, x, y, w, h) {
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iw = typeof w === "number" && w > -2e7 && w < 2e7 ? (w * 100 + (w < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const ih = typeof h === "number" && h > -2e7 && h < 2e7 ? (h * 100 + (h < 0 ? -0.5 : 0.5)) | 0 : 0;
+      cmdFlat.push(11, pushPool(String(src)), ix, iy, iw, ih);
+      return gCompact;
+    },
+    save() {
+      cmdFlat.push(12);
+      return gCompact;
+    },
+    restore() {
+      cmdFlat.push(13);
+      return gCompact;
+    },
+    translate(x, y) {
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      cmdFlat.push(14, ix, iy);
+      return gCompact;
+    },
+    rotate(radians) {
+      const ir = typeof radians === "number" && radians > -2e6 && radians < 2e6 ? (radians * 1000 + (radians < 0 ? -0.5 : 0.5)) | 0 : 0;
+      cmdFlat.push(15, ir);
+      return gCompact;
+    },
+    scale(x, y) {
+      const ix = typeof x === "number" && x > -2e6 && x < 2e6 ? (x * 1000 + (x < 0 ? -0.5 : 0.5)) | 0 : 0;
+      const iy = y === undefined ? ix : typeof y === "number" && y > -2e6 && y < 2e6 ? (y * 1000 + (y < 0 ? -0.5 : 0.5)) | 0 : 0;
+      cmdFlat.push(16, ix, iy);
+      return gCompact;
+    },
+    alpha(a) {
+      const ia = typeof a === "number" && a > -2e6 && a < 2e6 ? (a * 1000 + (a < 0 ? -0.5 : 0.5)) | 0 : 0;
+      cmdFlat.push(17, ia);
+      return gCompact;
+    },
+  };
+
+  const gLegacy = {
+    width: 0,
+    height: 0,
+    clear(color) { cmdLegacy.push(["clear", color || null]); return gLegacy; },
+    rect(x, y, w, h, style) { cmdLegacy.push(["rect", num2(x), num2(y), num2(w), num2(h), style || {}]); return gLegacy; },
+    circle(x, y, r, style) { cmdLegacy.push(["circle", num2(x), num2(y), num2(r), style || {}]); return gLegacy; },
+    ellipse(x, y, rx, ry, style) { cmdLegacy.push(["ellipse", num2(x), num2(y), num2(rx), num2(ry), style || {}]); return gLegacy; },
+    line(x1, y1, x2, y2, style) { cmdLegacy.push(["line", num2(x1), num2(y1), num2(x2), num2(y2), style || {}]); return gLegacy; },
+    path(d, style) { cmdLegacy.push(["path", String(d), style || {}]); return gLegacy; },
+    polyline(points, style) {
+      const pts = [];
+      if (points) for (let i = 0; i < points.length; i++) pts.push(num2(points[i]));
+      cmdLegacy.push(["poly", pts, style || {}]);
+      return gLegacy;
+    },
+    text(text, x, y, style) { cmdLegacy.push(["text", String(text), num2(x), num2(y), style || {}]); return gLegacy; },
+    image(src, x, y, w, h) { cmdLegacy.push(["image", String(src), num2(x), num2(y), num2(w), num2(h)]); return gLegacy; },
+    save() { cmdLegacy.push(["save"]); return gLegacy; },
+    restore() { cmdLegacy.push(["restore"]); return gLegacy; },
+    translate(x, y) { cmdLegacy.push(["translate", num2(x), num2(y)]); return gLegacy; },
+    rotate(radians) { cmdLegacy.push(["rotate", num3(radians)]); return gLegacy; },
+    scale(x, y) { const sx = num2(x); cmdLegacy.push(["scale", sx, y === undefined ? sx : num2(y)]); return gLegacy; },
+    alpha(a) { cmdLegacy.push(["alpha", num2(a)]); return gLegacy; },
+  };
+
   function drawCommands(props) {
+    if (useCompactCanvas) {
+      const prevFlat = cmdFlat;
+      const prevPool = cmdPool;
+      const prevColors = cmdColors;
+      const prevC0 = c0, prevI0 = i0, prevC1 = c1, prevI1 = i1;
+      const prevW = gCompact.width;
+      const prevH = gCompact.height;
+      const flat = [];
+      const pool = [];
+      cmdFlat = flat;
+      cmdPool = pool;
+      cmdColors = new Map();
+      c0 = ""; i0 = -1; c1 = ""; i1 = -1;
+      gCompact.width = props.width || 0;
+      gCompact.height = props.height || 0;
+      try {
+        props.draw(gCompact);
+      } finally {
+        cmdFlat = prevFlat;
+        cmdPool = prevPool;
+        cmdColors = prevColors;
+        c0 = prevC0; i0 = prevI0; c1 = prevC1; i1 = prevI1;
+        gCompact.width = prevW;
+        gCompact.height = prevH;
+      }
+      return pool.length > 0 ? { $: 2, a: flat, p: pool } : { $: 2, a: flat };
+    }
+    const prevLegacy = cmdLegacy;
+    const prevW = gLegacy.width;
+    const prevH = gLegacy.height;
     const commands = [];
-    const push = (cmd) => {
-      commands.push(cmd);
-      return g;
-    };
-    const num = (v) => (typeof v === "number" && isFinite(v) ? Math.round(v * 100) / 100 : 0);
-    const g = {
-      width: props.width || 0,
-      height: props.height || 0,
-      clear: (color) => push(["clear", color || null]),
-      rect: (x, y, w, h, style) => push(["rect", num(x), num(y), num(w), num(h), style || {}]),
-      circle: (x, y, r, style) => push(["circle", num(x), num(y), num(r), style || {}]),
-      ellipse: (x, y, rx, ry, style) => push(["ellipse", num(x), num(y), num(rx), num(ry), style || {}]),
-      line: (x1, y1, x2, y2, style) => push(["line", num(x1), num(y1), num(x2), num(y2), style || {}]),
-      path: (d, style) => push(["path", String(d), style || {}]),
-      polyline: (points, style) => push(["poly", (points || []).map(num), style || {}]),
-      text: (text, x, y, style) => push(["text", String(text), num(x), num(y), style || {}]),
-      image: (src, x, y, w, h) => push(["image", String(src), num(x), num(y), num(w), num(h)]),
-      save: () => push(["save"]),
-      restore: () => push(["restore"]),
-      translate: (x, y) => push(["translate", num(x), num(y)]),
-      rotate: (radians) => push(["rotate", num(radians * 1000) / 1000]),
-      scale: (x, y) => push(["scale", num(x), num(y === undefined ? x : y)]),
-      alpha: (a) => push(["alpha", num(a)]),
-    };
-    props.draw(g);
+    cmdLegacy = commands;
+    gLegacy.width = props.width || 0;
+    gLegacy.height = props.height || 0;
+    try {
+      props.draw(gLegacy);
+    } finally {
+      cmdLegacy = prevLegacy;
+      gLegacy.width = prevW;
+      gLegacy.height = prevH;
+    }
     return commands;
   }
 
+  // ------------------------------------------------------------------ canvas-only diff
+
+  function sameDeep(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+    const aArr = Array.isArray(a);
+    if (aArr !== Array.isArray(b)) return false;
+    if (aArr) {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (!sameDeep(a[i], b[i])) return false;
+      return true;
+    }
+    let count = 0;
+    for (const k in a) {
+      count++;
+      if (!(k in b) || !sameDeep(a[k], b[k])) return false;
+    }
+    for (const k in b) {
+      if (!(k in a)) return false;
+      count--;
+    }
+    return count === 0;
+  }
+
+  function samePropsExcept(a, b, skip) {
+    if (a === b) return true;
+    if (!a || !b) return !a && !b;
+    let count = 0;
+    for (const k in a) {
+      if (k === skip) continue;
+      count++;
+      const av = a[k];
+      const bv = b[k];
+      if (av !== bv) {
+        if (!(k in b) || !sameDeep(av, bv)) return false;
+      }
+    }
+    for (const k in b) {
+      if (k === skip) continue;
+      if (!(k in a)) return false;
+      count--;
+    }
+    return count === 0;
+  }
+
+  function sameCommands(a, b) {
+    if (a === b) return true;
+    if (a && b && a.$ === 2 && b.$ === 2) {
+      const aa = a.a;
+      const ba = b.a;
+      if (aa.length !== ba.length) return false;
+      for (let i = 0; i < aa.length; i++) if (aa[i] !== ba[i]) return false;
+      return sameDeep(a.p, b.p);
+    }
+    return false;
+  }
+
+  /**
+   * True when `next` differs from `prev` only in `<Canvas>` draw commands (or not at all).
+   * Pushes `[canvasId, nextCommands, prevPropsObj]` for each changed canvas into `patches`.
+   */
+  function canvasOnlyDiff(prev, next, patches) {
+    if (prev === next) return true;
+    if (typeof prev !== "object" || prev === null || typeof next !== "object" || next === null) return false;
+    if (next.$r !== undefined) return prev.$r === next.$r || prev.$d === next.$r;
+    if (prev.$r !== undefined) return false;
+    if (prev.t !== next.t || prev.k !== next.k) return false;
+    if (!samePropsExcept(prev.h, next.h, null)) return false;
+    if (next.t === "Canvas" && next.p && typeof next.p.$c === "number") {
+      if (!samePropsExcept(prev.p, next.p, "commands")) return false;
+      if (prev.c || next.c) return false;
+      if (!sameCommands(prev.p && prev.p.commands, next.p.commands)) {
+        patches.push([next.p.$c, next.p.commands, prev.p]);
+      }
+      return true;
+    }
+    if (!samePropsExcept(prev.p, next.p, null)) return false;
+    const pc = prev.c;
+    const nc = next.c;
+    if (!pc && !nc) return true;
+    if (!pc || !nc || pc.length !== nc.length) return false;
+    for (let i = 0; i < nc.length; i++) {
+      if (!canvasOnlyDiff(pc[i], nc[i], patches)) return false;
+    }
+    return true;
+  }
+
   function unmount(path, inst) {
+    releaseRefs(inst);
+    releaseHostMap(inst.hosts);
+    inst.hosts = null;
     for (const hook of inst.hooks) {
       if (hook && hook.k === "effect" && typeof hook.cleanup === "function") {
         const cleanup = hook.cleanup;
@@ -386,33 +936,83 @@ const __sv_main = (() => {
     scheduled = false;
     if (!root) return;
     seen = new Set();
+    seenProviders = new Set();
     usedHandlerIds = new Map();
     handlers = new Map();
     keyHandlers = new Map();
     effects = [];
+    pendingSent = [];
     const out = [];
     try {
       renderInto(h(root, null), "", out);
     } catch (error) {
       dirty.clear();
       renderAll = false;
+      for (let i = 0; i < pendingSent.length; i++) {
+        pendingSent[i].out = null;
+        pendingSent[i].el = null;
+      }
+      pendingSent = [];
       fail("render", error);
       return;
     }
     dirty.clear();
     renderAll = false;
     handlerIds = usedHandlerIds;
-    for (const [path, inst] of instances) if (!seen.has(path)) unmount(path, inst);
-    if (listWindows) for (const [path, w] of listWindows) if (!instances.has(w.owner)) listWindows.delete(path);
-    rev += 1;
-    const keys = Array.from(keyHandlers.keys());
-    const message = { t: "render", rev, tree: out.length === 0 ? null : out.length === 1 ? out[0] : { t: "Column", c: out } };
-    const keyList = keys.join("\n");
-    if (keyList !== lastKeys) {
-      message.keys = keys;
-      lastKeys = keyList;
+    let unmountedAny = false;
+    for (const [path, inst] of instances) {
+      if (!seen.has(path)) {
+        unmount(path, inst);
+        unmountedAny = true;
+      }
     }
-    post(message);
+    if (providerValues.size > 0) {
+      for (const path of providerValues.keys()) {
+        if (!seenProviders.has(path)) providerValues.delete(path);
+      }
+    }
+    if (listWindows) for (const [path, w] of listWindows) if (!instances.has(w.owner)) listWindows.delete(path);
+    const keys = Array.from(keyHandlers.keys());
+    const keyList = keys.join("\n");
+    const tree = out.length === 0 ? null : out.length === 1 ? out[0] : { t: "Column", c: out };
+
+    let sentCanvasOnly = false;
+    if (useCanvasPatch && lastTree !== null && !unmountedAny && keyList === lastKeys && pendingSent.length === 0) {
+      const patches = [];
+      if (canvasOnlyDiff(lastTree, tree, patches)) {
+        if (patches.length > 0) {
+          rev += 1;
+          const wire = new Array(patches.length);
+          for (let i = 0; i < patches.length; i++) {
+            const p = patches[i];
+            if (p[2]) p[2].commands = p[1];
+            wire[i] = [p[0], p[1]];
+          }
+          post({ t: "canvas", rev, c: wire });
+          sentCanvasOnly = true;
+        } else if (deadRefs.length === 0) {
+          sentCanvasOnly = true;
+        }
+      }
+    }
+
+    if (!sentCanvasOnly) {
+      rev += 1;
+      const message = { t: "render", rev, tree };
+      if (keyList !== lastKeys) {
+        message.keys = keys;
+        lastKeys = keyList;
+      }
+      if (useTreeRefs && deadRefs.length > 0) {
+        message.drop = deadRefs;
+        deadRefs = [];
+      }
+      post(message);
+      lastTree = tree;
+      for (let i = 0; i < pendingSent.length; i++) pendingSent[i].sent = true;
+      pendingSent = [];
+    }
+
     const run = effects;
     effects = [];
     for (const effect of run) {
@@ -436,8 +1036,8 @@ const __sv_main = (() => {
     // initial value changed starts fresh. Repeats (a custom hook called twice) count up.
     const base = (kind === "state" || kind === "reducer") && pendingKey !== null ? kind + ":" + pendingKey : kind;
     pendingKey = null;
-    const seen = (current.keys[base] = (current.keys[base] || 0) + 1);
-    const key = base + "~" + seen;
+    const seenCount = (current.keys[base] = (current.keys[base] || 0) + 1);
+    const key = base + "~" + seenCount;
     let slot = inst.hooks[index];
     if (!slot || slot.k !== kind || slot.key !== key) {
       slot = make(restored(current.path, key));
@@ -513,7 +1113,8 @@ const __sv_main = (() => {
   }
 
   function readContext(context) {
-    for (let i = contextStack.length - 1; i >= 0; i--) if (contextStack[i].context === context) return contextStack[i].value;
+    const id = context.$$context;
+    for (let i = contextStack.length - 1; i >= 0; i--) if (contextStack[i].context === id) return contextStack[i].value;
     return context.value;
   }
 
@@ -578,7 +1179,14 @@ const __sv_main = (() => {
 
   function useKey(chords, fn) {
     const list = Array.isArray(chords) ? chords : [chords];
-    for (const chord of list) keyHandlers.set(String(chord), fn);
+    for (let i = 0; i < list.length; i++) {
+      const chord = String(list[i]);
+      keyHandlers.set(chord, fn);
+      if (activeCollector) {
+        const ok = activeCollector.ownKeys || (activeCollector.ownKeys = []);
+        ok.push([chord, fn]);
+      }
+    }
   }
 
   // ------------------------------------------------------------------ timers
@@ -770,7 +1378,7 @@ const __sv_main = (() => {
         frameRequested = false;
         const run = frameCallbacks;
         frameCallbacks = [];
-        for (const entry of run) guard("timer", () => entry.fn(message.time));
+        for (let i = 0; i < run.length; i++) guard("timer", () => run[i].fn(message.time));
         return;
       }
       case "reply": {
@@ -865,7 +1473,11 @@ const __sv_main = (() => {
     storage = input.storage && typeof input.storage === "object" ? { ...input.storage } : {};
     data = input.data === undefined ? null : input.data;
     restore = input.restore || {};
-    listWindows = Array.isArray(input.features) && input.features.indexOf("listWindows") >= 0 ? new Map() : null;
+    const feats = Array.isArray(input.features) ? input.features : null;
+    listWindows = feats && feats.indexOf("listWindows") >= 0 ? new Map() : null;
+    useTreeRefs = !!(feats && feats.indexOf("treeRefs") >= 0);
+    useCanvasPatch = !!(feats && feats.indexOf("canvasPatch") >= 0);
+    useCompactCanvas = !!(feats && feats.indexOf("compactCanvas") >= 0);
     const module = { exports: {} };
     try {
       factory(requireModule, module.exports, module, consoleShim, stella, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, h, FRAGMENT, hookKey);

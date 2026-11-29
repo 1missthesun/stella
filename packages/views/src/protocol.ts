@@ -45,7 +45,8 @@ export type ViewHookState = Record<string, Record<string, unknown>>;
 
 /** Program → host posts. */
 export type ViewPost =
-  | { t: "render"; rev: number; tree: ViewChild | null; keys?: string[] }
+  | { t: "render"; rev: number; tree: ViewChild | null; keys?: string[]; drop?: number[] }
+  | { t: "canvas"; rev: number; c: Array<[number, unknown]> }
   | { t: "call"; id: number; m: ViewCallMethod; a: unknown[] }
   | { t: "frame" }
   | { t: "log"; level: "log" | "info" | "warn" | "error" | "debug"; text: string }
@@ -87,8 +88,13 @@ export type ViewInput = {
  * - `listWindows`: a List node may carry only some rows (`rows` from `rowStart`, of `count`) and an
  *   `onVisibleRows` handler; the renderer reports `{ first, last }` (item indices, `last` inclusive)
  *   as the user scrolls, and the program renders the rows around them. Without it every row comes.
+ * - `treeRefs`: unchanged subtrees may be tagged `$d: id` on first send and referenced as `{ $r: id }`
+ *   on subsequent renders (with `drop: id[]` when discarded), avoiding re-serializing static trees.
+ * - `canvasPatch`: Canvas nodes carry a stable `$c` id and frames that change only Canvas draw
+ *   commands post `{ t: "canvas", rev, c: [[id, commands], ...] }` instead of the full tree.
+ * - `compactCanvas`: Canvas `commands` may use the compact packed encoding (`@stella/views/canvas`).
  */
-export const VIEW_HOST_FEATURES = ["listWindows"] as const;
+export const VIEW_HOST_FEATURES = ["listWindows", "treeRefs", "canvasPatch", "compactCanvas"] as const;
 export type ViewHostFeature = (typeof VIEW_HOST_FEATURES)[number];
 
 /** Every host capability a program can call (`stella.*` in the authoring API). */

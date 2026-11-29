@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { ViewSession, type ViewCapabilities, type ViewRelease, type ViewRun, type ViewSnapshot, type ViewStorage, type ViewVm } from "@stella/views/session";
+import { ViewSession, type ViewCanvasListener, type ViewCapabilities, type ViewRelease, type ViewRun, type ViewSnapshot, type ViewStorage, type ViewVm } from "@stella/views/session";
 import type { ViewMessage, ViewPost, ViewTheme } from "@stella/views/protocol";
 import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
 import { latestConversationViews, supersedesConversationView, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
@@ -455,18 +455,40 @@ const isLocalViewFile = (filePath: string): boolean => isAbsolute(filePath) && e
 function statusWriter(entry: { filePath: string; sourceHash: string; refs: number }) {
   const file = viewStatusPath(entry.filePath);
   let last = "";
+  let lastSource = "";
+  let lastStatus = "";
+  let lastProblem: unknown = undefined;
+  let lastRenderMs: number | null = null;
+  let lastShown = false;
   let ready = false;
   return (snapshot: ViewSnapshot) => {
+    const shown = entry.refs > 0;
+    const renderMs = snapshot.swapMs ?? snapshot.firstRenderMs;
+    if (
+      !entry.sourceHash ||
+      (entry.sourceHash === lastSource &&
+        snapshot.status === lastStatus &&
+        snapshot.problem === lastProblem &&
+        renderMs === lastRenderMs &&
+        shown === lastShown)
+    ) {
+      return;
+    }
+    lastSource = entry.sourceHash;
+    lastStatus = snapshot.status;
+    lastProblem = snapshot.problem;
+    lastRenderMs = renderMs;
+    lastShown = shown;
     const status: Omit<ViewStatusFile, "at"> = {
       filePath: entry.filePath,
       source: entry.sourceHash,
       status: snapshot.status,
       problem: snapshot.problem,
-      renderMs: snapshot.swapMs ?? snapshot.firstRenderMs,
-      shown: entry.refs > 0,
+      renderMs,
+      shown,
     };
     const text = JSON.stringify(status);
-    if (text === last || !entry.sourceHash) return;
+    if (text === last) return;
     last = text;
     try {
       if (!ready) mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -631,7 +653,7 @@ export function createViewsHost(engine: Engine, on: On) {
     });
     const entry: Entry = { session, filePath, storage, viewId, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: data === null ? null : JSON.stringify(data), sourceHash: "", remote };
     session.setVisible(false);
-    session.subscribe(statusWriter(entry));
+    session.subscribe(statusWriter(entry), { passive: true });
     if (process.env.STELLA_VIEWS_LOG === "1") {
       let seen = { first: null as number | null, swap: null as number | null, problem: null as string | null };
       session.subscribe((s) => {
@@ -639,7 +661,7 @@ export function createViewsHost(engine: Engine, on: On) {
         if (s.swapMs !== seen.swap && s.swapMs !== null) console.error(`[views] ${basename(filePath)} new source to tree in ${s.swapMs.toFixed(2)} ms`);
         if (s.problem && s.problem.message !== seen.problem) console.error(`[views] ${basename(filePath)} ${s.problem.phase}: ${s.problem.message}`);
         seen = { first: s.firstRenderMs, swap: s.swapMs, problem: s.problem?.message ?? null };
-      });
+      }, { passive: true });
     }
     entries.set(filePath, entry);
     if (!remote) watchFile(entry);
@@ -848,6 +870,10 @@ export function createViewsHost(engine: Engine, on: On) {
       return attach(openPreview(filePath, version, theme), theme, listener, 5_000);
     },
     restore,
+    subscribeCanvas(filePath: string, canvasId: number, listener: ViewCanvasListener): () => void {
+      const entry = entries.get(filePath);
+      return entry ? entry.session.subscribeCanvas(canvasId, listener) : () => undefined;
+    },
     snapshot: (filePath: string): ViewSnapshot | null => entries.get(filePath)?.session.current ?? null,
     dispatch: (filePath: string, handler: number, value?: unknown) => withEntry(filePath, (e) => e.session.dispatch(handler, value)),
     key: (filePath: string, chord: string) => withEntry(filePath, (e) => e.session.key(chord)),

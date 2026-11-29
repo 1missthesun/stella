@@ -145,10 +145,19 @@ function vectorHtml(p: VectorProps): string {
 
 export function Vector(raw: VectorProps) {
   const holder = useRef<HTMLElement | null>(null);
+  const latest = useRef(raw);
+  latest.current = raw;
   const p = useDirect(raw, (patch) => {
-    if (Object.keys(patch).length !== 1 || typeof patch.svg !== "string" || !holder.current) return false;
-    holder.current.innerHTML = vectorHtml({ ...raw, svg: patch.svg });
-    return true;
+    if (Object.keys(patch).length !== 1 || !holder.current) return false;
+    if (typeof patch.svg === "string") {
+      holder.current.innerHTML = vectorHtml({ ...latest.current, svg: patch.svg });
+      return true;
+    }
+    if (Array.isArray(patch.paths)) {
+      holder.current.innerHTML = vectorHtml({ ...latest.current, paths: patch.paths as VectorProps["paths"] });
+      return true;
+    }
+    return false;
   });
   const h = useHost(p, "ri");
   holder.current = h.el.current;

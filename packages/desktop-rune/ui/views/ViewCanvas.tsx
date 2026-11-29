@@ -1,51 +1,80 @@
 // A view's `<Canvas>`: its draw commands become vector paths (transforms baked into the points),
 // with text and images laid over as Rune elements. Pointer input comes back in canvas points.
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isCompactCanvasCommands } from "@stella/views/canvas";
+import type { ViewCanvasListener } from "@stella/views/session";
+import type { HostElement } from "../../host/reconciler";
 import { font, useTokens } from "../theme";
 import type { Paint } from "./ViewRenderer";
 
-type M = [number, number, number, number, number, number];
 type Style = { fill?: string; stroke?: string; width?: number; opacity?: number; cap?: "butt" | "round" | "square"; radius?: number };
 type Path = { d: string; fill?: string; stroke?: string; strokeWidth?: number; opacity?: number; cap?: "round" | "butt" };
 type Overlay = { kind: "text"; text: string; x: number; y: number; style: Record<string, unknown>; alpha: number } | { kind: "image"; src: string; x: number; y: number; w: number; h: number; alpha: number };
 
-const mul = (m: M, n: M): M => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
-const apply = (m: M, x: number, y: number): [number, number] => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 const r1 = (v: number) => Math.round(v * 10) / 10;
-const isIdentity = (m: M) => m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 && m[4] === 0 && m[5] === 0;
-const scaleOf = (m: M) => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
 
-function ellipsePoints(m: M, cx: number, cy: number, rx: number, ry: number): string {
-  if (m[1] === 0 && m[2] === 0) {
-    const [x, y] = apply(m, cx, cy);
-    const a = Math.abs(rx * m[0]);
-    const b = Math.abs(ry * m[3]);
-    return `M${r1(x - a)} ${r1(y)}a${r1(a)} ${r1(b)} 0 1 0 ${r1(2 * a)} 0a${r1(a)} ${r1(b)} 0 1 0 ${r1(-2 * a)} 0Z`;
+const PATH_TOKEN_RE = /[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/gu;
+const pathTokenCache = new Map<string, string[]>();
+
+function tokenizePath(d: string): string[] {
+  let tokens = pathTokenCache.get(d);
+  if (!tokens) {
+    tokens = d.match(PATH_TOKEN_RE) ?? [];
+    if (pathTokenCache.size >= 256) pathTokenCache.clear();
+    pathTokenCache.set(d, tokens);
+  }
+  return tokens;
+}
+
+function ellipsePath(m0: number, m1: number, m2: number, m3: number, m4: number, m5: number, ident: boolean, cx: number, cy: number, rx: number, ry: number): string {
+  if (ident) {
+    const ar = Math.abs(rx);
+    const br = Math.abs(ry);
+    const a = r1(ar);
+    const b = r1(br);
+    const a2 = r1(2 * ar);
+    return `M${r1(cx - ar)} ${r1(cy)}a${a} ${b} 0 1 0 ${a2} 0a${a} ${b} 0 1 0 ${-a2} 0Z`;
+  }
+  if (m1 === 0 && m2 === 0) {
+    const x = m0 * cx + m4;
+    const y = m3 * cy + m5;
+    const a = Math.abs(rx * m0);
+    const b = Math.abs(ry * m3);
+    const ra = r1(a);
+    const rb = r1(b);
+    const ra2 = r1(2 * a);
+    return `M${r1(x - a)} ${r1(y)}a${ra} ${rb} 0 1 0 ${ra2} 0a${ra} ${rb} 0 1 0 ${-ra2} 0Z`;
   }
   // A circle under any orthogonal rotation + uniform scale stays an exact circle (2 arcs vs 40 trig segments).
-  if (rx === ry && Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-6) {
-    const sx = Math.hypot(m[0], m[1]);
-    const sy = Math.hypot(m[2], m[3]);
+  if (rx === ry && Math.abs(m0 * m2 + m1 * m3) < 1e-6) {
+    const sx = Math.hypot(m0, m1);
+    const sy = Math.hypot(m2, m3);
     if (Math.abs(sx - sy) < 1e-6) {
-      const [x, y] = apply(m, cx, cy);
+      const x = m0 * cx + m2 * cy + m4;
+      const y = m1 * cx + m3 * cy + m5;
       const r = Math.abs(rx * sx);
-      return `M${r1(x - r)} ${r1(y)}a${r1(r)} ${r1(r)} 0 1 0 ${r1(2 * r)} 0a${r1(r)} ${r1(r)} 0 1 0 ${r1(-2 * r)} 0Z`;
+      const rr = r1(r);
+      const r2 = r1(2 * r);
+      return `M${r1(x - r)} ${r1(y)}a${rr} ${rr} 0 1 0 ${r2} 0a${rr} ${rr} 0 1 0 ${-r2} 0Z`;
     }
   }
   const n = 40;
   let d = "";
   for (let i = 0; i < n; i++) {
     const t = (i / n) * Math.PI * 2;
-    const [x, y] = apply(m, cx + rx * Math.cos(t), cy + ry * Math.sin(t));
+    const px = cx + rx * Math.cos(t);
+    const py = cy + ry * Math.sin(t);
+    const x = m0 * px + m2 * py + m4;
+    const y = m1 * px + m3 * py + m5;
     d += `${i ? "L" : "M"}${r1(x)} ${r1(y)}`;
   }
   return `${d}Z`;
 }
 
-/** Applies `m` to absolute SVG path data (M L H V C S Q T Z, upper or lower case; arcs pass through when `m` only translates). */
-function transformPath(d: string, m: M): string {
-  if (isIdentity(m)) return d;
-  const tokens = d.match(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/gu) ?? [];
+/** Applies affine matrix `(m0..m5)` to SVG path data (M L H V C S Q T A Z, upper or lower case). */
+function transformPath(d: string, m0: number, m1: number, m2: number, m3: number, m4: number, m5: number, ident: boolean): string {
+  if (ident) return d;
+  const tokens = tokenizePath(d);
   let i = 0;
   let cmd = "";
   let cx = 0;
@@ -53,15 +82,19 @@ function transformPath(d: string, m: M): string {
   let sx = 0;
   let sy = 0;
   let out = "";
-  const next = () => Number(tokens[i++]);
-  const pt = (x: number, y: number) => {
-    const [a, b] = apply(m, x, y);
-    return `${r1(a)} ${r1(b)}`;
-  };
-  while (i < tokens.length) {
-    if (/[a-zA-Z]/u.test(tokens[i]!)) cmd = tokens[i++]!;
-    const rel = cmd === cmd.toLowerCase();
-    const C = cmd.toUpperCase();
+  const len = tokens.length;
+  const pt = (x: number, y: number) => `${r1(m0 * x + m2 * y + m4)} ${r1(m1 * x + m3 * y + m5)}`;
+  let scale = -1;
+  while (i < len) {
+    const tk = tokens[i]!;
+    const ch = tk.charCodeAt(0);
+    if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)) {
+      cmd = tk;
+      i++;
+    }
+    const code = cmd.charCodeAt(0);
+    const rel = code >= 97;
+    const C = rel ? String.fromCharCode(code - 32) : cmd;
     const ox = rel ? cx : 0;
     const oy = rel ? cy : 0;
     if (C === "Z") {
@@ -71,8 +104,8 @@ function transformPath(d: string, m: M): string {
       continue;
     }
     if (C === "M" || C === "L" || C === "T") {
-      const x = next() + ox;
-      const y = next() + oy;
+      const x = Number(tokens[i++]) + ox;
+      const y = Number(tokens[i++]) + oy;
       out += `${C === "M" ? "M" : C === "T" ? "T" : "L"}${pt(x, y)}`;
       if (C === "M") {
         sx = x;
@@ -82,26 +115,31 @@ function transformPath(d: string, m: M): string {
       cx = x;
       cy = y;
     } else if (C === "H" || C === "V") {
-      const v = next();
+      const v = Number(tokens[i++]);
       const x = C === "H" ? v + (rel ? cx : 0) : cx;
       const y = C === "V" ? v + (rel ? cy : 0) : cy;
       out += `L${pt(x, y)}`;
       cx = x;
       cy = y;
     } else if (C === "C") {
-      const x1 = next() + ox, y1 = next() + oy, x2 = next() + ox, y2 = next() + oy, x = next() + ox, y = next() + oy;
+      const x1 = Number(tokens[i++]) + ox, y1 = Number(tokens[i++]) + oy;
+      const x2 = Number(tokens[i++]) + ox, y2 = Number(tokens[i++]) + oy;
+      const x = Number(tokens[i++]) + ox, y = Number(tokens[i++]) + oy;
       out += `C${pt(x1, y1)} ${pt(x2, y2)} ${pt(x, y)}`;
       cx = x;
       cy = y;
     } else if (C === "S" || C === "Q") {
-      const x1 = next() + ox, y1 = next() + oy, x = next() + ox, y = next() + oy;
+      const x1 = Number(tokens[i++]) + ox, y1 = Number(tokens[i++]) + oy;
+      const x = Number(tokens[i++]) + ox, y = Number(tokens[i++]) + oy;
       out += `${C}${pt(x1, y1)} ${pt(x, y)}`;
       cx = x;
       cy = y;
     } else if (C === "A") {
-      const rx = next(), ry = next(), rot = next(), large = next(), sweep = next(), x = next() + ox, y = next() + oy;
-      const s = scaleOf(m);
-      out += `A${r1(rx * s)} ${r1(ry * s)} ${rot} ${large} ${sweep} ${pt(x, y)}`;
+      const rx = Number(tokens[i++]), ry = Number(tokens[i++]), rot = Number(tokens[i++]);
+      const large = Number(tokens[i++]), sweep = Number(tokens[i++]);
+      const x = Number(tokens[i++]) + ox, y = Number(tokens[i++]) + oy;
+      if (scale < 0) scale = Math.sqrt(Math.abs(m0 * m3 - m1 * m2));
+      out += `A${r1(rx * scale)} ${r1(ry * scale)} ${rot} ${large} ${sweep} ${pt(x, y)}`;
       cx = x;
       cy = y;
     } else {
@@ -111,95 +149,300 @@ function transformPath(d: string, m: M): string {
   return out;
 }
 
-function build(commands: unknown[], paint: Paint, w: number, h: number) {
+function rectPath(x: number, y: number, rw: number, rh: number, radius: number): string {
+  const r = Math.min(radius, rw / 2, rh / 2);
+  if (r > 0) {
+    return `M${x + r} ${y}H${x + rw - r}A${r} ${r} 0 0 1 ${x + rw} ${y + r}V${y + rh - r}A${r} ${r} 0 0 1 ${x + rw - r} ${y + rh}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + rh - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
+  }
+  return `M${x} ${y}H${x + rw}V${y + rh}H${x}Z`;
+}
+
+function buildScene(commands: unknown, paint: Paint, w: number, h: number) {
   const paths: Path[] = [];
   const overlays: Overlay[] = [];
   let background: string | undefined;
-  let m: M = [1, 0, 0, 1, 0, 0];
+  let m0 = 1, m1 = 0, m2 = 0, m3 = 1, m4 = 0, m5 = 0;
+  let ident = true;
   let alpha = 1;
-  const stack: { m: M; alpha: number }[] = [];
-  const emit = (d: string, style: Style) => {
-    const s = style ?? {};
-    const opacity = (typeof s.opacity === "number" ? s.opacity : 1) * alpha;
-    const fill = paint(s.fill);
-    const stroke = paint(s.stroke);
-    if (!fill && !stroke) {
-      paths.push({ d, fill: paint("text"), ...(opacity < 1 ? { opacity } : {}) });
+  const stack: number[] = [];
+
+  const scaleOf = () => (ident ? 1 : Math.sqrt(Math.abs(m0 * m3 - m1 * m2)));
+
+  // Keep each shape as its own tight-bbox path so Rune's vector rasterizer culls per shape.
+  const pushFill = (d: string, fill: string, opacity: number) => {
+    paths.push(opacity < 1 ? { d, fill, opacity } : { d, fill });
+  };
+
+  const emit = (d: string, style: Style | null | undefined) => {
+    if (!style) {
+      const fill = paint("text");
+      if (fill) pushFill(d, fill, alpha);
       return;
     }
-    if (fill) paths.push({ d, fill, ...(opacity < 1 ? { opacity } : {}) });
-    if (stroke) paths.push({ d, stroke, strokeWidth: (typeof s.width === "number" ? s.width : 1) * scaleOf(m), cap: s.cap === "round" ? "round" : "butt", ...(opacity < 1 ? { opacity } : {}) });
+    const opacity = (typeof style.opacity === "number" ? style.opacity : 1) * alpha;
+    const fill = paint(style.fill);
+    const stroke = paint(style.stroke);
+    if (!fill && !stroke) {
+      const fallback = paint("text");
+      if (fallback) pushFill(d, fallback, opacity);
+      return;
+    }
+    if (fill) pushFill(d, fill, opacity);
+    if (stroke) {
+      const strokeWidth = (typeof style.width === "number" ? style.width : 1) * scaleOf();
+      const cap = style.cap === "round" ? "round" : "butt";
+      paths.push(opacity < 1 ? { d, stroke, strokeWidth, cap, opacity } : { d, stroke, strokeWidth, cap });
+    }
   };
-  for (const raw of commands) {
+
+  const pt = (x: number, y: number) => (ident ? `${r1(x)} ${r1(y)}` : `${r1(m0 * x + m2 * y + m4)} ${r1(m1 * x + m3 * y + m5)}`);
+
+  const mul = (n0: number, n1: number, n2: number, n3: number, n4: number, n5: number) => {
+    const a0 = m0 * n0 + m2 * n1;
+    const a1 = m1 * n0 + m3 * n1;
+    const a2 = m0 * n2 + m2 * n3;
+    const a3 = m1 * n2 + m3 * n3;
+    const a4 = m0 * n4 + m2 * n5 + m4;
+    const a5 = m1 * n4 + m3 * n5 + m5;
+    m0 = a0; m1 = a1; m2 = a2; m3 = a3; m4 = a4; m5 = a5;
+    ident = m0 === 1 && m1 === 0 && m2 === 0 && m3 === 1 && m4 === 0 && m5 === 0;
+  };
+
+  if (isCompactCanvasCommands(commands)) {
+    const a = commands.a;
+    const pool = Array.isArray(commands.p) ? commands.p : null;
+    const paintedPool = pool ? new Array<string | undefined>(pool.length) : null;
+    const colorAt = (idx: number): string | undefined => {
+      if (!pool || idx < 0 || idx >= pool.length) return undefined;
+      let c = paintedPool![idx];
+      if (c === undefined) {
+        c = paint(pool[idx]);
+        if (c !== undefined) paintedPool![idx] = c;
+      }
+      return c;
+    };
+    const styleAt = (idx: number): Style | null =>
+      pool && idx >= 0 && idx < pool.length && pool[idx] && typeof pool[idx] === "object" ? (pool[idx] as Style) : null;
+    const strAt = (idx: number): string => (pool && idx >= 0 && idx < pool.length ? String(pool[idx] ?? "") : "");
+    const len = a.length;
+    let i = 0;
+    while (i < len) {
+      const op = a[i++];
+      switch (op) {
+        case 1 /* CIRCLE_FILL */: {
+          const cx = a[i++]! * 0.01, cy = a[i++]! * 0.01, rad = a[i++]! * 0.01;
+          const fill = colorAt(a[i++]!);
+          const pd = ellipsePath(m0, m1, m2, m3, m4, m5, ident, cx, cy, rad, rad);
+          if (fill) pushFill(pd, fill, alpha);
+          else emit(pd, null);
+          break;
+        }
+        case 2 /* CIRCLE */: {
+          const cx = a[i++]! * 0.01, cy = a[i++]! * 0.01, rad = a[i++]! * 0.01;
+          emit(ellipsePath(m0, m1, m2, m3, m4, m5, ident, cx, cy, rad, rad), styleAt(a[i++]!));
+          break;
+        }
+        case 3 /* RECT_FILL */: {
+          const x = a[i++]! * 0.01, y = a[i++]! * 0.01, rw = a[i++]! * 0.01, rh = a[i++]! * 0.01;
+          const fill = colorAt(a[i++]!);
+          const pd = transformPath(rectPath(x, y, rw, rh, 0), m0, m1, m2, m3, m4, m5, ident);
+          if (fill) pushFill(pd, fill, alpha);
+          else emit(pd, null);
+          break;
+        }
+        case 4 /* RECT */: {
+          const x = a[i++]! * 0.01, y = a[i++]! * 0.01, rw = a[i++]! * 0.01, rh = a[i++]! * 0.01;
+          const style = styleAt(a[i++]!);
+          const rad = style && typeof style.radius === "number" ? style.radius : 0;
+          emit(transformPath(rectPath(x, y, rw, rh, rad), m0, m1, m2, m3, m4, m5, ident), style);
+          break;
+        }
+        case 5 /* ELLIPSE_FILL */: {
+          const cx = a[i++]! * 0.01, cy = a[i++]! * 0.01, rx = a[i++]! * 0.01, ry = a[i++]! * 0.01;
+          const fill = colorAt(a[i++]!);
+          const pd = ellipsePath(m0, m1, m2, m3, m4, m5, ident, cx, cy, rx, ry);
+          if (fill) pushFill(pd, fill, alpha);
+          else emit(pd, null);
+          break;
+        }
+        case 6 /* ELLIPSE */: {
+          const cx = a[i++]! * 0.01, cy = a[i++]! * 0.01, rx = a[i++]! * 0.01, ry = a[i++]! * 0.01;
+          emit(ellipsePath(m0, m1, m2, m3, m4, m5, ident, cx, cy, rx, ry), styleAt(a[i++]!));
+          break;
+        }
+        case 7 /* LINE */: {
+          const x1 = a[i++]! * 0.01, y1 = a[i++]! * 0.01, x2 = a[i++]! * 0.01, y2 = a[i++]! * 0.01;
+          const style = styleAt(a[i++]!);
+          emit(`M${pt(x1, y1)}L${pt(x2, y2)}`, style ? { stroke: "text", ...style } : { stroke: "text" });
+          break;
+        }
+        case 8 /* PATH */: {
+          const pd = strAt(a[i++]!);
+          emit(transformPath(pd, m0, m1, m2, m3, m4, m5, ident), styleAt(a[i++]!));
+          break;
+        }
+        case 9 /* POLY */: {
+          const style = styleAt(a[i++]!);
+          const count = a[i++]!;
+          let pd = "";
+          for (let j = 0; j + 1 < count; j += 2) {
+            pd += `${j ? "L" : "M"}${pt(a[i + j]! * 0.01, a[i + j + 1]! * 0.01)}`;
+          }
+          i += count;
+          if (pd) emit(pd, style ? { stroke: "text", ...style } : { stroke: "text" });
+          break;
+        }
+        case 10 /* TEXT */: {
+          const text = strAt(a[i++]!);
+          const tx = a[i++]! * 0.01, ty = a[i++]! * 0.01;
+          const style = (styleAt(a[i++]!) ?? {}) as Record<string, unknown>;
+          const x = ident ? tx : m0 * tx + m2 * ty + m4;
+          const y = ident ? ty : m1 * tx + m3 * ty + m5;
+          overlays.push({ kind: "text", text, x, y, style, alpha });
+          break;
+        }
+        case 11 /* IMAGE */: {
+          const src = strAt(a[i++]!);
+          const ix = a[i++]! * 0.01, iy = a[i++]! * 0.01, iw = a[i++]! * 0.01, ih = a[i++]! * 0.01;
+          const x = ident ? ix : m0 * ix + m2 * iy + m4;
+          const y = ident ? iy : m1 * ix + m3 * iy + m5;
+          const s = scaleOf();
+          overlays.push({ kind: "image", src, x, y, w: iw * s, h: ih * s, alpha });
+          break;
+        }
+        case 12 /* SAVE */:
+          stack.push(m0, m1, m2, m3, m4, m5, alpha);
+          break;
+        case 13 /* RESTORE */:
+          if (stack.length >= 7) {
+            alpha = stack.pop()!;
+            m5 = stack.pop()!;
+            m4 = stack.pop()!;
+            m3 = stack.pop()!;
+            m2 = stack.pop()!;
+            m1 = stack.pop()!;
+            m0 = stack.pop()!;
+            ident = m0 === 1 && m1 === 0 && m2 === 0 && m3 === 1 && m4 === 0 && m5 === 0;
+          }
+          break;
+        case 14 /* TRANSLATE */:
+          mul(1, 0, 0, 1, a[i++]! * 0.01, a[i++]! * 0.01);
+          break;
+        case 15 /* ROTATE */: {
+          const rad = a[i++]! * 0.001;
+          const c = Math.cos(rad);
+          const s = Math.sin(rad);
+          mul(c, s, -s, c, 0, 0);
+          break;
+        }
+        case 16 /* SCALE */:
+          mul(a[i++]! * 0.001, 0, 0, a[i++]! * 0.001, 0, 0);
+          break;
+        case 17 /* ALPHA */:
+          alpha = Math.max(0, Math.min(1, a[i++]! * 0.001));
+          break;
+        case 18 /* CLEAR */: {
+          paths.length = 0;
+          overlays.length = 0;
+          const idx = a[i++]!;
+          background = idx >= 0 ? colorAt(idx) : undefined;
+          break;
+        }
+        default:
+          return { paths, overlays, background, w, h };
+      }
+    }
+    return { paths, overlays, background, w, h };
+  }
+
+  if (!Array.isArray(commands)) return { paths, overlays, background, w, h };
+
+  for (let idx = 0; idx < commands.length; idx++) {
+    const raw = commands[idx];
     if (!Array.isArray(raw)) continue;
-    const [op, ...a] = raw as [string, ...unknown[]];
-    const n = (k: number) => (typeof a[k] === "number" ? (a[k] as number) : 0);
+    const op = raw[0];
+    const n = (k: number) => (typeof raw[k] === "number" ? (raw[k] as number) : 0);
     switch (op) {
       case "clear":
         paths.length = 0;
         overlays.length = 0;
-        background = paint(a[0]) ?? undefined;
+        background = paint(raw[1]) ?? undefined;
         break;
       case "rect": {
-        const [x, y, rw, rh] = [n(0), n(1), n(2), n(3)];
-        const style = (a[4] ?? {}) as Style;
-        const r = Math.min(typeof style.radius === "number" ? style.radius : 0, rw / 2, rh / 2);
-        const d = r > 0 ? `M${x + r} ${y}H${x + rw - r}A${r} ${r} 0 0 1 ${x + rw} ${y + r}V${y + rh - r}A${r} ${r} 0 0 1 ${x + rw - r} ${y + rh}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + rh - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z` : `M${x} ${y}H${x + rw}V${y + rh}H${x}Z`;
-        emit(transformPath(d, m), style);
+        const x = n(1), y = n(2), rw = n(3), rh = n(4);
+        const style = (raw[5] ?? null) as Style | null;
+        const rad = style && typeof style.radius === "number" ? style.radius : 0;
+        emit(transformPath(rectPath(x, y, rw, rh, rad), m0, m1, m2, m3, m4, m5, ident), style);
         break;
       }
       case "circle":
-        emit(ellipsePoints(m, n(0), n(1), n(2), n(2)), (a[3] ?? {}) as Style);
+        emit(ellipsePath(m0, m1, m2, m3, m4, m5, ident, n(1), n(2), n(3), n(3)), raw[4] as Style | undefined);
         break;
       case "ellipse":
-        emit(ellipsePoints(m, n(0), n(1), n(2), n(3)), (a[4] ?? {}) as Style);
+        emit(ellipsePath(m0, m1, m2, m3, m4, m5, ident, n(1), n(2), n(3), n(4)), raw[5] as Style | undefined);
         break;
-      case "line":
-        emit(`M${pt(m, n(0), n(1))}L${pt(m, n(2), n(3))}`, { stroke: "text", ...((a[4] ?? {}) as Style) });
+      case "line": {
+        const style = raw[5] as Style | undefined;
+        emit(`M${pt(n(1), n(2))}L${pt(n(3), n(4))}`, style ? { stroke: "text", ...style } : { stroke: "text" });
         break;
+      }
       case "poly": {
-        const pts = Array.isArray(a[0]) ? (a[0] as number[]) : [];
-        let d = "";
-        for (let i = 0; i + 1 < pts.length; i += 2) d += `${i ? "L" : "M"}${pt(m, pts[i]!, pts[i + 1]!)}`;
-        if (d) emit(d, { stroke: "text", ...((a[1] ?? {}) as Style) });
+        const pts = Array.isArray(raw[1]) ? (raw[1] as number[]) : [];
+        let pd = "";
+        for (let i = 0; i + 1 < pts.length; i += 2) pd += `${i ? "L" : "M"}${pt(pts[i]!, pts[i + 1]!)}`;
+        if (pd) {
+          const style = raw[2] as Style | undefined;
+          emit(pd, style ? { stroke: "text", ...style } : { stroke: "text" });
+        }
         break;
       }
       case "path":
-        emit(transformPath(String(a[0] ?? ""), m), (a[1] ?? {}) as Style);
+        emit(transformPath(String(raw[1] ?? ""), m0, m1, m2, m3, m4, m5, ident), raw[2] as Style | undefined);
         break;
       case "text": {
-        const [x, y] = apply(m, n(1), n(2));
-        overlays.push({ kind: "text", text: String(a[0] ?? ""), x, y, style: (a[3] ?? {}) as Record<string, unknown>, alpha });
+        const tx = n(2), ty = n(3);
+        const x = ident ? tx : m0 * tx + m2 * ty + m4;
+        const y = ident ? ty : m1 * tx + m3 * ty + m5;
+        overlays.push({ kind: "text", text: String(raw[1] ?? ""), x, y, style: (raw[4] ?? {}) as Record<string, unknown>, alpha });
         break;
       }
       case "image": {
-        const [x, y] = apply(m, n(1), n(2));
-        const s = scaleOf(m);
-        overlays.push({ kind: "image", src: String(a[0] ?? ""), x, y, w: n(3) * s, h: n(4) * s, alpha });
+        const ix = n(2), iy = n(3);
+        const x = ident ? ix : m0 * ix + m2 * iy + m4;
+        const y = ident ? iy : m1 * ix + m3 * iy + m5;
+        const s = scaleOf();
+        overlays.push({ kind: "image", src: String(raw[1] ?? ""), x, y, w: n(4) * s, h: n(5) * s, alpha });
         break;
       }
       case "save":
-        stack.push({ m, alpha });
+        stack.push(m0, m1, m2, m3, m4, m5, alpha);
         break;
-      case "restore": {
-        const top = stack.pop();
-        if (top) ({ m, alpha } = top);
+      case "restore":
+        if (stack.length >= 7) {
+          alpha = stack.pop()!;
+          m5 = stack.pop()!;
+          m4 = stack.pop()!;
+          m3 = stack.pop()!;
+          m2 = stack.pop()!;
+          m1 = stack.pop()!;
+          m0 = stack.pop()!;
+          ident = m0 === 1 && m1 === 0 && m2 === 0 && m3 === 1 && m4 === 0 && m5 === 0;
+        }
         break;
-      }
       case "translate":
-        m = mul(m, [1, 0, 0, 1, n(0), n(1)]);
+        mul(1, 0, 0, 1, n(1), n(2));
         break;
       case "rotate": {
-        const c = Math.cos(n(0));
-        const s = Math.sin(n(0));
-        m = mul(m, [c, s, -s, c, 0, 0]);
+        const c = Math.cos(n(1));
+        const s = Math.sin(n(1));
+        mul(c, s, -s, c, 0, 0);
         break;
       }
       case "scale":
-        m = mul(m, [n(0), 0, 0, n(1), 0, 0]);
+        mul(n(1), 0, 0, n(2), 0, 0);
         break;
       case "alpha":
-        alpha = Math.max(0, Math.min(1, n(0)));
+        alpha = Math.max(0, Math.min(1, n(1)));
         break;
       default:
         break;
@@ -208,19 +451,58 @@ function build(commands: unknown[], paint: Paint, w: number, h: number) {
   return { paths, overlays, background, w, h };
 }
 
-const pt = (m: M, x: number, y: number) => {
-  const [a, b] = apply(m, x, y);
-  return `${r1(a)} ${r1(b)}`;
-};
+export type SubscribeCanvas = (canvasId: number, listener: ViewCanvasListener) => () => void;
 
-export function ViewCanvas({ p, paint, onPointer }: { p: Record<string, unknown>; paint: Paint; onPointer?: (v: unknown) => void }) {
+export function ViewCanvas({
+  p,
+  paint,
+  onPointer,
+  subscribeCanvas,
+}: {
+  p: Record<string, unknown>;
+  paint: Paint;
+  onPointer?: (v: unknown) => void;
+  subscribeCanvas?: SubscribeCanvas;
+}) {
   const t = useTokens();
   const w = typeof p.width === "number" ? p.width : 300;
   const h = typeof p.height === "number" ? p.height : 150;
   const [shown, setShown] = useState(w);
   const scale = p.fit ? shown / w : 1;
-  const scene = build(Array.isArray(p.commands) ? p.commands : [], paint, w, h);
+  const scene = useMemo(() => buildScene(p.commands, paint, w, h), [p.commands, paint, w, h]);
   const fill = scene.background ?? paint(p.background);
+
+  const vecRef = useRef<HostElement | null>(null);
+  const usedDirect = useRef(false);
+  const lastDirectPaths = useRef<Path[] | null>(null);
+  const live = useRef({ paint, w, h, overlaysLen: scene.overlays.length, background: scene.background });
+  live.current = { paint, w, h, overlaysLen: scene.overlays.length, background: scene.background };
+
+  const cid = typeof p.$c === "number" ? p.$c : null;
+  useEffect(() => {
+    if (!subscribeCanvas || cid === null) return;
+    return subscribeCanvas(cid, (commands) => {
+      const vec = vecRef.current;
+      if (!vec) return false;
+      const cur = live.current;
+      const next = buildScene(commands, cur.paint, cur.w, cur.h);
+      if (next.overlays.length > 0 || cur.overlaysLen > 0 || next.background !== cur.background) return false;
+      usedDirect.current = true;
+      lastDirectPaths.current = next.paths;
+      vec.set({ paths: next.paths });
+      return true;
+    });
+  }, [subscribeCanvas, cid]);
+
+  // Keep the host element's direct override synchronized whenever a React render updates paths
+  // (theme change, fallback after overlays/background change, hot swap).
+  useLayoutEffect(() => {
+    if (usedDirect.current && vecRef.current && lastDirectPaths.current !== scene.paths) {
+      lastDirectPaths.current = scene.paths;
+      vecRef.current.set({ paths: scene.paths });
+    }
+  }, [scene.paths]);
+
   // Drag x/y are already in this element's own points.
   const toCanvas = (x: number, y: number) => ({ x: Math.round((x / scale) * 10) / 10, y: Math.round((y / scale) * 10) / 10 });
   return (
@@ -237,7 +519,7 @@ export function ViewCanvas({ p, paint, onPointer }: { p: Record<string, unknown>
           }
         : {})}
     >
-      <vector w={w * scale} h={h * scale} viewBox={[w, h]} paths={scene.paths} inert />
+      <vector ref={vecRef} w={w * scale} h={h * scale} viewBox={[w, h]} paths={scene.paths} inert />
       {scene.overlays.map((o, i) => {
         if (o.kind === "image") return <image key={i} src={o.src} absolute={{ left: o.x * scale, top: o.y * scale }} w={o.w * scale} h={o.h * scale} fit="cover" opacity={o.alpha} inert />;
         const size = (typeof o.style.size === "number" ? o.style.size : 13) * scale;

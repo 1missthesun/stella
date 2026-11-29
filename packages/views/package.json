@@ -18,6 +18,7 @@
     "./icons": "./src/icons.ts",
     "./storage-sync": "./src/storage-sync.ts",
     "./chart": "./src/chart.ts",
+    "./canvas": "./src/canvas.ts",
     "./format": "./src/format.ts",
     "./layout": "./src/layout.ts",
     "./share": "./src/share.ts",

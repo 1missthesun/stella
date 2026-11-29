@@ -10,6 +10,7 @@ import {
   VIEW_PROTOCOL,
   type ViewCallMethod,
   type ViewChild,
+  type ViewNode,
   type ViewInput,
   type ViewMessage,
   type ViewPost,
@@ -102,6 +103,193 @@ export type ViewSnapshot = {
  * surface is on screen (it starts shown), so a view no surface shows stops drawing frames.
  */
 export type ViewRelease = (() => void) & { setShown?: (shown: boolean) => void };
+/** Direct canvas frame listener; returns true when handled without a React tree update. */
+export type ViewCanvasListener = (commands: unknown) => boolean;
+
+const hasCanvasCache = new WeakMap<ViewNode, boolean>();
+
+function resolveNodeRefs(node: ViewChild | null, refMap: Map<number, ViewNode>): ViewChild | null {
+  if (node === null || typeof node === "string") return node;
+  const raw = node as ViewNode & { $r?: number; $d?: number };
+  if (typeof raw.$r === "number") return refMap.get(raw.$r) ?? node;
+  if (node.c) {
+    for (let i = 0; i < node.c.length; i++) {
+      const resolved = resolveNodeRefs(node.c[i]!, refMap);
+      if (resolved !== null) node.c[i] = resolved;
+    }
+  }
+  const p = node.p;
+  if (p) {
+    if (Array.isArray(p.rows)) {
+      const rows = p.rows as ViewChild[][];
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        if (!Array.isArray(row)) continue;
+        for (let i = 0; i < row.length; i++) {
+          const resolved = resolveNodeRefs(row[i]!, refMap);
+          if (resolved !== null) row[i] = resolved;
+        }
+      }
+    }
+    if (Array.isArray(p.cells)) {
+      const cells = p.cells as Array<Array<ViewChild[] | null>>;
+      for (let r = 0; r < cells.length; r++) {
+        const row = cells[r];
+        if (!Array.isArray(row)) continue;
+        for (let c = 0; c < row.length; c++) {
+          const slot = row[c];
+          if (!Array.isArray(slot)) continue;
+          for (let i = 0; i < slot.length; i++) {
+            const resolved = resolveNodeRefs(slot[i]!, refMap);
+            if (resolved !== null) slot[i] = resolved;
+          }
+        }
+      }
+    }
+  }
+  if (typeof raw.$d === "number") {
+    const defId = raw.$d;
+    delete raw.$d;
+    refMap.set(defId, node);
+  }
+  return node;
+}
+
+/** Collects Canvas nodes by their `$c` id, skipping unchanged subtrees known to contain no Canvas. */
+function indexCanvases(node: ViewChild | null, out: Map<number, ViewNode>): boolean {
+  if (node === null || typeof node === "string") return false;
+  if (node.t === "Canvas") {
+    const cid = node.p?.$c;
+    if (typeof cid === "number") {
+      out.set(cid, node);
+      return true;
+    }
+    return false;
+  }
+  if (hasCanvasCache.get(node) === false) return false;
+  let found = false;
+  if (node.c) {
+    for (let i = 0; i < node.c.length; i++) {
+      if (indexCanvases(node.c[i]!, out)) found = true;
+    }
+  }
+  const p = node.p;
+  if (p) {
+    if (Array.isArray(p.rows)) {
+      for (const row of p.rows as ViewChild[][]) {
+        if (!Array.isArray(row)) continue;
+        for (const child of row) if (indexCanvases(child, out)) found = true;
+      }
+    }
+    if (Array.isArray(p.cells)) {
+      for (const row of p.cells as Array<Array<ViewChild[] | null>>) {
+        if (!Array.isArray(row)) continue;
+        for (const slot of row) {
+          if (!Array.isArray(slot)) continue;
+          for (const child of slot) if (indexCanvases(child, out)) found = true;
+        }
+      }
+    }
+  }
+  hasCanvasCache.set(node, found);
+  return found;
+}
+
+/** Clones only the ancestor spine down to canvases present in `updates`, leaving every other subtree identical. */
+function applyCanvasUpdates(node: ViewChild | null, updates: Map<number, unknown>, outNodes: Map<number, ViewNode>): ViewChild | null {
+  if (node === null || typeof node === "string") return node;
+  if (node.t === "Canvas") {
+    const cid = node.p?.$c;
+    if (typeof cid === "number" && updates.has(cid)) {
+      const next: ViewNode = { ...node, p: { ...(node.p ?? {}), commands: updates.get(cid) } };
+      outNodes.set(cid, next);
+      return next;
+    }
+    return node;
+  }
+  if (hasCanvasCache.get(node) === false) return node;
+  let changed = false;
+  let nextChildren = node.c;
+  if (node.c) {
+    for (let i = 0; i < node.c.length; i++) {
+      const prevChild = node.c[i]!;
+      const nextChild = applyCanvasUpdates(prevChild, updates, outNodes);
+      if (nextChild !== prevChild && nextChild !== null) {
+        if (!changed) {
+          nextChildren = node.c.slice();
+          changed = true;
+        }
+        nextChildren![i] = nextChild;
+      }
+    }
+  }
+  let nextProps = node.p;
+  if (node.p) {
+    if (Array.isArray(node.p.rows)) {
+      const rows = node.p.rows as ViewChild[][];
+      let nextRows: ViewChild[][] | null = null;
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        if (!Array.isArray(row)) continue;
+        let nextRow: ViewChild[] | null = null;
+        for (let i = 0; i < row.length; i++) {
+          const prevChild = row[i]!;
+          const nextChild = applyCanvasUpdates(prevChild, updates, outNodes);
+          if (nextChild !== prevChild && nextChild !== null) {
+            if (!nextRow) nextRow = row.slice();
+            nextRow[i] = nextChild;
+          }
+        }
+        if (nextRow) {
+          if (!nextRows) nextRows = rows.slice();
+          nextRows[r] = nextRow;
+        }
+      }
+      if (nextRows) {
+        nextProps = { ...node.p, rows: nextRows };
+        changed = true;
+      }
+    }
+    if (Array.isArray(node.p.cells)) {
+      const cells = node.p.cells as Array<Array<ViewChild[] | null>>;
+      let nextCells: Array<Array<ViewChild[] | null>> | null = null;
+      for (let r = 0; r < cells.length; r++) {
+        const row = cells[r];
+        if (!Array.isArray(row)) continue;
+        let nextRow: Array<ViewChild[] | null> | null = null;
+        for (let c = 0; c < row.length; c++) {
+          const slot = row[c];
+          if (!Array.isArray(slot)) continue;
+          let nextSlot: ViewChild[] | null = null;
+          for (let i = 0; i < slot.length; i++) {
+            const prevChild = slot[i]!;
+            const nextChild = applyCanvasUpdates(prevChild, updates, outNodes);
+            if (nextChild !== prevChild && nextChild !== null) {
+              if (!nextSlot) nextSlot = slot.slice();
+              nextSlot[i] = nextChild;
+            }
+          }
+          if (nextSlot) {
+            if (!nextRow) nextRow = row.slice();
+            nextRow[c] = nextSlot;
+          }
+        }
+        if (nextRow) {
+          if (!nextCells) nextCells = cells.slice();
+          nextCells[r] = nextRow;
+        }
+      }
+      if (nextCells) {
+        nextProps = { ...(nextProps ?? node.p), cells: nextCells };
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return node;
+  const cloned: ViewNode = { ...node, ...(nextProps !== node.p ? { p: nextProps } : {}), ...(nextChildren !== node.c ? { c: nextChildren } : {}) };
+  hasCanvasCache.set(cloned, true);
+  return cloned;
+}
 
 export type ViewSessionOptions = {
   id: string;
@@ -132,6 +320,12 @@ export class ViewSession {
   private fileName = "view.tsx";
   private snapshot: ViewSnapshot = { status: "loading", tree: null, rev: 0, problem: null, keys: [], firstRenderMs: null, swapMs: null };
   private listeners = new Set<(snapshot: ViewSnapshot) => void>();
+  private passiveListeners = new Set<(snapshot: ViewSnapshot) => void>();
+  private refMap = new Map<number, ViewNode>();
+  private canvasNodes = new Map<number, ViewNode>();
+  private canvasListeners = new Map<number, Set<ViewCanvasListener>>();
+  private latestCanvas = new Map<number, unknown>();
+  private latestCanvasRev = 0;
   private storageCache: Record<string, unknown> | null = null;
   private viewport: { width: number; height: number };
   private theme: ViewTheme;
@@ -179,18 +373,46 @@ export class ViewSession {
   }
 
   get current(): ViewSnapshot {
+    this.materializeCanvas();
     return this.snapshot;
   }
 
-  subscribe(listener: (snapshot: ViewSnapshot) => void): () => void {
-    this.listeners.add(listener);
+  subscribe(listener: (snapshot: ViewSnapshot) => void, options?: { passive?: boolean }): () => void {
+    const bucket = options?.passive ? this.passiveListeners : this.listeners;
+    bucket.add(listener);
     return () => {
-      this.listeners.delete(listener);
+      bucket.delete(listener);
     };
+  }
+
+  /** Subscribes to direct canvas-only frame updates for canvas `canvasId` (returns unsubscribe). */
+  subscribeCanvas(canvasId: number, listener: ViewCanvasListener): () => void {
+    let set = this.canvasListeners.get(canvasId);
+    if (!set) this.canvasListeners.set(canvasId, (set = new Set()));
+    set.add(listener);
+    return () => {
+      set!.delete(listener);
+      if (set!.size === 0) this.canvasListeners.delete(canvasId);
+    };
+  }
+
+  private materializeCanvas(): boolean {
+    if (this.latestCanvas.size === 0 || !this.snapshot.tree) return false;
+    const nextTree = applyCanvasUpdates(this.snapshot.tree, this.latestCanvas, this.canvasNodes);
+    const rev = Math.max(this.snapshot.rev + 1, this.latestCanvasRev);
+    this.latestCanvas.clear();
+    if (nextTree === this.snapshot.tree) return false;
+    this.snapshot = { ...this.snapshot, tree: nextTree, rev };
+    return true;
   }
 
   private publish(next: Partial<ViewSnapshot>) {
     this.snapshot = { ...this.snapshot, ...next };
+    for (const listener of this.listeners) listener(this.snapshot);
+    for (const listener of this.passiveListeners) listener(this.snapshot);
+  }
+
+  private notifyUi() {
     for (const listener of this.listeners) listener(this.snapshot);
   }
 
@@ -244,6 +466,10 @@ export class ViewSession {
     this.frameWanted = false;
     this.frameParked = false;
     this.lastFrame = null;
+    this.refMap.clear();
+    this.canvasNodes.clear();
+    this.latestCanvas.clear();
+    this.latestCanvasRev = 0;
     if (!this.storageCache) this.storageCache = await this.options.storage.load().catch(() => ({}));
     const input: ViewInput = {
       protocol: VIEW_PROTOCOL,
@@ -307,8 +533,16 @@ export class ViewSession {
     switch (post.t) {
       case "render": {
         if (firstTree) this.freshIfStateBreaks = false;
+        this.latestCanvas.clear();
+        const resolved = resolveNodeRefs(post.tree, this.refMap);
+        if (Array.isArray(post.drop)) {
+          for (let i = 0; i < post.drop.length; i++) this.refMap.delete(post.drop[i]!);
+        }
+        const shared = shareTree(this.snapshot.tree, resolved);
+        this.canvasNodes.clear();
+        indexCanvases(shared, this.canvasNodes);
         const elapsed = this.options.now() - this.loadStartedAt;
-        const next: Partial<ViewSnapshot> = { status: "running", tree: shareTree(this.snapshot.tree, post.tree), rev: this.snapshot.rev + 1 };
+        const next: Partial<ViewSnapshot> = { status: "running", tree: shared, rev: this.snapshot.rev + 1 };
         if (firstTree) {
           next.problem = null;
           if (this.snapshot.firstRenderMs === null) next.firstRenderMs = elapsed;
@@ -317,6 +551,29 @@ export class ViewSession {
         const keys = (post as { keys?: string[] }).keys;
         if (keys) next.keys = keys;
         this.publish(next);
+        return;
+      }
+      case "canvas": {
+        const patches = post.c;
+        if (!Array.isArray(patches) || patches.length === 0 || !this.snapshot.tree) return;
+        const uiCount = this.listeners.size;
+        let allDirect = true;
+        for (let i = 0; i < patches.length; i++) {
+          const [cid, commands] = patches[i]!;
+          this.latestCanvas.set(cid, commands);
+          if (!allDirect || uiCount === 0) continue;
+          const set = this.canvasListeners.get(cid);
+          if (!set || set.size < uiCount) {
+            allDirect = false;
+            continue;
+          }
+          for (const fn of set) {
+            if (!fn(commands)) allDirect = false;
+          }
+        }
+        this.latestCanvasRev = Math.max(this.latestCanvasRev, this.snapshot.rev + 1);
+        if (allDirect) return;
+        if (this.materializeCanvas()) this.notifyUi();
         return;
       }
       case "call":
@@ -491,5 +748,10 @@ export class ViewSession {
     this.unsubscribeStorage?.();
     this.unsubscribeStorageProblems?.();
     this.listeners.clear();
+    this.passiveListeners.clear();
+    this.canvasListeners.clear();
+    this.refMap.clear();
+    this.canvasNodes.clear();
+    this.latestCanvas.clear();
   }
 }

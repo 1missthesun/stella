@@ -1,7 +1,7 @@
 // `stella.views` on the web, installed at start (web/entry.ts) so the UI draws views here as it does
 // on the desktop. The host itself (the session, the TSX compiler, the WebAssembly) loads on first
 // use: when a conversation carries a view, or a surface opens one.
-import type { ViewRelease, ViewSnapshot } from "@stella/views/session";
+import type { ViewCanvasListener, ViewRelease, ViewSnapshot } from "@stella/views/session";
 import type { ViewTheme } from "@stella/views/protocol";
 import { VIEW_TOOL, type ViewToolEvent } from "@stella/views/conversation";
 import { isViewPath } from "@stella/views/paths";
@@ -117,6 +117,8 @@ export const webViews = {
   subscribePreview: (filePath: string, versionId: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease =>
     holdWhenLoaded((h) => h.subscribePreview(filePath, versionId, theme, listener)),
   restore: async (filePath: string, versionId: string) => (await load()).restore(filePath, versionId),
+  subscribeCanvas: (filePath: string, canvasId: number, listener: ViewCanvasListener): (() => void) =>
+    host ? host.subscribeCanvas(filePath, canvasId, listener) : whenLoaded((h) => h.subscribeCanvas(filePath, canvasId, listener)),
   syncState: (filePath: string) => host?.syncState(filePath) ?? null,
   /** The signed-in account (`account:<userId>`) and its backend, which views' storage syncs and restores publish through. */
   connectBackend(client: (ViewStorageBackend & Partial<ViewPublishBackend>) | null, signedIn?: string | null) {

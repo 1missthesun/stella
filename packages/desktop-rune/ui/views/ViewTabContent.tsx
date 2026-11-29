@@ -105,6 +105,10 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
 
   const dispatch = useCallback((handler: number, value?: unknown) => views?.dispatch(target, handler, value), [views, target]);
   const onSize = useCallback((w: number, h: number) => views?.viewport(target, Math.round(w), Math.round(h)), [views, target]);
+  const subscribeCanvas = useCallback(
+    (canvasId: number, listener: (commands: unknown) => boolean) => views?.subscribeCanvas?.(target, canvasId, listener) ?? (() => undefined),
+    [views, target],
+  );
   const canShare = useCanvasShare() !== null;
   const scope = useMemo(() => `view-${card ? "card-" : ""}${filePath.replace(/[^\w-]/gu, "_").slice(-60)}`, [filePath, card]);
 
@@ -140,7 +144,7 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
   return frame(
     <col id={`${scope}-tab`} {...(card ? {} : { grow: 1, minH: 0, fill: tk.c.background })} w="full" {...keys}>
       <col {...(card ? {} : { grow: 1, minH: 0 })} w="full" pad={card ? 16 : 20}>
-        <ViewRoot tree={snapshot.tree} dispatch={dispatch} scope={scope} onSize={onSize} front={front} {...(card ? { maxHeight: CARD_MAX_H } : {})} />
+        <ViewRoot tree={snapshot.tree} dispatch={dispatch} scope={scope} onSize={onSize} front={front} subscribeCanvas={subscribeCanvas} {...(card ? { maxHeight: CARD_MAX_H } : {})} />
       </col>
       {problem ? (
         <row role="alert" shrink={false} px={12} py={8} gap={8} align="start" fill={mix(tk.c.destructive, 8, tk.c.background)} borderSides={[1, 0, 0, 0]} border={mix(tk.c.destructive, 30, tk.c.background)} enter="rise">

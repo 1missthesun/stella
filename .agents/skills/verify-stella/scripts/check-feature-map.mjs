@@ -46,6 +46,11 @@ const documents = [
 const commandPattern = /control-stella\.mjs\s+([a-z][a-z-]*)(?:\s+([a-z][a-z-]*))?/g;
 const backtickPattern = /`((?:session|chat|nav|settings|apps|inspect|drive|performance|diagnostics|cleanup) [a-z][a-z-]*)\b[^`]*`/g;
 const groups = new Set(COMMANDS.map((entry) => entry.group));
+// Rune test copies: `session.ts <command>`, or `$S <command>` where a document sets S to it.
+const runeSession = readFileSync(path.resolve(skillRoot, "../../../packages/desktop-rune/scripts/session.ts"), "utf8");
+const runeCommands = new Set(runeSession.match(/usage: session\.ts ([a-z|]+)/)?.[1].split("|") ?? []);
+if (runeCommands.size === 0) failures.push("Could not read the command list from packages/desktop-rune/scripts/session.ts's usage line.");
+const runePattern = /(?:session\.ts|\$S)\s+([a-z][a-z-]*)/g;
 
 for (const document of documents) {
   const name = path.relative(skillRoot, document);
@@ -54,6 +59,9 @@ for (const document of documents) {
     if (match[1] === "help" || match[1] === "capabilities") continue;
     const parts = groups.has(match[1]) && match[2] ? [match[1], match[2]] : [match[1]];
     if (!resolveCommand(parts)) failures.push(`${name} references unknown desktop command: ${parts.join(" ")}.`);
+  }
+  for (const match of source.matchAll(runePattern)) {
+    if (!runeCommands.has(match[1])) failures.push(`${name} references unknown Rune session command: ${match[1]}.`);
   }
   for (const match of source.matchAll(backtickPattern)) {
     const parts = match[1].split(" ");

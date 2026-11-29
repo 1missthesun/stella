@@ -41,8 +41,27 @@ const buildPage = () =>
     });
   });
 
+/**
+ * Test copies (STELLA_RUNE_MUTE_AUDIO=1) route every AudioContext through a silent gain and mute media
+ * elements, so voice, cues and read-aloud still run (and analysers still see the signal) without sound.
+ */
+const MUTE_SHIM = `(() => {
+  const Base = window.AudioContext;
+  if (Base) window.AudioContext = class extends Base {
+    constructor(...args) {
+      super(...args);
+      const silent = super.createGain();
+      silent.gain.value = 0;
+      silent.connect(super.destination);
+      Object.defineProperty(this, "destination", { get: () => silent });
+    }
+  };
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () { this.muted = true; return play.call(this); };
+})();`;
+
 export const pageHtml = (script: string) =>
-  `<!doctype html><html><head><meta charset="utf-8"><title>Stella media</title></head><body><script>${script.replace(/<\/script/gi, "<\\/script")}</script></body></html>`;
+  `<!doctype html><html><head><meta charset="utf-8"><title>Stella media</title></head><body><script>${(process.env.STELLA_RUNE_MUTE_AUDIO === "1" ? MUTE_SHIM : "") + script.replace(/<\/script/gi, "<\\/script")}</script></body></html>`;
 
 class MediaPage {
   private users = 0;

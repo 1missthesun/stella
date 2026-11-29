@@ -1,4 +1,6 @@
-# Desktop harness reference
+# Electron desktop harness reference
+
+This harness drives the Electron app, which is now only the fallback: users run Stella on Rune, proven with the [Rune desktop reference](desktop-rune.md). Use this one for a claim about the Electron fallback or for an Electron side-by-side.
 
 Consult this for launch options, account setup, diagnostic commands, and ownership mechanics. Command examples are a toolbox, not a required sequence. Choose evidence and coverage using SKILL.md.
 

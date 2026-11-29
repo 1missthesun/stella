@@ -9,6 +9,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -102,6 +103,42 @@ const fetchXvfb = () => {
   const script = path.join(skillRoot, "scripts/fetch-xvfb.sh");
   const result = spawnSync(script, [], { encoding: "utf8", env: { ...process.env, STELLA_VERIFY_XVFB_DIR: xvfbCacheDir() } });
   return { ok: result.status === 0, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim().slice(-600) };
+};
+
+/** An Xvfb binary, unpacking one into the cache (scripts/fetch-xvfb.sh) when the system has none. */
+export const ensureXvfb = () => {
+  const found = resolveXvfb();
+  if (found) return { path: found };
+  const fetched = fetchXvfb();
+  return fetched.ok && resolveXvfb() ? { path: resolveXvfb() } : { path: null, output: fetched.output };
+};
+
+const installedAppDirs = () =>
+  [
+    process.env.STELLA_APP_DIR,
+    path.join(os.homedir(), ".local/share/stella/app"),
+    path.join(os.homedir(), "Library/Application Support/Stella/app"),
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Stella", "app") : null,
+  ].filter((dir) => dir && existsSync(dir));
+
+const gitCommonDir = (dir) => {
+  const result = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: dir, encoding: "utf8" });
+  if (result.status !== 0) return null;
+  try {
+    return realpathSync(result.stdout.trim());
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The installed Stella whose git data `checkout` shares (it is that checkout or a worktree of it), or null.
+ * A test copy there rewrites the installed app's update refs and breaks its Update.
+ */
+export const installedAppSharingGit = (checkout) => {
+  const ours = gitCommonDir(checkout);
+  if (!ours) return null;
+  return installedAppDirs().find((dir) => gitCommonDir(dir) === ours) ?? null;
 };
 
 const displayInUse = (n) =>

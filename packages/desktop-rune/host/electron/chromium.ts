@@ -155,6 +155,7 @@ export class ChromiumProcess extends EventEmitter {
       "--force-device-scale-factor=1",
       "--window-size=1280,720",
       ...(accountHome ? ["--use-mock-keychain", "--password-store=basic"] : []),
+      ...(process.env.STELLA_RUNE_MUTE_AUDIO === "1" ? ["--mute-audio"] : []),
       ...extraArgs,
       "about:blank",
     ], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: chromiumEnv() });

@@ -10,6 +10,7 @@ import "./id-base";
 import "./bun-shim";
 import { installDom } from "../../desktop-rune/host/dom";
 import { isSharedKey, launchServer, REGISTRY_PREFIX, storageScopeFor } from "./servers";
+import { seedPhoneOnboarding } from "./onboarding-gate";
 
 const env = __native.env;
 
@@ -41,6 +42,7 @@ const fromStored = (stored: string): string | null => {
 
 /** localStorage over the app's own storage (UserDefaults on iOS), so values survive restarts. */
 function nativeUiState() {
+  seedPhoneOnboarding();
   // A phone follows the system's light and dark mode until the person picks one (the desktop
   // defaults to dark once onboarding is done).
   if (__native.storageGet("stella-color-mode") === null) __native.storageSet("stella-color-mode", "system");

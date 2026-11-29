@@ -10,6 +10,7 @@ import { usePhoneNav } from "./phone/nav";
 import { drawerTravel, noteWindowSize, pageCardTracks, pageTracks, setDrawerHost, useStageBackground, useWindowSize } from "./phone/stage";
 import { ConnectComputerLayer } from "./computer/ConnectComputer";
 import { ConnectServerLayer } from "./servers/ConnectServer";
+import { usePhoneOnboardingShown } from "./phone/onboarding/state";
 
 
 /**
@@ -42,7 +43,8 @@ export function PhoneRoot() {
     slack.current = chatFit.slack;
   }
   lastKeyboard.current = insets.keyboard;
-  const base = barBase(insets);
+  const onboarding = usePhoneOnboardingShown();
+  const base = onboarding ? insets.bottom : barBase(insets);
   // Toasts sit under the status bar and the top bar, across the screen's width.
   const toastPlace = useMemo(() => ({ top: insets.top + PHONE_TOPBAR_H + 4, left: insets.left + 12, right: insets.right + 12 }), [insets.top, insets.left, insets.right]);
   useEffect(() => {
@@ -52,7 +54,8 @@ export function PhoneRoot() {
   const { shown } = usePhoneNav();
   const size = useWindowSize();
   const travel = drawerTravel(size.w);
-  const zones = useDrawerSwipeZones(size.w);
+  const swipeZones = useDrawerSwipeZones(size.w);
+  const zones = onboarding ? undefined : swipeZones;
   const live = shown !== null;
   const tracks = useMemo(() => pageTracks(travel), [travel]);
   const card = useMemo(() => pageCardTracks(size.w, t.dark), [size.w, t.dark]);
@@ -83,7 +86,7 @@ export function PhoneRoot() {
           pb={base}
           pl={insets.left}
           pr={insets.right}
-          keyboard={rides.current ? { lift: base, slack: slack.current } : { pad: [base, 0] }}
+          keyboard={rides.current && !onboarding ? { lift: base, slack: slack.current } : { pad: [base, 0] }}
         >
           <WindowPaintsBackground.Provider value>
             <ToastPlacementContext.Provider value={toastPlace}>{app}</ToastPlacementContext.Provider>

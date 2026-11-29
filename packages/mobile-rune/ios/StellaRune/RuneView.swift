@@ -1,5 +1,6 @@
 import QuartzCore
 import UIKit
+import WebKit
 
 /// The Metal layer Rune draws the whole app into, at the display's rate (120 Hz on ProMotion).
 /// Touches go to Rune's own touch handling (scroll physics, presses, drags); text fields are
@@ -64,6 +65,52 @@ final class RuneView: UIView {
   }
 
   required init?(coder: NSCoder) { fatalError() }
+
+  /// UIKit hands a status-bar tap (`scrollsToTop`) to a scroll view, and Rune's viewports aren't
+  /// UIKit's: this one, never seen and letting every touch through, takes the tap and passes it
+  /// on, and Rune glides the content under the screen's middle back to its top. Text views turn
+  /// theirs off (NativeFields), as two candidates on screen would leave the tap with neither.
+  private final class StatusBarTaps: UIScrollView, UIScrollViewDelegate {
+    weak var rune: RuneView?
+
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      showsVerticalScrollIndicator = false
+      showsHorizontalScrollIndicator = false
+      backgroundColor = .clear
+      scrollsToTop = true
+      delegate = self
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// UIKit only offers the tap to a scroll view that takes touches, so it does, and passes
+    /// every one on to Rune under it.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+
+    /// Always a point below its top, so UIKit has somewhere to take it.
+    func fit(_ bounds: CGRect) {
+      frame = bounds
+      contentSize = CGSize(width: bounds.width, height: bounds.height + 2)
+      contentOffset = CGPoint(x: 0, y: 1)
+    }
+
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+      AppLog.shared.write("info", "[statusbar] tap: to the top")
+      if let rune, let host = rune.host {
+        sme_status_bar_tap(host, Float(rune.bounds.midX), Float(rune.bounds.midY))
+        rune.wake()
+      }
+      return false
+    }
+  }
+
+  private lazy var statusBarTaps: StatusBarTaps = {
+    let v = StatusBarTaps(frame: bounds)
+    v.rune = self
+    insertSubview(v, at: 0)
+    return v
+  }()
 
   func start(dark: Bool) {
     guard host == nil else { return }
@@ -198,8 +245,25 @@ final class RuneView: UIView {
     frameKb.removeAll()
   }
 
+  /// A web page shown over Rune takes the status bar's tap itself (its own scroll view), so the
+  /// stand-in steps aside while one is up: with two candidates UIKit would scroll neither.
+  private func pageTakesStatusBar(leaving: UIView? = nil) {
+    statusBarTaps.scrollsToTop = !subviews.contains { $0 !== leaving && $0 is WKWebView }
+  }
+
+  override func didAddSubview(_ subview: UIView) {
+    super.didAddSubview(subview)
+    if subview is WKWebView { pageTakesStatusBar() }
+  }
+
+  override func willRemoveSubview(_ subview: UIView) {
+    super.willRemoveSubview(subview)
+    if subview is WKWebView { pageTakesStatusBar(leaving: subview) }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
+    statusBarTaps.fit(bounds)
     let size = bounds.size
     let scale = window?.screen.scale ?? UIScreen.main.scale
     (layer as! CAMetalLayer).drawableSize = CGSize(width: size.width * scale, height: size.height * scale)
@@ -246,12 +310,36 @@ final class RuneView: UIView {
       let p = t.location(in: self)
       let id = UInt64(UInt(bitPattern: ObjectIdentifier(t).hashValue))
       track(id, phase)
+      dismissKeyboardOnCross(id, phase, p)
       sme_touch(host, id, phase, Float(p.x), Float(p.y), t.timestamp)
     }
     wake()
   }
 
   private var downAt: [ObjectIdentifier: CGPoint] = [:]
+
+  /// Where each finger went down (y, points), for the keyboard's interactive dismissal.
+  private var startY: [UInt64: CGFloat] = [:]
+  /// How far above the focused text the composer's box begins (points): the line a finger
+  /// crosses to take the keyboard down.
+  private static let composerLip: CGFloat = 12
+
+  /// UIKit's `.interactive` keyboard dismissal, for Rune's scrolling: scrolling the chat leaves
+  /// the keyboard up, and a finger that started above the composer and drags down onto it lets
+  /// the keyboard go, the composer riding it down (KeyboardWatch). Fingers that start on the
+  /// composer are the text view's, and a tap ends no editing here.
+  private func dismissKeyboardOnCross(_ id: UInt64, _ phase: UInt32, _ p: CGPoint) {
+    switch phase {
+    case 0: startY[id] = p.y
+    case 1:
+      guard let y0 = startY[id], let top = NativeFields.shared.focusedTop(in: self) else { return }
+      let line = top - Self.composerLip
+      guard y0 < line, p.y >= line, p.y - y0 > 10 else { return }
+      startY[id] = nil
+      NativeFields.shared.container?.endEditing(true)
+    default: startY[id] = nil
+    }
+  }
 
   private func track(_ id: UInt64, _ phase: UInt32) {
     if phase <= 1 { fingers.insert(id) } else { fingers.remove(id) }
@@ -263,6 +351,7 @@ final class RuneView: UIView {
     guard let host else { return }
     if phase == 2 { NativeFields.shared.lastTouchEnd = CACurrentMediaTime() }
     track(id, phase)
+    dismissKeyboardOnCross(id, phase, p)
     sme_touch(host, id, phase, Float(p.x), Float(p.y), time ?? CACurrentMediaTime())
     wake()
   }

@@ -674,6 +674,10 @@ pub struct Comp {
     was_down: bool,
     /// Last set of unified trigger nodes whose content was requested hidden.
     last_hidden_triggers: HashSet<u32>,
+    /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
+    /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
+    #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+    looks: HashMap<(u32, u32), u64>,
 }
 
 impl Comp {
@@ -689,6 +693,7 @@ impl Comp {
             active_press: None,
             was_down: false,
             last_hidden_triggers: HashSet::new(),
+            looks: HashMap::new(),
             swap: Default::default(),
             warming: None,
         }
@@ -1753,6 +1758,8 @@ impl Compositor<Win> for Comp {
         if self.window.is_none() && crate::swapfx::warm_wanted() {
             self.swap.warm(f);
         }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let swap_busy = self.window.is_none() && (self.swap.animating() || crate::swapfx::warm_wanted());
         let swap = &mut self.swap;
         let clear = f.rt.clear_color();
         // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
@@ -1763,6 +1770,37 @@ impl Compositor<Win> for Comp {
             (true, None) => None,
         });
         crate::windows::backdrop_reads(f.ui, reads);
+        // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
+        // the glass it reaches with what that glass reads: say which slots look different from
+        // the last frame for reasons their instances don't show. Moving, morphing, pressed or
+        // swapping glass and lit surfaces draw whole frames. Phones only: a desktop window draws
+        // whole whenever its compositor draws.
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let mut looks: HashMap<(u32, u32), u64> = HashMap::with_capacity(shown.len());
+            let mut changed: Vec<u32> = Vec::new();
+            for o in &shown {
+                let Some(i) = f.rt.instances.get(o.instance as usize) else { continue };
+                let key = (effect_mark(i), i.uv[0].to_bits());
+                let mut layer = layers[o.layer].clone();
+                if !layer.is_animating() {
+                    layer.time = 0.0;
+                }
+                let look = format!("{layer:?}{:?}{:?}", slots[o.layer], reaches[o.layer].as_ref().map(Reach::px));
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                std::hash::Hash::hash(&look, &mut h);
+                let look = std::hash::Hasher::finish(&h);
+                if self.looks.get(&key) != Some(&look) {
+                    changed.push(o.instance);
+                }
+                looks.insert(key, look);
+            }
+            self.looks = looks;
+            let steady = !self.animating && !swapping && !swap_busy && lights.is_empty();
+            if steady {
+                f.ui.set_effect_damage(changed);
+            }
+        }
         f.prepare_ui();
         let Gpu { fx, lights: lits, blit, clear: clear_tex, .. } = gpu;
         f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |phase, s: &EffectSite<'_>| {

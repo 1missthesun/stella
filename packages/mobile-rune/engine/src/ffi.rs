@@ -267,6 +267,19 @@ pub extern "C" fn sme_resize(h: *mut Host, w: f32, ht: f32, scale: f32) {
     }
 }
 
+/// The status bar was tapped (`UIScrollView.scrollsToTop`): the vertical viewport under
+/// (`x`, `y`) (points, the screen's middle) glides back to its top, as UIKit's does.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_status_bar_tap(h: *mut Host, x: f32, y: f32) {
+    if let Some(h) = host(h) {
+        let rt = h.host.runtime_mut();
+        if let Some(path) = rt.scroll_path_at(x, y) {
+            rt.update(|_, tx| tx.scroll_to(path, 0.0, 0.0));
+            windows::wake_all();
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_safe_area(h: *mut Host, top: f32, right: f32, bottom: f32, left: f32) {
     if let Some(h) = host(h) {

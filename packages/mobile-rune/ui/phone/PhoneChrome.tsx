@@ -27,8 +27,8 @@ import { FilesTopBarAccessory } from "./pages/files/top-bar";
 // pages, the two drawers that wait behind the page (DrawerStage; PhoneRoot moves the page aside),
 // and the full-screen page an opened Stella View shows in (ViewScreen.tsx).
 
-/** packages/mobile's TOP_BAR_BAR_HEIGHT: the bar under the status bar; its 44 pt buttons sit on its bottom edge. */
-export const PHONE_TOPBAR_H = 42;
+export { PHONE_TOPBAR_H } from "../../../desktop-rune/ui/shell/metrics";
+import { PHONE_TOPBAR_H } from "../../../desktop-rune/ui/shell/metrics";
 const BUTTON = 44;
 const EDGE = 10;
 const BAR_ROW = 50;

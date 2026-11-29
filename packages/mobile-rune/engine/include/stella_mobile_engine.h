@@ -28,6 +28,8 @@ SmeFrame sme_frame(SmeHost *h);
 SmeFrame sme_frame_at(SmeHost *h, double ahead);
 void sme_resize(SmeHost *h, float w, float ht, float scale);
 void sme_safe_area(SmeHost *h, float top, float right, float bottom, float left);
+/* The status bar was tapped: the vertical viewport under (x, y) (points) glides to its top. */
+void sme_status_bar_tap(SmeHost *h, float x, float y);
 void sme_set_dark(SmeHost *h, bool dark);
 void sme_keyboard(SmeHost *h, float height);
 /// Where the keyboard is on the frame about to be drawn (points); call right before sme_frame.

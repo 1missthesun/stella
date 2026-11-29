@@ -90,6 +90,12 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     }
   }
 
+  /// The focused field's top in `v` (the composer's text while the keyboard is up for it).
+  func focusedTop(in v: UIView) -> CGFloat? {
+    guard let f = fields.values.first(where: { $0.view.isFirstResponder }) else { return nil }
+    return f.view.convert(f.view.bounds, to: v).minY
+  }
+
   func tapOutside(at p: CGPoint) {
     container?.endEditing(true)
   }
@@ -141,6 +147,8 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
         tv.delegate = self
         tv.keyboardDismissMode = .none
         tv.alwaysBounceVertical = false
+        // The status bar's tap belongs to the content (RuneView's StatusBarTaps), not the composer.
+        tv.scrollsToTop = false
         view = tv
       } else {
         let tf = UITextField()

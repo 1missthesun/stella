@@ -6,7 +6,7 @@ import type {
   AppSourceState,
   AppSourceWaiting,
 } from "@stella/contracts/desktop/app-source";
-import { isStellaDraft } from "@stella/contracts/desktop/app-source";
+import { isStellaDraft, preparingProgress } from "@stella/contracts/desktop/app-source";
 
 let snapshot: AppSourceState | null = null;
 let started = false;
@@ -118,6 +118,32 @@ export const agentChange = (
   const commit = state.recent.find((entry) => entry.agentId === agentId);
   return commit ? { kind: "applied", commit } : null;
 };
+
+/** A quick preparation finishes before it is worth a bar. */
+const PREPARING_QUIET_MS = 1500;
+
+/**
+ * How far getting the new version ready is (0–1) and which step it is on, ticking while it runs;
+ * null when nothing is being got ready.
+ */
+export const usePreparing = (state: AppSourceState | null) => {
+  const preparing = state?.preparing ?? null;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!preparing) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [preparing]);
+  if (!preparing || now - preparing.started < PREPARING_QUIET_MS) return null;
+  return { step: preparing.step, progress: preparingProgress(preparing, now) };
+};
+
+/** `progress` as a whole percent in the user's language, short of 100% until it is done. */
+export const formatPreparing = (progress: number, locale: string) =>
+  new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(
+    Math.min(99, Math.floor(progress * 100)) / 100,
+  );
 
 export const versionOffer = (state: AppSourceState) =>
   state.waiting.find(

@@ -2794,6 +2794,8 @@
         "developerCheckout": "Stella draait hier vanuit een ontwikkelaarskopie: updates wijzigen die niet en er wordt niets gedeeld met je andere computers."
       },
       "updating": "Bijwerken…",
+      "gettingUpdateReady": "Update wordt klaargezet…",
+      "downloadingUpdate": "Update wordt gedownload…",
       "afterRecording": "Na je opname",
       "afterReply": "Zodra Stella klaar is met antwoorden",
       "devices": {

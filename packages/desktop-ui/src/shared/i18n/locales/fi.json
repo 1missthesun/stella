@@ -2794,6 +2794,8 @@
         "developerCheckout": "Stella toimii täällä kehittäjän työkopiosta: päivitykset eivät muuta sitä, eikä mitään jaeta muille tietokoneillesi."
       },
       "updating": "Päivitetään…",
+      "gettingUpdateReady": "Päivitystä valmistellaan…",
+      "downloadingUpdate": "Päivitystä ladataan…",
       "afterRecording": "Tallenteesi jälkeen",
       "afterReply": "Kun Stella on vastannut",
       "devices": {

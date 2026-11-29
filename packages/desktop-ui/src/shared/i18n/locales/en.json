@@ -2794,6 +2794,8 @@
         "developerCheckout": "Stella runs from a developer checkout here: updates don't change it, and nothing is shared with your other computers."
       },
       "updating": "Updating…",
+      "gettingUpdateReady": "Getting update ready…",
+      "downloadingUpdate": "Downloading update…",
       "afterRecording": "After your recording",
       "afterReply": "After Stella's reply",
       "devices": {

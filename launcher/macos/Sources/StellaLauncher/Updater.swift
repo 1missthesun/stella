@@ -164,7 +164,7 @@ final class LauncherUpdater {
                 return .current
             }
             log("update: \(latest) available")
-            report("Downloading the update…", 0.05, 0.6)
+            report("Downloading update…", 0.05, 0.6)
             try? fm.removeItem(at: work)
             try fm.createDirectory(at: work, withIntermediateDirectories: true)
             defer { try? fm.removeItem(at: work) }
@@ -174,7 +174,7 @@ final class LauncherUpdater {
             let zip = work.appendingPathComponent(Self.asset)
             try Net.download(zipURL, to: zip, sha256: sha)
             log("update: downloaded \(latest) (sha256 \(sha.prefix(12)))")
-            report("Installing the update…", 0.6, 0.85)
+            report("Setting things up…", 0.6, 0.85)
             let unpacked = work.appendingPathComponent("unpacked")
             let unzip = try Shell.run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path], env: Self.toolEnv, timeout: 300)
             guard unzip.code == 0 else { throw LauncherError("could not unpack \(Self.asset): \(Self.trim(unzip.stderr))") }
@@ -183,7 +183,7 @@ final class LauncherUpdater {
 
             try verify(app, version: latest)
             log("update: verified \(latest)")
-            report("Installing the update…", 0.85, 0.95)
+            report("Finishing up…", 0.85, 0.95)
             try stage(app, version: latest, at: bundle)
             log("update: staged \(latest) at \(bundle.path); the previous launcher is in \(previousDir.path)")
             return .staged(latest)

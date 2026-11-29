@@ -2816,6 +2816,8 @@
         "developerCheckout": "Stella działa tu z kopii deweloperskiej: aktualizacje jej nie zmieniają i nic nie jest udostępniane Twoim innym komputerom."
       },
       "updating": "Aktualizowanie…",
+      "gettingUpdateReady": "Przygotowywanie aktualizacji…",
+      "downloadingUpdate": "Pobieranie aktualizacji…",
       "afterRecording": "Po nagraniu",
       "afterReply": "Gdy Stella skończy odpowiadać",
       "devices": {

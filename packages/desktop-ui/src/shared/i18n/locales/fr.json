@@ -2805,6 +2805,8 @@
         "developerCheckout": "Stella fonctionne ici depuis une copie de développement : les mises à jour ne la modifient pas et rien n'est partagé avec vos autres ordinateurs."
       },
       "updating": "Mise à jour…",
+      "gettingUpdateReady": "Préparation de la mise à jour…",
+      "downloadingUpdate": "Téléchargement de la mise à jour…",
       "afterRecording": "Après votre enregistrement",
       "afterReply": "Quand Stella aura fini de répondre",
       "devices": {

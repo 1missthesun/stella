@@ -2783,6 +2783,8 @@
         "developerCheckout": "此處的 Stella 從開發者簽出副本執行：更新不會變更它，也不會與你的其他電腦分享任何內容。"
       },
       "updating": "正在更新…",
+      "gettingUpdateReady": "正在準備更新…",
+      "downloadingUpdate": "正在下載更新…",
       "afterRecording": "錄製結束後",
       "afterReply": "等 Stella 回覆完",
       "devices": {

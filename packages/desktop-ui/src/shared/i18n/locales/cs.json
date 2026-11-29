@@ -2816,6 +2816,8 @@
         "developerCheckout": "Stella tu běží z vývojářské kopie: aktualizace ji nemění a nic se nesdílí s vašimi ostatními počítači."
       },
       "updating": "Aktualizace…",
+      "gettingUpdateReady": "Připravuje se aktualizace…",
+      "downloadingUpdate": "Stahuje se aktualizace…",
       "afterRecording": "Po dokončení záznamu",
       "afterReply": "Až Stella dokončí odpověď",
       "devices": {

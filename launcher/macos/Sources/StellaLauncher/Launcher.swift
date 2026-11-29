@@ -319,9 +319,9 @@ final class Launcher {
             ("Downloading git", "Getting things ready…", 0.02, 0.10),
             ("Downloading Stella", "Downloading Stella…", 0.10, 0.30),
             ("Downloading Bun", "Getting things ready…", 0.30, 0.40),
-            ("Installing Stella's dependencies", "Installing Stella…", 0.40, 0.75),
-            ("Preparing Stella", "Finishing setup…", 0.75, 0.85),
-            ("Setting up Stella.app", "Finishing setup…", 0.85, 0.94),
+            ("Installing Stella's dependencies", "Setting things up…", 0.40, 0.75),
+            ("Preparing Stella", "Finishing up…", 0.75, 0.85),
+            ("Setting up Stella.app", "Finishing up…", 0.85, 0.94),
         ]
         let step = steps.first { text.hasPrefix($0.prefix) }
         log("progress: \(text)")

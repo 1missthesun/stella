@@ -257,6 +257,12 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      .line > .percent {
+        flex: 0 0 auto;
+        overflow: visible;
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+      }
       .control.pill {
         width: 220px;
       }
@@ -570,8 +576,8 @@
           <button class="control pill primary" id="start" data-default>Start</button>
         </div>
         <div class="panel" data-for="starting">
-          <div class="line"><span id="status">Starting Stella…</span></div>
-          <div class="control bar"><div id="bar"></div></div>
+          <div class="line"><span id="status">Starting Stella…</span><span class="percent" id="percent"></span></div>
+          <div class="control bar" role="progressbar" aria-labelledby="status" aria-valuemin="0" aria-valuemax="100" id="bar-track"><div id="bar"></div></div>
         </div>
         <div class="panel" data-for="stopping">
           <div class="line"><span>Shutting down…</span></div>
@@ -691,12 +697,18 @@
         let stepTo = 0;
         let stepAt = 0;
         let lastPhase = "";
+        // Inside a step the bar keeps creeping toward the step's end, half way after STEP_HALF_S
+        // and slower after, so a long step (a slow download) still moves instead of standing still.
+        const STEP_HALF_S = 30;
         const tickBar = () => {
           if (state.phase !== "starting") return;
           const elapsed = (performance.now() - stepAt) / 1000;
-          const eased = stepFrom + (stepTo - stepFrom) * 0.9 * (1 - Math.exp(-elapsed / 14));
+          const eased = stepFrom + (stepTo - stepFrom) * (elapsed / (elapsed + STEP_HALF_S));
           shown = Math.min(1, Math.max(shown, stepFrom, eased));
           $("bar").style.width = `${(shown * 100).toFixed(2)}%`;
+          const percent = Math.min(stepTo >= 1 ? 100 : 99, Math.floor(shown * 100));
+          $("percent").textContent = `${percent}%`;
+          $("bar-track").setAttribute("aria-valuenow", String(percent));
         };
         setInterval(tickBar, 250);
 

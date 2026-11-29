@@ -2794,6 +2794,8 @@
         "developerCheckout": "Stella burada bir geliştirici kopyasından çalışıyor: güncellemeler onu değiştirmez ve diğer bilgisayarlarınızla hiçbir şey paylaşılmaz."
       },
       "updating": "Güncelleniyor…",
+      "gettingUpdateReady": "Güncelleme hazırlanıyor…",
+      "downloadingUpdate": "Güncelleme indiriliyor…",
       "afterRecording": "Kaydınızdan sonra",
       "afterReply": "Stella yanıtını bitirince",
       "devices": {

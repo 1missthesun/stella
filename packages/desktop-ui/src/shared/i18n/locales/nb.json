@@ -2794,6 +2794,8 @@
         "developerCheckout": "Stella kjører her fra en utviklerkopi: oppdateringer endrer den ikke, og ingenting deles med de andre datamaskinene dine."
       },
       "updating": "Oppdaterer…",
+      "gettingUpdateReady": "Gjør klar oppdateringen…",
+      "downloadingUpdate": "Laster ned oppdatering…",
       "afterRecording": "Etter opptaket ditt",
       "afterReply": "Når Stella har svart ferdig",
       "devices": {

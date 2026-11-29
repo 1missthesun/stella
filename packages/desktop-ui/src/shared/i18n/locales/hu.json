@@ -2794,6 +2794,8 @@
         "developerCheckout": "A Stella itt egy fejlesztői példányból fut: a frissítések nem módosítják, és semmi sem kerül megosztásra a többi számítógépeddel."
       },
       "updating": "Frissítés…",
+      "gettingUpdateReady": "Frissítés előkészítése…",
+      "downloadingUpdate": "Frissítés letöltése…",
       "afterRecording": "A felvétel után",
       "afterReply": "Miután Stella befejezte a választ",
       "devices": {

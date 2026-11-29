@@ -2783,6 +2783,8 @@
         "developerCheckout": "Stella berjalan dari checkout developer di sini: pembaruan tidak mengubahnya, dan tidak ada yang dibagikan ke komputer Anda yang lain."
       },
       "updating": "Memperbarui…",
+      "gettingUpdateReady": "Menyiapkan pembaruan…",
+      "downloadingUpdate": "Mengunduh pembaruan…",
       "afterRecording": "Setelah rekaman Anda",
       "afterReply": "Setelah Stella selesai membalas",
       "devices": {

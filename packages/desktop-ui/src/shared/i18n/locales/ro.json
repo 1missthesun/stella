@@ -2805,6 +2805,8 @@
         "developerCheckout": "Stella rulează aici dintr-o copie de dezvoltator: actualizările nu o modifică și nimic nu este partajat cu celelalte computere ale tale."
       },
       "updating": "Se actualizează…",
+      "gettingUpdateReady": "Se pregătește actualizarea…",
+      "downloadingUpdate": "Se descarcă actualizarea…",
       "afterRecording": "După înregistrare",
       "afterReply": "După ce Stella termină răspunsul",
       "devices": {

@@ -140,3 +140,29 @@
   font-weight: var(--weight-semibold);
   color: var(--text-strong, var(--foreground));
 }
+
+.shell-topbar-update-pill[data-state="preparing"],
+.shell-topbar-update-pill[data-state="preparing"]:hover {
+  background: color-mix(in oklch, var(--primary) 12%, transparent);
+  border-color: color-mix(in oklch, var(--primary) 36%, transparent);
+  color: var(--text-strong);
+}
+
+.shell-topbar-update-pill[data-state="preparing"] .shell-topbar-update-pill__main {
+  position: relative;
+  padding: 0 13px;
+}
+
+.shell-topbar-update-pill__progress {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in oklch, var(--primary) 26%, transparent);
+  transition: width 0.25s linear;
+  pointer-events: none;
+}
+
+.shell-topbar-update-pill__percent {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}

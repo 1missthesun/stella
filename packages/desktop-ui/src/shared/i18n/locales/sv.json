@@ -2794,6 +2794,8 @@
         "developerCheckout": "Stella körs här från en utvecklarkopia: uppdateringar ändrar den inte, och inget delas med dina andra datorer."
       },
       "updating": "Uppdaterar…",
+      "gettingUpdateReady": "Gör uppdateringen klar…",
+      "downloadingUpdate": "Laddar ned uppdatering…",
       "afterRecording": "Efter din inspelning",
       "afterReply": "När Stella har svarat klart",
       "devices": {

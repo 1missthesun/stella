@@ -2794,6 +2794,8 @@
         "developerCheckout": "Stella läuft hier aus einer Entwickler-Arbeitskopie: Updates ändern sie nicht, und nichts wird mit deinen anderen Computern geteilt."
       },
       "updating": "Wird aktualisiert…",
+      "gettingUpdateReady": "Update wird vorbereitet…",
+      "downloadingUpdate": "Update wird geladen…",
       "afterRecording": "Nach deiner Aufnahme",
       "afterReply": "Wenn Stella fertig geantwortet hat",
       "devices": {

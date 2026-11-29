@@ -2931,7 +2931,7 @@ static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
         return CheckResult::Current;
     }
     LOG("update: %llu available", available);
-    reportUpdate("Downloading the update…", 0.05, 0.7);
+    reportUpdate("Downloading update…", 0.05, 0.7);
     r = http(base + L"/SHA256SUMS", L"GET", string(), L"");
     if (r.status != 200) fail(format("SHA256SUMS returned HTTP %lu", r.status));
     string expected = checksumFor(r.body, "Stella.exe");
@@ -2947,7 +2947,7 @@ static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
         string actual = sha256File(update);
         if (_stricmp(actual.c_str(), expected.c_str()) != 0)
             fail("Stella.exe's sha256 is " + actual + ", SHA256SUMS says " + expected);
-        reportUpdate("Installing the update…", 0.7, 0.95);
+        reportUpdate("Setting things up…", 0.7, 0.95);
         if (skipSignature) LOG("update: not checking the signature (STELLA_LAUNCHER_UPDATE_SKIP_SIGNATURE)");
         else verifySigner(update);
         CmdResult probe = runCmd({update, L"--version"}, dir, currentEnvironment(), L"", 30);
@@ -3250,7 +3250,7 @@ static wstring prepare(bool rune, bool quiet = false) {
     // Rune installs leave Electron out (install-deps.mjs), so only Electron's
     // own runs reinstall for a missing Electron package: switching back to it.
     if (knownLock != lockHash || (!rune && !exists(app + L"\\node_modules\\electron\\package.json"))) {
-        if (!quiet) progress("Installing Stella…", 0.40, 0.82);
+        if (!quiet) progress("Setting things up…", 0.40, 0.82);
         // install-deps.mjs (newer app sources) starts bun's cache from a
         // per-platform seed and fetches Electron and the prepare-install
         // helpers alongside; older sources get a plain bun install.
@@ -3282,7 +3282,7 @@ static wstring prepare(bool rune, bool quiet = false) {
     string head = gGit->run({"rev-parse", "HEAD"}, app);
     wstring script = app + L"\\packages\\desktop\\scripts\\prepare-install.mjs";
     if (knownHead != head && exists(script)) {
-        if (!quiet) progress("Finishing setup…", 0.82, 0.94);
+        if (!quiet) progress("Finishing up…", 0.82, 0.94);
         LOG("prepare: prepare-install.mjs for %s", short12(head).c_str());
         double timeout = envSeconds(L"STELLA_LAUNCHER_PREPARE_TIMEOUT_SECONDS", 10 * 60);
         try {
@@ -4361,7 +4361,7 @@ static wstring prepareForLaunch() {
         }
         // Electron needs the packages: hydrate before the window.
         LOG("install: Electron starts here; hydrating the app bundle first");
-        progress("Installing Stella…", 0.40, 0.90);
+        progress("Setting things up…", 0.40, 0.90);
         ensureBun();
         hydrate(false);
     }

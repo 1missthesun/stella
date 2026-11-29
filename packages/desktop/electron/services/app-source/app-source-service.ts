@@ -27,6 +27,7 @@ import type {
   AppSourceCommit,
   AppSourceConflicts,
   AppSourceDraftOffer,
+  AppSourcePreparing,
   AppSourceState,
   AppSourceWaiting,
 } from "@stella/contracts/desktop/app-source";
@@ -399,6 +400,7 @@ export class AppSourceService {
       scratch: `${options.updateScratchDir}-prepare`,
       log: options.log,
       onPrepared: () => void this.refresh(),
+      onProgress: () => void this.refresh(),
       model: () => options.modelResolve ?? null,
     });
     this.releases = new ReleaseChannel({
@@ -1555,6 +1557,7 @@ export class AppSourceService {
     this.versionConflicts = null;
     this.autoVersion = null;
     const version = upstreamOffer?.real ? upstreamOffer.tip : null;
+    let preparing: AppSourcePreparing | null = null;
     if (version) {
       const target = await this.updateTarget(cwd, head, version);
       const resolve = await this.resolveLevel(head, version, target.tip);
@@ -1568,6 +1571,7 @@ export class AppSourceService {
         },
         [`version:${version}`],
       );
+      if (!ready) preparing = this.preparer.progressFor(head, target.tip);
       const record = await this.preparer.peek(head, target.tip);
       if (record) void this.shareResult(version, head, record);
       if (ready && record?.plan?.kind === "conflict" && !record.to) {
@@ -1722,6 +1726,7 @@ export class AppSourceService {
       waiting: offered.filter((offer) => offer.adding || !skipped.has(offer.key)),
       skipped: offered.filter((offer) => !offer.adding && skipped.has(offer.key)),
       ...(pending ? { merging: { from: pending.from, draft: pending.draft } } : {}),
+      ...(preparing && !pending ? { preparing } : {}),
     };
   }
 

@@ -2805,6 +2805,8 @@
         "developerCheckout": "Stella se ejecuta aquí desde una copia de desarrollo: las actualizaciones no la cambian y no se comparte nada con tus otros ordenadores."
       },
       "updating": "Actualizando…",
+      "gettingUpdateReady": "Preparando la actualización…",
+      "downloadingUpdate": "Descargando la actualización…",
       "afterRecording": "Después de tu grabación",
       "afterReply": "Cuando Stella termine de responder",
       "devices": {

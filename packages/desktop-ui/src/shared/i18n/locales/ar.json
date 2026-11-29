@@ -2838,6 +2838,8 @@
         "developerCheckout": "يعمل Stella هنا من نسخة مطوّر: التحديثات لا تغيّرها، ولا تتم مشاركة أي شيء مع أجهزة الكمبيوتر الأخرى."
       },
       "updating": "جارٍ التحديث…",
+      "gettingUpdateReady": "جارٍ تجهيز التحديث…",
+      "downloadingUpdate": "جارٍ تنزيل التحديث…",
       "afterRecording": "بعد انتهاء التسجيل",
       "afterReply": "بعد أن تُنهي Stella ردها",
       "devices": {

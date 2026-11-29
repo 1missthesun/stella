@@ -2805,6 +2805,8 @@
         "developerCheckout": "Stella פועלת כאן מעותק של מפתח: עדכונים לא משנים אותו, ושום דבר לא משותף עם המחשבים האחרים שלך."
       },
       "updating": "מעדכן…",
+      "gettingUpdateReady": "מכין את העדכון…",
+      "downloadingUpdate": "מוריד את העדכון…",
       "afterRecording": "אחרי ההקלטה",
       "afterReply": "אחרי ש-Stella תסיים לענות",
       "devices": {

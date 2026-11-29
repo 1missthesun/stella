@@ -2805,6 +2805,8 @@
         "developerCheckout": "Stella qui è avviata da una copia di sviluppo: gli aggiornamenti non la modificano e nulla viene condiviso con gli altri tuoi computer."
       },
       "updating": "Aggiornamento…",
+      "gettingUpdateReady": "Preparazione dell'aggiornamento…",
+      "downloadingUpdate": "Download dell'aggiornamento…",
       "afterRecording": "Dopo la registrazione",
       "afterReply": "Quando Stella ha finito di rispondere",
       "devices": {

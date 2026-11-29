@@ -2783,6 +2783,8 @@
         "developerCheckout": "ここでは Stella が開発者のチェックアウトから実行されています。アップデートで変更されることはなく、他のコンピューターとも何も共有されません。"
       },
       "updating": "アップデート中…",
+      "gettingUpdateReady": "アップデートを準備中…",
+      "downloadingUpdate": "アップデートをダウンロード中…",
       "afterRecording": "録画の終了後",
       "afterReply": "Stellaの返信が終わったら",
       "devices": {

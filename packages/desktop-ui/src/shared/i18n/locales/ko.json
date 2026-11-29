@@ -2783,6 +2783,8 @@
         "developerCheckout": "여기서는 Stella가 개발자 체크아웃에서 실행됩니다. 업데이트로 변경되지 않으며 다른 컴퓨터와 아무것도 공유되지 않습니다."
       },
       "updating": "업데이트 중…",
+      "gettingUpdateReady": "업데이트 준비 중…",
+      "downloadingUpdate": "업데이트 다운로드 중…",
       "afterRecording": "녹화가 끝나면",
       "afterReply": "Stella의 답장이 끝나면",
       "devices": {

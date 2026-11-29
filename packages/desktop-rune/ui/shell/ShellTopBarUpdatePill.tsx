@@ -1,10 +1,10 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { currentDeviceDestinations } from "@stella/contracts/turn-plane/placement";
 import { friendlyDeviceName } from "@stella/contracts/device-files";
-import { useT } from "@/shared/i18n";
+import { useLocale, useT } from "@/shared/i18n";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { getDeviceIdOrNull } from "@/platform/electron/device-id";
-import { appSourceApi, useAppSourceState, useAutoUpdate, versionOffer } from "@/features/app-source/app-source-store";
+import { appSourceApi, formatPreparing, useAppSourceState, useAutoUpdate, usePreparing, versionOffer } from "@/features/app-source/app-source-store";
 import { addOffer, deviceLabel, useAppSourceAction } from "@/features/app-source/AppSourceCards";
 import { DropdownMenu, Icons, MenuCheckboxItem, MenuItem, MenuSeparator } from "../kit";
 import { derive, fontSize, look, mixOklch, useTokens } from "../theme";
@@ -49,8 +49,44 @@ function pillLook(t: ReturnType<typeof useTokens>) {
     hoverBorder: mixOklch(t.c.foreground, 16, "transparent"),
     split: mixOklch(t.c.primary, 26, "transparent"),
     moreHover: mixOklch(t.c.primary, 10, "transparent"),
+    progress: mixOklch(t.c.primary, 26, "transparent"),
   }));
 }
+
+/** While the new version is got ready: what is happening and how far, the pill filling as it goes. */
+const PreparingPill = ({ step, progress }: { step: "prepare" | "download"; progress: number }) => {
+  const t = useT();
+  const locale = useLocale();
+  const tk = useTokens();
+  const l = pillLook(tk);
+  const label = step === "download" ? t("shell.appSource.downloadingUpdate") : t("shell.appSource.gettingUpdateReady");
+  const percent = formatPreparing(progress, locale);
+  return (
+    <row
+      id="shell-topbar-update-pill"
+      h={22}
+      align="center"
+      radius={999}
+      clip={999}
+      fill={l.readyFill}
+      border={l.readyBorder}
+      pl={13}
+      pr={13}
+      gap={6}
+      role="progressbar"
+      label={`${label} ${percent}`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.min(99, Math.floor(progress * 100))}
+      noWindowDrag
+    >
+      <box absolute={{ left: 0, top: 0, bottom: 0 }} w={`${Math.min(99, progress * 100)}%`} fill={l.progress} motion={{ dur: 0.25 }} />
+      <GroupIcon icon={Icons.stella.Download} size={12} strokeWidth={2} color={tk.c.textStrong} opacity={0.88} />
+      <text {...LABEL} nowrap color={tk.c.textStrong}>{label}</text>
+      <text {...LABEL} nowrap features="'tnum' 1" color={tk.c.textStrong} opacity={0.72}>{percent}</text>
+    </row>
+  );
+};
 
 const UpdateMenu = ({ computers, disabled, onUpdate, onOpenChange }: { computers: OtherComputer[]; disabled: boolean; onUpdate: (targets: string[]) => void; onOpenChange: (open: boolean) => void }) => {
   const t = useT();
@@ -139,6 +175,8 @@ export const ShellTopBarUpdatePill = memo(function ShellTopBarUpdatePill() {
   const offer = state ? versionOffer(state) : null;
   const computers = useOtherComputers(offer !== null && !offer.draft);
   const [menuOpen, setMenuOpen] = useState(false);
+  const preparing = usePreparing(state);
+  if (state && !offer && preparing) return <PreparingPill step={preparing.step} progress={preparing.progress} />;
   if (!state || !offer) return null;
   const updating = offer.adding || pending === offer.key || state.merging !== undefined;
   const label = updating

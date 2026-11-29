@@ -2783,6 +2783,8 @@
         "developerCheckout": "Stella đang chạy từ bản checkout của nhà phát triển tại đây: các bản cập nhật không thay đổi nó và không có gì được chia sẻ với các máy tính khác của bạn."
       },
       "updating": "Đang cập nhật…",
+      "gettingUpdateReady": "Đang chuẩn bị bản cập nhật…",
+      "downloadingUpdate": "Đang tải bản cập nhật…",
       "afterRecording": "Sau khi ghi xong",
       "afterReply": "Sau khi Stella trả lời xong",
       "devices": {

@@ -2627,7 +2627,7 @@ static char *prepare_with(int rune, int quiet) {
         char **argv = seeded ? seeded_argv : plain_argv;
         CmdResult r;
         double started = now_seconds();
-        if (!quiet) progress_show("Installing Stella…", 0.40, 0.82);
+        if (!quiet) progress_show("Setting things up…", 0.40, 0.82);
         LOG("prepare: %s (lock %.12s)", seeded ? "install-deps.mjs" : "bun install --frozen-lockfile", lock_hash);
         env_set(&env, "STELLA_SKIP_BROWSER_HYDRATE", "1");
         env_set(&env, "STELLA_SKIP_OFFICE_HYDRATE", "1");
@@ -2668,7 +2668,7 @@ static char *prepare_with(int rune, int quiet) {
         char *argv[] = {g_bun_bin, script, NULL};
         double timeout = env_seconds("STELLA_LAUNCHER_PREPARE_TIMEOUT_SECONDS", 10 * 60);
         CmdResult r;
-        if (!quiet) progress_show("Finishing setup…", 0.82, 0.94);
+        if (!quiet) progress_show("Finishing up…", 0.82, 0.94);
         LOG("prepare: prepare-install.mjs for %.12s", head);
         if (run_cmd(argv, P.app, env.items, P.install_log, timeout, &r) == 0 && !r.timed_out && r.code == 0) {
             pthread_mutex_lock(&state_lock);
@@ -3433,7 +3433,7 @@ static CheckResult update_check(const char *base) {
         goto out;
     }
     LOG("update: %ld available (running %d)", published, LAUNCHER_VERSION);
-    update_report("Downloading the update…", 0.05, 0.7);
+    update_report("Downloading update…", 0.05, 0.7);
     url = xasprintf("%s/SHA256SUMS", base);
     sums = fetch(url, 0);
     free(url);
@@ -3456,7 +3456,7 @@ static CheckResult update_check(const char *base) {
     }
     free(url);
     chmod(staged, 0755);
-    update_report("Installing the update…", 0.7, 0.95);
+    update_report("Setting things up…", 0.7, 0.95);
     probed = probe_version(staged);
     if (probed != (int)published) {
         LOG("update: the download reports version %d, not %ld; discarded", probed, published);
@@ -3968,7 +3968,7 @@ static char *prepare_for_launch_steps(void) {
         }
         /* Electron needs the packages: hydrate before the window. */
         LOG("install: Electron starts here; hydrating the app bundle first");
-        progress_show("Installing Stella…", 0.40, 0.90);
+        progress_show("Setting things up…", 0.40, 0.90);
         if (ensure_bun() != 0) return NULL;
         if (hydrate(0) != 0) return NULL;
         git_dir = xasprintf("%s/.git", P.app);

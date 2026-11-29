@@ -27,6 +27,13 @@ export function installQuitHandling() {
       if (signalled) return;
       signalled = true;
       setTimeout(() => process.exit(0), SIGNAL_QUIT_DEADLINE_MS).unref();
+      // A signal means the engine (or the launcher through it) is already ending: once main's quit
+      // is done the host exits at once instead of waiting for the engine to end it.
+      const engineExit = app.hooks.exit;
+      app.hooks.exit = (code) => {
+        engineExit(code);
+        process.exit(code);
+      };
       app.quit();
     });
   }

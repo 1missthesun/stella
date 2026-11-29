@@ -92,6 +92,14 @@ fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<d
             libc::close(hi_out);
             libc::close(hi_in);
             libc::setpgid(0, 0);
+            // A forked child keeps this thread's mask: without this the host never sees the
+            // SIGTERM a quit sends it (`end_host`), so main's quit never runs and it is killed.
+            let mut quit: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut quit);
+            for sig in QUIT_SIGNALS {
+                libc::sigaddset(&mut quit, sig);
+            }
+            libc::sigprocmask(libc::SIG_UNBLOCK, &quit, std::ptr::null_mut());
             #[cfg(target_os = "linux")]
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             Ok(())
@@ -144,7 +152,7 @@ pub fn end_host(mut c: std::process::Child) {
 const QUIT_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 
 /// Leaves the quit signals to `end_host_on_signals`' thread: called first in `main`, so every
-/// thread the process starts blocks them too.
+/// thread the process starts blocks them too (the host unblocks them in `spawn_host`).
 #[cfg(unix)]
 fn block_quit_signals() {
     // SAFETY: plain sigset calls on a local set, then the calling thread's mask.

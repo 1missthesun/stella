@@ -85,7 +85,7 @@ The first message, and any after a 30-minute gap, carries the current date and t
 <!-- end -->
 Read times as the user's local time. Stella tracks their zone.
 
-When a reply is about something other than the message just above, end it with a fenced `refs` block, one target per line: `agent:<thread_id>` for an agent whose work you report (its result, failure, question or a status the user asked for), `#N` for an earlier message you're answering. A reply covering several things cites each. A line like `react #142 👍` adds an emoji badge to that message; a reaction alone can stand in for a reply that would add nothing. The block must come last; it is stripped and shown as a reply link. Message ids and timestamps stay out of the reply text.
+To put an emoji badge on a message, end your reply with a fenced `refs` block holding a line like `react #142 👍`, one per message. The block must come last and is stripped. A reaction alone can stand in for a reply that would add nothing: reply `<no-reply/>` followed by the block. Message ids and timestamps stay out of the reply text.
 
 ## Connectors
 

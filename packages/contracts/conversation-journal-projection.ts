@@ -5,6 +5,7 @@ import {
   type JournalTurnRecord,
 } from "./conversation-protocol.js";
 import type { AgentAttemptOutcome } from "./agent-status.js";
+import { agentNoteSender } from "./agent-titles.js";
 import { wakePromptOf } from "./agent-wake-prompt.js";
 import { EMAIL_CARD_TYPE } from "./email-card.js";
 import { REMINDER_CARD_TYPE } from "./reminders.js";
@@ -246,16 +247,41 @@ export const resolveJournalReplyRefs = (args: {
       ),
     });
   }
-  if (refs.length === 0 && args.turnUserRecord?.hidden) {
-    const wake = wakePromptOf(args.turnUserRecord.payload, args.turnUserRecord.clientMsgId);
-    if (wake)
-      push({
-        kind: "agent",
-        threadId: wake.threadId,
-        title: args.agentTitles?.get(wake.threadId) ?? wake.description ?? "",
-      });
+  const turnAgent = args.turnUserRecord ? journalTurnAgent(args.turnUserRecord) : null;
+  if (turnAgent) {
+    push({
+      kind: "agent",
+      threadId: turnAgent.threadId,
+      title: args.agentTitles?.get(turnAgent.threadId) ?? turnAgent.title ?? "",
+    });
   }
   return refs;
+};
+
+type TurnAgent = { threadId: string; title?: string } | null;
+
+const turnAgents = new WeakMap<object, TurnAgent>();
+
+/**
+ * The agent whose report or message woke this turn. A reply on such a turn is
+ * about that agent's work, so it links to the agent without the model citing it.
+ */
+export const journalTurnAgent = (
+  prompt: Pick<JournalMessageRecord, "payload" | "hidden" | "clientMsgId">,
+): TurnAgent => {
+  if (turnAgents.has(prompt)) return turnAgents.get(prompt)!;
+  const agent = readTurnAgent(prompt);
+  turnAgents.set(prompt, agent);
+  return agent;
+};
+
+const readTurnAgent = (
+  prompt: Pick<JournalMessageRecord, "payload" | "hidden" | "clientMsgId">,
+): TurnAgent => {
+  const wake = prompt.hidden ? wakePromptOf(prompt.payload, prompt.clientMsgId) : null;
+  if (wake) return { threadId: wake.threadId, ...(wake.description ? { title: wake.description } : {}) };
+  const note = agentNoteSender(messageText(prompt.payload));
+  return note ? { threadId: note.threadId, title: note.title } : null;
 };
 
 export const storedJournalReplyRefs = (

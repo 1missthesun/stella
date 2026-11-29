@@ -311,18 +311,22 @@ const limitUpdates = (ctx: OwnerContext, name: string) =>
 const claimUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.claimUpdate"]["args"]) => {
   limitUpdates(ctx, "appSource.claimUpdate");
   const row = updateRowFor(ctx, args.version);
-  const held =
-    row.preparer_device_id !== null &&
-    row.preparer_device_id !== args.deviceId &&
-    ctx.now - (row.preparer_at ?? 0) < UPDATE_PREPARER_STALE_MS;
-  if (row.result_sha === null && row.unresolved === null && !held) {
+  const stale = ctx.now - (row.preparer_at ?? 0) >= UPDATE_PREPARER_STALE_MS;
+  const held = row.preparer_device_id !== null && row.preparer_device_id !== args.deviceId && !stale;
+  // A claim whose computer went quiet passes on, even after its model merge
+  // gave up (its merge task never came back), so the next computer's task is
+  // still the only one. What the model left unresolved is kept only for the
+  // same starting point.
+  if (row.result_sha === null && !held && (row.unresolved === null || stale)) {
     ctx.db.run(
       `UPDATE app_source_update SET preparer_device_id = ?, preparer_device = ?, preparer_base = ?,
-         preparer_at = ?, updated_at = ? WHERE id = 1`,
+         preparer_at = ?, unresolved = CASE WHEN preparer_base = ? THEN unresolved ELSE NULL END,
+         updated_at = ? WHERE id = 1`,
       args.deviceId,
       args.device,
       args.base,
       ctx.now,
+      args.base,
       ctx.now,
     );
   }

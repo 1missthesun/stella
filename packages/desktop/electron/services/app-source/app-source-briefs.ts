@@ -63,6 +63,8 @@ ${state(plan, head, {
 
 Resolve every conflict by keeping the user's changes: take the new version's code, then carry the user's changes onto it so both work. ${KEEP_MERGE}
 
+This merge is for this computer's checkout. The app already made sure no other task merges this same checkout and version; a merge task on another of the user's computers is for that computer's own checkout, so it never stands in for this one. Your finished merge goes by itself to their other computers that are at this same version.
+
 Your report is what the user sees about this update in the chat: say in a sentence or two that the update is merged and goes in by itself now, and how their own change was kept. If the two genuinely can't both work, say plainly what had to give.`,
 });
 

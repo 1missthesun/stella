@@ -1,4 +1,5 @@
 import { savedAgeMs, serverNow, steadyNow } from "@stella/contracts/server-clock";
+import { friendlyDeviceName } from "@stella/contracts/device-files";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { hostname } from "node:os";
@@ -377,6 +378,7 @@ export class AppSourceService {
   private reloadTimer: NodeJS.Timeout | null = null;
   private readonly preparer: UpdatePreparer;
   private update: AppSourceUpdate | null = null;
+  private knownHead: string | null = null;
   private updateWatch: { baseUrl: string; stop: () => void } | null = null;
   private intent: UpdateIntent | null = null;
   private intentWrites: Promise<void> = Promise.resolve();
@@ -747,7 +749,7 @@ export class AppSourceService {
     const wanted: Wanted = { kind: "version", version, from: null, at: Date.now(), ...(auto ? { auto: true as const } : {}) };
     if (!prepared && found?.plan?.kind === "conflict") {
       const modelTried = found.resolve === "model" || Boolean(this.update?.version === version && this.update.unresolved);
-      if (this.waitingOnOther(version) || (!modelTried && this.options.modelResolve)) {
+      if (this.waitingOnOther(version, head) || (!modelTried && this.options.modelResolve)) {
         await this.want(wanted);
         this.options.log("app-source.update-wanted", { version: version.slice(0, 12), auto });
         return { background: true as const };
@@ -833,6 +835,40 @@ export class AppSourceService {
     }
   }
 
+  /**
+   * Takes the account's claim on merging `version` before a merge task starts,
+   * so computers at the same HEAD start one task between them however close
+   * together their updates arrive: the backend grants the claim to one.
+   */
+  private async claimMergeTask(cwd: string, version: string, head: string) {
+    const known = this.mergeFor(version, head);
+    if (known === "mine" || known === "own") return known;
+    const me = this.options.getDeviceId?.();
+    const baseUrl = this.backendUrl();
+    if (!me || !baseUrl || !this.options.hasConnectedAccount()) return "none";
+    try {
+      const { update } = await this.backendClient(baseUrl).call("appSource.claimUpdate", {
+        version,
+        deviceId: me,
+        device: accountDeviceName(),
+        base: head,
+      });
+      this.update = update;
+    } catch (error) {
+      this.options.log("app-source.merge-claim-failed", { message: errorMessage(error) });
+      return "none";
+    }
+    let owner = this.mergeFor(version, head);
+    const result = this.update?.version === version ? this.update.result : null;
+    if (owner === "shared" && result) {
+      const fetched = (await gitRaw(cwd, ["cat-file", "-e", `${result.sha}^{commit}`])).code === 0;
+      if (fetched) owner = "none";
+      else void this.fetchResult(version, result.sha);
+    }
+    this.options.log("app-source.merge-task-claim", { version: version.slice(0, 12), owner });
+    return owner;
+  }
+
   private async dispatchMerge(
     cwd: string,
     source: TakeSource,
@@ -862,6 +898,21 @@ export class AppSourceService {
     }
     let agent: DispatchedAgent | null = null;
     if (source.pendingDraftExists || draft.state === "none") {
+      if (source.kind === "upstream") {
+        const head = await git(cwd, ["rev-parse", "HEAD"]);
+        const version = await git(cwd, ["rev-parse", "--verify", `${UPSTREAM_REF}^{commit}`]);
+        const owner = await this.claimMergeTask(cwd, version, head);
+        if (owner === "shared") {
+          if (source.wanted?.kind === "version") {
+            const { task: _task, ...entry } = source.wanted;
+            await this.want(entry);
+          }
+          return { background: true };
+        }
+        if (owner === "own") {
+          brief = { ...brief, description: `${brief.description} (${friendlyDeviceName(accountDeviceName())})` };
+        }
+      }
       agent = await dispatch(brief);
       this.options.log("app-source.brief-dispatched", {
         from: source.kind,
@@ -1412,7 +1463,7 @@ export class AppSourceService {
   private async readState(): Promise<Omit<AppSourceState, "busy">> {
     const cwd = this.options.stellaAppDir;
     const [head, worktrees, refs, log] = await Promise.all([
-      git(cwd, ["rev-parse", "HEAD"]),
+      git(cwd, ["rev-parse", "HEAD"]).then((sha) => (this.knownHead = sha)),
       listWorktrees(cwd),
       git(cwd, [
         "for-each-ref",
@@ -1815,7 +1866,7 @@ export class AppSourceService {
     const rerereFailed =
       record?.plan?.kind === "conflict" && !record.to && record.resolve !== undefined && record.resolve !== "none";
     if (!rerereFailed || !this.options.modelResolve) return "rerere";
-    if (this.waitingOnOther(version)) return "rerere";
+    if (this.waitingOnOther(version, head)) return "rerere";
     const update = this.update?.version === version ? this.update : null;
     const me = this.options.getDeviceId?.();
     if (update?.unresolved && update.preparer && update.preparer.deviceId !== me && update.preparer.base === head) {
@@ -1850,17 +1901,27 @@ export class AppSourceService {
     );
   }
 
-  private waitingOnOther(version: string) {
+  /**
+   * Whose merge brings `version` onto a checkout at `head`. The account's claim
+   * (one row per version, taken atomically by the backend) names one computer
+   * and the HEAD it merges from: computers at that same HEAD share its merge,
+   * model or task, and take its result; a computer at another HEAD carries
+   * changes that merge doesn't have, so it merges its own.
+   */
+  private mergeFor(version: string, head: string | null): "none" | "mine" | "shared" | "own" {
     const me = this.options.getDeviceId?.();
-    const update = this.update;
-    const preparer = update?.version === version ? update.preparer : null;
-    return Boolean(
-      preparer &&
-        preparer.deviceId !== me &&
-        !update!.result &&
-        !update!.unresolved &&
-        serverNow() - preparer.at < UPDATE_PREPARER_STALE_MS,
-    );
+    const update = this.update?.version === version ? this.update : null;
+    const preparer = update?.preparer;
+    if (!update || !preparer) return "none";
+    if (preparer.deviceId === me) return "mine";
+    if (head && preparer.base !== head) return "own";
+    if (update.result) return "shared";
+    return serverNow() - preparer.at < UPDATE_PREPARER_STALE_MS ? "shared" : "none";
+  }
+
+  private waitingOnOther(version: string, head: string | null = this.knownHead) {
+    const update = this.update?.version === version ? this.update : null;
+    return !update?.result && this.mergeFor(version, head) === "shared";
   }
 
   private async mayMergeInBackground(version: string, head: string) {
@@ -1868,9 +1929,9 @@ export class AppSourceService {
     const baseUrl = this.backendUrl();
     if (!me || !baseUrl || !this.options.hasConnectedAccount()) return false;
     if ((await this.paidPlan()) !== true) return false;
-    if (this.ownsMerge(version)) return true;
+    if (this.ownsMerge(version) || this.mergeFor(version, head) === "own") return true;
     const update = this.update?.version === version ? this.update : null;
-    if (update?.result || update?.unresolved || this.waitingOnOther(version)) return false;
+    if (update?.result || update?.unresolved || this.waitingOnOther(version, head)) return false;
     const last = this.claimTried.get(version) ?? 0;
     if (steadyNow() - last < CLAIM_RETRY_MS) return false;
     this.claimTried.set(version, steadyNow());
@@ -1882,8 +1943,9 @@ export class AppSourceService {
         base: head,
       });
       this.update = claimed;
-      const mine = this.ownsMerge(version);
-      this.options.log("app-source.merge-claimed", { version: version.slice(0, 12), mine });
+      const owner = this.mergeFor(version, head);
+      const mine = this.ownsMerge(version) || owner === "own";
+      this.options.log("app-source.merge-claimed", { version: version.slice(0, 12), mine, owner });
       return mine;
     } catch (error) {
       this.options.log("app-source.merge-claim-failed", { message: errorMessage(error) });
@@ -1896,7 +1958,9 @@ export class AppSourceService {
     if (record.resolve === "model") return { files, why: "unsure" };
     if (this.waitingOnOther(version) || this.ownsMerge(version)) return undefined;
     const update = this.update?.version === version ? this.update : null;
-    if (update?.unresolved) return { files: files.length ? files : update.unresolved, why: "unsure" };
+    if (update?.unresolved && this.mergeFor(version, this.knownHead) !== "own") {
+      return { files: files.length ? files : update.unresolved, why: "unsure" };
+    }
     if (this.plan?.paid === false) return { files, why: "allowance" };
     if (this.plan?.paid === true && this.options.modelResolve && !update?.result) {
       const last = this.claimTried.get(version);
@@ -1926,6 +1990,10 @@ export class AppSourceService {
     const me = this.options.getDeviceId?.();
     const baseUrl = this.backendUrl();
     if (!me || !baseUrl || !this.options.hasConnectedAccount()) return false;
+    // The account's one result belongs to the HEAD it was claimed for; a merge
+    // from another HEAD would take its place and the computers at that HEAD
+    // could not use it.
+    if (this.mergeFor(version, base) === "own") return true;
     try {
       if (to) {
         const fork = (await this.sourceAccess())?.fork;

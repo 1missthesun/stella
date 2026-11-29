@@ -3,20 +3,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import http from "node:http";
 import type { Socket } from "node:net";
 
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
-  CallToolRequestSchema,
   ErrorCode,
-  ListToolsRequestSchema,
   McpError,
+  McpServer as Server,
+  type CallToolExtra,
   type CallToolRequest,
   type CallToolResult,
   type JSONRPCMessage,
-  type ServerNotification,
-  type ServerRequest,
-} from "@modelcontextprotocol/sdk/types.js";
+  type McpTransport as Transport,
+} from "./mcp-server.js";
 
 import type {
   ToolMetadata,
@@ -57,7 +53,6 @@ import {
 
 const HOST = "127.0.0.1";
 
-type CallToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 const MAX_TOOL_RESULT_CHARS = 80_000;
 const MAX_SETTLED_CALL_LEDGER_ENTRIES = 512;
 const MAX_HOOK_BODY_BYTES = 32 * 1024 * 1024;
@@ -439,13 +434,12 @@ export const createClaudeCodeToolMcpHost = async (
   };
 
   const configureMcpServer = (mcpServer: Server) => {
-    mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
+    mcpServer.onListTools(async () => {
       const delivery = responseDelivery.getStore();
       if (delivery) delivery.catalogListed = true;
       return { tools };
     });
-    mcpServer.setRequestHandler(
-      CallToolRequestSchema,
+    mcpServer.onCallTool(
       async (request, extra) => {
         const progress = startCallProgress(
           request.params._meta?.progressToken,

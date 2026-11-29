@@ -34,21 +34,21 @@ const SECTION_ICON: Record<string, IconData> = {
 const CHAT_FULL_GAP = 6;
 const TAB_GAP = 2;
 const TAB_MAX = 152;
-const TAB_TIGHT = 104;
 const TAB_COMPACT = 60;
 const TAB_MIN = 40;
 const STRIP_PAD_RIGHT = 8;
 const STRIP_OVERHANG = -6;
 const NEW_TAB_WIDTH = 26;
 const TAB_LEAD = 10 + 18 + 6;
+/** Room kept clear at a tab's right end for its close button, which stands there at every width, never on the left (like Chrome). */
 const TAB_TRAIL = 26;
-const TAB_TRAIL_TIGHT = 10;
+const CLOSE_RIGHT = 6;
 const FOOT = 8;
 const SETTLE_MS = 170;
 
 const LABEL = look(fontSize.sm, 500, { lh: 26 / fontSize.sm });
 
-const labelRoom = (width: number) => width - TAB_LEAD - (width < TAB_TIGHT ? TAB_TRAIL_TIGHT : TAB_TRAIL);
+const labelRoom = (width: number) => width - TAB_LEAD - TAB_TRAIL;
 
 const leaveStageViewer = () => {
   if (fileViewer.getSnapshot().mode === "stage") fileViewer.close();
@@ -303,13 +303,13 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
             const active = tab.id === shownTabId;
             const title = titles.get(tab.id) ?? "";
             const compact = tabWidth < TAB_COMPACT;
-            const tight = !compact && tabWidth < TAB_TIGHT;
             const dragging = drag?.id === tab.id;
             const viewing = !active && isOpenElsewhere(tab);
             const color = active || viewing || dragging ? l.strong : l.rest;
-            const closeAlways = active && !compact && !tight && !drag;
+            const closeAlways = active && !compact && !drag;
             const closeOnHover = !drag && (!compact || active);
-            const iconSwaps = !drag && ((compact && active) || tight);
+            // A compact tab is too narrow for icon and close side by side, so its close button takes the icon's place on hover.
+            const iconSwaps = !drag && compact && active;
             const unreadDot = tab.unread || (tab.kind === "email" && !active && emailUnseen > 0);
             return (
               <row
@@ -352,7 +352,7 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
                   minW={0}
                   h={26}
                   pl={compact ? 0 : 10}
-                  pr={compact ? 0 : tight ? TAB_TRAIL_TIGHT : TAB_TRAIL}
+                  pr={compact ? 0 : TAB_TRAIL}
                   gap={6}
                   align="center"
                   justify={compact ? "center" : "start"}
@@ -372,7 +372,7 @@ export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: n
                   role="button"
                   label={`Close ${title}`}
                   title={`Close ${title}`}
-                  absolute={compact ? { top: 11, left: tabWidth / 2 - 8 } : tight ? { top: 11, left: 9 } : { top: 11, right: 6 }}
+                  absolute={{ top: 11, right: CLOSE_RIGHT }}
                   w={16}
                   h={16}
                   radius={5}

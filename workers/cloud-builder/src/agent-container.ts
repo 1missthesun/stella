@@ -233,7 +233,10 @@ export const releaseAgentContainer = async (args: {
 }): Promise<void> => {
   const { sandbox } = args;
   if (args.ownerId) await releaseAgentContainerSlot(args.env, args.ownerId, args.sandboxId);
-  if (!(await agentContainerRunning(sandbox, args.log))) return;
+  if (!(await agentContainerRunning(sandbox, args.log))) {
+    await sandbox.release({ ...args.release, sessionId: args.sessionId }).catch(() => undefined);
+    return;
+  }
   const paths = attachedToolPathsForDirectory(args.daemonDirectory);
   const bounded = <T>(work: Promise<T>, ms: number, what: string) =>
     withInfrastructureDeadline(work, ms, what).catch(() => undefined);
@@ -262,6 +265,5 @@ export const releaseAgentContainer = async (args: {
     "Attached daemon teardown did not settle.",
   );
   await bounded(sandbox.exec(`rm -rf -- ${quoted(args.daemonDirectory)}`), 5_000, "Attached daemon directory removal did not settle.");
-  await sandbox.deleteSession(args.sessionId).catch(() => undefined);
-  await sandbox.release(args.release).catch(() => undefined);
+  await sandbox.release({ ...args.release, sessionId: args.sessionId }).catch(() => undefined);
 };

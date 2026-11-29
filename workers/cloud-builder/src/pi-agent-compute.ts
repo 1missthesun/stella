@@ -404,5 +404,7 @@ export const openPiComputeLease = async (
 };
 
 export const forgetPiCompute = async (host: PiComputeHost, recordKey: string, record: PiComputeRecord) => {
-  await host.storage.delete([recordKey, turnBrokerStorageKey(record)]);
+  const current = await host.storage.get<PiComputeRecord>(recordKey);
+  const same = current?.turnId === record.turnId && current.attemptGeneration === record.attemptGeneration;
+  await host.storage.delete(same ? [recordKey, turnBrokerStorageKey(record)] : [turnBrokerStorageKey(record)]);
 };

@@ -4,20 +4,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { people as createPeopleClient, people_v1 } from '@googleapis/people';
+import { createPeopleApi, type PeopleApi } from './people-api.js';
 import { AuthManager } from './AuthManager.js';
 import { logToFile } from './logger.js';
-import { createGoogleClientOptions } from './GaxiosConfig.js';
 
 export class PeopleService {
   constructor(private authManager: AuthManager) {}
 
-  private async getPeopleClient(): Promise<people_v1.People> {
+  private async getPeopleClient(): Promise<PeopleApi> {
     const auth = await this.authManager.getAuthenticatedClient();
-    return createPeopleClient({
-      version: 'v1',
-      ...createGoogleClientOptions(auth),
-    });
+    return createPeopleApi(auth);
   }
 
   public getUserProfile = async ({

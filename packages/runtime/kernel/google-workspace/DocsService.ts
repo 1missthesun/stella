@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { docs as createDocsClient, docs_v1 } from '@googleapis/docs';
+import { createDocsApi, type DocsApi } from './docs-api.js';
+import type * as docs_v1 from './docs-api.js';
 import { AuthManager } from './AuthManager.js';
 import { logToFile } from './logger.js';
 import { extractDocId } from './IdUtils.js';
-import { createGoogleClientOptions } from './GaxiosConfig.js';
 import { extractDocumentId as validateAndExtractDocId } from './validation.js';
 
 interface BaseDocsSuggestion {
@@ -30,7 +30,7 @@ interface DocsDeletionSuggestion extends BaseDocsSuggestion {
 interface DocsStyleChangeSuggestion extends BaseDocsSuggestion {
   type: 'styleChange';
   suggestionIds: string[];
-  textStyle?: docs_v1.Schema$TextStyle;
+  textStyle?: docs_v1.TextStyle;
 }
 
 interface DocsParagraphStyleChangeSuggestion extends BaseDocsSuggestion {
@@ -46,7 +46,7 @@ type DocsSuggestion =
   | DocsParagraphStyleChangeSuggestion;
 
 export class DocsService {
-  private _flattenTabs(tabs: docs_v1.Schema$Tab[]): docs_v1.Schema$Tab[] {
+  private _flattenTabs(tabs: docs_v1.Tab[]): docs_v1.Tab[] {
     return tabs.flatMap((tab) => {
       const children = tab.childTabs ? this._flattenTabs(tab.childTabs) : [];
       return [tab, ...children];
@@ -55,12 +55,9 @@ export class DocsService {
 
   constructor(private authManager: AuthManager) {}
 
-  private async getDocsClient(): Promise<docs_v1.Docs> {
+  private async getDocsClient(): Promise<DocsApi> {
     const auth = await this.authManager.getAuthenticatedClient();
-    return createDocsClient({
-      version: 'v1',
-      ...createGoogleClientOptions(auth),
-    });
+    return createDocsApi(auth);
   }
 
   public getSuggestions = async ({ documentId }: { documentId: string }) => {
@@ -111,7 +108,7 @@ export class DocsService {
   };
 
   private _extractSuggestions(
-    body: docs_v1.Schema$Body | undefined | null,
+    body: docs_v1.Body | undefined | null,
   ): DocsSuggestion[] {
     const suggestions: DocsSuggestion[] = [];
     if (!body?.content) {
@@ -119,7 +116,7 @@ export class DocsService {
     }
 
     const processElements = (
-      elements: docs_v1.Schema$StructuralElement[] | undefined,
+      elements: docs_v1.StructuralElement[] | undefined,
     ) => {
       elements?.forEach((element) => {
         if (element.paragraph) {
@@ -188,7 +185,7 @@ export class DocsService {
   }
 
   private _getParagraphText(
-    paragraph: docs_v1.Schema$Paragraph | undefined | null,
+    paragraph: docs_v1.Paragraph | undefined | null,
   ): string {
     if (!paragraph?.elements) {
       return '';
@@ -303,7 +300,7 @@ export class DocsService {
           });
 
           const tabs = this._flattenTabs(res.data.tabs || []);
-          let content: docs_v1.Schema$StructuralElement[] | undefined;
+          let content: docs_v1.StructuralElement[] | undefined;
 
           if (tabId) {
             const tab = tabs.find((t) => t.tabProperties?.tabId === tabId);
@@ -405,7 +402,7 @@ export class DocsService {
     );
     try {
       const id = extractDocId(documentId) || documentId;
-      const requests: docs_v1.Schema$Request[] = [];
+      const requests: docs_v1.Request[] = [];
 
       for (const format of formats) {
         const range = {
@@ -639,7 +636,7 @@ export class DocsService {
   };
 
   private _readStructuralElement(
-    element: docs_v1.Schema$StructuralElement,
+    element: docs_v1.StructuralElement,
   ): string {
     let text = '';
     if (element.paragraph) {
@@ -671,7 +668,7 @@ export class DocsService {
     return text;
   }
 
-  private _renderPersonChip(props: docs_v1.Schema$PersonProperties): string {
+  private _renderPersonChip(props: docs_v1.PersonProperties): string {
     const { name, email } = props;
     if (email) {
       return `[${name || email}](mailto:${email})`;
@@ -680,7 +677,7 @@ export class DocsService {
   }
 
   private _renderRichLinkChip(
-    props: docs_v1.Schema$RichLinkProperties,
+    props: docs_v1.RichLinkProperties,
   ): string {
     const { title, uri } = props;
     if (uri) {
@@ -689,7 +686,7 @@ export class DocsService {
     return title || '';
   }
 
-  private _renderDateChip(props: docs_v1.Schema$DateElementProperties): string {
+  private _renderDateChip(props: docs_v1.DateElementProperties): string {
     const { displayText, timestamp } = props;
     return displayText || timestamp || '';
   }
@@ -720,7 +717,7 @@ export class DocsService {
 
       const tabs = this._flattenTabs(docBefore.data.tabs || []);
 
-      const requests: docs_v1.Schema$Request[] = [];
+      const requests: docs_v1.Request[] = [];
 
       if (tabId) {
         const tab = tabs.find((t) => t.tabProperties?.tabId === tabId);
@@ -785,12 +782,12 @@ export class DocsService {
   };
 
   private _generateReplacementRequests(
-    content: docs_v1.Schema$StructuralElement[] | undefined,
+    content: docs_v1.StructuralElement[] | undefined,
     tabId: string | undefined | null,
     findText: string,
     newText: string,
-  ): docs_v1.Schema$Request[] {
-    const requests: docs_v1.Schema$Request[] = [];
+  ): docs_v1.Request[] {
+    const requests: docs_v1.Request[] = [];
     const documentText = this._getFullDocumentText(content);
     const occurrences: number[] = [];
     let searchIndex = 0;
@@ -832,7 +829,7 @@ export class DocsService {
   }
 
   private _getFullDocumentText(
-    content: docs_v1.Schema$StructuralElement[] | undefined,
+    content: docs_v1.StructuralElement[] | undefined,
   ): string {
     let text = '';
     if (content) {

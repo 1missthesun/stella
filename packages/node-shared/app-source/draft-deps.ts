@@ -48,11 +48,27 @@ const patchFiles = (root: string): string[] => {
   }
 };
 
+/** Local packages the root manifest points at (`file:`), such as the empty pdf.js canvas. */
+const localPackageFiles = (root: string): string[] => {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as {
+      overrides?: Record<string, unknown>;
+    };
+    return Object.values(manifest.overrides ?? {})
+      .filter((spec): spec is string => typeof spec === "string" && spec.startsWith("file:"))
+      .map((spec) => `${path.posix.normalize(spec.slice("file:".length))}/package.json`)
+      .sort();
+  } catch {
+    return [];
+  }
+};
+
 const manifestFiles = (root: string) => [
   "bun.lock",
   "package.json",
   ...workspaceDirs(root).map((dir) => `${dir}/package.json`),
   ...patchFiles(root),
+  ...localPackageFiles(root),
 ];
 
 export const dependencyFingerprint = (root: string): string => {

@@ -32,6 +32,13 @@ try {
 }
 `;
 
+// Under Rune (the Rune host sets STELLA_LAUNCHER_ENGINE) Electron's main and preload never run
+// and its install has no esbuild: the check builds the Rune host's bundle instead, with Bun, the
+// way the host builds itself at start (packages/desktop-rune/host/services/host-bundle.ts).
+const runsOnRune = () => process.env.STELLA_LAUNCHER_ENGINE === "rune";
+const RUNE_HOST_BUILDER = path.join("packages", "desktop-rune", "host", "services", "host-bundle-build.ts");
+const RUNE_HOST_BUILD = path.join("packages", "desktop-rune", ".cache", "host", "current.json");
+
 const BUILD_ROOTS = [
   "scripts/lib/",
   "packages/contracts/",
@@ -89,6 +96,30 @@ const writeTree = async (
   }
 };
 
+/** What `bun install` reads of a commit: root files, patches and every package.json. */
+const writeManifests = async (cwd: string, commit: string, scratch: string, signal?: AbortSignal) => {
+  await removeScratchDir(scratch);
+  await fs.mkdir(scratch, { recursive: true });
+  const index = `${scratch}.index`;
+  const gitOptions = { env: { GIT_INDEX_FILE: index }, background: true, signal };
+  try {
+    await git(cwd, ["read-tree", commit], gitOptions);
+    const files = (await git(cwd, ["ls-files", "-z"], gitOptions))
+      .split("\0")
+      .filter(
+        (file) =>
+          file &&
+          (!file.includes("/") || file.startsWith("patches/") || path.posix.basename(file) === "package.json"),
+      );
+    await git(cwd, ["checkout-index", "-f", "-z", "--stdin", `--prefix=${scratch}${path.sep}`], {
+      ...gitOptions,
+      input: `${files.join("\0")}\0`,
+    });
+  } finally {
+    await fs.rm(index, { force: true });
+  }
+};
+
 export const linkNodeModules = async (cwd: string, scratch: string) => {
   await linkDirectory(path.join(cwd, "node_modules"), path.join(scratch, "node_modules"));
   const packages = await fs
@@ -121,7 +152,30 @@ export const copyEnvFiles = async (cwd: string, scratch: string) => {
   }
 };
 
+/**
+ * The files the Rune host's last bundle read: source-stamps.ts keys them by their path in the repo
+ * (absolute only outside it, and bun.lock for anything in node_modules).
+ */
+const recordedHostInputs = async (cwd: string) => {
+  try {
+    const parsed = JSON.parse(await fs.readFile(path.join(cwd, RUNE_HOST_BUILD), "utf8")) as {
+      stamps?: Record<string, unknown>;
+    };
+    const inputs = new Set<string>();
+    for (const key of Object.keys(parsed.stamps ?? {})) {
+      const relative = path.isAbsolute(key) ? path.relative(cwd, key) : key;
+      if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+        inputs.add(relative.split(path.sep).join("/"));
+      }
+    }
+    return inputs;
+  } catch {
+    return new Set<string>();
+  }
+};
+
 const recordedBundleInputs = async (cwd: string) => {
+  if (runsOnRune()) return await recordedHostInputs(cwd);
   try {
     const parsed = JSON.parse(
       await fs.readFile(path.join(cwd, DESKTOP_DIR, FINGERPRINT_FILE), "utf8"),
@@ -153,6 +207,7 @@ export const touchesBundleInputs = async (cwd: string, files: string[]) => {
       file.startsWith("packages/runtime/") ||
       file.startsWith("packages/desktop-ui/src/shared/i18n/") ||
       file.startsWith("packages/desktop-ui/.env") ||
+      (runsOnRune() && file.startsWith("packages/desktop-rune/host/")) ||
       path.posix.basename(file) === "package.json" ||
       path.posix.basename(file).startsWith("tsconfig") ||
       path.posix.basename(file) === "bun.lock",
@@ -176,13 +231,24 @@ export const buildOnScratch = async (args: {
   background?: boolean;
   signal?: AbortSignal;
 }): Promise<ScratchBuild> => {
-  const { cwd, commit, scratch, keep } = args;
+  const { cwd, commit, scratch } = args;
+  const rune = runsOnRune();
+  // Kept Electron bundles are adopted at Electron's next start; the Rune host builds its own.
+  const keep = rune ? undefined : args.keep;
   const options = { background: args.background, signal: args.signal };
   const startedAt = Date.now();
   const attempt = async (whole: boolean) => {
     await writeTree(cwd, commit, scratch, whole, options);
     await linkNodeModules(cwd, scratch);
     await copyEnvFiles(cwd, scratch);
+    if (rune) {
+      const builder = path.join(scratch, RUNE_HOST_BUILDER);
+      return await run(process.execPath, [builder], {
+        cwd: path.dirname(builder),
+        timeoutMs: BUILD_TIMEOUT_MS,
+        ...options,
+      });
+    }
     await fs.writeFile(path.join(scratch, RUNNER), RUNNER_SOURCE);
     return await run(process.execPath, [path.join(scratch, RUNNER)], {
       cwd: scratch,
@@ -194,8 +260,9 @@ export const buildOnScratch = async (args: {
   try {
     let result;
     try {
-      result = await attempt(false);
-      if (result.code !== 0) result = await attempt(true);
+      // The host reads most of the tree, so Rune checks it whole.
+      result = await attempt(rune);
+      if (result.code !== 0 && !rune) result = await attempt(true);
     } catch (error) {
       if (!(error instanceof DirectoryLinkError)) throw error;
       return { ok: false, ms: Date.now() - startedAt, output: linkFailureOutput(error) };
@@ -229,7 +296,8 @@ export const checkMergedUpdate = async (
   options: { background?: boolean; signal?: AbortSignal; keep?: string } = {},
 ): Promise<GateResult> => {
   const files = await changedFiles(cwd, "HEAD", commit);
-  if (files && !options.keep && !(await touchesBundleInputs(cwd, files))) {
+  const keep = runsOnRune() ? undefined : options.keep;
+  if (files && !keep && !(await touchesBundleInputs(cwd, files))) {
     log("app-source.update-gate", { code: 0, ms: 0, skipped: "no build inputs changed" });
     return { ok: true };
   }
@@ -244,6 +312,8 @@ export const prebuildElectronBundles = async (
   log: Log,
   prepared?: string,
 ): Promise<void> => {
+  // Nothing runs Electron's bundles under Rune, and its install has no esbuild to build them.
+  if (runsOnRune()) return;
   const startedAt = Date.now();
   try {
     const script = pathToFileURL(
@@ -348,6 +418,24 @@ export const warmDependencies = async (args: {
     const before = lockedPackages(await lock(from));
     const added = [...lockedPackages(await lock(to))].filter((spec) => !before.has(spec));
     if (added.length === 0) return;
+    const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
+    if (runsOnRune()) {
+      // Only what the Rune install will fetch (packages/desktop/scripts/lib/install-set.mjs): the
+      // new commit's manifests installed the same way, into a throwaway folder.
+      await writeManifests(cwd, to, scratch, signal);
+      const install = await run(
+        bun,
+        ["install", "--frozen-lockfile", "--ignore-scripts", "--no-summary", "--filter", "!./"],
+        { cwd: scratch, timeoutMs: 10 * 60_000, background: true, signal },
+      );
+      log("app-source.prepare-deps", {
+        packages: added.length,
+        code: install.code,
+        rune: true,
+        ms: Date.now() - startedAt,
+      });
+      return;
+    }
     const dependencies: Record<string, string> = {};
     for (const [index, spec] of added.entries()) {
       const at = spec.lastIndexOf("@");
@@ -362,7 +450,6 @@ export const warmDependencies = async (args: {
       path.join(scratch, "package.json"),
       JSON.stringify({ name: "stella-update-warm", private: true, dependencies }),
     );
-    const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
     const install = await run(bun, ["install", "--ignore-scripts", "--no-summary"], {
       cwd: scratch,
       timeoutMs: 10 * 60_000,

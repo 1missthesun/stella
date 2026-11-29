@@ -13,8 +13,11 @@
 //     bun's cache, so the `bun install` after them needs no network.
 //   - Electron's zip (Linux, Windows) downloads at the same time, and is
 //     unpacked once `bun install` has put node_modules/electron in place.
-//     A Mac launcher runs its own signed Stella.app, and the Rune engine
-//     (STELLA_LAUNCHER_ENGINE=rune) needs no Electron at all.
+//     A Mac launcher runs its own signed Stella.app.
+//   - The Rune engine (STELLA_LAUNCHER_ENGINE=rune) installs only the Rune
+//     set: no Electron, and none of the packages only Electron's renderer and
+//     main process use (lib/install-set.mjs). The seed has that set and the
+//     Electron extras as separate shards.
 //   - prepare-install.mjs (native helpers, stella-browser, office previews)
 //     needs nothing from node_modules, so it runs alongside; the launcher's
 //     own prepare-install step then finds it already done.
@@ -35,6 +38,7 @@ import {
   installElectronZip,
   resolveDownloadArch,
 } from "./ensure-electron-binary.mjs";
+import { installSetArgs, installsForRune } from "./lib/install-set.mjs";
 import { usesSignedElectron } from "./tidy-packages.mjs";
 
 const appRoot = path.resolve(import.meta.dirname, "..", "..", "..");
@@ -69,6 +73,7 @@ const platformKey = () => {
 };
 
 const lockHash = sha256(fs.readFileSync(path.join(appRoot, "bun.lock")));
+const rune = installsForRune(appRoot);
 
 const bunCacheDir = () => {
   if (process.env.BUN_INSTALL_CACHE_DIR)
@@ -161,23 +166,29 @@ const seedBunCache = async () => {
     log(`seed is for bun ${seed.bun}, not ${Bun.version}; skipping it`);
     return;
   }
-  const shards = seed.platforms?.[key]?.shards;
-  if (!Array.isArray(shards) || shards.length === 0) return;
+  const platform = seed.platforms?.[key];
+  // `shards` is the Rune set; `electronShards` what Electron installs on top.
+  const groups = [
+    { name: key, shards: platform?.shards },
+    ...(rune ? [] : [{ name: `${key}-electron`, shards: platform?.electronShards }]),
+  ].filter((group) => Array.isArray(group.shards) && group.shards.length > 0);
+  if (groups.length === 0) return;
   const cacheDir = bunCacheDir();
   if (!cacheDir) {
     log("could not find bun's cache; skipping the seed");
     return;
   }
-  const marker = path.join(
-    cacheDir,
-    ".stella-seeds",
-    `${lockHash.slice(0, 16)}-${key}`,
-  );
-  if (fs.existsSync(marker)) return cacheDir;
+  const markerOf = (group) =>
+    path.join(cacheDir, ".stella-seeds", `${lockHash.slice(0, 16)}-${group.name}`);
+  const wanted = groups.filter((group) => !fs.existsSync(markerOf(group)));
+  if (wanted.length === 0) return cacheDir;
   fs.mkdirSync(cacheDir, { recursive: true });
 
   const base = process.env.STELLA_DEPS_SEED_URL || seed.baseUrl || "";
   const seedStarted = performance.now();
+  const shards = wanted.flatMap((group) =>
+    group.shards.map((shard) => ({ ...shard, group })),
+  );
   let bytes = 0;
   let moved = 0;
   const results = await Promise.allSettled(
@@ -206,18 +217,19 @@ const seedBunCache = async () => {
   const failed = results.filter((result) => result.status === "rejected");
   for (const failure of failed) log(`seed: ${describe(failure.reason)}`);
   log(
-    `seed ${key}: ${shards.length - failed.length}/${shards.length} shards, ${(bytes / 1e6).toFixed(0)} MB, ${moved} packages added to bun's cache in ${seconds(seedStarted)}s`,
+    `seed ${wanted.map((group) => group.name).join(" + ")}: ${shards.length - failed.length}/${shards.length} shards, ${(bytes / 1e6).toFixed(0)} MB, ${moved} packages added to bun's cache in ${seconds(seedStarted)}s`,
   );
-  if (failed.length === 0) {
-    fs.mkdirSync(path.dirname(marker), { recursive: true });
-    fs.writeFileSync(marker, `${new Date().toISOString()}\n`);
+  for (const group of wanted) {
+    if (results.some((result, index) => result.status === "rejected" && shards[index].group === group)) continue;
+    fs.mkdirSync(path.dirname(markerOf(group)), { recursive: true });
+    fs.writeFileSync(markerOf(group), `${new Date().toISOString()}\n`);
   }
   return cacheDir;
 };
 
 // Electron for Linux and Windows, fetched while the packages install.
 const electronPlan = () => {
-  if (process.env.STELLA_LAUNCHER_ENGINE === "rune") return null;
+  if (rune) return null;
   if (
     !["linux", "win32"].includes(process.platform) ||
     usesSignedElectron(appRoot)
@@ -387,7 +399,8 @@ const prebuildElectronBundles = () =>
 
 const bunInstall = (env) =>
   new Promise((resolve) => {
-    const child = spawn(process.execPath, ["install", "--frozen-lockfile"], {
+    const args = ["install", "--frozen-lockfile", ...installSetArgs(appRoot)];
+    const child = spawn(process.execPath, args, {
       cwd: appRoot,
       env,
       stdio: "inherit",
@@ -452,7 +465,7 @@ const startAgentClis = () => {
 
 const main = async () => {
   log(
-    `lock ${lockHash.slice(0, 12)}, platform ${platformKey() ?? process.platform}, bun ${Bun.version}`,
+    `lock ${lockHash.slice(0, 12)}, platform ${platformKey() ?? process.platform}, bun ${Bun.version}, ${rune ? "Rune" : "Electron"} packages`,
   );
   const prepared = runPrepareInstall();
   const seeded = seedBunCache().catch((error) => {
@@ -471,7 +484,7 @@ const main = async () => {
   const env = { ...process.env };
   // Fetched alongside (plan), or not wanted at all under Rune, so bun
   // install's postinstall leaves Electron's binary alone.
-  if (plan || process.env.STELLA_LAUNCHER_ENGINE === "rune") {
+  if (plan || rune) {
     env.STELLA_SKIP_ELECTRON_BINARY = "1";
     env.ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
   }
@@ -483,10 +496,7 @@ const main = async () => {
 
   // Stella's first launch bundles its Electron main process; do it now,
   // while Electron unpacks.
-  const bundled =
-    status === 0 && process.env.STELLA_LAUNCHER_ENGINE !== "rune"
-      ? prebuildElectronBundles()
-      : null;
+  const bundled = status === 0 && !rune ? prebuildElectronBundles() : null;
 
   if (electron) {
     const download = await electron;

@@ -6,9 +6,12 @@
 //       [--base-url <url>] [--platforms linux-x64,win-x64,...] [--shards 4]
 //       [--write-manifest] [--upload]
 //
-// For each platform it installs the tree's lockfile with `--os/--cpu` and
-// `--ignore-scripts` into an empty bun cache, then packs that cache's package
-// folders into a few zstd tar shards (fetched in parallel at install). It
+// For each platform it installs the tree's lockfile with `--os/--cpu` (and
+// `--libc glibc` for Linux) and `--ignore-scripts` into an empty bun cache,
+// then packs that cache's package folders into a few zstd tar shards (fetched
+// in parallel at install): `shards` hold the Rune install set (every
+// workspace but the root package, packages/desktop/scripts/lib/install-set.mjs)
+// and `electronShards` what installing the root package for Electron adds. It
 // writes <out>/<lock>/<platform>-<n>.tar.zst and <out>/<lock>/deps-seed.json;
 // --write-manifest also puts deps-seed.json in the tree, and --upload puts
 // the shards and manifest in R2 (bucket stella-files, deps-seed/<lock>/),
@@ -22,6 +25,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { RUNE_INSTALL_FILTER } from "../packages/desktop/scripts/lib/install-set.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const BUCKET = "stella-files";
@@ -37,6 +41,9 @@ export const ALL_PLATFORMS = [
   "win-arm64",
 ];
 
+// 2: `shards` are the Rune set and `electronShards` the Electron extras.
+const SEED_VERSION = 2;
+
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const log = (message) => console.log(`[deps-seed] ${message}`);
 
@@ -45,10 +52,13 @@ const bunTarget = (key) => {
   return {
     os: { darwin: "darwin", linux: "linux", win: "win32" }[system],
     cpu,
+    // Linux installs are for glibc; a musl machine fetches its own builds.
+    libc: system === "linux" ? "glibc" : null,
   };
 };
 
-// The tree minus anything bun install would not read.
+// The tree minus anything bun install would not read: manifests, the lock,
+// patches and the local packages the root manifest points at (`file:`).
 const copyManifests = (tree, dest) => {
   const copy = (relative) => {
     const from = path.join(tree, relative);
@@ -61,6 +71,10 @@ const copyManifests = (tree, dest) => {
   const manifest = JSON.parse(
     fs.readFileSync(path.join(tree, "package.json"), "utf8"),
   );
+  for (const spec of Object.values(manifest.overrides ?? {})) {
+    if (typeof spec === "string" && spec.startsWith("file:"))
+      copy(spec.slice("file:".length));
+  }
   for (const pattern of manifest.workspaces ?? []) {
     const dirs = pattern.endsWith("/*")
       ? fs
@@ -165,59 +179,77 @@ const buildPlatform = async ({ tree, key, outDir, shardCount, work }) => {
   fs.rmSync(cacheDir, { recursive: true, force: true });
   copyManifests(tree, project);
   const target = bunTarget(key);
-  const install = spawnSync(
-    process.execPath,
-    [
-      "install",
-      "--frozen-lockfile",
-      "--ignore-scripts",
-      "--os",
-      target.os,
-      "--cpu",
-      target.cpu,
-    ],
-    {
-      cwd: project,
-      env: {
-        ...process.env,
-        BUN_INSTALL_CACHE_DIR: cacheDir,
-        STELLA_SKIP_DESKTOP_POSTINSTALL: "1",
+  const install = (filter) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "install",
+        "--frozen-lockfile",
+        "--ignore-scripts",
+        "--os",
+        target.os,
+        "--cpu",
+        target.cpu,
+        ...(target.libc ? ["--libc", target.libc] : []),
+        ...filter,
+      ],
+      {
+        cwd: project,
+        env: {
+          ...process.env,
+          BUN_INSTALL_CACHE_DIR: cacheDir,
+          STELLA_SKIP_DESKTOP_POSTINSTALL: "1",
+        },
+        encoding: "utf8",
       },
-      encoding: "utf8",
-    },
-  );
-  if (install.status !== 0)
-    throw new Error(
-      `bun install for ${key} failed:\n${install.stderr || install.stdout}`,
     );
+    if (result.status !== 0)
+      throw new Error(
+        `bun install for ${key} failed:\n${result.stderr || result.stdout}`,
+      );
+  };
+  // The Rune set first; what the full install adds to the cache after it is
+  // Electron's.
+  install(RUNE_INSTALL_FILTER);
+  const runePackages = cachedPackages(cacheDir);
+  install([]);
   fs.rmSync(project, { recursive: true, force: true });
-
-  const packages = cachedPackages(cacheDir);
-  const shards = [];
-  const split = splitShards(packages, shardCount);
-  const packed = await Promise.all(
-    split.map((shard, index) =>
-      packShard(
-        cacheDir,
-        shard.names,
-        path.join(outDir, `${key}-${index + 1}.tar.zst`),
-        work,
-      ),
-    ),
+  const runeNames = new Set(runePackages.map((pkg) => pkg.name));
+  const electronPackages = cachedPackages(cacheDir).filter(
+    (pkg) => !runeNames.has(pkg.name),
   );
-  split.forEach((shard, index) => {
-    shards.push({
-      url: `${key}-${index + 1}.tar.zst`,
+
+  const pack = async (packages, count, prefix) => {
+    const split = splitShards(packages, count);
+    const packed = await Promise.all(
+      split.map((shard, index) =>
+        packShard(
+          cacheDir,
+          shard.names,
+          path.join(outDir, `${prefix}-${index + 1}.tar.zst`),
+          work,
+        ),
+      ),
+    );
+    return split.map((shard, index) => ({
+      url: `${prefix}-${index + 1}.tar.zst`,
       ...packed[index],
       packages: shard.names.length,
-    });
-  });
-  fs.rmSync(cacheDir, { recursive: true, force: true });
-  const total = shards.reduce((sum, shard) => sum + shard.bytes, 0);
-  log(
-    `${key}: ${packages.length} packages, ${shards.length} shards, ${(total / 1e6).toFixed(0)} MB (${((performance.now() - started) / 1000).toFixed(0)}s)`,
+    }));
+  };
+  const shards = await pack(runePackages, shardCount, key);
+  const electronShards = await pack(
+    electronPackages,
+    Math.max(1, Math.ceil(shardCount / 2)),
+    `${key}-electron`,
   );
-  return { shards };
+  fs.rmSync(cacheDir, { recursive: true, force: true });
+  const mb = (list) =>
+    (list.reduce((sum, shard) => sum + shard.bytes, 0) / 1e6).toFixed(0);
+  log(
+    `${key}: Rune ${runePackages.length} packages in ${shards.length} shards, ${mb(shards)} MB; Electron adds ${electronPackages.length} in ${electronShards.length}, ${mb(electronShards)} MB (${((performance.now() - started) / 1000).toFixed(0)}s)`,
+  );
+  return { shards, electronShards };
 };
 
 const published = async (url) => {
@@ -277,7 +309,11 @@ export const buildDepsSeeds = async ({
   );
 
   let manifest = upload ? await published(`${base}/deps-seed.json`) : null;
-  if (manifest?.lock === lock && manifest.bun === Bun.version) {
+  if (
+    manifest?.version === SEED_VERSION &&
+    manifest.lock === lock &&
+    manifest.bun === Bun.version
+  ) {
     log(`seed for ${lock.slice(0, 12)} is already published`);
     // Shard urls are relative: the tree reads them from this publish's host,
     // not the one the stored manifest was first written for.
@@ -288,7 +324,7 @@ export const buildDepsSeeds = async ({
     const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-deps-seed-"));
     try {
       manifest = {
-        version: 1,
+        version: SEED_VERSION,
         lock,
         bun: Bun.version,
         baseUrl: base,
@@ -310,7 +346,10 @@ export const buildDepsSeeds = async ({
     fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
     if (upload) {
       for (const [key, platform] of Object.entries(manifest.platforms)) {
-        for (const shard of platform.shards) {
+        for (const shard of [
+          ...platform.shards,
+          ...(platform.electronShards ?? []),
+        ]) {
           r2Put(
             `deps-seed/${lock}/${shard.url}`,
             path.join(outDir, shard.url),

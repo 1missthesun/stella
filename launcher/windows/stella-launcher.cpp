@@ -3247,7 +3247,9 @@ static wstring prepare(bool rune, bool quiet = false) {
         knownLock = S.bunLockHash;
         knownHead = S.preparedHead;
     }
-    if (knownLock != lockHash || !exists(app + L"\\node_modules\\electron\\package.json")) {
+    // Rune installs leave Electron out (install-deps.mjs), so only Electron's
+    // own runs reinstall for a missing Electron package: switching back to it.
+    if (knownLock != lockHash || (!rune && !exists(app + L"\\node_modules\\electron\\package.json"))) {
         if (!quiet) progress("Installing Stella…", 0.40, 0.82);
         // install-deps.mjs (newer app sources) starts bun's cache from a
         // per-platform seed and fetches Electron and the prepare-install

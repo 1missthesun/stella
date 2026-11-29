@@ -25,6 +25,7 @@ import {
   type ToolExecutionApi,
   type RunFailureReason,
   type SettledSubmissionRecord,
+  type SubmissionId,
 } from "@earendil-works/pi-durable";
 import {
   AGENT_MESSAGE_MAX_CHARS,
@@ -1085,15 +1086,35 @@ export function stellaAgents(host: StellaAgentsHost) {
             }
             await switchSettled(agentConversationId);
             switchesAtSubmit = await switchesOf(runtime, agentConversationId, context);
-            const submission = await agent.submit(
-              {
+            // A stop that landed since the deliver commit is newer than this input: hold it in the commit that would
+            // admit it, so the stop can't fall between the check and the run.
+            let admitted: SubmissionId | undefined;
+            let heldByStop = false;
+            await runtime.commit(async (tx) => {
+              const current = (await tx.doc(StellaAgentsDoc, runtime.conversationId)).agents[threadId];
+              if (current && wasStopped(current)) {
+                heldByStop = true;
+                if (reporter.input.report || reporter.input.note) {
+                  await nextTurn(tx, runtime.conversationId, { ...reporter.input, message: [...carried, message].join("\n\n") });
+                } else {
+                  current.held = [...carried, message, ...(current.held ?? [])];
+                }
+                return { status: "running", checkpoint: { phase: "report", status: "canceled", stopped: true } };
+              }
+              admitted = await agent.admit(tx, {
                 type: "input",
                 content: [...carried, message].join("\n\n"),
                 whenBusy: reporter.input.wake ? "followUp" : "steer",
                 requestId: `agent-msg:${reporter.id}`,
-              },
-              context,
-            );
+              });
+              return undefined;
+            }, context);
+            if (heldByStop) {
+              end = { aborted: true };
+              return;
+            }
+            const submission = admitted === undefined ? undefined : await boundHarness?.submission(admitted, context);
+            if (!submission) throw new Error(`Agent ${threadId}'s input was not admitted.`);
             submitted = true;
             ownSubmission = submission.id;
             settled = await submission.wait(context);

@@ -1,7 +1,6 @@
-import { parse, type DefaultTreeAdapterMap } from "parse5";
-import TurndownService from "turndown";
+import { parseHtml, type HtmlNode } from "./html/parser.js";
 
-type HtmlNode = DefaultTreeAdapterMap["node"];
+export { htmlToMarkdown } from "./html/markdown.js";
 
 const SKIPPED_HTML_ELEMENTS = new Set([
   "head",
@@ -48,50 +47,24 @@ const BLOCK_HTML_ELEMENTS = new Set([
 ]);
 
 export const htmlToText = (html: string): string => {
-  const document = parse(html);
   const chunks: string[] = [];
   const visit = (node: HtmlNode) => {
-    if ("nodeName" in node && SKIPPED_HTML_ELEMENTS.has(node.nodeName)) return;
-    if (node.nodeName === "#text" && "value" in node) {
+    if (node.type === "text") {
       chunks.push(node.value);
       return;
     }
-    const isBlock =
-      "nodeName" in node &&
-      BLOCK_HTML_ELEMENTS.has(node.nodeName.toLowerCase());
+    if (SKIPPED_HTML_ELEMENTS.has(node.tag)) return;
+    const isBlock = BLOCK_HTML_ELEMENTS.has(node.tag);
     if (isBlock) chunks.push("\n");
-    if ("childNodes" in node) {
-      for (const child of node.childNodes) visit(child);
-    }
+    for (const child of node.children) visit(child);
     if (isBlock) chunks.push("\n");
   };
-  visit(document);
+  visit(parseHtml(html));
   return chunks
     .join("")
-    .replace(/\u00a0/g, " ")
+    .replace(/ /g, " ")
     .replace(/[ \t]+/g, " ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 };
-
-const turndown = new TurndownService({
-  headingStyle: "atx",
-  bulletListMarker: "-",
-  codeBlockStyle: "fenced",
-});
-turndown.remove([
-  "head",
-  "script",
-  "style",
-  "template",
-  "noscript",
-  "svg",
-  "canvas",
-]);
-
-export const htmlToMarkdown = (html: string): string =>
-  turndown
-    .turndown(html)
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();

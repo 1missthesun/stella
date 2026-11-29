@@ -58,7 +58,7 @@ import {
   type HistorySearchHit,
   type HistorySearchOptions,
 } from "@stella/contracts/history-search";
-import { redactSensitiveJson } from "@stella/contracts/sensitive-data";
+import { redactToolResultJson } from "@stella/contracts/sensitive-data";
 
 const isAgentActivityPayload = (
   payload: unknown,
@@ -1194,7 +1194,7 @@ export class Journal {
     const columns = { ...inputColumns };
     if (typeof columns.payload_json === "string") {
       if (columns.role === "toolResult") {
-        columns.payload_json = redactSensitiveJson(columns.payload_json);
+        columns.payload_json = redactToolResultJson(columns.payload_json);
       }
       columns.payload_json = this.encodePayload(columns.payload_json);
       if (typeof columns.bytes === "number") {

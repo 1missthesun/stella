@@ -1,10 +1,12 @@
 # Workspace apps
 
-Cloud agents discover `create-stella-cloud-app` as a built-in skill. They publish
-using ordinary file tools: write an immutable revision under
-`/workspace/world/apps/<slug>/revisions/<revision>/`, then update
-`stella.app.json` with its name, slug, and revision. No dedicated app tool or
-manual deployment command is required.
+New cloud apps are retired: Stella builds apps as Stella Views (the `view` tool,
+`packages/views`), which open in Apps on every device. The `create-stella-cloud-app`
+skill is gone (cloud agents get `stella-views` as their built-in skill instead), and
+reconcile builds only apps that already have a release; a manifest for a new slug is
+left unbuilt with that reason in `build-status.json`. Existing apps keep their
+manifests at `/workspace/world/apps/<slug>/stella.app.json`, with immutable
+revisions under `apps/<slug>/revisions/<revision>/`, and keep serving and building.
 
 WorldStore reconciles manifests after shared file-tool writes, sandbox world
 pushes, workspace merges, and app-list requests. It bundles source using

@@ -1,5 +1,5 @@
 import { CloudHomeStore, isHomeControlOp, type HomeControlOp } from "./cloud-home-store.js";
-import { builtinCloudAppSkill } from "./builtin-cloud-app-skill.js";
+import { builtinViewsSkill } from "./builtin-views-skill.js";
 import type { OwnerHomeContext } from "./owner-home-context.js";
 import {
   type CloudChatHandoff,
@@ -927,7 +927,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   ): Promise<OwnerHomeContext> {
     return await this.homeContextCache().load({
       ownerGeneration,
-      builtins: (await builtinCloudAppSkill()).versionId,
+      builtins: (await builtinViewsSkill()).versionId,
       assertPolicy: (policy) =>
         this.memoryPolicy().assert(policy, fenceGeneration),
       fetch: async () => {

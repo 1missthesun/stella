@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { WorkspaceApps } from "./workspace-apps.js";
+import { NEW_APPS_RETIRED, WorkspaceApps } from "./workspace-apps.js";
 import { WorldSqlStore } from "./world/store.js";
 import type { StoredDependencyBackup } from "./sandbox-dependencies.js";
 import type { DiskClass } from "./instance-size.js";
@@ -111,7 +111,13 @@ export class WorldStore extends DurableObject<Env> {
       const apps = await this.apps.reconcile();
       return {
         ...result,
-        output: result.output + "\nApp build status: " + JSON.stringify(apps),
+        output:
+          result.output +
+          "\nApp build status: " +
+          JSON.stringify(apps) +
+          (this.apps.refused.length > 0
+            ? `\nNot built (${this.apps.refused.join(", ")}): ${NEW_APPS_RETIRED}`
+            : ""),
       };
     }
     return result;

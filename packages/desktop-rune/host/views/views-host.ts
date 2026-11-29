@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { ViewSession, type ViewCapabilities, type ViewRelease, type ViewRun, type ViewSnapshot, type ViewStorage, type ViewVm } from "@stella/views/session";
 import type { ViewMessage, ViewPost, ViewTheme } from "@stella/views/protocol";
 import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
-import { latestConversationViews, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
+import { latestConversationViews, supersedesConversationView, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
 import {
   applyViewRestore,
   conversationViewRelPath,
@@ -437,7 +437,7 @@ type Entry = {
   lastSource: string | null;
   lastData: string | null;
   sourceHash: string;
-  /** The file isn't on this computer: the view runs from the conversation's copy. */
+  /** The file isn't on this computer: the view runs from the conversation's copy until it lands here. */
   remote: boolean;
   /** A preview of an older version (its own run beside the live one): the source it runs. */
   preview?: string;
@@ -542,13 +542,23 @@ export function createViewsHost(engine: Engine, on: On) {
   };
 
   const readSource = (entry: Entry) => {
-    if (entry.remote) return readRemote(entry);
+    if (entry.remote) {
+      if (entry.preview !== undefined || !isLocalViewFile(entry.filePath)) return readRemote(entry);
+      entry.remote = false;
+      watchFile(entry);
+      readData(entry);
+    }
     let source: string;
     try {
       source = readFileSync(entry.filePath, "utf8");
     } catch (error) {
+      const gone = (error as NodeJS.ErrnoException).code === "ENOENT";
+      if (gone && known.has(entry.filePath)) {
+        entry.remote = true;
+        return readRemote(entry);
+      }
       entry.lastSource = null;
-      entry.session.report("file", (error as NodeJS.ErrnoException).code === "ENOENT" ? "The view's file is gone." : `Can't read the view: ${(error as Error).message}`);
+      entry.session.report("file", gone ? "The view's file is gone." : `Can't read the view: ${(error as Error).message}`);
       return;
     }
     if (source === entry.lastSource) return;
@@ -632,12 +642,16 @@ export function createViewsHost(engine: Engine, on: On) {
       });
     }
     entries.set(filePath, entry);
-    if (remote) {
-      readSource(entry);
-      return entry;
-    }
-    const dir = dirname(filePath);
-    const names = new Set([basename(filePath), basename(dataPathFor(filePath))]);
+    if (!remote) watchFile(entry);
+    readSource(entry);
+    return entry;
+  };
+
+  /** Follows edits to the view's file and its data file, once the file is on this computer. */
+  function watchFile(entry: Entry) {
+    if (entry.watchers.length > 0) return;
+    const dir = dirname(entry.filePath);
+    const names = new Set([basename(entry.filePath), basename(dataPathFor(entry.filePath))]);
     let pending: ReturnType<typeof setTimeout> | null = null;
     try {
       entry.watchers.push(
@@ -647,16 +661,14 @@ export function createViewsHost(engine: Engine, on: On) {
           pending = setTimeout(() => {
             pending = null;
             readSource(entry);
-            readData(entry);
+            if (!entry.remote) readData(entry);
           }, 2);
         }),
       );
     } catch (error) {
       console.error(`[views] can't watch ${dir}:`, error);
     }
-    readSource(entry);
-    return entry;
-  };
+  }
 
   const close = (filePath: string) => {
     const entry = entries.get(filePath);
@@ -723,7 +735,12 @@ export function createViewsHost(engine: Engine, on: On) {
     if (!isViewPath(name)) return;
     // `<slug>.view.tsx` (a view from before chats had folders), or `<conversation>/<slug>.view.tsx`.
     const filePath = join(outputs, name);
-    if (entries.has(filePath) || !existsSync(filePath)) return;
+    const running = entries.get(filePath);
+    if (running) {
+      if (running.remote) readSource(running);
+      return;
+    }
+    if (!existsSync(filePath)) return;
     const entry = open(filePath, lastTheme, CARD_VIEWPORT);
     if (entry.refs === 0 && !entry.closeTimer) {
       entry.closeTimer = setTimeout(() => close(filePath), KEEP_ALIVE_MS);
@@ -857,7 +874,7 @@ export function createViewsHost(engine: Engine, on: On) {
         for (const view of views.values()) {
           if (!viewOwnedBy(view, conversationId)) continue;
           const previous = known.get(view.filePath);
-          if (previous && (previous.createdAt > view.createdAt || (previous.source === view.source && previous.data === view.data))) continue;
+          if (previous && (!supersedesConversationView(view, previous) || (previous.source === view.source && previous.data === view.data && previous.problems === view.problems))) continue;
           known.set(view.filePath, view);
           const entry = entries.get(view.filePath);
           if (entry?.remote) readSource(entry);

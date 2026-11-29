@@ -7,7 +7,7 @@
 import { ViewSession, type ViewCapabilities, type ViewRelease, type ViewSnapshot } from "@stella/views/session";
 import type { ViewTheme } from "@stella/views/protocol";
 import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
-import { latestConversationViews, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
+import { latestConversationViews, supersedesConversationView, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
 import { isViewPath, viewFileName, viewIdentityFromPath, viewKey, viewTitle } from "@stella/views/paths";
 import { browserCapabilities } from "./capabilities";
 import { MovableViewStorage, ViewStorageSync, backendViewStorageRemote, syncedViewId, viewSlugFromPath, type ViewStorageBackend, type ViewStorageRemote } from "@stella/views/storage-sync";
@@ -225,8 +225,8 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
 
   const offer = (view: ConversationView) => {
     const previous = known.get(view.filePath);
-    if (previous && previous.createdAt > view.createdAt) return;
-    if (previous && previous.source === view.source && previous.data === view.data) return;
+    if (previous && !supersedesConversationView(view, previous)) return;
+    if (previous && previous.source === view.source && previous.data === view.data && previous.problems === view.problems) return;
     known.set(view.filePath, view);
     const entry = entries.get(view.filePath);
     if (entry) apply(entry);

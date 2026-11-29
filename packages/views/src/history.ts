@@ -5,11 +5,12 @@
 // the card a restore publishes.
 import type { PublishViewArgs } from "@stella/contracts/backend/conversations";
 import { VIEW_RESTORE_AUTHOR } from "@stella/contracts/view-card";
-import { viewAuthorOf, viewFromToolEvent, viewOwnedBy, viewToolCallArgs, type ViewAuthor, type ViewToolEvent } from "./conversation";
+import { viewAuthorOf, viewFromToolEvent, viewOwnedBy, viewResultHasProblems, viewToolCallArgs, type ViewAuthor, type ViewToolEvent } from "./conversation";
 import { viewLiveKey, viewSourceHash } from "./paths";
 import type { ViewStorage } from "./session";
 
 export type { ViewAuthor } from "./conversation";
+export { viewResultHasProblems } from "./conversation";
 
 /** One version of a view. */
 export type ViewVersion = {
@@ -26,18 +27,6 @@ export type ViewVersion = {
 export const viewVersionId = (createdAt: number, source: string): string => `${Math.max(0, Math.round(createdAt)).toString(36)}-${viewSourceHash(source)}`;
 
 const slugOf = (filePath: string) => (filePath.split(/[\\/]/u).pop() ?? filePath).replace(/\.view\.(tsx|ts|jsx|js)$/iu, "");
-
-const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
-
-/**
- * Whether a `view` result reports problems (it was saved but doesn't compile, lint or render):
- * a broken draft the agent fixes next, so not a version anyone would go back to.
- */
-export function viewResultHasProblems(payload: unknown): boolean {
-  const p = asRecord(payload);
-  const details = asRecord(p?.details) ?? asRecord(p?.result) ?? p;
-  return Array.isArray(details?.problems) && details.problems.length > 0;
-}
 
 /** Every version of every view among `events` (one message's, in order), leaving out broken drafts. */
 export function viewVersionsOf(events: readonly ViewToolEvent[]): ViewVersion[] {

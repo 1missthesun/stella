@@ -20,7 +20,26 @@ export type ConversationView = {
   createdAt: number;
   /** Who wrote the newest source. */
   by?: ViewAuthor;
+  /** The newest source is a broken draft (saved, but it doesn't compile, lint or render): no good version exists yet. */
+  problems?: true;
 };
+
+/**
+ * Whether a `view` result reports problems (it was saved but doesn't compile, lint or render):
+ * a broken draft the agent fixes next, so not a version anyone would go back to or run.
+ */
+export function viewResultHasProblems(payload: unknown): boolean {
+  const p = record(payload);
+  const details = record(p?.details) ?? record(p?.result) ?? p;
+  return Array.isArray(details?.problems) && details.problems.length > 0;
+}
+
+/**
+ * Whether `next` is the version of a view to run instead of `previous`: a good version always
+ * beats a broken draft (which the view's own computer never runs either), then the newer wins.
+ */
+export const supersedesConversationView = (next: Pick<ConversationView, "createdAt" | "problems">, previous: Pick<ConversationView, "createdAt" | "problems">): boolean =>
+  Boolean(next.problems) === Boolean(previous.problems) ? next.createdAt >= previous.createdAt : !next.problems;
 
 /** The author a `view` result names (a task's card and a restore carry theirs in the details). */
 export const viewAuthorOf = (details: Record<string, unknown>): ViewAuthor => {
@@ -101,11 +120,12 @@ export function latestConversationViews(events: Iterable<ViewToolEvent>, into = 
       if (event.requestId) calls.set(event.requestId, args);
       continue;
     }
-    const view = viewFromToolEvent(event, event.requestId ? calls.get(event.requestId) : null);
-    if (!view) continue;
+    const found = viewFromToolEvent(event, event.requestId ? calls.get(event.requestId) : null);
+    if (!found) continue;
+    const view = viewResultHasProblems(event.payload) ? { ...found, problems: true as const } : found;
     const previous = into.get(view.filePath);
-    if (previous && previous.createdAt > view.createdAt) {
-      if (view.hasData && previous.data === undefined) previous.data = view.data;
+    if (previous && !supersedesConversationView(view, previous)) {
+      if (!view.problems && view.hasData && previous.data === undefined) previous.data = view.data;
       continue;
     }
     const { hasData, ...rest } = view;

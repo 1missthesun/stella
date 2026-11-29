@@ -376,17 +376,14 @@ export const ChatTimeline = memo(function ChatTimeline({
     if (item.type === "ask-record") return <UserAskRecordCard record={item.record} />;
     if (item.type === "working-indicator") return indicator ? <WorkingIndicatorRow indicator={indicator} onVacated={setIndicatorVacated} /> : null;
     return (
-      <>
-        {item.timeHeaderMs === undefined ? null : <ChatTimeDivider timestampMs={item.timeHeaderMs} />}
-        <box w="full">
-          {item.row.kind === "user" ? (
-            <UserMessageRow row={item.row} />
-          ) : (
-            <AssistantMessageRow row={item.row} conversationId={conversationId} latestMedia={item.row.id === latestMediaRowId} liveViews={liveViewsByRow.get(item.row.id) ?? ""} />
-          )}
-          {flashItemId === item.id ? <JumpFlash /> : null}
-        </box>
-      </>
+      <box w="full">
+        {item.row.kind === "user" ? (
+          <UserMessageRow row={item.row} />
+        ) : (
+          <AssistantMessageRow row={item.row} conversationId={conversationId} latestMedia={item.row.id === latestMediaRowId} liveViews={liveViewsByRow.get(item.row.id) ?? ""} />
+        )}
+        {flashItemId === item.id ? <JumpFlash /> : null}
+      </box>
     );
   };
 
@@ -464,14 +461,30 @@ export const ChatTimeline = memo(function ChatTimeline({
     <ReplyHandoffContext.Provider value={replyHandoffController}>
       {viewport(
         <>
-          {isLoadingOlder && hasOlderEvents ? <HistoryStatus /> : null}
+          {/* A phone's earlier messages land above what it shows without a word, as packages/mobile's do. */}
+          {isLoadingOlder && hasOlderEvents && !onPhone() ? <HistoryStatus /> : null}
           <list w="full" estimate={estimatedItemSize} growth={settling ? false : MESSAGE_GROWTH}>
-            {listItems.map((item) => (
-              <col key={rowKeys.get(item.id) ?? item.id} id={`chat-row:${rowKeys.get(item.id) ?? item.id}`} w="full" arrivesWhole={item.type === "message"} followStop={item.id === heldReplyId ? PHONE_REPLY_TOP : undefined}>
-                {renderItem(item)}
-                {item.gapAfter > 0 ? <box h={item.gapAfter} /> : null}
-              </col>
-            ))}
+            {listItems.flatMap((item) => {
+              const key = rowKeys.get(item.id) ?? item.id;
+              const followStop = item.id === heldReplyId ? PHONE_REPLY_TOP : undefined;
+              const timeHeaderMs = item.type === "message" ? item.timeHeaderMs : undefined;
+              const row = (
+                <col key={key} id={`chat-row:${key}`} w="full" arrivesWhole={item.type === "message"} followStop={timeHeaderMs === undefined ? followStop : undefined}>
+                  {renderItem(item)}
+                  {item.gapAfter > 0 ? <box h={item.gapAfter} /> : null}
+                </col>
+              );
+              if (timeHeaderMs === undefined) return [row];
+              // A message's time is a row of its own, so the list holds the message where it is
+              // when the time above it goes or comes: the oldest message loaded carries one
+              // until the messages before it land.
+              return [
+                <col key={`time:${key}`} w="full" arrivesWhole followStop={followStop}>
+                  <ChatTimeDivider timestampMs={timeHeaderMs} />
+                </col>,
+                row,
+              ];
+            })}
           </list>
           {tail}
         </>,

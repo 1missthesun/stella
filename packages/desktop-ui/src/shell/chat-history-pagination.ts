@@ -6,6 +6,16 @@ export type HistoryPaginationMetrics = {
   scrollTop: number;
   viewportHeight: number;
   contentHeight: number;
+  /** How near its edge asks for more, in pixels; `HISTORY_START_THRESHOLD_VIEWPORTS` viewports when left out. */
+  thresholdPx?: number;
+};
+
+export type HistoryPaginationGateOptions = {
+  /**
+   * One request per scroll action (the default): a wheel or drag that stays near the edge asks
+   * once. Off, an action asks again whenever the last request has settled and it is still near.
+   */
+  oncePerAction?: boolean;
 };
 
 export type HistoryPaginationGuards = {
@@ -32,8 +42,14 @@ export class ChatHistoryPaginationGate {
   private consumedActionIds = new Set<number>();
   private requestPhase: RequestPhase = "idle";
 
-  constructor(edge: "start" | "end" = "start") {
+  private readonly oncePerAction: boolean;
+
+  constructor(
+    edge: "start" | "end" = "start",
+    options: HistoryPaginationGateOptions = {},
+  ) {
     this.edge = edge;
+    this.oncePerAction = options.oncePerAction ?? true;
   }
 
   syncGuards(guards: HistoryPaginationGuards): {
@@ -74,7 +90,8 @@ export class ChatHistoryPaginationGate {
           );
     const thresholdVisible =
       edgeDistance <=
-      metrics.viewportHeight * HISTORY_START_THRESHOLD_VIEWPORTS;
+      (metrics.thresholdPx ??
+        metrics.viewportHeight * HISTORY_START_THRESHOLD_VIEWPORTS);
 
     const requiredDirection = this.edge === "start" ? "up" : "down";
     if (direction !== requiredDirection || actionId === null) {
@@ -87,18 +104,20 @@ export class ChatHistoryPaginationGate {
         thresholdVisible,
       };
     }
-    if (this.consumedActionIds.has(actionId)) {
-      return {
-        request: false,
-        reason: "action-consumed",
-        thresholdVisible,
-      };
-    }
+    if (this.oncePerAction) {
+      if (this.consumedActionIds.has(actionId)) {
+        return {
+          request: false,
+          reason: "action-consumed",
+          thresholdVisible,
+        };
+      }
 
-    this.consumedActionIds.add(actionId);
-    if (this.consumedActionIds.size > 64) {
-      const oldest = this.consumedActionIds.values().next().value;
-      if (oldest !== undefined) this.consumedActionIds.delete(oldest);
+      this.consumedActionIds.add(actionId);
+      if (this.consumedActionIds.size > 64) {
+        const oldest = this.consumedActionIds.values().next().value;
+        if (oldest !== undefined) this.consumedActionIds.delete(oldest);
+      }
     }
 
     if (guards.isLoading || this.requestPhase !== "idle") {

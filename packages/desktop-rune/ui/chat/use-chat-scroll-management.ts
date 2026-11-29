@@ -20,6 +20,19 @@ const PHONE_JUMP_SPRING = 0.2;
  * animated scroll, which packages/mobile's list scrolls to a sent message with.
  */
 const PHONE_SEND_EASE = 0.3;
+/**
+ * How far ahead of a phone's reader earlier messages are asked for: this many viewports above
+ * what shows, plus what the scroll covers in `PHONE_HISTORY_LEAD_S` at the speed it has, so a
+ * fling's next batch is in the list before the fling gets to where it goes. A scroll that stays
+ * inside that distance asks again as each batch lands.
+ */
+const PHONE_HISTORY_LEAD_VIEWPORTS = 3;
+const PHONE_HISTORY_LEAD_S = 0.6;
+const PHONE_HISTORY_LEAD_MAX_VIEWPORTS = 10;
+/** A phone's list shorter than this many viewports asks for earlier messages before anyone scrolls. */
+const PHONE_HISTORY_MIN_VIEWPORTS = 5;
+/** At most this many such asks in a row add nothing to the list before it stops asking. */
+const PHONE_HISTORY_FILL_TRIES = 4;
 
 
 const SCROLL_BUTTON_THRESHOLD = 180;
@@ -33,9 +46,17 @@ const GESTURE_IDLE_MS = 160;
 const PROGRAMMATIC_MS = 700;
 /** packages/mobile's POST_SEND_REANCHOR_WINDOW_MS: how long a sent message is kept placed above the composer as its row settles. */
 const SEND_ANCHOR_MS = 1500;
+/** The scroll's speed is its travel over at least this long, and starts over after a pause this long. */
+const SPEED_WINDOW_MS = 48;
+const SPEED_PAUSE_MS = 150;
+/** How long a batch of earlier messages is given to show in the list before more are asked for. */
+const HISTORY_LANDING_MS = 400;
 const AT_END_PX = 1;
 
 let nextListId = 0;
+
+/** A phone's scroll asks for earlier messages as often as it nears them; a wheel's asks once. */
+const newOlderGate = () => new ChatHistoryPaginationGate("start", { oncePerAction: !onPhone() });
 
 /** The thumb, and the scroll it stands for (`metrics`; a phone's indicator lays itself out from them, past the ends included). */
 export type ChatScrollThumb = { top: number; height: number; visible: boolean; metrics?: { y: number; maxY: number; viewport: number } };
@@ -119,7 +140,7 @@ export function useChatScrollManagement({
 }: ChatScrollManagementOptions = {}) {
   const [scrollId] = useState(() => `chat-scroll-${++nextListId}`);
   const metricsRef = useRef<Metrics | null>(null);
-  const paginationGateRef = useRef(new ChatHistoryPaginationGate());
+  const paginationGateRef = useRef(newOlderGate());
   const newerPaginationGateRef = useRef(new ChatHistoryPaginationGate("end"));
   const jumpToLatestPendingRef = useRef(false);
   const historyOptionsRef = useRef({ hasOlderEvents, isLoadingOlder, onLoadOlder, hasNewerEvents, isLoadingNewer, onLoadNewer, onLoadLatest });
@@ -140,6 +161,21 @@ export function useChatScrollManagement({
   const programmaticUntilRef = useRef(0);
   const sendAnchorUntilRef = useRef(0);
   const gestureRef = useRef<{ id: number; direction: HistoryScrollDirection; at: number } | null>(null);
+  /**
+   * The scroll's own movement: how far its last report moved it (`last`, px, down positive), and
+   * its speed (`pxPerS`) over the reports since `from`. Reports are a frame apart on the screen but
+   * reach this thread in bursts after it was busy, so speed is taken over a stretch of them.
+   */
+  const speedRef = useRef({ at: 0, last: 0, from: 0, travelled: 0, pxPerS: 0 });
+  /**
+   * A batch of earlier messages has arrived and the list hasn't shown it yet: how far the list
+   * scrolled then, and until when that is waited for. Asking again before it shows would ask from
+   * where the scroll was, for a batch it may not need.
+   */
+  const landingRef = useRef<{ maxY: number; until: number } | null>(null);
+  const wasLoadingOlderRef = useRef(false);
+  /** Asks made for a list too short to scroll far, and how tall the list was at the last one. */
+  const fillRef = useRef({ tries: 0, content: 0 });
   const actionIdRef = useRef(0);
 
   const thumbRef = useRef<ChatScrollThumbHandle | null>(null);
@@ -181,7 +217,9 @@ export function useChatScrollManagement({
   }, []);
 
   useEffect(() => {
-    paginationGateRef.current = new ChatHistoryPaginationGate();
+    paginationGateRef.current = newOlderGate();
+    fillRef.current = { tries: 0, content: 0 };
+    landingRef.current = null;
     newerPaginationGateRef.current = new ChatHistoryPaginationGate("end");
     jumpToLatestPendingRef.current = false;
     metricsRef.current = null;
@@ -226,13 +264,23 @@ export function useChatScrollManagement({
     [fadeThumb, hideThumb],
   );
 
-  const paginationMetrics = (m: Metrics): HistoryPaginationMetrics => ({ scrollTop: m.y, viewportHeight: m.viewport, contentHeight: m.maxY + m.viewport });
+  const paginationMetrics = (m: Metrics): HistoryPaginationMetrics => {
+    const metrics: HistoryPaginationMetrics = { scrollTop: m.y, viewportHeight: m.viewport, contentHeight: m.maxY + m.viewport };
+    if (!onPhone()) return metrics;
+    const lead = PHONE_HISTORY_LEAD_VIEWPORTS * m.viewport + speedRef.current.pxPerS * PHONE_HISTORY_LEAD_S;
+    return { ...metrics, thresholdPx: Math.min(lead, PHONE_HISTORY_LEAD_MAX_VIEWPORTS * m.viewport) };
+  };
 
   const attemptHistoryLoad = useCallback(
     (actionId: number, direction: HistoryScrollDirection, edge: "older" | "newer") => {
       const m = metricsRef.current;
       if (!m) return;
       const options = historyOptionsRef.current;
+      const landing = landingRef.current;
+      if (edge === "older" && landing) {
+        if (m.maxY === landing.maxY && performance.now() < landing.until) return;
+        landingRef.current = null;
+      }
       const gate = edge === "older" ? paginationGateRef.current : newerPaginationGateRef.current;
       const load = edge === "older" ? options.onLoadOlder : options.onLoadNewer;
       const metrics = paginationMetrics(m);
@@ -286,25 +334,46 @@ export function useChatScrollManagement({
         setShowScrollButton(showButton);
       }
       if (prev) {
-        const moved = next.y - prev.y;
         const shifted = next.maxY - prev.maxY;
-        const byContent = Math.abs(moved - shifted) < 0.5 && shifted !== 0;
-        const byUser = !byContent && Math.abs(moved) > 0.5 && performance.now() > programmaticUntilRef.current;
+        // The offset moves with the scroll, and with content that lands above what shows (earlier
+        // messages, rows above measuring), which the list holds its place through. Of the two
+        // readings of a report whose content changed size (it grew above, or below), the scroll's
+        // own movement is the one that goes on as it was going.
+        const now = performance.now();
+        const speed = speedRef.current;
+        const going = now - speed.at < SPEED_PAUSE_MS;
+        const expected = going ? speed.last : 0;
+        const raw = next.y - prev.y;
+        const moved = shifted !== 0 && Math.abs(raw - shifted - expected) < Math.abs(raw - expected) ? raw - shifted : raw;
+        if (!going) {
+          speed.from = now;
+          speed.travelled = 0;
+          speed.pxPerS = 0;
+        }
+        speed.travelled += Math.abs(moved);
+        if (now - speed.from >= SPEED_WINDOW_MS) {
+          speed.pxPerS = (speed.travelled / (now - speed.from)) * 1000;
+          speed.from = now;
+          speed.travelled = 0;
+        }
+        speed.last = moved;
+        speed.at = now;
+        const byContent = Math.abs(moved) < 0.5 && shifted !== 0;
+        const byUser = !byContent && Math.abs(moved) > 0.5 && now > programmaticUntilRef.current;
         // packages/mobile's post-send placement: the sent message's row settles (it grows in, the
         // working indicator follows it) after the scroll to it began; growth the view didn't
         // follow is caught up, so the message ends above the composer rather than under it.
         if (byUser) sendAnchorUntilRef.current = 0;
-        else if (performance.now() < sendAnchorUntilRef.current && shifted > 0.5 && Math.abs(moved) < 0.5 && !atEnd) {
+        else if (now < sendAnchorUntilRef.current && shifted > 0.5 && Math.abs(raw) < 0.5 && !atEnd) {
           programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
           void engine().scroll.to(scrollId, "end", { animate: true, ease: PHONE_SEND_EASE });
         }
         // A phone's indicator shows for scrolling, not for a reply growing the list under it (UIKit's).
-        if (moved !== 0 || shifted !== 0) updateThumb(next, !(byContent && onPhone()));
+        if (raw !== 0 || shifted !== 0) updateThumb(next, !(byContent && onPhone()));
         if (byUser) {
           noteManualScroll();
           jumpToLatestPendingRef.current = false;
           const direction: HistoryScrollDirection = moved < 0 ? "up" : "down";
-          const now = performance.now();
           const g = gestureRef.current;
           const gesture = g && g.direction === direction && now - g.at <= GESTURE_IDLE_MS ? g : { id: ++actionIdRef.current, direction, at: now };
           gesture.at = now;
@@ -406,7 +475,33 @@ export function useChatScrollManagement({
     [],
   );
 
+  // A phone's list too short to scroll far (its newest records were mostly a turn's hidden work)
+  // gets its earlier messages before anyone scrolls, so the first swipe up has somewhere to go.
   useEffect(() => {
+    if (!onPhone() || !hasOlderEvents || isLoadingOlder || isLoadingNewer) return;
+    const check = () => {
+      const m = metricsRef.current;
+      const load = historyOptionsRef.current.onLoadOlder;
+      if (!m || m.viewport <= 0 || !load) return;
+      const content = m.maxY + m.viewport;
+      if (content >= PHONE_HISTORY_MIN_VIEWPORTS * m.viewport) return;
+      const fill = fillRef.current;
+      if (content > fill.content + 1) fill.tries = 0;
+      if (fill.tries >= PHONE_HISTORY_FILL_TRIES) return;
+      fill.tries += 1;
+      fill.content = content;
+      settleLoad(load, () => {});
+    };
+    // The list reports its size a frame or two after its rows change.
+    const timer = setTimeout(check, 250);
+    return () => clearTimeout(timer);
+  }, [hasOlderEvents, isLoadingNewer, isLoadingOlder, paginationKey]);
+
+  useEffect(() => {
+    if (wasLoadingOlderRef.current && !isLoadingOlder && metricsRef.current) {
+      landingRef.current = { maxY: metricsRef.current.maxY, until: performance.now() + HISTORY_LANDING_MS };
+    }
+    wasLoadingOlderRef.current = isLoadingOlder;
     paginationGateRef.current.syncGuards({ hasMore: hasOlderEvents, isLoading: isLoadingOlder });
     newerPaginationGateRef.current.syncGuards({ hasMore: hasNewerEvents, isLoading: isLoadingNewer });
     if (jumpToLatestPendingRef.current && hasNewerEvents && !isLoadingOlder && !isLoadingNewer) {

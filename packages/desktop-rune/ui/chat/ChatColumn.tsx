@@ -305,7 +305,10 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   useEffect(() => {
     globalThis.stella.views?.offerMessages?.(liveMessages, conversationId);
   }, [liveMessages, conversationId]);
-  const messages = useDeferredChatMessages(liveMessages, isUserScrolling, conversationId);
+  // A wheel's scroll keeps the rows it has until it rests. A phone's doesn't wait: its list holds
+  // what it shows where it is under a finger and through a fling (earlier messages land above it),
+  // as packages/mobile's does.
+  const messages = useDeferredChatMessages(liveMessages, isUserScrolling && !onPhone(), conversationId);
   const assistantReplyPeek = useAssistantReplyPeek({ messages, isFollowingLatest, isNearBottom });
 
   useReadAloud(messages);

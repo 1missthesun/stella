@@ -10,7 +10,9 @@
 //   STELLA_REPLAY_SPEED   time compression for the rest (default 20)
 //   STELLA_REPLAY_MAX_GAP longest pause between two records, ms after compression (default 1500)
 //   STELLA_REPLAY_AGENTS  running background agents the chat reports (default 4)
-// `globalThis.__stellaReplay` = { pause(), resume(), burst(n), state() } for the debug driver.
+//   STELLA_REPLAY_BACKFILL_MS how long a request for older records takes to answer (default 60)
+//   STELLA_REPLAY_WINDOW  how many of the newest records a fresh open gets (default 100, the hub's)
+// `globalThis.__stellaReplay` = { pause(), resume(), burst(n), state(), events() } for the debug driver.
 
 type Rec = { seq: number; kind: string; createdAtMs?: number; turnId?: string; role?: string; payload?: any };
 type File = { epoch: number; title: string; records: Rec[] };
@@ -32,6 +34,11 @@ export function installReplay() {
   const speed = Math.max(0.1, num(env.STELLA_REPLAY_SPEED, 20));
   const maxGap = num(env.STELLA_REPLAY_MAX_GAP, 1500);
   const agentCount = num(env.STELLA_REPLAY_AGENTS, 4);
+  const backfillMs = Math.max(0, num(env.STELLA_REPLAY_BACKFILL_MS, 60));
+  const initialWindow = Math.max(1, num(env.STELLA_REPLAY_WINDOW, INITIAL_WINDOW));
+  // What the socket was asked and answered, with times, for measuring how the chat pages
+  // (`__stellaReplay.events()`).
+  const events: object[] = [];
   let next = Math.max(1, Math.min(records.length, Math.round(num(env.STELLA_REPLAY_START, records.length / 2))));
   let paused = env.STELLA_REPLAY_PAUSED === "1";
   let sent = 0;
@@ -110,7 +117,7 @@ export function installReplay() {
       const epoch = u.searchParams.get("epoch");
       const sameEpoch = epoch === null || Number(epoch) === file.epoch;
       const resume = sameEpoch && since >= floor - 1 && head() - since <= 300;
-      const from = resume ? since + 1 : Math.max(floor, head() - INITIAL_WINDOW + 1);
+      const from = resume ? since + 1 : Math.max(floor, head() - initialWindow + 1);
       const opening = bySeq(from, head());
       const id = decodeURIComponent(u.pathname.split("/")[2] ?? "");
       this._deliver(JSON.stringify({
@@ -129,6 +136,7 @@ export function installReplay() {
         agents: agents(),
       }));
       for (const r of opening) this._deliver(JSON.stringify({ type: "record", ...r }));
+      events.push({ t: Date.now(), ev: "open", n: opening.length });
       console.info(`[replay] socket open: since=${since} head=${head()} opening=${opening.length} left=${records.length - next} speed=${speed}`);
       schedule();
     }
@@ -147,7 +155,11 @@ export function installReplay() {
         const all = bySeq(m.fromSeq, m.toSeq);
         const chunk = all.slice(0, BACKFILL_CHUNK);
         const reply = { type: "backfill", requestId: m.requestId, fromSeq: m.fromSeq, toSeq: m.toSeq, complete: chunk.length === all.length, records: chunk };
-        setTimeout(() => this._deliver(JSON.stringify(reply)), 60);
+        events.push({ t: Date.now(), ev: "req", from: m.fromSeq, to: m.toSeq });
+        setTimeout(() => {
+          events.push({ t: Date.now(), ev: "reply", n: chunk.length });
+          this._deliver(JSON.stringify(reply));
+        }, backfillMs);
       }
     }
     close(code = 1000, reason = "") {
@@ -179,6 +191,8 @@ export function installReplay() {
       }
     },
     state: () => ({ next, sent, total: records.length, paused, sockets: live.size, head: head() }),
+    /** Each open, request for older records and its answer so far, then forgotten. */
+    events: () => events.splice(0),
   };
   console.info(`[replay] ${records.length} records, starting at ${next} (seq ${head()}), speed ${speed}`);
 }

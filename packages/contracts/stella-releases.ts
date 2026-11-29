@@ -74,6 +74,7 @@ export const stellaReleases: readonly StellaRelease[] = [
       "On Windows, computer use and screen readers see what's in Stella's window right away.",
       "A table with a label column no longer breaks the view it's in.",
       "Sending from stella.sh no longer ends in \"Not sent\" when the chosen model only runs on a computer.",
+      "A task that has finished no longer shows as Waiting after it checks in again later.",
     ],
   },
   {

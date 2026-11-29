@@ -675,10 +675,21 @@ export const piChatsFor = (
           if (!runner) return;
           // The task had already finished, and this attempt adds nothing (no report, no wait). A backend from
           // before this refuses `finished`, so the end is retried until it is live rather than filed as a report.
+          // Stale waits are settled as a chat opens, which can be before this device's cloud sign-in is ready:
+          // the owner is looked up again (backing off) until it is, and the queued end then retries on its own.
+          let ownerGeneration: string | undefined;
+          for (let tries = 0; ownerGeneration === undefined; tries += 1) {
+            try {
+              ownerGeneration = await runner.cloudJournal.ownerGeneration();
+            } catch (error) {
+              if (tries >= 12) throw error;
+              await new Promise((resolve) => setTimeout(resolve, Math.min(2_000 * 2 ** tries, 60_000)));
+            }
+          }
           await runner.computerAgents.complete({
             agentId: agent.threadId,
             attemptGeneration: agent.attempt,
-            ownerGeneration: await runner.cloudJournal.ownerGeneration(),
+            ownerGeneration,
             status: "completed",
             finished: true,
           });

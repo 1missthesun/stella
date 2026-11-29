@@ -3,13 +3,17 @@ import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import { gitRaw } from "@stella/node-shared/app-source/git.js";
+import { appHydrationInProgress } from "@stella/node-shared/integrations/app-hydration.js";
 
 const RELEASE_LABEL = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 const UPSTREAM_REF = "refs/remotes/stella-upstream/main";
 const LAUNCHER_LOG_TAIL_BYTES = 1024 * 1024;
 
 const publishedSource = async (appDir: string | null | undefined): Promise<string | null> => {
-  if (!appDir) return null;
+  // A first install has no git until the launcher has set the folder up behind
+  // the app bundle, and git waits for that (minutes on Windows): leave the
+  // source out meanwhile rather than hold back the counts that need this label.
+  if (!appDir || appHydrationInProgress()) return null;
   const result = await gitRaw(appDir, ["merge-base", "HEAD", UPSTREAM_REF], {
     background: true,
     timeoutMs: 10_000,

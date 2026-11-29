@@ -73,6 +73,23 @@ const SEND_TIMEOUT_MS = 10_000;
 const localDay = (date = new Date()): string =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
+/**
+ * A launcher test install counts in the development dataset, by the launchers'
+ * own rule for what is a test (they turn updates off for it too): a test root
+ * (STELLA_LAUNCHER_ROOT, which the launchers hand on as
+ * STELLA_LAUNCHER_USER_DATA_DIR) or an unpublished launcher build (version 0).
+ * Agents' first-install runs on real launchers otherwise show up as new
+ * production installs that never reply.
+ */
+const countsEnvironment = (
+  environment: AnonymousCountsOptions["environment"],
+): AnonymousCountsOptions["environment"] => {
+  if (environment !== "production") return environment;
+  const testRoot = Boolean(process.env.STELLA_LAUNCHER_USER_DATA_DIR?.trim());
+  const unpublishedLauncher = process.env.STELLA_LAUNCHER_VERSION?.trim() === "0";
+  return testRoot || unpublishedLauncher ? "development" : environment;
+};
+
 const platform = (): AnonymousCountPlatform | null =>
   (ANONYMOUS_COUNT_PLATFORMS as readonly string[]).includes(process.platform)
     ? (process.platform as AnonymousCountPlatform)
@@ -98,8 +115,10 @@ export class AnonymousCounts {
   private chain: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | null = null;
   private sending = false;
+  private readonly environment: AnonymousCountsOptions["environment"];
 
   constructor(private readonly options: AnonymousCountsOptions) {
+    this.environment = countsEnvironment(options.environment);
     this.statePath = path.join(
       options.stellaDataDirPath,
       "telemetry",
@@ -265,7 +284,7 @@ export class AnonymousCounts {
         release ??= await releaseLabel(this.options.getStellaAppDir?.());
         const batch: AnonymousCountsBatch = {
           schemaVersion: ANONYMOUS_COUNTS_SCHEMA_VERSION,
-          environment: this.options.environment,
+          environment: this.environment,
           installId: state.installId,
           release,
           platform: currentPlatform,
@@ -288,7 +307,7 @@ export class AnonymousCounts {
   private async send(batch: AnonymousCountsBatch): Promise<"sent" | "drop" | "retry"> {
     const endpoint =
       process.env.STELLA_ANONYMOUS_COUNTS_ENDPOINT?.trim() ||
-      ANONYMOUS_COUNTS_ENDPOINTS[this.options.environment];
+      ANONYMOUS_COUNTS_ENDPOINTS[this.environment];
     try {
       const response = await fetch(endpoint, {
         method: "POST",

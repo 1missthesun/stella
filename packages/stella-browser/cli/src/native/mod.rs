@@ -13,6 +13,7 @@ pub mod cookies;
 pub mod daemon;
 #[allow(dead_code)]
 pub mod dialogs;
+pub mod downloads;
 pub mod diff;
 #[allow(dead_code)]
 pub mod element;

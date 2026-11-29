@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 
 use super::cdp::client::CdpClient;
 use super::cdp::types::CdpEvent;
+use super::downloads::{self, Downloads};
 use super::network::DomainFilter;
 
 pub const MAX_TRACKED_REQUESTS: usize = 256;
@@ -59,6 +60,8 @@ pub struct RequestRules {
     pub routes: Vec<RouteEntry>,
     pub rewrites: Vec<RequestRewriteEntry>,
     pub domain_filter: Option<DomainFilter>,
+    /// Sessions whose document responses pause so downloads can be saved.
+    pub downloads: HashSet<String>,
 }
 
 impl RequestRules {
@@ -77,6 +80,9 @@ impl RequestRules {
             .collect();
         if self.domain_filter.is_some() && !patterns.iter().any(|p| p["urlPattern"] == "*") {
             patterns.push(json!({ "urlPattern": "*" }));
+        }
+        if self.downloads.contains(session_id) {
+            patterns.push(downloads::document_response_pattern());
         }
         patterns
     }
@@ -232,6 +238,7 @@ impl LogState {
     }
 
     fn forget(&mut self, session: &str) {
+        self.rules.downloads.remove(session);
         self.roots.remove(session);
         if self.pages.remove(session) {
             self.tracked.retain(|entry| entry.session_id != session);
@@ -280,6 +287,7 @@ impl LogState {
 struct Shared {
     state: SyncMutex<LogState>,
     changed: Notify,
+    downloads: Option<Downloads>,
 }
 
 #[derive(Clone)]
@@ -290,14 +298,20 @@ pub struct NetworkLog {
 }
 
 impl NetworkLog {
+    /// `auto_attach` is the extension pipe, the one place downloads are
+    /// saved by the service (a launched Chrome takes a download folder).
     pub fn new(
         client: Arc<CdpClient>,
         domain_filter: Option<DomainFilter>,
         auto_attach: bool,
     ) -> Self {
+        let downloads = auto_attach.then(|| Downloads::new(client.clone()));
         let log = Self {
             client,
-            shared: Arc::default(),
+            shared: Arc::new(Shared {
+                downloads,
+                ..Shared::default()
+            }),
             auto_attach,
         };
         log.shared.state.lock().unwrap().rules.domain_filter = domain_filter;
@@ -329,6 +343,57 @@ impl NetworkLog {
         let mut state = self.shared.state.lock().unwrap();
         state.pages.clear();
         state.roots.clear();
+        state.rules.downloads.clear();
+        if let Some(downloads) = self.shared.downloads.as_ref() {
+            downloads.forget_all();
+        }
+    }
+
+    pub fn set_download_dir(&self, dir: Option<&str>) {
+        if let Some(downloads) = self.shared.downloads.as_ref() {
+            downloads.set_dir(dir);
+        }
+    }
+
+    /// Saves this page's downloads to the owner's folder: document responses
+    /// pause at headers, and the page hook takes `<a download>` files.
+    pub async fn capture_downloads(&self, session_id: &str) {
+        let Some(downloads) = self.shared.downloads.as_ref().filter(|d| d.enabled()) else {
+            return;
+        };
+        let patterns = {
+            let mut state = self.shared.state.lock().unwrap();
+            if !state.rules.downloads.insert(session_id.to_string()) {
+                return;
+            }
+            state.rules.patterns(session_id)
+        };
+        let fetch = self.client.send_command(
+            "Fetch.enable",
+            Some(json!({ "patterns": patterns })),
+            Some(session_id),
+        );
+        let hook = downloads.install(session_id);
+        let (fetched, ()) = tokio::time::timeout(CAPTURE_WAIT, async { tokio::join!(fetch, hook) })
+            .await
+            .unwrap_or((Err(String::new()), ()));
+        if fetched.is_err() {
+            self.shared
+                .state
+                .lock()
+                .unwrap()
+                .rules
+                .downloads
+                .remove(session_id);
+        }
+    }
+
+    /// Lets go of the page hooks before the pipe detaches its tabs.
+    pub async fn release_downloads(&self) {
+        if let Some(downloads) = self.shared.downloads.as_ref() {
+            downloads.release().await;
+        }
+        self.shared.state.lock().unwrap().rules.downloads.clear();
     }
 
     pub async fn track(&self, session_id: &str) -> Result<(), String> {
@@ -583,6 +648,16 @@ async fn watch(
             return;
         };
         match event.method.as_str() {
+            "Fetch.requestPaused" if downloads::is_response_stage(&event.params) => {
+                match shared.downloads.clone() {
+                    Some(downloads) => {
+                        tokio::spawn(async move { downloads.answer_response(event).await });
+                    }
+                    None => {
+                        tokio::spawn(continue_paused_response(client, event));
+                    }
+                }
+            }
             "Fetch.requestPaused" => {
                 let rules = shared.state.lock().unwrap().rules.clone();
                 tokio::spawn(answer_paused(client, rules, event));
@@ -593,6 +668,9 @@ async fn watch(
             "Target.detachedFromTarget" => {
                 if let Some(session) = text(&event.params, "sessionId") {
                     shared.state.lock().unwrap().forget(session);
+                    if let Some(downloads) = shared.downloads.as_ref() {
+                        downloads.forget(session);
+                    }
                 }
             }
             method if method.starts_with("Network.") => {
@@ -625,6 +703,11 @@ fn follow_target(
         _ => None,
     };
     let attached = text(&event.params, "sessionId").map(str::to_string);
+    let is_frame = event
+        .params
+        .pointer("/targetInfo/type")
+        .and_then(Value::as_str)
+        == Some("iframe");
     if !shared.state.lock().unwrap().active() {
         return;
     }
@@ -637,14 +720,31 @@ fn follow_target(
             },
             (None, None) => return,
         };
-        let buffers = {
+        let (buffers, frame_patterns) = {
             let mut state = shared.state.lock().unwrap();
             let root = state.root_of(&parent);
+            let downloads = is_frame && state.rules.downloads.contains(&root);
             if state.roots.insert(session.clone(), root).is_some() {
                 return;
             }
-            state.buffers()
+            if downloads {
+                state.rules.downloads.insert(session.clone());
+            }
+            (
+                state.buffers(),
+                downloads.then(|| state.rules.patterns(&session)),
+            )
         };
+        if let (Some(patterns), Some(downloads)) = (frame_patterns, shared.downloads.clone()) {
+            let _ = client
+                .send_command(
+                    "Fetch.enable",
+                    Some(json!({ "patterns": patterns })),
+                    Some(&session),
+                )
+                .await;
+            downloads.install(&session).await;
+        }
         let _ = client
             .send_command("Network.enable", Some(buffers), Some(&session))
             .await;
@@ -987,6 +1087,19 @@ async fn read_bodies(
     state.reading = state.reading.saturating_sub(1);
     drop(state);
     shared.changed.notify_waiters();
+}
+
+async fn continue_paused_response(client: Arc<CdpClient>, event: CdpEvent) {
+    let Some(session_id) = event.session_id else {
+        return;
+    };
+    let _ = client
+        .send_command(
+            "Fetch.continueRequest",
+            Some(json!({ "requestId": text(&event.params, "requestId").unwrap_or("") })),
+            Some(&session_id),
+        )
+        .await;
 }
 
 async fn answer_paused(client: Arc<CdpClient>, rules: RequestRules, event: CdpEvent) {

@@ -180,6 +180,12 @@ export type BrowserSessionOptions = Readonly<{
   ownerLeaseIssuedAt?: number;
   turnId?: string;
   taskTabs?: TaskTabs;
+  /**
+   * Absolute folder (with its `.downloads.jsonl` ledger) where the service
+   * saves files this owner downloads in the user's own browser, without
+   * Chrome's "Save as" prompt. Stella's browser saves to the same folder.
+   */
+  downloadDir?: string;
 }>;
 
 export type BrowserSessionFactory = (
@@ -372,6 +378,7 @@ const RESERVED_PARAM_KEYS = new Set([
   "turnId",
   "ownerLeaseId",
   "ownerLeaseIssuedAt",
+  "downloadDir",
 ]);
 const IMAGE_RESPONSE_ACTIONS = new Set<string>(["screenshot", "chain"]);
 const IMAGE_RESPONSE_MAX_BYTES = 64 * 1024 * 1024;
@@ -1131,6 +1138,7 @@ export class BrowserSession implements BrowserSessionClient {
   private readonly configuredOwnerLeaseId?: string;
   private readonly configuredOwnerLeaseIssuedAt?: number;
   private readonly configuredTurnId?: string;
+  private readonly downloadDir?: string;
   private configuredLeaseConsumed = false;
   private activeTurn?: Readonly<{
     turnId: string;
@@ -1216,6 +1224,16 @@ export class BrowserSession implements BrowserSessionClient {
       options.turnId === undefined
         ? undefined
         : requireNonEmptyString(options.turnId, "turnId");
+    if (options.downloadDir !== undefined) {
+      const downloadDir = requireNonEmptyString(
+        options.downloadDir,
+        "downloadDir",
+      );
+      if (!path.isAbsolute(downloadDir)) {
+        throw new TypeError("downloadDir must be an absolute path.");
+      }
+      this.downloadDir = downloadDir;
+    }
     this.signal?.addEventListener("abort", this.onSessionAbort, { once: true });
   }
 
@@ -1486,6 +1504,9 @@ export class BrowserSession implements BrowserSessionClient {
         ownerLeaseId: turn.ownerLeaseId,
         ownerLeaseIssuedAt: turn.ownerLeaseIssuedAt,
         ...(backend === "external" ? { browserBackend: "extension" } : {}),
+        ...(backend === "external" && this.downloadDir
+          ? { downloadDir: this.downloadDir }
+          : {}),
       },
       requestId,
       signal,
@@ -1983,6 +2004,9 @@ export class BrowserSession implements BrowserSessionClient {
       ownerLeaseId: turn.ownerLeaseId,
       ownerLeaseIssuedAt: turn.ownerLeaseIssuedAt,
       ...(backend === "external" ? { browserBackend: "extension" } : {}),
+      ...(backend === "external" && this.downloadDir
+        ? { downloadDir: this.downloadDir }
+        : {}),
     };
     const startedAt = performance.now();
     const deadline = startedAt + timeoutMs;

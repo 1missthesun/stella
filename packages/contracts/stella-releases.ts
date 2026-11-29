@@ -57,6 +57,20 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-29",
+    title: "Smoother live views",
+    summary: "Animated views and drawings use far less of your computer, and a failed update leaves Stella exactly as it was.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Animated views and drawings, even ones with long lists, use a small fraction of the CPU they did.",
+      "If an update can't finish, Stella puts everything back the way it was and keeps your own changes.",
+    ],
+    more: [
+      "Screen readers name the buttons around the message box, in every language.",
+      "An update started from a notification that fails explains why, the same way the Updates page does.",
+    ],
+  },
+  {
+    date: "2026-11-29",
     title: "Faster first start, steadier sign-in",
     summary: "A new install of Stella opens in seconds, sign-in no longer fails now and then, and animated views run smoother on Linux.",
     tags: ["Polish", "Fixes"],

@@ -29,6 +29,26 @@ const FILE_FRAME = /([^\s(]+\?swapfile):(\d+):\d+/;
 const fileLines = new Map<string, (line: number) => number | undefined>();
 /** Host files the UI reaches a registration through (DOM stand-ins, its electronAPI and renderer IPC, this file); the frame past them decides. */
 const TRANSPARENT_FRAME = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|renderer-api)\.|electron[/\\]ipc\.)|[/\\]contracts[/\\]desktop[/\\]electron-api\.|\(native|at native|\[native code\]/;
+const NATIVE_FRAME = /\(native|at native|\[native code\]/;
+const BUNDLE_POS = /:(\d+):(\d+)\)?$/;
+type HostBundleTransparent = { file: string; transparent: Record<string, Array<[number, number]>> };
+function isTransparentFrame(line: string): boolean {
+  if (NATIVE_FRAME.test(line)) return true;
+  const bundle = (globalThis as { __stellaHostBundle?: HostBundleTransparent }).__stellaHostBundle;
+  if (bundle && line.includes(bundle.file)) {
+    const pos = BUNDLE_POS.exec(line);
+    if (!pos) return false;
+    const ranges = bundle.transparent[pos[1]!];
+    if (!ranges) return false;
+    const col = Number(pos[2]);
+    for (let i = 0; i < ranges.length; i++) {
+      const r = ranges[i]!;
+      if (col >= r[0] && col <= r[1]) return true;
+    }
+    return false;
+  }
+  return TRANSPARENT_FRAME.test(line);
+}
 const holder: { stack?: string } = {};
 /**
  * A replaced generation's timeouts due within this run right after it is retired instead of
@@ -63,7 +83,7 @@ function callerGeneration(fn: Function): Generation | null {
       const id = fileLines.get(inFile[1]!)?.(Number(inFile[2]));
       return id === undefined ? null : generations.get(id) ?? null;
     }
-    if (!TRANSPARENT_FRAME.test(line)) return null;
+    if (!isTransparentFrame(line)) return null;
     start = end;
   }
   return null;

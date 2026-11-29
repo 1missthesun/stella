@@ -2,7 +2,7 @@
 // and imports into plain calls without moving lines, so a program line maps to a source line by
 // a fixed offset. It is pure JavaScript, so every device compiles its own copy in a millisecond or
 // two (Bun on the desktop, Hermes on phones, a browser on the web): no build step or artifact.
-import { transform } from "sucrase";
+import { loadSucraseTransform } from "./sucrase-loader";
 import { VIEW_RUNTIME } from "./runtime.gen";
 import { VIEW_LIMITS, VIEW_MODULE_EXPORTS } from "./protocol";
 
@@ -63,7 +63,7 @@ export function compileView(source: string, fileName = "view.tsx"): { ok: true; 
   if (hit) return { ok: true, view: hit };
   let code: string;
   try {
-    code = transform(source, transformOptions(fileName)).code;
+    code = loadSucraseTransform()(source, transformOptions(fileName)).code;
   } catch (caught) {
     const error = caught as { message?: string; loc?: { line: number; column: number } };
     const message = (error.message ?? String(caught)).replace(/\s*\(\d+:\d+\)$/u, "");
@@ -194,7 +194,7 @@ function mapOf(view: CompiledView) {
   let map = maps.get(view);
   if (map === undefined) {
     try {
-      const result = transform(view.source, { ...transformOptions(view.fileName), sourceMapOptions: { compiledFilename: "view.js" } });
+      const result = loadSucraseTransform()(view.source, { ...transformOptions(view.fileName), sourceMapOptions: { compiledFilename: "view.js" } });
       map = { code: result.code, lines: decodeLines(result.sourceMap?.mappings ?? "") };
     } catch {
       map = null;

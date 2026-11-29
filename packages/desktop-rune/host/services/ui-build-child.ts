@@ -26,6 +26,7 @@ const bundle = (spec: UiCacheSpec, extra: Record<string, unknown>) => Bun.build(
   external: spec.external,
   target: "bun",
   format: "cjs",
+  minify: { whitespace: true, syntax: true, identifiers: false },
   tsconfig: spec.tsconfig,
   plugins: [bundlePlugin],
   jsx: { development: uiBuildMode() === "development" },

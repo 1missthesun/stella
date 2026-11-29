@@ -1,0 +1,54 @@
+// Tracks which `<list>` row indices are currently inside the chat scroll viewport (from Rune's
+// `onVisibleRows`). Only rows that opt in via `useChatRowVisible()` (e.g. live animated Stella
+// View cards) subscribe, so scrolling never re-renders ordinary message rows.
+import { createContext, useContext, useSyncExternalStore } from "react";
+
+export type RowVisibilityStore = {
+  update(first: number, last: number): void;
+  subscribe(listener: () => void): () => void;
+  isVisible(index: number): boolean;
+};
+
+const OVERSCAN_ROWS = 1;
+
+export function createRowVisibilityStore(): RowVisibilityStore {
+  let ready = false;
+  let first = 0;
+  let last = 0;
+  const listeners = new Set<() => void>();
+  return {
+    update(nextFirst: number, nextLast: number) {
+      if (ready && nextFirst === first && nextLast === last) return;
+      ready = true;
+      first = nextFirst;
+      last = nextLast;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    isVisible(index: number) {
+      if (!ready) return true;
+      return index >= first - OVERSCAN_ROWS && index <= last + OVERSCAN_ROWS;
+    },
+  };
+}
+
+export const ChatRowVisibilityContext = createContext<RowVisibilityStore | null>(null);
+export const ChatRowIndexContext = createContext<number | null>(null);
+
+const NOOP_SUBSCRIBE = () => () => {};
+const ALWAYS_TRUE = () => true;
+
+/** Whether the enclosing chat timeline row is inside (or within 1 row of) the scroll viewport. */
+export function useChatRowVisible(): boolean {
+  const store = useContext(ChatRowVisibilityContext);
+  const index = useContext(ChatRowIndexContext);
+  return useSyncExternalStore(
+    store && index !== null ? store.subscribe : NOOP_SUBSCRIBE,
+    store && index !== null ? () => store.isVisible(index) : ALWAYS_TRUE,
+  );
+}

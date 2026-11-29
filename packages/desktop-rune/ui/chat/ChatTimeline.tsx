@@ -24,6 +24,7 @@ import { UserAskRecordCard } from "./UserAskRecordCard";
 import { panelSurface } from "./surfaces";
 import { isViewFile } from "../views/ViewTabContent";
 import { viewLiveKey } from "@stella/views/paths";
+import { ChatRowIndexContext, ChatRowVisibilityContext, createRowVisibilityStore } from "./row-visibility";
 
 type LegendSummedPadding = "padding" | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft";
 
@@ -180,6 +181,7 @@ function WorkingIndicatorRow({ indicator, onVacated }: { indicator: InlineWorkin
 
 type TimelineRowProps = {
   item: TimelineListItem;
+  index: number;
   conversationId: string | null | undefined;
   latestMedia: boolean;
   liveViews: string;
@@ -199,8 +201,8 @@ const sameItem = (a: TimelineListItem, b: TimelineListItem) => {
 /** One timeline entry. The list rebuilds its items whenever any row changes (every streamed
  *  chunk), so each entry compares its own row and renders only when that row changed. */
 const TimelineRow = memo(
-  function TimelineRow({ item, conversationId, latestMedia, liveViews, flash, indicator, onVacated }: TimelineRowProps) {
-    return (
+  function TimelineRow({ item, index, conversationId, latestMedia, liveViews, flash, indicator, onVacated }: TimelineRowProps) {
+    const body = (
       <col id={`chat-row:${item.id}`} w="full" arrivesWhole={item.type === "message"}>
         {item.type === "ask-record" ? (
           <UserAskRecordCard record={item.record} />
@@ -222,11 +224,13 @@ const TimelineRow = memo(
         {item.gapAfter > 0 ? <box h={item.gapAfter} /> : null}
       </col>
     );
+    return liveViews ? <ChatRowIndexContext.Provider value={index}>{body}</ChatRowIndexContext.Provider> : body;
   },
   (a, b) =>
     a.conversationId === b.conversationId &&
     a.latestMedia === b.latestMedia &&
     a.liveViews === b.liveViews &&
+    (!a.liveViews || a.index === b.index) &&
     a.flash === b.flash &&
     a.indicator === b.indicator &&
     a.onVacated === b.onVacated &&
@@ -421,6 +425,14 @@ export const ChatTimeline = memo(function ChatTimeline({
   const maxW = contentMaxWidth(contentContainerStyle);
   const scrollId = list?.scrollId;
 
+  const rowVisibility = useMemo(() => createRowVisibilityStore(), []);
+  const onVisibleRows = useCallback(
+    (r: { first: number; last: number; end: number }) => {
+      if (r.end > r.first) rowVisibility.update(r.first, r.last);
+    },
+    [rowVisibility],
+  );
+
   const tail = extraTail ? (
     <col w="full" gap={6} mt={!tailPulledUp && tailFilled ? EXTRA_TAIL_GAP : 0} onSize={(r) => setTailFilled(r.h > 0)}>
       {extraTail}
@@ -497,26 +509,29 @@ export const ChatTimeline = memo(function ChatTimeline({
 
   const timeline = (
     <ReplyHandoffContext.Provider value={replyHandoffController}>
-      {viewport(
-        <>
-          {(isLoadingOlder && hasOlderEvents) || olderPending ? <HistoryStatus /> : null}
-          <list w="full" estimate={estimatedItemSize} growth={MESSAGE_GROWTH}>
-            {listItems.map((item) => (
-              <TimelineRow
-                key={item.id}
-                item={item}
-                conversationId={conversationId}
-                latestMedia={item.type === "message" && item.row.id === latestMediaRowId}
-                liveViews={item.type === "message" ? (liveViewsByRow.get(item.row.id) ?? "") : ""}
-                flash={flashItemId === item.id}
-                indicator={item.type === "working-indicator" ? indicator : undefined}
-                onVacated={setIndicatorVacated}
-              />
-            ))}
-          </list>
-          {tail}
-        </>,
-      )}
+      <ChatRowVisibilityContext.Provider value={rowVisibility}>
+        {viewport(
+          <>
+            {(isLoadingOlder && hasOlderEvents) || olderPending ? <HistoryStatus /> : null}
+            <list w="full" estimate={estimatedItemSize} growth={MESSAGE_GROWTH} onVisibleRows={onVisibleRows}>
+              {listItems.map((item, index) => (
+                <TimelineRow
+                  key={item.id}
+                  item={item}
+                  index={index}
+                  conversationId={conversationId}
+                  latestMedia={item.type === "message" && item.row.id === latestMediaRowId}
+                  liveViews={item.type === "message" ? (liveViewsByRow.get(item.row.id) ?? "") : ""}
+                  flash={flashItemId === item.id}
+                  indicator={item.type === "working-indicator" ? indicator : undefined}
+                  onVacated={setIndicatorVacated}
+                />
+              ))}
+            </list>
+            {tail}
+          </>,
+        )}
+      </ChatRowVisibilityContext.Provider>
     </ReplyHandoffContext.Provider>
   );
   return variant ? <ChatVariantContext.Provider value={variant}>{timeline}</ChatVariantContext.Provider> : timeline;

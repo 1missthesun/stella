@@ -76,41 +76,21 @@ export type UiHost = {
 
 const FRAME_INTERVAL_MS = 1000 / 60;
 
-let previewWorker: Worker | null = null;
-let previewSeq = 0;
-let previewIdle: ReturnType<typeof setTimeout> | undefined;
-const previewWaiters = new Map<number, (preview: ImagePreview | null) => void>();
-/** How long the preview worker outlives its last preview. Photon's WASM memory only grows, so a
- * worker kept for the app's life would hold its largest decode (hundreds of MB for a big photo). */
-const PREVIEW_IDLE_MS = 30_000;
-
-function releasePreviewWorkerWhenIdle() {
-  clearTimeout(previewIdle);
-  if (previewWaiters.size > 0) return;
-  previewIdle = setTimeout(() => {
-    if (previewWaiters.size > 0 || !previewWorker) return;
-    previewWorker.terminate();
-    previewWorker = null;
-  }, PREVIEW_IDLE_MS);
-  (previewIdle as { unref?(): void }).unref?.();
-}
-
-function imagePreview(file: string, maxEdge: number): Promise<ImagePreview | null> {
-  clearTimeout(previewIdle);
-  if (!previewWorker) {
-    previewWorker = new Worker(path.join(import.meta.dir, "image-preview-worker.ts"));
-    previewWorker.onmessage = (e: MessageEvent<{ id: number; preview: ImagePreview | null }>) => {
-      previewWaiters.get(e.data.id)?.(e.data.preview);
-      previewWaiters.delete(e.data.id);
-      releasePreviewWorkerWhenIdle();
-    };
-    (previewWorker as Worker & { unref(): void }).unref();
+/** Decodes and scales an image off the JS thread using Bun's native Rust `Bun.Image` (no WASM worker or heap retention). */
+async function imagePreview(file: string, maxEdge: number): Promise<ImagePreview | null> {
+  try {
+    const bytes = await Bun.file(file).bytes();
+    const img = new Bun.Image(bytes);
+    const { width, height } = await img.metadata();
+    if (!(width > 0 && height > 0)) return null;
+    const scale = Math.min(1, maxEdge / Math.max(width, height, 1));
+    const preview = scale < 1 ? img.resize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))) : img;
+    const opaque = /\.jpe?g$/i.test(file);
+    const dataUrl = await (opaque ? preview.jpeg({ quality: 80 }) : preview.webp()).dataurl();
+    return { dataUrl, width, height };
+  } catch {
+    return null;
   }
-  const id = ++previewSeq;
-  return new Promise((resolve) => {
-    previewWaiters.set(id, resolve);
-    previewWorker!.postMessage({ id, file, maxEdge });
-  });
 }
 
 const STANDARD_SCHEMES = new Set(["http", "https", "file", "data", "blob", "about", "javascript", "ws", "wss"]);

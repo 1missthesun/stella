@@ -16,6 +16,7 @@ import { ViewShareBar, ViewShareButton } from "../shell/display/canvas-tab/Canva
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
 import { ViewRoot } from "./ViewRenderer";
 import { useViewFront } from "./view-front";
+import { useChatRowVisible } from "../chat/row-visibility";
 
 const PROBLEM = look(fontSize.sm, 400, { lh: 1.5, em: 0, family: font.mono });
 const CARD_TITLE = look(fontSize.sm, 500);
@@ -48,9 +49,10 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
   const target = preview ? viewPreviewKey(filePath, preview.id) : filePath;
 
   // A surface out of sight (a tab behind another, a hidden section, a chat card under the expanded
-  // viewer) tells the host, so the view's animation frames wait until it is back on screen.
-  // While an older version is previewed, it is on screen instead of the live run.
-  const shown = useRetainedSurfaceActive() && !useSurfaceCovered();
+  // viewer, or a chat card scrolled out of the timeline viewport) tells the host, so the view's
+  // animation frames wait until it is back on screen.
+  const inViewport = useChatRowVisible();
+  const shown = useRetainedSurfaceActive() && !useSurfaceCovered() && (!card || inViewport);
   const liveShown = shown && !preview;
   const shownRef = useRef({ live: liveShown, preview: shown });
   shownRef.current = { live: liveShown, preview: shown };

@@ -22,6 +22,16 @@ function ellipsePoints(m: M, cx: number, cy: number, rx: number, ry: number): st
     const b = Math.abs(ry * m[3]);
     return `M${r1(x - a)} ${r1(y)}a${r1(a)} ${r1(b)} 0 1 0 ${r1(2 * a)} 0a${r1(a)} ${r1(b)} 0 1 0 ${r1(-2 * a)} 0Z`;
   }
+  // A circle under any orthogonal rotation + uniform scale stays an exact circle (2 arcs vs 40 trig segments).
+  if (rx === ry && Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-6) {
+    const sx = Math.hypot(m[0], m[1]);
+    const sy = Math.hypot(m[2], m[3]);
+    if (Math.abs(sx - sy) < 1e-6) {
+      const [x, y] = apply(m, cx, cy);
+      const r = Math.abs(rx * sx);
+      return `M${r1(x - r)} ${r1(y)}a${r1(r)} ${r1(r)} 0 1 0 ${r1(2 * r)} 0a${r1(r)} ${r1(r)} 0 1 0 ${r1(-2 * r)} 0Z`;
+    }
+  }
   const n = 40;
   let d = "";
   for (let i = 0; i < n; i++) {
@@ -219,7 +229,7 @@ export function ViewCanvas({ p, paint, onPointer }: { p: Record<string, unknown>
       {...(p.fit ? { aspect: w / h } : { h })}
       clip={0}
       {...(fill ? { fill } : {})}
-      {...(p.fit ? { onLayout: (l: { w: number }) => setShown(l.w) } : {})}
+      {...(p.fit ? { onSize: (l: { w: number }) => setShown(l.w) } : {})}
       {...(onPointer
         ? {
             cursor: "crosshair",

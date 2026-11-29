@@ -44,7 +44,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
   const empty = data.length === 0 || series.length === 0 || (type === "pie" && data.every((row) => !(num(row[series[0]!]) > 0)));
   if (empty) {
     return (
-      <col w="full" gap={8} onLayout={(l: { w: number }) => setWidth(Math.max(120, l.w))}>
+      <col w="full" gap={8} onSize={(l: { w: number }) => setWidth(Math.max(120, l.w))}>
         {header}
         <col w="full" h={height}>
           <vector w={width} h={height} viewBox={[width, height]} paths={[{ d: `M0 ${height - 1}H${width}`, stroke: t.c.border, strokeWidth: 1 }]} />
@@ -73,7 +73,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
       return { d: share >= 0.9999 ? `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z` : `M${cx} ${cy}L${x0} ${y0}A${r} ${r} 0 ${large} 1 ${x1} ${y1}Z`, fill: palette[i % palette.length], stroke: t.c.background, strokeWidth: 1.5 };
     });
     return (
-      <col w="full" gap={8} onLayout={(l: { w: number }) => setWidth(Math.max(120, l.w))}>
+      <col w="full" gap={8} onSize={(l: { w: number }) => setWidth(Math.max(120, l.w))}>
         {header}
         <row gap={16} align="center">
           <vector w={cx * 2} h={height} viewBox={[cx * 2, height]} paths={paths} />
@@ -160,7 +160,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
 
   const labelEvery = Math.max(1, Math.ceil((data.length * 44) / plotW));
   return (
-    <col w="full" gap={8} onLayout={(l: { w: number }) => setWidth(Math.max(160, l.w))}>
+    <col w="full" gap={8} onSize={(l: { w: number }) => setWidth(Math.max(160, l.w))}>
       {header}
       <col w="full" h={height}>
         <vector w={width} h={height} viewBox={[width, height]} paths={paths} />

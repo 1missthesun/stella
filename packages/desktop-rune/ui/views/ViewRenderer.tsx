@@ -500,7 +500,7 @@ function ViewSlider({ id, p, t, onChange }: { id: string; p: Record<string, unkn
         focusable={!disabled}
         keys={["ArrowLeft", "ArrowRight"]}
         onKey={(e: { key: string }) => onChange?.(snap(value + (e.key === "ArrowRight" ? step : -step)))}
-        onLayout={(r: { w: number }) => setWidth(r.w)}
+        onSize={(r: { w: number }) => setWidth(r.w)}
         {...(disabled
           ? { opacity: 0.5 }
           : {
@@ -747,12 +747,14 @@ export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = tru
   return (
     <RenderCtx.Provider value={ctx}>
       <ListFront.Provider value={front}>
-        <col id={`${scope}-root`} {...sizing} w="full" scrollY {...(onSize ? { onLayout: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
-          {shown === null ? null : (
-            <ViewDrawBoundary tree={shown}>
-              <ViewNodeView node={shown} path="" />
-            </ViewDrawBoundary>
-          )}
+        <col id={`${scope}-root`} {...sizing} w="full" scrollY>
+          <col w="full" {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
+            {shown === null ? null : (
+              <ViewDrawBoundary tree={shown}>
+                <ViewNodeView node={shown} path="" />
+              </ViewDrawBoundary>
+            )}
+          </col>
         </col>
       </ListFront.Provider>
     </RenderCtx.Provider>

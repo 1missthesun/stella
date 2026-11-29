@@ -165,8 +165,16 @@ const parseSimpleFrontmatter = (
 
 type YamlParse = (source: string) => unknown;
 let parseYaml: YamlParse | undefined;
-const loadYaml = (): YamlParse =>
-  (parseYaml ??= (createRequire(import.meta.url)("yaml") as { parse: YamlParse }).parse);
+const loadYaml = (): YamlParse => {
+  if (parseYaml) return parseYaml;
+  const bunYaml = (globalThis as { Bun?: { YAML?: { parse?: YamlParse } } }).Bun?.YAML?.parse;
+  if (typeof bunYaml === "function") {
+    parseYaml = bunYaml;
+    return parseYaml;
+  }
+  parseYaml = (createRequire(import.meta.url)("yaml") as { parse: YamlParse }).parse;
+  return parseYaml;
+};
 
 const parseFrontmatterText = (frontmatterText: string): Record<string, unknown> => {
   const simple = parseSimpleFrontmatter(frontmatterText);

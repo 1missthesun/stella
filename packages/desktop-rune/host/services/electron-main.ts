@@ -18,6 +18,8 @@ export const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 export type ElectronMainOptions = {
   /** The engine bridge module (host/bridge.ts); absent when the host runs headless. */
   bridge?: Parameters<typeof attachEngine>[0];
+  /** True when running from the prebuilt host bundle (all electron/browser-script imports are already inlined). */
+  bundled?: boolean;
   /** Ends the whole app: the host tells the engine to quit, then exits. */
   exit(code: number): void;
 };
@@ -33,7 +35,7 @@ export async function bootElectronMain(options: ElectronMainOptions): Promise<vo
   applyRuneProcessEnv();
   installFdSockets();
   bootMark("main-env");
-  installElectronPlugin();
+  installElectronPlugin({ bundled: options.bundled });
   bootMark("plugin");
 
   const live = engine();

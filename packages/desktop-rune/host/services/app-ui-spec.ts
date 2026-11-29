@@ -12,6 +12,6 @@ export const appUiSpec = () => {
     entry,
     dir: dirname(entry),
     tsconfig: join(ROOT, "tsconfig.build.json"),
-    external: UI_EXTERNALS,
+    external: [...UI_EXTERNALS, "@stella/views/icons"],
   };
 };

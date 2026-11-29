@@ -39,11 +39,12 @@ const lockPath = path.join(outDir, ".build.lock");
 const LOCK_STALE_MS = 10 * 60_000;
 const KEEP_PREVIOUS = 1;
 
-// Native addons and modules resolved at runtime stay outside the bundle.
+// Native addons and lazy-loaded compilers stay outside the bundle.
 const EXTERNALS = [
   "electron",
   "undici",
   "esbuild",
+  "sucrase",
   "@silvia-odwyer/photon-node",
   "mac-screen-capture-permissions",
   "uiohook-napi",
@@ -161,6 +162,7 @@ const bundle = async (stagingDir) => {
     target: "bun",
     format: "cjs",
     bytecode: true,
+    minify: { whitespace: true, syntax: true, identifiers: false },
     sourcemap: "none",
     external: EXTERNALS,
     banner: APP_ROOT_BANNER,
@@ -174,6 +176,10 @@ const bundle = async (stagingDir) => {
           // runtime reads configuration from process.env, never import.meta.
           build.onLoad({ filter: /effect[/\\]dist[/\\]ConfigProvider\.js$/ }, (args) => ({
             contents: readFileSync(args.path, "utf8").replaceAll("import.meta?.env", "undefined"),
+            loader: "js",
+          }));
+          build.onLoad({ filter: /packages[/\\]views[/\\]src[/\\]sucrase-loader\.ts$/ }, () => ({
+            contents: `let _fn; export const loadSucraseTransform = () => (_fn ??= require("sucrase").transform);`,
             loader: "js",
           }));
           build.onLoad({ filter: SOURCE_FILE }, (args) => {

@@ -61,7 +61,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   let services: RuneServices | null = null;
   if (SERVICES) {
     const { bootRuneServices } = await import("./services/boot");
-    services = await bootRuneServices({ bridge, exit: quit });
+    services = await bootRuneServices({ bridge, bundled: options.bundled, exit: quit });
     bootMark("services-booted");
   } else {
     const { installDom } = await import("./dom");
@@ -82,8 +82,11 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   const store = createStore(app.initialState?.() ?? {});
   const g = globalThis as any;
   // Everything the UI reaches through `stella` is owned by the generation that called it (ui-scope.ts).
+  // Give the UI its own engine facade so host-internal callers (views-host frame clock, electron shim)
+  // keep the raw `engine` without paying stack-trace attribution on every frame.
   const READS = ["get", "useStore", "now", "snapshot", "pressedByKeys", "peers", "computerForConversation", "nearby", "confirming"];
-  g.stella = scopeUiFacing({ store, useStore: makeUseStore(store), command, now, engine, on: onEngineEvent, windowPortal, pressedByKeys }, READS);
+  const uiEngine = bridge.engineApi(bridge.request, bridge.command);
+  g.stella = scopeUiFacing({ store, useStore: makeUseStore(store), command, now, engine: uiEngine, on: onEngineEvent, windowPortal, pressedByKeys }, READS);
   if (services) g.stella.host = scopeUiFacing((await import("./services/ui-host")).createUiHost(), READS);
   g.stella.views = scopeUiFacing((await import("./views/views-host")).createViewsHost(engine, onEngineEvent), ["snapshot", "isViewPath", "logs", "syncState", "history", "previewing"]);
 

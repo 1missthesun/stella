@@ -27,18 +27,32 @@ const u8 = (v: number) => { ensure(1); buf[len++] = v; };
 const u32 = (v: number) => { ensure(4); view.setUint32(len, v, true); len += 4; };
 const f64 = (v: number) => { ensure(8); view.setFloat64(len, v, true); len += 8; };
 function bytes(b: Uint8Array) { ensure(b.length); buf.set(b, len); len += b.length; }
+/** Writes a u32 length-prefixed UTF-8 string directly into `buf` without allocating a Uint8Array. */
+function utf8U32(s: string) {
+  const maxBytes = s.length * 3;
+  ensure(4 + maxBytes);
+  const { written } = enc.encodeInto(s, buf.subarray(len + 4));
+  view.setUint32(len, written, true);
+  len += 4 + written;
+}
+function utf8U8(s: string) {
+  ensure(1 + s.length * 3);
+  const { written } = enc.encodeInto(s, buf.subarray(len + 1));
+  buf[len] = written;
+  len += 1 + written;
+}
 
 /** Bridge counters (`/stats`): frames and ops sent, engine frames sealed (`commits`: React commits and
  *  direct `set` flushes), React commits alone (`renders`), and events read from the engine (`events`). */
 export const stats = { frames: 0, bytes: 0, ops: 0, commits: 0, renders: 0, events: 0 };
 
 export const ops = {
-  create(id: number, type: string) { const t = enc.encode(type); u8(OP.CREATE); u32(id); u8(t.length); bytes(t); stats.ops++; },
-  props(id: number, json: string) { const j = enc.encode(json); u8(OP.PROPS); u32(id); u32(j.length); bytes(j); stats.ops++; },
+  create(id: number, type: string) { u8(OP.CREATE); u32(id); utf8U8(type); stats.ops++; },
+  props(id: number, json: string) { u8(OP.PROPS); u32(id); utf8U32(json); stats.ops++; },
   append(parent: number, child: number) { u8(OP.APPEND); u32(parent); u32(child); stats.ops++; },
   insert(parent: number, child: number, before: number) { u8(OP.INSERT); u32(parent); u32(child); u32(before); stats.ops++; },
   remove(parent: number, child: number) { u8(OP.REMOVE); u32(parent); u32(child); stats.ops++; },
-  cmd(v: unknown) { const j = enc.encode(JSON.stringify(v)); u8(OP.CMD); u32(j.length); bytes(j); stats.ops++; },
+  cmd(v: unknown) { u8(OP.CMD); utf8U32(JSON.stringify(v)); stats.ops++; },
   blob(id: number, data: Uint8Array) { u8(OP.BLOB); u32(id); u32(data.length); bytes(data); stats.ops++; },
   freeBlob(id: number) { u8(OP.FREE_BLOB); u32(id); stats.ops++; },
 };
@@ -252,6 +266,46 @@ export async function listen(extra?: (e: EngineEvent) => void) {
   const inFd = Number(process.env.STELLA_RUNE_BRIDGE_IN_FD ?? 0);
   const stream = inFd === 0 ? Bun.stdin.stream() : Bun.file(inFd).stream();
   const dec = new TextDecoder();
+  const parseChunk = (Bun as { JSONL?: { parseChunk?: (input: Uint8Array) => { values: EngineEvent[]; read: number; error: Error | null } } }).JSONL?.parseChunk;
+  if (typeof parseChunk === "function") {
+    let carry: Uint8Array | null = null;
+    for await (const chunk of stream) {
+      let data: Uint8Array;
+      if (carry && carry.length > 0) {
+        data = new Uint8Array(carry.length + chunk.length);
+        data.set(carry, 0);
+        data.set(chunk, carry.length);
+        carry = null;
+      } else {
+        data = chunk;
+      }
+      const res = parseChunk(data);
+      for (let i = 0; i < res.values.length; i++) {
+        const e = res.values[i]!;
+        stats.events++;
+        dispatch(e);
+        extra?.(e);
+      }
+      if (res.error) {
+        // Recover past a malformed line without losing the rest of the chunk.
+        const rest = dec.decode(data.subarray(res.read));
+        const lines = rest.split("\n");
+        const tail = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line) continue;
+          let e: EngineEvent;
+          try { e = JSON.parse(line); } catch (err) { console.error("[bridge] bad event", line, err); continue; }
+          stats.events++;
+          dispatch(e);
+          extra?.(e);
+        }
+        carry = tail ? enc.encode(tail) : null;
+      } else if (res.read < data.length) {
+        carry = data.slice(res.read);
+      }
+    }
+    process.exit(0);
+  }
   let rest = "";
   for await (const chunk of stream) {
     rest += dec.decode(chunk, { stream: true });

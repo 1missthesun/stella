@@ -162,7 +162,7 @@ function bytesOf(src: string): Uint8Array {
   const comma = src.indexOf(",");
   const meta = src.slice(5, comma);
   const body = src.slice(comma + 1);
-  return meta.endsWith(";base64") ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(body));
+  return meta.endsWith(";base64") ? Buffer.from(body, "base64") : new TextEncoder().encode(decodeURIComponent(body));
 }
 
 const fetchedImages = new Map<string, number | null>();
@@ -363,6 +363,55 @@ function release(inst: Instance) {
 
 let commitTrace: { start: number; ops: number; bytes: number } | null = null;
 
+const isIgnored = (k: string, v: unknown) =>
+  k === "children" || k === "ref" || v === undefined || v === null || (v === false && !KEEPS_FALSE.has(k));
+
+const isEventProp = (k: string, v: unknown): v is (...args: any[]) => void =>
+  typeof v === "function" && k.length > 2 && k.startsWith("on") && k[2] === k[2].toUpperCase();
+
+/**
+ * Fast path for `commitUpdate`: when React re-renders an element whose serialized props are
+ * identical (e.g. parent re-rendered or only inline callback closures changed), refresh the
+ * handler table in place without allocating an intermediate props object or running JSON.stringify.
+ */
+function samePropsFast(inst: Instance, prev: Record<string, any>, next: Record<string, any>): boolean {
+  if (inst.direct || inst.forced || inst.type === "image" || inst.type === "markdown") return false;
+  if (typeof next.id === "string" && (typeof next.onSize === "function" || typeof prev.onSize === "function")) return false;
+  if (inst.type === "text" && textOf(prev.children) !== textOf(next.children)) return false;
+  let prevHandlerCount = 0;
+  for (const k in prev) {
+    const pv = prev[k];
+    if (isIgnored(k, pv)) continue;
+    const nv = next[k];
+    if (isEventProp(k, pv)) {
+      if (!isEventProp(k, nv)) return false;
+      prevHandlerCount++;
+      continue;
+    }
+    if (!Object.is(pv, nv)) return false;
+  }
+  let nextHandlerCount = 0;
+  for (const k in next) {
+    const nv = next[k];
+    if (isIgnored(k, nv)) continue;
+    if (isEventProp(k, nv)) {
+      nextHandlerCount++;
+      if (!(k in prev) || !isEventProp(k, prev[k])) return false;
+      continue;
+    }
+    if (!(k in prev) || isIgnored(k, prev[k])) return false;
+  }
+  if (prevHandlerCount !== nextHandlerCount) return false;
+  inst.react = next;
+  if (nextHandlerCount > 0) {
+    for (const k in next) {
+      const nv = next[k];
+      if (isEventProp(k, nv)) inst.handlers[eventName(k)] = nv;
+    }
+  }
+  return true;
+}
+
 const config: any = {
   rendererPackageName: "stella-rune",
   rendererVersion: "1.0.0",
@@ -413,7 +462,11 @@ const config: any = {
   insertInContainerBefore: (_: Container, c: Instance, b: Instance) => ops.insert(0, c.id, b.id),
   removeChild: (p: Instance, c: Instance) => { release(c); ops.remove(p.id, c.id); },
   removeChildFromContainer: (_: Container, c: Instance) => { release(c); ops.remove(0, c.id); },
-  commitUpdate(inst: Instance, _type: string, _old: any, next: any) {
+  commitUpdate(inst: Instance, _type: string, old: any, next: any) {
+    if (samePropsFast(inst, old, next)) {
+      if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, false);
+      return;
+    }
     const json = serialize(inst, next);
     if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, json !== inst.json);
     if (json !== inst.json) { inst.json = json; ops.props(inst.id, json); }

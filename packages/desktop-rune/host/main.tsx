@@ -5,6 +5,7 @@
 
 import "./services/stdio";
 import "./services/bun-guard";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const { defineAppRoot } = await import("../../../scripts/lib/module-paths.mjs");
@@ -21,6 +22,10 @@ defineAppRoot(path.resolve(import.meta.dir, "../../.."));
 type Host = typeof import("./app");
 const fromBundle = (file: string): Host | null => {
   try {
+    try {
+      const transparent = JSON.parse(readFileSync(`${file}.transparent.json`, "utf8")) as Record<string, Array<[number, number]>>;
+      (globalThis as Record<string, unknown>).__stellaHostBundle = { file, transparent };
+    } catch {}
     return require(file) as Host;
   } catch (error) {
     console.error("[host] host bundle failed to load, running the sources:", error);

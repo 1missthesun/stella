@@ -1,6 +1,7 @@
 // Builds the host bundle (host-bundle.ts) from the sources as they are and records it, unless a
 // file it read changed while it built.
 
+import { unlinkSync } from "node:fs";
 import path from "node:path";
 import { hostBundlePlugin } from "../electron/plugin";
 import { buildFolder, discardFolder, recordBuild, stampAll } from "./source-stamps";
@@ -8,32 +9,30 @@ import { HOST_CACHE_DIR, hostBundleKey } from "./host-bundle";
 
 const VLQ = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const VLQ_DIGIT = new Map([...VLQ].map((c, i) => [c, i]));
-const vlq = (value: number) => {
-  let v = value < 0 ? (-value << 1) | 1 : value << 1;
-  let out = "";
-  do {
-    const digit = v & 31;
-    v >>>= 5;
-    out += VLQ[v > 0 ? digit | 32 : digit];
-  } while (v > 0);
-  return out;
-};
+
+/** Must stay in sync with `TRANSPARENT_FRAME` in ui-scope.ts (excluding native frames). */
+const TRANSPARENT_SOURCE = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|renderer-api)\.|electron[/\\]ipc\.)|[/\\]contracts[/\\]desktop[/\\]electron-api\./;
 
 /**
- * The sourcemap at line granularity: of each run of segments on a bundle line that map to the same
- * source line, only the first. Bun parses the whole map into memory at the first stack it formats
- * through the bundle, and ui-scope formats one for every listener and timer the UI registers; the
- * full map (~580K segments) held ~12 MB there, this one (~225K) well under half. Stacks keep their
- * source file and line; a column is the start of that line's code.
+ * Extracts exact 1-based `[startCol, endCol]` column intervals per 1-based generated line for all
+ * transparent host wrapper files. Writing this tiny table beside the bundle and moving `app.js.map`
+ * to `app.js.map.offline` lets `ui-scope.ts` classify bundled frames without Bun parsing the full
+ * sourcemap (~25+ MB resident RAM) at boot.
  */
-function lineMappings(mappings: string): string {
-  let source = 0, line = 0, column = 0;
-  let outSource = 0, outLine = 0, outColumn = 0;
-  const lines: string[] = [];
-  for (const generated of mappings.split(";")) {
-    let generatedColumn = 0, outGenerated = 0;
-    let last = "";
-    const kept: string[] = [];
+function transparentColumnRanges(map: { sources?: string[]; mappings: string }): Record<number, Array<[number, number]>> {
+  const transparentIdx = new Set<number>();
+  (map.sources ?? []).forEach((s, i) => {
+    if (TRANSPARENT_SOURCE.test(s)) transparentIdx.add(i);
+  });
+  const out: Record<number, Array<[number, number]>> = {};
+  if (transparentIdx.size === 0) return out;
+  let source = 0;
+  const generatedLines = map.mappings.split(";");
+  for (let lineIdx = 0; lineIdx < generatedLines.length; lineIdx++) {
+    const generated = generatedLines[lineIdx]!;
+    if (!generated) continue;
+    let generatedColumn = 0;
+    const segments: Array<{ col: number; isTrans: boolean }> = [];
     for (const segment of generated.split(",")) {
       if (!segment) continue;
       const fields: number[] = [];
@@ -49,22 +48,28 @@ function lineMappings(mappings: string): string {
         }
       }
       generatedColumn += fields[0]!;
-      if (fields.length < 4) continue;
-      source += fields[1]!;
-      line += fields[2]!;
-      column += fields[3]!;
-      const key = `${source}:${line}`;
-      if (key === last) continue;
-      last = key;
-      kept.push(vlq(generatedColumn - outGenerated) + vlq(source - outSource) + vlq(line - outLine) + vlq(column - outColumn));
-      outGenerated = generatedColumn;
-      outSource = source;
-      outLine = line;
-      outColumn = column;
+      if (fields.length >= 4) {
+        source += fields[1]!;
+        segments.push({ col: generatedColumn + 1, isTrans: transparentIdx.has(source) });
+      } else {
+        segments.push({ col: generatedColumn + 1, isTrans: false });
+      }
     }
-    lines.push(kept.join(","));
+    const ranges: Array<[number, number]> = [];
+    let openStart = -1;
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i]!;
+      if (seg.isTrans) {
+        if (openStart < 0) openStart = seg.col;
+      } else if (openStart >= 0) {
+        ranges.push([openStart, seg.col - 1]);
+        openStart = -1;
+      }
+    }
+    if (openStart >= 0) ranges.push([openStart, 1_000_000_000]);
+    if (ranges.length > 0) out[lineIdx + 1] = ranges;
   }
-  return lines.join(";");
+  return out;
 }
 
 const ENTRY = path.resolve(import.meta.dir, "../app.tsx");
@@ -79,9 +84,10 @@ const result = await Bun.build({
   target: "bun",
   format: "cjs",
   bytecode: true,
+  minify: { whitespace: true, syntax: true, identifiers: false },
   sourcemap: "external",
   outdir: folder.path,
-  external: ["react", "react/*", "*.node"],
+  external: ["react", "react/*", "sucrase", "*.node"],
   plugins: [await hostBundlePlugin(externals, pageInputs)],
   metafile: true,
 } as Parameters<typeof Bun.build>[0]);
@@ -99,10 +105,10 @@ if (!result.success || !file || !bytecode || !stamps || changedWhileBuilding) {
   process.exit(1);
 }
 const mapFile = `${file}.map`;
-const map = JSON.parse(await Bun.file(mapFile).text()) as { sourcesContent?: unknown[]; mappings: string; names?: string[] };
-map.sourcesContent = map.sourcesContent?.map(() => null);
-map.mappings = lineMappings(map.mappings);
-map.names = [];
-await Bun.write(mapFile, JSON.stringify(map));
+const map = JSON.parse(await Bun.file(mapFile).text()) as { sources?: string[]; sourcesContent?: unknown[]; mappings: string; names?: string[] };
+const transparent = transparentColumnRanges(map);
+await Bun.write(`${file}.transparent.json`, JSON.stringify(transparent));
+// Remove the external sourcemap so Bun/JSC never parses it into resident RAM (~25+ MB) during stack walks.
+unlinkSync(mapFile);
 await recordBuild(HOST_CACHE_DIR, folder.name, path.basename(file), hostBundleKey(), stamps);
 console.error(`[host] host bundle built in ${Date.now() - startedAt} ms (${inputs.length} files)`);

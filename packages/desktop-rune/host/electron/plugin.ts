@@ -78,7 +78,7 @@ const browserScriptImports = (): Array<{ specifier: string; file: string }> => {
 
 let installed = false;
 
-export function installElectronPlugin() {
+export function installElectronPlugin(options: { bundled?: boolean } = {}) {
   if (installed) return;
   installed = true;
   const exports = { ...electronModule, default: electronModule };
@@ -89,6 +89,7 @@ export function installElectronPlugin() {
         build.module(name, () => ({ exports, loader: "object" }));
       }
       build.module("uiohook-napi", () => ({ exports: { ...uiohook, default: uiohook }, loader: "object" }));
+      if (options.bundled) return;
       build.onLoad({ filter: ELECTRON_SOURCE }, (args) => {
         return { contents: adaptElectronSource(args.path, readFileSync(args.path, "utf8")), loader: args.path.endsWith(".js") ? "js" : "ts" };
       });
@@ -135,6 +136,8 @@ const SHARED_WITH_UI = /^(react|react-dom|react-reconciler|scheduler)(\/|$)/;
  */
 const ZOD_LOCALES = /[\\/]node_modules[\\/]zod[\\/]v4[\\/]locales[\\/]index\.js$/;
 const ZOD_LOCALE = /^zod\/v4\/locales\/[\w-]+\.cjs$/;
+const SUCRASE_LOADER = /[\\/]packages[\\/]views[\\/]src[\\/]sucrase-loader\.ts$/;
+const LAZY_SUCRASE_SOURCE = `let _fn; export const loadSucraseTransform = () => (_fn ??= require("sucrase").transform);`;
 const lazyZodLocales = (file: string) =>
   [...readFileSync(file, "utf8").matchAll(/export \{ default as (\w+) \} from "\.\/([\w-]+)\.js";/g)]
     .map(([, name, locale]) => `export const ${name} = (...args) => require(${JSON.stringify(`zod/v4/locales/${locale}.cjs`)}).default(...args);`)
@@ -224,6 +227,7 @@ export async function hostBundlePlugin(externals: Set<string>, pageInputs: Set<s
       });
       build.onResolve({ filter: ZOD_LOCALE }, (args) => ({ path: args.path, external: true }));
       build.onLoad({ filter: ZOD_LOCALES }, (args) => ({ contents: lazyZodLocales(args.path), loader: "js" }));
+      build.onLoad({ filter: SUCRASE_LOADER }, () => ({ contents: LAZY_SUCRASE_SOURCE, loader: "js" }));
       build.onResolve({ filter: WORKSPACE_SPECIFIER }, (args) => {
         const resolved = resolveWorkspace(args.path);
         return resolved ? { path: resolved } : undefined;

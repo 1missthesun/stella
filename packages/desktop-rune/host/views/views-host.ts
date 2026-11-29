@@ -55,6 +55,8 @@ const KEEP_ALIVE_MS = 60_000;
 const CARD_VIEWPORT = { width: 606, height: 460 };
 /** A frame the engine doesn't answer in time (an engine without `views.frame`) comes from a timer. */
 const FRAME_FALLBACK_MS = 100;
+const nativeSetTimeout = globalThis.setTimeout;
+const nativeClearTimeout = globalThis.clearTimeout;
 /** The Rune renderer (ui/views/ViewRenderer.tsx) draws every optional feature. */
 const FEATURES = [...VIEW_HOST_FEATURES];
 
@@ -131,7 +133,7 @@ function displayFrameClock(engine: Engine, on: On, now: () => number) {
   let last = -Infinity;
   const run = (time: number) => {
     asked = false;
-    if (fallback) clearTimeout(fallback);
+    if (fallback) nativeClearTimeout(fallback);
     fallback = null;
     const callbacks = queue;
     queue = [];
@@ -160,7 +162,7 @@ function displayFrameClock(engine: Engine, on: On, now: () => number) {
     if (asked) return;
     asked = true;
     engine.views.frame();
-    fallback = setTimeout(() => run(now()), FRAME_FALLBACK_MS);
+    fallback = nativeSetTimeout(() => run(now()), FRAME_FALLBACK_MS);
   };
 }
 

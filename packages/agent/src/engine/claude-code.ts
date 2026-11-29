@@ -1956,6 +1956,12 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       return { provider: flavor.providerId, modelId };
     },
     contextWindow: windowOf,
+    /**
+     * The window a conversation's context has to fit before it moves onto this engine. A transport that writes sessions
+     * hands the engine the whole context; one that can't (Antigravity) starts from a prompt rebuilt within
+     * `rebuildPrompt`'s caps, which always fit, so the move needs no compaction first: 0.
+     */
+    handoverWindow: (id: string): number => (options.transport.hydrate ? windowOf(id) : 0),
     extension(conversationId: string): Extension {
       return defineExtension({
         name: flavor.extensionName,

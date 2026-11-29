@@ -41,6 +41,7 @@ import { CLIENT_MSG_ID_PATTERN } from "@stella/contracts/turn-plane/turn-start";
 import type { JournalCheckpointFirstKept } from "@stella/contracts/journal-checkpoint";
 import { PI_BRAIN_ELSEWHERE_CODE, type PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
 import {
+  adoptJournalCheckpoint,
   checkpointToPublish,
   importJournal,
   journalImportAfter,
@@ -200,6 +201,12 @@ export type JournalMirror = {
    * Resolves true once it reached her there, false if it couldn't; undefined for a message it kept.
    */
   handedOn(clientMsgId: string): Promise<boolean> | undefined;
+  /**
+   * Takes the newest checkpoint another computer published (its compaction or handoff) as this context's boundary,
+   * when other computers' turns came in since the last look. Run before a turn here, so a chat that moves to this
+   * computer starts from that boundary instead of everything since this computer's own last one.
+   */
+  adoptCheckpoint(): Promise<boolean>;
   delivered(withinMs: number): Promise<boolean>;
   standing: Promise<boolean>;
   sync(): void;
@@ -457,6 +464,21 @@ export async function journalMirror(args: {
     }
   };
 
+  // Another computer's turns came in since this one last looked: it may have handed its context on, and its checkpoint
+  // is what keeps this computer's context as short as its own. Starts set, so a chat opened here looks once.
+  let checkpointUnchecked = true;
+  const adoptCheckpoint = async (): Promise<boolean> => {
+    if (!checkpointUnchecked) return false;
+    checkpointUnchecked = false;
+    try {
+      const { checkpoint } = await journal.start();
+      return checkpoint ? await adoptJournalCheckpoint(harness, root, checkpoint, context) : false;
+    } catch (error) {
+      checkpointUnchecked = true;
+      throw error;
+    }
+  };
+
   const importNow = async () => {
     await rebuildHolds();
     const synced = await doc();
@@ -479,7 +501,7 @@ export async function journalMirror(args: {
         });
         if (safeguard) {
           if (safeguard.e === "card") {
-            await importJournal(harness, root, messages, record.seq - 1, context, start.seed);
+            if ((await importJournal(harness, root, messages, record.seq - 1, context, start.seed)) > 0) checkpointUnchecked = true;
             messages = [];
             await args.onSafeguardCard?.(safeguard.card, {
               seq: record.seq,
@@ -564,7 +586,7 @@ export async function journalMirror(args: {
         messages.push(message);
       }
       const through: number = page.records.at(-1)?.seq ?? after;
-      await importJournal(harness, root, messages, through, context, start.seed);
+      if ((await importJournal(harness, root, messages, through, context, start.seed)) > 0) checkpointUnchecked = true;
       if (page.complete || through <= after) break;
       after = through;
     }
@@ -922,6 +944,7 @@ export async function journalMirror(args: {
 
   return {
     importNow,
+    adoptCheckpoint,
     remoteTurns,
     turnOpen: () => [...known.values()].some((turn) => turn.s === "held" || turn.s === "beginning"),
     handedOn: (clientMsgId) => handedOn.get(clientMsgId),

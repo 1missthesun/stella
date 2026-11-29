@@ -1439,6 +1439,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           if (chats.has(to) || localSessions().some((row) => row.conversationId === to)) {
             if (await noteOnBrain(to, `agent-note:${id}`, framed)) return { outcome: "queued", threadId: to };
             const chat = await ready(to);
+            await followPickedModel(chat);
             const note: TextContent & { stella: { hidden: true } } = { type: "text", text: framed, stella: { hidden: true } };
             await chat.root.submit({ type: "input", content: [note], whenBusy: "followUp", onAbort: "keep", requestId: `agent-note:${id}` }, context);
             return { outcome: "queued", threadId: to };
@@ -1773,9 +1774,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   const into = harnessRef;
                   const conversation = into ? await into.conversation(agentConversationId, runContext) : undefined;
                   if (!into || !conversation) return;
-                  const window = onCliEngine(model)
-                    ? (cliEngineOf(model.provider)?.contextWindow(model.modelId) ?? 0)
-                    : (models.getModel(model.provider, model.modelId)?.contextWindow ?? 0);
+                  const window = handoverWindowOf(model);
                   const fit = await fitForHandover({ harness: into, conversation, window, context: runContext, report: options.report });
                   if (fit.fit !== "fits") console.info("[stella-handover] task", { agentConversationId, to: model, ...fit });
                 },
@@ -1862,6 +1861,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   if (await noteOnBrain(conversationId, report.requestId, report.text, report.threadId)) return;
                   const root = await harness.conversation(report.rootConversationId, context);
                   if (!root) return;
+                  if (opened && root.id === opened.root.id) await followPickedModel(opened);
                   await root.submit(
                     { type: "input", content: report.text, whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
                     context,
@@ -1879,6 +1879,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   }
                   const root = await harness.conversation(note.rootConversationId, context);
                   if (!root) throw new Error("Stella is not reachable from here.");
+                  if (opened && root.id === opened.root.id) await followPickedModel(opened);
                   const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: note.text, stella: { hidden: true } };
                   await root.submit({ type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: note.requestId }, context);
                 },
@@ -2568,15 +2569,41 @@ export function desktopChats(options: DesktopChatsOptions) {
     return { ok: true };
   };
 
-  const followPickedModel = async (chat: Pick<Chat, "harness" | "root">): Promise<void> => {
+  /**
+   * The window a conversation's context must fit before it moves onto `model`: 0 for an engine that starts from a
+   * bounded rebuilt prompt (Antigravity), so that move never waits on a compaction.
+   */
+  const handoverWindowOf = (model: ModelRef): number =>
+    onCliEngine(model)
+      ? (cliEngineOf(model.provider)?.handoverWindow(model.modelId) ?? 0)
+      : (models.getModel(model.provider, model.modelId)?.contextWindow ?? 0);
+
+  type Following = Pick<Chat, "harness" | "root"> & Partial<Pick<Chat, "mirror">>;
+
+  /**
+   * Readies the chat's context and model for a turn here: one at a time per chat, since turns arriving together would
+   * each see the old model and fit the context again.
+   */
+  const modelFollows = new WeakMap<object, Promise<void>>();
+  const followPickedModel = (chat: Following): Promise<void> => {
+    const next = (modelFollows.get(chat.root) ?? Promise.resolve()).catch(() => undefined).then(() => followPickedModelNow(chat));
+    modelFollows.set(chat.root, next);
+    return next;
+  };
+
+  const followPickedModelNow = async (chat: Following): Promise<void> => {
+    // Another computer's handoff first, so the context this turn (and any fit below) starts from is as short as there.
+    const adopted = await chat.mirror?.adoptCheckpoint().catch((error: unknown) => {
+      options.report(error);
+      return false;
+    });
+    if (adopted) console.info("[pi-chat] took another computer's context checkpoint", { conversationId: chat.root.id });
     const model = await pickedModel();
     const agent = await chat.root.agent(context);
     const thinkingLevel = options.thinkingLevel?.() ?? "off";
     const moved = agent.model?.provider !== model.provider || agent.model?.modelId !== model.modelId;
     if (moved) {
-      const window = onCliEngine(model)
-        ? (cliEngineOf(model.provider)?.contextWindow(model.modelId) ?? 0)
-        : (models.getModel(model.provider, model.modelId)?.contextWindow ?? 0);
+      const window = handoverWindowOf(model);
       const fit = await fitForHandover({ harness: chat.harness, conversation: chat.root, window, context, report: options.report }).catch(
         (error: unknown) => options.report(error),
       );
@@ -3077,6 +3104,9 @@ export function desktopChats(options: DesktopChatsOptions) {
         : undefined;
       const receipt = reportId && parseAgentReportId(reportId) ? agentReportReceipt(reportId) : undefined;
       if (receipt && (await transcriptHasPrompt(chat, receipt))) return;
+      // A report starts a turn here like a message does, so it runs on the picked model, not the one this computer last
+      // used (after a failover that can be another engine entirely).
+      await followPickedModel(chat);
       const hidden: TextContent & { stella: PiPartMarks & { hidden: true } } = {
         type: "text",
         text: report.text,

@@ -73,25 +73,36 @@ type AuthEnv = Cloudflare.Env;
 const DAY_SECONDS = 24 * 60 * 60;
 const APPLE_CLIENT_SECRET_TTL_SECONDS = 180 * DAY_SECONDS;
 
+const APPLE_CLIENT_SECRET_REUSE_MS = DAY_SECONDS * 1000;
+
+// A signed string, never a promise: each request's Better Auth builds its own.
+let appleClientSecret: { signer: string; value: string; reuseUntilMs: number } | undefined;
+
+const signedAppleClientSecret = async (clientId: string, teamId: string, keyId: string, privateKey: string) => {
+  const signer = `${clientId}\n${teamId}\n${keyId}\n${privateKey}`;
+  const cached = appleClientSecret;
+  if (cached && cached.signer === signer && Date.now() < cached.reuseUntilMs) return cached.value;
+  const key = await importPKCS8(privateKey.replace(/\\n/g, "\n"), "ES256");
+  const now = Math.floor(Date.now() / 1000);
+  const value = await new SignJWT({})
+    .setProtectedHeader({ alg: "ES256", kid: keyId })
+    .setIssuer(teamId)
+    .setSubject(clientId)
+    .setAudience("https://appleid.apple.com")
+    .setIssuedAt(now)
+    .setExpirationTime(now + APPLE_CLIENT_SECRET_TTL_SECONDS)
+    .sign(key);
+  appleClientSecret = { signer, value, reuseUntilMs: now * 1000 + APPLE_CLIENT_SECRET_REUSE_MS };
+  return value;
+};
+
 const appleProvider = async (env: AuthEnv) => {
   const clientId = configured(env, "APPLE_CLIENT_ID");
   const teamId = configured(env, "APPLE_TEAM_ID");
   const keyId = configured(env, "APPLE_KEY_ID");
   const privateKey = configured(env, "APPLE_PRIVATE_KEY");
   const enabled = Boolean(clientId && teamId && keyId && privateKey);
-  let clientSecret = "";
-  if (enabled) {
-    const key = await importPKCS8(privateKey!.replace(/\\n/g, "\n"), "ES256");
-    const now = Math.floor(Date.now() / 1000);
-    clientSecret = await new SignJWT({})
-      .setProtectedHeader({ alg: "ES256", kid: keyId! })
-      .setIssuer(teamId!)
-      .setSubject(clientId!)
-      .setAudience("https://appleid.apple.com")
-      .setIssuedAt(now)
-      .setExpirationTime(now + APPLE_CLIENT_SECRET_TTL_SECONDS)
-      .sign(key);
-  }
+  const clientSecret = enabled ? await signedAppleClientSecret(clientId!, teamId!, keyId!, privateKey!) : "";
   return {
     clientId: clientId ?? "",
     clientSecret,
@@ -406,14 +417,13 @@ const pushSignOutTeardown = (env: AuthEnv): BetterAuthPlugin => ({
   },
 });
 
-const buildOptions = (env: AuthEnv) => {
+const buildOptions = (env: AuthEnv, api: () => HandoffApi) => {
   const backend = backendUrl(env);
   if (!backend) throw new Error("CLOUD_BUILDER_PUBLIC_URL is required for auth.");
   if (!env.DB) throw new Error("D1 is not bound.");
   const authKeys = betterAuthKeys(env);
   if (!authKeys) throw new Error("Missing required auth secret: BETTER_AUTH_SECRET");
   const googleClientSecret = configured(env, "GOOGLE_CLIENT_SECRET");
-  const api = (): HandoffApi => (createAuth(env) as unknown as { api: HandoffApi }).api;
 
   return {
     appName: "Stella",
@@ -586,10 +596,20 @@ const buildOptions = (env: AuthEnv) => {
   } satisfies BetterAuthOptions;
 };
 
-const makeAuth = (env: AuthEnv) => betterAuth(buildOptions(env));
+const makeAuth = (env: AuthEnv) => {
+  const self: { auth?: { api: unknown } } = {};
+  const auth = betterAuth(buildOptions(env, () => self.auth!.api as HandoffApi));
+  self.auth = auth;
+  return auth;
+};
 
 export type Auth = ReturnType<typeof makeAuth>;
 
-let instance: Auth | undefined;
-
-export const createAuth = (env: AuthEnv): Auth => (instance ??= makeAuth(env));
+/**
+ * A new Better Auth for every request. One kept across requests holds promises
+ * started by whichever request built it (its `$context` init, its verification
+ * locks); once that request ends while one is still pending, every later request
+ * in the isolate fails with "This promise was created by a request that has
+ * since ended". Call it once per request and pass the instance along.
+ */
+export const createAuth = (env: AuthEnv): Auth => makeAuth(env);

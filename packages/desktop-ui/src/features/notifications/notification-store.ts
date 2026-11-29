@@ -199,6 +199,8 @@ const sources = new Map<string, readonly NotificationInput[]>();
 const toastCandidates = new Set<string>();
 const provisionalAt = new Set<string>();
 const withdrawn = new Set<string>();
+// Retracted before the account's history was read: dropped from it when it is.
+const retractedBeforeAdopt = new Set<string>();
 let resyncing = false;
 let written: string | null = null;
 let view: { from: State | null; items: AppNotification[] } = { from: null, items: [] };
@@ -287,6 +289,7 @@ const upsert = (input: NotificationInput, source: string | null, emission: Emiss
   const at = input.createdAt ?? (existing && !recurred ? existing.at : now);
   if (state.owner === null && input.createdAt === undefined && !existing) provisionalAt.add(input.id);
   withdrawn.delete(input.id);
+  retractedBeforeAdopt.delete(input.id);
   const read = existing ? existing.read === true : state.panelOpen || legacy().seen.has(input.id);
   const entry = toEntry(input, at, read);
   const entryChanged = !existing || !sameEntry(existing, entry);
@@ -362,6 +365,28 @@ export const withdrawNotification = (id: string): void => {
   end(id);
 };
 
+/**
+ * Takes back a notice whose problem resolved itself (a load that failed while Stella was still
+ * starting, then succeeded): it leaves the live notices and the bell's history, since it no longer
+ * says anything true. Unlike a dismissal the id isn't remembered, so the problem shows again if it
+ * comes back. A notice that is still failing stays until this is called.
+ */
+export const retractNotification = (id: string): void => {
+  toastCandidates.delete(id);
+  provisionalAt.delete(id);
+  withdrawn.delete(id);
+  if (state.owner === null) retractedBeforeAdopt.add(id);
+  if (!state.live.has(id) && !state.entries.some((entry) => entry.id === id)) return;
+  const live = new Map(state.live);
+  live.delete(id);
+  set({
+    live,
+    entries: state.entries.filter((entry) => entry.id !== id),
+    ...(state.fresh.has(id) ? { fresh: new Set([...state.fresh].filter((item) => item !== id)) } : {}),
+    ...(state.toastId === id ? { toastId: null } : {}),
+  });
+};
+
 export const dismissNotification = (id: string): void => {
   const live = state.live.get(id);
   if (!live && !state.entries.some((entry) => entry.id === id)) return;
@@ -420,7 +445,8 @@ export const setNotificationPanelOpen = (open: boolean): void => {
 
 const adopt = (scope: string) => {
   const stored = readHistory(scope);
-  const loaded = stored?.entries ?? [];
+  const loaded = (stored?.entries ?? []).filter((entry) => !retractedBeforeAdopt.has(entry.id));
+  retractedBeforeAdopt.clear();
   const removed = new Set([...(stored ? stored.removed : legacy().dismissed)]);
   const byId = new Map(loaded.map((entry) => [entry.id, entry]));
   for (const entry of state.entries) {
@@ -460,6 +486,7 @@ const adopt = (scope: string) => {
 
 const switchTo = (scope: string) => {
   const stored = readHistory(scope);
+  retractedBeforeAdopt.clear();
   toastCandidates.clear();
   provisionalAt.clear();
   withdrawn.clear();

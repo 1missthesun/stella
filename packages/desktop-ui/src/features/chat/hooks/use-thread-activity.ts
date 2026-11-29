@@ -5,7 +5,7 @@ import {
   type ThreadActivitySnapshot,
 } from "@/features/chat/services/thread-activity-store";
 import type { DesktopThreadActivityRecord } from "@/features/chat/thread-activity-types";
-import { notify, withdrawNotification } from "@/features/notifications/notification-store";
+import { notify, retractNotification } from "@/features/notifications/notification-store";
 import { translateNow } from "@/shared/i18n/active-translator";
 
 const EMPTY_RECORDS: DesktopThreadActivityRecord[] = [];
@@ -44,27 +44,40 @@ export const useThreadActivity = (
       return;
     }
     let cancelled = false;
+    let failing = false;
+    const noticeId = `load-failed:activity:${conversationId}`;
     const unsubscribe = subscribeToThreadActivity(
       conversationId,
       (snapshot) => {
         if (cancelled) return;
         setSnapshotState({ visitToken, snapshot });
-        const noticeId = `load-failed:activity:${conversationId}`;
         if (!snapshot.error) {
-          withdrawNotification(noticeId);
+          // Loaded: a failure from before (Stella still starting, a dropped connection) is over,
+          // so its notice leaves the bell's history as well as the live notices.
+          if (snapshot.hasLoaded) {
+            failing = false;
+            retractNotification(noticeId);
+          }
           return;
         }
+        failing = true;
         notify({
           id: noticeId,
           kind: "problem",
           title: translateNow("shell.notifications.loadFailed.activity"),
-          detail: translateNow("shell.notifications.loadFailed.retrying"),
+          detail: translateNow(
+            snapshot.retrying === false
+              ? "shell.notifications.loadFailed.stopped"
+              : "shell.notifications.loadFailed.retrying",
+          ),
         });
       },
     );
     return () => {
       cancelled = true;
       unsubscribe();
+      // Leaving the chat stops its retries, so "Stella will try again" would no longer be true.
+      if (failing) retractNotification(noticeId);
     };
   }, [conversationId, visitToken]);
   const activeSnapshot =

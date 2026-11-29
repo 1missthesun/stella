@@ -400,6 +400,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     registerAgentHandlers({
         getStellaHostRunner: lifecycle.getRunner,
+        onStellaHostRunnerChanged: lifecycle.onRunnerChanged,
         uiState: services.uiStateService.state,
         assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });

@@ -18,13 +18,36 @@ type Runner = {
   waitUntilConnected(ms: number): Promise<unknown>;
 };
 
+type RunnerBindings = { onRunnerChanged(listener: (runner: Runner | null) => void): () => void };
+
 const runner = () => (mainContext()?.state.stellaHostRunner as Runner | null | undefined) ?? null;
 const services = () => mainContext()?.services ?? {};
 
-const runHere = async (request: PiChatRequest) => {
+/** The runner, waiting for startup to create it: a paired device's request can arrive first. */
+const runnerWithin = async (timeoutMs: number): Promise<Runner> => {
   const current = runner();
-  if (!current) throw new Error("Stella runtime not available");
-  await current.waitUntilConnected(request.op === "submit" ? 30_000 : 5_000);
+  if (current) return current;
+  const bindings = (mainContext() as { lifecycle?: RunnerBindings } | null)?.lifecycle;
+  if (!bindings) throw new Error("Stella runtime not available");
+  return await new Promise<Runner>((resolve, reject) => {
+    const off = bindings.onRunnerChanged((next) => {
+      if (!next) return;
+      clearTimeout(timer);
+      off();
+      resolve(next);
+    });
+    const timer = setTimeout(() => {
+      off();
+      reject(new Error("Stella runtime not available"));
+    }, timeoutMs);
+  });
+};
+
+const runHere = async (request: PiChatRequest) => {
+  const timeoutMs = request.op === "submit" ? 30_000 : 5_000;
+  const started = Date.now();
+  const current = await runnerWithin(timeoutMs);
+  await current.waitUntilConnected(Math.max(1, timeoutMs - (Date.now() - started)));
   return await current.piChat(request);
 };
 

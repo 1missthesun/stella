@@ -261,7 +261,7 @@ function FilmstripTile({ entry, current, fromId, near, corners, cut }: { entry: 
 }
 
 /** Floating horizontal Liquid Glass filmstrip: 0 px when closed, smoothly revealed above the 3-element row on tap. */
-function FloatingFilmstrip({ item, items, index, sets, set }: { item: DisplayTab; items: readonly FileEntry[]; index: number; sets: readonly StripSet[]; set: StripSet | null }) {
+function FloatingFilmstrip({ item, items, index, sets, set, viewportWidth }: { item: DisplayTab; items: readonly FileEntry[]; index: number; sets: readonly StripSet[]; set: StripSet | null; viewportWidth: number }) {
   const current = items[index] ?? null;
 
   useLayoutEffect(() => {
@@ -274,14 +274,15 @@ function FloatingFilmstrip({ item, items, index, sets, set }: { item: DisplayTab
 
   return (
     <AdaptiveGlass>
-      <FloatingFilmstripShell item={item} items={items} index={index} sets={sets} set={set} />
+      <FloatingFilmstripShell item={item} items={items} index={index} sets={sets} set={set} maxWidth={viewportWidth - STRIP_SIDE_MARGIN * 2} />
     </AdaptiveGlass>
   );
 }
 
 const STRIP_RADIUS = flushRadius(STRIP_TILE);
+const STRIP_SIDE_MARGIN = 8;
 
-function FloatingFilmstripShell({ item, items, index, sets, set }: { item: DisplayTab; items: readonly FileEntry[]; index: number; sets: readonly StripSet[]; set: StripSet | null }) {
+function FloatingFilmstripShell({ item, items, index, sets, set, maxWidth }: { item: DisplayTab; items: readonly FileEntry[]; index: number; sets: readonly StripSet[]; set: StripSet | null; maxWidth: number }) {
   const t = useTokens();
   const locale = useLocale();
   const caption = sets.length > 1 && set ? shortWhen(set.at, locale) : null;
@@ -293,8 +294,7 @@ function FloatingFilmstripShell({ item, items, index, sets, set }: { item: Displ
       role="navigation"
       label="Session files"
       selfAlign="center"
-      maxW="100%"
-      mx={8}
+      maxW={maxWidth}
       mb={8}
       radius={22}
       px={7}
@@ -308,7 +308,7 @@ function FloatingFilmstripShell({ item, items, index, sets, set }: { item: Displ
       exit={{ opacity: 0, y: 10, scale: 0.97, dur: 0.16 }}
     >
       <GlassSheen radius={22} />
-      <row id="phone-viewer-filmstrip-list" role="list" align="center" gap={FLUSH_SET_GAP} px={6} py={6} minW={0} maxW="100%" clip={14} scrollX>
+      <row id="phone-viewer-filmstrip-list" role="list" align="center" gap={FLUSH_SET_GAP} px={6} py={6} minW={0} shrink clip={14} scrollX>
         {sets.map((run) => {
           const count = run.end - run.start;
           return (
@@ -1267,7 +1267,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
           hidden={chromeGone}
           inert={immersive}
         >
-          {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} sets={siblingSets} set={siblingSet} /> : null}
+          {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} sets={siblingSets} set={siblingSet} viewportWidth={geo.viewportWidth} /> : null}
           <FloatingThumbBar
             item={shown}
             viewportWidth={geo.viewportWidth}

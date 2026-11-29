@@ -1,9 +1,21 @@
 import AppKit
-import WebKit
+import CoreText
+import LauncherUI
 
 struct LauncherViewState {
     enum Phase: String {
         case idle, starting, running, stopping, failed, changed
+
+        var lui: LuiPhase {
+            switch self {
+            case .idle: return LUI_IDLE
+            case .starting: return LUI_STARTING
+            case .running: return LUI_RUNNING
+            case .stopping: return LUI_STOPPING
+            case .failed: return LUI_FAILED
+            case .changed: return LUI_CHANGED
+            }
+        }
     }
 
     var phase = Phase.idle
@@ -22,14 +34,6 @@ struct LauncherViewState {
     var changesRoot: URL?
 
     static let shownChanges = 200
-
-    var json: [String: Any] {
-        ["platform": "macos", "phase": phase.rawValue, "status": status, "title": title, "offerRecovery": offerRecovery, "canRepair": canRepair, "reason": reason,
-         "progress": phase == .starting ? progress : 0, "progressTo": phase == .starting ? progressTo : 0,
-         "output": output, "hasKnownGood": hasKnownGood, "version": version,
-         "changes": changes.prefix(Self.shownChanges).map { ["path": $0.path, "kind": $0.kind] },
-         "moreChanges": max(0, changes.count - Self.shownChanges)]
-    }
 }
 
 enum LauncherCommand {
@@ -41,7 +45,7 @@ enum LauncherCommand {
     case close
 }
 
-final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
+final class LauncherWindow: NSObject, NSWindowDelegate {
     enum Show {
         case keep
         case reveal
@@ -52,16 +56,14 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
     var onCommand: ((LauncherCommand) -> Void)?
     var onShutdown: (() -> Void)?
 
-    private static let size = NSSize(width: 380, height: 460)
+    private static let size = NSSize(width: CGFloat(LUI_WIDTH), height: CGFloat(LUI_HEIGHT))
     private let logs: URL
     private let captureDir: URL?
     private var state = LauncherViewState()
     private var built = false
     private var window: NSWindow?
-    private var webView: WKWebView?
-    private var loaded = false
+    private var view: LauncherView?
     private var wantsVisible = false
-    private var afterLoad: [() -> Void] = []
     private var capturedStarting = false
     private let captures = DispatchGroup()
 
@@ -99,13 +101,11 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
         }
         captures.enter()
         DispatchQueue.main.async { [self] in
-            whenLoaded { [self] in
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-                    snapshot(to: captureDir.appendingPathComponent(name)) { [self] in
-                        captures.leave()
-                        then?()
-                    }
-                }
+            if !built { build() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
+                snapshot(to: captureDir.appendingPathComponent(name))
+                captures.leave()
+                then?()
             }
         }
     }
@@ -114,9 +114,9 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
         captures.enter()
         update(show: .front) { _ in }
         capture("running.png", after: 1) { [self] in
-            evaluate("window.stellaLauncher.showSettings(true)")
+            view?.showSettings(true)
             capture("settings.png", after: 0.5) { [self] in
-                evaluate("window.stellaLauncher.showSettings(false)")
+                view?.showSettings(false)
                 hideWindow()
                 captures.leave()
             }
@@ -132,8 +132,8 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
         appMenu.addItem(withTitle: "Close Window", action: #selector(closeFromMenu(_:)), keyEquivalent: "w").target = self
         appMenu.addItem(withTitle: "Quit Stella", action: #selector(closeFromMenu(_:)), keyEquivalent: "q").target = self
         let editMenu = NSMenu(title: "Edit")
+        // Sent to the first responder: the launcher view copies the last error.
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let menu = NSMenu()
         for submenu in [appMenu, editMenu] {
             let item = NSMenuItem()
@@ -145,11 +145,8 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
 
     private func apply(_ show: Show) {
         if !built { build() }
-        guard let window else {
-            withoutPage()
-            return
-        }
-        render()
+        guard let window else { return }
+        view?.render(state)
         switch show {
         case .keep: break
         case .reveal: if !wantsVisible || !window.isVisible { present() }
@@ -164,12 +161,6 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
 
     private func build() {
         built = true
-        guard let url = Bundle.main.url(forResource: "launcher", withExtension: "html"),
-              let html = try? String(contentsOf: url, encoding: .utf8)
-        else {
-            log("ui: launcher.html is missing from the app bundle; running without a window")
-            return
-        }
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: Self.size),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
@@ -184,33 +175,22 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
                 ? NSColor(srgbRed: 0x0F / 255, green: 0x0F / 255, blue: 0x0D / 255, alpha: 1)
                 : NSColor(srgbRed: 0xFD / 255, green: 0xFD / 255, blue: 0xFB / 255, alpha: 1)
         }
-
-        let config = WKWebViewConfiguration()
-        config.userContentController.add(self, name: "stella")
-        let webView = WKWebView(frame: NSRect(origin: .zero, size: Self.size), configuration: config)
-        webView.setValue(false, forKey: "drawsBackground")
-        webView.autoresizingMask = [.width, .height]
-        window.contentView = webView
-        webView.loadHTMLString(html, baseURL: nil)
+        let view = LauncherView(frame: NSRect(origin: .zero, size: Self.size))
+        view.autoresizingMask = [.width, .height]
+        view.onActions = { [weak self] event in self?.drainActions(event) }
+        window.contentView = view
+        window.initialFirstResponder = view
         window.center()
         self.window = window
-        self.webView = webView
+        self.view = view
     }
 
     private func present() {
         guard let window else { return }
         wantsVisible = true
-        guard loaded else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [self] in
-                if !loaded {
-                    log("ui: the page did not report loaded in time; showing it anyway")
-                    pageLoaded()
-                }
-            }
-            return
-        }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(view)
     }
 
     private func hideWindow() {
@@ -218,53 +198,38 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
         window?.orderOut(nil)
     }
 
-    private func pageLoaded() {
-        let first = !loaded
-        loaded = true
-        render()
-        guard first else { return }
-        if wantsVisible { present() }
-        let pending = afterLoad
-        afterLoad = []
-        pending.forEach { $0() }
-    }
-
-    private func whenLoaded(_ work: @escaping () -> Void) {
-        if !built { build() }
-        if loaded || webView == nil { work() } else { afterLoad.append(work) }
-    }
-
-    private func render() {
-        guard loaded,
-              let data = try? JSONSerialization.data(withJSONObject: state.json),
-              let json = String(data: data, encoding: .utf8)
-        else { return }
-        evaluate("window.stellaLauncher.render(\(json))")
-    }
-
-    private func evaluate(_ script: String) {
-        webView?.evaluateJavaScript("\(script); true") { _, error in
-            if let error { log("ui: script failed: \(error)") }
+    /// What the user asked for through the window, in order.
+    private func drainActions(_ event: NSEvent?) {
+        guard let view else { return }
+        var action = LuiAction()
+        while lui_next_action(view.lui, &action) != 0 {
+            switch action.kind {
+            case LUI_ACT_START: handle("start")
+            case LUI_ACT_REPAIR: handle("repair")
+            case LUI_ACT_RETURN: handle("return")
+            case LUI_ACT_REINSTALL: handle("reinstall")
+            case LUI_ACT_ACCEPT: handle("accept")
+            case LUI_ACT_SHUTDOWN: handle("shutdown")
+            case LUI_ACT_OPEN_LOGS: handle("openLogs")
+            case LUI_ACT_CLOSE: handle("close")
+            case LUI_ACT_REVEAL: handle("reveal", index: Int(action.index))
+            case LUI_ACT_DRAG:
+                if let event, event.type == .leftMouseDown { window?.performDrag(with: event) }
+            case LUI_ACT_COPY:
+                let text = String(cString: lui_log_text(view.lui))
+                if !text.isEmpty {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    log("ui: copied the last error")
+                }
+            default: break
+            }
         }
-    }
-
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let text = message.body as? String,
-              let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-              let action = object["action"] as? String
-        else {
-            log("ui: ignored page message \(message.body)")
-            return
-        }
-        handle(action, index: (object["index"] as? NSNumber)?.intValue)
     }
 
     private func handle(_ action: String, index: Int? = nil) {
         let waiting = state.phase == .idle || state.phase == .failed || state.phase == .changed
         switch action {
-        case "loaded":
-            log("ui: page loaded")
-            pageLoaded()
         case "accept" where state.phase == .changed:
             choose(.acceptOutsideChanges, "Starting Stella…", to: 0.05)
         case "reveal" where state.phase == .changed:
@@ -281,7 +246,7 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
             log("ui: shut down")
             state.phase = .stopping
             state.status = "Shutting down…"
-            render()
+            view?.render(state)
             onShutdown?()
         case "openLogs":
             NSWorkspace.shared.open(logs)
@@ -337,84 +302,440 @@ final class LauncherWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate {
         close()
     }
 
-    private func withoutPage() {
-        switch state.phase {
-        case .idle:
-            state.phase = .starting
-            onCommand?(.start)
-        case .failed:
-            DispatchQueue.main.async { [self] in
-                guard state.phase == .failed else { return }
-                let alert = NSAlert()
-                alert.messageText = state.title.isEmpty ? "Stella couldn't start" : state.title
-                alert.informativeText = state.reason
-                alert.addButton(withTitle: "Try again")
-                alert.addButton(withTitle: "Quit")
-                NSApp.activate(ignoringOtherApps: true)
-                let retry = alert.runModal() == .alertFirstButtonReturn
-                state.phase = retry ? .starting : .idle
-                onCommand?(retry ? .start : .close)
+    /// The window as it is drawn now, at the display's scale, with the title
+    /// bar's traffic lights drawn over it, whether or not it is on screen.
+    private func snapshot(to url: URL) {
+        guard let view else { return }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let size = view.bounds.size
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+            let context = NSGraphicsContext(bitmapImageRep: rep)
+        else {
+            log("ui: capture \(url.lastPathComponent) failed: no bitmap")
+            return
+        }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        let cg = context.cgContext
+        cg.saveGState()
+        cg.scaleBy(x: scale, y: scale)
+        cg.translateBy(x: 0, y: size.height)
+        cg.scaleBy(x: 1, y: -1)
+        view.paint(into: cg)
+        cg.restoreGState()
+        cg.saveGState()
+        cg.scaleBy(x: scale, y: scale)
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window?.standardWindowButton(kind),
+                  let buttonRep = button.bitmapImageRepForCachingDisplay(in: button.bounds)
+            else { continue }
+            button.cacheDisplay(in: button.bounds, to: buttonRep)
+            buttonRep.draw(in: button.convert(button.bounds, to: nil))
+        }
+        cg.restoreGState()
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do {
+            try png.write(to: url)
+            log("ui: captured \(url.path)")
+        } catch {
+            log("ui: capture \(url.lastPathComponent) failed: \(error)")
+        }
+    }
+}
+
+/// Draws the shared launcher screens (launcher/common/launcher_ui.c) with Core
+/// Graphics and Core Text, and feeds them the mouse and keyboard.
+final class LauncherView: NSView {
+    let lui: OpaquePointer
+    var onActions: ((NSEvent?) -> Void)?
+    private var timer: Timer?
+    private var tracking: NSTrackingArea?
+    private let canvas = Canvas()
+
+    override init(frame: NSRect) {
+        lui = lui_new(LUI_MACOS)
+        super.init(frame: frame)
+        lui_set_dark(lui, isDark ? 1 : 0)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        timer?.invalidate()
+        lui_free(lui)
+    }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var isDark: Bool {
+        effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
+    private static func now() -> Double { ProcessInfo.processInfo.systemUptime }
+
+    func render(_ state: LauncherViewState) {
+        let strings = CStrings()
+        let shown = Array(state.changes.prefix(LauncherViewState.shownChanges))
+        let output = state.output.map { Optional(strings.add($0)) }
+        let changes = shown.map { LuiChange(path: strings.add($0.path), kind: strings.add($0.kind)) }
+        output.withUnsafeBufferPointer { outputs in
+            changes.withUnsafeBufferPointer { files in
+                var st = LuiState()
+                st.phase = state.phase.lui
+                st.status = strings.add(state.status)
+                st.reason = strings.add(state.reason)
+                st.title = strings.add(state.title)
+                st.version = strings.add(state.version)
+                st.progress = state.phase == .starting ? state.progress : 0
+                st.progress_to = state.phase == .starting ? state.progressTo : 0
+                st.offer_recovery = state.offerRecovery ? 1 : 0
+                st.can_repair = state.canRepair ? 1 : 0
+                st.has_known_good = state.hasKnownGood ? 1 : 0
+                st.output = outputs.baseAddress
+                st.output_count = Int32(outputs.count)
+                st.changes = files.baseAddress
+                st.change_count = Int32(files.count)
+                st.more_changes = Int32(max(0, state.changes.count - shown.count))
+                lui_set_state(lui, &st, Self.now())
             }
-        case .changed:
-            DispatchQueue.main.async { [self] in
-                guard state.phase == .changed else { return }
-                let alert = NSAlert()
-                alert.messageText = "Some of Stella’s files were changed outside Stella"
-                let names = state.changes.prefix(8).map(\.path).joined(separator: "\n")
-                let more = state.changes.count > 8 ? "\n…and \(state.changes.count - 8) more" : ""
-                alert.informativeText = "If you or an app you trust made these changes, start Stella as usual.\n\n\(names)\(more)"
-                alert.addButton(withTitle: "Start Stella anyway")
-                alert.addButton(withTitle: state.hasKnownGood ? "Restore last working version" : "Quit")
-                NSApp.activate(ignoringOtherApps: true)
-                let accept = alert.runModal() == .alertFirstButtonReturn
-                state.phase = accept || state.hasKnownGood ? .starting : .idle
-                onCommand?(accept ? .acceptOutsideChanges : state.hasKnownGood ? .returnToKnownGood : .close)
+        }
+        needsDisplay = true
+    }
+
+    func showSettings(_ open: Bool) {
+        lui_show_settings(lui, open ? 1 : 0, Self.now())
+        needsDisplay = true
+    }
+
+    /// Draws a frame into a context in window points, y down. Returns true while it moves.
+    @discardableResult
+    func paint(into cg: CGContext) -> Bool {
+        canvas.cg = cg
+        defer { canvas.cg = nil }
+        var painter = Canvas.painter
+        painter.ctx = Unmanaged.passUnretained(canvas).toOpaque()
+        return lui_paint(lui, &painter, Self.now()) != 0
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let cg = NSGraphicsContext.current?.cgContext else { return }
+        let moving = paint(into: cg)
+        if moving && window?.isVisible == true {
+            if timer == nil {
+                let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+                    self?.needsDisplay = true
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                self.timer = timer
             }
-        default:
-            break
+        } else {
+            timer?.invalidate()
+            timer = nil
         }
     }
 
-    /// WKWebView content isn't in cacheDisplay, so the page comes from
-    /// takeSnapshot, with the title bar's traffic lights drawn over it.
-    private func snapshot(to url: URL, done: @escaping () -> Void) {
-        guard let webView else {
-            done()
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        lui_set_dark(lui, isDark ? 1 : 0)
+        needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    private func point(_ event: NSEvent) -> NSPoint { convert(event.locationInWindow, from: nil) }
+
+    private func afterInput(_ event: NSEvent?) {
+        onActions?(event)
+        if lui_dirty(lui) != 0 { needsDisplay = true }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = point(event)
+        lui_pointer_move(lui, Float(p.x), Float(p.y), Self.now())
+        afterInput(event)
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+
+    override func mouseExited(with event: NSEvent) {
+        lui_pointer_leave(lui, Self.now())
+        afterInput(event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let p = point(event)
+        lui_pointer_down(lui, Float(p.x), Float(p.y), Self.now())
+        afterInput(event)
+    }
+
+    override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
+
+    override func mouseUp(with event: NSEvent) {
+        let p = point(event)
+        lui_pointer_up(lui, Float(p.x), Float(p.y), Self.now())
+        afterInput(event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let p = point(event)
+        let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 16
+        lui_scroll(lui, Float(p.x), Float(p.y), Float(-dy), Self.now())
+        afterInput(event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let shift = event.modifierFlags.contains(.shift) ? Int32(1) : 0
+        let key: LuiKey
+        switch event.keyCode {
+        case 36, 76: key = LUI_KEY_ENTER
+        case 49: key = LUI_KEY_SPACE
+        case 53: key = LUI_KEY_ESCAPE
+        case 48: key = LUI_KEY_TAB
+        default:
+            super.keyDown(with: event)
             return
         }
-        webView.takeSnapshot(with: nil) { [self] image, error in
-            defer { done() }
-            guard let image, let page = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-                  let rep = NSBitmapImageRep(
-                      bitmapDataPlanes: nil, pixelsWide: page.width, pixelsHigh: page.height,
-                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        lui_key(lui, key, shift, Self.now())
+        afterInput(event)
+    }
+
+    @objc func copy(_ sender: Any?) {
+        lui_key(lui, LUI_KEY_COPY, 0, Self.now())
+        afterInput(nil)
+    }
+}
+
+/// Copies of Swift strings that stay put while the core reads them.
+private final class CStrings {
+    private var pointers: [UnsafeMutablePointer<CChar>] = []
+
+    func add(_ string: String) -> UnsafePointer<CChar> {
+        let pointer = strdup(string)!
+        pointers.append(pointer)
+        return UnsafePointer(pointer)
+    }
+
+    deinit { pointers.forEach { free($0) } }
+}
+
+/// The painter the core draws through: a Core Graphics context, y down, in points.
+private final class Canvas {
+    var cg: CGContext?
+    private var fonts: [FontKey: CTFont] = [:]
+    private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    private struct FontKey: Hashable {
+        let face: UInt32
+        let size: Float
+        let tabular: Bool
+    }
+
+    /// The faces in launcher/common/fonts, copied into the app's Resources.
+    private static let faces: [CGFont?] = {
+        let names = ["stella-display-600", "stella-text-400", "stella-text-500", "stella-text-600", "stella-text-650"]
+        return names.map { name in
+            guard let url = Bundle.main.url(forResource: name, withExtension: "ttf"),
+                  let provider = CGDataProvider(url: url as CFURL),
+                  let font = CGFont(provider)
             else {
-                log("ui: capture \(url.lastPathComponent) failed: \(error.map { "\($0)" } ?? "no image")")
-                return
+                log("ui: \(name).ttf is missing from the app bundle; using the system font")
+                return nil
             }
-            rep.size = webView.bounds.size
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-            window?.backgroundColor.setFill()
-            NSRect(origin: .zero, size: rep.size).fill()
-            image.draw(in: NSRect(origin: .zero, size: rep.size))
-            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                guard let button = window?.standardWindowButton(kind),
-                      let buttonRep = button.bitmapImageRepForCachingDisplay(in: button.bounds)
-                else { continue }
-                button.cacheDisplay(in: button.bounds, to: buttonRep)
-                buttonRep.draw(in: button.convert(button.bounds, to: nil))
+            return font
+        }
+    }()
+
+    private static let fallbackWeights: [NSFont.Weight] = [.semibold, .regular, .medium, .semibold, .bold]
+
+    func font(_ style: LuiTextStyle) -> CTFont {
+        let key = FontKey(face: style.font.rawValue, size: style.size, tabular: style.tabular != 0)
+        if let font = fonts[key] { return font }
+        let size = CGFloat(style.size)
+        let index = Int(style.font.rawValue)
+        var attributes: [CFString: Any] = [:]
+        if key.tabular {
+            attributes[kCTFontFeatureSettingsAttribute] = [[
+                kCTFontOpenTypeFeatureTag: "tnum",
+                kCTFontOpenTypeFeatureValue: 1,
+            ] as [CFString: Any]]
+        }
+        let descriptor = CTFontDescriptorCreateWithAttributes(attributes as CFDictionary)
+        let font: CTFont
+        if style.font == LUI_FONT_MONO {
+            font = CTFontCreateCopyWithAttributes(
+                NSFont.monospacedSystemFont(ofSize: size, weight: .regular) as CTFont, size, nil, descriptor)
+        } else if index < Self.faces.count, let face = Self.faces[index] {
+            font = CTFontCreateWithGraphicsFont(face, size, nil, descriptor)
+        } else {
+            let weight = index < Self.fallbackWeights.count ? Self.fallbackWeights[index] : .regular
+            font = CTFontCreateCopyWithAttributes(NSFont.systemFont(ofSize: size, weight: weight) as CTFont, size, nil, descriptor)
+        }
+        fonts[key] = font
+        return font
+    }
+
+    func line(_ style: LuiTextStyle, _ text: UnsafePointer<CChar>?, _ len: Int32, color: CGColor?) -> CTLine {
+        let string: String
+        if let text, len > 0 {
+            string = text.withMemoryRebound(to: UInt8.self, capacity: Int(len)) {
+                String(decoding: UnsafeBufferPointer(start: $0, count: Int(len)), as: UTF8.self)
             }
-            NSGraphicsContext.restoreGraphicsState()
-            guard let png = rep.representation(using: .png, properties: [:]) else { return }
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            do {
-                try png.write(to: url)
-                log("ui: captured \(url.path)")
-            } catch {
-                log("ui: capture \(url.lastPathComponent) failed: \(error)")
+        } else {
+            string = ""
+        }
+        var attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font(style),
+        ]
+        if style.tracking != 0 { attributes[NSAttributedString.Key(kCTKernAttributeName as String)] = CGFloat(style.tracking) }
+        if let color { attributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = color }
+        return CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
+    }
+
+    static func color(_ c: LuiColor) -> CGColor {
+        CGColor(colorSpace: space, components: [CGFloat(c.r), CGFloat(c.g), CGFloat(c.b), CGFloat(c.a)])!
+    }
+
+    static func roundedRect(_ x: Float, _ y: Float, _ w: Float, _ h: Float, _ radius: Float) -> CGPath {
+        let rect = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h))
+        let r = CGFloat(min(radius, w / 2, h / 2))
+        if r <= 0 { return CGPath(rect: rect, transform: nil) }
+        return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+    }
+
+    static func path(_ ops: UnsafePointer<LuiPathOp>?, _ count: Int32) -> CGPath {
+        let path = CGMutablePath()
+        guard let ops else { return path }
+        for op in UnsafeBufferPointer(start: ops, count: Int(count)) {
+            switch op.verb {
+            case LUI_PATH_MOVE: path.move(to: CGPoint(x: CGFloat(op.x), y: CGFloat(op.y)))
+            case LUI_PATH_LINE: path.addLine(to: CGPoint(x: CGFloat(op.x), y: CGFloat(op.y)))
+            case LUI_PATH_CUBIC:
+                path.addCurve(
+                    to: CGPoint(x: CGFloat(op.x), y: CGFloat(op.y)),
+                    control1: CGPoint(x: CGFloat(op.x1), y: CGFloat(op.y1)),
+                    control2: CGPoint(x: CGFloat(op.x2), y: CGFloat(op.y2)))
+            case LUI_PATH_CLOSE: path.closeSubpath()
+            default: break
             }
         }
+        return path
     }
+
+    static func from(_ ctx: UnsafeMutableRawPointer?) -> Canvas {
+        Unmanaged<Canvas>.fromOpaque(ctx!).takeUnretainedValue()
+    }
+
+    static let painter = LuiPainter(
+        ctx: nil,
+        fill_rect: { ctx, x, y, w, h, radius, c in
+            guard c.a > 0, w > 0, h > 0, let cg = Canvas.from(ctx).cg else { return }
+            cg.addPath(Canvas.roundedRect(x, y, w, h, radius))
+            cg.setFillColor(Canvas.color(c))
+            cg.fillPath()
+        },
+        stroke_rect: { ctx, x, y, w, h, radius, width, c in
+            guard c.a > 0, let cg = Canvas.from(ctx).cg else { return }
+            cg.addPath(Canvas.roundedRect(x, y, w, h, radius))
+            cg.setStrokeColor(Canvas.color(c))
+            cg.setLineWidth(CGFloat(width))
+            cg.strokePath()
+        },
+        fill_path: { ctx, ops, count, paint in
+            guard let paint = paint?.pointee, let cg = Canvas.from(ctx).cg else { return }
+            let path = Canvas.path(ops, count)
+            if paint.kind == LUI_PAINT_SOLID {
+                cg.addPath(path)
+                cg.setFillColor(Canvas.color(paint.color))
+                cg.fillPath()
+                return
+            }
+            var colors: [CGColor] = []
+            var locations: [CGFloat] = []
+            if let stops = paint.stops {
+                for stop in UnsafeBufferPointer(start: stops, count: Int(paint.stop_count)) {
+                    colors.append(Canvas.color(stop.color))
+                    locations.append(CGFloat(stop.offset))
+                }
+            }
+            guard let gradient = CGGradient(colorsSpace: Canvas.space, colors: colors as CFArray, locations: locations)
+            else { return }
+            cg.saveGState()
+            cg.addPath(path)
+            cg.clip()
+            let options: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            if paint.kind == LUI_PAINT_LINEAR {
+                cg.drawLinearGradient(
+                    gradient, start: CGPoint(x: CGFloat(paint.x1), y: CGFloat(paint.y1)),
+                    end: CGPoint(x: CGFloat(paint.x2), y: CGFloat(paint.y2)), options: options)
+            } else {
+                let centre = CGPoint(x: CGFloat(paint.x1), y: CGFloat(paint.y1))
+                cg.drawRadialGradient(
+                    gradient, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: CGFloat(paint.r),
+                    options: options)
+            }
+            cg.restoreGState()
+        },
+        stroke_path: { ctx, ops, count, width, c in
+            guard c.a > 0, let cg = Canvas.from(ctx).cg else { return }
+            cg.addPath(Canvas.path(ops, count))
+            cg.setStrokeColor(Canvas.color(c))
+            cg.setLineWidth(CGFloat(width))
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+            cg.strokePath()
+        },
+        metrics: { ctx, style, ascent, descent in
+            guard let style = style?.pointee else { return }
+            let font = Canvas.from(ctx).font(style)
+            ascent?.pointee = Float(CTFontGetAscent(font))
+            descent?.pointee = Float(CTFontGetDescent(font))
+        },
+        measure: { ctx, style, text, len in
+            guard let style = style?.pointee else { return 0 }
+            let line = Canvas.from(ctx).line(style, text, len, color: nil)
+            return Float(CTLineGetTypographicBounds(line, nil, nil, nil))
+        },
+        draw_text: { ctx, style, x, y, c, text, len in
+            let canvas = Canvas.from(ctx)
+            guard let style = style?.pointee, let cg = canvas.cg else { return }
+            let line = canvas.line(style, text, len, color: Canvas.color(c))
+            cg.saveGState()
+            cg.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            cg.textPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
+            CTLineDraw(line, cg)
+            cg.restoreGState()
+        },
+        push_clip: { ctx, x, y, w, h in
+            guard let cg = Canvas.from(ctx).cg else { return }
+            cg.saveGState()
+            cg.clip(to: CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h)))
+        },
+        pop_clip: { ctx in
+            Canvas.from(ctx).cg?.restoreGState()
+        })
 }

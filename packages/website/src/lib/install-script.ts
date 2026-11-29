@@ -95,11 +95,13 @@ install_macos() {
   open "$apps/Stella.app"
 }
 
-# The launcher's window is a WebKitGTK view; install it when it's missing.
-# Stella's engine plays video and audio through GStreamer, so the same install
-# adds the GStreamer decoders (WebM, MP4, H.264, AAC) when it runs.
+# Stella's engine shows web pages with WebKitGTK 4.1 (the launcher draws its
+# own window and needs only GTK); install it when it's missing. The engine plays
+# video and audio through GStreamer, so the same install adds the GStreamer
+# decoders (WebM, MP4, H.264, AAC) when it runs.
 ensure_linux_libraries() {
-  if ! have ldd || ! ldd "$1" 2>/dev/null | grep -q "not found"; then
+  ldconfig_bin="$(command -v ldconfig || echo /sbin/ldconfig)"
+  if [ ! -x "$ldconfig_bin" ] || "$ldconfig_bin" -p 2>/dev/null | grep -q "libwebkit2gtk-4.1.so.0"; then
     suggest_media_plugins
     return 0
   fi
@@ -181,7 +183,7 @@ install_linux() {
   staged=""
 
   echo "Installed the Stella launcher to $target"
-  ensure_linux_libraries "$target"
+  ensure_linux_libraries
   ensure_engine_libraries
   echo "Starting Stella. It finishes installing and adds Stella to your application menu."
   nohup "$target" </dev/null >/dev/null 2>&1 &

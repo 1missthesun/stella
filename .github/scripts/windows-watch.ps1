@@ -68,7 +68,7 @@ while (((Get-Date) - $start).TotalMinutes -lt $Minutes) {
     Add-Content "$Out\watch.txt"
   [Win]::List() | ForEach-Object { "  win $_" } | Add-Content "$Out\watch.txt"
   if ($i -eq 3) {
-    "  clicking Start in the launcher page" | Add-Content "$Out\watch.txt"
+    "  clicking Start in the launcher window" | Add-Content "$Out\watch.txt"
     Shot "$tag-before-click"
     "  $([Win]::ClickStart())" | Add-Content "$Out\watch.txt"
     Start-Sleep -Seconds 2

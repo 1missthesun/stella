@@ -20,7 +20,7 @@ fi
 if [ -n "${STELLA_APPLE_TEAM_ID:-}" ]; then
   /usr/libexec/PlistBuddy -c "Add :StellaAppleTeamID string $STELLA_APPLE_TEAM_ID" "$app/Contents/Info.plist"
 fi
-cp ../common/launcher.html "$app/Contents/Resources/launcher.html"
+cp ../common/fonts/*.ttf "$app/Contents/Resources/"
 icon="../../packages/desktop/build/icon.icns"
 if [ -f "$icon" ]; then cp "$icon" "$app/Contents/Resources/Stella.icns"; fi
 

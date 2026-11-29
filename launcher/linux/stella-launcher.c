@@ -27,15 +27,18 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <fontconfig/fontconfig.h>
 #include <glib-unix.h>
 #include <gtk/gtk.h>
+#include <pango/pangocairo.h>
+#include <pango/pangofc-fontmap.h>
 #include <libsecret/secret.h>
-#include <webkit2/webkit2.h>
 #include <openssl/bio.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 
+#include "../common/launcher_ui.h"
 #include "../common/mini_json.h"
 
 extern char **environ;
@@ -1358,16 +1361,7 @@ static int accept_outside_changes(const OutsideChanges *seen) {
     return 0;
 }
 
-__asm__(".section .rodata\n"
-        ".global launcher_html\n"
-        "launcher_html:\n"
-        ".incbin \"" LAUNCHER_HTML "\"\n"
-        ".byte 0\n"
-        ".previous\n");
-extern const char launcher_html[];
-
 typedef enum { PHASE_IDLE, PHASE_STARTING, PHASE_RUNNING, PHASE_STOPPING, PHASE_FAILED, PHASE_CHANGED } Phase;
-static const char *const PHASE_NAMES[] = {"idle", "starting", "running", "stopping", "failed", "changed"};
 
 typedef enum { CMD_NONE, CMD_START, CMD_RETURN, CMD_REINSTALL, CMD_ACCEPT, CMD_REPAIR, CMD_QUIT } Command;
 
@@ -1391,8 +1385,10 @@ typedef struct {
     Command command;
     int loaded;
     int captures;
-    GtkWidget *window;
-    WebKitWebView *view;
+    GtkWidget *window, *area;
+    Lui *lui;
+    guint tick_id;
+    GSettings *interface_settings;
     int want_visible;
     int captured_starting;
 } Ui;
@@ -1402,63 +1398,278 @@ static int has_known_good(void);
 
 static int idle_or_failed(Phase p) { return p == PHASE_IDLE || p == PHASE_FAILED || p == PHASE_CHANGED; }
 
-static char *ui_state_json(void) {
-    GString *s = g_string_new(NULL);
-    char *status = mj_quote(U.status ? U.status : ""), *reason = mj_quote(U.reason ? U.reason : "");
-    char *version = mj_quote(U.version ? U.version : ""), *title = mj_quote(U.title ? U.title : "");
+/* The launcher window: launcher/common/launcher_ui drawn with cairo and pango.
+ * No web view, so no web or network processes beside the launcher. */
+#define FONT_INCBIN(sym, file)                                                                                        \
+    __asm__(".section .rodata\n"                                                                                       \
+            ".global " #sym "\n"                                                                                       \
+            ".balign 16\n" #sym ":\n"                                                                                  \
+            ".incbin \"" LAUNCHER_FONTS "/" file "\"\n"                                                                \
+            ".global " #sym "_end\n" #sym "_end:\n"                                                                    \
+            ".previous\n");                                                                                            \
+    extern const unsigned char sym[], sym##_end[];
+FONT_INCBIN(font_display_600, "stella-display-600.ttf")
+FONT_INCBIN(font_text_400, "stella-text-400.ttf")
+FONT_INCBIN(font_text_500, "stella-text-500.ttf")
+FONT_INCBIN(font_text_600, "stella-text-600.ttf")
+FONT_INCBIN(font_text_650, "stella-text-650.ttf")
+
+static PangoFontDescription *g_font_desc[LUI_FONT_COUNT];
+static PangoContext *g_pango;
+
+/* fontconfig takes fonts by path: each embedded face goes into a memfd that
+ * stays open, named /proc/self/fd/N. */
+static void ui_fonts_load(void) {
+    static const struct {
+        const unsigned char *start, *end;
+    } faces[] = {{font_display_600, font_display_600_end}, {font_text_400, font_text_400_end},
+                 {font_text_500, font_text_500_end},       {font_text_600, font_text_600_end},
+                 {font_text_650, font_text_650_end}};
+    static const char *const families[LUI_FONT_COUNT] = {"Stella Display", "Stella Text 400", "Stella Text 500",
+                                                         "Stella Text 600", "Stella Text 650", "monospace"};
     size_t i;
-    g_string_append_printf(s, "{\"platform\":\"linux\",\"phase\":\"%s\",\"status\":%s,\"reason\":%s,\"title\":%s,"
-                              "\"progress\":%.3f,\"progressTo\":%.3f,\"hasKnownGood\":%s,\"canRepair\":%s,"
-                              "\"version\":%s,\"output\":[",
-                           PHASE_NAMES[U.phase], status, reason, title, U.progress, U.progress_to,
-                           U.has_known_good ? "true" : "false", U.can_repair ? "true" : "false", version);
-    for (i = 0; i < U.output.count; i++) {
-        char *q = mj_quote(U.output.items[i]);
-        g_string_append_printf(s, "%s%s", i ? "," : "", q);
-        free(q);
+    for (i = 0; i < sizeof(faces) / sizeof(faces[0]); i++) {
+        size_t size = (size_t)(faces[i].end - faces[i].start);
+        int fd = (int)syscall(SYS_memfd_create, "stella-launcher-font", 1u /* MFD_CLOEXEC */);
+        char path[64];
+        if (fd < 0 || write(fd, faces[i].start, size) != (ssize_t)size) {
+            LOG("ui: could not stage a font (%s)", strerror(errno));
+            if (fd >= 0) close(fd);
+            continue;
+        }
+        snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+        if (!FcConfigAppFontAddFile(NULL, (const FcChar8 *)path)) LOG("ui: fontconfig refused %s", path);
     }
-    g_string_append(s, "],\"changes\":[");
-    for (i = 0; i < U.changes.paths.count && i < SHOWN_CHANGES; i++) {
-        char *path = mj_quote(U.changes.paths.items[i]), *kind = mj_quote(U.changes.kinds.items[i]);
-        g_string_append_printf(s, "%s{\"path\":%s,\"kind\":%s}", i ? "," : "", path, kind);
-        free(path);
-        free(kind);
+    pango_fc_font_map_config_changed(PANGO_FC_FONT_MAP(pango_cairo_font_map_get_default()));
+    /* Set the family directly: parsing "Stella Text 400" would read 400 as a size. */
+    for (i = 0; i < LUI_FONT_COUNT; i++) {
+        g_font_desc[i] = pango_font_description_new();
+        pango_font_description_set_family_static(g_font_desc[i], families[i]);
     }
-    g_string_append_printf(s, "],\"moreChanges\":%zu}",
-                           U.changes.paths.count > SHOWN_CHANGES ? U.changes.paths.count - SHOWN_CHANGES : 0);
-    free(status);
-    free(reason);
-    free(version);
-    free(title);
-    return g_string_free(s, FALSE);
+    g_pango = pango_font_map_create_context(pango_cairo_font_map_get_default());
+    pango_context_set_round_glyph_positions(g_pango, FALSE);
 }
 
-static void ui_eval_main(const char *script) {
-    webkit_web_view_evaluate_javascript(U.view, script, -1, NULL, NULL, NULL, NULL, NULL);
+/* The page's font options: the desktop's antialiasing and hinting, but glyphs at
+ * fractional positions like a browser lays them out. */
+static void ui_font_options(void) {
+    const cairo_font_options_t *screen = gdk_screen_get_font_options(gdk_screen_get_default());
+    cairo_font_options_t *options = screen ? cairo_font_options_copy(screen) : cairo_font_options_create();
+    cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+    pango_cairo_context_set_font_options(g_pango, options);
+    cairo_font_options_destroy(options);
+}
+
+static PangoLayout *ui_layout(const LuiTextStyle *s, const char *text, int len) {
+    PangoLayout *layout = pango_layout_new(g_pango);
+    PangoFontDescription *desc = pango_font_description_copy_static(g_font_desc[s->font]);
+    PangoAttrList *attrs = pango_attr_list_new();
+    pango_font_description_set_absolute_size(desc, s->size * PANGO_SCALE);
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+    if (s->tracking != 0) pango_attr_list_insert(attrs, pango_attr_letter_spacing_new((int)(s->tracking * PANGO_SCALE + (s->tracking < 0 ? -0.5f : 0.5f))));
+    if (s->tabular) pango_attr_list_insert(attrs, pango_attr_font_features_new("tnum"));
+    pango_layout_set_attributes(layout, attrs);
+    pango_attr_list_unref(attrs);
+    pango_layout_set_text(layout, text, len);
+    return layout;
+}
+
+static void cr_color(cairo_t *cr, LuiColor c) { cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a); }
+
+static void cr_round_rect(cairo_t *cr, float x, float y, float w, float h, float r) {
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (r <= 0) {
+        cairo_rectangle(cr, x, y, w, h);
+        return;
+    }
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - r, y + r, r, -G_PI / 2, 0);
+    cairo_arc(cr, x + w - r, y + h - r, r, 0, G_PI / 2);
+    cairo_arc(cr, x + r, y + h - r, r, G_PI / 2, G_PI);
+    cairo_arc(cr, x + r, y + r, r, G_PI, 3 * G_PI / 2);
+    cairo_close_path(cr);
+}
+
+static void cr_path(cairo_t *cr, const LuiPathOp *ops, int count) {
+    int i;
+    cairo_new_path(cr);
+    for (i = 0; i < count; i++) {
+        const LuiPathOp *o = &ops[i];
+        switch (o->verb) {
+        case LUI_PATH_MOVE: cairo_move_to(cr, o->x, o->y); break;
+        case LUI_PATH_LINE: cairo_line_to(cr, o->x, o->y); break;
+        case LUI_PATH_CUBIC: cairo_curve_to(cr, o->x1, o->y1, o->x2, o->y2, o->x, o->y); break;
+        case LUI_PATH_CLOSE: cairo_close_path(cr); break;
+        }
+    }
+}
+
+static void p_fill_rect(void *ctx, float x, float y, float w, float h, float radius, LuiColor c) {
+    cairo_t *cr = ctx;
+    if (c.a <= 0 || w <= 0 || h <= 0) return;
+    cr_round_rect(cr, x, y, w, h, radius);
+    cr_color(cr, c);
+    cairo_fill(cr);
+}
+
+static void p_stroke_rect(void *ctx, float x, float y, float w, float h, float radius, float width, LuiColor c) {
+    cairo_t *cr = ctx;
+    if (c.a <= 0) return;
+    cr_round_rect(cr, x, y, w, h, radius);
+    cr_color(cr, c);
+    cairo_set_line_width(cr, width);
+    cairo_stroke(cr);
+}
+
+static void p_fill_path(void *ctx, const LuiPathOp *ops, int count, const LuiPaint *paint) {
+    cairo_t *cr = ctx;
+    cairo_pattern_t *pattern = NULL;
+    int i;
+    cr_path(cr, ops, count);
+    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+    if (paint->kind == LUI_PAINT_SOLID) {
+        cr_color(cr, paint->color);
+    } else {
+        pattern = paint->kind == LUI_PAINT_LINEAR
+                      ? cairo_pattern_create_linear(paint->x1, paint->y1, paint->x2, paint->y2)
+                      : cairo_pattern_create_radial(paint->x1, paint->y1, 0, paint->x1, paint->y1, paint->r);
+        for (i = 0; i < paint->stop_count; i++) {
+            LuiColor c = paint->stops[i].color;
+            cairo_pattern_add_color_stop_rgba(pattern, paint->stops[i].offset, c.r, c.g, c.b, c.a);
+        }
+        cairo_set_source(cr, pattern);
+    }
+    cairo_fill(cr);
+    if (pattern) cairo_pattern_destroy(pattern);
+}
+
+static void p_stroke_path(void *ctx, const LuiPathOp *ops, int count, float width, LuiColor c) {
+    cairo_t *cr = ctx;
+    if (c.a <= 0) return;
+    cr_path(cr, ops, count);
+    cr_color(cr, c);
+    cairo_set_line_width(cr, width);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_stroke(cr);
+}
+
+static void p_metrics(void *ctx, const LuiTextStyle *s, float *ascent, float *descent) {
+    PangoFontDescription *desc = pango_font_description_copy_static(g_font_desc[s->font]);
+    PangoFontMetrics *m;
+    (void)ctx;
+    pango_font_description_set_absolute_size(desc, s->size * PANGO_SCALE);
+    m = pango_context_get_metrics(g_pango, desc, NULL);
+    *ascent = (float)pango_font_metrics_get_ascent(m) / PANGO_SCALE;
+    *descent = (float)pango_font_metrics_get_descent(m) / PANGO_SCALE;
+    pango_font_metrics_unref(m);
+    pango_font_description_free(desc);
+}
+
+static float p_measure(void *ctx, const LuiTextStyle *s, const char *text, int len) {
+    PangoLayout *layout = ui_layout(s, text, len);
+    PangoRectangle logical;
+    (void)ctx;
+    pango_layout_get_extents(layout, NULL, &logical);
+    g_object_unref(layout);
+    return (float)logical.width / PANGO_SCALE;
+}
+
+static void p_draw_text(void *ctx, const LuiTextStyle *s, float x, float y, LuiColor c, const char *text, int len) {
+    cairo_t *cr = ctx;
+    PangoLayout *layout = ui_layout(s, text, len);
+    cr_color(cr, c);
+    cairo_move_to(cr, x, y - (float)pango_layout_get_baseline(layout) / PANGO_SCALE);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+}
+
+static void p_push_clip(void *ctx, float x, float y, float w, float h) {
+    cairo_t *cr = ctx;
+    cairo_save(cr);
+    cairo_rectangle(cr, x, y, w, h);
+    cairo_clip(cr);
+}
+
+static void p_pop_clip(void *ctx) { cairo_restore((cairo_t *)ctx); }
+
+static double ui_now(void) { return (double)g_get_monotonic_time() / 1e6; }
+
+/* Draws a frame into cr (in window points). Returns 1 while it moves. */
+static int ui_paint(cairo_t *cr) {
+    LuiPainter painter = {cr,           p_fill_rect, p_stroke_rect, p_fill_path, p_stroke_path, p_metrics,
+                          p_measure,    p_draw_text, p_push_clip,   p_pop_clip};
+    pango_cairo_update_context(cr, g_pango);
+    return lui_paint(U.lui, &painter, ui_now());
+}
+
+static int ui_tick_wanted;
+
+static gboolean ui_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+    (void)clock;
+    (void)data;
+    if (!ui_tick_wanted) {
+        U.tick_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+    gtk_widget_queue_draw(widget);
+    return G_SOURCE_CONTINUE;
+}
+
+static void ui_redraw(void) {
+    if (U.area) gtk_widget_queue_draw(U.area);
+}
+
+static gboolean ui_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    (void)data;
+    ui_tick_wanted = ui_paint(cr);
+    if (ui_tick_wanted && !U.tick_id) U.tick_id = gtk_widget_add_tick_callback(widget, ui_tick, NULL, NULL);
+    return TRUE;
 }
 
 static void ui_render_main(void) {
-    char *json, *script;
+    LuiState st;
+    LuiChange *changes;
+    size_t i, shown;
+    memset(&st, 0, sizeof(st));
     g_mutex_lock(&U.lock);
-    if (!U.loaded) {
-        g_mutex_unlock(&U.lock);
-        return;
+    shown = U.changes.paths.count < SHOWN_CHANGES ? U.changes.paths.count : SHOWN_CHANGES;
+    changes = g_new0(LuiChange, shown ? shown : 1);
+    for (i = 0; i < shown; i++) {
+        changes[i].path = U.changes.paths.items[i];
+        changes[i].kind = U.changes.kinds.items[i];
     }
-    json = ui_state_json();
+    st.phase = (LuiPhase)U.phase;
+    st.status = U.status;
+    st.reason = U.reason;
+    st.title = U.title;
+    st.version = U.version;
+    st.progress = U.phase == PHASE_STARTING ? U.progress : 0;
+    st.progress_to = U.phase == PHASE_STARTING ? U.progress_to : 0;
+    st.offer_recovery = 1;
+    st.can_repair = U.can_repair;
+    st.has_known_good = U.has_known_good;
+    st.output = (const char *const *)U.output.items;
+    st.output_count = (int)U.output.count;
+    st.changes = changes;
+    st.change_count = (int)shown;
+    st.more_changes = (int)(U.changes.paths.count - shown);
+    lui_set_state(U.lui, &st, ui_now());
     g_mutex_unlock(&U.lock);
-    script = xasprintf("window.stellaLauncher.render(%s)", json);
-    ui_eval_main(script);
-    free(script);
-    g_free(json);
+    g_free(changes);
+    ui_redraw();
+}
+
+static void ui_show_settings_main(int open) {
+    lui_show_settings(U.lui, open, ui_now());
+    ui_redraw();
 }
 
 static void ui_present_main(void) {
-    int loaded;
     U.want_visible = 1;
-    g_mutex_lock(&U.lock);
-    loaded = U.loaded;
-    g_mutex_unlock(&U.lock);
-    if (loaded) gtk_window_present(GTK_WINDOW(U.window));
+    gtk_window_present(GTK_WINDOW(U.window));
 }
 
 static void ui_hide_main(void) {
@@ -1466,26 +1677,33 @@ static void ui_hide_main(void) {
     gtk_widget_hide(U.window);
 }
 
-static void ui_snapshot_done(GObject *source, GAsyncResult *result, gpointer data) {
-    char *path = data, *dir = xstrdup(path), *slash;
-    GError *error = NULL;
-    cairo_surface_t *surface = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source), result, &error);
-    if ((slash = strrchr(dir, '/'))) { *slash = 0; mkdirs(dir, 0755); }
-    if (surface && cairo_surface_write_to_png(surface, path) == CAIRO_STATUS_SUCCESS) LOG("ui: captured %s", path);
-    else LOG("ui: could not capture %s: %s", path, error ? error->message : "write failed");
-    if (surface) cairo_surface_destroy(surface);
-    g_clear_error(&error);
+/* The window as it is drawn now, at the display's scale, whether or not it is on screen. */
+static void ui_snapshot(const char *path) {
+    int scale = U.area ? gtk_widget_get_scale_factor(U.area) : 1;
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, LUI_WIDTH * scale, LUI_HEIGHT * scale);
+    cairo_t *cr = cairo_create(surface);
+    char *dir = xstrdup(path), *slash;
+    cairo_scale(cr, scale, scale);
+    ui_paint(cr);
+    cairo_destroy(cr);
+    if ((slash = strrchr(dir, '/'))) {
+        *slash = 0;
+        mkdirs(dir, 0755);
+    }
+    if (cairo_surface_write_to_png(surface, path) == CAIRO_STATUS_SUCCESS) LOG("ui: captured %s", path);
+    else LOG("ui: could not capture %s", path);
+    cairo_surface_destroy(surface);
     free(dir);
+}
+
+static gboolean ui_capture_cb(gpointer data) {
+    char *path = data;
+    ui_snapshot(path);
     free(path);
     g_mutex_lock(&U.lock);
     U.captures--;
     g_cond_broadcast(&U.cond);
     g_mutex_unlock(&U.lock);
-}
-
-static gboolean ui_capture_cb(gpointer data) {
-    webkit_web_view_get_snapshot(U.view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE, NULL,
-                                 ui_snapshot_done, data);
     return G_SOURCE_REMOVE;
 }
 
@@ -1498,13 +1716,13 @@ static void ui_capture_later(const char *name, guint delay_ms) {
 
 static gboolean tour_settings_closed(gpointer data) {
     (void)data;
-    ui_eval_main("window.stellaLauncher.showSettings(false)");
+    ui_show_settings_main(0);
     ui_hide_main();
     return G_SOURCE_REMOVE;
 }
 static gboolean tour_settings(gpointer data) {
     (void)data;
-    ui_eval_main("window.stellaLauncher.showSettings(true)");
+    ui_show_settings_main(1);
     ui_capture_later("settings.png", 700);
     g_timeout_add(1400, tour_settings_closed, NULL);
     return G_SOURCE_REMOVE;
@@ -1578,44 +1796,31 @@ static void ui_reveal_main(double index) {
     free(path);
 }
 
-static void ui_message(WebKitUserContentManager *manager, WebKitJavascriptResult *result, gpointer data) {
-    char *text = jsc_value_to_string(webkit_javascript_result_get_js_value(result));
-    mj_value *msg = text ? mj_parse(text, strlen(text)) : NULL;
-    const char *action = mj_get_string(msg, "action");
-    (void)manager;
-    (void)data;
-    if (!action) {
-        LOG("ui: ignored message %.200s", text ? text : "");
-    } else if (!strcmp(action, "loaded")) {
-        g_mutex_lock(&U.lock);
-        U.loaded = 1;
-        g_cond_broadcast(&U.cond);
-        g_mutex_unlock(&U.lock);
-        ui_render_main();
-        if (U.want_visible) gtk_window_present(GTK_WINDOW(U.window));
-    } else if (!strcmp(action, "start")) {
-        ui_command_main(CMD_START);
-    } else if (!strcmp(action, "repair")) {
+static GdkEventButton *g_press; /* the press being handled, for a window drag */
+
+static void ui_action(const LuiAction *a) {
+    switch (a->kind) {
+    case LUI_ACT_START: ui_command_main(CMD_START); break;
+    case LUI_ACT_REPAIR: {
         int can;
         g_mutex_lock(&U.lock);
         can = U.phase == PHASE_FAILED && U.can_repair;
         g_mutex_unlock(&U.lock);
         if (can) ui_command_main(CMD_REPAIR);
-    } else if (!strcmp(action, "return")) {
-        ui_command_main(CMD_RETURN);
-    } else if (!strcmp(action, "accept")) {
+        break;
+    }
+    case LUI_ACT_RETURN: ui_command_main(CMD_RETURN); break;
+    case LUI_ACT_ACCEPT: {
         int changed;
         g_mutex_lock(&U.lock);
         changed = U.phase == PHASE_CHANGED;
         g_mutex_unlock(&U.lock);
         if (changed) ui_command_main(CMD_ACCEPT);
-    } else if (!strcmp(action, "reveal")) {
-        double index = -1;
-        mj_get_number(msg, "index", &index);
-        ui_reveal_main(index);
-    } else if (!strcmp(action, "reinstall")) {
-        ui_command_main(CMD_REINSTALL);
-    } else if (!strcmp(action, "shutdown")) {
+        break;
+    }
+    case LUI_ACT_REVEAL: ui_reveal_main(a->index); break;
+    case LUI_ACT_REINSTALL: ui_command_main(CMD_REINSTALL); break;
+    case LUI_ACT_SHUTDOWN: {
         int running;
         g_mutex_lock(&U.lock);
         running = U.phase == PHASE_RUNNING;
@@ -1630,44 +1835,105 @@ static void ui_message(WebKitUserContentManager *manager, WebKitJavascriptResult
             g_shutdown = 1;
             ui_render_main();
         }
-    } else if (!strcmp(action, "openLogs")) {
+        break;
+    }
+    case LUI_ACT_OPEN_LOGS: {
         char *uri = g_filename_to_uri(P.logs, NULL, NULL);
         if (!uri || !g_app_info_launch_default_for_uri(uri, NULL, NULL)) LOG("ui: could not open %s", P.logs);
         g_free(uri);
-    } else if (!strcmp(action, "close")) {
-        ui_close_main();
-    } else if (!strcmp(action, "drag")) {
-        GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
-        GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
-        int x = 0, y = 0;
-        if (pointer) gdk_device_get_position(pointer, NULL, &x, &y);
-        gtk_window_begin_move_drag(GTK_WINDOW(U.window), 1, x, y, GDK_CURRENT_TIME);
-    } else {
-        LOG("ui: ignored action %s", action);
+        break;
     }
-    mj_free(msg);
-    g_free(text);
+    case LUI_ACT_CLOSE: ui_close_main(); break;
+    case LUI_ACT_DRAG:
+        if (g_press)
+            gtk_window_begin_move_drag(GTK_WINDOW(U.window), (int)g_press->button, (int)g_press->x_root,
+                                       (int)g_press->y_root, g_press->time);
+        break;
+    case LUI_ACT_COPY:
+        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), lui_log_text(U.lui), -1);
+        break;
+    default: break;
+    }
+}
+
+/* After any input: carry out what was asked, then draw what changed. */
+static void ui_after_input(void) {
+    LuiAction a;
+    while (lui_next_action(U.lui, &a)) {
+        if (a.kind != LUI_ACT_DRAG) LOG("ui: %s", lui_action_name(a.kind));
+        ui_action(&a);
+    }
+    if (lui_dirty(U.lui)) ui_redraw();
+}
+
+static gboolean ui_motion(GtkWidget *w, GdkEventMotion *e, gpointer data) {
+    (void)w, (void)data;
+    lui_pointer_move(U.lui, (float)e->x, (float)e->y, ui_now());
+    ui_after_input();
+    return TRUE;
+}
+
+static gboolean ui_leave(GtkWidget *w, GdkEventCrossing *e, gpointer data) {
+    (void)w, (void)e, (void)data;
+    lui_pointer_leave(U.lui, ui_now());
+    ui_after_input();
+    return TRUE;
+}
+
+static gboolean ui_button(GtkWidget *w, GdkEventButton *e, gpointer data) {
+    (void)data;
+    if (e->button != 1 || e->type == GDK_2BUTTON_PRESS || e->type == GDK_3BUTTON_PRESS) return TRUE;
+    gtk_widget_grab_focus(w);
+    g_press = e;
+    if (e->type == GDK_BUTTON_PRESS) lui_pointer_down(U.lui, (float)e->x, (float)e->y, ui_now());
+    else lui_pointer_up(U.lui, (float)e->x, (float)e->y, ui_now());
+    ui_after_input();
+    g_press = NULL;
+    return TRUE;
+}
+
+static gboolean ui_scroll(GtkWidget *w, GdkEventScroll *e, gpointer data) {
+    double dy = 0;
+    (void)w, (void)data;
+    if (e->direction == GDK_SCROLL_SMOOTH) {
+        double dx;
+        gdk_event_get_scroll_deltas((GdkEvent *)e, &dx, &dy);
+        dy *= 40;
+    } else if (e->direction == GDK_SCROLL_UP) {
+        dy = -40;
+    } else if (e->direction == GDK_SCROLL_DOWN) {
+        dy = 40;
+    }
+    if (dy != 0) lui_scroll(U.lui, (float)e->x, (float)e->y, (float)dy, ui_now());
+    ui_after_input();
+    return TRUE;
+}
+
+static gboolean ui_key(GtkWidget *w, GdkEventKey *e, gpointer data) {
+    int shift = (e->state & GDK_SHIFT_MASK) != 0, ctrl = (e->state & GDK_CONTROL_MASK) != 0;
+    (void)w, (void)data;
+    switch (e->keyval) {
+    case GDK_KEY_Return:
+    case GDK_KEY_KP_Enter: lui_key(U.lui, LUI_KEY_ENTER, shift, ui_now()); break;
+    case GDK_KEY_space: lui_key(U.lui, LUI_KEY_SPACE, shift, ui_now()); break;
+    case GDK_KEY_Escape: lui_key(U.lui, LUI_KEY_ESCAPE, shift, ui_now()); break;
+    case GDK_KEY_Tab: lui_key(U.lui, LUI_KEY_TAB, shift, ui_now()); break;
+    case GDK_KEY_ISO_Left_Tab: lui_key(U.lui, LUI_KEY_TAB, 1, ui_now()); break;
+    case GDK_KEY_c:
+    case GDK_KEY_C:
+        if (!ctrl) return FALSE;
+        lui_key(U.lui, LUI_KEY_COPY, shift, ui_now());
+        break;
+    default: return FALSE;
+    }
+    ui_after_input();
+    return TRUE;
 }
 
 static gboolean ui_deleted(GtkWidget *w, GdkEvent *e, gpointer data) {
     (void)w; (void)e; (void)data;
     ui_close_main();
     return TRUE;
-}
-
-static gboolean ui_decide_policy(WebKitWebView *view, WebKitPolicyDecision *decision, WebKitPolicyDecisionType type,
-                                 gpointer data) {
-    (void)view; (void)data;
-    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
-        WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(
-            WEBKIT_NAVIGATION_POLICY_DECISION(decision));
-        const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
-        if (uri && strcmp(uri, "about:blank") != 0) {
-            webkit_policy_decision_ignore(decision);
-            return TRUE;
-        }
-    }
-    return FALSE;
 }
 
 static int ui_prefers_dark(void) {
@@ -1678,7 +1944,9 @@ static int ui_prefers_dark(void) {
     char *theme = NULL;
     int dark;
     g_object_get(settings, "gtk-application-prefer-dark-theme", &prefer_dark, "gtk-theme-name", &theme, NULL);
-    dark = prefer_dark || (theme && g_str_has_suffix(theme, "-dark"));
+    const char *env_theme = getenv("GTK_THEME");
+    dark = prefer_dark || (theme && g_str_has_suffix(theme, "-dark")) ||
+           (env_theme && g_str_has_suffix(env_theme, ":dark"));
     if (schema && g_settings_schema_has_key(schema, "color-scheme")) {
         GSettings *gs = g_settings_new("org.gnome.desktop.interface");
         char *scheme = g_settings_get_string(gs, "color-scheme");
@@ -1689,7 +1957,6 @@ static int ui_prefers_dark(void) {
     }
     if (schema) g_settings_schema_unref(schema);
     g_free(theme);
-    if (dark) g_object_set(settings, "gtk-application-prefer-dark-theme", TRUE, NULL);
     return dark;
 }
 
@@ -1769,32 +2036,66 @@ static void ask_running_launcher_to_show(int focus) {
     free(path);
 }
 
+static void ui_theme_changed(void) {
+    lui_set_dark(U.lui, ui_prefers_dark());
+    ui_redraw();
+}
+
+static void ui_theme_notify(GObject *object, GParamSpec *spec, gpointer data) {
+    (void)object, (void)spec, (void)data;
+    ui_theme_changed();
+}
+
+static void ui_scheme_changed(GSettings *settings, gchar *key, gpointer data) {
+    (void)settings, (void)key, (void)data;
+    ui_theme_changed();
+}
+
 static void ui_build(void) {
-    WebKitUserContentManager *content = webkit_user_content_manager_new();
-    WebKitSettings *settings;
-    GdkRGBA background;
-    int dark = ui_prefers_dark();
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+    GSettingsSchema *schema = source ? g_settings_schema_source_lookup(source, "org.gnome.desktop.interface", TRUE) : NULL;
+
+    ui_fonts_load();
+    ui_font_options();
+    U.lui = lui_new(LUI_LINUX);
+    lui_set_dark(U.lui, ui_prefers_dark());
+    U.loaded = 1;
 
     U.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(U.window), "Stella");
-    gtk_window_set_default_size(GTK_WINDOW(U.window), 380, 460);
+    gtk_window_set_default_size(GTK_WINDOW(U.window), LUI_WIDTH, LUI_HEIGHT);
     gtk_window_set_resizable(GTK_WINDOW(U.window), FALSE);
     gtk_window_set_decorated(GTK_WINDOW(U.window), FALSE);
     gtk_window_set_position(GTK_WINDOW(U.window), GTK_WIN_POS_CENTER);
     g_signal_connect(U.window, "delete-event", G_CALLBACK(ui_deleted), NULL);
 
-    g_signal_connect(content, "script-message-received::stella", G_CALLBACK(ui_message), NULL);
-    webkit_user_content_manager_register_script_message_handler(content, "stella");
-    U.view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(content));
-    settings = webkit_web_view_get_settings(U.view);
-    webkit_settings_set_enable_developer_extras(settings, FALSE);
-    webkit_settings_set_enable_write_console_messages_to_stdout(settings, FALSE);
-    gdk_rgba_parse(&background, dark ? "#0f0f0d" : "#fdfdfb");
-    webkit_web_view_set_background_color(U.view, &background);
-    g_signal_connect(U.view, "decide-policy", G_CALLBACK(ui_decide_policy), NULL);
-    gtk_container_add(GTK_CONTAINER(U.window), GTK_WIDGET(U.view));
-    gtk_widget_show(GTK_WIDGET(U.view));
-    webkit_web_view_load_html(U.view, launcher_html, NULL);
+    U.area = gtk_drawing_area_new();
+    gtk_widget_set_size_request(U.area, LUI_WIDTH, LUI_HEIGHT);
+    gtk_widget_set_can_focus(U.area, TRUE);
+    gtk_widget_add_events(U.area, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
+                                      GDK_LEAVE_NOTIFY_MASK | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK |
+                                      GDK_KEY_PRESS_MASK);
+    g_signal_connect(U.area, "draw", G_CALLBACK(ui_draw), NULL);
+    g_signal_connect(U.area, "motion-notify-event", G_CALLBACK(ui_motion), NULL);
+    g_signal_connect(U.area, "leave-notify-event", G_CALLBACK(ui_leave), NULL);
+    g_signal_connect(U.area, "button-press-event", G_CALLBACK(ui_button), NULL);
+    g_signal_connect(U.area, "button-release-event", G_CALLBACK(ui_button), NULL);
+    g_signal_connect(U.area, "scroll-event", G_CALLBACK(ui_scroll), NULL);
+    g_signal_connect(U.area, "key-press-event", G_CALLBACK(ui_key), NULL);
+    gtk_container_add(GTK_CONTAINER(U.window), U.area);
+    gtk_widget_show(U.area);
+    gtk_widget_grab_focus(U.area);
+
+    /* Follow the desktop's light / dark setting while the window lives. */
+    g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(ui_theme_notify), NULL);
+    g_signal_connect(gtk_settings_get_default(), "notify::gtk-application-prefer-dark-theme",
+                     G_CALLBACK(ui_theme_notify), NULL);
+    if (schema && g_settings_schema_has_key(schema, "color-scheme")) {
+        U.interface_settings = g_settings_new("org.gnome.desktop.interface");
+        g_signal_connect(U.interface_settings, "changed::color-scheme", G_CALLBACK(ui_scheme_changed), NULL);
+    }
+    if (schema) g_settings_schema_unref(schema);
+    ui_render_main();
     ui_listen();
 }
 
@@ -1941,7 +2242,7 @@ static StrList base_environment(void) {
                               "STELLA_V2_DEV_DATA_DIR", "STELLA_APP_DIR", "STELLA_RUNTIME_STATE_DIR",
                               "STELLA_DEV_RESTART_REQUEST_FILE", "STELLA_DEV_USER_QUIT_REQUEST_FILE",
                               "STELLA_ELECTRON_DEV_RUNNER_PID", "STELLA_ELECTRON_READY_FILE", "NODE_OPTIONS",
-                              "WEBKIT_DISABLE_DMABUF_RENDERER", "STELLA_LAUNCHER_RTTIME_RELAUNCHED",
+                              "STELLA_LAUNCHER_RTTIME_RELAUNCHED",
                               "STELLA_LAUNCHER_ENGINE", "STELLA_LAUNCHER_ENGINE_BIN", "STELLA_RUNE_ROOT", "STELLA_RUNE_BUN",
                               "STELLA_RUNE_SERVICES",
                               NULL};
@@ -2294,16 +2595,63 @@ static int engine_available(void) {
     return ok;
 }
 
-/* The Rune engine draws through X11 whenever DISPLAY is set (XWayland under a
- * Wayland session; packages/desktop-rune/engine/src/main.rs linux_backend), and
- * winit loads libxkbcommon-x11 when it opens the first window: without it the
- * engine panics before Stella is up. Such a system keeps Electron, which carries
- * its own, until the library is installed. */
+/* Whether the dynamic linker would find a library, without loading it into the
+ * launcher: the linker's cache, LD_LIBRARY_PATH, then the usual folders. */
+static int library_installed(const char *soname) {
+    static const char *const dirs[] = {"/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/local/lib",
+#if defined(__x86_64__)
+                                       "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu",
+#elif defined(__aarch64__)
+                                       "/usr/lib/aarch64-linux-gnu", "/lib/aarch64-linux-gnu",
+#endif
+                                       NULL};
+    size_t name_len = strlen(soname) + 1, i;
+    char *paths, *dir, *save = NULL;
+    int found = 0;
+    FILE *f = fopen("/etc/ld.so.cache", "rb");
+    if (f) {
+        long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+        char *cache = size > 0 ? malloc((size_t)size) : NULL;
+        rewind(f);
+        /* the cache's string table holds each soname with its NUL */
+        if (cache && fread(cache, 1, (size_t)size, f) == (size_t)size)
+            found = memmem(cache, (size_t)size, soname, name_len) != NULL;
+        free(cache);
+        fclose(f);
+        if (found) return 1;
+    }
+    paths = xstrdup(getenv("LD_LIBRARY_PATH") ? getenv("LD_LIBRARY_PATH") : "");
+    for (dir = strtok_r(paths, ":", &save); dir && !found; dir = strtok_r(NULL, ":", &save)) {
+        char *path = xasprintf("%s/%s", dir, soname);
+        found = file_exists(path);
+        free(path);
+    }
+    free(paths);
+    for (i = 0; dirs[i] && !found; i++) {
+        char *path = xasprintf("%s/%s", dirs[i], soname);
+        found = file_exists(path);
+        free(path);
+    }
+    return found;
+}
+
+/* The Rune engine links WebKitGTK 4.1 for the web pages it shows, which the
+ * launcher no longer needs itself: a system without it keeps Electron until it
+ * is installed. The engine also draws through X11 whenever DISPLAY is set
+ * (XWayland under a Wayland session; packages/desktop-rune/engine/src/main.rs
+ * linux_backend), and winit loads libxkbcommon-x11 when it opens the first
+ * window: without it the engine panics before Stella is up. Electron carries
+ * its own. */
 static int engine_libraries_present(void) {
     static int known = -1;
     const char *display = getenv("DISPLAY"), *backend = getenv("STELLA_RUNE_BACKEND");
     void *lib;
     if (known >= 0) return known;
+    if (!library_installed("libwebkit2gtk-4.1.so.0") || !library_installed("libjavascriptcoregtk-4.1.so.0")) {
+        LOG("launcher: WebKitGTK 4.1 is not installed, and Stella's engine needs it; starting Electron "
+            "(install webkit2gtk-4.1 or libwebkit2gtk-4.1-0)");
+        return known = 0;
+    }
     if (!display || !*display || (backend && !strcmp(backend, "wayland"))) return known = 1;
     lib = dlopen("libxkbcommon-x11.so.0", RTLD_LAZY | RTLD_LOCAL);
     if (!lib) lib = dlopen("libxkbcommon-x11.so", RTLD_LAZY | RTLD_LOCAL);
@@ -4743,7 +5091,7 @@ static gpointer worker(gpointer data) {
 }
 
 int main(int argc, char **argv) {
-    int lock_fd;
+    int lock_fd, gl_unset;
     struct sigaction sa;
 
     if (argc == 2 && !strcmp(argv[1], "--version")) {
@@ -4778,10 +5126,13 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
 
     g_set_prgname("stella");
-    /* WebKit's DMA-BUF renderer kills the connection on some Wayland/NVIDIA
-     * setups (protocol error 71); this page doesn't need it. */
-    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
+    /* The window draws with cairo alone: without this, GDK on X11 loads the GL
+     * driver (Mesa: gallium, LLVM) at startup just to pick visuals. GDK reads it
+     * once, so Stella's own processes don't inherit it. */
+    gl_unset = !getenv("GDK_GL");
+    if (gl_unset) setenv("GDK_GL", "disable", 1);
     g_ui = gtk_init_check(&argc, &argv);
+    if (gl_unset) unsetenv("GDK_GL");
     reap_inherited_children(g_ui);
     if (!g_ui) {
         LOG("launcher: no display; running without windows");

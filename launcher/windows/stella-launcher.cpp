@@ -25,7 +25,12 @@
 #include <wintrust.h>
 #include <softpub.h>
 
-#include "WebView2.h"
+#include <d2d1.h>
+#include <dwrite_3.h>
+#include <wincodec.h>
+#include <windowsx.h>
+
+#include "../common/launcher_ui.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1563,111 +1568,11 @@ public:
     }
 };
 
-// Stella.exe ships no WebView2Loader.dll; it does the loader's job for the
-// installed Evergreen runtime. EdgeUpdate records the runtime's directory
-// under ClientState\{stable channel} (EBWebView) and its version under
-// Clients\{stable channel} (pv); the runtime's EmbeddedBrowserWebView.dll
-// exports the factory that CreateCoreWebView2EnvironmentWithOptions calls.
-typedef HRESULT(STDMETHODCALLTYPE *CreateWebViewEnvironmentFn)(
-    bool checkRunningInstance, int runtimeType , PCWSTR userDataFolder, IUnknown *options,
-    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *handler);
-
-static wstring registryString(HKEY root, const wstring &key, const wchar_t *name) {
-    wchar_t buf[1024];
-    DWORD size = sizeof(buf);
-    // EdgeUpdate is a 32-bit program: its HKLM keys are under WOW6432Node.
-    if (RegGetValueW(root, key.c_str(), name, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY, nullptr, buf, &size) != ERROR_SUCCESS)
-        return wstring();
-    return buf;
-}
-
-static CreateWebViewEnvironmentFn loadWebView2(string &dllPath) {
-    static const wstring kStableChannel = L"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-#if defined(__aarch64__)
-    static const wchar_t *kArch = L"arm64";
-#else
-    static const wchar_t *kArch = L"x64";
-#endif
-    vector<wstring> dirs;
-    for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
-        wstring dir = registryString(root, L"SOFTWARE\\Microsoft\\EdgeUpdate\\ClientState\\" + kStableChannel, L"EBWebView");
-        if (!dir.empty()) dirs.push_back(dir);
-        wstring pv = registryString(root, L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\" + kStableChannel, L"pv");
-        if (!pv.empty() && pv != L"0.0.0.0")
-            dirs.push_back((root == HKEY_LOCAL_MACHINE ? envVar(L"ProgramFiles(x86)") : knownFolder(FOLDERID_LocalAppData)) +
-                           L"\\Microsoft\\EdgeWebView\\Application\\" + pv);
-    }
-    for (auto &dir : dirs) {
-        wstring dll = dir + L"\\EBWebView\\" + kArch + L"\\EmbeddedBrowserWebView.dll";
-        if (!exists(dll)) continue;
-        HMODULE module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-        auto fn = module ? (CreateWebViewEnvironmentFn)(void *)GetProcAddress(module, "CreateWebViewEnvironmentWithOptionsInternal")
-                         : nullptr;
-        if (fn) {
-            dllPath = utf8(dll);
-            return fn;
-        }
-        LOG("ui: could not load %s (error %lu)", utf8(dll).c_str(), GetLastError());
-    }
-    return nullptr;
-}
-
-// WebView2.h declares its IIDs for WebView2LoaderStatic.lib to define; these
-// are the ones Stella.exe needs, from the header's MIDL_INTERFACE lines.
-static const IID kIID_EnvironmentCompleted = {0x4e8a3389, 0xc9d8, 0x4bd2, {0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d}};
-static const IID kIID_ControllerCompleted = {0x6c4819f3, 0xc9b7, 0x4260, {0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c}};
-static const IID kIID_WebMessageReceived = {0x57213f19, 0x00e6, 0x49fa, {0x8e, 0x07, 0x89, 0x8e, 0xa0, 0x1e, 0xcb, 0xd2}};
-static const IID kIID_NavigationCompleted = {0xd33a35bf, 0x1c49, 0x4f98, {0x93, 0xab, 0x00, 0x6e, 0x05, 0x33, 0xfe, 0x1c}};
-static const IID kIID_CapturePreviewCompleted = {0x697e05e9, 0x3d8f, 0x45fa, {0x96, 0xf4, 0x8f, 0xfe, 0x1e, 0xde, 0xda, 0xf5}};
-static const IID kIID_Controller2 = {0xc979903e, 0xd4ca, 0x4228, {0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab}};
-static const IID kIID_Settings3 = {0xfdb5ab74, 0xaf33, 0x4854, {0x84, 0xf0, 0x0a, 0x63, 0x1d, 0xeb, 0x5e, 0xba}};
-
-template <typename I, typename M = decltype(&I::Invoke)> class Callback;
-template <typename I, typename... A> class Callback<I, HRESULT (STDMETHODCALLTYPE I::*)(A...)> final : public I {
-public:
-    Callback(const IID &iid, std::function<HRESULT(A...)> fn) : iid_(iid), fn_(std::move(fn)) {}
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
-    ULONG STDMETHODCALLTYPE Release() override {
-        ULONG n = --refs_;
-        if (n == 0) delete this;
-        return n;
-    }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **out) override {
-        if (!IsEqualIID(riid, IID_IUnknown) && !IsEqualIID(riid, iid_)) {
-            *out = nullptr;
-            return E_NOINTERFACE;
-        }
-        *out = static_cast<I *>(this);
-        AddRef();
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE Invoke(A... args) override { return fn_(args...); }
-
-private:
-    const IID &iid_;
-    std::function<HRESULT(A...)> fn_;
-    std::atomic<ULONG> refs_{1};
-};
-
-static string launcherPage() {
-    HRSRC res = FindResourceW(nullptr, L"LAUNCHER_HTML", RT_RCDATA);
-    HGLOBAL data = res ? LoadResource(nullptr, res) : nullptr;
-    if (!data) return string();
-    return string((const char *)LockResource(data), SizeofResource(nullptr, res));
-}
-
 static bool systemUsesDarkTheme() {
     DWORD light = 1, size = sizeof(light);
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
                  RRF_RT_REG_DWORD, nullptr, &light, &size);
     return light == 0;
-}
-
-static string jsonString(const string &s) {
-    char *q = mj_quote(s.c_str());
-    string out = q ? q : "\"\"";
-    free(q);
-    return out;
 }
 
 static const wchar_t *kWindowClass = L"StellaLauncherWindow";
@@ -1685,22 +1590,163 @@ static ULONG_PTR rootTag() {
 enum : UINT {
     WM_UI_RENDER = WM_APP + 1,
     WM_UI_VISIBLE,
-    WM_UI_SCRIPT,
+    WM_UI_SETTINGS,
     WM_UI_CAPTURE,
     WM_UI_DONE,
     WM_UI_ACTIVATE,
 };
 
-class WebUi : public Ui {
+template <typename T> static void releaseCom(T *&p) {
+    if (p) p->Release();
+    p = nullptr;
+}
+
+// The faces in launcher/common/fonts (RCDATA in stella-launcher.rc) and their
+// DirectWrite text formats. Without IDWriteFactory5 (before Windows 10 1703)
+// the text is Segoe UI at the same weights.
+class LauncherFonts {
+public:
+    bool init(IDWriteFactory *factory) {
+        factory_ = factory;
+        static const wchar_t *const kResources[] = {L"FONT_DISPLAY_600", L"FONT_TEXT_400", L"FONT_TEXT_500", L"FONT_TEXT_600",
+                                                    L"FONT_TEXT_650"};
+        IDWriteFactory5 *factory5 = nullptr;
+        IDWriteFontSetBuilder1 *builder = nullptr;
+        IDWriteFontSet *set = nullptr;
+        bool ok = SUCCEEDED(factory->QueryInterface(__uuidof(IDWriteFactory5), (void **)&factory5)) &&
+                  SUCCEEDED(factory5->CreateInMemoryFontFileLoader(&loader_)) && SUCCEEDED(factory->RegisterFontFileLoader(loader_)) &&
+                  SUCCEEDED(factory5->CreateFontSetBuilder(&builder));
+        for (size_t i = 0; ok && i < sizeof(kResources) / sizeof(kResources[0]); i++) {
+            HRSRC res = FindResourceW(nullptr, kResources[i], RT_RCDATA);
+            HGLOBAL data = res ? LoadResource(nullptr, res) : nullptr;
+            IDWriteFontFile *file = nullptr;
+            // The resource stays mapped for the life of the process: no owner to keep alive.
+            ok = data && SUCCEEDED(loader_->CreateInMemoryFontFileReference(factory, LockResource(data), SizeofResource(nullptr, res),
+                                                                             nullptr, &file)) &&
+                 SUCCEEDED(builder->AddFontFile(file));
+            releaseCom(file);
+        }
+        ok = ok && SUCCEEDED(builder->CreateFontSet(&set)) && SUCCEEDED(factory5->CreateFontCollectionFromFontSet(set, &collection_));
+        releaseCom(set);
+        releaseCom(builder);
+        releaseCom(factory5);
+        if (!ok) {
+            LOG("ui: the embedded fonts did not load; using Segoe UI");
+            releaseCom(collection_);
+        }
+        factory->CreateTypography(&tabular_);
+        if (tabular_) tabular_->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1});
+        return true;
+    }
+
+    // A one-line layout of UTF-8 text in a style, tracking and figures applied.
+    IDWriteTextLayout *layout(const LuiTextStyle &style, const char *text, int len) {
+        IDWriteTextFormat *format = textFormat(style);
+        if (!format) return nullptr;
+        wstring w = wide(string(text ? text : "", text && len > 0 ? (size_t)len : 0));
+        IDWriteTextLayout *layout = nullptr;
+        if (FAILED(factory_->CreateTextLayout(w.c_str(), (UINT32)w.size(), format, 100000.0f, 1000.0f, &layout))) return nullptr;
+        DWRITE_TEXT_RANGE all = {0, (UINT32)w.size()};
+        if (style.tracking != 0) {
+            IDWriteTextLayout1 *layout1 = nullptr;
+            if (SUCCEEDED(layout->QueryInterface(__uuidof(IDWriteTextLayout1), (void **)&layout1))) {
+                layout1->SetCharacterSpacing(0, style.tracking, 0, all);
+                layout1->Release();
+            }
+        }
+        if (style.tabular && tabular_) layout->SetTypography(tabular_, all);
+        return layout;
+    }
+
+    // Ascent and descent per em of a face.
+    void metrics(LuiFont font, float &ascent, float &descent) {
+        auto found = metrics_.find(font);
+        if (found == metrics_.end()) {
+            float a = 0.9f, d = 0.25f;
+            IDWriteFontCollection *collection = nullptr;
+            if (collection_ && font != LUI_FONT_MONO) {
+                collection = collection_;
+                collection->AddRef();
+            } else {
+                factory_->GetSystemFontCollection(&collection);
+            }
+            UINT32 index = 0;
+            BOOL present = FALSE;
+            IDWriteFontFamily *family = nullptr;
+            IDWriteFont *face = nullptr;
+            if (collection && SUCCEEDED(collection->FindFamilyName(familyName(font), &index, &present)) && present &&
+                SUCCEEDED(collection->GetFontFamily(index, &family)) &&
+                SUCCEEDED(family->GetFirstMatchingFont(weight(font), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &face))) {
+                DWRITE_FONT_METRICS m;
+                face->GetMetrics(&m);
+                a = (float)m.ascent / m.designUnitsPerEm;
+                d = (float)m.descent / m.designUnitsPerEm;
+            }
+            releaseCom(face);
+            releaseCom(family);
+            releaseCom(collection);
+            found = metrics_.emplace(font, std::make_pair(a, d)).first;
+        }
+        ascent = found->second.first;
+        descent = found->second.second;
+    }
+
+private:
+    IDWriteFactory *factory_ = nullptr;
+    IDWriteInMemoryFontFileLoader *loader_ = nullptr;
+    IDWriteFontCollection1 *collection_ = nullptr;
+    IDWriteTypography *tabular_ = nullptr;
+    std::map<std::pair<int, int>, IDWriteTextFormat *> formats_;
+    std::map<int, std::pair<float, float>> metrics_;
+
+    const wchar_t *familyName(LuiFont font) const {
+        static const wchar_t *const kEmbedded[] = {L"Stella Display", L"Stella Text 400", L"Stella Text 500", L"Stella Text 600",
+                                                   L"Stella Text 650"};
+        if (font == LUI_FONT_MONO) return L"Consolas";
+        return collection_ ? kEmbedded[font] : L"Segoe UI";
+    }
+
+    DWRITE_FONT_WEIGHT weight(LuiFont font) const {
+        if (collection_ && font != LUI_FONT_MONO) return DWRITE_FONT_WEIGHT_NORMAL;
+        switch (font) {
+        case LUI_FONT_DISPLAY: return DWRITE_FONT_WEIGHT_SEMI_BOLD;
+        case LUI_FONT_TEXT_500: return DWRITE_FONT_WEIGHT_MEDIUM;
+        case LUI_FONT_TEXT_600: return DWRITE_FONT_WEIGHT_SEMI_BOLD;
+        case LUI_FONT_TEXT_650: return (DWRITE_FONT_WEIGHT)650;
+        default: return DWRITE_FONT_WEIGHT_NORMAL;
+        }
+    }
+
+    IDWriteTextFormat *textFormat(const LuiTextStyle &style) {
+        auto key = std::make_pair((int)style.font, (int)(style.size * 100 + 0.5f));
+        auto found = formats_.find(key);
+        if (found != formats_.end()) return found->second;
+        IDWriteTextFormat *format = nullptr;
+        IDWriteFontCollection *collection = style.font == LUI_FONT_MONO ? nullptr : collection_;
+        if (FAILED(factory_->CreateTextFormat(familyName(style.font), collection, weight(style.font), DWRITE_FONT_STYLE_NORMAL,
+                                              DWRITE_FONT_STRETCH_NORMAL, style.size, L"en-us", &format)))
+            return nullptr;
+        format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        formats_[key] = format;
+        return format;
+    }
+};
+
+// The launcher's window: the screens in launcher/common/launcher_ui.c, drawn
+// with Direct2D (software, so no GPU process or device memory) and DirectWrite.
+class NativeUi : public Ui {
 public:
     bool create() {
-        string dll;
-        CreateWebViewEnvironmentFn createEnvironment = loadWebView2(dll);
-        if (!createEnvironment) {
-            LOG("ui: no WebView2 runtime; using the TaskDialog fallback");
+        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, (void **)&d2d_)) ||
+            FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown **)&dwrite_))) {
+            LOG("ui: Direct2D is unavailable; using the TaskDialog fallback");
             return false;
         }
-        LOG("ui: WebView2 runtime %s", dll.c_str());
+        fonts_.init(dwrite_);
+        D2D1_STROKE_STYLE_PROPERTIES round = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                                         D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+        d2d_->CreateStrokeStyle(round, nullptr, 0, &roundStroke_);
+        lui_ = lui_new(LUI_WINDOWS);
 
         HINSTANCE instance = GetModuleHandleW(nullptr);
         WNDCLASSEXW wc;
@@ -1722,45 +1768,25 @@ public:
         GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &monitor);
         const RECT &work = monitor.rcWork;
         DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        hwnd_ = CreateWindowExW(0, kWindowClass, L"Stella", style, work.left, work.top, 380, 460, nullptr, nullptr, instance, this);
+        hwnd_ = CreateWindowExW(0, kWindowClass, L"Stella", style, work.left, work.top, LUI_WIDTH, LUI_HEIGHT, nullptr, nullptr,
+                                instance, this);
         if (!hwnd_) {
             LOG("ui: could not create the window (error %lu); using the TaskDialog fallback", GetLastError());
             return false;
         }
         SetPropW(hwnd_, kRootProperty, (HANDLE)rootTag());
         UINT dpi = GetDpiForWindow(hwnd_);
-        RECT rc = {0, 0, MulDiv(380, dpi, 96), MulDiv(460, dpi, 96)};
+        RECT rc = {0, 0, MulDiv(LUI_WIDTH, dpi, 96), MulDiv(LUI_HEIGHT, dpi, 96)};
         AdjustWindowRectExForDpi(&rc, style, FALSE, 0, dpi);
         int w = rc.right - rc.left, h = rc.bottom - rc.top;
         SetWindowPos(hwnd_, nullptr, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h,
                      SWP_NOZORDER | SWP_NOACTIVATE);
         applyTheme();
-
-        wstring userData = P.root + L"\\webview";
-        mkdirs(userData);
-        auto *handler = new Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-            kIID_EnvironmentCompleted,
-            [this](HRESULT hr, ICoreWebView2Environment *env) -> HRESULT { return environmentCreated(hr, env); });
-        HRESULT hr = createEnvironment(true, 0, userData.c_str(), nullptr, handler);
-        handler->Release();
-        if (FAILED(hr)) {
-            LOG("ui: WebView2 could not start (0x%08lx); using the TaskDialog fallback", (unsigned long)hr);
-        } else {
-            SetTimer(hwnd_, kCreateTimer, 30000, nullptr);
-            MSG msg;
-            while (creating_ == 0 && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            KillTimer(hwnd_, kCreateTimer);
-            if (creating_ == 1) return true;
-            LOG("ui: WebView2 did not start; using the TaskDialog fallback");
-        }
-        creating_ = -1;
-        if (controller_) controller_->Close();
-        DestroyWindow(hwnd_);
-        hwnd_ = nullptr;
-        return false;
+        // Launchers before this one kept a WebView2 profile here.
+        wstring webview = P.root + L"\\webview";
+        if (exists(webview)) removeTree(webview);
+        render();
+        return true;
     }
 
     int run(int (*work)()) {
@@ -1788,7 +1814,6 @@ public:
         });
         setVisible(true);
         if (!O.selfTest) return waitCommand();
-        waitLoaded();
         pause(1);
         capture(L"home.png");
         LOG("ui: self-test presses Start");
@@ -1816,7 +1841,6 @@ public:
             if (captureNow) startingCaptured_ = true;
         }
         if (captureNow) {
-            waitLoaded();
             pause(0.5);
             capture(L"starting.png");
         }
@@ -1832,13 +1856,12 @@ public:
         });
         if (tour) {
             PostMessageW(hwnd_, WM_UI_ACTIVATE, 0, 0);
-            waitLoaded();
             pause(0.7);
             capture(L"running.png");
-            script(L"window.stellaLauncher.showSettings(true)");
+            PostMessageW(hwnd_, WM_UI_SETTINGS, 1, 0);
             pause(0.5);
             capture(L"settings.png");
-            script(L"window.stellaLauncher.showSettings(false)");
+            PostMessageW(hwnd_, WM_UI_SETTINGS, 0, 0);
         }
         setVisible(false);
     }
@@ -1857,7 +1880,6 @@ public:
         LOG("recovery: shown reason: %s", r.reason.c_str());
         ULONGLONG shown = GetTickCount64();
         Choice choice;
-        if (!r.capturePath.empty() || r.automation != Choice::None) waitLoaded();
         if (!r.capturePath.empty()) {
             pause(0.7);
             capture(r.capturePath);
@@ -1887,7 +1909,6 @@ public:
         });
         setVisible(true);
         if (!O.selfTest) return waitCommand();
-        waitLoaded();
         pause(0.7);
         if (!O.captureDir.empty()) capture(O.captureDir + L"\\changes.png");
         LOG("launcher: self-test found files changed outside Stella");
@@ -1904,15 +1925,18 @@ public:
     void reveal() override { PostMessageW(hwnd_, WM_UI_ACTIVATE, 0, 0); }
 
 private:
-    enum { kCreateTimer = 1, kLoadTimer = 2 };
+    enum { kFrameTimer = 1 };
 
     HWND hwnd_ = nullptr;
-    ICoreWebView2Controller *controller_ = nullptr;
-    ICoreWebView2 *webview_ = nullptr;
     HBRUSH background_ = nullptr;
     COLORREF backgroundColor_ = 0;
-    int creating_ = 0;
-    vector<wstring> pendingScripts_;
+    ID2D1Factory *d2d_ = nullptr;
+    IDWriteFactory *dwrite_ = nullptr;
+    ID2D1HwndRenderTarget *target_ = nullptr;
+    ID2D1StrokeStyle *roundStroke_ = nullptr;
+    LauncherFonts fonts_;
+    Lui *lui_ = nullptr;
+    bool animating_ = false, tracking_ = false;
 
     std::mutex mutex_;
     std::condition_variable cond_;
@@ -1921,10 +1945,17 @@ private:
     double progress_ = 0, progressTo_ = 0;
     vector<string> output_;
     vector<OutsideChanges::File> changes_;
-    bool hasKnownGood_ = false, loaded_ = false, wantVisible_ = false;
+    bool hasKnownGood_ = false, wantVisible_ = false;
     bool startingCaptured_ = false, toured_ = false;
     Choice command_ = Choice::None;
     int captureRequests_ = 0, capturesDone_ = 0;
+
+    // What the painter callbacks draw into.
+    struct Canvas {
+        NativeUi *ui;
+        ID2D1RenderTarget *rt;
+        ID2D1SolidColorBrush *brush;
+    };
 
     void update(const std::function<void()> &change) {
         {
@@ -1942,14 +1973,7 @@ private:
         PostMessageW(hwnd_, WM_UI_VISIBLE, 0, 0);
     }
 
-    void waitLoaded() {
-        std::unique_lock<std::mutex> lock(mutex_);
-        if (!cond_.wait_for(lock, std::chrono::seconds(30), [&]() { return loaded_; })) LOG("ui: the page has not loaded");
-    }
-
     static void pause(double seconds) { Sleep((DWORD)(seconds * 1000)); }
-
-    void script(const wstring &code) { PostMessageW(hwnd_, WM_UI_SCRIPT, 0, (LPARAM) new wstring(code)); }
 
     void capture(const wstring &name) {
         if (O.captureDir.empty()) return;
@@ -1982,29 +2006,48 @@ private:
         return choice;
     }
 
+    static double now() {
+        static LARGE_INTEGER frequency = []() {
+            LARGE_INTEGER f;
+            QueryPerformanceFrequency(&f);
+            return f;
+        }();
+        LARGE_INTEGER count;
+        QueryPerformanceCounter(&count);
+        return (double)count.QuadPart / (double)frequency.QuadPart;
+    }
+
+    // Client pixels to window points.
+    float points(int px) const { return px * 96.0f / (float)GetDpiForWindow(hwnd_); }
+
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (msg == WM_NCCREATE)
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lParam)->lpCreateParams);
-        auto self = (WebUi *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+        auto self = (NativeUi *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
         return self ? self->handle(hwnd, msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            BeginPaint(hwnd, &ps);
+            paintWindow();
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
         case WM_SIZE:
-            if (controller_) {
-                RECT rc;
-                GetClientRect(hwnd, &rc);
-                controller_->put_Bounds(rc);
-                if (IsWindowVisible(hwnd)) controller_->put_IsVisible(wParam != SIZE_MINIMIZED);
-            }
+            if (target_) target_->Resize(D2D1::SizeU(LOWORD(lParam), HIWORD(lParam)));
             return 0;
         case WM_DPICHANGED: {
             const RECT *r = (const RECT *)lParam;
+            if (target_) target_->SetDpi((float)HIWORD(wParam), (float)HIWORD(wParam));
             SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
         case WM_ERASEBKGND: {
+            if (target_) return 1;
             RECT rc;
             GetClientRect(hwnd, &rc);
             FillRect((HDC)wParam, &rc, background_);
@@ -2017,30 +2060,77 @@ private:
             closeRequested();
             return 0;
         case WM_TIMER:
-            KillTimer(hwnd, wParam);
-            if (wParam == kCreateTimer && creating_ == 0) {
-                LOG("ui: WebView2 took over 30s to start");
-                creating_ = -1;
-            } else if (wParam == kLoadTimer && !isLoaded()) {
-                LOG("ui: the page never said it loaded; showing it anyway");
-                pageLoaded();
+            if (wParam == kFrameTimer) {
+                if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
+                else stopAnimating();
             }
             return 0;
+        case WM_MOUSEMOVE:
+            if (!tracking_) {
+                TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, hwnd, 0};
+                tracking_ = TrackMouseEvent(&track) != 0;
+            }
+            lui_pointer_move(lui_, points(GET_X_LPARAM(lParam)), points(GET_Y_LPARAM(lParam)), now());
+            afterInput();
+            return 0;
+        case WM_MOUSELEAVE:
+            tracking_ = false;
+            lui_pointer_leave(lui_, now());
+            afterInput();
+            return 0;
+        case WM_LBUTTONDOWN:
+            SetFocus(hwnd);
+            SetCapture(hwnd);
+            lui_pointer_down(lui_, points(GET_X_LPARAM(lParam)), points(GET_Y_LPARAM(lParam)), now());
+            afterInput();
+            return 0;
+        case WM_LBUTTONUP:
+            ReleaseCapture();
+            lui_pointer_up(lui_, points(GET_X_LPARAM(lParam)), points(GET_Y_LPARAM(lParam)), now());
+            afterInput();
+            return 0;
+        case WM_MOUSEWHEEL: {
+            POINT p = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &p);
+            UINT lines = 3;
+            SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+            float dy = -(float)GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA * (float)(lines == WHEEL_PAGESCROLL ? 10 : lines) * 16;
+            lui_scroll(lui_, points(p.x), points(p.y), dy, now());
+            afterInput();
+            return 0;
+        }
+        case WM_KEYDOWN: {
+            bool shift = GetKeyState(VK_SHIFT) < 0, ctrl = GetKeyState(VK_CONTROL) < 0;
+            switch (wParam) {
+            case VK_RETURN: lui_key(lui_, LUI_KEY_ENTER, shift, now()); break;
+            case VK_SPACE: lui_key(lui_, LUI_KEY_SPACE, shift, now()); break;
+            case VK_ESCAPE: lui_key(lui_, LUI_KEY_ESCAPE, shift, now()); break;
+            case VK_TAB: lui_key(lui_, LUI_KEY_TAB, shift, now()); break;
+            case 'C':
+                if (!ctrl) return DefWindowProcW(hwnd, msg, wParam, lParam);
+                lui_key(lui_, LUI_KEY_COPY, shift, now());
+                break;
+            default: return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
+            afterInput();
+            return 0;
+        }
         case WM_UI_RENDER:
             render();
             return 0;
         case WM_UI_VISIBLE:
             applyVisibility();
             return 0;
-        case WM_UI_SCRIPT: {
-            std::unique_ptr<wstring> code((wstring *)lParam);
-            if (isLoaded()) webview_->ExecuteScript(code->c_str(), nullptr);
-            else pendingScripts_.push_back(*code);
+        case WM_UI_SETTINGS:
+            lui_show_settings(lui_, wParam ? 1 : 0, now());
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
-        }
         case WM_UI_CAPTURE: {
             std::unique_ptr<wstring> path((wstring *)lParam);
-            capturePreview((int)wParam, *path);
+            capturePng(*path);
+            std::lock_guard<std::mutex> lock(mutex_);
+            capturesDone_ = std::max(capturesDone_, (int)wParam);
+            cond_.notify_all();
             return 0;
         }
         case WM_UI_ACTIVATE: {
@@ -2063,7 +2153,8 @@ private:
             return 0;
         }
         case WM_UI_DONE:
-            if (controller_) controller_->Close();
+            stopAnimating();
+            releaseCom(target_);
             DestroyWindow(hwnd);
             PostQuitMessage(0);
             return 0;
@@ -2071,99 +2162,233 @@ private:
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
-    bool isLoaded() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return loaded_;
+    // ---- drawing ----
+
+    static Canvas &canvas(void *ctx) { return *(Canvas *)ctx; }
+    static D2D1_COLOR_F color(LuiColor c) { return D2D1::ColorF(c.r, c.g, c.b, c.a); }
+
+    static D2D1_ROUNDED_RECT roundedRect(float x, float y, float w, float h, float radius) {
+        float r = std::max(0.0f, std::min(radius, std::min(w, h) / 2));
+        return D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r);
     }
 
-    HRESULT environmentCreated(HRESULT hr, ICoreWebView2Environment *env) {
-        if (creating_ != 0) return S_OK;
-        if (FAILED(hr) || !env) {
-            LOG("ui: WebView2 environment failed (0x%08lx)", (unsigned long)hr);
-            creating_ = -1;
-            return S_OK;
+    ID2D1PathGeometry *geometry(const LuiPathOp *ops, int count, bool filled) {
+        ID2D1PathGeometry *geometry = nullptr;
+        ID2D1GeometrySink *sink = nullptr;
+        if (FAILED(d2d_->CreatePathGeometry(&geometry)) || FAILED(geometry->Open(&sink))) {
+            releaseCom(geometry);
+            return nullptr;
         }
-        auto *handler = new Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-            kIID_ControllerCompleted,
-            [this](HRESULT hr, ICoreWebView2Controller *controller) -> HRESULT { return controllerCreated(hr, controller); });
-        hr = env->CreateCoreWebView2Controller(hwnd_, handler);
-        handler->Release();
-        if (FAILED(hr)) {
-            LOG("ui: WebView2 controller failed (0x%08lx)", (unsigned long)hr);
-            creating_ = -1;
-        }
-        return S_OK;
-    }
-
-    HRESULT controllerCreated(HRESULT hr, ICoreWebView2Controller *controller) {
-        if (FAILED(hr) || !controller) {
-            LOG("ui: WebView2 controller failed (0x%08lx)", (unsigned long)hr);
-            if (creating_ == 0) creating_ = -1;
-            return S_OK;
-        }
-        if (creating_ != 0) {
-            controller->Close();
-            return S_OK;
-        }
-        controller_ = controller;
-        controller_->AddRef();
-        controller_->get_CoreWebView2(&webview_);
-        applyTheme();
-
-        ICoreWebView2Settings *settings = nullptr;
-        if (SUCCEEDED(webview_->get_Settings(&settings))) {
-            settings->put_AreDefaultContextMenusEnabled(FALSE);
-            settings->put_AreDevToolsEnabled(FALSE);
-            settings->put_IsZoomControlEnabled(FALSE);
-            settings->put_IsStatusBarEnabled(FALSE);
-            ICoreWebView2Settings3 *settings3 = nullptr;
-            if (SUCCEEDED(settings->QueryInterface(kIID_Settings3, (void **)&settings3))) {
-                settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
-                settings3->Release();
+        sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+        bool open = false;
+        D2D1_FIGURE_BEGIN begin = filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW;
+        for (int i = 0; i < count; i++) {
+            const LuiPathOp &o = ops[i];
+            switch (o.verb) {
+            case LUI_PATH_MOVE:
+                if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                sink->BeginFigure(D2D1::Point2F(o.x, o.y), begin);
+                open = true;
+                break;
+            case LUI_PATH_LINE:
+                if (open) sink->AddLine(D2D1::Point2F(o.x, o.y));
+                break;
+            case LUI_PATH_CUBIC:
+                if (open) sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(o.x1, o.y1), D2D1::Point2F(o.x2, o.y2), D2D1::Point2F(o.x, o.y)));
+                break;
+            case LUI_PATH_CLOSE:
+                if (open) sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                open = false;
+                break;
             }
-            settings->Release();
         }
-        RECT rc;
-        GetClientRect(hwnd_, &rc);
-        controller_->put_Bounds(rc);
-        // A controller created under a hidden window starts invisible and never
-        // follows the window (seen with WebView2 156): applyVisibility and
-        // WM_SIZE drive IsVisible, or the shown window stays blank.
-        controller_->put_IsVisible(IsWindowVisible(hwnd_));
+        if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        sink->Release();
+        return geometry;
+    }
 
-        EventRegistrationToken token;
-        auto *onMessage = new Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-            kIID_WebMessageReceived, [this](ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *args) -> HRESULT {
-                LPWSTR text = nullptr;
-                if (SUCCEEDED(args->TryGetWebMessageAsString(&text)) && text) pageMessage(utf8(text));
-                CoTaskMemFree(text);
-                return S_OK;
-            });
-        webview_->add_WebMessageReceived(onMessage, &token);
-        onMessage->Release();
-        auto *onNavigated = new Callback<ICoreWebView2NavigationCompletedEventHandler>(
-            kIID_NavigationCompleted, [this](ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *args) -> HRESULT {
-                BOOL ok = FALSE;
-                args->get_IsSuccess(&ok);
-                if (!ok) {
-                    COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
-                    args->get_WebErrorStatus(&status);
-                    LOG("ui: the page failed to load (status %d)", (int)status);
+    static void pFillRect(void *ctx, float x, float y, float w, float h, float radius, LuiColor c) {
+        Canvas &cv = canvas(ctx);
+        if (c.a <= 0 || w <= 0 || h <= 0) return;
+        cv.brush->SetColor(color(c));
+        if (radius <= 0) cv.rt->FillRectangle(D2D1::RectF(x, y, x + w, y + h), cv.brush);
+        else cv.rt->FillRoundedRectangle(roundedRect(x, y, w, h, radius), cv.brush);
+    }
+
+    static void pStrokeRect(void *ctx, float x, float y, float w, float h, float radius, float width, LuiColor c) {
+        Canvas &cv = canvas(ctx);
+        if (c.a <= 0) return;
+        cv.brush->SetColor(color(c));
+        cv.rt->DrawRoundedRectangle(roundedRect(x, y, w, h, radius), cv.brush, width);
+    }
+
+    static void pFillPath(void *ctx, const LuiPathOp *ops, int count, const LuiPaint *paint) {
+        Canvas &cv = canvas(ctx);
+        ID2D1PathGeometry *geo = cv.ui->geometry(ops, count, true);
+        if (!geo) return;
+        if (paint->kind == LUI_PAINT_SOLID) {
+            cv.brush->SetColor(color(paint->color));
+            cv.rt->FillGeometry(geo, cv.brush);
+        } else {
+            vector<D2D1_GRADIENT_STOP> stops;
+            for (int i = 0; i < paint->stop_count; i++) stops.push_back({paint->stops[i].offset, color(paint->stops[i].color)});
+            ID2D1GradientStopCollection *collection = nullptr;
+            ID2D1Brush *brush = nullptr;
+            if (SUCCEEDED(cv.rt->CreateGradientStopCollection(stops.data(), (UINT32)stops.size(), &collection))) {
+                if (paint->kind == LUI_PAINT_LINEAR) {
+                    ID2D1LinearGradientBrush *linear = nullptr;
+                    cv.rt->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(paint->x1, paint->y1), D2D1::Point2F(paint->x2, paint->y2)),
+                        collection, &linear);
+                    brush = linear;
+                } else {
+                    ID2D1RadialGradientBrush *radial = nullptr;
+                    cv.rt->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(D2D1::Point2F(paint->x1, paint->y1),
+                                                                                         D2D1::Point2F(0, 0), paint->r, paint->r),
+                                                     collection, &radial);
+                    brush = radial;
                 }
-                SetTimer(hwnd_, kLoadTimer, 3000, nullptr);
-                return S_OK;
-            });
-        webview_->add_NavigationCompleted(onNavigated, &token);
-        onNavigated->Release();
-
-        string page = launcherPage();
-        if (page.empty() || FAILED(webview_->NavigateToString(wide(page).c_str()))) {
-            LOG("ui: the launcher page could not be shown");
-            creating_ = -1;
-            return S_OK;
+            }
+            if (brush) cv.rt->FillGeometry(geo, brush);
+            releaseCom(brush);
+            releaseCom(collection);
         }
-        creating_ = 1;
-        return S_OK;
+        geo->Release();
+    }
+
+    static void pStrokePath(void *ctx, const LuiPathOp *ops, int count, float width, LuiColor c) {
+        Canvas &cv = canvas(ctx);
+        if (c.a <= 0) return;
+        ID2D1PathGeometry *geo = cv.ui->geometry(ops, count, false);
+        if (!geo) return;
+        cv.brush->SetColor(color(c));
+        cv.rt->DrawGeometry(geo, cv.brush, width, cv.ui->roundStroke_);
+        geo->Release();
+    }
+
+    static void pMetrics(void *ctx, const LuiTextStyle *s, float *ascent, float *descent) {
+        float a, d;
+        canvas(ctx).ui->fonts_.metrics(s->font, a, d);
+        *ascent = a * s->size;
+        *descent = d * s->size;
+    }
+
+    static float pMeasure(void *ctx, const LuiTextStyle *s, const char *text, int len) {
+        IDWriteTextLayout *layout = canvas(ctx).ui->fonts_.layout(*s, text, len);
+        if (!layout) return 0;
+        DWRITE_TEXT_METRICS m;
+        float width = SUCCEEDED(layout->GetMetrics(&m)) ? m.widthIncludingTrailingWhitespace : 0;
+        layout->Release();
+        return width;
+    }
+
+    static void pDrawText(void *ctx, const LuiTextStyle *s, float x, float y, LuiColor c, const char *text, int len) {
+        Canvas &cv = canvas(ctx);
+        IDWriteTextLayout *layout = cv.ui->fonts_.layout(*s, text, len);
+        if (!layout) return;
+        DWRITE_LINE_METRICS line;
+        UINT32 lines = 0;
+        float baseline = SUCCEEDED(layout->GetLineMetrics(&line, 1, &lines)) && lines ? line.baseline : 0;
+        cv.brush->SetColor(color(c));
+        cv.rt->DrawTextLayout(D2D1::Point2F(x, y - baseline), layout, cv.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        layout->Release();
+    }
+
+    static void pPushClip(void *ctx, float x, float y, float w, float h) {
+        canvas(ctx).rt->PushAxisAlignedClip(D2D1::RectF(x, y, x + w, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+
+    static void pPopClip(void *ctx) { canvas(ctx).rt->PopAxisAlignedClip(); }
+
+    // Draws a frame into a render target set up in window points. Returns 1 while it moves.
+    int paint(ID2D1RenderTarget *rt) {
+        Canvas cv = {this, rt, nullptr};
+        if (FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &cv.brush))) return 0;
+        LuiPainter painter = {&cv, pFillRect, pStrokeRect, pFillPath, pStrokePath, pMetrics, pMeasure, pDrawText, pPushClip, pPopClip};
+        int moving = lui_paint(lui_, &painter, now());
+        cv.brush->Release();
+        return moving;
+    }
+
+    void paintWindow() {
+        if (!target_) {
+            RECT rc;
+            GetClientRect(hwnd_, &rc);
+            float dpi = (float)GetDpiForWindow(hwnd_);
+            // Software: the window is small, and a GPU device would cost more memory than it saves time.
+            D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+                D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), dpi, dpi);
+            if (FAILED(d2d_->CreateHwndRenderTarget(props,
+                                                    D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(rc.right - rc.left, rc.bottom - rc.top)),
+                                                    &target_))) {
+                LOG("ui: could not create a render target");
+                return;
+            }
+        }
+        target_->BeginDraw();
+        target_->SetTransform(D2D1::Matrix3x2F::Identity());
+        int moving = paint(target_);
+        if (target_->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) releaseCom(target_);
+        if (moving && !animating_) {
+            animating_ = true;
+            SetTimer(hwnd_, kFrameTimer, 15, nullptr);
+        } else if (!moving) {
+            stopAnimating();
+        }
+    }
+
+    void stopAnimating() {
+        if (!animating_) return;
+        animating_ = false;
+        KillTimer(hwnd_, kFrameTimer);
+    }
+
+    void afterInput() {
+        LuiAction action;
+        while (lui_next_action(lui_, &action)) runAction(action);
+        if (lui_dirty(lui_)) InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+
+    // The window as it is drawn now, at its DPI, whether or not it is on screen.
+    void capturePng(const wstring &path) {
+        UINT dpi = GetDpiForWindow(hwnd_);
+        UINT w = (UINT)MulDiv(LUI_WIDTH, dpi, 96), h = (UINT)MulDiv(LUI_HEIGHT, dpi, 96);
+        IWICImagingFactory *wic = nullptr;
+        IWICBitmap *bitmap = nullptr;
+        ID2D1RenderTarget *rt = nullptr;
+        IWICStream *stream = nullptr;
+        IWICBitmapEncoder *encoder = nullptr;
+        IWICBitmapFrameEncode *frame = nullptr;
+        WICPixelFormatGUID pixelFormat = GUID_WICPixelFormat32bppPBGRA;
+        mkdirs(parentDir(path));
+        bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void **)&wic)) &&
+                  SUCCEEDED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)) &&
+                  SUCCEEDED(d2d_->CreateWicBitmapRenderTarget(
+                      bitmap,
+                      D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                                                   D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                                   (float)dpi, (float)dpi),
+                      &rt));
+        if (ok) {
+            rt->BeginDraw();
+            paint(rt);
+            ok = SUCCEEDED(rt->EndDraw());
+        }
+        ok = ok && SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+             SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+             SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
+             SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
+             SUCCEEDED(frame->SetSize(w, h)) && SUCCEEDED(frame->SetPixelFormat(&pixelFormat)) &&
+             SUCCEEDED(frame->WriteSource(bitmap, nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+        releaseCom(frame);
+        releaseCom(encoder);
+        releaseCom(stream);
+        releaseCom(rt);
+        releaseCom(bitmap);
+        releaseCom(wic);
+        if (ok) LOG("ui: captured %s", utf8(path).c_str());
+        else LOG("ui: capture of %s failed", utf8(path).c_str());
     }
 
     void applyTheme() {
@@ -2175,47 +2400,35 @@ private:
         DwmSetWindowAttribute(hwnd_, 34 , &backgroundColor_, sizeof(backgroundColor_));
         if (background_) DeleteObject(background_);
         background_ = CreateSolidBrush(backgroundColor_);
-        ICoreWebView2Controller2 *controller2 = nullptr;
-        if (controller_ && SUCCEEDED(controller_->QueryInterface(kIID_Controller2, (void **)&controller2))) {
-            COREWEBVIEW2_COLOR color = {255, GetRValue(backgroundColor_), GetGValue(backgroundColor_), GetBValue(backgroundColor_)};
-            controller2->put_DefaultBackgroundColor(color);
-            controller2->Release();
-        }
-        InvalidateRect(hwnd_, nullptr, TRUE);
+        lui_set_dark(lui_, dark ? 1 : 0);
+        InvalidateRect(hwnd_, nullptr, FALSE);
     }
 
-    void pageMessage(const string &text) {
-        mj_value *json = mj_parse(text.data(), text.size());
-        const char *raw = mj_get_string(json, "action");
-        string action = raw ? raw : "";
-        double index = -1;
-        mj_get_number(json, "index", &index);
-        mj_free(json);
-        if (action == "loaded") {
-            pageLoaded();
-        } else if (action == "start") {
-            command(Choice::Retry, action);
-        } else if (action == "repair") {
+    void runAction(const LuiAction &action) {
+        switch (action.kind) {
+        case LUI_ACT_START: command(Choice::Retry, "start"); break;
+        case LUI_ACT_REPAIR: {
             bool can;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 can = phase_ == "failed" && canRepair_;
             }
-            if (can) command(Choice::Repair, action);
-        } else if (action == "return") {
-            command(Choice::Return, action);
-        } else if (action == "accept") {
+            if (can) command(Choice::Repair, "repair");
+            break;
+        }
+        case LUI_ACT_RETURN: command(Choice::Return, "return"); break;
+        case LUI_ACT_REINSTALL: command(Choice::Reinstall, "reinstall"); break;
+        case LUI_ACT_ACCEPT: {
             bool changed;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 changed = phase_ == "changed";
             }
-            if (changed) command(Choice::Accept, action);
-        } else if (action == "reveal") {
-            reveal(index);
-        } else if (action == "reinstall") {
-            command(Choice::Reinstall, action);
-        } else if (action == "shutdown") {
+            if (changed) command(Choice::Accept, "accept");
+            break;
+        }
+        case LUI_ACT_REVEAL: reveal(action.index); break;
+        case LUI_ACT_SHUTDOWN: {
             bool running;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -2229,16 +2442,30 @@ private:
             LOG("ui: shut down");
             render();
             requestShutdown();
-        } else if (action == "openLogs") {
-            ShellExecuteW(hwnd_, L"open", P.logs().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        } else if (action == "close") {
-            PostMessageW(hwnd_, WM_CLOSE, 0, 0);
-        } else if (action != "drag") {
-            LOG("ui: ignored page message %s", text.substr(0, 200).c_str());
+            break;
+        }
+        case LUI_ACT_OPEN_LOGS: ShellExecuteW(hwnd_, L"open", P.logs().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+        case LUI_ACT_CLOSE: PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;
+        case LUI_ACT_COPY: copyLog(); break;
+        default: break;
         }
     }
 
-    void reveal(double index) {
+    void copyLog() {
+        wstring text = wide(lui_log_text(lui_));
+        if (text.empty() || !OpenClipboard(hwnd_)) return;
+        EmptyClipboard();
+        HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
+        if (mem) {
+            memcpy(GlobalLock(mem), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(mem);
+            if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+        }
+        CloseClipboard();
+        LOG("ui: copied the last error");
+    }
+
+    void reveal(int index) {
         string path;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -2286,98 +2513,60 @@ private:
         applyVisibility();
     }
 
-    void pageLoaded() {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (loaded_) return;
-            loaded_ = true;
-            cond_.notify_all();
-        }
-        KillTimer(hwnd_, kLoadTimer);
-        LOG("ui: page loaded");
-        render();
-        for (auto &code : pendingScripts_) webview_->ExecuteScript(code.c_str(), nullptr);
-        pendingScripts_.clear();
-        applyVisibility();
+    static LuiPhase luiPhase(const string &phase) {
+        if (phase == "starting") return LUI_STARTING;
+        if (phase == "running") return LUI_RUNNING;
+        if (phase == "stopping") return LUI_STOPPING;
+        if (phase == "failed") return LUI_FAILED;
+        if (phase == "changed") return LUI_CHANGED;
+        return LUI_IDLE;
     }
 
     void render() {
-        string json;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (!loaded_) return;
-            bool starting = phase_ == "starting";
-            json = "{\"platform\":\"windows\",\"phase\":" + jsonString(phase_) + ",\"status\":" + jsonString(status_) +
-                   ",\"reason\":" + jsonString(reason_) + format(",\"progress\":%.3f,\"progressTo\":%.3f",
-                                                                   starting ? progress_ : 0, starting ? progressTo_ : 0) +
-                   ",\"output\":[";
-            for (size_t i = 0; i < output_.size(); i++) json += (i ? "," : "") + jsonString(output_[i]);
-            json += string("],\"hasKnownGood\":") + (hasKnownGood_ ? "true" : "false") +
-                    ",\"canRepair\":" + (canRepair_ && phase_ == "failed" ? "true" : "false") +
-                    ",\"title\":" + jsonString(phase_ == "failed" ? title_ : string()) + ",\"version\":" + jsonString(version_) +
-                    ",\"changes\":[";
-            const size_t shown = 200;
-            for (size_t i = 0; i < changes_.size() && i < shown; i++)
-                json += string(i ? "," : "") + "{\"path\":" + jsonString(changes_[i].path) + ",\"kind\":" +
-                        jsonString(changes_[i].kind) + "}";
-            json += format("],\"moreChanges\":%zu}", changes_.size() > shown ? changes_.size() - shown : (size_t)0);
+            const size_t shown = std::min(changes_.size(), (size_t)200);
+            vector<const char *> output;
+            vector<LuiChange> changes;
+            for (auto &line : output_) output.push_back(line.c_str());
+            for (size_t i = 0; i < shown; i++) changes.push_back({changes_[i].path.c_str(), changes_[i].kind.c_str()});
+            bool starting = phase_ == "starting", failed = phase_ == "failed";
+            LuiState st;
+            memset(&st, 0, sizeof(st));
+            st.phase = luiPhase(phase_);
+            st.status = status_.c_str();
+            st.reason = reason_.c_str();
+            st.title = failed ? title_.c_str() : "";
+            st.version = version_.c_str();
+            st.progress = starting ? progress_ : 0;
+            st.progress_to = starting ? progressTo_ : 0;
+            st.offer_recovery = 1;
+            st.can_repair = canRepair_ && failed;
+            st.has_known_good = hasKnownGood_;
+            st.output = output.data();
+            st.output_count = (int)output.size();
+            st.changes = changes.data();
+            st.change_count = (int)changes.size();
+            st.more_changes = (int)(changes_.size() - shown);
+            lui_set_state(lui_, &st, now());
         }
-        webview_->ExecuteScript(wide("window.stellaLauncher.render(" + json + ")").c_str(), nullptr);
+        InvalidateRect(hwnd_, nullptr, FALSE);
     }
 
     void applyVisibility() {
-        bool want, loaded;
+        bool want;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             want = wantVisible_;
-            loaded = loaded_;
         }
-        if (want && loaded) {
+        if (want) {
             ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
             SetForegroundWindow(hwnd_);
-            controller_->put_IsVisible(TRUE);
-            controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-        } else if (!want && IsWindowVisible(hwnd_)) {
-            controller_->put_IsVisible(FALSE);
+            SetFocus(hwnd_);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        } else if (IsWindowVisible(hwnd_)) {
             ShowWindow(hwnd_, SW_HIDE);
-        }
-    }
-
-    void capturePreview(int id, const wstring &path) {
-        auto finish = [this, id]() {
-            std::lock_guard<std::mutex> lock(mutex_);
-            capturesDone_ = std::max(capturesDone_, id);
-            cond_.notify_all();
-        };
-        mkdirs(parentDir(path));
-        IStream *stream = nullptr;
-        HRESULT hr = SHCreateStreamOnFileEx(path.c_str(), STGM_CREATE | STGM_WRITE, FILE_ATTRIBUTE_NORMAL, TRUE, nullptr, &stream);
-        if (FAILED(hr)) {
-            LOG("ui: could not write %s (0x%08lx)", utf8(path).c_str(), (unsigned long)hr);
-            finish();
-            return;
-        }
-        auto *done = new Callback<ICoreWebView2CapturePreviewCompletedHandler>(
-            kIID_CapturePreviewCompleted, [stream, path, finish](HRESULT hr) -> HRESULT {
-                stream->Release();
-                if (SUCCEEDED(hr)) LOG("ui: captured %s", utf8(path).c_str());
-                else LOG("ui: capture of %s failed (0x%08lx)", utf8(path).c_str(), (unsigned long)hr);
-                finish();
-                return S_OK;
-            });
-        hr = webview_->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream, done);
-        // CapturePreview takes the next frame, and a still page draws none
-        // (it would capture whatever the page shows next): keep it drawing
-        // for a second with an invisible change.
-        webview_->ExecuteScript(L"(() => { let n = 0; const s = document.body.style;"
-                                L" const t = setInterval(() => { s.opacity = ++n % 2 ? '0.999' : '';"
-                                L" if (n >= 40) { clearInterval(t); s.opacity = ''; } }, 25); })()",
-                                nullptr);
-        done->Release();
-        if (FAILED(hr)) {
-            LOG("ui: capture of %s failed (0x%08lx)", utf8(path).c_str(), (unsigned long)hr);
-            stream->Release();
-            finish();
+            stopAnimating();
         }
     }
 };
@@ -4848,12 +5037,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!P.isolated && !O.selfTest) installSelf();
     startUpdateChecks();
 
-    static WebUi web;
+    static NativeUi window;
     static DialogUi dialogs;
     int code;
-    if (web.create()) {
-        gUi = &web;
-        code = web.run(run);
+    if (window.create()) {
+        gUi = &window;
+        code = window.run(run);
     } else {
         gUi = &dialogs;
         code = run();

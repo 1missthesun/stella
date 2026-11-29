@@ -17,6 +17,7 @@ import { fontSize, look, useTokens } from "../../../theme";
 import { CanvasIllustration } from "../illustrations/CanvasIllustration";
 import { PreviewProblem } from "../preview-states";
 import { CanvasShareBar } from "./CanvasShareBar";
+import { useRegisterViewerShare } from "../../workspace-stage/viewer-share";
 import { CanvasFrame, type CanvasFrameHost, type CanvasFrameSource } from "./CanvasFrame";
 import { useCanvasActions, useCanvasLinks } from "./use-canvas-frame-bridge";
 import { ViewTabContent, isViewFile } from "../../../views/ViewTabContent";
@@ -357,17 +358,26 @@ function CanvasHeroFrameDocument({ item, reloadSeq = 0, location, frame, error, 
   );
 }
 
-/** desktop-ui's `CanvasTabContent`: the share bar over the canvas page in its own WebView; a Stella View (`*.view.tsx`) draws natively instead. */
+/** desktop-ui's `CanvasTabContent`: the canvas page in its own WebView, with its Share in the viewer's header (or over the page outside the viewer); a Stella View (`*.view.tsx`) draws natively instead. */
 export const CanvasTabContent = ({ item }: { item: CanvasHtmlItem }) =>
   isViewFile(item.filePath) && !item.driveBacked ? (
     <col id="canvas-tab" grow={1} minH={0}>
       <ViewTabContent key={item.filePath} filePath={item.filePath} />
     </col>
   ) : (
-  <col id="canvas-tab" grow={1} minH={0}>
-    <col id="canvas-tab-hero" grow={1} minH={0} clip={0}>
-      <CanvasShareBar item={item} />
-      <CanvasHeroFrameContent key={item.id} item={item} />
+    <CanvasPageTab item={item} />
+  );
+
+function CanvasPageTab({ item }: { item: CanvasHtmlItem }) {
+  const source = useContext(DisplayFileSourceContext);
+  const target = useMemo(() => ({ kind: "canvas" as const, item, source }), [item, source]);
+  const inViewer = useRegisterViewerShare(target);
+  return (
+    <col id="canvas-tab" grow={1} minH={0}>
+      <col id="canvas-tab-hero" grow={1} minH={0} clip={0}>
+        {inViewer ? null : <CanvasShareBar item={item} />}
+        <CanvasHeroFrameContent key={item.id} item={item} />
+      </col>
     </col>
-  </col>
-);
+  );
+}

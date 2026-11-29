@@ -3568,7 +3568,7 @@
     "copyMessage": "Copy message",
     "copyAsMarkdown": "Copy as Markdown",
     "copyPublicLink": "Copy public link",
-    "detachViewer": "Open in its own window",
+    "detachViewer": "Open in new window",
     "dockViewer": "Move back into Stella",
     "expandViewer": "Expand",
     "shrinkViewer": "Shrink to a floating viewer",

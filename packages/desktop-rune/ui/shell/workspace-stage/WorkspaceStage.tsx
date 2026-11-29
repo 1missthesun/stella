@@ -25,6 +25,10 @@ import { clampFloatRect, defaultFloatRect, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, st
 import { canDetachViewer, popOutViewer, reopenViewerWindows, setViewerWindowBackground } from "../../replace/shell/workspace-stage/viewer-windows";
 import { showSibling, useViewerSiblings } from "@/shell/workspace-stage/viewer-siblings";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
+import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
+import { SharedLinksPopover, ShareTargetPopover } from "../display/canvas-tab/CanvasShareBar";
+import { ViewHistoryButton, ViewUndoMenuItem } from "../../views/ViewHistory";
+import { useViewerShare } from "./viewer-share";
 import { DropdownMenu, Icon, Icons, ManualCopyField, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
 import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
@@ -231,12 +235,19 @@ function ViewerHeader({ item, placement, narrow, onDrag, onDetach, onClose, onDo
   const [sharing, setSharing] = useState(false);
   const [armed, setArmed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
+  const shareTarget = useViewerShare(item.id);
+  const viewPath = shareTarget?.kind === "view" ? shareTarget.filePath : null;
+  const canShareLinks = useCanvasShare() !== null;
   const idBase = `file-viewer-${placement === "window" ? "window" : "docked"}`;
 
   useEffect(() => {
     setStatus(null);
     setManualLink(null);
     setArmed(false);
+    setShareOpen(false);
+    setLinksOpen(false);
   }, [item.id]);
 
   useEffect(() => {
@@ -297,7 +308,6 @@ function ViewerHeader({ item, placement, narrow, onDrag, onDetach, onClose, onDo
   }, [item.payload?.kind, path]);
 
   const remove = actions?.remove;
-  const hasMenu = Boolean(actions?.copy || path || remove);
 
   const buildMenu: MenuBuilder = async () => {
     const sections: MenuSection[] = [];
@@ -363,95 +373,117 @@ function ViewerHeader({ item, placement, narrow, onDrag, onDetach, onClose, onDo
       ) : null}
       <box grow={1} />
       <row gap={2} align="center" shrink={false} noWindowDrag>
-        {attachment ? (
-          <HeaderButton
-            id={`${idBase}-attach`}
-            label={attachment.added ? "In chat · click to remove it from your message" : "Add to chat · attach to your next message"}
-            onPress={attachment.toggle}
-            pressed={attachment.added}
-            text={attachment.added ? "In chat" : "Add to chat"}
-            narrow={narrow}
-            icon={withStroke(attachment.added ? Icons.stella.Check : Icons.stella.Plus, 1.9)}
+        {shareTarget ? (
+          <ShareTargetPopover
+            id={`${idBase}-share`}
+            target={shareTarget}
+            open={shareOpen}
+            onOpenChange={setShareOpen}
+            renderTrigger={(p) => <HeaderButton id={p.id} label={p.label} onPress={p.toggle} pressed={p.open} icon={withStroke(Icons.stella.Share, 1.75)} />}
           />
-        ) : null}
-        {canSave ? <HeaderButton id={`${idBase}-download`} label="Download" onPress={() => void download()} icon={withStroke(Icons.stella.Download, 1.75)} /> : null}
-        {canShare ? (
+        ) : canShare ? (
           <HeaderButton id={`${idBase}-share`} label="Share · copy a public link anyone can open" onPress={share} disabled={sharing} icon={withStroke(sharing ? Icons.stella.LoaderCircle : Icons.stella.Share, 1.75)} />
         ) : null}
-        {hasMenu ? (
-          <DropdownMenu
-            id={`${idBase}-menu`}
-            open={menuOpen}
-            onOpenChange={(open) => {
-              setMenuOpen(open);
-              if (!open) setArmed(false);
-            }}
-            align="end"
-            sideOffset={6}
-            trigger={(trigger) => (
-              <row
-                id={trigger.id}
-                role="button"
-                label="More"
-                title="More"
-                focusable
-                w={28}
-                h={28}
-                center
-                radius={6}
-                fill={trigger.open ? l.actionHover : undefined}
-                hover={l.actionHover}
-                onPress={trigger.toggle}
-              >
-                <Icon icon={withStroke(Icons.stella.MoreHorizontal, 1.75)} size={15} color={trigger.open ? tk.c.textStrong : tk.c.textMuted} />
-              </row>
-            )}
-          >
-            {actions?.copy ? (
-              <MenuItem icon={Icons.stella.Copy} onSelect={() => void copyBody()}>
-                {actions.copyLabel ?? "Copy"}
-              </MenuItem>
-            ) : null}
-            {path ? (
-              <MenuItem icon={Icons.stella.Link} onSelect={() => void copyPath()}>
-                {item.payload?.kind === "url" ? "Copy link" : "Copy path"}
-              </MenuItem>
-            ) : null}
-            {filePath && isViewPath(filePath) ? <ViewKindMenuItem filePath={filePath} /> : null}
-            {remove ? (
-              <>
-                <MenuSeparator />
-                <MenuItem
-                  icon={Icons.stella.Trash2}
-                  destructive
-                  keepOpen={!armed}
-                  onSelect={() => {
-                    if (!armed) {
-                      setArmed(true);
-                      return;
-                    }
-                    remove();
-                  }}
-                >
-                  {armed ? "Click again to delete" : "Delete"}
-                </MenuItem>
-              </>
-            ) : null}
-          </DropdownMenu>
+        {viewPath ? (
+          <ViewHistoryButton filePath={viewPath} scope={idBase} renderTrigger={(p) => <HeaderButton id={p.id} label={p.label} onPress={p.toggle} pressed={p.active} icon={withStroke(Icons.stella.History, 1.75)} />} />
+        ) : canSave ? (
+          <HeaderButton id={`${idBase}-download`} label="Download" onPress={() => void download()} icon={withStroke(Icons.stella.Download, 1.75)} />
         ) : null}
+        <SharedLinksPopover
+          id={`${idBase}-shared-links`}
+          open={linksOpen}
+          onOpenChange={setLinksOpen}
+          renderTrigger={(p) => (
+            <box id={p.id}>
+              <DropdownMenu
+                id={`${idBase}-menu`}
+                open={menuOpen}
+                onOpenChange={(open) => {
+                  setMenuOpen(open);
+                  if (!open) setArmed(false);
+                }}
+                align="end"
+                sideOffset={6}
+                trigger={(trigger) => (
+                  <row
+                    id={trigger.id}
+                    role="button"
+                    label="More"
+                    title="More"
+                    focusable
+                    w={28}
+                    h={28}
+                    center
+                    radius={6}
+                    fill={trigger.open ? l.actionHover : undefined}
+                    hover={l.actionHover}
+                    onPress={trigger.toggle}
+                  >
+                    <Icon icon={withStroke(Icons.stella.MoreHorizontal, 1.75)} size={15} color={trigger.open ? tk.c.textStrong : tk.c.textMuted} />
+                  </row>
+                )}
+              >
+                {attachment ? (
+                  <MenuItem id={`${idBase}-attach`} icon={attachment.added ? Icons.stella.Check : Icons.stella.Plus} onSelect={attachment.toggle}>
+                    {attachment.added ? t("contextMenu.removeFromChat") : t("contextMenu.addToChat")}
+                  </MenuItem>
+                ) : null}
+                {onDetach ? (
+                  <MenuItem id={`${idBase}-detach`} icon={PopOutIcon} onSelect={onDetach}>
+                    {t("contextMenu.detachViewer")}
+                  </MenuItem>
+                ) : null}
+                {canShareLinks ? (
+                  <MenuItem id={`${idBase}-links`} icon={Icons.stella.Link} onSelect={() => setLinksOpen(true)}>
+                    {t("shell.display.canvasShare.sharedLinks")}
+                  </MenuItem>
+                ) : null}
+                {filePath && isViewPath(filePath) ? <ViewKindMenuItem filePath={filePath} /> : null}
+                {viewPath ? <ViewUndoMenuItem filePath={viewPath} scope={idBase} /> : null}
+                {(attachment || onDetach || canShareLinks) && (actions?.copy || path) ? <MenuSeparator /> : null}
+                {actions?.copy ? (
+                  <MenuItem icon={Icons.stella.Copy} onSelect={() => void copyBody()}>
+                    {actions.copyLabel ?? "Copy"}
+                  </MenuItem>
+                ) : null}
+                {path ? (
+                  <MenuItem icon={Icons.stella.Link} onSelect={() => void copyPath()}>
+                    {item.payload?.kind === "url" ? "Copy link" : "Copy path"}
+                  </MenuItem>
+                ) : null}
+                {remove ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem
+                      icon={Icons.stella.Trash2}
+                      destructive
+                      keepOpen={!armed}
+                      onSelect={() => {
+                        if (!armed) {
+                          setArmed(true);
+                          return;
+                        }
+                        remove();
+                      }}
+                    >
+                      {armed ? "Click again to delete" : "Delete"}
+                    </MenuItem>
+                  </>
+                ) : null}
+              </DropdownMenu>
+            </box>
+          )}
+        />
         <box w={1} h={16} mx={4} fill={l.divider} />
         {detached ? (
           <HeaderButton id={`${idBase}-dock`} label={t("contextMenu.dockViewer")} onPress={() => onDock?.()} icon={DockIcon} />
         ) : (
-          <>
-            {onDetach ? <HeaderButton id={`${idBase}-detach`} label={t("contextMenu.detachViewer")} onPress={onDetach} icon={PopOutIcon} /> : null}
-            <HeaderButton
-              id={`${idBase}-mode`}
-              label={stage ? "Shrink to a floating viewer" : "Expand"}
-              onPress={() => fileViewer.toggleMode()}
-              icon={stage ? MinimizeIcon : withStroke(Icons.stella.Maximize2, 1.75)}
-            />
-          </>
+          <HeaderButton
+            id={`${idBase}-mode`}
+            label={stage ? "Shrink to a floating viewer" : "Expand"}
+            onPress={() => fileViewer.toggleMode()}
+            icon={stage ? MinimizeIcon : withStroke(Icons.stella.Maximize2, 1.75)}
+          />
         )}
         {detached && window.electronAPI?.platform === "darwin" ? null : (
           <HeaderButton id={`${idBase}-close`} label="Close" {...(detached ? {} : { shortcut: "Esc" })} onPress={onClose} icon={withStroke(Icons.stella.X, 1.75)} size={16} />

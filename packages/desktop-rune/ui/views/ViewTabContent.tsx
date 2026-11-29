@@ -12,6 +12,7 @@ import { IconButton, Icons, showToast, useRetainedSurfaceActive, useSurfaceCover
 import { font, fontSize, look, mix, radius, useTokens } from "../theme";
 import { PreviewProblem } from "../shell/display/preview-states";
 import { ViewHistoryButton, ViewPreviewBar, ViewUndoButton, useViewHistory } from "./ViewHistory";
+import { useRegisterViewerShare } from "../shell/workspace-stage/viewer-share";
 import { ViewShareBar, ViewShareButton } from "../shell/display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
 import { ViewRoot } from "./ViewRenderer";
@@ -110,6 +111,9 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
     [views, target],
   );
   const canShare = useCanvasShare() !== null;
+  // In the viewer, Share, History and Undo live in its header and its More menu.
+  const shareTarget = useMemo(() => (card ? null : { kind: "view" as const, filePath }), [card, filePath]);
+  const inViewer = useRegisterViewerShare(shareTarget);
   const scope = useMemo(() => `view-${card ? "card-" : ""}${filePath.replace(/[^\w-]/gu, "_").slice(-60)}`, [filePath, card]);
 
   if (!views) return card ? null : <PreviewProblem error={t("shell.display.preview.unavailable")} />;
@@ -126,7 +130,7 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
       </col>
     ) : (
       <col grow={1} minH={0} w="full" fill={tk.c.background} onHover={onHover}>
-        {bar ?? (versions.length > 1 || canShare ? <ViewPanelActions filePath={filePath} scope={scope} /> : null)}
+        {bar ?? (!inViewer && (versions.length > 1 || canShare) ? <ViewPanelActions filePath={filePath} scope={scope} /> : null)}
         {body}
       </col>
     );
@@ -180,7 +184,6 @@ const ViewCardHeader = memo(function ViewCardHeader({ filePath, scope, title, on
 const ViewPanelActions = memo(function ViewPanelActions({ filePath, scope }: { filePath: string; scope: string }) {
   return (
     <row id={`${scope}-actions`} shrink={false} w="full" align="center" justify="end" gap={4} px={8} pt={6}>
-      <ViewUndoButton filePath={filePath} scope={scope} />
       <ViewHistoryButton filePath={filePath} scope={scope} />
       <ViewShareBar filePath={filePath} />
     </row>

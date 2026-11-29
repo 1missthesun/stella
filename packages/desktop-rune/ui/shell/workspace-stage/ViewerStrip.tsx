@@ -10,17 +10,13 @@ import { Icon, Icons } from "../../kit";
 import { look, mixOklch, derive, useTokens, type Tokens } from "../../theme";
 import { addContextMenu } from "../../replace/platform/context-menu/context-menu";
 import { registerSiblingNav } from "./sibling-nav";
+import { FLUSH_SET_GAP, FlushSheetEdge, FlushTileMarks, flushCorners, flushRadius, shortWhen, type Corners } from "./flush-cuts";
 import { deferStripThumbnails, pngAspect, useDriveStripThumbnail, useStripThumbnail } from "./strip-thumbnails";
 
 const stripLook = (t: Tokens) =>
   derive(t, "viewer-strip", (t) => ({
     item: mixOklch(t.c.foreground, 6, "transparent"),
-    itemRing: mixOklch(t.c.foreground, 14, "transparent"),
     empty: mixOklch(t.c.foreground, 8, "transparent"),
-    set: mixOklch(t.c.foreground, 3.5, "transparent"),
-    setRing: mixOklch(t.c.foreground, 7, "transparent"),
-    setCurrent: mixOklch(t.c.foreground, 8.5, "transparent"),
-    setCurrentRing: mixOklch(t.c.foreground, 20, "transparent"),
   }));
 
 type ThumbSource = { kind: "image" | "video" | "pdf"; filePath: string; drivePath: string | null };
@@ -39,22 +35,6 @@ const extensionOf = (entry: FileEntry): string | null => {
   const path = typeof payload.filePath === "string" ? payload.filePath : entry.title;
   const match = /\.([a-z0-9]{1,5})$/i.exec(path);
   return match ? match[1]!.toUpperCase() : null;
-};
-
-const shortWhen = (ms: number, locale: string): string => {
-  const date = new Date(ms);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const day = new Date(ms);
-  day.setHours(0, 0, 0, 0);
-  const days = Math.round((today.getTime() - day.getTime()) / 86_400_000);
-  if (days <= 0) return date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
-  if (days === 1) {
-    const label = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-1, "day");
-    return label.charAt(0).toLocaleUpperCase(locale) + label.slice(1);
-  }
-  if (days < 7) return date.toLocaleDateString(locale, { weekday: "short" });
-  return date.toLocaleDateString(locale, { month: "short", day: "numeric", ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) });
 };
 
 const itemId = (entry: FileEntry) => `viewer-strip-item-${entry.id}`;
@@ -87,7 +67,7 @@ function PageThumb({ source, size }: { source: ThumbSource; size: number }) {
 /** desktop-ui's `useNearView` keeps off-screen items from making thumbnails; here, the items near the current one. */
 const NEAR_ITEMS = 16;
 
-function StripItem({ entry, current, fromId, tooltip, size, near }: { entry: FileEntry; current: boolean; fromId: string; tooltip: string; size: number; near: boolean }) {
+function StripItem({ entry, current, fromId, tooltip, size, near, corners, cut, vertical }: { entry: FileEntry; current: boolean; fromId: string; tooltip: string; size: number; near: boolean; corners: Corners; cut: boolean; vertical: boolean }) {
   const t = useTokens();
   const l = stripLook(t);
   const source = thumbSourceOf(entry);
@@ -103,14 +83,13 @@ function StripItem({ entry, current, fromId, tooltip, size, near }: { entry: Fil
       focusable
       w={size}
       h={size}
-      radius={8}
+      shrink={false}
       center
       fill={l.item}
-      clip={8}
+      clip={0}
       opacity={current ? 1 : 0.88}
       hoverFill={l.item}
-      shadows={current ? [{ x: 0, y: 0, blur: 0, spread: 1.5, color: t.c.background }, { x: 0, y: 0, blur: 0, spread: 3, color: t.c.textStrong }] : [{ x: 0, y: 0, blur: 0, spread: 1, color: l.itemRing, inset: true }]}
-      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }}
+      focusRing={{ width: 2, offset: -2, color: t.c.ring, radius: 2 }}
       motion={{ dur: 0.12 }}
       onPress={current ? undefined : () => showSibling(fromId, entry)}
       onContextMenu={(at) => addContextMenu(at, async () => {
@@ -138,6 +117,7 @@ function StripItem({ entry, current, fromId, tooltip, size, near }: { entry: Fil
           <Icon icon={Icons.stella.Play} size={9} color="#ffffff" />
         </box>
       ) : null}
+      <FlushTileMarks t={t} current={current} corners={corners} cut={cut} vertical={vertical} />
     </box>
   );
 }
@@ -155,7 +135,6 @@ const setJumpTarget = (items: readonly StripEntry[], sets: readonly StripSet[], 
 export function ViewerStrip({ item, vertical }: { item: DisplayTab; vertical: boolean }) {
   const t = useT();
   const tk = useTokens();
-  const l = stripLook(tk);
   const locale = useLocale();
   const { items, index, sets, set } = useViewerSiblings(item.id, item.kind);
   const show = index !== -1 && items.length > 1;
@@ -211,67 +190,70 @@ export function ViewerStrip({ item, vertical }: { item: DisplayTab; vertical: bo
     return grouped || count > 1 ? `${entry.title}\n${parts.join(" · ")}` : entry.title;
   };
 
+  const radius = flushRadius(size);
+  const caption = grouped && set ? shortWhen(set.at, locale) : null;
+  const Outer = vertical ? "col" : "row";
   const List = vertical ? "col" : "row";
-  const Set = vertical ? "col" : "row";
+  const Sheet = vertical ? "col" : "row";
   return (
-    <row
+    <Outer
       id="viewer-strip"
       role="navigation"
       label="Everything in this chat"
       justify="center"
       align="center"
+      gap={vertical ? 4 : 6}
       shrink={false}
       minW={0}
       minH={0}
       pt={vertical ? 10 : 2}
       pr={vertical ? 2 : 10}
-      pb={vertical ? 10 : grouped ? 0 : 8}
+      pb={vertical ? 10 : 8}
       pl={10}
     >
       <List
         id="viewer-strip-list"
         role="list"
         align="center"
-        gap={vertical ? 26 : 10}
+        gap={FLUSH_SET_GAP}
         minW={0}
         minH={0}
         maxW={vertical ? undefined : "100%"}
         maxH={vertical ? "100%" : undefined}
         pad={5}
-        pb={grouped ? (vertical ? 20 : 18) : 5}
         scrollX={!vertical}
         scrollY={vertical}
       >
         {sets.map((run) => {
-          const isCurrent = run.key === set?.key;
-          const caption = shortWhen(run.at, locale);
+          const count = run.end - run.start;
           return (
-            <Set
-              key={run.key}
-              role="group"
-              label={caption}
-              align="center"
-              gap={5}
-              shrink={false}
-              radius={13}
-              pad={grouped ? 5 : 0}
-              fill={grouped ? (isCurrent ? l.setCurrent : l.set) : undefined}
-              shadows={grouped ? [{ x: 0, y: 0, blur: 0, spread: 1, color: isCurrent ? l.setCurrentRing : l.setRing, inset: true }] : undefined}
-            >
+            <Sheet key={run.key} role="group" label={shortWhen(run.at, locale)} shrink={false} radius={radius} clip={radius}>
               {items.slice(run.start, run.end).map((entry, offset) => (
-                <StripItem key={entry.id} entry={entry} current={entry.id === item.id} fromId={item.id} tooltip={tooltipFor(entry, run, run.start + offset)} size={size} near={Math.abs(run.start + offset - index) <= NEAR_ITEMS} />
+                <StripItem
+                  key={entry.id}
+                  entry={entry}
+                  current={entry.id === item.id}
+                  fromId={item.id}
+                  tooltip={tooltipFor(entry, run, run.start + offset)}
+                  size={size}
+                  near={Math.abs(run.start + offset - index) <= NEAR_ITEMS}
+                  corners={flushCorners(radius, offset, count, vertical)}
+                  cut={offset > 0}
+                  vertical={vertical}
+                />
               ))}
-              {isCurrent && grouped ? (
-                <row absolute={{ left: 0, right: 0, bottom: -16 }} justify="center" inert>
-                  <text size={10} lineHeight={12} color={tk.c.textWeak} nowrap>
-                    {caption}
-                  </text>
-                </row>
-              ) : null}
-            </Set>
+              <FlushSheetEdge t={tk} radius={radius} />
+            </Sheet>
           );
         })}
       </List>
-    </row>
+      {caption ? (
+        <row id="viewer-strip-when" shrink={false} minW={vertical ? undefined : 52} justify={vertical ? "center" : "start"} inert>
+          <text size={10} weight={500} lineHeight={12} color={tk.c.textWeak} nowrap>
+            {caption}
+          </text>
+        </row>
+      ) : null}
+    </Outer>
   );
 }

@@ -609,6 +609,11 @@ pub struct Props {
     pub fit: Option<String>,
     pub tint: Option<C>,
     pub svg: Option<String>,
+    /// For a `<vector svg>`, a hash of every prop but `svg` as the host sent them, so a set that
+    /// changes only the drawing redraws its raster without rebuilding the window
+    /// (`media::redraw_vector`). 0 when there's no `svg` string.
+    #[serde(skip)]
+    pub svg_rest: u64,
     pub name: Option<String>,
     pub view: Option<f32>,
     pub view_box: Option<[f32; 2]>,

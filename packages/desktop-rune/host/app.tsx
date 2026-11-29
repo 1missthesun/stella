@@ -270,11 +270,6 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
       },
       async quietFor() { return now() - lastInput; },
     });
-    const { startChatFeed } = await import("./services/chat-feed");
-    startChatFeed(services.api, store).then(
-      (feed) => { g.stella.chat = scopeUiFacing(feed, READS); console.error(`[host] chat feed on conversation ${feed.conversationId}`); },
-      (err) => console.error("[host] chat feed failed:", err),
-    );
     control = { api: services.api };
   }
 

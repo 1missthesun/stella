@@ -43,7 +43,8 @@ import { requireViewOpenableUrl } from "@stella/views/links";
 import { publicFetch } from "./public-fetch";
 import type { engine as BridgeEngine, onEngineEvent as BridgeOn } from "../bridge";
 import { mainContext } from "../services/main-context";
-import { VIEW_ASK_LIMITS, viewSendMetadata } from "@stella/contracts/backend/views";
+import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER } from "@stella/contracts/backend/views";
+import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "../../../desktop-ui/src/shared/lib/stella-send-message";
 import { LLM_ROUTE_FAILURE_MARKERS } from "@stella/contracts/llm-route-failure";
 
 type Engine = typeof BridgeEngine;
@@ -401,10 +402,8 @@ function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice[
     },
     haptic: async () => undefined,
     send: async ([text], context) => {
-      const chat = (globalThis as { stella?: { chat?: { send(text: string, messageMetadata?: Record<string, unknown>): Promise<void> } } }).stella?.chat;
-      if (!chat) throw new Error("send needs Stella's chat, which isn't running here");
       const message = string(text).trim();
-      if (message) await chat.send(message, viewSendMetadata(context.title));
+      if (message) await sendToChat(message, context.title);
     },
     saveFile: async ([name, content]) => {
       const path = await engine.dialog.saveFile({ defaultPath: string(name) });
@@ -915,3 +914,19 @@ export function createViewsHost(engine: Engine, on: On) {
 }
 
 export type ViewsHost = ReturnType<typeof createViewsHost>;
+
+/** A View's `stella.send`: a turn on the chat the user has open, through the UI's own send bridge
+ *  (desktop-ui's `useStellaSendMessageBridge`), as the Electron app's views send. */
+function sendToChat(text: string, title: string): Promise<void> {
+  const target = (globalThis as { window?: EventTarget }).window;
+  if (!target) return Promise.reject(new Error("send needs Stella's chat, which isn't running here"));
+  return new Promise((resolve, reject) => {
+    const detail: StellaSendMessageDetail = {
+      text,
+      triggerKind: VIEW_SEND_TRIGGER,
+      triggerSource: title,
+      onResult: (accepted) => (accepted ? resolve() : reject(new Error("Stella's chat didn't take the message"))),
+    };
+    target.dispatchEvent(new CustomEvent(STELLA_SEND_MESSAGE_EVENT, { detail }));
+  });
+}

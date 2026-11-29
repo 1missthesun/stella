@@ -237,6 +237,18 @@ impl Tree {
                 self.nodes.insert(id, Node { kind, ..Default::default() });
             }
             Op::Props { id, props } => {
+                // A `<vector svg>` whose drawing alone changed (an animated mascot's frame)
+                // redraws its raster in place: the window shows the new pixels on its next frame
+                // without building its view or committing its tree again.
+                if let Some(n) = self.nodes.get_mut(&id)
+                    && n.kind == Kind::Vector
+                    && props.svg_rest != 0
+                    && n.props.svg_rest == props.svg_rest
+                    && crate::media::redraw_vector(id, &props)
+                {
+                    n.props = props;
+                    return;
+                }
                 if self.live_above.contains(&id) {
                     self.live_moved = true;
                 }

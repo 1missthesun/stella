@@ -2,12 +2,9 @@
 
 import { useSyncExternalStore } from "react";
 
-export type Message = { id: string; role: "user" | "assistant"; text: string; at: string };
-
 export type AppState = {
   dark: boolean;
   sidebarOpen: boolean;
-  messages: Message[];
   draft: string;
   activeChat: string;
   error: string | null;

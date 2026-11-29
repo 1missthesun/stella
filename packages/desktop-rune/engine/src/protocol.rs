@@ -70,6 +70,30 @@ impl Cur<'_> {
     }
 }
 
+/// Hashes a props object's JSON with its `"svg"` string value left out, so two sets that differ
+/// only in the drawing hash the same. 0 when there's no `"svg":"…"` in it.
+fn svg_rest_hash(j: &[u8]) -> u64 {
+    use std::hash::Hasher;
+    const KEY: &[u8] = b"\"svg\":\"";
+    let Some(at) = j.windows(KEY.len()).position(|w| w == KEY) else { return 0 };
+    let start = at + KEY.len();
+    let mut i = start;
+    while i < j.len() {
+        match j[i] {
+            b'\\' => i += 2,
+            b'"' => break,
+            _ => i += 1,
+        }
+    }
+    if i >= j.len() {
+        return 0;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(&j[..start]);
+    h.write(&j[i..]);
+    h.finish().max(1)
+}
+
 fn decode(frame: &[u8]) -> Vec<Op> {
     let mut c = Cur { b: frame, i: 0 };
     let mut ops = Vec::new();
@@ -87,7 +111,11 @@ fn decode(frame: &[u8]) -> Vec<Op> {
                     eprintln!("stella-engine: bad props for node {id}: {e}");
                     Props::default()
                 });
-                Op::Props { id, props: Box::new(props) }
+                let mut props = Box::new(props);
+                if props.svg.is_some() {
+                    props.svg_rest = svg_rest_hash(j);
+                }
+                Op::Props { id, props }
             }
             4 => {
                 let (Some(parent), Some(child)) = (c.u32(), c.u32()) else { break };

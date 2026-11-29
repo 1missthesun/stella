@@ -78,14 +78,31 @@ const FRAME_INTERVAL_MS = 1000 / 60;
 
 let previewWorker: Worker | null = null;
 let previewSeq = 0;
+let previewIdle: ReturnType<typeof setTimeout> | undefined;
 const previewWaiters = new Map<number, (preview: ImagePreview | null) => void>();
+/** How long the preview worker outlives its last preview. Photon's WASM memory only grows, so a
+ * worker kept for the app's life would hold its largest decode (hundreds of MB for a big photo). */
+const PREVIEW_IDLE_MS = 30_000;
+
+function releasePreviewWorkerWhenIdle() {
+  clearTimeout(previewIdle);
+  if (previewWaiters.size > 0) return;
+  previewIdle = setTimeout(() => {
+    if (previewWaiters.size > 0 || !previewWorker) return;
+    previewWorker.terminate();
+    previewWorker = null;
+  }, PREVIEW_IDLE_MS);
+  (previewIdle as { unref?(): void }).unref?.();
+}
 
 function imagePreview(file: string, maxEdge: number): Promise<ImagePreview | null> {
+  clearTimeout(previewIdle);
   if (!previewWorker) {
     previewWorker = new Worker(path.join(import.meta.dir, "image-preview-worker.ts"));
     previewWorker.onmessage = (e: MessageEvent<{ id: number; preview: ImagePreview | null }>) => {
       previewWaiters.get(e.data.id)?.(e.data.preview);
       previewWaiters.delete(e.data.id);
+      releasePreviewWorkerWhenIdle();
     };
     (previewWorker as Worker & { unref(): void }).unref();
   }

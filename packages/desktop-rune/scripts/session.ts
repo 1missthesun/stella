@@ -280,6 +280,8 @@ const showOnHyprland = async (env: Record<string, string>, command: string[], w:
   writeFileSync(script, `#!/bin/sh\ncd ${shellQuote(REPO)} || exit 1\necho $$ > ${shellQuote(pidFile)}\nexec env -i ${vars} ${command.map(shellQuote).join(" ")} >> ${log} 2>&1\n`, { mode: 0o700 });
   const at = (process.env.POS ?? "80 80").trim();
   const rules = `{ float = true, size = "${w} ${h}", move = "${at}", no_initial_focus = true }`;
+  // A --keep-data restart still has the last run's pid file: wait for this engine's own.
+  rmSync(pidFile, { force: true });
   const r = spawnSync("hyprctl", ["dispatch", `hl.dsp.exec_cmd([[${script}]], ${rules})`], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`hyprctl exec failed: ${r.stderr || r.stdout}`);
   for (let i = 0; i < 200 && !existsSync(pidFile); i++) await Bun.sleep(20);

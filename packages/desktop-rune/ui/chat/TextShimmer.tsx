@@ -54,8 +54,10 @@ export function TextShimmer({ text, look, active = true, durationMs, exclusiveGr
         {text}
       </text>
       {active && shouldAnimate && loops ? (
+        // The lighter copy keeps the whole text's width inside the narrower window (it would shrink
+        // to the window, and be culled once the window moved past that box).
         <box absolute={{ left: 0, top: 0, bottom: 0 }} w={width * SHIMMER_WINDOW_FRACTION} clipFade={[feather, 0, feather, 0]} loop={loops.window} inert>
-          <text {...look} color={t.c.textWeaker} nowrap w={width} loop={loops.inner}>
+          <text {...look} color={t.c.textWeaker} nowrap w={width} minW={width} loop={loops.inner}>
             {text}
           </text>
         </box>

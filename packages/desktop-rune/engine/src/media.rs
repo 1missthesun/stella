@@ -263,6 +263,17 @@ pub fn icon(p: &Props) -> El {
 /// `<vector svg>`: a whole SVG document rasterized into the node's own pixels on each change
 /// (gradients, clip paths, transforms), replaced in place.
 fn vector_svg(n: u32, svg: &str, p: &Props) -> El {
+    let pixels = RASTERS.with(|m| {
+        let mut m = m.borrow_mut();
+        let entry = m.entry(n).or_insert_with(|| (0, rune::Pixels::new()));
+        rasterize(n, entry, svg, p);
+        entry.1.clone()
+    });
+    el().pixels(&pixels)
+}
+
+/// Draws `svg` into a vector's raster unless it already shows it at this size.
+fn rasterize(n: u32, entry: &mut (u64, rune::Pixels), svg: &str, p: &Props) {
     let side = |s: &Option<crate::props::Size>| match s {
         Some(crate::props::Size::Pt(v)) => *v,
         _ => 0.0,
@@ -275,19 +286,26 @@ fn vector_svg(n: u32, svg: &str, p: &Props) -> El {
         px.hash(&mut s);
         s.finish()
     };
-    let pixels = RASTERS.with(|m| {
-        let mut m = m.borrow_mut();
-        let entry = m.entry(n).or_insert_with(|| (0, rune::Pixels::new()));
-        if entry.0 != h {
-            entry.0 = h;
-            match rune::image::svg_rgba(svg.as_bytes(), px) {
-                Ok((w, h, rgba)) => entry.1.set(w, h, rgba),
-                Err(e) => eprintln!("stella-engine: vector {n}: {}", e.0),
-            }
+    if entry.0 != h {
+        entry.0 = h;
+        match rune::image::svg_rgba(svg.as_bytes(), px) {
+            Ok((w, h, rgba)) => entry.1.set(w, h, rgba),
+            Err(e) => eprintln!("stella-engine: vector {n}: {}", e.0),
         }
-        entry.1.clone()
-    });
-    el().pixels(&pixels)
+    }
+}
+
+/// Redraws a built `<vector svg>`'s raster with `p`'s drawing. The element already holds the
+/// raster's `Pixels`, which wakes the windows showing it, so nothing else needs to rebuild.
+/// False when the vector hasn't been built yet.
+pub fn redraw_vector(n: u32, p: &Props) -> bool {
+    let Some(svg) = p.svg.as_deref() else { return false };
+    RASTERS.with(|m| {
+        let mut m = m.borrow_mut();
+        let Some(entry) = m.get_mut(&n) else { return false };
+        rasterize(n, entry, svg, p);
+        true
+    })
 }
 
 const VECTOR_SCALE: f32 = 2.0;

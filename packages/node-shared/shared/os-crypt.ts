@@ -90,22 +90,33 @@ const linuxBackend = (name: string): Backend | null => {
   return { prefix: "v11", ...cbc(pbkdf2Sync(password, SALT, 1, 16, "sha1")) };
 };
 
-/** `STELLA_RUNE_KEYCHAIN`: a keychain file of its own for test roots, so proofs never read the user's "<app> Safe Storage". */
+/**
+ * `STELLA_RUNE_KEYCHAIN`: a keychain file of its own for test roots, so proofs never read the user's "<app> Safe Storage".
+ * `STELLA_RUNE_KEYCHAIN_HELPER`: the signed Rune engine (stella-engine `--keychain`, engine/src/keychain.rs). Electron
+ * Stella's item trusts only the signed Stella.app, so reading it through /usr/bin/security asks for the login password;
+ * the engine is that same identity and reads it without a prompt. Without it (Repair, unbundled dev engines) `security`.
+ */
 const macBackend = (name: string): Backend | null => {
   const service = `${name} Safe Storage`;
   const account = `${name} Key`;
   const keychain = process.env.STELLA_RUNE_KEYCHAIN?.trim();
   const inKeychain = keychain ? [keychain] : [];
+  const helper = process.env.STELLA_RUNE_KEYCHAIN_HELPER?.trim();
   const find = () =>
-    run(["/usr/bin/security", "find-generic-password", "-w", "-s", service, "-a", account, ...inKeychain]);
+    helper
+      ? run([helper, "--keychain", "find", service, account, ...inKeychain])
+      : run(["/usr/bin/security", "find-generic-password", "-w", "-s", service, "-a", account, ...inKeychain]);
+  const add = (password: string) =>
+    helper
+      ? run([helper, "--keychain", "add", service, account, ...inKeychain], password)
+      : run(["/usr/bin/security", "add-generic-password", "-s", service, "-a", account, "-w", password, ...inKeychain]);
   const found = find();
   let password = found.ok ? found.out.replace(/\n$/, "") : "";
   if (!password) {
     // 44 is errSecItemNotFound; anything else (denied, locked, no keychain) is a failure to read.
     if (found.status !== MAC_ITEM_NOT_FOUND) return null;
     password = randomBytes(16).toString("base64");
-    if (!run(["/usr/bin/security", "add-generic-password", "-s", service, "-a", account, "-w", password, ...inKeychain]).ok)
-      return null;
+    if (!add(password).ok) return null;
     const check = find();
     if (!check.ok || check.out.replace(/\n$/, "") !== password) return null;
   }

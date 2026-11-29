@@ -21,6 +21,8 @@ mod engine;
 mod fx;
 mod input;
 mod keys;
+#[cfg(target_os = "macos")]
+mod keychain;
 mod location;
 mod p2p;
 mod look_up;
@@ -245,6 +247,11 @@ fn spawn_ts() -> Boot {
         if cfg!(target_os = "macos") && std::env::var_os("STELLA_RUNE_MEDIA_PROMPTS").is_none() && exe.to_string_lossy().contains(".app/Contents/MacOS/") {
             cmd.env("STELLA_RUNE_MEDIA_PROMPTS", "1");
         }
+        // The Keychain trusts the signed Stella.app, not /usr/bin/security: the host reads
+        // safeStorage's key through this executable (`keychain.rs`) so it opens without a prompt.
+        if cfg!(target_os = "macos") && exe.to_string_lossy().contains(".app/Contents/MacOS/") {
+            cmd.env("STELLA_RUNE_KEYCHAIN_HELPER", &exe);
+        }
     }
     let (child, from_host, to_host) = spawn_host(&mut cmd);
     let (tx, rx) = mpsc::channel();
@@ -291,6 +298,10 @@ fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> r
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if let Some(code) = keychain::run_from_args() {
+        std::process::exit(code);
+    }
     trim::init();
     #[cfg(unix)]
     block_quit_signals();

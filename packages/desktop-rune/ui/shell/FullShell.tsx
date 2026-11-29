@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { RouterProvider } from "@tanstack/react-router";
 import { useTheme } from "@/context/theme-context";
 import { readLocalOnboardingCompleted, useOnboardingState } from "@/global/onboarding/use-onboarding-state";
 import { setPendingComposerDraft } from "@/global/onboarding/chat/pending-handoff";
@@ -10,6 +9,7 @@ import { platformCapabilities } from "@/platform/capabilities";
 import { reportFirstAppPaint } from "@/shell/app-paint";
 import { ThemeBackdrop } from "../theme";
 import { appRouter } from "../app/routes";
+import { RouterProvider } from "../app/route-store";
 import { lazyScreen, useLazyReady } from "../kit/lazy";
 import { dismissLaunchSplash, holdLaunchSplashUntilLive } from "./launch-splash";
 import { AskStellaSelectionChip } from "./selection/AskStellaSelectionChip";

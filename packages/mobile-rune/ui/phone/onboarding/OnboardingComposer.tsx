@@ -38,7 +38,7 @@ export function OnboardingComposer({ disabled, onSend }: { disabled: boolean; on
           readOnly={disabled}
           {...FIELD}
           color={tokens.c.textStrong}
-          caretColor={tokens.c.accent}
+          caretColor={tokens.c.primary}
           onInput={setText}
           onSubmit={send}
         />
@@ -52,13 +52,13 @@ export function OnboardingComposer({ disabled, onSend }: { disabled: boolean; on
           radius={16}
           center
           shrink={false}
-          fill={tokens.c.accent}
+          fill={tokens.c.primary}
           opacity={ready ? 1 : 0.4}
           motion={{ dur: 0.2, bounce: 0 }}
           pressScale={0.9}
           onPress={ready ? send : undefined}
         >
-          <Icon icon={onboardingGlyph("arrow-up")} size={15} color={tokens.c.accentForeground} />
+          <Icon icon={onboardingGlyph("arrow-up")} size={15} color={tokens.c.primaryForeground} />
         </box>
       </row>
     </AdaptiveGlass>

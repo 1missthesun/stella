@@ -109,7 +109,7 @@ function ShopScene({ has }: { has: Has }) {
               {ct("amount")}
             </text>
           </col>
-          <box h={24} minW={74} px={8} radius={12} center border={c.selectBorder} borderWidth={1}>
+          <box h={24} minW={74} px={8} radius={12} center border={c.border} borderWidth={0.5}>
             <text {...button} color={c.text} maxLines={1} opacity={inCart ? 0 : 1} motion={SNAPPY}>
               {ct("scene.addToCart")}
             </text>
@@ -284,30 +284,34 @@ function ResearchScene({ has }: { has: Has }) {
   return (
     <MiniAgentWindow title={ct("scene.title")} icon="search" live={!ranked}>
       <box w="full" h={86}>
-        <col absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} justify="center" gap={7} opacity={ranked ? 0 : 1} motion={{ dur: 0.24, bounce: 0 }}>
-          <SourceRow icon="globe" label={ct("scene.source1")} count="9" read={has("src-1")} />
-          <SourceRow icon="message" label={ct("scene.source2")} count="11" read={has("src-2")} />
-          <SourceRow icon="file" label={ct("scene.source3")} count="4" read={has("src-3")} />
-        </col>
-        <col absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} justify="center" gap={4} opacity={ranked ? 1 : 0} motion={{ dur: 0.42, bounce: 0 }}>
-          {RANKS.map((rank, index) => {
-            const top = index === 0;
-            const tone = top ? c.text : c.textMuted;
-            return (
-              <row key={rank.key} w="full" align="center" gap={7} px={7} py={5} radius={8} fill={top ? c.accentSoft : undefined}>
-                <text {...rt(10.5, top ? 600 : 500, 0, undefined, font.mono)} color={tone} w={10}>
-                  {String(index + 1)}
-                </text>
-                <text {...rt(11.5, top ? 600 : 500)} color={c.text} grow={1} minW={0} maxLines={1}>
-                  {ct(rank.key)}
-                </text>
-                <text {...rt(10.5, top ? 600 : 500)} color={tone}>
-                  ★ {rank.score}
-                </text>
-              </row>
-            );
-          })}
-        </col>
+        {ranked ? null : (
+          <col key="sources" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} justify="center" gap={7} exit={{ opacity: 0, dur: 0.24, bounce: 0 }}>
+            <SourceRow icon="globe" label={ct("scene.source1")} count="9" read={has("src-1")} />
+            <SourceRow icon="message" label={ct("scene.source2")} count="11" read={has("src-2")} />
+            <SourceRow icon="file" label={ct("scene.source3")} count="4" read={has("src-3")} />
+          </col>
+        )}
+        {ranked ? (
+          <col key="ranks" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} justify="center" gap={4} enter={{ opacity: 0, dur: 0.42, bounce: 0 }}>
+            {RANKS.map((rank, index) => {
+              const top = index === 0;
+              const tone = top ? c.text : c.textMuted;
+              return (
+                <row key={rank.key} w="full" align="center" gap={7} px={7} py={5} radius={8} fill={top ? c.accentSoft : undefined}>
+                  <text {...rt(10.5, top ? 600 : 500, 0, undefined, font.mono)} color={tone} w={10}>
+                    {String(index + 1)}
+                  </text>
+                  <text {...rt(11.5, top ? 600 : 500)} color={c.text} grow={1} minW={0} maxLines={1}>
+                    {ct(rank.key)}
+                  </text>
+                  <text {...rt(10.5, top ? 600 : 500)} color={tone}>
+                    ★ {rank.score}
+                  </text>
+                </row>
+              );
+            })}
+          </col>
+        ) : null}
       </box>
     </MiniAgentWindow>
   );

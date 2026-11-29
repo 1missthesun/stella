@@ -158,6 +158,10 @@ final class App {
       Haptics.play(m["kind"] as? String ?? m["style"] as? String ?? "")
     case "app.reload":
       reload()
+    case "keyboard.dismiss":
+      // Also forgets the last touch, so a focus the next screen requests at mount doesn't raise the keyboard.
+      NativeFields.shared.lastTouchEnd = 0
+      window?.endEditing(true)
     case "app.setBadge":
       if #available(iOS 16.0, *) {
         UNUserNotificationCenter.current().setBadgeCount(Int(m["label"] as? String ?? "") ?? 0)

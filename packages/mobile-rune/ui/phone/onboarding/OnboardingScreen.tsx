@@ -119,7 +119,11 @@ export function OnboardingScreen() {
     setFinishing(true);
     haptic("medium");
     if (prompt) setPendingComposerDraft({ text: prompt, send: true });
-    setTimeout(() => phoneOnboarding.finish(), FINISH_HOLD_MS);
+    setTimeout(() => {
+      // The chat focuses its composer when it mounts; landing there keeps the keyboard down, as in the RN app.
+      __native.post(JSON.stringify({ cmd: "keyboard.dismiss" }));
+      phoneOnboarding.finish();
+    }, FINISH_HOLD_MS);
   }, []);
 
   const [viewport] = useState(createViewport);
@@ -275,7 +279,7 @@ function AssistantBubble({ text, step, fresh }: { text: string; step: Onboarding
   const [arrivedAt] = useState(() => (fresh ? performance.now() : undefined));
   const pop = useBubblePop(arrivedAt, [0, 1]);
   return (
-    <col selfAlign="start" maxW="92%" px={14} pt={9} radius={22} clip={22} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble} loop={pop.loop}>
+    <col selfAlign="start" maxW="92%" px={14} py={9} radius={22} clip={22} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble} loop={pop.loop}>
       <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
         <Markdown text={text} cacheKey={`onboarding-phone:${step}`} hideHorizontalRules />
       </ChatTextColor.Provider>
@@ -301,7 +305,7 @@ function ProgressTrack({ value, label }: { value: number; label: string }) {
   const pct = Math.round(Math.max(0.04, Math.min(1, value)) * 1000) / 10;
   return (
     <box role="progressbar" label={label} w={96} h={4} radius={2} clip={2} fill={tokens.c.muted}>
-      <box h={4} radius={2} w={`${pct}%`} fill={tokens.c.accent} motion={{ dur: 0.42, bounce: 0.1 }} />
+      <box h={4} radius={2} w={`${pct}%`} fill={tokens.c.primary} motion={{ dur: 0.42, bounce: 0.1 }} />
     </box>
   );
 }

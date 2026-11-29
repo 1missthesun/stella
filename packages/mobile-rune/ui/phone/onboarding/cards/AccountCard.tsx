@@ -111,11 +111,11 @@ function useEngineLink(provider: EngineProvider) {
 function TextLink({ id, label, onPress, disabled = false, strong = false }: { id?: string; label: string; onPress: () => void; disabled?: boolean; strong?: boolean }) {
   const c = useOnboardingColors();
   return (
-    <box id={id} role="button" label={label} focusable={!disabled} minH={32} justify="center" opacity={disabled ? 0.5 : 1} pressScale={0.96} onPress={disabled ? undefined : onPress}>
+    <col id={id} role="button" label={label} focusable={!disabled} minH={32} justify="center" opacity={disabled ? 0.5 : 1} pressScale={0.96} onPress={disabled ? undefined : onPress}>
       <text {...LINK} color={strong ? c.textInteractive : c.textMuted}>
         {label}
       </text>
-    </box>
+    </col>
   );
 }
 
@@ -191,6 +191,10 @@ function EngineRow({ spec, connection, disabled }: { spec: EngineSpec; connectio
               color={c.text}
               caretColor={c.accent}
               onInput={link.setPasted}
+              onFocus={(focused) => {
+                // The keyboard shrinks the scroll after focus lands; bring the field back above it.
+                if (focused) setTimeout(() => void rune().scroll.intoView(`phone-onboarding-paste-${spec.provider}`).catch(() => undefined), 350);
+              }}
               onSubmit={() => void link.finish()}
             />
             <TextLink label={t("mobile.engineAccounts.pasteFromClipboard")} onPress={() => void link.paste()} strong />

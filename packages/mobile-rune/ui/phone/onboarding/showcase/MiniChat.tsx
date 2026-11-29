@@ -114,7 +114,7 @@ export function MiniConfirm({ title, detail, amount, action, doneLabel, pressed,
   const pressing = pressed && !done;
   const label = rt(11.5, 600, -0.1);
   return (
-    <row w="full" align="center" gap={8} px={9} py={8} radius={14} fill={c.card} border={c.selectBorder} borderWidth={1} enter={THREAD_ENTER}>
+    <row w="full" align="center" gap={8} px={9} py={8} radius={14} fill={c.card} border={c.border} borderWidth={0.5} enter={THREAD_ENTER}>
       <box w={22} h={22} radius={11} center shrink={false} fill={c.accentSoft}>
         <Icon icon={done ? glyph("check") : Icons.stella.CreditCard} size={12} color={done ? c.ok : c.accent} />
       </box>

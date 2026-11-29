@@ -225,11 +225,19 @@ fn host<'a>(h: *mut Host) -> Option<&'a mut Host> {
 /// Steps layout and motion and presents one frame (the app's display link).
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_frame(h: *mut Host) -> SmeFrame {
+    sme_frame_at(h, -1.0)
+}
+
+/// [`sme_frame`] for a frame that reaches the screen `ahead` seconds from now (the display
+/// link's `targetTimestamp - CACurrentMediaTime()`): motion steps to when it shows, not to when
+/// the callback ran. Zero or negative steps to now.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_frame_at(h: *mut Host, ahead: f64) -> SmeFrame {
     let Some(h) = host(h) else { return SmeFrame { drew: false, animating: false, wake_after: -1.0, cpu_us: 0 } };
     let t0 = crate::trace::begin();
     crate::stage::step();
     let t_frame = crate::trace::begin();
-    let f = h.host.frame();
+    let f = h.host.frame_at((ahead > 0.0).then_some(ahead));
     let t_sync = crate::trace::begin();
     #[cfg(any(target_os = "ios", target_os = "android"))]
     crate::webview::check_seen();

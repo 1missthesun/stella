@@ -155,8 +155,9 @@ final class RuneView: UIView {
     }
     ticks += 1
     KeyboardWatch.shared.frameDuration = l.targetTimestamp - l.timestamp
-    KeyboardWatch.shared.frame(host)
-    let f = sme_frame(host)
+    KeyboardWatch.shared.frame(host, target: l.targetTimestamp, scale: window?.screen.scale ?? UIScreen.main.scale)
+    // Step motion to when this frame reaches the screen, not to when this callback happened to run.
+    let f = sme_frame_at(host, l.targetTimestamp - CACurrentMediaTime())
     if f.drew {
       frames += 1
       if recording {
@@ -164,7 +165,7 @@ final class RuneView: UIView {
         frameTimes.append(l.timestamp)
         framePeriods.append(l.targetTimestamp - l.timestamp)
         #if STELLA_DEV
-        frameKb.append([Double(KeyboardWatch.shared.liveValue), Double(NativeFields.shared.focusedBottom ?? -1), Double(KeyboardWatch.shared.realKeyboardTop())])
+        frameKb.append([Double(KeyboardWatch.shared.liveValue), Double(NativeFields.shared.focusedBottom ?? -1), Double(KeyboardWatch.shared.realKeyboardTop()), KeyboardWatch.shared.fromScrub ? 1 : 0, CACurrentMediaTime() - l.timestamp])
         #endif
       }
       #if STELLA_DEV

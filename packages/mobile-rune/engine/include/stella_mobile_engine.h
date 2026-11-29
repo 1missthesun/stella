@@ -24,6 +24,8 @@ void sme_push(const uint8_t *bytes, size_t len);
 SmeHost *sme_create(void *metal_layer, float w, float h, float scale, bool dark, sme_wake_cb wake, void *ctx);
 void sme_destroy(SmeHost *h);
 SmeFrame sme_frame(SmeHost *h);
+/// sme_frame for a frame that shows `ahead` seconds from now (targetTimestamp - CACurrentMediaTime()).
+SmeFrame sme_frame_at(SmeHost *h, double ahead);
 void sme_resize(SmeHost *h, float w, float ht, float scale);
 void sme_safe_area(SmeHost *h, float top, float right, float bottom, float left);
 void sme_set_dark(SmeHost *h, bool dark);

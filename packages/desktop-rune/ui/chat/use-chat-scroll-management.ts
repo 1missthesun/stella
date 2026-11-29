@@ -15,6 +15,11 @@ import { onPhone } from "../shell/phone";
 
 /** The response (seconds) of the spring a phone glides to the latest message on. */
 const PHONE_JUMP_SPRING = 0.2;
+/**
+ * How long (seconds) a phone takes to bring a sent message into view, on ease-in-out: UIScrollView's
+ * animated scroll, which packages/mobile's list scrolls to a sent message with.
+ */
+const PHONE_SEND_EASE = 0.3;
 
 
 const SCROLL_BUTTON_THRESHOLD = 180;
@@ -291,7 +296,7 @@ export function useChatScrollManagement({
         if (byUser) sendAnchorUntilRef.current = 0;
         else if (performance.now() < sendAnchorUntilRef.current && shifted > 0.5 && Math.abs(moved) < 0.5 && !atEnd) {
           programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
-          void engine().scroll.to(scrollId, "end", { animate: false });
+          void engine().scroll.to(scrollId, "end", { animate: true, ease: PHONE_SEND_EASE });
         }
         // A phone's indicator shows for scrolling, not for a reply growing the list under it (UIKit's).
         if (moved !== 0 || shifted !== 0) updateThumb(next, !(byContent && onPhone()));
@@ -385,8 +390,6 @@ export function useChatScrollManagement({
     return m ? Math.max(0, m.maxY - m.y) : null;
   };
   const getShouldFollowSend = useCallback(() => {
-    // On a phone a sent message always comes into view, as in the phone app.
-    if (onPhone()) return true;
     const d = distanceFromBottom();
     return d === null ? followRef.current : shouldFollowSend({ distanceFromBottomPx: d, isFollowingLatest: followRef.current });
   }, []);
@@ -426,7 +429,7 @@ export function useChatScrollManagement({
     setFollow(true);
     markProgrammatic();
     if (onPhone()) sendAnchorUntilRef.current = performance.now() + SEND_ANCHOR_MS;
-    void engine().scroll.to(scrollId, "end", { animate: true });
+    void engine().scroll.to(scrollId, "end", onPhone() ? { animate: true, ease: PHONE_SEND_EASE } : { animate: true });
   }, [scrollId, setFollow]);
 
   return {

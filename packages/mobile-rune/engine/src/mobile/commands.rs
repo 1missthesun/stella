@@ -223,6 +223,9 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
                         tx.scroll_to_bottom_instant(key);
                     } else if let Some(d) = f(&v, "spring").filter(|d| *d > 0.0) {
                         tx.scroll_to_bottom_with(key, rune::Spring::new(d, 0.0));
+                    } else if let Some(secs) = f(&v, "ease").filter(|secs| *secs > 0.0) {
+                        // A set time on ease-in-out, as UIScrollView's animated scroll (a sent message coming into view).
+                        tx.scroll_to_bottom_eased(key, secs);
                     } else {
                         tx.scroll_to_bottom(key);
                     }

@@ -90,6 +90,20 @@ enum DebugDriver {
           }
         }
       }
+    case "/top":
+      // The status-bar tap's scroll to top.
+      if let h = app.host {
+        FileHandle.standardError.write(String(format: "RPL %.5f top\n", CACurrentMediaTime()).data(using: .utf8)!)
+        sme_status_bar_tap(h, Float(app.bounds.midX), Float(app.bounds.midY)); app.wake()
+      }
+    case "/replay":
+      // A gesture file ({"samples": [[t, x, y, phase], …]} in Documents) played once a display
+      // frame, each touch carrying its scripted time: the same file ScrollRef plays into a
+      // UIScrollView.
+      let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(q["file"] ?? "gesture.json")
+      guard let data = try? Data(contentsOf: file), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let samples = obj["samples"] as? [[Double]] else { break }
+      Replay.shared.play(samples, on: app)
     case "/lift":
       if let p = held {
         held = nil
@@ -188,6 +202,43 @@ enum DebugDriver {
     let d = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data("[\"\"]".utf8)
     let t = String(decoding: d, as: UTF8.self)
     return String(t.dropFirst().dropLast())
+  }
+
+  final class Replay: NSObject {
+    static let shared = Replay()
+    private var samples: [[Double]] = []
+    private var next = 0
+    private var t0 = 0.0
+    private var link: CADisplayLink?
+    private weak var app: RuneView?
+
+    func play(_ samples: [[Double]], on app: RuneView) {
+      link?.invalidate()
+      self.samples = samples
+      self.app = app
+      next = 0
+      t0 = 0
+      let l = CADisplayLink(target: self, selector: #selector(tick))
+      l.add(to: .main, forMode: .common)
+      link = l
+      FileHandle.standardError.write(String(format: "RPL %.5f start\n", CACurrentMediaTime()).data(using: .utf8)!)
+    }
+
+    @objc private func tick() {
+      let now = CACurrentMediaTime()
+      if t0 == 0 { t0 = now }
+      while next < samples.count {
+        let s = samples[next]
+        let at = t0 + s[0]
+        if at > now { break }
+        app?.inject(id: 9005, phase: UInt32(s[3]), at: CGPoint(x: s[1], y: s[2]), time: at)
+        next += 1
+      }
+      if next >= samples.count {
+        link?.invalidate()
+        link = nil
+      }
+    }
   }
 
   private static func firstResponder(in view: UIView) -> UIResponder? {

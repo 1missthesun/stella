@@ -449,7 +449,7 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
     /** Makes the next commits' colour changes spring over `dur` seconds (theme switches); 0 turns it off. */
     colorMotion: (dur: number) => request("colorMotion", { dur }),
     scroll: {
-      to: (target: string, y: number | "end", o: { x?: number; animate?: boolean; spring?: number } = {}) => request("scrollTo", { target, y, ...o }),
+      to: (target: string, y: number | "end", o: { x?: number; animate?: boolean; spring?: number; ease?: number } = {}) => request("scrollTo", { target, y, ...o }),
       intoView: (target: string) => request("scrollIntoView", { target }),
       page: (target: string, pages: number) => request("scrollPage", { target, pages }),
       stop: (target: string) => request("stopScroll", { target }),

@@ -137,3 +137,61 @@ fn page_action(action: ContextMenuAction) -> bool {
             | A::InspectElement
     )
 }
+
+/// A page that leaves sight takes its pop-ups with it. GTK's context menu and a `<select>` list
+/// hold the pointer and keyboard while open, so one left over a viewer that was hidden or closed
+/// took every click and key of every window until Escape, or a click it swallowed. Closes the
+/// pop-ups the view opened and lets go of their grabs; whether there were any.
+pub fn dismiss(view: &webkit2gtk::WebView) -> bool {
+    let web: gtk::Widget = view.clone().upcast();
+    let top = web.toplevel();
+    let ours = |w: &gtk::Widget| w == &web || w.is_ancestor(&web) || top.as_ref().is_some_and(|t| w.toplevel().as_ref() == Some(t));
+    let mut closed: Vec<gtk::Window> = Vec::new();
+    for menu in gtk::Menu::for_attach_widget(&web).into_iter().filter_map(|m| m.downcast::<gtk::Menu>().ok()) {
+        if menu.is_visible() {
+            if let Some(w) = menu.toplevel().and_then(|t| t.downcast::<gtk::Window>().ok()) { closed.push(w); }
+            menu.cancel();
+        }
+    }
+    for popup in gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()) {
+        if popup.window_type() != gtk::WindowType::Popup || !popup.is_visible() || closed.contains(&popup) {
+            continue;
+        }
+        let shell = popup.child().and_then(|c| c.downcast::<gtk::MenuShell>().ok());
+        let owner = shell
+            .as_ref()
+            .and_then(|s| s.downcast_ref::<gtk::Menu>().and_then(|m| m.attach_widget()))
+            .or_else(|| popup.attached_to())
+            .or_else(|| popup.transient_for().map(|w| w.upcast()));
+        if !owner.as_ref().is_some_and(ours) {
+            continue;
+        }
+        match &shell {
+            Some(shell) => shell.cancel(),
+            None => popup.hide(),
+        }
+        closed.push(popup);
+    }
+    if closed.is_empty() {
+        return false;
+    }
+    if let Some(grab) = gtk::grab_get_current()
+        && grab.toplevel().and_then(|t| t.downcast::<gtk::Window>().ok()).is_some_and(|t| closed.contains(&t))
+    {
+        grab.grab_remove();
+    }
+    if let Some(display) = gtk::gdk::Display::default() {
+        let still_open = gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Window>().ok())
+            .any(|w| w.window_type() == gtk::WindowType::Popup && w.is_visible() && w.child().is_some_and(|c| c.is::<gtk::MenuShell>()));
+        if let Some(seat) = display.default_seat()
+            && !still_open
+            && seat.pointer().is_some_and(|p| display.device_is_grabbed(&p))
+        {
+            seat.ungrab();
+        }
+        display.flush();
+    }
+    true
+}

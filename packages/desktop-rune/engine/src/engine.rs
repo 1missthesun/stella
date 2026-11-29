@@ -126,7 +126,6 @@ impl Engine {
 
 thread_local! {
     pub static ENGINE: RefCell<Engine> = RefCell::new(Engine::new());
-    static OUT: RefCell<Option<Box<dyn Write>>> = const { RefCell::new(None) };
 }
 
 pub fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
@@ -137,23 +136,19 @@ pub fn read<R>(f: impl FnOnce(&Engine) -> R) -> R {
     ENGINE.with(|e| f(&e.borrow()))
 }
 
-pub fn set_out(w: Box<dyn Write>) {
-    OUT.with(|o| *o.borrow_mut() = Some(w));
+pub fn set_out(w: Box<dyn Write + Send>) {
+    crate::to_host::start(w);
 }
 
 /// Writes one JSON line to the TS host. A closed pipe means the host is gone.
 pub fn send(v: serde_json::Value) {
-    let line = v.to_string();
-    let dead = OUT.with(|o| {
-        let mut o = o.borrow_mut();
-        let Some(w) = o.as_mut() else { return false };
-        if w.write_all(line.as_bytes()).and_then(|_| w.write_all(b"\n")).and_then(|_| w.flush()).is_err() {
-            *o = None;
-            return true;
-        }
-        false
-    });
-    if dead {
+    send_keyed(v, None);
+}
+
+fn send_keyed(v: serde_json::Value, key: Option<crate::to_host::Key>) {
+    let mut line = v.to_string().into_bytes();
+    line.push(b'\n');
+    if !crate::to_host::push(line, key) {
         ENGINE.with(|e| {
             if let Ok(mut e) = e.try_borrow_mut() {
                 e.ts_dead = true;
@@ -191,7 +186,8 @@ pub fn element_event(node: u32, name: &str, extra: serde_json::Value, tx: Option
     if let (Some(o), serde_json::Value::Object(extra)) = (v.as_object_mut(), extra) {
         o.extend(extra);
     }
-    send(v);
+    let key = crate::to_host::SUPERSEDED.iter().find(|k| **k == name).map(|k| (node, *k));
+    send_keyed(v, key);
 }
 
 /// A reply to a request: `{t:"reply", rid, ok, value | error}`.

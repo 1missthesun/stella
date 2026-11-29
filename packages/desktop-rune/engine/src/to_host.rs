@@ -1,0 +1,168 @@
+//! Lines to the TS host go out on their own thread. A host that stops reading (a GC pause, a busy
+//! event loop) fills the 64 KiB pipe in about 100 ms of layout reports, and a `write` on the UI
+//! thread then waits for it with every window. Queued instead, a state report the host hasn't
+//! read yet gives way to a newer one of the same element; nothing else is ever dropped.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// An element's state report: only the newest of each one matters to the host.
+pub type Key = (u32, &'static str);
+
+/// The events `Key` names, which report state rather than something that happened.
+pub const SUPERSEDED: &[&str] = &["layout", "scroll", "size", "visibleRows", "lines"];
+
+/// Past this, the host is taken as gone rather than slow.
+const LIMIT: usize = 256 << 20;
+
+/// A host that read nothing for this long is reported on stderr.
+const STALL_LOG: Duration = Duration::from_millis(100);
+
+const STALL_LOG_EVERY: Duration = Duration::from_secs(5);
+
+/// How much one write takes from the queue.
+const BATCH: usize = 256 << 10;
+
+/// What a queued line costs beyond its bytes, so a stalled host's emptied entries count too.
+const ENTRY: usize = std::mem::size_of::<(Option<Key>, Vec<u8>)>();
+
+#[derive(Default)]
+struct Queue {
+    lines: VecDeque<(Option<Key>, Vec<u8>)>,
+    /// The id of `lines[0]`; each line's id is its place in everything ever queued.
+    front: u64,
+    newest: HashMap<Key, u64>,
+    bytes: usize,
+    most: usize,
+    superseded: u64,
+    closed: bool,
+}
+
+struct Out {
+    queue: Mutex<Queue>,
+    ready: Condvar,
+    drained: Condvar,
+    dead: AtomicBool,
+}
+
+static OUT: OnceLock<Arc<Out>> = OnceLock::new();
+
+pub fn start(mut w: Box<dyn Write + Send>) {
+    let out = Arc::new(Out { queue: Mutex::new(Queue::default()), ready: Condvar::new(), drained: Condvar::new(), dead: AtomicBool::new(false) });
+    if OUT.set(out.clone()).is_err() {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("stella-to-host".into()).spawn(move || {
+        let mut buf = Vec::with_capacity(BATCH);
+        let mut logged: Option<Instant> = None;
+        let mut unlogged = 0u32;
+        loop {
+            {
+                let mut q = out.queue.lock().unwrap_or_else(|e| e.into_inner());
+                while q.lines.is_empty() && !q.closed {
+                    out.drained.notify_all();
+                    q = out.ready.wait(q).unwrap_or_else(|e| e.into_inner());
+                }
+                if q.lines.is_empty() {
+                    return;
+                }
+                while buf.len() < BATCH
+                    && let Some((key, line)) = q.lines.pop_front()
+                {
+                    let id = q.front;
+                    q.front += 1;
+                    if let Some(key) = key
+                        && q.newest.get(&key) == Some(&id)
+                    {
+                        q.newest.remove(&key);
+                    }
+                    q.bytes -= line.len() + ENTRY;
+                    buf.extend_from_slice(&line);
+                }
+            }
+            let began = Instant::now();
+            let ok = w.write_all(&buf).and_then(|_| w.flush()).is_ok();
+            let took = began.elapsed();
+            if took >= STALL_LOG {
+                if logged.is_some_and(|at| at.elapsed() < STALL_LOG_EVERY) {
+                    unlogged += 1;
+                } else {
+                    let mut q = out.queue.lock().unwrap_or_else(|e| e.into_inner());
+                    eprintln!(
+                        "stella-engine: the host read nothing for {} ms; {} lines ({} KiB) queued meanwhile; since the last report, at most {} KiB queued, {} superseded state reports dropped, {} more such stalls",
+                        took.as_millis(),
+                        q.lines.len(),
+                        q.bytes >> 10,
+                        std::mem::take(&mut q.most) >> 10,
+                        std::mem::take(&mut q.superseded),
+                        std::mem::take(&mut unlogged),
+                    );
+                    drop(q);
+                    logged = Some(Instant::now());
+                }
+            }
+            buf.clear();
+            if !ok {
+                out.dead.store(true, Ordering::Release);
+                let mut q = out.queue.lock().unwrap_or_else(|e| e.into_inner());
+                *q = Queue { closed: true, ..Queue::default() };
+                out.drained.notify_all();
+                return;
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("stella-engine: no thread to write to the host: {e}");
+        if let Some(out) = OUT.get() {
+            out.dead.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// Queues one line for the host, never waiting for it; `key` names a state report that a newer
+/// one of the same element replaces while unread. False once the host is gone.
+pub fn push(line: Vec<u8>, key: Option<Key>) -> bool {
+    let Some(out) = OUT.get() else { return false };
+    if out.dead.load(Ordering::Acquire) {
+        return false;
+    }
+    let mut q = out.queue.lock().unwrap_or_else(|e| e.into_inner());
+    if q.closed {
+        return false;
+    }
+    let id = q.front + q.lines.len() as u64;
+    if let Some(key) = key
+        && let Some(old) = q.newest.insert(key, id)
+        && let Some(stale) = old.checked_sub(q.front).and_then(|i| q.lines.get_mut(i as usize))
+    {
+        let freed = std::mem::take(&mut stale.1).len();
+        q.bytes -= freed;
+        q.superseded += 1;
+    }
+    q.bytes += line.len() + ENTRY;
+    q.most = q.most.max(q.bytes);
+    q.lines.push_back((key, line));
+    if q.bytes > LIMIT {
+        eprintln!("stella-engine: the host left {} MiB unread; taking it as gone", q.bytes >> 20);
+        out.dead.store(true, Ordering::Release);
+        *q = Queue { closed: true, ..Queue::default() };
+        return false;
+    }
+    drop(q);
+    out.ready.notify_one();
+    true
+}
+
+/// Waits up to `limit` for what is queued to reach the host.
+pub fn flush(limit: Duration) {
+    let Some(out) = OUT.get() else { return };
+    let until = Instant::now() + limit;
+    let mut q = out.queue.lock().unwrap_or_else(|e| e.into_inner());
+    while !q.lines.is_empty() && !out.dead.load(Ordering::Acquire) {
+        let Some(left) = until.checked_duration_since(Instant::now()) else { return };
+        q = out.drained.wait_timeout(q, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}

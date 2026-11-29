@@ -39,6 +39,7 @@ mod swap_view;
 mod swapfx;
 mod text;
 mod text_services;
+mod to_host;
 mod trim;
 mod tree;
 mod view;
@@ -65,7 +66,7 @@ use crate::windows::Win;
 
 struct Boot {
     rx: mpsc::Receiver<protocol::Msg>,
-    to_host: Box<dyn std::io::Write>,
+    to_host: Box<dyn std::io::Write + Send>,
     child: Child,
     waker: Arc<Mutex<Option<Waker>>>,
 }
@@ -74,7 +75,7 @@ struct Boot {
 /// anything the host or its children print on stdout can't corrupt it; an inherited fd 3 (the
 /// launcher's socket) passes through untouched. Windows uses the host's stdio for now.
 #[cfg(unix)]
-fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write>) {
+fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>) {
     use std::os::fd::{AsFd, AsRawFd};
     use std::os::unix::process::CommandExt;
     let (from_host, host_out) = std::io::pipe().expect("bridge pipe");
@@ -208,7 +209,7 @@ fn end_host_on_signals() {
 }
 
 #[cfg(not(unix))]
-fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write>) {
+fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>) {
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = cmd.spawn().unwrap_or_else(|e| panic!("could not start the TS host: {e}"));
     let out = child.stdout.take().expect("piped stdout");
@@ -435,6 +436,7 @@ fn main() {
     })
     .on_frame_presented(|p| METRICS.lock().unwrap_or_else(|e| e.into_inner()).on_presented(p))
     .on_quit(|_s: &mut Win, _| {
+        to_host::flush(std::time::Duration::from_millis(200));
         if let Some(c) = engine::with(|e| e.child.take()) {
             end_host(c);
         }

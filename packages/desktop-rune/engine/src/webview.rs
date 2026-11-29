@@ -1418,9 +1418,11 @@ pub fn place(n: u32, window: u32, r: [f32; 4]) {
     }
     let shape = shape(n, window, r);
     let unseen = unseen(n);
-    VIEWS.with(|v| {
+    // Closing a pop-up runs GTK handlers that read VIEWS, so it waits for the borrow to end.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    let hid = VIEWS.with(|v| {
         let mut v = v.borrow_mut();
-        let Some(view) = v.get_mut(&n) else { return };
+        let Some(view) = v.get_mut(&n) else { return false };
         let k = handle_of(window).and_then(|h| h.scale()).unwrap_or(1.0) as f32;
         let z = ui_zoom(window);
         if view.rect != r || view.zoomed_at.1 != z {
@@ -1457,8 +1459,17 @@ pub fn place(n: u32, window: u32, r: [f32; 4]) {
         if view.visible == hidden {
             let _ = view.view.set_visible(!hidden);
             view.visible = !hidden;
+            return hidden;
         }
+        false
     });
+    #[cfg(target_os = "linux")]
+    if hid
+        && let Some(web) = VIEWS.with(|v| v.borrow().get(&n).map(|x| wry::WebViewExtUnix::webview(&x.view)))
+        && crate::webview_popups::dismiss(&web)
+    {
+        eprintln!("stella-engine: webview {n} hid with a pop-up open; closed it and released its grab");
+    }
 }
 
 /// Whether `n` or an ancestor is `hidden` or fully transparent (a retained tab in the
@@ -2329,6 +2340,10 @@ pub fn take_over(old: u32, window: u32) {
                 #[cfg(target_os = "linux")]
                 crate::webview_input::forget(n);
                 if view.visible {
+                    #[cfg(target_os = "linux")]
+                    if crate::webview_popups::dismiss(&wry::WebViewExtUnix::webview(&view.view)) {
+                        eprintln!("stella-engine: webview {n} parked with a pop-up open; closed it and released its grab");
+                    }
                     let _ = view.view.set_visible(false);
                     view.visible = false;
                 }
@@ -2416,6 +2431,11 @@ fn destroy(views: Vec<View>) {
     pages(|p| views.iter().for_each(|v| drop(p.remove(&v.born))));
     #[cfg(target_os = "linux")]
     {
+        for v in &views {
+            if crate::webview_popups::dismiss(&wry::WebViewExtUnix::webview(&v.view)) {
+                eprintln!("stella-engine: webview {} closed with a pop-up open; closed it and released its grab", v.born);
+            }
+        }
         gtk::gdk::error_trap_push();
         drop(views);
         pump();

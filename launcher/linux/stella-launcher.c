@@ -441,6 +441,9 @@ typedef struct {
     /* Set while the app folder is a first install's app bundle (no git, no
      * packages): the commit it was built from, which hydration checks out. */
     char *bundle_commit;
+    /* The manifest's `history` for that commit (a git pack on the CDN), if it has one. */
+    char *bundle_history_url;
+    char *bundle_history_sha256;
 } State;
 
 static State S;
@@ -458,20 +461,24 @@ static void state_load(void) {
         if ((v = mj_get_string(json, "installedAt"))) S.installed_at = xstrdup(v);
         if ((v = mj_get_string(json, "keyStore"))) S.key_store = xstrdup(v);
         if ((v = mj_get_string(json, "bundleCommit"))) S.bundle_commit = xstrdup(v);
+        if ((v = mj_get_string(json, "bundleHistory"))) S.bundle_history_url = xstrdup(v);
+        if ((v = mj_get_string(json, "bundleHistorySha256"))) S.bundle_history_sha256 = xstrdup(v);
     }
     mj_free(json);
     free(data);
 }
 
 static void state_save(void) {
-    const char *names[] = {"bunLockHash", "bundleCommit", "installedAt", "keyStore", "preparedHead"};
-    const char *values[] = {S.bun_lock_hash, S.bundle_commit, S.installed_at, S.key_store, S.prepared_head};
+    const char *names[] = {"bunLockHash", "bundleCommit", "bundleHistory", "bundleHistorySha256",
+                           "installedAt", "keyStore", "preparedHead"};
+    const char *values[] = {S.bun_lock_hash, S.bundle_commit, S.bundle_history_url, S.bundle_history_sha256,
+                            S.installed_at, S.key_store, S.prepared_head};
     char *out;
     int first = 1;
     size_t i;
     pthread_mutex_lock(&state_lock);
     out = xstrdup("{");
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         char *q, *next;
         if (!values[i]) continue;
         q = mj_quote(values[i]);
@@ -497,6 +504,8 @@ static void state_reset_install(void) {
     free(S.prepared_head);
     free(S.installed_at);
     free(S.bundle_commit);
+    free(S.bundle_history_url);
+    free(S.bundle_history_sha256);
     memset(&S, 0, sizeof(S));
     S.key_store = key_store;
     S.installed_at = iso_now();
@@ -2980,18 +2989,21 @@ static void forget_deps_if_lock_moved(void) {
  * Electron is neither fetched nor needed, and this returns "". */
 /* `quiet` is hydration's run (a thread, Stella already open from its app
  * bundle under Rune): no progress, and nothing to return but "". */
-static char *prepare_with(int rune, int quiet) {
+/* The packages for bun.lock (install-deps.mjs), unless the state says they are in. */
+static int prepare_packages(int rune, int quiet) {
     char *lock = xasprintf("%s/bun.lock", P.app);
     char *lock_hash = sha256_file(lock);
     char *electron_pkg = xasprintf("%s/node_modules/electron/package.json", P.app);
-    char *script = xasprintf("%s/packages/desktop/scripts/prepare-install.mjs", P.app);
-    char *electron = xasprintf("%s/node_modules/electron/dist/electron", P.app);
-    char *head = NULL, *result = NULL;
+    char *git_dir = xasprintf("%s/.git", P.app);
+    int rc = -1, wanted;
     free(lock);
     if (!lock_hash) goto out;
+    pthread_mutex_lock(&state_lock);
     /* Rune installs leave Electron out (install-deps.mjs), so only Electron's
      * own runs reinstall for a missing Electron package: switching back to it. */
-    if (!S.bun_lock_hash || strcmp(S.bun_lock_hash, lock_hash) != 0 || (!rune && !file_exists(electron_pkg))) {
+    wanted = !S.bun_lock_hash || strcmp(S.bun_lock_hash, lock_hash) != 0 || (!rune && !file_exists(electron_pkg));
+    pthread_mutex_unlock(&state_lock);
+    if (wanted) {
         StrList env = base_environment();
         /* install-deps.mjs (newer app sources) starts bun's cache from a
          * per-platform seed and fetches Electron and the prepare-install
@@ -3013,6 +3025,14 @@ static char *prepare_with(int rune, int quiet) {
         /* Stella is already up: what install-deps holds back for its start
          * (Claude Code and Antigravity) can go now. */
         if (quiet) env_set(&env, "STELLA_APP_HYDRATION", P.hydration_file);
+        /* Hydration installs beside its git checkout: until .git is in place, the
+         * scripts' git (prepare-install's HEAD) must not find a repository above it. */
+        if (!file_exists(git_dir)) {
+            char *parent = xstrdup(P.app), *slash = strrchr(parent, '/');
+            if (slash && slash != parent) *slash = 0;
+            env_set(&env, "GIT_CEILING_DIRECTORIES", parent);
+            free(parent);
+        }
         forget_deps();
         if (run_cmd(argv, P.app, env.items, P.install_log, 30 * 60, &r) != 0) {
             sl_free(&env);
@@ -3037,6 +3057,19 @@ static char *prepare_with(int rune, int quiet) {
         pthread_mutex_unlock(&state_lock);
         state_save();
     }
+    rc = 0;
+out:
+    free(lock_hash);
+    free(electron_pkg);
+    free(git_dir);
+    return rc;
+}
+
+static char *prepare_with(int rune, int quiet) {
+    char *script = xasprintf("%s/packages/desktop/scripts/prepare-install.mjs", P.app);
+    char *electron = xasprintf("%s/node_modules/electron/dist/electron", P.app);
+    char *head = NULL, *result = NULL;
+    if (prepare_packages(rune, quiet) != 0) goto out;
 
     head = GIT("rev-parse", "HEAD");
     if (!head) goto out;
@@ -3089,8 +3122,6 @@ static char *prepare_with(int rune, int quiet) {
     result = xstrdup(electron);
 out:
     free(head);
-    free(lock_hash);
-    free(electron_pkg);
     free(script);
     free(electron);
     return result;
@@ -4228,7 +4259,9 @@ static int bundle_install(const char *manifest) {
     char *text = is_url(manifest) ? fetch(manifest, 0) : read_file(manifest, NULL);
     mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
     const mj_value *platform = mj_get(mj_get(json, "platforms"), platform_key());
+    const mj_value *history = mj_get(json, "history");
     const char *commit = mj_get_string(json, "commit"), *file, *sha;
+    const char *history_file = mj_get_string(history, "url"), *history_sha = mj_get_string(history, "sha256");
     char *url = NULL, *archive = xasprintf("%s/app-bundle.tar.gz", P.runtimes);
     double started = now_seconds();
     int rc = -1;
@@ -4246,8 +4279,13 @@ static int bundle_install(const char *manifest) {
     if (extract_tar_gz(archive, P.app_staging) != 0) goto out;
     if (rename(P.app_staging, P.app) != 0) { set_error("could not move the app into place: %s", strerror(errno)); goto out; }
     state_reset_install();
+    if (!history_file) history_file = mj_get_string(history, "file");
     pthread_mutex_lock(&state_lock);
     S.bundle_commit = xstrdup(commit);
+    if (history_file && history_sha) {
+        S.bundle_history_url = bundle_resolve(manifest, history_file);
+        S.bundle_history_sha256 = xstrdup(history_sha);
+    }
     pthread_mutex_unlock(&state_lock);
     state_save();
     LOG("install: app bundle in place in %.1fs", now_seconds() - started);
@@ -4284,11 +4322,71 @@ static void hydration_step(const char *step) {
 #define HGIT(...) git_run((const char *const[]){"--git-dir", git_dir, "--work-tree", P.app, __VA_ARGS__, NULL}, P.app, NULL)
 
 /* Stage 2: the git checkout of the bundle's commit, its signature, the packages. */
+/* The bundle's history from the CDN, one pack indexed into git_dir: what the
+ * fetch below gets from the upstream, without waiting on it (Artifacts serves a
+ * fresh fetch at ~1.5 MB/s, ~50 s for Stella's history; the pack is a third
+ * of the size from the CDN). 0 once git_dir holds the commit. */
+static int hydrate_history(const char *git_dir, const char *commit) {
+    char *url = NULL, *sha = NULL, *pack_dir, *pack, *idx, *rev, *object;
+    double started = now_seconds();
+    int rc = -1;
+    pthread_mutex_lock(&state_lock);
+    if (S.bundle_history_url && S.bundle_history_sha256) {
+        url = xstrdup(S.bundle_history_url);
+        sha = xstrdup(S.bundle_history_sha256);
+    }
+    pthread_mutex_unlock(&state_lock);
+    if (!url) return -1;
+    pack_dir = xasprintf("%s/objects/pack", git_dir);
+    pack = xasprintf("%s/pack-stella-history.pack", pack_dir);
+    idx = xasprintf("%s/pack-stella-history.idx", pack_dir);
+    rev = xasprintf("%s/pack-stella-history.rev", pack_dir);
+    object = xasprintf("%s^{commit}", commit);
+    mkdirs(pack_dir, 0755);
+    if (download(url, pack, sha) == 0) {
+        CmdResult r;
+        char *out = git_run((const char *const[]){"--git-dir", git_dir, "index-pack", pack, NULL}, P.app, NULL);
+        if (out && git_raw((const char *const[]){"--git-dir", git_dir, "cat-file", "-e", object, NULL}, P.app, NULL, &r) == 0) {
+            if (r.code == 0) rc = 0;
+            else set_error("the history pack has no %.12s", commit);
+            cmd_free(&r);
+        }
+        free(out);
+    }
+    if (rc == 0) {
+        LOG("hydrate: history from the app bundle in %.1fs", now_seconds() - started);
+    } else {
+        LOG("hydrate: no history from the app bundle (%s); fetching it", last_error());
+        unlink(pack); unlink(idx); unlink(rev);
+    }
+    free(url); free(sha); free(pack_dir); free(pack); free(idx); free(rev); free(object);
+    return rc;
+}
+
+/* The packages install while git checks the commit out: neither needs the
+ * other (prepare-install, which reads HEAD, runs once both are done). */
+typedef struct { int rune; pthread_t thread; int started; } PackagesBeside;
+
+static void *packages_beside_main(void *arg) {
+    PackagesBeside *p = arg;
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+    if (prepare_packages(p->rune, 1) != 0)
+        LOG("hydrate: packages beside git failed (%s); trying again after it", last_error());
+    return NULL;
+}
+
+static void packages_beside_join(PackagesBeside *p) {
+    if (!p->started) return;
+    pthread_join(p->thread, NULL);
+    p->started = 0;
+}
+
 static int hydrate(int rune) {
     char *git_dir = xasprintf("%s/.git-hydrate", P.app), *final_dir = xasprintf("%s/.git", P.app);
     char *commit, *remote = NULL, *token = NULL, *out = NULL, *head = NULL;
     const char *branch = O.source_ref ? O.source_ref : UPSTREAM_BRANCH;
     StrList auth = {0};
+    PackagesBeside packages = {rune, 0, 0};
     int rc = -1, placed = 0;
     pthread_mutex_lock(&state_lock);
     commit = S.bundle_commit ? xstrdup(S.bundle_commit) : NULL;
@@ -4296,6 +4394,7 @@ static int hydrate(int rune) {
     if (!commit) { set_error("no app bundle to hydrate"); goto out; }
 
     hydration_step("git");
+    if (g_bun_bin && pthread_create(&packages.thread, NULL, packages_beside_main, &packages) == 0) packages.started = 1;
     if (ensure_git() != 0) goto out;
     if (O.source) {
         remote = xstrdup(O.source);
@@ -4317,7 +4416,14 @@ static int hydrate(int rune) {
     free(out);
     if (!(out = HGIT("remote", "add", UPSTREAM_REMOTE_NAME, remote))) goto out;
     free(out);
-    {
+    if (hydrate_history(git_dir, commit) == 0) {
+        /* The upstream's branch as of the bundle; Stella fetches what came after. */
+        char *ref = xasprintf("refs/remotes/%s/%s", UPSTREAM_REMOTE_NAME, branch);
+        out = HGIT("update-ref", ref, commit);
+        free(ref);
+        if (!out) goto out;
+        free(out);
+    } else {
         char *refspec = xasprintf("+refs/heads/%s:refs/remotes/%s/%s", branch, UPSTREAM_REMOTE_NAME, branch);
         double started = now_seconds();
         out = git_run((const char *const[]){"--git-dir", git_dir, "fetch", "-q", "--no-tags", UPSTREAM_REMOTE_NAME,
@@ -4376,12 +4482,15 @@ static int hydrate(int rune) {
      * and installs what is missing before the window if this run stops. */
     pthread_mutex_lock(&state_lock);
     free(S.bundle_commit);
-    S.bundle_commit = NULL;
+    free(S.bundle_history_url);
+    free(S.bundle_history_sha256);
+    S.bundle_commit = S.bundle_history_url = S.bundle_history_sha256 = NULL;
     pthread_mutex_unlock(&state_lock);
     state_save();
     placed = 0;
 
     hydration_step("packages");
+    packages_beside_join(&packages);
     {
         char *prepared = prepare_with(rune, 1);
         if (!prepared) goto out;
@@ -4389,6 +4498,7 @@ static int hydrate(int rune) {
     }
     rc = 0;
 out:
+    packages_beside_join(&packages);
     if (rc != 0) {
         remove_tree(git_dir);
         /* An unsigned checkout would read as changed outside Stella. */

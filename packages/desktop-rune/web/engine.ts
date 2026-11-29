@@ -239,6 +239,8 @@ export const webEngine: Engine = {
       const el = scrollerOf(id);
       if (el) el.scrollTo({ top: el.scrollTop, behavior: "instant" });
     },
+    // The phone's (Mobile Rune): a browser's list follows its end as it does.
+    follow: async () => {},
     toKey: async (id, key, at = 0) => {
       const el = scrollerOf(id);
       const row = elementOf(key.split("/")[0]!);

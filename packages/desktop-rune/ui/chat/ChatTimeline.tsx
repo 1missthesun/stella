@@ -2,7 +2,8 @@ import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRe
 import { onPhone } from "../shell/phone";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import { chatFit } from "./chat-at-end";
-import type { ChatListBinding } from "./use-chat-scroll-management";
+import { PHONE_FOLLOW_EASE, type ChatListBinding } from "./use-chat-scroll-management";
+import { rune as engine } from "./engine";
 import { buildChatTimelineItems, type ChatTimelineItem } from "@/features/chat/lib/chat-timeline-items";
 import { timestampHeaders } from "@/features/chat/lib/message-time-labels";
 import type { EventRowViewModel } from "@/features/chat/conversation-row-types";
@@ -273,6 +274,14 @@ export const ChatTimeline = memo(function ChatTimeline({
   // the list follows its end again, so a composer or dictation bar growing under it keeps the
   // last lines in view. (`exitImmediately` marks the indicator of a run that's over.)
   const replying = Boolean(indicator && !indicator.exitImmediately);
+  // packages/mobile scrolls to a reply's rows as they lay out with UIScrollView's animated scroll
+  // (`use-chat-scroll`'s `setFollowTarget`), as it does to a sent message: while a reply is coming
+  // in, the phone's list rises to its growing end the same way rather than jumping to it.
+  const followScrollId = list?.scrollId;
+  useEffect(() => {
+    if (!onPhone() || !followScrollId) return;
+    void engine().scroll.follow(followScrollId, { ease: replying ? PHONE_FOLLOW_EASE : 0 });
+  }, [followScrollId, replying]);
   const heldReplyId = useMemo(() => {
     if (!onPhone() || !replying) return null;
     const last = listItems.findLast((item) => item.type === "message");

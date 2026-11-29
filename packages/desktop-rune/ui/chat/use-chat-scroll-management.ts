@@ -16,10 +16,13 @@ import { onPhone } from "../shell/phone";
 /** The response (seconds) of the spring a phone glides to the latest message on. */
 const PHONE_JUMP_SPRING = 0.2;
 /**
- * How long (seconds) a phone takes to bring a sent message into view, on ease-in-out: UIScrollView's
- * animated scroll, which packages/mobile's list scrolls to a sent message with.
+ * How long (seconds) a phone takes to bring a sent message, and a reply's rows as they come in,
+ * into view, on ease-in-out: UIScrollView's animated scroll, which packages/mobile's list scrolls
+ * to both with (`scrollToEnd` and `setFollowTarget`'s `scrollToOffset`, animated).
  */
-const PHONE_SEND_EASE = 0.3;
+export const PHONE_FOLLOW_EASE = 0.3;
+/** How long (ms) after its end grew a phone's list may still be rising to it: the ease and a few frames. */
+const PHONE_RISE_MS = PHONE_FOLLOW_EASE * 1000 + 100;
 /**
  * How far ahead of a phone's reader earlier messages are asked for: this many viewports above
  * what shows, plus what the scroll covers in `PHONE_HISTORY_LEAD_S` at the speed it has, so a
@@ -160,6 +163,9 @@ export function useChatScrollManagement({
   const followRearmBlockedRef = useRef(false);
   const programmaticUntilRef = useRef(0);
   const sendAnchorUntilRef = useRef(0);
+  /** Until when a phone's list is rising to an end that grew under it, and the timer for then. */
+  const risingUntilRef = useRef(0);
+  const risingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gestureRef = useRef<{ id: number; direction: HistoryScrollDirection; at: number } | null>(null);
   /**
    * The scroll's own movement: how far its last report moved it (`last`, px, down positive), and
@@ -302,6 +308,35 @@ export function useChatScrollManagement({
     [surface],
   );
 
+  /** Where the list stands against its end: what the composer, the jump button and the reply peek go by. */
+  const noteEndState = useCallback((m: Metrics) => {
+    const distFromEnd = Math.max(0, m.maxY - m.y);
+    const atEnd = distFromEnd <= AT_END_PX;
+    const nearBottom = atEnd || distFromEnd <= AT_BOTTOM_TOLERANCE_PX;
+    chatAtEnd.current = nearBottom;
+    const showButton = distFromEnd > SCROLL_BUTTON_THRESHOLD;
+    if (isAtBottomRef.current !== atEnd) {
+      isAtBottomRef.current = atEnd;
+      setIsAtBottom(atEnd);
+    }
+    if (isNearBottomRef.current !== nearBottom) {
+      isNearBottomRef.current = nearBottom;
+      setIsNearBottom(nearBottom);
+    }
+    if (showScrollButtonRef.current !== showButton) {
+      showScrollButtonRef.current = showButton;
+      setShowScrollButton(showButton);
+    }
+  }, []);
+  /** A phone's list has had time to reach the end it was rising to: where it stopped is where it stands. */
+  const settleRise = useCallback(() => {
+    risingTimerRef.current = null;
+    const left = risingUntilRef.current - performance.now();
+    if (left > 0) risingTimerRef.current = setTimeout(settleRise, left);
+    else if (metricsRef.current) noteEndState(metricsRef.current);
+  }, [noteEndState]);
+  useEffect(() => () => { if (risingTimerRef.current !== null) clearTimeout(risingTimerRef.current); }, []);
+
   const handleScroll = useCallback(
     (pos?: ScrollPos) => {
       if (!pos) return;
@@ -316,30 +351,32 @@ export function useChatScrollManagement({
         programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
         void engine().scroll.to(scrollId, "end", { animate: false });
       }
+      const now = performance.now();
+      const phone = onPhone();
+      // A phone's list rises to an end that grew under it (a reply coming in) over
+      // `PHONE_FOLLOW_EASE`: until it is there those reports are the list's own movement, and it
+      // still counts as on its end (no jump-to-latest button, no peek of the reply it is rising
+      // to). A finger on it ends that: what the list does next (its coast) is the reader's too.
+      if (phone && prev) {
+        if (pos.byHand === true && Math.abs(next.y - prev.y) > 0.5) {
+          programmaticUntilRef.current = 0;
+          risingUntilRef.current = 0;
+        } else if (next.maxY - prev.maxY > 0.5 && followRef.current) {
+          programmaticUntilRef.current = now + PROGRAMMATIC_MS;
+          risingUntilRef.current = now + PHONE_RISE_MS;
+          if (risingTimerRef.current === null) risingTimerRef.current = setTimeout(settleRise, PHONE_RISE_MS);
+        }
+      }
+      const rising = phone && now < risingUntilRef.current;
       const distFromEnd = Math.max(0, next.maxY - next.y);
       const atEnd = distFromEnd <= AT_END_PX;
-      const nearBottom = atEnd || distFromEnd <= AT_BOTTOM_TOLERANCE_PX;
-      chatAtEnd.current = nearBottom;
-      const showButton = distFromEnd > SCROLL_BUTTON_THRESHOLD;
-      if (isAtBottomRef.current !== atEnd) {
-        isAtBottomRef.current = atEnd;
-        setIsAtBottom(atEnd);
-      }
-      if (isNearBottomRef.current !== nearBottom) {
-        isNearBottomRef.current = nearBottom;
-        setIsNearBottom(nearBottom);
-      }
-      if (showScrollButtonRef.current !== showButton) {
-        showScrollButtonRef.current = showButton;
-        setShowScrollButton(showButton);
-      }
+      if (!rising) noteEndState(next);
       if (prev) {
         const shifted = next.maxY - prev.maxY;
         // The offset moves with the scroll, and with content that lands above what shows (earlier
         // messages, rows above measuring), which the list holds its place through. Of the two
         // readings of a report whose content changed size (it grew above, or below), the scroll's
         // own movement is the one that goes on as it was going.
-        const now = performance.now();
         const speed = speedRef.current;
         const going = now - speed.at < SPEED_PAUSE_MS;
         const expected = going ? speed.last : 0;
@@ -366,10 +403,10 @@ export function useChatScrollManagement({
         if (byUser) sendAnchorUntilRef.current = 0;
         else if (now < sendAnchorUntilRef.current && shifted > 0.5 && Math.abs(raw) < 0.5 && !atEnd) {
           programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
-          void engine().scroll.to(scrollId, "end", { animate: true, ease: PHONE_SEND_EASE });
+          void engine().scroll.to(scrollId, "end", { animate: true, ease: PHONE_FOLLOW_EASE });
         }
         // A phone's indicator shows for scrolling, not for a reply growing the list under it (UIKit's).
-        if (raw !== 0 || shifted !== 0) updateThumb(next, !(byContent && onPhone()));
+        if (raw !== 0 || shifted !== 0) updateThumb(next, !((byContent || rising) && phone));
         if (byUser) {
           noteManualScroll();
           jumpToLatestPendingRef.current = false;
@@ -390,7 +427,7 @@ export function useChatScrollManagement({
       }
       if (!followRearmBlockedRef.current && (atEnd || distFromEnd <= FOLLOW_REARM_THRESHOLD_PX)) setFollow(true);
     },
-    [attemptHistoryLoad, noteManualScroll, scrollId, setFollow, updateThumb],
+    [attemptHistoryLoad, noteEndState, noteManualScroll, scrollId, setFollow, settleRise, updateThumb],
   );
 
   const markProgrammatic = () => {
@@ -524,7 +561,7 @@ export function useChatScrollManagement({
     setFollow(true);
     markProgrammatic();
     if (onPhone()) sendAnchorUntilRef.current = performance.now() + SEND_ANCHOR_MS;
-    void engine().scroll.to(scrollId, "end", onPhone() ? { animate: true, ease: PHONE_SEND_EASE } : { animate: true });
+    void engine().scroll.to(scrollId, "end", onPhone() ? { animate: true, ease: PHONE_FOLLOW_EASE } : { animate: true });
   }, [scrollId, setFollow]);
 
   return {

@@ -461,6 +461,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       intoView: (target: string) => request("scrollIntoView", { target }),
       page: (target: string, pages: number) => request("scrollPage", { target, pages }),
       stop: (target: string) => request("stopScroll", { target }),
+      /** Phone only. From now on `target` follows an end growing under it over `ease` seconds on ease-in-out instead of at once; 0 ends that. */
+      follow: (target: string, o: { ease: number }) => request("scrollFollow", { target, ...o }),
       /** Lands the element keyed `key` (`"row/mark"` for a mark inside a row, mounted or not) `at` points below the top of `target`'s viewport. Instant. */
       toKey: (target: string, key: string, at = 0) => request("scrollKeyTo", { target, key, at }),
       /** Holds `key` where it shows on screen across the next commit (a header that collapses its section). */

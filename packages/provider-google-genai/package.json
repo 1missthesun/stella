@@ -1,0 +1,13 @@
+{
+  "name": "@google/genai",
+  "version": "3.6.1-stella.0",
+  "private": true,
+  "description": "Stella's fetch-based stand-in for the Google GenAI SDK surface pi-ai uses; the root package.json overrides the SDK with it.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@stella/provider-http": "workspace:*"
+  }
+}

@@ -30,8 +30,91 @@ const [VIEW_X, VIEW_Y, VIEW_SPAN] = VIEWBOX.split(" ").map(Number) as [number, n
 
 type Running = { frames: Keyframe[]; duration: number; delay: number; iterations: number; start: number; pausedAt: number | null; done: boolean };
 
-/** WAAPI on the rig's layer spans (the working dots' bounce), sampled when the frame is drawn. */
+/** A layer span's transform as the rig writes it (`translateY(%) scale(sx, sy)`): lift in % of the viewBox span. */
+type Pose = { lift: number; sx: number; sy: number };
+type Look = { pose: Pose; opacity: number };
+const REST: Pose = { lift: 0, sx: 1, sy: 1 };
+
+/** A keyframe or style value; empty or missing means "not set", as WAAPI ignores invalid keyframe values. */
+const poseOf = (css: unknown): Pose | null => {
+  const s = typeof css === "string" ? css.trim() : "";
+  if (!s) return null;
+  if (s === "none") return REST;
+  const lift = /translateY\(([-\d.e]+)%\)/.exec(s);
+  const scale = /scale\(([-\d.e]+)(?:,\s*([-\d.e]+))?\)/.exec(s);
+  return { lift: lift ? parseFloat(lift[1]!) : 0, sx: scale ? parseFloat(scale[1]!) : 1, sy: scale ? parseFloat(scale[2] ?? scale[1]!) : 1 };
+};
+const opacityOf = (value: unknown): number | null => {
+  if (value === undefined || value === null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : null;
+};
+const poseCss = ({ lift, sx, sy }: Pose) => (lift === 0 && sx === 1 && sy === 1 ? "none" : `translateY(${lift}%) scale(${sx}, ${sy})`);
+
+/** WAAPI on the rig's layer spans (the working dots' bounce and its release), sampled when the frame is drawn. */
 const animations = new WeakMap<Node, Running>();
+
+/** What the element shows with no animation: its inline style. */
+const underlying = (el: Node): Look => ({
+  pose: poseOf(el.style.getPropertyValue("transform")) ?? REST,
+  opacity: opacityOf(el.style.getPropertyValue("opacity")) ?? 1,
+});
+
+/**
+ * The element's look now: its running animation interpolated between keyframes (by offset,
+ * linear), over its inline style. A run in its delay or past its end shows the inline style
+ * (fill "none"); a paused one holds where it paused.
+ */
+const lookOf = (el: Node): Look => {
+  const base = underlying(el);
+  const run = animations.get(el);
+  if (!run || run.done) return base;
+  const local = (run.pausedAt ?? performance.now()) - run.start - run.delay;
+  if (local < 0 || local >= run.duration * run.iterations) return base;
+  const u = (local % run.duration) / run.duration;
+  const frames = run.frames;
+  const last = frames.length - 1;
+  if (last < 0) return base;
+  const offset = (i: number) => (typeof frames[i]!.offset === "number" ? (frames[i]!.offset as number) : last === 0 ? 0 : i / last);
+  let i = 0;
+  while (i < last - 1 && u >= offset(i + 1)) i++;
+  const a = frames[i]!;
+  const b = frames[Math.min(i + 1, last)]!;
+  const span = offset(Math.min(i + 1, last)) - offset(i);
+  const k = span > 0 ? Math.min(1, Math.max(0, (u - offset(i)) / span)) : 0;
+  const mix = (x: number, y: number) => x + (y - x) * k;
+  const pa = poseOf(a.transform) ?? base.pose;
+  const pb = poseOf(b.transform) ?? base.pose;
+  const oa = opacityOf(a.opacity) ?? base.opacity;
+  const ob = opacityOf(b.opacity) ?? base.opacity;
+  return { pose: { lift: mix(pa.lift, pb.lift), sx: mix(pa.sx, pb.sx), sy: mix(pa.sy, pb.sy) }, opacity: mix(oa, ob) };
+};
+
+/**
+ * The rig reads `getComputedStyle(el)` to start a release from where the bounce is. Its spans are
+ * detached and their animations are ours, so the host's answer (Rune's DOM gives the inline style,
+ * a browser gives empty strings for a detached element) would say opacity "" and the release would
+ * start from nothing. Each rig element answers for itself through this registry symbol, which stays
+ * the same across hot swaps.
+ */
+const COMPUTED = Symbol.for("stella.character.computedStyle");
+const computedStyleOf = (el: Node) => {
+  const { pose, opacity } = lookOf(el);
+  const values: Record<string, string> = { transform: poseCss(pose), opacity: String(opacity) };
+  return { ...values, getPropertyValue: (name: string) => values[name] ?? el.style.getPropertyValue(name) };
+};
+const installComputedStyle = () => {
+  const g = globalThis as unknown as Record<PropertyKey, unknown> & { getComputedStyle?: (el: unknown, pseudo?: string | null) => unknown };
+  const host = g.getComputedStyle;
+  if (typeof host !== "function" || (host as unknown as Record<PropertyKey, unknown>)[COMPUTED]) return;
+  const answer = (el: unknown, pseudo?: string | null) => {
+    const own = (el as Record<PropertyKey, unknown> | null)?.[COMPUTED];
+    return typeof own === "function" ? own() : host.call(globalThis, el, pseudo);
+  };
+  (answer as unknown as Record<PropertyKey, unknown>)[COMPUTED] = true;
+  g.getComputedStyle = answer;
+};
+
 const fakeAnimate = (el: Node, live: Set<Running>) => (frames: Keyframe[], options: KeyframeAnimationOptions | number) => {
   const opts = typeof options === "number" ? { duration: options } : options;
   const run: Running = {
@@ -70,18 +153,6 @@ const fakeAnimate = (el: Node, live: Set<Running>) => (frames: Keyframe[], optio
   };
 };
 
-const sampleFrame = (run: Running): Keyframe | null => {
-  if (run.done) return null;
-  const now = run.pausedAt ?? performance.now();
-  const local = now - run.start - run.delay;
-  if (local < 0) return run.frames[0] ?? null;
-  const iteration = Math.floor(local / run.duration);
-  if (iteration >= run.iterations) return null;
-  const u = (local % run.duration) / run.duration;
-  const index = Math.min(run.frames.length - 1, Math.round(u * (run.frames.length - 1)));
-  return run.frames[index] ?? null;
-};
-
 /** Whether a WAAPI run still changes what it samples (paused runs hold one frame). */
 const moving = (run: Running) => !run.done && run.pausedAt === null && performance.now() - run.start - run.delay < run.duration * run.iterations;
 
@@ -96,21 +167,15 @@ const within = (el: unknown, root: Node) => {
 
 const pct = (value: string, axis: "x" | "y") => (axis === "x" ? VIEW_X : VIEW_Y) + (parseFloat(value) / 100) * VIEW_SPAN;
 
-/** A layer span's CSS transform (`translateY(%) scale(sx, sy)` about a % origin) in viewBox units. */
+/** A layer span's look (`translateY(%) scale(sx, sy)` about a % origin) as an SVG transform in viewBox units. */
 const spanTransform = (span: Node): { transform: string; opacity: number } => {
-  const frame = animations.has(span) ? sampleFrame(animations.get(span)!) : null;
-  const css = String(frame?.transform ?? span.style.getPropertyValue("transform") ?? "");
-  const opacity = frame?.opacity !== undefined ? Number(frame.opacity) : 1;
-  if (!css || css === "none") return { transform: "", opacity };
+  const { pose, opacity } = lookOf(span);
+  if (pose.lift === 0 && pose.sx === 1 && pose.sy === 1) return { transform: "", opacity: Math.round(opacity * 1000) / 1000 };
   const [ox = "50%", oy = "50%"] = span.style.getPropertyValue("transform-origin").split(/\s+/);
-  const lift = /translateY\(([-\d.]+)%\)/.exec(css);
-  const scale = /scale\(([-\d.]+)(?:,\s*([-\d.]+))?\)/.exec(css);
   const x = pct(ox, "x");
   const y = pct(oy, "y");
-  const ty = lift ? (parseFloat(lift[1]!) / 100) * VIEW_SPAN : 0;
-  const sx = scale ? parseFloat(scale[1]!) : 1;
-  const sy = scale ? parseFloat(scale[2] ?? scale[1]!) : 1;
-  return { transform: `translate(${x} ${y + ty}) scale(${sx} ${sy}) translate(${-x} ${-y})`, opacity };
+  const ty = (pose.lift / 100) * VIEW_SPAN;
+  return { transform: `translate(${x} ${y + ty}) scale(${pose.sx.toFixed(4)} ${pose.sy.toFixed(4)}) translate(${-x} ${-y})`, opacity: Math.round(opacity * 1000) / 1000 };
 };
 
 const escape = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -150,16 +215,14 @@ export function StellaCharacter({ size, state = "idle", shape = "star", ink = "a
     const live = new Set<Running>();
     const createElement = document.createElement.bind(document);
     const createElementNS = document.createElementNS.bind(document);
-    document.createElement = ((tag: string) => {
-      const el = createElement(tag) as unknown as Node;
+    installComputedStyle();
+    const adopt = (el: Node) => {
       el.animate = fakeAnimate(el, live);
+      (el as unknown as Record<PropertyKey, unknown>)[COMPUTED] = () => computedStyleOf(el);
       return el;
-    }) as typeof document.createElement;
-    document.createElementNS = ((ns: string, tag: string) => {
-      const el = createElementNS(ns, tag) as unknown as Node;
-      el.animate = fakeAnimate(el, live);
-      return el;
-    }) as typeof document.createElementNS;
+    };
+    document.createElement = ((tag: string) => adopt(createElement(tag) as unknown as Node)) as typeof document.createElement;
+    document.createElementNS = ((ns: string, tag: string) => adopt(createElementNS(ns, tag) as unknown as Node)) as typeof document.createElementNS;
     let mark: StellaMarkHandle;
     try {
       mark = createStellaMark(host, { size, ink, glow, followPointer, visibilityGate: false, ...motion.current, ...(eyeColor ? { eyeColor } : {}) });
@@ -179,17 +242,26 @@ export function StellaCharacter({ size, state = "idle", shape = "star", ink = "a
     const feed = changeFeed();
     // With the host's change feed, a frame is drawn only after the rig changed its own subtree
     // (the ambient motion steps ~16 times a second) or while a WAAPI run moves, instead of
-    // serializing the whole drawing on every animation frame to find out.
+    // serializing the whole drawing on every animation frame to find out. As in a browser, a run
+    // the rig didn't pause plays to its end while it is paused.
     let dirty = true;
+    // Whether the last drawing sampled a moving run, so the frame after it ends draws where it settled.
+    let moved = false;
     const animating = () => {
-      for (const run of live) if (moving(run)) return true;
-      return false;
+      let any = false;
+      for (const run of live) {
+        if (moving(run)) any = true;
+        else if (run.pausedAt === null) live.delete(run);
+      }
+      return any;
     };
     const draw = () => {
       raf = 0;
-      const keepGoing = !motion.current.paused && (!feed || animating());
+      const moves = animating();
+      const keepGoing = feed ? moves : !motion.current.paused || moves;
       if (keepGoing) raf = requestAnimationFrame(draw);
-      if (feed && !dirty && !keepGoing) return;
+      if (feed && !dirty && !moves && !moved) return;
+      moved = moves;
       dirty = false;
       const next = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${serialize(root, resolve)}</svg>`;
       if (next === last) return;

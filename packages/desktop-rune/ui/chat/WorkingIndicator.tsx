@@ -1,7 +1,7 @@
 import { steadyNow } from "@stella/contracts/server-clock";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMinimumVisibleValue } from "@/shared/hooks/use-minimum-visible-value";
-import { useWindowFocus } from "@/shared/hooks/use-window-focus";
+import { useDocumentVisible } from "@/shared/hooks/use-document-visible";
 import { StellaCharacter } from "@/ui/stella-character/StellaCharacter";
 import { computeStillStatus } from "@stella/contracts/working-status";
 import {
@@ -65,8 +65,9 @@ export function WorkingIndicator({
   minimumVisibleMs = INLINE_WORKING_INDICATOR_MIN_VISIBLE_MS,
 }: WorkingIndicatorProps) {
   const t = useTokens();
-  const windowFocused = useWindowFocus();
-  const animationPaused = !animationActive || !windowFocused;
+  // Not focus: a window left beside the one in use still shows Stella working, as its shimmer does.
+  const windowVisible = useDocumentVisible();
+  const animationPaused = !animationActive || !windowVisible;
   const [poseEpoch, setPoseEpoch] = useState(0);
   useEffect(() => {
     if (animationPaused) return;

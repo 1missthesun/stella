@@ -1,4 +1,5 @@
 import { STELLA_MESSAGE_TARGET } from "./agent-directory.js";
+import { waitingResultJson } from "./agent-waiting.js";
 
 export const SEND_MESSAGE_DONE_PARAMETER = "done";
 
@@ -44,6 +45,42 @@ export const resultDone = (resultJson: string | null | undefined): boolean => {
     return false;
   }
 };
+
+/**
+ * A later turn of a task that had already sent its finished report (woken by its own command or
+ * monitor, or by a teammate's note) that ended with nothing new to send: the task stays finished,
+ * never waiting, and no report is filed for that turn. A computer says so with `finished: true` on
+ * `computerThreads.complete`.
+ */
+export const finishedAgainResultJson = (): string => JSON.stringify({ finalText: "", done: true, finishedAgain: true });
+
+export const resultFinishedAgain = (resultJson: string | null | undefined): boolean => {
+  if (!resultJson) return false;
+  try {
+    const parsed = JSON.parse(resultJson) as { finishedAgain?: unknown } | null;
+    return Boolean(parsed && typeof parsed === "object" && parsed.finishedAgain === true);
+  } catch {
+    return false;
+  }
+};
+
+/** The result of a completed attempt's end: its wait, its finished report, a finished task's quiet turn, or plain text. */
+export const completedResultJson = (ended: {
+  result?: string | undefined;
+  waitingFor?: string | undefined;
+  wakers?: readonly string[] | undefined;
+  done?: boolean | undefined;
+  finished?: boolean | undefined;
+}): string | null =>
+  ended.waitingFor
+    ? waitingResultJson(ended.result ?? "", ended.waitingFor, undefined, ended.wakers)
+    : ended.finished && ended.result === undefined
+      ? finishedAgainResultJson()
+      : ended.done
+        ? doneResultJson(ended.result ?? "")
+        : ended.result !== undefined
+          ? JSON.stringify({ finalText: ended.result })
+          : null;
 
 export const doneWhileHelpersWorkText = (helpers: readonly string[]): string =>
   `Not sent: ${helpers.join("; ")} ${helpers.length === 1 ? "is" : "are"} still at work, so your work isn't finished. Wait for ${

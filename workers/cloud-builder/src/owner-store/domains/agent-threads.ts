@@ -63,7 +63,7 @@ import {
   CONVERSATION_AGENT_THREADS_MAX,
   type AgentTaskMessageResult,
 } from "@stella/contracts/backend/agent-threads";
-import { DONE_ACCEPTED_TEXT, doneNotToStarterText, doneResultJson, doneWhileHelpersWorkText } from "@stella/contracts/agent-messaging";
+import { completedResultJson, DONE_ACCEPTED_TEXT, doneNotToStarterText, doneWhileHelpersWorkText, finishedAgainResultJson } from "@stella/contracts/agent-messaging";
 import { CONVERSATION_TITLE_MAX } from "@stella/contracts/backend/conversations";
 import { readMainConversationId } from "./conversations.js";
 import { selectCloudModel } from "./engines.js";
@@ -100,7 +100,6 @@ import {
   resultWaitingFor,
   resultWakers,
   WAKERS_MAX,
-  waitingResultJson,
 } from "@stella/contracts/agent-waiting";
 import { resolveCurrentDeviceId } from "./devices.js";
 import { setAgentLogHolder } from "./agent-logs.js";
@@ -4065,11 +4064,54 @@ const beginHostedAttempt = (
   );
 };
 
+/**
+ * A computer settling an attempt that ended waiting as finished: the task had sent its finished report
+ * before that turn, so the wait was never real (older builds recorded a finished task's quiet turn as one).
+ */
+const finishesWait = (
+  row: ThreadRow,
+  args: { status: string; finished?: true | undefined; waitingFor?: string | undefined },
+  result: string | undefined,
+): boolean => endedWaiting(row) && args.status === "completed" && args.finished === true && result === undefined && !args.waitingFor;
+
+const settleWaitFinished = async (
+  ctx: OwnerContext,
+  row: ThreadRow,
+  source: string,
+): Promise<{ updated: boolean; status: string }> => {
+  recordAgentChange(
+    ctx.db,
+    {
+      threadId: row.thread_id,
+      kind: endedKind,
+      outcome: "completed",
+      source,
+      detail: { finishedAgain: true, wasWaiting: resultWaitingFor(row.result_json) ?? true },
+      now: ctx.now,
+    },
+    () =>
+      ctx.db.run(
+        `UPDATE agent_threads SET result_json = ?, updated_at = ?
+          WHERE thread_id = ? AND attempt_generation = ? AND status = 'completed'`,
+        finishedAgainResultJson(),
+        ctx.now,
+        row.thread_id,
+        row.attempt_generation,
+      ),
+  );
+  const now = readThread(ctx.db, row.thread_id);
+  if (now && now.attempt_generation === row.attempt_generation && !endedWaiting(now)) {
+    await postAgentLifecycleCard(ctx, now, { kind: "completed", text: null });
+    return { updated: true, status: now.status };
+  }
+  return { updated: false, status: now?.status ?? row.status };
+};
+
 const endHostedAttempt = async (
   ctx: OwnerContext,
   thread: ThreadRow,
   deviceId: string,
-  ended: { status: TerminalStatus; result?: string; error: string | null; waitingFor?: string; wakers?: string[]; done?: true },
+  ended: { status: TerminalStatus; result?: string; error: string | null; waitingFor?: string; wakers?: string[]; done?: true; finished?: true },
 ): Promise<{ updated: boolean; status: string }> => {
   recordAgentChange(
     ctx.db,
@@ -4086,13 +4128,7 @@ const endHostedAttempt = async (
         `UPDATE agent_threads SET status = ?, result_json = ?, error_message = ?, origin_delivery_ack_at = NULL, updated_at = ?
           WHERE thread_id = ? AND attempt_generation = ?`,
         ended.status,
-        ended.waitingFor
-          ? waitingResultJson(ended.result ?? "", ended.waitingFor, undefined, ended.wakers)
-          : ended.done && ended.status === "completed"
-            ? doneResultJson(ended.result ?? "")
-            : ended.result !== undefined
-              ? JSON.stringify({ finalText: ended.result })
-              : null,
+        ended.status === "completed" ? completedResultJson(ended) : ended.result !== undefined ? JSON.stringify({ finalText: ended.result }) : null,
         ended.error,
         ctx.now,
         thread.thread_id,
@@ -4178,10 +4214,14 @@ const completeHostedTurn = async (
     ...(result !== undefined ? { result } : {}),
     error,
     ...(waitingFor ? { waitingFor, ...(args.wakers ? { wakers: args.wakers } : {}) } : args.done ? { done: true as const } : {}),
+    ...(!waitingFor && args.finished ? { finished: true as const } : {}),
   };
   const mapped = readHostedTurn(ctx.db, thread.thread_id, deviceId, args.attemptGeneration);
   if (mapped?.attempt_generation === thread.attempt_generation && ACTIVE_STATUSES.has(thread.status)) {
     return await endHostedAttempt(ctx, thread, deviceId, ended);
+  }
+  if (mapped?.attempt_generation === thread.attempt_generation && finishesWait(thread, args, result)) {
+    return await settleWaitFinished(ctx, thread, `device:${deviceId}`);
   }
   if (ACTIVE_STATUSES.has(thread.status) || thread.status === "waiting_for_user") {
     if (hostedAttemptRunning(ctx.db, thread)) {
@@ -4453,6 +4493,9 @@ const completeComputerThread = async (
     const now = readThread(ctx.db, row.thread_id);
     return { updated: now?.status === "canceled", status: now?.status ?? row.status };
   }
+  if (row.attempt_generation === args.attemptGeneration && finishesWait(row, args, result)) {
+    return await settleWaitFinished(ctx, row, `device:${args.originDeviceId}`);
+  }
   if (row.attempt_generation !== args.attemptGeneration || row.status !== "running") {
     if (args.attemptGeneration < row.attempt_generation && args.status === "completed") {
       if (args.waitingFor === undefined && result !== undefined && !isPlaceholderAgentResult(JSON.stringify({ finalText: result }))) {
@@ -4509,13 +4552,11 @@ const completeComputerThread = async (
         `UPDATE agent_threads SET status = ?, result_json = ?, error_message = ?, updated_at = ?
           WHERE thread_id = ?`,
         status,
-        waitingFor
-          ? waitingResultJson(result ?? "", waitingFor, undefined, args.wakers)
-          : args.done && status === "completed"
-            ? doneResultJson(result ?? "")
-            : result !== undefined
-              ? JSON.stringify({ finalText: result })
-              : null,
+        status === "completed"
+          ? completedResultJson({ result, waitingFor, wakers: args.wakers, done: args.done, finished: args.finished })
+          : result !== undefined
+            ? JSON.stringify({ finalText: result })
+            : null,
         error,
         ctx.now,
         row.thread_id,
@@ -5824,6 +5865,7 @@ export const agentThreadsDomain = {
         waitingFor: optional(string({ max: 1_000 })),
         wakers: optional(array(string({ max: 300 }), { max: WAKERS_MAX })),
         done: optional(literal(true)),
+        finished: optional(literal(true)),
       }),
       handler: completeComputerThread,
     },

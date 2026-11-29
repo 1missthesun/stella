@@ -330,6 +330,8 @@ export type AgentThreadCalls = {
       waitingFor?: string;
       wakers?: string[];
       done?: true;
+      /** The task had already finished, and this attempt added nothing: no report, no wait. */
+      finished?: true;
     };
     result: { updated: boolean; status: string };
   };

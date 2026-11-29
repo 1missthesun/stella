@@ -270,7 +270,14 @@ export type PiAgentLedgerEvent = {
   depth: number;
   turnId: string;
   authority: PiAuthority;
-  ended?: { outcome: import("@stella/contracts/agent-status").AgentAttemptOutcome; text?: string; waitingFor?: string; wakers?: string[] };
+  ended?: {
+    outcome: import("@stella/contracts/agent-status").AgentAttemptOutcome;
+    text?: string;
+    waitingFor?: string;
+    wakers?: string[];
+    /** A finished task's later turn that added nothing: it stays finished, with no report. */
+    finished?: true;
+  };
 };
 
 export type PiAgentIdleEvent = {
@@ -1174,7 +1181,11 @@ export class PiConversationRuntime {
             authority,
             ended?.turnId ?? `pi:${authority.conversationId}:${run.runId}`,
             context,
-            end?.waitingFor !== undefined ? { ...outcome, waitingFor: end.waitingFor, ...(end.wakers ? { wakers: end.wakers } : {}) } : outcome,
+            end?.waitingFor !== undefined
+              ? { ...outcome, waitingFor: end.waitingFor, ...(end.wakers ? { wakers: end.wakers } : {}) }
+              : end?.finished && !end.answer
+                ? { ...outcome, finished: true }
+                : outcome,
           ).catch((error: unknown) => this.#options.report(error));
         }
         if (end?.waitingFor !== undefined && run.parentConversationId === (await this.open()).root.id) {

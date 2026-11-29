@@ -1,4 +1,4 @@
-import { helperWait, helperWaitsOnYouText, INPUT_ON_ITS_WAY_WAKER } from "@stella/contracts/agent-messaging";
+import { helperWait, helperWaitsOnYouText, INPUT_ON_ITS_WAY_WAKER, resultFinishedAgain } from "@stella/contracts/agent-messaging";
 import {
   AGENT_REPORT_OFFER_MS,
   agentReportId,
@@ -295,6 +295,8 @@ export const deriveAgentReport = (
   if (!thread || !REPORTABLE.has(thread.status)) return;
   if (thread.origin_delivery_ack_at !== null) return;
   if (endedWaiting(thread)) return;
+  // A finished task's later turn that added nothing: its report went out with the attempt that finished it.
+  if (thread.status === "completed" && resultFinishedAgain(thread.result_json)) return;
   if (thread.status === "canceled" && isAgentStopReason(thread.error_message)) return;
   const reportId = agentReportId(thread.thread_id, thread.attempt_generation);
   if (db.one("SELECT 1 AS found FROM agent_events WHERE event_key = ?", reportId)) return;

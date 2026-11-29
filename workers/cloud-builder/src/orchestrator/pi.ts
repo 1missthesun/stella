@@ -1,4 +1,4 @@
-import { doneResultJson } from "@stella/contracts/agent-messaging";
+import { doneResultJson, finishedAgainResultJson } from "@stella/contracts/agent-messaging";
 import type { IntegrationConnection } from "@stella/contracts/backend/integrations";
 import { Effect } from "effect";
 import { AGENT_STOP_WIRE_REASON, AGENT_STOPPED_REASON } from "@stella/contracts/agent-status";
@@ -808,9 +808,11 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         status: outcome,
         ...(outcome === "completed" && event.ended.waitingFor
           ? { resultJson: waitingResultJson((text ?? "").slice(0, 30_000), event.ended.waitingFor, undefined, event.ended.wakers) }
-          : outcome === "completed" && text
-            ? { resultJson: doneResultJson(text.slice(0, 30_000)) }
-            : {}),
+          : outcome === "completed" && event.ended.finished
+            ? { resultJson: finishedAgainResultJson() }
+            : outcome === "completed" && text
+              ? { resultJson: doneResultJson(text.slice(0, 30_000)) }
+              : {}),
         ...(outcome === "failed"
           ? { errorMessage: (text || "The agent failed.").slice(0, 2_000) }
           : {}),

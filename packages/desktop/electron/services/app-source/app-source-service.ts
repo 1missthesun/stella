@@ -81,7 +81,7 @@ import {
   type PreparedUpdate,
   type ResolveLevel,
 } from "./update-prepare.js";
-import type { ModelResolve } from "./update-merge.js";
+import { dropBrokenResolutions, type ModelResolve } from "./update-merge.js";
 import {
   readIntent,
   writeIntent,
@@ -494,6 +494,9 @@ export class AppSourceService {
   private async rememberResolutions() {
     if (!this.options.installed) return;
     const cwd = this.options.stellaAppDir;
+    await dropBrokenResolutions(await this.commonDir(cwd), this.options.log).catch((error: unknown) =>
+      this.options.log("app-source.rerere-scan-failed", { message: errorMessage(error) }),
+    );
     const current = await gitRaw(cwd, ["config", "--get", "rerere.enabled"]).catch(() => null);
     if (!current || current.stdout.trim() !== "") return;
     await gitRaw(cwd, ["config", "rerere.enabled", "true"]).catch(() => undefined);

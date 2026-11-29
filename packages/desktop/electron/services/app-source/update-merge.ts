@@ -48,6 +48,56 @@ const TYPECHECKS: string[][] = [
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+const STRUCTURED = /\.json$/i;
+const parsesAsJson = (text: string) => {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Whether a resolved file keeps the shape both sides gave it: a JSON file that
+ * is valid JSON on both sides must be valid JSON after the merge too. Checked
+ * before any resolution is staged, committed or recorded into rerere.
+ */
+const keepsShape = async (
+  raw: (args: string[]) => ReturnType<typeof gitRaw>,
+  file: string,
+  text: string,
+  sides: [string, string],
+) => {
+  if (!STRUCTURED.test(file) || parsesAsJson(text)) return true;
+  const shown = await Promise.all(sides.map((rev) => raw(["show", `${rev}:${file}`])));
+  return !shown.every((side) => side.code === 0 && parsesAsJson(side.stdout));
+};
+
+/**
+ * Drops recorded resolutions that are broken JSON (a `{`/`[` file that doesn't
+ * parse), so neither a background merge nor a merge task replays them.
+ * Resolutions are only a cache: losing one costs a fresh resolve.
+ */
+export const dropBrokenResolutions = async (commonDir: string, log: Log) => {
+  const cache = path.join(commonDir, "rr-cache");
+  const entries = await fs.readdir(cache).catch(() => [] as string[]);
+  let dropped = 0;
+  for (const entry of entries) {
+    const dir = path.join(cache, entry);
+    const files = await fs.readdir(dir).catch(() => [] as string[]);
+    for (const name of files.filter((file) => /^postimage(\.\d+)?$/.test(file))) {
+      const text = await fs.readFile(path.join(dir, name), "utf8").catch(() => "");
+      if (!/^\s*[[{]/.test(text) || parsesAsJson(text)) continue;
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      dropped += 1;
+      break;
+    }
+  }
+  if (dropped > 0) log("app-source.rerere-dropped-broken", { entries: dropped });
+  return dropped;
+};
+
 type Scratch = {
   dir: string;
   g: (args: string[]) => Promise<string>;
@@ -104,7 +154,19 @@ const trainRerere = async (cwd: string, scratch: Scratch, head: string, log: Log
     const merged = await scratch.raw(["merge", "--no-ff", "--no-commit", "-q", parents[1]!]);
     if (merged.code !== 0) {
       await scratch.raw(["rerere"]);
+      const conflicted = (await scratch.g(["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
+      const marked = new Map<string, Buffer>();
+      for (const file of conflicted.filter((name) => STRUCTURED.test(name))) {
+        const text = await scratch.raw(["show", `${merge}:${file}`]);
+        if (text.code !== 0) continue;
+        if (await keepsShape(scratch.raw, file, text.stdout, [parents[0]!, parents[1]!])) continue;
+        const conflictedText = await fs.readFile(path.join(scratch.dir, file)).catch(() => null);
+        if (conflictedText) marked.set(file, conflictedText);
+      }
       await scratch.raw(["checkout", "-q", merge, "--", "."]);
+      // A merge commit whose JSON doesn't parse is not learned from: its
+      // conflict goes back in place, so rerere records no resolution for it.
+      for (const [file, text] of marked) await fs.writeFile(path.join(scratch.dir, file), text);
       await scratch.raw(["rerere"]);
       learned += 1;
     }
@@ -247,7 +309,11 @@ ${numbered.join("\n")}
     cursor = hunk.end + 1;
   }
   out.push(...lines.slice(cursor));
-  await fs.writeFile(absolute, out.join("\n"));
+  const resolved = out.join("\n");
+  if (!(await keepsShape(scratch.raw, file, resolved, [head, tip]))) {
+    return { ok: false, why: "the resolved file is not valid JSON" };
+  }
+  await fs.writeFile(absolute, resolved);
   await scratch.g(["add", "--", file]);
   return { ok: true };
 };
@@ -284,6 +350,39 @@ const typecheck = async (dir: string, signal?: AbortSignal) => {
   return { errors, output };
 };
 
+/**
+ * Lets rerere record what is resolved and apply its earlier resolutions without
+ * staging them, then stages each applied one only if it keeps the file's shape.
+ * One that doesn't is forgotten and its conflict put back, so the model (or the
+ * merge task) resolves it afresh.
+ */
+const stageReplayed = async (scratch: Scratch, head: string, tip: string, log: Log) => {
+  await scratch.raw(["-c", "rerere.autoUpdate=false", "rerere"]);
+  const conflicted = (await scratch.g(["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
+  const forgotten: string[] = [];
+  for (const file of conflicted) {
+    const buffer = await fs.readFile(path.join(scratch.dir, file)).catch(() => null);
+    if (!buffer || buffer.includes(0)) continue;
+    const text = buffer.toString("utf8");
+    if (conflictHunks(text.split("\n"))?.length !== 0) continue;
+    if (await keepsShape(scratch.raw, file, text, [head, tip])) {
+      await scratch.g(["add", "--", file]);
+      continue;
+    }
+    await scratch.raw(["rerere", "forget", "--", file]);
+    await scratch.g(["checkout", "-m", "--", file]);
+    forgotten.push(file);
+  }
+  if (forgotten.length > 0) {
+    log("app-source.rerere-forgot-broken", { files: forgotten.length, first: forgotten[0] });
+  }
+};
+
+const replayResolutions = async (scratch: Scratch, head: string, tip: string, log: Log) => {
+  await scratch.raw(["-c", "rerere.enabled=false", "merge", "--no-ff", "--no-commit", "-q", tip]);
+  await stageReplayed(scratch, head, tip, log);
+};
+
 export const mergeInBackground = async (args: {
   cwd: string;
   head: string;
@@ -300,13 +399,16 @@ export const mergeInBackground = async (args: {
   let scratch: Scratch | null = null;
   try {
     scratch = await openScratch(cwd, dir, head, identityEnv, signal);
+    await dropBrokenResolutions(
+      await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+      log,
+    ).catch((error: unknown) => log("app-source.rerere-scan-failed", { message: errorText(error) }));
     await trainRerere(cwd, scratch, head, log).catch((error: unknown) =>
       log("app-source.rerere-train-failed", { message: errorText(error) }),
     );
     await scratch.g(["checkout", "-q", "--detach", "-f", head]);
     const base = await scratch.g(["merge-base", head, tip]);
-    await scratch.raw(["merge", "--no-ff", "--no-commit", "-q", tip]);
-    await scratch.raw(["rerere"]);
+    await replayResolutions(scratch, head, tip, log);
     const remaining = (await scratch.g(["diff", "--name-only", "--diff-filter=U"]))
       .split("\n")
       .filter(Boolean);
@@ -317,13 +419,16 @@ export const mergeInBackground = async (args: {
       return { ok: false, unresolved: remaining, reason: "conflicts" };
     }
     for (const file of remaining) {
+      // An earlier file's resolution may have settled this one too (rerere
+      // applies it wherever the same conflict appears).
+      if (!(await scratch.g(["ls-files", "-u", "--", file]))) continue;
       const outcome = await resolveFile({ scratch, file, base, head, tip, model: model! });
       if (!outcome.ok) {
         unresolved.push(file);
         reasons.push(`${file}: ${outcome.why}`);
         continue;
       }
-      await scratch.raw(["rerere"]);
+      await stageReplayed(scratch, head, tip, log);
     }
     if (unresolved.length > 0) {
       log("app-source.merge-unsure", { files: unresolved.length, reasons: reasons.join(" | ").slice(0, 2_000) });

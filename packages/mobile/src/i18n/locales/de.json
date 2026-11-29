@@ -640,6 +640,15 @@
         "themes": "Theme"
       }
     },
+    "p2p": {
+      "entry": "Stella deines Computers verwenden",
+      "intro": "Öffne auf deinem Computer in Stella Einstellungen › Konto › Gerät verbinden. Scanne den angezeigten Code oder gib ihn hier ein.",
+      "scan": "Code scannen",
+      "orType": "oder Code eingeben",
+      "cameraDenied": "Stella kann die Kamera nicht verwenden. Erlaube es in den Einstellungen oder gib den Code ein.",
+      "noCamera": "Hier gibt es keine Kamera. Gib den Code stattdessen ein.",
+      "leave": "Verlassen"
+    },
     "search": {
       "cancelLabel": "Suche abbrechen",
       "clearLabel": "Suche löschen",
@@ -727,6 +736,7 @@
         "description": "Greife auf all deinen Geräten auf deine Chats zu. Deaktiviere die Option, um einen separaten Chatverlauf nur auf diesem Gerät zu behalten. Beim Zurückschalten werden diese Chats nicht hochgeladen. KI-Anbieter verarbeiten deine Nachrichten weiterhin."
       },
       "computer": {
+        "automatic": "Automatisch",
         "cloud": "Cloud",
         "connectFailedTitle": "Verbindung zum Computer nicht möglich",
         "connecting": "Verbinden…",

@@ -641,6 +641,15 @@
         "themes": "Tema"
       }
     },
+    "p2p": {
+      "entry": "Usa Stella del tuo computer",
+      "intro": "Sul computer, apri Impostazioni › Account › Collega un dispositivo in Stella. Scansiona il codice che appare o digitalo qui.",
+      "scan": "Scansiona codice",
+      "orType": "o digita il codice",
+      "cameraDenied": "Stella non può usare la fotocamera. Consentilo in Impostazioni o digita il codice.",
+      "noCamera": "Qui non c'è una fotocamera. Digita il codice.",
+      "leave": "Esci"
+    },
     "search": {
       "cancelLabel": "Annulla ricerca",
       "clearLabel": "Cancella ricerca",
@@ -728,6 +737,7 @@
         "description": "Accedi alle tue chat da tutti i dispositivi. Disattiva per mantenere una cronologia separata solo su questo dispositivo. Riattivandolo, quelle chat non verranno caricate. I fornitori di IA continuano a elaborare i tuoi messaggi."
       },
       "computer": {
+        "automatic": "Automatico",
         "cloud": "Cloud",
         "connectFailedTitle": "Impossibile connettersi a quel computer",
         "connecting": "Connessione…",

@@ -1622,6 +1622,7 @@
         "description": "Få tilgang til samtalene dine på alle enheter. Slå av for å beholde en egen samtalehistorikk bare på denne enheten. Når du slår på igjen, lastes ikke de samtalene opp. KI-leverandører behandler fortsatt meldingene dine."
       },
       "computer": {
+        "automatic": "Automatisk",
         "cloud": "Sky",
         "connectFailedTitle": "Kunne ikke koble til den datamaskinen",
         "connecting": "Kobler til…",

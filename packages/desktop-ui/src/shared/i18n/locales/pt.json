@@ -1632,6 +1632,7 @@
         "description": "Acesse suas conversas em todos os dispositivos. Desative para manter um histórico separado apenas neste dispositivo. Ao reativar, essas conversas não serão enviadas. Os provedores de IA continuam processando suas mensagens."
       },
       "computer": {
+        "automatic": "Automático",
         "cloud": "Nuvem",
         "connectFailedTitle": "Não foi possível ligar a esse computador",
         "connecting": "A ligar…",

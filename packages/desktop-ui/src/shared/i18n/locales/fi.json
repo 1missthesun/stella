@@ -1622,6 +1622,7 @@
         "description": "Käytä keskustelujasi kaikilla laitteilla. Poista käytöstä, jos haluat pitää erillisen keskusteluhistorian vain tällä laitteella. Kun otat asetuksen takaisin käyttöön, näitä keskusteluja ei ladata pilveen. Tekoälypalvelut käsittelevät viestejäsi edelleen."
       },
       "computer": {
+        "automatic": "Automaattinen",
         "cloud": "Pilvi",
         "connectFailedTitle": "Tietokoneeseen ei voitu yhdistää",
         "connecting": "Yhdistetään…",

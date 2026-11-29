@@ -1622,6 +1622,7 @@
         "description": "Kom åt dina chattar på alla enheter. Stäng av för att behålla en separat chatthistorik bara på den här enheten. Om du slår på det igen laddas de chattarna inte upp. AI-leverantörer behandlar fortfarande dina meddelanden."
       },
       "computer": {
+        "automatic": "Automatiskt",
         "cloud": "Molnet",
         "connectFailedTitle": "Kunde inte ansluta till den datorn",
         "connecting": "Ansluter…",

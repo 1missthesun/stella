@@ -1642,6 +1642,7 @@
         "description": "Mějte chaty po ruce na všech zařízeních. Vypnutím zachováte samostatnou historii chatů jen na tomto zařízení. Po opětovném zapnutí se tyto chaty nenahrají. Poskytovatelé AI vaše zprávy nadále zpracovávají."
       },
       "computer": {
+        "automatic": "Automaticky",
         "cloud": "Cloud",
         "connectFailedTitle": "K počítači se nepodařilo připojit",
         "connecting": "Připojování…",

@@ -641,6 +641,15 @@
         "themes": "Temă"
       }
     },
+    "p2p": {
+      "entry": "Folosește Stella de pe computer",
+      "intro": "Pe computer, deschide în Stella Setări › Cont › Conectează un dispozitiv. Scanează codul afișat sau introdu-l aici.",
+      "scan": "Scanează codul",
+      "orType": "sau introdu codul",
+      "cameraDenied": "Stella nu poate folosi camera. Permite accesul în Setări sau introdu codul.",
+      "noCamera": "Nu există cameră aici. Introdu codul.",
+      "leave": "Ieși"
+    },
     "search": {
       "cancelLabel": "Anulează căutarea",
       "clearLabel": "Șterge căutarea",
@@ -728,6 +737,7 @@
         "description": "Accesează-ți conversațiile pe toate dispozitivele. Dezactivează pentru a păstra un istoric separat doar pe acest dispozitiv. La reactivare, acele conversații nu vor fi încărcate. Furnizorii de IA îți procesează în continuare mesajele."
       },
       "computer": {
+        "automatic": "Automat",
         "cloud": "Cloud",
         "connectFailedTitle": "Nu s-a putut conecta la acel computer",
         "connecting": "Se conectează…",

@@ -1632,6 +1632,7 @@
         "description": "Accesează-ți conversațiile pe toate dispozitivele. Dezactivează pentru a păstra un istoric separat doar pe acest dispozitiv. La reactivare, acele conversații nu vor fi încărcate. Furnizorii de IA îți procesează în continuare mesajele."
       },
       "computer": {
+        "automatic": "Automat",
         "cloud": "Cloud",
         "connectFailedTitle": "Nu s-a putut conecta la acel computer",
         "connecting": "Se conectează…",

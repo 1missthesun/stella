@@ -639,6 +639,15 @@
         "themes": "主題"
       }
     },
+    "p2p": {
+      "entry": "使用電腦上的 Stella",
+      "intro": "在電腦上開啟 Stella 的「設定 › 帳號 › 連接裝置」，掃描顯示的代碼，或在此輸入。",
+      "scan": "掃描代碼",
+      "orType": "或輸入代碼",
+      "cameraDenied": "Stella 無法使用相機。請在設定中允許，或輸入代碼。",
+      "noCamera": "這裡沒有相機。請改為輸入代碼。",
+      "leave": "離開"
+    },
     "search": {
       "cancelLabel": "取消搜尋",
       "clearLabel": "清除搜尋",
@@ -726,6 +735,7 @@
         "description": "在所有裝置上存取你的聊天。關閉後，聊天記錄只會單獨保存在這台裝置上。重新開啟時，那些聊天不會上傳。AI 供應商仍會處理你的訊息。"
       },
       "computer": {
+        "automatic": "自動",
         "cloud": "雲端",
         "connectFailedTitle": "無法連線到那台電腦",
         "connecting": "正在連線…",

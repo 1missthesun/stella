@@ -1632,6 +1632,7 @@
         "description": "Accede a tus chats desde todos tus dispositivos. Desactívalo para mantener un historial de chats aparte solo en este dispositivo. Al volver a activarlo, esos chats no se subirán. Los proveedores de IA siguen procesando tus mensajes."
       },
       "computer": {
+        "automatic": "Automático",
         "cloud": "La nube",
         "connectFailedTitle": "No se pudo conectar con ese ordenador",
         "connecting": "Conectando…",

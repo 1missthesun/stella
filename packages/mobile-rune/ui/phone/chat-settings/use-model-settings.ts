@@ -18,6 +18,7 @@ import { useServerFeature } from "@/platform/backend/server-discovery";
 import { publishCloudExecutionSelection } from "@/features/cloud/cloud-execution-store";
 import { useT } from "@/shared/i18n";
 import { phoneAlert } from "../ask";
+import { computersReachableFrom, type PhoneDestination } from "./destination";
 import { errorText, notifyError } from "./kit";
 
 // packages/mobile's lib/use-cloud-model-settings on the desktop's backend client: the account's
@@ -89,8 +90,12 @@ const engineModelList = (engineModels: EngineModelCatalog, engine: ModelEngine):
 const defaultModelFor = (engine: ModelEngine, engineModels: EngineModelCatalog): string =>
   engine === "stella" ? STELLA_DEFAULT_MODEL : (engineModelList(engineModels, engine)[0]?.id ?? (engine === "anthropic" ? "default" : "gpt-6.1-sol"));
 
-/** `scope` names the signed-in account (null: signed out, or the phone is using a computer). */
-export function useModelSettings(scope: string | null) {
+/**
+ * `scope` names the signed-in account (null: signed out, or the phone is using a computer).
+ * `destination` is where the next send goes: a brain that needs a computer is offered only on the
+ * computers that destination can reach.
+ */
+export function useModelSettings(scope: string | null, destination: PhoneDestination) {
   const t = useT();
   const managedModels = useServerFeature("managedModels");
   const on = scope ? {} : ("skip" as const);
@@ -151,21 +156,22 @@ export function useModelSettings(scope: string | null) {
     }
   }, [scope]);
 
+  const reachable = useMemo(() => computersReachableFrom(destination, devices?.devices), [destination, devices]);
+
   const computerSignIns = useMemo(() => {
     const signedIn: Record<string, string[]> = {};
-    for (const device of devices?.devices ?? []) {
-      if (!device.online) continue;
+    for (const device of reachable) {
       for (const { provider } of COMPUTER_BRAINS) {
         if (!device.availability?.capabilities.includes(provider)) continue;
         (signedIn[provider] ??= []).push(device.label?.trim() || "your computer");
       }
     }
     return signedIn;
-  }, [devices]);
+  }, [reachable]);
 
   const antigravityModels = useMemo(
-    () => (devices?.devices ?? []).flatMap((device) => (device.online && device.availability?.capabilities.includes("antigravity") ? (device.availability.antigravityModels ?? []) : [])),
-    [devices],
+    () => reachable.flatMap((device) => (device.availability?.capabilities.includes("antigravity") ? (device.availability.antigravityModels ?? []) : [])),
+    [reachable],
   );
 
   const apply = useCallback(

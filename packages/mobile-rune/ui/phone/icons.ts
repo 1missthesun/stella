@@ -40,6 +40,7 @@ export type GlyphName =
   | "apps"
   | "chat"
   | "cloud"
+  | "sparkles"
   | "desktop"
   | "phone"
   | "plus"
@@ -85,6 +86,8 @@ const GLYPHS: Record<GlyphName, string> = {
   apps: g(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>`),
   chat: g(`<path d="M6 4.5h12a2.8 2.8 0 0 1 2.8 2.8v6.6a2.8 2.8 0 0 1-2.8 2.8h-5.9l-3.9 3.3c-.4.3-1 0-1-.5v-2.8H6a2.8 2.8 0 0 1-2.8-2.8V7.3A2.8 2.8 0 0 1 6 4.5Z"/>`, 1.7),
   cloud: g(`<path d="M7.2 18.5h9.9a3.9 3.9 0 0 0 .6-7.7 5.4 5.4 0 0 0-10.4-1 4.4 4.4 0 0 0-.1 8.7Z"/>`),
+  // sparkles: Automatic, Stella picks the place
+  sparkles: g(`<path d="M10 3.5c.5 3.6 2 5.1 5.6 5.6-3.6.5-5.1 2-5.6 5.6-.5-3.6-2-5.1-5.6-5.6 3.6-.5 5.1-2 5.6-5.6Z"/><path d="M17.6 13.6c.3 1.9 1 2.6 2.9 2.9-1.9.3-2.6 1-2.9 2.9-.3-1.9-1-2.6-2.9-2.9 1.9-.3 2.6-1 2.9-2.9Z"/>`),
   desktop: g(`<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.8 20h6.4M12 16.5V20"/>`),
   phone: g(`<rect x="6.5" y="2.8" width="11" height="18.4" rx="3"/><path d="M10.6 18.2h2.8"/>`),
   plus: g(`<path d="M12 5v14M5 12h14"/>`, 2),

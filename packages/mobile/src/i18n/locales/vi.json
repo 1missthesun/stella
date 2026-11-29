@@ -639,6 +639,15 @@
         "themes": "Chủ đề"
       }
     },
+    "p2p": {
+      "entry": "Dùng Stella trên máy tính của bạn",
+      "intro": "Trên máy tính, mở Cài đặt › Tài khoản › Kết nối thiết bị trong Stella. Quét mã hiển thị hoặc nhập mã ở đây.",
+      "scan": "Quét mã",
+      "orType": "hoặc nhập mã",
+      "cameraDenied": "Stella không thể dùng camera. Hãy cho phép trong Cài đặt hoặc nhập mã.",
+      "noCamera": "Không có camera. Hãy nhập mã.",
+      "leave": "Rời đi"
+    },
     "search": {
       "cancelLabel": "Hủy tìm kiếm",
       "clearLabel": "Xóa tìm kiếm",
@@ -726,6 +735,7 @@
         "description": "Truy cập các cuộc trò chuyện của bạn trên mọi thiết bị. Tắt để giữ lịch sử trò chuyện riêng chỉ trên thiết bị này. Khi bật lại, những cuộc trò chuyện đó sẽ không được tải lên. Các nhà cung cấp AI vẫn xử lý tin nhắn của bạn."
       },
       "computer": {
+        "automatic": "Tự động",
         "cloud": "Đám mây",
         "connectFailedTitle": "Không thể kết nối với máy tính đó",
         "connecting": "Đang kết nối…",

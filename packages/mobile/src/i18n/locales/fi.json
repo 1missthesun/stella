@@ -640,6 +640,15 @@
         "themes": "Teema"
       }
     },
+    "p2p": {
+      "entry": "Käytä tietokoneesi Stellaa",
+      "intro": "Avaa tietokoneellasi Stellan Asetukset › Tili › Yhdistä laite. Skannaa näkyvä koodi tai kirjoita se tähän.",
+      "scan": "Skannaa koodi",
+      "orType": "tai kirjoita koodi",
+      "cameraDenied": "Stella ei voi käyttää kameraa. Salli se Asetuksissa tai kirjoita koodi.",
+      "noCamera": "Täällä ei ole kameraa. Kirjoita koodi.",
+      "leave": "Poistu"
+    },
     "search": {
       "cancelLabel": "Peruuta haku",
       "clearLabel": "Tyhjennä haku",
@@ -727,6 +736,7 @@
         "description": "Käytä keskustelujasi kaikilla laitteilla. Poista käytöstä, jos haluat pitää erillisen keskusteluhistorian vain tällä laitteella. Kun otat asetuksen takaisin käyttöön, näitä keskusteluja ei ladata pilveen. Tekoälypalvelut käsittelevät viestejäsi edelleen."
       },
       "computer": {
+        "automatic": "Automaattinen",
         "cloud": "Pilvi",
         "connectFailedTitle": "Tietokoneeseen ei voitu yhdistää",
         "connecting": "Yhdistetään…",

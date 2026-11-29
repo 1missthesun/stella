@@ -1612,6 +1612,7 @@
         "description": "在所有设备上访问你的聊天。关闭后，聊天记录将单独保存在这台设备上。重新开启时，这些聊天不会被上传。AI 提供方仍会处理你的消息。"
       },
       "computer": {
+        "automatic": "自动",
         "cloud": "云端",
         "connectFailedTitle": "无法连接那台电脑",
         "connecting": "正在连接…",

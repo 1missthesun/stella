@@ -1622,6 +1622,7 @@
         "description": "Access your chats across devices. Turn off to keep a separate chat history only on this device. Switching back won’t upload those chats. AI providers still process your messages."
       },
       "computer": {
+        "automatic": "Automatic",
         "cloud": "Cloud",
         "connectFailedTitle": "Couldn't connect to that computer",
         "connecting": "Connecting…",

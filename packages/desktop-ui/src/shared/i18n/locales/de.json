@@ -1622,6 +1622,7 @@
         "description": "Greife auf all deinen Geräten auf deine Chats zu. Deaktiviere die Option, um einen separaten Chatverlauf nur auf diesem Gerät zu behalten. Beim Zurückschalten werden diese Chats nicht hochgeladen. KI-Anbieter verarbeiten deine Nachrichten weiterhin."
       },
       "computer": {
+        "automatic": "Automatisch",
         "cloud": "Cloud",
         "connectFailedTitle": "Verbindung zum Computer nicht möglich",
         "connecting": "Verbinden…",

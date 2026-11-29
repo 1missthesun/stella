@@ -1622,6 +1622,7 @@
         "description": "Érd el a beszélgetéseidet minden eszközödön. Kikapcsolva külön beszélgetési előzmény marad csak ezen az eszközön. Visszakapcsoláskor ezek a beszélgetések nem töltődnek fel. Az MI-szolgáltatók továbbra is feldolgozzák az üzeneteidet."
       },
       "computer": {
+        "automatic": "Automatikus",
         "cloud": "Felhő",
         "connectFailedTitle": "Nem sikerült csatlakozni a számítógéphez",
         "connecting": "Csatlakozás…",

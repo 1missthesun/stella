@@ -1622,6 +1622,7 @@
         "description": "Få adgang til dine chats på alle enheder. Slå fra for at beholde en separat chathistorik kun på denne enhed. Når du slår til igen, uploades de chats ikke. AI-udbydere behandler stadig dine beskeder."
       },
       "computer": {
+        "automatic": "Automatisk",
         "cloud": "Cloud",
         "connectFailedTitle": "Kunne ikke forbinde til den computer",
         "connecting": "Forbinder…",

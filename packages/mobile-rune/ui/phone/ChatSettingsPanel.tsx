@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { useT } from "@/shared/i18n";
-import { useComputerMode } from "../computer/computer-mode";
 import type { PhoneInsets } from "./insets";
 import { BRAND_TOP, DrawerTitle, GUTTER, Hairline, PanelPageHeader, SectionLabel } from "./rn";
 import { accountsEngine, BrainSection, EngineAccountRow, ThinkingRow } from "./chat-settings/BrainSection";
 import { EngineAccountSection } from "./chat-settings/EngineAccounts";
 import { Rise, tapLight } from "./chat-settings/kit";
 import { useWarmMount } from "./stage";
+import { usePhoneDestination } from "./chat-settings/destination";
 import { PlaceSwitcher } from "./chat-settings/PlaceSwitcher";
 import { ProviderMark } from "./chat-settings/ProviderMark";
 import { BrainPage, ProvidersPage } from "./chat-settings/ProviderPages";
@@ -28,9 +28,9 @@ export function ChatSettingsPanel({ showing, open, width, insets }: { showing: b
 function Panel({ open, width, insets }: { open: boolean; width: number; insets: PhoneInsets }) {
   const t = useT();
   const { hasConnectedAccount, cacheScope, identityRevision } = useAuthSessionState();
-  const usingComputer = useComputerMode() !== null;
-  const scope = hasConnectedAccount && !usingComputer ? `${cacheScope}:${identityRevision ?? 0}` : null;
-  const modelSettings = useModelSettings(scope);
+  const destination = usePhoneDestination();
+  const scope = hasConnectedAccount && destination.kind === "account" ? `${cacheScope}:${identityRevision ?? 0}` : null;
+  const modelSettings = useModelSettings(scope, destination);
   const settings = scope ? modelSettings : null;
   const [route, setRoute] = useState<Route>({ name: "home" });
   const [forward, setForward] = useState(true);

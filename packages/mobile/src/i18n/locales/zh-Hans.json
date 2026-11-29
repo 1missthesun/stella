@@ -639,6 +639,15 @@
         "themes": "主题"
       }
     },
+    "p2p": {
+      "entry": "使用电脑上的 Stella",
+      "intro": "在电脑上打开 Stella 的「设置 › 账户 › 连接设备」，扫描显示的代码，或在此输入。",
+      "scan": "扫描代码",
+      "orType": "或输入代码",
+      "cameraDenied": "Stella 无法使用相机。请在设置中允许，或输入代码。",
+      "noCamera": "这里没有相机。请改为输入代码。",
+      "leave": "离开"
+    },
     "search": {
       "cancelLabel": "取消搜索",
       "clearLabel": "清除搜索",
@@ -726,6 +735,7 @@
         "description": "在所有设备上访问你的聊天。关闭后，聊天记录将单独保存在这台设备上。重新开启时，这些聊天不会被上传。AI 提供方仍会处理你的消息。"
       },
       "computer": {
+        "automatic": "自动",
         "cloud": "云端",
         "connectFailedTitle": "无法连接那台电脑",
         "connecting": "正在连接…",

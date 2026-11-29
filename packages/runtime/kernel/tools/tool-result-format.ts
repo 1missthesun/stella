@@ -1,4 +1,4 @@
-import { shownCallArgs, type CodeShownCall } from "@stella/contracts/code-nested-tools";
+import { shownCallParts, type CodeShownCall } from "@stella/contracts/code-nested-tools";
 import { textFromUnknown } from "../agent-runtime/shared.js";
 import { sanitizeToolError, sanitizeToolResult, sanitizeToolVisibleText } from "./safety.js";
 import type { ToolResult } from "./types.js";
@@ -29,11 +29,13 @@ export const codeShownCall = (
   args: Record<string, unknown>,
   toolResult: ToolResult,
 ): CodeShownCall => {
-  const { text, details } = formatToolResult(toolResult, true);
+  const { text, details: formatted } = formatToolResult(toolResult, true);
+  const shown = shownCallParts(toolName, args, formatted);
+  const details = shown.details;
   return {
     id,
     toolName,
-    args: sanitizeToolResult(shownCallArgs(toolName, args)),
+    args: sanitizeToolResult(shown.args),
     text,
     ...(details !== undefined ? { details } : {}),
     ...(toolResult.error ? { isError: true as const } : {}),

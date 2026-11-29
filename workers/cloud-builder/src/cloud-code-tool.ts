@@ -61,7 +61,7 @@ import type {
 } from "./cloud-browser.js";
 import type { ToolReplayPolicy } from "./tool-replay.js";
 import { historyReadView } from "@stella/contracts/history-search";
-import { CHAT_SHOWN_TOOLS, shownCallArgs, type CodeShownCall } from "@stella/contracts/code-nested-tools";
+import { CHAT_SHOWN_TOOLS, shownCallParts, type CodeShownCall } from "@stella/contracts/code-nested-tools";
 import { cloudBrowserCodeSentence } from "@stella/contracts/cloud-browser";
 
 const CLOUD_CODE_MODEL_OUTPUT_MAX_BYTES = 50_000;
@@ -302,12 +302,13 @@ const definitionForAgentTool = (
     if (sink) {
       collectLiftedMaps(result.details, sink.maps);
       if (CHAT_SHOWN_TOOLS.has(tool.name)) {
+        const shown = shownCallParts(tool.name, asRecord(input), result.details);
         sink.shownCalls.push({
           id: context.toolCallId,
           toolName: tool.name,
-          args: shownCallArgs(tool.name, asRecord(input)),
+          args: shown.args,
           text: textOfContent(result.content) ?? "",
-          ...(result.details !== undefined ? { details: result.details } : {}),
+          ...(shown.details !== undefined ? { details: shown.details } : {}),
           ...(result.isError ? { isError: true as const } : {}),
         });
       }

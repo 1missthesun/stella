@@ -10,7 +10,7 @@ import { parseReminderCard, reminderMarkOf } from "@stella/contracts/reminders";
 import { parseWelcomeCard, WELCOME_TEXT, welcomeMarkOf } from "@stella/contracts/welcome-message";
 import { parseScheduleNoticeCard } from "@stella/contracts/schedule-notice";
 import { parseEmailCard } from "@stella/contracts/email-card";
-import { parseViewCard, viewCardToolEvents } from "@stella/contracts/view-card";
+import { parseViewCard, viewCardQuiet, viewCardToolEvents } from "@stella/contracts/view-card";
 import {
   parseSafeguardCard,
   safeguardCardLabel,
@@ -366,8 +366,10 @@ export const journalRecordsToMessageRecords = (
         continue;
       }
       if (record.kind === "card" && parseEmailCard(record.card)) continue;
-      // A task's view: its own row (one per task and view), carrying each version as the `view`
-      // call and result Stella's own views make, so every surface shows it the same way.
+      // A view card carries each version as the `view` call and result Stella's own views make, so
+      // every surface reads it the same way. A task's versions sit in a hidden message (views and their
+      // history still read it): the chat shows the view only where Stella shows it in a reply. A
+      // restore is a row of its own, where it happened.
       const viewCard = record.kind === "card" ? parseViewCard(record.card) : null;
       if (viewCard) {
         if (!viewRowOpened) {
@@ -377,7 +379,11 @@ export const journalRecordsToMessageRecords = (
             timestamp: record.createdAtMs,
             sequence: record.seq,
             type: "assistant_message",
-            payload: { text: "", source: "view-card" },
+            payload: {
+              text: "",
+              source: "view-card",
+              ...(viewCardQuiet(viewCard) ? { metadata: { ui: { visibility: "hidden" } } } : {}),
+            },
           });
         }
         const requestId = `cloud:${turnId}:view-call:${record.seq}`;

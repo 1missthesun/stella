@@ -11,7 +11,9 @@ Views run on the user's phone, in the web chat and in Stella's native desktop ap
 
 ## Make one
 
-With the `view` tool, call it with a `slug`, a `title` and the whole file as `source` (and `data` for `useData()`). It saves the file, checks it (common mistakes, icon names and the compile devices do), says whether it rendered where Stella draws views, and puts it in the user's chat on every device, live. To change it, call `view` again with the same slug and the whole new file: open copies swap to it and keep their state. Link the path it returns in your report.
+With the `view` tool, call it with a `slug`, a `title` and the whole file as `source` (and `data` for `useData()`). It saves the file, checks it (common mistakes, icon names and the compile devices do), says whether it rendered where Stella draws views, and keeps it in the user's Apps on every device. To change it, call `view` again with the same slug and the whole new file: open copies swap to it and keep their state.
+
+Stella's own views show live in her reply. A task's view stays out of the user's chat: name it in your report by its slug, and Stella shows it in the chat (her `view` call with just that slug) when it helps. The view is the deliverable: don't also make an HTML page or Markdown copy of it.
 
 Without the tool (`STELLA_VIEWS=1` only), the view reaches only this computer:
 
@@ -21,7 +23,7 @@ Without the tool (`STELLA_VIEWS=1` only), the view reaches only this computer:
    bun "$STELLA_APP_DIR/packages/views/scripts/check.ts" ~/.stella/outputs/views/<slug>.view.tsx
    ```
    This type-checks the file against the view API, checks icon names and compiles it the way devices do. When the view is open on this device, it then prints `on screen (rendered in N ms)` or the error it hit while running. Fix every problem it prints. A broken edit never blanks an open view: the last good version stays on screen with the error under it.
-3. Show it: link it in your report as `[Title](</absolute/path/<slug>.view.tsx>)`. The user gets it live in the chat and can open it in the panel.
+3. Name it in your report by its slug and path; Stella shows it in the chat when it helps.
 
 To change a file-only view, edit the file. Small edits are fine, and each save is live.
 

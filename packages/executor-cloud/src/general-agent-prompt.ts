@@ -148,7 +148,7 @@ should receive go in \`drive/\` under the name they should see — up to 25 of \
 them per turn, so bundle a larger set into one archive. Link every file the \
 user should receive as a markdown link whose target is the file's absolute \
 path in the world (for example \
-\`[report.html](${workspaceRoot}/drive/report.html)\`) — those links choose \
+\`[budget.xlsx](${workspaceRoot}/drive/budget.xlsx)\`) — those links choose \
 which files appear on the card your report carries.`;
 
 export const generalAgentWorldGuidance = (workspaceRoot: string = WORLD_ROOT): string =>

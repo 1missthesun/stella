@@ -272,6 +272,8 @@ export const viewIndexDomain = {
   internal: {
     // The cloud orchestrator's `view` tool (cloud-view-tool.ts).
     "viewIndex.record": (ctx: OwnerContext, args: unknown) => recordViewVersion(ctx, recordArgs(args) as ViewIndexRecordArgs),
+    // The cloud orchestrator's `view` tool showing a view by its slug (a task's, or one of its own).
+    "viewIndex.get": (ctx: OwnerContext, args: unknown) => readIndexedView(ctx.db, object({ id: idArg })(args).id),
   },
   purge: (ctx) => {
     ctx.db.run("DELETE FROM view_index");

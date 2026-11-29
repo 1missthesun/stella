@@ -4,6 +4,8 @@
 // (@stella/views/conversation). So the tool checks the source with the same compiler and lint the
 // devices use, keeps a copy in the user's Drive, and says honestly where it shows.
 import type { TSchema } from "@sinclair/typebox";
+import { viewIndexId, type IndexedViewSource } from "@stella/contracts/backend/view-index";
+import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import { compileView, lintView } from "@stella/views/compile";
 import { iconProblems } from "@stella/views/icons";
 import { conversationViewRelPath, viewDataPath, viewFileName } from "@stella/views/paths";
@@ -68,12 +70,27 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
   description: VIEW_TOOL_DESCRIPTION,
   parameters: VIEW_TOOL_PARAMETERS as unknown as TSchema,
   execute: async (toolCallId, params, signal) => {
-    const args = (params ?? {}) as Record<string, unknown>;
-    const title = typeof args.title === "string" ? args.title.trim() : "";
-    const source = typeof args.source === "string" ? args.source : "";
+    let args = (params ?? {}) as Record<string, unknown>;
+    let title = typeof args.title === "string" ? args.title.trim() : "";
+    let source = typeof args.source === "string" ? args.source : "";
+    const slugArg = typeof args.slug === "string" ? args.slug.trim() : "";
+    // A view that already exists (a task's, or an earlier one of Stella's) is shown by its slug alone.
+    let shown: IndexedViewSource | null = null;
+    if (!source.trim() && slugArg) {
+      const wanted = htmlCanvasSlug(slugArg, title || slugArg);
+      try {
+        shown = (await context.ownerInternal("viewIndex.get", { id: viewIndexId(context.conversationId, wanted) })) as IndexedViewSource | null;
+      } catch {
+        shown = null;
+      }
+      if (!shown) return failure(`This chat has no view with slug "${wanted}". Give the slug a task reported, or write the view with title and source.`);
+      title ||= shown.title;
+      source = shown.source;
+      args = { slug: wanted, title, source, ...(shown.data !== undefined ? { data: shown.data } : {}) };
+    }
     if (!title) return failure("title is required.");
     if (!source.trim()) return failure("source is required.");
-    const slug = htmlCanvasSlug(typeof args.slug === "string" ? args.slug.trim() : "", title);
+    const slug = htmlCanvasSlug(slugArg, title);
     const sourceBytes = new TextEncoder().encode(source);
     if (sourceBytes.byteLength > MAX_VIEW_BYTES) {
       return failure(`The view is ${sourceBytes.byteLength} bytes; keep it under ${MAX_VIEW_BYTES}. Put bulky data in \`data\` instead.`);
@@ -125,9 +142,10 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     }
     signal?.throwIfAborted();
 
-    const createdAt = Date.now();
+    // A view shown by its slug keeps its version's time, so every device's history has it once.
+    const createdAt = shown?.updatedAt ?? Date.now();
     // Apps on every device lists it (and a shared link follows it) from the account's view index.
-    if (problems.length === 0) {
+    if (problems.length === 0 && !shown) {
       try {
         await context.ownerInternal("viewIndex.record", {
           conversationId: context.conversationId,
@@ -157,6 +175,8 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
         bytes: sourceBytes.byteLength,
         ...(saved ? { drivePath: filePath } : {}),
         ...(problems.length > 0 ? { problems } : {}),
+        // The chat records the call with the source it showed, so every device runs it from this reply.
+        ...(shown ? { [SHOWN_ARGS_KEY]: args } : {}),
       },
     };
   },

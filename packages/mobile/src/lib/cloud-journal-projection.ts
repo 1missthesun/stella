@@ -1,7 +1,7 @@
 import { VIEW_TOOL, viewFromToolEvent } from "@stella/views/conversation";
 import { VIEW_FILE_RE, viewFileName, viewTitle } from "@stella/views/paths";
 import { viewResultHasProblems } from "@stella/views/history";
-import { parseViewCard, VIEW_RESTORE_AUTHOR, type ViewCard } from "@stella/contracts/view-card";
+import { parseViewCard, viewCardQuiet, VIEW_RESTORE_AUTHOR, type ViewCard } from "@stella/contracts/view-card";
 import { reminderMarkOf } from "@stella/contracts/reminders";
 import { WELCOME_CARD_TYPE, WELCOME_TEXT, welcomeMarkOf } from "@stella/contracts/welcome-message";
 import { SCHEDULE_NOTICE_CARD_TYPE } from "@stella/contracts/schedule-notice";
@@ -356,7 +356,8 @@ const projectTurn = (
     });
     return out;
   }
-  // A task's view: one row per task and view, running its newest version.
+  // A task's view: its versions feed the view's history, but no row shows it (the chat shows it only
+  // where Stella shows it in a reply). A restore is a row of its own, where it happened.
   const viewCards = turn.flatMap((record) => {
     const card = record.kind === "card" ? parseViewCard(record.card) : null;
     return card ? [{ record, card }] : [];
@@ -389,7 +390,7 @@ const projectTurn = (
       createdAt: first.createdAtMs,
       canonicalCreatedAt: first.createdAtMs,
       sequence: first.seq,
-      ...withVersions(all, byFile),
+      ...(viewCardQuiet(viewCards[0]!.card) ? (all.length ? { viewVersions: all } : {}) : withVersions(all, byFile)),
     });
     return out;
   }

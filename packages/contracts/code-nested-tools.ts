@@ -26,6 +26,26 @@ export const shownCallArgs = (toolName: string, args: Record<string, unknown>): 
   return rest;
 };
 
+/**
+ * The details key under which a chat-shown tool gives the arguments the chat should record for its call, when
+ * they differ from what was passed: a `view` Stella shows by its slug alone records the source it showed, so
+ * every device runs the view from her reply. It never stays in the recorded details.
+ */
+export const SHOWN_ARGS_KEY = "shownArgs";
+
+/** The arguments and details the chat records for a chat-shown call (see `SHOWN_ARGS_KEY`). */
+export const shownCallParts = (
+  toolName: string,
+  args: Record<string, unknown>,
+  details: unknown,
+): { args: Record<string, unknown>; details: unknown } => {
+  const record = asRecord(details);
+  const given = asRecord(record?.[SHOWN_ARGS_KEY]);
+  if (!record || !(SHOWN_ARGS_KEY in record)) return { args: shownCallArgs(toolName, args), details };
+  const { [SHOWN_ARGS_KEY]: _shown, ...rest } = record;
+  return { args: shownCallArgs(toolName, given ?? args), details: rest };
+};
+
 /** A chat-shown call made inside one `code` call, carried in that call's result details under `shownCalls`. */
 export type CodeShownCall = {
   id: string;

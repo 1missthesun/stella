@@ -1,7 +1,7 @@
 export const VIEW_TOOL_NAME = "view";
 
 export const VIEW_TOOL_DESCRIPTION =
-  "Show a Stella View: a native, live mini-app or document written as one TSX file, drawn by Stella itself (no browser) and run on the user's device. It is how Stella shows anything visual: reports, plans, comparisons, dashboards, trackers, tools, calculators, games, explainers, visual answers and apps the user keeps. It shows live in the chat on the desktop, the web and the phone, opens in Stella's panel, stays in the user's Apps, and the user can share it as a link. Something that needs a real browser (a website, an npm or web library) is a web project instead. Returns the saved path and whether it rendered. To change it, call view again with the same slug and the whole new file: the open view swaps to it within milliseconds and keeps its state (counts, typed text, what's selected).\n\n" +
+  "Show a Stella View: a native, live mini-app or document written as one TSX file, drawn by Stella itself (no browser) and run on the user's device. It is how Stella shows anything visual: reports, plans, comparisons, dashboards, trackers, tools, calculators, games, explainers, visual answers and apps the user keeps. It runs on the desktop, the web and the phone, opens in Stella's panel, stays in the user's Apps, and the user can share it as a link. Stella's own views show live in the chat with her reply; a task's view stays out of the chat until Stella shows it, by calling view with just its slug. Something that needs a real browser (a website, an npm or web library) is a web project instead. Returns the saved path and whether it rendered. To change it, call view again with the same slug and the whole new file: the open view swaps to it within milliseconds and keeps its state (counts, typed text, what's selected).\n\n" +
   "Write React-style TSX: `export default function App() {...}`, hooks and components imported only from \"@stella/view\". No HTML elements, CSS, DOM, `Intl` or npm packages (Date and Number toLocale…String take the same options).\n" +
   "- Layout: Column, Row (gap, padding: n | [v,h] | [t,r,b,l], align start|center|end|stretch|baseline, justify start|center|end|between|around|evenly, wrap, grow, width/height/minWidth/maxWidth/minHeight/maxHeight as points | \"full\" | \"fit\" | \"50%\", background, radius sm|md|lg|xl|full|n, border, shadow sm|md|lg, animate), Grid (columns), Stack (layers), Scroll (horizontal, stickToBottom), Spacer, Divider, Pressable (onPress, onLongPress, onHover, onDrag, hoverBackground).\n" +
   "- Content: Text (variant display|title|heading|subheading|body|label|caption|mono, color, weight, size, lines, align, href; nest Text for inline styles), Markdown (children string), Image (src https or data: URI, fit, aspect, zoomable), Icon (name: any Lucide icon name, e.g. search, plus, check, x, trash-2, droplet, calendar, heart, house, sparkles), Code, Video, Audio, Progress (value 0–1).\n" +
@@ -26,12 +26,12 @@ export const VIEW_TOOL_PARAMETERS: Record<string, unknown> = {
     },
     source: {
       type: "string",
-      description: "The whole .view.tsx file.",
+      description: "The whole .view.tsx file. Stella leaves it and title out to show a view this chat already has (one a task made) in her reply.",
     },
     data: {
       description:
         "Optional JSON the view reads with useData(), saved as <slug>.data.json beside it. Rewrite that file later to update the view without changing its code.",
     },
   },
-  required: ["slug", "title", "source"],
+  required: ["slug"],
 };

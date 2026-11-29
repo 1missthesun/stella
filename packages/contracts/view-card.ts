@@ -1,9 +1,11 @@
 // A Stella View a task (a general agent, not Stella herself) made or changed, put into the user's
-// chat so it reaches every device. Stella's own views ride in her `view` tool calls; a task's calls
-// stay in its own thread, so its `view` tool posts this card into the conversation instead, and
+// conversation so it reaches every device. Stella's own views ride in her `view` tool calls; a task's
+// calls stay in its own thread, so its `view` tool posts this card into the conversation instead, and
 // clients read it exactly like one of Stella's calls (same file path, slug, title and source).
-// Every edit posts a newer card; all of one task's cards for a view share one group, so the view
-// stays one live card where it first appeared.
+// No chat shows a task's card by itself: it is a version of the view (for its history, the Apps list
+// and devices without the file), and the view appears in the chat only when Stella shows it in a reply
+// (`view` with its slug alone), after the task reports. Every edit posts a newer card; all of one
+// task's cards for a view share one group.
 // The user restoring an earlier version posts a card too (`restoredFrom`, by `VIEW_RESTORE_AUTHOR`),
 // so a restore is a new latest version: history is never rewritten, and the restore can be undone.
 // Each restore is its own group, so it shows where it happened.
@@ -78,6 +80,9 @@ export const parseViewCard = (raw: unknown): ViewCard | null => {
  * The card as the `view` tool call and result a client already reads for Stella's own views:
  * the call's arguments carry the source and data, the result names the file.
  */
+/** Whether no chat shows the card by itself: a task's version, which Stella shows when she chooses (a restore shows where it happened). */
+export const viewCardQuiet = (card: Pick<ViewCard, "restoredFrom">): boolean => card.restoredFrom === undefined;
+
 export const viewCardToolEvents = (
   card: ViewCard,
 ): {

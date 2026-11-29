@@ -57,6 +57,23 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-29",
+    title: "Apps and Views, and a faster first start",
+    summary: "Your views sort into Apps you keep and Views you read once, and a new install of Stella finishes setting up in seconds.",
+    tags: ["New", "Polish", "Fixes"],
+    highlights: [
+      "Apps now has two tabs: Apps for the tools you keep coming back to, Views for reports and one-offs. Move any of them with Add to Apps or Remove from Apps.",
+      "A new install finishes setting up in a few seconds instead of most of a minute.",
+    ],
+    more: [
+      "Tables in chat wrap their text inside the message instead of running past it.",
+      "Stella's working mark no longer goes blank or freezes while she works.",
+      "The viewer's header is down to five icons, with Share right there and no Undo bar.",
+      "On Linux, .m4a audio plays, and a clip that can't play says why.",
+      "Tabs and the + button in the top bar no longer run into the activity label, and the open tab scrolls into view.",
+    ],
+  },
+  {
+    date: "2026-11-29",
     title: "Undo just the last update",
     summary: "Undo on a \"Stella updated\" notification takes back only that update, and tall views show when there's more to scroll.",
     tags: ["Fixes"],

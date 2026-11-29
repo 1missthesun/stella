@@ -110,7 +110,9 @@ export function WorkingIndicator({
       align="center"
       gap={dotsOnly ? 0 : (pill?.gap ?? 8)}
       px={pill ? (dotsOnly ? pill.dotsPx : pill.px) : surface.assistant.px}
-      py={pill?.py ?? surface.assistant.py}
+      // packages/mobile's hairline border adds to its bubble's height (36⅔ pt); Rune draws a
+      // border inside the box, so the phone pads by the hairline too.
+      py={pill ? pill.py + PHONE_HAIRLINE : surface.assistant.py}
       radius={pill ? radius.full : surface.assistant.radius}
       fill={t.c.chatAssistantBubbleFillTop}
       gradient={t.gradient.assistantBubble}

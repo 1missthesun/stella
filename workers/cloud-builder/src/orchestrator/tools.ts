@@ -235,13 +235,8 @@ export abstract class OrchestratorTools extends OrchestratorPi {
         publishFiles: (writerKey, files) =>
           this.publishTurnFilesCard(turn.turnId, writerKey, files),
       }),
-      createCloudHtmlTool({
-        turnId: turn.turnId,
-        ownerInternal: toolContext.ownerInternal,
-        publishFiles: (writerKey, files) =>
-          this.publishTurnFilesCard(turn.turnId, writerKey, files),
-      }),
-      // The user's phone, the web chat and the desktop run views from this call's arguments.
+      // Stella shows anything visual as a view: the user's phone, the web chat and the desktop run
+      // it from this call's arguments. (Slack threads above keep HTML canvases: Slack can't draw views.)
       createCloudViewTool({
         turnId: turn.turnId,
         conversationId: turn.conversationId,

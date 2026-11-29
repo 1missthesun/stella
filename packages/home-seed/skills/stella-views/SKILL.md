@@ -1,13 +1,13 @@
 ---
 name: stella-views
-description: Build a Stella View, a native live mini-app or visual (tracker, dashboard, calculator, small tool, game, explainer) written as one TSX file that Stella draws itself on the user's device and updates within milliseconds as you edit it. Use for anything the user looks at or uses inside Stella when you have the `view` tool or `STELLA_VIEWS=1` is set in your shell; without either, make an HTML page instead.
+description: Build a Stella View, a native live mini-app or document (report, plan, dashboard, tracker, calculator, small tool, game, explainer, an app the user keeps) written as one TSX file that Stella draws itself on the user's devices and updates within milliseconds as you edit it. Use for anything the user looks at or uses inside Stella when you have the `view` tool or `STELLA_VIEWS=1` is set in your shell; without either, make an HTML page instead.
 ---
 
 # Stella Views
 
 A view is one `.view.tsx` file. Stella compiles it on the device, runs it in a small sandboxed VM and draws it with its own native components, so it follows the user's theme, needs no browser or server, and keeps working offline. Saving the file swaps the running view to the new code in a few milliseconds and keeps its state.
 
-Views run on the user's phone, in the web chat and in Stella's native desktop app. You can make one when you have the `view` tool (in the cloud and on that desktop) or `STELLA_VIEWS=1` is set in your shell. Without either, build an HTML page.
+Views run on the user's phone, in the web chat and in Stella's native desktop app. A view the `view` tool makes is also the user's to keep: it stays in Apps on every device, its `useStorage` values sync across them, it keeps a version history they can undo, and they can share it as a link (visitors get their own copy of its data; `stella.ask` works only inside Stella). An app the user asks for, for their phone or every device, is a view. You can make one when you have the `view` tool (in the cloud and on that desktop) or `STELLA_VIEWS=1` is set in your shell. Without either, build an HTML page.
 
 ## Make one
 
@@ -55,7 +55,7 @@ export default function App() {
 - **Colours:** `text`, `muted`, `accent`, `danger`, `success`, `warning`, `surface`, `subtle`, `border`, or hex. Prefer the names: they follow light and dark mode.
 - **Hooks:**
   - React's: useState, useReducer, useEffect, useMemo, useCallback, useRef, useContext.
-  - `useStorage(key, initial)` keeps a value across restarts.
+  - `useStorage(key, initial)` keeps a value across restarts and, for a view the tool made, syncs it across the user's devices.
   - `useData()` reads `<slug>.data.json` beside the view, live. Rewrite that file to update the view's data without touching its code.
   - Also useViewport, useTheme, `useFrame((dt) => …)`, `useInterval(fn, ms)` and `useKey("mod+k", fn)`.
 - **`stella`:**
@@ -77,3 +77,4 @@ Design it like a top information designer would for this exact content:
 - **Narrow-first:** views show in the chat, in a side panel about 400–500 points wide, and on phones. Use one column with `maxWidth` around 640, and nothing that needs a wide screen.
 - **Restrained look:** hierarchy comes from Text variants and spacing. Use one accent, and build structure from type and space rather than boxes and borders.
 - **Labels:** no subtext that restates its label.
+- **Documents:** a report or plan is a view too: headline and answer first in Text, prose in Markdown, figures in Table and Chart, the rest folded into Disclosure or Tabs.

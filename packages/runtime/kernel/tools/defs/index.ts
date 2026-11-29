@@ -114,16 +114,10 @@ export const buildBuiltinTools = (
   );
   tools.push(createWebTool({ webSearch: options.webSearch }));
 
-  tools.push(
-    createHtmlTool({
-      stellaDataDir: options.stellaDataDir,
-      ...(options.getCloudBackendAuth
-        ? { getCloudBackendAuth: options.getCloudBackendAuth }
-        : {}),
-    }),
-  );
-  // Views: drawn here on the Rune desktop; in the cloud sandbox a task's views reach the user's
-  // devices through the chat (publishView), and nothing draws them where they're written.
+  // Views are how Stella shows anything visual: drawn here on the Rune desktop; in the cloud sandbox
+  // a task's views reach the user's devices through the chat (publishView), and nothing draws them
+  // where they're written. Only a desktop that can't draw views (the Electron fallback) still makes
+  // HTML canvases.
   if (hostRendersViews() || options.publishView) {
     const publish =
       options.publishView ??
@@ -134,6 +128,15 @@ export const buildBuiltinTools = (
         rendersHere: hostRendersViews(),
         ...(publish ? { publish } : {}),
         ...(options.getCloudBackendAuth ? { index: cloudSessionViewIndexer(options.getCloudBackendAuth) } : {}),
+      }),
+    );
+  } else {
+    tools.push(
+      createHtmlTool({
+        stellaDataDir: options.stellaDataDir,
+        ...(options.getCloudBackendAuth
+          ? { getCloudBackendAuth: options.getCloudBackendAuth }
+          : {}),
       }),
     );
   }

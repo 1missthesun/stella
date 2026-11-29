@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTokens } from "../../../../desktop-rune/ui/theme";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { glyph } from "../icons";
-import { phoneSheet } from "../ask";
+import { phoneMenu } from "../ask";
 import { rt, TEXT, useRn } from "../rn";
 
 // The rest of packages/mobile's chat-settings/kit.tsx (rn.tsx has its rows, labels and switchers):
@@ -181,10 +181,11 @@ export function Switcher({
   );
 }
 
-/** NativeMenu's items as iOS's action sheet; the chosen one carries a check. */
-export type MenuChoice = { id: string; label: string; selected?: boolean; run: () => void };
+/** packages/mobile's NativeMenu items: the chosen one checked, an SF Symbol, a rule above. */
+export type MenuChoice = { id: string; label: string; selected?: boolean; icon?: string; separatorBefore?: boolean; run: () => void };
 
-export async function openMenu(choices: MenuChoice[], cancel: string): Promise<void> {
-  const picked = await phoneSheet({ actions: choices.map((choice) => ({ id: choice.id, label: choice.selected ? `${choice.label}  ✓` : choice.label })), cancel });
+/** The Liquid Glass menu NativeMenu opens from the switcher drawn with `anchor` (its `id`). */
+export async function openMenu(anchor: string, choices: MenuChoice[], cancel: string): Promise<void> {
+  const picked = await phoneMenu(anchor, choices, cancel);
   if (picked) choices.find((choice) => choice.id === picked)?.run();
 }

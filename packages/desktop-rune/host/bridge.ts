@@ -284,6 +284,8 @@ export type MenuSheet = { title?: string; message?: string; destructive?: string
 export type MenuItem = {
   id?: string; label?: string; type?: "normal" | "separator" | "checkbox" | "radio" | "submenu";
   enabled?: boolean; checked?: boolean; visible?: boolean; accelerator?: string; role?: string; submenu?: MenuItem[];
+  /** The phone's button menus (`rect`): a checkmark image on the chosen item, an SF Symbol, a destructive item. */
+  selected?: boolean; icon?: string; destructive?: boolean;
 };
 export type FileFilter = { name: string; extensions: string[] };
 export type DialogOptions = { title?: string; defaultPath?: string; filters?: FileFilter[]; window?: string };
@@ -358,9 +360,10 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       setAppUserModelId: (id: string) => request("app.setAppUserModelId", { id }),
     },
     menu: {
-      /** A native pop-up menu at a window point, or under an element (`anchor` = its `id`). Resolves with the picked id. */
-      popup: (items: MenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string; sheet?: MenuSheet }) =>
-        request<string | null>("menu.popup", { items, window: at.window, x: at.x, y: at.y, target: at.anchor, ...(at.sheet ? { sheet: at.sheet } : {}) }),
+      /** A native pop-up menu at a window point, or under an element (`anchor` = its `id`). Resolves with the picked id.
+       * On the phone, `rect` (window points) opens it from the button drawn there, as iOS's button menus open. */
+      popup: (items: MenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string; sheet?: MenuSheet; rect?: [number, number, number, number] }) =>
+        request<string | null>("menu.popup", { items, window: at.window, x: at.x, y: at.y, target: at.anchor, ...(at.sheet ? { sheet: at.sheet } : {}), ...(at.rect ? { rect: at.rect } : {}) }),
       /** The macOS menu bar from an Electron-style template (top-level submenus; `role: "appMenu"` is the app menu). Picks arrive as `menu` events. A no-op off macOS. */
       setApplicationMenu: (items: MenuItem[] | null) => request("menu.setApplicationMenu", { items: items ?? [] }),
     },

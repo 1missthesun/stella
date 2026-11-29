@@ -32,3 +32,20 @@ export function phoneSheet(opts: { title?: string; message?: string; actions: Sh
 
 /** Alert.alert with only an OK: a title and a message. */
 export const phoneAlert = (title: string, message: string, ok: string): Promise<string | null> => phoneSheet({ title, message, actions: [], cancel: ok, alert: true });
+
+export type PhoneMenuItem = { id: string; label: string; selected?: boolean; icon?: string; destructive?: boolean; enabled?: boolean; separatorBefore?: boolean };
+
+/**
+ * packages/mobile's NativeMenu (SwiftUI's `Menu`): the Liquid Glass menu that grows out of the
+ * button drawn with `id` and sits beside it, the chosen item checked. Resolves with the picked id,
+ * or null. Where the button can't be found it falls back to the sheet.
+ */
+export async function phoneMenu(anchor: string, items: PhoneMenuItem[], cancel: string): Promise<string | null> {
+  const rect = await engine.elementRect(anchor);
+  if (!rect) return phoneSheet({ actions: items.map((item) => ({ id: item.id, label: item.selected ? `${item.label}  ✓` : item.label, enabled: item.enabled })), cancel });
+  const native = items.flatMap((item) => [
+    ...(item.separatorBefore ? [{ type: "separator" as const }] : []),
+    { id: item.id, label: item.label, enabled: item.enabled, selected: item.selected, icon: item.icon, destructive: item.destructive },
+  ]);
+  return engine.popupMenu(native, { rect });
+}

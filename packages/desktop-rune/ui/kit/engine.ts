@@ -22,7 +22,13 @@ export const engine = {
   background(color: string) {
     setTimeout(() => void api()?.background(color).catch(() => {}), 0);
   },
-  popupMenu(items: NativeMenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string; sheet?: MenuSheet }): Promise<string | null> {
+  /** Where the element with `id` is drawn, in window points ([x, y, w, h]), or null. */
+  async elementRect(id: string): Promise<[number, number, number, number] | null> {
+    const found = await api()?.control.elements(undefined, id).catch(() => []);
+    const rect = found?.[0]?.rect;
+    return rect && rect[2] > 0 && rect[3] > 0 ? rect : null;
+  },
+  popupMenu(items: NativeMenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string; sheet?: MenuSheet; rect?: [number, number, number, number] }): Promise<string | null> {
     return api()?.menu.popup(items, at) ?? Promise.resolve(null);
   },
   async writeText(text: string): Promise<boolean> {

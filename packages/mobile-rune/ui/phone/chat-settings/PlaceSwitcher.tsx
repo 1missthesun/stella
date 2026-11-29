@@ -71,9 +71,11 @@ export function PlaceSwitcher() {
   };
 
   const choices: MenuChoice[] = [
-    { id: "cloud", label: cloudLabel, selected: !using, run: chooseCloud },
-    ...computers.map((computer): MenuChoice => ({
+    { id: "cloud", label: cloudLabel, icon: "cloud", selected: !using, run: chooseCloud },
+    ...computers.map((computer, index): MenuChoice => ({
       id: computer.id,
+      icon: "laptopcomputer",
+      separatorBefore: index === 0,
       label: computer.link.state === "online" ? labelFor(computer) : `${labelFor(computer)} · ${statusFor(computer)}`,
       selected: selected?.id === computer.id,
       run: () => pick(computer),
@@ -81,6 +83,8 @@ export function PlaceSwitcher() {
     {
       id: "pair",
       label: t("mobile.p2p.entry"),
+      icon: "plus",
+      separatorBefore: true,
       run: () => {
         phoneNav.closeDrawer();
         connectComputer.open();
@@ -99,7 +103,7 @@ export function PlaceSwitcher() {
       detailTone={!using ? "muted" : selected?.link.state === "online" ? "ok" : "warning"}
       busy={busy !== null}
       label={`${t("mobile.settings.computer.sectionLabel")}: ${title}`}
-      onPress={() => void openMenu(choices, t("mobile.common.cancel"))}
+      onPress={() => void openMenu("phone-chat-settings-place", choices, t("mobile.common.cancel"))}
     />
   );
 }

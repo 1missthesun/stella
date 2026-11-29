@@ -21,6 +21,11 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
       presentSheet(sheet, items, rid)
       return true
     }
+    // Older than iOS 17.4 there's no opening a button's menu from code; the edit menu stands in.
+    if #available(iOS 17.4, *), let r = m["rect"] as? [NSNumber], r.count == 4, let view = App.shared.rune, !items.isEmpty {
+      presentAnchored(CGRect(x: r[0].doubleValue, y: r[1].doubleValue, width: r[2].doubleValue, height: r[3].doubleValue), in: view, items, rid)
+      return true
+    }
     guard let view = App.shared.rune, !items.isEmpty else {
       Pickers.reply(rid, nil)
       return true
@@ -35,8 +40,9 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
       interaction = i
       host = view
     }
-    let x = (m["x"] as? NSNumber)?.doubleValue ?? Double(view.bounds.midX)
-    let y = (m["y"] as? NSNumber)?.doubleValue ?? Double(view.bounds.midY)
+    let r = (m["rect"] as? [NSNumber])?.map(\.doubleValue)
+    let x = (m["x"] as? NSNumber)?.doubleValue ?? r.map { $0[0] + $0[2] / 2 } ?? Double(view.bounds.midX)
+    let y = (m["y"] as? NSNumber)?.doubleValue ?? r.map { $0[1] + $0[3] } ?? Double(view.bounds.midY)
     Haptics.play("medium")
     interaction?.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: x, y: y)))
     return true
@@ -73,12 +79,42 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
     top.present(alert, animated: true)
   }
 
+  /// `rect` on a `menu.popup`: the menu a button opens, as packages/mobile's `NativeMenu` (SwiftUI's
+  /// `Menu`) does: it grows out of the button in Liquid Glass and sits beside it. An invisible
+  /// UIButton over the drawn button carries the menu; `performPrimaryAction` opens it as a tap would.
+  @available(iOS 17.4, *)
+  private func presentAnchored(_ rect: CGRect, in view: UIView, _ items: [[String: Any]], _ rid: UInt64?) {
+    pending = rid
+    picks = []
+    let built = UIMenu(children: build(items))
+    menu = built
+    anchor?.removeFromSuperview()
+    let button = MenuAnchor(frame: rect)
+    button.isAccessibilityElement = false
+    button.menu = built
+    button.showsMenuAsPrimaryAction = true
+    button.onEnd = { [weak self, weak button] in
+      button?.removeFromSuperview()
+      guard let self else { return }
+      if self.anchor === button { self.anchor = nil }
+      // A pick answered in its action, before the menu finished closing; a later menu answered
+      // this one when it opened. Otherwise it closed unpicked.
+      if self.pending == rid, rid != nil { self.answer(nil) }
+    }
+    view.addSubview(button)
+    anchor = button
+    Haptics.play("light")
+    button.performPrimaryAction()
+  }
+  private var anchor: MenuAnchor?
+
   /// The dev driver's `menu?pick=N`: picks the open menu's Nth item (in reading order), as a tap would.
   func debugPick(_ n: Int) {
     func leaves(_ e: [UIMenuElement]) -> [UIAction] { e.flatMap { ($0 as? UIMenu).map { leaves($0.children) } ?? [($0 as? UIAction)].compactMap { $0 } } }
     guard let menu, n >= 0, n < leaves(menu.children).count else { return }
     let ids = picks
     interaction?.dismissMenu()
+    if let a = anchor { a.contextMenuInteraction?.dismissMenu(); a.removeFromSuperview(); anchor = nil }
     answer(n < ids.count ? ids[n] : nil)
   }
   private var picks: [String?] = []
@@ -107,7 +143,11 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
       }
       let id = it["id"] as? String
       picks.append(id)
-      let action = UIAction(title: label) { [weak self] _ in self?.answer(id) }
+      // packages/mobile's NativeMenu marks the chosen item with a checkmark image (`selected`); an
+      // item may carry its own SF Symbol (`icon`).
+      let symbol = (it["selected"] as? Bool) == true ? "checkmark" : it["icon"] as? String
+      let image = symbol.flatMap { UIImage(systemName: $0) }
+      let action = UIAction(title: label, image: image, attributes: (it["destructive"] as? Bool) == true ? .destructive : []) { [weak self] _ in self?.answer(id) }
       if (it["enabled"] as? Bool) == false { action.attributes.insert(.disabled) }
       if (it["checked"] as? Bool) == true { action.state = .on }
       groups[groups.count - 1].append(action)
@@ -126,6 +166,19 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
     animator.addCompletion { [weak self] in
       guard let self, self.pending != nil else { return }
       self.answer(nil)
+    }
+  }
+}
+
+/// The invisible button a `rect` menu opens from: says when its menu has closed, picked or not.
+final class MenuAnchor: UIButton {
+  var onEnd: (() -> Void)?
+  override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+    super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+    if let animator {
+      animator.addCompletion { [weak self] in self?.onEnd?() }
+    } else {
+      onEnd?()
     }
   }
 }

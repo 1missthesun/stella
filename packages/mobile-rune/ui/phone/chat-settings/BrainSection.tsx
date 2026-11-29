@@ -77,7 +77,7 @@ export function BrainSection({ settings, active, onOpenProviders, onOpenBrain }:
         title={title}
         label={`Model provider: ${title}`}
         disabled={!ready}
-        onPress={() => void openMenu(choices, t("mobile.common.cancel"))}
+        onPress={() => void openMenu("phone-chat-settings-model", choices, t("mobile.common.cancel"))}
       />
       <col ml={42} mt={2} role="radiogroup">
         {loadingModels ? (

@@ -1551,6 +1551,13 @@ const moveThread = async (ctx: OwnerContext, args: MoveInput): Promise<HandoffRe
   }
   const raced = replayAttempt(ctx.db, args.handoffId, fingerprint, args.ownerGeneration);
   if (raced) return { ...raced, where: target.where };
+  const current = readThread(ctx.db, thread.thread_id);
+  if (!current || current.attempt_generation !== thread.attempt_generation || current.status !== thread.status) {
+    throw threadChanged(thread.thread_id);
+  }
+  if (stopPending(ctx.db, thread.thread_id, "")) {
+    throw new RpcError("CONFLICT", "This agent is being stopped, so it doesn't move.", { reason: "thread_not_running" });
+  }
   setAgentLogHolder(ctx.db, {
     threadId: thread.thread_id,
     conversationId: thread.conversation_id,
@@ -2177,6 +2184,13 @@ const switchAgentModel = async (
       { reason: "model_switch_hosted" },
     );
   }
+  const current = readThread(ctx.db, thread.thread_id);
+  if (!current || current.attempt_generation !== thread.attempt_generation || current.status !== thread.status) {
+    throw threadChanged(thread.thread_id);
+  }
+  if (stopPending(ctx.db, thread.thread_id, args.commandId)) {
+    throw new RpcError("CONFLICT", `${thread.thread_id} is being stopped. Nothing was sent.`, { reason: "thread_stopping" });
+  }
   const running = ACTIVE_STATUSES.has(thread.status)
     ? ctx.db.one<TurnRow>(
         `SELECT * FROM agent_turns WHERE thread_id = ? AND attempt_generation = ?
@@ -2366,6 +2380,7 @@ type ControlInput = {
   detail?: Record<string, unknown>;
   next?: NextAttempt;
   refuseOffline?: true;
+  stopFollows?: number;
 };
 
 type CommandHold = "unreachable" | "timeout" | "between_runs" | "stopped";
@@ -2601,9 +2616,25 @@ const supersedeHeldStops = (ctx: OwnerContext, threadId: string, commandId: stri
 };
 
 const STOP_HELD = HELD_WHILE_STOPPED;
+const MAX_STOP_FOLLOWS = 3;
 
 const stoppedByStop = (thread: Pick<ThreadRow, "status" | "error_message">): boolean =>
   agentStanding(recordedAgentFacts({ status: thread.status, errorMessage: thread.error_message })).state === "stopped";
+
+const stopPending = (db: OwnerDbReader, threadId: string, except: string): boolean =>
+  db.one<{ found: number }>(
+    "SELECT 1 AS found FROM agent_commands WHERE thread_id = ? AND kind = 'stop' AND state = 'pending' AND command_id <> ? LIMIT 1",
+    threadId,
+    except,
+  ) !== null;
+
+// An input decided on a snapshot taken before its awaits: a stop that started or finished meanwhile is newer than it.
+const stopOvertook = (ctx: OwnerContext, input: ControlInput): boolean => {
+  if (readCommand(ctx.db, input.commandId)?.outcome === STOP_HELD) return true;
+  if (stopPending(ctx.db, input.thread.thread_id, input.commandId)) return true;
+  const current = readThread(ctx.db, input.thread.thread_id);
+  return current !== null && stoppedByStop(current) && !stoppedByStop(input.thread);
+};
 
 const inputSender = (input: ControlInput): AgentInputSender => {
   if (input.source === "owner:report-outbox" || input.source.startsWith("schedule:")) return "other";
@@ -2784,7 +2815,8 @@ const routeInput = async (
         return { hold: "between_runs" };
       }
       const destination = await assertDeviceDestination(ctx, executor.deviceId);
-      nextAttempt(ctx, input);
+      const held = nextAttempt(ctx, input);
+      if (held) return held;
       return destination.waiting ? { outcome: "resumed", waitingForDevice: true } : { outcome: "resumed" };
     }
     case "cloud": {
@@ -2811,13 +2843,15 @@ const routeInput = async (
         );
         if (queued) return { hold: "between_runs" };
       }
-      nextAttempt(ctx, input);
+      const held = nextAttempt(ctx, input);
+      if (held) return held;
       return { outcome: "resumed" };
     }
   }
 };
 
-const nextAttempt = (ctx: OwnerContext, input: ControlInput): void => {
+const nextAttempt = (ctx: OwnerContext, input: ControlInput): { hold: "stopped" } | null => {
+  if (stopOvertook(ctx, input)) return { hold: "stopped" };
   const current = readThread(ctx.db, input.thread.thread_id);
   if (!current || current.attempt_generation !== input.thread.attempt_generation) {
     throw threadChanged(input.thread.thread_id);
@@ -2834,6 +2868,7 @@ const nextAttempt = (ctx: OwnerContext, input: ControlInput): void => {
        result_json = NULL, error_message = NULL, updated_at = ?
      WHERE thread_id = ?`,
   });
+  return null;
 };
 
 const tellComputerOfStop = async (
@@ -2876,9 +2911,19 @@ const routeStop = async (
     };
   }
   switch (executor.kind) {
-    case "cloud":
-      await stopCloudAttempt(ctx, thread, input.ownerGeneration, input.commandId, input.source);
+    case "cloud": {
+      const follows = input.stopFollows ?? 0;
+      const cancelRequestId = follows === 0 ? input.commandId : `${input.commandId}:g${thread.attempt_generation}`.slice(0, 128);
+      const stopped = await stopCloudAttempt(ctx, thread, input.ownerGeneration, cancelRequestId, input.source);
+      // An attempt that began while the cancel was in flight is the one running now: the stop goes on to it.
+      const after = readThread(ctx.db, thread.thread_id);
+      if (after && after.attempt_generation !== thread.attempt_generation && ACTIVE_STATUSES.has(after.status) && follows < MAX_STOP_FOLLOWS) {
+        const next = threadExecutor(after);
+        return await routeStop(ctx, { ...input, thread: after, stopFollows: follows + 1 }, next, executorDevice(ctx, next));
+      }
+      if (stopped === "changed") throw threadChanged(thread.thread_id);
       return { outcome: "stopped" };
+    }
     case "harness": {
       const { outcome } = await ctx.host.controlHarnessAgent({
         conversationId: thread.conversation_id,
@@ -3255,7 +3300,7 @@ const stopCloudAttempt = async (
   ownerGeneration: string,
   cancelRequestId: string,
   source: string,
-): Promise<void> => {
+): Promise<"stopped" | "changed"> => {
   const turn = runningTurn(ctx.db, thread);
   if (!turn) {
     await settleCloudAttempt(ctx, thread, {
@@ -3264,7 +3309,7 @@ const stopCloudAttempt = async (
       source,
       detail: { cancelRequestId, stopped: true, executorGone: true },
     });
-    return;
+    return "stopped";
   }
   const outcome = await ctx.host.cancelAgentTurn({
     threadId: thread.thread_id,
@@ -3274,7 +3319,7 @@ const stopCloudAttempt = async (
     ownerGeneration,
     cancelRequestId,
   });
-  if (outcome === "changed") throw threadChanged(thread.thread_id);
+  if (outcome === "changed") return "changed";
   const now = Date.now();
   recordAgentChange(
     ctx.db,
@@ -3304,6 +3349,7 @@ const stopCloudAttempt = async (
     },
   );
   ctx.jobs.cancel(`dispatch:${turn.turn_id}`);
+  return "stopped";
 };
 
 const settleCloudAttempt = async (

@@ -26,13 +26,14 @@ import { DropdownMenu, Icon, Icons, ManualCopyField, MenuItem, MenuSeparator, Re
 import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
 import { SHELL_TOPBAR_HEIGHT } from "../metrics";
-import { onPhone, usePhoneSafeTop } from "../phone";
+import { onPhone } from "../phone";
 import { TopInsetContext } from "../top-inset";
 import { useWindowKeys } from "../window-keys";
 import { addContextMenu } from "../../replace/platform/context-menu/context-menu";
 import { SidebarSectionBody } from "../sidebar-sections/SidebarSectionBody";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { ViewerStrip } from "./ViewerStrip";
+import { PhoneFullscreenViewer } from "./PhoneFullscreenViewer";
 import { stepViewer } from "./sibling-nav";
 import { startViewerDrag, viewerTear, type HeldViewer } from "./viewer-drag";
 
@@ -683,99 +684,6 @@ function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: 
   );
 }
 
-// The phone's viewer is a top sheet (packages/mobile TopSheet): it slides down from the top of the
-// screen over the top bar to 80% of the screen's height, over a 40% black scrim. Its top edge sits a
-// corner's radius above the screen, so only the bottom corners show round. A tap on the scrim
-// or a swipe up on its header closes it; a downward pull gives a little.
-const SHEET_HEIGHT = 0.8;
-const SHEET_RADIUS = 26;
-const SHEET_SCRIM = 0.4;
-// Over the phone's tab pages (40), bars (41), view screen (42), drawer veil (60) and chevron (64).
-const SHEET_RAISE = 70;
-const SHEET_OPEN = { dur: 0.3, bounce: 0 };
-const SHEET_CLOSE = { dur: 0.22, bounce: 0 };
-const SHEET_DISMISS = 56;
-const SHEET_SHADOW_CLEARANCE = 40;
-
-const NOTHING = () => {};
-
-function PhoneSheetViewer({ item, bodies }: { item: DisplayTab | null; bodies: PlacedBody[] }) {
-  const t = useTokens();
-  const l = stageLook(t);
-  const geo = useGeometry();
-  const safeTop = usePhoneSafeTop();
-  const open = Boolean(item);
-  // The sheet keeps showing what it closed on while it slides away.
-  const last = useRef<DisplayTab | null>(item);
-  if (item) last.current = item;
-  const gone = useDelayedHidden(open, 260);
-  const shown = item ?? (gone ? null : last.current);
-  const [pull, setPull] = useState<number | null>(null);
-  const height = Math.round(geo.viewportHeight * SHEET_HEIGHT);
-  const away = -(height + SHEET_RADIUS + SHEET_SHADOW_CLEARANCE);
-  const placed = shown && !item ? bodies.map((body) => (body.item.id === shown.id ? { ...body, active: true } : body)) : bodies;
-
-  const onPull = (d: DragEvent) => {
-    if (d.phase === "start") {
-      setPull(0);
-      return;
-    }
-    if (d.phase === "end" || d.phase === "cancel") {
-      setPull(null);
-      if (d.dy < -SHEET_DISMISS) fileViewer.close();
-      return;
-    }
-    setPull(d.dy < 0 ? d.dy : d.dy * 0.15);
-  };
-
-  return (
-    <>
-      <box
-        id="file-viewer-scrim"
-        fixed
-        inset={0}
-        fill="#000000"
-        opacity={open ? SHEET_SCRIM : 0}
-        motion={open ? SHEET_OPEN : SHEET_CLOSE}
-        raise={SHEET_RAISE}
-        hidden={gone}
-        inert={!open}
-        role="button"
-        label="Close"
-        onPress={() => fileViewer.close()}
-      />
-      <col
-        id="file-viewer-docked"
-        role="dialog"
-        label={shown?.title}
-        fixed
-        absolute={{ left: 0, right: 0, top: -SHEET_RADIUS }}
-        h={height + SHEET_RADIUS}
-        pt={SHEET_RADIUS + safeTop}
-        y={open ? (pull ?? 0) : away}
-        enter={{ y: away }}
-        motion={pull !== null ? undefined : open ? SHEET_OPEN : SHEET_CLOSE}
-        instant={pull !== null}
-        raise={SHEET_RAISE + 1}
-        fill={t.c.background}
-        border={l.edge}
-        radius={SHEET_RADIUS}
-        clip={SHEET_RADIUS}
-        shadows={[{ y: 10, blur: 24, color: "rgba(0,0,0,0.18)" }]}
-        hidden={gone}
-        inert={!open}
-        // The sheet takes the presses on its own blank space: only the scrim around it closes it
-        // (a press goes to the topmost element that handles one, which was the scrim beneath).
-        onPress={NOTHING}
-        onContextMenu={shown ? (at) => itemMenu(shown.id, at) : undefined}
-      >
-        {shown ? <ViewerHeader item={shown} placement="float" width={geo.viewportWidth} onDrag={onPull} onDetach={null} onClose={() => fileViewer.close()} /> : null}
-        <ViewerMain item={shown} bodies={placed} surface={DOCKED} wide={false} idBase="file-viewer-docked" />
-      </col>
-    </>
-  );
-}
-
 function DetachedViewerFrame({ name, item, bodies }: { name: string; item: DisplayTab; bodies: PlacedBody[] }) {
   const t = useTokens();
   const windows = useHostWindows();
@@ -925,7 +833,7 @@ function Viewers({ hiddenForExclusiveTab }: { hiddenForExclusiveTab: boolean }) 
 
   return (
     <>
-        {hasDocked ? onPhone() ? <PhoneSheetViewer item={item} bodies={bodies} /> : <DockedViewer item={item} carried={carried} bodies={bodies} hiddenForExclusiveTab={hiddenForExclusiveTab} /> : null}
+        {hasDocked ? onPhone() ? <PhoneFullscreenViewer item={item} bodies={bodies} onContextMenu={(id, at) => itemMenu(id, at)} /> : <DockedViewer item={item} carried={carried} bodies={bodies} hiddenForExclusiveTab={hiddenForExclusiveTab} /> : null}
         {detached.map(({ name, fileId: id }) => {
           const shown = itemOf(id);
           return shown && detachedWindows.has(name) ? (

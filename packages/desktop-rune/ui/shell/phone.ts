@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 /** Whether this UI runs as the phone app (packages/mobile-rune sets `stella.phone` before the UI loads). */
 export const onPhone = (): boolean => Boolean((globalThis as { stella?: { phone?: unknown } }).stella?.phone);
@@ -20,8 +20,8 @@ export const subscribeChatCovered = (listener: () => void) => {
 };
 export const isChatCovered = () => chatCovered;
 
-// The phone's status bar height (its safe area's top), which the phone's chrome publishes for
-// shared UI that reaches the top of the screen (the file viewer's top sheet).
+// The phone's status bar and home-indicator safe insets, published by PhoneChrome for shared UI
+// that spans the full screen (the full-bleed file viewer).
 let safeTop = 0;
 const safeTopListeners = new Set<() => void>();
 export function setPhoneSafeTop(next: number) {
@@ -37,6 +37,61 @@ const subscribeSafeTop = (listener: () => void) => {
 };
 const readSafeTop = () => safeTop;
 export const usePhoneSafeTop = () => useSyncExternalStore(subscribeSafeTop, readSafeTop, readSafeTop);
+
+let safeBottom = 0;
+const safeBottomListeners = new Set<() => void>();
+export function setPhoneSafeBottom(next: number) {
+  if (Math.abs(safeBottom - next) < 0.5) return;
+  safeBottom = next;
+  for (const listener of safeBottomListeners) listener();
+}
+const subscribeSafeBottom = (listener: () => void) => {
+  safeBottomListeners.add(listener);
+  return () => {
+    safeBottomListeners.delete(listener);
+  };
+};
+const readSafeBottom = () => safeBottom;
+export const usePhoneSafeBottom = () => useSyncExternalStore(subscribeSafeBottom, readSafeBottom, readSafeBottom);
+
+/** Shared bottom-bar geometry so Chat, PhoneChrome, the full-bleed viewer and ViewScreen lock to the exact same Y. */
+export const PHONE_BOTTOM_BAR_ROW = 50;
+export const phoneBottomBarPad = (safeBottom: number) => Math.max(safeBottom - 6, 4);
+export const phoneBottomBarBase = (safeBottom: number) => PHONE_BOTTOM_BAR_ROW + phoneBottomBarPad(safeBottom);
+
+/** Floating chrome scroll insets & media framing provided by the phone's full-bleed viewer (0 on desktop). */
+export type ViewerInsets = {
+  top: number;
+  bottom: number;
+  safeTop: number;
+  /** Bottom clearance to the top of the resting 3-piece viewer row (for images/videos framed above chrome). */
+  mediaBottom: number;
+  /** Whether immersive tap-to-hide is currently hiding bottom chrome on images/videos. */
+  chromeHidden: boolean;
+  /** Toggles immersive chrome visibility when tapping an image or video. */
+  onToggleChrome?: () => void;
+};
+const ZERO_VIEWER_INSETS: ViewerInsets = { top: 0, bottom: 0, safeTop: 0, mediaBottom: 0, chromeHidden: false };
+export const ViewerInsetsContext = createContext<ViewerInsets>(ZERO_VIEWER_INSETS);
+export const useViewerInsets = () => useContext(ViewerInsetsContext);
+
+// Immersive media viewing (image/video tapped on the phone): hides the persistent bottom tab bar
+// in sync with the viewer's own bottom stack so the media owns the full screen.
+let viewerChromeHidden = false;
+const chromeHiddenListeners = new Set<() => void>();
+export function setPhoneViewerChromeHidden(next: boolean) {
+  if (viewerChromeHidden === next) return;
+  viewerChromeHidden = next;
+  for (const listener of chromeHiddenListeners) listener();
+}
+const subscribeChromeHidden = (listener: () => void) => {
+  chromeHiddenListeners.add(listener);
+  return () => {
+    chromeHiddenListeners.delete(listener);
+  };
+};
+const readChromeHidden = () => viewerChromeHidden;
+export const usePhoneViewerChromeHidden = () => useSyncExternalStore(subscribeChromeHidden, readChromeHidden, readChromeHidden);
 
 // The phone's Files tab keeps Drive pictures it has shown in its caches: a picture's file there, by Drive path,
 // lets the file viewer's strip show it without downloading it again.

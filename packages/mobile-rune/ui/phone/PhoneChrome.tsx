@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { setChatCovered, setPhoneSafeTop } from "../../../desktop-rune/ui/shell/phone";
+import { PHONE_BOTTOM_BAR_ROW, phoneBottomBarBase, phoneBottomBarPad, setChatCovered, setPhoneSafeBottom, setPhoneSafeTop, usePhoneViewerChromeHidden } from "../../../desktop-rune/ui/shell/phone";
+import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useT } from "@/shared/i18n";
 import { Icon, RetainedSurface } from "../../../desktop-rune/ui/kit";
 import { alpha, useTokens } from "../../../desktop-rune/ui/theme";
@@ -8,7 +9,7 @@ import { elementPortal } from "../../../desktop-rune/host/reconciler";
 import { usePhoneInsets, type PhoneInsets } from "./insets";
 import { PHONE_TABS, phoneNav, usePhoneNav, type PhoneDrawer, type PhoneTab } from "./nav";
 import { glyph, tabIcon } from "./icons";
-import { PhoneViewScreen } from "./ViewScreen";
+import { PhoneViewScreen, phoneViewScreen } from "./ViewScreen";
 import { GlassCircle, BRAND_TOP, BRAND_ROW, TEXT, useRn } from "./rn";
 import { StatusPill } from "./StatusPill";
 import { DRAWER_RADIUS, DRAWER_SCALE, drawerTravel, held, PAGE_RADIUS, pageBlurTracks, pageTracks, PANEL_DIM, panelBlurTracks, revealTracks, sideOf, signOf, setStageBackground, blurMaterial, stageFollow, useDrawerHost, useStage, useWindowSize, veilTrack, type Stage, type StageTracks } from "./stage";
@@ -31,20 +32,22 @@ export { PHONE_TOPBAR_H } from "../../../desktop-rune/ui/shell/metrics";
 import { PHONE_TOPBAR_H } from "../../../desktop-rune/ui/shell/metrics";
 const BUTTON = 44;
 const EDGE = 10;
-const BAR_ROW = 50;
+const BAR_ROW = PHONE_BOTTOM_BAR_ROW;
 const BAR_MAX_W = 480;
 const BAR_FADE = 10;
 const PILL_W = 62;
 const PILL_H = 38;
 const SHEET_RAISE = 40;
+/** Above tab pages (40), top bar (41), view screen (42/43) and full-bleed file viewer (44/45/46), below dialogs (50) and drawer veil (60). */
+const BOTTOM_BAR_RAISE = 48;
 const TAPER_TAIL = 24;
 /** The floating chevron that a drawer's button becomes: over the page's veil (PhoneRoot) and its chrome. */
 const CHEVRON_RAISE = 64;
 
 /** The bar's padding under its row, over the home indicator (the RN app's `bottomBarPadding`). */
-export const barPad = (safeBottom: number) => Math.max(safeBottom - 6, 4);
+export const barPad = phoneBottomBarPad;
 /** What a page keeps free at its bottom for the bar. */
-export const barBase = (i: PhoneInsets) => BAR_ROW + barPad(i.bottom);
+export const barBase = (i: PhoneInsets) => phoneBottomBarBase(i.bottom);
 /** useTabBottomInset: a tab page's free space at its bottom (the bar and 10 pt over it). */
 export const tabBottomInset = (i: PhoneInsets) => barBase(i) + 10;
 
@@ -114,6 +117,7 @@ function TopTaper({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
 function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st: Stage }) {
   const t = useTokens();
   const tr = useT();
+  const chromeHidden = usePhoneViewerChromeHidden();
   const pad = barPad(insets.bottom);
   const bg = t.c.background;
   const pill = alpha(t.c.textStrong, t.dark ? 0.12 : 0.07);
@@ -121,14 +125,34 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
   // The React Native app's bar: flush with the bottom edge over the app's own background,
   // which fades in over its top 10 points; no glass.
   return (
-    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} pb={pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={SHEET_RAISE + 1} keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0}>
-      <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }} />
+    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} pb={pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} opacity={chromeHidden ? 0 : 1} motion={{ dur: 0.22, bounce: 0 }} keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0 || chromeHidden} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }}>
       <row id="phone-bottom-bar" role="tablist" w="full" maxW={BAR_MAX_W} selfAlign="center" h={BAR_ROW} px={34} align="center" justify="center">
         {PHONE_TABS.map((id) => {
           const on = id === tab;
           return (
             <box key={id} grow={1} h="full" center>
-              <box id={`phone-tab-${id}`} role="tab" selected={on} label={labels[id]} focusable w={PILL_W} h={PILL_H} center onPress={() => (on ? topBarOverride.reset(id) : phoneNav.selectTab(id))} pressFill={alpha(t.c.foreground, t.dark ? 0.08 : 0.05)}>
+              <box
+                id={`phone-tab-${id}`}
+                role="tab"
+                selected={on}
+                label={labels[id]}
+                focusable
+                w={PILL_W}
+                h={PILL_H}
+                center
+                onPress={() => {
+                  const viewerOpen = Boolean(fileViewer.getSnapshot().fileId) || phoneViewScreen.isOpen();
+                  if (viewerOpen) {
+                    fileViewer.close();
+                    phoneViewScreen.close();
+                    if (!on) phoneNav.selectTab(id);
+                    return;
+                  }
+                  if (on) topBarOverride.reset(id);
+                  else phoneNav.selectTab(id);
+                }}
+                pressFill={alpha(t.c.foreground, t.dark ? 0.08 : 0.05)}
+              >
                 {on ? <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={PILL_H / 2} fill={pill} /> : null}
                 <Icon icon={tabIcon(id, on)} size={21} color={on ? t.c.textStrong : alpha(t.c.textWeak, t.dark ? 0.9 : 0.85)} />
               </box>
@@ -371,6 +395,7 @@ export const ShellTopBarFull = memo(function PhoneChrome(_props: { onSignIn?: ()
   // A tab page is opaque over the chat: the chat isn't drawn under it.
   useLayoutEffect(() => setChatCovered(tab !== "chat"), [tab]);
   useLayoutEffect(() => setPhoneSafeTop(insets.top), [insets.top]);
+  useLayoutEffect(() => setPhoneSafeBottom(insets.bottom), [insets.bottom]);
   // The chat-settings drawer belongs to the chat; leaving it closes the drawer (RN's MainLayout).
   useEffect(() => {
     if (tab !== "chat" && phoneNav.get().drawer === "chat-settings") phoneNav.closeDrawer();

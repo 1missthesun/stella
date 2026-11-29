@@ -9,6 +9,7 @@ import { SHARE_MAX_HTML_BYTES } from "@stella/contracts/backend/shares";
 import { DisplayFileSourceContext, type DisplayFileSource } from "@/shared/hooks/display-file-source";
 import { Icon, Icons, Popover, withStroke, type IconData } from "../../../kit";
 import { derive, fontSize, look, mixOklch, radius, useTokens, type Tokens } from "../../../theme";
+import { onPhone } from "../../phone";
 
 const decoder = new TextDecoder("utf-8");
 
@@ -421,7 +422,8 @@ export const CanvasShareBar = ({ item }: { item: CanvasHtmlItem }) => {
   const [shareOpen, setShareOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
 
-  if (!share) return null;
+  // On phone, Share lives in the viewer's floating Liquid Glass bottom action row instead of colliding with page headlines.
+  if (!share || onPhone()) return null;
   const isPublic = link ? isPublicLink(link) : false;
   const key = item.id.replace(/[^\w-]/gu, "_");
 

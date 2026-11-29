@@ -50,6 +50,12 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     var url: String?
     var html: String?
     var preload: String?
+    var scrollInsetTop: CGFloat = 0
+    var scrollInsetBottom: CGFloat = 0
+    var safeTop: CGFloat = 0
+    var featherBg: UIColor?
+    var feather: CAGradientLayer?
+    var appliedInitialOffset = false
     /// Rects Rune paints over the page, in the view's points, with their corner radii
     /// (top-left, top-right, bottom-right, bottom-left).
     var cuts: [(CGRect, [CGFloat])] = []
@@ -71,7 +77,10 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
         // Exactly where this frame drew the box, so the page rides the sheet's spring with it.
         let resized = page.view.frame.size != frame.size
         UIView.performWithoutAnimation { page.view.frame = frame }
-        if resized { mask(page) }
+        if resized {
+          mask(page)
+          updateFeather(page)
+        }
       }
       page.view.isHidden = false
     case "webCuts":
@@ -197,8 +206,52 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     view.scrollView.contentInsetAdjustmentBehavior = .never
     let page = Page(view: view)
     pages[n] = page
-    container?.addSubview(view)
+    // Place web views behind native text fields so a floating composer over the page keeps its
+    // caret, text and touches on top.
+    container?.insertSubview(view, at: 0)
     return page
+  }
+
+  private func updateFeather(_ page: Page) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    guard page.safeTop > 0 else {
+      page.feather?.removeFromSuperlayer()
+      page.feather = nil
+      return
+    }
+    let layer = page.feather ?? {
+      let g = CAGradientLayer()
+      g.locations = [0, 0.55, 1]
+      g.startPoint = CGPoint(x: 0.5, y: 0)
+      g.endPoint = CGPoint(x: 0.5, y: 1)
+      g.zPosition = 999
+      page.view.layer.addSublayer(g)
+      page.feather = g
+      return g
+    }()
+    let dark = page.view.traitCollection.userInterfaceStyle == .dark
+    let base = page.featherBg ?? (dark ? UIColor(red: 0.06, green: 0.063, blue: 0.075, alpha: 1) : UIColor.white)
+    layer.frame = CGRect(x: 0, y: 0, width: page.view.bounds.width, height: page.safeTop + 12)
+    layer.colors = [base.cgColor, base.withAlphaComponent(0.75).cgColor, base.withAlphaComponent(0).cgColor]
+  }
+
+  private func applyInsets(_ page: Page, top: CGFloat, bottom: CGFloat, safeTop: CGFloat, bg: UIColor?) {
+    let changed = abs(page.scrollInsetTop - top) > 0.5 || abs(page.scrollInsetBottom - bottom) > 0.5
+    page.scrollInsetTop = top
+    page.scrollInsetBottom = bottom
+    if safeTop > 0 { page.safeTop = safeTop }
+    if let bg { page.featherBg = bg }
+    let sv = page.view.scrollView
+    let atTop = !page.appliedInitialOffset || sv.contentOffset.y <= -sv.contentInset.top + 2
+    sv.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+    sv.verticalScrollIndicatorInsets = sv.contentInset
+    if (changed || !page.appliedInitialOffset) && atTop && top > 0 {
+      sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: -top), animated: false)
+      page.appliedInitialOffset = true
+    }
+    updateFeather(page)
   }
 
   /// What the page posted through `window.__stellaBridge`.
@@ -206,6 +259,20 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     guard let view = message.webView as? PageView, let body = message.body as? String,
           let data = body.data(using: .utf8),
           var v = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+    if let payload = v["data"] as? [String: Any], let kind = payload["type"] as? String, let page = pages[view.n] {
+      if kind == "stella:web-insets" {
+        let top = CGFloat((payload["top"] as? NSNumber)?.doubleValue ?? 0)
+        let bottom = CGFloat((payload["bottom"] as? NSNumber)?.doubleValue ?? 0)
+        let safeTop = CGFloat((payload["safeTop"] as? NSNumber)?.doubleValue ?? 0)
+        applyInsets(page, top: top, bottom: bottom, safeTop: safeTop, bg: color(payload["bg"]))
+        return
+      }
+      if kind == "stella:web-insets-bg" {
+        page.featherBg = color(payload["bg"])
+        updateFeather(page)
+        return
+      }
+    }
     v["e"] = "message"
     event(view.n, v)
   }
@@ -217,6 +284,9 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard let view = webView as? PageView else { return }
+    if let page = pages[view.n], page.scrollInsetTop > 0 || page.scrollInsetBottom > 0 {
+      applyInsets(page, top: page.scrollInsetTop, bottom: page.scrollInsetBottom, safeTop: page.safeTop, bg: page.featherBg)
+    }
     if let title = webView.title, !title.isEmpty { event(view.n, ["e": "title", "title": title]) }
     event(view.n, ["e": "load", "phase": "finished", "url": webView.url?.absoluteString ?? "about:blank"])
   }
@@ -267,7 +337,8 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
   private var shown: WKWebView? { pages.values.map(\.view).first { !$0.isHidden && $0.window != nil } }
 
   func debugScroll(to y: CGFloat) {
-    shown?.scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: true)
+    guard let sv = shown?.scrollView else { return }
+    sv.setContentOffset(CGPoint(x: 0, y: y - sv.contentInset.top), animated: true)
   }
 
   func debugEval(_ js: String) {

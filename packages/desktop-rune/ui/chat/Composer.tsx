@@ -84,11 +84,15 @@ type ComposerProps = {
   replyPeek?: AssistantReplyPeekProps | null;
   catchUp?: boolean;
   suggestionsActive?: boolean;
-  /** `.chat-sidebar-composer` / `.chat-sidebar-form` (chat-sidebar.css); `sidebar-wide` is `.chat-panel-tab--wide`. */
+  /** `.chat-sidebar-composer` / `.chat-sidebar-form` (chat-sidebar.css); `sidebar-wide` is `.chat-panel-tab--wide`; `viewer` floats inside the phone full-bleed viewer. */
   variant?: ComposerVariant;
+  /** Optional placeholder override (e.g. inside the phone file viewer). */
+  placeholderOverride?: string;
+  /** Hides the native text input overlay while its host bar fades out (e.g. phone immersive media mode). */
+  inputHidden?: boolean;
 };
 
-export type ComposerVariant = "full" | "sidebar" | "sidebar-wide";
+export type ComposerVariant = "full" | "sidebar" | "sidebar-wide" | "viewer";
 
 /** `.composer-shell`'s look: panel surface, primary-tinted border while focused, a glow ring on file drag. */
 export const composerShellLook = (t: ReturnType<typeof useTokens>) =>
@@ -151,9 +155,12 @@ function ComposerImpl({
   catchUp = false,
   suggestionsActive: suggestionsRequested = true,
   variant = "full",
+  placeholderOverride,
+  inputHidden = false,
 }: ComposerProps) {
-  const sidebar = variant !== "full";
-  const suggestionsActive = suggestionsRequested && !sidebar;
+  const viewer = variant === "viewer";
+  const sidebar = variant === "sidebar" || variant === "sidebar-wide";
+  const suggestionsActive = suggestionsRequested && !sidebar && !viewer;
   const t = useT();
   const tokens = useTokens();
   const glassBackdrop = useGlassBackdrop();
@@ -193,7 +200,9 @@ function ComposerImpl({
 
   const composerState = deriveComposerState({ message, chatContext, selectedText, conversationId, requireConversationId: !sidebar });
   // The phone says what packages/mobile's chat does ("Message Stella") where the desktop says "Do anything".
-  const placeholder = t(onPhone() && composerState.placeholderKey === "app.chat.composer.placeholder.default" ? "mobile.chat.composerPlaceholder" : composerState.placeholderKey);
+  const placeholder =
+    placeholderOverride ??
+    t(onPhone() && composerState.placeholderKey === "app.chat.composer.placeholder.default" ? "mobile.chat.composerPlaceholder" : composerState.placeholderKey);
   const dictationInFlight = dictation.isRecording || dictation.isTranscribing;
   const canSubmitWithDictation = canSubmit || dictationInFlight;
   useDictationPaste({ active: dictationInFlight, setMessage, setChatContext });
@@ -262,10 +271,12 @@ function ComposerImpl({
   const look = composerShellLook(tokens);
   const mentionMarks = useMentionMarks(message, tokens);
   const narrow = composerW > 0 && composerW < COMPOSER_NARROW_W;
-  const shellMaxW = variant === "sidebar" || (variant === "full" && narrow) ? undefined : composerShellMaxW(composerW);
-  const column = sidebar
-    ? { gap: 6, pt: 4, pb: 8, px: variant === "sidebar-wide" ? COMPOSER_PAD_X : window.innerWidth <= COMPOSER_NARROW_W ? 6 : 12 }
-    : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: narrow ? 8 : COMPOSER_PAD_X };
+  const shellMaxW = viewer || variant === "sidebar" || (variant === "full" && narrow) ? undefined : composerShellMaxW(composerW);
+  const column = viewer
+    ? { gap: 6, pt: 0, pb: 0, px: 8 }
+    : sidebar
+      ? { gap: 6, pt: 4, pb: 8, px: variant === "sidebar-wide" ? COMPOSER_PAD_X : window.innerWidth <= COMPOSER_NARROW_W ? 6 : 12 }
+      : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: narrow ? 8 : COMPOSER_PAD_X };
   // packages/mobile's pill is 56 pt tall (formPill: minHeight 56, 11 pt above and below its 32 pt controls).
   const phone = onPhone();
   const pillH = phone ? PHONE_PILL_H : MIN_COMPOSER_SHELL_HEIGHT;
@@ -275,40 +286,42 @@ function ComposerImpl({
   const field = (
     <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onLayout={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
       {pill.measure}
-      <ComposerTextarea
-        id={inputId}
-        value={message}
-        placeholder={placeholder}
-        disabled={!conversationId && !platformCapabilities.website}
-        text={phone ? (isExpanded ? { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.expandedLine, tracking: PHONE_TEXT.tracking } : pillText()) : undefined}
-        minH={isExpanded ? 36 : sidebar ? 26 : 28}
-        pt={isExpanded ? 10 : sidebar ? 2 : phone ? 3 : 3.5}
-        pb={isExpanded ? 2 : sidebar ? 2 : phone ? 3 : 3.5}
-        px={isExpanded ? 16 : PILL_INPUT_PAD_X}
-        maxH={INPUT_MAX_H}
-        marks={mentionMarks}
-        pasteAsEvent={PASTE_AS_ATTACHMENT}
-        keys={modelMentionTrigger ? MENU_KEYS : canStop && !dictationInFlight ? STOP_KEYS : NO_KEYS}
-        onKey={onKey}
-        onInput={(value) => {
-          valueRef.current = value;
-          setMessage(value);
-          refreshModelMentionTrigger(value, caretRef.current ?? value.length);
-        }}
-        onSelection={(sel) => {
-          caretRef.current = sel.start;
-          refreshModelMentionTrigger(valueRef.current, sel.start);
-        }}
-        onSubmit={() => {
-          if (modelMentionTrigger) return;
-          submitComposer();
-        }}
-        onPaste={onPaste}
-        onFocus={(isFocused) => {
-          if (isFocused) dictation.prewarm();
-          else setModelMentionTrigger(null);
-        }}
-      />
+      {inputHidden ? null : (
+        <ComposerTextarea
+          id={inputId}
+          value={message}
+          placeholder={placeholder}
+          disabled={!conversationId && !platformCapabilities.website}
+          text={phone ? (isExpanded ? { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.expandedLine, tracking: PHONE_TEXT.tracking } : pillText()) : undefined}
+          minH={isExpanded ? 36 : sidebar ? 26 : 28}
+          pt={isExpanded ? 10 : sidebar ? 2 : phone ? 3 : 3.5}
+          pb={isExpanded ? 2 : sidebar ? 2 : phone ? 3 : 3.5}
+          px={isExpanded ? 16 : PILL_INPUT_PAD_X}
+          maxH={INPUT_MAX_H}
+          marks={mentionMarks}
+          pasteAsEvent={PASTE_AS_ATTACHMENT}
+          keys={modelMentionTrigger ? MENU_KEYS : canStop && !dictationInFlight ? STOP_KEYS : NO_KEYS}
+          onKey={onKey}
+          onInput={(value) => {
+            valueRef.current = value;
+            setMessage(value);
+            refreshModelMentionTrigger(value, caretRef.current ?? value.length);
+          }}
+          onSelection={(sel) => {
+            caretRef.current = sel.start;
+            refreshModelMentionTrigger(valueRef.current, sel.start);
+          }}
+          onSubmit={() => {
+            if (modelMentionTrigger) return;
+            submitComposer();
+          }}
+          onPaste={onPaste}
+          onFocus={(isFocused) => {
+            if (isFocused) dictation.prewarm();
+            else setModelMentionTrigger(null);
+          }}
+        />
+      )}
     </box>
   );
   const rightControls = (
@@ -339,14 +352,14 @@ function ComposerImpl({
     <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setComposerW(r.w)}>
       <ComposerLeadRow replyPeek={replyPeek} catchUpConversationId={catchUp && !sidebar ? conversationId : null} maxW={shellMaxW} />
       <col
-        id={sidebar ? undefined : COMPOSER_GLASS_ID}
+        id={viewer ? "viewer-composer-glass" : sidebar ? undefined : COMPOSER_GLASS_ID}
         w="full"
         maxW={shellMaxW}
         minH={pillH}
         pad={1}
         radius={radius}
-        fx={sidebar ? chromeGlass(tokens).composer.fx : composerGroupGlass(tokens)}
-        fill={chromeGlass(tokens).composer.fill}
+        fx={viewer || sidebar ? chromeGlass(tokens).composer.fx : composerGroupGlass(tokens)}
+        fill={chromeGlass(tokens).composer.fill ?? (viewer ? "transparent" : undefined)}
         onBackdrop={glassBackdrop}
         border={isDragOver ? look.dragBorder : chromeGlass(tokens).composer.border}
         shadows={isDragOver ? look.dragRing : undefined}

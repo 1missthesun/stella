@@ -205,7 +205,23 @@ function ChromeButton({ svg, size, label, onPress }: { svg: string; size: number
 }
 
 /** A `<video controls>` element: the engine player under Chromium's bottom bar (play, time, seek, mute, full size, more), shown while paused or the pointer is over it. */
-export function VideoPlayer({ id, src, onFullSize, onMore }: { id: string; src: string; onFullSize: () => void; onMore?: () => void }) {
+export function VideoPlayer({
+  id,
+  src,
+  radius: cornerRadius = 8,
+  chromeHidden = false,
+  onTapSurface,
+  onFullSize,
+  onMore,
+}: {
+  id: string;
+  src: string;
+  radius?: number;
+  chromeHidden?: boolean;
+  onTapSurface?: () => void;
+  onFullSize: () => void;
+  onMore?: () => void;
+}) {
   const t = useT();
   const { clock, toggle, seekRatio } = useTransport(id);
   const [muted, setMuted] = useState(false);
@@ -217,7 +233,7 @@ export function VideoPlayer({ id, src, onFullSize, onMore }: { id: string; src: 
     idleTimer.current = setTimeout(() => setAwake(false), VIDEO_CONTROLS_IDLE_MS);
   }, []);
   useEffect(() => () => void (idleTimer.current && clearTimeout(idleTimer.current)), []);
-  const shown = !clock.playing || awake;
+  const shown = !chromeHidden && (!clock.playing || awake);
   const [barWidth, setBarWidth] = useState(0);
   const { played, loadedLeft, loadedWidth } = timelineSegments(clock, barWidth);
   return (
@@ -225,8 +241,8 @@ export function VideoPlayer({ id, src, onFullSize, onMore }: { id: string; src: 
       grow={1}
       minH={0}
       w="full"
-      radius={8}
-      clip={8}
+      radius={cornerRadius}
+      clip={cornerRadius}
       onHover={(inside) => (inside ? wake() : setAwake(false))}
     >
       <video
@@ -238,6 +254,11 @@ export function VideoPlayer({ id, src, onFullSize, onMore }: { id: string; src: 
         w="full"
         h="full"
         onPress={() => {
+          if (onTapSurface) {
+            onTapSurface();
+            wake();
+            return;
+          }
           wake();
           toggle();
         }}

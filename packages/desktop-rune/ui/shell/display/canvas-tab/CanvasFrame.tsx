@@ -6,6 +6,7 @@ import { useViewerWindow } from "@/shell/workspace-stage/viewer-item-context";
 import type { Layout, WebviewMessage, WebviewRequest } from "../../../../host/rune-jsx/props";
 import { useRetainedSurfaceActive } from "../../../kit";
 import { useTokens } from "../../../theme";
+import { useViewerInsets } from "../../phone";
 import { publishCanvasSelection } from "../../selection/AskStellaSelectionChip";
 
 export type CanvasFrameSource = { src: string } | { html: string };
@@ -41,6 +42,11 @@ const CANVAS_PRELOAD = `(() => {
       if (port) port.postMessage(data.data);
       return;
     }
+    if (data && data.type === "stella:web-insets") {
+      if (lastBg) toHost({ ...data, bg: lastBg }, "*");
+      else toHost(data, "*");
+      return;
+    }
     window.postMessage(data, "*");
   };
   window.addEventListener("message", (event) => {
@@ -48,19 +54,34 @@ const CANVAS_PRELOAD = `(() => {
     toHost(event.data, "*");
   }, true);
   let scheme = null;
+  let lastBg = null;
+  const toHex = (css) => {
+    if (!css) return null;
+    const m = css.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+    if (!m) return null;
+    if (m[4] !== undefined && Number(m[4]) < 0.05) return null;
+    return "#" + [m[1], m[2], m[3]].map((v) => Number(v).toString(16).padStart(2, "0")).join("");
+  };
   const reportScheme = () => {
     const root = document.documentElement;
     let next = root ? getComputedStyle(root).colorScheme : "normal";
     if (!next || next === "normal") next = document.querySelector('meta[name="color-scheme"]')?.content || "normal";
-    if (next === scheme) return;
+    const bg = toHex(document.body && getComputedStyle(document.body).backgroundColor) || toHex(root && getComputedStyle(root).backgroundColor);
+    if (next === scheme && bg === lastBg) return;
     scheme = next;
-    toHost({ type: "stella:rune-canvas-color-scheme", scheme }, "*");
+    lastBg = bg;
+    if (bg) toHost({ type: "stella:web-insets-bg", bg }, "*");
+    toHost({ type: "stella:rune-canvas-color-scheme", scheme, bg }, "*");
   };
   const watchScheme = () => {
     reportScheme();
     const watch = new MutationObserver(reportScheme);
     watch.observe(document.documentElement, { attributes: true });
     if (document.head) watch.observe(document.head, { childList: true, subtree: true, attributes: true, characterData: true });
+    if (window.matchMedia) {
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      if (mq.addEventListener) mq.addEventListener("change", () => requestAnimationFrame(reportScheme));
+    }
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchScheme, { once: true });
   else watchScheme();
@@ -160,11 +181,23 @@ export function CanvasFrame({
   const activeRef = useRef(active);
   activeRef.current = active;
   const appDark = useTokens().dark;
+  const viewerInsets = useViewerInsets();
   const [scheme, setScheme] = useState<string | null>(null);
+  const [pageBg, setPageBg] = useState<{ dark: boolean; bg: string } | null>(null);
+  const appDarkRef = useRef(appDark);
+  appDarkRef.current = appDark;
+  const insetsRef = useRef(viewerInsets);
+  insetsRef.current = viewerInsets;
 
   useEffect(() => {
     host.post({ type: "stella:canvas-visibility", active });
   }, [active, host]);
+
+  useEffect(() => {
+    if (viewerInsets.top > 0 || viewerInsets.bottom > 0) {
+      host.post({ type: "stella:web-insets", top: viewerInsets.top, bottom: viewerInsets.bottom, safeTop: viewerInsets.safeTop });
+    }
+  }, [host, viewerInsets.top, viewerInsets.bottom, viewerInsets.safeTop]);
 
   useEffect(
     () => () => {
@@ -176,6 +209,9 @@ export function CanvasFrame({
   const onLoad = useCallback(
     (e: { phase: "started" | "finished" }) => {
       if (e.phase !== "finished") return;
+      if (insetsRef.current.top > 0 || insetsRef.current.bottom > 0) {
+        host.post({ type: "stella:web-insets", top: insetsRef.current.top, bottom: insetsRef.current.bottom, safeTop: insetsRef.current.safeTop });
+      }
       const saved = scrollMemory.get(id);
       if (loads.current === 0 && saved) host.post({ type: "stella:canvas-scroll", ...saved });
       if (!activeRef.current) host.post({ type: "stella:canvas-visibility", active: false });
@@ -199,6 +235,7 @@ export function CanvasFrame({
       }
       if (data.type === "stella:rune-canvas-color-scheme") {
         if (typeof data.scheme === "string") setScheme(data.scheme);
+        if (typeof data.bg === "string") setPageBg({ dark: appDarkRef.current, bg: data.bg });
         return;
       }
       if (data.type === "stella:canvas-scrolled") {
@@ -229,7 +266,7 @@ export function CanvasFrame({
       w="full"
       label={title}
       transparent
-      fill={pageBackdrop(scheme, appDark)}
+      fill={(pageBg && pageBg.dark === appDark ? pageBg.bg : undefined) ?? pageBackdrop(scheme, appDark)}
       {...(html !== undefined ? { html } : { url: (source as { src: string }).src })}
       preload={CANVAS_PRELOAD}
       protocols={protocols}

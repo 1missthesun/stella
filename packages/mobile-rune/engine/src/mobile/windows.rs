@@ -79,13 +79,26 @@ fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
             inner.id = None;
             root = crate::style::paint(root, &inner);
             root = crate::view::children(s, eng, node, n, root);
-            // A layer lifted above the one showing a page (a popover opened over it) paints over
-            // the page, as CSS would.
-            let mut above_page = false;
-            for l in eng.tree.lifted_in(node) {
-                let has_page = eng.tree.web_above.contains(&l) || eng.tree.get(l).is_some_and(|n| n.kind == Kind::Webview);
-                let mut layer = if above_page && !has_page { crate::view::build_over(s, eng, l) } else { build(s, eng, l) };
-                above_page |= has_page;
+            // A layer lifted above one showing a page (a popover or the persistent bottom bar,
+            // raised above a webview regardless of mount order) paints over the page, as CSS would.
+            let paint_order = |id: u32| match eng.tree.get(id).and_then(|n| n.props.raise.as_ref()) {
+                Some(crate::props::RaiseP::Order(order)) => *order,
+                _ => 0,
+            };
+            let lifted = eng.tree.lifted_in(node);
+            let web_layers: Vec<(usize, i16)> = lifted
+                .iter()
+                .enumerate()
+                .filter_map(|(i, l)| {
+                    let has_page = eng.tree.web_above.contains(l) || eng.tree.get(*l).is_some_and(|n| n.kind == Kind::Webview);
+                    has_page.then(|| (i, paint_order(*l)))
+                })
+                .collect();
+            for (i, l) in lifted.into_iter().enumerate() {
+                let has_page = web_layers.iter().any(|(j, _)| *j == i);
+                let order = paint_order(l);
+                let over = !has_page && web_layers.iter().any(|(j, wo)| order > *wo || (order == *wo && i > *j));
+                let mut layer = if over { crate::view::build_over(s, eng, l) } else { build(s, eng, l) };
                 if eng.tree.get(l).is_some_and(|n| n.props.dir.is_none()) {
                     match eng.tree.dir_of(l) {
                         Some("rtl") => layer = layer.dir(rune::Direction::Rtl),

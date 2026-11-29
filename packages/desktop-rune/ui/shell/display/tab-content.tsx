@@ -10,7 +10,7 @@ import { DELIMITED_PREVIEW_MAX_BYTES } from "@/shell/display/parse-delimited-row
 import { DIFF_PREVIEW_MAX_BYTES, MARKDOWN_PREVIEW_MAX_BYTES, type PreviewResult } from "@/shell/display/preview-parser";
 import { sourceDiffBatches, useSourceDiffBatches, type SourceDiffBatch } from "@/features/workspace-display/source-diff-batches";
 import { isPlainTextPath } from "@/features/workspace-display/path-to-viewer";
-import { useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace-stage/viewer-item-context";
+import { useRegisterViewerActions, useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace-stage/viewer-item-context";
 import { usePreviewParser } from "../../replace/shell/display/use-preview-parser";
 import { EmptyState, Icons, useRetainedSurfaceActive, type EmptyStateMotif } from "../../kit";
 import { CHAT_TEXT } from "../../kit";
@@ -22,7 +22,7 @@ import { lazyScreen } from "../../kit/lazy";
 export const MediaTabContent = lazyScreen(() => import("./media-tab/MediaTabContent"), (module) => module.MediaTabContent);
 export { PreviewEmpty, PreviewProblem } from "./preview-states";
 import { PreviewEmpty, PreviewProblem } from "./preview-states";
-import { onPhone } from "../phone";
+import { onPhone, useViewerInsets } from "../phone";
 
 const fileName = (filePath: string): string => filePath.split(/[\\/]/).pop() ?? filePath;
 
@@ -118,20 +118,23 @@ export const UrlTabContent = ({ url, title }: { url: string; title: string }) =>
   const t = useT();
   const tk = useTokens();
   const [reloadKey, setReloadKey] = useState(0);
+  const phone = onPhone();
   return (
     <Rich id="display-url" pad={0} fill={tk.c.surfaceBase}>
-      <col px={12} pt={12}>
-        <PreviewHeader
-          id="display-url"
-          eyebrow={t("shell.display.url.eyebrow")}
-          title={title}
-          tooltip={url}
-          actions={[
-            { label: t("shell.display.url.reload"), run: () => setReloadKey((value) => value + 1) },
-            { label: t("shell.display.url.openInBrowser"), run: () => openExternalUrl(url) },
-          ]}
-        />
-      </col>
+      {phone ? null : (
+        <col px={12} pt={12}>
+          <PreviewHeader
+            id="display-url"
+            eyebrow={t("shell.display.url.eyebrow")}
+            title={title}
+            tooltip={url}
+            actions={[
+              { label: t("shell.display.url.reload"), run: () => setReloadKey((value) => value + 1) },
+              { label: t("shell.display.url.openInBrowser"), run: () => openExternalUrl(url) },
+            ]}
+          />
+        </col>
+      )}
       <webview key={reloadKey} id={`display-url-view-${reloadKey}`} url={url} grow={1} minH={0} w="full" />
     </Rich>
   );
@@ -284,6 +287,8 @@ export const MarkdownTabContent = (props: { filePath: string; title?: string }) 
 function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: string; onRetry: () => void }) {
   const t = useT();
   const tk = useTokens();
+  const phone = onPhone();
+  const insets = useViewerInsets();
   const plainText = isPlainTextPath(filePath);
   const { bytes, error, loading, missing, truncated } = useDisplayFileBytes(filePath, t("shell.display.markdown.desktopRequired"), undefined, undefined, MARKDOWN_PREVIEW_MAX_BYTES);
   const request = useMemo(() => (bytes ? { kind: "markdown" as const, bytes, truncated } : null), [bytes, truncated]);
@@ -294,21 +299,31 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
     ...(parsed?.result && !parsed.result.limited ? { copyText: markdown } : {}),
     suggestedName: title ?? fileName(filePath) ?? "document.md",
   });
+  useRegisterViewerActions(
+    !missing && markdown.length > 0
+      ? {
+          copyLabel: t("shell.display.filePreview.copy"),
+          copy: handleCopy,
+        }
+      : null,
+  );
   return (
-    <Rich id="display-markdown">
+    <Rich id="display-markdown" pad={phone ? 0 : 12}>
       <col w="full" maxW={1040} selfAlign="center" grow={1} minH={0}>
-        <PreviewHeader
-          id="display-markdown"
-          eyebrow={plainText ? t("shell.display.markdown.textEyebrow") : t("shell.display.markdown.eyebrow")}
-          title={title ?? fileName(filePath) ?? t("shell.display.markdown.eyebrow")}
-          tooltip={filePath}
-          actions={missing ? undefined : [
-            { label: t("shell.display.filePreview.save"), run: handleSave },
-            { label: t("shell.display.filePreview.copy"), run: handleCopy },
-          ]}
-          status={actionStatus}
-        />
-        <col id="display-markdown-viewer" grow={1} minH={0} scrollY pt={18} px={20} pb={24}>
+        {phone ? null : (
+          <PreviewHeader
+            id="display-markdown"
+            eyebrow={plainText ? t("shell.display.markdown.textEyebrow") : t("shell.display.markdown.eyebrow")}
+            title={title ?? fileName(filePath) ?? t("shell.display.markdown.eyebrow")}
+            tooltip={filePath}
+            actions={missing ? undefined : [
+              { label: t("shell.display.filePreview.save"), run: handleSave },
+              { label: t("shell.display.filePreview.copy"), run: handleCopy },
+            ]}
+            status={actionStatus}
+          />
+        )}
+        <col id="display-markdown-viewer" grow={1} minH={0} scrollY pt={phone ? insets.top + 10 : 18} px={phone ? 16 : 20} pb={phone ? insets.bottom + 24 : 24}>
           {error || parsed?.error ? (
             <PreviewProblem error={error || parsed?.error} missing={missing} onRetry={missing ? undefined : onRetry} />
           ) : loading || (request && !parsed) ? (
@@ -316,7 +331,7 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
           ) : markdown.trim().length === 0 ? (
             <PreviewEmpty title={t("shell.display.preview.emptyTitle")} />
           ) : plainText ? (
-            <text size={12} lineHeight={19.2} family={font.mono} color={tk.c.textBase} selectable>
+            <text size={12.5} lineHeight={20} family={font.mono} color={tk.c.textBase} selectable>
               {markdown}
             </text>
           ) : (

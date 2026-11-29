@@ -4,6 +4,7 @@
 // stays alive in the background (`app.background`), as React Native's back does.
 
 import { dismissTopModal } from "../../../desktop-rune/host/reconciler";
+import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { onPhoneEvent, phonePost } from "../native/app";
 import { phoneNav } from "./nav";
 import { phoneViewScreen } from "./ViewScreen";
@@ -11,6 +12,7 @@ import { connectComputer } from "../computer/ConnectComputer";
 
 function back() {
   if (dismissTopModal()) return;
+  if (fileViewer.getSnapshot().fileId) return fileViewer.close();
   if (connectComputer.isOpen()) return connectComputer.close();
   const { tab, drawer } = phoneNav.get();
   if (drawer) return phoneNav.closeDrawer();

@@ -18,7 +18,16 @@
       "cloudAppsHeading": "클라우드 앱",
       "removeView": "앱에서 제거",
       "viewOpenFailed": "이 뷰를 열 수 없습니다.",
-      "viewRemoveFailed": "이 뷰를 제거할 수 없습니다."
+      "viewRemoveFailed": "이 뷰를 제거할 수 없습니다.",
+      "tabApps": "앱",
+      "addToApps": "앱에 추가",
+      "hideView": "숨기기",
+      "addedToApps": "앱에 추가됨",
+      "movedToViews": "뷰로 이동됨",
+      "moveFailed": "이 뷰를 이동할 수 없습니다.",
+      "viewsEmptyTitle": "아직 뷰가 없습니다",
+      "viewsEmptyBody": "Stella가 만든 보고서, 비교 등 여러 뷰가 여기에 보관됩니다.",
+      "emptyBodyWithViews": "Stella에게 앱을 만들어 달라고 하거나, 뷰 중 하나를 앱에 추가하세요."
     },
     "chat": {
       "activityPill": {

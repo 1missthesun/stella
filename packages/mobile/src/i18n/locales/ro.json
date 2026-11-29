@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Vizualizări",
+      "removeView": "Elimină din Aplicații",
+      "tabApps": "Aplicații",
+      "addToApps": "Adaugă la Aplicații",
+      "moveFailed": "Nu s-a putut muta această vizualizare.",
+      "viewsEmptyBody": "Rapoartele, comparațiile și alte vizualizări create de Stella sunt păstrate aici.",
+      "emptyBodyWithViews": "Cere-i Stellei să-ți construiască o aplicație sau adaugă una dintre vizualizările tale la Aplicații."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "มุมมอง",
+      "removeView": "นำออกจากแอป",
+      "tabApps": "แอป",
+      "addToApps": "เพิ่มไปยังแอป",
+      "moveFailed": "ย้ายมุมมองนี้ไม่ได้",
+      "viewsEmptyBody": "รายงาน การเปรียบเทียบ และมุมมองอื่น ๆ ที่ Stella สร้างจะเก็บไว้ที่นี่",
+      "emptyBodyWithViews": "ขอให้ Stella สร้างแอปให้คุณ หรือเพิ่มมุมมองของคุณไปยังแอป"
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

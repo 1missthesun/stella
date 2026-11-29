@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Näkymät",
+      "removeView": "Poista sovelluksista",
+      "tabApps": "Sovellukset",
+      "addToApps": "Lisää sovelluksiin",
+      "moveFailed": "Tätä näkymää ei voitu siirtää.",
+      "viewsEmptyBody": "Stellan tekemät raportit, vertailut ja muut näkymät säilytetään täällä.",
+      "emptyBodyWithViews": "Pyydä Stellaa tekemään sinulle sovellus tai lisää jokin näkymistäsi sovelluksiin."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

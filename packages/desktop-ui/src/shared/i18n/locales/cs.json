@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Cloudové aplikace",
       "removeView": "Odebrat z aplikací",
       "viewOpenFailed": "Toto zobrazení se nepodařilo otevřít.",
-      "viewRemoveFailed": "Toto zobrazení se nepodařilo odebrat."
+      "viewRemoveFailed": "Toto zobrazení se nepodařilo odebrat.",
+      "tabApps": "Aplikace",
+      "addToApps": "Přidat do aplikací",
+      "hideView": "Skrýt",
+      "addedToApps": "Přidáno do aplikací",
+      "movedToViews": "Přesunuto do zobrazení",
+      "moveFailed": "Toto zobrazení se nepodařilo přesunout.",
+      "viewsEmptyTitle": "Zatím žádná zobrazení",
+      "viewsEmptyBody": "Zde se uchovávají přehledy, srovnání a další zobrazení, která Stella vytvoří.",
+      "emptyBodyWithViews": "Požádejte Stellu o aplikaci, nebo přidejte některé ze svých zobrazení do aplikací."
     },
     "chat": {
       "activityPill": {

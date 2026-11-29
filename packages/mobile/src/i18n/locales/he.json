@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "תצוגות",
+      "removeView": "הסרה מהאפליקציות",
+      "tabApps": "אפליקציות",
+      "addToApps": "הוספה לאפליקציות",
+      "moveFailed": "לא ניתן להעביר את התצוגה הזו.",
+      "viewsEmptyBody": "דוחות, השוואות ותצוגות אחרות ש-Stella יוצרת נשמרים כאן.",
+      "emptyBodyWithViews": "בקשו מ-Stella לבנות לכם אפליקציה, או הוסיפו אחת מהתצוגות שלכם לאפליקציות."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Cloud-apps",
       "removeView": "Verwijderen uit Apps",
       "viewOpenFailed": "Kan deze weergave niet openen.",
-      "viewRemoveFailed": "Kan deze weergave niet verwijderen."
+      "viewRemoveFailed": "Kan deze weergave niet verwijderen.",
+      "tabApps": "Apps",
+      "addToApps": "Toevoegen aan Apps",
+      "hideView": "Verbergen",
+      "addedToApps": "Toegevoegd aan Apps",
+      "movedToViews": "Verplaatst naar Weergaven",
+      "moveFailed": "Kan deze weergave niet verplaatsen.",
+      "viewsEmptyTitle": "Nog geen weergaven",
+      "viewsEmptyBody": "Rapporten, vergelijkingen en andere weergaven die Stella maakt, worden hier bewaard.",
+      "emptyBodyWithViews": "Vraag Stella een app voor je te bouwen, of voeg een van je weergaven toe aan Apps."
     },
     "chat": {
       "activityPill": {

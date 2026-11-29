@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Visninger",
+      "removeView": "Fjern fra Apps",
+      "tabApps": "Apps",
+      "addToApps": "Føj til Apps",
+      "moveFailed": "Kunne ikke flytte denne visning.",
+      "viewsEmptyBody": "Rapporter, sammenligninger og andre visninger, Stella laver, gemmes her.",
+      "emptyBodyWithViews": "Bed Stella om at bygge en app til dig, eller føj en af dine visninger til Apps."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

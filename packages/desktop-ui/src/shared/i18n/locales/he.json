@@ -18,7 +18,16 @@
       "cloudAppsHeading": "אפליקציות ענן",
       "removeView": "הסרה מהאפליקציות",
       "viewOpenFailed": "לא ניתן לפתוח את התצוגה הזו.",
-      "viewRemoveFailed": "לא ניתן להסיר את התצוגה הזו."
+      "viewRemoveFailed": "לא ניתן להסיר את התצוגה הזו.",
+      "tabApps": "אפליקציות",
+      "addToApps": "הוספה לאפליקציות",
+      "hideView": "הסתרה",
+      "addedToApps": "נוסף לאפליקציות",
+      "movedToViews": "הועבר לתצוגות",
+      "moveFailed": "לא ניתן להעביר את התצוגה הזו.",
+      "viewsEmptyTitle": "אין עדיין תצוגות",
+      "viewsEmptyBody": "דוחות, השוואות ותצוגות אחרות ש-Stella יוצרת נשמרים כאן.",
+      "emptyBodyWithViews": "בקשו מ-Stella לבנות לכם אפליקציה, או הוסיפו אחת מהתצוגות שלכם לאפליקציות."
     },
     "chat": {
       "activityPill": {

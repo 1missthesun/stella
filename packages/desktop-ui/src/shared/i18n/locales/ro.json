@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Aplicații cloud",
       "removeView": "Elimină din Aplicații",
       "viewOpenFailed": "Nu s-a putut deschide această vizualizare.",
-      "viewRemoveFailed": "Nu s-a putut elimina această vizualizare."
+      "viewRemoveFailed": "Nu s-a putut elimina această vizualizare.",
+      "tabApps": "Aplicații",
+      "addToApps": "Adaugă la Aplicații",
+      "hideView": "Ascunde",
+      "addedToApps": "Adăugat la Aplicații",
+      "movedToViews": "Mutat la Vizualizări",
+      "moveFailed": "Nu s-a putut muta această vizualizare.",
+      "viewsEmptyTitle": "Nicio vizualizare încă",
+      "viewsEmptyBody": "Rapoartele, comparațiile și alte vizualizări create de Stella sunt păstrate aici.",
+      "emptyBodyWithViews": "Cere-i Stellei să-ți construiască o aplicație sau adaugă una dintre vizualizările tale la Aplicații."
     },
     "chat": {
       "activityPill": {

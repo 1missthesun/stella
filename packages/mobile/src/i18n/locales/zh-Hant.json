@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "檢視",
+      "removeView": "從應用程式中移除",
+      "tabApps": "應用程式",
+      "addToApps": "加入應用程式",
+      "moveFailed": "無法移動此檢視。",
+      "viewsEmptyBody": "Stella 製作的報告、比較和其他檢視都保存在這裡。",
+      "emptyBodyWithViews": "請 Stella 幫你做一個應用程式，或把你的某個檢視加入應用程式。"
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

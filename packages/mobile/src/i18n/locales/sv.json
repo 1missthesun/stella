@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Vyer",
+      "removeView": "Ta bort från Appar",
+      "tabApps": "Appar",
+      "addToApps": "Lägg till i Appar",
+      "moveFailed": "Det gick inte att flytta vyn.",
+      "viewsEmptyBody": "Rapporter, jämförelser och andra vyer som Stella gör sparas här.",
+      "emptyBodyWithViews": "Be Stella bygga en app åt dig, eller lägg till en av dina vyer i Appar."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

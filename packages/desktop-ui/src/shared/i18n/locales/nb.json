@@ -18,7 +18,16 @@
       "cloudAppsHeading": "Skyapper",
       "removeView": "Fjern fra Apper",
       "viewOpenFailed": "Kunne ikke åpne denne visningen.",
-      "viewRemoveFailed": "Kunne ikke fjerne denne visningen."
+      "viewRemoveFailed": "Kunne ikke fjerne denne visningen.",
+      "tabApps": "Apper",
+      "addToApps": "Legg til i Apper",
+      "hideView": "Skjul",
+      "addedToApps": "Lagt til i Apper",
+      "movedToViews": "Flyttet til Visninger",
+      "moveFailed": "Kunne ikke flytte denne visningen.",
+      "viewsEmptyTitle": "Ingen visninger ennå",
+      "viewsEmptyBody": "Rapporter, sammenligninger og andre visninger Stella lager, lagres her.",
+      "emptyBodyWithViews": "Be Stella lage en app til deg, eller legg til en av visningene dine i Apper."
     },
     "chat": {
       "activityPill": {

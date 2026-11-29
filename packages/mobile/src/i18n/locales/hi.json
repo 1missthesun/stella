@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "व्यू",
+      "removeView": "ऐप्स से हटाएँ",
+      "tabApps": "ऐप्स",
+      "addToApps": "ऐप्स में जोड़ें",
+      "moveFailed": "यह व्यू नहीं ले जाया जा सका।",
+      "viewsEmptyBody": "Stella की बनाई रिपोर्ट, तुलनाएँ और दूसरे व्यूज़ यहाँ रखे जाते हैं।",
+      "emptyBodyWithViews": "Stella से अपने लिए ऐप बनाने को कहें, या अपने किसी व्यू को ऐप्स में जोड़ें।"
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

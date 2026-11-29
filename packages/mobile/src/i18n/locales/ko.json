@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "뷰",
+      "removeView": "앱에서 제거",
+      "tabApps": "앱",
+      "addToApps": "앱에 추가",
+      "moveFailed": "이 뷰를 이동할 수 없습니다.",
+      "viewsEmptyBody": "Stella가 만든 보고서, 비교 등 여러 뷰가 여기에 보관됩니다.",
+      "emptyBodyWithViews": "Stella에게 앱을 만들어 달라고 하거나, 뷰 중 하나를 앱에 추가하세요."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {

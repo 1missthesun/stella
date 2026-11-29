@@ -125,6 +125,19 @@ import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { CHAT_SHOWN_TOOLS, type CodeShownCall } from "@stella/contracts/code-nested-tools";
 import { codeShownCall } from "../tools/tool-result-format.js";
 
+/** The owner's browser download folder: Stella's browser and the user's own
+ * (through the extension) both save there and list it in its ledger. */
+const browserDownloadsDir = (
+  context: Pick<ToolContext, "stellaDataDir">,
+  browserSessionId: string,
+) =>
+  path.join(
+    context.stellaDataDir?.trim()
+      ? path.resolve(context.stellaDataDir)
+      : resolveStatePath(),
+    ...inAppBrowserDownloadsSegments(browserSessionId),
+  );
+
 const DEFAULT_EVAL_TIMEOUT_MS = 11 * 60_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 4 * 60 * 60_000;
@@ -768,6 +781,7 @@ class NodeReplKernel {
       toolStateRoot?: string;
       toolNames: string[];
       browserSessionId: string;
+      browserDownloadDir?: string;
       ownerLeaseId: string;
       ownerLeaseIssuedAt: number;
       generation: number;
@@ -811,6 +825,9 @@ class NodeReplKernel {
       ownerLeaseId: options.ownerLeaseId,
       ownerLeaseIssuedAt: options.ownerLeaseIssuedAt,
       ...(options.taskTabs ? { taskTabs: options.taskTabs } : {}),
+      ...(options.browserDownloadDir
+        ? { downloadDir: options.browserDownloadDir }
+        : {}),
     });
     const workerData: NodeReplWorkerData = {
       cwd,
@@ -1938,12 +1955,8 @@ class NodeReplKernel {
   }
 
   private async readInAppBrowserDownloads(active: ActiveEvaluation) {
-    const stellaDataDir = active.context.stellaDataDir?.trim()
-      ? path.resolve(active.context.stellaDataDir)
-      : resolveStatePath();
     const indexPath = path.join(
-      stellaDataDir,
-      ...inAppBrowserDownloadsSegments(this.browserSessionId),
+      browserDownloadsDir(active.context, this.browserSessionId),
       IN_APP_BROWSER_DOWNLOADS_INDEX,
     );
     let text: string;
@@ -3408,6 +3421,7 @@ export class NodeReplKernelRegistry {
           : {}),
         toolNames: replToolNamesForContext(context),
         browserSessionId,
+        browserDownloadDir: browserDownloadsDir(context, browserSessionId),
         ownerLeaseId: randomUUID(),
         ownerLeaseIssuedAt,
         generation,

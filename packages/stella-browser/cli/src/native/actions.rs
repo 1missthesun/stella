@@ -914,7 +914,26 @@ impl DaemonState {
             return;
         };
         if let Ok(session_id) = browser.active_session_id() {
-            network.capture(session_id).await;
+            tokio::join!(
+                network.capture(session_id),
+                network.capture_downloads(session_id)
+            );
+        }
+    }
+
+    /// The runtime names the owner's download folder on each command; with it
+    /// the user's browser saves this owner's downloads there without a prompt.
+    fn take_download_dir(&self, cmd: &Value) {
+        if let Some(network) = self.network.as_ref() {
+            network.set_download_dir(cmd.get("downloadDir").and_then(Value::as_str));
+        }
+    }
+
+    /// Takes the download hooks out of the owner's pages before the pipe lets
+    /// its tabs go.
+    pub(super) async fn release_pipe_downloads(&self) {
+        if let Some(network) = self.network.as_ref() {
+            network.release_downloads().await;
         }
     }
 
@@ -1239,6 +1258,7 @@ pub(super) async fn execute_piped(
         .to_string();
 
     absorb_browser_events(state).await;
+    state.take_download_dir(cmd);
     let _answering = match state.browser.as_ref() {
         Some(browser) => Some(AnsweringDialogs::start(&browser.dialogs).await),
         None => None,
@@ -1279,6 +1299,7 @@ pub(super) async fn execute_piped_open(
 ) -> Value {
     let id = cmd.get("id").and_then(Value::as_str).unwrap_or("");
     absorb_browser_events(state).await;
+    state.take_download_dir(cmd);
     match open_piped_tab(cmd, state, link).await {
         Ok(data) => success_response(id, data),
         Err(error) => error_response(id, &super::browser::to_ai_friendly_error(&error)),
@@ -6752,6 +6773,22 @@ async fn handle_waitfordownload(cmd: &Value, state: &DaemonState) -> Result<Valu
                     .get(guid)
                     .cloned()
                     .unwrap_or_else(|| (String::new(), String::new()));
+
+                // The extension pipe saves downloads itself and says where.
+                if let Some(saved) = event
+                    .params
+                    .get("filePath")
+                    .and_then(|v| v.as_str())
+                    .filter(|path| std::path::Path::new(path).exists())
+                {
+                    return Ok(json!({
+                        "path": saved,
+                        "suggestedFilename": suggested,
+                        "url": url,
+                        "guid": guid,
+                        "verified": true,
+                    }));
+                }
 
                 // Resolve the real on-disk location if the download directory
                 // is known: allowAndName saves as <dir>/<guid>, plain allow

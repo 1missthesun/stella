@@ -26,6 +26,8 @@ const MANUAL_SCROLL_SETTLE_MS = 140;
 const FOLLOW_REARM_THRESHOLD_PX = 24;
 const GESTURE_IDLE_MS = 160;
 const PROGRAMMATIC_MS = 700;
+/** packages/mobile's POST_SEND_REANCHOR_WINDOW_MS: how long a sent message is kept placed above the composer as its row settles. */
+const SEND_ANCHOR_MS = 1500;
 const AT_END_PX = 1;
 
 let nextListId = 0;
@@ -131,6 +133,7 @@ export function useChatScrollManagement({
   const followRef = useRef(true);
   const followRearmBlockedRef = useRef(false);
   const programmaticUntilRef = useRef(0);
+  const sendAnchorUntilRef = useRef(0);
   const gestureRef = useRef<{ id: number; direction: HistoryScrollDirection; at: number } | null>(null);
   const actionIdRef = useRef(0);
 
@@ -282,6 +285,14 @@ export function useChatScrollManagement({
         const shifted = next.maxY - prev.maxY;
         const byContent = Math.abs(moved - shifted) < 0.5 && shifted !== 0;
         const byUser = !byContent && Math.abs(moved) > 0.5 && performance.now() > programmaticUntilRef.current;
+        // packages/mobile's post-send placement: the sent message's row settles (it grows in, the
+        // working indicator follows it) after the scroll to it began; growth the view didn't
+        // follow is caught up, so the message ends above the composer rather than under it.
+        if (byUser) sendAnchorUntilRef.current = 0;
+        else if (performance.now() < sendAnchorUntilRef.current && shifted > 0.5 && Math.abs(moved) < 0.5 && !atEnd) {
+          programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+          void engine().scroll.to(scrollId, "end", { animate: false });
+        }
         // A phone's indicator shows for scrolling, not for a reply growing the list under it (UIKit's).
         if (moved !== 0 || shifted !== 0) updateThumb(next, !(byContent && onPhone()));
         if (byUser) {
@@ -342,8 +353,9 @@ export function useChatScrollManagement({
   const [placedDataKey, setPlacedDataKey] = useState<string | undefined>();
   const handleListReady = useCallback(() => setPlacedDataKey(dataKeyRef.current), []);
 
-  const [follow, setEngineFollow] = useState(true);
-  useEffect(() => setEngineFollow(isFollowingLatest), [isFollowingLatest]);
+  // The engine follows (`stickBottom`) from the same render that turns following on: a send's
+  // scroll to the end then already rides the end as the message grows in.
+  const follow = isFollowingLatest;
 
   const list = useMemo<ChatListBinding>(
     () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, follow, onViewport: handleScroll }),
@@ -413,6 +425,7 @@ export function useChatScrollManagement({
   const followAfterSend = useCallback(() => {
     setFollow(true);
     markProgrammatic();
+    if (onPhone()) sendAnchorUntilRef.current = performance.now() + SEND_ANCHOR_MS;
     void engine().scroll.to(scrollId, "end", { animate: true });
   }, [scrollId, setFollow]);
 

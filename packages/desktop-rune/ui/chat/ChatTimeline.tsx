@@ -269,11 +269,15 @@ export const ChatTimeline = memo(function ChatTimeline({
     });
   }, [askRecords, indicator, rows, tailPulledUp]);
   const rowKeys = useContinuousKeys(listItems);
+  // packages/mobile holds only the reply still streaming in (`activeAssistantId`): once it ends,
+  // the list follows its end again, so a composer or dictation bar growing under it keeps the
+  // last lines in view. (`exitImmediately` marks the indicator of a run that's over.)
+  const replying = Boolean(indicator && !indicator.exitImmediately);
   const heldReplyId = useMemo(() => {
-    if (!onPhone()) return null;
+    if (!onPhone() || !replying) return null;
     const last = listItems.findLast((item) => item.type === "message");
     return last?.type === "message" && last.row.kind === "assistant" && last.row.arrivedAt !== undefined ? last.id : null;
-  }, [listItems]);
+  }, [listItems, replying]);
   const latestMediaRowId = useMemo(() => {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];

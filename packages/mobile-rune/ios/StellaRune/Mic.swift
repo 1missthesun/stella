@@ -96,6 +96,9 @@ final class Mic {
           let t0 = CACurrentMediaTime()
           let wasPrepared = self.prepared
           try self.prepare()
+          #if STELLA_DEV
+          self.stand?.at = 0
+          #endif
           self.setTapGen(gen)
           try self.engine.start()
           Mic.log("started in \(Mic.ms(since: t0)) ms (\(wasPrepared ? "prewarmed" : "cold"))")

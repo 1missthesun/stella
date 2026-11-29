@@ -61,6 +61,8 @@ const reportColumn = (r: Layout) => {
   reportChatColumnEdges({ left, right: left + w });
 };
 const COMPOSER_OVERLAP = 12;
+/** How close to its end the chat counts as showing its latest message when the composer grows. */
+const KEEP_END_PX = 24;
 const SCROLL_BUTTON_SIZE = 32;
 const SCROLL_BUTTON_BOTTOM = 28;
 const SCROLLBAR_W = 10;
@@ -339,6 +341,27 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   );
   const composerArea = useComposerAreaReport();
   const [composerStackH, setComposerStackH] = useState(0);
+  // The composer growing (more lines, the dictation bar, a card above it) while the chat shows its
+  // latest message keeps that message above it, as the keyboard rising does: packages/mobile's
+  // list pads by the footer's height and stays on its end.
+  const stackHRef = useRef(0);
+  const keepEndRef = useRef(false);
+  const onComposerStackLayout = useCallback(
+    (r: Layout) => {
+      const before = stackHRef.current;
+      if (Math.abs(before - r.h) < 0.5) return;
+      stackHRef.current = r.h;
+      const state = list.ref.current?.getState();
+      if (before > 0 && r.h > before && state && state.contentLength - state.scrollLength - state.scroll <= KEEP_END_PX) keepEndRef.current = true;
+      setComposerStackH(r.h);
+    },
+    [list.ref],
+  );
+  useEffect(() => {
+    if (!keepEndRef.current) return;
+    keepEndRef.current = false;
+    scrollToBottom("instant");
+  }, [composerStackH, scrollToBottom]);
   // packages/mobile's chat list sits 12 pt from the screen's sides (CHAT_HORIZONTAL_INSET).
   const contentStyle = useMemo<LegendContentStyle>(() => ({ ...FULL_CHAT_CONTENT_STYLE, ...(onPhone() ? { paddingLeft: 12, paddingRight: 12 } : {}), paddingBottom: CONTENT_PAD_BOTTOM + composerStackH - COMPOSER_OVERLAP }), [composerStackH]);
   const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext });
@@ -428,7 +451,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>
-          <col absolute={{ left: 0, right: 0, bottom: 0 }} raise={2} onLayout={(r) => setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h))}>
+          <col absolute={{ left: 0, right: 0, bottom: 0 }} raise={2} onLayout={onComposerStackLayout}>
             <AboveComposerCards conversationId={conversationId} onLayout={composerArea.chatAbove} />
             <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
               {renderComposer(chatReplyPeek)}

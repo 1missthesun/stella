@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { font, useTokens } from "../theme";
 import type { Paint } from "./ViewRenderer";
+import { useStill } from "./still";
 
 type M = [number, number, number, number, number, number];
 type Style = { fill?: string; stroke?: string; width?: number; opacity?: number; cap?: "butt" | "round" | "square"; radius?: number };
@@ -209,6 +210,7 @@ export function ViewCanvas({ p, paint, onPointer }: { p: Record<string, unknown>
   const h = typeof p.height === "number" ? p.height : 150;
   const [shown, setShown] = useState(w);
   const scale = p.fit ? shown / w : 1;
+  const still = useStill(p.commands);
   const scene = build(Array.isArray(p.commands) ? p.commands : [], paint, w, h);
   const fill = scene.background ?? paint(p.background);
   // Drag x/y are already in this element's own points.
@@ -227,7 +229,7 @@ export function ViewCanvas({ p, paint, onPointer }: { p: Record<string, unknown>
           }
         : {})}
     >
-      <vector w={w * scale} h={h * scale} viewBox={[w, h]} paths={scene.paths} inert />
+      <vector w={w * scale} h={h * scale} viewBox={[w, h]} paths={scene.paths} cache={still} inert />
       {scene.overlays.map((o, i) => {
         if (o.kind === "image") return <image key={i} src={o.src} absolute={{ left: o.x * scale, top: o.y * scale }} w={o.w * scale} h={o.h * scale} fit="cover" opacity={o.alpha} inert />;
         const size = (typeof o.style.size === "number" ? o.style.size : 13) * scale;

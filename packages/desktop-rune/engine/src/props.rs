@@ -793,6 +793,8 @@ pub struct Props {
     pub view: Option<f32>,
     pub view_box: Option<[f32; 2]>,
     pub paths: Option<Vec<VectorPathP>>,
+    /// `<vector>`: its `paths` are drawn once into a texture, which is shown until they change.
+    pub cache: bool,
     pub spin: Option<f32>,
     pub autoplay: bool,
     pub muted: bool,

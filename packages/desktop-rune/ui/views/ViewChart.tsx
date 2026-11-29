@@ -5,6 +5,7 @@ import { chartAxis } from "@stella/views/chart";
 import { formatAxis } from "@stella/views/format";
 import { fontSize, look, mix, useTokens } from "../theme";
 import type { Paint } from "./ViewRenderer";
+import { useStill } from "./still";
 
 const LABEL = look(fontSize.xs, 400, { lh: 1.3 });
 const TITLE = look(fontSize.md, 600, { lh: 1.4 });
@@ -12,6 +13,7 @@ const TITLE = look(fontSize.md, 600, { lh: 1.4 });
 export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Paint }) {
   const t = useTokens();
   const [width, setWidth] = useState(360);
+  const still = useStill(p.data);
   const type = String(p.type ?? "line");
   const data = (Array.isArray(p.data) ? p.data : []) as Record<string, unknown>[];
   const xKey = String(p.x ?? "x");
@@ -76,7 +78,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
       <col w="full" gap={8} onLayout={(l: { w: number }) => setWidth(Math.max(120, l.w))}>
         {header}
         <row gap={16} align="center">
-          <vector w={cx * 2} h={height} viewBox={[cx * 2, height]} paths={paths} />
+          <vector w={cx * 2} h={height} viewBox={[cx * 2, height]} paths={paths} cache={still} />
           <col gap={6} grow={1}>
             {data.map((row, i) => (
               <row key={i} gap={8} align="center">
@@ -163,7 +165,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
     <col w="full" gap={8} onLayout={(l: { w: number }) => setWidth(Math.max(160, l.w))}>
       {header}
       <col w="full" h={height}>
-        <vector w={width} h={height} viewBox={[width, height]} paths={paths} />
+        <vector w={width} h={height} viewBox={[width, height]} paths={paths} cache={still} />
         {ticks.map((tick) => (
           <text key={`y${tick}`} {...LABEL} color={t.c.textWeak} absolute={{ left: 0, top: yOf(tick) - 7 }} w={left - 6} textAlign="end" nowrap>
             {fmt(tick, format)}

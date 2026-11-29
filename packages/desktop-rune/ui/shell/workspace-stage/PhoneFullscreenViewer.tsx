@@ -22,7 +22,7 @@ import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../glass";
-import { phoneBottomBarBase, setPhoneViewerChromeHidden, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
+import { phoneBottomBarBase, setPhoneViewerChromeHidden, setPhoneViewerCovers, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { SharedLinksPanel, useViewId, ViewLinkPanel } from "../display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
@@ -1171,6 +1171,11 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
     return () => clearTimeout(timer);
   }, [settling]);
   const corner = dragging && pull > 2 ? Math.min(34, pull * 0.45) : 0;
+  // Landed and holding still it covers the screen, and what is under it stops being drawn. A
+  // swap to a sibling keeps it covered (`landedId` empties only when the viewer closes).
+  const covers = open && landedId !== null && !dragging && !settling;
+  useLayoutEffect(() => setPhoneViewerCovers(covers), [covers]);
+  useEffect(() => () => setPhoneViewerCovers(false), []);
   const flashStatus = useCallback((msg: string) => setStatus(msg), []);
 
   return (

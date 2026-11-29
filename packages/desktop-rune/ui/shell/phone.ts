@@ -1,4 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
+import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 
 /** Whether this UI runs as the phone app (packages/mobile-rune sets `stella.phone` before the UI loads). */
 export const onPhone = (): boolean => Boolean((globalThis as { stella?: { phone?: unknown } }).stella?.phone);
@@ -19,6 +20,30 @@ export const subscribeChatCovered = (listener: () => void) => {
   };
 };
 export const isChatCovered = () => chatCovered;
+
+// Whether the phone's full-bleed viewer covers the screen and holds still (open and landed, not
+// being pulled down or springing back). It is opaque, so what lies under it then isn't drawn: the
+// chat's messages or a tab page, and the top bar with its glass, which otherwise cost every frame
+// of a scroll inside the viewer as much as they do on their own (the chat's composer stays: it
+// draws over the viewer). Read with the viewer's own open state, so closing it shows what is under
+// it in the same commit.
+let viewerCovers = false;
+const viewerCoversListeners = new Set<() => void>();
+export function setPhoneViewerCovers(next: boolean) {
+  if (viewerCovers === next) return;
+  viewerCovers = next;
+  for (const listener of viewerCoversListeners) listener();
+}
+const subscribeViewerCovers = (listener: () => void) => {
+  viewerCoversListeners.add(listener);
+  const off = fileViewer.subscribe(listener);
+  return () => {
+    viewerCoversListeners.delete(listener);
+    off();
+  };
+};
+const readViewerCovers = () => viewerCovers && fileViewer.getSnapshot().fileId !== null;
+export const usePhoneViewerCovers = (): boolean => useSyncExternalStore(subscribeViewerCovers, readViewerCovers, readViewerCovers);
 
 // The phone's status bar and home-indicator safe insets, published by PhoneChrome for shared UI
 // that spans the full screen (the full-bleed file viewer).

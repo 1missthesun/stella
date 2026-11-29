@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { PHONE_BOTTOM_BAR_ROW, phoneBottomBarBase, phoneBottomBarPad, setChatCovered, setPhoneSafeBottom, setPhoneSafeTop, usePhoneViewerChromeHidden } from "../../../desktop-rune/ui/shell/phone";
+import { PHONE_BOTTOM_BAR_ROW, phoneBottomBarBase, phoneBottomBarPad, setChatCovered, setPhoneSafeBottom, setPhoneSafeTop, usePhoneViewerChromeHidden, usePhoneViewerCovers } from "../../../desktop-rune/ui/shell/phone";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useT } from "@/shared/i18n";
 import { Icon, RetainedSurface } from "../../../desktop-rune/ui/kit";
@@ -69,12 +69,14 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
   const base = stageFollow(st, 0, h);
   // The drawer's own button is handed off to its floating chevron (RN's `handedOff`).
   const handed = (side: Exclude<PhoneDrawer, null>) => ({ opacity: shown === side ? 0 : 1, motion: INSTANT, fadeThrough: true });
+  // Under the full-bleed viewer nothing of the bar shows, so its glass isn't drawn either.
+  const covered = usePhoneViewerCovers();
   // RN's top bar sits in the page: it rides the page's slide and shrink and fades on the drawer's
   // progress, every piece together. Faded through rather than as one layer, so each button's
   // glass fades with its glyph (a layer has no scene behind it for the glass to read, and the
   // glass came back only once the fade had landed).
   return (
-    <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={h} raise={SHEET_RAISE + 1} stage={{ ...base.stage, opacity: TOPBAR_FADE }} origin={base.origin} motion={INSTANT} fadeThrough inert={live}>
+    <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={h} raise={SHEET_RAISE + 1} stage={{ ...base.stage, opacity: TOPBAR_FADE }} origin={base.origin} motion={INSTANT} fadeThrough hidden={covered} inert={live}>
       <row absolute={{ left: EDGE + BUTTON + 8, right: EDGE + BUTTON + 8, bottom: 0 }} h={BUTTON} center>
         {tab === "chat" ? (
           <StatusPill maxWidth={lane} />
@@ -112,7 +114,8 @@ function TopTaper({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
   const bg = useTokens().c.background;
   const h = insets.top + PHONE_TOPBAR_H + TAPER_TAIL;
   const solid = insets.top / h;
-  return <box id="phone-top-taper" fixed absolute={{ left: 0, top: 0, right: 0 }} h={h} {...stageFollow(st, 0, h)} raise={SHEET_RAISE - 1} hidden={tab !== "chat"} inert gradient={{ angle: 180, stops: [[0, bg], [solid, bg], [1, alpha(bg, 0)]] }} />;
+  const covered = usePhoneViewerCovers();
+  return <box id="phone-top-taper" fixed absolute={{ left: 0, top: 0, right: 0 }} h={h} {...stageFollow(st, 0, h)} raise={SHEET_RAISE - 1} hidden={tab !== "chat" || covered} inert gradient={{ angle: 180, stops: [[0, bg], [solid, bg], [1, alpha(bg, 0)]] }} />;
 }
 
 function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st: Stage }) {
@@ -193,6 +196,7 @@ function TabPages({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
   useEffect(() => setVisited((v) => (v.has(tab) ? v : new Set([...v, tab]))), [tab]);
   const top = insets.top + PHONE_TOPBAR_H + 4;
   const bottom = tabBottomInset(insets);
+  const covered = usePhoneViewerCovers();
   const base = stageFollow(st, 0, st.size.h);
   const follow = { ...base, stage: { ...base.stage, radius: held([[0, 0], [0.12, DRAWER_RADIUS]]) } };
   const page = (id: Exclude<PhoneTab, "chat">, body: ReactNode) =>
@@ -204,7 +208,7 @@ function TabPages({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
       </RetainedSurface>
     ) : null;
   return (
-    <col id="phone-tab-pages" fixed inset={0} {...follow} clip={st.live ? 0 : undefined} raise={SHEET_RAISE} fill={t.c.background} hidden={tab === "chat"}>
+    <col id="phone-tab-pages" fixed inset={0} {...follow} clip={st.live ? 0 : undefined} raise={SHEET_RAISE} fill={t.c.background} hidden={tab === "chat" || covered}>
       <TopInsetContext.Provider value={top}>
         {page("schedule", <SchedulePage active={tab === "schedule"} bottom={bottom} />)}
         {page("apps", <AppsPage active={tab === "apps"} bottom={bottom} />)}

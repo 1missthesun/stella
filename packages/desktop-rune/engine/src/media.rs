@@ -488,7 +488,8 @@ fn raster_later(n: u32, svg: String, px: u32, into: rune::Pixels) {
 
 const VECTOR_SCALE: f32 = 2.0;
 
-/// `<vector>`: SVG paths drawn as Rune shapes, rebuilt whenever they change and never cached.
+/// `<vector>`: SVG paths drawn as Rune shapes, rebuilt whenever they change. With `cache` they are
+/// drawn into a texture once and that is shown until they change.
 pub fn vector(n: u32, p: &Props) -> El {
     if let Some(svg) = p.svg.as_deref() {
         return vector_svg(n, svg, p);
@@ -508,7 +509,10 @@ pub fn vector(n: u32, p: &Props) -> El {
     if let Some([w, h]) = p.view_box {
         shape = shape.view_box(w, h);
     }
-    rune::canvas(shape)
+    // A fill is one instance per triangle, each shading its whole bounding box, so a drawing of
+    // a few hundred shapes is thousands of overlapping instances on every frame it is on screen.
+    // Kept, it is one textured quad until its paths change.
+    if p.cache { rune::canvas(shape).cache() } else { rune::canvas(shape) }
 }
 
 pub fn video(n: u32, p: &Props) -> El {

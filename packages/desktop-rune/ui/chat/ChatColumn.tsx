@@ -29,7 +29,7 @@ import { Icon, Icons, withStroke } from "../kit";
 import { derive, mix, useTokens } from "../theme";
 import { UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
 import { CHAT_TOP_PAD, PHONE_TOPBAR_H, SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
-import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, phoneBottomBarBase, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, usePhoneSafeBottom, usePhoneSafeTop, usePhoneViewerChromeHidden } from "../shell/phone";
+import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, phoneBottomBarBase, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, usePhoneSafeBottom, usePhoneSafeTop, usePhoneViewerChromeHidden, usePhoneViewerCovers } from "../shell/phone";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { AdaptiveGlass, chromeGlass, composerGroupGlass, GlassSheen, useGlassBackdrop } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
@@ -396,7 +396,10 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   const barBase = phoneBottomBarBase(usePhoneSafeBottom());
   const viewerImmersive = usePhoneViewerChromeHidden() && overViewer;
   // Over a viewer opened from another tab only the composer is drawn, not this chat's messages.
-  const timelineAway = useSyncExternalStore(subscribeChatCovered, isChatCovered, isChatCovered) && overViewer;
+  // Nor are they once a viewer opened from the chat has landed and covers them: drawn under it,
+  // they cost every frame of a scroll inside the viewer what they cost on their own.
+  const tabCovers = useSyncExternalStore(subscribeChatCovered, isChatCovered, isChatCovered);
+  const timelineAway = (usePhoneViewerCovers() || tabCovers) && overViewer;
   const renderComposer = (replyPeek: ComponentProps<typeof Composer>["replyPeek"]) => {
     return (
       <StoreBackedComposer

@@ -331,6 +331,8 @@ export type VectorPath = { d: string; fill?: string; stroke?: string; strokeWidt
 /** SVG paths drawn as shapes, for drawing that changes every frame (nothing is cached per body). */
 export type VectorProps = BoxProps & {
   viewBox?: [number, number]; paths?: VectorPath[];
+  /** Draw `paths` once into a texture and show that until they change: for a drawing that holds still. One that changes every frame is cheaper without it. */
+  cache?: boolean;
   /** A whole `<svg>` document (gradients, clipPath, transforms), rasterized at 2x into this element on each change, replaced in place. Takes precedence over `paths`. */
   svg?: string;
 };

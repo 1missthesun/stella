@@ -359,7 +359,10 @@ Text inside is lit with the surface it sits on.
   life of the process, so use `vector` for anything that changes per frame.
 - `vector`: `viewBox` (`[w, h]`, stretched to the element's size) and `paths`, each
   `{d, fill?, stroke?, strokeWidth?, cap?, opacity?, evenOdd?}`. Paths are rebuilt on each change
-  and nothing is cached. Gradients and `transform` aren't drawn here: bake transforms into `d`.
+  and nothing is cached, unless `cache` is set: the paths are then drawn once into a texture that
+  is shown until they change (for a drawing that holds still; a fill costs an instance per
+  triangle on every frame otherwise; it stays kept through a scroll only on Rune 09cdf430 or
+  later, which the phone's engine pins). Gradients and `transform` aren't drawn here: bake transforms into `d`.
   Or pass `svg`, a whole `<svg>` document with gradients, `clipPath` and transforms. It is
   rasterized at 2x into the element's own pixels on each change and replaced in place. A
   72 pt rig at 60 Hz costs about 2 ms of frame CPU at p95.

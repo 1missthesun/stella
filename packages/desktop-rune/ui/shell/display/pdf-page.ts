@@ -4,8 +4,8 @@ export const PDF_SCHEME = "stella-pdf";
 export const PDF_RAIL_MAX_PAGES = 80;
 const PAGE_RAIL_THUMB_WIDTH = 76;
 
-/** WebView2 serves a custom scheme as `http://<scheme>.localhost`; WKWebView and WebKitGTK as `<scheme>://localhost`. */
-export const pdfViewerUrl = (path: string) => (process.platform === "win32" ? `http://${PDF_SCHEME}.localhost/${path}` : `${PDF_SCHEME}://localhost/${path}`);
+/** The page's URL on every platform; on Windows the engine loads it as WebView2's `https://<scheme>.localhost` form (engine webview.rs scheme_url). */
+export const pdfViewerUrl = (path: string) => `${PDF_SCHEME}://localhost/${path}`;
 
 /**
  * The system WebViews (WebKit, WebView2) lag Chromium's newest built-ins, which pdf.js's modern build expects.

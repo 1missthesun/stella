@@ -5,7 +5,6 @@ import type {
   AppSourceConflicts,
   AppSourceWaiting,
 } from "@stella/contracts/desktop/app-source";
-import { showToast } from "@/ui/toast";
 import { useT, useTPlural } from "@/shared/i18n";
 import {
   useNotificationSource,
@@ -13,12 +12,11 @@ import {
 } from "@/features/notifications/notification-store";
 import {
   appSourceApi,
-  runAppSourceAction,
   useAppSourceState,
   usePendingAppSourceAction,
   useRelayedAgents,
 } from "./app-source-store";
-import { addOffer, describeChange, deviceLabel, useNow } from "./AppSourceCards";
+import { addOffer, describeChange, deviceLabel, useAppSourceAction, useNow } from "./AppSourceCards";
 import { releaseNewIn } from "@/features/whats-new/release-news";
 import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
 
@@ -53,11 +51,8 @@ export const AppSourceNotifications = memo(function AppSourceNotifications({
   const news = useMemo(() => (arrivedSha ? releaseNewIn(arrivedSha) : null), [arrivedSha]);
   const items: NotificationInput[] = [];
 
-  const act = (key: string, action: () => Promise<AppSourceActionResult>) => async () => {
-    const result = await runAppSourceAction(key, action);
-    if (result.ok) return;
-    showToast({ title: t("shell.appSource.failed"), description: result.error, variant: "error" });
-  };
+  const { run } = useAppSourceAction();
+  const act = (key: string, action: () => Promise<AppSourceActionResult>) => () => run(key, action);
 
   if (state && api) {
     const merging = state.merging !== undefined;

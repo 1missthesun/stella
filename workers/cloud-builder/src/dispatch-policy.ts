@@ -141,6 +141,7 @@ export const ingressMayClaimComputerSubject = (
 export type DevicePresenceState = {
   deviceId: string;
   presenceSessionId: string;
+  connectionId: string;
   connected: boolean;
   ready: boolean;
   capabilities: ExecutionCapability[];

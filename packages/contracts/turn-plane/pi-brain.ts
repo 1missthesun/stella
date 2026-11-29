@@ -15,9 +15,12 @@ export type PiBrainRecord = PiBrainHost & {
   failedOver?: PiBrainFailedOver;
 };
 
-export type PiBrainFailedOver = { deviceId: string; presenceSessionId?: string };
+/** The computer a chat was moved off without the user choosing it (failover or takeover while it was away), kept through
+ * further fallbacks until the chat goes back to it or the user picks another place. `presenceConnectionId` is the
+ * presence connection it still had when it was passed over, so the chat waits for a new one before returning. */
+export type PiBrainFailedOver = { deviceId: string; presenceConnectionId?: string };
 
-export type PiBrainHome = Extract<PiBrainHost, { host: "device" }> & { presenceSessionId?: string };
+export type PiBrainHome = Extract<PiBrainHost, { host: "device" }> & { presenceConnectionId?: string };
 
 export const PI_BRAIN_LEASE_MS = 2 * 60_000;
 
@@ -70,8 +73,8 @@ const parseFailedOver = (value: unknown): { failedOver?: PiBrainFailedOver } => 
   const from = value as Record<string, unknown>;
   const deviceId = typeof from.deviceId === "string" ? from.deviceId.trim() : "";
   if (!deviceId || deviceId.length > 256) return {};
-  const session = typeof from.presenceSessionId === "string" ? from.presenceSessionId.trim().slice(0, 256) : "";
-  return { failedOver: { deviceId, ...(session ? { presenceSessionId: session } : {}) } };
+  const connection = typeof from.presenceConnectionId === "string" ? from.presenceConnectionId.trim().slice(0, 256) : "";
+  return { failedOver: { deviceId, ...(connection ? { presenceConnectionId: connection } : {}) } };
 };
 
 export const samePiBrainHost = (left: PiBrainHost, right: PiBrainHost): boolean =>
@@ -111,29 +114,67 @@ export const homePiBrain = (
   acquired: "home",
 });
 
-export const takeOverPiBrain = (prior: PiBrainRecord, claimant: PiBrainHost, now: number): PiBrainRecord => ({
-  ...movePiBrain(prior, claimant, now),
-  acquired: "takeover",
-});
-
-export const failOverPiBrain = (
+const awayFrom = (
   prior: PiBrainRecord | null | undefined,
-  claimant: Extract<PiBrainHost, { host: "device" }>,
+  claimant: PiBrainHost,
+  holderConnectionId: string | undefined,
+): PiBrainFailedOver | undefined => {
+  const from: PiBrainFailedOver | undefined =
+    prior?.failedOver ??
+    (prior?.host === "device"
+      ? { deviceId: prior.deviceId, ...(holderConnectionId ? { presenceConnectionId: holderConnectionId } : {}) }
+      : undefined);
+  return from && !(claimant.host === "device" && claimant.deviceId === from.deviceId) ? from : undefined;
+};
+
+export const takeOverPiBrain = (
+  prior: PiBrainRecord | null | undefined,
+  claimant: PiBrainHost,
   now: number,
-  from?: PiBrainFailedOver,
-): PiBrainRecord => ({
-  ...movePiBrain(prior, claimant, now),
-  acquired: "takeover",
-  ...(from ? { failedOver: from } : {}),
-});
+  holderConnectionId?: string,
+): PiBrainRecord => {
+  const from = awayFrom(prior, claimant, holderConnectionId);
+  return { ...movePiBrain(prior, claimant, now), acquired: "takeover", ...(from ? { failedOver: from } : {}) };
+};
 
 export const piBrainHomeIsBack = (
   record: PiBrainRecord | null | undefined,
-  home: { deviceId: string; presenceSessionId?: string },
+  home: { deviceId: string; presenceConnectionId?: string },
 ): boolean =>
   record?.failedOver?.deviceId !== home.deviceId ||
-  record.failedOver.presenceSessionId === undefined ||
-  (home.presenceSessionId !== undefined && home.presenceSessionId !== record.failedOver.presenceSessionId);
+  record.failedOver.presenceConnectionId === undefined ||
+  (home.presenceConnectionId !== undefined && home.presenceConnectionId !== record.failedOver.presenceConnectionId);
+
+type PiBrainPlace = {
+  deviceId: string;
+  label?: string;
+  brainHome?: true;
+  online: boolean;
+  presenceConnectionId?: string;
+  availability?: { ready: boolean };
+};
+
+/** The computer the user wants this chat on: the account's home computer, else the one it was moved off while away. */
+export const piBrainPreferredDevice = <T extends PiBrainPlace>(
+  record: PiBrainRecord | null | undefined,
+  devices: readonly T[],
+): T | undefined => {
+  const home = devices.find((device) => device.brainHome);
+  if (home) return home;
+  const away = record?.failedOver?.deviceId;
+  return away ? devices.find((device) => device.deviceId === away) : undefined;
+};
+
+/** The preferred computer, once it is up again and the chat isn't already on it. */
+export const piBrainReturnsTo = <T extends PiBrainPlace>(
+  record: PiBrainRecord | null | undefined,
+  devices: readonly T[],
+): T | undefined => {
+  const preferred = piBrainPreferredDevice(record, devices);
+  if (!preferred?.online || preferred.availability?.ready !== true) return undefined;
+  if (record?.host === "device" && record.deviceId === preferred.deviceId) return undefined;
+  return piBrainHomeIsBack(record, preferred) ? preferred : undefined;
+};
 
 export const renewPiBrainLease = (record: PiBrainRecord, seenAt: number): PiBrainRecord | undefined => {
   if (record.host !== "device") return undefined;

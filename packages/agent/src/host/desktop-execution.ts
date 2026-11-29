@@ -136,6 +136,7 @@ export function desktopExecution(options: {
             const at = await brainHostAt(target, model);
             if ("error" in at) return at;
             const brain = options.brain!;
+            await brain.setHome?.(at.next.host === "device" ? at.next.deviceId : null);
             await setBrain(brain, at.next);
             void (async () => {
               await options.turnEnded?.();

@@ -62,6 +62,7 @@ import {
   type PiChatEvent,
   type PiChatEventsPayload,
   type PiChatAgentsResult,
+  type PiChatBrainAway,
   type PiChatBrainResult,
   type PiChatImportLocalResult,
   type PiChatWelcomeResult,
@@ -146,7 +147,8 @@ import { historyIndexes } from "../storage/history-index.ts";
 import type { StellaPlacement } from "../stella/placement.ts";
 import { desktopAgentsHost, desktopEnvironments } from "./desktop-agents.ts";
 import { desktopExecution, type DesktopBrain, type DesktopDevices, type DesktopExecution } from "./desktop-execution.ts";
-import { PI_BRAIN_ELSEWHERE_CODE, piBrainHomeIsBack, type PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
+import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";
+import { PI_BRAIN_ELSEWHERE_CODE, piBrainPreferredDevice, piBrainReturnsTo, type PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
 import type { LiveProviderModel } from "@stella/contracts/provider-live-models";
 import { journalMirror, journalTurnGate, placedTaskGate, type DesktopJournal, type JournalMirror } from "./desktop-journal.ts";
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
@@ -566,25 +568,32 @@ export function desktopChats(options: DesktopChatsOptions) {
   const environments = desktopEnvironments(options.workspace, options.shellEnv);
   const brains = new Map<
     string,
-    { record: PiBrainRecord | null; host: PiBrainRecord | null; at: number; failed?: true }
+    { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; at: number; failed?: true }
   >();
   const otherHost = (record: PiBrainRecord | null) =>
     record && !(record.host === "device" && record.deviceId === options.deviceId) ? record : null;
-  const placementOfHost = (host: PiBrainRecord | null): PiChatBrainResult =>
-    !host
-      ? { here: true }
+  const placementOfHost = (host: PiBrainRecord | null, away?: PiChatBrainAway): PiChatBrainResult => {
+    const awayField = away ? { away } : {};
+    return !host
+      ? { here: true, ...awayField }
       : host.host === "cloud"
-        ? { here: false, target: { mode: "cloud" } }
-        : { here: false, target: { mode: "device", deviceId: host.deviceId }, ...(host.label ? { label: host.label } : {}) };
+        ? { here: false, target: { mode: "cloud" }, ...awayField }
+        : {
+            here: false,
+            target: { mode: "device", deviceId: host.deviceId },
+            ...(host.label ? { label: host.label } : {}),
+            ...awayField,
+          };
+  };
   const rememberBrain = (
     conversationId: string,
-    entry: { record: PiBrainRecord | null; host: PiBrainRecord | null; failed?: true },
+    entry: { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; failed?: true },
     readAt = steadyNow(),
   ) => {
     const before = brains.get(conversationId);
     brains.set(conversationId, { ...entry, at: readAt });
-    const brain = placementOfHost(entry.host);
-    if (before && JSON.stringify(placementOfHost(before.host)) === JSON.stringify(brain)) return;
+    const brain = placementOfHost(entry.host, entry.away);
+    if (before && JSON.stringify(placementOfHost(before.host, before.away)) === JSON.stringify(brain)) return;
     options.emit({ conversationId, events: [{ type: "brain", brain }] });
   };
   const brainHost = async (conversationId: string): Promise<PiBrainRecord | null> => {
@@ -599,26 +608,32 @@ export function desktopChats(options: DesktopChatsOptions) {
       rememberBrain(conversationId, { record: known?.record ?? null, host: null, failed: true });
       return null;
     }
-    const host = await hostOfRecord(conversationId, record);
-    rememberBrain(conversationId, { record, host });
+    const { host, away } = await hostOfRecord(conversationId, record);
+    rememberBrain(conversationId, { record, host, ...(away ? { away } : {}) });
     return host;
   };
-  const hostOfRecord = async (conversationId: string, record: PiBrainRecord | null): Promise<PiBrainRecord | null> => {
+  const awayOf = (
+    record: PiBrainRecord | null,
+    host: PiBrainRecord | null,
+    listed: readonly DeviceDestination[] | undefined,
+  ): PiChatBrainAway | undefined => {
+    const preferred = listed ? piBrainPreferredDevice(record, listed) : undefined;
+    if (!preferred) return undefined;
+    const runsThere = host
+      ? host.host === "device" && host.deviceId === preferred.deviceId
+      : preferred.deviceId === options.deviceId;
+    return runsThere ? undefined : { deviceId: preferred.deviceId, ...(preferred.label ? { label: preferred.label } : {}) };
+  };
+  const hostOfRecord = async (
+    conversationId: string,
+    record: PiBrainRecord | null,
+  ): Promise<{ host: PiBrainRecord | null; away?: PiChatBrainAway }> => {
     let host = otherHost(record);
     const listed =
       host?.host === "device" || options.deviceId
         ? await options.devices?.(conversationId)?.devices().catch(() => undefined)
         : undefined;
-    const home = listed?.find(
-      (entry) =>
-        entry.brainHome &&
-        entry.online &&
-        entry.availability?.ready === true &&
-        piBrainHomeIsBack(record, {
-          deviceId: entry.deviceId,
-          ...(entry.presenceSessionId ? { presenceSessionId: entry.presenceSessionId } : {}),
-        }),
-    );
+    const home = listed ? piBrainReturnsTo(record, listed) : undefined;
     if (home && home.deviceId === options.deviceId) {
       host = null;
     } else if (home && !(host?.host === "device" && host.deviceId === home.deviceId)) {
@@ -635,7 +650,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       if (listed && !device?.online) host = null;
       else if (!host.label && device?.label) host = { ...host, label: device.label };
     }
-    return host;
+    const away = awayOf(record, host, listed);
+    return { host, ...(away ? { away } : {}) };
   };
   const expireBrain = (conversationId: string) => {
     const known = brains.get(conversationId);
@@ -647,8 +663,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       expireBrain(conversationId);
       return await brainHost(conversationId);
     }
-    const host = await hostOfRecord(conversationId, known.record);
-    rememberBrain(conversationId, { record: known.record, host }, known.at);
+    const { host, away } = await hostOfRecord(conversationId, known.record);
+    rememberBrain(conversationId, { record: known.record, host, ...(away ? { away } : {}) }, known.at);
     return host;
   };
   const failOverHere = async (conversationId: string): Promise<void> => {
@@ -656,15 +672,19 @@ export function desktopChats(options: DesktopChatsOptions) {
     if (!brain || !options.deviceId) return;
     try {
       const record = await brain.set({ host: "device", deviceId: options.deviceId }, { failover: true });
-      rememberBrain(conversationId, { record, host: null });
+      const listed = await options.devices?.(conversationId)?.devices().catch(() => undefined);
+      const away = awayOf(record, null, listed);
+      rememberBrain(conversationId, { record, host: null, ...(away ? { away } : {}) });
       console.info(`[pi-chat] ${conversationId} failed over to this computer from ${record.failedOver?.deviceId ?? "its last computer"}.`);
     } catch (error) {
       expireBrain(conversationId);
       options.report(error);
     }
   };
-  const brainPlacement = async (conversationId: string): Promise<PiChatBrainResult> =>
-    placementOfHost(await brainHost(conversationId));
+  const brainPlacement = async (conversationId: string): Promise<PiChatBrainResult> => {
+    const host = await brainHost(conversationId);
+    return placementOfHost(host, brains.get(conversationId)?.away);
+  };
   const noteOnBrain = async (
     conversationId: string,
     requestId: string,

@@ -34,7 +34,7 @@ export type DeviceDestination = {
   remoteExecutionAskedAt?: number;
   brainHome?: true;
   online: boolean;
-  presenceSessionId?: string;
+  presenceConnectionId?: string;
   availability?: DeviceAvailability;
   lastSeenAt?: number;
 };

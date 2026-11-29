@@ -219,9 +219,12 @@ export type PiChatImportLocalResult = { imported: number };
 
 export type PiChatMoveTarget = { mode: "automatic" } | { mode: "cloud" } | { mode: "device"; deviceId: string };
 
+/** The computer the user chose for this chat while it is away and Stella works somewhere else until it is back. */
+export type PiChatBrainAway = { deviceId: string; label?: string };
+
 export type PiChatBrainResult =
-  | { here: true }
-  | { here: false; target: { mode: "cloud" } | { mode: "device"; deviceId: string }; label?: string };
+  | { here: true; away?: PiChatBrainAway }
+  | { here: false; target: { mode: "cloud" } | { mode: "device"; deviceId: string }; label?: string; away?: PiChatBrainAway };
 
 export type PiChatUsageRequest = {
   op: "usage";

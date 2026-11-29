@@ -134,6 +134,7 @@ export type PresenceRow = {
 export const presenceState = (row: PresenceRow): DevicePresenceState => ({
   deviceId: row.device_id,
   presenceSessionId: row.presence_session_id,
+  connectionId: row.connection_id,
   connected: row.connected === 1,
   ready: row.ready === 1,
   capabilities: JSON.parse(row.capabilities) as ExecutionCapability[],
@@ -162,7 +163,7 @@ export const deviceDestination = (
     online,
     ...(presence
       ? {
-          presenceSessionId: presence.presenceSessionId,
+          ...(online ? { presenceConnectionId: presence.connectionId } : {}),
           availability: withReleasedClientSelectability({
             ready: online && presence.ready,
             capabilities: presence.capabilities,

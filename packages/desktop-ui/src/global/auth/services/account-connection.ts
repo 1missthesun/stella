@@ -4,7 +4,10 @@ import {
   refreshAuthSession,
 } from "@/global/auth/services/auth-session";
 import { writeBrowserSessionToken } from "@/global/auth/services/auth-storage";
-import { backendUrl } from "@/platform/backend/backend-url";
+import {
+  backendUrl,
+  trustedAuthOrigins,
+} from "@/platform/backend/backend-url";
 import { platformCapabilities } from "@/platform/capabilities";
 import { captchaHeaders } from "@/platform/auth/challenge-token";
 import {
@@ -20,25 +23,21 @@ export const getBrowserSocialCallbackUrl = (
 ): string =>
   new URL(website ? "/chat" : location.pathname, location.origin).toString();
 
-const readBrowserSocialBridgeCallback = (
-  raw: unknown,
-  expectedSiteUrl: string,
-): string | null => {
+const isSecureOrLoopback = (url: URL): boolean =>
+  url.protocol === "https:" ||
+  (url.protocol === "http:" &&
+    (url.hostname === "localhost" || url.hostname === "127.0.0.1"));
+
+const readBrowserSocialBridgeCallback = (raw: unknown): string | null => {
   if (typeof raw !== "string") return null;
   try {
     const callback = new URL(raw);
-    const expectedOrigin = new URL(expectedSiteUrl).origin;
     const requestIds = callback.searchParams.getAll("requestId");
     if (
-      callback.origin !== expectedOrigin ||
+      !trustedAuthOrigins.has(callback.origin) ||
       callback.username ||
       callback.password ||
-      (callback.protocol !== "https:" &&
-        !(
-          callback.protocol === "http:" &&
-          (callback.hostname === "localhost" ||
-            callback.hostname === "127.0.0.1")
-        )) ||
+      !isSecureOrLoopback(callback) ||
       callback.pathname !== "/api/auth/browser-social/verify" ||
       callback.hash ||
       callback.searchParams.has("ott") ||
@@ -76,17 +75,31 @@ export const startBrowserGoogleSignIn = async () => {
   const data = (await response.json().catch(() => null)) as {
     callbackURL?: unknown;
   } | null;
-  const callbackURL = readBrowserSocialBridgeCallback(
-    data?.callbackURL,
-    siteUrl,
-  );
+  const callbackURL = readBrowserSocialBridgeCallback(data?.callbackURL);
   if (!response.ok || !callbackURL) {
     throw new Error("Browser account callback could not be registered.");
   }
-  return authClient.signIn.social({
+  const result = await authClient.signIn.social({
     provider: "google",
     callbackURL,
+    disableRedirect: true,
   });
+  const url = result.data?.url;
+  if (!result.error && url) openSignInPage(url);
+  return result;
+};
+
+/** On stella.sh/chat the app runs in a frame, and Google's sign-in page refuses to be framed. */
+const openSignInPage = (url: string): void => {
+  if (!isSecureOrLoopback(new URL(url))) {
+    throw new Error("The sign-in page address is not secure.");
+  }
+  const page = window.top && window.top !== window ? window.top : window;
+  try {
+    page.location.href = url;
+  } catch {
+    window.location.href = url;
+  }
 };
 
 export type MagicLinkSendRequest = {

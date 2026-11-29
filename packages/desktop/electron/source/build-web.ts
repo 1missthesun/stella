@@ -54,6 +54,7 @@ export const webBuildEnv = (
     ...(webVersion ? { VITE_STELLA_WEB_VERSION: webVersion } : {}),
     VITE_STELLA_WEB_BUILD: "1",
     VITE_STELLA_BACKEND_URL: backendUrl,
+    VITE_STELLA_AUTH_URL: pick("STELLA_AUTH_URL").trim().replace(/\/+$/, ""),
     VITE_TURNSTILE_SITE_KEY: pick("TURNSTILE_SITE_KEY"),
     VITE_STELLA_APPS_HOST: appsHost,
     VITE_STELLA_APPS_AUTH_HOST: paired?.appsAuthHost || pick("STELLA_APPS_AUTH_HOST"),

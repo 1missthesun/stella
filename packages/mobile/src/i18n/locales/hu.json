@@ -1360,6 +1360,7 @@
       "connecting": "Csatlakozás ehhez: {name}…",
       "unpaired": "{name} megszüntette a párosítást ezzel az eszközzel.",
       "memoryTitle": "{name} memóriája",
+      "appsTitle": "{name} alkalmazásai",
       "memoryEmpty": "Még nincs semmi mentve."
     }
   }

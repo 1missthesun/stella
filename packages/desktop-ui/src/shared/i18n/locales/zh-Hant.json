@@ -3999,6 +3999,7 @@
       "unpaired": "{name} 已取消與此裝置的配對。",
       "back": "返回這台電腦",
       "memoryTitle": "{name} 的記憶",
+      "appsTitle": "{name} 的應用程式",
       "memoryEmpty": "尚未儲存任何內容。"
     },
     "local": {

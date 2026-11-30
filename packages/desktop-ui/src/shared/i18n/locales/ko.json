@@ -3999,6 +3999,7 @@
       "unpaired": "{name}에서 이 기기의 페어링을 해제했습니다.",
       "back": "이 컴퓨터로 돌아가기",
       "memoryTitle": "{name}의 메모리",
+      "appsTitle": "{name}의 앱",
       "memoryEmpty": "아직 저장된 내용이 없습니다."
     },
     "local": {

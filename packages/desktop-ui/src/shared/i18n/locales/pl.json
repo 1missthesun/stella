@@ -4172,6 +4172,7 @@
       "unpaired": "{name} rozłączył parowanie z tym urządzeniem.",
       "back": "Wróć do tego komputera",
       "memoryTitle": "Pamięć: {name}",
+      "appsTitle": "Aplikacje: {name}",
       "memoryEmpty": "Nic jeszcze nie zapisano."
     },
     "local": {

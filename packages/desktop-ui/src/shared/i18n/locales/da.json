@@ -4058,6 +4058,7 @@
       "unpaired": "{name} fjernede parringen med denne enhed.",
       "back": "Tilbage til denne computer",
       "memoryTitle": "Hukommelse på {name}",
+      "appsTitle": "Apps på {name}",
       "memoryEmpty": "Intet gemt endnu."
     },
     "local": {

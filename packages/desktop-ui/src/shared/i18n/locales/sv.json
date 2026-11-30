@@ -4058,6 +4058,7 @@
       "unpaired": "{name} kopplade från den här enheten.",
       "back": "Tillbaka till den här datorn",
       "memoryTitle": "Minne på {name}",
+      "appsTitle": "Appar på {name}",
       "memoryEmpty": "Inget sparat ännu."
     },
     "local": {

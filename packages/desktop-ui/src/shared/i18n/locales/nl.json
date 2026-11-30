@@ -4058,6 +4058,7 @@
       "unpaired": "{name} heeft dit apparaat ontkoppeld.",
       "back": "Terug naar deze computer",
       "memoryTitle": "Geheugen van {name}",
+      "appsTitle": "Apps van {name}",
       "memoryEmpty": "Nog niets opgeslagen."
     },
     "local": {

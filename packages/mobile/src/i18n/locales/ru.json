@@ -1402,6 +1402,7 @@
       "connecting": "Подключение к {name}…",
       "unpaired": "{name} отвязал это устройство.",
       "memoryTitle": "Память {name}",
+      "appsTitle": "Приложения {name}",
       "memoryEmpty": "Пока ничего не сохранено."
     }
   }

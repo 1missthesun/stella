@@ -1381,6 +1381,7 @@
       "connecting": "Conectando a {name}…",
       "unpaired": "{name} desemparelhou este dispositivo.",
       "memoryTitle": "Memória de {name}",
+      "appsTitle": "Apps de {name}",
       "memoryEmpty": "Nada salvo ainda."
     }
   }

@@ -1360,6 +1360,7 @@
       "connecting": "Connecting to {name}…",
       "unpaired": "{name} unpaired this device.",
       "memoryTitle": "{name}'s memory",
+      "appsTitle": "{name}'s apps",
       "memoryEmpty": "Nothing saved yet."
     }
   }

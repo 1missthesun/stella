@@ -3999,6 +3999,7 @@
       "unpaired": "{name} がこのデバイスのペアリングを解除しました。",
       "back": "このコンピュータに戻る",
       "memoryTitle": "{name} のメモリー",
+      "appsTitle": "{name} のアプリ",
       "memoryEmpty": "まだ何も保存されていません。"
     },
     "local": {

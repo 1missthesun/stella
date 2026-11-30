@@ -1339,6 +1339,7 @@
       "connecting": "กำลังเชื่อมต่อกับ {name}…",
       "unpaired": "{name} เลิกจับคู่อุปกรณ์นี้แล้ว",
       "memoryTitle": "หน่วยความจำของ {name}",
+      "appsTitle": "แอปของ {name}",
       "memoryEmpty": "ยังไม่มีสิ่งที่บันทึกไว้"
     }
   }

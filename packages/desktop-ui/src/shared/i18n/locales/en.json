@@ -4058,6 +4058,7 @@
       "unpaired": "{name} unpaired this device.",
       "back": "Back to this computer",
       "memoryTitle": "{name}'s memory",
+      "appsTitle": "{name}'s apps",
       "memoryEmpty": "Nothing saved yet."
     },
     "local": {

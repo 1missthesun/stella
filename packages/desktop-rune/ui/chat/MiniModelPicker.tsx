@@ -113,15 +113,14 @@ export function MiniModelPicker() {
   const committedEngine = preferences?.agentRuntimeEngine ?? "default";
   const currentId = getActiveEngineModelId(preferences) ?? currentModelReference(overrides.orchestrator ?? overrides.general ?? "");
   const defaultModelId = useMemo(() => buildResolvedModelDefaultsMap(modelDefaults).orchestrator ?? buildModelDefaultsMap(modelDefaults).orchestrator ?? "", [modelDefaults]);
-  const effectiveModelId = currentId || defaultModelId;
   const isStellaDefaultModel = (id: string) => id === "" || id === "stella/default";
   const stellaDefaultLabel = billingPlan && isPaidBillingPlan(billingPlan)
     ? `Terra · ${t("app.chat.miniModelPicker.planSuffix")}`
     : "Ember";
-  const isStellaPlanModel = committedEngine === "default" && isStellaDefaultModel(effectiveModelId);
+  const isStellaPlanModel = committedEngine === "default" && isStellaDefaultModel(currentId);
   const labelForModel = (id: string) =>
     isStellaDefaultModel(id) ? stellaDefaultLabel : getModelPickerDisplayLabel(id, modelNamesById);
-  const triggerLabel = preferences === null ? t("app.chat.miniModelPicker.loading") : labelForModel(effectiveModelId);
+  const triggerLabel = preferences === null ? t("app.chat.miniModelPicker.loading") : isStellaPlanModel ? stellaDefaultLabel : labelForModel(currentId || defaultModelId);
   const reasoningEffortOptions = listReasoningEffortOptions();
   const currentReasoningEffort = normalizeReasoningEffortLevel(
     committedEngine === "codex_cli" ? preferences?.codexReasoningEffort : committedEngine === "claude_code_local" ? preferences?.claudeCodeReasoningEffort : (preferences?.reasoningEfforts?.orchestrator ?? preferences?.reasoningEfforts?.general),

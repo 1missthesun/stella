@@ -354,7 +354,7 @@ declare module "@stella/view" {
     alpha(opacity: number): Graphics;
   }
   export type PointerEvent = { type: "down" | "move" | "up"; x: number; y: number };
-  /** 2D drawing, redrawn whenever the component renders: pair it with `useFrame` for animation. */
+  /** 2D drawing, redrawn only when the component renders: to animate, set state from `useFrame` (a ref changed there never redraws it). */
   export const Canvas: HostComponent<{
     key?: Key;
     width: number;

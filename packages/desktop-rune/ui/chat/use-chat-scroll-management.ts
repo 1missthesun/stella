@@ -18,6 +18,12 @@ const THUMB_MIN_HEIGHT = 24;
 const THUMB_FADE_MS = 1200;
 const MANUAL_SCROLL_SETTLE_MS = 140;
 const FOLLOW_REARM_THRESHOLD_PX = 24;
+/**
+ * A reader this close to the end when something lands below (a message, a card, an image laid out late)
+ * is pulled down to it on a glide; farther up, nothing moves. The engine only follows a viewport that sits
+ * on its very end, so without this a reader a few points short of it was left behind.
+ */
+const NEAR_END_PULL_PX = 160;
 const GESTURE_IDLE_MS = 160;
 const PROGRAMMATIC_MS = 700;
 const AT_END_PX = 1;
@@ -231,6 +237,23 @@ export function useChatScrollManagement({
     [surface],
   );
 
+  // Content grew below and the view stayed put: the engine wasn't following. A reader near the end
+  // (resting a little short of it) glides down to it and follows again; one reading higher up stays.
+  const pullToEndIfNear = useCallback(
+    (prev: Metrics, next: Metrics) => {
+      const grew = next.maxY - prev.maxY;
+      if (grew <= 0.5 || next.y - prev.y >= grew - 0.5) return;
+      const before = prev.maxY - prev.y;
+      if (before > NEAR_END_PULL_PX) return;
+      if (followRef.current && before <= 0.5) return;
+      if (isUserScrollingRef.current || hasNewerEventsRef.current) return;
+      setFollow(true);
+      programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+      void engine().scroll.to(scrollId, "end", { animate: true });
+    },
+    [scrollId, setFollow],
+  );
+
   const handleScroll = useCallback(
     (pos?: ScrollPos) => {
       if (!pos) return;
@@ -269,8 +292,9 @@ export function useChatScrollManagement({
         }
       }
       if (!followRearmBlockedRef.current && (atEnd || distFromEnd <= FOLLOW_REARM_THRESHOLD_PX)) setFollow(true);
+      if (prev) pullToEndIfNear(prev, next);
     },
-    [attemptHistoryLoad, flags, noteManualScroll, setFollow, updateThumb],
+    [attemptHistoryLoad, flags, noteManualScroll, pullToEndIfNear, setFollow, updateThumb],
   );
 
   const markProgrammatic = () => {

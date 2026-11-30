@@ -66,15 +66,10 @@ teardown) is faster to drive headless:
   (Observability, persisted at full sampling).
 - Cloud Claude Code works on every test account on dev with no sign-in:
   a test owner's cloud lists the shared Claude login
-  `claude@test.stella.local` (plan "test"), and the owner's store hands each
-  Claude turn the `STELLA_TEST_CLAUDE_OAUTH_TOKEN` setup token as its access
-  token (`workers/cloud-builder/src/test-claude.ts`). Real cloud logins live
-  in the owner's store, which alone renews them; containers only ever get an
-  access token on fd 3 (`claude-cloud-credentials.ts`). `POST
-  /api/admin/test-accounts/claude-cloud-logins` `{ownerId, action: "inspect"}`
-  shows each stored login without tokens (version, expiry, refresh-token
-  sha8); `{action: "age", key, expiresInMs}` shortens a stored access token's
-  life to prove renewal. Prove a turn with
+  `claude@test.stella.local` (plan "test"), and each Claude turn writes the
+  `STELLA_TEST_CLAUDE_OAUTH_TOKEN` setup token into that account's root-only
+  directory in the container, where `claude auth login` would leave it
+  (`workers/cloud-builder/src/test-claude.ts`). Prove a turn with
   `node .agents/skills/verify-stella/cloud-turn.mjs --engine anthropic --model claude-sonnet-4-6 --prompt "Reply with exactly: ok"`;
   a background Claude agent with a Stella-model turn that spawns one
   (`model: "claude"`) and `--wait-report`. It spends the user's Claude quota,

@@ -558,6 +558,7 @@ final class Launcher {
     /// Electron chosen by hand (engineRequested's flag, environment or <root>/electron-engine):
     /// a first install then clones, since the app bundle is for Rune.
     private var electronForced: Bool {
+        if sourceIsRuneOnly { return false }
         if let engine = options.engine { return engine != "rune" }
         if options.engineBin != nil { return false }
         return FileManager.default.fileExists(atPath: paths.root.appendingPathComponent("electron-engine").path)
@@ -779,9 +780,18 @@ final class Launcher {
         }
     }
 
+    /// A source without the Electron app (its entry packages/desktop/electron/start.mjs is gone) and
+    /// with the Rune app starts only on the Rune engine, whatever the flags or <root>/electron-engine say.
+    private var sourceIsRuneOnly: Bool {
+        let fm = FileManager.default
+        return !fm.fileExists(atPath: paths.app.appendingPathComponent("packages/desktop/electron/start.mjs").path)
+            && fm.fileExists(atPath: paths.app.appendingPathComponent("packages/desktop-rune/host/main.tsx").path)
+    }
+
     /// Rune is the engine wherever the source supports it; --engine, the environment and the files
-    /// <root>/electron-engine and <root>/rune-engine choose one by hand.
+    /// <root>/electron-engine and <root>/rune-engine choose one by hand, for sources that still have Electron.
     private var engineRequested: Bool {
+        if sourceIsRuneOnly { return true }
         if let engine = options.engine { return engine == "rune" }
         if options.engineBin != nil { return true }
         let fm = FileManager.default

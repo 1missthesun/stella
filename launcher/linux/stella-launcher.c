@@ -2719,7 +2719,7 @@ static int engine_libraries_present(void) {
     static int known = -1;
     if (known >= 0) return known;
     if (!library_installed("libwebkit2gtk-4.1.so.0") || !library_installed("libjavascriptcoregtk-4.1.so.0")) {
-        LOG("launcher: WebKitGTK 4.1 is not installed, and Stella's engine needs it; starting Electron "
+        LOG("launcher: WebKitGTK 4.1 is not installed, and Stella's engine needs it "
             "(install webkit2gtk-4.1 or libwebkit2gtk-4.1-0)");
         return known = 0;
     }
@@ -2736,23 +2736,63 @@ static int wayland_session(void) {
     struct stat st;
     if (known >= 0) return known;
     if (!name || !*name) {
-        LOG("launcher: this is not a Wayland session (WAYLAND_DISPLAY is unset), and Stella's engine needs one; "
-            "starting Electron");
+        LOG("launcher: this is not a Wayland session (WAYLAND_DISPLAY is unset), and Stella's engine needs one");
         return known = 0;
     }
     path = name[0] == '/' ? xstrdup(name) : xasprintf("%s/%s", runtime && *runtime ? runtime : "", name);
     known = stat(path, &st) == 0 && S_ISSOCK(st.st_mode);
-    if (!known) LOG("launcher: the Wayland display %s is not there, and Stella's engine needs it; starting Electron", path);
+    if (!known) LOG("launcher: the Wayland display %s is not there, and Stella's engine needs it", path);
     free(path);
     return known;
 }
 
+/* A source without the Electron app (its entry packages/desktop/electron/start.mjs
+ * is gone) and with the Rune app starts only on the Rune engine: nothing else
+ * can run it, whatever the session, the flags or <root>/electron-engine say. */
+static int source_is_rune_only(void) {
+    char *electron = xasprintf("%s/packages/desktop/electron/start.mjs", P.app);
+    char *host = xasprintf("%s/packages/desktop-rune/host/main.tsx", P.app);
+    int only = !file_exists(electron) && file_exists(host);
+    free(electron);
+    free(host);
+    return only;
+}
+
+/* For a Rune-only source, why it can't start here (and set_error says so), or 0
+ * when it can. Called before anything is started, so the person sees what to
+ * install instead of a version that falls back to an Electron it doesn't have. */
+static int rune_only_unmet(void) {
+    if (!source_is_rune_only()) return 0;
+    if (O.engine && strcmp(O.engine, "rune")) {
+        set_error("This version of Stella runs only on its own engine (--engine %s is not available).", O.engine);
+        return 1;
+    }
+    if (O.engine_bin) return 0;
+    if (!engine_available()) {
+        set_error("This version of Stella has no engine for this computer (%s).", engine_platform_key());
+        return 1;
+    }
+    if (!wayland_session()) {
+        set_error("Stella needs a Wayland session. Sign in to one (GNOME, KDE Plasma, Hyprland and Sway all "
+                  "are) and open Stella again.");
+        return 1;
+    }
+    if (!engine_libraries_present()) {
+        set_error("Stella needs WebKitGTK 4.1. Install webkit2gtk-4.1 (Arch, Fedora) or libwebkit2gtk-4.1-0 "
+                  "(Debian, Ubuntu) and open Stella again.");
+        return 1;
+    }
+    return 0;
+}
+
 /* Rune is the engine wherever the source supports it. --engine, the
  * environment and the files <root>/electron-engine and <root>/rune-engine
- * choose one by hand. */
+ * choose one by hand, for sources that still have Electron. */
 static int engine_requested(void) {
+    static int electron_logged;
     char *flag;
     int on;
+    if (source_is_rune_only()) return 1;
     if (O.engine) return !strcmp(O.engine, "rune");
     if (O.engine_bin) return 1;
     flag = xasprintf("%s/electron-engine", P.root);
@@ -2762,7 +2802,11 @@ static int engine_requested(void) {
     flag = xasprintf("%s/rune-engine", P.root);
     on = file_exists(flag);
     free(flag);
-    return on || (engine_available() && wayland_session() && engine_libraries_present());
+    if (on) return 1;
+    if (engine_available() && wayland_session() && engine_libraries_present()) return 1;
+    if (!electron_logged) LOG("launcher: this version keeps Electron here");
+    electron_logged = 1;
+    return 0;
 }
 
 static int install_engine_asset(const char *version, const char *url, const char *sha, const char *member, int show_progress);
@@ -4925,6 +4969,7 @@ static void hydrate_start(void) {
 static int electron_forced(void) {
     char *flag;
     int on;
+    if (source_is_rune_only()) return 0;
     if (O.engine) return strcmp(O.engine, "rune") != 0;
     if (O.engine_bin) return 0;
     flag = xasprintf("%s/electron-engine", P.root);
@@ -4970,6 +5015,7 @@ static char *prepare_for_launch_steps(void) {
         if (!g_signer && !(g_signer = signer_create())) return NULL;
         if (!P.isolated && !O.self_test) install_desktop_entry();
         start_engine_prefetch();
+        if (rune_only_unmet()) return NULL;
         if (engine_requested()) {
             /* Rune opens from the bundle; hydration follows once it is up. */
             if (ensure_bun() != 0 || ensure_engine() != 0) return NULL;
@@ -5021,6 +5067,7 @@ static char *prepare_for_launch_steps(void) {
     LOG("verify: HEAD signed and clean");
     heal_returned_version();
     take_published_engine_version();
+    if (rune_only_unmet()) return NULL;
     start_engine_prefetch();
     if (ensure_bun() != 0) return NULL;
     {

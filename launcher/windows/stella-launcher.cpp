@@ -2846,9 +2846,21 @@ static bool engineAvailable() {
     return ok;
 }
 
+// A source without the Electron app (its entry packages\desktop\electron\start.mjs is gone) and
+// with the Rune app starts only on the Rune engine, whatever the flags or <root>\electron-engine say.
+static bool sourceIsRuneOnly() {
+    return !exists(P.app() + L"\\packages\\desktop\\electron\\start.mjs") &&
+           exists(P.app() + L"\\packages\\desktop-rune\\host\\main.tsx");
+}
+
 // Rune is the engine wherever the source supports it; --engine, the environment and the files
-// <root>\electron-engine and <root>\rune-engine choose one by hand.
+// <root>\electron-engine and <root>\rune-engine choose one by hand, for sources that still have Electron.
 static bool engineRequested() {
+    if (sourceIsRuneOnly()) {
+        if (!O.engine.empty() && O.engine != L"rune")
+            fail("This version of Stella runs only on its own engine (--engine " + utf8(O.engine) + " is not available).");
+        return true;
+    }
     if (!O.engine.empty()) return O.engine == L"rune";
     if (!O.engineBin.empty()) return true;
     if (exists(P.root + L"\\electron-engine")) return false;
@@ -5239,6 +5251,7 @@ static void hydrateStart() {
 // Electron chosen by hand (engineRequested's flag, environment or <root>\electron-engine):
 // a first install then clones, since the app bundle is for Rune.
 static bool electronForced() {
+    if (sourceIsRuneOnly()) return false;
     if (!O.engine.empty()) return O.engine != L"rune";
     if (!O.engineBin.empty()) return false;
     return exists(P.root + L"\\electron-engine");

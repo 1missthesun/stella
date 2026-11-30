@@ -176,7 +176,19 @@ const __sv_main = (() => {
       renderInto(node.props.children, path + "/f", out);
       return;
     }
+    if (typeof type === "string") {
+      renderWeb(node, path, out);
+      return;
+    }
     if (type && type.$$host) {
+      const pr = node.props;
+      if (pr.className !== undefined || pr.style !== undefined || pr.onClick !== undefined || pr.class !== undefined || pr.onMouseEnter !== undefined || pr.onMouseLeave !== undefined || pr.onDoubleClick !== undefined) {
+        const made = adaptElement(node);
+        if (made !== node) {
+          renderInto(made, path, out);
+          return;
+        }
+      }
       out.push(renderHost(type.$$host, node, path));
       return;
     }
@@ -1462,9 +1474,94 @@ const __sv_main = (() => {
     }
   }
 
+// @include dialect.js
+
+  /** A lowercase HTML element: drawn as the kit element it stands for, with the text look and form it gives its children. */
+  function renderWeb(node, path, out) {
+    const made = adaptElement(node);
+    if (made === null || made === undefined || made === false) return;
+    const form = made.$$form !== undefined ? made : null;
+    const el = form ? form.el : made;
+    const inherited = inheritFrom(lookOf(node.props || {}));
+    if (form && form.$$form) formStack.push(form.$$form);
+    if (inherited) textStack.push(inherited);
+    try {
+      renderInto(el, path, out);
+    } finally {
+      if (inherited) textStack.pop();
+      if (form && form.$$form) formStack.pop();
+    }
+  }
+
+  // ------------------------------------------------------------------ React extras
+
+  // The rest of React's API that views write from habit, over the kit's own hooks.
+  let nextId = 1;
+  const flattenChildren = (children, out) => {
+    if (Array.isArray(children)) for (let i = 0; i < children.length; i++) flattenChildren(children[i], out);
+    else if (children !== null && children !== undefined && typeof children !== "boolean") out.push(children);
+    return out;
+  };
+  const Children = {
+    toArray: (children) => flattenChildren(children, []),
+    map: (children, fn) => (children === null || children === undefined ? children : flattenChildren(children, []).map(fn)),
+    forEach: (children, fn) => {
+      flattenChildren(children, []).forEach(fn);
+    },
+    count: (children) => flattenChildren(children, []).length,
+    only: (children) => {
+      const all = flattenChildren(children, []);
+      if (all.length !== 1) throw new Error("React.Children.only expected to receive a single child.");
+      return all[0];
+    },
+  };
+  function cloneElement(element, props) {
+    const all = { ...element.props };
+    let key = element.key;
+    if (props) for (const k in props) {
+      if (k === "key") key = props.key;
+      else all[k] = props[k];
+    }
+    if (arguments.length === 3) all.children = arguments[2];
+    else if (arguments.length > 3) all.children = Array.prototype.slice.call(arguments, 2);
+    return { $$v: 1, type: element.type, props: all, key };
+  }
+  const passThrough = (props) => props.children === undefined ? null : props.children;
+  const reactExtras = {
+    Children,
+    cloneElement,
+    isValidElement: isElement,
+    forwardRef: (render) => (props) => render(props, props.ref === undefined ? null : props.ref),
+    StrictMode: passThrough,
+    Suspense: passThrough,
+    Profiler: passThrough,
+    useId: () => {
+      const ref = useRef(null);
+      if (ref.current === null) ref.current = ":r" + (nextId++).toString(36) + ":";
+      return ref.current;
+    },
+    useTransition: () => [false, (fn) => fn()],
+    startTransition: (fn) => fn(),
+    useDeferredValue: (value) => value,
+    useInsertionEffect: useEffect,
+    useImperativeHandle: (ref, make, deps) =>
+      useEffect(() => {
+        if (typeof ref === "function") ref(make());
+        else if (ref) ref.current = make();
+      }, deps),
+    useSyncExternalStore: (subscribe, getSnapshot) => {
+      const [, bump] = useReducer((n) => n + 1, 0);
+      useEffect(() => subscribe(() => bump()), [subscribe]);
+      return getSnapshot();
+    },
+    useDebugValue: () => {},
+    version: "18.3.1",
+  };
+
   // ------------------------------------------------------------------ module
 
   const api = {
+    ...reactExtras,
     h,
     createElement: h,
     Fragment: FRAGMENT,
@@ -1494,12 +1591,26 @@ const __sv_main = (() => {
     "Tabs", "Disclosure", "Modal", "Table", "List", "Chart", "Canvas", "Progress",
   ]) api[name] = host(name);
 
+  let lucideNames = {};
+  let lucide = null;
   function requireModule(name) {
-    if (name === "@stella/view" || name === "react" || name === "react/jsx-runtime") return api;
+    if (name === "@stella/view" || name === "react" || name === "react/jsx-runtime" || name === "react-dom") return api;
+    if (name === "lucide-react" || name === "lucide" || name === "lucide-react-native") return lucide || (lucide = lucideModule(lucideNames));
+    if (name === "clsx" || name === "classnames" || name === "tailwind-merge" || name === "@/lib/utils" || name === "~/lib/utils" || name === "@/utils" || name === "@/lib/cn") return classNamesModule;
     throw new Error("A view can import only \"@stella/view\" (it asked for \"" + name + "\").");
   }
 
-  return async function main(given, factory) {
+  /** The component a module exports for the view: its default, else `App`, else its one exported component. */
+  function rootOf(exported) {
+    if (typeof exported === "function") return exported;
+    if (!exported) return null;
+    if (typeof exported.default === "function") return exported.default;
+    if (typeof exported.App === "function") return exported.App;
+    const named = Object.keys(exported).filter((k) => /^[A-Z]/.test(k) && typeof exported[k] === "function");
+    return named.length >= 1 ? exported[named[named.length - 1]] : null;
+  }
+
+  async function main(given, factory, meta) {
     input = given || {};
     if (input.protocol !== undefined && input.protocol !== PROTOCOL) {
       post({ t: "error", phase: "main", message: "This view needs a different version of Stella (view protocol " + PROTOCOL + ", host " + input.protocol + ")." });
@@ -1515,11 +1626,12 @@ const __sv_main = (() => {
     useTreeRefs = !!(feats && feats.indexOf("treeRefs") >= 0);
     useCanvasPatch = !!(feats && feats.indexOf("canvasPatch") >= 0);
     useCompactCanvas = !!(feats && feats.indexOf("compactCanvas") >= 0);
+    lucideNames = meta && meta.lucide && typeof meta.lucide === "object" ? meta.lucide : {};
     const module = { exports: {} };
     try {
       factory(requireModule, module.exports, module, consoleShim, stella, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, h, FRAGMENT, hookKey);
       const exported = module.exports;
-      root = typeof exported === "function" ? exported : exported.default || exported.App || null;
+      root = rootOf(exported);
       if (typeof root !== "function") throw new Error("A view must `export default` its root component.");
     } catch (error) {
       fail("main", error);
@@ -1531,5 +1643,7 @@ const __sv_main = (() => {
       const message = await __host.receive();
       handle(message);
     }
-  };
+  }
+  main.globals = webGlobals;
+  return main;
 })();

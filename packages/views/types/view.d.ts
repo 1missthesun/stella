@@ -16,7 +16,9 @@ declare module "@stella/view" {
     readonly key: Key | null;
   }
   export type Component<P = {}> = (props: P) => Child;
-  export type HostComponent<P> = { readonly $$host: string; (props: P): Element };
+  /** Props every kit element takes besides its own (empty here; types/habits.d.ts adds React's). */
+  export interface HostHabits {}
+  export type HostComponent<P> = { readonly $$host: string; (props: P & HostHabits): Element };
 
   export type Color = "text" | "muted" | "accent" | "danger" | "success" | "warning" | "surface" | "subtle" | "border" | (string & {});
   export type Size = number | "full" | "fit" | `${number}%`;

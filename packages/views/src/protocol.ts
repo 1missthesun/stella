@@ -40,6 +40,13 @@ export const VIEW_MODULE_EXPORTS = [
   "stella",
 ] as const;
 
+/** The rest of React's API, which the runtime gives views too ("@stella/view" and "react" export them). */
+export const VIEW_REACT_EXTRAS = [
+  "Children", "cloneElement", "isValidElement", "forwardRef", "StrictMode", "Suspense", "Profiler",
+  "useId", "useTransition", "startTransition", "useDeferredValue", "useInsertionEffect", "useImperativeHandle",
+  "useSyncExternalStore", "useDebugValue", "version",
+] as const;
+
 /** useState/useReducer values by component path, then by hook signature (kind, binding, initial value). */
 export type ViewHookState = Record<string, Record<string, unknown>>;
 

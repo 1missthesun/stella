@@ -26,7 +26,7 @@
     "./network": "./src/network.ts"
   },
   "scripts": {
-    "gen": "bun scripts/gen-runtime.ts && bun scripts/gen-icons.ts",
+    "gen": "bun scripts/gen-runtime.ts && bun scripts/gen-icons.ts && bun scripts/gen-icon-aliases.ts",
     "check": "bun scripts/check.ts",
     "typecheck": "tsc -p tsconfig.json"
   },

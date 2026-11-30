@@ -5,6 +5,8 @@
 // (`conv.*`), turns started like a cloud turn (`turn.start`) and files moved in chunks. This is the
 // wire contract between the computer's service and a device's client, plus the shapes the UI sees.
 
+import type { BackendClient } from "./backend/client.js";
+import type { BackendError } from "./backend/protocol.js";
 import type { CloudTurnContext } from "./turn-plane/turn-start.js";
 import type { ConversationChannelOpener } from "./conversation-channel.js";
 import type { ComputerTurn } from "./p2p-device.js";
@@ -55,7 +57,12 @@ export type P2pRequest =
   | { m: "conv.close"; ch: string }
   | { m: "turn.start"; conversationId: string; turn: P2pTurnStart }
   | { m: "file.read"; path: string; offset: number; length: number }
-  | { m: "file.put"; upload: string; name: string; mimeType?: string; offset: number; data: string; done: boolean };
+  | { m: "file.put"; upload: string; name: string; mimeType?: string; offset: number; data: string; done: boolean }
+  // The computer's own store, while no one is signed in there: the account backend's calls and live
+  // views (`@stella/contracts/backend`), answered as its `/api/rpc` and live socket would.
+  | { m: "rpc"; name: string; args: unknown }
+  | { m: "live.sub"; id: string; view: string; args: unknown }
+  | { m: "live.unsub"; id: string };
 
 export type P2pHello = {
   v: number;
@@ -64,13 +71,21 @@ export type P2pHello = {
   /** The computer's own chat (a `local_` id); null while it keeps its chats in the cloud. */
   conversationId: string | null;
   signedIn: boolean;
+  /** It serves its own store (`rpc`, `live.*`); absent from computers from before it did. */
+  owner?: boolean;
 };
 
 export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string };
 export type P2pFilePut = { path: string } | { received: number };
 
 /** What a computer pushes to a device: a frame of a conversation it opened, or that conversation's end. */
-export type P2pEvent = { t: "conv"; ch: string; frame: string } | { t: "conv.closed"; ch: string; code: number };
+export type P2pEvent =
+  | { t: "conv"; ch: string; frame: string }
+  | { t: "conv.closed"; ch: string; code: number }
+  | { t: "live"; id: string; frame: P2pLiveFrame };
+
+/** A live view's value, or why it has none (`live.sub`). */
+export type P2pLiveFrame = { t: "value"; value: unknown } | { t: "error"; error: BackendError };
 
 export type P2pDevice = {
   id: string;
@@ -173,6 +188,8 @@ export type P2pConversations = {
   startTurn(conversationId: string, turn: ComputerTurn): Promise<P2pTurnStarted>;
   /** A copy on this device of a file the computer's chat links to (an image it made), or null. */
   localCopy(conversationId: string, path: string): Promise<string | null>;
+  /** The store of the computer a chat is on (its views' data and saved values), and the chat's id there. */
+  owner(conversationId: string | null | undefined): { client: BackendClient; conversationId: string } | null;
 };
 
 /** What the engine's device link sends to TS (crate stella-p2p's events). */

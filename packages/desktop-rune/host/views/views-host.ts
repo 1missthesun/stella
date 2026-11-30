@@ -51,6 +51,7 @@ import { scheduleHostShrink } from "../services/memory-trim";
 import { VIEW_ASK_IMAGE_LIMITS, VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER } from "@stella/contracts/backend/views";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "../../../desktop-ui/src/shared/lib/stella-send-message";
 import { LLM_ROUTE_FAILURE_MARKERS } from "@stella/contracts/llm-route-failure";
+import { isRemoteConversationId } from "@stella/contracts/p2p";
 
 type Engine = typeof BridgeEngine;
 type On = typeof BridgeOn;
@@ -257,9 +258,10 @@ function identityIndex() {
   };
   return {
     lookup(filePath: string, source: string | null): string | null {
+      const { byPath, bySource } = read();
+      if (elsewhere.has(filePath) && byPath[filePath]) return byPath[filePath];
       const named = viewIdFromPath(filePath);
       if (named) return named;
-      const { byPath, bySource } = read();
       return byPath[filePath] ?? (source ? (bySource[viewSourceHash(source)] ?? null) : null);
     },
     remember(filePath: string, viewId: string, source: string | null) {
@@ -501,7 +503,10 @@ const remoteViewData = (view: ConversationView | undefined, live: TimedViewData 
 export type DesktopViewsBackend = ViewStorageBackend & ViewDataBackend & Partial<ViewPublishBackend>;
 
 /** Whether a view's file is on this computer (a cloud view's path is a Drive path, not a local one). */
-const isLocalViewFile = (filePath: string): boolean => isAbsolute(filePath) && existsSync(filePath);
+const isLocalViewFile = (filePath: string): boolean => isAbsolute(filePath) && existsSync(filePath) && !elsewhere.has(filePath);
+
+/** Views of paired computers' chats: their files are on those computers, whatever is at the same path here. */
+const elsewhere = new Set<string>();
 
 /**
  * Keeps the view's status file current while it is open, so the agent tool that wrote the source
@@ -725,7 +730,7 @@ export function createViewsHost(engine: Engine, on: On) {
     }
     const remote = !isLocalViewFile(filePath);
     const named = viewIdentityFromPath(filePath);
-    const liveNow = named ? liveData.current(`${named.conversationId}/${named.slug}`) : null;
+    const liveNow = named && !elsewhere.has(filePath) ? liveData.current(`${named.conversationId}/${named.slug}`) : null;
     let data: unknown = remote ? (remoteViewData(known.get(filePath), liveNow)?.data ?? null) : null;
     try {
       const path = dataPathFor(filePath);
@@ -1006,8 +1011,10 @@ export function createViewsHost(engine: Engine, on: On) {
           views = latestConversationViews(events);
           scanned.set(events, views);
         }
+        const onComputer = isRemoteConversationId(conversationId);
         for (const view of views.values()) {
           if (!viewOwnedBy(view, conversationId)) continue;
+          if (onComputer) elsewhere.add(view.filePath);
           const previous = known.get(view.filePath);
           if (previous && (!supersedesConversationView(view, previous) || (previous.source === view.source && previous.data === view.data && previous.problems === view.problems))) continue;
           known.set(view.filePath, view);
@@ -1024,8 +1031,10 @@ export function createViewsHost(engine: Engine, on: On) {
         bound.set(events, conversationId);
         for (const view of views.values()) {
           if (!viewOwnedBy(view, conversationId)) continue;
-          // A view in a chat's own folder is named by its path; an older one learns its id from the chat.
-          const viewId = viewIdFromPath(view.filePath) ?? syncedViewId(conversationId, view.slug ?? viewSlugFromPath(view.filePath));
+          // A view in a chat's own folder is named by its path; an older one learns its id from the chat,
+          // as does one in a paired computer's chat, by the chat's id here (its storage and data are there).
+          const fromChat = syncedViewId(conversationId, view.slug ?? viewSlugFromPath(view.filePath));
+          const viewId = isRemoteConversationId(conversationId) ? fromChat : (viewIdFromPath(view.filePath) ?? fromChat);
           if (!viewId) continue;
           const entry = entries.get(view.filePath);
           identities.remember(view.filePath, viewId, entry?.lastSource ?? view.source);

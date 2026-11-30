@@ -30,7 +30,8 @@
     "./picked-files": "./src/picked-files.ts",
     "./sound": "./src/sound.ts",
     "./ask": "./src/ask.ts",
-    "./edits": "./src/edits.ts"
+    "./edits": "./src/edits.ts",
+    "./owner-route": "./src/owner-route.ts"
   },
   "scripts": {
     "gen": "bun scripts/gen-runtime.ts && bun scripts/gen-icons.ts && bun scripts/gen-icon-aliases.ts",

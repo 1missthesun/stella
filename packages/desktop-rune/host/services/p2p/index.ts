@@ -13,6 +13,7 @@ import { createComputerLink, createPeerStore, type ComputerLink, type PeerStore 
 import { mainContext } from "../main-context";
 import type { ElectronApi } from "../renderer-api";
 import { serveDevices } from "./computer";
+import { localOwnerApi } from "../local-owner";
 import { computerName, engineTransport, hasPairedPeers, linkStarted, localNetworkSetting, p2pDataDir, saveLocalNetworkSetting, startLink } from "./link";
 import { createConfirmStore, createNearbyStore } from "./nearby";
 
@@ -164,6 +165,7 @@ export function startP2p(api: ElectronApi): void {
       return Boolean(await auth?.getAuthToken().catch(() => null));
     },
     inboxDir: join(p2pDataDir(), "inbox"),
+    owner: localOwnerApi(),
   });
 
   transport.on((event) => {
@@ -291,6 +293,7 @@ export function p2pApi(): P2pApi {
       channel: (conversationId) => live().chats.channel(conversationId),
       startTurn: (conversationId, turn) => live().chats.startTurn(conversationId, turn),
       localCopy: (conversationId, path) => (chats ? localCopy(chats, conversationId, path) : Promise.resolve(null)),
+      owner: (conversationId) => chats?.ownerFor(conversationId) ?? null,
     },
     retry(computerId) {
       void engineTransport.command("computer.retry", computerId ? { id: computerId } : {}).catch(() => undefined);

@@ -4,6 +4,7 @@
 // file is the view to run. The source is read from the call: the cloud journal redacts tool results
 // (any `name="value"` looks like a secret to it), which leaves a result's copy of the source broken.
 import { isViewPath, viewIdentityFromPath } from "./paths";
+import { parseRemoteConversationId } from "@stella/contracts/p2p";
 
 /** Who made a version: Stella's own `view` call, a task's view card, or the user restoring an earlier one. */
 export type ViewAuthor = { kind: "stella" } | { kind: "task"; agentId: string; title?: string } | { kind: "restore"; from: number };
@@ -61,7 +62,9 @@ export const viewOwnedBy = (view: { filePath: string; slug?: string }, conversat
   const named = viewIdentityFromPath(view.filePath);
   if (!named) return true;
   if (view.slug !== undefined && view.slug !== named.slug) return false;
-  return !conversationId || named.conversationId === conversationId;
+  // A paired computer's chat on this device (`local_p2p-…`) names its views' folder by its id there.
+  const own = parseRemoteConversationId(conversationId)?.conversationId ?? conversationId;
+  return !own || named.conversationId === own;
 };
 
 /** The loose shape of a tool result event (desktop events, and the web's journal records alike). */

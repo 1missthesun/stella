@@ -1,7 +1,8 @@
 // The computer's side of the device link: a paired device reads this computer's chats the way the
 // cloud serves them (the conversation protocol's frames, from this computer's journal of each chat),
 // sends into them the way it starts a cloud turn, and moves files in chunks. Only private (`local_`)
-// chats are reachable.
+// chats are reachable. While no one is signed in here, devices also reach this computer's own store
+// (views, their data and storage) with the account backend's calls and live views.
 
 import { randomUUID } from "node:crypto";
 import { mkdir, open, realpath, stat } from "node:fs/promises";
@@ -10,6 +11,7 @@ import { attachmentContentType } from "@stella/contracts/attachment-content-type
 import { serveJournalChannel, type JournalChannelSession, type JournalHubHead } from "@stella/contracts/conversation-channel";
 import type { JournalRecord, ServerFrame } from "@stella/contracts/conversation-protocol";
 import type { PiChatEventsPayload, PiChatRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
+import { NEEDS_ACCOUNT, type BackendError, type RpcResponse } from "@stella/contracts/backend/protocol";
 import {
   P2P_FILE_CHUNK,
   P2P_PROTOCOL_VERSION,
@@ -17,6 +19,7 @@ import {
   peerTag,
   type P2pEvent,
   type P2pHello,
+  type P2pLiveFrame,
   type P2pRequest,
   type P2pTransport,
   type P2pTurnStarted,
@@ -33,11 +36,17 @@ export type ComputerDeps = {
   conversationId(): Promise<string | null>;
   signedIn(): Promise<boolean>;
   inboxDir: string;
+  /** This computer's own store (services/local-owner), served while no one is signed in here. */
+  owner?: {
+    call(name: string, args: unknown): Promise<RpcResponse>;
+    watch(view: string, args: unknown, send: (frame: P2pLiveFrame) => void): () => void;
+  };
 };
 
 /** The computer went away from under the stream (its runtime restarted): the device opens it again. */
 const CLOSE_RESTART = 1012;
 const MAX_CHANNELS_PER_DEVICE = 16;
+const MAX_LIVE_PER_DEVICE = 256;
 
 const reachable = (id: unknown): id is string =>
   typeof id === "string" && id.startsWith("local_") && !isRemoteConversationId(id);
@@ -46,9 +55,19 @@ const safeName = (name: string) => basename(name).replace(/[^\w.\- ()]+/g, "_").
 
 type Channel = { device: string; ch: string; conversationId: string; session: JournalChannelSession };
 
+/** Signed in here, this computer's data is the account's: a device reaches it through the account. */
+const ACCOUNT_OWNS: BackendError = {
+  code: "FORBIDDEN",
+  message: "This computer keeps its data in its Stella account.",
+  retryable: false,
+  reason: NEEDS_ACCOUNT,
+};
+
 export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const channels = new Map<string, Channel>();
   const uploads = new Map<string, { path: string; size: number }>();
+  /** Live views devices watch on this computer's store, by device and the device's id for each. */
+  const lives = new Map<string, { device: string; stop: () => void }>();
 
   const inboxOf = (device: string) => join(deps.inboxDir, peerTag(device));
   const key = (device: string, ch: string) => `${device}\0${ch}`;
@@ -65,6 +84,39 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   };
 
   const channelsOf = (device: string) => [...channels.values()].filter((channel) => channel.device === device);
+
+  const stopLive = (device: string, id: string) => {
+    const live = lives.get(key(device, id));
+    if (!live) return;
+    lives.delete(key(device, id));
+    live.stop();
+  };
+  const stopLives = (device?: string) => {
+    for (const [liveKey, live] of [...lives]) {
+      if (device !== undefined && live.device !== device) continue;
+      lives.delete(liveKey);
+      live.stop();
+    }
+  };
+
+  const ownerOpen = async (): Promise<boolean> => Boolean(deps.owner) && !(await deps.signedIn().catch(() => false));
+
+  const watchLive = async (device: string, body: Extract<P2pRequest, { m: "live.sub" }>) => {
+    if (typeof body.id !== "string" || !/^[\w-]{1,64}$/.test(body.id) || typeof body.view !== "string") throw new Error("Bad live view.");
+    stopLive(device, body.id);
+    const send = (frame: P2pLiveFrame) => emit(device, { t: "live", id: body.id, frame });
+    if (!(await ownerOpen())) {
+      send({ t: "error", error: ACCOUNT_OWNS });
+      return null;
+    }
+    if ([...lives.values()].filter((live) => live.device === device).length >= MAX_LIVE_PER_DEVICE) throw new Error("Too many live views.");
+    const entry: { device: string; stop: () => void } = { device, stop: () => undefined };
+    lives.set(key(device, body.id), entry);
+    entry.stop = deps.owner!.watch(body.view, body.args ?? {}, (frame) => {
+      if (lives.get(key(device, body.id)) === entry) send(frame);
+    });
+    return null;
+  };
 
   const readable = async (device: string, path: string): Promise<string | null> => {
     const real = await realpath(path).catch(() => null);
@@ -156,6 +208,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
           platform: deps.platform,
           conversationId: await deps.conversationId().catch(() => null),
           signedIn: await deps.signedIn().catch(() => false),
+          ...(deps.owner ? { owner: true } : {}),
         };
         return hello;
       }
@@ -220,6 +273,16 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         uploads.delete(uploadKey);
         return { path: upload.path };
       }
+      case "rpc": {
+        if (typeof body.name !== "string" || !body.name) throw new Error("Bad call.");
+        if (!(await ownerOpen())) return { ok: false, error: ACCOUNT_OWNS } satisfies RpcResponse;
+        return await deps.owner!.call(body.name, body.args ?? {});
+      }
+      case "live.sub":
+        return await watchLive(device, body);
+      case "live.unsub":
+        stopLive(device, typeof body.id === "string" ? body.id : "");
+        return null;
       default:
         throw new Error("Unknown request.");
     }
@@ -235,6 +298,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         ).catch(() => undefined);
       } else if (event.kind === "device" && (event.state === "disconnected" || event.state === "revoked")) {
         for (const channel of channelsOf(event.id)) closeChannel(channel);
+        stopLives(event.id);
       }
     }),
     deps.onPiChatEvents((payload) => {
@@ -254,6 +318,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
 
   return () => {
     for (const off of unsubscribe) off();
+    stopLives();
     for (const channel of [...channels.values()]) closeChannel(channel, CLOSE_RESTART);
   };
 }

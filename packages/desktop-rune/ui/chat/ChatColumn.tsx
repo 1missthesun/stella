@@ -26,17 +26,24 @@ import { SessionPausedBanner } from "@/global/local-mode/SessionPausedBanner";
 import { WaitingMessages } from "@/global/local-mode/WaitingMessages";
 import { Icon, Icons, withStroke } from "../kit";
 import { derive, mix, useTokens } from "../theme";
-import type { LegendContentStyle } from "./ChatTimeline";
+import { UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
+import { SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
+import { chromeGlass, composerGroupGlass, GlassSheen } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
 import { COMPOSER_GAP, COMPOSER_NARROW_W, COMPOSER_PAD_TOP, composerShellMaxW } from "./Composer";
 import { reportComposerArea } from "../replace/shell/workspace-stage/viewer-geometry";
+import { reportChatColumnEdges } from "../shell/chat-column-edges";
 import type { Layout } from "../../host/rune-jsx/props";
 import type { HostElement } from "../../host/reconciler";
 import type { ChatScrollThumb, ChatScrollThumbHandle } from "./use-chat-scroll-management";
-import { panelSurface } from "./surfaces";
 import { useStaticHomeLook } from "./static-home";
+import { ComposerActivityRow } from "./ComposerActivityRow";
+import { DockActionButtons } from "../shell/dock/BottomDock";
 
 export type { ChatColumnProps };
+
+const CONTENT_PAD_BOTTOM = 28;
+const CHAT_COLUMN_MAX_W = 16 * 50;
 
 const FULL_CHAT_CONTENT_STYLE: LegendContentStyle = {
   maxWidth: "min(50rem, 100%)",
@@ -44,11 +51,17 @@ const FULL_CHAT_CONTENT_STYLE: LegendContentStyle = {
   marginRight: "auto",
   paddingLeft: 24,
   paddingRight: 24,
-  paddingTop: 112,
-  paddingBottom: 28,
+  paddingTop: SHELL_TOPBAR_HEIGHT + 112,
+  paddingBottom: CONTENT_PAD_BOTTOM,
 };
 
+const reportColumn = (r: Layout) => {
+  const w = Math.min(CHAT_COLUMN_MAX_W, r.w);
+  const left = r.x + (r.w - w) / 2;
+  reportChatColumnEdges({ left, right: left + w });
+};
 const COMPOSER_OVERLAP = 12;
+const COMPOSER_BOTTOM = 10;
 const SCROLL_BUTTON_SIZE = 32;
 const SCROLL_BUTTON_BOTTOM = 28;
 const SCROLLBAR_W = 10;
@@ -60,9 +73,9 @@ const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, su
   return <Composer {...props} message={message} canSubmit={canSubmitDraft(submittable, message)} />;
 });
 
-const AboveComposerCards = memo(function AboveComposerCards({ conversationId, onLayout }: { conversationId: string | null; onLayout: (r: Layout) => void }) {
+const AboveComposerCards = memo(function AboveComposerCards({ conversationId }: { conversationId: string | null }) {
   return (
-    <col w="full" onLayout={onLayout}>
+    <col w="full">
       <ComputerLinkNotice conversationId={conversationId} />
       <ConnectorConnectCard conversationId={conversationId} />
       <CloudConnectorConnectCard conversationId={conversationId} />
@@ -98,40 +111,48 @@ function useComposerAreaReport() {
 }
 
 /** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
-function ScrollToBottomSlot({ flags, hidden, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; onPress: () => void }) {
+function ScrollToBottomSlot({ flags, hidden, bottom, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; bottom: number; onPress: () => void }) {
   const show = useChatScrollFlag(flags, "showScrollButton");
-  return show && !hidden ? <ScrollToBottomButton onPress={onPress} /> : null;
+  return <ScrollToBottomButton shown={show && !hidden} bottom={bottom} onPress={onPress} />;
 }
 
-function ScrollToBottomButton({ onPress }: { onPress: () => void }) {
+/**
+ * The glass button that scrolls to the latest message. It rises out of the composer's glass, pinching
+ * off it, and sinks back into it (one glass group, `composerGroupGlass`); under Reduce Transparency
+ * it's a solid button that fades. Its holder stays mounted so the button can morph back as it goes.
+ */
+function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPress: () => void; bottom: number }) {
   const t = useT();
   const tokens = useTokens();
-  const surface = panelSurface(tokens);
+  const glass = composerGroupGlass(tokens, true);
+  const solid = chromeGlass(tokens).controls;
   return (
-    <box absolute={{ bottom: SCROLL_BUTTON_BOTTOM + COMPOSER_OVERLAP, left: 0, right: 0 }} h={SCROLL_BUTTON_SIZE} center inert={false}>
-      <box
-        role="button"
-        focusable
-        label={t("app.chat.column.scrollToBottom")}
-        w={SCROLL_BUTTON_SIZE}
-        h={SCROLL_BUTTON_SIZE}
-        center
-        radius={SCROLL_BUTTON_SIZE / 2}
-        gradient={surface.gradient}
-        border={surface.border}
-        hoverBorder={tokens.c.panelSurfaceBorderHover}
-        shadows={[...tokens.shadow.sm, ...surface.shadows]}
-        pressScale={0.95}
-        hoverGroup
-        focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}
-        onPress={onPress}
-        enter="fade"
-        exit="fade"
-      >
-        <box hoverColor={tokens.c.textStrong}>
-          <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={tokens.c.textWeak} />
+    <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
+      {shown ? (
+        <box
+          role="button"
+          focusable
+          label={t("app.chat.column.scrollToBottom")}
+          w={SCROLL_BUTTON_SIZE}
+          h={SCROLL_BUTTON_SIZE}
+          center
+          radius={SCROLL_BUTTON_SIZE / 2}
+          fx={glass}
+          fill={glass ? undefined : solid.fill}
+          border={glass ? undefined : solid.border}
+          pressScale={0.95}
+          hoverGroup
+          focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}
+          onPress={onPress}
+          enter={glass ? undefined : "fade"}
+          exit={glass ? undefined : "fade"}
+        >
+          <GlassSheen radius={SCROLL_BUTTON_SIZE / 2} />
+          <box hoverColor={tokens.c.textStrong}>
+            <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={tokens.c.textWeak} />
+          </box>
         </box>
-      </box>
+      ) : null}
     </box>
   );
 }
@@ -270,6 +291,11 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     ],
   );
   const composerArea = useComposerAreaReport();
+  const [composerStackH, setComposerStackH] = useState(64);
+  const contentStyle = useMemo<LegendContentStyle>(
+    () => ({ ...FULL_CHAT_CONTENT_STYLE, paddingBottom: CONTENT_PAD_BOTTOM + composerStackH + COMPOSER_BOTTOM - COMPOSER_OVERLAP }),
+    [composerStackH],
+  );
   const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext });
 
   const replyComposerRef = useRef(composer);
@@ -327,33 +353,47 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     <row w="full" h="full" grow={1} minW={0} minH={0} align="stretch">
       <row grow={1} minW={0} minH={0} align="stretch">
         <col grow={1} minW={0} minH={0} {...dropHandlers}>
-          <SessionPausedBanner />
-          <box grow={1} minH={0} w="full" clip={0} mb={-COMPOSER_OVERLAP}>
+          <col absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 }} raise={2}>
+            <SessionPausedBanner />
+          </col>
+          <box grow={1} minH={0} w="full" clip={0} onLayout={reportColumn}>
             <box w="full" h="full" hidden={scroll.isOpeningScroll} inert={Boolean(focus)}>
               <MessageReplyContext.Provider value={handleReplyToMessage}>
-                <ConversationEvents
-                  messages={messages}
-                  conversationId={conversationId}
-                  pendingUserMessageId={conversation.streaming.pendingUserMessageId}
-                  indicator={indicatorProps}
-                  hasOlderMessages={conversation.history.hasOlderMessages}
-                  isLoadingOlder={conversation.history.isLoadingOlder}
-                  isLoadingHistory={conversation.history.isInitialLoading}
-                  historyNotice={conversation.history.notice}
-                  list={list}
-                  className="session-content"
-                  contentContainerStyle={FULL_CHAT_CONTENT_STYLE}
-                  estimatedItemSize={140}
-                  extraTail={chatTail}
-                />
+                <UnderGlassContext.Provider value>
+                  <ConversationEvents
+                    messages={messages}
+                    conversationId={conversationId}
+                    pendingUserMessageId={conversation.streaming.pendingUserMessageId}
+                    indicator={undefined}
+                    hasOlderMessages={conversation.history.hasOlderMessages}
+                    isLoadingOlder={conversation.history.isLoadingOlder}
+                    isLoadingHistory={conversation.history.isInitialLoading}
+                    historyNotice={conversation.history.notice}
+                    list={list}
+                    className="session-content"
+                    contentContainerStyle={contentStyle}
+                    estimatedItemSize={140}
+                    extraTail={chatTail}
+                  />
+                </UnderGlassContext.Provider>
               </MessageReplyContext.Provider>
-              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} onPress={() => scrollToBottom("smooth")} />
+              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} bottom={composerStackH + COMPOSER_BOTTOM} onPress={() => scrollToBottom("smooth")} />
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>
-          <AboveComposerCards conversationId={conversationId} onLayout={composerArea.chatAbove} />
-          <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
-            {renderComposer(chatReplyPeek)}
+          <col absolute={{ left: 0, right: 0, bottom: COMPOSER_BOTTOM }} raise={2} onLayout={(r) => setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h))}>
+            <col w="full" onLayout={composerArea.chatAbove}>
+              <AboveComposerCards conversationId={conversationId} />
+              <ComposerActivityRow
+                indicator={indicatorProps}
+                surface="glass"
+                align="start"
+                trailing={<DockActionButtons popoverAlign="end" />}
+              />
+            </col>
+            <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
+              {renderComposer(chatReplyPeek)}
+            </col>
           </col>
         </col>
         <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />

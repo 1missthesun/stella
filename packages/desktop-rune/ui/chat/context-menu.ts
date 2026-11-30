@@ -132,6 +132,8 @@ async function flush() {
   }
 }
 
+export const hasPendingContextMenu = (): boolean => capture !== null;
+
 /** Adds this element's items to the menu its right-click opens; elements under it may add theirs in the same press. */
 export const addContextMenu = (at: Point, build: MenuBuilder, options?: { claims?: readonly string[] }): void => {
   if (!capture) {

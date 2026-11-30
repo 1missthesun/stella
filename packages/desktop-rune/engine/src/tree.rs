@@ -41,6 +41,17 @@ pub struct Tree {
     /// Removed `morphFrom` glass elements kept (childless, inert) while their glass morphs back
     /// into its source, since when; `fx::Comp` reports when to let them go.
     pub closing: HashMap<u32, std::time::Instant>,
+    /// Standalone glass triggers currently absorbed by a unified `morphFrom` menu/popover:
+    /// their own glass is hidden by `fx::Comp` and their children fade/scale out in `view`.
+    pub morph_absorbed: HashSet<u32>,
+    /// Recently released unified triggers whose children are springing back in (`opacity 0 -> 1`).
+    pub morph_releasing: HashMap<u32, std::time::Instant>,
+    /// Nodes created since the last `settle`: only a menu that has just mounted is absorbed
+    /// there, ahead of `fx::Comp` seeing it drawn.
+    fresh: Vec<u32>,
+    /// Triggers `settle` absorbed for menus mounted in the latest commit, which `fx::Comp` hasn't
+    /// drawn yet: a sync it worked out before they mounted mustn't release them.
+    just_absorbed: HashSet<u32>,
     live_moved: bool,
 }
 
@@ -119,6 +130,34 @@ impl Tree {
         if !std::mem::take(&mut self.live_moved) {
             return;
         }
+        // Immediately absorb the standalone glass triggers of unified `morphFrom` menus mounted in
+        // this commit, so frame 0 starts crossfading with zero delay. Only those: whether a glass
+        // that has been up a while absorbs its source is `fx::Comp`'s to say (`take_trigger_sync`).
+        let mut newly_absorbed: Vec<u32> = Vec::new();
+        let mut unplaced: Vec<u32> = Vec::new();
+        for id in std::mem::take(&mut self.fresh) {
+            if !self.nodes.contains_key(&id) || self.closing.contains_key(&id) {
+                continue;
+            }
+            if self.window_of(id).is_none() {
+                unplaced.push(id);
+                continue;
+            }
+            if self.fx.contains(&id)
+                && let Some(trigger) = crate::fx::unified_trigger(self, id)
+                && !self.morph_absorbed.contains(&trigger)
+            {
+                newly_absorbed.push(trigger);
+            }
+        }
+        self.fresh = unplaced;
+        self.just_absorbed.clear();
+        for trigger in newly_absorbed {
+            self.morph_releasing.remove(&trigger);
+            self.morph_absorbed.insert(trigger);
+            self.just_absorbed.insert(trigger);
+            self.touch(trigger);
+        }
         self.live_above.clear();
         self.clip_of.clear();
         self.clippers.clear();
@@ -190,6 +229,9 @@ impl Tree {
         if let Some(n) = self.nodes.remove(&id) {
             crate::view::forget_size(id);
             self.closing.remove(&id);
+            self.morph_absorbed.remove(&id);
+            self.morph_releasing.remove(&id);
+            self.just_absorbed.remove(&id);
             self.removed.push(id);
             self.lifted.remove(&id);
             self.fx.remove(&id);
@@ -200,6 +242,40 @@ impl Tree {
                 self.destroy(c);
             }
         }
+    }
+
+    /// Synchronizes unified morph trigger content visibility with `fx::Comp`'s live morph state:
+    /// `want` is, for each window it drew, the triggers its menus absorb there now.
+    /// Returns true if any trigger changed state (caller should wake dirty windows).
+    pub fn sync_morph_triggers(&mut self, want: &HashMap<u32, HashSet<u32>>) -> bool {
+        let mut changed = false;
+        let now = std::time::Instant::now();
+        let to_release: Vec<u32> = self
+            .morph_absorbed
+            .iter()
+            .copied()
+            .filter(|id| !self.just_absorbed.contains(id))
+            .filter(|&id| self.window_of(id).and_then(|w| want.get(&w)).is_some_and(|hidden| !hidden.contains(&id)))
+            .collect();
+        self.just_absorbed.clear();
+        let want_hidden: Vec<u32> = want.values().flatten().copied().collect();
+        for id in to_release {
+            self.morph_absorbed.remove(&id);
+            if self.nodes.contains_key(&id) {
+                self.morph_releasing.insert(id, now);
+                self.touch(id);
+                changed = true;
+            }
+        }
+        for id in want_hidden {
+            if self.nodes.contains_key(&id) && self.morph_absorbed.insert(id) {
+                self.morph_releasing.remove(&id);
+                self.touch(id);
+                changed = true;
+            }
+        }
+        self.morph_releasing.retain(|id, at| self.nodes.contains_key(id) && now.duration_since(*at) < std::time::Duration::from_millis(450));
+        changed
     }
 
     fn detach_from_old(&mut self, child: u32) {
@@ -235,6 +311,7 @@ impl Tree {
                     self.live.insert(id);
                 }
                 self.nodes.insert(id, Node { kind, ..Default::default() });
+                self.fresh.push(id);
             }
             Op::Props { id, props } => {
                 // A `<vector>` whose drawing alone changed (an animated mascot's frame, a canvas
@@ -292,8 +369,12 @@ impl Tree {
             }
             Op::Remove { parent, child } if parent != 0 && !self.closing.contains_key(&child) && self.nodes.get(&child).is_some_and(|n| crate::fx::morphs(&n.props)) => {
                 self.live_moved = true;
-                for c in self.nodes.get_mut(&child).map(|n| std::mem::take(&mut n.children)).unwrap_or_default() {
-                    self.destroy(c);
+                // A menu going back into its button keeps its rows, which ride inside the shrinking
+                // glass (`fx::move_content`); other closing glass lets its content go at once.
+                if crate::fx::unified_trigger(self, child).is_none() {
+                    for c in self.nodes.get_mut(&child).map(|n| std::mem::take(&mut n.children)).unwrap_or_default() {
+                        self.destroy(c);
+                    }
                 }
                 self.closing.insert(child, std::time::Instant::now());
                 self.touch(child);

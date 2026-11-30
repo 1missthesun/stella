@@ -154,6 +154,30 @@ export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRoute
   [MUSE_EMBER_MODEL]: { order: MUSE_EMBER_OPENROUTER_PROVIDERS, allow_fallbacks: false },
 };
 
+/**
+ * Another provider serving the same model at the same price, tried in order when the model's
+ * own provider still refuses (429, a passing 5xx, or no connection) after the gateway's
+ * retries. `longContext` is a provider billing a whole request at `multiplier` times its
+ * listed price once the request's input passes `aboveInputTokens`.
+ */
+export type ManagedModelFallback = {
+  provider: ManagedGatewayProvider;
+  longContext?: { aboveInputTokens: number; multiplier: number };
+};
+
+/** The model's id on Meta's own Model API, which names versions where OpenRouter doesn't. */
+export const META_NATIVE_MODEL_IDS: Readonly<Record<string, string>> = {
+  [MUSE_EMBER_MODEL]: "muse-ember-1.0",
+};
+
+export const MANAGED_MODEL_FALLBACKS: Readonly<Record<string, readonly ManagedModelFallback[]>> = {
+  // Meta's Model API: $0.10 input, $0.004 cached input, $0.50 output per million, no
+  // cache-write charge, 3x for a request over 200K input. Its own team rate limit.
+  [MUSE_EMBER_MODEL]: [
+    { provider: "meta", longContext: { aboveInputTokens: 200_000, multiplier: 3 } },
+  ],
+};
+
 export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
   Record<string, ManagedGatewayProvider>
 > = {

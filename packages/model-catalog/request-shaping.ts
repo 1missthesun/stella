@@ -4,7 +4,7 @@ import {
   type ManagedGatewayProvider,
   type ManagedProtocol,
 } from "./managed-gateway";
-import { MANAGED_MODEL_OPENROUTER_ROUTING } from "./model";
+import { MANAGED_MODEL_OPENROUTER_ROUTING, META_NATIVE_MODEL_IDS } from "./model";
 import {
   REASONING_EFFORT_LEVELS,
   nearestReasoningEffortLevel,
@@ -39,6 +39,7 @@ export function toProviderNativeModel(
   model: string,
   provider: ManagedGatewayProvider,
 ): string {
+  if (provider === "meta" && META_NATIVE_MODEL_IDS[model]) return META_NATIVE_MODEL_IDS[model];
   const prefix = providerModelPrefix[provider];
   const stripped =
     prefix && model.startsWith(prefix) ? model.slice(prefix.length) : model;
@@ -702,7 +703,7 @@ export const bodyForUpstream = (
     // OpenRouter routes by `prompt_cache_key` to the replica that holds the
     const promptCacheKey = body.prompt_cache_key;
     normalizeChatCompletionsBody(body);
-    if (provider === "openrouter" && typeof promptCacheKey === "string") {
+    if ((provider === "openrouter" || provider === "meta") && typeof promptCacheKey === "string") {
       body.prompt_cache_key = promptCacheKey;
     }
     if (provider === "meta" || provider === "xai" || provider === "openai") {

@@ -387,6 +387,7 @@ const accessFor = (
   row: AccountRow,
   now: number,
   reserved: number,
+  floorMicroCents = 0,
 ): BillingAccess => {
   const current = config.enabled ? plan(row) : "max";
   const unlimited = row.usage_mode === "unlimited" || !config.enabled;
@@ -401,7 +402,10 @@ const accessFor = (
     availableMicroCents: unlimited ? null : Math.max(0, remaining - reserved),
     reservedMicroCents: reserved,
   };
-  const blocks = (window: Window) => Math.max(0, window.limit - window.used) + credit <= 0;
+  const blocks = (window: Window) => {
+    const left = Math.max(0, window.limit - window.used) + credit;
+    return left <= 0 || left < floorMicroCents;
+  };
   const blocking = unlimited
     ? null
     : snapshot.lifetime && blocks(snapshot.lifetime)
@@ -487,6 +491,21 @@ export const billingPlan = (ctx: {
 export const billingAccess = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): BillingAccess =>
   accessFor(billingConfig(ctx.env), readAccount(ctx.db, ctx.now), ctx.now, reservedGrants(ctx.db, ctx.now));
 
+/**
+ * Access to Stella's models. What can't pay for one smallest model request
+ * counts as used up: a session capability sized from it is refused by the
+ * gateway's first reservation (budget_exhausted), so the desktop re-minted in
+ * a loop and showed an unexplained error instead of the usage-limit notice.
+ */
+const modelAccess = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): BillingAccess =>
+  accessFor(
+    billingConfig(ctx.env),
+    readAccount(ctx.db, ctx.now),
+    ctx.now,
+    reservedGrants(ctx.db, ctx.now),
+    MIN_MODEL_HOLD_MICRO_CENTS,
+  );
+
 const subscribedPlan = (row: AccountRow): BillingPlan =>
   plan(row) !== "free" && ACTIVE_SUBSCRIPTION_STATUSES.has(row.subscription_status) ? plan(row) : "free";
 
@@ -508,7 +527,7 @@ export const cloudSandboxAccess = (ctx: {
 };
 
 export const turnAllowance = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }) => {
-  const access = billingAccess(ctx);
+  const access = modelAccess(ctx);
   return {
     plan: access.plan,
     identityLevel: access.identityLevel,
@@ -529,7 +548,7 @@ export const reserveSessionGrant = (
     GRANT_SETTLEMENT_GRACE_MS,
     ctx.now,
   );
-  const access = billingAccess(ctx);
+  const access = modelAccess(ctx);
   const budgetMicroCents = capabilityBudget(access, reservedGrants(ctx.db, ctx.now));
   if (budgetMicroCents !== GATEWAY_BUDGET_UNLIMITED) {
     ctx.db.run(
@@ -1347,7 +1366,7 @@ const status = (ctx: {
   const config = billingConfig(ctx.env);
   const row = readAccount(ctx.db, ctx.now);
   const snapshot = usageSnapshot(config, row, ctx.now);
-  const access = accessFor(config, row, ctx.now, reservedGrants(ctx.db, ctx.now));
+  const access = accessFor(config, row, ctx.now, reservedGrants(ctx.db, ctx.now), MIN_MODEL_HOLD_MICRO_CENTS);
   return {
     authenticated: true,
     isAnonymous: false,

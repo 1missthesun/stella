@@ -397,6 +397,7 @@ export type RuntimeLocalAgentRequest = {
   lineage?: AgentLineage;
   requestedModel?: string;
   attachments?: RuntimeAttachmentRef[];
+  inputId?: string;
 };
 
 export type RuntimeLocalAgentSteerRequest = {

@@ -917,6 +917,10 @@ export class StellaRuntimeHost {
                     threadId: placementLocalAgentThreadId(dispatch.dispatchId),
                   }),
               ...(attachments.length > 0 ? { attachments } : {}),
+              ...(typeof payload.clientMsgId === "string" &&
+              payload.clientMsgId.trim()
+                ? { inputId: payload.clientMsgId.trim() }
+                : {}),
             },
             {
               ensureWorker: true,

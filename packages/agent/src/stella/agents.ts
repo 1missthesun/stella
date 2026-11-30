@@ -26,6 +26,7 @@ import {
 import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
 import {
   AGENT_STOPPED_REASON,
+  isAgentAttemptOutcome,
   isLiveAgentStatus,
   reportStatusOf,
   type AgentAttemptOutcome,
@@ -328,6 +329,38 @@ export const noteRemoteReport = async (
   return true;
 };
 
+/** The first line Stella's cloud puts on a helper's report to the agent that started it (`agent-reports.ts`). */
+const REPORT_HEADING = /^\[Agent (completed|failed|canceled)\][^\n]*\(thread (\S+?)\)(?:\n|$)/u;
+
+/**
+ * A placed task's helper report reaches it from Stella's cloud as a steer keyed by the report's id
+ * (`report:<helper>:<attempt>`), or as the prompt of a new run, which carries only the run's own input id. Either way
+ * it opens with the cloud's report heading naming the helper. Like a report delivered to a hosted turn, it settles the
+ * task's record of that helper, which would otherwise read as at work for good.
+ */
+const noteReportInput = async (
+  tx: Pick<Tx, "doc">,
+  conversationId: ConversationId,
+  inputId: string | undefined,
+  text: string,
+): Promise<void> => {
+  if (!inputId) return;
+  const heading = REPORT_HEADING.exec(text);
+  const keyed = parseAgentReportId(inputId);
+  if (!heading && !keyed) return;
+  const status = heading?.[1];
+  for (const threadId of new Set([keyed?.threadId, heading?.[2]])) {
+    if (!threadId) continue;
+    const noted = await noteRemoteReport(tx, conversationId, {
+      threadId,
+      requestId: keyed ? inputId : `input:${inputId}`,
+      text,
+      ...(isAgentAttemptOutcome(status) ? { status } : {}),
+    });
+    if (noted) return;
+  }
+};
+
 export const remoteAgentHome = async (
   reader: Pick<ToolExecutionApi, "snapshot">,
   root: ConversationId,
@@ -363,6 +396,8 @@ export type PlacedAgentRun = {
   threadId?: string;
   description: string;
   prompt: string;
+  /** The id of the input this run answers: the dispatch's clientMsgId, which Stella's cloud gives each run it starts. */
+  inputId?: string;
   runsOn?: RunsOn;
   signal?: AbortSignal;
 };
@@ -2664,26 +2699,83 @@ export function stellaAgents(host: StellaAgentsHost) {
     };
   };
 
+  /**
+   * Stella's cloud is where tasks running elsewhere stand. It is asked about every one whose record here still has it
+   * at work (newest first, in as many asks as that takes), and about as many settled ones as the last ask has room for.
+   */
+  const listElsewhere = async (tree: readonly TreeAgent[], context: Context) => {
+    const directory = host.directory;
+    if (!directory) return undefined;
+    const elsewhere = tree.filter((agent) => agent.record.remote || agent.record.away);
+    const newest = (a: TreeAgent, b: TreeAgent) => (b.record.startedAt ?? 0) - (a.record.startedAt ?? 0);
+    const atWork = elsewhere.filter((agent) => remoteRunOf(agent.record, agent.given).phase !== "settled").sort(newest);
+    const settled = elsewhere.filter((agent) => remoteRunOf(agent.record, agent.given).phase === "settled").sort(newest);
+    const asks: string[][] = [];
+    for (let at = 0; at < atWork.length; at += DIRECTORY_THREAD_IDS_MAX) {
+      asks.push(atWork.slice(at, at + DIRECTORY_THREAD_IDS_MAX).map((agent) => agent.threadId));
+    }
+    const last = asks.at(-1);
+    const room = last ? DIRECTORY_THREAD_IDS_MAX - last.length : DIRECTORY_THREAD_IDS_MAX;
+    const fill = settled.slice(0, room).map((agent) => agent.threadId);
+    if (last) last.push(...fill);
+    else if (fill.length > 0) asks.push(fill);
+    try {
+      if (asks.length === 0) return await directory.list(context);
+      const answers = await Promise.all(asks.map((threadIds) => directory.list(context, { threadIds })));
+      const agents = new Map<string, AgentDirectoryAgentRow>();
+      for (const answer of answers) for (const row of answer.agents) agents.set(row.threadId, row);
+      const unavailable = answers.find((answer) => answer.unavailable)?.unavailable;
+      return { agents: [...agents.values()], sessions: answers[0]?.sessions ?? [], ...(unavailable ? { unavailable } : {}) };
+    } catch (error) {
+      return {
+        agents: [],
+        sessions: [],
+        unavailable: `Agents and sessions elsewhere could not be listed right now (${error instanceof Error ? error.message : String(error)}).`,
+      };
+    }
+  };
+
+  /**
+   * A task elsewhere that Stella's cloud has as ended while its record here still has it at work (its report reached
+   * its lead by a path that didn't note it): the record takes the cloud's outcome, so it stops reading as at work here
+   * too, whether or not the cloud can be reached next time.
+   */
+  const settleFromLedger = async (
+    api: ToolExecutionApi,
+    tree: readonly TreeAgent[],
+    ledger: DirectoryLedger | undefined,
+    context: Context,
+  ): Promise<void> => {
+    if (!ledger || ledger.unavailable) return;
+    const rows = new Map(ledger.agents.map((row) => [row.threadId, row]));
+    const ended = tree.flatMap((agent) => {
+      const row = rows.get(agent.threadId);
+      return agent.record.remote &&
+        row &&
+        isAgentAttemptOutcome(row.status) &&
+        remoteRunOf(agent.record, agent.given).phase !== "settled"
+        ? [{ agent, outcome: row.status, at: row.updatedAt }]
+        : [];
+    });
+    if (ended.length === 0) return;
+    await api.commit(async (tx) => {
+      for (const { agent, outcome, at } of ended) {
+        const state = await tx.doc(StellaAgentsDoc, agent.parentConversationId);
+        if (!state.agents[agent.threadId]?.remote) continue;
+        if (remoteRunOf(state.agents[agent.threadId]!, callsFor(state, agent.threadId)).phase === "settled") continue;
+        noteRemote(state, agent.threadId, { kind: "reported", requestId: `ledger:${agent.threadId}:${at}`, outcome });
+      }
+      return undefined;
+    }, context);
+  };
+
   const directoryStatus = async (api: ToolExecutionApi, context: Context) => {
     const { self, root, parentThreadId } = await chainOf(api, context);
     const conversationId = (await host.directory?.conversationId(context).catch(() => undefined)) ?? STELLA_MESSAGE_TARGET;
     const tree = root === undefined ? [] : await agentTree(api, root, context);
-    const threadIds = tree
-      .filter((agent) => agent.record.remote || agent.record.away)
-      .sort(
-        (a, b) =>
-          Number(remoteRunOf(a.record, a.given).phase === "settled") - Number(remoteRunOf(b.record, b.given).phase === "settled"),
-      )
-      .map((agent) => agent.threadId)
-      .slice(0, DIRECTORY_THREAD_IDS_MAX);
-    const elsewhere = await host.directory
-      ?.list(context, threadIds.length ? { threadIds } : undefined)
-      .catch((error: unknown) => ({
-        agents: [],
-        sessions: [],
-        unavailable: `Agents and sessions elsewhere could not be listed right now (${error instanceof Error ? error.message : String(error)}).`,
-      }));
+    const elsewhere = await listElsewhere(tree, context);
     const ledger: DirectoryLedger | undefined = elsewhere;
+    await settleFromLedger(api, tree, ledger, context).catch(() => undefined);
     const rows: AgentDirectoryAgentRow[] = [];
     const seen = new Map<string, Promise<DeviceStanding | undefined>>();
     for (const agent of tree) {
@@ -2883,6 +2975,7 @@ export function stellaAgents(host: StellaAgentsHost) {
           ? await host.directory?.list(context, { threadIds: [threadId] }).catch(() => undefined)
           : undefined;
         const ledger: DirectoryLedger | undefined = listed;
+        await settleFromLedger(api, [found], ledger, context).catch(() => undefined);
         const row = await directoryRow(api, found, conversationId, context, ledger);
         const reachable = !found.record.remote || remoteHostOf(found.record) !== undefined || host.directory !== undefined;
         const entry = agentDirectoryEntry(row);
@@ -3368,6 +3461,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     const carried = await harness.commit(async (tx) => {
       const current = (await tx.doc(StellaAgentsDoc, root.id)).agents[threadId];
       if (!current) return [];
+      await noteReportInput(tx, current.conversationId as ConversationId, args.inputId, args.prompt);
       delete current.away;
       // A run of it starts here: whatever it waited on before is over (as a turn delivered to it clears it).
       delete current.waiting;
@@ -3637,6 +3731,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     const answered = await harness.commit(async (tx) => {
       const current = (await tx.doc(StellaAgentsDoc, root.id)).agents[threadId];
       if (!current || current.steers?.some((steer) => steer.key === args.key)) return false;
+      await noteReportInput(tx, record!.conversationId as ConversationId, args.key, args.message);
       if (await takeStellaReply(tx, record!.conversationId as ConversationId, args.message)) return true;
       current.steers = [...(current.steers ?? []), { key: args.key, message: args.message }];
       return false;

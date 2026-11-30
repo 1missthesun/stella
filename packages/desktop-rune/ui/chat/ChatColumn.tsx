@@ -375,7 +375,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   }, [composerStackH, scrollToBottom]);
   // packages/mobile's chat list sits 12 pt from the screen's sides (CHAT_HORIZONTAL_INSET).
   const contentStyle = useMemo<LegendContentStyle>(() => ({ ...FULL_CHAT_CONTENT_STYLE, ...(onPhone() ? { paddingLeft: 12, paddingRight: 12 } : {}), paddingBottom: CONTENT_PAD_BOTTOM + composerStackH - COMPOSER_OVERLAP }), [composerStackH]);
-  const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext });
+  const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext, conversationId });
 
   const replyComposerRef = useRef(composer);
   replyComposerRef.current = composer;

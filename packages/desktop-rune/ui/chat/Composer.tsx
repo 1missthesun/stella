@@ -264,7 +264,7 @@ function ComposerImpl({
   const onPaste = (paste: { files: string[]; image: string | null; text: string }) => {
     const paths = [...paste.files, ...(paste.image ? [paste.image] : [])];
     if (paths.length > 0) {
-      void attachPathsToContext(paths, setChatContext, { inline: paste.image ? [paste.image] : [] });
+      void attachPathsToContext(paths, setChatContext, { inline: paste.image ? [paste.image] : [], conversationId });
       return;
     }
     if (paste.text && shouldAttachPastedText(paste.text)) attachPastedText(paste.text, setChatContext);
@@ -283,8 +283,8 @@ function ComposerImpl({
   const phone = onPhone();
   const pillH = phone ? PHONE_PILL_H : MIN_COMPOSER_SHELL_HEIGHT;
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : pillH / 2;
-  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} />;
-  const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} buttonHidden />;
+  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} conversationId={conversationId} />;
+  const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} conversationId={conversationId} buttonHidden />;
   const field = (
     <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onLayout={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
       {pill.measure}

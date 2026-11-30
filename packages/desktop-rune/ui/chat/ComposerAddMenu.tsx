@@ -11,6 +11,8 @@ import { rune } from "./engine";
 
 type ComposerAddMenuProps = {
   setChatContext: Dispatch<SetStateAction<ChatContext | null>>;
+  /** The chat the files go to: one on another computer takes them by path. */
+  conversationId?: string | null;
   title?: string;
   allowCapture?: boolean;
   /** Only the hidden file input: desktop-ui keeps a second add menu whose button its layout hides. */
@@ -36,7 +38,7 @@ function ComposerFileInput({ onPick }: { onPick: () => void }) {
   return <box role="button" label="Choose Files" focusable absolute={{ left: 0, top: 0 }} w={1} h={1} focusRing={{ width: 0, color: "transparent" }} onPress={onPick} />;
 }
 
-export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, title, allowCapture = true, buttonHidden = false }: ComposerAddMenuProps) {
+export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, conversationId, title, allowCapture = true, buttonHidden = false }: ComposerAddMenuProps) {
   const t = useT();
   const tokens = useTokens();
   const id = `composer-add:${useId()}`;
@@ -46,8 +48,8 @@ export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, t
   const attachFiles = useCallback(async () => {
     const paths = await rune().dialog.openFile({ multi: true });
     if (!paths || paths.length === 0) return;
-    await attachPathsToContext(paths, setChatContext);
-  }, [setChatContext]);
+    await attachPathsToContext(paths, setChatContext, { conversationId });
+  }, [setChatContext, conversationId]);
 
   const capture = useCallback(async () => {
     const api = getElectronApi();

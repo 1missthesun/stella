@@ -190,7 +190,7 @@ function AccountScopedChatPanelTab({
   );
 
   const { chatContext, setChatContext, selectedText, setSelectedText } = useCapturedChatContext();
-  const { isDragOver, dropHandlers } = useFileDrop({ setChatContext });
+  const { isDragOver, dropHandlers } = useFileDrop({ setChatContext, conversationId });
 
   useEffect(() => {
     if (!openRequest) return;

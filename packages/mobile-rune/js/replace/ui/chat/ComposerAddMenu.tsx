@@ -8,13 +8,14 @@ import { PhoneAddMenu } from "../../../../ui/phone/AddPanel";
 
 type ComposerAddMenuProps = {
   setChatContext: Dispatch<SetStateAction<ChatContext | null>>;
+  conversationId?: string | null;
   title?: string;
   allowCapture?: boolean;
   buttonHidden?: boolean;
 };
 
-export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, title, buttonHidden = false }: ComposerAddMenuProps) {
+export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, conversationId, title, buttonHidden = false }: ComposerAddMenuProps) {
   const t = useT();
   if (buttonHidden) return null;
-  return <PhoneAddMenu setChatContext={setChatContext} title={title ?? t("app.chat.addMenu.add")} />;
+  return <PhoneAddMenu setChatContext={setChatContext} conversationId={conversationId} title={title ?? t("app.chat.addMenu.add")} />;
 });

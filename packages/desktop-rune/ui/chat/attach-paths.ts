@@ -3,6 +3,7 @@ import type { ChatContext } from "@/shared/types/electron";
 import { applyProcessedAttachments, attachFilesToContext } from "@/features/chat/lib/file-attach";
 import { platformCapabilities } from "@/platform/capabilities";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
+import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 
 const MIME_BY_EXT: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", heic: "image/heic", avif: "image/avif", bmp: "image/bmp",
@@ -28,6 +29,11 @@ const PREVIEW_IMAGE_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jp
 const nameOf = (filePath: string) => filePath.split(/[\\/]/).pop() ?? filePath;
 const isPreviewImage = (filePath: string) => PREVIEW_IMAGE_TYPES.has(attachmentContentType({ declared: "", name: nameOf(filePath) }));
 
+const fileByPath = (filePath: string) => {
+  const name = nameOf(filePath);
+  return { name, size: Bun.file(filePath).size, mimeType: attachmentContentType({ declared: "", name }), dataUrl: "", path: filePath };
+};
+
 type Screenshot = { dataUrl: string; width: number; height: number; previewUrl?: string; filePath?: string };
 
 /**
@@ -36,8 +42,18 @@ type Screenshot = { dataUrl: string; width: number; height: number; previewUrl?:
  * `createImageBitmap` and a canvas, which Rune's UI doesn't have); `inline` images (a pasted
  * bitmap the engine saved to a temporary file) carry their bytes instead of the path.
  */
-export async function attachPathsToContext(paths: readonly string[], setChatContext: SetChatContext, options?: { inline?: readonly string[] }): Promise<void> {
+export async function attachPathsToContext(
+  paths: readonly string[],
+  setChatContext: SetChatContext,
+  options?: { inline?: readonly string[]; conversationId?: string | null },
+): Promise<void> {
   const preview = globalThis.stella.host?.imagePreview;
+  // A chat on another computer takes this device's files by path: they go over the device link
+  // with the send. The cloud's attachment uploads would need an account and never reach it.
+  if (isRemoteConversation(options?.conversationId) && (platformCapabilities.browserUploads || !preview)) {
+    applyProcessedAttachments({ screenshots: [], files: paths.map(fileByPath) }, setChatContext);
+    return;
+  }
   if (platformCapabilities.browserUploads || !preview) {
     await attachFilesToContext(paths.map(fileFromPath), setChatContext);
     return;

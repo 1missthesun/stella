@@ -27,7 +27,15 @@ const VEIL_RAISE = layer.popover - 1;
 type Source = "camera" | "photos" | "files";
 type Row = { source: Source; label: string; icon: IconData; fill: string; gradient?: { angle: number; stops: [number, string][] } };
 
-export const PhoneAddMenu = memo(function PhoneAddMenu({ setChatContext, title }: { setChatContext: Dispatch<SetStateAction<ChatContext | null>>; title: string }) {
+export const PhoneAddMenu = memo(function PhoneAddMenu({
+  setChatContext,
+  conversationId,
+  title,
+}: {
+  setChatContext: Dispatch<SetStateAction<ChatContext | null>>;
+  conversationId?: string | null;
+  title: string;
+}) {
   const t = useT();
   const tk = useTokens();
   const c = useRn();
@@ -39,9 +47,9 @@ export const PhoneAddMenu = memo(function PhoneAddMenu({ setChatContext, title }
   const attach = useCallback(
     async (source: Source) => {
       const paths = await rune().dialog.openFile({ multi: source !== "camera", source });
-      if (paths?.length) await attachPathsToContext(paths, setChatContext);
+      if (paths?.length) await attachPathsToContext(paths, setChatContext, { conversationId });
     },
-    [setChatContext],
+    [setChatContext, conversationId],
   );
   const pick = (source: Source) => {
     setOpen(false);

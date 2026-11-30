@@ -4,6 +4,7 @@ import { attachPathsToContext } from "./attach-paths";
 
 type UseFileDropOptions = {
   setChatContext: Dispatch<SetStateAction<ChatContext | null>>;
+  conversationId?: string | null;
   disabled?: boolean;
 };
 
@@ -18,16 +19,16 @@ type UseFileDropReturn = {
   dropHandlers: RuneDropHandlers;
 };
 
-export function useFileDrop({ setChatContext, disabled = false }: UseFileDropOptions): UseFileDropReturn {
+export function useFileDrop({ setChatContext, conversationId, disabled = false }: UseFileDropOptions): UseFileDropReturn {
   const [isDragOver, setIsDragOver] = useState(false);
   const onDropHover = useCallback((over: boolean) => setIsDragOver(!disabled && over), [disabled]);
   const onDropFiles = useCallback(
     (paths: string[]) => {
       setIsDragOver(false);
       if (disabled || paths.length === 0) return;
-      void attachPathsToContext(paths, setChatContext);
+      void attachPathsToContext(paths, setChatContext, { conversationId });
     },
-    [disabled, setChatContext],
+    [disabled, setChatContext, conversationId],
   );
   return { isDragOver, isWindowDragActive: isDragOver, dropHandlers: { onDropFiles, onDropHover } };
 }

@@ -256,7 +256,8 @@
         "reasoningUpdateFailed": "Redeneerinspanning bijwerken mislukt.",
         "triggerLabel": "Model: {model}",
         "unavailable": "Niet beschikbaar",
-        "updateFailedTitle": "Kon modelinstellingen niet bijwerken"
+        "updateFailedTitle": "Kon modelinstellingen niet bijwerken",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Engines",
@@ -592,7 +593,12 @@
         "usedMonth": "gebruikt deze maand",
         "usedOneTime": "van je gratis gebruik gebruikt",
         "rollingNote": "Spreidt je gebruik zodat één drukke periode niet de hele week opmaakt.",
-        "weeklyNote": "Spreidt je gebruik zodat één week niet de hele maand opmaakt."
+        "weeklyNote": "Spreidt je gebruik zodat één week niet de hele maand opmaakt.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "Abonnement",
@@ -619,7 +625,14 @@
         "media": "Afbeelding, video, muziek en 3D",
         "voice": "Dicteren en voorlezen",
         "drive": "{size} Drive-opslag",
-        "byok": "Gebruik je eigen modellen en sleutels"
+        "byok": "Gebruik je eigen modellen en sleutels",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Extra tegoed",
@@ -701,7 +714,16 @@
       "pillLead": "Heb je Claude, ChatGPT of Gemini?",
       "pillLeadChatGpt": "Heb je ChatGPT?",
       "pillAction": "Koppel je abonnement",
-      "continue": "Ik heb {plan} gekoppeld. Ga verder."
+      "continue": "Ik heb {plan} gekoppeld. Ga verder.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "reach": {
+        "plus": "~500 replies or ~300 min voice",
+        "pro": "~450 smarter replies or ~800 min voice",
+        "max": "~950 smarter replies or ~1,700 min voice"
+      }
     }
   },
   "cloudBrowser": {

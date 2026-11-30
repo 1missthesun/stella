@@ -256,7 +256,8 @@
         "reasoningUpdateFailed": "तर्क प्रयास अपडेट करने में विफल।",
         "triggerLabel": "मॉडल: {model}",
         "unavailable": "अनुपलब्ध",
-        "updateFailedTitle": "मॉडल सेटिंग्स अपडेट नहीं हो सकीं"
+        "updateFailedTitle": "मॉडल सेटिंग्स अपडेट नहीं हो सकीं",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "इंजन",
@@ -592,7 +593,12 @@
         "usedMonth": "इस महीने उपयोग हुआ",
         "usedOneTime": "आपके मुफ़्त उपयोग का उपयोग हुआ",
         "rollingNote": "आपका उपयोग बाँटता है ताकि एक व्यस्त समय पूरा हफ़्ता खत्म न कर दे।",
-        "weeklyNote": "आपका उपयोग बाँटता है ताकि एक हफ़्ता पूरा महीना खत्म न कर दे।"
+        "weeklyNote": "आपका उपयोग बाँटता है ताकि एक हफ़्ता पूरा महीना खत्म न कर दे।",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "प्लान",
@@ -619,7 +625,14 @@
         "media": "इमेज, वीडियो, संगीत और 3D",
         "voice": "डिक्टेशन और पढ़कर सुनाना",
         "drive": "{size} Drive स्टोरेज",
-        "byok": "अपने मॉडल और कुंजियाँ इस्तेमाल करें"
+        "byok": "अपने मॉडल और कुंजियाँ इस्तेमाल करें",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "अतिरिक्त क्रेडिट",
@@ -701,7 +714,16 @@
       "pillLead": "क्या आपके पास Claude, ChatGPT या Gemini है?",
       "pillLeadChatGpt": "क्या आपके पास ChatGPT है?",
       "pillAction": "अपना प्लान जोड़ें",
-      "continue": "मैंने {plan} जोड़ दिया। आगे बढ़ो।"
+      "continue": "मैंने {plan} जोड़ दिया। आगे बढ़ो।",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "reach": {
+        "plus": "~500 replies or ~300 min voice",
+        "pro": "~450 smarter replies or ~800 min voice",
+        "max": "~950 smarter replies or ~1,700 min voice"
+      }
     }
   },
   "cloudBrowser": {

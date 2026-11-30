@@ -250,7 +250,8 @@
         "reasoningUpdateFailed": "更新推理强度失败。",
         "triggerLabel": "模型：{model}",
         "unavailable": "不可用",
-        "updateFailedTitle": "无法更新模型设置"
+        "updateFailedTitle": "无法更新模型设置",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "引擎",
@@ -586,7 +587,12 @@
         "usedMonth": "本月已用",
         "usedOneTime": "免费用量已用",
         "rollingNote": "分散你的用量，避免某段忙碌时间用完整周额度。",
-        "weeklyNote": "分散你的用量，避免某一周用完整月额度。"
+        "weeklyNote": "分散你的用量，避免某一周用完整月额度。",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "套餐",
@@ -613,7 +619,14 @@
         "media": "图片、视频、音乐和 3D",
         "voice": "听写和朗读",
         "drive": "{size} Drive 存储空间",
-        "byok": "使用你自己的模型和密钥"
+        "byok": "使用你自己的模型和密钥",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "额外额度",
@@ -695,7 +708,16 @@
       "pillLead": "有 Claude、ChatGPT 或 Gemini？",
       "pillLeadChatGpt": "有 ChatGPT？",
       "pillAction": "连接你的套餐",
-      "continue": "我已连接 {plan}，继续吧。"
+      "continue": "我已连接 {plan}，继续吧。",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "reach": {
+        "plus": "~500 replies or ~300 min voice",
+        "pro": "~450 smarter replies or ~800 min voice",
+        "max": "~950 smarter replies or ~1,700 min voice"
+      }
     }
   },
   "cloudBrowser": {

@@ -262,7 +262,8 @@
         "reasoningUpdateFailed": "Não foi possível atualizar o esforço de raciocínio.",
         "triggerLabel": "Modelo: {model}",
         "unavailable": "Indisponível",
-        "updateFailedTitle": "Não foi possível atualizar as configurações de modelos"
+        "updateFailedTitle": "Não foi possível atualizar as configurações de modelos",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Motores",
@@ -598,7 +599,12 @@
         "usedMonth": "usado este mês",
         "usedOneTime": "do seu uso gratuito usado",
         "rollingNote": "Distribui seu uso para que um período intenso não esgote a semana.",
-        "weeklyNote": "Distribui seu uso para que uma semana não esgote o mês."
+        "weeklyNote": "Distribui seu uso para que uma semana não esgote o mês.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "Plano",
@@ -625,7 +631,14 @@
         "media": "Imagem, vídeo, música e 3D",
         "voice": "Ditado e leitura em voz alta",
         "drive": "{size} de armazenamento no Drive",
-        "byok": "Use seus próprios modelos e chaves"
+        "byok": "Use seus próprios modelos e chaves",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Crédito extra",
@@ -707,7 +720,16 @@
       "pillLead": "Tem Claude, ChatGPT ou Gemini?",
       "pillLeadChatGpt": "Tem ChatGPT?",
       "pillAction": "Conecte seu plano",
-      "continue": "Conectei o {plan}. Pode continuar."
+      "continue": "Conectei o {plan}. Pode continuar.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "reach": {
+        "plus": "~500 replies or ~300 min voice",
+        "pro": "~450 smarter replies or ~800 min voice",
+        "max": "~950 smarter replies or ~1,700 min voice"
+      }
     }
   },
   "cloudBrowser": {

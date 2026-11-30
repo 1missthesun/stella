@@ -50,6 +50,7 @@
     },
     "v3": {
       "usage": {
+        "title": "Käyttö",
         "oneTimeNote": "Kertaluonteinen, ei nollaudu",
         "resets": "Nollautuu {date}",
         "credit": "Lisäsaldo",
@@ -61,7 +62,12 @@
         "creditTitle": "Käytössä lisäsaldo",
         "creditBody": "Tilauksesi raja on käytetty {date} asti. Saldo kattaa Stellan työn siihen asti.",
         "upgradeTo": "Päivitä tilaukseen {plan}",
-        "percentUsed": "{percent} käytetty"
+        "percentUsed": "{percent} käytetty",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "lede": "Sama Stella jokaisessa tilauksessa. Isommat tilaukset antavat enemmän käyttöä.",
@@ -76,7 +82,14 @@
       "includes": {
         "media": "Kuvat, video, musiikki ja 3D",
         "voice": "Sanelu ja ääneen luku",
-        "byok": "Omat mallit ja avaimet"
+        "byok": "Omat mallit ja avaimet",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "Tämä kuu",

@@ -51,6 +51,7 @@
     },
     "v3": {
       "usage": {
+        "title": "שימוש",
         "oneTimeNote": "חד-פעמי, לא מתאפס",
         "resets": "מתאפס {date}",
         "credit": "קרדיט נוסף",
@@ -62,7 +63,12 @@
         "creditTitle": "פועל על קרדיט נוסף",
         "creditBody": "מגבלת התוכנית שלך מוצתה עד {date}. הקרדיט מכסה את מה ש-Stella עושה עד אז.",
         "upgradeTo": "שדרוג ל-{plan}",
-        "percentUsed": "{percent} בשימוש"
+        "percentUsed": "{percent} בשימוש",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "lede": "אותה Stella בכל תוכנית. תוכניות גדולות יותר נותנות יותר שימוש.",
@@ -77,7 +83,14 @@
       "includes": {
         "media": "תמונות, וידאו, מוזיקה ותלת-ממד",
         "voice": "הכתבה והקראה",
-        "byok": "השתמשו במודלים ובמפתחות שלכם"
+        "byok": "השתמשו במודלים ובמפתחות שלכם",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "החודש",

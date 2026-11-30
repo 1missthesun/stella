@@ -250,7 +250,8 @@
         "reasoningUpdateFailed": "อัปเดตระดับการให้เหตุผลไม่สำเร็จ",
         "triggerLabel": "โมเดล: {model}",
         "unavailable": "ไม่พร้อมใช้งาน",
-        "updateFailedTitle": "อัปเดตการตั้งค่าโมเดลไม่สำเร็จ"
+        "updateFailedTitle": "อัปเดตการตั้งค่าโมเดลไม่สำเร็จ",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "เอนจิน",
@@ -586,7 +587,12 @@
         "usedMonth": "ใช้ไปในเดือนนี้",
         "usedOneTime": "ของการใช้งานฟรีที่ใช้ไป",
         "rollingNote": "กระจายการใช้งานเพื่อไม่ให้ช่วงที่ยุ่งช่วงเดียวใช้หมดทั้งสัปดาห์",
-        "weeklyNote": "กระจายการใช้งานเพื่อไม่ให้สัปดาห์เดียวใช้หมดทั้งเดือน"
+        "weeklyNote": "กระจายการใช้งานเพื่อไม่ให้สัปดาห์เดียวใช้หมดทั้งเดือน",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "แพ็กเกจ",
@@ -613,7 +619,14 @@
         "media": "ภาพ วิดีโอ เพลง และ 3D",
         "voice": "การป้อนด้วยเสียงและการอ่านออกเสียง",
         "drive": "พื้นที่ Drive {size}",
-        "byok": "ใช้โมเดลและคีย์ของคุณเอง"
+        "byok": "ใช้โมเดลและคีย์ของคุณเอง",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "เครดิตเพิ่มเติม",
@@ -695,7 +708,16 @@
       "pillLead": "มี Claude, ChatGPT หรือ Gemini ไหม",
       "pillLeadChatGpt": "มี ChatGPT ไหม",
       "pillAction": "เชื่อมต่อแพ็กเกจของคุณ",
-      "continue": "เชื่อมต่อ {plan} แล้ว ทำต่อได้เลย"
+      "continue": "เชื่อมต่อ {plan} แล้ว ทำต่อได้เลย",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "reach": {
+        "plus": "~500 replies or ~300 min voice",
+        "pro": "~450 smarter replies or ~800 min voice",
+        "max": "~950 smarter replies or ~1,700 min voice"
+      }
     }
   },
   "cloudBrowser": {

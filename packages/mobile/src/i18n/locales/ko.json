@@ -49,6 +49,7 @@
     },
     "v3": {
       "usage": {
+        "title": "사용량",
         "oneTimeNote": "1회성, 초기화되지 않음",
         "resets": "{date}에 초기화",
         "credit": "추가 크레딧",
@@ -60,7 +61,12 @@
         "creditTitle": "추가 크레딧으로 실행 중",
         "creditBody": "{date}까지 요금제 한도를 모두 썼어요. 그때까지 Stella의 작업은 크레딧으로 충당돼요.",
         "upgradeTo": "{plan}(으)로 업그레이드",
-        "percentUsed": "{percent} 사용함"
+        "percentUsed": "{percent} 사용함",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "lede": "모든 요금제에서 같은 Stella. 상위 요금제일수록 사용량이 많습니다.",
@@ -75,7 +81,14 @@
       "includes": {
         "media": "이미지, 동영상, 음악, 3D",
         "voice": "받아쓰기 및 소리 내어 읽기",
-        "byok": "내 모델과 키 사용"
+        "byok": "내 모델과 키 사용",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "이번 달",

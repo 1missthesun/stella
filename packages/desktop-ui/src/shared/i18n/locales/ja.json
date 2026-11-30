@@ -250,7 +250,8 @@
         "reasoningUpdateFailed": "推論の強度を更新できませんでした。",
         "triggerLabel": "モデル: {model}",
         "unavailable": "利用不可",
-        "updateFailedTitle": "モデル設定を更新できませんでした"
+        "updateFailedTitle": "モデル設定を更新できませんでした",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "エンジン",
@@ -586,7 +587,12 @@
         "usedMonth": "今月の使用量",
         "usedOneTime": "無料利用分の使用量",
         "rollingNote": "忙しい時間帯だけで1週間分を使い切らないよう利用を分散します。",
-        "weeklyNote": "1週間だけで1か月分を使い切らないよう利用を分散します。"
+        "weeklyNote": "1週間だけで1か月分を使い切らないよう利用を分散します。",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "プラン",
@@ -613,7 +619,14 @@
         "media": "画像・動画・音楽・3D",
         "voice": "音声入力と読み上げ",
         "drive": "{size} の Drive ストレージ",
-        "byok": "自分のモデルとキーを使用"
+        "byok": "自分のモデルとキーを使用",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "追加クレジット",
@@ -695,7 +708,16 @@
       "pillLead": "Claude、ChatGPT、Gemini をお持ちですか？",
       "pillLeadChatGpt": "ChatGPT をお持ちですか？",
       "pillAction": "プランを接続",
-      "continue": "{plan}を接続しました。続けてください。"
+      "continue": "{plan}を接続しました。続けてください。",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "reach": {
+        "plus": "~500 replies or ~300 min voice",
+        "pro": "~450 smarter replies or ~800 min voice",
+        "max": "~950 smarter replies or ~1,700 min voice"
+      }
     }
   },
   "cloudBrowser": {

@@ -51,6 +51,7 @@
     },
     "v3": {
       "usage": {
+        "title": "Utilizzo",
         "oneTimeNote": "Una tantum, non si rinnova",
         "resets": "Si azzera: {date}",
         "credit": "Credito extra",
@@ -62,7 +63,12 @@
         "creditTitle": "In uso il credito extra",
         "creditBody": "Il limite del tuo piano è esaurito fino a {date}. Il credito copre ciò che fa Stella fino ad allora.",
         "upgradeTo": "Passa a {plan}",
-        "percentUsed": "{percent} usato"
+        "percentUsed": "{percent} usato",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "lede": "Lo stesso Stella in ogni piano. I piani più grandi danno più utilizzo.",
@@ -77,7 +83,14 @@
       "includes": {
         "media": "Immagini, video, musica e 3D",
         "voice": "Dettatura e lettura ad alta voce",
-        "byok": "Usa i tuoi modelli e le tue chiavi"
+        "byok": "Usa i tuoi modelli e le tue chiavi",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "Questo mese",

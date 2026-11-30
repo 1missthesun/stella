@@ -49,6 +49,7 @@
     },
     "v3": {
       "usage": {
+        "title": "用量",
         "oneTimeNote": "一次性,不会重置",
         "resets": "{date} 重置",
         "credit": "额外额度",
@@ -60,7 +61,12 @@
         "creditTitle": "正在使用额外额度",
         "creditBody": "你的套餐限额在 {date} 前已用完。在此之前,Stella 的工作由额外额度支付。",
         "upgradeTo": "升级到 {plan}",
-        "percentUsed": "已用 {percent}"
+        "percentUsed": "已用 {percent}",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "lede": "每个套餐都是同一个 Stella。更高的套餐提供更多用量。",
@@ -75,7 +81,14 @@
       "includes": {
         "media": "图片、视频、音乐和 3D",
         "voice": "听写和朗读",
-        "byok": "使用你自己的模型和密钥"
+        "byok": "使用你自己的模型和密钥",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "本月",

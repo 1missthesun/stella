@@ -256,7 +256,8 @@
         "reasoningUpdateFailed": "Failed to update reasoning effort.",
         "triggerLabel": "Model: {model}",
         "unavailable": "Unavailable",
-        "updateFailedTitle": "Couldn't update model settings"
+        "updateFailedTitle": "Couldn't update model settings",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Engines",
@@ -580,7 +581,7 @@
         "startsNext": "Starts with your next use",
         "credit": "Extra credit",
         "creditHint": "Used once your plan's budget runs out.",
-        "outTitle": "You're out of usage for now",
+        "outTitle": "You've reached your limit for now",
         "outBody": "Your budget resets {date}. Add credit or upgrade to keep going now.",
         "outBodyNoDate": "Add credit or upgrade to keep going now.",
         "freeOutTitle": "You've used your free usage",
@@ -592,11 +593,16 @@
         "usedMonth": "used this month",
         "usedOneTime": "of your free usage used",
         "rollingNote": "Spreads your usage so one busy stretch can't use up the week.",
-        "weeklyNote": "Spreads your usage so one week can't use up the month."
+        "weeklyNote": "Spreads your usage so one week can't use up the month.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "Plan",
-        "lede": "Same Stella on every plan. Bigger plans give you more usage.",
+        "lede": "Plus gives you a smarter Stella in chat. Pro and Max are smarter everywhere, with more use.",
         "perMonth": "{price}/mo",
         "checkoutHint": "Checkout opens in your browser. Your budget starts right away.",
         "changeHint": "You'll confirm the change in your browser.",
@@ -619,7 +625,14 @@
         "media": "Image, video, music and 3D",
         "voice": "Dictation and read-aloud",
         "drive": "{size} of Drive storage",
-        "byok": "Bring your own models and keys"
+        "byok": "Bring your own models and keys",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter Stella in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Extra credit",
@@ -639,9 +652,9 @@
       },
       "tagline": {
         "free": "Try Stella",
-        "plus": "More usage",
-        "pro": "Higher usage",
-        "max": "Highest usage"
+        "plus": "Smarter Stella",
+        "pro": "Smarter everywhere, more use",
+        "max": "Smarter everywhere, highest use"
       }
     }
   },
@@ -676,17 +689,17 @@
     },
     "connectPlan": {
       "outTitle": "You've used your free usage",
-      "outBody": "Keep going free with the AI plan you already have.",
-      "outBodyChatGpt": "Keep going free with the ChatGPT plan you already have.",
+      "outBody": "Choose a Stella plan to keep going, or connect a ChatGPT, Claude or Gemini plan you already have.",
+      "outBodyChatGpt": "Choose a Stella plan to keep going, or connect a ChatGPT plan you already have.",
       "nearTitle": "Your free usage is almost used up",
-      "nearBody": "After that, keep going free with the AI plan you already have.",
-      "nearBodyChatGpt": "After that, keep going free with the ChatGPT plan you already have.",
+      "nearBody": "Choose a Stella plan to keep going, or connect a ChatGPT, Claude or Gemini plan you already have.",
+      "nearBodyChatGpt": "Choose a Stella plan to keep going, or connect a ChatGPT plan you already have.",
       "chooseTitle": "Connect your AI plan",
       "chooseBody": "Stella runs free on it. Your message sends once you're connected.",
       "chooseBodyNoResend": "Stella runs free on it.",
       "connect": "Connect your AI plan",
       "connectChatGpt": "Connect ChatGPT",
-      "plans": "See plans",
+      "plans": "Choose a plan",
       "noPlan": "No AI plan?",
       "plus": "Get Stella Plus · {price}/mo",
       "otherWays": "Use an API key or a local model",
@@ -697,11 +710,20 @@
       "connected": "Connected. You're all set.",
       "plusSending": "You're on Stella Plus. Sending your message…",
       "plusReady": "You're on Stella Plus.",
-      "bubble": "You've used your free Stella usage. Connect your ChatGPT, Claude or Gemini plan to keep going free, or get Stella Plus.",
+      "bubble": "You've used your free Stella usage. Choose a Stella plan to keep going, or connect your ChatGPT, Claude or Gemini plan.",
       "pillLead": "Have Claude, ChatGPT, or Gemini?",
       "pillLeadChatGpt": "Have ChatGPT?",
       "pillAction": "Connect your plan",
-      "continue": "I connected {plan}. Go ahead."
+      "continue": "I connected {plan}. Go ahead.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "reach": {
+        "plus": "~500 replies or ~300 min voice",
+        "pro": "~450 smarter replies or ~800 min voice",
+        "max": "~950 smarter replies or ~1,700 min voice"
+      }
     }
   },
   "cloudBrowser": {

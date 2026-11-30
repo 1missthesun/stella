@@ -57,6 +57,22 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "See what Stella is working on",
+    summary: "The activity menu now shows a board of everything Stella and her helpers are doing, step by step, on desktop, web and phone.",
+    tags: ["New"],
+    highlights: [
+      "Click the activity button to see each task's checklist as it moves, and open any task from its row.",
+      { text: "On your phone, checklists unfold in place and a fresh task opens on its message.", product: "Mobile" },
+      "One click on an image zooms in, and you can drag to look around while zoomed.",
+    ],
+    more: [
+      "When you're reading near the end of a chat, new messages glide into view; older pages stay put when several messages arrive at once.",
+      "On Windows, Stella keeps its own name and icon in Start and the taskbar instead of showing Electron's.",
+      "Views Stella makes animate their drawings reliably.",
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "Smooth dictation and live drawings again",
     summary: "The dictation waveform and animated drawings in views move smoothly again, and Stella's list of what's running stays accurate.",
     tags: ["Fixes"],

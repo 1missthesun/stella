@@ -881,33 +881,6 @@
   margin-top: 3px;
 }
 
-.callout_warn {
-  background: rgba(236, 178, 46, 0.12);
-  color: #6b4b06;
-}
-
-.calloutBody {
-  display: grid;
-  gap: 3px;
-}
-
-.main .calloutTitle {
-  margin: 0;
-  font-weight: 620;
-}
-
-.main .calloutText {
-  margin: 0;
-  font-size: 13.5px;
-}
-
-.calloutActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-}
-
 .table {
   display: grid;
   border: 1px solid var(--line-strong);

@@ -156,14 +156,6 @@
     #0c0c12;
 }
 
-.stageFree {
-  aspect-ratio: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: clamp(28px, 5cqw, 64px);
-}
-
 .window {
   position: absolute;
   inset: 9% 7%;

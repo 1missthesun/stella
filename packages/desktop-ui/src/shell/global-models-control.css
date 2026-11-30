@@ -112,13 +112,6 @@
   font-size: var(--font-size-sm);
 }
 
-.work-models-panel .agent-model-picker {
-  flex: 1 1 auto;
-  width: 100%;
-  height: auto;
-  min-height: 0;
-}
-
 .work-models-panel__loading {
   display: flex;
   flex: 1 1 auto;

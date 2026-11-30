@@ -1797,7 +1797,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   const spawnAgent = defineTool({
     name: "spawn_agent",
     description:
-      "Start a background agent. It sees your brief and the user's standing rules, never this conversation. Returns its thread_id at once; its final report arrives later as [Agent completed].",
+      "Start a background agent. It sees your brief and the user's standing rules, never this conversation. Returns its thread_id at once; its final report arrives as a new message after your turn ends, never during it.",
     parameters: obj({
       description: str({
         description: "The agent's name: its area (\"Finance\") or, for a one-off, the work. Distinguishing words first.",
@@ -2934,7 +2934,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   const agentStatus = defineTool({
     name: "agent_status",
     description:
-      "Read-only; for when the user asks how work is going or you need a failure's detail. Without thread_id: everyone you can reach, one line each (thread_id · status · where, when not this computer · last active — name): your agents, teammates, other Stella sessions and cloud sessions; the newest are listed, and older ones stay resumable by a thread_id from history. With thread_id: its status, where it runs, who started it, a short preview of its latest message (not its result) and its latest tool call. A running agent on one call past every time limit says so (status and `long_call`, with that call's latest output): it may be stuck, and stop_agent ends it. An agent's full report arrives on its own as [Agent completed]. reachable: false means neither send_message nor stop_agent can reach it from here.",
+      "Read-only; for when the user asks how work is going or you need a failure's detail. Without thread_id: everyone you can reach, one line each (thread_id · status · where, when not this computer · last active — name): your agents, teammates, other Stella sessions and cloud sessions; the newest are listed, and older ones stay resumable by a thread_id from history. With thread_id: its status, where it runs, who started it, a short preview of its latest message (not its result) and its latest tool call. A running agent on one call past every time limit says so (status and `long_call`, with that call's latest output): it may be stuck, and stop_agent ends it. An agent's full report arrives on its own, as a new message after your turn ends. reachable: false means neither send_message nor stop_agent can reach it from here.",
     parameters: obj({
       thread_id: opt(str({ description: "Optional: the agent to inspect." })),
     }),

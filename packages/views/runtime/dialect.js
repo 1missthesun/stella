@@ -1019,6 +1019,7 @@ function themeColor(kind, color) {
       return h(api.Button, withKey({ disabled, ...(press ? { onPress: press } : {}) }, key), label);
     }
     if (type === "hidden") return null;
+    if (type === "file") return fileInput(props, look, key, disabled);
     const field = { disabled };
     if (typeof props.placeholder === "string") field.placeholder = props.placeholder;
     if (type === "password") field.secure = true;
@@ -1040,6 +1041,102 @@ function themeColor(kind, color) {
     const given = props.value !== undefined ? props.value : tag === "textarea" && props.children !== undefined ? textOf(props.children) : undefined;
     if (given === undefined || given === null) return h(UncontrolledField, withKey({ field, defaultValue: props.defaultValue, onChange }, key));
     return h(api.TextField, withKey({ ...field, value: String(given), ...(onChange ? { onChange } : {}) }, key));
+  }
+
+  // ---------------------------------------------------------------- files
+
+  /** A picked file as the browser's `File`: `text()`, `arrayBuffer()` and the facts, plus the picked file's `dataUrl`. */
+  function webFile(picked) {
+    const file = {};
+    for (const k in picked) if (k !== "text") file[k] = picked[k];
+    if (file.lastModified === undefined) file.lastModified = Date.now();
+    file.webkitRelativePath = "";
+    if (picked.$file !== undefined) hidden(file, "$file", picked.$file);
+    if (typeof picked.text === "string") hidden(file, "$text", picked.text);
+    hidden(file, "text", () => (typeof picked.text === "string" ? Promise.resolve(picked.text) : picked.bytes().then((b) => new TextDecoder().decode(b))));
+    hidden(file, "arrayBuffer", () => picked.bytes());
+    hidden(file, "bytes", () => picked.bytes());
+    hidden(file, "base64", () => picked.base64());
+    return file;
+  }
+
+  function fileList(files) {
+    const list = files.map(webFile);
+    hidden(list, "item", (i) => list[i] || null);
+    return list;
+  }
+
+  /** `<input type="file">`: a button that opens the device's picker (the photo library for images on phones). */
+  function fileInput(props, look, key, disabled) {
+    const change = typeof props.onChange === "function" ? props.onChange : typeof props.onInput === "function" ? props.onInput : null;
+    const multiple = !!props.multiple;
+    const accept = typeof props.accept === "string" ? props.accept : undefined;
+    const open = () => {
+      const options = accept ? { accept } : {};
+      const picking = multiple ? stella.pickFiles(options) : stella.pickFile(options).then((f) => (f ? [f] : []));
+      return picking.then((files) => {
+        if (!files.length || !change) return;
+        const list = fileList(files);
+        change(domEvent("change", { files: list, value: "C:\\fakepath\\" + list[0].name, name: props.name, id: props.id, type: "file" }));
+      });
+    };
+    const target = { click: () => { open().catch((e) => consoleShim.warn(String(e && e.message ? e.message : e))); }, value: "", files: [], focus: noop, blur: noop };
+    if (props.ref && typeof props.ref === "object") props.ref.current = target;
+    else if (typeof props.ref === "function") props.ref(target);
+    if (props.hidden === true || (look && look.box.hidden)) return null;
+    const images = !!accept && /image/.test(accept);
+    const label = typeof props["aria-label"] === "string" ? props["aria-label"] : typeof props.title === "string" ? props.title : images ? (multiple ? "Choose photos" : "Choose a photo") : multiple ? "Choose files" : "Choose a file";
+    return h(api.Button, withKey({ variant: "secondary", icon: images ? "image-plus" : "upload", disabled, onPress: target.click }, key), label);
+  }
+
+  /** The browser's FileReader over picked files; `readAsDataURL` of an image gives its preview (`dataUrl`). */
+  class FileReaderShim {
+    constructor() {
+      this.result = null;
+      this.error = null;
+      this.readyState = 0;
+      this.onload = null;
+      this.onloadend = null;
+      this.onerror = null;
+      this.onloadstart = null;
+      this.$listeners = [];
+    }
+    addEventListener(type, fn) { this.$listeners.push([type, fn]); }
+    removeEventListener(type, fn) { this.$listeners = this.$listeners.filter((l) => l[0] !== type || l[1] !== fn); }
+    abort() {}
+    $fire(type) {
+      const event = { type, target: this, currentTarget: this };
+      const own = this["on" + type];
+      if (typeof own === "function") own.call(this, event);
+      for (const l of this.$listeners) if (l[0] === type) l[1].call(this, event);
+    }
+    $read(file, how) {
+      this.readyState = 1;
+      const done = (value) => { this.result = value; this.readyState = 2; this.$fire("load"); this.$fire("loadend"); };
+      const failed = (e) => { this.error = e; this.readyState = 2; this.$fire("error"); this.$fire("loadend"); };
+      const f = file || {};
+      const typeOf = () => (typeof f.type === "string" && f.type ? f.type : "application/octet-stream");
+      let p;
+      if (how === "dataUrl") p = typeof f.dataUrl === "string" ? Promise.resolve(f.dataUrl) : f.base64().then((b) => "data:" + typeOf() + ";base64," + b);
+      else if (how === "text") p = typeof f.$text === "string" ? Promise.resolve(f.$text) : typeof f.text === "string" ? Promise.resolve(f.text) : typeof f.text === "function" ? f.text() : f.bytes().then((b) => new TextDecoder().decode(b));
+      else if (how === "binary") p = f.base64().then((b) => atob(b));
+      else p = f.bytes();
+      Promise.resolve(p).then(done, failed);
+    }
+    readAsDataURL(file) { this.$read(file, "dataUrl"); }
+    readAsText(file) { this.$read(file, "text"); }
+    readAsArrayBuffer(file) { this.$read(file, "bytes"); }
+    readAsBinaryString(file) { this.$read(file, "binary"); }
+  }
+
+  // `URL.createObjectURL(file)` for `<img src>`: a picked image's preview.
+  try {
+    if (typeof URL === "function" && typeof URL.createObjectURL !== "function") {
+      URL.createObjectURL = (file) => (file && typeof file.dataUrl === "string" ? file.dataUrl : file && typeof file.src === "string" ? file.src : "");
+      URL.revokeObjectURL = () => {};
+    }
+  } catch (e) {
+    // A VM whose URL can't take new members: views use file.dataUrl instead.
   }
 
   function selectElement(props, look, children, key) {
@@ -1391,6 +1488,7 @@ function themeColor(kind, color) {
     location: { href: "", pathname: "/", search: "", hash: "" },
     navigator: { language: "en-US", languages: ["en-US"], userAgent: "Stella Views" },
     alert: (message) => { stella.notify(String(message)).catch(() => {}); },
+    FileReader: FileReaderShim,
     confirm: () => true,
   };
   // Getters, as the VM refuses objects that contain themselves.
@@ -1412,4 +1510,5 @@ function themeColor(kind, color) {
     window: windowShim,
     navigator: windowShim.navigator,
     alert: windowShim.alert,
+    FileReader: FileReaderShim,
   };

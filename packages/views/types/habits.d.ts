@@ -4,7 +4,16 @@
 // `localStorage` and `window`. The kit in view.d.ts stays the API to write with.
 
 declare namespace StellaWeb {
-  type Target = { value: string; checked: boolean; valueAsNumber: number; name?: string; id?: string; type: string; files: null };
+  type Target = { value: string; checked: boolean; valueAsNumber: number; name?: string; id?: string; type: string; files: FileList | null };
+  /** A file from `<input type="file">`: the browser's File, plus the picked file's `dataUrl`, `width` and `height` for images. */
+  type File = Omit<import("@stella/view").PickedFile, "text" | "bytes"> & {
+    lastModified: number;
+    webkitRelativePath: string;
+    text(): Promise<string>;
+    arrayBuffer(): Promise<Uint8Array>;
+    bytes(): Promise<Uint8Array>;
+  };
+  type FileList = File[] & { item(index: number): File | null };
   type Event<_T = unknown> = {
     type: string;
     target: Target;
@@ -37,7 +46,7 @@ declare namespace StellaWeb {
     onKeyDown?: (event: Event) => void;
     [prop: string]: unknown;
   };
-  type Element = { value: string; checked: boolean; focus(): void; blur(): void };
+  type Element = { value: string; checked: boolean; focus(): void; blur(): void; click(): void; files: FileList | null };
 }
 
 declare namespace JSX {
@@ -74,6 +83,34 @@ type StellaWebResponse = Omit<import("@stella/view").FetchResponse, "headers" | 
 };
 declare function fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: unknown }): Promise<StellaWebResponse>;
 declare function alert(message?: unknown): void;
+type File = StellaWeb.File;
+type FileList = StellaWeb.FileList;
+type Blob = StellaWeb.File;
+/** Reads a picked file; `readAsDataURL` of an image gives its preview (`file.dataUrl`). */
+declare class FileReader {
+  result: string | Uint8Array | null;
+  error: unknown;
+  readyState: number;
+  onload: ((event: { target: FileReader }) => void) | null;
+  onloadend: ((event: { target: FileReader }) => void) | null;
+  onerror: ((event: { target: FileReader }) => void) | null;
+  addEventListener(type: "load" | "loadend" | "error", fn: (event: { target: FileReader }) => void): void;
+  removeEventListener(type: string, fn: (event: { target: FileReader }) => void): void;
+  readAsDataURL(file: Blob | import("@stella/view").PickedFile): void;
+  readAsText(file: Blob | import("@stella/view").PickedFile): void;
+  readAsArrayBuffer(file: Blob | import("@stella/view").PickedFile): void;
+  readAsBinaryString(file: Blob | import("@stella/view").PickedFile): void;
+  abort(): void;
+}
+declare class URL {
+  constructor(url: string, base?: string);
+  href: string; origin: string; protocol: string; host: string; hostname: string; port: string; pathname: string; search: string; hash: string;
+  searchParams: { get(name: string): string | null; has(name: string): boolean; set(name: string, value: string): void; append(name: string, value: string): void; toString(): string };
+  toString(): string;
+  /** A picked image's preview (`file.dataUrl`), for `<img src>`. */
+  static createObjectURL(file: Blob | import("@stella/view").PickedFile): string;
+  static revokeObjectURL(url: string): void;
+}
 declare const navigator: { language: string; languages: string[]; userAgent: string; clipboard: { writeText(text: string): Promise<void>; readText(): Promise<string> } };
 declare const window: {
   readonly innerWidth: number;
@@ -169,6 +206,26 @@ declare namespace StellaReact {
     useDebugValue(value: unknown): void;
     version: string;
   };
+}
+
+/** React's types with no import, as @types/react's global `React` namespace gives them (`React.ChangeEvent<HTMLInputElement>`). */
+declare namespace React {
+  type ReactNode = StellaReact.ReactNode;
+  type ReactElement = StellaReact.ReactElement;
+  type FC<P = {}> = StellaReact.FC<P>;
+  type FunctionComponent<P = {}> = StellaReact.FC<P>;
+  type ComponentType<P = {}> = StellaReact.ComponentType<P>;
+  type PropsWithChildren<P = {}> = StellaReact.PropsWithChildren<P>;
+  type CSSProperties = StellaReact.CSSProperties;
+  type Dispatch<A> = StellaReact.Dispatch<A>;
+  type SetStateAction<S> = StellaReact.SetStateAction<S>;
+  type MutableRefObject<T> = StellaReact.MutableRefObject<T>;
+  type RefObject<T> = StellaReact.RefObject<T>;
+  type SyntheticEvent<T = unknown> = StellaReact.SyntheticEvent<T>;
+  type ChangeEvent<T = unknown> = StellaReact.ChangeEvent<T>;
+  type MouseEvent<T = unknown> = StellaReact.MouseEvent<T>;
+  type FormEvent<T = unknown> = StellaReact.FormEvent<T>;
+  type KeyboardEvent<T = unknown> = StellaReact.KeyboardEvent<T>;
 }
 
 declare module "react" {

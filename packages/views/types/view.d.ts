@@ -401,7 +401,61 @@ declare module "@stella/view" {
 
   export type FetchInit = { method?: string; headers?: Record<string, string>; body?: string };
   export type FetchResponse = { ok: boolean; status: number; statusText: string; headers: Record<string, string>; url: string; text(): Promise<string>; json<T = unknown>(): Promise<T> };
-  export type PickedFile = { name: string; path?: string; text: string };
+  /**
+   * A file the user picked. Its facts are plain data, so it can go into `useStorage` as is (images
+   * through their small `dataUrl`; keep big files and photos you store with `stella.keepFile`).
+   */
+  export type PickedFile = {
+    name: string;
+    /** "image/jpeg", "application/pdf", "text/csv"…; "" when the device can't tell. */
+    type: string;
+    /** Bytes. */
+    size: number;
+    /** Where it is on this computer (desktop only). */
+    path?: string;
+    /** The contents, for text files (CSV, JSON, Markdown, TXT, code, SVG…) up to 4 MB. */
+    text?: string;
+    /** Images: the size in pixels, upright. */
+    width?: number;
+    height?: number;
+    /** Images: a JPEG copy as a data: URI, long edge `imageSize` (1024 by default, about 60–200 KB), for `<Image src={file.dataUrl} />`. */
+    dataUrl?: string;
+    /** The whole file (up to 16 MB), while the view stays open. */
+    bytes(): Promise<Uint8Array>;
+    /** The whole file as base64 (up to 16 MB), while the view stays open. */
+    base64(): Promise<string>;
+  };
+  export type PickFileOptions = {
+    /** What may be picked: "image/*" (the photo library on phones), ".csv", "application/pdf", or a list. */
+    accept?: string | string[];
+    /** Long edge of an image's `dataUrl`, 32–2048 points. */
+    imageSize?: number;
+  };
+  /** A file kept in the user's Stella Drive: `src` shows in `<Image>` on all their devices and survives restarts. */
+  export type KeptFile = { src: string; name: string; type: string; size: number; width?: number; height?: number };
+  /** What `saveFile` and `keepFile` take: text, a data: URI, bytes, a picked file, or any value (saved as JSON). */
+  export type FileContent = string | Uint8Array | PickedFile | object;
+  /** Built-in sounds, all made on the device (no files). */
+  export type SoundName = "chime" | "bell" | "click" | "tap" | "tick" | "pop" | "success" | "complete" | "notify" | "error" | "warning" | "alarm" | "start" | "stop";
+  /** A note: `{ note: "C5" }` or `{ frequency: 440 }`, `duration` and `at` in seconds. */
+  export type SoundNote = {
+    note?: string;
+    frequency?: number;
+    /** Slide to this note or frequency over the note. */
+    to?: string | number;
+    /** Seconds (0.25 by default). */
+    duration?: number;
+    /** Seconds from the start; in a list, notes without `at` play one after another. */
+    at?: number;
+    wave?: "sine" | "triangle" | "square" | "sawtooth";
+    /** 0–1. */
+    volume?: number;
+    attack?: number;
+    release?: number;
+    /** Rings out like a struck bell instead of holding. */
+    ring?: boolean;
+  };
+  export type Sound = SoundName | string | number | SoundNote | Array<SoundName | string | number | SoundNote>;
 
   /** What the device can do for the view. Each call is a Promise. */
   export const stella: {
@@ -419,9 +473,26 @@ declare module "@stella/view" {
     notify(title: string, options?: { body?: string }): Promise<void>;
     haptic(kind?: "light" | "medium" | "heavy" | "success" | "warning" | "error" | "selection"): Promise<void>;
     share(content: { text?: string; url?: string; title?: string }): Promise<void>;
-    pickFile(options?: { accept?: string[] }): Promise<PickedFile | null>;
-    /** Saves text (or JSON) where the user picks; resolves with the path, or null if cancelled. */
-    saveFile(name: string, content: string | object): Promise<string | null>;
+    /** Opens the device's picker; null if cancelled. Images come with `width`, `height` and a `dataUrl` preview. */
+    pickFile(options?: PickFileOptions & { multiple?: false }): Promise<PickedFile | null>;
+    pickFile(options: PickFileOptions & { multiple: true }): Promise<PickedFile[]>;
+    /** Several files at once (`max`, up to 30); empty if cancelled. */
+    pickFiles(options?: PickFileOptions & { max?: number }): Promise<PickedFile[]>;
+    /** Saves text, JSON, bytes, a data: URI or a picked file where the user picks; resolves with the path (or name), or null if cancelled. */
+    saveFile(name: string, content: FileContent, options?: { type?: string }): Promise<string | null>;
+    /**
+     * Keeps a file in the user's Stella Drive (Views/<view title>/), for photos and files a view stores:
+     * put the returned `src` in `useStorage`, not the file. `imageSize` shrinks an image first (long edge).
+     */
+    keepFile(content: FileContent, options?: { name?: string; imageSize?: number; type?: string }): Promise<KeptFile>;
+    /** Deletes a file `keepFile` kept, by its `src`. */
+    removeFile(src: string | KeptFile): Promise<void>;
+    /**
+     * Plays a short sound made on the device: `stella.sound.play("success")`, a note
+     * (`{ note: "A5", duration: 0.3 }`) or a tune (a list of notes). It follows the device's mute and
+     * silent switch and never throws; `stella.sound("chime")` works too.
+     */
+    sound: ((sound?: Sound, options?: { volume?: number }) => Promise<void>) & { play(sound?: Sound, options?: { volume?: number }): Promise<void> };
     /** Asks Stella's language model; resolves with its reply text. */
     ask(prompt: string, options?: { system?: string }): Promise<string>;
     /** Sends a message to the conversation the view belongs to, marked as from the view. Call it from a press, submit or key handler: one message per press, within 10 s of it (it rejects otherwise, and past 6 a minute). */

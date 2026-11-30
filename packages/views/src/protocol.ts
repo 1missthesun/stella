@@ -110,7 +110,8 @@ export const VIEW_CALL_METHODS = [
   "fetch",
   "clipboard.writeText", "clipboard.readText",
   "openUrl", "notify", "haptic", "share",
-  "pickFile", "saveFile",
+  "pickFile", "saveFile", "file.read", "keepFile", "removeFile",
+  "sound.play",
   "ask", "send",
   "location",
 ] as const;

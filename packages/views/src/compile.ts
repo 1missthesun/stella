@@ -39,7 +39,7 @@ const FACTORY_PARAMS = [
 ].join(", ");
 
 /** The web's globals a view has under their usual names (runtime/dialect.js `webGlobals`); its own declarations shadow them. */
-const WEB_GLOBALS = ["fetch", "localStorage", "sessionStorage", "window", "navigator", "alert"];
+const WEB_GLOBALS = ["fetch", "localStorage", "sessionStorage", "window", "navigator", "alert", "FileReader"];
 const globalsLine = `var ${WEB_GLOBALS.map((name) => `${name} = __sv_main.globals.${name}`).join(", ")};\n`;
 const mainLine = `return await __sv_main(__input(), function (${FACTORY_PARAMS}) {\n`;
 const plainHead = `${VIEW_RUNTIME}\n${globalsLine}${mainLine}`;

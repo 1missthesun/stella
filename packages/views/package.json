@@ -26,7 +26,9 @@
     "./layout": "./src/layout.ts",
     "./share": "./src/share.ts",
     "./links": "./src/links.ts",
-    "./network": "./src/network.ts"
+    "./network": "./src/network.ts",
+    "./picked-files": "./src/picked-files.ts",
+    "./sound": "./src/sound.ts"
   },
   "scripts": {
     "gen": "bun scripts/gen-runtime.ts && bun scripts/gen-icons.ts && bun scripts/gen-icon-aliases.ts",

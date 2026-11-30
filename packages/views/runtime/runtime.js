@@ -1344,6 +1344,60 @@ const __sv_main = (() => {
     };
   }
 
+  // ------------------------------------------------------------------ files and sound
+
+  const toBase64 = (bytes) => {
+    if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+    const parts = [];
+    for (let i = 0; i < bytes.length; i += 8192) parts.push(String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 8192))));
+    return btoa(parts.join(""));
+  };
+  const fromBase64 = (text) => {
+    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
+    const s = atob(text);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  };
+  const hidden = (target, name, value) => Object.defineProperty(target, name, { value, enumerable: false });
+
+  /** A picked file as the view sees it: its facts as plain data (so it can go into useStorage), plus `bytes()` and `base64()`. */
+  function pickedFile(reply) {
+    if (!reply || typeof reply !== "object") return null;
+    const file = {};
+    for (const k in reply) if (k !== "id") file[k] = reply[k];
+    const id = reply.id;
+    const read = () => call("file.read", [id]);
+    hidden(file, "$file", id);
+    hidden(file, "base64", read);
+    hidden(file, "bytes", () => read().then(fromBase64));
+    return file;
+  }
+
+  /** What `saveFile` / `keepFile` were handed, in a shape the host can take. */
+  function fileContent(content) {
+    if (content instanceof Uint8Array) return { $bytes: toBase64(content) };
+    if (content && typeof content === "object" && !Array.isArray(content)) {
+      if (typeof content.$file === "string") return { $file: content.$file };
+      // A picked file kept in useStorage has lost its handle: what it still carries.
+      if (typeof content.name === "string" && typeof content.size === "number") {
+        if (typeof content.dataUrl === "string") return content.dataUrl;
+        if (typeof content.text === "string") return content.text;
+      }
+    }
+    return content;
+  }
+  const fileName = (content, fallback) => (content && typeof content === "object" && typeof content.name === "string" && content.name ? content.name : fallback);
+
+  function playSound(sound, options) {
+    return call("sound.play", [sound === undefined || sound === null ? "chime" : sound, options || {}]).then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+  const sound = (s, options) => playSound(s, options);
+  sound.play = playSound;
+
   const stella = {
     storage: {
       get: (key) => storage[String(key)],
@@ -1373,8 +1427,19 @@ const __sv_main = (() => {
     notify: (title, options) => call("notify", [String(title), options || {}]),
     haptic: (kind) => call("haptic", [kind || "light"]).catch(() => undefined),
     share: (content) => call("share", [content]),
-    pickFile: (options) => call("pickFile", [options || {}]),
-    saveFile: (name, content, options) => call("saveFile", [String(name), content, options || {}]),
+    pickFile: (options) =>
+      call("pickFile", [options || {}, false]).then((reply) => (Array.isArray(reply) ? reply.map(pickedFile).filter(Boolean) : pickedFile(reply))),
+    pickFiles: (options) => call("pickFile", [options || {}, true]).then((reply) => (Array.isArray(reply) ? reply : reply ? [reply] : []).map(pickedFile).filter(Boolean)),
+    saveFile: (name, content, options) => {
+      if (content === undefined && name && typeof name === "object") return call("saveFile", [fileName(name, "file"), fileContent(name), options || {}]);
+      return call("saveFile", [String(name), fileContent(content), options || {}]);
+    },
+    keepFile: (content, options) => {
+      const o = options && typeof options === "object" ? options : typeof options === "string" ? { name: options } : {};
+      return call("keepFile", [fileContent(content), { ...o, name: o.name ? String(o.name) : fileName(content, "") }]);
+    },
+    removeFile: (src) => call("removeFile", [src && typeof src === "object" ? src.src : src]),
+    sound,
     ask: (prompt, options) => call("ask", [String(prompt), options || {}]),
     send: (message) => call("send", [message]),
     location: () => call("location", []),

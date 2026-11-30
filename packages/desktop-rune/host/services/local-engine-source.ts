@@ -58,7 +58,10 @@ export const localModelOffer = async (root: string): Promise<LocalModelOffer> =>
   for (const { provider } of listLocalLlmCredentials(root)) methods.set(provider, "api_key");
   const providers = [...methods]
     .filter(([id]) => !ENGINE_PROVIDERS.has(id) && withModels.has(id))
-    .map(([id, method]) => ({ id, method }))
+    .map(([id, method]) => {
+      const key = method === "api_key" ? getLocalLlmCredential(root, id)?.trim() : undefined;
+      return key && key.length >= 8 ? { id, method, last4: key.slice(-4) } : { id, method };
+    })
     .sort((a, b) => a.id.localeCompare(b.id));
   if (antigravity?.signedIn) providers.push({ id: ANTIGRAVITY, method: "oauth" });
   return { claudeCode, chatGpt: hasUsableChatGptProfile(root), providers };

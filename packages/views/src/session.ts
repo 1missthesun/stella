@@ -555,6 +555,8 @@ export class ViewSession {
         run.deliver([...this.storageWhileStarting].map(([key, value]) => ({ t: "storage", key, value }) as const));
         this.storageWhileStarting.clear();
       }
+      // Likewise its data: live data that came while it was starting had no run to reach.
+      if (this.data !== input.data) run.deliver([{ t: "data", data: this.data }]);
     } catch (caught) {
       if (token !== this.runToken) return;
       const message = caught instanceof Error ? caught.message : String(caught);

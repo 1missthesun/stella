@@ -327,6 +327,11 @@
         "showMore": "Show {count} more",
         "showLess": "Show less",
         "showAll": "Show all {count}"
+      },
+      "emotes": {
+        "report": "Report emote",
+        "reportFailed": "Couldn't report the emote.",
+        "reported": "Reported {name}"
       }
     },
     "media": {
@@ -2780,6 +2785,11 @@
       "onlyHere": "{place} can't use this. It's set up only on this computer.",
       "currentElsewhere": "{place} can't use the model picked here, so it answers with its own.",
       "usedThere": "Used when Stella runs there"
+    },
+    "emotes": {
+      "description": "Stella uses animated emotes instead of emoji, in her messages and reactions. Emotes from 7TV and BetterTTV.",
+      "error": "Couldn't update the emotes setting.",
+      "title": "Emotes"
     }
   },
   "shell": {

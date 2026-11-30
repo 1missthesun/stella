@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Akıl yürütme düzeyi",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Model ayarları güncellenemedi"
+      },
+      "emotes": {
+        "report": "Emote'u bildir",
+        "reportFailed": "Emote bildirilemedi.",
+        "reported": "{name} bildirildi"
       }
     }
   },
@@ -1021,6 +1026,10 @@
     },
     "secureValues": {
       "added": "Eklendi: {added}"
+    },
+    "emotes": {
+      "description": "Stella mesajlarında ve tepkilerinde emoji yerine hareketli emote'lar kullanır. Emote'lar 7TV ve BetterTTV'den.",
+      "title": "Emote'lar"
     }
   },
   "shell": {

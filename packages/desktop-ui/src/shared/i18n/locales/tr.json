@@ -327,6 +327,11 @@
         "showMore": "{count} tane daha göster",
         "showLess": "Daha az göster",
         "showAll": "Tümünü göster ({count})"
+      },
+      "emotes": {
+        "report": "Emote'u bildir",
+        "reportFailed": "Emote bildirilemedi.",
+        "reported": "{name} bildirildi"
       }
     },
     "media": {
@@ -2780,6 +2785,11 @@
       "onlyHere": "{place} bunu kullanamaz. Yalnızca bu bilgisayarda ayarlı.",
       "currentElsewhere": "{place} burada seçilen modeli kullanamadığı için kendi modeliyle yanıt verir.",
       "usedThere": "Stella orada çalışırken kullanılır"
+    },
+    "emotes": {
+      "description": "Stella mesajlarında ve tepkilerinde emoji yerine hareketli emote'lar kullanır. Emote'lar 7TV ve BetterTTV'den.",
+      "error": "Emote ayarı güncellenemedi.",
+      "title": "Emote'lar"
     }
   },
   "shell": {

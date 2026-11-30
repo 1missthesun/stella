@@ -327,6 +327,11 @@
         "showMore": "Vis {count} mere",
         "showLess": "Vis mindre",
         "showAll": "Vis alle {count}"
+      },
+      "emotes": {
+        "report": "Rapportér emote",
+        "reportFailed": "Kunne ikke rapportere emoten.",
+        "reported": "{name} rapporteret"
       }
     },
     "media": {
@@ -2780,6 +2785,11 @@
       "onlyHere": "{place} kan ikke bruge dette. Det er kun sat op på denne computer.",
       "currentElsewhere": "{place} kan ikke bruge den model, der er valgt her, så den svarer med sin egen.",
       "usedThere": "Bruges, når Stella kører der"
+    },
+    "emotes": {
+      "description": "Stella bruger animerede emotes i stedet for emoji, i beskeder og reaktioner. Emotes fra 7TV og BetterTTV.",
+      "error": "Kunne ikke opdatere indstillingen for emotes.",
+      "title": "Emotes"
     }
   },
   "shell": {

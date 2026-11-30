@@ -31,6 +31,11 @@
         "reasoningEffortLabel": "Esforço de raciocínio",
         "triggerLabel": "Modelo: {model}",
         "updateFailedTitle": "Não foi possível atualizar as configurações de modelos"
+      },
+      "emotes": {
+        "report": "Denunciar emote",
+        "reportFailed": "Não foi possível denunciar o emote.",
+        "reported": "{name} denunciado"
       }
     }
   },
@@ -1022,6 +1027,10 @@
     },
     "secureValues": {
       "added": "Adicionado em {added}"
+    },
+    "emotes": {
+      "description": "A Stella usa emotes animados em vez de emojis, nas mensagens e reações. Emotes do 7TV e BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {

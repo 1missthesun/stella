@@ -4,6 +4,7 @@ import {
   renderExecutionDestination,
   renderExecutionDevices,
   renderEmailAccess,
+  renderEmotesAccess,
   renderMediaAccess,
 } from "@stella/contracts/execution-context";
 import { agentIdentityText } from "@stella/contracts/agent-messaging";
@@ -215,6 +216,13 @@ export function stellaPromptExtension(sources: StellaContextSources, imageBudget
         return board
           ? `Your board (\`board\` tool): the topics in play. Keep it current; it is shown to the user.\n${board}`
           : undefined;
+      }),
+    ),
+    section(
+      "emotes",
+      orchestratorOnly(async (input, context) => {
+        const snapshot = await sources.executionContext(input.conversationId, context);
+        return snapshot && renderEmotesAccess(snapshot);
       }),
     ),
     section(

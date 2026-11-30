@@ -566,6 +566,13 @@ pub fn build(n: u32, p: &Props) -> El {
             Some(img)
         });
     }
+    if let Some(emotes) = p.emotes.clone().filter(|e| !e.is_empty()) {
+        md = md.emoji(move |name| {
+            let img = crate::engine::read(|e| crate::media::load(e, emotes.get(name)?, 64.0))?;
+            crate::media::rebuild_when_decoded(n, &img);
+            Some(img.pixels().clone())
+        });
+    }
     let radius = p.image_radius;
     let on_image = p.listens("image");
     if radius.is_some() || on_image {

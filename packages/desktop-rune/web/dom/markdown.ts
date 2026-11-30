@@ -39,6 +39,26 @@ function linkStyleFor(href: string, styles: LinkStyle[] | undefined): LinkStyle 
   return styles?.find((l) => href.startsWith(l.prefix));
 }
 
+/** `:name:` shortcodes the page has a picture for, drawn 1.2 em tall on the baseline as the engine's Markdown draws them; the rest stay text. */
+function withEmotes(text: string, emotes: Record<string, string>, key: number): ReactNode {
+  if (!text.includes(":")) return text;
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const m of text.matchAll(/:([A-Za-z0-9_+-]+)(?=:)/g)) {
+    const src = emotes[m[1]!];
+    if (!src || m.index! < at) continue;
+    if (m.index! > at) out.push(text.slice(at, m.index));
+    out.push(createElement("img", {
+      key: `${key}:${m.index}`, src, alt: `${m[0]}:`, title: m[1], loading: "lazy", decoding: "async", draggable: false,
+      style: { height: "1.2em", width: "auto", verticalAlign: "-0.25em", display: "inline" },
+    }));
+    at = m.index! + m[0].length + 1;
+  }
+  if (at === 0) return text;
+  if (at < text.length) out.push(text.slice(at));
+  return createElement(Fragment, { key }, out);
+}
+
 function inlines(nodes: Md[] | undefined, c: Ctx): ReactNode[] {
   return (nodes ?? []).map((n, i) => inline(n, c, i));
 }
@@ -47,7 +67,7 @@ function inline(n: Md, c: Ctx, key: number): ReactNode {
   const { s, p } = c;
   switch (n.type) {
     case "text":
-      return n.value;
+      return p.emotes && n.value ? withEmotes(n.value, p.emotes, key) : n.value;
     case "strong":
       return createElement("strong", { key, style: { fontWeight: s.strongWeight ?? 600 } }, inlines(n.children, c));
     case "emphasis":
@@ -336,7 +356,7 @@ export function Markdown(p: MarkdownProps) {
       return { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value: p.src }] }] } as Md;
     }
   }, [p.src]);
-  const content = useMemo(() => blocks(tree.children, { s, p, codeIndex: { n: 0 }, tableIndex: { n: 0 } }), [tree, s, p.onLink, p.onCodeAction, p.onTableAction, p.linkStyles, p.images]);
+  const content = useMemo(() => blocks(tree.children, { s, p, codeIndex: { n: 0 }, tableIndex: { n: 0 } }), [tree, s, p.onLink, p.onCodeAction, p.onTableAction, p.linkStyles, p.images, p.emotes]);
   const st = h.props.style;
   Object.assign(st, fontCss((s.body ?? s.bodyFont) as Font));
   st.color = s.text;

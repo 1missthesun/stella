@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "तर्क प्रयास",
         "triggerLabel": "मॉडल: {model}",
         "updateFailedTitle": "मॉडल सेटिंग्स अपडेट नहीं हो सकीं"
+      },
+      "emotes": {
+        "report": "इमोट की रिपोर्ट करें",
+        "reportFailed": "इमोट की रिपोर्ट नहीं हो सकी।",
+        "reported": "{name} की रिपोर्ट की गई"
       }
     }
   },
@@ -1021,6 +1026,10 @@
     },
     "secureValues": {
       "added": "{added} को जोड़ा गया"
+    },
+    "emotes": {
+      "description": "Stella अपने संदेशों और प्रतिक्रियाओं में इमोजी की जगह एनिमेटेड इमोट्स इस्तेमाल करती है। इमोट्स 7TV और BetterTTV से।",
+      "title": "इमोट्स"
     }
   },
   "shell": {

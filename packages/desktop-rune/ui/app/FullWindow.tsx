@@ -15,6 +15,7 @@ import { CloudHomeSyncBridge } from "@/features/cloud/CloudHomeSyncBridge";
 import { CloudMemoryPreferenceBridge } from "@/features/cloud/CloudMemoryPreferenceBridge";
 import { CloudModelSelectionBridge } from "@/features/cloud/CloudModelSelectionBridge";
 import { TelemetryPreferenceBridge } from "@/features/cloud/TelemetryPreferenceBridge";
+import { EmotesPreferenceBridge } from "@/features/emotes/EmotesPreferenceBridge";
 import { SelfHostLayer } from "@/global/self-host/SelfHostLayer";
 import { NearbyRequestLayer } from "../global/devices/NearbyRequestLayer";
 import { platformCapabilities } from "@/platform/capabilities";
@@ -94,6 +95,7 @@ function App() {
       <ChatStoreProvider>
         <AppBootstrap />
         <CloudMemoryPreferenceBridge />
+        <EmotesPreferenceBridge />
         {platformCapabilities.nativeBridges ? <CloudModelSelectionBridge /> : null}
         {platformCapabilities.nativeBridges ? <TelemetryPreferenceBridge /> : null}
         <CloudHomeSyncBridge />

@@ -29,6 +29,11 @@
         "reasoningEffortLabel": "推論の強度",
         "triggerLabel": "モデル: {model}",
         "updateFailedTitle": "モデル設定を更新できませんでした"
+      },
+      "emotes": {
+        "report": "エモートを報告",
+        "reportFailed": "エモートを報告できませんでした。",
+        "reported": "{name} を報告しました"
       }
     }
   },
@@ -1020,6 +1025,10 @@
     },
     "secureValues": {
       "added": "{added} に追加"
+    },
+    "emotes": {
+      "description": "Stella がメッセージやリアクションで絵文字の代わりにアニメーションエモートを使います。エモートは 7TV と BetterTTV から。",
+      "title": "エモート"
     }
   },
   "shell": {

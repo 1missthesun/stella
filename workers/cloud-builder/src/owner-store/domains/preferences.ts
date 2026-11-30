@@ -15,6 +15,7 @@ import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 const LOCALE_KEY = "locale";
 const PREFERRED_BROWSER_KEY = "preferred_browser";
 const TELEMETRY_ENABLED_KEY = "telemetry_enabled";
+const EMOTES_ENABLED_KEY = "emotes_enabled";
 const SUPPORT_UNTIL_KEY = "support_access_until";
 const SUPPORT_LOG_KEY = "support_access_log";
 const SUPPORT_GRANT_MS = 24 * 60 * 60 * 1000;
@@ -67,6 +68,7 @@ const readPreferences = (db: OwnerDbReader): Preferences => {
     locale: isLocale(locale) ? locale : null,
     preferredBrowser: isBrowser(browser) ? browser : null,
     telemetryEnabled: values.get(TELEMETRY_ENABLED_KEY) !== "0",
+    emotesEnabled: values.get(EMOTES_ENABLED_KEY) === "1",
     supportAccessUntil:
       Number.isSafeInteger(untilRaw) && untilRaw > Date.now() ? untilRaw : null,
     supportAccessLog,
@@ -137,6 +139,7 @@ const setPreferences = (
   if (args.preferredBrowser !== undefined) write(PREFERRED_BROWSER_KEY, args.preferredBrowser);
   if (args.telemetryEnabled !== undefined)
     write(TELEMETRY_ENABLED_KEY, args.telemetryEnabled ? "1" : "0");
+  if (args.emotesEnabled !== undefined) write(EMOTES_ENABLED_KEY, args.emotesEnabled ? "1" : "0");
   return readPreferences(ctx.db);
 };
 
@@ -156,6 +159,7 @@ export const preferencesDomain = {
         locale: optional(literal(...PREFERENCE_LOCALES)),
         preferredBrowser: optional(literal(...PREFERRED_BROWSERS)),
         telemetryEnabled: optional(boolean()),
+        emotesEnabled: optional(boolean()),
       }),
       handler: (ctx: OwnerContext, args: PreferenceCalls["preferences.set"]["args"]) =>
         setPreferences(ctx, args),
@@ -174,6 +178,7 @@ export const preferencesDomain = {
   internal: {
     "preferences.telemetryEnabled": (ctx) =>
       readPreferences(ctx.db).telemetryEnabled,
+    "preferences.emotesEnabled": (ctx) => readPreferences(ctx.db).emotesEnabled,
     "support.recordAccess": (ctx, args) => {
       const tool =
         typeof (args as { tool?: unknown } | null)?.tool === "string"

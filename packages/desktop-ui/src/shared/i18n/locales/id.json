@@ -321,6 +321,11 @@
         "showMore": "Tampilkan {count} lagi",
         "showLess": "Tampilkan lebih sedikit",
         "showAll": "Tampilkan semua {count}"
+      },
+      "emotes": {
+        "report": "Laporkan emote",
+        "reportFailed": "Tidak dapat melaporkan emote.",
+        "reported": "{name} dilaporkan"
       }
     },
     "media": {
@@ -2770,6 +2775,11 @@
       "onlyHere": "{place} tidak dapat memakai ini. Ini hanya disiapkan di komputer ini.",
       "currentElsewhere": "{place} tidak dapat memakai model yang dipilih di sini, jadi menjawab dengan modelnya sendiri.",
       "usedThere": "Dipakai saat Stella berjalan di sana"
+    },
+    "emotes": {
+      "description": "Stella memakai emote animasi sebagai pengganti emoji, di pesan dan reaksinya. Emote dari 7TV dan BetterTTV.",
+      "error": "Tidak dapat memperbarui pengaturan emote.",
+      "title": "Emote"
     }
   },
   "shell": {

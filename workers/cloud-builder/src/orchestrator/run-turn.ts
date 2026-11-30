@@ -946,7 +946,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
     const { turn, turnCancellation, executionSignal, assertExactTurnActive } =
       args;
     const slackTurn = isSlackConversationId(turn.conversationId);
-    const [home, canonicalPrompts, destinations, pi, emailAccounts, board] = await Promise.all([
+    const [home, canonicalPrompts, destinations, pi, emailAccounts, emotes, board] = await Promise.all([
       args.homeWork,
       args.canonicalPromptsWork,
       args.destinationsWork,
@@ -957,6 +957,19 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
             .ownerInternal({ name: "email.connected", args: {}, ownerGeneration: turn.ownerGeneration })
             .then((response) => (unwrapRpc(response) as { accounts?: string[] }).accounts ?? null)
             .catch(() => null),
+      slackTurn
+        ? null
+        : import("../emotes/access.js").then(({ emoteAccessForOwner }) =>
+            emoteAccessForOwner((this.env as unknown as Cloudflare.Env).DB, async () =>
+              unwrapRpc(
+                await this.ownerGate(turn.ownerId).ownerInternal({
+                  name: "preferences.emotesEnabled",
+                  args: {},
+                  ownerGeneration: turn.ownerGeneration,
+                }),
+              ),
+            ),
+          ),
       slackTurn
         ? undefined
         : this.ownerGate(turn.ownerId)
@@ -984,6 +997,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
       turn,
       slack ? null : destinations,
       emailAccounts,
+      emotes,
     );
     const locale = await this.resolveTurnLocale(turn);
     const sources: import("../pi-runtime.js").PiTurnSources =

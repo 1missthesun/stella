@@ -1,5 +1,5 @@
 import { readAgentMessageDelivery, readAgentStopResult } from "@stella/contracts/backend/agent-threads";
-import { loadDeviceExecutionContext, loadEmailAccess, loadMediaAccess } from "./execution-context.js";
+import { loadDeviceExecutionContext, loadEmailAccess, loadEmoteAccess, loadMediaAccess } from "./execution-context.js";
 import { resolveRuntimeSourceAsset } from "../shared/runtime-paths.js";
 import { createCloudTranscriptWriter } from "./cloud-transcript-write.js";
 import { createRuntimeLogger } from "../debug.js";
@@ -471,9 +471,10 @@ export const createRunnerContext = ({
     linkedFilePublisher,
     loadExecutionContext: async () => {
       const authToken = context.state.authToken;
+      const baseUrl = authToken ? await cloudRealtimeBaseUrl() : null;
       return loadDeviceExecutionContext({
         deviceId,
-        baseUrl: authToken ? await cloudRealtimeBaseUrl() : null,
+        baseUrl,
         authToken,
         client: authToken ? context.backend.client() : null,
         loadMedia: () =>
@@ -483,6 +484,7 @@ export const createRunnerContext = ({
             client: context.backend.client(),
           }),
         loadEmail: () => loadEmailAccess(authToken ? context.backend.client() : null),
+        loadEmotes: () => loadEmoteAccess(authToken ? context.backend.client() : null, baseUrl),
       });
     },
     paths: {

@@ -333,6 +333,11 @@
         "showMore": "Mostrar {count} más",
         "showLess": "Mostrar menos",
         "showAll": "Mostrar los {count}"
+      },
+      "emotes": {
+        "report": "Denunciar emote",
+        "reportFailed": "No se pudo denunciar el emote.",
+        "reported": "{name} denunciado"
       }
     },
     "media": {
@@ -2790,6 +2795,11 @@
       "onlyHere": "{place} no puede usar esto. Solo está configurado en este ordenador.",
       "currentElsewhere": "{place} no puede usar el modelo elegido aquí, así que responde con el suyo.",
       "usedThere": "Se usa cuando Stella se ejecuta allí"
+    },
+    "emotes": {
+      "description": "Stella usa emotes animados en lugar de emojis, en sus mensajes y reacciones. Emotes de 7TV y BetterTTV.",
+      "error": "No se pudo actualizar el ajuste de emotes.",
+      "title": "Emotes"
     }
   },
   "shell": {

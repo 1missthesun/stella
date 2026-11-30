@@ -327,6 +327,11 @@
         "showMore": "Nog {count} tonen",
         "showLess": "Minder tonen",
         "showAll": "Alle {count} tonen"
+      },
+      "emotes": {
+        "report": "Emote melden",
+        "reportFailed": "Kan de emote niet melden.",
+        "reported": "{name} gemeld"
       }
     },
     "media": {
@@ -2780,6 +2785,11 @@
       "onlyHere": "{place} kan dit niet gebruiken. Het is alleen op deze computer ingesteld.",
       "currentElsewhere": "{place} kan het hier gekozen model niet gebruiken en antwoordt dus met het eigen model.",
       "usedThere": "Wordt gebruikt als Stella daar draait"
+    },
+    "emotes": {
+      "description": "Stella gebruikt geanimeerde emotes in plaats van emoji, in berichten en reacties. Emotes van 7TV en BetterTTV.",
+      "error": "Kan de emote-instelling niet bijwerken.",
+      "title": "Emotes"
     }
   },
   "shell": {

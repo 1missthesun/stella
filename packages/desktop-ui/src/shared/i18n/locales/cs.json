@@ -339,6 +339,11 @@
         "showMore": "Zobrazit další ({count})",
         "showLess": "Zobrazit méně",
         "showAll": "Zobrazit vše ({count})"
+      },
+      "emotes": {
+        "report": "Nahlásit emote",
+        "reportFailed": "Emote se nepodařilo nahlásit.",
+        "reported": "{name} nahlášen"
       }
     },
     "media": {
@@ -2800,6 +2805,11 @@
       "onlyHere": "{place}: toto nelze použít. Je to nastavené jen na tomto počítači.",
       "currentElsewhere": "{place}: zde vybraný model nelze použít, odpovídá se vlastním.",
       "usedThere": "Používá se, když tam Stella běží"
+    },
+    "emotes": {
+      "description": "Stella používá ve zprávách a reakcích místo emoji animované emoty. Emoty ze 7TV a BetterTTV.",
+      "error": "Nastavení emotů se nepodařilo změnit.",
+      "title": "Emoty"
     }
   },
   "shell": {

@@ -29,7 +29,7 @@ class Instance {
   failed?: string;
   /** The `src` its `onLoad` last heard about. */
   loaded?: string;
-  /** The `<markdown images>` targets whose blobs it holds (`srcBlobs`). */
+  /** The `<markdown images>` and `<markdown emotes>` targets whose blobs it holds (`srcBlobs`). */
   images?: Set<string>;
   direct?: Direct;
   /** The size `onSize` last heard. */
@@ -259,23 +259,28 @@ function bytesOf(src: string): Uint8Array {
   return meta.endsWith(";base64") ? Buffer.from(body, "base64") : new TextEncoder().encode(decodeURIComponent(body));
 }
 
-/** `<markdown images>` targets the engine can't read itself load as blobs, as `<image src>` does: one per source,
- * shared with `<image src>` and freed once no element shows it. */
-function resolveImages(inst: Instance, images: Record<string, unknown>): Record<string, unknown> {
+/** Stands in for a `<markdown emotes>` picture still loading, so its shortcode doesn't flash up as text. */
+const LOADING_EMOTE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=";
+
+/** `<markdown images>` and `<markdown emotes>` targets the engine can't read itself load as blobs, as `<image src>`
+ * does: one per source, shared with `<image src>` and freed once no element shows it. */
+function resolveImages(inst: Instance, images: Record<string, unknown>, held: Set<string>, loading?: string): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  let held: Set<string> | undefined;
   for (const [written, target] of Object.entries(images)) {
     if (typeof target !== "string" || (!BYTES_SRC.test(target) && !APP_SCHEME_SRC.test(target))) {
       out[written] = target;
       continue;
     }
     holdBlob(inst, target);
-    (held ??= new Set()).add(target);
-    const id = srcBlobs.get(target)?.id;
+    held.add(target);
+    let id = srcBlobs.get(target)?.id;
+    if (id == null && loading) {
+      holdBlob(inst, loading);
+      held.add(loading);
+      id = srcBlobs.get(loading)?.id;
+    }
     if (id != null) out[written] = `blob:${id}`;
   }
-  for (const src of inst.images ?? []) if (!held?.has(src)) releaseBlob(inst, src);
-  inst.images = held;
   return out;
 }
 
@@ -327,8 +332,11 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
     delete out.preload;
   }
   if (inst.type === "markdown") {
-    if (out.images && typeof out.images === "object") out.images = resolveImages(inst, out.images as Record<string, unknown>);
-    else if (inst.images) dropSrc(inst);
+    const held = new Set<string>();
+    if (out.images && typeof out.images === "object") out.images = resolveImages(inst, out.images as Record<string, unknown>, held);
+    if (out.emotes && typeof out.emotes === "object") out.emotes = resolveImages(inst, out.emotes as Record<string, unknown>, held, LOADING_EMOTE);
+    for (const src of inst.images ?? []) if (!held.has(src)) releaseBlob(inst, src);
+    inst.images = held.size ? held : undefined;
   }
   return JSON.stringify(out);
 }

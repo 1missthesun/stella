@@ -29,6 +29,11 @@
         "reasoningEffortLabel": "ระดับการให้เหตุผล",
         "triggerLabel": "โมเดล: {model}",
         "updateFailedTitle": "อัปเดตการตั้งค่าโมเดลไม่สำเร็จ"
+      },
+      "emotes": {
+        "report": "รายงานอีโมต",
+        "reportFailed": "ไม่สามารถรายงานอีโมตได้",
+        "reported": "รายงาน {name} แล้ว"
       }
     }
   },
@@ -1020,6 +1025,10 @@
     },
     "secureValues": {
       "added": "เพิ่มเมื่อ {added}"
+    },
+    "emotes": {
+      "description": "Stella ใช้อีโมตแบบเคลื่อนไหวแทนอีโมจิในข้อความและการแสดงความรู้สึก อีโมตจาก 7TV และ BetterTTV",
+      "title": "อีโมต"
     }
   },
   "shell": {

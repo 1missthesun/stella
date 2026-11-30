@@ -32,6 +32,11 @@
         "reasoningEffortLabel": "Глубина рассуждений",
         "triggerLabel": "Модель: {model}",
         "updateFailedTitle": "Не удалось обновить настройки моделей"
+      },
+      "emotes": {
+        "report": "Пожаловаться на эмоут",
+        "reportFailed": "Не удалось отправить жалобу на эмоут.",
+        "reported": "Жалоба на {name} отправлена"
       }
     }
   },
@@ -1023,6 +1028,10 @@
     },
     "secureValues": {
       "added": "Добавлено {added}"
+    },
+    "emotes": {
+      "description": "Stella использует анимированные эмоуты вместо эмодзи в сообщениях и реакциях. Эмоуты из 7TV и BetterTTV.",
+      "title": "Эмоуты"
     }
   },
   "shell": {

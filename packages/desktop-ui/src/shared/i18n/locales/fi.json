@@ -327,6 +327,11 @@
         "showMore": "Näytä {count} lisää",
         "showLess": "Näytä vähemmän",
         "showAll": "Näytä kaikki {count}"
+      },
+      "emotes": {
+        "report": "Ilmoita emotesta",
+        "reportFailed": "Emotesta ei voitu ilmoittaa.",
+        "reported": "{name} ilmoitettu"
       }
     },
     "media": {
@@ -2780,6 +2785,11 @@
       "onlyHere": "{place} ei voi käyttää tätä. Se on määritetty vain tässä tietokoneessa.",
       "currentElsewhere": "{place} ei voi käyttää tässä valittua mallia, joten se vastaa omallaan.",
       "usedThere": "Käytetään, kun Stella toimii siellä"
+    },
+    "emotes": {
+      "description": "Stella käyttää animoituja emoteja emojien sijaan viesteissä ja reaktioissa. Emotet palveluista 7TV ja BetterTTV.",
+      "error": "Emote-asetusta ei voitu päivittää.",
+      "title": "Emotet"
     }
   },
   "shell": {

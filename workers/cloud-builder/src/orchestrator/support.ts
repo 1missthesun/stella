@@ -1,3 +1,4 @@
+import type { EmoteAccess } from "@stella/contracts/emotes";
 import type { SafeguardBlockInfo } from "@stella/contracts/safeguard-block";
 import { reportStatusOf, type AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import type { DevicesResponse } from "@stella/contracts/turn-plane/placement";
@@ -95,12 +96,14 @@ export const cloudExecutionContext = (
   turn: Pick<ChatTurnRequest, "audience">,
   destinations: DevicesResponse | null,
   emailAccounts?: string[] | null,
+  emotes?: EmoteAccess | null,
 ): ExecutionContextSnapshot =>
   createExecutionContextSnapshot({
     devices: destinations?.devices ?? null,
     destination: { kind: "cloud" },
     media: { stella: mediaAccessForAudience(turn.audience) },
     ...(emailAccounts?.length ? { email: { accounts: emailAccounts } } : {}),
+    ...(emotes ? { emotes } : {}),
   });
 
 export const piModelSpec = (

@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Denkaufwand",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Modelleinstellungen konnten nicht aktualisiert werden"
+      },
+      "emotes": {
+        "report": "Emote melden",
+        "reportFailed": "Das Emote konnte nicht gemeldet werden.",
+        "reported": "{name} gemeldet"
       }
     }
   },
@@ -1021,6 +1026,10 @@
     },
     "secureValues": {
       "added": "Hinzugefügt {added}"
+    },
+    "emotes": {
+      "description": "Stella verwendet animierte Emotes statt Emojis, in Nachrichten und Reaktionen. Emotes von 7TV und BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {

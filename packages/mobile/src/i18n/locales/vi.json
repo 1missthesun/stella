@@ -29,6 +29,11 @@
         "reasoningEffortLabel": "Mức độ suy luận",
         "triggerLabel": "Mô hình: {model}",
         "updateFailedTitle": "Không cập nhật được cài đặt mô hình"
+      },
+      "emotes": {
+        "report": "Báo cáo emote",
+        "reportFailed": "Không thể báo cáo emote.",
+        "reported": "Đã báo cáo {name}"
       }
     }
   },
@@ -1020,6 +1025,10 @@
     },
     "secureValues": {
       "added": "Đã thêm {added}"
+    },
+    "emotes": {
+      "description": "Stella dùng emote động thay cho emoji trong tin nhắn và phản ứng. Emote từ 7TV và BetterTTV.",
+      "title": "Emote"
     }
   },
   "shell": {

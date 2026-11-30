@@ -321,6 +321,11 @@
         "showMore": "{count}개 더 보기",
         "showLess": "간단히 보기",
         "showAll": "{count}개 모두 보기"
+      },
+      "emotes": {
+        "report": "이모트 신고",
+        "reportFailed": "이모트를 신고하지 못했습니다.",
+        "reported": "{name} 신고됨"
       }
     },
     "media": {
@@ -2770,6 +2775,11 @@
       "onlyHere": "{place}에서는 사용할 수 없습니다. 이 컴퓨터에만 설정되어 있습니다.",
       "currentElsewhere": "{place}에서는 여기서 선택한 모델을 사용할 수 없어 해당 위치의 모델로 응답합니다.",
       "usedThere": "Stella가 그곳에서 실행될 때 사용됩니다"
+    },
+    "emotes": {
+      "description": "Stella가 메시지와 반응에서 이모지 대신 움직이는 이모트를 사용합니다. 이모트 제공: 7TV, BetterTTV.",
+      "error": "이모트 설정을 업데이트하지 못했습니다.",
+      "title": "이모트"
     }
   },
   "shell": {

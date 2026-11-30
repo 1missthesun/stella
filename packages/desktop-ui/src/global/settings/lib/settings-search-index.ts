@@ -161,6 +161,12 @@ export const SETTINGS_SEARCH_ENTRY_DEFS: SettingsSearchEntryDef[] = [
   },
   {
     tab: "general",
+    titleKey: "settings.emotes.title",
+    descriptionKey: "settings.emotes.description",
+    keywords: ["emotes", "emote", "emoji", "7tv", "bttv", "betterttv", "twitch", "reactions", "gif", "animated"],
+  },
+  {
+    tab: "general",
     availability: "native",
     titleKey: "settings.messageSound.title",
     descriptionKey: "settings.messageSound.description",

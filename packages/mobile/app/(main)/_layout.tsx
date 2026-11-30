@@ -17,6 +17,8 @@ import {
   subscribeAiConsentRequested,
 } from "../../src/lib/ai-consent";
 import { authClient } from "../../src/lib/auth-client";
+import { observeCloudConversationIdentity } from "../../src/lib/cloud-conversation-auth";
+import { useEmotesPreference } from "../../src/lib/emotes";
 import { warmRememberedViews } from "../../src/lib/backend";
 import { tearDownPushNotifications } from "../../src/lib/notifications";
 import { useReportTimeZone } from "../../src/lib/schedule-zone";
@@ -131,6 +133,7 @@ export default function MainLayout() {
   const session = authClient.useSession();
   const ownerId = session.data?.user.id;
   useReportTimeZone(Boolean(ownerId));
+  useEmotesPreference(observeCloudConversationIdentity(session.data ?? null));
   useEffect(() => {
     if (ownerId) void warmRememberedViews(ownerId);
   }, [ownerId]);

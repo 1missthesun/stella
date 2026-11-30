@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Gondolkodási erőfeszítés",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Nem sikerült frissíteni a modellbeállításokat"
+      },
+      "emotes": {
+        "report": "Emote jelentése",
+        "reportFailed": "Nem sikerült jelenteni az emote-ot.",
+        "reported": "{name} jelentve"
       }
     }
   },
@@ -1021,6 +1026,10 @@
     },
     "secureValues": {
       "added": "Hozzáadva: {added}"
+    },
+    "emotes": {
+      "description": "Stella emojik helyett animált emote-okat használ az üzeneteiben és reakcióiban. Emote-ok a 7TV-ről és a BetterTTV-ről.",
+      "title": "Emote-ok"
     }
   },
   "shell": {

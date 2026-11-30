@@ -31,6 +31,11 @@
         "reasoningEffortLabel": "Efort de raționare",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Nu s-au putut actualiza setările de model"
+      },
+      "emotes": {
+        "report": "Raportează emote",
+        "reportFailed": "Emote-ul nu a putut fi raportat.",
+        "reported": "{name} raportat"
       }
     }
   },
@@ -1022,6 +1027,10 @@
     },
     "secureValues": {
       "added": "Adăugat pe {added}"
+    },
+    "emotes": {
+      "description": "Stella folosește emotes animate în loc de emoji, în mesaje și reacții. Emotes de la 7TV și BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {

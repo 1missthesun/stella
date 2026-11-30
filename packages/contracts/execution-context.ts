@@ -8,6 +8,7 @@ import {
   currentDeviceDestinations,
   type DeviceDestination,
 } from "./turn-plane/placement.js";
+import { readEmoteAccess, renderEmoteAccess, type EmoteAccess } from "./emotes.js";
 
 export type ExecutionDestination =
   | { kind: "cloud" }
@@ -91,6 +92,7 @@ export type ExecutionContextSnapshot = {
   devicesKnown: boolean;
   media?: MediaAccess;
   email?: EmailAccess;
+  emotes?: EmoteAccess;
 };
 
 const MAX_DEVICES = 100;
@@ -105,6 +107,7 @@ export const createExecutionContextSnapshot = (args: {
   destination: ExecutionDestination;
   media?: MediaAccess | undefined;
   email?: EmailAccess | undefined;
+  emotes?: EmoteAccess | undefined;
 }): ExecutionContextSnapshot => ({
   destination:
     args.destination.kind === "cloud"
@@ -149,6 +152,10 @@ export const createExecutionContextSnapshot = (args: {
   ...(args.email && args.email.accounts.length > 0
     ? { email: { accounts: args.email.accounts.slice(0, 20).map(labelText) } }
     : {}),
+  ...((): { emotes?: EmoteAccess } => {
+    const emotes = args.emotes && readEmoteAccess(args.emotes);
+    return emotes ? { emotes } : {};
+  })(),
 });
 
 const readEmailAccess = (value: unknown): EmailAccess | undefined => {
@@ -246,8 +253,11 @@ export const readExecutionContextSnapshot = (
     destination,
     media: readMediaAccess(snapshot.media),
     email: readEmailAccess(snapshot.email),
+    emotes: readEmoteAccess(snapshot.emotes),
   });
 };
+
+export const renderEmotesAccess = (snapshot: ExecutionContextSnapshot): string | undefined => renderEmoteAccess(snapshot.emotes);
 
 const remoteExecutionNote = (device: ExecutionContextDevice, reader: "orchestrator" | "agent"): string => {
   switch (device.remoteExecution) {

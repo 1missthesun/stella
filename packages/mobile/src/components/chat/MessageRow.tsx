@@ -28,6 +28,8 @@ import {
 } from "react-native";
 import { Text } from "../Text";
 import { Image } from "expo-image";
+import { emoteImageUrl, emoteShortcodeName, plainEmoteText } from "@stella/contracts/emotes";
+import { useEmoteLookup } from "../../lib/emotes";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import type { ReplyRef } from "@stella/contracts/reply-refs";
 import { driveLinkPath, driveLinkTarget } from "@stella/contracts/cloud-world-paths";
@@ -232,17 +234,31 @@ function ReactionBadge({
   styles: MessageRowStyles;
 }) {
   const popStyle = useBubblePop(fresh, REACTION_POP);
+  const lookup = useEmoteLookup();
+  const emoteName = emoteShortcodeName(emoji);
+  const emote = emoteName ? lookup.shown.get(emoteName) : undefined;
+  const shown = emote?.name ?? plainEmoteText(emoji, lookup);
   return (
     <Animated.View
       style={[styles.reactionBadge, popStyle]}
       accessible
       accessibilityRole="image"
-      accessibilityLabel={`Stella reacted ${emoji}`}
+      accessibilityLabel={`Stella reacted ${shown}`}
       pointerEvents="none"
     >
-      <Text style={styles.reactionBadgeText} maxFontSizeMultiplier={1.2}>
-        {emoji}
-      </Text>
+      {emote ? (
+        <Image
+          source={{ uri: emoteImageUrl(emote) }}
+          style={{ height: 20, width: Math.round((20 * emote.w) / emote.h) }}
+          contentFit="contain"
+          cachePolicy="disk"
+          autoplay
+        />
+      ) : (
+        <Text style={shown === emoji ? styles.reactionBadgeText : styles.reactionBadgeName} maxFontSizeMultiplier={1.2}>
+          {shown}
+        </Text>
+      )}
     </Animated.View>
   );
 }
@@ -1322,6 +1338,7 @@ export const makeMessageRowStyles = (colors: Colors) =>
       borderWidth: 2,
     },
     reactionBadgeText: { fontSize: 15, lineHeight: 19 },
+    reactionBadgeName: { fontSize: 12, lineHeight: 16, fontFamily: fonts.sans.semiBold, color: colors.text },
     receipt: {
       color: colors.textMuted,
       fontFamily: fonts.sans.medium,

@@ -50,6 +50,8 @@ export type Preferences = {
   locale: PreferenceLocale | null;
   preferredBrowser: PreferredBrowser | null;
   telemetryEnabled: boolean;
+  /** Stella uses 7TV and BetterTTV emotes in place of emoji. Off unless turned on. */
+  emotesEnabled: boolean;
   supportAccessUntil: number | null;
   supportAccessLog: SupportAccessEntry[];
 };
@@ -66,6 +68,7 @@ export type PreferenceCalls = {
       locale?: PreferenceLocale;
       preferredBrowser?: PreferredBrowser;
       telemetryEnabled?: boolean;
+      emotesEnabled?: boolean;
     };
     result: Preferences;
   };

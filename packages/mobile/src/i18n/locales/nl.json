@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Redeneerinspanning",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Kon modelinstellingen niet bijwerken"
+      },
+      "emotes": {
+        "report": "Emote melden",
+        "reportFailed": "Kan de emote niet melden.",
+        "reported": "{name} gemeld"
       }
     }
   },
@@ -1021,6 +1026,10 @@
     },
     "secureValues": {
       "added": "Toegevoegd op {added}"
+    },
+    "emotes": {
+      "description": "Stella gebruikt geanimeerde emotes in plaats van emoji, in berichten en reacties. Emotes van 7TV en BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {

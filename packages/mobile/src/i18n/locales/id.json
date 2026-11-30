@@ -29,6 +29,11 @@
         "reasoningEffortLabel": "Upaya penalaran",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Tidak dapat memperbarui pengaturan model"
+      },
+      "emotes": {
+        "report": "Laporkan emote",
+        "reportFailed": "Tidak dapat melaporkan emote.",
+        "reported": "{name} dilaporkan"
       }
     }
   },
@@ -1020,6 +1025,10 @@
     },
     "secureValues": {
       "added": "Ditambahkan {added}"
+    },
+    "emotes": {
+      "description": "Stella memakai emote animasi sebagai pengganti emoji, di pesan dan reaksinya. Emote dari 7TV dan BetterTTV.",
+      "title": "Emote"
     }
   },
   "shell": {

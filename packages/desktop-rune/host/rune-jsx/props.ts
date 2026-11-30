@@ -346,6 +346,8 @@ export type MarkdownProps = BoxProps & {
   linkStyles?: LinkStyle[];
   /** Image sources as written → what to load (path, `file://`, `blob:N`). Sources not listed load as written. */
   images?: Record<string, string>;
+  /** `:name:` shortcodes in prose drawn as pictures one line tall (custom emoji): name → image URL. Others stay text. */
+  emotes?: Record<string, string>;
   imageRadius?: number;
   /** A shown image was pressed. */
   onImage?: (e: { src: string; alt: string }) => void;

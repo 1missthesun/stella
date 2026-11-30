@@ -32,6 +32,11 @@
         "reasoningEffortLabel": "Míra uvažování",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Nepodařilo se aktualizovat nastavení modelů"
+      },
+      "emotes": {
+        "report": "Nahlásit emote",
+        "reportFailed": "Emote se nepodařilo nahlásit.",
+        "reported": "{name} nahlášen"
       }
     }
   },
@@ -1023,6 +1028,10 @@
     },
     "secureValues": {
       "added": "Přidáno {added}"
+    },
+    "emotes": {
+      "description": "Stella používá ve zprávách a reakcích místo emoji animované emoty. Emoty ze 7TV a BetterTTV.",
+      "title": "Emoty"
     }
   },
   "shell": {

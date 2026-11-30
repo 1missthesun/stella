@@ -29,6 +29,11 @@
         "reasoningEffortLabel": "추론 강도",
         "triggerLabel": "모델: {model}",
         "updateFailedTitle": "모델 설정을 업데이트하지 못했습니다"
+      },
+      "emotes": {
+        "report": "이모트 신고",
+        "reportFailed": "이모트를 신고하지 못했습니다.",
+        "reported": "{name} 신고됨"
       }
     }
   },
@@ -1020,6 +1025,10 @@
     },
     "secureValues": {
       "added": "{added}에 추가됨"
+    },
+    "emotes": {
+      "description": "Stella가 메시지와 반응에서 이모지 대신 움직이는 이모트를 사용합니다. 이모트 제공: 7TV, BetterTTV.",
+      "title": "이모트"
     }
   },
   "shell": {

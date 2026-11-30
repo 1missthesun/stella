@@ -1,3 +1,4 @@
+import { EMOTES_PATH } from "@stella/contracts/emotes";
 import { worldName } from "../workspace.js";
 import { Hono, type MiddlewareHandler } from "hono";
 import { TURN_BROKER_HEADERS } from "@stella/contracts/turn-credential-broker";
@@ -1001,6 +1002,10 @@ app.get("/readyz", (c) => {
 app.get(STELLA_PROMPTS_PATH, async (c) => {
   const { stellaPromptsResponse } = await import("../prompts/route.js");
   return stellaPromptsResponse(c.req.raw);
+});
+app.get(EMOTES_PATH, async (c) => {
+  const { emotesResponse } = await import("../emotes/route.js");
+  return emotesResponse(c.req.raw, (c.env as unknown as Cloudflare.Env).DB);
 });
 app.get("/.well-known/stella", async (c) => {
   const { discoveryRoute } = await import("../selfhost/discovery.js");

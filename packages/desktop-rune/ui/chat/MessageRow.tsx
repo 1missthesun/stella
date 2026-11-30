@@ -22,6 +22,9 @@ import { truncateChipLabel } from "@/features/chat/composer-context";
 import { primaryCopyAttachment } from "@/app/chat/message-copy-attachment";
 import { messageMenu } from "@/app/chat/message-context-menu";
 import { contextMenu } from "./context-menu";
+import { emoteImageUrl, emoteShortcodeName, plainEmoteText } from "@stella/contracts/emotes";
+import { useEmoteLookup } from "@/features/emotes/emotes-store";
+import { withEmoteReports } from "./emote-menu";
 import { markdownPlainText } from "./markdown-plain-text";
 import { shouldUseBoundedMarkdownPlaintext } from "@/features/chat/streaming/markdown-chunks";
 import { useT } from "@/shared/i18n";
@@ -278,6 +281,7 @@ export const UserMessageRow = memo(
     const surface = useChatSurfaceLook();
     const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN);
     const reply = useMessageReply();
+    const emoteLookup = useEmoteLookup();
     const { text, windowLabel, attachments, channelEnvelope } = row;
     const copyAttachment = useMemo(() => primaryCopyAttachment(attachments), [attachments]);
     const appSelectionLabels = (row.appSelectionLabels ?? []).map((label) => label.trim()).filter((label) => label.length > 0);
@@ -323,12 +327,16 @@ export const UserMessageRow = memo(
     });
     const reaction = row.reaction;
     const freshReaction = Boolean(reaction && row.reactionAt && serverNow() - row.reactionAt < 10_000);
-    const userMenu = contextMenu(messageMenu({ text, messageKey: row.id, copyAttachment, onReply: reply, sendFailed: Boolean(row.sendFailed) }));
+    const reactionEmoteName = reaction ? emoteShortcodeName(reaction) : null;
+    const reactionEmote = reactionEmoteName ? emoteLookup.shown.get(reactionEmoteName) : undefined;
+    const reactionShown = reaction ? (reactionEmote?.name ?? plainEmoteText(reaction, emoteLookup)) : "";
+    const userMenu = contextMenu(withEmoteReports(messageMenu({ text, messageKey: row.id, copyAttachment, onReply: reply, sendFailed: Boolean(row.sendFailed) }), reaction ?? "", emoteLookup));
     return (
       <col
         w="full"
         gap={PART_GAP}
         hoverGroup
+
       >
         {chips.length > 0 ? <UserContextChips chips={chips} /> : null}
         <AttachmentTileRow items={tiles} align="end" maxW="85%" />
@@ -354,8 +362,8 @@ export const UserMessageRow = memo(
                     absolute={{ top: -14, left: -12 }}
                     raise={1}
                     minW={28}
-                    h={28}
-                    px={5}
+                    h={reactionEmote || reactionShown === reaction ? 28 : 22}
+                    px={reactionEmote ? 4 : reactionShown === reaction ? 5 : 8}
                     center
                     radius={radius.full}
                     fill={reactionLook(tokens).fill}
@@ -363,13 +371,17 @@ export const UserMessageRow = memo(
                     borderWidth={2}
                     shadow={[1, 3, "#0000001f"]}
                     role="img"
-                    label={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
-                    title={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
+                    label={t("app.chat.messageRow.stellaReaction", { emoji: reactionShown })}
+                    title={t("app.chat.messageRow.stellaReaction", { emoji: reactionShown })}
                     enter={freshReaction ? { opacity: 0, scale: 0.4, dur: 0.32, bounce: 0.15 } : undefined}
                   >
-                    <text size={15} lineHeight={15}>
-                      {reaction}
-                    </text>
+                    {reactionEmote ? (
+                      <image src={emoteImageUrl(reactionEmote)} h={20} w={Math.round((20 * reactionEmote.w) / reactionEmote.h)} fit="contain" />
+                    ) : (
+                      <text size={reactionShown === reaction ? 15 : 12} lineHeight={15} weight={reactionShown === reaction ? undefined : 600}>
+                        {reactionShown}
+                      </text>
+                    )}
                   </box>
                 ) : null}
                 <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
@@ -419,6 +431,7 @@ export const AssistantMessageRow = memo(
     const tokens = useTokens();
     const surface = useChatSurfaceLook();
     const reply = useMessageReply();
+    const emoteLookup = useEmoteLookup();
     const pop = useBubblePop(row.arrivedAt, ASSISTANT_POP_ORIGIN);
     useReplyArrival(pop.fresh, !row.isIntraTurn);
     const text = row.text;
@@ -521,7 +534,7 @@ export const AssistantMessageRow = memo(
     );
     const inlineImageStrip = inlineImages.length > 0 ? <InlineGeneratedImageStrip conversationId={conversationId} payloads={inlineImages} /> : null;
     if (!assistantRowHasVisibleContent(row)) return null;
-    const menu = contextMenu(messageMenu({ text: hasBody ? copyText : "", messageKey: row.id, renderedText: () => (!hasBody ? null : shouldUseBoundedMarkdownPlaintext(prose.length) ? prose : markdownPlainText(prose)), onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }));
+    const menu = contextMenu(withEmoteReports(messageMenu({ text: hasBody ? copyText : "", messageKey: row.id, renderedText: () => (!hasBody ? null : shouldUseBoundedMarkdownPlaintext(prose.length) ? prose : markdownPlainText(prose)), onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }), hasBody ? bodyText : "", emoteLookup));
     return (
       <col w="full" hoverGroup>
         <col w="full" gap={PART_GAP} loop={pop.loop}>

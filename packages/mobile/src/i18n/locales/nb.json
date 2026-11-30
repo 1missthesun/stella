@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Resonneringsnivå",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Kunne ikke oppdatere modellinnstillingene"
+      },
+      "emotes": {
+        "report": "Rapporter emote",
+        "reportFailed": "Kunne ikke rapportere emoten.",
+        "reported": "{name} rapportert"
       }
     }
   },
@@ -1021,6 +1026,10 @@
     },
     "secureValues": {
       "added": "Lagt til {added}"
+    },
+    "emotes": {
+      "description": "Stella bruker animerte emotes i stedet for emoji, i meldinger og reaksjoner. Emotes fra 7TV og BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {

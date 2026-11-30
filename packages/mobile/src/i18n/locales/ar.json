@@ -34,6 +34,11 @@
         "reasoningEffortLabel": "مستوى التفكير",
         "triggerLabel": "النموذج: {model}",
         "updateFailedTitle": "تعذّر تحديث إعدادات النموذج"
+      },
+      "emotes": {
+        "report": "الإبلاغ عن الإيموت",
+        "reportFailed": "تعذّر الإبلاغ عن الإيموت.",
+        "reported": "تم الإبلاغ عن {name}"
       }
     }
   },
@@ -1025,6 +1030,10 @@
     },
     "secureValues": {
       "added": "أُضيف في {added}"
+    },
+    "emotes": {
+      "description": "تستخدم Stella إيموتات متحركة بدلًا من الرموز التعبيرية في رسائلها وتفاعلاتها. الإيموتات من 7TV وBetterTTV.",
+      "title": "الإيموتات"
     }
   },
   "shell": {

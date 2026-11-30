@@ -29,6 +29,11 @@
         "reasoningEffortLabel": "推理強度",
         "triggerLabel": "模型：{model}",
         "updateFailedTitle": "無法更新模型設定"
+      },
+      "emotes": {
+        "report": "檢舉表情貼圖",
+        "reportFailed": "無法檢舉該表情貼圖。",
+        "reported": "已檢舉 {name}"
       }
     }
   },
@@ -1020,6 +1025,10 @@
     },
     "secureValues": {
       "added": "新增於 {added}"
+    },
+    "emotes": {
+      "description": "Stella 在訊息和回應中使用動態表情貼圖取代表情符號。表情貼圖來自 7TV 和 BetterTTV。",
+      "title": "表情貼圖"
     }
   },
   "shell": {

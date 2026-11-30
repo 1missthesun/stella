@@ -14,6 +14,8 @@ import { markdownStyle, tableWidthStyle, useCodeActions, useTableActions, type C
 import { fetchedImageSources, prepareChatMarkdown, stellaAppSlug, stellaFilePath } from "./markdown-source";
 import { BUBBLE_FEATURES, CHAT_TABLE_HEADER_WEIGHT, useChatSurfaceLook } from "./chat-text";
 import { rune } from "./engine";
+import { plainEmoteText } from "@stella/contracts/emotes";
+import { useEmoteLookup, useEmoteSources } from "@/features/emotes/emotes-store";
 
 interface MarkdownProps {
   text: string;
@@ -76,9 +78,11 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
   }, [t, style, tables.withFrame, code.withCopied, joinSelection, textWidth]);
   const linkStyles = derive(t, "chat-markdown-links", (t) => [{ prefix: "stella-file:", color: t.c.textInteractive, underline: t.c.textInteractive }]);
   const hiddenKey = hiddenFilePaths?.join("\0") ?? "";
+  const emoteLookup = useEmoteLookup();
+  const emotes = useEmoteSources();
   const source = useMemo(
-    () => prepareChatMarkdown(text, { hideHorizontalRules, hiddenFilePaths: hiddenKey ? hiddenKey.split("\0") : [] }),
-    [hiddenKey, hideHorizontalRules, text],
+    () => plainEmoteText(prepareChatMarkdown(text, { hideHorizontalRules, hiddenFilePaths: hiddenKey ? hiddenKey.split("\0") : [] }), emoteLookup),
+    [hiddenKey, hideHorizontalRules, text, emoteLookup],
   );
   const images = useMemo(() => fetchedImageSources(source), [source]);
   const onLink = useCallback(
@@ -103,13 +107,13 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
   if (plainTextFrom === undefined ? shouldUseBoundedMarkdownPlaintext(text.length) : text.length >= plainTextFrom) {
     return (
       <text {...surface.text} color={t.c.chatAssistantBubbleText} features={BUBBLE_FEATURES} selectable onContextMenu={onContextMenu}>
-        {text}
+        {plainEmoteText(text, emoteLookup)}
       </text>
     );
   }
   return (
     <>
-      <markdown id={`md:${cacheKey ?? anonKey}`} src={source} selectable mdStyle={mdStyle} linkStyles={linkStyles} images={images} imageRadius={6} onLink={onLink} onCodeAction={code.onCodeAction} onTableAction={tables.onTableAction} onContextMenu={onContextMenu} w="fit" maxW="full" />
+      <markdown id={`md:${cacheKey ?? anonKey}`} src={source} selectable mdStyle={mdStyle} linkStyles={linkStyles} images={images} emotes={emotes} imageRadius={6} onLink={onLink} onCodeAction={code.onCodeAction} onTableAction={tables.onTableAction} onContextMenu={onContextMenu} w="fit" maxW="full" />
       {tables.overlay}
     </>
   );

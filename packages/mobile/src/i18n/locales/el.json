@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Προσπάθεια συλλογισμού",
         "triggerLabel": "Μοντέλο: {model}",
         "updateFailedTitle": "Δεν ήταν δυνατή η ενημέρωση των ρυθμίσεων μοντέλου"
+      },
+      "emotes": {
+        "report": "Αναφορά emote",
+        "reportFailed": "Δεν ήταν δυνατή η αναφορά του emote.",
+        "reported": "Το {name} αναφέρθηκε"
       }
     }
   },
@@ -1021,6 +1026,10 @@
     },
     "secureValues": {
       "added": "Προστέθηκε {added}"
+    },
+    "emotes": {
+      "description": "Η Stella χρησιμοποιεί κινούμενα emotes αντί για emoji, στα μηνύματα και στις αντιδράσεις. Emotes από 7TV και BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {

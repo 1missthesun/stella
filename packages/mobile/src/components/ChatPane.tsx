@@ -31,6 +31,7 @@ import {
 import { useIsFocused } from "expo-router";
 import {
   Alert,
+  Platform,
   Keyboard,
   LayoutChangeEvent,
   LayoutAnimation,
@@ -84,6 +85,8 @@ import {
   type MessageMenuAction,
 } from "./MessageContextMenu";
 import { AppBackdrop } from "./AppBackdrop";
+import { emoteShortcodeName, emotesInText, type Emote } from "@stella/contracts/emotes";
+import { reportEmote, useEmoteLookup } from "../lib/emotes";
 import { useShellTopInset } from "./MainScreenSurface";
 import { useKeyboardHandler } from "react-native-keyboard-controller";
 import type { UserAskRecord } from "@stella/contracts/user-ask-deck";
@@ -1492,11 +1495,15 @@ export function ChatPane({
     [draftStore, onAddQuote],
   );
 
+  const emoteLookup = useEmoteLookup();
   const messageMenuActions = useMemo<MessageMenuAction[]>(() => {
     if (!messageMenu) return [];
     const message = messageMenu.message;
     const text = message.text;
     if (!text.trim()) return [];
+    const reactionEmote = message.reaction ? emoteLookup.shown.get(emoteShortcodeName(message.reaction) ?? "") : undefined;
+    const emotes: Emote[] = message.role === "assistant" ? emotesInText(text, emoteLookup) : reactionEmote ? [reactionEmote] : [];
+    const reportLabel = t("app.chat.emotes.report");
     return [
       {
         id: "reply",
@@ -1535,8 +1542,19 @@ export function ChatPane({
       ...(message.role === "assistant"
         ? [speakAloudMenuAction(text, message.id)]
         : []),
+      ...emotes.map((emote) => ({
+        id: `report-emote:${emote.name}`,
+        label: emotes.length > 1 ? `${reportLabel}: ${emote.name}` : reportLabel,
+        icon: "alert-circle" as const,
+        onSelect: () => {
+          tapLight();
+          void reportEmote(emote, Platform.OS)
+            .then(() => Alert.alert(t("app.chat.emotes.reported", { name: emote.name })))
+            .catch(() => Alert.alert(t("app.chat.emotes.reportFailed")));
+        },
+      })),
     ];
-  }, [messageMenu, quoteMessage]);
+  }, [messageMenu, quoteMessage, emoteLookup, t]);
   const messageMenuSelectableText = useMemo(() => {
     if (!messageMenu) return "";
     const { role, text } = messageMenu.message;

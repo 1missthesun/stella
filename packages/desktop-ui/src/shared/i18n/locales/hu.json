@@ -327,6 +327,11 @@
         "showMore": "További {count} megjelenítése",
         "showLess": "Kevesebb megjelenítése",
         "showAll": "Mind a(z) {count} megjelenítése"
+      },
+      "emotes": {
+        "report": "Emote jelentése",
+        "reportFailed": "Nem sikerült jelenteni az emote-ot.",
+        "reported": "{name} jelentve"
       }
     },
     "media": {
@@ -2780,6 +2785,11 @@
       "onlyHere": "{place}: ezt nem tudja használni. Csak ezen a számítógépen van beállítva.",
       "currentElsewhere": "{place}: nem tudja használni az itt választott modellt, ezért a sajátjával válaszol.",
       "usedThere": "Akkor használatos, amikor a Stella ott fut"
+    },
+    "emotes": {
+      "description": "Stella emojik helyett animált emote-okat használ az üzeneteiben és reakcióiban. Emote-ok a 7TV-ről és a BetterTTV-ről.",
+      "error": "Nem sikerült frissíteni az emote-beállítást.",
+      "title": "Emote-ok"
     }
   },
   "shell": {

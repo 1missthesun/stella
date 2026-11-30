@@ -321,6 +321,11 @@
         "showMore": "さらに{count}件を表示",
         "showLess": "表示を減らす",
         "showAll": "{count}件すべてを表示"
+      },
+      "emotes": {
+        "report": "エモートを報告",
+        "reportFailed": "エモートを報告できませんでした。",
+        "reported": "{name} を報告しました"
       }
     },
     "media": {
@@ -2770,6 +2775,11 @@
       "onlyHere": "{place} では使えません。このコンピュータにのみ設定されています。",
       "currentElsewhere": "{place} ではここで選んだモデルを使えないため、そちらのモデルで応答します。",
       "usedThere": "Stella がそこで動作しているときに使われます"
+    },
+    "emotes": {
+      "description": "Stella がメッセージやリアクションで絵文字の代わりにアニメーションエモートを使います。エモートは 7TV と BetterTTV から。",
+      "error": "エモートの設定を更新できませんでした。",
+      "title": "エモート"
     }
   },
   "shell": {

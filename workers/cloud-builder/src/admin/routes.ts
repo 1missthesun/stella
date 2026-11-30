@@ -559,6 +559,16 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
     method: "POST",
     run: (request, _url, env) => emailProbeRoute(request, env),
   },
+  "/api/admin/emotes": {
+    method: "POST",
+    run: async (request, _url, env) => {
+      const body = await readBody(request);
+      if (!body) return fail(400, "Expected a JSON body.");
+      const { setEmoteOverride } = await import("../emotes/route.js");
+      const result = await setEmoteOverride(db(env), body, Date.now());
+      return result.ok ? json(result.list) : fail(400, result.error);
+    },
+  },
   "/api/admin/secret-rotation/status": {
     method: "GET",
     run: async (_request, _url, env) =>

@@ -31,6 +31,11 @@
         "reasoningEffortLabel": "עומק חשיבה",
         "triggerLabel": "מודל: {model}",
         "updateFailedTitle": "לא ניתן היה לעדכן את הגדרות המודל"
+      },
+      "emotes": {
+        "report": "דיווח על אימוט",
+        "reportFailed": "לא ניתן לדווח על האימוט.",
+        "reported": "{name} דווח"
       }
     }
   },
@@ -1022,6 +1027,10 @@
     },
     "secureValues": {
       "added": "נוסף ב-{added}"
+    },
+    "emotes": {
+      "description": "Stella משתמשת באימוטים מונפשים במקום אמוג'י, בהודעות ובתגובות. אימוטים מ-7TV ומ-BetterTTV.",
+      "title": "אימוטים"
     }
   },
   "shell": {

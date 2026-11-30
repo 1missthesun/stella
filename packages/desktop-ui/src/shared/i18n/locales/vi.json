@@ -321,6 +321,11 @@
         "showMore": "Hiện thêm {count}",
         "showLess": "Ẩn bớt",
         "showAll": "Hiện tất cả {count}"
+      },
+      "emotes": {
+        "report": "Báo cáo emote",
+        "reportFailed": "Không thể báo cáo emote.",
+        "reported": "Đã báo cáo {name}"
       }
     },
     "media": {
@@ -2770,6 +2775,11 @@
       "onlyHere": "{place} không thể dùng mục này. Mục này chỉ được thiết lập trên máy tính này.",
       "currentElsewhere": "{place} không thể dùng mô hình được chọn ở đây nên trả lời bằng mô hình riêng.",
       "usedThere": "Được dùng khi Stella chạy ở đó"
+    },
+    "emotes": {
+      "description": "Stella dùng emote động thay cho emoji trong tin nhắn và phản ứng. Emote từ 7TV và BetterTTV.",
+      "error": "Không thể cập nhật cài đặt emote.",
+      "title": "Emote"
     }
   },
   "shell": {

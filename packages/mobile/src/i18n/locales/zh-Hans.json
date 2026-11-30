@@ -29,6 +29,11 @@
         "reasoningEffortLabel": "推理强度",
         "triggerLabel": "模型：{model}",
         "updateFailedTitle": "无法更新模型设置"
+      },
+      "emotes": {
+        "report": "举报表情包",
+        "reportFailed": "无法举报该表情包。",
+        "reported": "已举报 {name}"
       }
     }
   },
@@ -1020,6 +1025,10 @@
     },
     "secureValues": {
       "added": "添加于 {added}"
+    },
+    "emotes": {
+      "description": "Stella 在消息和回应中使用动态表情包代替表情符号。表情包来自 7TV 和 BetterTTV。",
+      "title": "表情包"
     }
   },
   "shell": {

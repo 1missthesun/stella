@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Reasoning effort",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Couldn't update model settings"
+      },
+      "emotes": {
+        "report": "Report emote",
+        "reportFailed": "Couldn't report the emote.",
+        "reported": "Reported {name}"
       }
     }
   },
@@ -1021,6 +1026,10 @@
     },
     "secureValues": {
       "added": "Added {added}"
+    },
+    "emotes": {
+      "description": "Stella uses animated emotes instead of emoji, in her messages and reactions. Emotes from 7TV and BetterTTV.",
+      "title": "Emotes"
     }
   },
   "shell": {

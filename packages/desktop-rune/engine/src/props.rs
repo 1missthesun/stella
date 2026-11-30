@@ -639,6 +639,8 @@ pub struct Props {
     /// Markdown image sources as written → what to load (path, `file://`, `blob:N`).
     pub images: Option<std::collections::HashMap<String, String>>,
     pub image_radius: Option<f32>,
+    /// `:name:` shortcodes drawn as pictures (custom emoji): name → what to load (`blob:N`).
+    pub emotes: Option<std::collections::HashMap<String, String>>,
 
     // Webview
     pub url: Option<String>,

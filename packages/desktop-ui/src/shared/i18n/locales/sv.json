@@ -327,6 +327,11 @@
         "showMore": "Visa {count} till",
         "showLess": "Visa mindre",
         "showAll": "Visa alla {count}"
+      },
+      "emotes": {
+        "report": "Rapportera emote",
+        "reportFailed": "Det gick inte att rapportera emoten.",
+        "reported": "{name} rapporterad"
       }
     },
     "media": {
@@ -2780,6 +2785,11 @@
       "onlyHere": "{place} kan inte använda detta. Det är bara konfigurerat på den här datorn.",
       "currentElsewhere": "{place} kan inte använda modellen som valts här och svarar därför med sin egen.",
       "usedThere": "Används när Stella körs där"
+    },
+    "emotes": {
+      "description": "Stella använder animerade emotes i stället för emoji, i meddelanden och reaktioner. Emotes från 7TV och BetterTTV.",
+      "error": "Det gick inte att ändra inställningen för emotes.",
+      "title": "Emotes"
     }
   },
   "shell": {

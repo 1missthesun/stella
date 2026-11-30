@@ -23,6 +23,7 @@ export const RESIDENT_SECTION_KEYS: ReadonlySet<string> = new Set([
   "working-directory",
   "media-access",
   "email",
+  "emotes",
   "response-language",
   "conversation-board",
 ]);

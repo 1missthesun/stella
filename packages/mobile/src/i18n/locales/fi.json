@@ -30,6 +30,11 @@
         "reasoningEffortLabel": "Päättelyn taso",
         "triggerLabel": "Malli: {model}",
         "updateFailedTitle": "Malliasetuksia ei voitu päivittää"
+      },
+      "emotes": {
+        "report": "Ilmoita emotesta",
+        "reportFailed": "Emotesta ei voitu ilmoittaa.",
+        "reported": "{name} ilmoitettu"
       }
     }
   },
@@ -1021,6 +1026,10 @@
     },
     "secureValues": {
       "added": "Lisätty {added}"
+    },
+    "emotes": {
+      "description": "Stella käyttää animoituja emoteja emojien sijaan viesteissä ja reaktioissa. Emotet palveluista 7TV ja BetterTTV.",
+      "title": "Emotet"
     }
   },
   "shell": {

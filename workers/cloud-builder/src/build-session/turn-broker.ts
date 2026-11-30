@@ -4,6 +4,7 @@ import { serveAgentMessageRequest } from "./agent-message.js";
 import { serveAgentViewRequest } from "./agent-view.js";
 import { serveAgentActivityRequest } from "./agent-activity.js";
 import { serveAgentCodeConnectRequest } from "./agent-connect.js";
+import { serveAgentClaudeTokenRequest } from "./agent-claude-token.js";
 import { serveAgentBrowserRequest } from "./agent-browser.js";
 import {
   validNativeStateCheckpointMac,
@@ -986,6 +987,9 @@ const handleBrokerLocalRequest = async (
     if (target.kind === "code-connect") {
       return await serveAgentCodeConnectRequest(host.env, turn, body);
     }
+    if (target.kind === "claude-token") {
+      return await serveAgentClaudeTokenRequest(host.env, turn, body);
+    }
     if (target.kind === "cloud-browser") {
       return await serveAgentBrowserRequest(
         host.env,
@@ -1203,6 +1207,7 @@ export const handleTurnBroker = async (
       claimed.target.kind === "agent-message" ||
       claimed.target.kind === "code-connect" ||
       claimed.target.kind === "cloud-browser" ||
+      claimed.target.kind === "claude-token" ||
       claimed.target.kind === "orchestrator-tool" ||
       claimed.target.kind === "orchestrator-events"
     ) {

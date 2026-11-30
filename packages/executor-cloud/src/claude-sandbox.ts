@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import {
   CLOUD_CLAUDE_ACCOUNTS_ROOT,
+  CLOUD_CLAUDE_LOGINS_ROOT,
   CLOUD_NATIVE_STATE_ANCHOR,
 } from "@stella/contracts/cloud-native-state";
 import { CLOUD_TURN_ATTEMPT_ANCHOR } from "@stella/contracts/cloud-turn-attempt";
@@ -27,7 +28,6 @@ const PROCESS_LOGS_ANCHOR = "/run/stella-processes";
 
 export type ClaudeSandbox = {
   stateRoot: string;
-  accountDirectory: string;
   tmpDir: string;
   cwd: string;
   home: string;
@@ -70,7 +70,6 @@ const protectHardlinks = async (): Promise<void> => {
 
 export const prepareClaudeSandbox = async (args: {
   stateRoot: string;
-  accountDirectory: string;
   cwd: string;
   home: string;
   threadKey: string;
@@ -91,11 +90,9 @@ export const prepareClaudeSandbox = async (args: {
     throw new Error("protected_hardlinks is off and could not be turned on");
   }
   await ownedByToolUser(args.stateRoot);
-  await ownedByToolUser(args.accountDirectory);
   const { directory: fingerprintsDir } = await ensureFingerprints(args.threadKey);
   return {
     stateRoot: args.stateRoot,
-    accountDirectory: args.accountDirectory,
     tmpDir,
     cwd: args.cwd,
     home: args.home,
@@ -103,15 +100,16 @@ export const prepareClaudeSandbox = async (args: {
   };
 };
 
+// Claude Code gets its login as an access token on descriptor 3; no login
+// folder is mounted, so nothing in here can read or spend a refresh token.
 const ENTER_SCRIPT = `set -eu
-state=$1 account=$2 tmp=$3 cwd=$4 fingerprints=$5
-shift 6
+state=$1 tmp=$2 cwd=$3 fingerprints=$4
+shift 5
 umask 022
 mkdir -p /mnt
 mount -t tmpfs -o mode=0700,size=64k stella-stage /mnt
-mkdir /mnt/state /mnt/account /mnt/tmp /mnt/fingerprints
+mkdir /mnt/state /mnt/tmp /mnt/fingerprints
 mount --bind "$state" /mnt/state
-mount --bind "$account" /mnt/account
 mount --bind "$tmp" /mnt/tmp
 mount --bind "$fingerprints" /mnt/fingerprints
 mount -t tmpfs -o mode=0711,size=1m stella-native-state ${CLOUD_NATIVE_STATE_ANCHOR}
@@ -119,13 +117,12 @@ mount -t tmpfs -o mode=0711,size=1m stella-host-state ${CLOUD_HOST_STATE}
 for hidden in ${CLOUD_TURN_ATTEMPT_ANCHOR} ${PROCESS_LOGS_ANCHOR}; do
   if [ -d "$hidden" ]; then mount -t tmpfs -o mode=0700,size=64k stella-hidden "$hidden"; fi
 done
-mkdir -p "$state" "$account" ${SANDBOX_FINGERPRINTS_VIEW}
+mkdir -p "$state" ${SANDBOX_FINGERPRINTS_VIEW}
 mount --bind /mnt/state "$state"
-mount --bind /mnt/account "$account"
 mount --bind /mnt/tmp /tmp
 mount --bind /mnt/fingerprints ${SANDBOX_FINGERPRINTS_VIEW}
 mount -o remount,bind,ro ${SANDBOX_FINGERPRINTS_VIEW}
-umount /mnt/state /mnt/account /mnt/tmp /mnt/fingerprints
+umount /mnt/state /mnt/tmp /mnt/fingerprints
 umount /mnt
 mkdir -p "$cwd"
 cd "$cwd"
@@ -157,7 +154,6 @@ export const sandboxedClaudeLaunch = (
       ENTER_SCRIPT,
       "stella-claude-sandbox",
       sandbox.stateRoot,
-      sandbox.accountDirectory,
       sandbox.tmpDir,
       sandbox.cwd,
       sandbox.fingerprintsDir,
@@ -196,7 +192,9 @@ for locked in ${CLOUD_HOST_STATE} ${CLOUD_NATIVE_STATE_ANCHOR} ${CLOUD_TURN_ATTE
 done
 probe="$STELLA_SANDBOX_STATE/.sandbox-probe"
 touch "$probe" 2>/dev/null && rm -f "$probe" || fail state_not_writable
-[ -r "$STELLA_SANDBOX_ACCOUNT/.credentials.json" ] || fail account_not_readable
+for login in ${CLOUD_CLAUDE_ACCOUNTS_ROOT} ${CLOUD_CLAUDE_LOGINS_ROOT}; do
+  [ -e "$login" ] && fail "login_visible:$login"
+done
 [ -w /tmp ] || fail tmp_not_writable
 [ -r "$STELLA_SANDBOX_HOOK" ] || fail hook_not_readable
 [ -r "${SANDBOX_FINGERPRINTS_FILE}" ] || fail fingerprints_not_readable
@@ -215,13 +213,10 @@ const childrenOf = async (directory: string): Promise<string[]> =>
 const hiddenPaths = async (sandbox: ClaudeSandbox): Promise<string[]> => {
   const hostState = (await childrenOf(CLOUD_HOST_STATE)).filter(
     (entry) =>
-      entry !== CLOUD_CLAUDE_ACCOUNTS_ROOT &&
       sandbox.cwd !== entry &&
       !sandbox.cwd.startsWith(`${entry}/`),
   );
-  const accounts = (await childrenOf(CLOUD_CLAUDE_ACCOUNTS_ROOT)).filter(
-    (entry) => entry !== sandbox.accountDirectory,
-  );
+  const accounts = await childrenOf(CLOUD_CLAUDE_ACCOUNTS_ROOT);
   const sessions = (await childrenOf(CLOUD_NATIVE_STATE_ANCHOR)).filter(
     (entry) => entry !== sandbox.stateRoot,
   );
@@ -253,7 +248,6 @@ export const probeClaudeSandbox = async (
       env: {
         PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         STELLA_SANDBOX_STATE: sandbox.stateRoot,
-        STELLA_SANDBOX_ACCOUNT: sandbox.accountDirectory,
         STELLA_SANDBOX_HOOK: hook.hookScript,
         STELLA_SANDBOX_RUNTIME: hook.runtime,
       },

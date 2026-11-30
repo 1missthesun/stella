@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { chmod, readdir, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
+import type { Writable } from "node:stream";
 import path from "node:path";
 import { Effect } from "effect";
 import { forkAbortTimer, runToolEffect } from "@stella/runtime/kernel/tools/effect-runtime.js";
@@ -73,9 +74,14 @@ const startChild = async (
   const processHandle = spawn(spec.spawn.command, spec.spawn.args, {
     cwd: spec.spawn.cwd,
     env: spec.spawn.env,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: spec.spawn.token === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "pipe"],
     detached: true,
-  });
+  }) as ChildProcessWithoutNullStreams;
+  if (spec.spawn.token !== undefined) {
+    const tokenPipe = processHandle.stdio[3] as Writable | null | undefined;
+    tokenPipe?.on("error", () => undefined);
+    tokenPipe?.end(`${spec.spawn.token}\n`);
+  }
   let resolveExit!: () => void;
   const current: Child = {
     process: processHandle,

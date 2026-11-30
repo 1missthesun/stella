@@ -293,7 +293,7 @@ export type InternalDef = (ctx: OwnerContext, args: unknown) => unknown;
 
 export type OwnerInternalCall = (name: string, args: unknown) => Promise<unknown>;
 
-export type OwnerCredentialKind = "chatgpt" | "provider";
+export type OwnerCredentialKind = "chatgpt" | "provider" | "claude";
 
 export type OwnerPurgeMode = "reset" | "delete";
 

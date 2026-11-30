@@ -23,17 +23,5 @@ export const isTestAccountOwner = async (env: unknown, ownerId: string): Promise
   return Boolean(row?.emailVerified) && email.endsWith(TEST_ACCOUNT_SUFFIX);
 };
 
-const TEST_CREDENTIALS_EXPIRE_AT = 4_102_444_800_000;
-
-export const testClaudeCredentials = (env: unknown): string | null => {
-  const token = testClaudeToken(env);
-  if (!token) return null;
-  return JSON.stringify({
-    claudeAiOauth: {
-      accessToken: token,
-      refreshToken: null,
-      expiresAt: TEST_CREDENTIALS_EXPIRE_AT,
-      scopes: ["user:inference"],
-    },
-  });
-};
+/** The dev test Claude login's access token (setup token: no refresh token, never renewed). */
+export const testClaudeAccessToken = (env: unknown): string | null => testClaudeToken(env);

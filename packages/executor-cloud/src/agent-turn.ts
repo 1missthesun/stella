@@ -60,6 +60,7 @@ import {
 import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest, type CloudStepsResponse } from "./cloud-activity-protocol.js";
 import { createBrokerConnectClient } from "./cloud-code-services.js";
 import { createBrokerCloudBrowser } from "./cloud-browser-client.js";
+import { brokerClaudeTokenRenew } from "./claude-cloud-login.js";
 import { CODE_TOOL_CLOUD_AGENT_DESCRIPTION } from "@stella/runtime/kernel/tools/defs/code-def.js";
 import {
   REQUEST_SECURE_INPUT_CLOUD_DESCRIPTION,
@@ -793,6 +794,11 @@ export const runAgentTurn = (
               ),
               execution: nativeExecution,
               claudeAccount,
+              renewClaudeToken: brokerClaudeTokenRenew({
+                post: postJson,
+                turnId: input.turnId,
+                key: claudeAccount.key,
+              }),
               threadId: input.threadId,
               turnId: input.turnId,
               authoritativeHistoryCursor: nativeHistoryCursorFromRows(

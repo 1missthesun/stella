@@ -391,6 +391,10 @@ export const createStellaHostRunner = (
       const authToken = context.state.authToken?.trim();
       return baseUrl && authToken ? { baseUrl, authToken } : null;
     },
+    getStellaTrialSite: () => {
+      const baseUrl = context.state.backendUrl?.trim();
+      return baseUrl && !context.state.authToken?.trim() ? { baseUrl } : null;
+    },
     pushedDevices: () =>
       context.state.authToken?.trim() ? pushedDevices(context.backend.client()) : undefined,
     loadExecutionContext: async () => await context.loadExecutionContext?.(),

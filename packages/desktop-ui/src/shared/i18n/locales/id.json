@@ -678,8 +678,8 @@
     "stoppedReply": "Stella tidak dapat memulai balasan ini",
     "tryAgainHint": "Silakan coba lagi.",
     "heldSend": {
-      "title": "Pesan Anda sedang menunggu",
-      "description": "Masuk ke Stella, atau hubungkan paket ChatGPT, Claude, atau Gemini-mu. Pesan akan terkirim begitu kamu melakukannya.",
+      "title": "Masuk untuk lanjut gratis",
+      "description": "Tidak perlu langganan AI. Pesanmu terkirim begitu kamu masuk.",
       "signIn": "Masuk",
       "connect": "Pilih AI Anda"
     },
@@ -1883,7 +1883,10 @@
         "waiting": "Selesaikan proses masuk di browser Anda, lalu kembali ke sini.",
         "settledNone": "Belum ada AI yang dipilih",
         "settledNoneDesc": "Masuk atau hubungkan paket kapan saja untuk mulai mengobrol.",
-        "fineOwnPlan": "ChatGPT dan Claude Code memakai langganan Anda sendiri di OpenAI atau Anthropic. Ubah kapan saja di Pengaturan."
+        "fineOwnPlan": "ChatGPT dan Claude Code memakai langganan Anda sendiri di OpenAI atau Anthropic. Ubah kapan saja di Pengaturan.",
+        "trialSignIn": "Masuk untuk lanjut gratis",
+        "settledTrial": "Stella siap",
+        "settledTrialDesc": "Masuk kapan saja untuk lanjut gratis."
       },
       "skipSetup": "Skip setup"
     },

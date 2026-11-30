@@ -696,8 +696,8 @@
     "stoppedReply": "Stella nemohla zahájit tuto odpověď",
     "tryAgainHint": "Zkuste to znovu.",
     "heldSend": {
-      "title": "Vaše zpráva čeká",
-      "description": "Přihlaste se do Stelly nebo připojte své předplatné ChatGPT, Claude nebo Gemini. Odešle se, jakmile to uděláte.",
+      "title": "Přihlaste se a pokračujte zdarma",
+      "description": "Nepotřebujete žádné předplatné AI. Zpráva se odešle, jakmile se přihlásíte.",
       "signIn": "Přihlásit se",
       "connect": "Vyberte AI"
     },
@@ -1913,7 +1913,10 @@
         "waiting": "Dokonči přihlášení v prohlížeči a pak se vrať sem.",
         "settledNone": "Zatím není vybrána žádná AI",
         "settledNoneDesc": "Kdykoli se přihlaste nebo připojte předplatné a můžete začít chatovat.",
-        "fineOwnPlan": "ChatGPT a Claude Code používají vaše vlastní předplatné u OpenAI nebo Anthropic. Změnit to můžete kdykoli v Nastavení."
+        "fineOwnPlan": "ChatGPT a Claude Code používají vaše vlastní předplatné u OpenAI nebo Anthropic. Změnit to můžete kdykoli v Nastavení.",
+        "trialSignIn": "Přihlaste se a pokračujte zdarma",
+        "settledTrial": "Stella je připravená",
+        "settledTrialDesc": "Přihlaste se kdykoli a pokračujte zdarma."
       },
       "skipSetup": "Skip setup"
     },

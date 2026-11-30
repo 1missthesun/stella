@@ -18,6 +18,13 @@ import {
   type GatewayDeviceKeyProof,
 } from "@stella/contracts/gateway/dpop";
 import { normalizeStellaSiteUrl } from "@stella/contracts/stella-api";
+import {
+  ANON_TRIAL_CAPABILITY_PATH,
+  ANON_TRIAL_DEVICE_OWNER,
+  ANON_TRIAL_SIGN_IN_MESSAGE,
+  isAnonTrialSubject,
+  type AnonTrialCapabilityRequest,
+} from "@stella/contracts/anon-trial";
 import type { DeviceSigner } from "@stella/node-shared/home/device.js";
 
 export const GATEWAY_SESSION_CAPABILITY_REFRESH_SKEW_MS = 60_000;
@@ -167,6 +174,21 @@ export const ownerIdFromBetterAuthToken = (token: string): string | null => {
   return jwtStringClaim(payload, "sub") || null;
 };
 
+/** Whether a session capability is a signed-out device's trial. */
+export const isTrialSessionCapability = (capability: string): boolean => {
+  const payload = decodeJwtPayload(capability);
+  return payload ? isAnonTrialSubject(jwtStringClaim(payload, "sub")) : false;
+};
+
+/** What a relay answers once a trial is used up: the chat shows the sign-in prompt for it. */
+export const trialSignInRequiredResponse = (): Response =>
+  new Response(
+    JSON.stringify({
+      error: { code: "sign_in_required", message: ANON_TRIAL_SIGN_IN_MESSAGE },
+    }),
+    { status: 403, headers: { "content-type": "application/json" } },
+  );
+
 export const sessionCapabilityJti = (capability: string): string | null => {
   const payload = decodeJwtPayload(capability);
   if (!payload) return null;
@@ -238,14 +260,24 @@ const authIdentity = (token: string): string => {
   ].join(":");
 };
 
+/** A signed-in owner's token, or a signed-out device's trial from a Stella backend. */
+type SessionCredential =
+  | { kind: "account"; authToken: string }
+  | { kind: "trial"; backendUrl: string };
+
+const credentialIdentity = (credential: SessionCredential): string =>
+  credential.kind === "account"
+    ? authIdentity(credential.authToken)
+    : `trial:${siteKey(credential.backendUrl)}`;
+
 const cacheKey = (args: {
   gatewayOrigin: string;
-  authToken: string;
+  credential: SessionCredential;
   signer: DeviceSigner;
 }): string =>
   [
     args.gatewayOrigin,
-    authIdentity(args.authToken),
+    credentialIdentity(args.credential),
     base64UrlEncode(args.signer.rawPublicKey),
   ].join("|");
 
@@ -360,12 +392,59 @@ const exchangeOnce = async (args: {
   return { capability: payload.capability, expiresAt: payload.expiresAt };
 };
 
+/**
+ * A signed-out device asks the Stella backend (not the gateway) for its trial
+ * capability. A refusal is HTTP 403 `sign_in_required`, which the chat shows
+ * as the sign-in prompt.
+ */
+const trialExchangeOnce = async (args: {
+  gatewayOrigin: string;
+  backendUrl: string;
+  signer: DeviceSigner;
+  fetchImpl: typeof fetch;
+  now: () => number;
+}): Promise<CapabilityCacheEntry> => {
+  const body: AnonTrialCapabilityRequest = {
+    deviceKey: await deviceKeyProofForSigner({
+      signer: args.signer,
+      ownerId: ANON_TRIAL_DEVICE_OWNER,
+      gatewayOrigin: new URL(args.gatewayOrigin).origin,
+      now: args.now(),
+    }),
+  };
+  const sentAt = steadyNow();
+  const response = await args.fetchImpl(
+    `${normalizeStellaSiteUrl(args.backendUrl)}${ANON_TRIAL_CAPABILITY_PATH}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(GATEWAY_SESSION_EXCHANGE_TIMEOUT_MS),
+    },
+  );
+  const clockMoved = noteGatewayClock(args.gatewayOrigin, response, sentAt, steadyNow());
+  if (!response.ok) {
+    const { code, message } = await readGatewayError(response);
+    if (response.status === 400 && code === "dpop_invalid") {
+      throw new GatewayDeviceProofRefused(clockMoved);
+    }
+    throw new GatewaySessionExchangeError(response.status, code, message);
+  }
+  const payload = (await response.json()) as unknown;
+  if (!isSessionCapabilityResponse(payload)) {
+    throw new Error("Stella returned a malformed trial capability response");
+  }
+  return { capability: payload.capability, expiresAt: payload.expiresAt };
+};
+
 export type GatewaySessionClientArgs = {
   gatewayOrigin: () => string | null;
   getAuthToken: () => Promise<string | undefined> | string | undefined;
   refreshAuthToken?: () => Promise<string | undefined> | string | undefined;
   getChallengeToken?: () => Promise<string | undefined>;
   getDeviceSigner: () => Promise<DeviceSigner> | DeviceSigner;
+  /** While signed out: the Stella backend that gives this device a trial capability. */
+  trialBackendUrl?: () => string | null | undefined;
   fetch?: typeof fetch;
   now?: () => number;
 };
@@ -403,24 +482,33 @@ export const createGatewaySessionClient = (
 
   const exchange = async (
     gatewayOrigin: string,
-    authToken: string,
+    credential: SessionCredential,
   ): Promise<CapabilityCacheEntry> => {
     const signer = await getDeviceSigner();
     const key = cacheKey({
       gatewayOrigin,
-      authToken,
+      credential,
       signer,
     });
     const inFlight = inFlightExchanges.get(key);
     if (inFlight) return inFlight;
     const work = (async () => {
-      let currentAuthToken = authToken;
+      let currentAuthToken = credential.kind === "account" ? credential.authToken : "";
       let refreshedAuth = false;
       let challenged = false;
       let clockRetried = false;
       let turnstileToken: string | undefined;
       while (true) {
         try {
+          if (credential.kind === "trial") {
+            return await trialExchangeOnce({
+              gatewayOrigin,
+              backendUrl: credential.backendUrl,
+              signer,
+              fetchImpl,
+              now: () => clock(gatewayOrigin),
+            });
+          }
           return await exchangeOnce({
             gatewayOrigin,
             authToken: currentAuthToken,
@@ -437,6 +525,7 @@ export const createGatewaySessionClient = (
             }
             throw gatewayDeviceVerificationError(gatewayOrigin);
           }
+          if (credential.kind === "trial") throw error;
           if (
             error instanceof GatewaySessionExchangeError &&
             error.status === 401 &&
@@ -488,17 +577,24 @@ export const createGatewaySessionClient = (
     }
   };
 
+  const currentCredential = async (): Promise<SessionCredential | null> => {
+    const authToken = (await args.getAuthToken())?.trim();
+    if (authToken) return { kind: "account", authToken };
+    const backendUrl = args.trialBackendUrl?.()?.trim();
+    return backendUrl ? { kind: "trial", backendUrl } : null;
+  };
+
   const getCapability = async (
     forceRefresh: boolean,
     rejected?: string,
   ): Promise<string | undefined> => {
     const gatewayOrigin = requireOrigin();
-    const authToken = (await args.getAuthToken())?.trim();
-    if (!authToken) return undefined;
+    const credential = await currentCredential();
+    if (!credential) return undefined;
     const signer = await getDeviceSigner();
     const key = cacheKey({
       gatewayOrigin,
-      authToken,
+      credential,
       signer,
     });
     const replaced = rejected ? capabilityCache.get(key) : undefined;
@@ -525,7 +621,7 @@ export const createGatewaySessionClient = (
       }
       capabilityCache.delete(key);
     }
-    return (await exchange(gatewayOrigin, authToken)).capability;
+    return (await exchange(gatewayOrigin, credential)).capability;
   };
 
   return {
@@ -534,10 +630,10 @@ export const createGatewaySessionClient = (
     getDeviceSigner,
     invalidate: async () => {
       const gatewayOrigin = args.gatewayOrigin();
-      const authToken = (await args.getAuthToken())?.trim();
-      if (!gatewayOrigin || !authToken) return;
+      const credential = await currentCredential();
+      if (!gatewayOrigin || !credential) return;
       const signer = await getDeviceSigner();
-      capabilityCache.delete(cacheKey({ gatewayOrigin, authToken, signer }));
+      capabilityCache.delete(cacheKey({ gatewayOrigin, credential, signer }));
     },
   };
 };

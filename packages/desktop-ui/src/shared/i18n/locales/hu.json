@@ -684,8 +684,8 @@
     "stoppedReply": "A Stella nem tudta elindítani ezt a választ",
     "tryAgainHint": "Próbáld újra.",
     "heldSend": {
-      "title": "Az üzeneted várakozik",
-      "description": "Jelentkezz be a Stellába, vagy kapcsold össze a ChatGPT-, Claude- vagy Gemini-előfizetésedet. Amint megteszed, elküldjük.",
+      "title": "Jelentkezz be, és folytasd ingyen",
+      "description": "Nincs szükség MI-előfizetésre. Az üzeneted elmegy, amint bejelentkeztél.",
       "signIn": "Bejelentkezés",
       "connect": "Válaszd ki az AI-t"
     },
@@ -1893,7 +1893,10 @@
         "waiting": "Fejezd be a bejelentkezést a böngészőben, aztán gyere vissza ide.",
         "settledNone": "Még nincs kiválasztva AI",
         "settledNoneDesc": "Jelentkezz be vagy kapcsolj össze egy előfizetést bármikor, és kezdhetsz is.",
-        "fineOwnPlan": "A ChatGPT és a Claude Code a saját OpenAI- vagy Anthropic-előfizetésedet használja. Ezt bármikor módosíthatod a Beállításokban."
+        "fineOwnPlan": "A ChatGPT és a Claude Code a saját OpenAI- vagy Anthropic-előfizetésedet használja. Ezt bármikor módosíthatod a Beállításokban.",
+        "trialSignIn": "Jelentkezz be, és folytasd ingyen",
+        "settledTrial": "A Stella készen áll",
+        "settledTrialDesc": "Jelentkezz be bármikor, és folytasd ingyen."
       },
       "skipSetup": "Skip setup"
     },

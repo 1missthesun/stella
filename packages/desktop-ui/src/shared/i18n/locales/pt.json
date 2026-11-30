@@ -690,8 +690,8 @@
     "stoppedReply": "A Stella não conseguiu iniciar esta resposta",
     "tryAgainHint": "Tente de novo.",
     "heldSend": {
-      "title": "Sua mensagem está esperando",
-      "description": "Entre na Stella ou conecte seu plano do ChatGPT, Claude ou Gemini. Ela será enviada assim que você fizer isso.",
+      "title": "Inicie sessão para continuar de graça",
+      "description": "Não precisa de nenhuma assinatura de IA. Sua mensagem é enviada assim que você entrar.",
       "signIn": "Entrar",
       "connect": "Escolha sua IA"
     },
@@ -1903,7 +1903,10 @@
         "waiting": "Conclua o login no navegador e depois volte aqui.",
         "settledNone": "Nenhuma IA escolhida ainda",
         "settledNoneDesc": "Entre ou conecte um plano a qualquer momento para começar a conversar.",
-        "fineOwnPlan": "O ChatGPT e o Claude Code usam sua própria assinatura da OpenAI ou da Anthropic. Mude isso quando quiser em Ajustes."
+        "fineOwnPlan": "O ChatGPT e o Claude Code usam sua própria assinatura da OpenAI ou da Anthropic. Mude isso quando quiser em Ajustes.",
+        "trialSignIn": "Inicie sessão para continuar de graça",
+        "settledTrial": "A Stella está pronta",
+        "settledTrialDesc": "Inicie sessão quando quiser para continuar de graça."
       },
       "skipSetup": "Skip setup"
     },

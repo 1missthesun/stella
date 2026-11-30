@@ -696,8 +696,8 @@
     "stoppedReply": "Stella nie mogła rozpocząć tej odpowiedzi",
     "tryAgainHint": "Spróbuj ponownie.",
     "heldSend": {
-      "title": "Twoja wiadomość czeka",
-      "description": "Zaloguj się do Stelli albo połącz swój plan ChatGPT, Claude lub Gemini. Wiadomość wyśle się, gdy tylko to zrobisz.",
+      "title": "Zaloguj się, aby dalej korzystać za darmo",
+      "description": "Nie potrzebujesz subskrypcji AI. Wiadomość zostanie wysłana, gdy tylko się zalogujesz.",
       "signIn": "Zaloguj się",
       "connect": "Wybierz AI"
     },
@@ -1913,7 +1913,10 @@
         "waiting": "Dokończ logowanie w przeglądarce, a potem wróć tutaj.",
         "settledNone": "Nie wybrano jeszcze AI",
         "settledNoneDesc": "Zaloguj się lub połącz plan w dowolnej chwili, aby zacząć rozmowę.",
-        "fineOwnPlan": "ChatGPT i Claude Code korzystają z Twojej własnej subskrypcji w OpenAI lub Anthropic. Możesz to zmienić w dowolnej chwili w Ustawieniach."
+        "fineOwnPlan": "ChatGPT i Claude Code korzystają z Twojej własnej subskrypcji w OpenAI lub Anthropic. Możesz to zmienić w dowolnej chwili w Ustawieniach.",
+        "trialSignIn": "Zaloguj się, aby dalej korzystać za darmo",
+        "settledTrial": "Stella jest gotowa",
+        "settledTrialDesc": "Zaloguj się w dowolnej chwili, aby dalej korzystać za darmo."
       },
       "skipSetup": "Skip setup"
     },

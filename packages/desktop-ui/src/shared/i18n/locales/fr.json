@@ -690,8 +690,8 @@
     "stoppedReply": "Stella n'a pas pu démarrer cette réponse",
     "tryAgainHint": "Veuillez réessayer.",
     "heldSend": {
-      "title": "Votre message attend",
-      "description": "Connectez-vous à Stella ou reliez votre abonnement ChatGPT, Claude ou Gemini. Il partira dès que ce sera fait.",
+      "title": "Connectez-vous pour continuer gratuitement",
+      "description": "Aucun abonnement IA nécessaire. Votre message part dès que vous êtes connecté.",
       "signIn": "Se connecter",
       "connect": "Choisir votre IA"
     },
@@ -1903,7 +1903,10 @@
         "waiting": "Terminez la connexion dans votre navigateur, puis revenez ici.",
         "settledNone": "Aucune IA choisie pour l'instant",
         "settledNoneDesc": "Connectez-vous ou reliez un abonnement à tout moment pour commencer.",
-        "fineOwnPlan": "ChatGPT et Claude Code utilisent votre propre abonnement chez OpenAI ou Anthropic. Modifiable à tout moment dans les Réglages."
+        "fineOwnPlan": "ChatGPT et Claude Code utilisent votre propre abonnement chez OpenAI ou Anthropic. Modifiable à tout moment dans les Réglages.",
+        "trialSignIn": "Connectez-vous pour continuer gratuitement",
+        "settledTrial": "Stella est prête",
+        "settledTrialDesc": "Connectez-vous à tout moment pour continuer gratuitement."
       },
       "skipSetup": "Skip setup"
     },

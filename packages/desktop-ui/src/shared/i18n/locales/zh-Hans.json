@@ -678,8 +678,8 @@
     "stoppedReply": "Stella 无法开始此次回复",
     "tryAgainHint": "请重试。",
     "heldSend": {
-      "title": "你的消息正在等待发送",
-      "description": "登录 Stella，或连接你的 ChatGPT、Claude 或 Gemini 订阅。完成后会立即发送。",
+      "title": "登录即可继续免费使用",
+      "description": "无需任何 AI 订阅。登录后你的消息会立即发送。",
       "signIn": "登录",
       "connect": "选择你的 AI"
     },
@@ -1883,7 +1883,10 @@
         "waiting": "请在浏览器中完成登录，然后回到这里。",
         "settledNone": "尚未选择 AI",
         "settledNoneDesc": "随时登录或连接套餐即可开始聊天。",
-        "fineOwnPlan": "ChatGPT 和 Claude Code 使用你自己在 OpenAI 或 Anthropic 的订阅。可随时在设置中更改。"
+        "fineOwnPlan": "ChatGPT 和 Claude Code 使用你自己在 OpenAI 或 Anthropic 的订阅。可随时在设置中更改。",
+        "trialSignIn": "登录即可继续免费使用",
+        "settledTrial": "Stella 已准备好",
+        "settledTrialDesc": "随时登录即可继续免费使用。"
       },
       "skipSetup": "Skip setup"
     },

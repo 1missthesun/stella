@@ -10,7 +10,10 @@ import {
   dpopHeadersForSessionCapability,
   gatewayDeviceVerificationError,
   gatewayNow,
+  GatewaySessionExchangeError,
+  isTrialSessionCapability,
   noteGatewayClock,
+  trialSignInRequiredResponse,
 } from "@stella/runtime/kernel/gateway-session";
 import {
   GATEWAY_RELAY_KEEPALIVE_HEADER,
@@ -26,6 +29,8 @@ export type DesktopGatewayOptions = {
   getAuthToken(): Promise<string | undefined> | string | undefined;
   refreshAuthToken?(): Promise<string | undefined> | string | undefined;
   getDeviceSigner(): Promise<DeviceSigner> | DeviceSigner;
+  /** While signed out: the Stella backend that gives this device a trial. */
+  trialBackendUrl?(): string | null | undefined;
 };
 
 const errorCode = async (response: Response): Promise<unknown> => {
@@ -65,6 +70,7 @@ export function desktopGatewayAccess(options: DesktopGatewayOptions): StellaGate
     getAuthToken: options.getAuthToken,
     ...(options.refreshAuthToken ? { refreshAuthToken: options.refreshAuthToken } : {}),
     getDeviceSigner: options.getDeviceSigner,
+    ...(options.trialBackendUrl ? { trialBackendUrl: options.trialBackendUrl } : {}),
   });
 
   const send = async (
@@ -111,9 +117,19 @@ export function desktopGatewayAccess(options: DesktopGatewayOptions): StellaGate
     if (!capability) throw new Error("Stella is not signed in.");
     const response = await send(request, body, capability);
     if (!(await capabilityExhausted(response)) && response.status !== 401) return response;
-    const fresh = (await session.refreshCapability(capability))?.trim();
+    const trial = isTrialSessionCapability(capability);
+    let fresh: string | undefined;
+    try {
+      fresh = (await session.refreshCapability(capability))?.trim();
+    } catch (error) {
+      if (trial && error instanceof GatewaySessionExchangeError && error.code === "sign_in_required") {
+        return trialSignInRequiredResponse();
+      }
+      throw error;
+    }
     if (!fresh) return response;
-    return send(request, body, fresh);
+    const retried = await send(request, body, fresh);
+    return trial && (await capabilityExhausted(retried)) ? trialSignInRequiredResponse() : retried;
   };
 
   return {

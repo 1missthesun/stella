@@ -684,8 +684,8 @@
     "stoppedReply": "Stella couldn't start this reply",
     "tryAgainHint": "Please try again.",
     "heldSend": {
-      "title": "Your message is waiting",
-      "description": "Sign in to Stella, or connect your ChatGPT, Claude or Gemini plan. It sends as soon as you do.",
+      "title": "Sign in to keep going for free",
+      "description": "No AI subscription needed. Your message sends as soon as you're in.",
       "signIn": "Sign in",
       "connect": "Choose your AI"
     },
@@ -1893,7 +1893,10 @@
         "waiting": "Finish signing in, then come back here.",
         "settledNone": "No AI chosen yet",
         "settledNoneDesc": "Sign in or connect a plan any time to start chatting.",
-        "fineOwnPlan": "ChatGPT and Claude Code use your own subscription with OpenAI or Anthropic. Change this any time in Settings."
+        "fineOwnPlan": "ChatGPT and Claude Code use your own subscription with OpenAI or Anthropic. Change this any time in Settings.",
+        "trialSignIn": "Sign in to keep going for free",
+        "settledTrial": "Stella is ready",
+        "settledTrialDesc": "Sign in any time to keep going for free."
       },
       "skipSetup": "Skip setup"
     },

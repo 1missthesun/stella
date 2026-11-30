@@ -684,8 +684,8 @@
     "stoppedReply": "Stella bu yanıtı başlatamadı",
     "tryAgainHint": "Lütfen tekrar deneyin.",
     "heldSend": {
-      "title": "Mesajın bekliyor",
-      "description": "Stella'ya giriş yap veya ChatGPT, Claude ya da Gemini planını bağla. Bunu yaptığın anda gönderilir.",
+      "title": "Ücretsiz devam etmek için giriş yap",
+      "description": "Yapay zekâ aboneliği gerekmez. Giriş yaptığın anda mesajın gönderilir.",
       "signIn": "Giriş yap",
       "connect": "Yapay zekânı seç"
     },
@@ -1893,7 +1893,10 @@
         "waiting": "Oturum açmayı tarayıcında tamamla, sonra buraya dön.",
         "settledNone": "Henüz yapay zekâ seçilmedi",
         "settledNoneDesc": "Sohbete başlamak için istediğin zaman giriş yap ya da bir plan bağla.",
-        "fineOwnPlan": "ChatGPT ve Claude Code, OpenAI veya Anthropic'teki kendi aboneliğini kullanır. Bunu istediğin zaman Ayarlar'dan değiştirebilirsin."
+        "fineOwnPlan": "ChatGPT ve Claude Code, OpenAI veya Anthropic'teki kendi aboneliğini kullanır. Bunu istediğin zaman Ayarlar'dan değiştirebilirsin.",
+        "trialSignIn": "Ücretsiz devam etmek için giriş yap",
+        "settledTrial": "Stella hazır",
+        "settledTrialDesc": "Ücretsiz devam etmek için istediğin zaman giriş yap."
       },
       "skipSetup": "Skip setup"
     },

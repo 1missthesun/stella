@@ -690,8 +690,8 @@
     "stoppedReply": "Stella לא הצליחה להתחיל את התגובה הזו",
     "tryAgainHint": "אנא נסו שוב.",
     "heldSend": {
-      "title": "ההודעה שלך ממתינה",
-      "description": "התחבר ל-Stella, או חבר את מנוי ה-ChatGPT, Claude או Gemini שלך. היא תישלח ברגע שתעשה זאת.",
+      "title": "התחברו כדי להמשיך בחינם",
+      "description": "לא צריך מינוי ל-AI. ההודעה תישלח מיד כשתתחברו.",
       "signIn": "התחברות",
       "connect": "בחר AI"
     },
@@ -1903,7 +1903,10 @@
         "waiting": "סיים את ההתחברות בדפדפן, ואז חזור לכאן.",
         "settledNone": "עדיין לא נבחר AI",
         "settledNoneDesc": "התחבר או חבר מינוי בכל עת כדי להתחיל לשוחח.",
-        "fineOwnPlan": "ChatGPT ו-Claude Code משתמשים במינוי שלך אצל OpenAI או Anthropic. אפשר לשנות זאת בכל עת בהגדרות."
+        "fineOwnPlan": "ChatGPT ו-Claude Code משתמשים במינוי שלך אצל OpenAI או Anthropic. אפשר לשנות זאת בכל עת בהגדרות.",
+        "trialSignIn": "התחברו כדי להמשיך בחינם",
+        "settledTrial": "Stella מוכנה",
+        "settledTrialDesc": "התחברו מתי שתרצו כדי להמשיך בחינם."
       },
       "skipSetup": "Skip setup"
     },

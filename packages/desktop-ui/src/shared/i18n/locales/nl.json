@@ -684,8 +684,8 @@
     "stoppedReply": "Stella kon dit antwoord niet starten",
     "tryAgainHint": "Probeer het opnieuw.",
     "heldSend": {
-      "title": "Je bericht wacht",
-      "description": "Log in bij Stella of koppel je ChatGPT-, Claude- of Gemini-abonnement. Het wordt verstuurd zodra je dat doet.",
+      "title": "Log in om gratis door te gaan",
+      "description": "Geen AI-abonnement nodig. Je bericht wordt verstuurd zodra je bent ingelogd.",
       "signIn": "Inloggen",
       "connect": "Kies je AI"
     },
@@ -1893,7 +1893,10 @@
         "waiting": "Rond het inloggen af in je browser en kom dan hier terug.",
         "settledNone": "Nog geen AI gekozen",
         "settledNoneDesc": "Log in of koppel op elk moment een abonnement om te beginnen.",
-        "fineOwnPlan": "ChatGPT en Claude Code gebruiken je eigen abonnement bij OpenAI of Anthropic. Je kunt dit altijd wijzigen in Instellingen."
+        "fineOwnPlan": "ChatGPT en Claude Code gebruiken je eigen abonnement bij OpenAI of Anthropic. Je kunt dit altijd wijzigen in Instellingen.",
+        "trialSignIn": "Log in om gratis door te gaan",
+        "settledTrial": "Stella is klaar",
+        "settledTrialDesc": "Log op elk moment in om gratis door te gaan."
       },
       "skipSetup": "Skip setup"
     },

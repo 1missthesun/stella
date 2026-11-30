@@ -31,6 +31,7 @@ import {
   connectPlanActionLabel,
   connectPlanCopy,
   connectPlanOfferEnabled,
+  openConnectPlan,
   openEngineConnectFallback,
 } from '@/features/chat/connect-plan/connect-plan'
 import {
@@ -86,11 +87,6 @@ const CHATGPT_PROVIDER = 'chatgpt'
 
 const chooseModelAction = {
   label: 'Choose model',
-  onClick: openModelPicker,
-}
-
-const connectProviderAction = {
-  label: 'Connect a provider',
   onClick: openModelPicker,
 }
 
@@ -228,13 +224,20 @@ export const resolveStellaProviderErrorToast = (
       }
     case 'sign-in-required':
       return {
-        title: 'Stella models need a Stella account',
-        description:
-          'Sign in to use Stella models, or connect Claude Code, ChatGPT or an API key to keep going.',
+        title: translateNow('chat.heldSend.title'),
+        description: translateNow('chat.heldSend.description'),
         variant: 'error',
         duration: 8000,
-        action: signInAction,
-        secondaryAction: connectProviderAction,
+        action: { label: translateNow('chat.heldSend.signIn'), onClick: openSignInDialog },
+        secondaryAction: {
+          label: translateNow('chat.heldSend.connect'),
+          onClick: () =>
+            openConnectPlan({
+              conversationId: null,
+              reason: 'no-engine',
+              description: translateNow('chat.connectPlan.chooseBody'),
+            }),
+        },
       }
     case 'chatgpt-auth':
       return {

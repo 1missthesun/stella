@@ -678,8 +678,8 @@
     "stoppedReply": "Stella không thể bắt đầu phản hồi này",
     "tryAgainHint": "Vui lòng thử lại.",
     "heldSend": {
-      "title": "Tin nhắn của bạn đang chờ",
-      "description": "Đăng nhập Stella, hoặc kết nối gói ChatGPT, Claude hoặc Gemini của bạn. Tin nhắn sẽ được gửi ngay khi bạn làm vậy.",
+      "title": "Đăng nhập để tiếp tục miễn phí",
+      "description": "Không cần gói AI nào. Tin nhắn của bạn sẽ được gửi ngay khi bạn đăng nhập.",
       "signIn": "Đăng nhập",
       "connect": "Chọn AI của bạn"
     },
@@ -1883,7 +1883,10 @@
         "waiting": "Hãy đăng nhập xong trong trình duyệt, rồi quay lại đây.",
         "settledNone": "Chưa chọn AI nào",
         "settledNoneDesc": "Đăng nhập hoặc kết nối một gói bất cứ lúc nào để bắt đầu trò chuyện.",
-        "fineOwnPlan": "ChatGPT và Claude Code dùng gói đăng ký của chính bạn với OpenAI hoặc Anthropic. Đổi bất cứ lúc nào trong Cài đặt."
+        "fineOwnPlan": "ChatGPT và Claude Code dùng gói đăng ký của chính bạn với OpenAI hoặc Anthropic. Đổi bất cứ lúc nào trong Cài đặt.",
+        "trialSignIn": "Đăng nhập để tiếp tục miễn phí",
+        "settledTrial": "Stella đã sẵn sàng",
+        "settledTrialDesc": "Đăng nhập bất cứ lúc nào để tiếp tục miễn phí."
       },
       "skipSetup": "Skip setup"
     },

@@ -291,6 +291,8 @@ export type RunnerPublicApi = {
   stop: () => Promise<void>;
   waitUntilInitialized: () => Promise<void>;
   getStellaSiteAuth: () => { baseUrl: string; authToken: string } | null;
+  /** Signed out: the Stella backend a trial of Stella's model comes from. */
+  getStellaTrialSite: () => { baseUrl: string } | null;
   pushedDevices: () => import("@stella/contracts/turn-plane/placement").DeviceDestination[] | undefined;
   loadExecutionContext: () => Promise<
     import("@stella/contracts/execution-context").ExecutionContextSnapshot | undefined

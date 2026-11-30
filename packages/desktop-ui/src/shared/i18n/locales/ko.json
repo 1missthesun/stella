@@ -678,8 +678,8 @@
     "stoppedReply": "Stella가 이 응답을 시작하지 못했습니다",
     "tryAgainHint": "다시 시도해 주세요.",
     "heldSend": {
-      "title": "메시지가 대기 중입니다",
-      "description": "Stella에 로그인하거나 ChatGPT, Claude 또는 Gemini 요금제를 연결하세요. 그러면 바로 전송돼요.",
+      "title": "로그인하고 무료로 계속하기",
+      "description": "AI 구독은 필요 없어요. 로그인하면 바로 메시지가 전송돼요.",
       "signIn": "로그인",
       "connect": "AI 선택"
     },
@@ -1883,7 +1883,10 @@
         "waiting": "브라우저에서 로그인을 마친 뒤 여기로 돌아오세요.",
         "settledNone": "아직 선택한 AI가 없습니다",
         "settledNoneDesc": "언제든 로그인하거나 요금제를 연결하면 채팅을 시작할 수 있습니다.",
-        "fineOwnPlan": "ChatGPT와 Claude Code는 OpenAI 또는 Anthropic의 본인 구독을 사용합니다. 설정에서 언제든 바꿀 수 있습니다."
+        "fineOwnPlan": "ChatGPT와 Claude Code는 OpenAI 또는 Anthropic의 본인 구독을 사용합니다. 설정에서 언제든 바꿀 수 있습니다.",
+        "trialSignIn": "로그인하고 무료로 계속하기",
+        "settledTrial": "Stella가 준비됐어요",
+        "settledTrialDesc": "언제든 로그인하면 무료로 계속할 수 있어요."
       },
       "skipSetup": "Skip setup"
     },

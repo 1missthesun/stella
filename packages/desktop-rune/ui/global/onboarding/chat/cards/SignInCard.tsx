@@ -198,6 +198,12 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
     session.hasConnectedAccount,
   ]);
   const serverModels = selfHosted && managedModels;
+  // Signed out, Stella's model still answers a first few messages; signing in keeps it going.
+  const trialAvailable = managedModels && !selfHosted && !connected.stella;
+  const optionTitle = (id: OptionId): string =>
+    id === "stella" && trialAvailable
+      ? t("onboarding.chat.signin.trialSignIn")
+      : t(`onboarding.chat.signin.options.${id}.title`);
   const anyConnected =
     serverModels ||
     connected.stella ||
@@ -377,18 +383,22 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
           ? t("selfHost.onboarding.settled", { name: serverName })
           : anyConnected
             ? t("onboarding.chat.signin.settledStella")
-            : t("onboarding.chat.signin.settledNone");
+            : trialAvailable
+              ? t("onboarding.chat.signin.settledTrial")
+              : t("onboarding.chat.signin.settledNone");
     return (
       <row {...s.obcCard} {...s.obcCardSettled}>
         <row {...s.obcCardSettledIcon}>
-          {anyConnected ? <Check size={15} color={s.obcCardSettledIcon.color} /> : <KeyRound size={15} color={s.obcCardSettledIcon.color} />}
+          {anyConnected || trialAvailable ? <Check size={15} color={s.obcCardSettledIcon.color} /> : <KeyRound size={15} color={s.obcCardSettledIcon.color} />}
         </row>
         <col {...s.obcCardSettledText}>
           <T {...s.obcCardSettledTitle}>{label}</T>
           <T {...s.obcCardSettledDesc}>
             {anyConnected || selfHosted
               ? t("onboarding.chat.signin.settledDesc")
-              : t("onboarding.chat.signin.settledNoneDesc")}
+              : trialAvailable
+                ? t("onboarding.chat.signin.settledTrialDesc")
+                : t("onboarding.chat.signin.settledNoneDesc")}
           </T>
         </col>
       </row>
@@ -434,7 +444,7 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
             <Press {...s.obcSigninRow} key={option.id} onLayout={(r) => {
                 rowRects.current.set(option.id, { y: r.y, h: r.h });
                 if (option.id === lensOn) placeLens();
-              }} disabled={!active || (busyOption !== null && !isPending)} selected={isInUse} label={`${t(`onboarding.chat.signin.options.${option.id}.title`)}, ${
+              }} disabled={!active || (busyOption !== null && !isPending)} selected={isInUse} label={`${optionTitle(option.id)}, ${
                 isPending
                   ? t("common.loading")
                   : isConnected
@@ -454,7 +464,7 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
               </box>
               <col {...s.obcSigninText}>
                 <T {...tx(s.obcSigninRow)} {...s.obcSigninTitle}>
-                  {t(`onboarding.chat.signin.options.${option.id}.title`)}
+                  {optionTitle(option.id)}
                 </T>
                 <T {...tx(s.obcSigninRow)} {...s.obcSigninDesc}>{detail}</T>
               </col>

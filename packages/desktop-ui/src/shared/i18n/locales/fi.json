@@ -684,8 +684,8 @@
     "stoppedReply": "Stella ei pystynyt aloittamaan tätä vastausta",
     "tryAgainHint": "Yritä uudelleen.",
     "heldSend": {
-      "title": "Viestisi odottaa",
-      "description": "Kirjaudu Stellaan tai yhdistä ChatGPT-, Claude- tai Gemini-tilauksesi. Viesti lähtee heti, kun teet sen.",
+      "title": "Kirjaudu sisään ja jatka ilmaiseksi",
+      "description": "Et tarvitse tekoälytilausta. Viestisi lähtee heti, kun olet kirjautunut.",
       "signIn": "Kirjaudu",
       "connect": "Valitse tekoäly"
     },
@@ -1893,7 +1893,10 @@
         "waiting": "Viimeistele kirjautuminen selaimessasi ja palaa sitten tänne.",
         "settledNone": "Tekoälyä ei ole vielä valittu",
         "settledNoneDesc": "Kirjaudu tai yhdistä tilaus milloin tahansa aloittaaksesi.",
-        "fineOwnPlan": "ChatGPT ja Claude Code käyttävät omaa OpenAI- tai Anthropic-tilaustasi. Voit muuttaa tämän milloin tahansa asetuksista."
+        "fineOwnPlan": "ChatGPT ja Claude Code käyttävät omaa OpenAI- tai Anthropic-tilaustasi. Voit muuttaa tämän milloin tahansa asetuksista.",
+        "trialSignIn": "Kirjaudu sisään ja jatka ilmaiseksi",
+        "settledTrial": "Stella on valmis",
+        "settledTrialDesc": "Kirjaudu sisään milloin vain ja jatka ilmaiseksi."
       },
       "skipSetup": "Skip setup"
     },

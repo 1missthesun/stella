@@ -449,6 +449,7 @@ export const piChatsFor = (
       computerName: os.hostname().trim().slice(0, 96) || "this computer",
       workspace: os.homedir(),
       siteAuth: () => session.runnerCell.get()?.getStellaSiteAuth() ?? null,
+      trialSite: () => session.runnerCell.get()?.getStellaTrialSite() ?? null,
       memoryEnabled: () => loadLocalPreferences(session.config.get().stellaDataDirPath).memoryEnabled,
       executionContext: async () => await session.runnerCell.get()?.loadExecutionContext(),
       stellaModel: () => {

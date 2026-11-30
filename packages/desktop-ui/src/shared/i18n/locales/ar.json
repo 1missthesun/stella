@@ -708,8 +708,8 @@
     "stoppedReply": "لم تستطع Stella بدء هذا الرد",
     "tryAgainHint": "يرجى المحاولة مرة أخرى.",
     "heldSend": {
-      "title": "رسالتك في الانتظار",
-      "description": "سجّل الدخول إلى Stella، أو اربط اشتراكك في ChatGPT أو Claude أو Gemini. ستُرسل فور قيامك بذلك.",
+      "title": "سجّل الدخول لتواصل مجانًا",
+      "description": "لا حاجة إلى اشتراك في أي ذكاء اصطناعي. ستُرسل رسالتك فور تسجيل دخولك.",
       "signIn": "تسجيل الدخول",
       "connect": "اختر الذكاء الاصطناعي"
     },
@@ -1933,7 +1933,10 @@
         "waiting": "أكمل تسجيل الدخول في متصفحك، ثم عد إلى هنا.",
         "settledNone": "لم يتم اختيار ذكاء اصطناعي بعد",
         "settledNoneDesc": "سجّل الدخول أو اربط اشتراكًا في أي وقت لتبدأ المحادثة.",
-        "fineOwnPlan": "يستخدم ChatGPT وClaude Code اشتراكك الخاص لدى OpenAI أو Anthropic. يمكنك تغيير ذلك في أي وقت من الإعدادات."
+        "fineOwnPlan": "يستخدم ChatGPT وClaude Code اشتراكك الخاص لدى OpenAI أو Anthropic. يمكنك تغيير ذلك في أي وقت من الإعدادات.",
+        "trialSignIn": "سجّل الدخول لتواصل مجانًا",
+        "settledTrial": "Stella جاهزة",
+        "settledTrialDesc": "سجّل الدخول في أي وقت لتواصل مجانًا."
       },
       "skipSetup": "Skip setup"
     },

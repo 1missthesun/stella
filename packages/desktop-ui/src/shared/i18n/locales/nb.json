@@ -684,8 +684,8 @@
     "stoppedReply": "Stella klarte ikke å starte dette svaret",
     "tryAgainHint": "Prøv igjen.",
     "heldSend": {
-      "title": "Meldingen din venter",
-      "description": "Logg på Stella, eller koble til ChatGPT-, Claude- eller Gemini-abonnementet ditt. Den sendes så snart du gjør det.",
+      "title": "Logg inn for å fortsette gratis",
+      "description": "Du trenger ikke et KI-abonnement. Meldingen sendes så snart du er logget inn.",
       "signIn": "Logg inn",
       "connect": "Velg AI"
     },
@@ -1893,7 +1893,10 @@
         "waiting": "Fullfør påloggingen i nettleseren, og kom så tilbake hit.",
         "settledNone": "Ingen AI valgt ennå",
         "settledNoneDesc": "Logg inn eller koble til et abonnement når som helst for å begynne å chatte.",
-        "fineOwnPlan": "ChatGPT og Claude Code bruker ditt eget abonnement hos OpenAI eller Anthropic. Endre dette når som helst i Innstillinger."
+        "fineOwnPlan": "ChatGPT og Claude Code bruker ditt eget abonnement hos OpenAI eller Anthropic. Endre dette når som helst i Innstillinger.",
+        "trialSignIn": "Logg inn for å fortsette gratis",
+        "settledTrial": "Stella er klar",
+        "settledTrialDesc": "Logg inn når som helst for å fortsette gratis."
       },
       "skipSetup": "Skip setup"
     },

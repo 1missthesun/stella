@@ -690,8 +690,8 @@
     "stoppedReply": "Stella nu a putut începe acest răspuns",
     "tryAgainHint": "Încearcă din nou.",
     "heldSend": {
-      "title": "Mesajul tău așteaptă",
-      "description": "Conectează-te la Stella sau conectează abonamentul ChatGPT, Claude sau Gemini. Se trimite imediat ce faci asta.",
+      "title": "Conectează-te ca să continui gratuit",
+      "description": "Nu ai nevoie de niciun abonament AI. Mesajul tău pleacă imediat ce te conectezi.",
       "signIn": "Conectează-te",
       "connect": "Alege AI-ul"
     },
@@ -1903,7 +1903,10 @@
         "waiting": "Termină autentificarea în browser, apoi revino aici.",
         "settledNone": "Niciun AI ales încă",
         "settledNoneDesc": "Conectează-te sau adaugă un abonament oricând ca să începi să conversezi.",
-        "fineOwnPlan": "ChatGPT și Claude Code folosesc propriul tău abonament la OpenAI sau Anthropic. Poți schimba asta oricând din Setări."
+        "fineOwnPlan": "ChatGPT și Claude Code folosesc propriul tău abonament la OpenAI sau Anthropic. Poți schimba asta oricând din Setări.",
+        "trialSignIn": "Conectează-te ca să continui gratuit",
+        "settledTrial": "Stella este gata",
+        "settledTrialDesc": "Conectează-te oricând ca să continui gratuit."
       },
       "skipSetup": "Skip setup"
     },

@@ -192,6 +192,12 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
     session.hasConnectedAccount,
   ]);
   const serverModels = selfHosted && managedModels;
+  // Signed out, Stella's model still answers a first few messages; signing in keeps it going.
+  const trialAvailable = managedModels && !selfHosted && !connected.stella;
+  const optionTitle = (id: OptionId): string =>
+    id === "stella" && trialAvailable
+      ? t("onboarding.chat.signin.trialSignIn")
+      : t(`onboarding.chat.signin.options.${id}.title`);
   const anyConnected =
     serverModels ||
     connected.stella ||
@@ -374,18 +380,22 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
           ? t("selfHost.onboarding.settled", { name: serverName })
           : anyConnected
             ? t("onboarding.chat.signin.settledStella")
-            : t("onboarding.chat.signin.settledNone");
+            : trialAvailable
+              ? t("onboarding.chat.signin.settledTrial")
+              : t("onboarding.chat.signin.settledNone");
     return (
       <div className="obc-card" data-settled>
         <span className="obc-card__settled-icon">
-          {anyConnected ? <Check size={15} /> : <KeyRound size={15} />}
+          {anyConnected || trialAvailable ? <Check size={15} /> : <KeyRound size={15} />}
         </span>
         <span className="obc-card__settled-text">
           <span className="obc-card__settled-title">{label}</span>
           <span className="obc-card__settled-desc">
             {anyConnected || selfHosted
               ? t("onboarding.chat.signin.settledDesc")
-              : t("onboarding.chat.signin.settledNoneDesc")}
+              : trialAvailable
+                ? t("onboarding.chat.signin.settledTrialDesc")
+                : t("onboarding.chat.signin.settledNoneDesc")}
           </span>
         </span>
       </div>
@@ -440,7 +450,7 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
               data-pending={isPending || undefined}
               disabled={!active || (busyOption !== null && !isPending)}
               aria-pressed={isInUse}
-              aria-label={`${t(`onboarding.chat.signin.options.${option.id}.title`)}, ${
+              aria-label={`${optionTitle(option.id)}, ${
                 isPending
                   ? t("common.loading")
                   : isConnected
@@ -463,7 +473,7 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
               </span>
               <span className="obc-signin__text">
                 <span className="obc-signin__title">
-                  {t(`onboarding.chat.signin.options.${option.id}.title`)}
+                  {optionTitle(option.id)}
                 </span>
                 <span className="obc-signin__desc">{detail}</span>
               </span>

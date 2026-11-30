@@ -269,6 +269,8 @@ export type DesktopChatsOptions = {
   computerName?: string;
   workspace: string;
   siteAuth(): { baseUrl: string; authToken: string } | null;
+  /** Signed out with no AI of their own: the backend whose trial lets them chat on Stella's model. */
+  trialSite?(): { baseUrl: string } | null;
   refreshAuthToken?(): Promise<string | null | undefined>;
   getDeviceSigner(): Promise<DeviceSigner> | DeviceSigner;
   memoryEnabled?(): boolean;
@@ -1049,7 +1051,7 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   const ensureGateway = () =>
     (gateway ??= (async () => {
-      const site = options.siteAuth();
+      const site = options.siteAuth() ?? options.trialSite?.() ?? null;
       if (!site) {
         throw new Error(
           "Stella models need a Stella account. Sign in to use them, or choose Claude Code, ChatGPT, an API key or a local model.",
@@ -1071,6 +1073,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           ? { refreshAuthToken: async () => (await options.refreshAuthToken?.()) ?? undefined }
           : {}),
         getDeviceSigner: options.getDeviceSigner,
+        trialBackendUrl: () => (options.siteAuth() ? null : (options.trialSite?.()?.baseUrl ?? null)),
       });
       return { access, gatewayOrigin };
     })().catch((error: unknown) => {
@@ -1410,6 +1413,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       try {
         return await ensureProvider(alias);
       } catch (error) {
+        // A finished trial: the resumed turn fails with the sign-in prompt instead of retrying.
+        if (!options.siteAuth() && /sign_in_required/.test(String(error))) return;
         if (attempt === 0 && options.siteAuth()) options.report(error);
         await new Promise((resolve) => setTimeout(resolve, PROVIDER_RETRY_MS));
       }

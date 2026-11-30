@@ -481,6 +481,7 @@ export class Sandbox extends DurableObject<Env> {
         : null;
     const snapshot = stored?.image === image ? stored : undefined;
     const startedAt = Date.now();
+    let bootMs = 0;
     let restored = false;
     if (snapshot) {
       try {
@@ -500,6 +501,7 @@ export class Sandbox extends DurableObject<Env> {
       }
     }
     if (!restored) await this.#boot(boot, { image });
+    bootMs = Date.now() - startedAt;
     this.ctx.storage.kv.delete(DEPENDENCY_BASELINE_KEY);
     const installing = this.#installCode(boot).then(
       (code) => ({ code }),
@@ -519,6 +521,7 @@ export class Sandbox extends DurableObject<Env> {
     } else if (boot.workload === "world" && boot.world) {
       await this.#restoreDependencies(boot.world, boot.size);
     }
+    const preparedMs = Date.now() - startedAt;
     const installed = await installing;
     if ("error" in installed) {
       await this.#container.destroy().catch(() => undefined);
@@ -558,6 +561,8 @@ export class Sandbox extends DurableObject<Env> {
           ? {
               snapshotFrom:
                 snapshot!.sandbox === this.ctx.id.toString() ? "self" : "owner",
+              snapshotBytes: snapshot!.size,
+              snapshotAgeMs: startedAt - snapshot!.takenAt,
             }
           : {}),
         ...(stored && !snapshot ? { snapshotSkipped: "image_changed" } : {}),
@@ -569,6 +574,8 @@ export class Sandbox extends DurableObject<Env> {
               codeInstallMs: code.installMs,
             }
           : {}),
+        bootMs,
+        preparedMs,
         readyMs: Date.now() - startedAt,
       }),
     );

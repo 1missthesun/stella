@@ -9,6 +9,7 @@ import {
   type WorkspaceFileIdentity,
 } from "@stella/runtime/kernel/tools/workspace-file-boundary.js";
 import { isEvidenceThumbnailDrivePath } from "@stella/contracts/chat-evidence-thumbnails";
+import { markTurnStep } from "./turn-timing.js";
 
 type DriveSyncEntry = {
   path: string;
@@ -653,6 +654,7 @@ export const materializeDriveFiles = async (options: {
   ) {
     throw new Error("Drive sync returned an invalid manifest.");
   }
+  markTurnStep("driveSyncAnswered");
   let resyncAbsent: Set<string> | null = null;
   let resyncComplete = false;
   if (manifest.deletedComplete === false) {
@@ -676,6 +678,7 @@ export const materializeDriveFiles = async (options: {
       resyncComplete = tree.complete;
     }
   }
+  markTurnStep("drivePresenceChecked");
   const visible = (entry: { path?: unknown } | null | undefined) =>
     !(entry && typeof entry.path === "string" && isEvidenceThumbnailDrivePath(entry.path));
   manifest.files = manifest.files.filter(visible);
@@ -941,6 +944,7 @@ export const materializeDriveFiles = async (options: {
       worker,
     ),
   );
+  markTurnStep("driveDownloaded");
 
   let downloaded = 0;
   let reused = 0;

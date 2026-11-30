@@ -467,6 +467,7 @@ export const runAgentTurn = (
           }),
         catch: asError,
       });
+      markTurnStep("secureValuesReady");
       const cloudBrowser = createBrokerCloudBrowser({
         post: postJson,
         turnId: input.turnId,

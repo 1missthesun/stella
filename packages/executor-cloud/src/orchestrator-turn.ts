@@ -47,6 +47,7 @@ import {
   type ClaudeStreamJsonEvent,
 } from "./native-agent-turn.js";
 import { openAgentInbox, type AgentInbox } from "./agent-inbox.js";
+import { openClaudeKeeper } from "./claude-keeper-client.js";
 import { createNativeTurnCancellation } from "./turn-cancellation.js";
 import type { TurnCredentialBrokerClient } from "./turn-credential-broker.js";
 
@@ -738,6 +739,13 @@ export const runOrchestratorTurn = async (args: {
     }
   }
 
+  // The chat's Claude Code waits parked in this warm container between turns,
+  // as an agent thread's does, and the next turn continues in it when its
+  // spawn, sealed state, files and login are all unchanged.
+  const keeperClient = inbox
+    ? await openClaudeKeeper(input.threadId)
+    : undefined;
+
   let finalText = "";
   let error: string | undefined;
   let usage: Usage = EMPTY_USAGE;
@@ -790,6 +798,14 @@ export const runOrchestratorTurn = async (args: {
         claudeToolHost: mcpHost,
         cancellation: turnCancellation,
         ...(inbox ? { inbox } : {}),
+        ...(keeperClient
+          ? {
+              keeper: {
+                client: keeperClient,
+                toolCatalogHash: mcpHost.toolCatalogHash,
+              },
+            }
+          : {}),
         ...(spec.quiet ? { quiet: true } : {}),
         onStreamEvent: (event) => {
           correlator.observeStreamEvent(event);
@@ -845,6 +861,7 @@ export const runOrchestratorTurn = async (args: {
       payloadJson: JSON.stringify(message),
     }));
   } finally {
+    keeperClient?.close();
     await inbox?.close().catch(() => []);
     await mcpHost.close().catch((closeError) => {
       console.error(

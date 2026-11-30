@@ -675,9 +675,6 @@ fn ui_zoom(window: u32) -> f32 {
 #[cfg(target_os = "linux")]
 fn wayland_of(window: u32) -> Result<(*mut std::ffi::c_void, *mut std::ffi::c_void), String> {
     use rune::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-    if engine::read(|e| e.tree.get(window).is_some_and(|n| crate::windows::surfaceless(&n.props))) {
-        return Err("the webview's window has no surface for it".to_string());
-    }
     let h = handle_of(window).ok_or("the webview's window isn't open")?;
     let surface = h.with_raw_handle(|raw| match raw.as_raw() {
         RawWindowHandle::Wayland(w) => Some(w.surface.as_ptr()),
@@ -700,11 +697,11 @@ fn any_wayland() -> Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)> {
     windows.into_iter().find_map(|w| wayland_of(w).ok())
 }
 
-/// Whether the window's views run without its surface (a hidden window, a Linux background
-/// one): until it has one, or for good where it is never on screen (`windows::surfaceless`).
+/// Whether the window never opens while its views run (a hidden window, a Linux background
+/// one): its views run without a surface until it has one.
 #[cfg(target_os = "linux")]
 fn detached(window: u32) -> bool {
-    engine::read(|e| e.tree.get(window).is_some_and(|n| crate::windows::surfaceless(&n.props)))
+    engine::read(|e| e.tree.get(window).is_some_and(|n| !crate::windows::opens(&n.props)))
 }
 
 /// Places the views that waited for GTK to have a display, in windows that never open.
@@ -754,7 +751,6 @@ fn ensure_gtk(display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void) ->
         return Err("GTK didn't open the engine's Wayland display".to_string());
     }
     atk_bridge::set(false);
-    crate::webview_wayland::hold_keyboard_focus();
     crate::webview_wayland::watch(display);
     rune::set_before_present(Some(Box::new(follow_drawn)));
     Ok(())

@@ -263,26 +263,17 @@ fn is_background(p: &Props) -> bool {
     p.kind.as_deref() == Some("background")
 }
 
-/// Whether the window opens. A Linux background window doesn't: Wayland has no window that stays
-/// out of the compositor's way, so its views run without one (`webview_wayland`). An unseen one
-/// does, never on screen.
+/// Whether the window is on screen. A Linux background window never is: Wayland has no window
+/// that stays out of the compositor's way, so its views run without one (`webview_wayland`).
 pub fn opens(p: &Props) -> bool {
-    p.visible.unwrap_or(true) && !(cfg!(target_os = "linux") && is_background(p) && !unseen(p))
+    p.visible.unwrap_or(true) && !(cfg!(target_os = "linux") && is_background(p))
 }
 
 /// An `isolated` background window draws an app nobody sees (the draft preview reads its frames).
 /// On macOS a window off every screen, or one AppKit reports occluded, gets no frames, so it sits
-/// on screen unseen (`MacWindowOptions::unseen`) wherever the system puts it. On Linux it draws
-/// offscreen (`LinuxWindowOptions::offscreen`): its surface never gets a buffer, so the
-/// compositor never maps it.
+/// on screen unseen (`MacWindowOptions::unseen`) wherever the system puts it.
 pub fn unseen(p: &Props) -> bool {
-    cfg!(any(target_os = "macos", target_os = "linux")) && is_background(p) && p.isolated
-}
-
-/// Whether the window's views run without its surface: it never opens, or (Linux) its surface
-/// is never on screen, where a view's subsurface would never be shown or paced either.
-pub fn surfaceless(p: &Props) -> bool {
-    !opens(p) || (cfg!(target_os = "linux") && unseen(p))
+    cfg!(target_os = "macos") && is_background(p) && p.isolated
 }
 
 /// Where the window goes: an unseen one ignores its position.
@@ -304,7 +295,7 @@ fn background_window(app: rune::App<Win>, unseen: bool) -> rune::App<Win> {
             .unseen(unseen),
     )
     .windows_window(rune::WindowsWindowOptions::default().no_activate(true).tool_window(true))
-    .linux_window(rune::LinuxWindowOptions::default().unmanaged(true).offscreen(unseen))
+    .linux_window(rune::LinuxWindowOptions::default().unmanaged(true))
     .exclude_from_capture(true)
     .accessible(false)
 }
@@ -1075,7 +1066,7 @@ fn sync_webviews(node: u32) {
     // A hidden window lays nothing out, yet its pages run as in Electron's `show: false` windows
     // (Turnstile solves there before the window ever shows): its views open at the window's size,
     // and its first shown frame places them.
-    let hidden = engine::read(|e| e.tree.get(node).filter(|n| surfaceless(&n.props)).map(|n| size_of(&n.props)));
+    let hidden = engine::read(|e| e.tree.get(node).filter(|n| !opens(&n.props)).map(|n| size_of(&n.props)));
     if let Some((w, h)) = hidden {
         for (id, _) in &views {
             crate::webview::place_hidden(*id, node, [0.0, 0.0, w, h]);

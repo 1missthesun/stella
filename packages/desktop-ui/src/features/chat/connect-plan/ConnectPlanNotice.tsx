@@ -67,7 +67,6 @@ export function ConnectPlanNotice({
                 <span className="connect-plan__tier-price">{tier.price}</span>
               </span>
               <span className="connect-plan__tier-tagline">{tier.tagline}</span>
-              <span className="connect-plan__tier-reach">{tier.reach}</span>
             </button>
           ))}
         </div>

@@ -48,7 +48,6 @@ export type PaidPlanOffer = {
   label: string;
   price: string;
   tagline: string;
-  reach: string;
   recommended: boolean;
   pending: boolean;
   disabled: boolean;
@@ -380,7 +379,6 @@ export function useConnectPlan({
       label: PLAN_CATALOG[id].label,
       price: t("billing.v3.plan.perMonth", { price: formatMonthlyPrice(id) }),
       tagline: t(`billing.v3.tagline.${id}`),
-      reach: t(`${K}.reach.${id}`),
       recommended: id === "pro",
       pending: pending === id,
       disabled: busy && pending !== id,

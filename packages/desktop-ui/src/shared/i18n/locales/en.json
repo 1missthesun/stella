@@ -724,12 +724,7 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…",
-      "reach": {
-        "plus": "~500 replies or ~300 min voice",
-        "pro": "~450 smarter replies or ~800 min voice",
-        "max": "~950 smarter replies or ~1,700 min voice"
-      }
+      "planSending": "Your {plan} plan is active. Sending your message…"
     }
   },
   "cloudBrowser": {

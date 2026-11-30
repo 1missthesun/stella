@@ -44,6 +44,13 @@
   font-weight: 600;
 }
 
+.send-failed-mark__dot--quiet {
+  width: 6px;
+  height: 6px;
+  background: var(--text-muted);
+  opacity: 0.6;
+}
+
 .send-failed-mark button {
   padding: 0;
   border: 0;

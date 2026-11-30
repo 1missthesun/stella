@@ -289,6 +289,37 @@ async function stream() {
   log("stream", JSON.stringify(results.stream));
 }
 
+const REPLY_PROMPTS = ["Reply with just the word: ready", "Reply with just the word: again", "Reply with just the word: done"];
+
+/** Short sends, timed from Enter to frames on screen: own message drawn, working indicator drawn, reply drawn. */
+async function reply() {
+  const out: Record<string, number | null>[] = [];
+  for (let i = 0; i < N; i++) {
+    const box = await waitFor((e) => e.role === "textbox" && /^composer-input/.test(e.key ?? ""));
+    await input([{ type: "tap", ...centre(box) }]);
+    await input([{ type: "paste", text: `${REPLY_PROMPTS[i % REPLY_PROMPTS.length]} (${i + 1})` }]);
+    await sleep(300);
+    await traceReset(["^chat-row:chat-timeline:working-indicator", "^md:assistant-", "^chat-row:(?!chat-timeline)"]);
+    markMetrics();
+    const t0 = Date.now();
+    await input([{ type: "key", name: "Enter" }]);
+    const end = t0 + 180_000;
+    let tr: Row[] = [];
+    while (Date.now() < end) {
+      await sleep(50);
+      tr = await traceRows();
+      if (tr.some((r) => r[0] === "mount" && r[1] === "^md:assistant-")) break;
+    }
+    const ms = newMetrics();
+    const mountAt = (name: string) => { const m = tr.find((r) => r[0] === "mount" && r[1] === name); return m ? r1((frameOfGen(ms, Number(m[4])) ?? m[2]) - t0) : null; };
+    out.push({ ownMessage: mountAt("^chat-row:(?!chat-timeline)"), working: mountAt("^chat-row:chat-timeline:working-indicator"), reply: mountAt("^md:assistant-") });
+    log(`reply ${i + 1}`, JSON.stringify(out.at(-1)));
+    await settle(1500, 20_000);
+    await sleep(2000);
+  }
+  results.reply = { median: summarize(out, ["ownMessage", "working", "reply"]), runs: out };
+}
+
 const FIXTURE_PAYLOADS = (dir: string) => ({
   image: { kind: "media", asset: { kind: "image", filePaths: [`${dir}/img.png`] }, createdAt: Date.now() },
   pdf: { kind: "pdf", filePath: `${dir}/doc.pdf`, title: "doc.pdf" },
@@ -462,7 +493,7 @@ try {
   if (ONLY.has("launch")) await launch();
   else start(!existsSync(path.join(RUN_DIR, "data")));
   if (!ONLY.has("launch")) { await settle(1000, 30_000); await sleep(3000); }
-  for (const [name, fn] of [["idle", idle], ["scroll", scroll], ["viewers", viewers], ["detach", detach], ["settings", settings], ["stream", stream]] as const) {
+  for (const [name, fn] of [["idle", idle], ["scroll", scroll], ["viewers", viewers], ["detach", detach], ["settings", settings], ["stream", stream], ["reply", reply]] as const) {
     if (!ONLY.has(name)) continue;
     try { await fn(); } catch (error) { results[name] = { error: String(error) }; log(`${name} failed`, error); }
   }

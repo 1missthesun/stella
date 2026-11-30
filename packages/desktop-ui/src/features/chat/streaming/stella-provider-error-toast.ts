@@ -301,8 +301,11 @@ export const resolveStellaProviderErrorToast = (
       }
     case 'rate-limit':
       return {
-        title: 'Model usage limit reached',
+        title: classification.detail
+          ? 'Too many requests at once'
+          : 'Model usage limit reached',
         description:
+          classification.detail ??
           'This model has reached a temporary usage limit. Choose another model or try again shortly.',
         variant: 'error',
         duration: 8000,

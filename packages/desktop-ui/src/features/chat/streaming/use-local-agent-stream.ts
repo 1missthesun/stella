@@ -5,7 +5,10 @@ import {
   isStellaLimitOrAuthReason,
   resolveStellaProviderErrorToast,
 } from "./stella-provider-error-toast";
-import { classifyStellaProviderError } from "./stella-provider-error-classifier";
+import {
+  classifyStellaProviderError,
+  turnErrorCause,
+} from "./stella-provider-error-classifier";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
 import { abortPiChat, submitPiChat } from "@/features/chat/pi/pi-chat-store";
 import {
@@ -157,6 +160,7 @@ export function useLocalAgentStream({
             kind: needsEngineToSend(reason)
               ? "no-engine"
               : classifyStellaProviderError(reason).kind,
+            cause: turnErrorCause(reason),
           });
         }
         if (needsEngineToSend(reason)) {

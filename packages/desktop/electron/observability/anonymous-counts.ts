@@ -16,6 +16,7 @@ import {
   isFoundViaChoice,
   isInstallSourcePlan,
   isSetupStep,
+  isTurnErrorCause,
   isTurnErrorKind,
   type AnonymousCountEngine,
   type AppEngine,
@@ -371,7 +372,7 @@ export class AnonymousCounts {
         if (!isTurnErrorKind(request.kind)) return false;
         const kind = request.kind;
         const engine = await this.engine();
-        return await this.enqueueWhen((state) => {
+        const counted = await this.enqueueWhen((state) => {
           const today = localDay();
           const count = state.turnErrorDay === today ? (state.turnErrorsThatDay ?? 0) : 0;
           if (count >= TURN_ERRORS_PER_DAY) return null;
@@ -379,6 +380,11 @@ export class AnonymousCounts {
           state.turnErrorsThatDay = count + 1;
           return { type: "turn_error", kind, engine };
         });
+        if (counted && isTurnErrorCause(request.cause)) {
+          const cause = request.cause;
+          await this.enqueueWhen(() => ({ type: "turn_error_cause", kind, cause, engine }));
+        }
+        return counted;
       }
       default:
         return false;

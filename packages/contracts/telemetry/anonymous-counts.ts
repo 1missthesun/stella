@@ -70,6 +70,16 @@ export const TURN_ERROR_KINDS = [
 ] as const;
 export type TurnErrorKind = (typeof TURN_ERROR_KINDS)[number];
 
+/**
+ * What a turn error's message says about where it came from, without any of
+ * its text: up to three lowercase tokens joined by ":", e.g.
+ * "mint:429:rate_limited" or "relay:402:budget_exhausted" or "none:none:none".
+ */
+const TURN_ERROR_CAUSE = /^[a-z0-9_]{1,24}(?::[a-z0-9_]{1,40}){0,2}$/;
+
+export const isTurnErrorCause = (value: unknown): value is string =>
+  typeof value === "string" && TURN_ERROR_CAUSE.test(value);
+
 export const ANONYMOUS_COUNT_PLATFORMS = ["darwin", "win32", "linux"] as const;
 export type AnonymousCountPlatform = (typeof ANONYMOUS_COUNT_PLATFORMS)[number];
 
@@ -139,6 +149,8 @@ export type AnonymousCountEvent =
   | { type: "setup_step"; step: SetupStep }
   | { type: "day1_message"; n: number; engine: AnonymousCountEngine }
   | { type: "turn_error"; kind: TurnErrorKind; engine: AnonymousCountEngine }
+  /** Sent with each counted `turn_error`: its kind and coarse cause. */
+  | { type: "turn_error_cause"; kind: TurnErrorKind; cause: string; engine: AnonymousCountEngine }
   /** The stella.sh guide the download came from (`niche/slug`), once per install. */
   | { type: "install_source"; guide: string }
   /** A Claude, ChatGPT or Gemini plan connected inside Stella, once per plan. */
@@ -148,6 +160,7 @@ export type AnonymousCountEvent =
 export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type"]> = new Set([
   "install_source",
   "plan_connected",
+  "turn_error_cause",
 ]);
 
 export type AnonymousCountRequest =
@@ -156,7 +169,7 @@ export type AnonymousCountRequest =
   | { type: "found_via"; answer: FoundViaChoice }
   | { type: "setup_step"; step: SetupStep }
   | { type: "message_sent" }
-  | { type: "turn_error"; kind: TurnErrorKind }
+  | { type: "turn_error"; kind: TurnErrorKind; cause?: string }
   | { type: "plan_connected"; plan: InstallSourcePlan };
 
 export type AnonymousCountItem = {
@@ -249,6 +262,13 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
         isTurnErrorKind(value.kind) &&
         isOneOf(value.engine, ANONYMOUS_COUNT_ENGINES)
       );
+    case "turn_error_cause":
+      return (
+        hasOnlyKeys(value, ["type", "kind", "cause", "engine"]) &&
+        isTurnErrorKind(value.kind) &&
+        isTurnErrorCause(value.cause) &&
+        isOneOf(value.engine, ANONYMOUS_COUNT_ENGINES)
+      );
     case "install_source":
       return hasOnlyKeys(value, ["type", "guide"]) && isInstallGuideId(value.guide);
     case "plan_connected":
@@ -307,6 +327,8 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
       return String(event.n);
     case "turn_error":
       return event.kind;
+    case "turn_error_cause":
+      return `${event.kind}/${event.cause}`;
     case "install_source":
       return event.guide;
     case "plan_connected":
@@ -320,7 +342,8 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
  * "electron", or with its reason, "electron:x11").
  */
 export const anonymousCountEngineDetail = (event: AnonymousCountEvent): string => {
-  if (event.type === "day1_message" || event.type === "turn_error") return event.engine;
+  if (event.type === "day1_message" || event.type === "turn_error" || event.type === "turn_error_cause")
+    return event.engine;
   if (event.type === "active_day" && event.appEngine)
     return event.appEngineReason ? `${event.appEngine}:${event.appEngineReason}` : event.appEngine;
   return "";

@@ -14,7 +14,10 @@ import {
   usageLimitCardId,
 } from "@/features/chat/usage-limit-card";
 import { presentSafeguardBlock } from "@/features/chat/safeguard-card";
-import { classifyStellaProviderError } from "@/features/chat/streaming/stella-provider-error-classifier";
+import {
+  classifyStellaProviderError,
+  turnErrorCause,
+} from "@/features/chat/streaming/stella-provider-error-classifier";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
 import { FOUND_VIA_NOTICE_ID, noteStellaReply } from "@/features/nudges/usage-nudges-store";
 import { isSafeguardBlock, type SafeguardAction } from "@stella/contracts/safeguard-block";
@@ -166,6 +169,7 @@ const presentEvents = (conversationId: string, events: readonly PiChatEvent[]) =
       recordAnonymousCount({
         type: "turn_error",
         kind: classifyStellaProviderError(message.errorMessage ?? null).kind,
+        cause: turnErrorCause(message.errorMessage ?? null),
       });
       if (!presentAllowanceConnectPlan(message.errorMessage ?? null, conversationId)) {
         presentStellaProviderError(message.errorMessage ?? null, { conversationId });

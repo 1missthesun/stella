@@ -96,6 +96,22 @@ const rateLimitMatchers = [
   'too many requests',
 ] as const
 
+// Stella's own gateway ceilings (per account, per network, per plan), as
+// opposed to a model provider's: the copy names Stella, not the model.
+const stellaRateLimitMatchers = [
+  'rate_limited',
+  'concurrency_limit',
+  'tier_paused',
+  'too many capability exchanges',
+  'too many refused capability exchanges',
+  'sending model requests too quickly',
+  'too many model requests',
+  'managed model access is paused',
+] as const
+
+const STELLA_RATE_LIMIT_DETAIL =
+  'Stella is getting more model requests from this account than it takes at once. Wait a minute and try again.'
+
 const authMatchers = [
   'unauthorized',
   'unauthenticated',
@@ -135,6 +151,11 @@ const serviceUnavailableMatchers = [
   'server_error',
   'server_is_overloaded',
   'service_unavailable_error',
+  // A session capability briefly short of one request's reservation; the
+  // runtime already retried with newer ones.
+  'budget_exhausted',
+  'spending budget is exhausted',
+  'spending budget is exhausted',
 ] as const
 
 const contextLimitMatchers = [
@@ -206,9 +227,11 @@ const includesAny = (
 ): boolean => matchers.some((matcher) => normalized.includes(matcher))
 
 const statusCodeFromError = (normalized: string): number | null => {
-  const match = normalized.match(
-    /\b(?:http(?: status)?|status(?: code)?|error(?: code)?|code)\s*[:=]?\s*([45]\d{2})\b/i,
-  )
+  // OpenAI-style SDKs report "<status> <message>", with no word before it.
+  const match =
+    normalized.match(
+      /\b(?:http(?: status)?|status(?: code)?|error(?: code)?|code)\s*[:=]?\s*([45]\d{2})\b/i,
+    ) ?? normalized.match(/^([45]\d{2})\s/)
   if (!match?.[1]) return null
   const status = Number(match[1])
   return Number.isFinite(status) ? status : null
@@ -350,6 +373,9 @@ export const classifyStellaProviderError = (
   if (includesAny(normalized, billingMatchers)) {
     return { kind: 'billing', message }
   }
+  if (includesAny(normalized, stellaRateLimitMatchers)) {
+    return { kind: 'rate-limit', message, detail: STELLA_RATE_LIMIT_DETAIL }
+  }
   if (includesAny(normalized, rateLimitMatchers) || statusCode === 429) {
     return { kind: 'rate-limit', message }
   }
@@ -420,3 +446,96 @@ const LIMIT_OR_AUTH_KINDS = new Set<StellaProviderErrorKind>([
 export const isStellaLimitOrAuthClassification = (
   classification: StellaProviderErrorClassification,
 ): boolean => LIMIT_OR_AUTH_KINDS.has(classification.kind)
+
+// Codes worth telling apart in counts, matched as plain text in an error
+// message. Only these tokens ever leave the device, never the message itself.
+const TURN_ERROR_CAUSE_CODES = [
+  'budget_exhausted',
+  'spending budget is exhausted',
+  'usage_limit',
+  'request_limit',
+  'rate_limited',
+  'concurrency_limit',
+  'tier_paused',
+  'sign_in_required',
+  'challenge_required',
+  'dpop_invalid',
+  'capability_expired',
+  'capability_invalid',
+  'generation_stale',
+  'model_forbidden',
+  'model_revision_mismatch',
+  'execution_mismatch',
+  'owner_suspended',
+  'upstream_timeout',
+  'upstream_error',
+  'body_too_large',
+  'insufficient_quota',
+  'rate_limit_exceeded',
+  'rate_limit_error',
+  'overloaded_error',
+  'context_length_exceeded',
+  'invalid_api_key',
+  'invalid_request_error',
+  'authentication_error',
+  'permission_error',
+  'not_found_error',
+  'model_not_found',
+  'server_error',
+  'api_error',
+  'econnreset',
+  'econnrefused',
+  'enotfound',
+  'etimedout',
+  'eai_again',
+  'enoent',
+  'eacces',
+  'socket hang up',
+  'fetch failed',
+  'premature close',
+  'unexpected eof',
+  'certificate',
+  'self signed',
+  'unexpected token',
+  'is not valid json',
+  'cannot read properties',
+  'is not a function',
+  'is not defined',
+  'aborted',
+  'terminated',
+  'timed out',
+  'no response body',
+  'empty response',
+  'did not produce activity',
+  'could not be verified',
+  'is not signed in',
+  'not configured',
+] as const
+
+const causeToken = (value: string): string =>
+  value.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'none'
+
+/**
+ * A coarse, text-free cause for a turn error's count: where the message came
+ * from, its HTTP status and the first known error code in it, e.g.
+ * "mint:429:rate_limited", "relay:402:budget_exhausted", "none:none:none".
+ */
+export const turnErrorCause = (reason: string | null | undefined): string => {
+  const normalized = (reason ?? '').trim().toLowerCase()
+  const source = normalized.includes('session capability exchange')
+    ? 'mint'
+    : normalized.includes('trial capability')
+      ? 'trial'
+      : normalized.includes('[claude-code/')
+        ? 'claude_code'
+        : isCodexTransportError(normalized)
+          ? 'codex'
+          : normalized.includes('stella model gateway') || normalized.includes('capability')
+            ? 'gateway'
+            : normalized
+              ? 'other'
+              : 'empty'
+  const status = statusCodeFromError(normalized)
+  const code = TURN_ERROR_CAUSE_CODES.find((candidate) => normalized.includes(candidate))
+  return `${source}:${status ?? 'none'}:${code ? causeToken(code) : 'none'}`
+}

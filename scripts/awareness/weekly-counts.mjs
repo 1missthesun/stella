@@ -174,6 +174,7 @@ const installCounts = async () => {
   const day1Messages = [];
   const turnErrors = [];
   const turnErrorEngines = [];
+  const turnErrorCauses = [];
   const appEngines = [];
   for (const [install, { events }] of byInstall) {
     const firstRun = firstOf(events, "first_run");
@@ -211,6 +212,10 @@ const installCounts = async () => {
       day1Messages.push(n === 0 ? "0" : n === 1 ? "1" : n <= 3 ? "2-3" : n <= 9 ? "4-9" : "10+");
     }
     for (const event of events) {
+      if (event.type === "turn_error_cause" && event.at >= windowStart) {
+        turnErrorCauses.push(`${event.engine || "(unknown)"} ${event.detail}`);
+        continue;
+      }
       if (event.type !== "turn_error" || event.at < windowStart) continue;
       turnErrors.push(event.detail);
       turnErrorEngines.push(event.engine || "(unknown)");
@@ -247,7 +252,13 @@ const installCounts = async () => {
     foundVia: tally(foundVia),
     setupFunnel: { lastStepReached: tally(lastSetupStep) },
     day1MessagesPerNewInstall: tally(day1Messages),
-    turnErrors: { total: turnErrors.length, byKind: tally(turnErrors), byEngine: tally(turnErrorEngines) },
+    turnErrors: {
+      total: turnErrors.length,
+      byKind: tally(turnErrors),
+      byEngine: tally(turnErrorEngines),
+      // "<engine> <kind>/<source>:<status>:<code>", from desktops since the cause event shipped.
+      byCause: tally(turnErrorCauses),
+    },
     // Analytics Engine samples bursts, so one row can stand for several events.
     sampled: rows.some((row) => Number(row.weight) > 1),
   };

@@ -193,3 +193,66 @@
   height: 28px;
   padding-block: 0;
 }
+
+.connect-plan-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: min(50rem, calc(100% - 96px));
+  margin: 0 auto 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-weaker);
+  animation: composer-notice-enter 200ms ease-out;
+}
+
+.connect-plan-pill__action,
+.connect-plan-pill__dismiss {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: default;
+}
+
+.connect-plan-pill__action {
+  color: var(--text-strong);
+  font-weight: var(--weight-medium, 500);
+  text-underline-offset: 2px;
+}
+
+.connect-plan-pill__action:hover {
+  text-decoration: underline;
+}
+
+.connect-plan-pill__dismiss {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  border-radius: 999px;
+  color: var(--text-weaker);
+  transition: color 160ms ease, background-color 160ms ease;
+}
+
+.connect-plan-pill__dismiss:hover {
+  color: var(--text-strong);
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
+}
+
+.connect-plan-pill__action:focus-visible,
+.connect-plan-pill__dismiss:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 600px) {
+  .connect-plan-pill {
+    width: calc(100% - 16px);
+  }
+}

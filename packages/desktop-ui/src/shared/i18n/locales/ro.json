@@ -692,8 +692,7 @@
     "heldSend": {
       "title": "Conectează-te ca să continui gratuit",
       "description": "Nu ai nevoie de niciun abonament AI. Mesajul tău pleacă imediat ce te conectezi.",
-      "signIn": "Conectează-te",
-      "connect": "Alege AI-ul"
+      "signIn": "Conectează-te"
     },
     "connectPlan": {
       "outTitle": "Ai folosit utilizarea gratuită",
@@ -718,7 +717,10 @@
       "connected": "Conectat. Totul e gata.",
       "plusSending": "Ai acum Stella Plus. Se trimite mesajul…",
       "plusReady": "Ai acum Stella Plus.",
-      "bubble": "Ai folosit utilizarea gratuită Stella. Conectează abonamentul ChatGPT, Claude sau Gemini ca să continui gratuit, sau ia Stella Plus."
+      "bubble": "Ai folosit utilizarea gratuită Stella. Conectează abonamentul ChatGPT, Claude sau Gemini ca să continui gratuit, sau ia Stella Plus.",
+      "pillLead": "Ai Claude, ChatGPT sau Gemini?",
+      "pillLeadChatGpt": "Ai ChatGPT?",
+      "pillAction": "Conectează-ți planul"
     }
   },
   "cloudBrowser": {
@@ -1862,7 +1864,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Bună, sunt Stella. Mai întâi, alege cum gândesc: abonamentul Claude sau ChatGPT pe care îl ai, propria cheie sau un cont Stella."
+        "signin": "Bună, sunt Stella. Poți începe să conversezi imediat."
       },
       "progress": "Progresul configurării",
       "replies": {
@@ -1870,43 +1872,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Oricare dintre acestea este de ajuns. Le poți adăuga pe celelalte mai târziu.",
+        "body": "Gratuit la început, fără abonament.",
         "claudeCliMissing": "Instalează mai întâi Claude Code, apoi încearcă din nou.",
         "connect": "Conectează",
         "error": "Nu s-a conectat. Încerci din nou?",
-        "hint": "Gratuit la început.",
         "inUse": "În uz",
         "options": {
           "apikey": {
-            "body": "Folosește-ți propria cheie de la Anthropic, OpenAI, Google și alții.",
             "title": "Cheie API"
           },
           "chatgpt": {
             "body": "Conectează-te cu ChatGPT ca să folosești abonamentul tău.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Conectează-te cu Google pentru a folosi Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Folosește abonamentul tău Claude Pro sau Max.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google sau e-mail. Conversațiile tale te urmează pe telefon.",
-            "title": "Cont Stella"
+            "body": "AI integrată, gratuită la început",
+            "title": "Stella"
           }
         },
         "settledDesc": "Schimbă oricând din Setări.",
         "settledEngine": "Folosești {name}",
-        "settledStella": "Conectat la Stella",
         "signIn": "Conectează-te",
-        "title": "Alege-ți IA",
+        "title": "Stella este gata",
         "use": "Folosește",
         "waiting": "Termină autentificarea în browser, apoi revino aici.",
-        "settledNone": "Niciun AI ales încă",
-        "settledNoneDesc": "Conectează-te sau adaugă un abonament oricând ca să începi să conversezi.",
-        "fineOwnPlan": "ChatGPT și Claude Code folosesc propriul tău abonament la OpenAI sau Anthropic. Poți schimba asta oricând din Setări.",
-        "trialSignIn": "Conectează-te ca să continui gratuit",
         "settledTrial": "Stella este gata",
-        "settledTrialDesc": "Conectează-te oricând ca să continui gratuit."
+        "settledTrialDesc": "Conectează-te oricând ca să continui gratuit.",
+        "useApiKey": "Folosește o cheie API"
       },
       "skipSetup": "Skip setup"
     },

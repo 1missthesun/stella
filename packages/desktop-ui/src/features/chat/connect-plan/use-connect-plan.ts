@@ -2,7 +2,6 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
 import { isEngineConnectionUsable } from "@stella/contracts/backend/engines";
 import { isPaidBillingPlan, PLAN_CATALOG } from "@stella/contracts/billing-plans";
-import { ANTIGRAVITY_MODEL_IDS, antigravityModelInUse } from "@stella/contracts/engine-model-catalog";
 import { DEFAULT_REASONING_EFFORT } from "@stella/contracts/reasoning-effort";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { showToast } from "@/ui/toast";
@@ -25,14 +24,10 @@ import { cloudEnginesApi, useCloudEngines } from "@/features/cloud/cloud-engines
 import { publishCloudExecutionSelection } from "@/features/cloud/cloud-execution-store";
 import { cloudSendRecovery } from "@/features/cloud/cloud-send-recovery";
 import { useEngineConnect } from "@/features/cloud/use-engine-connect";
-import {
-  buildEngineRoutingPatch,
-  buildEngineTransitionReasoningPatch,
-} from "@/global/settings/lib/engine-model-routing";
-import { ASSISTANT_AGENT_KEYS } from "@/global/settings/lib/provider-default-models";
 import { switchEngine } from "@/global/settings/lib/switch-engine";
 import { STELLA_SEND_MESSAGE_EVENT } from "@/shared/lib/stella-send-message";
 import { connectPlanChatGptOnly, openOtherModels } from "./connect-plan";
+import { geminiAssistantModel, routeAssistantToModel } from "./route-assistant";
 
 const K = "chat.connectPlan";
 
@@ -75,26 +70,6 @@ const lastOwnMessage = (messages: readonly MessageRecord[] | null): KeptMessage 
 const sendKept = (kept: KeptMessage): void => {
   if (kept.kind === "unsent") cloudSendRecovery()?.dismiss(kept.clientMsgId);
   window.dispatchEvent(new CustomEvent(STELLA_SEND_MESSAGE_EVENT, { detail: { text: kept.text } }));
-};
-
-const routeAssistantToModel = async (model: string): Promise<boolean> => {
-  const system = window.electronAPI?.system;
-  const preferences = await system?.getLocalModelPreferences?.();
-  if (!system?.setLocalModelPreferences || !preferences) return false;
-  const enginePatch =
-    preferences.agentRuntimeEngine === "default"
-      ? {}
-      : {
-          ...buildEngineRoutingPatch(preferences, "default"),
-          ...buildEngineTransitionReasoningPatch(preferences, "default"),
-        };
-  const modelOverrides = {
-    ...(enginePatch.modelOverrides ?? preferences.modelOverrides ?? {}),
-  };
-  for (const key of ASSISTANT_AGENT_KEYS) modelOverrides[key] = model;
-  await system.setLocalModelPreferences({ ...enginePatch, modelOverrides });
-  window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
-  return true;
 };
 
 const errorText = (error: unknown, fallback: string) =>
@@ -195,7 +170,7 @@ export function useConnectPlan({
     (row) => row.provider === "chatgpt" && isEngineConnectionUsable(row),
   );
 
-  const geminiModel = `antigravity/${antigravityModelInUse(ANTIGRAVITY_MODEL_IDS[0]!, antigravity.status?.models)}`;
+  const geminiModel = geminiAssistantModel(antigravity.status);
   const geminiRunning = antigravity.signIn.state === "running";
   const claudeBusy = claudeLogin.open || claudeInstall.installing;
   const busy =

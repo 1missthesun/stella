@@ -686,8 +686,7 @@
     "heldSend": {
       "title": "Kirjaudu sisään ja jatka ilmaiseksi",
       "description": "Et tarvitse tekoälytilausta. Viestisi lähtee heti, kun olet kirjautunut.",
-      "signIn": "Kirjaudu",
-      "connect": "Valitse tekoäly"
+      "signIn": "Kirjaudu"
     },
     "connectPlan": {
       "outTitle": "Ilmainen käyttösi on käytetty",
@@ -712,7 +711,10 @@
       "connected": "Yhdistetty. Kaikki valmista.",
       "plusSending": "Sinulla on nyt Stella Plus. Lähetetään viestiäsi…",
       "plusReady": "Sinulla on nyt Stella Plus.",
-      "bubble": "Ilmainen Stella-käyttösi on käytetty. Yhdistä ChatGPT-, Claude- tai Gemini-tilauksesi jatkaaksesi ilmaiseksi, tai hanki Stella Plus."
+      "bubble": "Ilmainen Stella-käyttösi on käytetty. Yhdistä ChatGPT-, Claude- tai Gemini-tilauksesi jatkaaksesi ilmaiseksi, tai hanki Stella Plus.",
+      "pillLead": "Onko sinulla Claude, ChatGPT tai Gemini?",
+      "pillLeadChatGpt": "Onko sinulla ChatGPT?",
+      "pillAction": "Yhdistä tilauksesi"
     }
   },
   "cloudBrowser": {
@@ -1852,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Hei, olen Stella. Valitse ensin, miten ajattelen: Claude- tai ChatGPT-tilauksesi, oma avaimesi tai Stella-tili."
+        "signin": "Hei, olen Stella. Voit aloittaa keskustelun heti."
       },
       "progress": "Käyttöönoton eteneminen",
       "replies": {
@@ -1860,43 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Yksi näistä riittää. Voit lisätä muut myöhemmin.",
+        "body": "Ilmainen aloittaa, ei tilausta.",
         "claudeCliMissing": "Asenna ensin Claude Code ja yritä sitten uudelleen.",
         "connect": "Yhdistä",
         "error": "Yhdistäminen ei onnistunut. Yritetäänkö uudelleen?",
-        "hint": "Aloittaminen on ilmaista.",
         "inUse": "Käytössä",
         "options": {
           "apikey": {
-            "body": "Käytä omaa avaintasi Anthropicilta, OpenAI:lta, Googlelta tai muilta.",
             "title": "API-avain"
           },
           "chatgpt": {
             "body": "Kirjaudu ChatGPT:llä, niin voit käyttää tilaustasi.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Kirjaudu Googlella käyttääksesi Geminiä.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Käytä Claude Pro- tai Max-tilaustasi.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google tai sähköposti. Keskustelusi seuraavat sinua puhelimeen.",
-            "title": "Stella-tili"
+            "body": "Sisäänrakennettu tekoäly, ilmainen aloittaa",
+            "title": "Stella"
           }
         },
         "settledDesc": "Voit muuttaa tämän milloin tahansa asetuksissa.",
         "settledEngine": "Käytössä {name}",
-        "settledStella": "Kirjauduttu Stellaan",
         "signIn": "Kirjaudu",
-        "title": "Valitse tekoälysi",
+        "title": "Stella on valmis",
         "use": "Käytä",
         "waiting": "Viimeistele kirjautuminen selaimessasi ja palaa sitten tänne.",
-        "settledNone": "Tekoälyä ei ole vielä valittu",
-        "settledNoneDesc": "Kirjaudu tai yhdistä tilaus milloin tahansa aloittaaksesi.",
-        "fineOwnPlan": "ChatGPT ja Claude Code käyttävät omaa OpenAI- tai Anthropic-tilaustasi. Voit muuttaa tämän milloin tahansa asetuksista.",
-        "trialSignIn": "Kirjaudu sisään ja jatka ilmaiseksi",
         "settledTrial": "Stella on valmis",
-        "settledTrialDesc": "Kirjaudu sisään milloin vain ja jatka ilmaiseksi."
+        "settledTrialDesc": "Kirjaudu sisään milloin vain ja jatka ilmaiseksi.",
+        "useApiKey": "Käytä API-avainta"
       },
       "skipSetup": "Skip setup"
     },

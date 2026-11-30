@@ -83,7 +83,7 @@ export const presentHeldSendNotice = (conversationId: string | null): void => {
     description: translateNow("chat.heldSend.description"),
     action: { label: translateNow("chat.heldSend.signIn"), onClick: openSignIn },
     secondaryAction: {
-      label: translateNow("chat.heldSend.connect"),
+      label: translateNow("chat.connectPlan.pillAction"),
       onClick: () => openEnginePicker(conversationId),
     },
   });

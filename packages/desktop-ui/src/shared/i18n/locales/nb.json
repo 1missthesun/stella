@@ -686,8 +686,7 @@
     "heldSend": {
       "title": "Logg inn for å fortsette gratis",
       "description": "Du trenger ikke et KI-abonnement. Meldingen sendes så snart du er logget inn.",
-      "signIn": "Logg inn",
-      "connect": "Velg AI"
+      "signIn": "Logg inn"
     },
     "connectPlan": {
       "outTitle": "Du har brukt opp gratisbruken din",
@@ -712,7 +711,10 @@
       "connected": "Koblet til. Alt er klart.",
       "plusSending": "Du har Stella Plus nå. Sender meldingen din…",
       "plusReady": "Du har Stella Plus nå.",
-      "bubble": "Du har brukt opp gratisbruken din av Stella. Koble til ChatGPT-, Claude- eller Gemini-abonnementet ditt for å fortsette gratis, eller få Stella Plus."
+      "bubble": "Du har brukt opp gratisbruken din av Stella. Koble til ChatGPT-, Claude- eller Gemini-abonnementet ditt for å fortsette gratis, eller få Stella Plus.",
+      "pillLead": "Har du Claude, ChatGPT eller Gemini?",
+      "pillLeadChatGpt": "Har du ChatGPT?",
+      "pillAction": "Koble til abonnementet ditt"
     }
   },
   "cloudBrowser": {
@@ -1852,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Hei, jeg er Stella. Velg først hvordan jeg tenker: Claude- eller ChatGPT-abonnementet du har, din egen nøkkel eller en Stella-konto."
+        "signin": "Hei, jeg er Stella. Du kan begynne å chatte med en gang."
       },
       "progress": "Oppsettsfremdrift",
       "replies": {
@@ -1860,43 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Én av disse er nok. Du kan legge til de andre senere.",
+        "body": "Gratis å starte, ingen abonnement nødvendig.",
         "claudeCliMissing": "Installer Claude Code først, og prøv igjen.",
         "connect": "Koble til",
         "error": "Det ble ikke koblet til. Prøve igjen?",
-        "hint": "Gratis å starte.",
         "inUse": "I bruk",
         "options": {
           "apikey": {
-            "body": "Bruk din egen nøkkel fra Anthropic, OpenAI, Google og andre.",
             "title": "API-nøkkel"
           },
           "chatgpt": {
             "body": "Logg inn med ChatGPT for å bruke abonnementet ditt.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Logg på med Google for å bruke Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Bruk Claude Pro- eller Max-abonnementet ditt.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google eller e-post. Samtalene dine følger deg til telefonen.",
-            "title": "Stella-konto"
+            "body": "Innebygd AI, gratis å starte",
+            "title": "Stella"
           }
         },
         "settledDesc": "Endre det når som helst i Innstillinger.",
         "settledEngine": "Bruker {name}",
-        "settledStella": "Logget på Stella",
         "signIn": "Logg på",
-        "title": "Velg din AI",
+        "title": "Stella er klar",
         "use": "Bruk",
         "waiting": "Fullfør påloggingen i nettleseren, og kom så tilbake hit.",
-        "settledNone": "Ingen AI valgt ennå",
-        "settledNoneDesc": "Logg inn eller koble til et abonnement når som helst for å begynne å chatte.",
-        "fineOwnPlan": "ChatGPT og Claude Code bruker ditt eget abonnement hos OpenAI eller Anthropic. Endre dette når som helst i Innstillinger.",
-        "trialSignIn": "Logg inn for å fortsette gratis",
         "settledTrial": "Stella er klar",
-        "settledTrialDesc": "Logg inn når som helst for å fortsette gratis."
+        "settledTrialDesc": "Logg inn når som helst for å fortsette gratis.",
+        "useApiKey": "Bruk en API-nøkkel"
       },
       "skipSetup": "Skip setup"
     },

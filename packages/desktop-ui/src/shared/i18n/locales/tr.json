@@ -686,8 +686,7 @@
     "heldSend": {
       "title": "Ücretsiz devam etmek için giriş yap",
       "description": "Yapay zekâ aboneliği gerekmez. Giriş yaptığın anda mesajın gönderilir.",
-      "signIn": "Giriş yap",
-      "connect": "Yapay zekânı seç"
+      "signIn": "Giriş yap"
     },
     "connectPlan": {
       "outTitle": "Ücretsiz kullanımını bitirdin",
@@ -712,7 +711,10 @@
       "connected": "Bağlandı. Her şey hazır.",
       "plusSending": "Artık Stella Plus'tasın. Mesajın gönderiliyor…",
       "plusReady": "Artık Stella Plus'tasın.",
-      "bubble": "Stella'daki ücretsiz kullanımını bitirdin. Ücretsiz devam etmek için ChatGPT, Claude veya Gemini planını bağla ya da Stella Plus al."
+      "bubble": "Stella'daki ücretsiz kullanımını bitirdin. Ücretsiz devam etmek için ChatGPT, Claude veya Gemini planını bağla ya da Stella Plus al.",
+      "pillLead": "Claude, ChatGPT veya Gemini'n mi var?",
+      "pillLeadChatGpt": "ChatGPT'n mi var?",
+      "pillAction": "Planını bağla"
     }
   },
   "cloudBrowser": {
@@ -1852,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Merhaba, ben Stella. Önce nasıl düşüneceğimi seç: mevcut Claude veya ChatGPT planın, kendi anahtarın ya da bir Stella hesabı."
+        "signin": "Merhaba, ben Stella. Hemen sohbete başlayabilirsin."
       },
       "progress": "Kurulum ilerlemesi",
       "replies": {
@@ -1860,43 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Bunlardan biri yeterli. Diğerlerini sonra ekleyebilirsin.",
+        "body": "Başlamak ücretsiz, abonelik gerekmez.",
         "claudeCliMissing": "Önce Claude Code'u yükle, sonra tekrar dene.",
         "connect": "Bağlan",
         "error": "Bağlanamadı. Tekrar denensin mi?",
-        "hint": "Başlamak ücretsiz.",
         "inUse": "Kullanımda",
         "options": {
           "apikey": {
-            "body": "Anthropic, OpenAI, Google ve diğerlerinden kendi anahtarını kullan.",
             "title": "API anahtarı"
           },
           "chatgpt": {
             "body": "Planını kullanmak için ChatGPT ile oturum aç.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Gemini'yi kullanmak için Google ile giriş yap.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Claude Pro veya Max planını kullan.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google veya e-posta. Sohbetlerin telefonuna da gelir.",
-            "title": "Stella hesabı"
+            "body": "Yerleşik yapay zekâ, başlamak ücretsiz",
+            "title": "Stella"
           }
         },
         "settledDesc": "İstediğin zaman Ayarlar'dan değiştir.",
         "settledEngine": "{name} kullanılıyor",
-        "settledStella": "Stella'da oturum açıldı",
         "signIn": "Oturum aç",
-        "title": "Yapay zekânı seç",
+        "title": "Stella hazır",
         "use": "Kullan",
         "waiting": "Oturum açmayı tarayıcında tamamla, sonra buraya dön.",
-        "settledNone": "Henüz yapay zekâ seçilmedi",
-        "settledNoneDesc": "Sohbete başlamak için istediğin zaman giriş yap ya da bir plan bağla.",
-        "fineOwnPlan": "ChatGPT ve Claude Code, OpenAI veya Anthropic'teki kendi aboneliğini kullanır. Bunu istediğin zaman Ayarlar'dan değiştirebilirsin.",
-        "trialSignIn": "Ücretsiz devam etmek için giriş yap",
         "settledTrial": "Stella hazır",
-        "settledTrialDesc": "Ücretsiz devam etmek için istediğin zaman giriş yap."
+        "settledTrialDesc": "Ücretsiz devam etmek için istediğin zaman giriş yap.",
+        "useApiKey": "API anahtarı kullan"
       },
       "skipSetup": "Skip setup"
     },

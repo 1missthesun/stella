@@ -12,6 +12,7 @@ import {
 import { ClaudeSignInNotice } from "@/features/claude/ClaudeSignInNotice";
 import { useConnectPlanHeadsUp } from "@/features/chat/connect-plan/use-connect-plan-heads-up";
 import { useConnectPlan } from "@/features/chat/connect-plan/use-connect-plan";
+import { useConnectPlanPill } from "@/features/chat/connect-plan/use-connect-plan-pill";
 import { useClaudeLoginHeadsUp } from "@/features/claude/use-claude-login-heads-up";
 import { AntigravitySignInPrompt } from "@/features/antigravity/AntigravitySignInPrompt";
 import { ClaudeLoginPrompt } from "@/features/claude/ClaudeLoginPrompt";
@@ -157,7 +158,7 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
   useConnectPlanHeadsUp(conversationId ?? null);
   useClaudeLoginHeadsUp();
 
-  if (!notice) return null;
+  if (!notice) return compact ? null : <ConnectPlanPill conversationId={conversationId ?? null} />;
   if (notice.connectPlan) return <ConnectPlanNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
   if (notice.foundVia) return <FoundViaNotice key={notice.id} compact={compact} onClose={() => dismissComposerNotice(notice.id)} />;
   if (notice.claudeSignIn) return <ClaudeSignInNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
@@ -368,5 +369,31 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
         </row>
       ) : null}
     </NoticeFrame>
+  );
+}
+
+/** `.connect-plan-pill`: one quiet line over the composer while the chat runs on Stella's own AI. */
+function ConnectPlanPill({ conversationId }: { conversationId: string | null }) {
+  const tokens = useTokens();
+  const l = useNoticeLook();
+  const pill = useConnectPlanPill(conversationId);
+  const [narrow, setNarrow] = useState(false);
+  if (!pill) return null;
+  return (
+    <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} onSize={(r) => setNarrow(r.w < NARROW_W)}>
+      <row role="note" maxW={800} align="center" justify="center" wrap gap={6} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
+        <text size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker}>
+          {pill.lead}
+        </text>
+        <box role="button" focusable hoverGroup cursor="pointer" focusRing={{ width: 2, offset: 0, color: tokens.c.ring }} onPress={pill.open}>
+          <text size={12.5} lineHeight={17} weight={500} tracking={APP_TRACKING} color={tokens.c.textStrong} hoverColor={tokens.c.primary}>
+            {pill.action}
+          </text>
+        </box>
+        <box w={18} h={18} ml={2} center radius={radius.full} hoverFill={l.dismissHover} hoverGroup role="button" focusable cursor="pointer" label={pill.dismissLabel} onPress={pill.dismiss}>
+          <icon svg={Icons.stella.X.body} name={Icons.stella.X.name} view={Icons.stella.X.view} size={12} color={tokens.c.textWeaker} hoverColor={tokens.c.textStrong} />
+        </box>
+      </row>
+    </row>
   );
 }

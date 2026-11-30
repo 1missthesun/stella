@@ -680,8 +680,7 @@
     "heldSend": {
       "title": "Masuk untuk lanjut gratis",
       "description": "Tidak perlu langganan AI. Pesanmu terkirim begitu kamu masuk.",
-      "signIn": "Masuk",
-      "connect": "Pilih AI Anda"
+      "signIn": "Masuk"
     },
     "connectPlan": {
       "outTitle": "Penggunaan gratismu sudah habis",
@@ -706,7 +705,10 @@
       "connected": "Terhubung. Semua siap.",
       "plusSending": "Kamu sekarang di Stella Plus. Mengirim pesanmu…",
       "plusReady": "Kamu sekarang di Stella Plus.",
-      "bubble": "Penggunaan gratis Stella-mu sudah habis. Hubungkan paket ChatGPT, Claude, atau Gemini-mu untuk lanjut gratis, atau ambil Stella Plus."
+      "bubble": "Penggunaan gratis Stella-mu sudah habis. Hubungkan paket ChatGPT, Claude, atau Gemini-mu untuk lanjut gratis, atau ambil Stella Plus.",
+      "pillLead": "Punya Claude, ChatGPT, atau Gemini?",
+      "pillLeadChatGpt": "Punya ChatGPT?",
+      "pillAction": "Hubungkan paket Anda"
     }
   },
   "cloudBrowser": {
@@ -1842,7 +1844,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Halo, saya Stella. Pertama, pilih cara aku berpikir: paket Claude atau ChatGPT yang sudah kamu punya, kunci milikmu sendiri, atau akun Stella."
+        "signin": "Hai, saya Stella. Anda bisa langsung mulai mengobrol."
       },
       "progress": "Kemajuan penyiapan",
       "replies": {
@@ -1850,43 +1852,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Salah satunya sudah cukup. Anda bisa menambahkan yang lain nanti.",
+        "body": "Gratis untuk memulai, tanpa langganan.",
         "claudeCliMissing": "Pasang Claude Code terlebih dahulu, lalu coba lagi.",
         "connect": "Hubungkan",
         "error": "Tidak tersambung. Coba lagi?",
-        "hint": "Gratis untuk memulai.",
         "inUse": "Digunakan",
         "options": {
           "apikey": {
-            "body": "Gunakan kunci Anda sendiri dari Anthropic, OpenAI, Google, dan lainnya.",
             "title": "Kunci API"
           },
           "chatgpt": {
             "body": "Masuk dengan ChatGPT untuk menggunakan paket Anda.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Masuk dengan Google untuk menggunakan Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Gunakan paket Claude Pro atau Max Anda.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google atau email. Obrolan Anda ikut ke ponsel Anda.",
-            "title": "Akun Stella"
+            "body": "AI bawaan, gratis untuk memulai",
+            "title": "Stella"
           }
         },
         "settledDesc": "Ubah kapan saja di Pengaturan.",
         "settledEngine": "Menggunakan {name}",
-        "settledStella": "Sudah masuk ke Stella",
         "signIn": "Masuk",
-        "title": "Pilih AI kamu",
+        "title": "Stella siap",
         "use": "Gunakan",
         "waiting": "Selesaikan proses masuk di browser Anda, lalu kembali ke sini.",
-        "settledNone": "Belum ada AI yang dipilih",
-        "settledNoneDesc": "Masuk atau hubungkan paket kapan saja untuk mulai mengobrol.",
-        "fineOwnPlan": "ChatGPT dan Claude Code memakai langganan Anda sendiri di OpenAI atau Anthropic. Ubah kapan saja di Pengaturan.",
-        "trialSignIn": "Masuk untuk lanjut gratis",
         "settledTrial": "Stella siap",
-        "settledTrialDesc": "Masuk kapan saja untuk lanjut gratis."
+        "settledTrialDesc": "Masuk kapan saja untuk lanjut gratis.",
+        "useApiKey": "Gunakan kunci API"
       },
       "skipSetup": "Skip setup"
     },

@@ -686,8 +686,7 @@
     "heldSend": {
       "title": "Jelentkezz be, és folytasd ingyen",
       "description": "Nincs szükség MI-előfizetésre. Az üzeneted elmegy, amint bejelentkeztél.",
-      "signIn": "Bejelentkezés",
-      "connect": "Válaszd ki az AI-t"
+      "signIn": "Bejelentkezés"
     },
     "connectPlan": {
       "outTitle": "Elhasználtad az ingyenes keretet",
@@ -712,7 +711,10 @@
       "connected": "Összekapcsolva. Minden kész.",
       "plusSending": "Már Stella Plus-előfizető vagy. Üzenet küldése…",
       "plusReady": "Már Stella Plus-előfizető vagy.",
-      "bubble": "Elhasználtad az ingyenes Stella-keretet. Kapcsold össze a ChatGPT-, Claude- vagy Gemini-előfizetésedet, hogy ingyen folytasd, vagy válts Stella Plusra."
+      "bubble": "Elhasználtad az ingyenes Stella-keretet. Kapcsold össze a ChatGPT-, Claude- vagy Gemini-előfizetésedet, hogy ingyen folytasd, vagy válts Stella Plusra.",
+      "pillLead": "Van Claude, ChatGPT vagy Gemini előfizetésed?",
+      "pillLeadChatGpt": "Van ChatGPT-d?",
+      "pillAction": "Csatlakoztasd az előfizetésed"
     }
   },
   "cloudBrowser": {
@@ -1852,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Szia, én Stella vagyok. Először válaszd ki, hogyan gondolkodjak: a meglévő Claude- vagy ChatGPT-előfizetésed, a saját kulcsod vagy egy Stella-fiók."
+        "signin": "Szia, Stella vagyok. Azonnal kezdhetsz csevegni."
       },
       "progress": "Beállítás állapota",
       "replies": {
@@ -1860,43 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Bármelyik elég. A többit később is hozzáadhatod.",
+        "body": "Ingyenes kezdés, előfizetés nélkül.",
         "claudeCliMissing": "Előbb telepítsd a Claude Code-ot, majd próbáld újra.",
         "connect": "Csatlakozás",
         "error": "Nem sikerült csatlakozni. Próbáljuk újra?",
-        "hint": "Az indulás ingyenes.",
         "inUse": "Használatban",
         "options": {
           "apikey": {
-            "body": "Használd a saját Anthropic-, OpenAI-, Google- vagy más kulcsodat.",
             "title": "API-kulcs"
           },
           "chatgpt": {
             "body": "Jelentkezz be a ChatGPT-vel az előfizetésed használatához.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Jelentkezz be Google-lel a Gemini használatához.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Használd a Claude Pro vagy Max előfizetésedet.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google vagy e-mail. A beszélgetéseid követnek a telefonodra.",
-            "title": "Stella-fiók"
+            "body": "Beépített MI, ingyenes kezdés",
+            "title": "Stella"
           }
         },
         "settledDesc": "Bármikor módosíthatod a Beállításokban.",
         "settledEngine": "{name} használatban",
-        "settledStella": "Bejelentkezve a Stellába",
         "signIn": "Bejelentkezés",
-        "title": "Válaszd ki az MI-t",
+        "title": "Stella készen áll",
         "use": "Használat",
         "waiting": "Fejezd be a bejelentkezést a böngészőben, aztán gyere vissza ide.",
-        "settledNone": "Még nincs kiválasztva AI",
-        "settledNoneDesc": "Jelentkezz be vagy kapcsolj össze egy előfizetést bármikor, és kezdhetsz is.",
-        "fineOwnPlan": "A ChatGPT és a Claude Code a saját OpenAI- vagy Anthropic-előfizetésedet használja. Ezt bármikor módosíthatod a Beállításokban.",
-        "trialSignIn": "Jelentkezz be, és folytasd ingyen",
         "settledTrial": "A Stella készen áll",
-        "settledTrialDesc": "Jelentkezz be bármikor, és folytasd ingyen."
+        "settledTrialDesc": "Jelentkezz be bármikor, és folytasd ingyen.",
+        "useApiKey": "API-kulcs használata"
       },
       "skipSetup": "Skip setup"
     },

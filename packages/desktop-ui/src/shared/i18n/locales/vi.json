@@ -680,8 +680,7 @@
     "heldSend": {
       "title": "Đăng nhập để tiếp tục miễn phí",
       "description": "Không cần gói AI nào. Tin nhắn của bạn sẽ được gửi ngay khi bạn đăng nhập.",
-      "signIn": "Đăng nhập",
-      "connect": "Chọn AI của bạn"
+      "signIn": "Đăng nhập"
     },
     "connectPlan": {
       "outTitle": "Bạn đã dùng hết lượt miễn phí",
@@ -706,7 +705,10 @@
       "connected": "Đã kết nối. Mọi thứ đã sẵn sàng.",
       "plusSending": "Bạn đã có Stella Plus. Đang gửi tin nhắn…",
       "plusReady": "Bạn đã có Stella Plus.",
-      "bubble": "Bạn đã dùng hết lượt Stella miễn phí. Kết nối gói ChatGPT, Claude hoặc Gemini để tiếp tục miễn phí, hoặc dùng Stella Plus."
+      "bubble": "Bạn đã dùng hết lượt Stella miễn phí. Kết nối gói ChatGPT, Claude hoặc Gemini để tiếp tục miễn phí, hoặc dùng Stella Plus.",
+      "pillLead": "Bạn có Claude, ChatGPT hoặc Gemini?",
+      "pillLeadChatGpt": "Bạn có ChatGPT?",
+      "pillAction": "Kết nối gói của bạn"
     }
   },
   "cloudBrowser": {
@@ -1842,7 +1844,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Xin chào, tôi là Stella. Trước tiên, hãy chọn cách tôi suy nghĩ: gói Claude hoặc ChatGPT bạn đang có, khóa riêng của bạn hoặc tài khoản Stella."
+        "signin": "Xin chào, tôi là Stella. Bạn có thể bắt đầu trò chuyện ngay."
       },
       "progress": "Tiến trình thiết lập",
       "replies": {
@@ -1850,43 +1852,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Chỉ cần một trong số này là đủ. Bạn có thể thêm các cái khác sau.",
+        "body": "Miễn phí để bắt đầu, không cần đăng ký gói.",
         "claudeCliMissing": "Hãy cài Claude Code trước rồi thử lại.",
         "connect": "Kết nối",
         "error": "Chưa kết nối được. Thử lại nhé?",
-        "hint": "Bắt đầu miễn phí.",
         "inUse": "Đang dùng",
         "options": {
           "apikey": {
-            "body": "Dùng khóa của riêng bạn từ Anthropic, OpenAI, Google và các nhà cung cấp khác.",
             "title": "Khóa API"
           },
           "chatgpt": {
             "body": "Đăng nhập bằng ChatGPT để dùng gói của bạn.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Đăng nhập bằng Google để dùng Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Dùng gói Claude Pro hoặc Max của bạn.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google hoặc email. Các cuộc trò chuyện của bạn theo bạn sang điện thoại.",
-            "title": "Tài khoản Stella"
+            "body": "AI tích hợp, miễn phí để bắt đầu",
+            "title": "Stella"
           }
         },
         "settledDesc": "Đổi bất cứ lúc nào trong Cài đặt.",
         "settledEngine": "Đang dùng {name}",
-        "settledStella": "Đã đăng nhập vào Stella",
         "signIn": "Đăng nhập",
-        "title": "Chọn AI của bạn",
+        "title": "Stella đã sẵn sàng",
         "use": "Dùng",
         "waiting": "Hãy đăng nhập xong trong trình duyệt, rồi quay lại đây.",
-        "settledNone": "Chưa chọn AI nào",
-        "settledNoneDesc": "Đăng nhập hoặc kết nối một gói bất cứ lúc nào để bắt đầu trò chuyện.",
-        "fineOwnPlan": "ChatGPT và Claude Code dùng gói đăng ký của chính bạn với OpenAI hoặc Anthropic. Đổi bất cứ lúc nào trong Cài đặt.",
-        "trialSignIn": "Đăng nhập để tiếp tục miễn phí",
         "settledTrial": "Stella đã sẵn sàng",
-        "settledTrialDesc": "Đăng nhập bất cứ lúc nào để tiếp tục miễn phí."
+        "settledTrialDesc": "Đăng nhập bất cứ lúc nào để tiếp tục miễn phí.",
+        "useApiKey": "Dùng khóa API"
       },
       "skipSetup": "Skip setup"
     },

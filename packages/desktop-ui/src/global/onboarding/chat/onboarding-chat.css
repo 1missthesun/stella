@@ -660,3 +660,36 @@
     stroke-dashoffset: 0 !important;
   }
 }
+
+.obc-signin__lead {
+  margin: 10px 2px 2px;
+  font-size: var(--font-size-sm);
+  color: var(--text-weak);
+}
+
+.obc-actions__link {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--text-weaker);
+  cursor: default;
+  transition: color 160ms ease;
+}
+
+.obc-actions__link:hover:not(:disabled),
+.obc-actions__link[aria-expanded="true"] {
+  color: var(--text-strong);
+}
+
+.obc-actions__link:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  box-shadow: var(--focus-ring);
+}
+
+.obc-actions__link:disabled {
+  opacity: 0.6;
+}

@@ -692,8 +692,7 @@
     "heldSend": {
       "title": "התחברו כדי להמשיך בחינם",
       "description": "לא צריך מינוי ל-AI. ההודעה תישלח מיד כשתתחברו.",
-      "signIn": "התחברות",
-      "connect": "בחר AI"
+      "signIn": "התחברות"
     },
     "connectPlan": {
       "outTitle": "השתמשת בשימוש החינמי שלך",
@@ -718,7 +717,10 @@
       "connected": "מחובר. הכול מוכן.",
       "plusSending": "עברת ל-Stella Plus. ההודעה שלך נשלחת…",
       "plusReady": "עברת ל-Stella Plus.",
-      "bubble": "השתמשת בשימוש החינמי שלך ב-Stella. אפשר לחבר את מנוי ה-ChatGPT, Claude או Gemini שלך כדי להמשיך בחינם, או לעבור ל-Stella Plus."
+      "bubble": "השתמשת בשימוש החינמי שלך ב-Stella. אפשר לחבר את מנוי ה-ChatGPT, Claude או Gemini שלך כדי להמשיך בחינם, או לעבור ל-Stella Plus.",
+      "pillLead": "יש לך Claude,‏ ChatGPT או Gemini?",
+      "pillLeadChatGpt": "יש לך ChatGPT?",
+      "pillAction": "חבר את התוכנית שלך"
     }
   },
   "cloudBrowser": {
@@ -1862,7 +1864,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "היי, אני Stella. קודם כול, בחרו איך אני חושבת: מנוי Claude או ChatGPT שכבר יש לכם, מפתח משלכם או חשבון Stella."
+        "signin": "היי, אני Stella. אפשר להתחיל לשוחח מיד."
       },
       "progress": "התקדמות ההגדרה",
       "replies": {
@@ -1870,43 +1872,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "אחת מהאפשרויות מספיקה. אפשר להוסיף את האחרות אחר כך.",
+        "body": "חינם להתחלה, בלי מנוי.",
         "claudeCliMissing": "קודם צריך להתקין את Claude Code, ואז לנסות שוב.",
         "connect": "חבר",
         "error": "ההתחברות לא הצליחה. לנסות שוב?",
-        "hint": "ההתחלה בחינם.",
         "inUse": "בשימוש",
         "options": {
           "apikey": {
-            "body": "אפשר להשתמש במפתח שלך מ-Anthropic,‏ OpenAI,‏ Google ועוד.",
             "title": "מפתח API"
           },
           "chatgpt": {
             "body": "התחברו עם ChatGPT כדי להשתמש במינוי שלכם.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "התחברו עם Google כדי להשתמש ב-Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "השתמש במנוי Claude Pro או Max שלך.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google או אימייל. השיחות שלך מלוות אותך לטלפון.",
-            "title": "חשבון Stella"
+            "body": "AI מובנית, חינם להתחלה",
+            "title": "Stella"
           }
         },
         "settledDesc": "אפשר לשנות זאת בכל רגע בהגדרות.",
         "settledEngine": "משתמש ב-{name}",
-        "settledStella": "מחובר ל-Stella",
         "signIn": "התחבר",
-        "title": "בחרו את ה-AI שלכם",
+        "title": "Stella מוכנה",
         "use": "השתמש",
         "waiting": "סיים את ההתחברות בדפדפן, ואז חזור לכאן.",
-        "settledNone": "עדיין לא נבחר AI",
-        "settledNoneDesc": "התחבר או חבר מינוי בכל עת כדי להתחיל לשוחח.",
-        "fineOwnPlan": "ChatGPT ו-Claude Code משתמשים במינוי שלך אצל OpenAI או Anthropic. אפשר לשנות זאת בכל עת בהגדרות.",
-        "trialSignIn": "התחברו כדי להמשיך בחינם",
         "settledTrial": "Stella מוכנה",
-        "settledTrialDesc": "התחברו מתי שתרצו כדי להמשיך בחינם."
+        "settledTrialDesc": "התחברו מתי שתרצו כדי להמשיך בחינם.",
+        "useApiKey": "שימוש במפתח API"
       },
       "skipSetup": "Skip setup"
     },

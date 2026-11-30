@@ -680,8 +680,7 @@
     "heldSend": {
       "title": "サインインして無料で続ける",
       "description": "AI のサブスクリプションは不要です。サインインするとすぐにメッセージが送信されます。",
-      "signIn": "サインイン",
-      "connect": "AI を選択"
+      "signIn": "サインイン"
     },
     "connectPlan": {
       "outTitle": "無料枠を使い切りました",
@@ -706,7 +705,10 @@
       "connected": "接続しました。準備完了です。",
       "plusSending": "Stella Plus になりました。メッセージを送信しています…",
       "plusReady": "Stella Plus になりました。",
-      "bubble": "Stella の無料枠を使い切りました。ChatGPT、Claude、Gemini のプランを接続すると引き続き無料で使えます。または Stella Plus にアップグレードしてください。"
+      "bubble": "Stella の無料枠を使い切りました。ChatGPT、Claude、Gemini のプランを接続すると引き続き無料で使えます。または Stella Plus にアップグレードしてください。",
+      "pillLead": "Claude、ChatGPT、Gemini をお持ちですか？",
+      "pillLeadChatGpt": "ChatGPT をお持ちですか？",
+      "pillAction": "プランを接続"
     }
   },
   "cloudBrowser": {
@@ -1842,7 +1844,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "こんにちは、Stella です。まず、私の考え方を選んでください。お持ちの Claude や ChatGPT のプラン、ご自身のキー、または Stella アカウントを使えます。"
+        "signin": "こんにちは、Stella です。すぐにチャットを始められます。"
       },
       "progress": "セットアップの進行状況",
       "replies": {
@@ -1850,43 +1852,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "どれかひとつで十分です。ほかはあとから追加できます。",
+        "body": "無料で始められます。サブスクリプションは不要です。",
         "claudeCliMissing": "先に Claude Code をインストールしてから、もう一度お試しください。",
         "connect": "接続",
         "error": "接続できませんでした。もう一度試しますか？",
-        "hint": "無料で始められます。",
         "inUse": "使用中",
         "options": {
           "apikey": {
-            "body": "Anthropic、OpenAI、Google などの自分のキーを使います。",
             "title": "API キー"
           },
           "chatgpt": {
             "body": "ChatGPT でサインインして、プランを利用しましょう。",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Google でサインインして Gemini を使います。",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "お使いの Claude Pro または Max プランを使います。",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google またはメールで。チャットはスマートフォンにも引き継がれます。",
-            "title": "Stella アカウント"
+            "body": "内蔵 AI、無料で始められます",
+            "title": "Stella"
           }
         },
         "settledDesc": "設定でいつでも変更できます。",
         "settledEngine": "{name} を使用中",
-        "settledStella": "Stella にサインイン済み",
         "signIn": "サインイン",
-        "title": "AIを選ぶ",
+        "title": "Stella の準備ができました",
         "use": "使う",
         "waiting": "ブラウザーでサインインを完了して、こちらに戻ってください。",
-        "settledNone": "まだ AI が選ばれていません",
-        "settledNoneDesc": "いつでもサインインするかプランを接続すると、チャットを始められます。",
-        "fineOwnPlan": "ChatGPT と Claude Code は、OpenAI または Anthropic のご自身のサブスクリプションを使います。設定からいつでも変更できます。",
-        "trialSignIn": "サインインして無料で続ける",
         "settledTrial": "Stella の準備ができました",
-        "settledTrialDesc": "いつでもサインインすると、無料で続けられます。"
+        "settledTrialDesc": "いつでもサインインすると、無料で続けられます。",
+        "useApiKey": "API キーを使う"
       },
       "skipSetup": "Skip setup"
     },

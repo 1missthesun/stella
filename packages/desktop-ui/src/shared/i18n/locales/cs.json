@@ -698,8 +698,7 @@
     "heldSend": {
       "title": "Přihlaste se a pokračujte zdarma",
       "description": "Nepotřebujete žádné předplatné AI. Zpráva se odešle, jakmile se přihlásíte.",
-      "signIn": "Přihlásit se",
-      "connect": "Vyberte AI"
+      "signIn": "Přihlásit se"
     },
     "connectPlan": {
       "outTitle": "Bezplatné využití je vyčerpané",
@@ -724,7 +723,10 @@
       "connected": "Připojeno. Vše je připraveno.",
       "plusSending": "Máte Stella Plus. Odesílám vaši zprávu…",
       "plusReady": "Máte Stella Plus.",
-      "bubble": "Bezplatné využití Stelly je vyčerpané. Připojte své předplatné ChatGPT, Claude nebo Gemini a pokračujte zdarma, nebo si pořiďte Stella Plus."
+      "bubble": "Bezplatné využití Stelly je vyčerpané. Připojte své předplatné ChatGPT, Claude nebo Gemini a pokračujte zdarma, nebo si pořiďte Stella Plus.",
+      "pillLead": "Máte Claude, ChatGPT nebo Gemini?",
+      "pillLeadChatGpt": "Máte ChatGPT?",
+      "pillAction": "Připojte svůj tarif"
     }
   },
   "cloudBrowser": {
@@ -1872,7 +1874,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Ahoj, jsem Stella. Nejdřív vyberte, jak budu přemýšlet: předplatné Claude nebo ChatGPT, které už máte, vlastní klíč nebo účet Stella."
+        "signin": "Ahoj, jsem Stella. Můžete hned začít psát."
       },
       "progress": "Průběh nastavení",
       "replies": {
@@ -1880,43 +1882,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Stačí kterákoli z těchto možností. Ostatní můžeš přidat později.",
+        "body": "Zdarma na začátek, bez předplatného.",
         "claudeCliMissing": "Nejdřív nainstalujte Claude Code a pak to zkuste znovu.",
         "connect": "Připojit",
         "error": "Nepodařilo se připojit. Zkusit znovu?",
-        "hint": "Začít je zdarma.",
         "inUse": "Používá se",
         "options": {
           "apikey": {
-            "body": "Použij vlastní klíč od Anthropicu, OpenAI, Googlu a dalších.",
             "title": "Klíč API"
           },
           "chatgpt": {
             "body": "Přihlaste se přes ChatGPT a používejte svůj tarif.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Přihlaste se přes Google a používejte Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Použij své předplatné Claude Pro nebo Max.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google nebo e-mail. Tvoje chaty tě následují do telefonu.",
-            "title": "Účet Stella"
+            "body": "Vestavěná AI, zdarma na začátek",
+            "title": "Stella"
           }
         },
         "settledDesc": "Změnit to můžeš kdykoli v Nastavení.",
         "settledEngine": "Používá se {name}",
-        "settledStella": "Přihlášeno ke Stelle",
         "signIn": "Přihlásit se",
-        "title": "Vyberte si AI",
+        "title": "Stella je připravená",
         "use": "Použít",
         "waiting": "Dokonči přihlášení v prohlížeči a pak se vrať sem.",
-        "settledNone": "Zatím není vybrána žádná AI",
-        "settledNoneDesc": "Kdykoli se přihlaste nebo připojte předplatné a můžete začít chatovat.",
-        "fineOwnPlan": "ChatGPT a Claude Code používají vaše vlastní předplatné u OpenAI nebo Anthropic. Změnit to můžete kdykoli v Nastavení.",
-        "trialSignIn": "Přihlaste se a pokračujte zdarma",
         "settledTrial": "Stella je připravená",
-        "settledTrialDesc": "Přihlaste se kdykoli a pokračujte zdarma."
+        "settledTrialDesc": "Přihlaste se kdykoli a pokračujte zdarma.",
+        "useApiKey": "Použít klíč API"
       },
       "skipSetup": "Skip setup"
     },

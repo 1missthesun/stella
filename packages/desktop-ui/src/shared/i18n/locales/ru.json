@@ -698,8 +698,7 @@
     "heldSend": {
       "title": "Войдите, чтобы продолжить бесплатно",
       "description": "Подписка на ИИ не нужна. Сообщение отправится, как только вы войдёте.",
-      "signIn": "Войти",
-      "connect": "Выбрать ИИ"
+      "signIn": "Войти"
     },
     "connectPlan": {
       "outTitle": "Бесплатный лимит исчерпан",
@@ -724,7 +723,10 @@
       "connected": "Подключено. Всё готово.",
       "plusSending": "У вас Stella Plus. Отправляем сообщение…",
       "plusReady": "У вас Stella Plus.",
-      "bubble": "Бесплатный лимит Stella исчерпан. Подключите подписку ChatGPT, Claude или Gemini, чтобы продолжить бесплатно, или оформите Stella Plus."
+      "bubble": "Бесплатный лимит Stella исчерпан. Подключите подписку ChatGPT, Claude или Gemini, чтобы продолжить бесплатно, или оформите Stella Plus.",
+      "pillLead": "Есть Claude, ChatGPT или Gemini?",
+      "pillLeadChatGpt": "Есть ChatGPT?",
+      "pillAction": "Подключите свой тариф"
     }
   },
   "cloudBrowser": {
@@ -1872,7 +1874,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Привет, я Stella. Сначала выберите, как я думаю: подписка Claude или ChatGPT, которая у вас уже есть, свой ключ или аккаунт Stella."
+        "signin": "Привет, я Stella. Можно сразу начинать общаться."
       },
       "progress": "Ход настройки",
       "replies": {
@@ -1880,43 +1882,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Достаточно любого из вариантов. Остальные можно добавить позже.",
+        "body": "Бесплатно для начала, без подписки.",
         "claudeCliMissing": "Сначала установите Claude Code, затем попробуйте ещё раз.",
         "connect": "Подключить",
         "error": "Подключиться не удалось. Повторить?",
-        "hint": "Начать можно бесплатно.",
         "inUse": "Используется",
         "options": {
           "apikey": {
-            "body": "Используйте свой ключ Anthropic, OpenAI, Google и других.",
             "title": "Ключ API"
           },
           "chatgpt": {
             "body": "Войдите через ChatGPT, чтобы использовать свой план.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Войдите через Google, чтобы пользоваться Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Используйте подписку Claude Pro или Max.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google или почта. Ваши чаты будут и на телефоне.",
-            "title": "Аккаунт Stella"
+            "body": "Встроенный ИИ, бесплатно для начала",
+            "title": "Stella"
           }
         },
         "settledDesc": "Это можно изменить в любой момент в Настройках.",
         "settledEngine": "Используется {name}",
-        "settledStella": "Вход в Stella выполнен",
         "signIn": "Войти",
-        "title": "Выберите ИИ",
+        "title": "Stella готова",
         "use": "Использовать",
         "waiting": "Завершите вход в браузере и возвращайтесь сюда.",
-        "settledNone": "ИИ пока не выбран",
-        "settledNoneDesc": "Войдите или подключите подписку в любой момент, чтобы начать общение.",
-        "fineOwnPlan": "ChatGPT и Claude Code используют вашу собственную подписку OpenAI или Anthropic. Это можно изменить в любой момент в Настройках.",
-        "trialSignIn": "Войдите, чтобы продолжить бесплатно",
         "settledTrial": "Stella готова",
-        "settledTrialDesc": "Войдите в любой момент, чтобы продолжить бесплатно."
+        "settledTrialDesc": "Войдите в любой момент, чтобы продолжить бесплатно.",
+        "useApiKey": "Использовать ключ API"
       },
       "skipSetup": "Skip setup"
     },

@@ -686,8 +686,7 @@
     "heldSend": {
       "title": "Συνδεθείτε για να συνεχίσετε δωρεάν",
       "description": "Δεν χρειάζεστε συνδρομή σε AI. Το μήνυμά σας θα σταλεί μόλις συνδεθείτε.",
-      "signIn": "Σύνδεση",
-      "connect": "Επιλέξτε AI"
+      "signIn": "Σύνδεση"
     },
     "connectPlan": {
       "outTitle": "Χρησιμοποίησες τη δωρεάν χρήση σου",
@@ -712,7 +711,10 @@
       "connected": "Συνδέθηκε. Όλα έτοιμα.",
       "plusSending": "Έχεις πλέον Stella Plus. Αποστολή του μηνύματός σου…",
       "plusReady": "Έχεις πλέον Stella Plus.",
-      "bubble": "Χρησιμοποίησες τη δωρεάν χρήση της Stella. Σύνδεσε τη συνδρομή ChatGPT, Claude ή Gemini για να συνεχίσεις δωρεάν, ή απόκτησε Stella Plus."
+      "bubble": "Χρησιμοποίησες τη δωρεάν χρήση της Stella. Σύνδεσε τη συνδρομή ChatGPT, Claude ή Gemini για να συνεχίσεις δωρεάν, ή απόκτησε Stella Plus.",
+      "pillLead": "Έχεις Claude, ChatGPT ή Gemini;",
+      "pillLeadChatGpt": "Έχεις ChatGPT;",
+      "pillAction": "Σύνδεσε το πρόγραμμά σου"
     }
   },
   "cloudBrowser": {
@@ -1852,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Γεια, είμαι η Stella. Πρώτα, επιλέξτε πώς σκέφτομαι: το πρόγραμμα Claude ή ChatGPT που ήδη έχετε, το δικό σας κλειδί ή έναν λογαριασμό Stella."
+        "signin": "Γεια, είμαι η Stella. Μπορείς να ξεκινήσεις τη συζήτηση αμέσως."
       },
       "progress": "Πρόοδος ρύθμισης",
       "replies": {
@@ -1860,43 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Αρκεί οποιοδήποτε από αυτά. Μπορείς να προσθέσεις τα υπόλοιπα αργότερα.",
+        "body": "Δωρεάν για αρχή, χωρίς συνδρομή.",
         "claudeCliMissing": "Εγκαταστήστε πρώτα το Claude Code και δοκιμάστε ξανά.",
         "connect": "Σύνδεση",
         "error": "Δεν συνδέθηκε. Να δοκιμάσεις ξανά;",
-        "hint": "Δωρεάν για να ξεκινήσεις.",
         "inUse": "Σε χρήση",
         "options": {
           "apikey": {
-            "body": "Χρησιμοποίησε το δικό σου κλειδί από Anthropic, OpenAI, Google ή άλλους.",
             "title": "Κλειδί API"
           },
           "chatgpt": {
             "body": "Συνδεθείτε με το ChatGPT για να χρησιμοποιήσετε το πρόγραμμά σας.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Συνδέσου με Google για να χρησιμοποιήσεις το Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Χρησιμοποίησε το πλάνο Claude Pro ή Max.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google ή email. Οι συνομιλίες σου σε ακολουθούν στο κινητό σου.",
-            "title": "Λογαριασμός Stella"
+            "body": "Ενσωματωμένη AI, δωρεάν για αρχή",
+            "title": "Stella"
           }
         },
         "settledDesc": "Άλλαξέ το όποτε θέλεις στις Ρυθμίσεις.",
         "settledEngine": "Χρήση {name}",
-        "settledStella": "Συνδεδεμένος στη Stella",
         "signIn": "Σύνδεση",
-        "title": "Επιλέξτε την ΤΝ σας",
+        "title": "Η Stella είναι έτοιμη",
         "use": "Χρήση",
         "waiting": "Ολοκλήρωσε τη σύνδεση στο πρόγραμμα περιήγησής σου και μετά γύρνα εδώ.",
-        "settledNone": "Δεν έχει επιλεγεί AI ακόμα",
-        "settledNoneDesc": "Συνδεθείτε ή συνδέστε μια συνδρομή οποιαδήποτε στιγμή για να ξεκινήσετε.",
-        "fineOwnPlan": "Το ChatGPT και το Claude Code χρησιμοποιούν τη δική σας συνδρομή στην OpenAI ή στην Anthropic. Αλλάξτε το οποιαδήποτε στιγμή στις Ρυθμίσεις.",
-        "trialSignIn": "Συνδεθείτε για να συνεχίσετε δωρεάν",
         "settledTrial": "Η Stella είναι έτοιμη",
-        "settledTrialDesc": "Συνδεθείτε όποτε θέλετε για να συνεχίσετε δωρεάν."
+        "settledTrialDesc": "Συνδεθείτε όποτε θέλετε για να συνεχίσετε δωρεάν.",
+        "useApiKey": "Χρήση κλειδιού API"
       },
       "skipSetup": "Skip setup"
     },

@@ -230,7 +230,7 @@ export const resolveStellaProviderErrorToast = (
         duration: 8000,
         action: { label: translateNow('chat.heldSend.signIn'), onClick: openSignInDialog },
         secondaryAction: {
-          label: translateNow('chat.heldSend.connect'),
+          label: translateNow('chat.connectPlan.pillAction'),
           onClick: () =>
             openConnectPlan({
               conversationId: null,

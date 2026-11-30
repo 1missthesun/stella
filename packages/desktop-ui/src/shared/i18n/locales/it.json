@@ -692,8 +692,7 @@
     "heldSend": {
       "title": "Accedi per continuare gratis",
       "description": "Non serve nessun abbonamento IA. Il tuo messaggio parte appena accedi.",
-      "signIn": "Accedi",
-      "connect": "Scegli la tua IA"
+      "signIn": "Accedi"
     },
     "connectPlan": {
       "outTitle": "Hai esaurito l'uso gratuito",
@@ -718,7 +717,10 @@
       "connected": "Collegato. È tutto pronto.",
       "plusSending": "Ora hai Stella Plus. Invio del messaggio…",
       "plusReady": "Ora hai Stella Plus.",
-      "bubble": "Hai esaurito l'uso gratuito di Stella. Collega il tuo piano ChatGPT, Claude o Gemini per continuare gratis, oppure passa a Stella Plus."
+      "bubble": "Hai esaurito l'uso gratuito di Stella. Collega il tuo piano ChatGPT, Claude o Gemini per continuare gratis, oppure passa a Stella Plus.",
+      "pillLead": "Hai Claude, ChatGPT o Gemini?",
+      "pillLeadChatGpt": "Hai ChatGPT?",
+      "pillAction": "Collega il tuo piano"
     }
   },
   "cloudBrowser": {
@@ -1862,7 +1864,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Ciao, sono Stella. Per prima cosa scegli come penso: il piano Claude o ChatGPT che hai già, la tua chiave o un account Stella."
+        "signin": "Ciao, sono Stella. Puoi iniziare a chattare subito."
       },
       "progress": "Avanzamento della configurazione",
       "replies": {
@@ -1870,43 +1872,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Ne basta uno. Puoi aggiungere gli altri più tardi.",
+        "body": "Gratis per iniziare, nessun abbonamento.",
         "claudeCliMissing": "Installa prima Claude Code, poi riprova.",
         "connect": "Collega",
         "error": "Non si è collegato. Riprovi?",
-        "hint": "Iniziare è gratis.",
         "inUse": "In uso",
         "options": {
           "apikey": {
-            "body": "Usa la tua chiave di Anthropic, OpenAI, Google e altri.",
             "title": "Chiave API"
           },
           "chatgpt": {
             "body": "Accedi con ChatGPT per usare il tuo piano.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Accedi con Google per usare Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Usa il tuo abbonamento Claude Pro o Max.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google o e-mail. Le tue chat ti seguono sul telefono.",
-            "title": "Account Stella"
+            "body": "IA integrata, gratis per iniziare",
+            "title": "Stella"
           }
         },
         "settledDesc": "Puoi cambiarlo in qualsiasi momento nelle Impostazioni.",
         "settledEngine": "Uso di {name}",
-        "settledStella": "Accesso a Stella effettuato",
         "signIn": "Accedi",
-        "title": "Scegli la tua IA",
+        "title": "Stella è pronta",
         "use": "Usa",
         "waiting": "Completa l'accesso nel browser, poi torna qui.",
-        "settledNone": "Nessuna IA scelta per ora",
-        "settledNoneDesc": "Accedi o collega un abbonamento quando vuoi per iniziare a chattare.",
-        "fineOwnPlan": "ChatGPT e Claude Code usano il tuo abbonamento con OpenAI o Anthropic. Puoi cambiarlo quando vuoi nelle Impostazioni.",
-        "trialSignIn": "Accedi per continuare gratis",
         "settledTrial": "Stella è pronta",
-        "settledTrialDesc": "Accedi quando vuoi per continuare gratis."
+        "settledTrialDesc": "Accedi quando vuoi per continuare gratis.",
+        "useApiKey": "Usa una chiave API"
       },
       "skipSetup": "Skip setup"
     },

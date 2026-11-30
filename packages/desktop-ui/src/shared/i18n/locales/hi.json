@@ -686,8 +686,7 @@
     "heldSend": {
       "title": "मुफ़्त में जारी रखने के लिए साइन इन करें",
       "description": "किसी AI सदस्यता की ज़रूरत नहीं। साइन इन करते ही आपका संदेश भेज दिया जाएगा।",
-      "signIn": "साइन इन करें",
-      "connect": "अपना AI चुनें"
+      "signIn": "साइन इन करें"
     },
     "connectPlan": {
       "outTitle": "आपका मुफ़्त इस्तेमाल पूरा हो गया",
@@ -712,7 +711,10 @@
       "connected": "कनेक्ट हो गया। सब तैयार है।",
       "plusSending": "अब आप Stella Plus पर हैं। आपका संदेश भेजा जा रहा है…",
       "plusReady": "अब आप Stella Plus पर हैं।",
-      "bubble": "आपका मुफ़्त Stella इस्तेमाल पूरा हो गया। मुफ़्त में जारी रखने के लिए अपना ChatGPT, Claude या Gemini प्लान कनेक्ट करें, या Stella Plus लें।"
+      "bubble": "आपका मुफ़्त Stella इस्तेमाल पूरा हो गया। मुफ़्त में जारी रखने के लिए अपना ChatGPT, Claude या Gemini प्लान कनेक्ट करें, या Stella Plus लें।",
+      "pillLead": "क्या आपके पास Claude, ChatGPT या Gemini है?",
+      "pillLeadChatGpt": "क्या आपके पास ChatGPT है?",
+      "pillAction": "अपना प्लान जोड़ें"
     }
   },
   "cloudBrowser": {
@@ -1852,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "नमस्ते, मैं Stella हूँ। पहले चुनें कि मैं कैसे सोचूँ: आपका मौजूदा Claude या ChatGPT प्लान, आपकी अपनी कुंजी या Stella खाता।"
+        "signin": "नमस्ते, मैं Stella हूँ। आप अभी चैट शुरू कर सकते हैं।"
       },
       "progress": "सेटअप की प्रगति",
       "replies": {
@@ -1860,43 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "इनमें से कोई एक काफ़ी है। बाकी बाद में जोड़ सकते हैं।",
+        "body": "शुरू करना मुफ़्त है, कोई सदस्यता ज़रूरी नहीं।",
         "claudeCliMissing": "पहले Claude Code इंस्टॉल करें, फिर से कोशिश करें।",
         "connect": "कनेक्ट करें",
         "error": "कनेक्ट नहीं हो पाया। फिर कोशिश करें?",
-        "hint": "शुरू करना मुफ़्त है।",
         "inUse": "इस्तेमाल में",
         "options": {
           "apikey": {
-            "body": "Anthropic, OpenAI, Google या दूसरों की अपनी कुंजी इस्तेमाल करें।",
             "title": "API कुंजी"
           },
           "chatgpt": {
             "body": "अपना प्लान इस्तेमाल करने के लिए ChatGPT से साइन इन करें।",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Gemini इस्तेमाल करने के लिए Google से साइन इन करें।",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "अपना Claude Pro या Max प्लान इस्तेमाल करें।",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google या ईमेल। आपकी चैट आपके फ़ोन पर भी साथ चलती हैं।",
-            "title": "Stella खाता"
+            "body": "बिल्ट-इन AI, शुरू करना मुफ़्त",
+            "title": "Stella"
           }
         },
         "settledDesc": "इसे कभी भी सेटिंग्स में बदलें।",
         "settledEngine": "{name} इस्तेमाल हो रहा है",
-        "settledStella": "Stella में साइन इन हो गया",
         "signIn": "साइन इन करें",
-        "title": "अपना AI चुनें",
+        "title": "Stella तैयार है",
         "use": "इस्तेमाल करें",
         "waiting": "अपने ब्राउज़र में साइन इन पूरा करें, फिर यहाँ लौट आइए।",
-        "settledNone": "अभी तक कोई AI नहीं चुना गया",
-        "settledNoneDesc": "चैट शुरू करने के लिए कभी भी साइन इन करें या प्लान जोड़ें।",
-        "fineOwnPlan": "ChatGPT और Claude Code, OpenAI या Anthropic के साथ आपकी अपनी सदस्यता का उपयोग करते हैं। इसे सेटिंग्स में कभी भी बदलें।",
-        "trialSignIn": "मुफ़्त में जारी रखने के लिए साइन इन करें",
         "settledTrial": "Stella तैयार है",
-        "settledTrialDesc": "मुफ़्त में जारी रखने के लिए कभी भी साइन इन करें।"
+        "settledTrialDesc": "मुफ़्त में जारी रखने के लिए कभी भी साइन इन करें।",
+        "useApiKey": "API कुंजी इस्तेमाल करें"
       },
       "skipSetup": "Skip setup"
     },

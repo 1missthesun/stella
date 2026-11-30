@@ -680,8 +680,7 @@
     "heldSend": {
       "title": "登入即可繼續免費使用",
       "description": "不需要任何 AI 訂閱。登入後你的訊息會立即送出。",
-      "signIn": "登入",
-      "connect": "選擇你的 AI"
+      "signIn": "登入"
     },
     "connectPlan": {
       "outTitle": "你的免費額度已用完",
@@ -706,7 +705,10 @@
       "connected": "已連結。一切就緒。",
       "plusSending": "你已升級 Stella Plus。正在傳送你的訊息…",
       "plusReady": "你已升級 Stella Plus。",
-      "bubble": "你的 Stella 免費額度已用完。連結你的 ChatGPT、Claude 或 Gemini 訂閱即可繼續免費使用，或升級 Stella Plus。"
+      "bubble": "你的 Stella 免費額度已用完。連結你的 ChatGPT、Claude 或 Gemini 訂閱即可繼續免費使用，或升級 Stella Plus。",
+      "pillLead": "有 Claude、ChatGPT 或 Gemini？",
+      "pillLeadChatGpt": "有 ChatGPT？",
+      "pillAction": "連結你的方案"
     }
   },
   "cloudBrowser": {
@@ -1842,7 +1844,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "你好，我是 Stella。首先，選擇我的思考方式：你已有的 Claude 或 ChatGPT 方案、你自己的金鑰，或 Stella 帳戶。"
+        "signin": "你好，我是 Stella。現在就可以開始聊天。"
       },
       "progress": "設定進度",
       "replies": {
@@ -1850,43 +1852,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "任選其一就夠了。其他的以後再加。",
+        "body": "免費開始，無需訂閱。",
         "claudeCliMissing": "請先安裝 Claude Code，然後再試一次。",
         "connect": "連接",
         "error": "沒能連上。再試一次？",
-        "hint": "免費開始。",
         "inUse": "使用中",
         "options": {
           "apikey": {
-            "body": "使用你自己的 Anthropic、OpenAI、Google 等金鑰。",
             "title": "API 金鑰"
           },
           "chatgpt": {
             "body": "使用 ChatGPT 登入，即可使用你的方案。",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "使用 Google 登入即可使用 Gemini。",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "使用你的 Claude Pro 或 Max 方案。",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "使用 Google 或電子郵件。你的聊天會同步到手機。",
-            "title": "Stella 帳號"
+            "body": "內建 AI，免費開始",
+            "title": "Stella"
           }
         },
         "settledDesc": "隨時可以在「設定」中變更。",
         "settledEngine": "正在使用 {name}",
-        "settledStella": "已登入 Stella",
         "signIn": "登入",
-        "title": "選擇你的 AI",
+        "title": "Stella 已就緒",
         "use": "使用",
         "waiting": "請在瀏覽器中完成登入，然後回到這裡。",
-        "settledNone": "尚未選擇 AI",
-        "settledNoneDesc": "隨時登入或連結方案即可開始聊天。",
-        "fineOwnPlan": "ChatGPT 和 Claude Code 使用你自己在 OpenAI 或 Anthropic 的訂閱。可隨時在設定中更改。",
-        "trialSignIn": "登入即可繼續免費使用",
         "settledTrial": "Stella 已準備好",
-        "settledTrialDesc": "隨時登入即可繼續免費使用。"
+        "settledTrialDesc": "隨時登入即可繼續免費使用。",
+        "useApiKey": "使用 API 金鑰"
       },
       "skipSetup": "Skip setup"
     },

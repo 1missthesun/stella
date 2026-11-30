@@ -84,6 +84,11 @@
         "add": "Ekle",
         "dictationError": "Dikte: {error}",
         "stop": "Durdur",
+        "send": "Gönder",
+        "dictate": "Dikteyi başlat",
+        "transcribing": "Yazıya dökülüyor…",
+        "voiceStart": "Sesli sohbet başlat",
+        "voiceStop": "Sesli sohbeti bitir",
         "placeholder": {
           "capturing": "Ekran yakalanıyor…",
           "recording": "Kayıt hakkında sor…",
@@ -306,20 +311,6 @@
       },
       "voiceSession": {
         "label": "Stella ile konuşuldu"
-      },
-      "catchUp": {
-        "pill": "Özet",
-        "pillLabel": "{count} yeni mesajı özetle",
-        "title": "Özet",
-        "done": "Tamamlandı",
-        "ongoing": "Sürüyor",
-        "waiting": "Seni bekliyor",
-        "loading": "Özetleniyor…",
-        "failed": "Bu özet yazılamadı.",
-        "retry": "Tekrar dene",
-        "empty": "Kayda değer yeni bir şey yok.",
-        "close": "Kapat",
-        "notLoaded": "Bu mesaj artık sohbette değil."
       },
       "attach": {
         "failedTitle": "Dosya eklenemedi",
@@ -679,10 +670,37 @@
     "stoppedReply": "Stella bu yanıtı başlatamadı",
     "tryAgainHint": "Lütfen tekrar deneyin.",
     "heldSend": {
-      "title": "Mesajın bekliyor",
-      "description": "Stella'ya giriş yap ya da ChatGPT veya Claude planını bağla. Bunu yaptığın anda gönderilir.",
-      "signIn": "Giriş yap",
-      "connect": "Yapay zekânı seç"
+      "title": "Ücretsiz devam etmek için giriş yap",
+      "description": "Yapay zekâ aboneliği gerekmez. Giriş yaptığın anda mesajın gönderilir.",
+      "signIn": "Giriş yap"
+    },
+    "connectPlan": {
+      "outTitle": "Ücretsiz kullanımını bitirdin",
+      "outBody": "Zaten sahip olduğun yapay zekâ planıyla ücretsiz devam et.",
+      "outBodyChatGpt": "Zaten sahip olduğun ChatGPT planıyla ücretsiz devam et.",
+      "nearTitle": "Ücretsiz kullanımın neredeyse bitti",
+      "nearBody": "Sonrasında, zaten sahip olduğun yapay zekâ planıyla ücretsiz devam et.",
+      "nearBodyChatGpt": "Sonrasında, zaten sahip olduğun ChatGPT planıyla ücretsiz devam et.",
+      "chooseTitle": "Yapay zekâ planını bağla",
+      "chooseBody": "Stella onunla ücretsiz çalışır. Bağlandığın anda mesajın gönderilir.",
+      "chooseBodyNoResend": "Stella onunla ücretsiz çalışır.",
+      "connect": "Yapay zekâ planını bağla",
+      "connectChatGpt": "ChatGPT'yi bağla",
+      "plans": "Planları gör",
+      "noPlan": "Yapay zekâ planın yok mu?",
+      "plus": "Stella Plus al · {price}/ay",
+      "otherWays": "API anahtarı veya yerel model kullan",
+      "waiting": "Girişi tarayıcında tamamla.",
+      "claudeCliMissing": "Önce Claude Code'u yükle, sonra tekrar dene.",
+      "failed": "Bağlanamadı. Tekrar denensin mi?",
+      "sending": "Bağlandı. Mesajın gönderiliyor…",
+      "connected": "Bağlandı. Her şey hazır.",
+      "plusSending": "Artık Stella Plus'tasın. Mesajın gönderiliyor…",
+      "plusReady": "Artık Stella Plus'tasın.",
+      "bubble": "Stella'daki ücretsiz kullanımını bitirdin. Ücretsiz devam etmek için ChatGPT, Claude veya Gemini planını bağla ya da Stella Plus al.",
+      "pillLead": "Claude, ChatGPT veya Gemini'n mi var?",
+      "pillLeadChatGpt": "ChatGPT'n mi var?",
+      "pillAction": "Planını bağla"
     }
   },
   "cloudBrowser": {
@@ -1075,15 +1093,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "{name} izin verilsin mi?",
+      "allowBody": "{name} kayıtlı girişlerinizin tamamını alacak.",
       "notNow": "Şimdi değil",
       "allow": "İzin ver",
       "failed": "Olmadı. Tekrar deneyin.",
       "matchTitle": "{name} cihazının bu kodu gösterdiğini kontrol edin",
       "otherDevice": "diğer cihazınız",
-      "useAnother": "Başka cihaz",
       "matches": "Eşleşiyor",
       "getTitle": "Girişlerinizi buraya alın",
       "getBody": "{names} cihazında izin verin.",
+      "unlockTitle": "Kayıtlı girişleriniz burada kullanılsın mı?",
+      "unlockBody": "Bu bilgisayar böylece kayıtlı girişlerinizin tamamını alır. {names} cihazında izin verin.",
+      "unlockBodyFor": "Stella'nın {service} için kayıtlı girişinize ihtiyacı var. Bu bilgisayar böylece kayıtlı girişlerinizin tamamını alır. {names} cihazında izin verin.",
       "cloudUsed": "Bulut görevi {label} kullandı"
     }
   },
@@ -1785,6 +1806,20 @@
       "makePrivate": "Özel yap",
       "shareFailed": "Bağlantı değiştirilemedi",
       "missing": "Bu görünüm artık uygulamalarında değil."
+    },
+    "p2p": {
+      "title": "Bilgisayarınızın Stella'sını kullanın",
+      "intro": "Bilgisayarınızda Ayarlar › Hesap › Cihaz bağla bölümünü açıp gösterilen kodu tarayın. Hesap olmadan doğrudan bilgisayarınıza bağlanır.",
+      "cameraDenied": "Stella kamerayı kullanamıyor. Ayarlar'dan izin verin ya da bunun yerine kodu yapıştırın.",
+      "invalidCode": "Bu bir Stella eşleştirme kodu değil.",
+      "confirmTitle": "{name} ile eşlensin mi?",
+      "confirmTitleUnknown": "Bu bilgisayarla eşlensin mi?",
+      "confirmIntro": "Yalnızca kendi bilgisayarınla eşle: bu telefon onun Stella'sını kullanabilecek.",
+      "confirmId": "Bilgisayar kimliği {id}",
+      "confirmPair": "Eşle",
+      "checking": "Bilgisayar kontrol ediliyor…",
+      "computers": "Bilgisayarlarınız",
+      "cloudChats": "{name} sohbetlerini Stella hesabınızda tutar. Görmek için burada o hesapla oturum açın."
     }
   },
   "onboarding": {
@@ -1819,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Merhaba, ben Stella. Önce nasıl düşüneceğimi seç: mevcut Claude veya ChatGPT planın, kendi anahtarın ya da bir Stella hesabı."
+        "signin": "Merhaba, ben Stella. Hemen sohbete başlayabilirsin."
       },
       "progress": "Kurulum ilerlemesi",
       "replies": {
@@ -1827,40 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Bunlardan biri yeterli. Diğerlerini sonra ekleyebilirsin.",
+        "body": "Başlamak ücretsiz, abonelik gerekmez.",
         "claudeCliMissing": "Önce Claude Code'u yükle, sonra tekrar dene.",
         "connect": "Bağlan",
         "error": "Bağlanamadı. Tekrar denensin mi?",
-        "hint": "Başlamak ücretsiz.",
         "inUse": "Kullanımda",
         "options": {
           "apikey": {
-            "body": "Anthropic, OpenAI, Google ve diğerlerinden kendi anahtarını kullan.",
             "title": "API anahtarı"
           },
           "chatgpt": {
             "body": "Planını kullanmak için ChatGPT ile oturum aç.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Gemini'yi kullanmak için Google ile giriş yap.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Claude Pro veya Max planını kullan.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google veya e-posta. Sohbetlerin telefonuna da gelir.",
-            "title": "Stella hesabı"
+            "body": "Yerleşik yapay zekâ, başlamak ücretsiz",
+            "title": "Stella"
           }
         },
         "settledDesc": "İstediğin zaman Ayarlar'dan değiştir.",
         "settledEngine": "{name} kullanılıyor",
-        "settledStella": "Stella'da oturum açıldı",
         "signIn": "Oturum aç",
-        "title": "Yapay zekânı seç",
+        "title": "Stella hazır",
         "use": "Kullan",
         "waiting": "Oturum açmayı tarayıcında tamamla, sonra buraya dön.",
-        "settledNone": "Henüz yapay zekâ seçilmedi",
-        "settledNoneDesc": "Sohbete başlamak için istediğin zaman giriş yap ya da bir plan bağla.",
-        "fineOwnPlan": "ChatGPT ve Claude Code, OpenAI veya Anthropic'teki kendi aboneliğini kullanır. Bunu istediğin zaman Ayarlar'dan değiştirebilirsin."
+        "settledTrial": "Stella hazır",
+        "settledTrialDesc": "Ücretsiz devam etmek için istediğin zaman giriş yap.",
+        "useApiKey": "API anahtarı kullan"
       },
       "skipSetup": "Skip setup"
     },
@@ -2133,7 +2169,7 @@
       "active": "Kullanımda",
       "addInCloud": "Bulutta",
       "addOnComputer": "Bu bilgisayarda",
-      "cardIntro": "Zaten ödediğin Claude veya ChatGPT planını kullan.",
+      "cardIntro": "Zaten ödediğin Claude, ChatGPT veya Gemini planını kullan.",
       "chatgptBrowserWaiting": "Tarayıcında ChatGPT oturum açma işlemini tamamla.",
       "chatgptCloudSignedIn": "Bulutunda ChatGPT oturumu açık.",
       "chatgptComputerSignedIn": "Bu bilgisayarda ChatGPT oturumu açık.",
@@ -2178,7 +2214,9 @@
         "reasonCloudLogin": "Bulutun oturumu",
         "reasonOtherLogin": "Stella'da eklendi",
         "reasonOwnLogin": "Bu bilgisayarın kendi Claude Code oturumu",
-        "reasonSelected": "Stella'da seçildi"
+        "reasonSelected": "Stella'da seçildi",
+        "noteKeychain": "{place}: oturum açma bilgisi hâlâ kayıtlı, ancak Mac'in Anahtar Zinciri onu bulamıyor.",
+        "rowKeychain": "Anahtar Zinciri'nde bulunamadı"
       },
       "claudeLogin": {
         "approve": "Açılan Anthropic sayfasında onaylayın, oturum açma kendiliğinden tamamlanır.",
@@ -2246,14 +2284,13 @@
       "whereNone": "Oturum açılmadı",
       "stellaModels": "Stella'nın modelleri",
       "stellaModelsHint": "Stella planınıza dahil",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Google ile oturum aç",
-      "antigravitySignedIn": "Bu bilgisayar Google Antigravity'de oturum açtı.",
-      "antigravityHint": "Google planındaki Gemini",
+      "antigravitySignedIn": "Bu bilgisayar Gemini'de oturum açtı.",
+      "antigravityHint": "Google planınızı kullanır",
       "antigravityOpened": "Google'ın oturum açma sayfası tarayıcınızda açıldı. Orada oturum açın, sonra gösterdiği kodu yapıştırın.",
       "antigravityCode": "Google'ın gösterdiği kodu yapıştırın",
-      "antigravityPreparing": "Google Antigravity hazırlanıyor…",
-      "antigravityRisk": "Google, gözetimsiz işlerde kullanılan hesapları sınırlayabilir."
+      "antigravityPreparing": "Gemini hazırlanıyor…"
     },
     "engineModels": {
       "ariaLabel": "{engine} modelleri",
@@ -2612,7 +2649,7 @@
       "general": "Genel",
       "shortcuts": "Kısayollar",
       "privacy": "Gizlilik",
-      "ai": "Claude ve ChatGPT"
+      "ai": "Yapay zekâ planları"
     },
     "title": "Ayarlar",
     "voiceAgent": {
@@ -2676,6 +2713,11 @@
       "removedHere": "Cihazlarınızdan kaldırıldı",
       "declined": "İzin verilmedi",
       "askAgain": "Tekrar sor",
+      "onOtherDevices": "Kayıtlı girişleriniz {names} cihazında",
+      "useHereHint": "Burada kullanmak hepsini bu bilgisayara verir.",
+      "useHere": "Burada kullan",
+      "notSyncingWith": "{names} ile eşitlenmiyor",
+      "syncHere": "Burada eşitle",
       "asked": "{time} itibarıyla istendi. {names} cihazında izin verin.",
       "askFailed": "İstenemedi. Stella denemeye devam ediyor.",
       "askedNow": "İstendi",
@@ -2769,6 +2811,8 @@
         "developerCheckout": "Stella burada bir geliştirici kopyasından çalışıyor: güncellemeler onu değiştirmez ve diğer bilgisayarlarınızla hiçbir şey paylaşılmaz."
       },
       "updating": "Güncelleniyor…",
+      "gettingUpdateReady": "Güncelleme hazırlanıyor…",
+      "downloadingUpdate": "Güncelleme indiriliyor…",
       "afterRecording": "Kaydınızdan sonra",
       "afterReply": "Stella yanıtını bitirince",
       "devices": {
@@ -3569,7 +3613,10 @@
     "signIn": "Oturum aç",
     "signedInContinuing": "Claude'da oturum açıldı. Stella şimdi yanıtlıyor.",
     "signedInAsResend": "Claude'da {email} olarak oturum açıldı. Devam etmek için mesajınızı yeniden gönderin.",
-    "signedInResend": "Claude'da oturum açıldı. Devam etmek için mesajınızı yeniden gönderin."
+    "signedInResend": "Claude'da oturum açıldı. Devam etmek için mesajınızı yeniden gönderin.",
+    "keychainTitle": "Claude bu Mac'te oturum açma bilginizi bulamıyor",
+    "keychainDescription": "Claude oturum açma bilginiz bu Mac'in giriş anahtar zincirinde hâlâ kayıtlı, ancak Anahtar Zinciri aramaları onu bulamıyor; genellikle giriş anahtar zinciri arama listesinden çıkarıldığı için. Hiçbir oturum kapatılmadı.",
+    "keychainHeldDescription": "Claude oturum açma bilginiz bu Mac'in giriş anahtar zincirinde hâlâ kayıtlı, ancak Anahtar Zinciri aramaları onu bulamıyor. Hiçbir oturum kapatılmadı. Mesajınız saklanıyor ve yeniden bulunduğu anda gönderilecek."
   },
   "email": {
     "title": "E-posta",
@@ -3995,13 +4042,16 @@
     "forgetBody": "Bu cihaz artık ona bağlanmaz. Sohbetler o bilgisayarda kalır.",
     "computerChat": "{name} üzerindeki Stella",
     "pair": {
-      "intro": "Bunu telefonunuzdaki Stella ile tarayın ya da kodu başka bir bilgisayardaki Stella'ya yapıştırın. Hesap gerekmeden doğrudan bu bilgisayara bağlanır ve bir kez çalışır.",
-      "copy": "Kodu kopyala"
+      "intro": "Bunu telefonunuzdaki Stella ile tarayın. Başka bir bilgisayarda, Stella'da “Başka bir bilgisayarın Stella'sını kullan” altında aşağıdaki kodu girin.",
+      "copy": "Kodu kopyala",
+      "shortLabel": "Kısa eşleştirme kodu",
+      "useOffline": "Çevrimdışı kod kullan",
+      "noShort": "Kısa kodlar internet gerektirir. Bunun yerine bu kodu diğer bilgisayara yapıştırın."
     },
     "enter": {
       "title": "Başka bir bilgisayarın Stella'sını kullan",
-      "intro": "O bilgisayarda Ayarlar › Hesap › Cihaz bağla'yı açın ve kodu buraya yapıştırın.",
-      "label": "Eşleme kodu",
+      "intro": "Ya da o bilgisayardaki Ayarlar › Hesap › Cihaz bağla bölümünden kodu girin.",
+      "label": "Kod",
       "connect": "Bağlan",
       "connecting": "Bağlanıyor…"
     },
@@ -4020,7 +4070,29 @@
       "held": "{name} uykuda veya çevrimdışı. Mesajın, geri geldiğinde gönderilir.",
       "connecting": "{name} cihazına bağlanıyor…",
       "unpaired": "{name} bu cihazın eşlemesini kaldırdı.",
-      "back": "Bu bilgisayara dön"
+      "back": "Bu bilgisayara dön",
+      "memoryTitle": "{name} belleği",
+      "memoryEmpty": "Henüz kaydedilmiş bir şey yok."
+    },
+    "local": {
+      "label": "Bu ağdaki cihazları bul",
+      "description": "Aynı ağdaki telefonlar ve bilgisayarlar kod olmadan eşleşebilir. Bilgisayarınız yerel ağ erişimi için izin isteyebilir."
+    },
+    "nearby": {
+      "title": "Yakındaki bilgisayarlar",
+      "looking": "Bu ağdaki bilgisayarlar aranıyor…",
+      "waiting": "Devam etmek için {name} üzerinde izin ver.",
+      "connectTo": "{name} ile bağlan",
+      "digitsTitle": "{name} ile bağlan",
+      "digitsIntro": "{name} tarafından şu anda gösterilen altı rakamı girin.",
+      "digitsLabel": "Altı haneli kod",
+      "denied": "{name} izin vermedi.",
+      "ended": "{name} isteği sonlandırdı. Tekrar deneyin.",
+      "requestTitle": "{name} bu bilgisayarın Stella'sını kullanmak istiyor",
+      "requestIntro": "Erişime izin vermek için bu kodu {name} üzerinde girin. Bunu siz istemediyseniz izin vermeyin.",
+      "deny": "İzin verme",
+      "allow": "İzin ver",
+      "allowIntro": "Yalnızca şu anda {name} cihazını bağlıyorsan izin ver."
     }
   }
 }

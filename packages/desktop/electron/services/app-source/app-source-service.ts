@@ -1,9 +1,11 @@
 import { savedAgeMs, serverNow, steadyNow } from "@stella/contracts/server-clock";
+import { friendlyDeviceName } from "@stella/contracts/device-files";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import { app } from "electron";
+import { installSetArgs } from "../../../scripts/lib/install-set.mjs";
 import {
   BackendClient,
   BackendRequestError,
@@ -25,6 +27,7 @@ import type {
   AppSourceCommit,
   AppSourceConflicts,
   AppSourceDraftOffer,
+  AppSourcePreparing,
   AppSourceState,
   AppSourceWaiting,
 } from "@stella/contracts/desktop/app-source";
@@ -40,10 +43,11 @@ import {
   isDraftName,
   listWorktrees,
   run,
-} from "./git.js";
-import { removeWorktree } from "./dir-links.js";
+} from "@stella/node-shared/app-source/git.js";
+import { removeWorktree } from "@stella/node-shared/app-source/dir-links.js";
 import { DRAFT_AGENTS_DIR, installCheckoutGuard } from "./checkout-guard.js";
 import { ReleaseChannel } from "./release-channel.js";
+import { watchGitState } from "./git-watch.js";
 import {
   MERGE_WAIT_MS,
   classifyMerge,
@@ -79,7 +83,7 @@ import {
   type PreparedUpdate,
   type ResolveLevel,
 } from "./update-prepare.js";
-import type { ModelResolve } from "./update-merge.js";
+import { dropBrokenResolutions, type ModelResolve } from "./update-merge.js";
 import {
   readIntent,
   writeIntent,
@@ -117,6 +121,8 @@ type AppSourceServiceOptions = {
   hasConnectedAccount: () => boolean;
   getBackendUrl: () => string | null;
   getAuthToken: TokenProvider;
+  /** Calls `listener` when the signed-in account, its credentials or the backend may have changed; returns an unsubscribe. */
+  onAccountChange?: (listener: () => void) => () => void;
   log: (event: string, data: Record<string, unknown>) => void;
   /** The fork holds this checkout's HEAD: just pushed there, or found there when the fork is fetched (at launch). */
   onForkCurrent?: (cwd: string) => void | Promise<void>;
@@ -164,7 +170,11 @@ type SourceAccess = {
   upstream: AppSourceRemote;
 };
 
-const STATE_POLL_MS = 10_000;
+/**
+ * Git state is read when git changes (git-watch.ts), on focus and after every action; this slow pass
+ * only catches what a watcher can miss (a filesystem without change events, a watcher that died).
+ */
+const STATE_SAFETY_POLL_MS = 5 * 60_000;
 const AUTO_APPLY_QUIET_MS = 1_500;
 const AUTO_APPLY_RETRY_MS = 500;
 const AUTO_UPDATE_POLL_MS = 5_000;
@@ -256,7 +266,18 @@ class RendererRejected extends Error {
   }
 }
 
-type ApplyPhase = "planned" | "signed" | "holding" | "installed" | "relaunching";
+/**
+ * How far an apply got. Until "kept" a failure puts the checkout back where it was;
+ * from "kept" on the change stays (its draft branch is gone, its records are written).
+ */
+type ApplyPhase =
+  | "planned"
+  | "moved"
+  | "installing"
+  | "swapping"
+  | "taken-back"
+  | "kept"
+  | "relaunching";
 
 type FoundDraft = Omit<AppSourceDraftOffer, "kind" | "key" | "adding" | "summary"> & {
   subject: string;
@@ -346,6 +367,9 @@ export class AppSourceService {
   private upstreamTracked = false;
   private linkedCheckout: boolean | null = null;
   private linkedCheck: Promise<void> | null = null;
+  private gitDirs: { gitDir: string; commonDir: string } | null = null;
+  private stopGitWatch: (() => void) | null = null;
+  private stopAccountWatch: (() => void) | null = null;
   private merge: MergeRecord | null | undefined;
   private offers = new Map<string, Offer>();
   private catchingUp = false;
@@ -366,6 +390,7 @@ export class AppSourceService {
   private reloadTimer: NodeJS.Timeout | null = null;
   private readonly preparer: UpdatePreparer;
   private update: AppSourceUpdate | null = null;
+  private knownHead: string | null = null;
   private updateWatch: { baseUrl: string; stop: () => void } | null = null;
   private intent: UpdateIntent | null = null;
   private intentWrites: Promise<void> = Promise.resolve();
@@ -386,6 +411,7 @@ export class AppSourceService {
       scratch: `${options.updateScratchDir}-prepare`,
       log: options.log,
       onPrepared: () => void this.refresh(),
+      onProgress: () => void this.refresh(),
       model: () => options.modelResolve ?? null,
     });
     this.releases = new ReleaseChannel({
@@ -399,12 +425,12 @@ export class AppSourceService {
     app.on("browser-window-focus", this.onFocus);
     const poll = setInterval(() => {
       if (this.options.isAnyWindowVisible()) void this.refresh();
-      this.followBackend();
-      void this.followOwner();
-      if (this.syncWanted && steadyNow() >= this.syncNotBefore) void this.syncFork();
-    }, STATE_POLL_MS);
+      this.followAccount();
+      this.retrySync();
+    }, STATE_SAFETY_POLL_MS);
     poll.unref?.();
     this.timers = [poll];
+    this.stopAccountWatch = this.options.onAccountChange?.(() => this.followAccount()) ?? null;
     if (this.options.installed && this.options.launcherPreparesOnRelaunch) {
       const tidy = setTimeout(() => {
         this.queue = this.queue.then(() => this.tidyPackages());
@@ -414,7 +440,10 @@ export class AppSourceService {
     }
     this.syncNotBefore = steadyNow() + LAUNCH_SYNC_DELAY_MS;
     this.wantSync("launch");
-    void this.checkLinkedCheckout().then(() => this.followBackend());
+    void this.checkLinkedCheckout().then(() => {
+      this.followBackend();
+      this.watchGit();
+    });
     void installCheckoutGuard(this.options.stellaAppDir, this.options.log).catch(
       (error: unknown) =>
         this.options.log("app-source.checkout-guard-failed", {
@@ -439,7 +468,32 @@ export class AppSourceService {
     ]).catch(() => null);
     const [gitDir = "", commonDir = ""] = dirs?.code === 0 ? dirs.stdout.trim().split("\n") : [];
     this.linkedCheckout = Boolean(gitDir && commonDir && path.resolve(gitDir) !== path.resolve(commonDir));
+    if (gitDir && commonDir) this.gitDirs = { gitDir, commonDir };
     if (this.linkedCheckout) this.options.log("app-source.linked-worktree", { commonDir });
+  }
+
+  private watchGit() {
+    if (this.disposed || this.stopGitWatch || !this.gitDirs) return;
+    this.stopGitWatch = watchGitState(this.gitDirs.gitDir, this.gitDirs.commonDir, () => this.onGitChanged(), {
+      log: this.options.log,
+    });
+  }
+
+  private onGitChanged() {
+    if (this.disposed) return;
+    // With no window visible nothing shows the state; focusing one reads it again.
+    if (this.options.isAnyWindowVisible()) void this.refresh();
+    // A sync waits while a draft's worktree exists; its removal shows up here.
+    this.retrySync();
+  }
+
+  private followAccount() {
+    this.followBackend();
+    void this.followOwner();
+  }
+
+  private retrySync() {
+    if (this.syncWanted && !this.syncTimer && steadyNow() >= this.syncNotBefore) void this.syncFork();
   }
 
   private backendUrl(): string | null {
@@ -455,6 +509,9 @@ export class AppSourceService {
   private async rememberResolutions() {
     if (!this.options.installed) return;
     const cwd = this.options.stellaAppDir;
+    await dropBrokenResolutions(await this.commonDir(cwd), this.options.log).catch((error: unknown) =>
+      this.options.log("app-source.rerere-scan-failed", { message: errorMessage(error) }),
+    );
     const current = await gitRaw(cwd, ["config", "--get", "rerere.enabled"]).catch(() => null);
     if (!current || current.stdout.trim() !== "") return;
     await gitRaw(cwd, ["config", "rerere.enabled", "true"]).catch(() => undefined);
@@ -464,6 +521,10 @@ export class AppSourceService {
     this.disposed = true;
     this.preparer.pause();
     app.removeListener("browser-window-focus", this.onFocus);
+    this.stopGitWatch?.();
+    this.stopGitWatch = null;
+    this.stopAccountWatch?.();
+    this.stopAccountWatch = null;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers = [];
     if (this.syncTimer) clearTimeout(this.syncTimer);
@@ -606,7 +667,12 @@ export class AppSourceService {
       const row = (await this.readRecent(cwd, await this.recentLog(cwd))).find(
         (entry) => entry.commit.sha === sha,
       );
-      const base = row?.base ?? (await git(cwd, ["rev-parse", `${sha}^`]));
+      const base = row
+        ? row.base
+        : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${sha}^1^{commit}`])).stdout.trim();
+      if (!base) {
+        throw new PlainFailure("nothing", "There is no earlier version to go back to.");
+      }
       const subject = await git(cwd, ["log", "-1", "--format=%s", sha]);
       const merge = await gitRaw(cwd, [
         "merge-tree",
@@ -701,7 +767,7 @@ export class AppSourceService {
     const wanted: Wanted = { kind: "version", version, from: null, at: Date.now(), ...(auto ? { auto: true as const } : {}) };
     if (!prepared && found?.plan?.kind === "conflict") {
       const modelTried = found.resolve === "model" || Boolean(this.update?.version === version && this.update.unresolved);
-      if (this.waitingOnOther(version) || (!modelTried && this.options.modelResolve)) {
+      if (this.waitingOnOther(version, head) || (!modelTried && this.options.modelResolve)) {
         await this.want(wanted);
         this.options.log("app-source.update-wanted", { version: version.slice(0, 12), auto });
         return { background: true as const };
@@ -787,6 +853,41 @@ export class AppSourceService {
     }
   }
 
+  /**
+   * Takes the account's claim on merging `version` before a merge task starts,
+   * so computers at the same HEAD start one task between them however close
+   * together their updates arrive: the backend grants the claim to one.
+   */
+  private async claimMergeTask(cwd: string, version: string, head: string) {
+    const known = this.mergeFor(version, head);
+    // A claim of its own whose model merge gave up has passed on: it is taken again (or found taken) like anyone's.
+    if (known === "own" || (known === "mine" && this.ownsMerge(version))) return known;
+    const me = this.options.getDeviceId?.();
+    const baseUrl = this.backendUrl();
+    if (!me || !baseUrl || !this.options.hasConnectedAccount()) return "none";
+    try {
+      const { update } = await this.backendClient(baseUrl).call("appSource.claimUpdate", {
+        version,
+        deviceId: me,
+        device: accountDeviceName(),
+        base: head,
+      });
+      this.update = update;
+    } catch (error) {
+      this.options.log("app-source.merge-claim-failed", { message: errorMessage(error) });
+      return "none";
+    }
+    let owner = this.mergeFor(version, head);
+    const result = this.update?.version === version ? this.update.result : null;
+    if (owner === "shared" && result) {
+      const fetched = (await gitRaw(cwd, ["cat-file", "-e", `${result.sha}^{commit}`])).code === 0;
+      if (fetched) owner = "none";
+      else void this.fetchResult(version, result.sha);
+    }
+    this.options.log("app-source.merge-task-claim", { version: version.slice(0, 12), owner });
+    return owner;
+  }
+
   private async dispatchMerge(
     cwd: string,
     source: TakeSource,
@@ -816,6 +917,21 @@ export class AppSourceService {
     }
     let agent: DispatchedAgent | null = null;
     if (source.pendingDraftExists || draft.state === "none") {
+      if (source.kind === "upstream") {
+        const head = await git(cwd, ["rev-parse", "HEAD"]);
+        const version = await git(cwd, ["rev-parse", "--verify", `${UPSTREAM_REF}^{commit}`]);
+        const owner = await this.claimMergeTask(cwd, version, head);
+        if (owner === "shared") {
+          if (source.wanted?.kind === "version") {
+            const { task: _task, ...entry } = source.wanted;
+            await this.want(entry);
+          }
+          return { background: true };
+        }
+        if (owner === "own") {
+          brief = { ...brief, description: `${brief.description} (${friendlyDeviceName(accountDeviceName())})` };
+        }
+      }
       agent = await dispatch(brief);
       this.options.log("app-source.brief-dispatched", {
         from: source.kind,
@@ -1030,22 +1146,28 @@ export class AppSourceService {
     if (restart && (install || restartsRuntime(paths)) && (await this.waitForReply())) this.mark("reply");
     try {
       await this.moveHead(cwd, from, to);
-      phase = "signed";
+      phase = "moved";
       this.mark("sign");
       const settled = () =>
         (settle?.() ?? Promise.resolve()).catch((error: unknown) =>
           this.options.log("app-source.settle-failed", { message: errorMessage(error) }),
         );
       if (restart) {
-        const settling = settled();
-        this.options.log("app-source.applied", { files: paths.length });
         holding = this.options.beforeRelaunch?.() ?? Promise.resolve(null);
-        phase = "holding";
         if (install) {
+          phase = "installing";
           await this.install(cwd);
           this.mark("install");
         }
-        phase = "installed";
+        const lockHash =
+          install && this.options.launcherPreparesOnRelaunch
+            ? createHash("sha256")
+                .update(await fs.readFile(path.join(cwd, "bun.lock")))
+                .digest("hex")
+            : undefined;
+        phase = "kept";
+        this.options.log("app-source.applied", { files: paths.length });
+        const settling = settled();
         const [, setUp] = await Promise.all([
           prebuildElectronBundles(
             cwd,
@@ -1060,18 +1182,14 @@ export class AppSourceService {
         this.mark("prebuild");
         if (this.options.launcherPreparesOnRelaunch) {
           this.options.reportPrepared?.({
-            ...(install
-              ? {
-                  lockHash: createHash("sha256")
-                    .update(await fs.readFile(path.join(cwd, "bun.lock")))
-                    .digest("hex"),
-                }
-              : {}),
+            ...(lockHash ? { lockHash } : {}),
             ...(setUp ? { head: to } : {}),
           });
         }
         await settling;
-        await (await holding)?.commit();
+        await (await holding)?.commit().catch((error: unknown) =>
+          this.options.log("app-source.hold-commit-failed", { message: errorMessage(error) }),
+        );
         this.mark("hold");
         phase = "relaunching";
         this.logTimeline("relaunch");
@@ -1081,9 +1199,13 @@ export class AppSourceService {
       }
       const covered = await covering;
       this.mark("cover");
+      phase = "swapping";
       const swap = async () => {
         const outcome = (await this.options.applyRendererChanges(paths)) ?? { mode: "none" as const };
-        if (outcome.mode === "failed") await this.takeBack(cwd, from, to, paths, outcome);
+        if (outcome.mode === "failed") {
+          phase = "taken-back";
+          await this.takeBack(cwd, from, to, paths, outcome);
+        }
         return outcome;
       };
       const outcome = await (covered ? covered.reveal(swap) : swap());
@@ -1094,6 +1216,7 @@ export class AppSourceService {
           outcome.error,
         );
       }
+      phase = "kept";
       this.options.log("app-source.applied", {
         files: paths.length,
         renderer: outcome.mode,
@@ -1106,12 +1229,94 @@ export class AppSourceService {
       await settled();
     } catch (error) {
       this.options.log("app-source.apply-stopped", { phase, message: errorMessage(error) });
+      if (phase === "moved" || phase === "installing" || phase === "swapping") {
+        await this.rollBack(cwd, from, to, phase, paths);
+      }
       if (phase !== "relaunching") {
         await (await holding)?.release();
         await (await covering)?.cancel();
       }
       throw error;
     }
+  }
+
+  /**
+   * Undoes an apply that stopped before it was kept: the checkout goes back to `from`,
+   * the packages `from` needs go back in if an install ran, and a renderer the swap
+   * may have half-changed is reloaded from `from`.
+   */
+  private async rollBack(
+    cwd: string,
+    from: string,
+    to: string,
+    phase: "moved" | "installing" | "swapping",
+    paths: string[],
+  ) {
+    const left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+    let reinstalled: boolean | undefined;
+    if (phase === "installing" && !left) {
+      reinstalled = await this.install(cwd).then(
+        () => true,
+        (error: unknown) => {
+          this.options.log("app-source.rollback-install-failed", { message: errorMessage(error) });
+          return false;
+        },
+      );
+    }
+    let renderer: string | undefined;
+    if (phase === "swapping") {
+      renderer = await Promise.resolve()
+        .then(() => this.options.applyRendererChanges(paths, { reload: true }))
+        .then((outcome) => outcome?.mode ?? "none", errorMessage);
+    }
+    this.options.log("app-source.apply-rolled-back", {
+      to: to.slice(0, 12),
+      phase,
+      restored: !left,
+      ...(left ? { message: left } : {}),
+      ...(reinstalled === undefined ? {} : { reinstalled }),
+      ...(renderer ? { renderer } : {}),
+    });
+  }
+
+  /**
+   * Puts HEAD, the index and every path that differs between `from` and `to` back to
+   * `from`, whatever a later step left in them (a bun install rewriting a tracked file,
+   * a half-checked-out tree). Paths the change didn't touch keep what they have.
+   * Returns null once the checkout matches `from` again, or what is still off.
+   */
+  private async restoreCheckout(cwd: string, from: string, to: string): Promise<string | null> {
+    const literal = { env: { GIT_LITERAL_PATHSPECS: "1" } };
+    const changed = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to]))
+      .split("\0")
+      .filter(Boolean);
+    const reset = await gitRaw(cwd, ["reset", "--quiet", "--soft", from]);
+    if (reset.code !== 0) return reset.stderr.trim() || "Could not move HEAD back.";
+    if (changed.length > 0) {
+      const restored = await gitRaw(
+        cwd,
+        [
+          "restore",
+          `--source=${from}`,
+          "--staged",
+          "--worktree",
+          "--pathspec-from-file=-",
+          "--pathspec-file-nul",
+        ],
+        { ...literal, input: `${changed.join("\0")}\0` },
+      );
+      if (restored.code !== 0) return restored.stderr.trim() || "Could not restore the changed files.";
+    }
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    if (head !== from) return `HEAD is ${head.slice(0, 12)}, not ${from.slice(0, 12)}.`;
+    const touched = new Set(changed);
+    const status = await gitRaw(cwd, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no"]);
+    if (status.code !== 0) return status.stderr.trim() || "Could not read the checkout's status.";
+    const off = status.stdout
+      .split("\0")
+      .map((entry) => entry.slice(3))
+      .filter((file) => touched.has(file));
+    return off.length > 0 ? `Still changed: ${off.slice(0, 5).join(", ")}` : null;
   }
 
   private async takeBack(
@@ -1121,7 +1326,8 @@ export class AppSourceService {
     paths: string[],
     failure: Extract<RendererApplyOutcome, { mode: "failed" }>,
   ) {
-    await git(cwd, ["reset", "--keep", from]);
+    const left = await this.restoreCheckout(cwd, from, to);
+    if (left) this.options.log("app-source.take-back-incomplete", { to: to.slice(0, 12), message: left });
     await this.options.afterApply?.(cwd);
     let restored = (await this.options.applyRendererChanges(paths, { reload: failure.reloaded })) ?? {
       mode: "none" as const,
@@ -1212,11 +1418,12 @@ export class AppSourceService {
     try {
       await this.options.afterApply?.(cwd);
     } catch (error) {
-      const restored = await gitRaw(cwd, ["reset", "--keep", from]);
+      const left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
       this.options.log("app-source.apply-rolled-back", {
         to: to.slice(0, 12),
-        restored: restored.code === 0,
-        ...(restored.code === 0 ? {} : { message: restored.stderr.trim() }),
+        phase: "sign",
+        restored: !left,
+        ...(left ? { message: left } : {}),
       });
       throw error;
     }
@@ -1229,7 +1436,10 @@ export class AppSourceService {
     if (!(await fs.stat(script).catch(() => null))) return;
     const startedAt = Date.now();
     try {
-      const result = await run(process.execPath, [script, cwd], {
+      // Under Rune it also removes what Electron left: its packages, its binary and the
+      // renderer's caches, including this one in userData (source/renderer-protocol.ts).
+      const rendererCache = path.join(app.getPath("userData"), "Renderer Source Cache");
+      const result = await run(process.execPath, [script, cwd, "--renderer-cache", rendererCache], {
         cwd,
         env: { ELECTRON_RUN_AS_NODE: "1" },
         timeoutMs: 10 * 60_000,
@@ -1248,7 +1458,7 @@ export class AppSourceService {
 
   private async install(cwd: string) {
     const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
-    const result = await run(bun, ["install"], {
+    const result = await run(bun, ["install", ...installSetArgs(cwd)], {
       cwd,
       env: this.options.launcherPreparesOnRelaunch
         ? { STELLA_SKIP_BROWSER_HYDRATE: "1", STELLA_SKIP_OFFICE_HYDRATE: "1" }
@@ -1257,7 +1467,7 @@ export class AppSourceService {
     });
     if (result.code !== 0) {
       throw new Error(
-        `The change is applied, but bun install failed: ${result.stderr.trim().slice(-400)}`,
+        `bun install failed: ${result.stderr.trim().slice(-400)}`,
       );
     }
   }
@@ -1363,7 +1573,7 @@ export class AppSourceService {
   private async readState(): Promise<Omit<AppSourceState, "busy">> {
     const cwd = this.options.stellaAppDir;
     const [head, worktrees, refs, log] = await Promise.all([
-      git(cwd, ["rev-parse", "HEAD"]),
+      git(cwd, ["rev-parse", "HEAD"]).then((sha) => (this.knownHead = sha)),
       listWorktrees(cwd),
       git(cwd, [
         "for-each-ref",
@@ -1455,6 +1665,7 @@ export class AppSourceService {
     this.versionConflicts = null;
     this.autoVersion = null;
     const version = upstreamOffer?.real ? upstreamOffer.tip : null;
+    let preparing: AppSourcePreparing | null = null;
     if (version) {
       const target = await this.updateTarget(cwd, head, version);
       const resolve = await this.resolveLevel(head, version, target.tip);
@@ -1468,6 +1679,7 @@ export class AppSourceService {
         },
         [`version:${version}`],
       );
+      if (!ready) preparing = this.preparer.progressFor(head, target.tip);
       const record = await this.preparer.peek(head, target.tip);
       if (record) void this.shareResult(version, head, record);
       if (ready && record?.plan?.kind === "conflict" && !record.to) {
@@ -1622,6 +1834,7 @@ export class AppSourceService {
       waiting: offered.filter((offer) => offer.adding || !skipped.has(offer.key)),
       skipped: offered.filter((offer) => !offer.adding && skipped.has(offer.key)),
       ...(pending ? { merging: { from: pending.from, draft: pending.draft } } : {}),
+      ...(preparing && !pending ? { preparing } : {}),
     };
   }
 
@@ -1766,7 +1979,7 @@ export class AppSourceService {
     const rerereFailed =
       record?.plan?.kind === "conflict" && !record.to && record.resolve !== undefined && record.resolve !== "none";
     if (!rerereFailed || !this.options.modelResolve) return "rerere";
-    if (this.waitingOnOther(version)) return "rerere";
+    if (this.waitingOnOther(version, head)) return "rerere";
     const update = this.update?.version === version ? this.update : null;
     const me = this.options.getDeviceId?.();
     if (update?.unresolved && update.preparer && update.preparer.deviceId !== me && update.preparer.base === head) {
@@ -1801,17 +2014,27 @@ export class AppSourceService {
     );
   }
 
-  private waitingOnOther(version: string) {
+  /**
+   * Whose merge brings `version` onto a checkout at `head`. The account's claim
+   * (one row per version, taken atomically by the backend) names one computer
+   * and the HEAD it merges from: computers at that same HEAD share its merge,
+   * model or task, and take its result; a computer at another HEAD carries
+   * changes that merge doesn't have, so it merges its own.
+   */
+  private mergeFor(version: string, head: string | null): "none" | "mine" | "shared" | "own" {
     const me = this.options.getDeviceId?.();
-    const update = this.update;
-    const preparer = update?.version === version ? update.preparer : null;
-    return Boolean(
-      preparer &&
-        preparer.deviceId !== me &&
-        !update!.result &&
-        !update!.unresolved &&
-        serverNow() - preparer.at < UPDATE_PREPARER_STALE_MS,
-    );
+    const update = this.update?.version === version ? this.update : null;
+    const preparer = update?.preparer;
+    if (!update || !preparer) return "none";
+    if (preparer.deviceId === me) return "mine";
+    if (head && preparer.base !== head) return "own";
+    if (update.result) return "shared";
+    return serverNow() - preparer.at < UPDATE_PREPARER_STALE_MS ? "shared" : "none";
+  }
+
+  private waitingOnOther(version: string, head: string | null = this.knownHead) {
+    const update = this.update?.version === version ? this.update : null;
+    return !update?.result && this.mergeFor(version, head) === "shared";
   }
 
   private async mayMergeInBackground(version: string, head: string) {
@@ -1819,9 +2042,9 @@ export class AppSourceService {
     const baseUrl = this.backendUrl();
     if (!me || !baseUrl || !this.options.hasConnectedAccount()) return false;
     if ((await this.paidPlan()) !== true) return false;
-    if (this.ownsMerge(version)) return true;
+    if (this.ownsMerge(version) || this.mergeFor(version, head) === "own") return true;
     const update = this.update?.version === version ? this.update : null;
-    if (update?.result || update?.unresolved || this.waitingOnOther(version)) return false;
+    if (update?.result || update?.unresolved || this.waitingOnOther(version, head)) return false;
     const last = this.claimTried.get(version) ?? 0;
     if (steadyNow() - last < CLAIM_RETRY_MS) return false;
     this.claimTried.set(version, steadyNow());
@@ -1833,8 +2056,9 @@ export class AppSourceService {
         base: head,
       });
       this.update = claimed;
-      const mine = this.ownsMerge(version);
-      this.options.log("app-source.merge-claimed", { version: version.slice(0, 12), mine });
+      const owner = this.mergeFor(version, head);
+      const mine = this.ownsMerge(version) || owner === "own";
+      this.options.log("app-source.merge-claimed", { version: version.slice(0, 12), mine, owner });
       return mine;
     } catch (error) {
       this.options.log("app-source.merge-claim-failed", { message: errorMessage(error) });
@@ -1847,7 +2071,9 @@ export class AppSourceService {
     if (record.resolve === "model") return { files, why: "unsure" };
     if (this.waitingOnOther(version) || this.ownsMerge(version)) return undefined;
     const update = this.update?.version === version ? this.update : null;
-    if (update?.unresolved) return { files: files.length ? files : update.unresolved, why: "unsure" };
+    if (update?.unresolved && this.mergeFor(version, this.knownHead) !== "own") {
+      return { files: files.length ? files : update.unresolved, why: "unsure" };
+    }
     if (this.plan?.paid === false) return { files, why: "allowance" };
     if (this.plan?.paid === true && this.options.modelResolve && !update?.result) {
       const last = this.claimTried.get(version);
@@ -1866,19 +2092,46 @@ export class AppSourceService {
     const key = `${version}:${record.to ?? "unresolved"}`;
     if (this.reported.has(key)) return;
     const update = this.update?.version === version ? this.update : null;
-    if (update?.result || (gaveUp && !this.ownsMerge(version))) return;
+    if ((update?.result && !this.recordedAsMine(update.result, record.to)) || (gaveUp && !this.ownsMerge(version))) return;
     this.reported.add(key);
     if (!(await this.publishResult(version, head, merged ? record.to : null, record.unresolved))) {
       this.reported.delete(key);
     }
   }
 
+  /** The account's recorded result is this merge, recorded from here (its tag may still need pushing). */
+  private recordedAsMine(result: { sha: string; deviceId: string }, to: string | null | undefined) {
+    return Boolean(to) && result.sha === to && result.deviceId === this.options.getDeviceId?.();
+  }
+
   private async publishResult(version: string, base: string, to: string | null, unresolved?: string[]) {
     const me = this.options.getDeviceId?.();
     const baseUrl = this.backendUrl();
     if (!me || !baseUrl || !this.options.hasConnectedAccount()) return false;
+    // The account's one result belongs to the HEAD it was claimed for; a merge
+    // from another HEAD would take its place and the computers at that HEAD
+    // could not use it.
+    if (this.mergeFor(version, base) === "own") return true;
     try {
+      const record = () =>
+        this.backendClient(baseUrl).call("appSource.updatePrepared", {
+          version,
+          deviceId: me,
+          device: accountDeviceName(),
+          base,
+          result: to,
+          ...(to ? {} : { unresolved: (unresolved ?? []).slice(0, 200) }),
+        });
+      const { update: next } = await record();
+      this.update = next;
       if (to) {
+        // The backend records one result, for the claim's holder: only a merge it took as the account's is published,
+        // so a computer whose claim passed on (it went quiet past the claim's limit) never replaces the tag of the
+        // merge that is recorded. Recording first, then pushing, keeps the tag and the record the same merge.
+        if (next.result?.sha !== to || next.result.deviceId !== me) {
+          this.options.log("app-source.update-share-superseded", { version: version.slice(0, 12) });
+          return true;
+        }
         const fork = (await this.sourceAccess())?.fork;
         if (!fork) throw new Error("No fork to share the merged version through.");
         await git(
@@ -1886,16 +2139,9 @@ export class AppSourceService {
           ["push", "--quiet", fork.remote, `+${to}:refs/tags/${updateResultTag(version)}`],
           { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
         );
+        // Recorded again now the tag is there, so a computer that looked for it in between fetches it on this change.
+        this.update = (await record()).update;
       }
-      const { update: next } = await this.backendClient(baseUrl).call("appSource.updatePrepared", {
-        version,
-        deviceId: me,
-        device: accountDeviceName(),
-        base,
-        result: to,
-        ...(to ? {} : { unresolved: (unresolved ?? []).slice(0, 200) }),
-      });
-      this.update = next;
       this.options.log("app-source.update-shared", { version: version.slice(0, 12), merged: Boolean(to) });
       return true;
     } catch (error) {
@@ -1910,7 +2156,7 @@ export class AppSourceService {
     const version = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim();
     if (!version || mergeDraftName(version) !== name || !(await isAncestor(cwd, version, to))) return;
     const update = this.update?.version === version ? this.update : null;
-    if (update?.result) return;
+    if (update?.result && !this.recordedAsMine(update.result, to)) return;
     const base = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${to}^1`])).stdout.trim();
     if (!base) return;
     await Promise.race([this.publishResult(version, base, to), delay(6_000)]);
@@ -2319,8 +2565,10 @@ export class AppSourceService {
     const lines = log.split("\n").filter(Boolean).map((line) => line.split("\0"));
     const position = new Map(lines.map(([sha = ""], index) => [sha, index]));
     const rows: RecentRow[] = [];
+    const unmoved = new WeakSet<RecentRow>();
     let arrival: number | undefined;
-    let move: { last: number; row: RecentRow | null } | null = null;
+    let move: { last: number; row: RecentRow | null; from: string | null } | null = null;
+    let exhausted = true;
     for (const [index, line] of lines.entries()) {
       const [sha = "", subject = "", seconds = "0", tree = "", parents = ""] = line;
       const [firstParent = "", ...others] = parents.split(" ").filter(Boolean);
@@ -2328,7 +2576,12 @@ export class AppSourceService {
       if (moved) {
         arrival = moved.at;
         const from = position.get(moved.from);
-        move = { last: from !== undefined && from > index ? from - 1 : index, row: null };
+        move =
+          from !== undefined
+            ? { last: from > index ? from - 1 : index, row: null, from: null }
+            : /^0+$/.test(moved.from) || !(await isAncestor(cwd, moved.from, sha))
+              ? { last: index, row: null, from: null }
+              : { last: lines.length - 1, row: null, from: moved.from };
       } else if (move && index > move.last) {
         move = null;
       }
@@ -2342,17 +2595,24 @@ export class AppSourceService {
               others.some((parent) => published.has(parent))
             ? "version"
             : "change";
-      const joins =
-        move?.row && move.row.commit.kind === kind
+      const previous = rows.at(-1);
+      const joins = move
+        ? move.row?.commit.kind === kind
           ? move.row
-          : kind === "version" && rows.at(-1)?.commit.kind === "version"
-            ? rows.at(-1)!
-            : null;
+          : null
+        : kind === "version" &&
+            previous?.commit.kind === "version" &&
+            unmoved.has(previous)
+          ? previous
+          : null;
       if (joins) {
         joins.base = firstParent;
         continue;
       }
-      if (rows.length >= RECENT_COUNT) break;
+      if (rows.length >= RECENT_COUNT) {
+        exhausted = false;
+        break;
+      }
       const change = await this.changeOf(cwd, sha);
       const row: RecentRow = {
         commit: {
@@ -2368,7 +2628,9 @@ export class AppSourceService {
       };
       rows.push(row);
       if (move) move.row = row;
+      else unmoved.add(row);
     }
+    if (exhausted && move?.from && move.row) move.row.base = move.from;
     return rows;
   }
 

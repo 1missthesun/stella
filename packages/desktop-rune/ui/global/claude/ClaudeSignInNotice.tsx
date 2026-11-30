@@ -1,6 +1,5 @@
 import { Button, LogIn, Press, T, X, showToast } from "../../kit/compat";
 import { useComposerNotice } from "../shared/composer-notice.styles";
-import { usePill } from "../shared/pill.styles";
 import { useT } from "@/shared/i18n";
 import type { ComposerNotice } from "@/features/chat/composer-notice-store";
 import { ClaudeLoginPrompt } from "./ClaudeLoginPrompt";

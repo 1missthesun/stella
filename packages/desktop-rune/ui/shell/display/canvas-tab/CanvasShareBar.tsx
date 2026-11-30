@@ -10,6 +10,7 @@ import { DisplayFileSourceContext, type DisplayFileSource } from "@/shared/hooks
 import { Icon, Icons, Popover, withStroke, type IconData } from "../../../kit";
 import { derive, fontSize, look, mixOklch, radius, useTokens, type Tokens } from "../../../theme";
 import { onPhone } from "../../phone";
+import type { ViewerShareTarget } from "../../workspace-stage/viewer-share";
 
 const decoder = new TextDecoder("utf-8");
 
@@ -203,7 +204,6 @@ type Pending = CanvasLinkVisibility | "open" | null;
 function CanvasLinkPanel({ item }: { item: CanvasHtmlItem }) {
   const t = useT();
   const tk = useTokens();
-  const l = shareLook(tk);
   const share = useCanvasShare();
   const fileSource = useContext(DisplayFileSourceContext);
   const canvas = canvasKeyOf(item);
@@ -413,7 +413,7 @@ export function SharedLinksPanel() {
   );
 }
 
-/** desktop-ui's `CanvasShareBar`: Share (or Public) and the shared-links list, top right over the canvas. */
+/** desktop-ui's `CanvasShareBar`: Share (or Public) and the shared-links list, top right over a canvas shown outside the viewer (whose header has both). */
 export const CanvasShareBar = ({ item }: { item: CanvasHtmlItem }) => {
   const t = useT();
   const share = useCanvasShare();
@@ -540,8 +540,7 @@ export function ViewLinkPanel({ viewId }: { viewId: string | null }) {
   return <LinkDetails link={link} pending={pending} copied={copied} copy={copy} setVisibility={setVisibility} onOpen={onOpen} liveLabel={t("shell.display.viewShare.live")} publicLinkLabel={t("shell.display.viewShare.publicLink")} />;
 }
 
-/** Share and the shared-links list over a view open in the panel, as over a canvas. */
-/** Share and the shared-links list for a view's tab, in its actions row beside Undo and History. */
+/** Share and the shared-links list for a view's tab outside the viewer, in its actions row beside History. */
 export const ViewShareBar = ({ filePath }: { filePath: string }) => {
   const t = useT();
   const share = useCanvasShare();
@@ -604,6 +603,61 @@ export function ViewShareButton({ filePath, renderTrigger }: { filePath: string;
       trigger={({ id, open, toggle }) => renderTrigger({ id, open, toggle, label: t("shell.display.canvasShare.share") })}
     >
       {open ? <ViewLinkPanel viewId={viewId} /> : null}
+    </Popover>
+  );
+}
+
+// ------------------------------------------------------------------ The viewer header
+
+export type ShareTriggerProps = { id: string; open: boolean; toggle: () => void; label: string };
+
+type SharePopoverProps = { id: string; open: boolean; onOpenChange: (open: boolean) => void; renderTrigger: (p: ShareTriggerProps) => ReactNode };
+
+/** A canvas's or a view's link panel, opened from the viewer header's Share. */
+export function ShareTargetPopover({ target, ...props }: SharePopoverProps & { target: ViewerShareTarget }) {
+  return target.kind === "canvas" ? <CanvasSharePopover {...props} item={target.item} source={target.source} /> : <ViewSharePopover {...props} filePath={target.filePath} />;
+}
+
+function SharePopover({ id, open, onOpenChange, renderTrigger, isPublic, children }: SharePopoverProps & { isPublic: boolean; children: ReactNode }) {
+  const t = useT();
+  const label = t(isPublic ? "shell.display.canvasShare.public" : "shell.display.canvasShare.share");
+  return (
+    <Popover id={id} open={open} onOpenChange={onOpenChange} side="bottom" align="end" sideOffset={6} width={320} trigger={(p) => renderTrigger({ ...p, label })}>
+      {open ? children : null}
+    </Popover>
+  );
+}
+
+function CanvasSharePopover({ item, source, ...props }: SharePopoverProps & { item: CanvasHtmlItem; source: DisplayFileSource | null }) {
+  const share = useCanvasShare();
+  const link = useCanvasLink(share ? canvasKeyOf(item) : null).value;
+  if (!share) return null;
+  return (
+    <SharePopover {...props} isPublic={link ? isPublicLink(link) : false}>
+      <DisplayFileSourceContext.Provider value={source}>
+        <CanvasLinkPanel item={item} />
+      </DisplayFileSourceContext.Provider>
+    </SharePopover>
+  );
+}
+
+function ViewSharePopover({ filePath, ...props }: SharePopoverProps & { filePath: string }) {
+  const share = useCanvasShare();
+  const viewId = useViewId(filePath);
+  const link = useViewLink(share ? viewId : null).value;
+  if (!share) return null;
+  return (
+    <SharePopover {...props} isPublic={link ? isPublicLink(link) : false}>
+      <ViewLinkPanel viewId={viewId} />
+    </SharePopover>
+  );
+}
+
+/** The shared-links list, opened from the viewer header's More menu; `renderTrigger` draws what it hangs from. */
+export function SharedLinksPopover({ id, open, onOpenChange, renderTrigger }: { id: string; open: boolean; onOpenChange: (open: boolean) => void; renderTrigger: (p: { id: string }) => ReactNode }) {
+  return (
+    <Popover id={id} open={open} onOpenChange={onOpenChange} side="bottom" align="end" sideOffset={6} width={360} trigger={({ id }) => renderTrigger({ id })}>
+      {open ? <SharedLinksPanel /> : null}
     </Popover>
   );
 }

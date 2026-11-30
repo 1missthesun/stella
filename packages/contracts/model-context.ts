@@ -5,6 +5,13 @@
  */
 export const OPENAI_LONG_CONTEXT_INPUT_TOKENS = 272_000;
 
+/**
+ * Muse Ember bills a prompt above 200K input tokens at 3x for the whole
+ * request (OpenRouter's Google Vertex and Meta endpoints, checked 2026-11-29),
+ * although it accepts 1,048,576.
+ */
+export const MUSE_EMBER_LONG_CONTEXT_INPUT_TOKENS = 200_000;
+
 const EFFECTIVE_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   "gpt-5.4": OPENAI_LONG_CONTEXT_INPUT_TOKENS,
   "gpt-5.5": OPENAI_LONG_CONTEXT_INPUT_TOKENS,
@@ -16,6 +23,9 @@ const EFFECTIVE_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   "gpt-6-luna": OPENAI_LONG_CONTEXT_INPUT_TOKENS,
   "gpt-6.1-sol": OPENAI_LONG_CONTEXT_INPUT_TOKENS,
   "gpt-6.1-terra": OPENAI_LONG_CONTEXT_INPUT_TOKENS,
+  "gpt-6.2-sol": OPENAI_LONG_CONTEXT_INPUT_TOKENS,
+  "gpt-6.2-astra": OPENAI_LONG_CONTEXT_INPUT_TOKENS,
+  "muse-ember": MUSE_EMBER_LONG_CONTEXT_INPUT_TOKENS,
 };
 
 const familyOf = (modelId: string): string =>
@@ -29,10 +39,11 @@ const familyOf = (modelId: string): string =>
 /**
  * OpenAI's default window for a model on a ChatGPT plan, where subscription
  * usage has no long-context surcharge ("GPT-6.1 Sol uses a default context
- * window of 500K tokens in Codex and ChatGPT Work"). Keyed by provider id.
+ * window of 500K tokens in Codex and ChatGPT Work"; Codex's model list gives
+ * GPT-6.2 Sol the same 500K). Keyed by provider id.
  */
 const PLAN_CONTEXT_WINDOWS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-  chatgpt: { "gpt-6.1-sol": 500_000 },
+  chatgpt: { "gpt-6.1-sol": 500_000, "gpt-6.2-sol": 500_000 },
 };
 
 export const effectiveContextWindow = (modelId: string, advertised: number, provider?: string): number => {

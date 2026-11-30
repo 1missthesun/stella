@@ -72,6 +72,7 @@ impl LiveHandler for Handler {
                 runs.remove(&self.id);
             }
         });
+        crate::trim::schedule();
         self.emit(event);
     }
     fn on_gpu_canvas(&self, _key: Option<String>, _state: GpuCanvasState) {}
@@ -81,6 +82,7 @@ fn message(error: &PsychoScriptError) -> String {
     match error {
         PsychoScriptError::Syntax { reason, .. } | PsychoScriptError::Runtime { reason, .. } => reason.clone(),
         PsychoScriptError::Timeout { timeout_ms, .. } => format!("The view computed for more than {timeout_ms} ms without waiting"),
+        PsychoScriptError::SliceBudget { budget_ms, .. } => format!("The view computed for more than {budget_ms} ms without waiting"),
         PsychoScriptError::MemoryLimitExceeded { max_heap_bytes, .. } => {
             format!("The view used more than {} MB of memory", max_heap_bytes / (1024 * 1024))
         }
@@ -99,6 +101,7 @@ pub fn command(cmd: &str, rid: Option<u64>, v: &Value) {
         "views.stop" => id_of(v).map(|id| {
             if let Some(run) = with_runs(|runs| runs.remove(&id)) {
                 run.live.stop();
+                crate::trim::schedule();
             }
             Value::Null
         }),
@@ -123,6 +126,7 @@ fn start(v: &Value) -> Result<Value, String> {
         https_hosts: None,
         allow_local_network: false,
         max_heap_bytes: Some(v.get("heapBytes").and_then(|x| x.as_u64()).unwrap_or(64 * 1024 * 1024)),
+        ..LiveOptions::default()
     };
     let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let handler = Handler { id: id.clone(), generation };

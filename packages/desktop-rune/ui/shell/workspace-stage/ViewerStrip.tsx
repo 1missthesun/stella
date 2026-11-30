@@ -7,7 +7,7 @@ import { fileMenu } from "@/platform/context-menu";
 import { showSibling, useViewerSiblings, type StripEntry, type StripSet } from "@/shell/workspace-stage/viewer-siblings";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Icon, Icons } from "../../kit";
-import { look, mixOklch, derive, useTokens, type Tokens } from "../../theme";
+import { mixOklch, derive, useTokens, type Tokens } from "../../theme";
 import { addContextMenu } from "../../replace/platform/context-menu/context-menu";
 import { registerSiblingNav } from "./sibling-nav";
 import { FLUSH_SET_GAP, FlushSheetEdge, FlushTileMarks, flushCorners, flushRadius, shortWhen, type Corners } from "./flush-cuts";

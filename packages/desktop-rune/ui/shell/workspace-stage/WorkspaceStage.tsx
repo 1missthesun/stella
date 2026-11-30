@@ -2,6 +2,8 @@ import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayou
 import { flushSync } from "react-dom";
 import { type DisplayTabPayload, normalizeDisplayPayload } from "@stella/contracts/desktop/display-payload";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
+import { isViewPath } from "@stella/views/paths";
+import { ViewKindMenuItem } from "../../apps/ViewKindMenuItem";
 import type { ChatContext } from "@/shared/types/electron";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
@@ -13,6 +15,7 @@ import { addAgentDisplayPayload, openDisplayPayloadTab } from "@/features/worksp
 import { isDocumentTab, sidebarSections, useSidebarActiveTabId, useSidebarOpenTabs, type SidebarTab } from "@/features/workspace-display/sidebar-sections";
 import { displayTabs, useDisplayPanelOpen, useDisplayTabList } from "@/features/workspace-display/tab-store";
 import type { DisplayTab } from "@/features/workspace-display/types";
+import { CHAT_DISPLAY_TAB_ID } from "@/features/workspace-display/default-tabs";
 import { publicDriveLink, publicFileLink } from "@/features/cloud/file-share-link";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { translateNow, useT } from "@/shared/i18n";
@@ -22,6 +25,10 @@ import { clampFloatRect, defaultFloatRect, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, st
 import { canDetachViewer, popOutViewer, reopenViewerWindows, setViewerWindowBackground } from "../../replace/shell/workspace-stage/viewer-windows";
 import { showSibling, useViewerSiblings } from "@/shell/workspace-stage/viewer-siblings";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
+import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
+import { SharedLinksPopover, ShareTargetPopover } from "../display/canvas-tab/CanvasShareBar";
+import { ViewHistoryButton, ViewUndoMenuItem } from "../../views/ViewHistory";
+import { useViewerShare } from "./viewer-share";
 import { DropdownMenu, Icon, Icons, ManualCopyField, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
 import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
@@ -53,6 +60,8 @@ const STAGE_TOP = SHELL_TOPBAR_HEIGHT + 9;
 /** `@container file-viewer (min-width: 760px)`, against the viewer's content box (inside its 1px border). */
 const WIDE_VIEWER = 760;
 const NARROW_VIEWER = 460;
+/** Which of the viewer's layouts a width gets: all a viewer's content reads of its width. */
+const widthBand = (width: number): "narrow" | "mid" | "wide" => (width <= NARROW_VIEWER ? "narrow" : width >= WIDE_VIEWER ? "wide" : "mid");
 
 const glyph = (name: string, d: string[]): IconData => ({
   name: `viewer/${name}`,
@@ -73,6 +82,14 @@ const stageLook = (t: Tokens) =>
 
 /** The rect the stage (and a stage-mode viewer) fills, in the window. */
 const stageInsets = (geo: Geometry) => ({ left: STAGE_INSET, top: STAGE_TOP, right: STAGE_INSET, bottom: stageBottom(geo) });
+
+/** The same rect as a viewer rect. */
+const stageRect = (geo: Geometry): FileViewerRect => ({
+  x: STAGE_INSET,
+  y: STAGE_TOP,
+  width: geo.viewportWidth - STAGE_INSET * 2,
+  height: geo.viewportHeight - STAGE_TOP - stageBottom(geo),
+});
 
 /** The window behind a shown stage, up to its top, so the chat running under the glass top bar doesn't show around it. */
 function StageBackdrop({ visible, geo }: { visible: boolean; geo: Geometry }) {
@@ -100,8 +117,9 @@ function TabStage({ visible }: { visible: boolean }) {
   const { tabs } = useDisplayTabList();
   // desktop-ui keeps every section mounted. Here they mount once the stage or any tab opens, so a
   // cold home stays light while an app tab opened from chat still gets the Apps section's app list.
+  // The chat's own tab is there from the first frame (routes/root.tsx), so it doesn't count.
   const [opened, setOpened] = useState(visible);
-  if ((visible || tabs.length > 0) && !opened) setOpened(true);
+  if ((visible || tabs.some((tab) => tab.id !== CHAT_DISPLAY_TAB_ID)) && !opened) setOpened(true);
   // The stage follows the window's geometry (every live-resize step moves the composer); the same
   // element keeps that from re-rendering every mounted section, shown or not.
   const body = useMemo(() => (opened ? <SidebarSectionBody /> : null), [opened]);
@@ -197,13 +215,12 @@ const errorText = (err: unknown, fallback: string): string => (err instanceof Er
 
 type Placement = FileViewerMode | "window";
 
-function ViewerHeader({ item, placement, width, onDrag, onDetach, onClose, onDock }: { item: DisplayTab; placement: Placement; width: number; onDrag?: (d: DragEvent) => void; onDetach: (() => void) | null; onClose: () => void; onDock?: () => void }) {
+function ViewerHeader({ item, placement, narrow, onDrag, onDetach, onClose, onDock }: { item: DisplayTab; placement: Placement; narrow: boolean; onDrag?: (d: DragEvent) => void; onDetach: (() => void) | null; onClose: () => void; onDock?: () => void }) {
   const t = useT();
   const tk = useTokens();
   const l = stageLook(tk);
   const stage = placement === "stage";
   const detached = placement === "window";
-  const narrow = width <= NARROW_VIEWER;
   const { detail: meta, actions } = useViewerItem(item.id);
   const drivePath = item.payload?.cloudDrivePath ?? null;
   const path = drivePath ?? payloadPath(item.payload);
@@ -214,6 +231,11 @@ function ViewerHeader({ item, placement, width, onDrag, onDetach, onClose, onDoc
   const [sharing, setSharing] = useState(false);
   const [armed, setArmed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
+  const shareTarget = useViewerShare(item.id);
+  const viewPath = shareTarget?.kind === "view" ? shareTarget.filePath : null;
+  const canShareLinks = useCanvasShare() !== null;
   const idBase = `file-viewer-${placement === "window" ? "window" : "docked"}`;
   // The phone's top sheet closes by a tap outside it or a swipe up, and is never a floating or full-stage viewer.
   const phone = onPhone();
@@ -222,6 +244,8 @@ function ViewerHeader({ item, placement, width, onDrag, onDetach, onClose, onDoc
     setStatus(null);
     setManualLink(null);
     setArmed(false);
+    setShareOpen(false);
+    setLinksOpen(false);
   }, [item.id]);
 
   useEffect(() => {
@@ -282,7 +306,6 @@ function ViewerHeader({ item, placement, width, onDrag, onDetach, onClose, onDoc
   }, [item.payload?.kind, path]);
 
   const remove = actions?.remove;
-  const hasMenu = Boolean(actions?.copy || path || remove);
 
   const buildMenu: MenuBuilder = async () => {
     const sections: MenuSection[] = [];
@@ -348,94 +371,117 @@ function ViewerHeader({ item, placement, width, onDrag, onDetach, onClose, onDoc
       ) : null}
       <box grow={1} />
       <row gap={2} align="center" shrink={false} noWindowDrag>
-        {attachment ? (
-          <HeaderButton
-            id={`${idBase}-attach`}
-            label={attachment.added ? "In chat · click to remove it from your message" : "Add to chat · attach to your next message"}
-            onPress={attachment.toggle}
-            pressed={attachment.added}
-            text={attachment.added ? "In chat" : "Add to chat"}
-            narrow={narrow}
-            icon={withStroke(attachment.added ? Icons.stella.Check : Icons.stella.Plus, 1.9)}
+        {shareTarget ? (
+          <ShareTargetPopover
+            id={`${idBase}-share`}
+            target={shareTarget}
+            open={shareOpen}
+            onOpenChange={setShareOpen}
+            renderTrigger={(p) => <HeaderButton id={p.id} label={p.label} onPress={p.toggle} pressed={p.open} icon={withStroke(Icons.stella.Share, 1.75)} />}
           />
-        ) : null}
-        {canSave ? <HeaderButton id={`${idBase}-download`} label="Download" onPress={() => void download()} icon={withStroke(Icons.stella.Download, 1.75)} /> : null}
-        {canShare ? (
+        ) : canShare ? (
           <HeaderButton id={`${idBase}-share`} label="Share · copy a public link anyone can open" onPress={share} disabled={sharing} icon={withStroke(sharing ? Icons.stella.LoaderCircle : Icons.stella.Share, 1.75)} />
         ) : null}
-        {hasMenu ? (
-          <DropdownMenu
-            id={`${idBase}-menu`}
-            open={menuOpen}
-            onOpenChange={(open) => {
-              setMenuOpen(open);
-              if (!open) setArmed(false);
-            }}
-            align="end"
-            sideOffset={6}
-            trigger={(trigger) => (
-              <row
-                id={trigger.id}
-                role="button"
-                label="More"
-                title="More"
-                focusable
-                w={28}
-                h={28}
-                center
-                radius={6}
-                fill={trigger.open ? l.actionHover : undefined}
-                hover={l.actionHover}
-                onPress={trigger.toggle}
-              >
-                <Icon icon={withStroke(Icons.stella.MoreHorizontal, 1.75)} size={15} color={trigger.open ? tk.c.textStrong : tk.c.textMuted} />
-              </row>
-            )}
-          >
-            {actions?.copy ? (
-              <MenuItem icon={Icons.stella.Copy} onSelect={() => void copyBody()}>
-                {actions.copyLabel ?? "Copy"}
-              </MenuItem>
-            ) : null}
-            {path ? (
-              <MenuItem icon={Icons.stella.Link} onSelect={() => void copyPath()}>
-                {item.payload?.kind === "url" ? "Copy link" : "Copy path"}
-              </MenuItem>
-            ) : null}
-            {remove ? (
-              <>
-                <MenuSeparator />
-                <MenuItem
-                  icon={Icons.stella.Trash2}
-                  destructive
-                  keepOpen={!armed}
-                  onSelect={() => {
-                    if (!armed) {
-                      setArmed(true);
-                      return;
-                    }
-                    remove();
-                  }}
-                >
-                  {armed ? "Click again to delete" : "Delete"}
-                </MenuItem>
-              </>
-            ) : null}
-          </DropdownMenu>
+        {viewPath ? (
+          <ViewHistoryButton filePath={viewPath} scope={idBase} renderTrigger={(p) => <HeaderButton id={p.id} label={p.label} onPress={p.toggle} pressed={p.active} icon={withStroke(Icons.stella.History, 1.75)} />} />
+        ) : canSave ? (
+          <HeaderButton id={`${idBase}-download`} label="Download" onPress={() => void download()} icon={withStroke(Icons.stella.Download, 1.75)} />
         ) : null}
+        <SharedLinksPopover
+          id={`${idBase}-shared-links`}
+          open={linksOpen}
+          onOpenChange={setLinksOpen}
+          renderTrigger={(p) => (
+            <box id={p.id}>
+              <DropdownMenu
+                id={`${idBase}-menu`}
+                open={menuOpen}
+                onOpenChange={(open) => {
+                  setMenuOpen(open);
+                  if (!open) setArmed(false);
+                }}
+                align="end"
+                sideOffset={6}
+                trigger={(trigger) => (
+                  <row
+                    id={trigger.id}
+                    role="button"
+                    label="More"
+                    title="More"
+                    focusable
+                    w={28}
+                    h={28}
+                    center
+                    radius={6}
+                    fill={trigger.open ? l.actionHover : undefined}
+                    hover={l.actionHover}
+                    onPress={trigger.toggle}
+                  >
+                    <Icon icon={withStroke(Icons.stella.MoreHorizontal, 1.75)} size={15} color={trigger.open ? tk.c.textStrong : tk.c.textMuted} />
+                  </row>
+                )}
+              >
+                {attachment ? (
+                  <MenuItem id={`${idBase}-attach`} icon={attachment.added ? Icons.stella.Check : Icons.stella.Plus} onSelect={attachment.toggle}>
+                    {attachment.added ? t("contextMenu.removeFromChat") : t("contextMenu.addToChat")}
+                  </MenuItem>
+                ) : null}
+                {onDetach ? (
+                  <MenuItem id={`${idBase}-detach`} icon={PopOutIcon} onSelect={onDetach}>
+                    {t("contextMenu.detachViewer")}
+                  </MenuItem>
+                ) : null}
+                {canShareLinks ? (
+                  <MenuItem id={`${idBase}-links`} icon={Icons.stella.Link} onSelect={() => setLinksOpen(true)}>
+                    {t("shell.display.canvasShare.sharedLinks")}
+                  </MenuItem>
+                ) : null}
+                {filePath && isViewPath(filePath) ? <ViewKindMenuItem filePath={filePath} /> : null}
+                {viewPath ? <ViewUndoMenuItem filePath={viewPath} scope={idBase} /> : null}
+                {(attachment || onDetach || canShareLinks) && (actions?.copy || path) ? <MenuSeparator /> : null}
+                {actions?.copy ? (
+                  <MenuItem icon={Icons.stella.Copy} onSelect={() => void copyBody()}>
+                    {actions.copyLabel ?? "Copy"}
+                  </MenuItem>
+                ) : null}
+                {path ? (
+                  <MenuItem icon={Icons.stella.Link} onSelect={() => void copyPath()}>
+                    {item.payload?.kind === "url" ? "Copy link" : "Copy path"}
+                  </MenuItem>
+                ) : null}
+                {remove ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem
+                      icon={Icons.stella.Trash2}
+                      destructive
+                      keepOpen={!armed}
+                      onSelect={() => {
+                        if (!armed) {
+                          setArmed(true);
+                          return;
+                        }
+                        remove();
+                      }}
+                    >
+                      {armed ? "Click again to delete" : "Delete"}
+                    </MenuItem>
+                  </>
+                ) : null}
+              </DropdownMenu>
+            </box>
+          )}
+        />
         {phone ? null : <box w={1} h={16} mx={4} fill={l.divider} />}
         {phone ? null : detached ? (
           <HeaderButton id={`${idBase}-dock`} label={t("contextMenu.dockViewer")} onPress={() => onDock?.()} icon={DockIcon} />
         ) : (
-          <>
-            {onDetach ? <HeaderButton id={`${idBase}-detach`} label={t("contextMenu.detachViewer")} onPress={onDetach} icon={PopOutIcon} /> : null}
-            <HeaderButton
-              id={`${idBase}-mode`}
-              label={stage ? "Shrink to a floating viewer" : "Expand"}
-              onPress={() => fileViewer.toggleMode()}
-              icon={stage ? MinimizeIcon : withStroke(Icons.stella.Maximize2, 1.75)}
-            />
-          </>
+          <HeaderButton
+            id={`${idBase}-mode`}
+            label={stage ? "Shrink to a floating viewer" : "Expand"}
+            onPress={() => fileViewer.toggleMode()}
+            icon={stage ? MinimizeIcon : withStroke(Icons.stella.Maximize2, 1.75)}
+          />
         )}
         {phone || (detached && window.electronAPI?.platform === "darwin") ? null : (
           <HeaderButton id={`${idBase}-close`} label="Close" {...(detached ? {} : { shortcut: "Esc" })} onPress={onClose} icon={withStroke(Icons.stella.X, 1.75)} size={16} />
@@ -529,22 +575,27 @@ function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: View
 function ViewerMain({ item, bodies, surface, wide, idBase }: { item: DisplayTab | null; bodies: PlacedBody[]; surface: ViewerSurface; wide: boolean; idBase: string }) {
   const { nav: bodyNav } = useViewerItem(item?.id ?? null);
   const siblingNav = useSiblingNav(item);
-  const Main = wide ? "row" : "col";
+  // Both layouts keep the body at the same place in the tree: crossing the wide breakpoint while
+  // resizing must not remount the bodies and their native webviews.
   return (
-    <Main grow={1} minW={0} minH={0}>
+    <row grow={1} minW={0} minH={0}>
       {item && wide ? <ViewerStrip item={item} vertical /> : null}
-      <col id={`${idBase}-body`} grow={1} minW={0} minH={0} clip={0} hoverGroup>
-        {bodies.filter((body) => body.surface === surface).map((body) => (
-          <ViewerBody key={body.item.id} {...body} />
-        ))}
-        <EdgeArrows nav={bodyNav ?? siblingNav} idBase={idBase} />
+      <col grow={1} minW={0} minH={0}>
+        <col id={`${idBase}-body`} grow={1} minW={0} minH={0} clip={0} hoverGroup>
+          {bodies.filter((body) => body.surface === surface).map((body) => (
+            <ViewerBody key={body.item.id} {...body} />
+          ))}
+          <EdgeArrows nav={bodyNav ?? siblingNav} idBase={idBase} />
+        </col>
+        {item && !wide ? <ViewerStrip item={item} vertical={false} /> : null}
       </col>
-      {item && !wide ? <ViewerStrip item={item} vertical={false} /> : null}
-    </Main>
+    </row>
   );
 }
 
 type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+/** How far a resize must move before an expanded viewer floats. */
+const RESIZE_SLOP = 3;
 const RESIZE_EDGES: ResizeEdge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 type DragEvent = { phase: string; dx: number; dy: number; x: number; y: number };
 
@@ -586,6 +637,11 @@ const resized = (edge: ResizeEdge, start: FileViewerRect, dx: number, dy: number
 
 function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: { item: DisplayTab | null; carried: DisplayTab | null; bodies: PlacedBody[]; hiddenForExclusiveTab: boolean }) {
   const item = docked ?? carried;
+  // A closed viewer keeps its last item's header and strip laid out, so its warm webview reopens
+  // at the rect it closed at instead of jumping when they come back.
+  const last = useRef(item);
+  if (item) last.current = item;
+  const framed = item ?? last.current;
   const t = useTokens();
   const l = stageLook(t);
   const { mode, rect } = useFileViewer();
@@ -594,7 +650,7 @@ function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: 
   const floatRect = useMemo(() => clampFloatRect(rect ?? defaultFloatRect(geo), geo), [geo, rect]);
   const [live, setLive] = useState<FileViewerRect | null>(null);
   const [held, setHeld] = useState<HeldViewer | null>(null);
-  const gesture = useRef<{ start: FileViewerRect } | null>(null);
+  const gesture = useRef<{ start: FileViewerRect; stage: boolean } | null>(null);
   const carry = useRef<ReturnType<typeof startViewerDrag> | null>(null);
   const hidden = !item || (!stage && hiddenForExclusiveTab) || !docked;
   const detachable = item?.kind !== "chat" && canDetachViewer();
@@ -624,34 +680,48 @@ function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: 
 
   const onResize = (edge: ResizeEdge) => (d: DragEvent) => {
     if (d.phase === "start") {
-      gesture.current = { start: floatRect };
-      setLive(floatRect);
+      // An expanded viewer resizes from the size it fills, floating once the drag moves.
+      const start = stage ? clampFloatRect(stageRect(geo), geo) : floatRect;
+      gesture.current = { start, stage };
+      setLive(start);
       return;
     }
     const g = gesture.current;
     if (!g) return;
+    const ended = d.phase === "end" || d.phase === "cancel";
+    if (g.stage && !ended) {
+      // A click or a twitch on the edge leaves an expanded viewer as it is.
+      if (Math.hypot(d.dx, d.dy) < RESIZE_SLOP) return;
+      g.stage = false;
+      fileViewer.floatAt(g.start);
+    }
     const next = clampFloatRect(resized(edge, g.start, d.dx, d.dy), geo);
-    if (d.phase === "end" || d.phase === "cancel") {
+    if (ended) {
       gesture.current = null;
       setLive(null);
-      fileViewer.setRect(next);
+      if (!g.stage) fileViewer.setRect(next);
       return;
     }
     setLive(next);
   };
 
+  const opened = useRef(false);
+  const opening = Boolean(item) && !opened.current;
+  useEffect(() => {
+    opened.current = Boolean(item);
+  });
+  const rest = item ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 8, scale: 0.985 };
   const frame = stage
-    ? { absolute: stageInsets(geo) }
+    ? { absolute: stageInsets(geo), ...rest }
     : held
       ? { absolute: { left: held.rect.x, top: held.rect.y }, w: held.rect.width, h: held.rect.height, x: held.dx, y: held.dy, scale: held.scale, origin: [held.grab.x / held.rect.width, held.grab.y / held.rect.height] as [number, number] }
-      : { absolute: { left: shown.x, top: shown.y }, w: shown.width, h: shown.height };
+      : { absolute: { left: shown.x, top: shown.y }, w: shown.width, h: shown.height, ...rest };
 
   return (
     <>
       {stage && item && !hidden ? <StageBackdrop visible geo={geo} /> : null}
       <col
         id="file-viewer-docked"
-        key={item ? "open" : "closed"}
         role="dialog"
         label={item?.title}
         {...frame}
@@ -662,23 +732,22 @@ function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: 
         clip={STAGE_RADIUS}
         hidden={hidden}
         inert={hidden}
-        enter={item ? { opacity: 0, y: 8, scale: 0.985, dur: 0.18 } : undefined}
-        motion={{ dur: 0.26 }}
-        instant={Boolean(held || live)}
+        motion={{ dur: opening ? 0.18 : 0.26 }}
+        instant={Boolean(held || live) || !item}
         onContextMenu={item ? (at) => itemMenu(item.id, at) : undefined}
       >
-        {item ? (
+        {framed ? (
           <ViewerHeader
-            item={item}
+            item={framed}
             placement={mode}
-            width={width}
+            narrow={width <= NARROW_VIEWER}
             onDrag={onHeaderDrag}
-            onDetach={detachable ? () => void popOutViewer(item.id, floatRect) : null}
+            onDetach={detachable ? () => void popOutViewer(framed.id, floatRect) : null}
             onClose={() => fileViewer.close()}
           />
         ) : null}
-        <ViewerMain item={item} bodies={bodies} surface={DOCKED} wide={width - 2 >= WIDE_VIEWER} idBase="file-viewer-docked" />
-        {!stage ? RESIZE_EDGES.map((edge) => <box key={edge} id={`file-viewer-resize-${edge}`} {...edgeBox(edge)} cursor={edge === "n" || edge === "s" ? "nsResize" : edge === "e" || edge === "w" ? "ewResize" : edge === "ne" || edge === "sw" ? "neswResize" : "nwseResize"} onDrag={onResize(edge)} />) : null}
+        <ViewerMain item={framed} bodies={bodies} surface={DOCKED} wide={width - 2 >= WIDE_VIEWER} idBase="file-viewer-docked" />
+        {RESIZE_EDGES.map((edge) => <box key={edge} id={`file-viewer-resize-${edge}`} {...edgeBox(edge)} cursor={edge === "n" || edge === "s" ? "nsResize" : edge === "e" || edge === "w" ? "ewResize" : edge === "ne" || edge === "sw" ? "neswResize" : "nwseResize"} onDrag={onResize(edge)} />)}
       </col>
     </>
   );
@@ -688,33 +757,42 @@ function DetachedViewerFrame({ name, item, bodies }: { name: string; item: Displ
   const t = useTokens();
   const windows = useHostWindows();
   const snapshot = windows.find((w) => w.frameName === name);
-  const [width, setWidth] = useState(snapshot?.bounds.width ?? 800);
   if (!snapshot) return null;
-  const dock = () => {
-    window.electronAPI?.window?.show?.();
-    flushSync(() => fileViewer.dock(name));
-  };
   return stella.windowPortal(
     <HostWindow window={{ ...snapshot, title: item.title }} chrome={{ titlebar: 40, trafficLights: window.electronAPI?.platform === "darwin" ? [13, 13] : undefined, dark: t.dark }}>
-      <col
-        id="file-viewer-window"
-        role="dialog"
-        label={item.title}
-        w="full"
-        h="full"
-        fill={t.c.background}
-        keys={STEP_CHORDS}
-        onKey={(k) => stepViewer(k.chord, item.id)}
-        onSize={(r) => setWidth(r.w)}
-        onContextMenu={(at) => itemMenu(item.id, at, snapshot.engineId)}
-      >
-        <ViewerHeader item={item} placement="window" width={width} onDetach={null} onClose={() => fileViewer.closeDetached(name)} onDock={dock} />
-        <ViewerMain item={item} bodies={bodies} surface={name} wide={width >= WIDE_VIEWER} idBase="file-viewer-window" />
-      </col>
+      <DetachedViewerBody name={name} item={item} bodies={bodies} engineId={snapshot.engineId} />
     </HostWindow>,
     name,
   );
 }
+
+/** The detached viewer's content. Its window's snapshot changes on every step of a live resize; the
+ *  content reads its width from its own layout, so it renders only when the item or bodies change. */
+const DetachedViewerBody = memo(function DetachedViewerBody({ name, item, bodies, engineId }: { name: string; item: DisplayTab; bodies: PlacedBody[]; engineId: string }) {
+  const t = useTokens();
+  const [band, setBand] = useState(() => widthBand(stella.host?.windows.snapshot().find((w) => w.frameName === name)?.bounds.width ?? 800));
+  const dock = () => {
+    window.electronAPI?.window?.show?.();
+    flushSync(() => fileViewer.dock(name));
+  };
+  return (
+    <col
+      id="file-viewer-window"
+      role="dialog"
+      label={item.title}
+      w="full"
+      h="full"
+      fill={t.c.background}
+      keys={STEP_CHORDS}
+      onKey={(k) => stepViewer(k.chord, item.id)}
+      onSize={(r) => setBand(widthBand(r.w))}
+      onContextMenu={(at) => itemMenu(item.id, at, engineId)}
+    >
+      <ViewerHeader item={item} placement="window" narrow={band === "narrow"} onDetach={null} onClose={() => fileViewer.closeDetached(name)} onDock={dock} />
+      <ViewerMain item={item} bodies={bodies} surface={name} wide={band === "wide"} idBase="file-viewer-window" />
+    </col>
+  );
+});
 
 type PlacedBody = { item: DisplayTab; surface: ViewerSurface; active: boolean };
 
@@ -725,8 +803,12 @@ const MAX_WARM_FRAMES = 3;
 const MAX_WARM_PDFS = 3;
 const MAX_WARM_MEDIA = 2;
 
-const warmBucketOf = (kind: DisplayTab["kind"]): "skip" | "frame" | "pdf" | "media" | "light" => {
-  switch (kind) {
+/** A Stella View is a running program, not a page to keep warm: a closed one lets go (its host keeps the run a minute, so reopening is still instant) instead of running hidden for good. */
+const isStellaView = (tab: DisplayTab): boolean => tab.payload?.kind === "canvas-html" && isViewPath(tab.payload.filePath);
+
+const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "media" | "light" => {
+  if (isStellaView(tab)) return "skip";
+  switch (tab.kind) {
     case "app":
     case "chat":
     case "home":
@@ -747,7 +829,7 @@ const warmBucketOf = (kind: DisplayTab["kind"]): "skip" | "frame" | "pdf" | "med
 
 const sameIdList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, index) => id === b[index]);
 
-const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>, kindOf: (id: string) => DisplayTab["kind"] | null): readonly string[] => {
+const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>, tabOf: (id: string) => DisplayTab | null): readonly string[] => {
   const kept: string[] = [];
   let warmCount = 0;
   let frames = 0;
@@ -755,13 +837,13 @@ const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>
   let media = 0;
   for (let i = recent.length - 1; i >= 0; i -= 1) {
     const id = recent[i]!;
-    const kind = kindOf(id);
-    if (!kind) continue;
+    const tab = tabOf(id);
+    if (!tab) continue;
     if (openDocIds.has(id)) {
       kept.push(id);
       continue;
     }
-    const bucket = warmBucketOf(kind);
+    const bucket = warmBucketOf(tab);
     if (bucket === "skip" || warmCount >= MAX_WARM_VIEWERS) continue;
     if (bucket === "frame" && frames >= MAX_WARM_FRAMES) continue;
     if (bucket === "pdf" && pdfs >= MAX_WARM_PDFS) continue;
@@ -787,10 +869,10 @@ const useKeptIds = (fileId: string | null, detached: readonly { name: string; fi
     if (!detachedIds.has(prevId) && prevId !== fileId) closedDetached.add(prevId);
   }
   prevDetachedRef.current = detached.map((viewer) => viewer.fileId);
-  const kindById = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab.kind] as const)), [tabs]);
-  let next = recent.filter((id) => kindById.has(id) && !closedDetached.has(id));
-  if (fileId && kindById.has(fileId)) next = [...next.filter((id) => id !== fileId), fileId];
-  const trimmed = trimWarmPool(next, openDocIds, (id) => kindById.get(id) ?? null);
+  const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab] as const)), [tabs]);
+  let next = recent.filter((id) => tabById.has(id) && !closedDetached.has(id));
+  if (fileId && tabById.has(fileId)) next = [...next.filter((id) => id !== fileId), fileId];
+  const trimmed = trimWarmPool(next, openDocIds, (id) => tabById.get(id) ?? null);
   if (!sameIdList(trimmed, recent)) setRecent(trimmed);
   return trimmed;
 };

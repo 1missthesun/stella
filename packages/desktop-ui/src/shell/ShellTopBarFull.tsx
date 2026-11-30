@@ -23,7 +23,7 @@ export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: Shell
   const platform = getPlatform();
   const isMac = platform === "darwin";
   const isWin = platform === "win32";
-  const { hasConnectedAccount } = useAuthSessionState();
+  const { hasConnectedAccount, isLoading: sessionIsLoading } = useAuthSessionState();
 
   return (
     <header
@@ -43,7 +43,7 @@ export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: Shell
         <NotificationBell />
         <GlobalModelsControl placement="topbar" />
         <ShellTopBarAccount onSignIn={onSignIn} />
-        {!hasConnectedAccount ? (
+        {!hasConnectedAccount && !sessionIsLoading ? (
           <SettingsMenuButton className="shell-topbar-account-settings" />
         ) : null}
         {isWin ? <WindowControls useWindowsIcons /> : null}

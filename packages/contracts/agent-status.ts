@@ -26,9 +26,6 @@ export const storedAgentStatusOf = (value: unknown): StoredAgentStatus | null =>
         ? (value as StoredAgentStatus)
         : null;
 
-export const isLiveStoredAgentStatus = (value: unknown): boolean =>
-  (LIVE_STORED_AGENT_STATUSES as readonly unknown[]).includes(value);
-
 export const agentStatusSqlList = (statuses: readonly StoredAgentStatus[]): string =>
   `(${statuses.map((status) => `'${status}'`).join(", ")})`;
 

@@ -45,7 +45,6 @@ export const SLACK_GITHUB_AGENT_PREVIEW_PATH = "/api/slack/github/agent/preview"
 const STATE_KIND = "slack_github";
 const CONNECT_TTL_MS = 15 * 60_000;
 const API = "https://api.github.com";
-const REPO_PAGES = 10;
 const BRANCH_PAGES = 5;
 const MAX_WEBHOOK_BYTES = 1_000_000;
 const PICKER_ACCESS = { contents: "read", metadata: "read" } as const;

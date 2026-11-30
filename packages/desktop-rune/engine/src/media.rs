@@ -11,7 +11,8 @@ use crate::props::Props;
 
 thread_local! {
     static CACHE: RefCell<Option<ImageCache>> = const { RefCell::new(None) };
-    /// Live image handles by source, so a re-render keeps the decoded pixels.
+    /// Live image handles by source with an access counter for LRU eviction, so a re-render keeps
+    /// visible decoded pixels while old images and freed blobs release their memory.
     static IMAGES: RefCell<ImageStore> = RefCell::new(ImageStore::default());
     static ICONS: RefCell<HashMap<(String, u64), &'static Icon>> = RefCell::new(HashMap::new());
     static PLAYERS: RefCell<HashMap<u32, (String, Player)>> = RefCell::new(HashMap::new());
@@ -21,6 +22,8 @@ thread_local! {
     static RASTERS: RefCell<HashMap<u32, (u64, rune::Pixels)>> = RefCell::new(HashMap::new());
     /// Small keyed vectors' rasters by drawing, so a pose drawn before shows without a raster.
     static PICTURES: RefCell<HashMap<u32, Kept<(u32, u32, Arc<Vec<u8>>)>>> = RefCell::new(HashMap::new());
+    /// `<vector paths>` shapes by node.
+    static SHAPES: RefCell<HashMap<u32, rune::LiveShape>> = RefCell::new(HashMap::new());
     /// Nodes laid out from an image still decoding (an unsized `<image>`, a markdown picture):
     /// they build again once one lands.
     static SIZING: RefCell<HashMap<u32, Vec<rune::image::Image>>> = RefCell::new(HashMap::new());
@@ -31,8 +34,8 @@ thread_local! {
     static RESIZED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
-const MAX_IMAGES: usize = 512;
-const EVICT_IMAGES: usize = 128;
+const MAX_IMAGES: usize = 64;
+const EVICT_IMAGES: usize = 16;
 /// Decoded pixels `IMAGES` keeps at most (estimated from each decoded image's size): 64 chat
 /// screenshots at 2880×1800 would otherwise hold well over a gigabyte.
 const MAX_IMAGE_BYTES: u64 = 192 << 20;
@@ -83,6 +86,14 @@ impl ImageStore {
             self.map.remove(&k);
             total -= bytes;
         }
+    }
+
+    fn forget_blob(&mut self, id: u32) -> bool {
+        let exact = format!("blob:{id}");
+        let svg_prefix = format!("blob:{id}\0");
+        let before = self.map.len();
+        self.map.retain(|k, _| k != &exact && !k.starts_with(&svg_prefix));
+        self.map.len() != before
     }
 }
 
@@ -150,6 +161,12 @@ pub fn load(eng: &Engine, src: &str, size: f32) -> Option<rune::image::Image> {
     })?;
     IMAGES.with(|m| m.borrow_mut().insert(key, img.clone()));
     Some(img)
+}
+
+/// Evicts any decoded image cached for `blob:<id>` (and sized SVG variants of it) when the host
+/// frees the blob.
+pub fn forget_blob(id: u32) -> bool {
+    IMAGES.with(|m| m.borrow_mut().forget_blob(id))
 }
 
 /// Whether `src` is an SVG: a `.svg`/`.svgz` file, or blob bytes that are SVG markup or gzip.
@@ -446,26 +463,38 @@ fn vector_raster_key(svg: &str, p: &Props) -> (u32, u64) {
 /// frame and another once the raster thread is done.
 const INLINE_RASTER_PX: u32 = 128;
 
-/// Repaints node `n`'s `<vector svg>` in place for new props that change only its drawing,
-/// when it has drawn before. `false`: it needs building.
-pub fn repaint_vector(n: u32, p: &Props) -> bool {
-    let Some(svg) = p.svg.as_deref() else { return false };
-    let (px, h) = vector_raster_key(svg, p);
-    RASTERS.with(|m| {
-        let mut m = m.borrow_mut();
-        let Some(entry) = m.get_mut(&n) else { return false };
-        if entry.0 != h {
-            entry.0 = h;
-            if px <= INLINE_RASTER_PX {
-                raster_kept(n, svg, px, h, p.svg_key.is_some(), &entry.1);
-            } else {
-                raster_later(n, svg.to_owned(), px, entry.1.clone());
+/// Redraws a built `<vector>` with `p`'s drawing, for props that changed only the drawing. A
+/// `<vector svg>` repaints its raster in place (inline when small, else on the raster thread); a
+/// `<vector paths>` sets its `LiveShape`. Either already sits in the element and wakes the
+/// windows showing it, so nothing else rebuilds. False when the vector hasn't been built yet, or
+/// it is a cached `<vector paths>`, whose texture is redrawn by building it again.
+pub fn redraw_vector(n: u32, p: &Props) -> bool {
+    if let Some(svg) = p.svg.as_deref() {
+        let (px, h) = vector_raster_key(svg, p);
+        return RASTERS.with(|m| {
+            let mut m = m.borrow_mut();
+            let Some(entry) = m.get_mut(&n) else { return false };
+            if entry.0 != h {
+                entry.0 = h;
+                if px <= INLINE_RASTER_PX {
+                    raster_kept(n, svg, px, h, p.svg_key.is_some(), &entry.1);
+                } else {
+                    raster_later(n, svg.to_owned(), px, entry.1.clone());
+                }
             }
-        }
-        true
-    })
+            true
+        });
+    }
+    if p.cache {
+        return false;
+    }
+    let Some(live) = SHAPES.with(|m| m.borrow().get(&n).cloned()) else { return false };
+    live.set(paths_shape(p));
+    true
 }
 
+/// `<vector svg>`: a whole SVG document rasterized into the node's own pixels (gradients, clip
+/// paths, transforms), replaced in place on each change.
 fn vector_svg(n: u32, svg: &str, p: &Props) -> El {
     let (px, h) = vector_raster_key(svg, p);
     let pixels = RASTERS.with(|m| {
@@ -532,12 +561,29 @@ fn raster_later(n: u32, svg: String, px: u32, into: rune::Pixels) {
 
 const VECTOR_SCALE: f32 = 2.0;
 
-/// `<vector>`: SVG paths drawn as Rune shapes, rebuilt whenever they change. With `cache` they are
-/// drawn into a texture once and that is shown until they change.
+/// `<vector>`: an SVG document rasterized, or SVG paths drawn as a Rune shape that redraws in
+/// place. With `cache` the paths are drawn into a texture once and that is shown until they
+/// change: a fill is one instance per triangle, each shading its whole bounding box, so a drawing
+/// of a few hundred shapes is otherwise thousands of overlapping instances on every frame.
 pub fn vector(n: u32, p: &Props) -> El {
     if let Some(svg) = p.svg.as_deref() {
         return vector_svg(n, svg, p);
     }
+    let shape = paths_shape(p);
+    if p.cache {
+        SHAPES.with(|m| m.borrow_mut().remove(&n));
+        return rune::canvas(shape).cache();
+    }
+    let live = SHAPES.with(|m| {
+        let mut m = m.borrow_mut();
+        let live = m.entry(n).or_default();
+        live.set(shape);
+        live.clone()
+    });
+    rune::canvas(rune::Shape::new()).live_shape(&live)
+}
+
+fn paths_shape(p: &Props) -> rune::Shape {
     let mut shape = rune::Shape::new();
     for path in p.paths.iter().flatten() {
         let alpha = path.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
@@ -553,10 +599,7 @@ pub fn vector(n: u32, p: &Props) -> El {
     if let Some([w, h]) = p.view_box {
         shape = shape.view_box(w, h);
     }
-    // A fill is one instance per triangle, each shading its whole bounding box, so a drawing of
-    // a few hundred shapes is thousands of overlapping instances on every frame it is on screen.
-    // Kept, it is one textured quad until its paths change.
-    if p.cache { rune::canvas(shape).cache() } else { rune::canvas(shape) }
+    shape
 }
 
 pub fn video(n: u32, p: &Props) -> El {
@@ -626,13 +669,22 @@ pub fn forget(n: u32) {
             p.retain(|e| e.at.elapsed() < PARK_FOR);
             p.push(Parked { src, playing, at: std::time::Instant::now(), player });
         });
+    } else {
+        PARKED.with(|p| {
+            let mut p = p.borrow_mut();
+            if !p.is_empty() {
+                p.retain(|e| e.at.elapsed() < PARK_FOR);
+            }
+        });
     }
     RASTERS.with(|m| m.borrow_mut().remove(&n));
     PICTURES.with(|m| m.borrow_mut().remove(&n));
     if let Some(d) = DRAWINGS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         d.remove(&n);
     }
+    SHAPES.with(|m| m.borrow_mut().remove(&n));
     SIZING.with(|m| m.borrow_mut().remove(&n));
+    DRAWN.with(|d| d.borrow_mut().remove(&n));
 }
 
 pub fn markdown(n: u32, p: &Props) -> El {

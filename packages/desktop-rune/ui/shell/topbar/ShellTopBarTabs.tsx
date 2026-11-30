@@ -1,4 +1,4 @@
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "../../app/route-store";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useWindowKeys } from "../window-keys";
 

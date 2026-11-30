@@ -118,6 +118,9 @@ const transportFor = (session: OpenSession, runtime: ReturnType<typeof createAnt
       ...(ref.threadId ? { agentId: ref.threadId } : {}),
     });
   return {
+    // A side run (handoff notes) resumes a copy of the conversation's CLI session in a home of its own.
+    forks: true,
+    prepareFork: (ref, sessionId) => runtime.fork(ref.sessionKey, sessionId),
     resume: async (ref, { held }) => {
       const live = runtime.liveSessionId(ref.sessionKey);
       return live ? { sessionId: live } : held ? { sessionId: held } : {};
@@ -131,6 +134,7 @@ const transportFor = (session: OpenSession, runtime: ReturnType<typeof createAnt
         cwd,
         env: { ...(process.env as Record<string, string>), ...shellEnv(ref, cwd) },
         ...(spec.resumeSessionId ? { resumeSessionId: spec.resumeSessionId } : {}),
+        ...(spec.fork ? { fork: true as const } : {}),
         model: spec.model,
         thinkingLevel: spec.thinkingLevel,
         systemPrompt: spec.systemPrompt,
@@ -149,6 +153,7 @@ const transportFor = (session: OpenSession, runtime: ReturnType<typeof createAnt
       });
     },
     close: (ref) => runtime.close(ref.sessionKey),
+    release: (ref) => runtime.release(ref.sessionKey),
   };
 };
 

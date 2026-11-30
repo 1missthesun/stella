@@ -4,7 +4,9 @@ These notes describe Stella's desktop and iOS surfaces, entry points, and non-ob
 
 The [verification skill](../SKILL.md) defines evidence and isolation boundaries. Driving sections are examples to adapt, not mandatory sequences or exhaustive acceptance criteria. Their expected states describe those examples; choose coverage from the requested behavior, current source, and observed app state.
 
-The [desktop reference](../references/desktop.md) covers harness setup and diagnostics. The [iOS infrastructure reference](ios.md) covers running on the Mac, disposable source staging, dev builds, test-account sign-in, and Simulator control. Keep environment and resource-ownership requirements when adapting an example.
+The [Rune desktop reference](../references/desktop-rune.md) covers the app users run: test copies, driving, evidence and diagnostics; the [Electron reference](../references/desktop.md) covers the Electron fallback's harness.
+
+The desktop notes describe product behaviour, which Rune and the Electron fallback share. Their CSS selectors, `drive`/`nav` recipes and `desktop-ui/src` source pointers are the Electron app's: on Rune find the same control with `session.ts elements` (by role and label), and the source under `packages/desktop-rune/ui/` at the same path name (`ui/chat/Composer.tsx` for `desktop-ui/src/app/chat/Composer.tsx`) or in `ui/replace/`; stores, hooks and services are shared. The [iOS infrastructure reference](ios.md) covers running on the Mac, disposable source staging, dev builds, test-account sign-in, and Simulator control. Keep environment and resource-ownership requirements when adapting an example.
 
 ## Desktop features
 

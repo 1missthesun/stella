@@ -1,6 +1,5 @@
 import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, NativeCheckbox, T, showToast, tx } from "../../kit/compat";
 import { useLocalMode } from "../local-mode/local-mode.styles";
-import { usePill } from "../shared/pill.styles";
 import { useState, useSyncExternalStore } from "react";
 import { useT } from "@/shared/i18n";
 import { secureSignOut } from "@/global/auth/services/auth";

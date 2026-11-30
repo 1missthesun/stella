@@ -1,0 +1,315 @@
+#!/usr/bin/env node
+// Publishes the app bundles a first install opens Stella from (scripts/build-app-bundle.mjs; the
+// launchers' two-stage install). A bundle is the published app-source commit plus its prebuilt
+// boot bundles, so each one is built from that exact commit, on its own platform, with the exact
+// Bun the launcher installs there (the runtime bytecode is only taken by that Bun binary).
+//
+//   node scripts/publish-app-bundle.mjs build --namespace <ns> [--commit <sha>] [--out <dir>] [--upload] [--force]
+//   node scripts/publish-app-bundle.mjs upload --namespace <ns> --dir <dir>
+//   node scripts/publish-app-bundle.mjs assemble --namespace <ns> [--commit <sha>] [--out <dir>] [--force] [--force-history]
+//
+// build: fetches the namespace's upstream (the backend's bootstrap, as a launcher does) at its
+// tip or --commit and builds this platform's bundle into <out>/<commit>/: the archive, named by
+// its sha256, and app-<platform>.json, the platform's manifest entry. --upload puts both in R2.
+// upload: puts a build's <dir> in R2, archives before entries (a CI publish job).
+// assemble: gathers the published entries of <commit> (default: the upstream tip) into
+// <commit>/app-bundle.json and the namespace's app-bundle.json, the manifest the backend's
+// APP_BUNDLE_MANIFEST_URL names. A platform without an entry keeps the clone install. It also
+// publishes <commit>'s whole history as one git pack (history-<sha256>.pack, the manifest's
+// `history`), which hydration indexes instead of fetching it from the upstream: Artifacts serves
+// a fresh fetch at ~1.5 MB/s with barely any deltas (96 MB, ~50 s), the repacked history is
+// ~37 MB from the CDN. Built once per commit (<commit>/history.json), reused after that.
+//
+// R2 keys: app-bundles/<ns>/<commit>/… (immutable) and app-bundles/<ns>/app-bundle.json (moves).
+// Uploads use `aws s3` when R2_ENDPOINT and R2_BUCKET are set (CI), else `wrangler r2`.
+// --base-url overrides where the archives are served from (a local test server; with --out,
+// assemble then reads the entries from <out> rather than the public URL); --source reads a git
+// remote instead of the namespace's upstream.
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const [mode, ...args] = process.argv.slice(2);
+const option = (name, fallback = "") => {
+  const index = args.indexOf(`--${name}`);
+  return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
+};
+const has = (name) => args.includes(`--${name}`);
+const log = (message) => console.log(`[publish-app-bundle] ${message}`);
+const fail = (message) => {
+  console.error(`[publish-app-bundle] ${message}`);
+  process.exit(1);
+};
+
+const NAMESPACE_BACKENDS = {
+  "stella-app-dev": "https://stella-v2-cloud-builder-dev.fromyou.workers.dev",
+  "stella-app-prod": "https://stella-v2-cloud-builder-prod.fromyou.workers.dev",
+};
+const PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win-arm64", "win-x64"];
+const BUCKET = process.env.R2_BUCKET || "stella-files";
+const RELEASES = (process.env.STELLA_RELEASES_URL || "https://dl.stella.sh").replace(/\/+$/, "");
+const BUN_MIRROR = `${RELEASES}/runtimes/github/`;
+const IMMUTABLE = "public, max-age=31536000, immutable";
+
+if (!["build", "upload", "assemble"].includes(mode)) {
+  fail("usage: publish-app-bundle.mjs build|upload|assemble --namespace <ns> [options] (see the top of the file)");
+}
+const namespace = option("namespace") || fail("Pass --namespace (stella-app-dev or stella-app-prod).");
+const backend = (option("backend") || NAMESPACE_BACKENDS[namespace] || fail(`No backend known for ${namespace}; pass --backend.`)).replace(/\/+$/, "");
+const prefix = `app-bundles/${namespace}`;
+const baseUrl = (option("base-url") || `${RELEASES}/${prefix}`).replace(/\/+$/, "");
+const platform = `${{ darwin: "darwin", linux: "linux", win32: "win" }[process.platform]}-${process.arch}`;
+
+const sha256File = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+const run = (command, commandArgs, options = {}) => {
+  const result = spawnSync(command, commandArgs, { encoding: "utf8", maxBuffer: 1 << 28, ...options });
+  if (result.status !== 0) {
+    fail(`${path.basename(command)} ${commandArgs[0] ?? ""} exited ${result.status ?? result.error?.message}: ${(result.stderr || "").slice(-600)}`);
+  }
+  return (result.stdout ?? "").trim();
+};
+const getJson = async (url) => {
+  const response = await fetch(`${url}?at=${Date.now()}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+  return response?.ok ? response.json() : null;
+};
+
+/** The namespace's upstream as the launchers reach it (or --source, a git remote for local checks); the token stays in git's environment. */
+const upstreamAccess = async () => {
+  if (option("source")) return { remote: option("source"), env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
+  const response = await fetch(`${backend}/api/app-source/bootstrap`, { method: "POST", signal: AbortSignal.timeout(30_000) });
+  const body = response.ok ? await response.json() : null;
+  if (!body?.upstream?.remote || !body.upstream.token) fail(`${backend} gave no upstream access (HTTP ${response.status}).`);
+  return {
+    remote: body.upstream.remote,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${body.upstream.token}`,
+    },
+  };
+};
+
+const upstreamTip = async () => {
+  const { remote, env } = await upstreamAccess();
+  const line = run("git", ["ls-remote", remote, "refs/heads/main"], { env }).split("\n")[0] ?? "";
+  const tip = line.split(/\s+/)[0];
+  if (!/^[0-9a-f]{40}$/.test(tip)) fail(`The upstream of ${namespace} has no main branch.`);
+  return tip;
+};
+
+/**
+ * `commit`'s whole history as one pack, deltas computed afresh (Artifacts' own pack barely has
+ * any), in <outDir>/<commit>/: history-<sha256>.pack and history.json, the manifest's entry.
+ */
+const buildHistory = async (commit, outDir) => {
+  const { remote, env } = await upstreamAccess();
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-history-"));
+  try {
+    const gitDir = path.join(work, "repo.git");
+    const git = (gitArgs, options = {}) => run("git", ["--git-dir", gitDir, ...gitArgs], { env, ...options });
+    git(["init", "-q", "--bare"]);
+    const started = Date.now();
+    git(["-c", "protocol.version=2", "fetch", "-q", "--no-tags", remote, commit]);
+    if (git(["rev-parse", "FETCH_HEAD^{commit}"]) !== commit) fail(`Fetched something other than ${commit}.`);
+    const staged = path.join(work, "history.pack");
+    const fd = fs.openSync(staged, "w");
+    try {
+      const packed = spawnSync(
+        "git",
+        ["--git-dir", gitDir, "pack-objects", "--revs", "--stdout", "--no-reuse-delta", "--window=250", "--depth=50", "-q"],
+        { env, input: `${commit}\n`, stdio: ["pipe", fd, "pipe"], maxBuffer: 1 << 26 },
+      );
+      if (packed.status !== 0) fail(`git pack-objects exited ${packed.status}: ${String(packed.stderr ?? "").slice(-600)}`);
+    } finally {
+      fs.closeSync(fd);
+    }
+    // The pack must give a repository holding the commit and everything it reaches.
+    const check = path.join(work, "check.git");
+    run("git", ["init", "-q", "--bare", check]);
+    run("git", ["--git-dir", check, "index-pack", "--stdin"], { input: fs.readFileSync(staged), stdio: ["pipe", "ignore", "pipe"] });
+    run("git", ["--git-dir", check, "update-ref", "refs/heads/main", commit]);
+    run("git", ["--git-dir", check, "fsck", "--connectivity-only", "--no-dangling", "--no-progress"]);
+    const sha256 = sha256File(staged);
+    const bytes = fs.statSync(staged).size;
+    const file = `history-${sha256.slice(0, 16)}.pack`;
+    fs.mkdirSync(path.join(outDir, commit), { recursive: true });
+    fs.copyFileSync(staged, path.join(outDir, commit, file));
+    const entry = { file, url: `${baseUrl}/${commit}/${file}`, sha256, bytes };
+    fs.writeFileSync(path.join(outDir, commit, "history.json"), `${JSON.stringify(entry, null, 2)}\n`);
+    log(`history of ${commit.slice(0, 12)}: ${(bytes / 1e6).toFixed(1)} MB pack in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    return entry;
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+};
+
+/** The published files of `commit` (the tip when null) in `dir`, without .git. */
+const checkoutUpstream = async (commit, dir) => {
+  const { remote, env } = await upstreamAccess();
+  const gitDir = path.join(dir, ".git");
+  const git = (gitArgs) => run("git", ["--git-dir", gitDir, "--work-tree", dir, ...gitArgs], { env });
+  fs.mkdirSync(dir, { recursive: true });
+  git(["init", "-q"]);
+  git(["fetch", "-q", "--depth", "1", "--no-tags", remote, commit ?? "refs/heads/main"]);
+  const fetched = git(["rev-parse", "FETCH_HEAD^{commit}"]);
+  if (commit && fetched !== commit) fail(`Fetched ${fetched} for ${commit}.`);
+  git(["-c", "core.autocrlf=false", "checkout", "-q", "--force", fetched]);
+  // Its index, beside the tree: Windows bundles carry it (build-app-bundle.mjs --git-index).
+  fs.copyFileSync(path.join(gitDir, "index"), `${dir}.git-index`);
+  fs.rmSync(gitDir, { recursive: true, force: true });
+  return fetched;
+};
+
+/** The Bun the launcher installs on this platform (launcher.json), checked against its sha256. */
+const launcherBun = (tree, work) => {
+  const asset = readJson(path.join(tree, "packages", "desktop", "launcher.json")).bun?.assets?.[platform];
+  if (!asset?.url || !asset.sha256 || !asset.member) fail(`launcher.json names no Bun for ${platform}.`);
+  const zip = path.join(work, "bun.zip");
+  const sources = asset.url.startsWith("https://github.com/") ? [BUN_MIRROR + asset.url.slice("https://github.com/".length), asset.url] : [asset.url];
+  for (const url of sources) {
+    const got = spawnSync("curl", ["-fsSL", "--retry", "3", "-o", zip, url], { stdio: "inherit" });
+    if (got.status === 0 && sha256File(zip) === asset.sha256) break;
+    fs.rmSync(zip, { force: true });
+  }
+  if (!fs.existsSync(zip)) fail(`Could not download the launcher's Bun (${asset.url}) with sha256 ${asset.sha256}.`);
+  const into = path.join(work, "bun");
+  fs.mkdirSync(into);
+  // bsdtar unpacks zips (System32's on Windows; GNU tar on Linux does not).
+  if (process.platform === "win32") run(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", into]);
+  else run("unzip", ["-q", zip, "-d", into]);
+  const bin = path.join(into, ...asset.member.split("/"));
+  if (process.platform !== "win32") fs.chmodSync(bin, 0o755);
+  return bin;
+};
+
+/** This shell's environment without what would steer the build: an agent's or a dev checkout's Stella, Bun and git settings. */
+const buildEnv = () =>
+  Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(STELLA_|BUN_|VITE_|GIT_|CLAUDE|NODE_OPTIONS$)/.test(key)));
+
+const r2Put = (key, file, contentType, cacheControl) => {
+  if (process.env.R2_ENDPOINT && process.env.R2_BUCKET) {
+    run("aws", ["s3", "cp", file, `s3://${BUCKET}/${key}`, "--endpoint-url", process.env.R2_ENDPOINT, "--content-type", contentType, "--cache-control", cacheControl, "--only-show-errors"]);
+  } else {
+    run("bunx", ["wrangler", "r2", "object", "put", `${BUCKET}/${key}`, "--file", file, "--remote", "--content-type", contentType, "--cache-control", cacheControl], { cwd: repoRoot });
+  }
+  log(`uploaded ${key}`);
+};
+
+/** Puts a build folder (<dir>/<commit>/…) in R2: archives first, so no entry names a missing one. */
+const uploadDir = (dir) => {
+  const files = fs.readdirSync(dir, { recursive: true }).map((name) => String(name).replace(/\\/g, "/")).filter((name) => fs.statSync(path.join(dir, name)).isFile());
+  const archives = files.filter((name) => /^[0-9a-f]{40}\/app-[\w-]+\.tar\.gz$/.test(name));
+  const entries = files.filter((name) => /^[0-9a-f]{40}\/app-[\w-]+\.json$/.test(name));
+  if (!entries.length) fail(`${dir} holds no built bundle (<commit>/app-<platform>.json).`);
+  for (const name of entries) {
+    const entry = readJson(path.join(dir, name));
+    if (!archives.includes(`${name.split("/")[0]}/${entry.file}`)) fail(`${name} names ${entry.file}, which isn't in ${dir}.`);
+  }
+  for (const name of archives) r2Put(`${prefix}/${name}`, path.join(dir, name), "application/gzip", IMMUTABLE);
+  for (const name of entries) r2Put(`${prefix}/${name}`, path.join(dir, name), "application/json", "no-cache");
+};
+
+if (mode === "build") {
+  const requested = option("commit") || null;
+  if (requested && !/^[0-9a-f]{40}$/.test(requested)) fail("--commit takes a full commit sha.");
+  if (requested && !has("out") && !has("force") && (await getJson(`${baseUrl}/${requested}/app-${platform}.json`))) {
+    log(`${platform} is already published for ${requested.slice(0, 12)} (--force builds it again).`);
+    process.exit(0);
+  }
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-publish-"));
+  try {
+    const tree = path.join(work, "tree");
+    const commit = await checkoutUpstream(requested, tree);
+    log(`${namespace} ${commit.slice(0, 12)} for ${platform}, backend ${backend}`);
+    const bun = launcherBun(tree, work);
+    const staged = path.join(work, "out");
+    const built = spawnSync(
+      bun,
+      [path.join(repoRoot, "scripts", "build-app-bundle.mjs"), "--tree", tree, "--commit", commit, "--out", staged, "--backend", backend, "--git-index", `${tree}.git-index`],
+      { stdio: "inherit", env: buildEnv() },
+    );
+    if (built.status !== 0) fail(`build-app-bundle.mjs exited ${built.status}`);
+    const manifest = readJson(path.join(staged, commit, "app-bundle.json"));
+    const entry = manifest.platforms?.[platform];
+    if (!entry?.sha256) fail(`build-app-bundle.mjs wrote no ${platform} entry.`);
+    // Named by content: a rebuild never meets an edge-cached copy of an earlier archive.
+    const file = `app-${platform}-${entry.sha256.slice(0, 16)}.tar.gz`;
+    const outDir = path.resolve(option("out") || path.join(work, "publish"));
+    fs.mkdirSync(path.join(outDir, commit), { recursive: true });
+    fs.copyFileSync(path.join(staged, commit, entry.file), path.join(outDir, commit, file));
+    const published = { ...entry, file, url: `${baseUrl}/${commit}/${file}` };
+    fs.writeFileSync(path.join(outDir, commit, `app-${platform}.json`), `${JSON.stringify(published, null, 2)}\n`);
+    log(`built ${commit.slice(0, 12)}/${file} (${(entry.bytes / 1e6).toFixed(1)} MB) in ${outDir}`);
+    if (has("upload")) uploadDir(outDir);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+if (mode === "upload") {
+  uploadDir(path.resolve(option("dir") || fail("Pass --dir <build folder>.")));
+}
+
+if (mode === "assemble") {
+  const tip = await upstreamTip();
+  const commit = option("commit") || tip;
+  if (commit !== tip && !has("force")) {
+    fail(`${commit.slice(0, 12)} is not the upstream tip (${tip.slice(0, 12)}): first installs would open an older Stella and update at once. --force assembles it anyway.`);
+  }
+  const local = option("out") ? path.resolve(option("out")) : null;
+  const platforms = {};
+  for (const key of PLATFORMS) {
+    const entry = local
+      ? fs.existsSync(path.join(local, commit, `app-${key}.json`)) ? readJson(path.join(local, commit, `app-${key}.json`)) : null
+      : await getJson(`${baseUrl}/${commit}/app-${key}.json`);
+    if (!entry) continue;
+    if (!local) {
+      const head = await fetch(entry.url, { method: "HEAD", signal: AbortSignal.timeout(30_000) }).catch(() => null);
+      const bytes = Number(head?.headers.get("content-length"));
+      if (!head?.ok || (bytes && bytes !== entry.bytes)) fail(`${entry.url} isn't served as published (HTTP ${head?.status ?? "none"}, ${bytes} bytes).`);
+    }
+    if (entry.backend.replace(/\/+$/, "") !== backend) fail(`The ${key} bundle is built for ${entry.backend}, not ${backend}.`);
+    platforms[key] = entry;
+  }
+  const found = Object.keys(platforms);
+  if (!found.length) fail(`No platform is published for ${commit.slice(0, 12)}.`);
+  const missing = PLATFORMS.filter((key) => !platforms[key]);
+  const target = local ?? fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-manifest-"));
+  fs.mkdirSync(path.join(target, commit), { recursive: true });
+  // Launchers that predate `history` ignore it and fetch the history from the upstream.
+  let history = has("force-history")
+    ? null
+    : local
+      ? fs.existsSync(path.join(local, commit, "history.json")) ? readJson(path.join(local, commit, "history.json")) : null
+      : await getJson(`${baseUrl}/${commit}/history.json`);
+  if (history && !local) {
+    const head = await fetch(history.url, { method: "HEAD", signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (!head?.ok || Number(head.headers.get("content-length")) !== history.bytes) history = null;
+  }
+  if (!history) {
+    history = await buildHistory(commit, target);
+    if (!local) {
+      r2Put(`${prefix}/${commit}/${history.file}`, path.join(target, commit, history.file), "application/x-git-packed-objects", IMMUTABLE);
+      r2Put(`${prefix}/${commit}/history.json`, path.join(target, commit, "history.json"), "application/json", "no-cache");
+    }
+  }
+  const manifest = { format: 1, commit, history, platforms };
+  const text = `${JSON.stringify(manifest, null, 2)}\n`;
+  fs.writeFileSync(path.join(target, commit, "app-bundle.json"), text);
+  fs.writeFileSync(path.join(target, "app-bundle.json"), text);
+  if (!local) {
+    r2Put(`${prefix}/${commit}/app-bundle.json`, path.join(target, commit, "app-bundle.json"), "application/json", IMMUTABLE);
+    r2Put(`${prefix}/app-bundle.json`, path.join(target, "app-bundle.json"), "application/json", "public, max-age=60");
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+  log(`${namespace} app-bundle.json → ${commit.slice(0, 12)}: ${found.join(", ")}${missing.length ? `; still cloning on ${missing.join(", ")}` : ""}`);
+  log(`APP_BUNDLE_MANIFEST_URL = ${local ? path.join(target, "app-bundle.json") : `${baseUrl}/app-bundle.json`}`);
+}

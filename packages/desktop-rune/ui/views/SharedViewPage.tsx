@@ -64,6 +64,10 @@ function SharedView({ filePath }: { filePath: string }) {
 
   const dispatch = useCallback((handler: number, value?: unknown) => views?.dispatch(filePath, handler, value), [views, filePath]);
   const onSize = useCallback((w: number, h: number) => views?.viewport(filePath, Math.round(w), Math.round(h)), [views, filePath]);
+  const subscribeCanvas = useCallback(
+    (canvasId: number, listener: (commands: unknown) => boolean) => views?.subscribeCanvas?.(filePath, canvasId, listener) ?? (() => undefined),
+    [views, filePath],
+  );
   const problem = snapshot?.problem ?? null;
   const keys = snapshot?.keys.length ? { focusable: true, autoFocus: true, keys: [...snapshot.keys], onKey: (e: { chord: string }) => views?.key(filePath, e.chord) } : {};
 
@@ -71,7 +75,7 @@ function SharedView({ filePath }: { filePath: string }) {
     <col grow={1} w="full" minH={0} fill={tk.c.background} align="center">
       <col grow={1} minH={0} w="full" maxW={960} {...keys}>
         <col grow={1} minH={0} w="full" px={20} pt={24} pb={12}>
-          {snapshot?.tree ? <ViewRoot tree={snapshot.tree} dispatch={dispatch} scope="shared-view" onSize={onSize} /> : null}
+          {snapshot?.tree ? <ViewRoot tree={snapshot.tree} dispatch={dispatch} scope="shared-view" onSize={onSize} subscribeCanvas={subscribeCanvas} /> : null}
         </col>
         {problem ? (
           <row role="alert" shrink={false} mx={20} px={12} py={8} gap={8} align="start" radius={10} fill={mix(tk.c.destructive, 8, tk.c.background)} border={mix(tk.c.destructive, 30, tk.c.background)}>

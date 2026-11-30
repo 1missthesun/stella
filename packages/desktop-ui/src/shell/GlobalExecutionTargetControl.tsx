@@ -30,9 +30,14 @@ import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { useUiState } from "@/context/ui-state";
 import { showToast } from "@/ui/toast";
 import {
+  chosenBrainPlace,
   conversationBrainAvailable,
   useConversationBrain,
 } from "@/features/execution-placement/conversation-brain";
+import {
+  brainRecordTarget,
+  useCloudConversationBrain,
+} from "@/features/execution-placement/cloud-conversation-brain";
 
 const BLOCKER_LABELS: Record<DeviceExecutionBlocker, string> = {
   offline: "Offline",
@@ -67,15 +72,24 @@ export function GlobalExecutionTargetControl() {
   const { brain, moving, move } = useConversationBrain(brainConversationId);
   const brainTarget: DesktopExecutionTarget =
     !brain || brain.here ? AUTOMATIC_EXECUTION_TARGET : brain.target;
-  const target = !hasConnectedAccount
-    ? AUTOMATIC_EXECUTION_TARGET
-    : movesBrain
-      ? brainTarget
-      : storedTarget;
   const httpOrigin =
     isCloudConversationReady && hasConnectedAccount && backendUrl
       ? backendUrl
       : null;
+  // Without the desktop runtime (phone, web) the chat's place is read and moved in the cloud,
+  // so what was picked on any device shows and is used here too.
+  const cloudBrainConversationId =
+    !movesBrain && httpOrigin ? uiState.conversationId : null;
+  const cloudBrain = useCloudConversationBrain(cloudBrainConversationId, httpOrigin);
+  const cloudBrainTarget =
+    cloudBrainConversationId && cloudBrain.record !== undefined
+      ? brainRecordTarget(cloudBrain.record)
+      : storedTarget;
+  const running = !hasConnectedAccount
+    ? AUTOMATIC_EXECUTION_TARGET
+    : movesBrain
+      ? brainTarget
+      : cloudBrainTarget;
   const [destinations, setDestinations] = useState<
     DeviceDestination[] | undefined
   >(undefined);
@@ -94,6 +108,18 @@ export function GlobalExecutionTargetControl() {
     );
   }, []);
 
+  const { chosen, awayNote } =
+    hasConnectedAccount && movesBrain
+      ? chosenBrainPlace(
+          brain,
+          currentDeviceId,
+          (deviceId) =>
+            destinations?.find((device) => device.deviceId === deviceId)?.label,
+        )
+      : { chosen: running, awayNote: undefined };
+  const target: DesktopExecutionTarget = chosen;
+  const isAway = awayNote !== undefined;
+
   const otherDevices = useMemo(
     () =>
       (destinations ?? []).filter(
@@ -108,12 +134,27 @@ export function GlobalExecutionTargetControl() {
     (device) => !device.remoteExecutionEnabled,
   );
 
-  const TriggerIcon = target.mode === "cloud" ? Globe : Monitor;
+  const TriggerIcon = running.mode === "cloud" ? Globe : Monitor;
 
   const choose = (next: DesktopExecutionTarget) => {
     setOpen(false);
     if (!movesBrain) {
-      executionTargetStore.set(next);
+      if (!cloudBrainConversationId) {
+        executionTargetStore.set(next);
+        return;
+      }
+      const label =
+        next.mode === "device"
+          ? destinations?.find((device) => device.deviceId === next.deviceId)
+              ?.label
+          : undefined;
+      void cloudBrain.move(next, label).catch((error: unknown) => {
+        showToast({
+          title: "Stella couldn't move",
+          description: moveErrorMessage(error),
+          variant: "error",
+        });
+      });
       return;
     }
     if (!brainConversationId) return;
@@ -135,9 +176,9 @@ export function GlobalExecutionTargetControl() {
           type="button"
           className="shell-topbar-icon-btn execution-target-button"
           data-active={open || undefined}
-          aria-busy={moving || undefined}
+          aria-busy={moving || cloudBrain.moving || undefined}
           aria-label={TRIGGER_LABEL}
-          title={TRIGGER_LABEL}
+          title={awayNote ?? TRIGGER_LABEL}
           aria-pressed={open}
         >
           <TriggerIcon size={18} strokeWidth={1.5} />
@@ -187,6 +228,8 @@ export function GlobalExecutionTargetControl() {
           {otherDevices.map((device) => {
             const blocker = executionDeviceBlocker(device);
             const selectable = isExecutionDeviceSelectable(device);
+            const isChosen =
+              target.mode === "device" && target.deviceId === device.deviceId;
             return (
               <button
                 key={device.deviceId}
@@ -199,10 +242,11 @@ export function GlobalExecutionTargetControl() {
               >
                 <Monitor size={16} />
                 <span>{device.label ?? "Computer"}</span>
-                {blocker ? (
+                {isChosen && isAway ? (
+                  <Check size={15} />
+                ) : blocker ? (
                   <small>{BLOCKER_LABELS[blocker]}</small>
-                ) : target.mode === "device" &&
-                  target.deviceId === device.deviceId ? (
+                ) : isChosen ? (
                   <Check size={15} />
                 ) : null}
               </button>
@@ -220,6 +264,11 @@ export function GlobalExecutionTargetControl() {
               <Monitor size={16} />
               <span>Enable a computer…</span>
             </button>
+          ) : null}
+          {awayNote ? (
+            <p className="execution-target-note" role="status">
+              {awayNote}
+            </p>
           ) : null}
         </PopoverBody>
       </PopoverContent>

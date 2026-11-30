@@ -99,9 +99,6 @@ export const savedValueSealAad = (binding: SavedValueSealBinding): Uint8Array =>
 export const savedValueSealSalt = (aadSha256Hex: string): Uint8Array =>
   new TextEncoder().encode(aadSha256Hex.trim().toLowerCase());
 
-export const isSavedValueDeviceKind = (value: unknown): value is SavedValueDeviceKind =>
-  typeof value === "string" && (SAVED_VALUE_DEVICE_KINDS as readonly string[]).includes(value);
-
 export const parseSavedValuePayload = (text: string): SavedValuePayload | null => {
   try {
     const value = JSON.parse(text) as Partial<SavedValuePayload> | null;
@@ -178,6 +175,12 @@ export type SavedValuesSyncStatus = Readonly<{
     confirmed?: boolean;
     declined?: boolean;
     removed?: boolean;
+    skipped?: boolean;
+    // Not on the list and not asking: this device asks only when something on
+    // it first needs a saved value (or the user asks from Saved logins).
+    idle?: boolean;
+    // The saved value that made this device ask, when one did.
+    forService?: string;
   }>;
   problem?: "reset" | "rollback" | "fork" | "invalid";
   devices: readonly SavedValuesListedDevice[];
@@ -190,7 +193,7 @@ export type SavedValuesSyncStatus = Readonly<{
 
 export type SavedValuesSyncAction =
   | Readonly<{ action: "answer" | "allow" | "decline"; joinId: string }>
-  | Readonly<{ action: "confirm" | "askAgain" | "startOver" }>
+  | Readonly<{ action: "confirm" | "askAgain" | "skip" | "startOver" }>
   | Readonly<{ action: "remove"; deviceId: string }>;
 
 export type SavedValueReleaseRequest = Readonly<{

@@ -3,6 +3,7 @@
 // STELLA_RUNE_BRIDGE_IN_FD. Protocol and element reference: host/ELEMENTS.md.
 
 import { writeSync } from "node:fs";
+import { drawnMenus, drawsMenus } from "./services/drawn-menus";
 import type { P2pNodeEvent } from "@stella/contracts/p2p";
 
 export const now = () => performance.timeOrigin + performance.now();
@@ -27,18 +28,32 @@ const u8 = (v: number) => { ensure(1); buf[len++] = v; };
 const u32 = (v: number) => { ensure(4); view.setUint32(len, v, true); len += 4; };
 const f64 = (v: number) => { ensure(8); view.setFloat64(len, v, true); len += 8; };
 function bytes(b: Uint8Array) { ensure(b.length); buf.set(b, len); len += b.length; }
+/** Writes a u32 length-prefixed UTF-8 string directly into `buf` without allocating a Uint8Array. */
+function utf8U32(s: string) {
+  const maxBytes = s.length * 3;
+  ensure(4 + maxBytes);
+  const { written } = enc.encodeInto(s, buf.subarray(len + 4));
+  view.setUint32(len, written, true);
+  len += 4 + written;
+}
+function utf8U8(s: string) {
+  ensure(1 + s.length * 3);
+  const { written } = enc.encodeInto(s, buf.subarray(len + 1));
+  buf[len] = written;
+  len += 1 + written;
+}
 
 /** Bridge counters (`/stats`): frames and ops sent, engine frames sealed (`commits`: React commits and
  *  direct `set` flushes), React commits alone (`renders`), and events read from the engine (`events`). */
 export const stats = { frames: 0, bytes: 0, ops: 0, commits: 0, renders: 0, events: 0 };
 
 export const ops = {
-  create(id: number, type: string) { const t = enc.encode(type); u8(OP.CREATE); u32(id); u8(t.length); bytes(t); stats.ops++; },
-  props(id: number, json: string) { const j = enc.encode(json); u8(OP.PROPS); u32(id); u32(j.length); bytes(j); stats.ops++; },
+  create(id: number, type: string) { u8(OP.CREATE); u32(id); utf8U8(type); stats.ops++; },
+  props(id: number, json: string) { u8(OP.PROPS); u32(id); utf8U32(json); stats.ops++; },
   append(parent: number, child: number) { u8(OP.APPEND); u32(parent); u32(child); stats.ops++; },
   insert(parent: number, child: number, before: number) { u8(OP.INSERT); u32(parent); u32(child); u32(before); stats.ops++; },
   remove(parent: number, child: number) { u8(OP.REMOVE); u32(parent); u32(child); stats.ops++; },
-  cmd(v: unknown) { const j = enc.encode(JSON.stringify(v)); u8(OP.CMD); u32(j.length); bytes(j); stats.ops++; },
+  cmd(v: unknown) { u8(OP.CMD); utf8U32(JSON.stringify(v)); stats.ops++; },
   blob(id: number, data: Uint8Array) { u8(OP.BLOB); u32(id); u32(data.length); bytes(data); stats.ops++; },
   freeBlob(id: number) { u8(OP.FREE_BLOB); u32(id); stats.ops++; },
 };
@@ -46,6 +61,8 @@ export const ops = {
 /** What the next commit answers: which engine event (ack), when the work started (t0), and kind (1 = hot swap). */
 export const commitCtx = { ack: 0, t0: 0, kind: 0 };
 let generation = 0;
+/** The generation of the last sealed commit. */
+export const currentGeneration = () => generation;
 
 let outFd = -1;
 function fdOut(): number {
@@ -126,6 +143,10 @@ export function flushFrame(commit = true) {
   write(buf.subarray(0, len));
   stats.frames++; stats.bytes += len;
   len = 4;
+  if (buf.length > (1 << 20)) {
+    buf = new Uint8Array(1 << 16);
+    view = new DataView(buf.buffer);
+  }
 }
 
 /** Sends an imperative command right away, outside a commit. */
@@ -185,10 +206,14 @@ export type EngineEvent =
   | { t: "reply"; rid: number; ok: boolean; value?: unknown; error?: string }
   | { t: "window"; id: string | null; n: number; kind: WindowEventKind; w?: number; h?: number }
   | { t: "menu"; id: string }
+  /** A web view's own menu (its context menu or a `<select>` list) where the system has no native one: answered with `webview.menuPicked`. */
+  | { t: "webviewPressed"; window: string | null }
+  | { t: "webviewMenu"; token: number; window: string | null; x: number; y: number; minWidth?: number; items: MenuItem[] }
   | { t: "tray"; id: string; kind: "click" | "menu"; item?: string }
   | { t: "shortcut"; accelerator: string; accel: string }
   | { t: "notification"; id: string | null; action: string; reply?: string | null }
   | ({ t: "appearance" } & Appearance)
+  | { t: "power"; kind: "suspend" | "resume" | "lock-screen" | "unlock-screen"; user?: boolean }
   /** A link the system opened with the app (macOS Apple Event; Windows/Linux the launch's own `stella://` arguments). Later launches' links come through the host's single-instance lock. */
   | { t: "open-url"; url: string }
   /** The phone app went to the background (`visible: false`) or came back. */
@@ -261,11 +286,73 @@ function dispatch(e: EngineEvent) {
   if (set) for (const fn of set) { try { fn(e); } catch (err) { console.error("[bridge] listener failed", err); } }
 }
 
+/** `menu.popup` drawn in the window: the pick also comes as a `menu` event, as from the engine's native menu. */
+async function drawnPopup(items: MenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string }): Promise<string | null> {
+  const where = at.anchor ? { anchor: at.anchor } : { x: at.x ?? 0, y: at.y ?? 0 };
+  const picked = await drawnMenus.open({ window: at.window ?? null, items, at: where });
+  if (picked) dispatch({ t: "menu", id: picked });
+  return picked;
+}
+
+// A drawn menu closes as a native one does: when its window loses focus, or on a click into a
+// web view (a subsurface, whose clicks the window's UI never sees).
+onEngineEvent("window", (e) => {
+  if (drawsMenus && e.kind === "blur") drawnMenus.dismiss(e.id);
+});
+onEngineEvent("webviewPressed", (e) => drawnMenus.dismiss(e.window));
+onEngineEvent("webviewMenu", (e) => {
+  void drawnMenus.open({ window: e.window, items: e.items, at: { x: e.x, y: e.y }, minWidth: e.minWidth, page: true }).then((id) => request("webview.menuPicked", { token: e.token, id }).catch(() => {}));
+});
+
 /** Reads engine events until the engine closes the pipe, then exits. */
 export async function listen(extra?: (e: EngineEvent) => void) {
   const inFd = Number(process.env.STELLA_RUNE_BRIDGE_IN_FD ?? 0);
   const stream = inFd === 0 ? Bun.stdin.stream() : Bun.file(inFd).stream();
   const dec = new TextDecoder();
+  const parseChunk = (Bun as { JSONL?: { parseChunk?: (input: Uint8Array) => { values: EngineEvent[]; read: number; error: Error | null } } }).JSONL?.parseChunk;
+  const emit = (e: EngineEvent) => {
+    stats.events++;
+    dispatch(e);
+    extra?.(e);
+  };
+  if (typeof parseChunk === "function") {
+    // Bun's native JSONL parser over whole lines only: the bytes after a chunk's last newline wait
+    // for the next one, so a large event split over many chunks is parsed once, not per chunk.
+    let pending: Uint8Array[] = [];
+    let pendingLength = 0;
+    for await (const chunk of stream) {
+      const nl = chunk.lastIndexOf(10);
+      if (nl < 0) {
+        pending.push(chunk.slice());
+        pendingLength += chunk.length;
+        continue;
+      }
+      let data = chunk.subarray(0, nl + 1);
+      if (pendingLength > 0) {
+        const joined = new Uint8Array(pendingLength + data.length);
+        let at = 0;
+        for (const part of pending) {
+          joined.set(part, at);
+          at += part.length;
+        }
+        joined.set(data, at);
+        data = joined;
+      }
+      pending = nl + 1 < chunk.length ? [chunk.slice(nl + 1)] : [];
+      pendingLength = pending[0]?.length ?? 0;
+      const res = parseChunk(data);
+      for (let i = 0; i < res.values.length; i++) emit(res.values[i]!);
+      if (!res.error) continue;
+      // A malformed line: the rest of these lines one by one, so only that line is lost.
+      for (const line of dec.decode(data.subarray(res.read)).split("\n")) {
+        if (!line) continue;
+        let e: EngineEvent;
+        try { e = JSON.parse(line); } catch (err) { console.error("[bridge] bad event", line, err); continue; }
+        emit(e);
+      }
+    }
+    process.exit(0);
+  }
   let rest = "";
   for await (const chunk of stream) {
     rest += dec.decode(chunk, { stream: true });
@@ -276,9 +363,7 @@ export async function listen(extra?: (e: EngineEvent) => void) {
       if (!line) continue;
       let e: EngineEvent;
       try { e = JSON.parse(line); } catch (err) { console.error("[bridge] bad event", line, err); continue; }
-      stats.events++;
-      dispatch(e);
-      extra?.(e);
+      emit(e);
     }
   }
   process.exit(0);
@@ -371,7 +456,7 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       /** A native pop-up menu at a window point, or under an element (`anchor` = its `id`). Resolves with the picked id.
        * On the phone, `rect` (window points) opens it from the button drawn there, as iOS's button menus open. */
       popup: (items: MenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string; sheet?: MenuSheet; rect?: [number, number, number, number] }) =>
-        request<string | null>("menu.popup", { items, window: at.window, x: at.x, y: at.y, target: at.anchor, ...(at.sheet ? { sheet: at.sheet } : {}), ...(at.rect ? { rect: at.rect } : {}) }),
+        drawsMenus ? drawnPopup(items, at) : request<string | null>("menu.popup", { items, window: at.window, x: at.x, y: at.y, target: at.anchor, ...(at.sheet ? { sheet: at.sheet } : {}), ...(at.rect ? { rect: at.rect } : {}) }),
       /** The macOS menu bar from an Electron-style template (top-level submenus; `role: "appMenu"` is the app menu). Picks arrive as `menu` events. A no-op off macOS. */
       setApplicationMenu: (items: MenuItem[] | null) => request("menu.setApplicationMenu", { items: items ?? [] }),
     },
@@ -511,6 +596,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       zoom: (target: string, factor: number) => request("webview.zoom", { target, factor }),
       /** Every page prefers this color scheme (the app's), as Chromium gives an iframe its owner's. */
       colorScheme: (dark: boolean) => request("webview.colorScheme", { dark }),
+      /** Where pages keep storage, cookies and cache (WebView2 only); set before any page opens. */
+      dataDir: (dir: string) => request("webview.dataDir", { dir }),
       url: (target: string) => request<string | null>("webview.url", { target }),
       /** Why a native view shows or hides: its rect, whether it fits its scroll viewport (`clip`), and the overlays covering it. */
       state: (target: string) =>

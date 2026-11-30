@@ -1,7 +1,6 @@
 import { SettingsCard, SettingsRow } from "../../settings/parts";
 import { Button, Input, T, showToast } from "../../kit/compat";
 import { useSettings } from "../../settings/settings.styles";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useState } from "react";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
 import { CloudBoundary } from "@/features/cloud/CloudBoundary";

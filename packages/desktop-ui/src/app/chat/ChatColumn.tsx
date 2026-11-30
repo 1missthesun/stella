@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   type ComponentProps,
@@ -23,15 +24,18 @@ import { Composer } from "./Composer";
 import { buildInlineWorkingIndicatorProps } from "@/features/chat/working-indicator-state";
 import { useFileDrop } from "@/features/chat/hooks/use-file-drop";
 import { useReadAloud } from "@/features/voice/services/read-aloud/use-read-aloud";
-import type { ChatColumnProps } from "@/features/chat/chat-column-types";
+import { canSubmitDraft, type ChatColumnProps, type ComposerSubmittable } from "@/features/chat/chat-column-types";
 import { useOverdueStop } from "@/features/chat/hooks/use-overdue-stop";
 import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply-peek";
 import { useDeferredChatMessages } from "@/features/chat/hooks/use-deferred-chat-messages";
 import {
+  useChatScrollFlag,
+  type ChatScrollFlagStore,
+} from "@/features/chat/chat-scroll-flags";
+import {
   useComposerMessage,
   type ComposerMessageStore,
 } from "@/features/chat/hooks/use-composer-message-state";
-import { CATCH_UP_ENABLED } from "@stella/contracts/catch-up";
 import { useT } from "@/shared/i18n";
 import { SessionPausedBanner } from "@/global/local-mode/SessionPausedBanner";
 import { WaitingMessages } from "@/global/local-mode/WaitingMessages";
@@ -49,16 +53,44 @@ const FULL_CHAT_CONTENT_STYLE: LegendContentStyle = {
 
 type StoreBackedComposerProps = Omit<
   ComponentProps<typeof Composer>,
-  "message"
-> & { messageStore: ComposerMessageStore };
+  "message" | "canSubmit"
+> & { messageStore: ComposerMessageStore; submittable: ComposerSubmittable };
 
 const StoreBackedComposer = memo(function StoreBackedComposer({
   messageStore,
+  submittable,
   ...props
 }: StoreBackedComposerProps) {
   const message = useComposerMessage(messageStore);
-  return <Composer {...props} message={message} />;
+  return (
+    <Composer
+      {...props}
+      message={message}
+      canSubmit={canSubmitDraft(submittable, message)}
+    />
+  );
 });
+
+/** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
+function ScrollToBottomButton({
+  flags,
+  hidden,
+  label,
+  onPress,
+}: {
+  flags: ChatScrollFlagStore;
+  hidden: boolean;
+  label: string;
+  onPress: () => void;
+}) {
+  const show = useChatScrollFlag(flags, "showScrollButton");
+  if (!show || hidden) return null;
+  return (
+    <button className="scroll-to-bottom" onClick={onPress} aria-label={label}>
+      <ChevronDown size={16} strokeWidth={2.5} />
+    </button>
+  );
+}
 
 const AboveComposerCards = memo(function AboveComposerCards({
   conversationId,
@@ -142,28 +174,21 @@ export const ChatColumn = memo(function ChatColumn({
     dragStartRef.current = null;
   }, []);
 
-  const {
-    showScrollButton,
-    scrollToBottom,
-    thumbRef,
-    list,
-    isFollowingLatest,
-    isNearBottom,
-    isUserScrolling,
-  } = scroll;
+  // The scroll flags are read only where they draw something, so scrolling doesn't render this column.
+  const { scrollToBottom, thumbRef, list, flags } = scroll;
+  // Back at the latest message, the chat lets go of what it read back past its usual window.
+  const releaseOlder = conversation.history.releaseOlder;
+  useEffect(() => {
+    if (!releaseOlder) return;
+    return flags.subscribe(() => {
+      if (flags.get().isAtBottom) releaseOlder();
+    });
+  }, [flags, releaseOlder]);
 
   const liveMessages = useChatMessages();
-  const messages = useDeferredChatMessages(
-    liveMessages,
-    isUserScrolling,
-    conversationId,
-  );
+  const messages = useDeferredChatMessages(liveMessages, flags, conversationId);
 
-  const assistantReplyPeek = useAssistantReplyPeek({
-    messages,
-    isFollowingLatest,
-    isNearBottom,
-  });
+  const assistantReplyPeek = useAssistantReplyPeek({ messages, flags });
 
   useReadAloud(messages);
 
@@ -221,14 +246,13 @@ export const ChatColumn = memo(function ChatColumn({
         selectedText={composer.selectedText}
         setSelectedText={composer.setSelectedText}
         isStreaming={conversation.streaming.isStreaming}
-        canSubmit={composer.canSubmit}
+        submittable={composer.submittable}
         focusRequestId={composer.focusRequestId}
         conversationId={conversationId}
         onSend={composer.onSend}
         onStop={composer.onStop}
         isDragOver={isDragOver}
         replyPeek={replyPeek}
-        catchUp={CATCH_UP_ENABLED}
       />
     );
   };
@@ -307,25 +331,21 @@ export const ChatColumn = memo(function ChatColumn({
                   hasOlderMessages={conversation.history.hasOlderMessages}
                   isLoadingOlder={conversation.history.isLoadingOlder}
                   isLoadingHistory={conversation.history.isInitialLoading}
+                  historyNotice={conversation.history.notice}
                   list={list}
                   className="session-content"
                   contentContainerStyle={FULL_CHAT_CONTENT_STYLE}
                   estimatedItemSize={140}
                   extraTail={chatTail}
-                  takesMessageJumps
-                  onLoadOlder={conversation.history.loadOlder}
                 />
               </MessageReplyContext.Provider>
 
-              {showScrollButton && !assistantReplyPeek.visible && (
-                <button
-                  className="scroll-to-bottom"
-                  onClick={() => scrollToBottom("smooth")}
-                  aria-label={t("app.chat.column.scrollToBottom")}
-                >
-                  <ChevronDown size={16} strokeWidth={2.5} />
-                </button>
-              )}
+              <ScrollToBottomButton
+                flags={flags}
+                hidden={assistantReplyPeek.visible}
+                label={t("app.chat.column.scrollToBottom")}
+                onPress={() => scrollToBottom("smooth")}
+              />
             </div>
             <ConversationFocusOverlay
               conversationId={conversationId}

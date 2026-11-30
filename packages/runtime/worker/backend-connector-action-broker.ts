@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import AjvModule from "ajv";
+import type AjvInstance from "ajv";
 
 import {
   resolveNativeConnectorCatalog,
@@ -69,17 +69,34 @@ const isPlainJsonValue = (value: unknown, depth = 0): boolean => {
   );
 };
 
-const Ajv =
-  (AjvModule as unknown as { default?: typeof AjvModule }).default ?? AjvModule;
-const ajv = new Ajv({ allErrors: true, strict: false, coerceTypes: false });
+let cachedAjv: AjvInstance | null = null;
+let cachedAjvPromise: Promise<AjvInstance> | null = null;
 
-const validateActionInput = (
+const getAjv = (): Promise<AjvInstance> => {
+  if (cachedAjv) return Promise.resolve(cachedAjv);
+  cachedAjvPromise ??= import("ajv")
+    .then((mod) => {
+      const AjvCtor =
+        (mod as unknown as { default?: new (opts: object) => AjvInstance })
+          .default ?? (mod as unknown as new (opts: object) => AjvInstance);
+      cachedAjv = new AjvCtor({ allErrors: true, strict: false, coerceTypes: false });
+      return cachedAjv;
+    })
+    .catch((error) => {
+      cachedAjvPromise = null;
+      throw error;
+    });
+  return cachedAjvPromise;
+};
+
+const validateActionInput = async (
   schema: Record<string, unknown> | undefined,
   input: Record<string, unknown>,
-): string | null => {
+): Promise<string | null> => {
   if (!schema || !isPlainJsonValue(schema))
     return "Action schema is unavailable.";
   try {
+    const ajv = await getAjv();
     const validate = ajv.compile(schema);
     if (validate(input)) return null;
     return `Action input failed schema validation: ${(validate.errors ?? [])
@@ -417,7 +434,7 @@ export const createBackendConnectorActionBroker =
       };
     }
     if (canonicalAction) {
-      const schemaError = validateActionInput(
+      const schemaError = await validateActionInput(
         canonicalAction.inputSchema,
         params.input,
       );

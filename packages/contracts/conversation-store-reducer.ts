@@ -54,8 +54,14 @@ export const OLDER_TIMEOUT_MS = 15_000;
 export const TEARDOWN_GRACE_MS = 5_000;
 export const MAX_RETAINED_STORES = 8;
 
-export const OLDER_LIMIT_NOTICE =
-  "That's as far back as this view holds — reload to go further.";
+/**
+ * How many records a desktop or web chat may hold while someone reads back past the
+ * `MAX_CLIENT_RECORDS` it keeps otherwise. Reading back that far ends here; the store
+ * trims back to `MAX_CLIENT_RECORDS` once the reader is done.
+ */
+export const MAX_READ_BACK_RECORDS = 15_000;
+
+export const OLDER_LIMIT_NOTICE = "That's as far back as Stella can show here.";
 export const OLDER_INCOMPLETE_NOTICE =
   "Couldn't load that part of this conversation. Try again.";
 export const OLDER_EXHAUSTED_NOTICE =
@@ -63,7 +69,8 @@ export const OLDER_EXHAUSTED_NOTICE =
 
 export const olderWouldExceedRetainedLimit = (
   records: readonly JournalRecord[],
-): boolean => records.length + BACKFILL_BATCH_RECORDS > MAX_CLIENT_RECORDS;
+  limit: number = MAX_CLIENT_RECORDS,
+): boolean => records.length + BACKFILL_BATCH_RECORDS > limit;
 
 export const liveTurnFromReady = (
   live: LiveTurnSnapshot | null,
@@ -164,21 +171,29 @@ export const olderRangeIsComplete = (
   incoming: readonly JournalRecord[],
   range?: { complete?: boolean; fromSeq?: number; toSeq?: number },
 ): boolean => {
-  if (range?.complete === false) return false;
   const fromSeq = range?.fromSeq;
   const toSeq = range?.toSeq;
-  if (fromSeq === undefined || toSeq === undefined) return true;
+  // A page holding every record of its range is whole, whatever the server's flag says.
+  if (fromSeq === undefined || toSeq === undefined) return range?.complete !== false;
   return (
     incoming.length === toSeq - fromSeq + 1 &&
     incoming.every((record, index) => record.seq === fromSeq + index)
   );
 };
 
+/** Drops records read back past `MAX_CLIENT_RECORDS`, keeping the newest ones and, when given, every record from `keepFromSeq` on. */
 export const trimRetainedRecords = (
   view: Pick<ConversationViewState, "records" | "floorSeq">,
+  keepFromSeq?: number | null,
 ): { records: readonly JournalRecord[]; hasOlder: boolean } | null => {
   if (view.records.length <= MAX_CLIENT_RECORDS) return null;
-  const records = view.records.slice(view.records.length - MAX_CLIENT_RECORDS);
+  let start = view.records.length - MAX_CLIENT_RECORDS;
+  if (keepFromSeq !== undefined && keepFromSeq !== null) {
+    const kept = view.records.findIndex((record) => record.seq >= keepFromSeq);
+    if (kept >= 0) start = Math.min(start, kept);
+  }
+  if (start <= 0) return null;
+  const records = view.records.slice(start);
   return { records, hasOlder: true };
 };
 

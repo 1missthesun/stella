@@ -18,6 +18,10 @@ import {
   type CodexServiceTier,
 } from "@stella/contracts/agent-engine";
 import {
+  CHATGPT_MODEL_GENERATION,
+  chatGptModelSuccessor,
+} from "@stella/contracts/engine-model-catalog";
+import {
   DEFAULT_REASONING_EFFORT,
   normalizeReasoningEffortLevel,
   type ReasoningEffortLevel,
@@ -64,6 +68,8 @@ export type LocalPreferences = {
   useNativeClaudeCodeRuntime: boolean;
   codexModel: string;
   codexModelExplicit: boolean;
+  /** Which CHATGPT_REPLACED_MODELS upgrade these preferences have had. */
+  chatGptModelGeneration: number;
   codexReasoningEffort: ReasoningEffort;
   codexServiceTier: CodexServiceTier;
   claudeCodeModel: string;
@@ -132,6 +138,7 @@ const DEFAULT_PREFERENCES: LocalPreferences = {
   useNativeClaudeCodeRuntime: false,
   codexModel: DEFAULT_CODEX_MODEL,
   codexModelExplicit: false,
+  chatGptModelGeneration: CHATGPT_MODEL_GENERATION,
   codexReasoningEffort: DEFAULT_REASONING_EFFORT,
   codexServiceTier: DEFAULT_CODEX_SERVICE_TIER,
   claudeCodeModel: DEFAULT_CLAUDE_CODE_MODEL,
@@ -198,7 +205,22 @@ const RETIRED_OPENAI_CODEX_MODELS = new Set([
 const prefsPath = (stellaDataDir: string) =>
   path.join(stellaDataDir, "preferences.json");
 
-const normalizeStoredPreferences = (
+const chatGptModelGenerationOf = (value: unknown): number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+
+const upgradeChatGptRoutes = (
+  map: Record<string, string>,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(map).map(([agentType, model]) => [
+      agentType,
+      model.startsWith("chatgpt/")
+        ? `chatgpt/${chatGptModelSuccessor(model.slice("chatgpt/".length))}`
+        : model,
+    ]),
+  );
+
+const normalizeCurrentPreferences = (
   parsed: Partial<LocalPreferences>,
 ): LocalPreferences => ({
   ...DEFAULT_PREFERENCES,
@@ -222,6 +244,7 @@ const normalizeStoredPreferences = (
           .useNativeAgentRuntimes === true,
   codexModel: normalizeCodexModel(parsed.codexModel),
   codexModelExplicit: parsed.codexModelExplicit === true,
+  chatGptModelGeneration: chatGptModelGenerationOf(parsed.chatGptModelGeneration),
   codexReasoningEffort: normalizeReasoningEffort(parsed.codexReasoningEffort),
   codexServiceTier: normalizeCodexServiceTier(parsed.codexServiceTier),
   claudeCodeModel: normalizeClaudeCodeModel(parsed.claudeCodeModel),
@@ -283,6 +306,22 @@ const normalizeStoredPreferences = (
     parsed.userAskEscalationPolicy,
   ),
 });
+
+const normalizeStoredPreferences = (
+  parsed: Partial<LocalPreferences>,
+): LocalPreferences => {
+  const prefs = normalizeCurrentPreferences(parsed);
+  if (chatGptModelGenerationOf(parsed.chatGptModelGeneration) >= CHATGPT_MODEL_GENERATION) {
+    return prefs;
+  }
+  return {
+    ...prefs,
+    defaultModels: upgradeChatGptRoutes(prefs.defaultModels),
+    modelOverrides: upgradeChatGptRoutes(prefs.modelOverrides),
+    codexModel: chatGptModelSuccessor(prefs.codexModel),
+    chatGptModelGeneration: CHATGPT_MODEL_GENERATION,
+  };
+};
 
 /**
  * Linux stamps mtime from a coarse clock, so two writes a few ms apart can share
@@ -1012,4 +1051,76 @@ export const resolveRealtimeVoiceId = (
 ): string => {
   const stored = prefs.voices?.[underlyingProvider]?.trim();
   return stored && stored.length > 0 ? stored : fallback;
+};
+
+const CONVERSATION_AGENT_KEYS = ["orchestrator", "general"] as const;
+const REASONING_SUFFIX = /^(.+):(low|medium|high|xhigh|max)$/u;
+
+/**
+ * The change that puts Stella's conversation on `pick` (a spawn_agent model string such as "claude-code/opus:high",
+ * "codex/<model>", "antigravity/<model>" or "stella/<model>"), as the app's model picker would make it, so the picker
+ * and the account's model follow. Picks on Claude Code switch the engine; every other pick runs on Stella's own loop.
+ */
+export const conversationModelPatch = (
+  prefs: Pick<
+    LocalModelPreferencesSnapshot,
+    "modelOverrides" | "stellaConversationModelOverrides" | "reasoningEfforts" | "stellaConversationReasoningEfforts" | "agentRuntimeEngine"
+  >,
+  pick: string,
+): Partial<LocalModelPreferencesSnapshot> => {
+  const suffixed = REASONING_SUFFIX.exec(pick.trim());
+  const reference = (suffixed?.[1] ?? pick).trim();
+  const effort = suffixed?.[2] as ReasoningEffort | undefined;
+  const claudeCode = /^claude-code(?:\/(.+))?$/u.exec(reference);
+  const stellaOverrides = { ...prefs.stellaConversationModelOverrides };
+  const stellaEfforts = { ...prefs.stellaConversationReasoningEfforts };
+  if (claudeCode) {
+    if (prefs.agentRuntimeEngine === "default") {
+      for (const key of CONVERSATION_AGENT_KEYS) {
+        const current = prefs.modelOverrides[key];
+        if (current && !current.startsWith("chatgpt/")) stellaOverrides[key] = current;
+        else delete stellaOverrides[key];
+        const currentEffort = prefs.reasoningEfforts[key];
+        if (currentEffort) stellaEfforts[key] = currentEffort;
+      }
+    }
+    const efforts = { ...prefs.reasoningEfforts };
+    for (const key of CONVERSATION_AGENT_KEYS) delete efforts[key];
+    return {
+      agentRuntimeEngine: "claude_code_local",
+      claudeCodeModel: claudeCode[1]?.trim() || DEFAULT_CLAUDE_CODE_MODEL,
+      reasoningEfforts: efforts,
+      stellaConversationModelOverrides: stellaOverrides,
+      stellaConversationReasoningEfforts: stellaEfforts,
+      ...(effort ? { claudeCodeReasoningEffort: effort } : {}),
+    };
+  }
+  const slash = reference.indexOf("/");
+  const provider = slash > 0 ? reference.slice(0, slash).toLowerCase() : "";
+  const model = provider === "codex" || provider === "codex-cli" ? `chatgpt/${reference.slice(slash + 1)}` : reference;
+  const overrides = { ...prefs.modelOverrides };
+  const efforts = { ...prefs.reasoningEfforts };
+  const stellaDefault = model.toLowerCase() === "stella";
+  for (const key of CONVERSATION_AGENT_KEYS) {
+    if (stellaDefault) {
+      delete overrides[key];
+      delete stellaOverrides[key];
+    } else {
+      overrides[key] = model;
+      stellaOverrides[key] = model;
+    }
+    if (effort) {
+      efforts[key] = effort;
+      stellaEfforts[key] = effort;
+    } else if (prefs.agentRuntimeEngine !== "default" && stellaEfforts[key]) {
+      efforts[key] = stellaEfforts[key]!;
+    }
+  }
+  return {
+    agentRuntimeEngine: "default",
+    modelOverrides: overrides,
+    reasoningEfforts: efforts,
+    stellaConversationModelOverrides: stellaOverrides,
+    stellaConversationReasoningEfforts: stellaEfforts,
+  };
 };

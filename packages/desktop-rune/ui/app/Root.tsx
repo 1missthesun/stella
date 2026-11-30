@@ -1,4 +1,5 @@
 import { HostWindows } from "../host/HostWindows";
+import { PopupMenus } from "../host/PopupMenus";
 import type { WindowSnapshot } from "../../host/electron/browser-window";
 import { SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
 import { useScopedWindowKeyProps, useWindowKeyProps } from "../shell/window-keys";
@@ -21,6 +22,7 @@ export function Root() {
     return (
       <window id="main" fontSmoothing={fontSmoothing} {...windowKeys}>
         <FullWindow />
+        <PopupMenus windowId="main" />
       </window>
     );
   }

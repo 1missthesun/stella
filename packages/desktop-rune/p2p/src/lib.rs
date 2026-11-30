@@ -8,19 +8,25 @@
 //! and the CLI all expose exactly that surface.
 //!
 //! Commands: `status`, `rename {name}`, `pairing.create {ttlMs?}`, `pairing.short`,
-//! `pairing.cancel`, `pairing.deny {request}`, `pair {code}`, `pair.short {code}`,
-//! `nearby.start`, `nearby.stop`, `nearby.list`, `pair.nearby {id}`, `pair.nearby.confirm {id, code}`,
+//! `pairing.cancel`, `pairing.allow {request}`, `pairing.deny {request}`, `pair {code}`, `pair.preview {code}`, `pair.short {code}`,
+//! `local.set {on}`, `nearby.start`, `nearby.stop`, `nearby.list`, `pair.nearby {id}`, `pair.nearby.confirm {id, code}`,
 //! `pair.nearby.cancel {id}`, `peers`, `device.revoke {id}`, `computer.forget {id}`,
 //! `computer.connect {id}`, `computer.disconnect {id}`, `computer.retry {id?}`,
 //! `request {id, body, timeoutMs?}`, `respond {req, ok, body?, error?}`, `emit {id?, body}`, `stop`.
 //! Events: `{kind:"request", req, from, body}`, `{kind:"event", from, body}`,
 //! `{kind:"device", id, state: paired|connected|disconnected|revoked|rejected, ...}`,
 //! `{kind:"computer", id, state: paired|connecting|online|offline|revoked|not_paired|forgotten, ...}`,
-//! `{kind:"pairing", state: used|expired|withdrawn|short_ended|confirm|confirm_done, ...}`,
+//! `{kind:"pairing", state: used|expired|withdrawn|short_ended|confirm|confirm_done, ...}` (`confirm`
+//! comes with `code: null` while the person has yet to allow the request, then again with the digits),
 //! `{kind:"nearby", id, state: found|lost|ended, ...}`.
+//!
+//! Local-network discovery (mDNS) and router port mapping stay off unless the config's
+//! `localNetwork` (or `local.set {on: true}`) turns them on: a node that only pairs by QR or short
+//! code never probes the local network, so starting it never raises the OS's local network prompt.
 
 mod client;
 mod host;
+mod local;
 mod nearby;
 pub mod pairing;
 pub mod pake;
@@ -34,11 +40,11 @@ pub mod ffi;
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use iroh::endpoint::{BindOpts, QuicTransportConfig, presets};
+use iroh::endpoint::{BindOpts, PortmapperConfig, QuicTransportConfig, presets};
 use iroh::{Endpoint, RelayMode, RelayUrl, SecretKey};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -74,6 +80,8 @@ pub struct Config {
     pub port: Option<u16>,
     /// Answer nearby devices on the local network. Phones, which are never computers, turn it off.
     pub discoverable: bool,
+    /// Local-network discovery (mDNS) and router port mapping, off unless the person turned it on.
+    pub local_network: bool,
     /// The mailbox behind short codes; `None` turns them off.
     pub rendezvous: Option<String>,
 }
@@ -82,7 +90,7 @@ pub const DEFAULT_RENDEZVOUS: &str = "https://p2p.stella.sh";
 
 impl Config {
     /// `{dataDir, name, platform, relay?: "default"|"off"|<url>, port?, discoverable?,
-    /// rendezvous?: "off"|<url>}`.
+    /// localNetwork?, rendezvous?: "off"|<url>}`.
     pub fn from_json(v: &Value) -> Result<Config, String> {
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
         let data_dir = s("dataDir").filter(|d| !d.is_empty()).ok_or("dataDir is required")?;
@@ -98,6 +106,7 @@ impl Config {
             relay,
             port: v.get("port").and_then(|p| p.as_u64()).map(|p| p as u16),
             discoverable: v.get("discoverable").and_then(|d| d.as_bool()).unwrap_or(true),
+            local_network: v.get("localNetwork").and_then(|d| d.as_bool()).unwrap_or(false),
             rendezvous: match s("rendezvous").as_deref() {
                 None | Some("") | Some("default") => Some(DEFAULT_RENDEZVOUS.to_owned()),
                 Some("off") => None,
@@ -132,13 +141,14 @@ pub(crate) struct Inner {
     next_rid: AtomicU64,
     devices: Mutex<HashMap<String, DeviceLink>>,
     computers: Mutex<HashMap<String, ComputerLink>>,
-    mdns: Option<iroh_mdns_address_lookup::MdnsAddressLookup>,
+    local: local::LocalLookup,
     discoverable: bool,
     rendezvous: Option<String>,
     confirming: Mutex<Option<nearby::Confirming>>,
     nearby: Mutex<nearby::Nearby>,
     asking: Mutex<HashMap<String, nearby::Asking>>,
     short: Mutex<Option<short::Slot>>,
+    stopped: AtomicBool,
 }
 
 pub struct Node {
@@ -157,8 +167,7 @@ fn transport_config() -> QuicTransportConfig {
         .build()
 }
 
-async fn bind(config: &Config, key: SecretKey, port: u16) -> Result<(Endpoint, Option<iroh_mdns_address_lookup::MdnsAddressLookup>), String> {
-    let key_id = key.public();
+async fn bind(config: &Config, key: SecretKey, port: u16, local: &local::LocalLookup) -> Result<Endpoint, String> {
     let mut builder = match &config.relay {
         Relay::Off => Endpoint::builder(presets::N0DisableRelay),
         Relay::Default => Endpoint::builder(presets::N0),
@@ -171,10 +180,10 @@ async fn bind(config: &Config, key: SecretKey, port: u16) -> Result<(Endpoint, O
         .secret_key(key)
         .alpns(vec![ALPN.to_vec(), PAIR_ALPN.to_vec()])
         .transport_config(transport_config());
-    let mdns = iroh_mdns_address_lookup::MdnsAddressLookup::builder().service_name("stella-p2p").advertise(config.discoverable).build(key_id);
-    match &mdns {
-        Ok(mdns) => builder = builder.address_lookup(mdns.clone()),
-        Err(e) => eprintln!("stella-p2p: no local network discovery ({e})"),
+    builder = builder.address_lookup(local.clone());
+    if !config.local_network {
+        // UPnP, PCP and NAT-PMP talk to the router on the local network.
+        builder = builder.portmapper_config(PortmapperConfig::Disabled);
     }
     if port != 0 {
         builder = builder
@@ -183,8 +192,7 @@ async fn bind(config: &Config, key: SecretKey, port: u16) -> Result<(Endpoint, O
             .bind_addr_with_opts(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)), BindOpts::default().set_is_required(false))
             .map_err(|e| e.to_string())?;
     }
-    let endpoint = builder.bind().await.map_err(|e| e.to_string())?;
-    Ok((endpoint, mdns.ok()))
+    builder.bind().await.map_err(|e| e.to_string())
 }
 
 impl Node {
@@ -197,12 +205,13 @@ impl Node {
             .map_err(|e| format!("can't start the device link: {e}"))?;
         let (store, key) = store::Store::open(&config.data_dir)?;
         let port = config.port.or(store.peers.port).unwrap_or(0);
-        let (endpoint, mdns) = runtime.block_on(async {
-            match bind(&config, key.clone(), port).await {
-                Ok(endpoint) => Ok(endpoint),
+        let local = local::LocalLookup::default();
+        let endpoint = runtime.block_on(async {
+            match bind(&config, key.clone(), port, &local).await {
+                Ok(bound) => Ok(bound),
                 Err(e) if port != 0 => {
                     eprintln!("stella-p2p: port {port} is taken ({e}); listening on another");
-                    bind(&config, key, 0).await
+                    bind(&config, key, 0, &local).await
                 }
                 Err(e) => Err(e),
             }
@@ -218,13 +227,14 @@ impl Node {
             next_rid: AtomicU64::new(1),
             devices: Mutex::new(HashMap::new()),
             computers: Mutex::new(HashMap::new()),
-            mdns,
+            local,
             discoverable: config.discoverable,
             rendezvous: config.rendezvous.clone(),
             confirming: Mutex::new(None),
             nearby: Mutex::new(nearby::Nearby::default()),
             asking: Mutex::new(HashMap::new()),
             short: Mutex::new(None),
+            stopped: AtomicBool::new(false),
         });
         let bound = inner.endpoint.bound_sockets().into_iter().find(|a| a.is_ipv4()).map(|a| a.port());
         {
@@ -233,6 +243,11 @@ impl Node {
                 store.peers.port = bound;
                 let _ = store.save();
             }
+        }
+        if config.local_network
+            && let Err(e) = runtime.block_on(nearby::set_local(&inner, true))
+        {
+            eprintln!("stella-p2p: {e}");
         }
         runtime.spawn(host::accept_loop(inner.clone()));
         Ok(Node { runtime, inner })
@@ -245,6 +260,9 @@ impl Node {
     /// Runs one command; `done` gets its reply, on a runtime thread. `emit` and `respond` run right
     /// here instead, so a chat's events reach the device in the order they were emitted.
     pub fn command(&self, cmd: &str, args: Value, done: impl FnOnce(Result<Value, String>) + Send + 'static) {
+        if self.inner.stopped.load(Ordering::Acquire) {
+            return done(Err("the device link stopped".into()));
+        }
         if let Some(result) = run_now(&self.inner, cmd, &args) {
             return done(result);
         }
@@ -254,12 +272,16 @@ impl Node {
     }
 
     pub fn command_blocking(&self, cmd: &str, args: Value) -> Result<Value, String> {
+        if self.inner.stopped.load(Ordering::Acquire) {
+            return Err("the device link stopped".into());
+        }
         self.runtime.block_on(run(self.inner.clone(), cmd, args))
     }
 
     /// Closes every connection and the endpoint.
     pub fn shutdown(self) {
         let inner = self.inner.clone();
+        inner.stopped.store(true, Ordering::Release);
         short::withdraw(&inner);
         nearby::stop(&inner);
         self.runtime.block_on(async move {
@@ -300,8 +322,14 @@ async fn run(inner: Arc<Inner>, cmd: &str, args: Value) -> Result<Value, String>
         }
         "pairing.create" => host::create_offer(&inner, args.get("ttlMs").and_then(|t| t.as_u64())).await,
         "pairing.short" => short::create(&inner).await,
-        "pairing.deny" => Ok(json!(nearby::deny(&inner, args.get("request").and_then(|r| r.as_u64()).ok_or("request is required")?))),
+        "pairing.allow" => Ok(json!(nearby::decide(&inner, args.get("request").and_then(|r| r.as_u64()).ok_or("request is required")?, true))),
+        "pairing.deny" => Ok(json!(nearby::decide(&inner, args.get("request").and_then(|r| r.as_u64()).ok_or("request is required")?, false))),
         "pair.short" => short::pair(&inner, str_arg(&args, "code")?).await,
+        "local.set" => {
+            let on = args.get("on").and_then(|o| o.as_bool()).ok_or("on is required")?;
+            nearby::set_local(&inner, on).await?;
+            Ok(json!({ "localNetwork": inner.local.is_on() }))
+        }
         "nearby.start" => nearby::start(&inner),
         "nearby.stop" => {
             nearby::stop(&inner);
@@ -321,6 +349,7 @@ async fn run(inner: Arc<Inner>, cmd: &str, args: Value) -> Result<Value, String>
             Ok(Value::Null)
         }
         "pair" => client::pair(&inner, str_arg(&args, "code")?).await,
+        "pair.preview" => client::preview(&inner, str_arg(&args, "code")?).await,
         "peers" => Ok(peers(&inner)),
         "device.revoke" => host::revoke(&inner, str_arg(&args, "id")?),
         "computer.forget" => client::forget(&inner, str_arg(&args, "id")?),
@@ -336,6 +365,9 @@ async fn run(inner: Arc<Inner>, cmd: &str, args: Value) -> Result<Value, String>
         }
         "respond" | "emit" => run_now(&inner, cmd, &args).unwrap_or(Ok(Value::Null)),
         "stop" => {
+            inner.stopped.store(true, Ordering::Release);
+            short::withdraw(&inner);
+            nearby::stop(&inner);
             for (_, link) in lock(&inner.computers).drain() {
                 let _ = link.stop.send(true);
             }
@@ -373,6 +405,7 @@ async fn status(inner: &Inner) -> Value {
         "relay": relay,
         "addrs": addrs,
         "port": lock(&inner.store).peers.port,
+        "localNetwork": inner.local.is_on(),
     })
 }
 

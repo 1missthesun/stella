@@ -1,7 +1,7 @@
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, T } from "../../kit/compat";
 import { useConnectDialog } from "./ConnectDialog.styles";
 import { useCallback } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "../../app/route-store";
 import { ExecutionDevicesCard } from "../../settings/ExecutionDevicesCard";
 import { GetTheApp } from "./GetTheApp";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";

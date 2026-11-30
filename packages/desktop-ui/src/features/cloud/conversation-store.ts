@@ -5,6 +5,7 @@ import { noteCaughtUpRecords } from "@/features/chat/lib/message-entry-animation
 import type { JournalRecord } from "@stella/contracts/conversation-protocol";
 import {
   EMPTY_JOURNAL_RECORDS as EMPTY_RECORDS,
+  MAX_READ_BACK_RECORDS,
   MAX_RETAINED_STORES,
   OLDER_EXHAUSTED_NOTICE,
   OLDER_INCOMPLETE_NOTICE,
@@ -19,8 +20,11 @@ import {
   olderRangeIsComplete,
   olderWouldExceedRetainedLimit,
   prependOlderRecords,
+  trimRetainedRecords,
   type ConversationViewState,
 } from "@stella/contracts/conversation-store-reducer";
+import { MAX_CLIENT_RECORDS } from "@stella/contracts/conversation-protocol";
+import { MAX_CLOUD_CONVERSATION_CACHE_RECORDS } from "@stella/contracts/cloud-conversation-cache";
 import {
   ConversationSocket,
   type ConversationSocketCursor,
@@ -43,6 +47,12 @@ import {
 
 export type ConversationState = ConversationViewState & {
   recordsSource?: "none" | "cached-stale" | "canonical";
+  /**
+   * The server is replaying the records up to the head `ready` announced. They are published
+   * together when it reaches that head, so a chat never shows the opening slice of its own
+   * history (one message, then two...).
+   */
+  catchingUp?: boolean;
 };
 
 const initialState = (conversationId: string): ConversationState => ({
@@ -51,6 +61,8 @@ const initialState = (conversationId: string): ConversationState => ({
 });
 
 const OLDER_CONTINUE_RETRY_MS = 3_500;
+/** How long the opening replay is held back before whatever has arrived is shown anyway. */
+const CATCH_UP_HOLD_MS = 1_500;
 const OLDER_CONTINUE_RETRIES = 20;
 
 class ConversationStore {
@@ -71,11 +83,17 @@ class ConversationStore {
   } | null = null;
   private olderRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private teardownTimer: ReturnType<typeof setTimeout> | null = null;
+  private catchUpSeq: number | null = null;
+  private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
   private authorityRetired = false;
   private paused = false;
   private cacheHydrationStarted = false;
   private cacheHydrated = false;
   private cacheContainsUnverifiedRecords = false;
+  /** Focus views reading this conversation's history; while any is open, records read back stay. */
+  private readBackHolds = 0;
+  /** The oldest record the chat itself held when the first focus view opened. */
+  private readBackKeepFromSeq: number | null = null;
   private readonly cache: ConversationCachePersister;
   /** On another computer: the stream comes over the device link, and nothing is cached. */
   private readonly remote: boolean;
@@ -105,7 +123,10 @@ class ConversationStore {
               headSeq: this.state.headSeq,
               floorSeq: this.state.floorSeq,
               title: this.state.title,
-              records: this.state.records,
+              records:
+                this.state.records.length > MAX_CLOUD_CONVERSATION_CACHE_RECORDS
+                  ? this.state.records.slice(-MAX_CLOUD_CONVERSATION_CACHE_RECORDS)
+                  : this.state.records,
             }
           : null,
     });
@@ -275,6 +296,7 @@ class ConversationStore {
     this.olderTimer = null;
     this.dropOlderPartial();
     this.cache.retire();
+    this.endCatchUp();
     this.state = initialState(this.conversationId);
     this.emit();
   }
@@ -287,27 +309,68 @@ class ConversationStore {
     this.socket?.wake();
   }
 
-  loadOlder(): void {
+  /** Asks for the page before the oldest record held; false when none was asked for (nothing older, or the backfill budget is spent). */
+  loadOlder(): boolean {
     if (
       this.cacheContainsUnverifiedRecords ||
       this.state.loadingOlder ||
       !this.state.hasOlder
     ) {
-      return;
+      return false;
     }
     const oldest = this.state.records[0]?.seq;
     if (oldest === undefined || oldest <= this.state.floorSeq) {
       this.patch({ hasOlder: false });
-      return;
+      return false;
     }
-    if (olderWouldExceedRetainedLimit(this.state.records)) {
+    if (olderWouldExceedRetainedLimit(this.state.records, MAX_READ_BACK_RECORDS)) {
       this.patch({ hasOlder: false, olderNotice: OLDER_LIMIT_NOTICE });
-      return;
+      return false;
     }
     this.dropOlderPartial();
-    if (!this.socket?.requestOlder(oldest)) return;
+    if (!this.socket?.requestOlder(oldest)) return false;
     this.patch({ loadingOlder: true, olderNotice: null });
     this.armOlderTimer();
+    return true;
+  }
+
+  /**
+   * A focus view reads this conversation's history through this store. While it is open the
+   * records it reads back stay; when the last one closes, the chat goes back to what it held.
+   */
+  holdReadBack(): () => void {
+    if (this.readBackHolds === 0) {
+      this.readBackKeepFromSeq = this.state.records[0]?.seq ?? null;
+    }
+    this.readBackHolds += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.readBackHolds -= 1;
+      if (this.readBackHolds > 0) return;
+      const keepFromSeq = this.readBackKeepFromSeq;
+      this.readBackKeepFromSeq = null;
+      this.releaseReadBack(keepFromSeq);
+    };
+  }
+
+  /**
+   * Drops records read back past `MAX_CLIENT_RECORDS` once nobody is reading them (the chat is
+   * back at its latest message, or a focus view closed), and the end-of-history notice with them.
+   */
+  releaseReadBack(keepFromSeq?: number | null): void {
+    if (this.readBackHolds > 0 || this.state.loadingOlder || this.olderPartial) {
+      return;
+    }
+    const trimmed = trimRetainedRecords(this.state, keepFromSeq);
+    if (!trimmed) {
+      if (this.state.olderNotice === OLDER_LIMIT_NOTICE) {
+        this.patch({ hasOlder: true, olderNotice: null });
+      }
+      return;
+    }
+    this.patch({ ...trimmed, olderNotice: null });
   }
 
   private armOlderTimer(): void {
@@ -390,13 +453,16 @@ class ConversationStore {
     if (this.olderTimer) clearTimeout(this.olderTimer);
     this.olderTimer = null;
     this.dropOlderPartial();
+    this.endCatchUp();
     this.patch({
       status: "idle",
+      catchingUp: false,
       live: null,
       loadingOlder: false,
       recordsSource:
         this.state.recordsSource === "none" ? "none" : "cached-stale",
     });
+    this.releaseReadBack();
   }
 
   private emit(): void {
@@ -406,6 +472,12 @@ class ConversationStore {
   private patch(next: Partial<ConversationState>): void {
     this.state = { ...this.state, ...next };
     this.emit();
+  }
+
+  private endCatchUp(): void {
+    this.catchUpSeq = null;
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
   }
 
   private onEvent(event: ConversationSocketEvent): void {
@@ -422,6 +494,7 @@ class ConversationStore {
         }
         const terminal = event.status === "blocked" && !event.retryable;
         if (terminal) this.purgeCache();
+        if (terminal) this.endCatchUp();
         this.patch({
           status: event.status,
           statusMessage: message,
@@ -429,6 +502,7 @@ class ConversationStore {
           ...(terminal
             ? {
                 records: EMPTY_RECORDS,
+                catchingUp: false,
                 recordsSource: "none" as const,
                 epoch: null,
                 headSeq: -1,
@@ -456,7 +530,19 @@ class ConversationStore {
         if (dropCached) this.purgeCache();
         const oldest = records[0]?.seq ?? event.ready.windowStartSeq;
         this.cacheContainsUnverifiedRecords = false;
+        this.endCatchUp();
+        const catchingUp = (records.at(-1)?.seq ?? -1) < event.ready.headSeq;
+        if (catchingUp) {
+          this.catchUpSeq = event.ready.headSeq;
+          this.catchUpTimer = setTimeout(() => {
+            this.catchUpTimer = null;
+            if (this.catchUpSeq === null) return;
+            this.catchUpSeq = null;
+            this.patch({ catchingUp: false });
+          }, CATCH_UP_HOLD_MS);
+        }
         this.patch({
+          catchingUp,
           title: event.ready.title,
           epoch: event.ready.epoch,
           headSeq: event.ready.headSeq,
@@ -496,7 +582,9 @@ class ConversationStore {
       case "reset":
         this.dropOlderPartial();
         this.purgeCache();
+        this.endCatchUp();
         this.patch({
+          catchingUp: false,
           records: EMPTY_RECORDS,
           recordsSource: "none",
           live: null,
@@ -519,6 +607,15 @@ class ConversationStore {
   private appendRecords(incoming: readonly JournalRecord[]): void {
     const appended = appendJournalRecords(this.state, incoming, {
       replaceRetained: this.cacheContainsUnverifiedRecords,
+      // Records read back past the usual window stay until `releaseReadBack` drops them, and
+      // nothing is trimmed while an older page is on its way (it must join the oldest record held).
+      overflow:
+        this.state.records.length > MAX_CLIENT_RECORDS ||
+        this.readBackHolds > 0 ||
+        this.state.loadingOlder ||
+        this.olderPartial
+          ? Number.POSITIVE_INFINITY
+          : 0,
     });
     if (!appended) return;
     for (const record of appended.fresh) {
@@ -528,13 +625,19 @@ class ConversationStore {
       );
     }
     this.cacheContainsUnverifiedRecords = false;
-    this.patch({
+    const next: Partial<ConversationState> = {
       records: appended.records,
       recordsSource: "canonical",
       hasOlder: appended.hasOlder,
       live: liveTurnAfterRecords(this.state.live, appended.fresh),
       headSeq: appended.headSeq,
-    });
+    };
+    if (this.catchUpSeq !== null && (appended.records.at(-1)?.seq ?? -1) < this.catchUpSeq) {
+      this.state = { ...this.state, ...next };
+    } else {
+      if (this.catchUpSeq !== null) this.endCatchUp();
+      this.patch({ ...next, catchingUp: false });
+    }
     this.scheduleCacheWrite();
   }
 

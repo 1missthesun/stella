@@ -5,15 +5,21 @@
 // Every version the conversation carries feeds the view's history: an older one can be previewed
 // (a second session beside the live one, on the view's current data, its writes kept to itself) and
 // restored, which publishes a restore card so every device runs it as the newest version.
+// A view's data is the newer of its version's and the account's live data (`@stella/views/live-data`),
+// which `view({ slug, data })` replaces from anywhere without a new version: it swaps in live.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppState } from "react-native";
 import { ViewSession, type ViewSnapshot, type ViewStorage } from "@stella/views/session";
-import type { ViewTheme } from "@stella/views/protocol";
+import { VIEW_HOST_FEATURES, type ViewTheme } from "@stella/views/protocol";
 import { viewFileName, viewIdentityFromPath, viewKey, viewLiveKey } from "@stella/views/paths";
 import { ViewHistory, previewStorage, restoreCardArgs, restoredVersion, viewPreviewKey, viewVersionId, type ViewVersion } from "@stella/views/history";
 import { ViewStorageSync, backendViewStorageRemote, normalizeViewStorageRecord, syncedViewId, viewSlugFromPath, type ViewStorageDisk } from "@stella/views/storage-sync";
+import { ViewLiveDataSync, newestViewData, sameViewData, type TimedViewData, type ViewDataBackend } from "@stella/views/live-data";
 import { getBackendClient } from "../lib/backend";
+import { computerLink } from "../lib/p2p/link";
+import { isRemoteConversationId } from "@stella/contracts/p2p";
+import { routeViewOwners } from "@stella/views/owner-route";
 import type { ChatMessage, ChatViewRef } from "../types";
 import { nativeViewVm } from "./native-vm";
 import { viewCapabilities } from "./view-capabilities";
@@ -69,9 +75,12 @@ export function publishConversationViews(conversationId: string, messages: reado
     if (!message.views) continue;
     for (let v = message.views.length - 1; v >= 0; v -= 1) {
       const ref = message.views[v]!;
-      // One view, wherever its copy lives (a computer's file, the cloud's Drive copy).
+      // One view, wherever its copy lives (a computer's file, the cloud's Drive copy). The newest good
+      // version is live: a broken draft after it (the agent fixes it next, or never did) doesn't hide
+      // it, and is live only when the view has no good version at all.
       const key = viewLiveKey(ref.filePath);
-      if (!next.has(key)) next.set(key, { messageId: message.id, ref });
+      const seen = next.get(key);
+      if (!seen || (seen.ref.problems && !ref.problems)) next.set(key, { messageId: message.id, ref });
     }
   }
   for (const [key, ref] of restoring) {
@@ -161,6 +170,7 @@ export function useNewestView(file: string | null): ChatViewRef | null {
 /** The synced identity (`<conversationId>/<slug>`) of a view in the open conversation, which its link shares. */
 export function conversationViewId(ref: ChatViewRef | null): string | null {
   if (!ref) return null;
+  if (isRemoteConversationId(scope)) return syncedViewId(scope, ref.slug || viewSlugFromPath(ref.filePath));
   const named = viewIdentityFromPath(ref.filePath);
   if (named) return syncedViewId(named.conversationId, named.slug);
   return scope ? syncedViewId(scope, ref.slug || viewSlugFromPath(ref.filePath)) : null;
@@ -233,21 +243,32 @@ const syncedDisk: ViewStorageDisk = {
 
 /** Views' storage, synced through Stella Cloud as `<conversationId>/<slug>` (packages/views/src/storage-sync.ts), per account. */
 const sync = new ViewStorageSync(syncedDisk, (message, detail) => console.warn(`[views] ${message}`, detail));
+/** Every open view's live data, from the signed-in account's view index. */
+const liveData = new ViewLiveDataSync((message, detail) => console.warn(`[views] ${message}`, detail));
 let remote: ReturnType<typeof backendViewStorageRemote> | null | undefined;
+let dataBackend: ViewDataBackend | null = null;
 let listening = false;
+/** Views of a paired computer's chat keep their values there, signed in on the phone or not (`@stella/views/owner-route`). */
+const DEVICE_LINK_SCOPE = "device-link";
+const computerStore = (conversationId: string) => computerLink.ownerFor(conversationId);
 
 /** Points views' storage at the signed-in account; on a switch, the running views restart on the new account's values. */
 const connectSync = () => {
-  const account = viewsAccount();
-  if (account === undefined) return;
+  const signedIn = viewsAccount();
+  if (signedIn === undefined) return;
+  const account = signedIn ?? DEVICE_LINK_SCOPE;
   if (remote === undefined) {
+    let client: ReturnType<typeof getBackendClient> | null = null;
     try {
-      remote = backendViewStorageRemote(getBackendClient());
+      client = getBackendClient();
     } catch {
-      // No backend configured (a build without one): views keep their storage on the phone.
-      remote = null;
+      // No backend configured (a build without one): only paired computers' views sync.
     }
+    const routed = routeViewOwners(client, computerStore);
+    remote = backendViewStorageRemote(routed);
+    dataBackend = routed;
   }
+  liveData.connect(dataBackend);
   if (!listening) {
     listening = true;
     // Back in front (often back online too): replay what's queued instead of waiting out a retry.
@@ -255,7 +276,7 @@ const connectSync = () => {
       if (state === "active") sync.retryNow();
     });
   }
-  if (sync.connect(account, account ? remote : null) && entries.size + appEntries.size > 0) {
+  if (sync.connect(account, remote) && entries.size + appEntries.size > 0) {
     for (const entry of entries.values()) entry.dispose();
     entries.clear();
     for (const entry of appEntries.values()) entry.dispose();
@@ -266,10 +287,21 @@ const connectSync = () => {
 };
 onViewsAccount(connectSync);
 
+/** The synced identity of a view in the open conversation, or null. */
+const chatViewId = (file: string, ref: ChatViewRef): string | null => {
+  // A paired computer's chat names its views by its id here; their folder there has its id there.
+  if (isRemoteConversationId(scope)) return syncedViewId(scope, ref.slug || viewSlugFromPath(file));
+  const named = viewIdentityFromPath(file);
+  return named ? syncedViewId(named.conversationId, named.slug) : scope ? syncedViewId(scope, ref.slug || viewSlugFromPath(file)) : null;
+};
+
+/** The data a version runs with: the newer of its own and the account's live data. */
+const refData = (ref: ChatViewRef, live: TimedViewData | null): TimedViewData | null =>
+  newestViewData(ref.data !== undefined ? { data: ref.data, at: ref.createdAt } : null, live);
+
 /** A view's storage: synced when the conversation (or the view's own path) names it, else on the phone alone. */
 function viewStorage(file: string, ref: ChatViewRef): ViewStorage {
-  const named = viewIdentityFromPath(file);
-  const viewId = named ? syncedViewId(named.conversationId, named.slug) : scope ? syncedViewId(scope, ref.slug || viewSlugFromPath(file)) : null;
+  const viewId = chatViewId(file, ref);
   if (!viewId) return phoneStorage(file);
   connectSync();
   return sync.storage(viewId, () => legacyPhoneStorage(file));
@@ -286,6 +318,9 @@ class Entry {
   refs = 0;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private loaded: ChatViewRef | null = null;
+  private live: TimedViewData | null = null;
+  private liveOff: (() => void) | null = null;
+  private data: unknown;
 
   /** A preview's `key` is `viewPreviewKey`, with the storage it overlays. */
   constructor(
@@ -294,23 +329,35 @@ class Entry {
     readonly file: string,
     ref: ChatViewRef,
     theme: ViewTheme,
-    private readonly options: { storage?: ViewStorage; onClosed?: () => void } = {},
+    private readonly options: { storage?: ViewStorage; onClosed?: () => void; viewId?: string | null } = {},
   ) {
     this.storage = options.storage ?? viewStorage(file, ref);
+    // A preview runs on the data it was given; a live view follows the account's live data.
+    const viewId = options.viewId === undefined ? chatViewId(file, ref) : options.viewId;
+    if (viewId) this.live = liveData.current(viewId);
+    this.data = refData(ref, this.live)?.data ?? null;
     this.session = new ViewSession({
       id: file,
       title: ref.title,
       vm: nativeViewVm,
       storage: this.storage,
       capabilities: viewCapabilities,
+      // ViewRenderer windows Lists: it draws the rows around what's on screen and says where that is.
+      features: [...VIEW_HOST_FEATURES],
       theme,
-      data: ref.data ?? null,
+      data: this.data,
       requestFrame,
       now,
       onLog: (log) => {
         if (__DEV__ || log.level === "error") console.log(`[view ${viewFileName(file)}] ${log.level}: ${log.text}`);
       },
     });
+    if (viewId) {
+      this.liveOff = liveData.watch(viewId, (live) => {
+        this.live = live;
+        this.applyData();
+      });
+    }
     if (__DEV__) {
       let seen = { first: null as number | null, swap: null as number | null };
       this.session.subscribe((s) => {
@@ -322,11 +369,19 @@ class Entry {
     this.load(ref);
   }
 
+  /** Swaps the running view's data when the newer of its version's and the live data changed. */
+  private applyData() {
+    if (!this.loaded) return;
+    const next = refData(this.loaded, this.live)?.data ?? null;
+    if (sameViewData(next, this.data)) return;
+    this.data = next;
+    this.session.setData(next);
+  }
+
   load(ref: ChatViewRef) {
     if (this.loaded === ref) return;
-    const prior = this.loaded;
     this.loaded = ref;
-    if (prior && JSON.stringify(prior.data ?? null) !== JSON.stringify(ref.data ?? null)) this.session.setData(ref.data ?? null);
+    this.applyData();
     // A restored version may not fit the state the newer one left: it starts fresh then (its saved data stays).
     void this.session.load(ref.source, viewFileName(ref.filePath), ref.by?.kind === "restore" ? { freshIfStateBreaks: true } : {});
   }
@@ -350,6 +405,8 @@ class Entry {
 
   dispose() {
     if (this.closeTimer) clearTimeout(this.closeTimer);
+    this.liveOff?.();
+    this.liveOff = null;
     this.session.dispose();
   }
 }
@@ -442,7 +499,7 @@ export function useAppViewSession(view: AppViewRef | null, theme: ViewTheme): { 
     if (!entry) {
       connectSync();
       const storage = sync.storage(id, () => legacyPhoneStorage(current.filePath));
-      entry = new Entry(`app:${id}`, current.filePath, current, themeRef.current, { storage, onClosed: () => appEntries.delete(id) });
+      entry = new Entry(`app:${id}`, current.filePath, current, themeRef.current, { storage, viewId: id, onClosed: () => appEntries.delete(id) });
       appEntries.set(id, entry);
     }
     entry.acquire();
@@ -478,3 +535,54 @@ const subscribeAppView = (listener: () => void) => {
 export const openAppView = (view: { id: string; title: string }) => setAppView({ id: view.id, title: view.title });
 export const closeAppView = () => setAppView(null);
 export const useAppView = () => useSyncExternalStore(subscribeAppView, () => appView);
+
+// ------------------------------------------------------------------ built-in views
+
+const builtInEntries = new Map<string, Entry>();
+
+/** A built-in view bundled with the app (e.g. Meet Stella): runs locally, signed-out and offline. */
+export function useBuiltInViewSession(
+  filePath: string,
+  title: string,
+  source: string,
+  theme: ViewTheme,
+): { session: ViewSession | null; snapshot: ViewSnapshot | null } {
+  const [session, setSession] = useState<ViewSession | null>(null);
+  const [snapshot, setSnapshot] = useState<ViewSnapshot | null>(null);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  useEffect(() => {
+    const key = `builtin:${filePath}`;
+    let entry = builtInEntries.get(key);
+    const ref: ChatViewRef = {
+      filePath,
+      slug: viewSlugFromPath(filePath),
+      title,
+      source,
+      createdAt: 1,
+      toolCallId: key,
+    };
+    if (!entry) {
+      entry = new Entry(key, filePath, ref, themeRef.current, {
+        storage: phoneStorage(filePath),
+        onClosed: () => builtInEntries.delete(key),
+      });
+      builtInEntries.set(key, entry);
+    } else {
+      entry.load(ref);
+    }
+    entry.acquire();
+    const held = entry;
+    setSession(held.session);
+    setSnapshot(held.session.current);
+    const off = held.session.subscribe(setSnapshot);
+    return () => {
+      off();
+      held.release();
+    };
+  }, [filePath, title, source]);
+  useEffect(() => {
+    session?.setTheme(theme);
+  }, [session, theme]);
+  return { session, snapshot };
+}

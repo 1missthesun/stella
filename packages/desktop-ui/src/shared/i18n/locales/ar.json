@@ -100,6 +100,11 @@
         "add": "إضافة",
         "dictationError": "الإملاء: {error}",
         "stop": "إيقاف",
+        "send": "إرسال",
+        "dictate": "ابدأ الإملاء",
+        "transcribing": "جارٍ النسخ…",
+        "voiceStart": "ابدأ محادثة صوتية",
+        "voiceStop": "أنهِ المحادثة الصوتية",
         "placeholder": {
           "capturing": "جارٍ التقاط الشاشة…",
           "recording": "اسأل عن التسجيل…",
@@ -330,20 +335,6 @@
       },
       "voiceSession": {
         "label": "تحدّثت مع Stella"
-      },
-      "catchUp": {
-        "pill": "ملخص",
-        "pillLabel": "ملخص لـ {count} رسائل جديدة",
-        "title": "ملخص",
-        "done": "تم",
-        "ongoing": "قيد التنفيذ",
-        "waiting": "بانتظارك",
-        "loading": "جارٍ التلخيص…",
-        "failed": "تعذّرت كتابة هذا الملخص.",
-        "retry": "حاول مجددًا",
-        "empty": "لا جديد يستحق الذكر.",
-        "close": "إغلاق",
-        "notLoaded": "لم تعد هذه الرسالة في المحادثة."
       },
       "attach": {
         "failedTitle": "تعذّر إرفاق ملف",
@@ -703,10 +694,37 @@
     "stoppedReply": "لم تستطع Stella بدء هذا الرد",
     "tryAgainHint": "يرجى المحاولة مرة أخرى.",
     "heldSend": {
-      "title": "رسالتك في الانتظار",
-      "description": "سجّل الدخول إلى Stella، أو اربط اشتراكك في ChatGPT أو Claude. ستُرسل فور قيامك بذلك.",
-      "signIn": "تسجيل الدخول",
-      "connect": "اختر الذكاء الاصطناعي"
+      "title": "سجّل الدخول لتواصل مجانًا",
+      "description": "لا حاجة إلى اشتراك في أي ذكاء اصطناعي. ستُرسل رسالتك فور تسجيل دخولك.",
+      "signIn": "تسجيل الدخول"
+    },
+    "connectPlan": {
+      "outTitle": "لقد استخدمت الاستخدام المجاني",
+      "outBody": "تابع مجانًا مع اشتراك الذكاء الاصطناعي الذي لديك بالفعل.",
+      "outBodyChatGpt": "تابع مجانًا مع اشتراك ChatGPT الذي لديك بالفعل.",
+      "nearTitle": "أوشك استخدامك المجاني على النفاد",
+      "nearBody": "بعد ذلك، تابع مجانًا مع اشتراك الذكاء الاصطناعي الذي لديك بالفعل.",
+      "nearBodyChatGpt": "بعد ذلك، تابع مجانًا مع اشتراك ChatGPT الذي لديك بالفعل.",
+      "chooseTitle": "اربط اشتراك الذكاء الاصطناعي",
+      "chooseBody": "تعمل Stella عليه مجانًا. ستُرسل رسالتك فور الربط.",
+      "chooseBodyNoResend": "تعمل Stella عليه مجانًا.",
+      "connect": "ربط اشتراك الذكاء الاصطناعي",
+      "connectChatGpt": "ربط ChatGPT",
+      "plans": "عرض الخطط",
+      "noPlan": "ليس لديك اشتراك ذكاء اصطناعي؟",
+      "plus": "احصل على Stella Plus · {price}/شهريًا",
+      "otherWays": "استخدام مفتاح API أو نموذج محلي",
+      "waiting": "أكمل تسجيل الدخول في متصفحك.",
+      "claudeCliMissing": "ثبّت Claude Code أولًا، ثم حاول مرة أخرى.",
+      "failed": "تعذّر الربط. هل تريد المحاولة مرة أخرى؟",
+      "sending": "تم الربط. جارٍ إرسال رسالتك…",
+      "connected": "تم الربط. كل شيء جاهز.",
+      "plusSending": "أصبحت على Stella Plus. جارٍ إرسال رسالتك…",
+      "plusReady": "أصبحت على Stella Plus.",
+      "bubble": "لقد استخدمت استخدامك المجاني في Stella. اربط اشتراكك في ChatGPT أو Claude أو Gemini لتتابع مجانًا، أو احصل على Stella Plus.",
+      "pillLead": "لديك Claude أو ChatGPT أو Gemini؟",
+      "pillLeadChatGpt": "لديك ChatGPT؟",
+      "pillAction": "اربط خطتك"
     }
   },
   "cloudBrowser": {
@@ -1115,15 +1133,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "السماح لـ {name}؟",
+      "allowBody": "سيحصل {name} على جميع تسجيلات الدخول المحفوظة لديك.",
       "notNow": "ليس الآن",
       "allow": "السماح",
       "failed": "لم يتم ذلك. حاول مرة أخرى.",
       "matchTitle": "تأكد من أن {name} يعرض هذا الرمز",
       "otherDevice": "جهازك الآخر",
-      "useAnother": "جهاز آخر",
       "matches": "متطابق",
       "getTitle": "احصل على تسجيلات دخولك هنا",
       "getBody": "اسمح به على {names}.",
+      "unlockTitle": "هل تريد استخدام تسجيلات الدخول المحفوظة هنا؟",
+      "unlockBody": "سيحصل هذا الكمبيوتر على جميع تسجيلات الدخول المحفوظة لديك. اسمح به على {names}.",
+      "unlockBodyFor": "تحتاج Stella إلى تسجيل الدخول المحفوظ لـ {service}. سيحصل هذا الكمبيوتر على جميع تسجيلات الدخول المحفوظة لديك. اسمح به على {names}.",
       "cloudUsed": "استخدمت مهمة سحابية {label}"
     }
   },
@@ -1825,6 +1846,20 @@
       "makePrivate": "جعله خاصًا",
       "shareFailed": "تعذّر تغيير الرابط",
       "missing": "لم يعد هذا العرض ضمن تطبيقاتك."
+    },
+    "p2p": {
+      "title": "استخدام Stella على كمبيوترك",
+      "intro": "على كمبيوترك، افتح الإعدادات › الحساب › توصيل جهاز وامسح الرمز المعروض. يتصل مباشرة بكمبيوترك دون حساب.",
+      "cameraDenied": "لا يستطيع Stella استخدام الكاميرا. اسمح بذلك في الإعدادات، أو الصق الرمز بدلاً من ذلك.",
+      "invalidCode": "هذا ليس رمز اقتران من Stella.",
+      "confirmTitle": "هل تريد الاقتران مع {name}؟",
+      "confirmTitleUnknown": "هل تريد الاقتران مع هذا الكمبيوتر؟",
+      "confirmIntro": "اقترن فقط مع الكمبيوتر الخاص بك: سيتمكن هذا الهاتف من استخدام Stella عليه.",
+      "confirmId": "معرّف الكمبيوتر {id}",
+      "confirmPair": "اقتران",
+      "checking": "جارٍ التحقق من الكمبيوتر…",
+      "computers": "أجهزة الكمبيوتر الخاصة بك",
+      "cloudChats": "يحتفظ {name} بمحادثاته في حسابك على Stella. سجّل الدخول هنا بذلك الحساب لرؤيتها."
     }
   },
   "onboarding": {
@@ -1859,7 +1894,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "مرحبًا، أنا Stella. أولًا، اختر كيف أفكر: اشتراك Claude أو ChatGPT الذي لديك، أو مفتاحك الخاص، أو حساب Stella."
+        "signin": "مرحبًا، أنا Stella. يمكنك البدء بالدردشة فورًا."
       },
       "progress": "تقدّم الإعداد",
       "replies": {
@@ -1867,40 +1902,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "يكفي أي خيار من هذه. يمكنك إضافة الباقي لاحقًا.",
+        "body": "مجانية للبدء، دون الحاجة إلى اشتراك.",
         "claudeCliMissing": "ثبّت Claude Code أولاً، ثم حاول مرة أخرى.",
         "connect": "اتصال",
         "error": "تعذّر الاتصال. أتحاول مرة أخرى؟",
-        "hint": "البدء مجاني.",
         "inUse": "قيد الاستخدام",
         "options": {
           "apikey": {
-            "body": "استخدم مفتاحك من Anthropic أو OpenAI أو Google أو غيرها.",
             "title": "مفتاح API"
           },
           "chatgpt": {
             "body": "سجّل الدخول باستخدام ChatGPT لاستخدام خطتك.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "سجّل الدخول بحساب Google لاستخدام Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "استخدم اشتراكك في Claude Pro أو Max.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google أو البريد الإلكتروني. محادثاتك تتبعك إلى هاتفك.",
-            "title": "حساب Stella"
+            "body": "ذكاء اصطناعي مدمج، مجاني للبدء",
+            "title": "Stella"
           }
         },
         "settledDesc": "يمكنك تغييره في أي وقت من الإعدادات.",
         "settledEngine": "استخدام {name}",
-        "settledStella": "تم تسجيل الدخول إلى Stella",
         "signIn": "تسجيل الدخول",
-        "title": "اختر الذكاء الاصطناعي",
+        "title": "Stella جاهزة",
         "use": "استخدام",
         "waiting": "أكمل تسجيل الدخول في متصفحك، ثم عد إلى هنا.",
-        "settledNone": "لم يتم اختيار ذكاء اصطناعي بعد",
-        "settledNoneDesc": "سجّل الدخول أو اربط اشتراكًا في أي وقت لتبدأ المحادثة.",
-        "fineOwnPlan": "يستخدم ChatGPT وClaude Code اشتراكك الخاص لدى OpenAI أو Anthropic. يمكنك تغيير ذلك في أي وقت من الإعدادات."
+        "settledTrial": "Stella جاهزة",
+        "settledTrialDesc": "سجّل الدخول في أي وقت لتواصل مجانًا.",
+        "useApiKey": "استخدم مفتاح API"
       },
       "skipSetup": "Skip setup"
     },
@@ -2173,7 +2209,7 @@
       "active": "نشط",
       "addInCloud": "في السحابة",
       "addOnComputer": "على هذا الكمبيوتر",
-      "cardIntro": "استخدم خطة Claude أو ChatGPT التي تدفع لها بالفعل.",
+      "cardIntro": "استخدم خطة Claude أو ChatGPT أو Gemini التي تدفع لها بالفعل.",
       "chatgptBrowserWaiting": "أكمل تسجيل الدخول إلى ChatGPT في متصفحك.",
       "chatgptCloudSignedIn": "تم تسجيل دخول سحابتك إلى ChatGPT.",
       "chatgptComputerSignedIn": "تم تسجيل دخول هذا الكمبيوتر إلى ChatGPT.",
@@ -2218,7 +2254,9 @@
         "reasonCloudLogin": "تسجيل دخول السحابة",
         "reasonOtherLogin": "أُضيف في Stella",
         "reasonOwnLogin": "تسجيل الدخول الخاص بهذا الكمبيوتر إلى Claude Code",
-        "reasonSelected": "مُختار في Stella"
+        "reasonSelected": "مُختار في Stella",
+        "noteKeychain": "{place}: لا يزال تسجيل الدخول محفوظًا، لكن سلسلة مفاتيح Mac لا تجده.",
+        "rowKeychain": "غير موجود في سلسلة المفاتيح"
       },
       "claudeLogin": {
         "approve": "وافق في صفحة Anthropic التي فُتحت، وسيكتمل تسجيل الدخول تلقائيًا.",
@@ -2286,14 +2324,13 @@
       "whereNone": "لم يتم تسجيل الدخول",
       "stellaModels": "نماذج Stella",
       "stellaModelsHint": "جزء من خطة Stella الخاصة بك",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "تسجيل الدخول باستخدام Google",
-      "antigravitySignedIn": "سجّل هذا الكمبيوتر الدخول إلى Google Antigravity.",
-      "antigravityHint": "Gemini ضمن خطة Google الخاصة بك",
+      "antigravitySignedIn": "سجّل هذا الكمبيوتر الدخول إلى Gemini.",
+      "antigravityHint": "يستخدم خطة Google الخاصة بك",
       "antigravityOpened": "فُتحت صفحة تسجيل الدخول من Google في متصفحك. سجّل الدخول هناك، ثم الصق الرمز الذي يظهر لك.",
       "antigravityCode": "الصق الرمز الذي تعرضه Google",
-      "antigravityPreparing": "جارٍ تجهيز Google Antigravity…",
-      "antigravityRisk": "قد تقيّد Google الحسابات المستخدمة في عمل بلا إشراف."
+      "antigravityPreparing": "جارٍ تجهيز Gemini…"
     },
     "engineModels": {
       "ariaLabel": "نماذج {engine}",
@@ -2652,7 +2689,7 @@
       "general": "عام",
       "shortcuts": "الاختصارات",
       "privacy": "الخصوصية",
-      "ai": "Claude وChatGPT"
+      "ai": "خطط الذكاء الاصطناعي"
     },
     "title": "الإعدادات",
     "voiceAgent": {
@@ -2716,6 +2753,11 @@
       "removedHere": "أُزيل من أجهزتك",
       "declined": "غير مسموح",
       "askAgain": "اطلب مجددًا",
+      "onOtherDevices": "تسجيلات الدخول المحفوظة لديك موجودة على {names}",
+      "useHereHint": "استخدامها هنا يمنح هذا الكمبيوتر جميعها.",
+      "useHere": "استخدمها هنا",
+      "notSyncingWith": "لا تتم المزامنة مع {names}",
+      "syncHere": "المزامنة هنا",
       "asked": "أُرسل الطلب في {time}. اسمح به على {names}.",
       "askFailed": "تعذّر إرسال الطلب. تواصل Stella المحاولة.",
       "askedNow": "أُرسل الطلب",
@@ -2813,6 +2855,8 @@
         "developerCheckout": "يعمل Stella هنا من نسخة مطوّر: التحديثات لا تغيّرها، ولا تتم مشاركة أي شيء مع أجهزة الكمبيوتر الأخرى."
       },
       "updating": "جارٍ التحديث…",
+      "gettingUpdateReady": "جارٍ تجهيز التحديث…",
+      "downloadingUpdate": "جارٍ تنزيل التحديث…",
       "afterRecording": "بعد انتهاء التسجيل",
       "afterReply": "بعد أن تُنهي Stella ردها",
       "devices": {
@@ -3697,7 +3741,10 @@
     "signIn": "تسجيل الدخول",
     "signedInContinuing": "تم تسجيل الدخول إلى Claude. يجيب Stella الآن.",
     "signedInAsResend": "تم تسجيل الدخول إلى Claude باسم {email}. أرسل رسالتك مرة أخرى للمتابعة.",
-    "signedInResend": "تم تسجيل الدخول إلى Claude. أرسل رسالتك مرة أخرى للمتابعة."
+    "signedInResend": "تم تسجيل الدخول إلى Claude. أرسل رسالتك مرة أخرى للمتابعة.",
+    "keychainTitle": "لا يستطيع Claude العثور على تسجيل دخولك على جهاز Mac هذا",
+    "keychainDescription": "لا يزال تسجيل دخولك إلى Claude محفوظًا في سلسلة مفاتيح تسجيل الدخول على جهاز Mac هذا، لكن عمليات البحث في سلسلة المفاتيح لا تجده، وغالبًا لأن سلسلة مفاتيح تسجيل الدخول أُزيلت من قائمة البحث. لم يُسجَّل خروجك من أي شيء.",
+    "keychainHeldDescription": "لا يزال تسجيل دخولك إلى Claude محفوظًا في سلسلة مفاتيح تسجيل الدخول على جهاز Mac هذا، لكن عمليات البحث في سلسلة المفاتيح لا تجده. لم يُسجَّل خروجك من أي شيء. رسالتك محفوظة وستُرسل بمجرد العثور عليه مجددًا."
   },
   "email": {
     "title": "البريد",
@@ -4223,13 +4270,16 @@
     "forgetBody": "سيتوقف هذا الجهاز عن الاتصال به. تبقى المحادثات على ذلك الكمبيوتر.",
     "computerChat": "Stella على {name}",
     "pair": {
-      "intro": "امسح هذا باستخدام Stella على هاتفك، أو الصق الرمز في Stella على كمبيوتر آخر. يتصل مباشرة بهذا الكمبيوتر دون حساب، ويعمل مرة واحدة.",
-      "copy": "نسخ الرمز"
+      "intro": "امسح هذا باستخدام Stella على هاتفك. على كمبيوتر آخر، أدخل الرمز أدناه في Stella ضمن «استخدام Stella على كمبيوتر آخر».",
+      "copy": "نسخ الرمز",
+      "shortLabel": "رمز اقتران قصير",
+      "useOffline": "استخدام رمز دون إنترنت",
+      "noShort": "تحتاج الرموز القصيرة إلى الإنترنت. الصق هذا الرمز على الكمبيوتر الآخر بدلاً من ذلك."
     },
     "enter": {
       "title": "استخدام Stella على كمبيوتر آخر",
-      "intro": "على ذلك الكمبيوتر، افتح الإعدادات › الحساب › توصيل جهاز، ثم الصق الرمز هنا.",
-      "label": "رمز الإقران",
+      "intro": "أو أدخل الرمز من الإعدادات › الحساب › توصيل جهاز على ذلك الكمبيوتر.",
+      "label": "الرمز",
       "connect": "اتصال",
       "connecting": "جارٍ الاتصال…"
     },
@@ -4248,7 +4298,29 @@
       "held": "{name} في وضع السكون أو غير متصل. ستُرسل رسالتك عند عودته.",
       "connecting": "جارٍ الاتصال بـ {name}…",
       "unpaired": "ألغى {name} إقران هذا الجهاز.",
-      "back": "العودة إلى هذا الكمبيوتر"
+      "back": "العودة إلى هذا الكمبيوتر",
+      "memoryTitle": "ذاكرة {name}",
+      "memoryEmpty": "لم يُحفظ شيء بعد."
+    },
+    "local": {
+      "label": "البحث عن الأجهزة على هذه الشبكة",
+      "description": "يمكن للهواتف وأجهزة الكمبيوتر على الشبكة نفسها الاقتران دون رمز. قد يطلب جهازك السماح بالوصول إلى الشبكة المحلية."
+    },
+    "nearby": {
+      "title": "أجهزة الكمبيوتر القريبة",
+      "looking": "جارٍ البحث عن أجهزة كمبيوتر على هذه الشبكة…",
+      "waiting": "اسمح بذلك على {name} للمتابعة.",
+      "connectTo": "الاتصال بـ {name}",
+      "digitsTitle": "الاتصال بـ {name}",
+      "digitsIntro": "أدخل الأرقام الستة التي يعرضها {name} الآن.",
+      "digitsLabel": "رمز من ستة أرقام",
+      "denied": "لم يسمح {name} بذلك.",
+      "ended": "أنهى {name} الطلب. حاول مجددًا.",
+      "requestTitle": "يريد {name} استخدام Stella على هذا الكمبيوتر",
+      "requestIntro": "أدخل هذا الرمز على {name} للسماح له بالاتصال. إن لم تطلب ذلك، فلا تسمح به.",
+      "deny": "عدم السماح",
+      "allow": "السماح",
+      "allowIntro": "اسمح بذلك فقط إذا كنت توصل {name} الآن."
     }
   }
 }

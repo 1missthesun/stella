@@ -489,8 +489,17 @@ export const dispatchCloudAgentTurn = async (args: {
     const body = (await response.json().catch(() => ({}))) as {
       error?: unknown;
       message?: unknown;
+      reason?: unknown;
     };
     await release();
+    // The thread's previous turn is still ending (a Stop or a superseded run cancelling in its container): this one
+    // starts once it has, so it is retried rather than refused (as a Claude Code orchestrator turn is).
+    if (
+      response.status === 409 &&
+      (body.reason === "previous_turn_recovering" || body.reason === "cancellation_join_pending")
+    ) {
+      throw new Error("The agent's previous turn is still finishing.");
+    }
     const detail =
       typeof body.error === "string"
         ? body.error

@@ -88,7 +88,7 @@ const windowStart = now - days * DAY_MS;
 
 const installCounts = async () => {
   const { rows, error } = await sqlOrEmpty(
-    `SELECT index1 AS install, blob1 AS type, blob2 AS detail, blob3 AS platform, blob7 AS engine, double1 AS at, _sample_interval AS weight
+    `SELECT index1 AS install, blob1 AS type, blob2 AS detail, blob3 AS platform, blob4 AS release, blob7 AS engine, double1 AS at, _sample_interval AS weight
      FROM ${COUNTS}
      WHERE timestamp > NOW() - INTERVAL '${Math.max(days * 2, 14) + 1}' DAY
      LIMIT 100000 FORMAT JSON`,
@@ -97,9 +97,40 @@ const installCounts = async () => {
   const byInstall = new Map();
   for (const row of rows) {
     const entry = byInstall.get(row.install) ?? { events: [] };
-    entry.events.push({ type: row.type, detail: row.detail, platform: row.platform, engine: row.engine, at: Number(row.at) });
+    entry.events.push({ type: row.type, detail: row.detail, platform: row.platform, release: row.release, engine: row.engine, at: Number(row.at) });
     byInstall.set(row.install, entry);
   }
+  // Our own test installs that reached production before desktops sent them to
+  // the dev dataset (anonymous-counts.ts countsEnvironment), so they don't
+  // count as installs: an unpublished launcher build (release `.l0`, `.l1`,
+  // `.l999999`), or a release with no published Stella (`+s<commit>`) whose
+  // first run is one of 3+ on the same platform and release within 20 minutes
+  // (agents' first-install runs; launcher CI before 87a83e861). On 2026-11-27
+  // they were 30 of 81 "new installs", and none replied.
+  const newRuns = [...byInstall].flatMap(([install, { events }]) =>
+    events
+      .filter((event) => event.type === "first_run" && event.detail === "new")
+      .slice(0, 1)
+      .map((event) => ({ install, ...event })),
+  );
+  const testInstalls = new Set(
+    newRuns
+      .filter((run) => {
+        const launcher = Number(/[+.]l(\d+)$/.exec(run.release ?? "")?.[1] ?? NaN);
+        if (launcher < 10 || launcher >= 900000) return true;
+        if (/\+s[0-9a-f]{12}/.test(run.release ?? "")) return false;
+        const peers = newRuns.filter(
+          (other) =>
+            other.platform === run.platform &&
+            other.release === run.release &&
+            Math.abs(other.at - run.at) <= 20 * 60_000,
+        );
+        return peers.length >= 3;
+      })
+      .map((run) => run.install),
+  );
+  const testInstallsInWindow = newRuns.filter((run) => testInstalls.has(run.install) && run.at >= windowStart).length;
+  for (const install of testInstalls) byInstall.delete(install);
   const firstOf = (events, type) =>
     events.filter((event) => event.type === type).sort((a, b) => a.at - b.at)[0] ?? null;
 
@@ -110,6 +141,7 @@ const installCounts = async () => {
   const foundVia = [];
   const activeInWindow = new Set();
   const cohort = { size: 0, returned: 0 };
+  const replyCohort = { size: 0, replied: 0 };
   const SETUP_ORDER = ["signin", "extras", "chat"];
   const lastSetupStep = [];
   const day1Messages = [];
@@ -127,6 +159,10 @@ const installCounts = async () => {
     const answer = firstOf(events, "found_via");
     if (answer && answer.at >= windowStart) foundVia.push(answer.detail);
     if (events.some((event) => event.type === "active_day" && event.at >= windowStart)) activeInWindow.add(install);
+    if (firstRun?.detail === "new" && firstRun.at >= windowStart && firstRun.at <= now - DAY_MS) {
+      replyCohort.size += 1;
+      if (events.some((event) => event.type === "first_reply" && event.at <= firstRun.at + DAY_MS)) replyCohort.replied += 1;
+    }
     if (firstRun?.detail === "new" && firstRun.at >= windowStart) {
       const reached = events
         .filter((event) => event.type === "setup_step")
@@ -154,13 +190,22 @@ const installCounts = async () => {
     }
   }
   return {
-    installs: { new: newInstalls.length, byPlatform: tally(newInstalls), existingStartedCounting: startedCounting.length },
+    installs: {
+      new: newInstalls.length,
+      byPlatform: tally(newInstalls),
+      existingStartedCounting: startedCounting.length,
+      testInstallsLeftOut: testInstallsInWindow,
+    },
     activeInstalls: activeInWindow.size,
     engineChosen: tally(engineChosen),
     firstReplies: { total: firstReplies.length, byEngine: tally(firstReplies) },
     activation: newInstalls.length
       ? `${firstReplies.length} first replies / ${newInstalls.length} new installs`
       : "no new installs",
+    // Per install: new installs at least a day old that got a first reply within 24 h.
+    firstReplyWithin24h: replyCohort.size
+      ? `${replyCohort.replied}/${replyCohort.size} (${Math.round((100 * replyCohort.replied) / replyCohort.size)}%)`
+      : "no new installs a day old yet",
     sevenDayReturn: cohort.size
       ? { cohort: cohort.size, returned: cohort.returned, rate: `${Math.round((100 * cohort.returned) / cohort.size)}%` }
       : { cohort: 0, note: "no installs 8-14 days ago yet" },

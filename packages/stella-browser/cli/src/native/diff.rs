@@ -142,7 +142,3 @@ pub fn diff_text(a: &str, b: &str) -> Value {
         "changed": result.changed,
     })
 }
-
-pub fn diff_unified(a: &str, b: &str) -> String {
-    diff_snapshots(a, b).diff
-}

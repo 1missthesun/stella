@@ -165,6 +165,10 @@ function defineViewport(g: Record<string, any>, env: MediaEnvironment) {
 }
 
 const FRAME_MS = 1000 / 60;
+// Captured before ui-scope patches globalThis.setTimeout so rAF/rIC (already scoped by
+// scopeCallbackScheduler) don't run a redundant second callerGeneration() stack walk per frame.
+const nativeSetTimeout = globalThis.setTimeout;
+const nativeClearTimeout = globalThis.clearTimeout;
 
 function installAnimationFrames(g: Record<string, any>) {
   let nextHandle = 1;
@@ -184,7 +188,7 @@ function installAnimationFrames(g: Record<string, any>) {
     frameCallbacks.set(handle, cb);
     if (!frameTimer) {
       const now = performance.now();
-      frameTimer = setTimeout(runFrame, Math.max(0, FRAME_MS - (now % FRAME_MS)));
+      frameTimer = nativeSetTimeout(runFrame, Math.max(0, FRAME_MS - (now % FRAME_MS)));
     }
     return handle;
   };
@@ -194,7 +198,7 @@ function installAnimationFrames(g: Record<string, any>) {
   g.requestIdleCallback = (cb: (deadline: { didTimeout: boolean; timeRemaining(): number }) => void, opts?: { timeout?: number }) => {
     const handle = nextHandle++;
     const start = performance.now();
-    idle.set(handle, setTimeout(() => {
+    idle.set(handle, nativeSetTimeout(() => {
       idle.delete(handle);
       cb({ didTimeout: false, timeRemaining: () => Math.max(0, 50 - (performance.now() - start)) });
     }, Math.min(opts?.timeout ?? 1, 50)));
@@ -202,7 +206,7 @@ function installAnimationFrames(g: Record<string, any>) {
   };
   g.cancelIdleCallback = (handle: number) => {
     const timer = idle.get(handle);
-    if (timer) clearTimeout(timer);
+    if (timer) nativeClearTimeout(timer);
     idle.delete(handle);
   };
 }

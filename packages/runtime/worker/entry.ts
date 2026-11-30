@@ -141,6 +141,7 @@ const main = async () => {
         ? { idleShutdownMs: cliArgs.idleShutdownMs }
         : {}),
       interruptWork: () => runtimeServer.interruptWork(),
+      resumeWork: () => runtimeServer.resumeWork(),
       shouldKeepAlive: () => runtimeServer.holdsWorkerAlive(),
       onShutdown: async (reason) => {
         const startedAt = Date.now();

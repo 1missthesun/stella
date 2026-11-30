@@ -11,11 +11,17 @@ on:
       - "packages/desktop/electron/services/app-source/dir-links.ts"
       - "packages/desktop/electron/services/app-source/update-gate.ts"
       - "packages/desktop/electron/services/app-source/update-merge.ts"
-      - "packages/desktop/electron/services/app-source/draft-deps.ts"
+      - "packages/node-shared/app-source/dir-links.ts"
+      - "packages/node-shared/app-source/draft-deps.ts"
+      - "packages/node-shared/app-source/git.ts"
   workflow_dispatch:
     inputs:
       publish:
         description: "Upload the launchers to R2 launcher/stable/"
+        type: boolean
+        default: false
+      recovery_check:
+        description: "Also run the Windows recovery check (installs stuck on a version that can't start)"
         type: boolean
         default: false
 
@@ -186,9 +192,81 @@ jobs:
         run: |
           & "$env:GITHUB_WORKSPACE\.github\scripts\update-links-check.ps1" -Root "$env:RUNNER_TEMP\stella-root" -Out "$env:RUNNER_TEMP\capture\update-links"
 
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        with:
+          name: launcher-windows
+          path: launcher/windows/build/Stella.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: launcher-windows-evidence
+          path: |
+            ${{ runner.temp }}\capture
+            ${{ runner.temp }}\stella-root\logs
+          if-no-files-found: ignore
+
+  windows-recovery:
+    needs: windows-build
+    if: github.event_name == 'workflow_dispatch' && inputs.recovery_check
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scenario: stuck, old: "146" }
+          - { scenario: stuck, old: "139" }
+          - { scenario: undo, old: "146" }
+          - { scenario: reset, old: "" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: launcher/windows/build/Stella.exe
+          key: launcher-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Recovery check (${{ matrix.scenario }} ${{ matrix.old }})
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\launcher-recovery-check.ps1" -Scenario "${{ matrix.scenario }}" `
+            -Old "${{ matrix.old }}" -NewExe "$env:GITHUB_WORKSPACE\launcher\windows\build\Stella.exe" `
+            -NewVersion "${{ github.run_number }}" -Out "$env:RUNNER_TEMP\recovery-evidence"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: launcher-windows-recovery-${{ matrix.scenario }}-${{ matrix.old || 'new' }}
+          path: ${{ runner.temp }}\recovery-evidence
+          if-no-files-found: ignore
+
+  # Each Authenticode signature is metered (DigiCert KeyLocker counts every one), so Stella.exe
+  # is signed only after every platform has built and passed its self-test: a run that would not
+  # publish never spends one.
+  windows-sign:
+    needs: [macos, windows-self-test, linux]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: launcher/windows/build/Stella.exe
+          key: launcher-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
       # DigiCert's certsync can return more than one certificate.
       - name: Reconstruct DigiCert client authentication certificate
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
           SM_CLIENT_CERT_FILE_B64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
         shell: pwsh
@@ -199,7 +277,6 @@ jobs:
           "SM_CLIENT_CERT_FILE=$certificatePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install DigiCert Software Trust Manager tools
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: digicert/code-signing-software-trust-action@fae23a455ba4bde62b64fd7cb2f81ade788f5a95
         env:
           SM_HOST: ${{ vars.SM_HOST }}
@@ -208,7 +285,6 @@ jobs:
           SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
 
       - name: Sign Stella.exe
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
           SM_HOST: ${{ vars.SM_HOST }}
           SM_API_KEY: ${{ secrets.SM_API_KEY }}
@@ -244,21 +320,10 @@ jobs:
           Write-Output "Signed by $($signature.SignerCertificate.Subject)"
 
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
         with:
           name: launcher-windows
           path: launcher/windows/build/Stella.exe
           if-no-files-found: error
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        continue-on-error: true
-        with:
-          name: launcher-windows-evidence
-          path: |
-            ${{ runner.temp }}\capture
-            ${{ runner.temp }}\stella-root\logs
-          if-no-files-found: ignore
 
   linux:
     strategy:
@@ -279,8 +344,8 @@ jobs:
       - name: Install build and Electron runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libsecret-1-dev \
-            xvfb xauth unzip libnss3 libgbm1 libasound2t64 libxss1 libxshmfence1 libsecret-1-0
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libssl-dev libsecret-1-dev \
+            xvfb xauth unzip libnss3 libgbm1 libasound2t64 libxss1 libxshmfence1 libsecret-1-0 libxkbcommon-x11-0
 
       - name: Build stella-launcher
         env:
@@ -317,7 +382,7 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    needs: [macos, windows-self-test, linux]
+    needs: [macos, windows-sign, linux]
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -365,6 +430,24 @@ jobs:
           openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/update-public.pem" \
             -in "$RUNNER_TEMP/update-message" -sigfile "$RUNNER_TEMP/update.sig"
           base64 -w0 "$RUNNER_TEMP/update.sig" > SHA256SUMS.sig
+
+      # The launchers fetch Bun (and their other GitHub runtimes) from this mirror
+      # first, so every pin they ship is mirrored before they go out. A failure
+      # here only costs speed: the launchers fall back to GitHub.
+      - uses: actions/checkout@v4
+        if: env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != '' && env.R2_ENDPOINT != ''
+        with:
+          path: source
+
+      - uses: actions/setup-node@v4
+        if: env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != '' && env.R2_ENDPOINT != ''
+        with:
+          node-version: 22
+
+      - name: Mirror the launchers' runtimes to R2 runtimes/github/
+        if: env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != '' && env.R2_ENDPOINT != ''
+        continue-on-error: true
+        run: node source/scripts/mirror-runtimes.mjs --launcher-only
 
       - name: Upload to R2 launcher/stable/
         if: env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != '' && env.R2_ENDPOINT != ''

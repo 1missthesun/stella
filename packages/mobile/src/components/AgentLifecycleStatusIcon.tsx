@@ -1,12 +1,12 @@
 import type { TaskLifecycleStatus } from "@stella/contracts/agent-runtime";
-import { Icon, type IconName } from "./Icon";
+import { BoardStatusGlyph, type BoardGlyphKind } from "./BoardStatusGlyph";
 
-export const AGENT_LIFECYCLE_STATUS_ICONS = {
-  running: "circle-dot",
-  completed: "check-circle",
-  error: "alert-circle",
-  canceled: "circle",
-} as const satisfies Record<TaskLifecycleStatus, IconName>;
+const LIFECYCLE_GLYPH: Record<TaskLifecycleStatus, BoardGlyphKind> = {
+  running: "working",
+  completed: "done",
+  error: "error",
+  canceled: "skipped",
+};
 
 export function AgentLifecycleStatusIcon({
   status,
@@ -18,10 +18,11 @@ export function AgentLifecycleStatusIcon({
   color: string;
 }) {
   return (
-    <Icon
-      name={AGENT_LIFECYCLE_STATUS_ICONS[status]}
+    <BoardStatusGlyph
+      kind={LIFECYCLE_GLYPH[status]}
       size={size}
       color={color}
+      opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : 1}
     />
   );
 }

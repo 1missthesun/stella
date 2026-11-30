@@ -1,4 +1,4 @@
-import { doneResultJson } from "@stella/contracts/agent-messaging";
+import { doneResultJson, finishedAgainResultJson } from "@stella/contracts/agent-messaging";
 import type { IntegrationConnection } from "@stella/contracts/backend/integrations";
 import { Effect } from "effect";
 import { AGENT_STOP_WIRE_REASON, AGENT_STOPPED_REASON } from "@stella/contracts/agent-status";
@@ -16,9 +16,9 @@ import type { CloudTurnContext } from "@stella/contracts/turn-plane/turn-start";
 import {
   claimFreePiBrain,
   decidePiBrainClaim,
-  failOverPiBrain,
   homePiBrain,
   piBrainHomeIsBack,
+  piBrainReturnsTo,
   samePiBrainHost,
   movePiBrain,
   piBrainHandoffPrompt,
@@ -431,7 +431,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
                     RULES_MEMORY_RELATIVE_PATH,
                   ),
               }),
-          moveBrain: slack ? undefined : async (authority, host, brief) => {
+          moveBrain: slack ? undefined : async (authority, host, brief, model) => {
             const handoff: BrainHandoff = {
               turnId: this.current?.turnId ?? "",
               ownerId: authority.ownerId,
@@ -439,7 +439,9 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
               deviceId: host.deviceId,
               clientMsgId: `handoff-${crypto.randomUUID()}`,
               prompt: piBrainHandoffPrompt("the cloud", brief),
+              ...(model ? { model } : {}),
             };
+            await this.piOwnerCaller(authority).ownerInternal("devices.setBrainHome", { deviceId: host.deviceId });
             if (this.current) {
               await this.putTurnState({ [BRAIN_HANDOFF_KEY]: handoff });
               await this.setPiBrain(host);
@@ -807,9 +809,11 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         status: outcome,
         ...(outcome === "completed" && event.ended.waitingFor
           ? { resultJson: waitingResultJson((text ?? "").slice(0, 30_000), event.ended.waitingFor, undefined, event.ended.wakers) }
-          : outcome === "completed" && text
-            ? { resultJson: doneResultJson(text.slice(0, 30_000)) }
-            : {}),
+          : outcome === "completed" && event.ended.finished
+            ? { resultJson: finishedAgainResultJson() }
+            : outcome === "completed" && text
+              ? { resultJson: doneResultJson(text.slice(0, 30_000)) }
+              : {}),
         ...(outcome === "failed"
           ? { errorMessage: (text || "The agent failed.").slice(0, 2_000) }
           : {}),
@@ -1376,6 +1380,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         deviceId: handoff.deviceId,
         clientMsgId: handoff.clientMsgId,
         prompt: handoff.prompt,
+        ...(handoff.model ? { model: handoff.model } : {}),
         handoff: true,
       });
       log("info", "pi_brain_handoff_placed", {
@@ -1485,26 +1490,13 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     }
     const from =
       prior?.host === "device"
-        ? await this.ownerGate(ownerId)
-            .devices()
-            .then((listed) => listed.devices.find((entry) => entry.deviceId === prior.deviceId))
-            .catch(() => undefined)
+        ? await this.piBrainHolderState(ownerId, prior.deviceId)
         : undefined;
-    const record = failOverPiBrain(
-      prior,
-      claimant,
-      Date.now(),
-      prior?.host === "device"
-        ? {
-            deviceId: prior.deviceId,
-            ...(from?.online && from.presenceSessionId ? { presenceSessionId: from.presenceSessionId } : {}),
-          }
-        : undefined,
-    );
+    const record = takeOverPiBrain(prior, claimant, Date.now(), from?.connectionId);
     await this.storePiBrain(record);
     this.notePiBrainLease("taken_over", record, {
       reason: "failover",
-      ...(from ? { holderOnline: from.online } : {}),
+      ...(from ? { holderOnline: from.gone !== true } : {}),
     });
     if (prior) await this.settleTakenOverTurn(prior);
     return record;
@@ -1518,9 +1510,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     let record =
       (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
     const home = await this.piBrainHome(ownerId);
-    if (home && !(record && samePiBrainHost(record, home)) && piBrainHomeIsBack(record, home)) {
-      record = homePiBrain(record, home, Date.now());
-    }
+    if (home) record = homePiBrain(record, home, Date.now());
     if (record?.host !== "device") return false;
     const holder = await this.piBrainHolderState(ownerId, record.deviceId);
     if (holder.gone === true || holder.refusal !== undefined) {
@@ -1556,7 +1546,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   protected async piBrainHolderState(
     ownerId: string,
     deviceId: string,
-  ): Promise<{ refusal?: string; seenAt?: number; gone?: true }> {
+  ): Promise<{ refusal?: string; seenAt?: number; gone?: true; connectionId?: string }> {
     const listed = await this.ownerGate(ownerId)
       .devices()
       .catch(() => undefined);
@@ -1571,6 +1561,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     return {
       ...(refusal ? { refusal } : {}),
       ...(ready ? { seenAt } : {}),
+      ...(ready && !refusal && device.presenceConnectionId ? { connectionId: device.presenceConnectionId } : {}),
     };
   }
 
@@ -1582,6 +1573,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       refusal?: string;
       seenAt?: number;
       gone?: true;
+      connectionId?: string;
     };
     turnId?: string;
     claimFree?: boolean;
@@ -1644,7 +1636,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     }
     if (decision.kind === "takeover" && record) {
       const prior = record;
-      record = takeOverPiBrain(prior, args.claimant, now);
+      record = takeOverPiBrain(prior, args.claimant, now, holder?.connectionId);
       await this.storePiBrain(record);
       this.notePiBrainLease("taken_over", record, {
         reason: decision.reason,
@@ -1696,16 +1688,19 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   protected async piBrainHome(
     ownerId: string,
   ): Promise<PiBrainHome | undefined> {
-    const listed = await this.ownerGate(ownerId)
-      .devices()
-      .catch(() => undefined);
-    const home = listed?.devices.find((entry) => entry.brainHome);
-    if (!home?.online || home.availability?.ready !== true) return undefined;
+    const [listed, record] = await Promise.all([
+      this.ownerGate(ownerId)
+        .devices()
+        .catch(() => undefined),
+      this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY),
+    ]);
+    const home = listed ? piBrainReturnsTo(record, listed.devices) : undefined;
+    if (!home) return undefined;
     return {
       host: "device",
       deviceId: home.deviceId,
       ...(home.label?.trim() ? { label: home.label.trim() } : {}),
-      ...(home.presenceSessionId ? { presenceSessionId: home.presenceSessionId } : {}),
+      ...(home.presenceConnectionId ? { presenceConnectionId: home.presenceConnectionId } : {}),
     };
   }
 
@@ -1822,6 +1817,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     context?: CloudTurnContext;
     locale?: string;
     handoff?: true;
+    model?: string;
   }): Promise<string> {
     const conversationId = this.conversationId();
     const placed = await this.ownerGate(args.ownerId).submit({
@@ -1850,6 +1846,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
             : {}),
           ...(args.context ? { context: args.context } : {}),
           ...(args.handoff ? { handoff: true as const } : {}),
+          ...(args.handoff && args.model ? { model: args.model } : {}),
         },
       },
       ...(args.ownerGeneration

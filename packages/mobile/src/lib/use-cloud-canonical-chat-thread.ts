@@ -1,3 +1,4 @@
+import type { ChatThreadId } from "./offline-chat-storage";
 import { steadyNow } from "@stella/contracts/server-clock";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import {
@@ -49,14 +50,14 @@ import {
   type ConversationStore,
 } from "./cloud-conversation-store";
 import {
-  acknowledgedCloudDispatchIds,
   activeCloudTurnId,
   canonicalCloudDispatchIdForTurn,
-  createRecordedCloudDispatchIds,
+  createRecordedCloudSends,
   mergeCanonicalCloudMessages,
   projectCloudConversationMessages,
   latestJournalDestinationSwitch,
   rebindCanonicalCloudMessages,
+  recordedCloudSendIds,
 } from "./cloud-journal-projection";
 import { journalIndex } from "./journal-index";
 import type { JournalRecord } from "@stella/contracts/conversation-protocol";
@@ -426,6 +427,9 @@ export const useCloudCanonicalChatThread = (
     options?.executionTarget ?? AUTOMATIC_EXECUTION_TARGET;
   const execution = options?.execution;
   const threadId = options?.threadId ?? (remote ? "p2p" : "cloud");
+  // The chat's last-known journal is kept on the phone: the account's chat, or the last-open
+  // computer's chat in its own place (shown while that computer is away).
+  const cacheThread: ChatThreadId = remote ? "p2p" : "cloud";
   const [dispatchBindings, setDispatchBindings] = useState<
     ReadonlyMap<string, string | null>
   >(() => new Map());
@@ -507,21 +511,23 @@ export const useCloudCanonicalChatThread = (
   ]);
 
   useLayoutEffect(() => {
-    if (remote) return;
     store.hydrate(() =>
-      readMobileCloudJournalCache({
-        accountScope: authority.accountScope,
-        ownerGeneration: authority.ownerGeneration,
-        conversationId: authority.conversationId,
-        socketOrigin: authority.socketOrigin,
-      }),
+      readMobileCloudJournalCache(
+        {
+          accountScope: authority.accountScope,
+          ownerGeneration: authority.ownerGeneration,
+          conversationId: authority.conversationId,
+          socketOrigin: authority.socketOrigin,
+        },
+        cacheThread,
+      ),
     );
   }, [
     authority.accountScope,
     authority.conversationId,
     authority.ownerGeneration,
     authority.socketOrigin,
-    remote,
+    cacheThread,
     store,
   ]);
 
@@ -747,11 +753,11 @@ export const useCloudCanonicalChatThread = (
     messages: ChatMessage[];
   } | null>(null);
   useEffect(() => {
-    if (threadId !== "cloud") return;
+    if (threadId === "carplay") return;
     const snapshot = store.getSnapshot();
     if (snapshot.epoch !== null || snapshot.records.length > 0) return;
     let active = true;
-    void readMobileCloudConversationCache(cacheAuthority).then(
+    void readMobileCloudConversationCache(cacheAuthority, cacheThread).then(
       (messages) => {
         if (!active || !messages) return;
         setCachedProjection({ store, messages });
@@ -761,7 +767,7 @@ export const useCloudCanonicalChatThread = (
     return () => {
       active = false;
     };
-  }, [cacheAuthority, store, threadId]);
+  }, [cacheAuthority, cacheThread, store, threadId]);
   const cacheVisible =
     cachedProjection !== null &&
     cachedProjection.store === store &&
@@ -820,10 +826,10 @@ export const useCloudCanonicalChatThread = (
   });
   const displayedProjection = display.messages;
 
-  const [recordDispatchIds] = useState(createRecordedCloudDispatchIds);
-  const recordedDispatchIds = useMemo(
-    () => recordDispatchIds(acknowledgedCloudDispatchIds(journalWindow, dispatchBindings)),
-    [dispatchBindings, journalWindow, recordDispatchIds],
+  const [recordSends] = useState(createRecordedCloudSends);
+  const recordedSendIds = useMemo(
+    () => recordSends(recordedCloudSendIds(journalWindow, dispatchBindings)),
+    [dispatchBindings, journalWindow, recordSends],
   );
   const canonical = useMemo(
     () => rebindCanonicalCloudMessages(displayedProjection, dispatchBindings),
@@ -846,13 +852,13 @@ export const useCloudCanonicalChatThread = (
         canonical,
         local: localMessages,
         dispatchBindings,
-        recordedDispatchIds,
+        recordedSendIds,
       }),
     [
       canonical,
       dispatchBindings,
       localMessages,
-      recordedDispatchIds,
+      recordedSendIds,
     ],
   );
   const messages = useStableChatMessages(
@@ -884,7 +890,7 @@ export const useCloudCanonicalChatThread = (
   }, [cacheWriteTask]);
   const records = state.records;
   useEffect(() => {
-    if (remote || !authorityReady || state.epoch === null) return;
+    if (!authorityReady || state.epoch === null) return;
     const generation = ++cacheWriteGenerationRef.current;
     const metadata = {
       version: 1 as const,
@@ -901,6 +907,7 @@ export const useCloudCanonicalChatThread = (
         .catch(() => undefined)
         .then(() =>
           rebuildMobileCloudConversationCache({
+            thread: cacheThread,
             metadata,
             messages: projected,
             records,
@@ -914,10 +921,10 @@ export const useCloudCanonicalChatThread = (
     authority.ownerGeneration,
     authority.socketOrigin,
     authorityReady,
+    cacheThread,
     cacheWriteTask,
     projected,
     records,
-    remote,
     state.epoch,
     state.floorSeq,
     state.headSeq,

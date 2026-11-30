@@ -84,6 +84,11 @@
         "add": "Add",
         "dictationError": "Dictation: {error}",
         "stop": "Stop",
+        "send": "Send",
+        "dictate": "Start dictation",
+        "transcribing": "Transcribing…",
+        "voiceStart": "Start voice conversation",
+        "voiceStop": "End voice conversation",
         "placeholder": {
           "capturing": "Capturing screen…",
           "recording": "Ask about the recording…",
@@ -306,20 +311,6 @@
       },
       "voiceSession": {
         "label": "Talked with Stella"
-      },
-      "catchUp": {
-        "pill": "Summary",
-        "pillLabel": "Summary of {count} new messages",
-        "title": "Summary",
-        "done": "Done",
-        "ongoing": "In progress",
-        "waiting": "Waiting on you",
-        "loading": "Summarizing…",
-        "failed": "Couldn't write this summary.",
-        "retry": "Try again",
-        "empty": "Nothing new worth noting.",
-        "close": "Close",
-        "notLoaded": "That message is no longer in the chat."
       },
       "attach": {
         "failedTitle": "Couldn't attach a file",
@@ -679,10 +670,37 @@
     "stoppedReply": "Stella couldn't start this reply",
     "tryAgainHint": "Please try again.",
     "heldSend": {
-      "title": "Your message is waiting",
-      "description": "Sign in to Stella, or connect your ChatGPT or Claude plan. It sends as soon as you do.",
-      "signIn": "Sign in",
-      "connect": "Choose your AI"
+      "title": "Sign in to keep going for free",
+      "description": "No AI subscription needed. Your message sends as soon as you're in.",
+      "signIn": "Sign in"
+    },
+    "connectPlan": {
+      "outTitle": "You've used your free usage",
+      "outBody": "Keep going free with the AI plan you already have.",
+      "outBodyChatGpt": "Keep going free with the ChatGPT plan you already have.",
+      "nearTitle": "Your free usage is almost used up",
+      "nearBody": "After that, keep going free with the AI plan you already have.",
+      "nearBodyChatGpt": "After that, keep going free with the ChatGPT plan you already have.",
+      "chooseTitle": "Connect your AI plan",
+      "chooseBody": "Stella runs free on it. Your message sends once you're connected.",
+      "chooseBodyNoResend": "Stella runs free on it.",
+      "connect": "Connect your AI plan",
+      "connectChatGpt": "Connect ChatGPT",
+      "plans": "See plans",
+      "noPlan": "No AI plan?",
+      "plus": "Get Stella Plus · {price}/mo",
+      "otherWays": "Use an API key or a local model",
+      "waiting": "Finish signing in in your browser.",
+      "claudeCliMissing": "Install Claude Code first, then try again.",
+      "failed": "That didn't connect. Try again?",
+      "sending": "Connected. Sending your message…",
+      "connected": "Connected. You're all set.",
+      "plusSending": "You're on Stella Plus. Sending your message…",
+      "plusReady": "You're on Stella Plus.",
+      "bubble": "You've used your free Stella usage. Connect your ChatGPT, Claude or Gemini plan to keep going free, or get Stella Plus.",
+      "pillLead": "Have Claude, ChatGPT, or Gemini?",
+      "pillLeadChatGpt": "Have ChatGPT?",
+      "pillAction": "Connect your plan"
     }
   },
   "cloudBrowser": {
@@ -1075,15 +1093,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "Allow {name}?",
+      "allowBody": "{name} will get all your saved logins.",
       "notNow": "Not now",
       "allow": "Allow",
       "failed": "That didn't go through. Try again.",
       "matchTitle": "Check {name} shows this code",
       "otherDevice": "your other device",
-      "useAnother": "Use another device",
       "matches": "It matches",
       "getTitle": "Get your logins here",
       "getBody": "Allow it on {names}.",
+      "unlockTitle": "Use your saved logins here?",
+      "unlockBody": "This gives this computer all your saved logins. Allow it on {names}.",
+      "unlockBodyFor": "Stella needs your saved login for {service}. This gives this computer all your saved logins. Allow it on {names}.",
       "cloudUsed": "Cloud task used {label}"
     }
   },
@@ -1785,6 +1806,20 @@
       "makePrivate": "Make private",
       "shareFailed": "Couldn't change the link",
       "missing": "This view isn't in your Apps any more."
+    },
+    "p2p": {
+      "title": "Use your computer's Stella",
+      "intro": "On your computer, open Settings › Account › Connect a device and scan the code it shows. It connects straight to your computer, with no account.",
+      "cameraDenied": "Stella can't use the camera. Allow it in Settings, or paste the code instead.",
+      "invalidCode": "That isn't a pairing code from Stella.",
+      "confirmTitle": "Pair with {name}?",
+      "confirmTitleUnknown": "Pair with this computer?",
+      "confirmIntro": "Only pair with your own computer: this phone will be able to use its Stella.",
+      "confirmId": "Computer ID {id}",
+      "confirmPair": "Pair",
+      "checking": "Checking the computer…",
+      "computers": "Your computers",
+      "cloudChats": "{name} keeps its chats in your Stella account. Sign in here with it to see them."
     }
   },
   "onboarding": {
@@ -1819,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Hi, I'm Stella. First, choose how I think: the Claude or ChatGPT plan you already have, your own key, or a Stella account."
+        "signin": "Hi, I'm Stella. You can start chatting right away."
       },
       "progress": "Setup progress",
       "replies": {
@@ -1827,40 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Any one of these is enough. You can add the others later.",
+        "body": "Free to start, no subscription needed.",
         "claudeCliMissing": "Install Claude Code first, then try again.",
         "connect": "Connect",
         "error": "That didn't connect. Try again?",
-        "hint": "Free to start.",
         "inUse": "In use",
         "options": {
           "apikey": {
-            "body": "Use your own key from Anthropic, OpenAI, Google and others.",
             "title": "API key"
           },
           "chatgpt": {
             "body": "Sign in with ChatGPT to use your plan.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Sign in with Google to use Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Use your Claude Pro or Max plan.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google or email. Your chats follow you to your phone.",
-            "title": "Stella account"
+            "body": "Built-in AI, free to start",
+            "title": "Stella"
           }
         },
         "settledDesc": "Change it any time in Settings.",
         "settledEngine": "Using {name}",
-        "settledStella": "Signed in to Stella",
         "signIn": "Sign in",
-        "title": "Choose your AI",
+        "title": "Stella is ready",
         "use": "Use",
         "waiting": "Finish signing in, then come back here.",
-        "settledNone": "No AI chosen yet",
-        "settledNoneDesc": "Sign in or connect a plan any time to start chatting.",
-        "fineOwnPlan": "ChatGPT and Claude Code use your own subscription with OpenAI or Anthropic. Change this any time in Settings."
+        "settledTrial": "Stella is ready",
+        "settledTrialDesc": "Sign in any time to keep going for free.",
+        "useApiKey": "Use an API key"
       },
       "skipSetup": "Skip setup"
     },
@@ -2133,7 +2169,7 @@
       "active": "Active",
       "addInCloud": "In the cloud",
       "addOnComputer": "On this computer",
-      "cardIntro": "Use the Claude or ChatGPT plan you already pay for.",
+      "cardIntro": "Use the Claude, ChatGPT or Gemini plan you already pay for.",
       "chatgptBrowserWaiting": "Finish signing in to ChatGPT in your browser.",
       "chatgptCloudSignedIn": "Your cloud is signed in to ChatGPT.",
       "chatgptComputerSignedIn": "This computer is signed in to ChatGPT.",
@@ -2178,7 +2214,9 @@
         "reasonCloudLogin": "The cloud's login",
         "reasonOtherLogin": "Added in Stella",
         "reasonOwnLogin": "This computer's own Claude Code login",
-        "reasonSelected": "Chosen in Stella"
+        "reasonSelected": "Chosen in Stella",
+        "noteKeychain": "{place}: the sign-in is still saved, but the Mac's Keychain can't find it.",
+        "rowKeychain": "Not found in Keychain"
       },
       "claudeLogin": {
         "approve": "Approve on Anthropic's page that opened, and it finishes by itself.",
@@ -2246,14 +2284,13 @@
       "whereNone": "Not signed in",
       "stellaModels": "Stella's models",
       "stellaModelsHint": "Part of your Stella plan",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Sign in with Google",
-      "antigravitySignedIn": "This computer is signed in to Google Antigravity.",
-      "antigravityHint": "Gemini on your Google plan",
+      "antigravitySignedIn": "This computer is signed in to Gemini.",
+      "antigravityHint": "Uses your Google plan",
       "antigravityOpened": "Google's sign-in page opened in your browser. Sign in there, then paste the code it shows you.",
       "antigravityCode": "Paste the code Google shows",
-      "antigravityPreparing": "Getting Google Antigravity ready…",
-      "antigravityRisk": "Google may limit accounts used for unattended work."
+      "antigravityPreparing": "Getting Gemini ready…"
     },
     "engineModels": {
       "ariaLabel": "{engine} models",
@@ -2612,7 +2649,7 @@
       "general": "General",
       "shortcuts": "Shortcuts",
       "privacy": "Privacy",
-      "ai": "Claude and ChatGPT"
+      "ai": "AI plans"
     },
     "title": "Settings",
     "voiceAgent": {
@@ -2676,6 +2713,11 @@
       "removedHere": "Removed from your devices",
       "declined": "Not allowed",
       "askAgain": "Ask again",
+      "onOtherDevices": "Your saved logins are on {names}",
+      "useHereHint": "Using them here gives this computer all of them.",
+      "useHere": "Use them here",
+      "notSyncingWith": "Not syncing with {names}",
+      "syncHere": "Sync here",
       "asked": "Asked at {time}. Allow it on {names}.",
       "askFailed": "Couldn't ask. Stella keeps trying.",
       "askedNow": "Asked",
@@ -2769,6 +2811,8 @@
         "developerCheckout": "Stella runs from a developer checkout here: updates don't change it, and nothing is shared with your other computers."
       },
       "updating": "Updating…",
+      "gettingUpdateReady": "Getting update ready…",
+      "downloadingUpdate": "Downloading update…",
       "afterRecording": "After your recording",
       "afterReply": "After Stella's reply",
       "devices": {
@@ -3527,7 +3571,7 @@
     "copyMessage": "Copy message",
     "copyAsMarkdown": "Copy as Markdown",
     "copyPublicLink": "Copy public link",
-    "detachViewer": "Open in its own window",
+    "detachViewer": "Open in new window",
     "dockViewer": "Move back into Stella",
     "expandViewer": "Expand",
     "shrinkViewer": "Shrink to a floating viewer",
@@ -3569,7 +3613,10 @@
     "signIn": "Sign in",
     "signedInContinuing": "Signed in to Claude. Stella is answering now.",
     "signedInAsResend": "Signed in to Claude as {email}. Send your message again to continue.",
-    "signedInResend": "Signed in to Claude. Send your message again to continue."
+    "signedInResend": "Signed in to Claude. Send your message again to continue.",
+    "keychainTitle": "Claude can't find your sign-in on this Mac",
+    "keychainDescription": "Your Claude sign-in is still saved in this Mac's login keychain, but Keychain lookups can't find it, usually because the login keychain was taken off the Keychain search list. Nothing was signed out.",
+    "keychainHeldDescription": "Your Claude sign-in is still saved in this Mac's login keychain, but Keychain lookups can't find it. Nothing was signed out. Your message is kept and goes out once it's found again."
   },
   "email": {
     "title": "Email",
@@ -3995,13 +4042,16 @@
     "forgetBody": "This device stops connecting to it. Its chats stay on that computer.",
     "computerChat": "{name}'s Stella",
     "pair": {
-      "intro": "Scan this with Stella on your phone, or paste the code into Stella on another computer. It connects straight to this computer, with no account, and works once.",
-      "copy": "Copy code"
+      "intro": "Scan this with Stella on your phone. On another computer, enter the code below in Stella under Use another computer's Stella.",
+      "copy": "Copy code",
+      "shortLabel": "Short pairing code",
+      "useOffline": "Use offline code",
+      "noShort": "Short codes need the internet. Paste this code on the other computer instead."
     },
     "enter": {
       "title": "Use another computer's Stella",
-      "intro": "On that computer, open Settings › Account › Connect a device, then paste its code here.",
-      "label": "Pairing code",
+      "intro": "Or enter the code from that computer's Settings › Account › Connect a device.",
+      "label": "Code",
       "connect": "Connect",
       "connecting": "Connecting…"
     },
@@ -4020,7 +4070,29 @@
       "held": "{name} is asleep or offline. Your message sends when it's back.",
       "connecting": "Connecting to {name}…",
       "unpaired": "{name} unpaired this device.",
-      "back": "Back to this computer"
+      "back": "Back to this computer",
+      "memoryTitle": "{name}'s memory",
+      "memoryEmpty": "Nothing saved yet."
+    },
+    "local": {
+      "label": "Find devices on this network",
+      "description": "Phones and computers on the same network can pair without a code. Your computer may ask to allow local network access."
+    },
+    "nearby": {
+      "title": "Nearby computers",
+      "looking": "Looking for computers on this network…",
+      "waiting": "Allow it on {name} to continue.",
+      "connectTo": "Connect to {name}",
+      "digitsTitle": "Connect to {name}",
+      "digitsIntro": "Enter the six digits {name} is showing now.",
+      "digitsLabel": "Six-digit code",
+      "denied": "{name} didn't allow it.",
+      "ended": "{name} ended the request. Try again.",
+      "requestTitle": "{name} wants to use this computer's Stella",
+      "requestIntro": "Enter this code on {name} to let it in. If you didn't ask for this, don't allow it.",
+      "deny": "Don't allow",
+      "allow": "Allow",
+      "allowIntro": "Allow it only if you're connecting {name} right now."
     }
   }
 }

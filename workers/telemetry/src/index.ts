@@ -34,7 +34,6 @@ type TelemetryEnv = Pick<
   | "COUNTS_INSTALL_RATE_LIMITER"
   | "COUNTS_IP_RATE_LIMITER"
 >;
-export type TelemetryBindings = TelemetryEnv;
 type TelemetryPipelineRecord = Cloudflare.StellaTelemetryDevStreamV1Record &
   Cloudflare.StellaTelemetryProdStreamV1Record;
 type Principal = { kind: "user" | "service"; identity: string };

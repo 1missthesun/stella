@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
-import { RouterProvider } from "@tanstack/react-router";
+import { RouterProvider } from "../../../../desktop-rune/ui/app/route-store";
 import { useTheme } from "@/context/theme-context";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { beginFirstRun } from "@/features/welcome/first-run";

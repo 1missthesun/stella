@@ -1,6 +1,5 @@
 import { Button, T } from "../../kit/compat";
 import { useEnginePlace } from "./engine-place.styles";
-import { usePill } from "../shared/pill.styles";
 import type { ReactNode } from "react";
 import type { DeviceEngine } from "@stella/contracts/execution-context";
 import { settingsPlace } from "@/global/settings/settings-place";

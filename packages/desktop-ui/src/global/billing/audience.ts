@@ -6,8 +6,6 @@ import {
 
 export { toCapabilityAudience } from "@stella/contracts/capabilities";
 
-export type SubscriptionPlan = BillingPlan;
-
 export type ManagedModelAudience = BillingPlan;
 
 export const isRestrictedModelOverrideAudience = (

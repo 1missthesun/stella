@@ -1,11 +1,12 @@
 // Icon names in views: Lucide's kebab-case names (aliases included), plus a few everyday words
 // agents reach for. The renderer, the agent tool's lint and every host resolve names here.
 import { VIEW_ICONS } from "./icons.gen";
+import { LUCIDE_ALIASES } from "./icon-aliases.gen";
 
 export { VIEW_ICONS };
 
 /** Everyday words for icons Lucide names differently. */
-export const ICON_ALIASES: Readonly<Record<string, string>> = {"warning": "triangle-alert", "error": "circle-alert", "alert-circle": "circle-alert", "success": "circle-check", "check-circle-2": "circle-check", "more": "ellipsis", "more-horizontal": "ellipsis", "more-vertical": "ellipsis-vertical", "magic": "wand-sparkles", "close": "x", "add": "plus", "remove": "minus", "gear": "settings", "edit": "pencil", "time": "clock", "person": "user", "favorite": "star", "refresh": "refresh-cw", "up": "arrow-up", "back": "arrow-left", "next": "chevron-right", "previous": "chevron-left", "done": "check", "web": "globe", "world": "globe", "sound": "volume-2", "stop": "square", "photo": "image", "chat": "message-square", "message": "message-square", "notification": "bell", "idea": "lightbulb", "external": "external-link", "home": "house"};
+export const ICON_ALIASES: Readonly<Record<string, string>> = {"warning": "triangle-alert", "error": "circle-alert", "alert-circle": "circle-alert", "success": "circle-check", "check-circle-2": "circle-check", "more": "ellipsis", "more-horizontal": "ellipsis", "more-vertical": "ellipsis-vertical", "magic": "wand-sparkles", "close": "x", "add": "plus", "remove": "minus", "gear": "settings", "edit": "pencil", "time": "clock", "person": "user", "favorite": "star", "refresh": "refresh-cw", "up": "arrow-up", "back": "arrow-left", "next": "chevron-right", "previous": "chevron-left", "done": "check", "web": "globe", "world": "globe", "sound": "volume-2", "stop": "square", "photo": "image", "chat": "message-square", "message": "message-square", "notification": "bell", "idea": "lightbulb", "external": "external-link", "home": "house", "alert-triangle": "triangle-alert"};
 
 const kebab = (name: string) =>
   name
@@ -15,13 +16,25 @@ const kebab = (name: string) =>
     .replace(/[\s_]+/gu, "-")
     .toLowerCase();
 
-/** The catalog key a view's icon name draws, or null when no icon has that name. */
+const has = (key: string) => Object.prototype.hasOwnProperty.call(VIEW_ICONS, key);
+let squashed: Map<string, string> | null = null;
+/** Catalog keys by their letters and digits alone, for names whose hyphens can't be guessed from PascalCase ("Grid2x2" → "grid-2x2"). */
+function bySquashedName(key: string): string | undefined {
+  if (!squashed) {
+    squashed = new Map();
+    for (const name of Object.keys(VIEW_ICONS)) squashed.set(name.replace(/-/gu, ""), name);
+  }
+  return squashed.get(key.replace(/-/gu, ""));
+}
+
+/** The catalog key a view's icon name draws ("trash-2", "Trash2", "Trash2Icon", "LucideTrash2"), or null when no icon has that name. */
 export function viewIconName(name: string): string | null {
   const key = kebab(name);
-  for (const candidate of [key, ICON_ALIASES[key], key.replace(/-?icon$/u, "")]) {
-    if (candidate && Object.prototype.hasOwnProperty.call(VIEW_ICONS, candidate)) return candidate;
+  const bare = key.replace(/^lucide-/u, "").replace(/-?icon$/u, "");
+  for (const candidate of [key, ICON_ALIASES[key], LUCIDE_ALIASES[key], bare, ICON_ALIASES[bare], LUCIDE_ALIASES[bare]]) {
+    if (candidate && has(candidate)) return candidate;
   }
-  return null;
+  return bySquashedName(key) ?? bySquashedName(bare) ?? null;
 }
 
 /** Up to five icon names close to `name`, for a problem message. */

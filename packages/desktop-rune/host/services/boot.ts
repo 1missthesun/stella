@@ -11,7 +11,7 @@ import { primaryDisplaySync } from "../electron/screen";
 import { RendererIpc } from "../electron/ipc";
 import { installQuitHandling } from "./quit";
 import { bootElectronMain, type ElectronMainOptions } from "./electron-main";
-import { scopeDisposerMethod } from "./ui-scope";
+import { scopeDisposerMethod, scopeSubscriptions } from "./ui-scope";
 import { bootMark } from "./boot-trace";
 import { firstAppWindow, rendererApiFor, uiStateSnapshot, type ElectronApi } from "./renderer-api";
 
@@ -58,8 +58,10 @@ export async function bootRuneServices(options: ElectronMainOptions): Promise<Ru
   });
 
   const g = globalThis as Record<string, unknown>;
+  (await import("./local-owner")).startLocalOwner();
   if (engine()) (await import("./p2p")).startP2p(api);
-  g.electronAPI = api;
+  // What the UI subscribes to belongs to its generation, whatever host code routes the call (ui-scope.ts).
+  g.electronAPI = scopeSubscriptions(api);
   Object.defineProperty(g, "__stellaUiState", { configurable: true, get: () => uiStateSnapshot(contents) });
 
   nativeTheme.on("updated", () => dom.setAppearance({ dark: nativeTheme.shouldUseDarkColors }));

@@ -335,7 +335,7 @@ export async function releaseOwnerLease(command) {
   }
 }
 
-export async function assertCurrentOwnerLease(command) {
+async function assertCurrentOwnerLease(command) {
   if (command?.ownerLeaseId == null && command?.ownerLeaseIssuedAt == null)
     return;
   await loadState();
@@ -754,12 +754,6 @@ async function getOwnerTabs(ownerId, { ensureWindow = false } = {}) {
   }
   await cleanupStaleTabs();
   return pruneOwnerTabs(ownerId);
-}
-
-export async function getOwnerTabIds(command) {
-  const ownerId = getCommandOwnerId(command);
-  const tabs = await getOwnerTabs(ownerId);
-  return tabs.map((tab) => tab.id);
 }
 
 export async function getActiveTab(command) {

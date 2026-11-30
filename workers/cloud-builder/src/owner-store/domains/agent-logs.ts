@@ -70,6 +70,24 @@ export const AGENT_LOGS_ORPHAN_SWEEP_MIGRATION = {
        VALUES ('${AGENT_LOG_ORPHAN_SWEEP_JOB_ID}', '${AGENT_LOG_ORPHAN_SWEEP_JOB}', 0, '{}', 0)`,
   ],
 };
+
+// Move cold-archival lookup from a per-record index on agent_log_records (which
+// cost +1 DO SQLite row write on every inserted record and +1 on every archive
+// update) onto a per-thread column on agent_log_holders.
+export const AGENT_LOGS_HOLDER_ARCHIVE_MIGRATION = {
+  id: "agent-logs.5-holder-archive-index",
+  statements: [
+    "ALTER TABLE agent_log_holders ADD COLUMN archive_after INTEGER",
+    `UPDATE agent_log_holders SET archive_after = (
+       SELECT MIN(created_at) FROM agent_log_records
+        WHERE agent_log_records.thread_id = agent_log_holders.thread_id
+          AND segment IS NULL AND role <> 'checkpoint'
+     )`,
+    `CREATE INDEX agent_log_holders_archive ON agent_log_holders (archive_after)
+       WHERE archive_after IS NOT NULL`,
+    "DROP INDEX IF EXISTS agent_log_records_inline_created",
+  ],
+};
 const AGENT_LOG_INLINE_MS = 3 * 24 * 60 * 60_000;
 const AGENT_LOG_ARCHIVE_EVERY_MS = 6 * 60 * 60_000;
 const AGENT_LOG_ARCHIVE_CONTINUE_MS = 30_000;
@@ -101,6 +119,13 @@ const scheduleArchive = (ctx: OwnerContext, at: number): void => {
   ctx.jobs.schedule(AGENT_LOG_ARCHIVE_JOB, at, {}, { id: AGENT_LOG_ARCHIVE_JOB_ID });
 };
 
+const nextInlineCreatedAt = (db: OwnerDbReader, threadId: string): number | null =>
+  db.one<{ next_at: number | null }>(
+    `SELECT MIN(created_at) AS next_at FROM agent_log_records
+      WHERE thread_id = ? AND segment IS NULL AND role <> 'checkpoint'`,
+    threadId,
+  )?.next_at ?? null;
+
 const archiveColdRecords = async (ctx: OwnerContext): Promise<void> => {
   const bucket = ctx.env.CONVERSATION_ARCHIVE;
   if (!bucket) return;
@@ -108,9 +133,9 @@ const archiveColdRecords = async (ctx: OwnerContext): Promise<void> => {
   const prefix = await agentLogsPrefix(ctx.ownerId);
   for (let pass = 0; pass < SEGMENTS_PER_PASS; pass += 1) {
     const oldest = ctx.db.one<{ thread_id: string }>(
-      `SELECT thread_id FROM agent_log_records
-        WHERE segment IS NULL AND role <> 'checkpoint' AND created_at < ?
-        ORDER BY created_at LIMIT 1`,
+      `SELECT thread_id FROM agent_log_holders
+        WHERE archive_after IS NOT NULL AND archive_after < ?
+        ORDER BY archive_after LIMIT 1`,
       cutoff,
     );
     if (!oldest) return;
@@ -122,6 +147,14 @@ const archiveColdRecords = async (ctx: OwnerContext): Promise<void> => {
       cutoff,
       SEGMENT_MAX_RECORDS,
     );
+    if (rows.length === 0) {
+      ctx.db.run(
+        "UPDATE agent_log_holders SET archive_after = ? WHERE thread_id = ?",
+        nextInlineCreatedAt(ctx.db, oldest.thread_id),
+        oldest.thread_id,
+      );
+      continue;
+    }
     const records: Array<[number, string]> = [];
     let bytes = 0;
     for (const row of rows) {
@@ -158,6 +191,11 @@ const archiveColdRecords = async (ctx: OwnerContext): Promise<void> => {
           last,
           key,
         )?.count ?? 0;
+      ctx.db.run(
+        "UPDATE agent_log_holders SET archive_after = ? WHERE thread_id = ?",
+        nextInlineCreatedAt(ctx.db, oldest.thread_id),
+        oldest.thread_id,
+      );
     } catch (error) {
       await bucket.delete(key).catch(() => undefined);
       throw error;
@@ -248,10 +286,10 @@ type RecordRow = {
   segment: string | null;
 };
 
-type HolderRow = { holder: string; cwd: string | null };
+type HolderRow = { holder: string; cwd: string | null; archive_after: number | null };
 
 const readHolder = (db: OwnerDbReader, threadId: string): HolderRow | null =>
-  db.one<HolderRow>("SELECT holder, cwd FROM agent_log_holders WHERE thread_id = ?", threadId);
+  db.one<HolderRow>("SELECT holder, cwd, archive_after FROM agent_log_holders WHERE thread_id = ?", threadId);
 
 export const setAgentLogHolder = (
   db: OwnerDb,
@@ -268,9 +306,6 @@ export const setAgentLogHolder = (
     args.now,
   );
 };
-
-export const agentLogHolder = (db: OwnerDbReader, threadId: string): string | null =>
-  readHolder(db, threadId)?.holder ?? null;
 
 const lastSeq = (db: OwnerDbReader, threadId: string): number =>
   db.one<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM agent_log_records WHERE thread_id = ?", threadId)?.seq ?? -1;
@@ -324,6 +359,7 @@ const append = (ctx: OwnerContext, args: AppendArgs): AgentLogCalls["agentLogs.a
     if (!held) setAgentLogHolder(ctx.db, { threadId: args.threadId, conversationId: args.conversationId, holder: args.holder, now: ctx.now });
     let seq = lastSeq(ctx.db, args.threadId);
     const seqs: number[] = [];
+    let insertedInline = false;
     for (const record of args.records) {
       if (record.payloadJson.length > AGENT_LOG_RECORD_MAX_BYTES) {
         throw new RpcError("BAD_REQUEST", "A record is over the size limit.");
@@ -348,7 +384,15 @@ const append = (ctx: OwnerContext, args: AppendArgs): AgentLogCalls["agentLogs.a
         args.holder,
         ctx.now,
       );
+      if (record.role !== "checkpoint") insertedInline = true;
       seqs.push(seq);
+    }
+    if (insertedInline && (!held || held.archive_after === null)) {
+      ctx.db.run(
+        "UPDATE agent_log_holders SET archive_after = ? WHERE thread_id = ? AND archive_after IS NULL",
+        ctx.now,
+        args.threadId,
+      );
     }
     return { seqs, throughSeq: seq };
   };
@@ -471,6 +515,7 @@ export const agentLogsDomain = {
     AGENT_LOGS_COLD_MIGRATION,
     AGENT_LOGS_LEAN_INDEX_MIGRATION,
     AGENT_LOGS_ORPHAN_SWEEP_MIGRATION,
+    AGENT_LOGS_HOLDER_ARCHIVE_MIGRATION,
   ],
   jobs: {
     [AGENT_LOG_ARCHIVE_JOB]: { run: (ctx) => archiveColdRecords(ctx), maxAttempts: 10 },

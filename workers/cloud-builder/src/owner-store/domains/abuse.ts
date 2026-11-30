@@ -232,6 +232,14 @@ const addDistinct = (values: string[], candidates: string[] | undefined): string
 const count = (value: number | undefined): number =>
   typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 
+/**
+ * Request and mint rates that count as a risk signal. Agent turns on a fast
+ * model legitimately make thousands of model calls an hour, so only rates far
+ * past that score; spend is already capped by the plan's dollar budget.
+ */
+const RISK_REQUESTS_PER_HOUR = 6_000;
+const RISK_MINTS_PER_HOUR = 60;
+
 const riskScore = (
   row: {
     requests: number;
@@ -248,9 +256,9 @@ const riskScore = (
   const hostingShare = row.requests > 0 ? row.hostingRequests / row.requests : 0;
   const failedShare = row.requests > 0 ? row.failedRequests / row.requests : 0;
   let score = 0;
-  if (row.requests / hours > 200) score += 30;
+  if (row.requests / hours > RISK_REQUESTS_PER_HOUR) score += 30;
   if (row.charged / hours > dollarsToMicroCents(2)) score += 30;
-  if (row.mints / hours > 6) score += 20;
+  if (row.mints / hours > RISK_MINTS_PER_HOUR) score += 20;
   if (hostingShare > 0.5) score += 20;
   if (window === "24h" && row.distinctIps > 5) score += 20;
   if (failedShare > 0.5) score += 10;
@@ -258,44 +266,111 @@ const riskScore = (
   return Math.round(score);
 };
 
+const RISK_FLUSH_INTERVAL_MS = 60_000;
+
+type RiskMemoryEntry = {
+  bucket: number;
+  requests: number;
+  charged: number;
+  mints: number;
+  hostingRequests: number;
+  failedRequests: number;
+  sybilFlags: number;
+  ipHashes: string[];
+  conversationIds: string[];
+  score: number;
+  persistedAt: number;
+};
+
 export const recordRiskSignals = (ctx: OwnerContext, delta: RiskDelta, identityLevel: IdentityLevel): void => {
   let score = 0;
   for (const window of Object.keys(RISK_WINDOWS) as RiskWindow[]) {
     const bucket = Math.floor(ctx.now / RISK_WINDOWS[window]);
-    const existing = ctx.db.one<RiskRow>("SELECT * FROM risk_signals WHERE span = ?", window);
-    const current = existing && existing.bucket === bucket ? existing : null;
-    const ipHashes = addDistinct(current ? parseList(current.ip_hashes) : [], delta.ipHashes);
-    const conversationIds = addDistinct(current ? parseList(current.conversation_ids) : [], delta.conversationIds);
-    const next = {
-      requests: (current?.requests ?? 0) + count(delta.requests),
-      charged: (current?.charged ?? 0) + count(delta.chargedMicroCents),
-      mints: (current?.mints ?? 0) + count(delta.mints),
-      hostingRequests: (current?.hosting_requests ?? 0) + count(delta.hostingRequests),
-      failedRequests: (current?.failed_requests ?? 0) + count(delta.failedRequests),
-      sybilFlags: (current?.sybil_flags ?? 0) + count(delta.sybilFlags),
-      distinctIps: ipHashes.length,
-    };
-    const windowScore = riskScore(next, window);
-    score = Math.max(score, windowScore);
-    ctx.db.run(
-      `INSERT OR REPLACE INTO risk_signals (span, bucket, requests, charged, mints, hosting_requests,
-         failed_requests, sybil_flags, ip_hashes, conversation_ids, score, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      window,
+    const cacheKey = `risk-signal:${window}`;
+    let cached = ctx.db.memory?.get(cacheKey) as RiskMemoryEntry | undefined;
+    if (!cached || cached.bucket !== bucket) {
+      const existing = ctx.db.one<RiskRow>("SELECT * FROM risk_signals WHERE span = ?", window);
+      const current = existing && existing.bucket === bucket ? existing : null;
+      cached = {
+        bucket,
+        requests: current?.requests ?? 0,
+        charged: current?.charged ?? 0,
+        mints: current?.mints ?? 0,
+        hostingRequests: current?.hosting_requests ?? 0,
+        failedRequests: current?.failed_requests ?? 0,
+        sybilFlags: current?.sybil_flags ?? 0,
+        ipHashes: current ? parseList(current.ip_hashes) : [],
+        conversationIds: current ? parseList(current.conversation_ids) : [],
+        score: current?.score ?? 0,
+        persistedAt: current ? current.updated_at : 0,
+      };
+    }
+    const prevScore = cached.score;
+    const ipHashes = addDistinct(cached.ipHashes, delta.ipHashes);
+    const conversationIds = addDistinct(cached.conversationIds, delta.conversationIds);
+    const next: RiskMemoryEntry = {
       bucket,
-      next.requests,
-      next.charged,
-      next.mints,
-      next.hostingRequests,
-      next.failedRequests,
-      next.sybilFlags,
-      JSON.stringify(ipHashes),
-      JSON.stringify(conversationIds),
-      windowScore,
-      ctx.now,
-    );
+      requests: cached.requests + count(delta.requests),
+      charged: cached.charged + count(delta.chargedMicroCents),
+      mints: cached.mints + count(delta.mints),
+      hostingRequests: cached.hostingRequests + count(delta.hostingRequests),
+      failedRequests: cached.failedRequests + count(delta.failedRequests),
+      sybilFlags: cached.sybilFlags + count(delta.sybilFlags),
+      ipHashes,
+      conversationIds,
+      score: 0,
+      persistedAt: cached.persistedAt,
+    };
+    const windowScore = riskScore({ ...next, distinctIps: ipHashes.length }, window);
+    next.score = windowScore;
+    score = Math.max(score, windowScore);
+    const mustPersist =
+      !ctx.db.memory ||
+      next.persistedAt === 0 ||
+      ctx.now - next.persistedAt >= RISK_FLUSH_INTERVAL_MS ||
+      windowScore !== prevScore ||
+      count(delta.sybilFlags) > 0 ||
+      windowScore >= 60;
+    if (mustPersist) {
+      ctx.db.run(
+        `INSERT INTO risk_signals (span, bucket, requests, charged, mints, hosting_requests,
+           failed_requests, sybil_flags, ip_hashes, conversation_ids, score, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (span) DO UPDATE SET
+           bucket = excluded.bucket,
+           requests = excluded.requests,
+           charged = excluded.charged,
+           mints = excluded.mints,
+           hosting_requests = excluded.hosting_requests,
+           failed_requests = excluded.failed_requests,
+           sybil_flags = excluded.sybil_flags,
+           ip_hashes = excluded.ip_hashes,
+           conversation_ids = excluded.conversation_ids,
+           score = excluded.score,
+           updated_at = excluded.updated_at`,
+        window,
+        bucket,
+        next.requests,
+        next.charged,
+        next.mints,
+        next.hostingRequests,
+        next.failedRequests,
+        next.sybilFlags,
+        JSON.stringify(ipHashes),
+        JSON.stringify(conversationIds),
+        windowScore,
+        ctx.now,
+      );
+      next.persistedAt = ctx.now;
+    }
+    ctx.db.memory?.set(cacheKey, next);
   }
-  const previous = ctx.db.one<{ score: number }>("SELECT score FROM risk_score WHERE id = 1")?.score;
+  const previousKey = "risk-score:value";
+  let previous = ctx.db.memory?.get(previousKey) as number | undefined;
+  if (previous === undefined) {
+    previous = ctx.db.one<{ score: number }>("SELECT score FROM risk_score WHERE id = 1")?.score ?? 0;
+    ctx.db.memory?.set(previousKey, previous);
+  }
   if (previous !== score) {
     ctx.db.run(
       `INSERT INTO risk_score (id, score, updated_at) VALUES (1, ?, ?)
@@ -303,6 +378,7 @@ export const recordRiskSignals = (ctx: OwnerContext, delta: RiskDelta, identityL
       score,
       ctx.now,
     );
+    ctx.db.memory?.set(previousKey, score);
     ctx.jobs.schedule(ABUSE_RISK_JOB, ctx.now, null, { id: ABUSE_RISK_JOB });
   }
   const status = score >= 80 ? "throttled" : score >= 60 ? "challenged" : null;

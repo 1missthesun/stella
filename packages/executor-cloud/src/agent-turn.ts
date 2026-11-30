@@ -1,5 +1,5 @@
 import type { CloudTurnAttemptPaths } from "@stella/contracts/cloud-turn-attempt";
-import { resolveClaudeCodeToolSet } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
+import { claudeTaskStepIngester, resolveClaudeCodeToolSet } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
 import { constants as fsConstants, existsSync } from "node:fs";
 import {
   chown,
@@ -48,7 +48,16 @@ import {
   type GeneralAgentPromptSkills,
 } from "./general-agent-prompt.js";
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
-import { CLOUD_VIEW_PATH, type CloudViewRequest, type CloudViewResponse } from "./cloud-view-protocol.js";
+import {
+  CLOUD_VIEW_PATH,
+  type CloudViewDataRequest,
+  type CloudViewDataResponse,
+  type CloudViewLookupRequest,
+  type CloudViewLookupResponse,
+  type CloudViewRequest,
+  type CloudViewResponse,
+} from "./cloud-view-protocol.js";
+import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest, type CloudStepsResponse } from "./cloud-activity-protocol.js";
 import { createBrokerConnectClient } from "./cloud-code-services.js";
 import { createBrokerCloudBrowser } from "./cloud-browser-client.js";
 import { CODE_TOOL_CLOUD_AGENT_DESCRIPTION } from "@stella/runtime/kernel/tools/defs/code-def.js";
@@ -562,13 +571,46 @@ export const runAgentTurn = (
             askUser: userAsks.handlers.askUser,
             requestSecureInput: userAsks.handlers.requestSecureInput,
             useSecureValue: userAsks.handlers.useSecureValue,
-            // A task's views go into the user's chat through the turn broker.
+            // A task's views go into the user's conversation (out of sight until Stella shows them) through the turn broker.
             publishView: async (view) => {
               const request: CloudViewRequest = { turnId: input.turnId, ...view };
               const response = await postJson(CLOUD_VIEW_PATH, request);
               const body = (await response.json().catch(() => null)) as CloudViewResponse | null;
               if (!body) return { error: `the chat didn't answer (${response.status})` };
               return body.ok ? { posted: body.posted } : { error: body.error };
+            },
+            // New data alone for a view: the turn broker puts it into the account's view index.
+            setViewData: async ({ slug, data, createdAt }) => {
+              const request: CloudViewDataRequest = { turnId: input.turnId, dataOnly: true, slug, data, createdAt };
+              const response = await postJson(CLOUD_VIEW_PATH, request);
+              const body = (await response.json().catch(() => null)) as CloudViewDataResponse | null;
+              if (!body) throw new Error(`the chat didn't answer (${response.status})`);
+              if (!body.ok) throw new Error(body.error);
+              return { updated: body.updated, id: "", filePath: body.filePath, title: body.title, dataAt: body.dataAt };
+            },
+            // A view's newest version (its edits apply to it): the turn broker reads the account's view index.
+            lookupView: async (_conversationId, slug) => {
+              const request: CloudViewLookupRequest = { turnId: input.turnId, lookup: true, slug };
+              const response = await postJson(CLOUD_VIEW_PATH, request);
+              const body = (await response.json().catch(() => null)) as CloudViewLookupResponse | null;
+              if (!body) throw new Error(`the chat didn't answer (${response.status})`);
+              if (!body.ok) throw new Error(body.error);
+              return body.view;
+            },
+            // A task's step checklist goes into the account (every device shows it) through the turn broker.
+            // Its orchestrator-only `board` never runs here.
+            activityWriter: {
+              steps: async ({ ops }) => {
+                const request: CloudStepsRequest = { turnId: input.turnId, ops };
+                const response = await postJson(CLOUD_ACTIVITY_PATH, request);
+                const body = (await response.json().catch(() => null)) as CloudStepsResponse | null;
+                if (!body) throw new Error(`the chat didn't answer (${response.status})`);
+                if (!body.ok) throw new Error(body.error);
+                return { steps: body.steps };
+              },
+              board: async () => {
+                throw new Error("The board is Stella's.");
+              },
             },
             agentHistoryQuery: async (args) => {
               const response = await postJson("/api/cloud/history", { turnId: input.turnId, args });
@@ -762,7 +804,18 @@ export const runAgentTurn = (
                 ? { recoveryHistory: input.history ?? [] }
                 : {}),
               claudeToolHost: claudeToolMcpHost,
-              onStreamEvent: cloudAgentProgressFromStream(emitEvent),
+              onStreamEvent: (() => {
+                const progress = cloudAgentProgressFromStream(emitEvent);
+                // Claude's own TaskCreate / TaskUpdate / TodoWrite keep this task's step checklist.
+                const steps = claudeTaskStepIngester((ops) => {
+                  const request: CloudStepsRequest = { turnId: input.turnId, ops };
+                  void postJson(CLOUD_ACTIVITY_PATH, request).catch(() => undefined);
+                });
+                return (event: Parameters<typeof progress>[0]) => {
+                  progress(event);
+                  steps(event);
+                };
+              })(),
               inbox: {
                 take: async () => {
                   const taken = await inbox.take();

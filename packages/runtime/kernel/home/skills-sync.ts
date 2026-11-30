@@ -71,17 +71,6 @@ const bundledSkillAdapter = createDirectoryEntryAdapter(
   (id) => id !== USER_PROFILE_SKILL_ID,
 );
 
-export const listIncludedBundledSkillIds = async (
-  bundledSkillsDir: string,
-  options: SkillsSyncOptions = {},
-): Promise<Set<string>> => {
-  const platform = options.platform ?? process.platform;
-  const ids = await bundledSkillAdapter.listIds(bundledSkillsDir);
-  return new Set(
-    ids.filter((id) => isBundledSkillIncludedForPlatform(id, platform)),
-  );
-};
-
 export const reconcileBundledSkillsEffect = (
   bundledSkillsDir: string,
   homeSkillsDir: string,

@@ -3,7 +3,7 @@
 
 import { bootMark } from "./services/boot-trace";
 import { watch, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { createElement } from "react";
 import * as bridge from "./bridge";
 import { command, commitCtx, engine, listen, now, onEngineEvent, stats } from "./bridge";
@@ -11,8 +11,10 @@ import { batched, pressedByKeys, render, replayLayouts, windowPortal } from "./r
 import { createStore, makeUseStore } from "./store";
 import { applyUiEnv } from "./services/ui-env";
 import { createUiLoader } from "./services/ui-loader";
+import { appUiSpec } from "./services/app-ui-spec";
 import { scopeUiFacing } from "./services/ui-scope";
 import { installRendererErrorRouting } from "./services/renderer-errors";
+import { scheduleHostShrink } from "./services/memory-trim";
 import { holdDeliveries, releaseDeliveries } from "./electron/ipc";
 import type { RuneServices } from "./services/boot";
 import type { ControlContext } from "./services/control";
@@ -26,16 +28,17 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   const t_boot = now();
   bootMark("host-imports-done");
   const ROOT = join(import.meta.dir, "..");
-  const APP_ENTRY = resolve(ROOT, process.env.STELLA_RUNE_APP ?? "ui/App.tsx");
-  const APP_DIR = dirname(APP_ENTRY);
+  const UI_SPEC = appUiSpec();
+  const APP_ENTRY = UI_SPEC.entry;
+  const APP_DIR = UI_SPEC.dir;
   const SERVICES = process.env.STELLA_RUNE_SERVICES === "1";
 
   installRendererErrorRouting();
   applyUiEnv();
   const ui = createUiLoader({
     entry: APP_ENTRY,
-    tsconfig: join(ROOT, "tsconfig.build.json"),
-    external: ["react", "react/jsx-runtime", "react/jsx-dev-runtime"],
+    tsconfig: UI_SPEC.tsconfig,
+    external: UI_SPEC.external,
     bootCache: process.env.STELLA_RUNE_UI_CACHE !== "0",
     modules: "swap",
   });
@@ -59,7 +62,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   let services: RuneServices | null = null;
   if (SERVICES) {
     const { bootRuneServices } = await import("./services/boot");
-    services = await bootRuneServices({ bridge, exit: quit });
+    services = await bootRuneServices({ bridge, bundled: options.bundled, exit: quit });
     bootMark("services-booted");
   } else {
     const { installDom } = await import("./dom");
@@ -71,13 +74,20 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
     });
   }
 
-  let app = await loadApp();
+  // A bundler that died before building gets one fresh process before the launch fails.
+  let app = await loadApp().catch((error: unknown) => {
+    console.error("[ui] first load failed, building again:", error instanceof Error ? error.message : error);
+    return loadApp();
+  });
   bootMark("ui-loaded");
   const store = createStore(app.initialState?.() ?? {});
   const g = globalThis as any;
   // Everything the UI reaches through `stella` is owned by the generation that called it (ui-scope.ts).
-  const READS = ["get", "useStore", "now", "snapshot", "pressedByKeys", "peers", "computerForConversation"];
-  g.stella = scopeUiFacing({ store, useStore: makeUseStore(store), command, now, engine, on: onEngineEvent, windowPortal, pressedByKeys }, READS);
+  // Give the UI its own engine facade so host-internal callers (views-host frame clock, electron shim)
+  // keep the raw `engine` without paying stack-trace attribution on every frame.
+  const READS = ["get", "useStore", "now", "snapshot", "pressedByKeys", "peers", "computerForConversation", "nearby", "confirming"];
+  const uiEngine = bridge.engineApi(bridge.request, bridge.command);
+  g.stella = scopeUiFacing({ store, useStore: makeUseStore(store), command, now, engine: uiEngine, on: onEngineEvent, windowPortal, pressedByKeys }, READS);
   if (services) g.stella.host = scopeUiFacing((await import("./services/ui-host")).createUiHost(), READS);
   g.stella.views = scopeUiFacing((await import("./views/views-host")).createViewsHost(engine, onEngineEvent), ["snapshot", "isViewPath", "logs", "syncState", "history", "previewing"]);
 
@@ -86,6 +96,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   const t_loaded = now();
   render(root(), { t0: t_boot });
   bootMark("ui-rendered");
+  scheduleHostShrink(8_000, true);
   if (!options.bundled) setTimeout(() => void import("./services/host-bundle").then((b) => b.buildHostBundle()), 10_000).unref();
   console.error(`[ui] boot ${(t_loaded - t_boot).toFixed(1)} ms load+bundle, first commit ${(now() - t_loaded).toFixed(1)} ms, ${stats.ops} ops / ${stats.bytes} bytes`);
 
@@ -264,11 +275,6 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
       },
       async quietFor() { return now() - lastInput; },
     });
-    const { startChatFeed } = await import("./services/chat-feed");
-    startChatFeed(services.api, store).then(
-      (feed) => { g.stella.chat = scopeUiFacing(feed, READS); console.error(`[host] chat feed on conversation ${feed.conversationId}`); },
-      (err) => console.error("[host] chat feed failed:", err),
-    );
     control = { api: services.api };
   }
 
@@ -344,6 +350,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
       command({ cmd: "scrollTo", target: "chat-scroll", y: Number(q.get("y") ?? 0), spring: Number(q.get("spring") ?? 0) });
       return true;
     },
+    async trace(q) { return (await import("./services/trace")).traceRoute(q); },
     async stats() { return { ...stats, swaps: swapN, liveGenerations: ui.liveGenerations(), rss_mb: process.memoryUsage().rss / 1048576, heap_mb: process.memoryUsage().heapUsed / 1048576 }; },
     async swap(q) {
       const n = Number(q.get("n") ?? 1);

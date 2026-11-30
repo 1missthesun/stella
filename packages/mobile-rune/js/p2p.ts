@@ -7,7 +7,7 @@
 // authority (contracts/remote-conversations.ts). The host role (computer.ts) stays on computers.
 
 import {
-  P2P_URL_PREFIX,
+  P2P_CODE_PREFIX,
   parseRemoteConversationId,
   peerTag,
   type P2pApi,
@@ -59,19 +59,30 @@ const transport: P2pTransport = {
   on: (listener) => onEngineEvent("p2p", ({ t: _t, ...event }) => listener(event as P2pNodeEvent)),
 };
 
-/** A computer's short code: 7 Crockford base32 symbols, the dash optional (`K7M-49PX`). */
-const SHORT_CODE = /^[0-9A-HJKMNP-TV-Z]{3}-?[0-9A-HJKMNP-TV-Z]{4}$/i;
+/** QR codes and links carry `stella://p2p?c=<code>` (the crate's `pairing::URL_PREFIX`). */
+const P2P_URL_PREFIX = "stella://p2p?c=";
 
-/** What a person scanned, tapped or typed, as the crate's command for it. */
+/** A computer's short code: 9 Crockford base32 symbols, dashes optional (`K7M-Q2X-49P`). */
+const SHORT_CODE = /^[0-9A-HJKMNP-TV-Z]{9}$/;
+
+/**
+ * What a person scanned, tapped or typed, as the crate's command for it: `stella://p2p?c=…`,
+ * `stella-p2p1.…`, or a short code (packages/mobile's `parsePairInput`).
+ */
 export const pairingCommand = (input: string): { name: "pair" | "pair.short"; code: string } | null => {
-  let text = input.replace(/\s+/g, "");
+  const text = input.replace(/\s+/g, "");
   if (!text) return null;
-  if (text.toLowerCase().startsWith(P2P_URL_PREFIX)) {
-    const c = new URL(text.replace(/^stella:\/\//i, "https://stella.invalid/")).searchParams.get("c");
-    text = (c ?? "").trim();
+  if (text.startsWith(P2P_CODE_PREFIX)) return { name: "pair", code: text };
+  if (/^stella:\/\/p2p\b/i.test(text)) {
+    let code = "";
+    try {
+      code = new URL(text.replace(/^stella:\/\//i, "https://stella.invalid/")).searchParams.get("c")?.trim() ?? "";
+    } catch {}
+    return code.startsWith(P2P_CODE_PREFIX) ? { name: "pair", code } : null;
   }
-  if (SHORT_CODE.test(text)) return { name: "pair.short", code: text.toUpperCase() };
-  return text ? { name: "pair", code: text } : null;
+  // Crockford: O reads as 0, I and L as 1.
+  const short = text.replace(/-/g, "").toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1");
+  return SHORT_CODE.test(short) ? { name: "pair.short", code: `${short.slice(0, 3)}-${short.slice(3, 6)}-${short.slice(6)}` } : null;
 };
 
 /** `stella://p2p?c=<code>`, from a QR code or a link. */
@@ -190,6 +201,7 @@ function live() {
       return await link.startTurn(conversationId, turn, signal);
     },
     localCopy: (conversationId, path) => localCopy(link, conversationId, path),
+    owner: (conversationId) => link.ownerFor(conversationId),
     // Until the paired computers have loaded, the chat's computer hasn't been reached either.
     away: (conversationId) => link.resolve(conversationId) === null || link.away(conversationId),
     subscribe: (listener) => s.subscribe(listener),
@@ -235,6 +247,23 @@ export const phoneP2p: P2pApi & { start(): void; resume(): void; loaded(): Promi
   cancelPairing: async () => {},
   onPaired: () => () => {},
   revokeDevice: async () => {},
+  // A phone shows no codes and answers no nearby devices: it pairs by a computer's code, and it
+  // stays off the local network (iOS would ask for Local Network access).
+  createShortCode: () => Promise.reject(new Error("A phone pairs to a computer; it doesn't offer codes.")),
+  onShortCodeEnded: () => () => {},
+  localNetwork: () => false,
+  subscribeLocalNetwork: () => () => {},
+  setLocalNetwork: async () => {},
+  nearby: () => [],
+  watchNearby: () => () => {},
+  askNearby: () => Promise.reject(new Error("A phone pairs with a computer's code.")),
+  confirmNearby: () => Promise.reject(new Error("A phone pairs with a computer's code.")),
+  cancelNearby: () => {},
+  onNearbyEnded: () => () => {},
+  confirming: () => null,
+  subscribeConfirming: () => () => {},
+  allowNearby: async () => {},
+  denyNearby: async () => {},
   async pair(input) {
     const { store, chats } = live();
     const command = pairingCommand(input);

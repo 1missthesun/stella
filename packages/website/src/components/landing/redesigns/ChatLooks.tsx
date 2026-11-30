@@ -1,4 +1,4 @@
-import React, { memo, type CSSProperties, type ReactNode } from "react";
+import { memo, type CSSProperties, type ReactNode } from "react";
 import { StellaCharacter } from "../stella-character";
 import { windowThemeStyle } from "../window-theme";
 import { CHAT, type SkinProps } from "./content";

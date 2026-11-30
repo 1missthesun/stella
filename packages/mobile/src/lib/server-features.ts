@@ -156,10 +156,6 @@ export const refreshActiveServerDiscovery = (): Promise<void> => {
   return refreshing;
 };
 
-export const overrideServerDiscoveryForDev = (next: ServerDiscovery) => {
-  if (__DEV__) setDiscovery(next);
-};
-
 const UNKNOWN_CALL = /^Unknown (function|view) /;
 
 export const noteBackendError = (error: unknown) => {

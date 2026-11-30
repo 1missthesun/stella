@@ -367,6 +367,8 @@ export const createCloudClaudeCodeTransport = (host: CloudClaudeCodeHost): Cloud
       turnId: turn.turnId,
       sessionId,
       bytes: text.length,
+      images: text.split('"type":"image"').length - 1,
+      imagesLeftOut: text.split(" left out: ").length - 1,
       compact: Boolean(session.ephemeral),
     });
     return sessionId;
@@ -381,6 +383,7 @@ export const createCloudClaudeCodeTransport = (host: CloudClaudeCodeHost): Cloud
     runTurn,
     resume,
     hydrate,
+    ...(host.inlineImages ? { inlineImages: host.inlineImages } : {}),
     resolvedModel: (alias) => models.resolved[alias],
     contextWindow: (model) => models.windows[model],
     close: (session) => {

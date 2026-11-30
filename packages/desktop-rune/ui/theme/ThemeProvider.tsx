@@ -48,6 +48,22 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** The user's theme for UI drawn beside a window's app rather than inside it (host pop-up menus), without the window-level effects. */
+export function UserTheme({ children }: { children: ReactNode }) {
+  return (
+    <StellaThemeProvider>
+      <OwnTokens>{children}</OwnTokens>
+    </StellaThemeProvider>
+  );
+}
+
+function OwnTokens({ children }: { children: ReactNode }) {
+  const { theme, colors, resolvedColorMode, flat } = useTheme();
+  const dark = resolvedColorMode === "dark";
+  const tokens = useMemo(() => buildTokens({ themeId: theme.id, colors, dark, flat }), [theme.id, colors, dark, flat]);
+  return <TokensContext.Provider value={tokens}>{children}</TokensContext.Provider>;
+}
+
 /** Tokens for a fixed theme and mode, independent of the user's choice (previews, gallery). */
 export function tokensFor(themeId: string, mode: "light" | "dark", customBase = "default", material: MaterialPrefs = GLASS_MATERIAL): Tokens {
   const requested = getThemeById(themeId) ?? defaultTheme;

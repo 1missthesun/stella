@@ -1,11 +1,11 @@
 import { SettingsCard } from "../../settings/parts";
 import { Button, showToast } from "../../kit/compat";
-import { useAiAccounts } from "./ai-accounts.styles";
 import { useState } from "react";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
-import type {
-  AgentModelReasoningEffort,
-  LegacyCloudExecutionSelection,
+import {
+  DEFAULT_CODEX_MODEL,
+  type AgentModelReasoningEffort,
+  type LegacyCloudExecutionSelection,
 } from "@stella/contracts/agent-engine";
 import { isEngineConnectionUsable } from "@stella/contracts/backend/engines";
 import { DEFAULT_REASONING_EFFORT } from "@stella/contracts/reasoning-effort";
@@ -53,7 +53,7 @@ export function ProviderAccountsCard() {
           : engine === "anthropic"
             ?
               { engine, provider: engine, model: "default", reasoningEffort }
-            : { engine, provider: engine, model: "gpt-6.1-sol", reasoningEffort };
+            : { engine, provider: engine, model: DEFAULT_CODEX_MODEL, reasoningEffort };
       await cloudEnginesApi.setExecution(execution);
       publishCloudExecutionSelection(execution);
     } catch (error) {

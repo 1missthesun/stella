@@ -13,30 +13,12 @@ import {
   type ThreadMessageInput,
 } from "../thread-transcript.js";
 import type { BuildSessionInternals } from "./host.js";
-import {
-  AGENT_CONTAINER_LARGE_KEY,
-  AGENT_CONTAINER_SIZE_KEY,
-  CONTAINER_OOM_BASELINE_KEY,
-  BACKUP_ID_PATTERN,
-  OWNER_EVENT_DEBT_KEY,
-  OWNER_EVENT_DEBT_MAX,
-  OWNER_EVENT_DEBT_RETRY_MS,
-  R2_SWEEP_MAX_PAGES,
-  TERMINAL_EVENT_STATUS,
-  agentExecutionMarkerKey,
-  buildOwnerFenceLeaseReceiptKey,
-  builderFallbackTranscriptKey,
-  errorMessage,
-  exactTurnIdentityMatches,
-  isBuildOwnerFenceDurabilityKey,
-  log,
-  nativeBackupDebtKey,
-  nativeTransientBackupKey,
-  sweepR2Prefix,
-} from "./shared/keys.js";
+import { AGENT_CONTAINER_LARGE_KEY, AGENT_CONTAINER_SIZE_KEY, CONTAINER_OOM_BASELINE_KEY, BACKUP_ID_PATTERN, OWNER_EVENT_DEBT_KEY, OWNER_EVENT_DEBT_MAX, OWNER_EVENT_DEBT_RETRY_MS, TERMINAL_EVENT_STATUS, agentExecutionMarkerKey, buildOwnerFenceLeaseReceiptKey, builderFallbackTranscriptKey, errorMessage, exactTurnIdentityMatches, isBuildOwnerFenceDurabilityKey, log, nativeBackupDebtKey, nativeTransientBackupKey, sweepR2Prefix } from "./shared/keys.js";
 import {
   AgentTurnAuthorityLostError,
+  OwnerFenceUnavailableError,
   OwnerPurgeFenceError,
+  ownerFenceRefusalError,
   TurnStateOwnerCallError,
 } from "./shared/errors.js";
 import type {
@@ -184,6 +166,8 @@ export const ownerEventBase = (
 const finishesAttempt = (event: OwnerEvent): boolean =>
   event.kind === "thread.completed" || (event.kind === "turn.event" && event.terminal === true);
 
+const ownerEventIdentity = (event: OwnerEvent): string => `${event.kind}\u0000${event.key}`;
+
 const capOwnerEventDebt = (events: OwnerEvent[]): OwnerEvent[] => {
   let excess = events.length - OWNER_EVENT_DEBT_MAX;
   if (excess <= 0) return events;
@@ -227,7 +211,14 @@ export const retryOwnerEventDebt = async (host: SessionCoreHost): Promise<void> 
   if (!debt || debt.length === 0) return;
   try {
     await deliverOwnerEvents(host.env, debt);
-    await host.ctx.storage.delete(OWNER_EVENT_DEBT_KEY);
+    // Events deferred while this batch was in flight were appended to the stored debt: remove only what was sent.
+    const sent = new Set(debt.map(ownerEventIdentity));
+    await host.ctx.blockConcurrencyWhile(async () => {
+      const current = (await host.ctx.storage.get<OwnerEvent[]>(OWNER_EVENT_DEBT_KEY)) ?? [];
+      const left = current.filter((event) => !sent.has(ownerEventIdentity(event)));
+      if (left.length === 0) await host.ctx.storage.delete(OWNER_EVENT_DEBT_KEY);
+      else if (left.length !== current.length) await host.ctx.storage.put(OWNER_EVENT_DEBT_KEY, left);
+    });
   } catch (error) {
     log("error", "owner_events_retry_failed", {
       events: debt.length,
@@ -505,73 +496,6 @@ const appendNativeBackupDebt = async (
   );
 };
 
-export const sweepNativeBackupDebt = async (
-  host: SessionCoreHost,
-  workspaceKey: string,
-): Promise<void> => {
-  const debtKey = nativeBackupDebtKey(workspaceKey);
-  const debt = await host.env.APP_ROUTES.get<WorkspaceBackupDebt>(
-    debtKey,
-    "json",
-  );
-  if (!debt?.backupIds.length) return;
-  const referenced = new Set<string>();
-  let cursor: string | undefined;
-  let listingComplete = false;
-  for (let page = 0; page < R2_SWEEP_MAX_PAGES; page += 1) {
-    const listing = await host.env.APP_ROUTES.list({
-      prefix: nativeStateCheckpointPrefix(workspaceKey),
-      limit: 1_000,
-      ...(cursor ? { cursor } : {}),
-    });
-    for (const entry of listing.keys) {
-      const raw = await host.env.APP_ROUTES.get<unknown>(entry.name, "json");
-      const record = raw ? parseNativeStateCheckpointRecord(raw) : null;
-      if (!record) continue;
-      for (const version of [
-        ...(record.committed ? [record.committed] : []),
-        ...record.candidates,
-      ]) {
-        referenced.add(version.descriptor.id);
-      }
-    }
-    if (listing.list_complete) {
-      listingComplete = true;
-      break;
-    }
-    cursor = listing.cursor;
-    if (!cursor) break;
-  }
-  if (!listingComplete) {
-    throw new Error("Native checkpoint reference listing was truncated.");
-  }
-
-  const remaining: string[] = [];
-  for (const backupId of debt.backupIds) {
-    if (!BACKUP_ID_PATTERN.test(backupId) || referenced.has(backupId)) {
-      remaining.push(backupId);
-      continue;
-    }
-    try {
-      const swept = await sweepR2Prefix(
-        host.env.BACKUP_BUCKET,
-        `backups/${backupId}/`,
-      );
-      if (!swept.done) remaining.push(backupId);
-    } catch {
-      remaining.push(backupId);
-    }
-  }
-  if (remaining.length > 0) {
-    await host.env.APP_ROUTES.put(
-      debtKey,
-      JSON.stringify({ backupIds: remaining } satisfies WorkspaceBackupDebt),
-    );
-  } else {
-    await host.env.APP_ROUTES.delete(debtKey);
-  }
-};
-
 const settleNativeTransientBackup = async (
   host: SessionCoreHost,
   turn: TurnRequest,
@@ -704,8 +628,10 @@ export const assertTurnWritable = async (
     ownerGeneration: turn.ownerGeneration,
     generation: turn.ownerPurgeGeneration,
     leaseId: turn.ownerPurgeLeaseId,
+  }).catch((error: unknown) => {
+    throw new OwnerFenceUnavailableError(error);
   });
-  if (!result.ok) throw new OwnerPurgeFenceError();
+  if (!result.ok) throw ownerFenceRefusalError(result);
 };
 
 const assertAgentTurnActive = async (

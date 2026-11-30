@@ -1,0 +1,133 @@
+name: Publish App Bundles
+
+# Builds the app bundles a first install opens Stella from (scripts/publish-app-bundle.mjs) for
+# the published app source of a namespace, each on its own platform with the Bun the launcher
+# installs there, and with publish on uploads them to R2 app-bundles/<namespace>/<commit>/ and
+# points app-bundles/<namespace>/app-bundle.json (the backend's APP_BUNDLE_MANIFEST_URL) at them.
+# Platforms built elsewhere (`build --upload` on a machine of that platform) keep their entries:
+# assemble gathers every platform published for the commit.
+
+on:
+  workflow_dispatch:
+    inputs:
+      namespace:
+        description: "App source namespace"
+        type: choice
+        options: [stella-app-prod, stella-app-dev]
+        default: stella-app-prod
+      platforms:
+        description: "Platforms to build here (comma-separated, or all)"
+        type: string
+        default: all
+      commit:
+        description: "Upstream commit (empty: the namespace's tip)"
+        type: string
+        default: ""
+      publish:
+        description: "Upload to R2 and move the namespace's app-bundle.json (off: build only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-app-bundles-${{ inputs.namespace }}
+  cancel-in-progress: false
+
+env:
+  STELLA_RELEASES_URL: ${{ vars.STELLA_RELEASES_URL || 'https://dl.stella.sh' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          PLATFORMS: ${{ inputs.platforms }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          case "$NAMESPACE" in
+            stella-app-prod) backend=https://stella-v2-cloud-builder-prod.fromyou.workers.dev ;;
+            stella-app-dev) backend=https://stella-v2-cloud-builder-dev.fromyou.workers.dev ;;
+          esac
+          if [ -z "$COMMIT" ]; then
+            access=$(curl -fsS -X POST "$backend/api/app-source/bootstrap")
+            remote=$(jq -r .upstream.remote <<<"$access")
+            token=$(jq -r .upstream.token <<<"$access")
+            echo "::add-mask::$token"
+            COMMIT=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Bearer $token" \
+              git ls-remote "$remote" refs/heads/main | cut -f1)
+          fi
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "No upstream commit ($COMMIT)"; exit 1; }
+          all='[{"platform":"linux-x64","runner":"ubuntu-24.04"},{"platform":"linux-arm64","runner":"ubuntu-24.04-arm"},{"platform":"darwin-arm64","runner":"macos-15"},{"platform":"darwin-x64","runner":"macos-15-intel"},{"platform":"win-x64","runner":"windows-2025"},{"platform":"win-arm64","runner":"windows-11-arm"}]'
+          if [ "$PLATFORMS" = "all" ]; then wanted="$all"
+          else wanted=$(jq -c --arg p "$PLATFORMS" '($p | split(",") | map(gsub("^\\s+|\\s+$"; ""))) as $w | map(select(.platform as $x | $w | index($x)))' <<<"$all"); fi
+          [ "$(jq length <<<"$wanted")" -gt 0 ] || { echo "No known platform in '$PLATFORMS'"; exit 1; }
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "matrix={\"include\":$wanted}" >> "$GITHUB_OUTPUT"
+          echo "Building $NAMESPACE $COMMIT for $(jq -r 'map(.platform) | join(", ")' <<<"$wanted")"
+
+  build:
+    needs: plan
+    name: build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts
+            packages/desktop/scripts/lib
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build
+        run: node scripts/publish-app-bundle.mjs build --namespace "${{ inputs.namespace }}" --commit "${{ needs.plan.outputs.commit }}" --out out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-bundle-${{ matrix.platform }}
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [plan, build]
+    if: ${{ inputs.publish && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-bundle-*
+          path: out
+          merge-multiple: true
+      - name: Upload and assemble
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+        run: |
+          set -euo pipefail
+          if [ -d out ] && [ -n "$(ls -A out)" ]; then
+            node scripts/publish-app-bundle.mjs upload --namespace "${{ inputs.namespace }}" --dir out
+          fi
+          node scripts/publish-app-bundle.mjs assemble --namespace "${{ inputs.namespace }}" --commit "${{ needs.plan.outputs.commit }}"

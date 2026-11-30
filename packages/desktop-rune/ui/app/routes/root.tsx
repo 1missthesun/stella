@@ -1,6 +1,5 @@
 import { useChatStorageMode, selectPrivateConversation } from "@/features/chat/services/chat-storage-preference";
-import { Outlet, useMatchRoute, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { isChatCovered, onPhone, subscribeChatCovered } from "../../shell/phone";
 import { ChatRuntimeProvider } from "@/context/chat-runtime";
 import { ChatMessageAlerts } from "@/features/chat-alerts/ChatMessageAlerts";
@@ -21,7 +20,8 @@ import { provideRemoteConversations } from "@stella/contracts/remote-conversatio
 import { cloudAttachmentsStore } from "@/features/cloud/cloud-composer-store";
 import { retireCloudExecutionClientAuthority } from "@/features/cloud/cloud-execution-store";
 import type { WorkspaceStageHandle } from "@/shell/workspace-stage/WorkspaceStage";
-import { fileViewer, useFileViewer } from "@/features/workspace-display/file-viewer-store";
+import { fileViewer, useFileViewer, useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
+import { useTabStageVisible } from "@/features/workspace-display/tab-stage-visible";
 import { CHAT_DISPLAY_TAB_ID, ensureChatDisplayTab, openChatDisplayTab } from "@/shell/display/default-tabs";
 import { STELLA_COMPOSE_TEXT_EVENT, type StellaComposeTextDetail } from "@/shared/lib/stella-orb-chat";
 import { useRestrictedStellaModelReset } from "@/global/settings/hooks/use-restricted-stella-model-reset";
@@ -29,13 +29,13 @@ import { MobileActivityNotificationsBridge } from "@/global/mobile/MobileActivit
 import { ScheduleZoneReporter } from "@/features/schedule/use-schedule-zone";
 import { useDictationToggleBridge } from "@/shell/root-chrome/use-dictation-toggle-bridge";
 import { CompanionBridge } from "@/shell/companion/use-companion-bridge";
-import { AppSourceNotifications } from "@/features/app-source/AppSourceNotifications";
+import { AppSourceNotifications } from "../../replace/features/app-source/AppSourceNotifications";
 import { EmailNotifications } from "@/features/email/EmailNotifications";
 import { MemorySyncNotifications } from "@/features/cloud/MemorySyncNotifications";
 import { SavedValuesNotifications } from "@/features/saved-values/SavedValuesNotifications";
 import { useDisplayPayloadRouting } from "@/shell/root-chrome/use-display-payload-routing";
-import { useLastLocationRestore } from "@/shell/root-chrome/use-last-location-restore";
-import { usePersistLastLocation } from "@/shell/root-chrome/use-persist-last-location";
+import { useLastLocationRestore } from "../../replace/shell/root-chrome/use-last-location-restore";
+import { usePersistLastLocation } from "../../replace/shell/root-chrome/use-persist-last-location";
 import { shellBreakpointStore } from "@/shell/shell-breakpoints";
 import { platformCapabilities } from "@/platform/capabilities";
 import type { ChatColumnProps } from "@/features/chat/chat-column-types";
@@ -47,6 +47,8 @@ import { SHELL_TOPBAR_HEIGHT } from "../../shell/metrics";
 import { TopInsetContext } from "../../shell/top-inset";
 import { mounted, Nothing } from "../mount";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
+import { CoveredSurface } from "../../kit";
+import { Outlet, useNavigate, useRouter, useRouterState } from "../route-store";
 
 // Chats on paired computers go through the same conversation client as cloud chats, over the device link.
 const pairedComputers = () => globalThis.stella?.host?.p2p?.conversations ?? null;
@@ -57,6 +59,7 @@ provideRemoteConversations({
   localCopy: async (conversationId, path) => (await pairedComputers()?.localCopy(conversationId, path)) ?? null,
   away: (conversationId) => pairedComputers()?.away(conversationId) ?? false,
   subscribe: (listener) => globalThis.stella?.host?.p2p?.subscribe(listener) ?? (() => {}),
+  drive: (conversationId) => pairedComputers()?.owner(conversationId)?.client ?? null,
 });
 
 const glob = <T,>(modules: Record<string, Record<string, unknown>>, name: string) => mounted<T>(modules, name, Nothing as never);
@@ -101,8 +104,7 @@ export function RootLayout() {
     retryAuthBootstrap,
     refreshMainConversation,
   } = cloudSession;
-  const matchRoute = useMatchRoute();
-  const isOnChatRoute = Boolean(matchRoute({ to: "/chat" }));
+  const isOnChatRoute = useRouterState({ select: (s) => s.location.pathname === "/chat" });
   const routerConversationId = useRouterState({
     select: (s) =>
       s.location.pathname === "/chat"
@@ -425,6 +427,28 @@ export function RootLayout() {
   );
 }
 
+/** How long a cover's entrance runs (the viewer's expand, the stage's fade) before what it covers counts as hidden. */
+const COVER_SETTLE_MS = 320;
+
+/** The chat column is out of sight while another route shows, a stage tab covers it or the viewer is expanded
+ *  over it; its live content (View cards) then pauses. It counts as covered once the cover has finished
+ *  arriving, and as shown again the moment the cover starts to leave, so nothing freezes in view. */
+function ChatCover({ isOnChatRoute, children }: { isOnChatRoute: boolean; children: ReactNode }) {
+  const viewerExpanded = useFileViewerStageOpen();
+  const stageShown = useTabStageVisible();
+  const hidden = !isOnChatRoute || viewerExpanded || stageShown;
+  const [covered, setCovered] = useState(hidden);
+  useEffect(() => {
+    if (!hidden) {
+      setCovered(false);
+      return;
+    }
+    const timer = setTimeout(() => setCovered(true), COVER_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [hidden]);
+  return <CoveredSurface covered={covered && hidden}>{children}</CoveredSurface>;
+}
+
 /** desktop-ui's `RootChrome`: the chat surface and route outlet under the top bar, the stage, and the shell's dialogs. */
 function RootChrome({ conversationId }: { conversationId: string | null }) {
   useRestrictedStellaModelReset();
@@ -456,10 +480,7 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
     (next: "auth" | "connect" | undefined) => {
       void navigate({
         to: ".",
-        search: (prev: Record<string, unknown> | undefined) => ({
-          ...(prev ?? {}),
-          dialog: next,
-        }),
+        search: (prev) => ({ ...prev, dialog: next }),
       });
     },
     [navigate],
@@ -583,12 +604,14 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
       <col id="content-area" grow={1} minW={0} h="full" onLayout={onShellLayout}>
         <box absolute={{ left: 0, top: 0, right: 0 }} h={SHELL_TOPBAR_HEIGHT} windowDrag />
         <col id="persistent-chat-surface" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!isOnChatRoute || (chatCovered && !composerOverViewer)} motion={phone ? SHOWN_AT_ONCE : undefined}>
-          <ChatColumn
-            conversation={chat.conversation}
-            composer={chat.composer}
-            scroll={chat.scroll}
-            conversationId={conversationId}
-          />
+          <ChatCover isOnChatRoute={isOnChatRoute}>
+            <ChatColumn
+              conversation={chat.conversation}
+              composer={chat.composer}
+              scroll={chat.scroll}
+              conversationId={conversationId}
+            />
+          </ChatCover>
         </col>
         <col id="route-outlet-surface" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={isOnChatRoute}>
           <TopInsetContext.Provider value={SHELL_TOPBAR_HEIGHT}>{isOnChatRoute ? null : <Outlet />}</TopInsetContext.Provider>

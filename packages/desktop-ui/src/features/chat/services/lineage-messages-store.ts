@@ -15,12 +15,18 @@ import {
 
 export const LINEAGE_PAGE_SIZE = 80;
 const REFRESH_DEBOUNCE_MS = 250;
+/** How long a read-back waits for the history budget before asking again. */
+const OLDER_RETRY_MS = 3_500;
+/** A view opening with fewer of its messages than this reads back on its own, so it isn't left blank or unscrollable. */
+const OPENING_FILL_MESSAGES = 6;
 
 export type LineageSnapshot = {
   messages: MessageRecord[];
   hasLoaded: boolean;
   hasOlder: boolean;
   isLoadingOlder: boolean;
+  /** Why the history stops where it does, shown at its top (the conversation's own notice). */
+  notice: string | null;
   error: Error | null;
 };
 
@@ -29,6 +35,7 @@ const EMPTY_SNAPSHOT: LineageSnapshot = {
   hasLoaded: false,
   hasOlder: false,
   isLoadingOlder: false,
+  notice: null,
   error: null,
 };
 
@@ -41,6 +48,12 @@ type Entry = {
   inFlight: Promise<void> | null;
   refreshTimer: number | null;
   refreshQueued: boolean;
+  /** Reading back through a provided source: the lineage's size when it began; null when not. */
+  readingBackFrom: number | null;
+  olderRetryTimer: number | null;
+  releaseReadBack: (() => void) | null;
+  /** The opening fill (see `OPENING_FILL_MESSAGES`) has been started. */
+  filledOnOpen: boolean;
 };
 
 const entries = new Map<string, Entry>();
@@ -50,7 +63,11 @@ export type LineageSource = {
   messages: readonly MessageRecord[];
   hasOlder: boolean;
   isLoadingOlder?: boolean;
+  /** False when no older page was asked for (the source may be out of budget for now). */
   loadOlder: () => void | boolean | Promise<unknown>;
+  /** Keeps what this view reads back in the source until the returned release runs. */
+  holdReadBack?: () => () => void;
+  notice?: string | null;
   tasks?: ReadonlyArray<{ id: string; description: string }>;
 };
 const providedSources = new Map<string, LineageSource>();
@@ -163,16 +180,76 @@ const deriveLineage = (
   };
 };
 
+const clearOlderRetry = (entry: Entry) => {
+  if (entry.olderRetryTimer === null) return;
+  window.clearTimeout(entry.olderRetryTimer);
+  entry.olderRetryTimer = null;
+};
+
+/**
+ * Asks the source for its next older page. A page can hold nothing of this lineage (a task's
+ * messages are a few among many), so reading back goes on, page after page, until something of
+ * it arrives or its start is reached; a source out of budget is asked again shortly.
+ */
+const continueReadBack = (entry: Entry) => {
+  clearOlderRetry(entry);
+  if (entry.readingBackFrom === null || entry.listeners.size === 0) return;
+  const source = providedSources.get(entry.conversationId);
+  if (!source || source.isLoadingOlder) return;
+  if (!entry.snapshot.hasOlder) {
+    entry.readingBackFrom = null;
+    return;
+  }
+  void Promise.resolve(source.loadOlder()).then(
+    (asked) => {
+      if (asked !== false || entry.readingBackFrom === null) return;
+      entry.olderRetryTimer = window.setTimeout(() => {
+        entry.olderRetryTimer = null;
+        continueReadBack(entry);
+      }, OLDER_RETRY_MS);
+    },
+    () => {
+      entry.readingBackFrom = null;
+      applyProvidedSource(entry, providedSources.get(entry.conversationId) ?? source);
+    },
+  );
+};
+
 const applyProvidedSource = (entry: Entry, source: LineageSource) => {
+  if (!entry.releaseReadBack && entry.listeners.size > 0 && source.holdReadBack) {
+    entry.releaseReadBack = source.holdReadBack();
+  }
   const lineage = deriveLineage(source, entry.root);
   const hasOlder = source.hasOlder && !lineage.startLoaded;
+  if (
+    !entry.filledOnOpen &&
+    entry.listeners.size > 0 &&
+    entry.readingBackFrom === null &&
+    hasOlder &&
+    lineage.messages.length < OPENING_FILL_MESSAGES
+  ) {
+    entry.filledOnOpen = true;
+    entry.readingBackFrom = OPENING_FILL_MESSAGES - 1;
+  }
+  if (
+    entry.readingBackFrom !== null &&
+    (!hasOlder || lineage.messages.length > entry.readingBackFrom)
+  ) {
+    entry.readingBackFrom = null;
+    clearOlderRetry(entry);
+  }
+  const readingBack = entry.readingBackFrom !== null;
   setSnapshot(entry, {
     messages: lineage.messages,
     hasLoaded: true,
     hasOlder,
-    isLoadingOlder: hasOlder && Boolean(source.isLoadingOlder),
+    isLoadingOlder: hasOlder && (Boolean(source.isLoadingOlder) || readingBack),
+    notice: lineage.startLoaded ? null : (source.notice ?? null),
     error: null,
   });
+  if (readingBack && !source.isLoadingOlder && entry.olderRetryTimer === null) {
+    queueMicrotask(() => continueReadBack(entry));
+  }
 };
 
 export const provideLineageSource = (
@@ -267,10 +344,10 @@ const readOlder = (entry: Entry): Promise<boolean> => {
     if (!entry.snapshot.hasOlder || entry.snapshot.isLoadingOlder) {
       return Promise.resolve(false);
     }
-    return Promise.resolve(provided.loadOlder()).then(
-      () => true,
-      () => false,
-    );
+    entry.readingBackFrom = entry.snapshot.messages.length;
+    setSnapshot(entry, { isLoadingOlder: true });
+    continueReadBack(entry);
+    return Promise.resolve(true);
   }
   const api = getApi();
   const oldest = entry.snapshot.messages[0];
@@ -356,6 +433,13 @@ const syncUpdateSubscription = () => {
 
 const evictIdle = () => {
   for (const [key, entry] of entries) {
+    if (entry.listeners.size === 0) {
+      entry.readingBackFrom = null;
+      clearOlderRetry(entry);
+      const release = entry.releaseReadBack;
+      entry.releaseReadBack = null;
+      release?.();
+    }
     if (entry.listeners.size === 0 && !entry.inFlight) {
       if (entry.refreshTimer !== null) window.clearTimeout(entry.refreshTimer);
       entries.delete(key);
@@ -380,13 +464,19 @@ export const subscribeToLineageMessages = (
       inFlight: null,
       refreshTimer: null,
       refreshQueued: false,
+      readingBackFrom: null,
+      olderRetryTimer: null,
+      releaseReadBack: null,
+      filledOnOpen: false,
     };
     entries.set(key, entry);
   }
   entry.listeners.add(listener);
   syncUpdateSubscription();
   listener(entry.snapshot);
-  if (!entry.snapshot.hasLoaded) void readAll(entry);
+  if (!entry.snapshot.hasLoaded || providedSources.has(conversationId)) {
+    void readAll(entry);
+  }
   return () => {
     entry.listeners.delete(listener);
     syncUpdateSubscription();

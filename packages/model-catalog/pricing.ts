@@ -131,6 +131,17 @@ export const STATIC_MANAGED_MODEL_PRICE_OVERRIDES: Record<
     modalitiesInput: ["text", "image"],
     modalitiesOutput: ["text"],
   },
+  "meta/muse-ember": {
+    sourceProvider: "openrouter",
+    sourceModelId: "meta/muse-ember",
+    inputPerMillionUsd: 0.1,
+    outputPerMillionUsd: 0.5,
+    cacheReadPerMillionUsd: 0.004,
+    cacheWritePerMillionUsd: 0,
+    reasoningPerMillionUsd: 0.5,
+    modalitiesInput: ["text", "image", "video", "audio", "pdf"],
+    modalitiesOutput: ["text"],
+  },
   "openai/gpt-6-luna": {
     sourceProvider: "openrouter",
     sourceModelId: "gpt-6-luna",

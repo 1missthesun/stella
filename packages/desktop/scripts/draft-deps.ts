@@ -1,5 +1,5 @@
 import path from "node:path";
-import { prepareDraftDependencies } from "../electron/services/app-source/draft-deps.js";
+import { prepareDraftDependencies } from "@stella/node-shared/app-source/draft-deps.js";
 
 const draftRoot = path.resolve(process.argv[2] ?? process.cwd());
 const appRoot = path.resolve(process.env.STELLA_APP_DIR ?? path.join(import.meta.dirname, "..", "..", ".."));

@@ -8,6 +8,7 @@ import type {
 export type { EventRecord };
 import type { ChatContext } from "@/shared/types/electron";
 import type { ComposerMessageStore } from "@/features/chat/hooks/use-composer-message-state";
+import type { ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
 
 export type ChatColumnConversation = {
   extraTail?: ReactNode;
@@ -48,8 +49,17 @@ export type ChatColumnConversation = {
     isLoadingNewer: boolean;
     isInitialLoading: boolean;
     loadOlder?: () => boolean | void | Promise<boolean>;
+    /** Why the history stops where it does, shown at its top. */
+    notice?: string | null;
+    /** The chat is back at its latest message: drop what was read back past the usual window. */
+    releaseOlder?: () => void;
   };
 };
+
+export type ComposerSubmittable = { withText: boolean; withoutText: boolean };
+
+export const canSubmitDraft = (submittable: ComposerSubmittable, message: string): boolean =>
+  message.trim().length > 0 ? submittable.withText : submittable.withoutText;
 
 export type ChatColumnComposer = {
   messageStore: ComposerMessageStore;
@@ -58,7 +68,10 @@ export type ChatColumnComposer = {
   setChatContext: Dispatch<SetStateAction<ChatContext | null>>;
   selectedText: string | null;
   setSelectedText: Dispatch<SetStateAction<string | null>>;
-  canSubmit: boolean;
+  /** Whether a send goes through with text in the draft, and with none (an attachment or context
+   * alone). The composer, which follows the draft, picks one, so typing doesn't re-render the
+   * column's owner. */
+  submittable: ComposerSubmittable;
   focusRequestId?: number;
   requestFocus?: () => void;
   onSend: () => void;
@@ -67,11 +80,8 @@ export type ChatColumnComposer = {
 
 export type ChatColumnScroll = {
   list: ChatListBinding;
-  showScrollButton: boolean;
-  isAtBottom: boolean;
-  isNearBottom: boolean;
-  isFollowingLatest: boolean;
-  isUserScrolling: boolean;
+  /** Where the list stands; read one flag with `useChatScrollFlag`. */
+  flags: ChatScrollFlagStore;
   noteManualScroll: () => void;
   getIsFollowing: () => boolean;
   scrollToBottom: (behavior?: "instant" | "smooth") => void;

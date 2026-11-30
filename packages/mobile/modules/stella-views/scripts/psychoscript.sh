@@ -11,7 +11,7 @@
 # Views need neither the widget encoder nor GPU canvases: built with --no-default-features.
 set -euo pipefail
 
-REV=e289f8ba62aa2b21c19a7ff20e8440c04d3f444c
+REV=9952eede6a9b199629099d064aed600dc7123ad8
 platform="${1:?usage: psychoscript.sh ios|android}"
 module="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"

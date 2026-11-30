@@ -6,7 +6,7 @@ import type {
   InAppBrowserTabLifecycleEvent,
 } from "../in-app-browser-cdp-adapter.js";
 import type { InAppBrowserDrawableLease } from "../in-app-browser-service.js";
-import { RENDERER_ORIGIN } from "../../source/origin.js";
+import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
 import agentPageGuard from "browser-script:./agent-page-guard.page.ts";
 import {
   MANUAL_OWNER_ID,

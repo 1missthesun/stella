@@ -27,11 +27,6 @@ export function startConnectPlan(conversationId: string | null): void {
   openDrawer("end");
 }
 
-export function openChatSettingsAt(brainId: string): void {
-  brainRequest = brainId;
-  openDrawer("end");
-}
-
 export function takeChatSettingsBrainRequest(): string | null {
   const request = brainRequest;
   brainRequest = null;

@@ -2,7 +2,11 @@
 
 1 ICON "../../packages/desktop/build/icon.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "stella-launcher.manifest"
-LAUNCHER_HTML RCDATA "../common/launcher.html"
+FONT_DISPLAY_600 RCDATA "../common/fonts/stella-display-600.ttf"
+FONT_TEXT_400 RCDATA "../common/fonts/stella-text-400.ttf"
+FONT_TEXT_500 RCDATA "../common/fonts/stella-text-500.ttf"
+FONT_TEXT_600 RCDATA "../common/fonts/stella-text-600.ttf"
+FONT_TEXT_650 RCDATA "../common/fonts/stella-text-650.ttf"
 
 #ifndef STELLA_LAUNCHER_VERSION
 #define STELLA_LAUNCHER_VERSION 0

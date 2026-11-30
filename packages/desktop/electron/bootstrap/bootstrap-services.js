@@ -29,7 +29,7 @@ import {
 import { LocalChatHistoryService } from "../services/local-chat-history-service.js";
 import { SecurityPolicyService } from "../services/security-policy-service.js";
 import { UiStateService } from "../services/ui-state-service.js";
-import { RENDERER_ORIGIN } from "../source/origin.js";
+import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
 import { startupAppPainted } from "../observability/app-paint.js";
 import { initMainProcessTelemetry } from "../observability/main-telemetry.js";
 import { AnonymousCounts } from "../observability/anonymous-counts.js";
@@ -94,8 +94,11 @@ export const createBootstrapServices = (options) => {
                 },
             }, code);
         },
+        // Stella opened again (a second instance, or the launcher's "focus" when it is reopened)
+        // shows the window wherever it is: minimized, or hidden in the tray after its close button
+        // on Windows, where focus() alone does nothing.
         onSecondInstanceFocus: () => {
-            state.windowManager?.getFullWindow()?.focus();
+            state.windowManager?.showWindow();
         },
         onSessionInvalidated: () => {
             for (const window of options.getAllWindows()) {

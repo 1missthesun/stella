@@ -44,7 +44,7 @@ const EXTENSION_PROTOCOL_VERSION: &str = "2.1";
 /// every character escaped.
 const MAX_EXTENSION_MESSAGE_BYTES: usize = 1_000_000;
 const MESSAGE_PART_BYTES: usize = 256 * 1024;
-const MIN_EXTENSION_VERSION: (u64, u64, u64) = (1, 2, 12);
+const MIN_EXTENSION_VERSION: (u64, u64, u64) = (1, 2, 17);
 
 fn parse_extension_version(value: &str) -> Option<(u64, u64, u64)> {
     let mut parts = value.split('.');
@@ -67,19 +67,21 @@ fn validate_extension_hello(parsed: &Value) -> Result<String, String> {
 
     if protocol_version != EXTENSION_PROTOCOL_VERSION {
         return Err(format!(
-            "Stella Browser extension protocol mismatch: extension {} advertises protocol {}, but this Stella runtime requires protocol {} and extension 1.2.12 or newer. Update the Stella Browser extension.",
+            "Stella Browser extension protocol mismatch: extension {} advertises protocol {}, but this Stella runtime requires protocol {} and extension 1.2.17 or newer. Update the Stella Browser extension.",
             extension_version, protocol_version, EXTENSION_PROTOCOL_VERSION
         ));
     }
     let parsed_version = parse_extension_version(extension_version).ok_or_else(|| {
         format!(
-            "Stella Browser extension reported invalid version '{}'. Update the Stella Browser extension to 1.2.12 or newer.",
+            "Stella Browser extension reported invalid version '{}'. Update the Stella Browser extension to 1.2.17 or newer.",
             extension_version
         )
     })?;
-    if parsed_version < MIN_EXTENSION_VERSION {
+    if parsed_version < MIN_EXTENSION_VERSION
+        || parsed.get("debuggerPipe").and_then(Value::as_u64) != Some(1)
+    {
         return Err(format!(
-            "Stella Browser extension {} is too old; this Stella runtime requires 1.2.12 or newer. Update the Stella Browser extension.",
+            "Stella Browser extension {} is too old; this Stella runtime requires 1.2.17 or newer. Update the Stella Browser extension.",
             extension_version
         ));
     }
@@ -120,7 +122,6 @@ enum IdentifyOutcome {
 struct Connection {
     cmd_tx: mpsc::Sender<String>,
     info: ClientInfo,
-    debugger_pipe: bool,
     identity: Identity,
     connected_at_ms: u64,
     last_health_check: Instant,
@@ -245,8 +246,6 @@ impl BridgeInner {
 }
 
 const EVENT_BROADCAST_CAPACITY: usize = 256;
-const DIALOG_GUARD: &str = "(() => { const w = window; const native = (f) => typeof f === 'function' && /\\[native code\\]/.test(Function.prototype.toString.call(f)); if (!Array.isArray(w.__stellaDialogs)) w.__stellaDialogs = []; const rec = (type, message, result) => { w.__stellaDialogs.push({ type, message: String(message ?? '').slice(0, 300), answer: result === undefined ? 'ok' : result }); return result; }; if (native(w.alert)) w.alert = function (m) { rec('alert', m, undefined); }; if (native(w.confirm)) w.confirm = function (m) { return rec('confirm', m, false); }; if (native(w.prompt)) w.prompt = function (m) { return rec('prompt', m, null); }; return w.__stellaDialogs.splice(0); })()";
-const DISARM_BEFOREUNLOAD: &str = "(() => { try { window.onbeforeunload = null; } catch (e) {} try { Object.defineProperty(window, 'onbeforeunload', { configurable: true, get() { return null; }, set() {} }); } catch (e) {} try { const proto = BeforeUnloadEvent.prototype; Object.defineProperty(proto, 'returnValue', { configurable: true, get() { return ''; }, set() {} }); Object.defineProperty(proto, 'preventDefault', { configurable: true, value() {} }); } catch (e) {} return true; })()";
 const LIFECYCLE_ACTIONS: [&str; 4] = [
     "finalize_tabs",
     "close_owner",
@@ -309,15 +308,6 @@ impl ExtensionBridge {
             events_tx,
             pipes: PipeOwners::default(),
         }
-    }
-
-    pub(super) async fn has_debugger_pipe(&self, generation: u64) -> bool {
-        self.inner
-            .lock()
-            .await
-            .connections
-            .get(&generation)
-            .is_some_and(|connection| connection.debugger_pipe)
     }
 
     pub(super) async fn live_generations(&self) -> HashSet<u64> {
@@ -879,70 +869,13 @@ impl ExtensionBridge {
             PipeOutcome::Done(response) => return Ok(response),
             PipeOutcome::UseExtension => {}
         }
-        let runs_whole_commands = !self.has_debugger_pipe(generation).await;
-
-        let leaves_page = |name: &str| {
-            matches!(
-                name,
-                "navigate" | "back" | "forward" | "reload" | "tab_close"
-            )
-        };
-        let chain_leaves_page = action == "chain"
-            && forwarded
-                .get("steps")
-                .and_then(Value::as_array)
-                .is_some_and(|steps| {
-                    steps.iter().any(|step| {
-                        step.get("action")
-                            .and_then(Value::as_str)
-                            .is_some_and(leaves_page)
-                    })
-                });
-        if runs_whole_commands && (leaves_page(action) || chain_leaves_page) {
-            let _ = self
-                .run_page_script(generation, &forwarded, "unload", DISARM_BEFOREUNLOAD, 1500)
-                .await;
-        }
-
-        let interaction = |name: &str| {
-            matches!(
-                name,
-                "click"
-                    | "dblclick"
-                    | "press"
-                    | "keydown"
-                    | "keyup"
-                    | "mouseup"
-                    | "check"
-                    | "uncheck"
-                    | "select"
-                    | "tap"
-            )
-        };
-        let chain_interacts = action == "chain"
-            && forwarded
-                .get("steps")
-                .and_then(Value::as_array)
-                .is_some_and(|steps| {
-                    steps.iter().any(|step| {
-                        step.get("action")
-                            .and_then(Value::as_str)
-                            .is_some_and(interaction)
-                    })
-                });
-        let guard_dialogs = runs_whole_commands && (interaction(action) || chain_interacts);
-        if guard_dialogs {
-            let _ = self
-                .run_page_script(generation, &forwarded, "guard", DIALOG_GUARD, 1500)
-                .await;
-        }
 
         let timeout_ms = if action == "chain" {
             CHAIN_COMMAND_TIMEOUT_MS
         } else {
             DEFAULT_COMMAND_TIMEOUT_MS
         };
-        let mut response = match send_to_generation_outcome(
+        let response = match send_to_generation_outcome(
             &self.inner,
             generation,
             forwarded.clone(),
@@ -973,71 +906,7 @@ impl ExtensionBridge {
             }
             Err(failure) => return Err(failure.into_message()),
         };
-        if guard_dialogs {
-            if let Some(Value::Array(dialogs)) = self
-                .run_page_script(generation, &forwarded, "dialogs", DIALOG_GUARD, 1500)
-                .await
-                .and_then(|r| r.pointer("/data/result").cloned())
-            {
-                if !dialogs.is_empty() {
-                    if let Some(object) = response.as_object_mut() {
-                        let data = object
-                            .entry("data".to_string())
-                            .or_insert_with(|| json!({}));
-                        if let Some(data) = data.as_object_mut() {
-                            data.insert("dialogs".to_string(), Value::Array(dialogs));
-                        } else {
-                            object.insert("dialogs".to_string(), Value::Array(dialogs));
-                        }
-                    }
-                }
-            }
-        }
         Ok(response)
-    }
-
-    async fn run_page_script(
-        &self,
-        generation: u64,
-        base: &Value,
-        suffix: &str,
-        script: &str,
-        timeout_ms: u64,
-    ) -> Option<Value> {
-        let mut command = base.clone();
-        let object = command.as_object_mut()?;
-        for field in [
-            "url",
-            "waitUntil",
-            "timeout",
-            "index",
-            "steps",
-            "selector",
-            "key",
-            "value",
-            "values",
-            "text",
-        ] {
-            object.remove(field);
-        }
-        let id = object
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        object.insert("id".to_string(), json!(format!("{}#{}", id, suffix)));
-        object.insert("action".to_string(), json!("evaluate"));
-        object.insert("expression".to_string(), json!(script));
-        object.insert("timeout".to_string(), json!(timeout_ms));
-        send_to_generation(
-            &self.inner,
-            generation,
-            command,
-            Duration::from_millis(timeout_ms + 1000),
-        )
-        .await
-        .ok()
-        .filter(|r| r.get("success").and_then(Value::as_bool) == Some(true))
     }
 
     async fn broadcast(&self, command: &Value) -> Result<Value, String> {
@@ -1188,7 +1057,7 @@ async fn queue_command(
     };
     let cmd_tx = connection.cmd_tx.clone();
     let label = connection.info.label();
-    let lines = if connection.debugger_pipe && line.len() > MAX_EXTENSION_MESSAGE_BYTES {
+    let lines = if line.len() > MAX_EXTENSION_MESSAGE_BYTES {
         message_parts(&id, &line)
     } else {
         vec![line]
@@ -1327,7 +1196,6 @@ async fn activate_connection(
     inner: &Arc<Mutex<BridgeInner>>,
     cmd_tx: mpsc::Sender<String>,
     info: ClientInfo,
-    debugger_pipe: bool,
 ) -> u64 {
     let mut guard = inner.lock().await;
     guard.next_generation = guard
@@ -1341,7 +1209,6 @@ async fn activate_connection(
         Connection {
             cmd_tx,
             info,
-            debugger_pipe,
             identity: Identity::Identifying,
             connected_at_ms: now_ms(),
             last_health_check: Instant::now(),
@@ -1460,29 +1327,8 @@ async fn probe_profile(
     info: ClientInfo,
 ) -> IdentifyOutcome {
     let marker = probe_marker();
-    let debugger_pipe = inner
-        .lock()
-        .await
-        .connections
-        .get(&generation)
-        .is_some_and(|connection| connection.debugger_pipe);
-    let pattern = format!("{}.invalid", marker);
-    let (mut mark, mut unmark) = if debugger_pipe {
-        (
-            json!({ "action": "profile_mark", "marker": marker }),
-            json!({ "action": "profile_unmark" }),
-        )
-    } else {
-        (
-            json!({
-                "action": "site_mod_set",
-                "pattern": pattern,
-                "css": format!("/*{}*/", marker),
-                "label": "Stella profile check",
-            }),
-            json!({ "action": "site_mod_remove", "pattern": pattern }),
-        )
-    };
+    let mut mark = json!({ "action": "profile_mark", "marker": marker });
+    let mut unmark = json!({ "action": "profile_unmark" });
     mark["id"] = json!(format!("_probe_{}", marker));
     unmark["id"] = json!(format!("_probe_rm_{}", marker));
     let set = send_to_generation(inner, generation, mark, Duration::from_secs(5)).await;
@@ -1680,10 +1526,7 @@ async fn handle_extension_connection(
                 ) {
                     authenticated = true;
                     let info = ClientInfo::from_hello(&parsed, &extension_version);
-                    let debugger_pipe =
-                        parsed.get("debuggerPipe").and_then(Value::as_u64) == Some(1);
-                    let generation =
-                        activate_connection(&inner, cmd_tx.clone(), info, debugger_pipe).await;
+                    let generation = activate_connection(&inner, cmd_tx.clone(), info).await;
                     connection_generation = Some(generation);
                     active_generation.store(generation, Ordering::Release);
                     connected_notify.notify_waiters();

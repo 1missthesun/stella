@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { currentDeviceDestinations } from "@stella/contracts/turn-plane/placement";
 import { friendlyDeviceName } from "@stella/contracts/device-files";
 import { ChevronDown, Download } from "@/ui/icons";
-import { useT } from "@/shared/i18n";
+import { useLocale, useT } from "@/shared/i18n";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -15,8 +15,10 @@ import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { getDeviceIdOrNull } from "@/platform/electron/device-id";
 import {
   appSourceApi,
+  formatPreparing,
   useAppSourceState,
   useAutoUpdate,
+  usePreparing,
   versionOffer,
 } from "@/features/app-source/app-source-store";
 import {
@@ -154,12 +156,56 @@ const UpdateMenu = ({
   );
 };
 
+/** While the new version is got ready: what is happening and how far, the pill filling as it goes. */
+const PreparingPill = ({ step, progress }: { step: "prepare" | "download"; progress: number }) => {
+  const t = useT();
+  const locale = useLocale();
+  const label =
+    step === "download"
+      ? t("shell.appSource.downloadingUpdate")
+      : t("shell.appSource.gettingUpdateReady");
+  const percent = formatPreparing(progress, locale);
+  const value = Math.min(99, Math.floor(progress * 100));
+  return (
+    <div
+      className="shell-topbar-update-pill"
+      data-state="preparing"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={value}
+      aria-valuetext={`${label} ${percent}`}
+    >
+      <span
+        className="shell-topbar-update-pill__progress"
+        style={{ width: `${Math.min(99, progress * 100)}%` }}
+        aria-hidden
+      />
+      <span className="shell-topbar-update-pill__main">
+        <Download
+          className="shell-topbar-update-pill__icon"
+          size={12}
+          strokeWidth={2}
+          aria-hidden
+        />
+        <span className="shell-topbar-update-pill__label">{label}</span>
+        <span className="shell-topbar-update-pill__percent">{percent}</span>
+      </span>
+    </div>
+  );
+};
+
 export const ShellTopBarUpdatePill = memo(function ShellTopBarUpdatePill() {
   const t = useT();
   const state = useAppSourceState();
   const { pending, run } = useAppSourceAction();
   const offer = state ? versionOffer(state) : null;
   const computers = useOtherComputers(offer !== null && !offer.draft);
+  const preparing = usePreparing(state);
+  if (state && !offer && preparing) {
+    return <PreparingPill step={preparing.step} progress={preparing.progress} />;
+  }
   if (!state || !offer) return null;
   const updating =
     offer.adding ||

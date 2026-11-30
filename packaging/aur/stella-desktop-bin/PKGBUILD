@@ -12,9 +12,10 @@ url="https://stella.sh"
 license=('MIT')
 provides=('stella-desktop')
 conflicts=('stella-desktop')
-# The launcher's window is WebKitGTK; it uses git, curl and unzip to fetch
-# the app, libsecret for its signing key, and the rest is what the Electron
-# app it downloads links against.
+# The launcher draws its window with GTK, cairo and pango; it uses git, curl
+# and unzip to fetch the app and libsecret for its signing key. Stella's engine
+# shows web pages with WebKitGTK, and the rest is what the Electron app it
+# downloads links against.
 depends=('webkit2gtk-4.1' 'gtk3' 'glib2' 'cairo' 'openssl' 'glibc'
          'git' 'curl' 'unzip' 'libsecret'
          'nss' 'alsa-lib' 'libcups' 'mesa' 'at-spi2-core' 'libxkbcommon'
@@ -24,7 +25,7 @@ optdepends=('xdg-utils: open links in your browser'
             'gst-libav: H.264 and AAC media in the Rune engine')
 install=stella-desktop-bin.install
 options=('!strip' '!debug')
-_base="https://pub-a319aaada8144dc9be5a83625033769c.r2.dev/launcher/releases/${pkgver}"
+_base="https://dl.stella.sh/launcher/releases/${pkgver}"
 _raw="https://raw.githubusercontent.com/1missthesun/stella/${_commit}"
 source=("stella-desktop-icon-${_commit:0:12}.png::${_raw}/packages/desktop/build/icon.png"
         "LICENSE-${_commit:0:12}::${_raw}/LICENSE"

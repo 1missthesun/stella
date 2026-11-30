@@ -1,12 +1,12 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
 
 /** packages/mobile's `selectableMarkdownText` (lib/selectable-message-text.ts) over remark's tree. */
 
 type Node = { type: string; value?: string; alt?: string; children?: Node[]; ordered?: boolean; start?: number | null; checked?: boolean | null };
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parse = (markdown: string) => fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
 
 const BLOCK_TYPES = new Set(["paragraph", "heading", "code", "blockquote", "list", "table", "thematicBreak", "math", "html"]);
 
@@ -93,6 +93,6 @@ const blockText = (node: Node, indent: string): string => {
 
 /** A reply as Select shows it: the words without Markdown syntax, list markers kept. */
 export function selectableMarkdownText(markdown: string): string {
-  const root = parser.parse(markdown) as Node;
+  const root = parse(markdown) as unknown as Node;
   return blocksText(root.children ?? [], "").trim() || markdown.trim();
 }

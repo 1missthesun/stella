@@ -84,6 +84,11 @@
         "add": "Lisää",
         "dictationError": "Sanelu: {error}",
         "stop": "Pysäytä",
+        "send": "Lähetä",
+        "dictate": "Aloita sanelu",
+        "transcribing": "Litteroidaan…",
+        "voiceStart": "Aloita puhekeskustelu",
+        "voiceStop": "Lopeta puhekeskustelu",
         "placeholder": {
           "capturing": "Kaapataan näyttöä…",
           "recording": "Kysy tallenteesta…",
@@ -306,20 +311,6 @@
       },
       "voiceSession": {
         "label": "Puhuit Stellan kanssa"
-      },
-      "catchUp": {
-        "pill": "Kooste",
-        "pillLabel": "Kooste {count} uudesta viestistä",
-        "title": "Kooste",
-        "done": "Valmis",
-        "ongoing": "Käynnissä",
-        "waiting": "Odottaa sinua",
-        "loading": "Koostetaan…",
-        "failed": "Koostetta ei voitu kirjoittaa.",
-        "retry": "Yritä uudelleen",
-        "empty": "Ei mitään uutta mainittavaa.",
-        "close": "Sulje",
-        "notLoaded": "Viesti ei ole enää keskustelussa."
       },
       "attach": {
         "failedTitle": "Tiedostoa ei voitu liittää",
@@ -679,10 +670,37 @@
     "stoppedReply": "Stella ei pystynyt aloittamaan tätä vastausta",
     "tryAgainHint": "Yritä uudelleen.",
     "heldSend": {
-      "title": "Viestisi odottaa",
-      "description": "Kirjaudu Stellaan tai yhdistä ChatGPT- tai Claude-tilauksesi. Se lähtee heti, kun teet sen.",
-      "signIn": "Kirjaudu",
-      "connect": "Valitse tekoäly"
+      "title": "Kirjaudu sisään ja jatka ilmaiseksi",
+      "description": "Et tarvitse tekoälytilausta. Viestisi lähtee heti, kun olet kirjautunut.",
+      "signIn": "Kirjaudu"
+    },
+    "connectPlan": {
+      "outTitle": "Ilmainen käyttösi on käytetty",
+      "outBody": "Jatka ilmaiseksi tekoälytilauksella, joka sinulla jo on.",
+      "outBodyChatGpt": "Jatka ilmaiseksi ChatGPT-tilauksella, joka sinulla jo on.",
+      "nearTitle": "Ilmainen käyttösi on melkein käytetty",
+      "nearBody": "Sen jälkeen jatka ilmaiseksi tekoälytilauksella, joka sinulla jo on.",
+      "nearBodyChatGpt": "Sen jälkeen jatka ilmaiseksi ChatGPT-tilauksella, joka sinulla jo on.",
+      "chooseTitle": "Yhdistä tekoälytilauksesi",
+      "chooseBody": "Stella toimii sillä ilmaiseksi. Viestisi lähtee heti, kun olet yhdistänyt.",
+      "chooseBodyNoResend": "Stella toimii sillä ilmaiseksi.",
+      "connect": "Yhdistä tekoälytilauksesi",
+      "connectChatGpt": "Yhdistä ChatGPT",
+      "plans": "Katso tilaukset",
+      "noPlan": "Ei tekoälytilausta?",
+      "plus": "Hanki Stella Plus · {price}/kk",
+      "otherWays": "Käytä API-avainta tai paikallista mallia",
+      "waiting": "Viimeistele kirjautuminen selaimessa.",
+      "claudeCliMissing": "Asenna ensin Claude Code ja yritä sitten uudelleen.",
+      "failed": "Yhdistäminen ei onnistunut. Yritetäänkö uudelleen?",
+      "sending": "Yhdistetty. Lähetetään viestiäsi…",
+      "connected": "Yhdistetty. Kaikki valmista.",
+      "plusSending": "Sinulla on nyt Stella Plus. Lähetetään viestiäsi…",
+      "plusReady": "Sinulla on nyt Stella Plus.",
+      "bubble": "Ilmainen Stella-käyttösi on käytetty. Yhdistä ChatGPT-, Claude- tai Gemini-tilauksesi jatkaaksesi ilmaiseksi, tai hanki Stella Plus.",
+      "pillLead": "Onko sinulla Claude, ChatGPT tai Gemini?",
+      "pillLeadChatGpt": "Onko sinulla ChatGPT?",
+      "pillAction": "Yhdistä tilauksesi"
     }
   },
   "cloudBrowser": {
@@ -1075,15 +1093,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "Sallitaanko {name}?",
+      "allowBody": "{name} saa kaikki tallennetut kirjautumisesi.",
       "notNow": "Ei nyt",
       "allow": "Salli",
       "failed": "Se ei onnistunut. Yritä uudelleen.",
       "matchTitle": "Tarkista, että {name} näyttää tämän koodin",
       "otherDevice": "toinen laitteesi",
-      "useAnother": "Toinen laite",
       "matches": "Täsmää",
       "getTitle": "Hae kirjautumisesi tänne",
       "getBody": "Salli se laitteella {names}.",
+      "unlockTitle": "Käytetäänkö tallennettuja kirjautumisiasi täällä?",
+      "unlockBody": "Tämä tietokone saa näin kaikki tallennetut kirjautumisesi. Salli se laitteella {names}.",
+      "unlockBodyFor": "Stella tarvitsee tallennetun kirjautumisesi palveluun {service}. Tämä tietokone saa näin kaikki tallennetut kirjautumisesi. Salli se laitteella {names}.",
       "cloudUsed": "Pilvitehtävä käytti: {label}"
     }
   },
@@ -1785,6 +1806,20 @@
       "makePrivate": "Tee yksityiseksi",
       "shareFailed": "Linkkiä ei voitu muuttaa",
       "missing": "Tämä näkymä ei ole enää sovelluksissasi."
+    },
+    "p2p": {
+      "title": "Käytä tietokoneesi Stella-sovellusta",
+      "intro": "Avaa tietokoneellasi Asetukset › Tili › Yhdistä laite ja skannaa näkyvä koodi. Se yhdistää suoraan tietokoneeseesi ilman tiliä.",
+      "cameraDenied": "Stella ei voi käyttää kameraa. Salli se asetuksissa tai liitä koodi sen sijaan.",
+      "invalidCode": "Tämä ei ole Stella-pariliitoskoodi.",
+      "confirmTitle": "Muodostetaanko pari: {name}?",
+      "confirmTitleUnknown": "Muodostetaanko pari tämän tietokoneen kanssa?",
+      "confirmIntro": "Muodosta pari vain oman tietokoneesi kanssa: tämä puhelin voi käyttää sen Stellaa.",
+      "confirmId": "Tietokoneen tunnus {id}",
+      "confirmPair": "Muodosta pari",
+      "checking": "Tarkistetaan tietokonetta…",
+      "computers": "Omat tietokoneet",
+      "cloudChats": "{name} säilyttää keskustelunsa Stella-tililläsi. Kirjaudu täällä samalla tilillä nähdäksesi ne."
     }
   },
   "onboarding": {
@@ -1819,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Hei, olen Stella. Valitse ensin, miten ajattelen: Claude- tai ChatGPT-tilauksesi, oma avaimesi tai Stella-tili."
+        "signin": "Hei, olen Stella. Voit aloittaa keskustelun heti."
       },
       "progress": "Käyttöönoton eteneminen",
       "replies": {
@@ -1827,40 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Yksi näistä riittää. Voit lisätä muut myöhemmin.",
+        "body": "Ilmainen aloittaa, ei tilausta.",
         "claudeCliMissing": "Asenna ensin Claude Code ja yritä sitten uudelleen.",
         "connect": "Yhdistä",
         "error": "Yhdistäminen ei onnistunut. Yritetäänkö uudelleen?",
-        "hint": "Aloittaminen on ilmaista.",
         "inUse": "Käytössä",
         "options": {
           "apikey": {
-            "body": "Käytä omaa avaintasi Anthropicilta, OpenAI:lta, Googlelta tai muilta.",
             "title": "API-avain"
           },
           "chatgpt": {
             "body": "Kirjaudu ChatGPT:llä, niin voit käyttää tilaustasi.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Kirjaudu Googlella käyttääksesi Geminiä.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Käytä Claude Pro- tai Max-tilaustasi.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google tai sähköposti. Keskustelusi seuraavat sinua puhelimeen.",
-            "title": "Stella-tili"
+            "body": "Sisäänrakennettu tekoäly, ilmainen aloittaa",
+            "title": "Stella"
           }
         },
         "settledDesc": "Voit muuttaa tämän milloin tahansa asetuksissa.",
         "settledEngine": "Käytössä {name}",
-        "settledStella": "Kirjauduttu Stellaan",
         "signIn": "Kirjaudu",
-        "title": "Valitse tekoälysi",
+        "title": "Stella on valmis",
         "use": "Käytä",
         "waiting": "Viimeistele kirjautuminen selaimessasi ja palaa sitten tänne.",
-        "settledNone": "Tekoälyä ei ole vielä valittu",
-        "settledNoneDesc": "Kirjaudu tai yhdistä tilaus milloin tahansa aloittaaksesi.",
-        "fineOwnPlan": "ChatGPT ja Claude Code käyttävät omaa OpenAI- tai Anthropic-tilaustasi. Voit muuttaa tämän milloin tahansa asetuksista."
+        "settledTrial": "Stella on valmis",
+        "settledTrialDesc": "Kirjaudu sisään milloin vain ja jatka ilmaiseksi.",
+        "useApiKey": "Käytä API-avainta"
       },
       "skipSetup": "Skip setup"
     },
@@ -2133,7 +2169,7 @@
       "active": "Aktiivinen",
       "addInCloud": "Pilvessä",
       "addOnComputer": "Tällä tietokoneella",
-      "cardIntro": "Käytä Claude- tai ChatGPT-tilausta, josta jo maksat.",
+      "cardIntro": "Käytä Claude-, ChatGPT- tai Gemini-tilausta, josta jo maksat.",
       "chatgptBrowserWaiting": "Viimeistele kirjautuminen ChatGPT:hen selaimessasi.",
       "chatgptCloudSignedIn": "Pilvesi on kirjautunut ChatGPT:hen.",
       "chatgptComputerSignedIn": "Tämä tietokone on kirjautunut ChatGPT:hen.",
@@ -2178,7 +2214,9 @@
         "reasonCloudLogin": "Pilven kirjautuminen",
         "reasonOtherLogin": "Lisätty Stellassa",
         "reasonOwnLogin": "Tämän tietokoneen oma Claude Code -kirjautuminen",
-        "reasonSelected": "Valittu Stellassa"
+        "reasonSelected": "Valittu Stellassa",
+        "noteKeychain": "{place}: kirjautuminen on yhä tallessa, mutta Macin Avainnippu ei löydä sitä.",
+        "rowKeychain": "Ei löydy Avainnipusta"
       },
       "claudeLogin": {
         "approve": "Hyväksy avautuneella Anthropicin sivulla, niin kirjautuminen valmistuu itsestään.",
@@ -2246,14 +2284,13 @@
       "whereNone": "Ei kirjautunut",
       "stellaModels": "Stellan mallit",
       "stellaModelsHint": "Osa Stella-tilaustasi",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Kirjaudu Googlella",
-      "antigravitySignedIn": "Tämä tietokone on kirjautunut Google Antigravityyn.",
-      "antigravityHint": "Gemini Google-tilauksellasi",
+      "antigravitySignedIn": "Tämä tietokone on kirjautunut Geminiin.",
+      "antigravityHint": "Käyttää Google-tilaustasi",
       "antigravityOpened": "Googlen kirjautumissivu avautui selaimeesi. Kirjaudu siellä sisään ja liitä sitten sen näyttämä koodi.",
       "antigravityCode": "Liitä Googlen näyttämä koodi",
-      "antigravityPreparing": "Valmistellaan Google Antigravitya…",
-      "antigravityRisk": "Google voi rajoittaa tilejä, joita käytetään valvomattomaan työhön."
+      "antigravityPreparing": "Gemini valmistellaan…"
     },
     "engineModels": {
       "ariaLabel": "Mallit: {engine}",
@@ -2612,7 +2649,7 @@
       "general": "Yleiset",
       "shortcuts": "Pikanäppäimet",
       "privacy": "Tietosuoja",
-      "ai": "Claude ja ChatGPT"
+      "ai": "AI-tilaukset"
     },
     "title": "Asetukset",
     "voiceAgent": {
@@ -2676,6 +2713,11 @@
       "removedHere": "Poistettu laitteistasi",
       "declined": "Ei sallittu",
       "askAgain": "Pyydä uudelleen",
+      "onOtherDevices": "Tallennetut kirjautumisesi ovat laitteella {names}",
+      "useHereHint": "Jos käytät niitä täällä, tämä tietokone saa ne kaikki.",
+      "useHere": "Käytä täällä",
+      "notSyncingWith": "Ei synkronoida laitteen {names} kanssa",
+      "syncHere": "Synkronoi täällä",
       "asked": "Pyydetty klo {time}. Salli se laitteella {names}.",
       "askFailed": "Pyyntö ei onnistunut. Stella yrittää edelleen.",
       "askedNow": "Pyydetty",
@@ -2769,6 +2811,8 @@
         "developerCheckout": "Stella toimii täällä kehittäjän työkopiosta: päivitykset eivät muuta sitä, eikä mitään jaeta muille tietokoneillesi."
       },
       "updating": "Päivitetään…",
+      "gettingUpdateReady": "Päivitystä valmistellaan…",
+      "downloadingUpdate": "Päivitystä ladataan…",
       "afterRecording": "Tallenteesi jälkeen",
       "afterReply": "Kun Stella on vastannut",
       "devices": {
@@ -3569,7 +3613,10 @@
     "signIn": "Kirjaudu",
     "signedInContinuing": "Kirjauduttu Claudeen. Stella vastaa nyt.",
     "signedInAsResend": "Kirjauduttu Claudeen tilillä {email}. Jatka lähettämällä viestisi uudelleen.",
-    "signedInResend": "Kirjauduttu Claudeen. Jatka lähettämällä viestisi uudelleen."
+    "signedInResend": "Kirjauduttu Claudeen. Jatka lähettämällä viestisi uudelleen.",
+    "keychainTitle": "Claude ei löydä kirjautumistasi tältä Macilta",
+    "keychainDescription": "Claude-kirjautumisesi on yhä tallessa tämän Macin kirjautumisavainnipussa, mutta Avainnipun haut eivät löydä sitä, yleensä koska kirjautumisavainnippu on poistettu hakuluettelosta. Mitään ei kirjauduttu ulos.",
+    "keychainHeldDescription": "Claude-kirjautumisesi on yhä tallessa tämän Macin kirjautumisavainnipussa, mutta Avainnipun haut eivät löydä sitä. Mitään ei kirjauduttu ulos. Viestisi säilyy ja lähtee heti, kun kirjautuminen löytyy taas."
   },
   "email": {
     "title": "Sähköposti",
@@ -3995,13 +4042,16 @@
     "forgetBody": "Tämä laite lakkaa yhdistämästä siihen. Keskustelut jäävät sille tietokoneelle.",
     "computerChat": "Stella: {name}",
     "pair": {
-      "intro": "Skannaa tämä puhelimesi Stellalla tai liitä koodi toisen tietokoneen Stellaan. Se yhdistää suoraan tähän tietokoneeseen ilman tiliä, ja koodi toimii kerran.",
-      "copy": "Kopioi koodi"
+      "intro": "Skannaa tämä puhelimesi Stella-sovelluksella. Syötä toisella tietokoneella alla oleva koodi Stella-sovelluksen kohdassa ”Käytä toisen tietokoneen Stellaa”.",
+      "copy": "Kopioi koodi",
+      "shortLabel": "Lyhyt pariliitoskoodi",
+      "useOffline": "Käytä offline-koodia",
+      "noShort": "Lyhyet koodit tarvitsevat internetyhteyden. Liitä sen sijaan tämä koodi toisella tietokoneella."
     },
     "enter": {
       "title": "Käytä toisen tietokoneen Stellaa",
-      "intro": "Avaa sillä tietokoneella Asetukset › Tili › Yhdistä laite ja liitä koodi tähän.",
-      "label": "Pariliitoskoodi",
+      "intro": "Tai syötä koodi toisen tietokoneen kohdasta Asetukset › Tili › Yhdistä laite.",
+      "label": "Koodi",
       "connect": "Yhdistä",
       "connecting": "Yhdistetään…"
     },
@@ -4020,7 +4070,29 @@
       "held": "{name} on lepotilassa tai offline-tilassa. Viestisi lähtee, kun se palaa.",
       "connecting": "Yhdistetään: {name}…",
       "unpaired": "{name} poisti pariliitoksen tähän laitteeseen.",
-      "back": "Takaisin tähän tietokoneeseen"
+      "back": "Takaisin tähän tietokoneeseen",
+      "memoryTitle": "Laitteen {name} muisti",
+      "memoryEmpty": "Mitään ei ole vielä tallennettu."
+    },
+    "local": {
+      "label": "Etsi laitteita tästä verkosta",
+      "description": "Samassa verkossa olevat puhelimet ja tietokoneet voi yhdistää ilman koodia. Tietokone saattaa pyytää lupaa lähiverkon käyttöön."
+    },
+    "nearby": {
+      "title": "Lähellä olevat tietokoneet",
+      "looking": "Etsitään tietokoneita tästä verkosta…",
+      "waiting": "Salli se kohteessa {name} jatkaaksesi.",
+      "connectTo": "Yhdistä laitteeseen {name}",
+      "digitsTitle": "Yhdistä laitteeseen {name}",
+      "digitsIntro": "Syötä kuusi numeroa, jotka {name} näyttää nyt.",
+      "digitsLabel": "Kuusinumeroinen koodi",
+      "denied": "{name} ei sallinut yhteyttä.",
+      "ended": "{name} päätti pyynnön. Yritä uudelleen.",
+      "requestTitle": "{name} haluaa käyttää tämän tietokoneen Stella-sovellusta",
+      "requestIntro": "Syötä tämä koodi laitteella {name} salliaksesi pääsyn. Jos et pyytänyt tätä, älä salli sitä.",
+      "deny": "Älä salli",
+      "allow": "Salli",
+      "allowIntro": "Salli vain, jos yhdistät {name} juuri nyt."
     }
   }
 }

@@ -12,7 +12,7 @@ import { useActiveSidebarSection } from "@/features/workspace-display/sidebar-se
 import { useDisplayPanelOpen } from "@/features/workspace-display/tab-store";
 import { notifyMediaGenerationError } from "@/global/billing/paid-media-tier-toast";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
-import { useBackendValue } from "@/platform/backend/use-backend-view";
+import { useBackendValue, useLocalOwnerMode } from "@/platform/backend/use-backend-view";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
 import { displayTabKindForPayload } from "@/features/workspace-display/payload-kind";
 import { removeCanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
@@ -235,7 +235,8 @@ export function WorkList({ section = "files", idleContent = null, embedded = fal
   const { accountScope, isCloudConversationReady } = useCloudConversationSession();
   const { state } = useUiState();
   const localEntries = useFileEntries();
-  const driveFiles = (useBackendValue("drive.files", isCloudConversationReady ? DRIVE_VIEW_ARGS : "skip") as DriveFile[] | undefined) ?? NO_DRIVE_FILES;
+  const localOwner = useLocalOwnerMode();
+  const driveFiles = (useBackendValue("drive.files", isCloudConversationReady || localOwner ? DRIVE_VIEW_ARGS : "skip") as DriveFile[] | undefined) ?? NO_DRIVE_FILES;
   const entries = useMemo<readonly WorkEntry[]>(() => {
     if (driveFiles.length === 0) return localEntries;
     const drive = driveFileEntries(driveFiles);

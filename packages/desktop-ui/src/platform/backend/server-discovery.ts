@@ -46,11 +46,10 @@ export const loadServerDiscovery = (): Promise<void> => {
   return loading;
 };
 
-export const getServerDiscovery = (): ServerDiscovery | null => discovery;
-
 export const isSelfHostedServer = (): boolean =>
   launchedSelfHosted || discovery?.ownerMode === true;
 
+/** `useServerFeature` outside React (the phone's voice setting reads it). */
 export const serverFeatureOn = (feature: keyof ServerFeatures): boolean =>
   !isSelfHostedServer() || discovery?.features[feature] === true;
 

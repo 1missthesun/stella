@@ -1,11 +1,11 @@
 import { WebContentsView } from "electron";
 import { serveRendererSource } from "../../source/renderer-protocol.js";
-import { getSourceUrl } from "../../windows/window-load.js";
+import { getSourceUrl } from "@stella/node-shared/renderer/window-url.js";
 import { createSharedWebPreferences } from "../../windows/shared-window-preferences.js";
 import { configureStellaSessionPermissions } from "../../bootstrap/session-permissions.js";
 import { getMainLogger } from "../../observability/main-logger.js";
-import { DRAFT_REF_PREFIX, isDraftName, listWorktrees } from "./git.js";
-import { prepareDraftDependencies } from "./draft-deps.js";
+import { DRAFT_REF_PREFIX, isDraftName, listWorktrees } from "@stella/node-shared/app-source/git.js";
+import { prepareDraftDependencies } from "@stella/node-shared/app-source/draft-deps.js";
 
 export type DraftPreview = {
   view: WebContentsView;

@@ -10,6 +10,7 @@ import {
   saveCloudJournalCache,
   synchronizeChatMessages,
   saveChatSyncState,
+  type ChatThreadId,
 } from "./offline-chat-storage";
 
 export const JOURNAL_CACHE_MAX_RECORDS = 1_000;
@@ -154,22 +155,26 @@ export const rebuildCloudConversationCache = async (args: {
   await args.port.saveMetadata(args.metadata);
 };
 
-export const rebuildMobileCloudConversationCache = async (args: {
+export const rebuildMobileCloudConversationCache = async ({
+  thread = "cloud",
+  ...args
+}: {
   metadata: CloudConversationCacheMetadata;
   messages: ChatMessage[];
   records?: readonly JournalRecord[];
   isCurrent?: () => boolean;
+  thread?: ChatThreadId;
 }): Promise<void> =>
   rebuildCloudConversationCache({
     ...args,
     port: {
       clearMetadata: () =>
-        saveChatSyncState("cloud", { conversationId: null, cursor: null }),
+        saveChatSyncState(thread, { conversationId: null, cursor: null }),
       synchronizeMessages: (messages, current) =>
-        synchronizeChatMessages("cloud", messages, current),
-      synchronizeRecords: (encoded) => saveCloudJournalCache("cloud", encoded),
+        synchronizeChatMessages(thread, messages, current),
+      synchronizeRecords: (encoded) => saveCloudJournalCache(thread, encoded),
       saveMetadata: (metadata) =>
-        saveChatSyncState("cloud", {
+        saveChatSyncState(thread, {
           conversationId: metadata.conversationId,
           cursor: encodeCloudConversationCacheMetadata(metadata),
         }),
@@ -204,16 +209,17 @@ export const readCloudConversationCache = async (args: {
   return messages.length > 0 ? messages : null;
 };
 
-const mobileCacheReadPort: CloudConversationCacheReadPort = {
-  loadMetadata: async () => (await loadChatSyncState("cloud")).cursor,
-  loadMessages: async () => (await loadRecentChatMessages("cloud")).messages,
-  loadRecords: () => loadCloudJournalCache("cloud"),
-};
+const mobileCacheReadPort = (thread: ChatThreadId): CloudConversationCacheReadPort => ({
+  loadMetadata: async () => (await loadChatSyncState(thread)).cursor,
+  loadMessages: async () => (await loadRecentChatMessages(thread)).messages,
+  loadRecords: () => loadCloudJournalCache(thread),
+});
 
 export const readMobileCloudConversationCache = async (
   authority: CloudConversationCacheAuthority,
+  thread: ChatThreadId = "cloud",
 ): Promise<ChatMessage[] | null> =>
-  readCloudConversationCache({ authority, port: mobileCacheReadPort });
+  readCloudConversationCache({ authority, port: mobileCacheReadPort(thread) });
 
 export const readCloudJournalCache = async (args: {
   authority: CloudConversationCacheAuthority;
@@ -240,5 +246,6 @@ export const readCloudJournalCache = async (args: {
 
 export const readMobileCloudJournalCache = async (
   authority: CloudConversationCacheAuthority,
+  thread: ChatThreadId = "cloud",
 ): Promise<CloudJournalSeed | null> =>
-  readCloudJournalCache({ authority, port: mobileCacheReadPort });
+  readCloudJournalCache({ authority, port: mobileCacheReadPort(thread) });

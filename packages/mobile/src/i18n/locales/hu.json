@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Nézetek",
+      "removeView": "Eltávolítás az Appokból",
+      "tabApps": "Appok",
+      "addToApps": "Hozzáadás az appokhoz",
+      "moveFailed": "Nem sikerült áthelyezni ezt a nézetet.",
+      "viewsEmptyBody": "A Stella által készített jelentések, összehasonlítások és más nézetek itt maradnak meg.",
+      "emptyBodyWithViews": "Kérd meg Stellát, hogy készítsen neked egy appot, vagy add hozzá valamelyik nézetedet az appokhoz."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -17,20 +26,6 @@
         "reasoningEffortLabel": "Gondolkodási erőfeszítés",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Nem sikerült frissíteni a modellbeállításokat"
-      },
-      "catchUp": {
-        "pill": "Összefoglaló",
-        "pillLabel": "{count} új üzenet összefoglalása",
-        "title": "Összefoglaló",
-        "done": "Kész",
-        "ongoing": "Folyamatban",
-        "waiting": "Rád vár",
-        "loading": "Összefoglalás…",
-        "failed": "Nem sikerült megírni az összefoglalót.",
-        "retry": "Újra",
-        "empty": "Semmi új, amit érdemes megemlíteni.",
-        "close": "Bezárás",
-        "notLoaded": "Ez az üzenet már nincs a csevegésben."
       }
     }
   },
@@ -180,8 +175,6 @@
     "continue": "Tovább",
     "gotIt": "Értem",
     "loading": "Betöltés…",
-    "next": "Következő",
-    "previous": "Előző",
     "tryAgain": "Újra"
   },
   "errors": {
@@ -641,13 +634,18 @@
       }
     },
     "p2p": {
-      "entry": "A számítógéped Stellájának használata",
-      "intro": "A számítógépeden nyisd meg a Stellában a Beállítások › Fiók › Eszköz csatlakoztatása menüt. Olvasd be a megjelenő kódot, vagy írd be ide.",
-      "scan": "Kód beolvasása",
-      "orType": "vagy írd be a kódot",
-      "cameraDenied": "A Stella nem tudja használni a kamerát. Engedélyezd a Beállításokban, vagy írd be a kódot.",
-      "noCamera": "Itt nincs kamera. Írd be inkább a kódot.",
-      "leave": "Kilépés"
+      "title": "A Stella használata a számítógépeden",
+      "intro": "A számítógépeden nyisd meg a Beállítások › Fiók › Eszköz csatlakoztatása menüt, és olvasd be a megjelenő kódot. Közvetlenül a számítógépedhez csatlakozik, fiók nélkül.",
+      "cameraDenied": "A Stella nem tudja használni a kamerát. Engedélyezd a Beállításokban, vagy illeszd be a kódot.",
+      "invalidCode": "Ez nem Stella párosítási kód.",
+      "confirmTitle": "Párosítás ezzel: {name}?",
+      "confirmTitleUnknown": "Párosítás ezzel a számítógéppel?",
+      "confirmIntro": "Csak a saját számítógépeddel párosíts: ez a telefon használhatja majd a Stelláját.",
+      "confirmId": "Számítógép-azonosító: {id}",
+      "confirmPair": "Párosítás",
+      "checking": "A számítógép ellenőrzése…",
+      "computers": "Saját számítógépek",
+      "cloudChats": "{name} a Stella-fiókodban tárolja a beszélgetéseit. Jelentkezz be itt azzal a fiókkal, hogy lásd őket."
     },
     "search": {
       "cancelLabel": "Keresés megszakítása",
@@ -948,7 +946,9 @@
         "reasonCloudLogin": "A felhő bejelentkezése",
         "reasonOtherLogin": "Stellában hozzáadva",
         "reasonOwnLogin": "Ennek a számítógépnek a saját Claude Code-bejelentkezése",
-        "reasonSelected": "Kiválasztva a Stellában"
+        "reasonSelected": "Kiválasztva a Stellában",
+        "noteKeychain": "{place}: a bejelentkezés még el van mentve, de a Mac Kulcskarikája nem találja.",
+        "rowKeychain": "Nem található a Kulcskarikában"
       },
       "claudeLogin": {
         "whereCloud": "Bejelentkezés a Claude Code-ba a felhődben.",
@@ -1335,6 +1335,33 @@
       "a11y": {
         "back": "Vissza az E-mailhez"
       }
+    }
+  },
+  "devices": {
+    "more": "Továbbiak: {name}",
+    "forget": "Elfelejtés",
+    "forgetTitle": "Elfelejted ezt: {name}?",
+    "forgetBody": "Ez az eszköz többé nem csatlakozik hozzá. A csevegések azon a számítógépen maradnak.",
+    "computerChat": "Stella itt: {name}",
+    "enter": {
+      "label": "Kód",
+      "connect": "Csatlakozás",
+      "connecting": "Csatlakozás…"
+    },
+    "status": {
+      "online": "Online",
+      "onlineRelay": "Online, továbbítón keresztül",
+      "offline": "Alvó módban vagy offline",
+      "connecting": "Csatlakozás…",
+      "unpaired": "Már nincs párosítva"
+    },
+    "chat": {
+      "offline": "{name} alvó módban vagy offline. Automatikusan újracsatlakozik.",
+      "held": "{name} alvó módban vagy offline. Az üzeneted elmegy, amint újra elérhető.",
+      "connecting": "Csatlakozás ehhez: {name}…",
+      "unpaired": "{name} megszüntette a párosítást ezzel az eszközzel.",
+      "memoryTitle": "{name} memóriája",
+      "memoryEmpty": "Még nincs semmi mentve."
     }
   }
 }

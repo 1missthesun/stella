@@ -59,6 +59,7 @@ import {
   ClaudeCodeCompactionLoopError,
   claudeCodeSubscriptionLimitOf,
   getClaudeCodeStatusChangeFromStreamEvent,
+  isClaudeCodeApiErrorMessage,
   isClaudeCodeVisibleOutputNudge,
   isRejectedThinkingSignatureError,
   MAX_COMPACTIONS_PER_TURN,
@@ -1228,6 +1229,11 @@ export const runCloudClaude = async (options: {
           } else if (status.state === "running") {
             compacting = false;
           }
+          return;
+        }
+        if (isClaudeCodeApiErrorMessage(event)) {
+          // Claude Code's "API Error: …" note, not a reply: the turn's result carries the error when it ended the turn.
+          markTurnStep("claudeApiErrorMessage");
           return;
         }
         if (type === "assistant") {

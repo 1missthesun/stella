@@ -10,7 +10,7 @@ import {
   type SafeguardAction,
   type SafeguardCard,
 } from "@stella/contracts/safeguard-block";
-import { redactSensitiveJson } from "@stella/contracts/sensitive-data";
+import { redactToolResultJson } from "@stella/contracts/sensitive-data";
 import { parseViewCard, VIEW_CARD_TYPE, viewCardGroup } from "@stella/contracts/view-card";
 import type { AgentMessage } from "@stella/runtime/kernel/agent-core/types.js";
 import type { ConversationDeletedEvent } from "@stella/contracts/turn-plane/owner-events";
@@ -421,7 +421,7 @@ export abstract class OrchestratorJournalWrites extends OrchestratorRunTurn {
         .writeSpill(
           writerKey,
           role === "toolResult"
-            ? redactSensitiveJson(payloadJson)
+            ? redactToolResultJson(payloadJson)
             : payloadJson,
         )
         .catch(() => null);

@@ -502,6 +502,11 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
   "/api/admin/owners/storage": { method: "GET", run: (_request, url, env) => storage(url, env) },
   "/api/admin/owners/agent-invariants": { method: "GET", run: (_request, url, env) => agentInvariantsReport(url, env) },
   "/api/admin/owners/agent-thread": { method: "GET", run: (_request, url, env) => agentThreadEvents(url, env) },
+  "/api/admin/anon-trials": {
+    method: "GET",
+    run: async (_request, _url, env) =>
+      json(await (await import("../billing/anon-trial.js")).anonTrialStatus(env as unknown as Cloudflare.Env)),
+  },
   "/api/admin/owners/costs": { method: "GET", run: (_request, url, env) => ownerCosts(url, env) },
   "/api/admin/owners/costs/export": { method: "POST", run: (request, _url, env) => ownerCostsExport(request, env) },
   "/api/admin/costs": {

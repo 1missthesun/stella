@@ -14,7 +14,6 @@ import {
   RunnerUnavailableError,
   WorkerNotInitializedError,
 } from "../errors.js";
-import { isFramedAgentMessage } from "@stella/contracts/agent-directory";
 import {
   cancelPiPlacedAgent,
   markPlacementReconciled,
@@ -65,6 +64,7 @@ export const runsHandlers: WorkerRpcHandlers = {
       userAuthoredPrompt?: boolean;
       scheduled?: boolean;
       handoff?: boolean;
+      model?: string;
       failover?: boolean;
       attachments?: RuntimeAttachmentRef[];
       context?: unknown;
@@ -86,6 +86,7 @@ export const runsHandlers: WorkerRpcHandlers = {
           : {}),
         ...(automation.scheduled ? { scheduled: true } : {}),
         ...(automation.handoff ? { handoff: true } : {}),
+        ...(automation.handoff && automation.model ? { model: automation.model } : {}),
         ...(automation.failover ? { failover: true } : {}),
       });
     }
@@ -159,6 +160,7 @@ export const runsHandlers: WorkerRpcHandlers = {
       runKey,
       ...(payload.remoteThreadId ? { threadId: payload.remoteThreadId } : {}),
       ...(payload.lineage ? { lineage: payload.lineage } : {}),
+      ...(payload.inputId ? { inputId: payload.inputId } : {}),
       description: payload.description,
       prompt: withAttachedFiles(payload.prompt, attachments),
       ...(pickedModel ? { model: pickedModel } : {}),
@@ -333,6 +335,7 @@ const scheduleFireThroughCloud = async (
   if (!runner?.getStellaSiteAuth()) return undefined;
   const scheduleId = /^schedule:(.+):\d+$/u.exec(message.messageId)?.[1];
   try {
+    const { isFramedAgentMessage } = await import("@stella/contracts/agent-directory");
     const delivery = await runner.agentThreads.message({
       messageId: message.messageId,
       to: message.threadId,

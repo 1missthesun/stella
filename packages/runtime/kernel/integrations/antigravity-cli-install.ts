@@ -6,6 +6,7 @@ import {
   findExternalCliPath,
   findUnrunnableExternalCliPath,
 } from "@stella/node-shared/integrations/external-cli-resolution.js";
+import { waitForCliInstall } from "@stella/node-shared/integrations/cli-install-lock.js";
 import { claudeCliCommandEnv, runCliCommand } from "./claude-cli-command.js";
 import { antigravityHomeFor, askAntigravityCli } from "./antigravity-cli-status.js";
 import { CLI_REPAIR_TIMEOUT_MS, cliRealPath, createCliKeeper, type CliInstall, type CliRepairOutcome } from "./cli-keeper.js";
@@ -113,6 +114,13 @@ const removeReplacedVersions = async (env: NodeJS.ProcessEnv): Promise<void> => 
 };
 
 const runRepair = async (install: Install, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<CliRepairOutcome> => {
+  // A first install may be putting agy in place right now.
+  if (await waitForCliInstall("agy", signal)) {
+    const now = await currentInstall(env);
+    const version = now.executable ? await versionOf(now.executable, env) : null;
+    if (version && !olderThan(version, MINIMUM_VERSION)) return { status: "repaired", version, output: "" };
+    install = now;
+  }
   let output = "";
   if (install.executable && (await versionOf(install.executable, env))) {
     const updated = await runCliCommand(install.launcher, ["update"], {
@@ -155,7 +163,7 @@ const runRepair = async (install: Install, env: NodeJS.ProcessEnv, signal?: Abor
 
 const manualRepair = (install: Install | null): string =>
   install?.method === "other"
-    ? "Reinstall or update Google Antigravity's `agy` the way it was installed, then try again."
+    ? "Reinstall or update `agy` the way it was installed, then try again."
     : "Check your internet connection, then try again.";
 
 const unusable = (detail: { install: Install | null; problem: string; repair?: CliRepairOutcome }): Error => {
@@ -166,8 +174,8 @@ const unusable = (detail: { install: Install | null; problem: string; repair?: C
   return Object.assign(
     new Error(
       missing
-        ? `Google Antigravity couldn't be set up on this computer.${why} ${fix}`
-        : `Google Antigravity can't start on this computer: ${detail.install?.executable ?? "agy"} ${detail.problem}${why} ${fix}`,
+        ? `Gemini couldn't be set up on this computer.${why} ${fix}`
+        : `Gemini can't start on this computer: ${detail.install?.executable ?? "agy"} ${detail.problem}${why} ${fix}`,
     ),
     { code: "ANTIGRAVITY_CLI_UNUSABLE" },
   );

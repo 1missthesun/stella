@@ -5,17 +5,19 @@ import { ensurePatchedDeps } from "./check-patched-deps.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
-const desktop = ["./", "@stella/desktop", "@stella/desktop-ui", "@stella/desktop-rune"];
+const desktop = ["./", "@stella/desktop", "@stella/desktop-ui", "@stella/desktop-rune", "@stella/owner-store"];
+// Every kind installs peers: bun names a package's store copy by how its peers
+// resolve, so mixing `--omit peer` installs with peer installs in one checkout
+// links two copies of a package (two pi-durable copies in one bundle fail every
+// cloud chat turn with "Not a Harness"). With peers, each kind links the same
+// copies a full install does.
 const KINDS = {
-  runtime: { filters: ["@stella/runtime", "@stella/agent"], omitPeer: true },
-  backend: {
-    filters: ["./workers/*", "@stella/executor-cloud", "@stella/model-catalog"],
-    omitPeer: true,
-  },
-  desktop: { filters: desktop, omitPeer: false, electron: true },
-  mobile: { filters: ["stella-mobile"], omitPeer: false },
-  website: { filters: [...desktop, "stella-website"], omitPeer: false, electron: true },
-  full: { filters: null, omitPeer: false, electron: true },
+  runtime: { filters: ["@stella/runtime", "@stella/agent"] },
+  backend: { filters: ["./workers/*", "@stella/executor-cloud", "@stella/model-catalog", "@stella/owner-store"] },
+  desktop: { filters: desktop, electron: true },
+  mobile: { filters: ["stella-mobile"] },
+  website: { filters: [...desktop, "stella-website"], electron: true },
+  full: { filters: null, electron: true },
 };
 
 const argv = process.argv.slice(2);
@@ -33,7 +35,6 @@ if (kinds.length === 0 || unknown.length > 0) {
 const chosen = kinds.map((kind) => KINDS[kind]);
 const full = chosen.some((kind) => kind.filters === null);
 const args = ["install", "--frozen-lockfile"];
-if (!full && chosen.every((kind) => kind.omitPeer)) args.push("--omit", "peer");
 if (!full) {
   for (const filter of new Set(chosen.flatMap((kind) => kind.filters))) {
     args.push("--filter", filter);
@@ -54,7 +55,8 @@ if (result.status !== 0) {
   process.exit(result.status ?? 1);
 }
 
-// bun skips patchedDependencies under `--omit peer`.
+// A checkout installed by an older deps (with `--omit peer`) can still hold
+// unpatched or split copies; repair the former, refuse the latter.
 const problems = ensurePatchedDeps({ fix: true });
 if (problems.length > 0) {
   for (const problem of problems) console.error(`[deps] ${problem}`);

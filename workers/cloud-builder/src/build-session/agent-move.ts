@@ -27,7 +27,7 @@ export const agentDevicesSection = async (env: Pick<Cloudflare.Env, "OWNER_GATES
     ...listed.devices.map(
       (device) => `- ${device.label?.trim() || device.deviceId} [device_id: ${device.deviceId}]: ${device.online ? "online" : "offline"}`,
     ),
-    "To move yourself to one of these computers, pass its device_id to switch_destination.",
+    "To move yourself to one of these computers, pass its device_id to switch_to.",
   ].join("\n");
 };
 
@@ -57,7 +57,7 @@ export const serveAgentMoveRequest = async (
   if (device.availability && !device.availability.capabilities.includes("claude-code")) {
     return reply({
       ok: false,
-      error: `${name} isn't signed in to Claude Code, so you, on Claude Code, can't run there. Ask the user to sign in to Claude on ${name} (Settings › Claude and ChatGPT there) and try again.`,
+      error: `${name} isn't signed in to Claude Code, so you, on Claude Code, can't run there. Ask the user to sign in to Claude on ${name} (Settings › AI plans there) and try again.`,
     });
   }
   const request: MoveRequest = {

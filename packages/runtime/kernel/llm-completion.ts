@@ -22,6 +22,8 @@ export type RouteCompletionOptions = Pick<
   "reasoning" | "maxTokens" | "temperature" | "cacheRetention" | "signal"
 > & {
   apiKey?: string;
+  /** Streams the reply: each text piece as the model writes it. */
+  onDelta?: (delta: string) => void;
 };
 
 const LOCAL_PLACEHOLDER_KEY = "stella-local";
@@ -81,18 +83,27 @@ export async function completeOnRoute(
   options: RouteCompletionOptions = {},
 ): Promise<AssistantMessage> {
   const context = { ...requested, messages: [...withProcessableImages(requested.messages)] };
-  const { apiKey: givenKey, ...request } = options;
+  const { apiKey: givenKey, onDelta, ...request } = options;
   const models = createModels();
+  // Streaming reads the same reply as it is written; the final message is what returns either way.
+  const complete = async (model: Model<Api>, streamOptions: Parameters<typeof models.completeSimple>[2]) => {
+    if (!onDelta) return await models.completeSimple(model, context, streamOptions);
+    const stream = models.streamSimple(model, context, streamOptions);
+    for await (const event of stream) {
+      if (event.type === "text_delta" && event.delta) onDelta(event.delta);
+    }
+    return await stream.result();
+  };
   if (route.stella) {
     const { access, spec } = route.stella;
     models.setProvider(stellaProvider({ access, models: [spec] }));
-    return await models.completeSimple(stellaModel(spec, access.relayBaseUrl), context, request);
+    return await complete(stellaModel(spec, access.relayBaseUrl), request);
   }
   const apiKey = givenKey ?? (await route.getApiKey())?.trim();
   const send = async (key: string | undefined) => {
     const { provider, model } = await directTarget(route);
     models.setProvider(provider);
-    return models.completeSimple(model, context, {
+    return complete(model, {
       ...request,
       ...(key ? { apiKey: key } : {}),
       ...(model.headers ? { headers: model.headers } : {}),

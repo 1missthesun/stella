@@ -1,3 +1,5 @@
+import { htmlToText } from "./html-conversion.js";
+
 export const MAX_FETCH_BODY_CHARS = 80_000;
 export const FETCH_TIMEOUT_MS = 30_000;
 export const MAX_FETCH_REDIRECTS = 5;
@@ -44,23 +46,6 @@ const readCappedText = async (response: Response): Promise<string> => {
     if (offset >= total) break;
   }
   return new TextDecoder().decode(joined);
-};
-
-const htmlToText = (html: string): string => {
-  let text = html.replace(/<script[\s\S]*?<\/script>/gi, "");
-  text = text.replace(/<style[\s\S]*?<\/style>/gi, "");
-  text = text.replace(/<(?:br|p|div|li|h[1-6]|tr)[^>]*>/gi, "\n");
-  text = text.replace(/<[^>]+>/g, "");
-  text = text
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, " ");
-  text = text.replace(/[ \t]+/g, " ");
-  text = text.replace(/\n{3,}/g, "\n\n");
-  return text.trim();
 };
 
 export type WebFetchCoreOptions = {

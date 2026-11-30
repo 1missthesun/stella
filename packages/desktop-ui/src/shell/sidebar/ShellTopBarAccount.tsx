@@ -32,7 +32,7 @@ interface ShellTopBarAccountProps {
 export const ShellTopBarAccount = ({ onSignIn }: ShellTopBarAccountProps) => {
   const t = useT();
   const { user: accountUser, hasConnectedAccount } = useCurrentUser();
-  const { user: sessionUser } = useAuthSessionState();
+  const { user: sessionUser, isLoading: sessionIsLoading } = useAuthSessionState();
   const { nickname } = useNickname();
   const sessionPaused = useAuthBootstrapState().status === "reauth_required";
   const user = {
@@ -58,6 +58,9 @@ export const ShellTopBarAccount = ({ onSignIn }: ShellTopBarAccountProps) => {
     pendingSignOutRef.current = false;
     openSignOutDialog();
   };
+
+  // Until the stored session is read back, neither: a signed-in reload would flash "Sign in".
+  if (!hasConnectedAccount && sessionIsLoading) return null;
 
   if (!hasConnectedAccount) {
     return (

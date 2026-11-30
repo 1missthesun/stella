@@ -80,6 +80,11 @@
         "add": "Thêm",
         "dictationError": "Đọc chính tả: {error}",
         "stop": "Dừng",
+        "send": "Gửi",
+        "dictate": "Bắt đầu đọc chính tả",
+        "transcribing": "Đang chép lời…",
+        "voiceStart": "Bắt đầu trò chuyện bằng giọng nói",
+        "voiceStop": "Kết thúc trò chuyện bằng giọng nói",
         "placeholder": {
           "capturing": "Đang chụp màn hình…",
           "recording": "Hỏi về bản ghi…",
@@ -300,20 +305,6 @@
       },
       "voiceSession": {
         "label": "Đã trò chuyện với Stella"
-      },
-      "catchUp": {
-        "pill": "Tóm tắt",
-        "pillLabel": "Tóm tắt {count} tin nhắn mới",
-        "title": "Tóm tắt",
-        "done": "Đã xong",
-        "ongoing": "Đang thực hiện",
-        "waiting": "Đang chờ bạn",
-        "loading": "Đang tóm tắt…",
-        "failed": "Không thể viết bản tóm tắt này.",
-        "retry": "Thử lại",
-        "empty": "Không có gì mới đáng chú ý.",
-        "close": "Đóng",
-        "notLoaded": "Tin nhắn đó không còn trong cuộc trò chuyện."
       },
       "attach": {
         "failedTitle": "Không thể đính kèm tệp",
@@ -673,10 +664,37 @@
     "stoppedReply": "Stella không thể bắt đầu phản hồi này",
     "tryAgainHint": "Vui lòng thử lại.",
     "heldSend": {
-      "title": "Tin nhắn của bạn đang chờ",
-      "description": "Đăng nhập Stella, hoặc kết nối gói ChatGPT hay Claude của bạn. Tin nhắn sẽ được gửi ngay khi bạn làm xong.",
-      "signIn": "Đăng nhập",
-      "connect": "Chọn AI của bạn"
+      "title": "Đăng nhập để tiếp tục miễn phí",
+      "description": "Không cần gói AI nào. Tin nhắn của bạn sẽ được gửi ngay khi bạn đăng nhập.",
+      "signIn": "Đăng nhập"
+    },
+    "connectPlan": {
+      "outTitle": "Bạn đã dùng hết lượt miễn phí",
+      "outBody": "Tiếp tục miễn phí với gói AI bạn đang có.",
+      "outBodyChatGpt": "Tiếp tục miễn phí với gói ChatGPT bạn đang có.",
+      "nearTitle": "Lượt miễn phí của bạn sắp hết",
+      "nearBody": "Sau đó, tiếp tục miễn phí với gói AI bạn đang có.",
+      "nearBodyChatGpt": "Sau đó, tiếp tục miễn phí với gói ChatGPT bạn đang có.",
+      "chooseTitle": "Kết nối gói AI của bạn",
+      "chooseBody": "Stella chạy miễn phí trên gói đó. Tin nhắn sẽ được gửi ngay khi bạn kết nối.",
+      "chooseBodyNoResend": "Stella chạy miễn phí trên gói đó.",
+      "connect": "Kết nối gói AI của bạn",
+      "connectChatGpt": "Kết nối ChatGPT",
+      "plans": "Xem các gói",
+      "noPlan": "Chưa có gói AI?",
+      "plus": "Dùng Stella Plus · {price}/tháng",
+      "otherWays": "Dùng khóa API hoặc mô hình cục bộ",
+      "waiting": "Hoàn tất đăng nhập trong trình duyệt.",
+      "claudeCliMissing": "Hãy cài Claude Code trước rồi thử lại.",
+      "failed": "Không kết nối được. Thử lại?",
+      "sending": "Đã kết nối. Đang gửi tin nhắn…",
+      "connected": "Đã kết nối. Mọi thứ đã sẵn sàng.",
+      "plusSending": "Bạn đã có Stella Plus. Đang gửi tin nhắn…",
+      "plusReady": "Bạn đã có Stella Plus.",
+      "bubble": "Bạn đã dùng hết lượt Stella miễn phí. Kết nối gói ChatGPT, Claude hoặc Gemini để tiếp tục miễn phí, hoặc dùng Stella Plus.",
+      "pillLead": "Bạn có Claude, ChatGPT hoặc Gemini?",
+      "pillLeadChatGpt": "Bạn có ChatGPT?",
+      "pillAction": "Kết nối gói của bạn"
     }
   },
   "cloudBrowser": {
@@ -1065,15 +1083,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "Cho phép {name}?",
+      "allowBody": "{name} sẽ nhận tất cả thông tin đăng nhập đã lưu của bạn.",
       "notNow": "Để sau",
       "allow": "Cho phép",
       "failed": "Chưa thực hiện được. Hãy thử lại.",
       "matchTitle": "Kiểm tra {name} hiện mã này",
       "otherDevice": "thiết bị khác của bạn",
-      "useAnother": "Thiết bị khác",
       "matches": "Khớp",
       "getTitle": "Đưa thông tin đăng nhập về đây",
       "getBody": "Hãy cho phép trên {names}.",
+      "unlockTitle": "Dùng thông tin đăng nhập đã lưu ở đây?",
+      "unlockBody": "Máy tính này sẽ nhận tất cả thông tin đăng nhập đã lưu của bạn. Hãy cho phép trên {names}.",
+      "unlockBodyFor": "Stella cần thông tin đăng nhập đã lưu của bạn cho {service}. Máy tính này sẽ nhận tất cả thông tin đăng nhập đã lưu của bạn. Hãy cho phép trên {names}.",
       "cloudUsed": "Tác vụ đám mây đã dùng {label}"
     }
   },
@@ -1775,6 +1796,20 @@
       "makePrivate": "Đặt riêng tư",
       "shareFailed": "Không thể thay đổi liên kết",
       "missing": "Chế độ xem này không còn trong Ứng dụng của bạn."
+    },
+    "p2p": {
+      "title": "Dùng Stella của máy tính bạn",
+      "intro": "Trên máy tính, mở Cài đặt › Tài khoản › Kết nối thiết bị rồi quét mã hiển thị. Kết nối trực tiếp với máy tính của bạn, không cần tài khoản.",
+      "cameraDenied": "Stella không dùng được camera. Cho phép trong Cài đặt hoặc dán mã thay thế.",
+      "invalidCode": "Đây không phải mã ghép nối của Stella.",
+      "confirmTitle": "Ghép nối với {name}?",
+      "confirmTitleUnknown": "Ghép nối với máy tính này?",
+      "confirmIntro": "Chỉ ghép nối với máy tính của chính bạn: điện thoại này sẽ dùng được Stella trên đó.",
+      "confirmId": "ID máy tính {id}",
+      "confirmPair": "Ghép nối",
+      "checking": "Đang kiểm tra máy tính…",
+      "computers": "Máy tính của bạn",
+      "cloudChats": "{name} lưu các cuộc trò chuyện trong tài khoản Stella của bạn. Đăng nhập tại đây bằng tài khoản đó để xem."
     }
   },
   "onboarding": {
@@ -1809,7 +1844,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Xin chào, tôi là Stella. Trước tiên, hãy chọn cách tôi suy nghĩ: gói Claude hoặc ChatGPT bạn đang có, khóa riêng của bạn hoặc tài khoản Stella."
+        "signin": "Xin chào, tôi là Stella. Bạn có thể bắt đầu trò chuyện ngay."
       },
       "progress": "Tiến trình thiết lập",
       "replies": {
@@ -1817,40 +1852,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Chỉ cần một trong số này là đủ. Bạn có thể thêm các cái khác sau.",
+        "body": "Miễn phí để bắt đầu, không cần đăng ký gói.",
         "claudeCliMissing": "Hãy cài Claude Code trước rồi thử lại.",
         "connect": "Kết nối",
         "error": "Chưa kết nối được. Thử lại nhé?",
-        "hint": "Bắt đầu miễn phí.",
         "inUse": "Đang dùng",
         "options": {
           "apikey": {
-            "body": "Dùng khóa của riêng bạn từ Anthropic, OpenAI, Google và các nhà cung cấp khác.",
             "title": "Khóa API"
           },
           "chatgpt": {
             "body": "Đăng nhập bằng ChatGPT để dùng gói của bạn.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Đăng nhập bằng Google để dùng Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Dùng gói Claude Pro hoặc Max của bạn.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google hoặc email. Các cuộc trò chuyện của bạn theo bạn sang điện thoại.",
-            "title": "Tài khoản Stella"
+            "body": "AI tích hợp, miễn phí để bắt đầu",
+            "title": "Stella"
           }
         },
         "settledDesc": "Đổi bất cứ lúc nào trong Cài đặt.",
         "settledEngine": "Đang dùng {name}",
-        "settledStella": "Đã đăng nhập vào Stella",
         "signIn": "Đăng nhập",
-        "title": "Chọn AI của bạn",
+        "title": "Stella đã sẵn sàng",
         "use": "Dùng",
         "waiting": "Hãy đăng nhập xong trong trình duyệt, rồi quay lại đây.",
-        "settledNone": "Chưa chọn AI nào",
-        "settledNoneDesc": "Đăng nhập hoặc kết nối một gói bất cứ lúc nào để bắt đầu trò chuyện.",
-        "fineOwnPlan": "ChatGPT và Claude Code dùng gói đăng ký của chính bạn với OpenAI hoặc Anthropic. Đổi bất cứ lúc nào trong Cài đặt."
+        "settledTrial": "Stella đã sẵn sàng",
+        "settledTrialDesc": "Đăng nhập bất cứ lúc nào để tiếp tục miễn phí.",
+        "useApiKey": "Dùng khóa API"
       },
       "skipSetup": "Skip setup"
     },
@@ -2123,7 +2159,7 @@
       "active": "Đang dùng",
       "addInCloud": "Trên đám mây",
       "addOnComputer": "Trên máy tính này",
-      "cardIntro": "Dùng gói Claude hoặc ChatGPT bạn đang trả phí.",
+      "cardIntro": "Dùng gói Claude, ChatGPT hoặc Gemini bạn đang trả phí.",
       "chatgptBrowserWaiting": "Hoàn tất đăng nhập ChatGPT trong trình duyệt của bạn.",
       "chatgptCloudSignedIn": "Đám mây của bạn đã đăng nhập ChatGPT.",
       "chatgptComputerSignedIn": "Máy tính này đã đăng nhập ChatGPT.",
@@ -2168,7 +2204,9 @@
         "reasonCloudLogin": "Đăng nhập của đám mây",
         "reasonOtherLogin": "Đã thêm trong Stella",
         "reasonOwnLogin": "Đăng nhập Claude Code riêng của máy tính này",
-        "reasonSelected": "Đã chọn trong Stella"
+        "reasonSelected": "Đã chọn trong Stella",
+        "noteKeychain": "{place}: thông tin đăng nhập vẫn được lưu, nhưng Chuỗi khóa của máy Mac không tìm thấy.",
+        "rowKeychain": "Không có trong Chuỗi khóa"
       },
       "claudeLogin": {
         "approve": "Phê duyệt trên trang Anthropic vừa mở, việc đăng nhập sẽ tự hoàn tất.",
@@ -2236,14 +2274,13 @@
       "whereNone": "Chưa đăng nhập",
       "stellaModels": "Mô hình của Stella",
       "stellaModelsHint": "Thuộc gói Stella của bạn",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Đăng nhập bằng Google",
-      "antigravitySignedIn": "Máy tính này đã đăng nhập Google Antigravity.",
-      "antigravityHint": "Gemini theo gói Google của bạn",
+      "antigravitySignedIn": "Máy tính này đã đăng nhập Gemini.",
+      "antigravityHint": "Dùng gói Google của bạn",
       "antigravityOpened": "Trang đăng nhập của Google đã mở trong trình duyệt. Hãy đăng nhập ở đó rồi dán mã hiển thị.",
       "antigravityCode": "Dán mã Google hiển thị",
-      "antigravityPreparing": "Đang chuẩn bị Google Antigravity…",
-      "antigravityRisk": "Google có thể giới hạn các tài khoản dùng cho công việc không có người giám sát."
+      "antigravityPreparing": "Đang chuẩn bị Gemini…"
     },
     "engineModels": {
       "ariaLabel": "Mô hình {engine}",
@@ -2602,7 +2639,7 @@
       "general": "Chung",
       "shortcuts": "Phím tắt",
       "privacy": "Quyền riêng tư",
-      "ai": "Claude và ChatGPT"
+      "ai": "Gói AI"
     },
     "title": "Cài đặt",
     "voiceAgent": {
@@ -2666,6 +2703,11 @@
       "removedHere": "Đã gỡ khỏi thiết bị của bạn",
       "declined": "Không được phép",
       "askAgain": "Hỏi lại",
+      "onOtherDevices": "Thông tin đăng nhập đã lưu của bạn ở trên {names}",
+      "useHereHint": "Dùng ở đây sẽ đưa tất cả vào máy tính này.",
+      "useHere": "Dùng ở đây",
+      "notSyncingWith": "Không đồng bộ với {names}",
+      "syncHere": "Đồng bộ tại đây",
       "asked": "Đã hỏi lúc {time}. Hãy cho phép trên {names}.",
       "askFailed": "Không hỏi được. Stella vẫn đang thử lại.",
       "askedNow": "Đã hỏi",
@@ -2758,6 +2800,8 @@
         "developerCheckout": "Stella đang chạy từ bản checkout của nhà phát triển tại đây: các bản cập nhật không thay đổi nó và không có gì được chia sẻ với các máy tính khác của bạn."
       },
       "updating": "Đang cập nhật…",
+      "gettingUpdateReady": "Đang chuẩn bị bản cập nhật…",
+      "downloadingUpdate": "Đang tải bản cập nhật…",
       "afterRecording": "Sau khi ghi xong",
       "afterReply": "Sau khi Stella trả lời xong",
       "devices": {
@@ -3535,7 +3579,10 @@
     "signIn": "Đăng nhập",
     "signedInContinuing": "Đã đăng nhập Claude. Stella đang trả lời.",
     "signedInAsResend": "Đã đăng nhập Claude bằng {email}. Gửi lại tin nhắn để tiếp tục.",
-    "signedInResend": "Đã đăng nhập Claude. Gửi lại tin nhắn để tiếp tục."
+    "signedInResend": "Đã đăng nhập Claude. Gửi lại tin nhắn để tiếp tục.",
+    "keychainTitle": "Claude không tìm thấy thông tin đăng nhập của bạn trên máy Mac này",
+    "keychainDescription": "Thông tin đăng nhập Claude của bạn vẫn được lưu trong chuỗi khóa đăng nhập của máy Mac này, nhưng tìm kiếm Chuỗi khóa không thấy, thường là do chuỗi khóa đăng nhập đã bị gỡ khỏi danh sách tìm kiếm. Không có gì bị đăng xuất.",
+    "keychainHeldDescription": "Thông tin đăng nhập Claude của bạn vẫn được lưu trong chuỗi khóa đăng nhập của máy Mac này, nhưng tìm kiếm Chuỗi khóa không thấy. Không có gì bị đăng xuất. Tin nhắn của bạn được giữ lại và sẽ gửi ngay khi tìm thấy lại."
   },
   "email": {
     "title": "Email",
@@ -3936,13 +3983,16 @@
     "forgetBody": "Thiết bị này sẽ ngừng kết nối với máy đó. Các cuộc trò chuyện vẫn ở trên máy tính đó.",
     "computerChat": "Stella trên {name}",
     "pair": {
-      "intro": "Quét mã này bằng Stella trên điện thoại, hoặc dán mã vào Stella trên máy tính khác. Kết nối đi thẳng tới máy tính này, không cần tài khoản, và chỉ dùng được một lần.",
-      "copy": "Sao chép mã"
+      "intro": "Quét mã này bằng Stella trên điện thoại. Trên máy tính khác, nhập mã bên dưới trong Stella tại mục “Dùng Stella của máy tính khác”.",
+      "copy": "Sao chép mã",
+      "shortLabel": "Mã ghép nối ngắn",
+      "useOffline": "Dùng mã ngoại tuyến",
+      "noShort": "Mã ngắn cần có internet. Thay vào đó, hãy dán mã này trên máy tính kia."
     },
     "enter": {
       "title": "Dùng Stella của máy tính khác",
-      "intro": "Trên máy tính đó, mở Cài đặt › Tài khoản › Kết nối thiết bị, rồi dán mã vào đây.",
-      "label": "Mã ghép đôi",
+      "intro": "Hoặc nhập mã từ Cài đặt › Tài khoản › Kết nối thiết bị trên máy tính đó.",
+      "label": "Mã",
       "connect": "Kết nối",
       "connecting": "Đang kết nối…"
     },
@@ -3961,7 +4011,29 @@
       "held": "{name} đang ngủ hoặc ngoại tuyến. Tin nhắn của bạn sẽ được gửi khi nó trở lại.",
       "connecting": "Đang kết nối tới {name}…",
       "unpaired": "{name} đã hủy ghép đôi thiết bị này.",
-      "back": "Quay lại máy tính này"
+      "back": "Quay lại máy tính này",
+      "memoryTitle": "Bộ nhớ của {name}",
+      "memoryEmpty": "Chưa có gì được lưu."
+    },
+    "local": {
+      "label": "Tìm thiết bị trên mạng này",
+      "description": "Điện thoại và máy tính trên cùng mạng có thể ghép nối mà không cần mã. Máy tính có thể hỏi quyền truy cập mạng cục bộ."
+    },
+    "nearby": {
+      "title": "Máy tính ở gần",
+      "looking": "Đang tìm máy tính trên mạng này…",
+      "waiting": "Hãy cho phép trên {name} để tiếp tục.",
+      "connectTo": "Kết nối với {name}",
+      "digitsTitle": "Kết nối với {name}",
+      "digitsIntro": "Nhập sáu chữ số mà {name} đang hiển thị.",
+      "digitsLabel": "Mã sáu chữ số",
+      "denied": "{name} không cho phép.",
+      "ended": "{name} đã kết thúc yêu cầu. Hãy thử lại.",
+      "requestTitle": "{name} muốn dùng Stella của máy tính này",
+      "requestIntro": "Nhập mã này trên {name} để cho phép truy cập. Nếu bạn không yêu cầu, đừng cho phép.",
+      "deny": "Không cho phép",
+      "allow": "Cho phép",
+      "allowIntro": "Chỉ cho phép nếu bạn đang kết nối {name} ngay lúc này."
     }
   }
 }

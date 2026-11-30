@@ -21,6 +21,8 @@ mod engine;
 mod fx;
 mod input;
 mod keys;
+#[cfg(target_os = "macos")]
+mod keychain;
 mod location;
 mod p2p;
 mod look_up;
@@ -37,6 +39,7 @@ mod swap_view;
 mod swapfx;
 mod text;
 mod text_services;
+mod to_host;
 mod trim;
 mod tree;
 mod view;
@@ -48,7 +51,9 @@ mod webview_look;
 #[cfg(all(target_os = "linux", feature = "webview"))]
 mod webview_input;
 #[cfg(all(target_os = "linux", feature = "webview"))]
-mod xwayland_scale;
+mod webview_popups;
+#[cfg(all(target_os = "linux", feature = "webview"))]
+mod webview_wayland;
 mod windows;
 
 use std::process::{Child, Command, Stdio};
@@ -61,7 +66,7 @@ use crate::windows::Win;
 
 struct Boot {
     rx: mpsc::Receiver<protocol::Msg>,
-    to_host: Box<dyn std::io::Write>,
+    to_host: Box<dyn std::io::Write + Send>,
     child: Child,
     waker: Arc<Mutex<Option<Waker>>>,
 }
@@ -70,7 +75,7 @@ struct Boot {
 /// anything the host or its children print on stdout can't corrupt it; an inherited fd 3 (the
 /// launcher's socket) passes through untouched. Windows uses the host's stdio for now.
 #[cfg(unix)]
-fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write>) {
+fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>) {
     use std::os::fd::{AsFd, AsRawFd};
     use std::os::unix::process::CommandExt;
     let (from_host, host_out) = std::io::pipe().expect("bridge pipe");
@@ -90,6 +95,14 @@ fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<d
             libc::close(hi_out);
             libc::close(hi_in);
             libc::setpgid(0, 0);
+            // A forked child keeps this thread's mask: without this the host never sees the
+            // SIGTERM a quit sends it (`end_host`), so main's quit never runs and it is killed.
+            let mut quit: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut quit);
+            for sig in QUIT_SIGNALS {
+                libc::sigaddset(&mut quit, sig);
+            }
+            libc::sigprocmask(libc::SIG_UNBLOCK, &quit, std::ptr::null_mut());
             #[cfg(target_os = "linux")]
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             Ok(())
@@ -142,7 +155,7 @@ pub fn end_host(mut c: std::process::Child) {
 const QUIT_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 
 /// Leaves the quit signals to `end_host_on_signals`' thread: called first in `main`, so every
-/// thread the process starts blocks them too.
+/// thread the process starts blocks them too (the host unblocks them in `spawn_host`).
 #[cfg(unix)]
 fn block_quit_signals() {
     // SAFETY: plain sigset calls on a local set, then the calling thread's mask.
@@ -196,7 +209,7 @@ fn end_host_on_signals() {
 }
 
 #[cfg(not(unix))]
-fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write>) {
+fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>) {
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = cmd.spawn().unwrap_or_else(|e| panic!("could not start the TS host: {e}"));
     let out = child.stdout.take().expect("piped stdout");
@@ -245,6 +258,11 @@ fn spawn_ts() -> Boot {
         if cfg!(target_os = "macos") && std::env::var_os("STELLA_RUNE_MEDIA_PROMPTS").is_none() && exe.to_string_lossy().contains(".app/Contents/MacOS/") {
             cmd.env("STELLA_RUNE_MEDIA_PROMPTS", "1");
         }
+        // The Keychain trusts the signed Stella.app, not /usr/bin/security: the host reads
+        // safeStorage's key through this executable (`keychain.rs`) so it opens without a prompt.
+        if cfg!(target_os = "macos") && exe.to_string_lossy().contains(".app/Contents/MacOS/") {
+            cmd.env("STELLA_RUNE_KEYCHAIN_HELPER", &exe);
+        }
     }
     let (child, from_host, to_host) = spawn_host(&mut cmd);
     let (tx, rx) = mpsc::channel();
@@ -252,22 +270,6 @@ fn spawn_ts() -> Boot {
     let w2 = waker.clone();
     std::thread::Builder::new().name("ts-bridge".into()).spawn(move || protocol::read_loop(from_host, tx, w2)).expect("bridge thread");
     Boot { rx, to_host, child, waker }
-}
-
-/// Linux: native child WebViews need an X11 parent, so with webviews built in the engine runs on
-/// X11 (XWayland under a Wayland session) unless `STELLA_RUNE_BACKEND=wayland`.
-#[cfg(all(target_os = "linux", feature = "webview"))]
-fn linux_backend() {
-    let want = std::env::var("STELLA_RUNE_BACKEND").unwrap_or_default();
-    if want != "wayland" && std::env::var_os("DISPLAY").is_some() {
-        let scale = std::env::var_os("WINIT_X11_SCALE_FACTOR").is_none().then(xwayland_scale::desktop_scale).flatten();
-        // SAFETY: before any thread that reads the environment starts.
-        unsafe {
-            if let Some(scale) = scale { std::env::set_var("WINIT_X11_SCALE_FACTOR", scale.to_string()); }
-            std::env::remove_var("WAYLAND_DISPLAY");
-            std::env::set_var("GDK_BACKEND", "x11");
-        }
-    }
 }
 
 /// The main window comes on screen with the host's first content, which shows it
@@ -291,6 +293,10 @@ fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> r
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if let Some(code) = keychain::run_from_args() {
+        std::process::exit(code);
+    }
     trim::init();
     #[cfg(unix)]
     block_quit_signals();
@@ -299,8 +305,6 @@ fn main() {
     let desktop_fonts = desktop_fonts::start();
     #[cfg(target_os = "macos")]
     rune::text::set_fallback_base(Some("Lucida Grande"));
-    #[cfg(all(target_os = "linux", feature = "webview"))]
-    linux_backend();
     // Electron Stella's Wayland app_id is the root package name, so window rules and docks match both.
     #[cfg(target_os = "linux")]
     {
@@ -330,25 +334,49 @@ fn main() {
         e.child = Some(boot.child);
         e.main_waker = boot.waker;
     });
-    let w = std::env::var("STELLA_RUNE_W").ok().and_then(|v| v.parse().ok()).unwrap_or(1280.0);
-    let h = std::env::var("STELLA_RUNE_H").ok().and_then(|v| v.parse().ok()).unwrap_or(820.0);
+    let env_size = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
+    let (env_w, env_h) = (env_size("STELLA_RUNE_W"), env_size("STELLA_RUNE_H"));
     let main_props: props::Props = std::env::var("STELLA_RUNE_WINDOW")
         .ok()
         .and_then(|j| serde_json::from_str(&j).map_err(|e| eprintln!("stella-engine: STELLA_RUNE_WINDOW: {e}")).ok())
         .unwrap_or_default();
     let mut p = main_props.clone();
-    if p.w.is_none() {
-        p.w = Some(props::Size::Pt(w));
-        p.h = Some(props::Size::Pt(h));
-    }
+    let given = match (&p.w, &p.h) {
+        (Some(props::Size::Pt(w)), Some(props::Size::Pt(h))) => Some((*w, *h)),
+        _ => None,
+    };
+    let min = p.min_size.map_or(windows::MAIN_MIN_SIZE, |[w, h]| (w, h));
+    let open = windows::MainOpen {
+        size: given.unwrap_or((env_w.unwrap_or(windows::FULL_WINDOW.0), env_h.unwrap_or(windows::FULL_WINDOW.1))),
+        fit: given.is_none() && env_w.is_none() && env_h.is_none(),
+        min,
+    };
+    p.w = Some(props::Size::Pt(open.size.0));
+    p.h = Some(props::Size::Pt(open.size.1));
+    // Windows can say where the primary work area is before any window exists: the main window
+    // is made at Electron's place and size, never moved or resized there.
+    #[cfg(windows)]
+    let made_at = p.position.is_none().then(windows::primary_work_area).flatten().map(|(work, k)| {
+        let ([x, y], size) = open.bounds(work);
+        p.w = Some(props::Size::Pt(size.0));
+        p.h = Some(props::Size::Pt(size.1));
+        ((x * k).round() as i32, (y * k).round() as i32)
+    });
+    #[cfg(not(windows))]
+    let made_at: Option<(i32, i32)> = None;
     if p.title.is_none() {
         p.title = Some("Stella".into());
     }
+    windows::main_opened(&p, min);
     let mut spec = windows::app_spec(&p);
-    spec.min_size = p.min_size.map(|[w, h]| (w, h)).or(Some((480.0, 600.0)));
+    spec.min_size = Some(min);
     // Electron's globalShortcut takes a bare key (Show Stella's Escape discard).
     let app = App::new(spec).init(|| Win { node: 0, main: true, inputs: Default::default(), bg: None }).keep_running().allow_unmodified_shortcuts();
-    let options = windows::options(&p);
+    let mut options = windows::options(&p);
+    if let Some(at) = made_at {
+        options.position = Some(at);
+        options.logical_position = None;
+    }
     #[cfg(target_os = "macos")]
     let options = hidden_until_content(options, &p);
     let app = windows::decorate_main(app, &p).window_options(options);
@@ -356,8 +384,8 @@ fn main() {
     let app = {
         let desktop = desktop_fonts::wait(&desktop_fonts, std::time::Duration::from_millis(250));
         rune::text::set_fallback_base(desktop.ui_family.as_deref());
-        let scale = std::env::var("WINIT_X11_SCALE_FACTOR").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
-        let (mode, why) = desktop_fonts::smoothing(&desktop, scale);
+        // At scale 1 until a window knows its output's (`windows::smoothing_at_scale`).
+        let (mode, why) = desktop_fonts::smoothing(&desktop, 1.0);
         eprintln!("stella-engine: text {mode:?} ({why}, system-ui {:?})", desktop.ui_family);
         app.font_smoothing(mode)
     };
@@ -368,11 +396,11 @@ fn main() {
     let app = app.on_open_url(|_s: &mut Win, url: &str, _tx| engine::send(serde_json::json!({ "t": "open-url", "url": url })));
     let _ = services::APP.set(app.handle());
     // Electron opens the full window centred in the primary work area (full-window.js) when no
-    // place is given; the system's default would cascade it.
-    let centre = std::cell::Cell::new(p.position.is_none());
+    // place is given; the system's default would cascade it. Windows made it there already.
+    let place = std::cell::Cell::new((p.position.is_none() && made_at.is_none()).then_some(open));
     app.on_window(move |h| {
-        if centre.replace(false) {
-            windows::centre_in_work_area(h);
+        if let Some(open) = place.take() {
+            windows::place_main(h, open);
         }
         let h = h.clone();
         engine::with(|e| {
@@ -389,7 +417,23 @@ fn main() {
         crate::views::on_frame(f);
     })
     .on_frame_presented(|p| METRICS.lock().unwrap_or_else(|e| e.into_inner()).on_presented(p))
+    .on_power(|_s: &mut Win, event, _| {
+        // As Electron's powerMonitor names them; `user` is false for a dark wake.
+        let (kind, user) = match event {
+            rune::PowerEvent::WillSleep => ("suspend", None),
+            rune::PowerEvent::DidWake { user } => ("resume", Some(user)),
+            rune::PowerEvent::ScreenLocked => ("lock-screen", None),
+            rune::PowerEvent::ScreenUnlocked => ("unlock-screen", None),
+            _ => return,
+        };
+        let mut msg = serde_json::json!({ "t": "power", "kind": kind });
+        if let Some(user) = user {
+            msg["user"] = user.into();
+        }
+        engine::send(msg);
+    })
     .on_quit(|_s: &mut Win, _| {
+        to_host::flush(std::time::Duration::from_millis(200));
         if let Some(c) = engine::with(|e| e.child.take()) {
             end_host(c);
         }

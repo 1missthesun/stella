@@ -142,6 +142,7 @@ secrets only reach Previews created afterwards.
 | Other workers | That worker's deploy | Immediately |
 | Mobile JS/TS | OTA (`publish-ota.sh`) | Downloaded on launch, applied on the next cold start |
 | Mobile native (`app.json`, native modules, plugins, `patches/`) | EAS store build + submit | Store update |
+| First-install app bundles (after each app-source publish) | `scripts/publish-app-bundle.mjs` / `publish-app-bundles.yml` | New installs open from them instead of cloning first |
 | `launcher/` | `build-launchers.yml` with `publish=true` | Installed launchers self-update; new downloads |
 | `packages/native/` | Push to master (workflow publishes to R2) | Next launcher prepare (see below) |
 | `packages/stella-browser/cli` | Push to master (dev channel), then `promote-stella-browser.yml` | Next launcher prepare after promotion |
@@ -183,9 +184,9 @@ cloud-builder builds its container image, so Docker must respond (`docker info`;
 if it hangs, force-quit and reopen Docker Desktop).
 
 Install before deploying with `bun run deps backend` or a full
-`bun install --frozen-lockfile`. Bun skips `patchedDependencies` under
-`--omit peer`, which the backend kind uses, so `deps` applies the skipped
-patches itself, and every cloud-builder deploy script runs
+`bun install --frozen-lockfile`; every `deps` kind installs peers, so kinds
+installed one after another in a checkout link the same copies a full install
+does. Every cloud-builder deploy script runs
 `scripts/check-patched-deps.mjs` first: it refuses when an installed copy lacks
 its patch or when workspaces link different copies of one patched package (two
 copies of `@earendil-works/pi-durable` in one bundle fail every cloud chat turn
@@ -604,10 +605,8 @@ Steps (production, from `workers/cloud-builder`):
 Edit `packages/runtime/extensions/stella-runtime/{agent-metadata,prompts}/*.md`,
 run `bun run prompts:sync-defaults`, commit. Deploying cloud-builder publishes
 them to cloud turns and to desktops, which fetch `/api/stella/prompts/v2`; no
-app-source publish is needed. Desktops from before explicit messaging read
-`/api/stella/prompts`, whose frozen prompts are in
-`workers/cloud-builder/src/prompts/legacy/`. Check:
-`curl -s <backend>/api/stella/prompts/v2` revision equals `bun run prompts:check-defaults`.
+app-source publish is needed. Check: `curl -s <backend>/api/stella/prompts/v2`
+revision equals `bun run prompts:check-defaults`.
 
 ## Desktop
 
@@ -666,6 +665,49 @@ after the app-source publish; stella.sh after the website deploy.
    plain `bun install`. With `--out`, the seeds stay beside the tree in
    `<out>.deps-seed/`; add `--deps-seed-base-url <url>` to point the tree
    at a local server.
+   **App bundles** (after every app-source publish): a first install on Rune
+   downloads an app bundle (the published commit plus its prebuilt Rune
+   boot bundles, runtime bytecode and React; `scripts/build-app-bundle.mjs`),
+   opens Stella from it in a few seconds, and checks the commit out, signs it
+   and installs the packages behind the open window. Without one it clones
+   and installs before the window, as before. The backend offers
+   `APP_BUNDLE_MANIFEST_URL` (wrangler vars:
+   `https://dl.stella.sh/app-bundles/<namespace>/app-bundle.json`); a missing
+   manifest or platform just means the clone path. Each bundle is built from
+   the namespace's upstream commit on its own platform, with the Bun
+   `launcher.json` pins there (`scripts/publish-app-bundle.mjs` downloads and
+   checks it; the runtime bytecode is only taken by that exact Bun binary):
+   ```
+   # on each machine (omarchy linux-x64, the Mac darwin-arm64, the Gram win-x64)
+   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-bundle.mjs build --namespace stella-app-prod --upload
+   # the platforms no machine here builds (linux-arm64, darwin-x64, win-arm64)
+   gh workflow run publish-app-bundles.yml --ref master -f namespace=stella-app-prod -f platforms=linux-arm64,darwin-x64,win-arm64 -f publish=true
+   # once every platform is up (the workflow's publish job also assembles)
+   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-bundle.mjs assemble --namespace stella-app-prod
+   ```
+   Pass the same `--commit <upstream sha>` everywhere if the upstream may
+   move while you build; `assemble` refuses a commit that isn't the tip
+   (first installs would open an old Stella and update at once). Archives go
+   to `app-bundles/<namespace>/<commit>/app-<platform>-<sha256>.tar.gz`
+   (immutable, named by content), each platform's entry beside them
+   (`app-<platform>.json`), and `assemble` writes `<commit>/app-bundle.json`
+   and moves `app-bundles/<namespace>/app-bundle.json` (60 s) to it. A
+   manifest left on an older commit still installs: the app then offers the
+   newer version as an update. `assemble` also publishes the commit's git
+   history as one pack (`<commit>/history-<sha256>.pack`, `history.json`
+   beside it; built once per commit, `--force-history` rebuilds it) and
+   lists it as the manifest's `history`: launchers from 140 index it instead
+   of fetching the history from Artifacts, which serves a fresh fetch at
+   ~1.5 MB/s (~50 s of a ~52 s hydration). Without it they fetch as before.
+   Windows bundles also carry the commit's git index
+   (`packages/desktop-rune/.cache/hydrate-git-index`, from `build`'s checkout),
+   so hydration's first reset reads no file instead of hashing all of them.
+   Local check: `build --source file://<bare
+   repo of a published tree> --out <dir> --base-url <server>`, `assemble`
+   with the same flags, then a launcher with
+   `STELLA_LAUNCHER_BUNDLE_MANIFEST=<server>/app-bundle.json` (a first
+   install logs `install: starting stella-engine … from the app bundle`, then
+   `hydrate: done`).
 2. **Launchers** (only when `launcher/` changed): a push only builds and
    self-tests them. Publish with `gh workflow run build-launchers.yml --ref master -f publish=true`.
    It signs and notarizes macOS (DMG + zip), signs `Stella.exe`, builds the Linux
@@ -682,11 +724,47 @@ after the app-source publish; stella.sh after the website deploy.
    or the Electron version, run
    `env -u CLOUDFLARE_API_TOKEN node scripts/mirror-runtimes.mjs` (skips what
    is already mirrored). A missing mirror only costs the GitHub fallback.
+   The Windows launcher installs PortableGit from Stella's repack of the
+   pinned one (`kGitArchives`: a `.tar.zst` unpacked by Windows' tar.exe,
+   whose files Defender scans on first read rather than as they are written:
+   ~1-10 s against 35-185 s for the self-extractor), falling back to the
+   official self-extractor. After changing the PortableGit pin, run
+   `env -u CLOUDFLARE_API_TOKEN node scripts/publish-portable-git.mjs --upload`
+   (needs 7-Zip, `7zz`, off Windows) and paste the `kGitArchives` it prints.
+   Two steps now do this on their own: the launcher workflow's `publish` job
+   runs `mirror-runtimes.mjs --launcher-only` (the launchers' pins and
+   `launcher.json`'s Bun, through the R2 S3 secrets) before it uploads, and
+   `publish-app-source.mjs` (without `--out`) checks every `launcher.json` Bun
+   asset on the mirror and mirrors the missing ones; both only warn on failure.
+   `launcher.log` names the host each download came from and how long it took
+   (`install: bun-….zip from dl.stella.sh (40 MB, sha256 checked) in 1.9s`).
+   `STELLA_LAUNCHER_MIRROR_URL=<base>` points a launcher at another mirror (a
+   test server serving `runtimes/github/…`), `off` turns it off.
+   **Releases domain:** `https://dl.stella.sh` is a Cloudflare custom domain on
+   the `stella-files` bucket (zone `stella.sh`, min TLS 1.2; check it with
+   `env -u CLOUDFLARE_API_TOKEN wrangler r2 bucket domain list stella-files`).
+   It is every default releases URL (launchers, workflows, scripts, website).
+   Keep the bucket's `pub-a319aaada8144dc9be5a83625033769c.r2.dev` access on:
+   launchers built before 2026-11-27 and their installs still read it.
+   Two zone Cache Rules on `dl.stella.sh` make Cloudflare and browsers follow
+   each upload's `Cache-Control` (the zone's 4-hour browser TTL otherwise
+   overrides `no-cache`) and edge-cache the versioned prefixes (`runtimes/`,
+   `git-runtime/objects/`, `launcher/releases/`, `electron-identity/`,
+   `deps-seed/`) whatever their extension. So versioned uploads must be
+   `public, max-age=31536000, immutable` and moving ones `no-cache`
+   (`launcher/stable/*`, `*/current.json`) or a short max-age
+   (`deps-seed/<lock>/deps-seed.json`,
+   `electron-identity/<version>/Stella-darwin-<arch>.current.sha256`, 300 s),
+   which the edge then keeps.
 3. **Electron version bump**: the push of `package.json` runs
    `build-electron-identity.yml`, which publishes the Developer ID-signed
    `Stella.app` for that Electron version. Let it finish before publishing app
    source, or macOS launchers fall back to an ad-hoc copy and prompt for the
-   Keychain.
+   Keychain. Each build goes under its own checksum
+   (`electron-identity/<version>/<sha256>/`) with a 5-minute pointer to it, so
+   a forced rebuild (`force`, e.g. for a new icon) never rewrites a cached URL;
+   the first build's `Stella-darwin-<arch>.zip(.sha256)` pair stays for
+   launchers from before and is never overwritten.
 4. **Native helpers** (`packages/native/`): the push runs
    `build-native-helpers.yml`, which uploads to R2 and moves `current.json`
    only when the commit is still master's head. **stella-browser**
@@ -697,7 +775,7 @@ after the app-source publish; stella.sh after the website deploy.
    (the dev channel's build) or `-f source_sha=<full sha>`. A dev machine can
    take the dev channel with `STELLA_BROWSER_MANIFEST_URL=…/stella-browser/dev/current.json`
    for `packages/desktop/scripts/download-stella-browser.mjs`. What is live now:
-   `curl -s https://pub-a319aaada8144dc9be5a83625033769c.r2.dev/native-helpers/current.json`
+   `curl -s https://dl.stella.sh/native-helpers/current.json`
    (`stella-browser/current.json` and `stella-browser/dev/current.json` likewise). Installs fetch them in the
    launcher's prepare step (`packages/desktop/scripts/prepare-install.mjs`),
    which runs on install, relaunch and rollback.
@@ -764,6 +842,12 @@ on push; run it from `packages/website` after rebasing. Put `/usr/bin` first on
 values out of the way: `scripts/deploy-stella.sh` pins every public value itself
 (backend, site URL, Turnstile key; the Google Ads tag only in `production`). The
 Maps browser key is the one value it takes from the environment.
+
+The web chat at `/chat-app` is built into `public/chat-app` by `build:chat`
+(run by `prebuild`): the Rune UI's web build, `packages/desktop-rune/web/build.ts`
+(see `packages/desktop-rune/WEB.md`). It is about 15 MB, most of it the Stella
+Views WebAssembly (9.2 MiB, fetched only when a view shows); the build refuses
+any file over Workers' 25 MiB static-asset limit.
 
 ```bash
 cd packages/website

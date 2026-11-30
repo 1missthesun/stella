@@ -5,14 +5,14 @@
  */
 
 import { Effect } from 'effect';
-import { drive as createDriveClient, drive_v3 } from '@googleapis/drive';
+import { createDriveApi, type DriveApi } from './drive-api.js';
+import type * as drive_v3 from './drive-api.js';
 import { AuthManager } from './AuthManager.js';
 import {
   runGoogleWorkspaceEffect,
   tryGoogleWorkspaceOp,
 } from './effect-runtime.js';
 import { logToFile } from './logger.js';
-import { createGoogleClientOptions } from './GaxiosConfig.js';
 import { escapeQueryString } from './DriveQueryBuilder.js';
 import { extractDocumentId } from './validation.js';
 import * as fs from 'node:fs';
@@ -34,12 +34,9 @@ const URL_PATTERNS = [
 export class DriveService {
   constructor(private authManager: AuthManager) {}
 
-  private async getDriveClient(): Promise<drive_v3.Drive> {
+  private async getDriveClient(): Promise<DriveApi> {
     const auth = await this.authManager.getAuthenticatedClient();
-    return createDriveClient({
-      version: 'v3',
-      ...createGoogleClientOptions(auth),
-    });
+    return createDriveApi(auth);
   }
 
   private handleError(
@@ -105,7 +102,7 @@ export class DriveService {
     );
     try {
       const drive = await this.getDriveClient();
-      const fileMetadata: drive_v3.Schema$File = {
+      const fileMetadata: drive_v3.File = {
         name: name,
         mimeType: 'application/vnd.google-apps.folder',
       };
@@ -600,16 +597,13 @@ export class DriveService {
         };
       }
 
-      const response = await drive.files.get(
-        {
-          fileId: id,
-          alt: 'media',
-          supportsAllDrives: true,
-        },
-        { responseType: 'arraybuffer' },
-      );
+      const response = await drive.files.download({
+        fileId: id,
+        alt: 'media',
+        supportsAllDrives: true,
+      });
 
-      const buffer = Buffer.from(response.data as unknown as ArrayBuffer);
+      const buffer = Buffer.from(response.data);
 
         const absolutePath = path.isAbsolute(localPath)
           ? localPath

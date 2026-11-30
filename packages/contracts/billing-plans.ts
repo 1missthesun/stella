@@ -50,7 +50,13 @@ export type PlanDefinition = {
   includes: readonly string[];
 };
 
-const MODEL_REQUESTS_AT_ONCE = 64;
+/**
+ * Request-count limits are sized for agent work, not one-shot chat: Stella's
+ * default model streams ~300 tokens/s and a turn with tasks fans out into
+ * dozens of tool-loop model calls a minute. Spend is capped by `budget`, so
+ * these only stop runaway clients, never normal use before the budget.
+ */
+const MODEL_REQUESTS_AT_ONCE = { free: 96, paid: 128 } as const;
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -99,8 +105,8 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     cloudContainers: false,
     mediaGeneration: false,
     limits: {
-      modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE,
-      modelRequestsPerMinute: 40,
+      modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.free,
+      modelRequestsPerMinute: 360,
       modelBudgetChunkUsd: 0.25,
       driveBytes: DRIVE_BYTES.free,
       driveFileBytes: 25 * MB,
@@ -125,8 +131,8 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     cloudContainers: true,
     mediaGeneration: true,
     limits: {
-      modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE,
-      modelRequestsPerMinute: 80,
+      modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.paid,
+      modelRequestsPerMinute: 600,
       modelBudgetChunkUsd: 1,
       driveBytes: DRIVE_BYTES.plus,
       driveFileBytes: 100 * MB,
@@ -150,8 +156,8 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     cloudContainers: true,
     mediaGeneration: true,
     limits: {
-      modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE,
-      modelRequestsPerMinute: 120,
+      modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.paid,
+      modelRequestsPerMinute: 1_000,
       modelBudgetChunkUsd: 2,
       driveBytes: DRIVE_BYTES.pro,
       driveFileBytes: 250 * MB,
@@ -175,8 +181,8 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     cloudContainers: true,
     mediaGeneration: true,
     limits: {
-      modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE,
-      modelRequestsPerMinute: 180,
+      modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.paid,
+      modelRequestsPerMinute: 1_500,
       modelBudgetChunkUsd: 4,
       driveBytes: DRIVE_BYTES.max,
       driveFileBytes: 500 * MB,

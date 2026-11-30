@@ -19,7 +19,10 @@ Write-Host "app: $app"
 Write-Host "electron: $electron"
 Write-Host "git: $($git.FullName)"
 Write-Host "bun: $($bun.FullName)"
-if (-not (Test-Path $electron)) { throw "No Electron at $electron" }
+# Electron installs run it on Electron as Node; Rune installs have no Electron and run it on Bun, as their host does.
+$useElectron = Test-Path $electron
+if (-not $useElectron -and -not $bun) { throw "Neither Electron at $electron nor the launcher's Bun under $Root" }
+Write-Host "runtime: $(if ($useElectron) { 'electron' } else { 'bun' })"
 
 $scratch = Join-Path $env:RUNNER_TEMP "stella-links-scratch"
 $log = Join-Path $Out "check.jsonl"
@@ -37,7 +40,8 @@ $lines = @(
 )
 if ($git) { $lines += "set `"STELLA_GIT_BIN=$($git.FullName)`""; $lines += "set `"PATH=$(Split-Path $git.FullName);%PATH%`"" }
 if ($bun) { $lines += "set `"STELLA_BUN_PATH=$($bun.FullName)`"" }
-$lines += "`"$electron`" `"$app\packages\desktop\scripts\check-update-links.mjs`" --app `"$app`" --scratch `"$scratch`" --draft --apply > `"$log`" 2>&1"
+$runtime = if ($useElectron) { $electron } else { $bun.FullName }
+$lines += "`"$runtime`" `"$app\packages\desktop\scripts\check-update-links.mjs`" --app `"$app`" --scratch `"$scratch`" --draft --apply > `"$log`" 2>&1"
 $lines += "> `"$done`" echo %ERRORLEVEL%"
 New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\links-temp" | Out-Null
 Set-Content -Path $cmd -Value $lines -Encoding ascii

@@ -3,9 +3,10 @@
 // Chromium pages (in-app browser tabs in a WebContentsView, popups they open) are drawn from their
 // frames where main placed them, and every window draws the message boxes main raises for it.
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { WindowSnapshot } from "../../host/electron/browser-window";
 import { MessageBoxes } from "./MessageBoxes";
+import { PopupMenus } from "./PopupMenus";
 import { MediaWindow } from "./MediaWebView";
 
 const noWindows: WindowSnapshot[] = [];
@@ -32,14 +33,34 @@ export function HostWindows({ renderApp, skip, chrome }: HostWindowsProps) {
   return (
     <>
       <MediaWindow />
-      {windows.map((w) => (
-        <HostWindow key={w.id} window={w} chrome={w.kind === "app" ? chrome?.(w) : undefined}>
-          {w.browser ? <HostBrowserView contentsId={w.contentsId} w="full" h="full" /> : w.kind === "app" ? renderApp(w) : <HostWebView window={w} />}
-        </HostWindow>
-      ))}
+      {windows.map((w) => <HostWindowEntry key={w.id} window={w} renderApp={renderApp} chrome={chrome} />)}
     </>
   );
 }
+
+type EntryProps = { window: WindowSnapshot } & Pick<HostWindowsProps, "renderApp" | "chrome">;
+
+/** Snapshots that differ at most in the window's own bounds, which its tree never reads: the
+ *  engine owns a live window's size, and `HostWindow` takes bounds only to open it. */
+const sameButBounds = (a: WindowSnapshot, b: WindowSnapshot) => {
+  if (a === b) return true;
+  for (const key of Object.keys(a) as (keyof WindowSnapshot)[]) {
+    if (key === "bounds" || a[key] === b[key]) continue;
+    if (key === "views" && JSON.stringify(a.views) === JSON.stringify(b.views)) continue;
+    return false;
+  }
+  return Object.keys(a).length === Object.keys(b).length;
+};
+
+/** One of `HostWindows`' windows, rendered again only when its own snapshot changes in a way its
+ *  tree reads: resizing a window (a new snapshot every step) renders no window's tree. */
+const HostWindowEntry = memo(function HostWindowEntry({ window: w, renderApp, chrome }: EntryProps) {
+  return (
+    <HostWindow window={w} chrome={w.kind === "app" ? chrome?.(w) : undefined}>
+      {w.browser ? <HostBrowserView contentsId={w.contentsId} w="full" h="full" /> : w.kind === "app" ? renderApp(w) : <HostWebView window={w} />}
+    </HostWindow>
+  );
+}, (a: EntryProps, b: EntryProps) => a.renderApp === b.renderApp && a.chrome === b.chrome && sameButBounds(a.window, b.window));
 
 export function HostWindow({ window: w, chrome, children }: { window: WindowSnapshot; chrome?: WindowChrome; children?: ReactNode }) {
   useEffect(() => {
@@ -82,6 +103,7 @@ export function HostWindow({ window: w, chrome, children }: { window: WindowSnap
         />
       ))}
       <MessageBoxes windowId={w.id} isMain={w.engineId === "main"} />
+      <PopupMenus windowId={w.engineId} />
     </window>
   );
 }

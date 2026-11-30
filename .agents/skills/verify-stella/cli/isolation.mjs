@@ -9,6 +9,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -102,6 +103,65 @@ const fetchXvfb = () => {
   const script = path.join(skillRoot, "scripts/fetch-xvfb.sh");
   const result = spawnSync(script, [], { encoding: "utf8", env: { ...process.env, STELLA_VERIFY_XVFB_DIR: xvfbCacheDir() } });
   return { ok: result.status === 0, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim().slice(-600) };
+};
+
+/** An Xvfb binary, unpacking one into the cache (scripts/fetch-xvfb.sh) when the system has none. */
+export const ensureXvfb = () => {
+  const found = resolveXvfb();
+  if (found) return { path: found };
+  const fetched = fetchXvfb();
+  return fetched.ok && resolveXvfb() ? { path: resolveXvfb() } : { path: null, output: fetched.output };
+};
+
+const swayCacheDir = () =>
+  path.join(process.env.XDG_CACHE_HOME?.trim() || path.join(os.homedir(), ".cache"), "stella-verify", "sway");
+
+/**
+ * A sway for a hidden Rune run's private headless Wayland display (wlroots' headless backend,
+ * software rendering): the system's, or one unpacked into the cache by scripts/fetch-sway.sh.
+ * `libDir` is set for the unpacked one, which runs with it on LD_LIBRARY_PATH; `grim` (with
+ * `grimLibDir` likewise) takes shots of its screen.
+ */
+export const ensureSway = () => {
+  const own = process.env.STELLA_VERIFY_SWAY?.trim();
+  if (own && existsSync(own)) return { path: own, libDir: null };
+  const cached = path.join(swayCacheDir(), "usr/bin/sway");
+  const result = spawnSync(path.join(skillRoot, "scripts/fetch-sway.sh"), [], { encoding: "utf8", env: { ...process.env, STELLA_VERIFY_SWAY_DIR: swayCacheDir() } });
+  const found = result.status === 0 ? result.stdout.trim().split("\n").pop() : "";
+  if (!found || !existsSync(found)) return { path: null, libDir: null, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim().slice(-600) };
+  // grim for shots of its screen: the system's, or the one fetch-sway.sh unpacked.
+  const systemGrim = spawnSync("sh", ["-c", "command -v grim"], { encoding: "utf8" }).stdout?.trim();
+  const cachedGrim = path.join(swayCacheDir(), "usr/bin/grim");
+  const grim = systemGrim || (existsSync(cachedGrim) ? cachedGrim : null);
+  return { path: found, libDir: found === cached ? path.join(swayCacheDir(), "usr/lib") : null, grim, grimLibDir: grim === cachedGrim ? path.join(swayCacheDir(), "usr/lib") : null };
+};
+
+const installedAppDirs = () =>
+  [
+    process.env.STELLA_APP_DIR,
+    path.join(os.homedir(), ".local/share/stella/app"),
+    path.join(os.homedir(), "Library/Application Support/Stella/app"),
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Stella", "app") : null,
+  ].filter((dir) => dir && existsSync(dir));
+
+const gitCommonDir = (dir) => {
+  const result = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: dir, encoding: "utf8" });
+  if (result.status !== 0) return null;
+  try {
+    return realpathSync(result.stdout.trim());
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The installed Stella whose git data `checkout` shares (it is that checkout or a worktree of it), or null.
+ * A test copy there rewrites the installed app's update refs and breaks its Update.
+ */
+export const installedAppSharingGit = (checkout) => {
+  const ours = gitCommonDir(checkout);
+  if (!ours) return null;
+  return installedAppDirs().find((dir) => gitCommonDir(dir) === ours) ?? null;
 };
 
 const displayInUse = (n) =>

@@ -7,7 +7,15 @@
 // Mac run by the launcher it also removes Electron's own binary: Stella runs
 // from the launcher's signed Stella.app, never from node_modules.
 //
-//   node tidy-packages.mjs [<app root>] [--dry-run]
+// Under Rune (STELLA_LAUNCHER_ENGINE=rune, which the Rune host runs it with)
+// the root package's dependencies are not wanted either (lib/install-set.mjs):
+// an install that ran Electron before keeps Electron, its renderer toolchain
+// and UI libraries, and the renderer's build caches until this removes them,
+// along with the Mac launcher's signed Electron copies. `<launcher root>/
+// electron-engine` keeps all of it, and switching back to Electron reinstalls
+// and rebuilds it (the launcher's prepare, ensure-electron-binary.mjs).
+//
+//   node tidy-packages.mjs [<app root>] [--dry-run] [--renderer-cache <dir>]
 //
 // Only for an installed copy (the launcher's): a developer checkout keeps
 // whatever its installs put there.
@@ -16,6 +24,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isEntryPoint } from "../../../scripts/lib/entry-point.mjs";
+import { installsForRune, launcherRootOf } from "./lib/install-set.mjs";
 
 const lstat = (file) => fs.lstatSync(file, { throwIfNoEntry: false });
 
@@ -154,7 +163,7 @@ const sizeOf = (entry) => {
   return total;
 };
 
-const fingerprint = (root, dirs) => {
+const fingerprint = (root, dirs, rune) => {
   const hash = createHash("sha256");
   for (const file of ["bun.lock", "bunfig.toml", "package.json", ...dirs.map((dir) => path.join(dir, "package.json"))]) {
     hash.update(`${file}\0`);
@@ -165,21 +174,41 @@ const fingerprint = (root, dirs) => {
     }
   }
   hash.update(`signed-electron:${usesSignedElectron(root)}`);
+  hash.update(`rune:${rune}`);
   return hash.digest("hex");
 };
 
-export const tidyPackages = (appRoot, { dryRun = false, force = false } = {}) => {
+// What Electron leaves behind that a Rune install never uses or rebuilds:
+// the old desktop-ui web build's cache, the
+// Electron renderer's module cache in userData (source/renderer-protocol.ts
+// rendererCacheDir) and, on a Mac, the launcher's signed Electron copies
+// (<launcher root>/bundles/electron-<version>).
+const electronLeftovers = (root, rendererCache) => {
+  const found = [path.join(root, "node_modules", ".cache", "stella-web-build")];
+  if (rendererCache) found.push(path.resolve(rendererCache));
+  const launcher = launcherRootOf(root);
+  const bundles = launcher && path.join(launcher, "bundles");
+  if (process.platform === "darwin" && bundles && lstat(bundles)?.isDirectory()) {
+    for (const name of fs.readdirSync(bundles)) {
+      if (name.startsWith("electron-")) found.push(path.join(bundles, name));
+    }
+  }
+  return found.filter((entry) => lstat(entry));
+};
+
+export const tidyPackages = (appRoot, { dryRun = false, force = false, rendererCache = null, env = process.env } = {}) => {
   // Run by Stella under Electron, whose fs treats an `.asar` file (Electron's
   // default_app.asar) as a folder and can't delete it.
   process.noAsar = true;
   const root = path.resolve(appRoot);
-  const result = { links: 0, packages: 0, bytes: 0, electron: 0, skipped: "" };
+  const rune = installsForRune(root, env);
+  const result = { links: 0, packages: 0, bytes: 0, electron: 0, leftovers: 0, rune, skipped: "" };
   const manifest = readJson(path.join(root, "package.json"));
   const store = path.join(root, "node_modules", ".bun");
   if (!manifest || !lstat(store)?.isDirectory()) return { ...result, skipped: "not an isolated bun install" };
   const dirs = workspaceDirs(root, manifest);
   const stamp = path.join(root, ".git", "stella-tidied-packages");
-  const print = fingerprint(root, dirs);
+  const print = fingerprint(root, dirs, rune);
   if (!force && !dryRun) {
     try {
       if (fs.readFileSync(stamp, "utf8").trim() === print) return { ...result, skipped: "already tidy" };
@@ -191,7 +220,8 @@ export const tidyPackages = (appRoot, { dryRun = false, force = false } = {}) =>
   for (const dir of ["", ...dirs]) {
     const own = dir ? readJson(path.join(root, dir, "package.json")) : manifest;
     if (!own) continue;
-    const wanted = wantedNames(own, withDev);
+    // Rune installs leave the root package out (lib/install-set.mjs).
+    const wanted = !dir && rune ? new Set() : wantedNames(own, withDev);
     for (const entry of entriesOf(path.join(root, dir, "node_modules"))) {
       if (!entry.link) continue;
       if (wanted.has(entry.name)) roots.push(entry.file);
@@ -249,7 +279,19 @@ export const tidyPackages = (appRoot, { dryRun = false, force = false } = {}) =>
     removeEmptyScopes(path.join(store, "node_modules"));
   }
 
-  if (usesSignedElectron(root)) {
+  // Under Rune Electron's package went with the others nothing reaches, and
+  // its leftovers outside node_modules go now.
+  if (rune) {
+    for (const entry of electronLeftovers(root, rendererCache)) {
+      const size = sizeOf(entry);
+      result.leftovers += size;
+      if (!dryRun) {
+        try {
+          removeWalk(entry);
+        } catch {}
+      }
+    }
+  } else if (usesSignedElectron(root)) {
     try {
       const electron = fs.realpathSync(path.join(root, "node_modules", "electron"));
       const dist = path.join(electron, "dist");
@@ -273,7 +315,10 @@ export const tidyPackages = (appRoot, { dryRun = false, force = false } = {}) =>
 
 if (isEntryPoint(import.meta.url)) {
   const args = process.argv.slice(2);
-  const appRoot = args.find((arg) => !arg.startsWith("--")) ?? path.resolve(import.meta.dirname, "..", "..", "..");
-  const result = tidyPackages(appRoot, { dryRun: args.includes("--dry-run"), force: args.includes("--force") });
+  const appRoot =
+    args.find((arg, index) => !arg.startsWith("--") && args[index - 1] !== "--renderer-cache") ??
+    path.resolve(import.meta.dirname, "..", "..", "..");
+  const rendererCache = args.includes("--renderer-cache") ? args[args.indexOf("--renderer-cache") + 1] : null;
+  const result = tidyPackages(appRoot, { dryRun: args.includes("--dry-run"), force: args.includes("--force"), rendererCache });
   console.log(JSON.stringify(result));
 }

@@ -1,7 +1,6 @@
 import { SettingsCard, SettingsRow, SettingsTabContent, SettingsTabItem } from "../parts";
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T, showToast, tx } from "../../kit/compat";
 import { useSettings } from "../settings.styles";
-import { usePill } from "../../global/shared/pill.styles";
 import { useAiAccounts } from "../../global/cloud/ai-accounts.styles";
 import { SettingsTabHeader } from "../AiryControls";
 import { useCallback, useState } from "react";

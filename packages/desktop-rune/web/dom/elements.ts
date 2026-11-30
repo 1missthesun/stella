@@ -1,6 +1,7 @@
 import { createElement, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, type ReactNode, type Ref } from "react";
 import type { BoxProps, IconProps, ImageProps, ListProps, MediaProps, Run, SurfaceProps, TextProps, VectorProps, WebviewProps, WindowProps } from "../../host/rune-jsx/props";
 import { useHost } from "./host";
+import { answerHost, clearLoadedHtml, HOSTED_SANDBOX, hostedPageUrl, loadedHtml, withPreload } from "./hosted-html";
 import { matchChord, modsOf, register, unregister } from "./registry";
 import { textStyle, type Css } from "./style";
 
@@ -144,10 +145,19 @@ function vectorHtml(p: VectorProps): string {
 
 export function Vector(raw: VectorProps) {
   const holder = useRef<HTMLElement | null>(null);
+  const latest = useRef(raw);
+  latest.current = raw;
   const p = useDirect(raw, (patch) => {
-    if (Object.keys(patch).length !== 1 || typeof patch.svg !== "string" || !holder.current) return false;
-    holder.current.innerHTML = vectorHtml({ ...raw, svg: patch.svg });
-    return true;
+    if (Object.keys(patch).length !== 1 || !holder.current) return false;
+    if (typeof patch.svg === "string") {
+      holder.current.innerHTML = vectorHtml({ ...latest.current, svg: patch.svg });
+      return true;
+    }
+    if (Array.isArray(patch.paths)) {
+      holder.current.innerHTML = vectorHtml({ ...latest.current, paths: patch.paths as VectorProps["paths"] });
+      return true;
+    }
+    return false;
   });
   const h = useHost(p, "ri");
   holder.current = h.el.current;
@@ -200,19 +210,28 @@ export function Surface(raw: SurfaceProps) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
+  if (p.onPointer) s.touchAction = p.touch ?? "none";
   const pointer = (kind: "move" | "down" | "up" | "leave") => (e: React.PointerEvent) => {
-    if (kind === "down") (e.currentTarget as HTMLElement).focus({ preventScroll: true });
+    if (kind === "down") {
+      const target = e.currentTarget as HTMLElement;
+      target.focus({ preventScroll: true });
+      // Moves keep coming while the button is held outside it, as the engine's surfaces do.
+      target.setPointerCapture?.(e.pointerId);
+    }
+    if (kind === "leave" && e.buttons) return;
     p.onPointer?.({ kind, ...point(e), button: kind === "move" || kind === "leave" ? null : button(e.button), buttons: e.buttons, clicks: e.detail, mods: modsOf(e) });
   };
-  return h.wrap(createElement("img", {
+  // Without an image it's a plain box: an <img> with no source doesn't stretch between absolute
+  // edges (a replaced element keeps its own size), so an input layer over a chart or map would have none.
+  const src = p.src ? webSrc(p.src) || undefined : undefined;
+  return h.wrap(createElement(src ? "img" : "div", {
     ...h.props,
-    src: p.src ? webSrc(p.src) || undefined : undefined,
-    alt: "",
-    draggable: false,
+    ...(src ? { src, alt: "", draggable: false } : {}),
     tabIndex: 0,
     onPointerMove: p.onPointer ? pointer("move") : undefined,
     onPointerDown: p.onPointer ? pointer("down") : undefined,
     onPointerUp: p.onPointer ? pointer("up") : undefined,
+    onPointerCancel: p.onPointer ? pointer("up") : undefined,
     onPointerLeave: p.onPointer ? pointer("leave") : undefined,
     onWheel: p.onWheel ? (e: React.WheelEvent) => p.onWheel?.({ ...point(e), dx: -e.deltaX, dy: -e.deltaY, mode: e.deltaMode === 1 ? "line" : "pixel", mods: modsOf(e) }) : undefined,
     onKeyDown: p.onKeyRaw ? (e: React.KeyboardEvent) => { e.preventDefault(); p.onKeyRaw?.({ type: "down", key: e.key, text: e.key.length === 1 ? e.key : null, mods: modsOf(e) }); } : undefined,
@@ -246,12 +265,22 @@ export function List(raw: ListProps) {
       frame = 0;
       const scroller = el.closest(".sy") as HTMLElement | null;
       const view = (scroller ?? document.documentElement).getBoundingClientRect();
+      // Rows stack down the list: find the first one reaching into view, then walk to the last
+      // (a windowed View List has thousands of rows; reading every rect each frame adds up).
       const rows = el.children;
+      let lo = 0;
+      let hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid]!.getBoundingClientRect().bottom > view.top) hi = mid;
+        else lo = mid + 1;
+      }
       let first = -1;
       let lastRow = -1;
-      for (let i = 0; i < rows.length; i++) {
+      for (let i = lo; i < rows.length; i++) {
         const r = rows[i]!.getBoundingClientRect();
-        if (r.bottom > view.top && r.top < view.bottom) {
+        if (r.top >= view.bottom) break;
+        if (r.bottom > view.top) {
           if (first < 0) first = i;
           lastRow = i;
         }
@@ -286,33 +315,47 @@ export function Webview(raw: WebviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const latest = useRef(p);
   latest.current = p;
+  // `html` runs in the canvas host (hosted-html.ts); a new page is a new frame, so nothing of the old one stays.
+  const hosted = p.html !== undefined;
+  const generation = useRef({ html: p.html, count: 0 });
+  if (generation.current.html !== p.html) generation.current = { html: p.html, count: generation.current.count + 1 };
+  const pageCount = generation.current.count;
   useLayoutEffect(() => {
     const f = frame.current;
     if (!f || !p.id) return;
     register(p.id, f);
     return () => unregister(p.id!, f);
-  }, [p.id]);
+  }, [p.id, pageCount]);
   useLayoutEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const f = frame.current;
       if (!f || e.source !== f.contentWindow) return;
-      latest.current.onMessage?.({ data: e.data, targetOrigin: e.origin });
+      const q = latest.current;
+      const fromHost = (q.html !== undefined || loadedHtml(f) !== undefined) &&
+        answerHost(f, e.data, () => withPreload(loadedHtml(f) ?? q.html ?? "", q.preload), () => q.onLoad?.({ phase: "finished", url: "about:srcdoc" }));
+      if (!fromHost) q.onMessage?.({ data: e.data, targetOrigin: e.origin });
     };
     window.addEventListener("message", onMessage);
     latest.current.onReady?.();
     return () => window.removeEventListener("message", onMessage);
   }, []);
+  useLayoutEffect(() => {
+    if (frame.current) clearLoadedHtml(frame.current);
+  }, [p.html, p.url]);
   const s = h.props.style;
   if (!p.transparent) s.colorScheme = "normal";
   return h.wrap(createElement("div", h.props, createElement("iframe", {
+    key: hosted ? `html:${pageCount}` : "url",
     ref: frame,
-    src: p.html ? undefined : p.url,
-    srcDoc: p.html,
+    src: hosted ? hostedPageUrl() : p.url,
+    ...(hosted ? { sandbox: HOSTED_SANDBOX, referrerPolicy: "no-referrer" as const } : {}),
     allow: p.microphone ? "microphone; clipboard-read; clipboard-write; autoplay; fullscreen" : "clipboard-read; clipboard-write; autoplay; fullscreen",
     style: { background: p.transparent ? "transparent" : undefined, borderRadius: s.borderRadius },
     onLoad: (e: React.SyntheticEvent<HTMLIFrameElement>) => {
       const q = latest.current;
-      let url = q.url ?? "about:srcdoc";
+      // A hosted page has loaded when the host says it has written it (above).
+      if (q.html !== undefined || loadedHtml(e.currentTarget) !== undefined) return;
+      let url = q.url ?? "about:blank";
       try { url = e.currentTarget.contentWindow?.location.href ?? url; } catch {}
       q.onLoad?.({ phase: "finished", url });
       try {

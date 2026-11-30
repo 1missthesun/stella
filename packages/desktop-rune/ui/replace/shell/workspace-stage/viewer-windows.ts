@@ -108,6 +108,14 @@ export const popOutViewer = async (fileId: string, rect: FileViewerRect): Promis
   const ticket = await prepareViewerWindow();
   if (!ticket || fileViewer.surfaceOf(fileId) !== "docked") return;
   const origin = mainWindowOrigin();
-  const opened = openViewerWindow(ticket, fileId, { ...rect, x: origin.x + rect.x + POP_OUT_OFFSET, y: origin.y + rect.y + POP_OUT_OFFSET });
+  let x = origin.x + rect.x + POP_OUT_OFFSET;
+  let y = origin.y + rect.y + POP_OUT_OFFSET;
+  // Viewers popped out from the same spot cascade instead of hiding one another.
+  const others = (stella.host?.windows.snapshot() ?? []).filter((w) => w.frameName && detachedWindows.has(w.frameName));
+  while (others.some((w) => Math.abs(w.bounds.x - x) < POP_OUT_OFFSET && Math.abs(w.bounds.y - y) < POP_OUT_OFFSET)) {
+    x += POP_OUT_OFFSET;
+    y += POP_OUT_OFFSET;
+  }
+  const opened = openViewerWindow(ticket, fileId, { ...rect, x, y });
   if (opened) focusViewerWindow(ticket.name);
 };

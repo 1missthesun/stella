@@ -10,34 +10,17 @@ import type { AgentLineage } from "@stella/contracts/agent-depth";
 import type { AgentInputSender } from "@stella/contracts/agent-rules";
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
 import type { MemoryPolicyChange } from "@stella/contracts/turn-plane/memory-policy";
+import type { Migration, OwnerCaller, OwnerDb, OwnerDbReader, OwnerJobs } from "@stella/owner-store/core";
 import type { Parser } from "./args.js";
 
-export type OwnerCaller = {
-  ownerId: string;
-  subject: string;
-  sessionId: string;
-  expiresAtMs: number;
-  identityLevel?: import("@stella/contracts/gateway/api").IdentityLevel;
-  issuedAtMs?: number;
-};
-
-export type SqlValue = string | number | null | ArrayBuffer;
-
-export type OwnerDbReader = {
-  all<T extends Record<string, SqlValue>>(query: string, ...params: SqlValue[]): T[];
-  one<T extends Record<string, SqlValue>>(query: string, ...params: SqlValue[]): T | null;
-};
-
-export type OwnerDb = OwnerDbReader & {
-  run(query: string, ...params: SqlValue[]): void;
-  transaction?<T>(fn: () => T): T;
-  memory?: Map<string, unknown>;
-};
-
-export type OwnerJobs = {
-  schedule(kind: string, runAt: number, payload?: unknown, options?: { id?: string }): string;
-  cancel(id: string): void;
-};
+export type {
+  Migration,
+  OwnerCaller,
+  OwnerDb,
+  OwnerDbReader,
+  OwnerJobs,
+  SqlValue,
+} from "@stella/owner-store/core";
 
 export type OwnerHost = {
   snapshot(): Promise<OwnerSnapshot>;
@@ -304,11 +287,6 @@ export type ViewDef<K extends ViewName> = {
 export type JobDef = {
   run: (ctx: OwnerContext, payload: unknown) => void | Promise<void>;
   maxAttempts?: number;
-};
-
-export type Migration = {
-  id: string;
-  statements: string[];
 };
 
 export type InternalDef = (ctx: OwnerContext, args: unknown) => unknown;

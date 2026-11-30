@@ -29,11 +29,12 @@ import {
 } from "@stella/contracts/backend/integrations";
 import { PROVIDER_OAUTH_CALLBACK_PATH } from "@stella/contracts/backend/providers";
 import { WEB_RENDERER_UPLOAD_PREFIX } from "@stella/contracts/backend/app-source";
+import { VIEW_ASK_PATH } from "@stella/contracts/backend/views";
 import { PREVIEW_SESSION_CAPABILITY_PATH } from "@stella/contracts/gateway/api";
+import { ANON_TRIAL_CAPABILITY_PATH } from "@stella/contracts/anon-trial";
 import { MAPS_RESOLVE_PATH } from "@stella/contracts/map-artifact";
 import {
   STELLA_MODELS_PATH,
-  STELLA_PROMPTS_LEGACY_PATH,
   STELLA_PROMPTS_PATH,
 } from "@stella/contracts/stella-api";
 import { bearerCredential } from "../../../shared/bearer.js";
@@ -85,7 +86,7 @@ import { verifyServiceBearerRequestWithAny } from "../service-bearer.js";
 import { builderServiceSecret, builderServiceSecrets } from "../secret-rotation.js";
 import { DEVICE_REQUEST_LIMITS } from "@stella/contracts/turn-plane/device-requests";
 import { validateTurnBrokerTarget } from "../turn-credential-broker.js";
-import type { TurnAuthKind } from "../turn-start-request.js";
+import { isComputerOnlyExecution, type TurnAuthKind } from "../turn-start-request.js";
 import {
   HEADER_TURN_AUTH_KIND,
   parseCloudTurnStartRequest,
@@ -242,7 +243,7 @@ const logCallerAuthenticated = (
   credential: "ticket" | "legacy_token" | "bearer",
   ms: number,
 ): void => {
-  if (!socket && ms < SLOW_CALLER_AUTH_MS) return;
+  if (ms < SLOW_CALLER_AUTH_MS) return;
   log("info", "conversation_caller_authenticated", { requestId, socket, credential, ms });
 };
 
@@ -613,8 +614,13 @@ const handleDispatchSubmitRoute = async (
   const preparationMs = Math.round(performance.now() - startedAt);
   let result: Awaited<ReturnType<OwnerGate["submit"]>>;
   try {
+    const sentExecution = (body as { payload?: { execution?: unknown } } | null)?.payload?.execution;
+    const computerOnlyProvider = isComputerOnlyExecution(sentExecution)
+      ? String((sentExecution as { provider: unknown }).provider)
+      : undefined;
     result = await gate.submit({
       request: submitted,
+      ...(computerOnlyProvider ? { computerOnlyProvider } : {}),
       ...(caller.kind === "service"
         ? { expectedGeneration: caller.ownerGeneration }
         : {}),
@@ -909,6 +915,25 @@ const APP_SLUG = "[a-z][a-z0-9-]{0,31}";
 const BROKER_SESSION_ID = "(?:[A-Za-z0-9._~-]|%3[Aa]){1,160}";
 const { tinyControl } = CLOUD_BUILDER_BODY_LIMITS;
 
+const SLOW_REQUEST_LOG_MS = 1_000;
+const ROUTINE_REQUEST_SAMPLE_RATE = 0.02;
+
+const isRoutineRequestLogPath = (path: string): boolean =>
+  path === "/api/rpc/agentLogs.append" ||
+  path === "/api/rpc/claudeSessions.append" ||
+  path === "/api/rpc/owner.identity" ||
+  path === "/api/rpc/drive.list" ||
+  path === "/api/rpc/drive.fileUrl" ||
+  path === "/api/rpc/memory.files.list" ||
+  path === "/api/rpc/computerThreads.running" ||
+  path === "/owners/me/apps" ||
+  path === "/api/socket-ticket" ||
+  path === "/api/auth/token" ||
+  path === "/api/auth/get-session" ||
+  path === "/api/user-asks" ||
+  path.endsWith("/history/query") ||
+  path.endsWith("/pi-brain");
+
 const app = new Hono<RouterEnv>();
 
 app.use(async (c, next) => {
@@ -918,17 +943,27 @@ app.use(async (c, next) => {
   try {
     await next();
   } finally {
-    log(c.res.status >= 500 ? "error" : "info", "request", {
-      requestId,
-      method: c.req.method,
-      path: c.req.path.startsWith("/workspace-apps/")
-        ? "/workspace-apps/[session]"
-        : c.req.path.startsWith("/drive-pages/")
-          ? "/drive-pages/[session]"
-          : new URL(c.req.url).pathname,
-      status: c.res.status,
-      ms: Date.now() - startedAt,
-    });
+    const ms = Date.now() - startedAt;
+    const status = c.res.status;
+    const path = c.req.path.startsWith("/workspace-apps/")
+      ? "/workspace-apps/[session]"
+      : c.req.path.startsWith("/drive-pages/")
+        ? "/drive-pages/[session]"
+        : new URL(c.req.url).pathname;
+    if (
+      status >= 400 ||
+      ms >= SLOW_REQUEST_LOG_MS ||
+      !isRoutineRequestLogPath(path) ||
+      Math.random() < ROUTINE_REQUEST_SAMPLE_RATE
+    ) {
+      log(status >= 500 ? "error" : "info", "request", {
+        requestId,
+        method: c.req.method,
+        path,
+        status,
+        ms,
+      });
+    }
   }
 });
 
@@ -966,10 +1001,6 @@ app.get("/readyz", (c) => {
 app.get(STELLA_PROMPTS_PATH, async (c) => {
   const { stellaPromptsResponse } = await import("../prompts/route.js");
   return stellaPromptsResponse(c.req.raw);
-});
-app.get(STELLA_PROMPTS_LEGACY_PATH, async (c) => {
-  const { stellaLegacyPromptsResponse } = await import("../prompts/route.js");
-  return stellaLegacyPromptsResponse(c.req.raw);
 });
 app.get("/.well-known/stella", async (c) => {
   const { discoveryRoute } = await import("../selfhost/discovery.js");
@@ -1062,6 +1093,12 @@ app.use(
 );
 app.use(
   mountLazy(
+    (path) => path === ANON_TRIAL_CAPABILITY_PATH,
+    async () => (await import("../billing/anon-trial.js")).handleAnonTrialCapabilityRoute,
+  ),
+);
+app.use(
+  mountLazy(
     (path) => path.startsWith("/api/media/v1/"),
     async () => (await import("../media/routes.js")).handleMediaRoute,
   ),
@@ -1076,6 +1113,12 @@ app.use(
   mountLazy(
     (path) => path === "/api/dictation/transcribe",
     async () => (await import("../dictation/transcribe-route.js")).handleDictationTranscribeRoute,
+  ),
+);
+app.use(
+  mountLazy(
+    (path) => path === VIEW_ASK_PATH,
+    async () => (await import("../http/view-ask-route.js")).handleViewAskRoute,
   ),
 );
 app.use(
@@ -1328,14 +1371,17 @@ const localTurn = (operation: "begin" | "finish" | "tool", maxBytes: number) => 
       `/local-turns/${operation}`,
       auth.caller,
     );
-    log("info", "conversation_local_turn_request_timing", {
-      requestId: c.var.requestId,
-      operation,
-      status: response.status,
-      authMs,
-      durableObjectMs: Math.round(performance.now() - forwardStartedAt),
-      totalMs: Math.round(performance.now() - timingStartedAt),
-    });
+    const totalMs = Math.round(performance.now() - timingStartedAt);
+    if (response.status >= 400 || totalMs >= 500) {
+      log(response.status >= 500 ? "error" : "info", "conversation_local_turn_request_timing", {
+        requestId: c.var.requestId,
+        operation,
+        status: response.status,
+        authMs,
+        durableObjectMs: Math.round(performance.now() - forwardStartedAt),
+        totalMs,
+      });
+    }
     return response;
   });
 };

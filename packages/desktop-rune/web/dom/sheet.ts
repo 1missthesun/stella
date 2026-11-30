@@ -2,6 +2,8 @@ const BASE = `
 @property --rbc { syntax: "*"; inherits: false; }
 @property --rbw { syntax: "*"; inherits: false; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
+/* layout motion animates sizes to and from auto (a reveal from h=0), as the native engine does. */
+:root { interpolate-size: allow-keywords; }
 html[data-native-font-smoothing="on"], html[data-native-font-smoothing="on"] body, .aa { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 .aa { text-rendering: optimizeLegibility; }
 #root { position: fixed; inset: 0; display: flex; }
@@ -77,6 +79,7 @@ svg.ri { display: block; overflow: visible; }
 .rmd .mdcb:hover { color: var(--mdca-hover, inherit); }
 .rmd .mdta { position: absolute; z-index: 1; display: flex; align-items: center; padding-left: 6px; border-radius: 6px; transition: opacity 120ms ease; }
 @media (hover: hover) { .rmd .mdta.hov { opacity: 0; } .rmd .mdtable:is(:hover, :focus-within) .mdta.hov { opacity: 1; } }
+@media not (hover: hover) { .rmd .mdta { position: static; justify-content: flex-end; padding-left: 0; margin-bottom: 4px; } }
 .rmd .mdtb { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: center; cursor: pointer; color: inherit; transition: color 150ms ease; }
 .rmd .mdtb:hover { color: var(--mdca-hover, inherit); }
 .rmd pre::-webkit-scrollbar { height: 6px; }

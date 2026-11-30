@@ -17,6 +17,7 @@ import { readClaudeCodeContextWindows, readClaudeCodeResolvedModels } from "../.
 import {
   claudeCodeResumableSessionId,
   closeClaudeCodeSessionWhenIdle,
+  releaseClaudeCodeSession,
   wakeClaudeCodeUsageLimitHolds,
   runClaudeCodeTurn,
 } from "../../kernel/integrations/claude-code-session-runtime.js";
@@ -42,6 +43,8 @@ import { noteClaudeCodeBackground } from "./claude-code-background.js";
 import { latestPromptSeq } from "./pi-journal.js";
 import type { OpenSession } from "./sessions.js";
 
+/** A task's Claude Code process closes after this long idle (waiting on a helper or a schedule); its next turn resumes it. */
+const TASK_PROCESS_IDLE_CLOSE_MS = 10 * 60_000;
 const SESSION_ENGINE = "claude_code_local" as const;
 const IMAGE_TYPES = new Set<AuthorizedToolImage["mimeType"]>(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -263,6 +266,7 @@ const desktopTransport = (session: OpenSession): ClaudeCodeTransport => {
         ...(spec.fork ? { forkSession: true } : {}),
         ...(spec.textOnly ? { denyTools: true } : {}),
         ...(ref.role === "worker" ? { autoCompactWindowTokens: CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW } : {}),
+        ...(ref.role === "worker" ? { idleCloseMs: TASK_PROCESS_IDLE_CLOSE_MS } : {}),
         abortSignal: spec.signal,
         holdOnUsageLimit: true,
         holdOnLoginRequired: true,
@@ -338,6 +342,7 @@ const desktopTransport = (session: OpenSession): ClaudeCodeTransport => {
       return sessionId;
     },
     close: (ref) => closeClaudeCodeSessionWhenIdle(ref.sessionKey),
+    release: (ref) => releaseClaudeCodeSession(ref.sessionKey),
     wakeUsageLimitHolds: (sessionKeys) => wakeClaudeCodeUsageLimitHolds((sessionKey) => sessionKeys.has(sessionKey)),
   };
 };

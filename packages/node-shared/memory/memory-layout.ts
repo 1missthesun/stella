@@ -1,5 +1,3 @@
-import path from "node:path";
-
 export const MEMORIES_DIR = "memories";
 
 export const MAIN_MEMORY_FILE = "main.md";
@@ -43,5 +41,3 @@ export const rulesMemoryCapNote = (chars: number): string | undefined => {
 export const memoryCapNote = (relativePath: string, chars: number): string | undefined =>
   relativePath === RULES_MEMORY_RELATIVE_PATH ? rulesMemoryCapNote(chars) : mainMemoryCapNote(chars);
 
-export const mainMemoryPath = (stellaDataDir: string): string =>
-  path.join(stellaDataDir, MEMORIES_DIR, MAIN_MEMORY_FILE);

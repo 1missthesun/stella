@@ -1,5 +1,5 @@
 import { SettingsCardDesc, SettingsRow, SettingsSelect } from "../parts";
-import { Select, Switch, T } from "../../kit/compat";
+import { Switch, T } from "../../kit/compat";
 import { useSettings } from "../settings.styles";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {

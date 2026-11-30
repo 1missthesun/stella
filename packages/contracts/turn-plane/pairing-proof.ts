@@ -116,19 +116,6 @@ export type MobilePairingProofFields = {
   mobilePublicKey?: string;
 };
 
-export const mobilePairingProofHeaders = (
-  fields: MobilePairingProofFields,
-): Record<string, string> => ({
-  [MOBILE_PAIRING_HEADERS.mobileDeviceId]: fields.mobileDeviceId,
-  [MOBILE_PAIRING_HEADERS.desktopDeviceId]: fields.desktopDeviceId,
-  [MOBILE_PAIRING_HEADERS.challenge]: fields.challenge,
-  [MOBILE_PAIRING_HEADERS.proof]: fields.proof,
-  [MOBILE_PAIRING_HEADERS.issuedAt]: String(fields.issuedAt),
-  ...(fields.mobilePublicKey
-    ? { [MOBILE_PAIRING_HEADERS.mobilePublicKey]: fields.mobilePublicKey }
-    : {}),
-});
-
 const bounded = (value: string | null, max: number): string => {
   const trimmed = value?.trim() ?? "";
   return trimmed.length > 0 && trimmed.length <= max ? trimmed : "";

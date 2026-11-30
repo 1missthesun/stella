@@ -28,6 +28,7 @@ export function desktopAgentsHost(
     beginAgentRun?: StellaAgentsHost["beginAgentRun"];
     endAgentRun?: StellaAgentsHost["endAgentRun"];
     ensureModel?: StellaAgentsHost["ensureModel"];
+    fitModel?: StellaAgentsHost["fitModel"];
     agentModel?: StellaAgentsHost["agentModel"];
     engine?: StellaAgentsHost["engine"];
     deliverReport?: StellaAgentsHost["deliverReport"];
@@ -39,6 +40,7 @@ export function desktopAgentsHost(
     endedCommands?: StellaAgentsHost["endedCommands"];
     runningCommands?: StellaAgentsHost["runningCommands"];
     wakeSources?: StellaAgentsHost["wakeSources"];
+    startedWakeSince?: StellaAgentsHost["startedWakeSince"];
     execution?: StellaAgentsHost["execution"];
     agentLog?: StellaAgentsHost["agentLog"];
   } = {},
@@ -50,6 +52,7 @@ export function desktopAgentsHost(
     ...(options.beginAgentRun ? { beginAgentRun: options.beginAgentRun } : {}),
     ...(options.endAgentRun ? { endAgentRun: options.endAgentRun } : {}),
     ...(options.ensureModel ? { ensureModel: options.ensureModel } : {}),
+    ...(options.fitModel ? { fitModel: options.fitModel } : {}),
     ...(options.agentModel ? { agentModel: options.agentModel } : {}),
     ...(options.engine ? { engine: options.engine } : {}),
     ...(options.deliverReport ? { deliverReport: options.deliverReport } : {}),
@@ -69,6 +72,7 @@ export function desktopAgentsHost(
     ...(options.endedCommands ? { endedCommands: options.endedCommands } : {}),
     ...(options.runningCommands ? { runningCommands: options.runningCommands } : {}),
     ...(options.wakeSources ? { wakeSources: options.wakeSources } : {}),
+    ...(options.startedWakeSince ? { startedWakeSince: options.startedWakeSince } : {}),
     ...(options.agentLog ? { agentLog: options.agentLog } : {}),
     directoryProblem: async (directory) => {
       const found = await stat(directory).catch(() => undefined);

@@ -84,6 +84,11 @@
         "add": "Tilføj",
         "dictationError": "Diktering: {error}",
         "stop": "Stop",
+        "send": "Send",
+        "dictate": "Start diktering",
+        "transcribing": "Transskriberer…",
+        "voiceStart": "Start stemmesamtale",
+        "voiceStop": "Afslut stemmesamtale",
         "placeholder": {
           "capturing": "Optager skærmen…",
           "recording": "Spørg om optagelsen…",
@@ -306,20 +311,6 @@
       },
       "voiceSession": {
         "label": "Talte med Stella"
-      },
-      "catchUp": {
-        "pill": "Opsummering",
-        "pillLabel": "Opsummer {count} nye beskeder",
-        "title": "Opsummering",
-        "done": "Færdigt",
-        "ongoing": "I gang",
-        "waiting": "Venter på dig",
-        "loading": "Opsummerer…",
-        "failed": "Kunne ikke skrive opsummeringen.",
-        "retry": "Prøv igen",
-        "empty": "Intet nyt værd at nævne.",
-        "close": "Luk",
-        "notLoaded": "Den besked er ikke længere i chatten."
       },
       "attach": {
         "failedTitle": "Kunne ikke vedhæfte en fil",
@@ -679,10 +670,37 @@
     "stoppedReply": "Stella kunne ikke starte dette svar",
     "tryAgainHint": "Prøv igen.",
     "heldSend": {
-      "title": "Din besked venter",
-      "description": "Log ind på Stella, eller forbind dit ChatGPT- eller Claude-abonnement. Den sendes, så snart du gør.",
-      "signIn": "Log ind",
-      "connect": "Vælg din AI"
+      "title": "Log ind for at fortsætte gratis",
+      "description": "Du behøver ikke et AI-abonnement. Din besked sendes, så snart du er logget ind.",
+      "signIn": "Log ind"
+    },
+    "connectPlan": {
+      "outTitle": "Du har brugt dit gratis forbrug",
+      "outBody": "Fortsæt gratis med det AI-abonnement, du allerede har.",
+      "outBodyChatGpt": "Fortsæt gratis med det ChatGPT-abonnement, du allerede har.",
+      "nearTitle": "Dit gratis forbrug er næsten brugt",
+      "nearBody": "Derefter kan du fortsætte gratis med det AI-abonnement, du allerede har.",
+      "nearBodyChatGpt": "Derefter kan du fortsætte gratis med det ChatGPT-abonnement, du allerede har.",
+      "chooseTitle": "Forbind dit AI-abonnement",
+      "chooseBody": "Stella kører gratis på det. Din besked sendes, så snart du er forbundet.",
+      "chooseBodyNoResend": "Stella kører gratis på det.",
+      "connect": "Forbind dit AI-abonnement",
+      "connectChatGpt": "Forbind ChatGPT",
+      "plans": "Se abonnementer",
+      "noPlan": "Intet AI-abonnement?",
+      "plus": "Få Stella Plus · {price}/md.",
+      "otherWays": "Brug en API-nøgle eller en lokal model",
+      "waiting": "Gør login færdigt i din browser.",
+      "claudeCliMissing": "Installer Claude Code først, og prøv så igen.",
+      "failed": "Det lykkedes ikke at forbinde. Prøv igen?",
+      "sending": "Forbundet. Sender din besked…",
+      "connected": "Forbundet. Du er klar.",
+      "plusSending": "Du har nu Stella Plus. Sender din besked…",
+      "plusReady": "Du har nu Stella Plus.",
+      "bubble": "Du har brugt dit gratis Stella-forbrug. Forbind dit ChatGPT-, Claude- eller Gemini-abonnement for at fortsætte gratis, eller få Stella Plus.",
+      "pillLead": "Har du Claude, ChatGPT eller Gemini?",
+      "pillLeadChatGpt": "Har du ChatGPT?",
+      "pillAction": "Forbind dit abonnement"
     }
   },
   "cloudBrowser": {
@@ -1075,15 +1093,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "Tillad {name}?",
+      "allowBody": "{name} får alle dine gemte logins.",
       "notNow": "Ikke nu",
       "allow": "Tillad",
       "failed": "Det gik ikke igennem. Prøv igen.",
       "matchTitle": "Tjek, at {name} viser denne kode",
       "otherDevice": "din anden enhed",
-      "useAnother": "Anden enhed",
       "matches": "Det passer",
       "getTitle": "Hent dine logins hertil",
       "getBody": "Tillad den på {names}.",
+      "unlockTitle": "Brug dine gemte logins her?",
+      "unlockBody": "Det giver denne computer alle dine gemte logins. Tillad den på {names}.",
+      "unlockBodyFor": "Stella skal bruge dit gemte login til {service}. Det giver denne computer alle dine gemte logins. Tillad den på {names}.",
       "cloudUsed": "Cloudopgave brugte {label}"
     }
   },
@@ -1785,6 +1806,20 @@
       "makePrivate": "Gør privat",
       "shareFailed": "Kunne ikke ændre linket",
       "missing": "Denne visning er ikke længere i dine apps."
+    },
+    "p2p": {
+      "title": "Brug din computers Stella",
+      "intro": "Åbn Indstillinger › Konto › Forbind en enhed på din computer, og scan den viste kode. Den forbinder direkte til din computer uden en konto.",
+      "cameraDenied": "Stella kan ikke bruge kameraet. Tillad det i Indstillinger, eller indsæt koden i stedet.",
+      "invalidCode": "Det er ikke en parringskode fra Stella.",
+      "confirmTitle": "Par med {name}?",
+      "confirmTitleUnknown": "Par med denne computer?",
+      "confirmIntro": "Par kun med din egen computer: denne telefon vil kunne bruge dens Stella.",
+      "confirmId": "Computer-id {id}",
+      "confirmPair": "Par",
+      "checking": "Tjekker computeren…",
+      "computers": "Dine computere",
+      "cloudChats": "{name} gemmer sine chats på din Stella-konto. Log ind her med den for at se dem."
     }
   },
   "onboarding": {
@@ -1819,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Hej, jeg er Stella. Vælg først, hvordan jeg tænker: dit Claude- eller ChatGPT-abonnement, din egen nøgle eller en Stella-konto."
+        "signin": "Hej, jeg er Stella. Du kan begynde at chatte med det samme."
       },
       "progress": "Opsætningsforløb",
       "replies": {
@@ -1827,40 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Én af disse er nok. Du kan tilføje de andre senere.",
+        "body": "Gratis at starte, intet abonnement nødvendigt.",
         "claudeCliMissing": "Installer Claude Code først, og prøv så igen.",
         "connect": "Forbind",
         "error": "Det blev ikke forbundet. Vil du prøve igen?",
-        "hint": "Gratis at starte.",
         "inUse": "I brug",
         "options": {
           "apikey": {
-            "body": "Brug din egen nøgle fra Anthropic, OpenAI, Google eller andre.",
             "title": "API-nøgle"
           },
           "chatgpt": {
             "body": "Log ind med ChatGPT for at bruge dit abonnement.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Log ind med Google for at bruge Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Brug dit Claude Pro- eller Max-abonnement.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google eller e-mail. Dine chats følger med til din telefon.",
-            "title": "Stella-konto"
+            "body": "Indbygget AI, gratis at starte",
+            "title": "Stella"
           }
         },
         "settledDesc": "Du kan ændre det når som helst i Indstillinger.",
         "settledEngine": "Bruger {name}",
-        "settledStella": "Logget ind på Stella",
         "signIn": "Log ind",
-        "title": "Vælg din AI",
+        "title": "Stella er klar",
         "use": "Brug",
         "waiting": "Gør indlogningen færdig i din browser, og kom så tilbage hertil.",
-        "settledNone": "Ingen AI valgt endnu",
-        "settledNoneDesc": "Log ind eller forbind et abonnement når som helst for at begynde at chatte.",
-        "fineOwnPlan": "ChatGPT og Claude Code bruger dit eget abonnement hos OpenAI eller Anthropic. Du kan ændre det når som helst i Indstillinger."
+        "settledTrial": "Stella er klar",
+        "settledTrialDesc": "Log ind når som helst for at fortsætte gratis.",
+        "useApiKey": "Brug en API-nøgle"
       },
       "skipSetup": "Skip setup"
     },
@@ -2133,7 +2169,7 @@
       "active": "Aktiv",
       "addInCloud": "I skyen",
       "addOnComputer": "På denne computer",
-      "cardIntro": "Brug det Claude- eller ChatGPT-abonnement, du allerede betaler for.",
+      "cardIntro": "Brug det Claude-, ChatGPT- eller Gemini-abonnement, du allerede betaler for.",
       "chatgptBrowserWaiting": "Gør login til ChatGPT færdigt i din browser.",
       "chatgptCloudSignedIn": "Din cloud er logget ind på ChatGPT.",
       "chatgptComputerSignedIn": "Denne computer er logget ind på ChatGPT.",
@@ -2178,7 +2214,9 @@
         "reasonCloudLogin": "Skyens login",
         "reasonOtherLogin": "Tilføjet i Stella",
         "reasonOwnLogin": "Denne computers eget Claude Code-login",
-        "reasonSelected": "Valgt i Stella"
+        "reasonSelected": "Valgt i Stella",
+        "noteKeychain": "{place}: loginet er stadig gemt, men Macens Nøglering kan ikke finde det.",
+        "rowKeychain": "Ikke fundet i Nøglering"
       },
       "claudeLogin": {
         "approve": "Godkend på Anthropics side, der blev åbnet, så afsluttes det af sig selv.",
@@ -2246,14 +2284,13 @@
       "whereNone": "Ikke logget ind",
       "stellaModels": "Stellas modeller",
       "stellaModelsHint": "En del af dit Stella-abonnement",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Log ind med Google",
-      "antigravitySignedIn": "Denne computer er logget ind på Google Antigravity.",
-      "antigravityHint": "Gemini på dit Google-abonnement",
+      "antigravitySignedIn": "Denne computer er logget ind på Gemini.",
+      "antigravityHint": "Bruger dit Google-abonnement",
       "antigravityOpened": "Googles loginside er åbnet i din browser. Log ind dér, og indsæt derefter den kode, den viser.",
       "antigravityCode": "Indsæt koden, som Google viser",
-      "antigravityPreparing": "Gør Google Antigravity klar…",
-      "antigravityRisk": "Google kan begrænse konti, der bruges til arbejde uden opsyn."
+      "antigravityPreparing": "Gør Gemini klar…"
     },
     "engineModels": {
       "ariaLabel": "{engine}-modeller",
@@ -2612,7 +2649,7 @@
       "general": "Generelt",
       "shortcuts": "Genveje",
       "privacy": "Privatliv",
-      "ai": "Claude og ChatGPT"
+      "ai": "AI-abonnementer"
     },
     "title": "Indstillinger",
     "voiceAgent": {
@@ -2676,6 +2713,11 @@
       "removedHere": "Fjernet fra dine enheder",
       "declined": "Ikke tilladt",
       "askAgain": "Spørg igen",
+      "onOtherDevices": "Dine gemte logins er på {names}",
+      "useHereHint": "Bruger du dem her, får denne computer dem alle.",
+      "useHere": "Brug dem her",
+      "notSyncingWith": "Synkroniserer ikke med {names}",
+      "syncHere": "Synkroniser her",
       "asked": "Spurgt kl. {time}. Tillad den på {names}.",
       "askFailed": "Kunne ikke spørge. Stella prøver igen.",
       "askedNow": "Spurgt",
@@ -2769,6 +2811,8 @@
         "developerCheckout": "Stella kører her fra en udviklerkopi: opdateringer ændrer den ikke, og intet deles med dine andre computere."
       },
       "updating": "Opdaterer…",
+      "gettingUpdateReady": "Gør opdateringen klar…",
+      "downloadingUpdate": "Henter opdatering…",
       "afterRecording": "Efter din optagelse",
       "afterReply": "Når Stella har svaret færdigt",
       "devices": {
@@ -3569,7 +3613,10 @@
     "signIn": "Log ind",
     "signedInContinuing": "Logget ind på Claude. Stella svarer nu.",
     "signedInAsResend": "Logget ind på Claude som {email}. Send din besked igen for at fortsætte.",
-    "signedInResend": "Logget ind på Claude. Send din besked igen for at fortsætte."
+    "signedInResend": "Logget ind på Claude. Send din besked igen for at fortsætte.",
+    "keychainTitle": "Claude kan ikke finde dit login på denne Mac",
+    "keychainDescription": "Dit Claude-login er stadig gemt i denne Macs login-nøglering, men opslag i Nøglering kan ikke finde det, som regel fordi login-nøgleringen er fjernet fra søgelisten. Intet er logget ud.",
+    "keychainHeldDescription": "Dit Claude-login er stadig gemt i denne Macs login-nøglering, men opslag i Nøglering kan ikke finde det. Intet er logget ud. Din besked er gemt og sendes, så snart det findes igen."
   },
   "email": {
     "title": "E-mail",
@@ -3995,13 +4042,16 @@
     "forgetBody": "Denne enhed holder op med at forbinde til den. Chattene bliver på den computer.",
     "computerChat": "Stella på {name}",
     "pair": {
-      "intro": "Scan dette med Stella på din telefon, eller indsæt koden i Stella på en anden computer. Den forbinder direkte til denne computer, uden konto, og virker én gang.",
-      "copy": "Kopiér kode"
+      "intro": "Scan dette med Stella på din telefon. På en anden computer skal du indtaste koden nedenfor i Stella under Brug en anden computers Stella.",
+      "copy": "Kopiér kode",
+      "shortLabel": "Kort parringskode",
+      "useOffline": "Brug offlinekode",
+      "noShort": "Korte koder kræver internet. Indsæt i stedet denne kode på den anden computer."
     },
     "enter": {
       "title": "Brug en anden computers Stella",
-      "intro": "Åbn Indstillinger › Konto › Forbind en enhed på den computer, og indsæt koden her.",
-      "label": "Parringskode",
+      "intro": "Eller indtast koden fra den computers Indstillinger › Konto › Forbind en enhed.",
+      "label": "Kode",
       "connect": "Forbind",
       "connecting": "Forbinder…"
     },
@@ -4020,7 +4070,29 @@
       "held": "{name} er i dvale eller offline. Din besked sendes, når den er tilbage.",
       "connecting": "Forbinder til {name}…",
       "unpaired": "{name} fjernede parringen med denne enhed.",
-      "back": "Tilbage til denne computer"
+      "back": "Tilbage til denne computer",
+      "memoryTitle": "Hukommelse på {name}",
+      "memoryEmpty": "Intet gemt endnu."
+    },
+    "local": {
+      "label": "Find enheder på dette netværk",
+      "description": "Telefoner og computere på samme netværk kan parres uden en kode. Din computer beder muligvis om adgang til det lokale netværk."
+    },
+    "nearby": {
+      "title": "Computere i nærheden",
+      "looking": "Leder efter computere på dette netværk…",
+      "waiting": "Tillad det på {name} for at fortsætte.",
+      "connectTo": "Forbind til {name}",
+      "digitsTitle": "Forbind til {name}",
+      "digitsIntro": "Indtast de seks cifre, som {name} viser nu.",
+      "digitsLabel": "Sekscifret kode",
+      "denied": "{name} tillod det ikke.",
+      "ended": "{name} afsluttede anmodningen. Prøv igen.",
+      "requestTitle": "{name} vil bruge denne computers Stella",
+      "requestIntro": "Indtast denne kode på {name} for at give adgang. Tillad det ikke, hvis du ikke bad om det.",
+      "deny": "Tillad ikke",
+      "allow": "Tillad",
+      "allowIntro": "Tillad det kun, hvis du forbinder {name} lige nu."
     }
   }
 }

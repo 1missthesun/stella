@@ -5,18 +5,19 @@ import type {
   EventRecord,
   MessageRecord,
 } from "@stella/contracts/local-chat";
-import { isPiAgentText, isPiAskFirstText } from "@stella/contracts/pi-chat";
+import { isPiAgentText, isPiAskFirstText, piEntryOf } from "@stella/contracts/pi-chat";
 import { parseReminderCard, reminderMarkOf } from "@stella/contracts/reminders";
 import { parseWelcomeCard, WELCOME_TEXT, welcomeMarkOf } from "@stella/contracts/welcome-message";
 import { parseScheduleNoticeCard } from "@stella/contracts/schedule-notice";
 import { parseEmailCard } from "@stella/contracts/email-card";
-import { parseViewCard, viewCardToolEvents } from "@stella/contracts/view-card";
+import { parseViewCard, viewCardQuiet, viewCardToolEvents } from "@stella/contracts/view-card";
 import {
   parseSafeguardCard,
   safeguardCardLabel,
   withoutSafeguardRemoved,
 } from "@stella/contracts/safeguard-block";
 import { journalAgentTitles } from "@stella/contracts/agent-titles";
+import { withCodeShownCalls } from "@stella/contracts/code-nested-tools";
 import {
   agentToolResultThreadId,
   bareToolName,
@@ -42,6 +43,7 @@ import {
   resolveJournalReplyRefs,
 } from "@stella/contracts/conversation-journal-projection";
 import { splitMessageReplyRefs, type ReplyRef } from "@stella/contracts/reply-refs";
+import { freeAllowanceNoticeText } from "@/features/chat/connect-plan/free-allowance-notice-text";
 
 const userEventId = userMessageEventId;
 
@@ -237,6 +239,15 @@ const textPayload = (
       ? { source: record.payload.source }
       : {}),
     ...(asRecord(record.payload.usage) ? { usage: record.payload.usage } : {}),
+    ...(record.role === "assistant" && piEntryOf(record.payload) !== undefined
+      ? { piEntry: piEntryOf(record.payload) }
+      : {}),
+    ...(record.role === "user" && typeof record.payload.sentAfterEntry === "number"
+      ? { sentAfterEntry: record.payload.sentAfterEntry }
+      : {}),
+    ...(record.role === "user" && Number.isSafeInteger(record.payload.sentAfterSeq)
+      ? { sentAfterSequence: record.payload.sentAfterSeq }
+      : {}),
   };
 };
 
@@ -281,7 +292,7 @@ const terminalNoticeEvent = (
     sequence: terminal.seq,
     type: "assistant_message",
     payload: {
-      text: terminal.notice,
+      text: freeAllowanceNoticeText(terminal.notice),
       ...(userMessageId ? { userMessageId } : {}),
       source: "cloud-turn-notice",
     },
@@ -291,7 +302,7 @@ const terminalNoticeEvent = (
 export const journalRecordsToMessageRecords = (
   journaled: readonly JournalRecord[],
 ): MessageRecord[] => {
-  const records = withoutSafeguardRemoved(journaled);
+  const records = withCodeShownCalls(withoutSafeguardRemoved(journaled));
   const byTurn = new Map<string, JournalRecord[]>();
   const recordsBySeq = new Map<number, JournalMessageRecord>();
   const agentTitles = journalAgentTitles(records);
@@ -364,8 +375,10 @@ export const journalRecordsToMessageRecords = (
         continue;
       }
       if (record.kind === "card" && parseEmailCard(record.card)) continue;
-      // A task's view: its own row (one per task and view), carrying each version as the `view`
-      // call and result Stella's own views make, so every surface shows it the same way.
+      // A view card carries each version as the `view` call and result Stella's own views make, so
+      // every surface reads it the same way. A task's versions sit in a hidden message (views and their
+      // history still read it): the chat shows the view only where Stella shows it in a reply. A
+      // restore is a row of its own, where it happened.
       const viewCard = record.kind === "card" ? parseViewCard(record.card) : null;
       if (viewCard) {
         if (!viewRowOpened) {
@@ -375,7 +388,11 @@ export const journalRecordsToMessageRecords = (
             timestamp: record.createdAtMs,
             sequence: record.seq,
             type: "assistant_message",
-            payload: { text: "", source: "view-card" },
+            payload: {
+              text: "",
+              source: "view-card",
+              ...(viewCardQuiet(viewCard) ? { metadata: { ui: { visibility: "hidden" } } } : {}),
+            },
           });
         }
         const requestId = `cloud:${turnId}:view-call:${record.seq}`;
@@ -500,8 +517,12 @@ export const journalRecordsToMessageRecords = (
           : "tool";
       const resultText = messageText(record.payload);
       const details = asRecord(record.payload.details);
+      const shownIn = record.payload.shownIn;
       events.push({
-        _id: `cloud:${turnId}:tool-result:${record.seq}`,
+        _id:
+          typeof shownIn === "string"
+            ? `cloud:${turnId}:tool-result:${record.seq}:${toolCallId}`
+            : `cloud:${turnId}:tool-result:${record.seq}`,
         timestamp,
         type: "tool_result",
         requestId: toolCallId,

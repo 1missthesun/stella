@@ -25,9 +25,8 @@ import {
   withCanvasPolicy,
 } from "../lib/canvas-policy";
 import { AssistantMarkdown } from "./AssistantMarkdown";
-import { canvasActionMessage, readCanvasActionManifest, type CanvasActionEvent } from "@stella/contracts/canvas-actions";
+import { readCanvasActionManifest, type CanvasActionEvent } from "@stella/contracts/canvas-actions";
 import { useCanvasActionChannel, type CanvasActionOutcome, type CanvasIdentity } from "../lib/canvas-actions";
-import { sendToChat } from "../lib/chat-send-queue";
 import { TopSheet } from "./TopSheet";
 import { FileViewerFooter } from "./FileViewerPanel";
 import { TopSheetDragHandle } from "./TopSheet";
@@ -78,8 +77,9 @@ import { DeviceFolderView, formatFileSize } from "./DeviceFolderView";
 import { stellaFileChatArtifact } from "../lib/stella-file-links";
 import { fetchWithinDeadline } from "../lib/cloud-request";
 import { loadDriveHtml } from "../lib/drive-html";
-import { MEET_STELLA_GUIDE_PATH } from "@stella/contracts/welcome-message";
-import { MEET_STELLA_GUIDE_HTML } from "@stella/contracts/meet-stella-guide";
+import { MEET_STELLA_GUIDE_PATH, MEET_STELLA_GUIDE_TITLE } from "@stella/contracts/welcome-message";
+import { MEET_STELLA_GUIDE_VIEW_PATH, MEET_STELLA_GUIDE_VIEW_SOURCE } from "@stella/contracts/meet-stella-guide-view";
+import { BuiltInViewBody } from "../views/ViewSurface";
 import { transferBudgetMs } from "@stella/contracts/request-deadline";
 import {
   embedRelativeHtmlAssets,
@@ -578,9 +578,12 @@ export function ArtifactViewerContent({
     (result.artifact === artifact || (cacheKey !== null && result.key === cacheKey))
       ? result
       : null;
+  const isMeetStellaGuide =
+    artifact.payload.kind === "canvas-html" &&
+    artifact.payload.filePath === MEET_STELLA_GUIDE_PATH;
   const loaded = current?.loaded ?? cachedEntry?.value ?? null;
   const error = current?.error ?? null;
-  const loading = !loaded && !error;
+  const loading = !isMeetStellaGuide && !loaded && !error;
   const resultRef = useRef(result);
   resultRef.current = result;
 
@@ -750,16 +753,6 @@ export function ArtifactViewerContent({
   );
   const canvas =
     artifact.payload.kind === "canvas-html" ? artifact.payload : null;
-  // A "try this" button on the Meet Stella guide sends its request, then the
-  // guide steps aside so the request and Stella's answer show in the chat.
-  const sendGuideAction = useCallback(
-    async (event: CanvasActionEvent): Promise<CanvasActionOutcome> => {
-      const sent = await sendToChat(canvasActionMessage(event));
-      if (sent) onClose();
-      return sent ? "sent" : "failed";
-    },
-    [onClose],
-  );
   const canvasIdentity = useMemo(
     () => ({
       canvas: canvas
@@ -957,6 +950,7 @@ export function ArtifactViewerContent({
   }, [artifact.payload.kind, canvas, canvasShare, copy, fileActions, loaded, shareFile]);
 
   useEffect(() => {
+    if (isMeetStellaGuide) return;
     const settled = resultRef.current;
     if (settled?.loaded && cacheKey !== null && settled.key === cacheKey) return;
     let cancelled = false;
@@ -991,12 +985,6 @@ export function ArtifactViewerContent({
         if (filePath && /^(?:file|https?|data):/i.test(filePath)) {
           return { kind: "image" as const, uri: filePath };
         }
-      }
-      if (payload.kind === "canvas-html" && payload.filePath === MEET_STELLA_GUIDE_PATH) {
-        return {
-          kind: "canvas-html" as const,
-          html: prepareDocumentHtml(MEET_STELLA_GUIDE_HTML),
-        };
       }
       if (payload.kind === "canvas-html" && payload.driveBacked) {
         const html = await loadDriveHtml(payload.filePath, controller.signal);
@@ -1349,12 +1337,18 @@ export function ArtifactViewerContent({
       controller.abort();
       materialized?.remove();
     };
-  }, [access, artifact, cacheKey, cachedEntry, colors, preferDeviceId]);
+  }, [access, artifact, cacheKey, cachedEntry, colors, isMeetStellaGuide, preferDeviceId]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
         <View style={styles.body}>
-          {(loading || error) && swipeable ? (
+          {isMeetStellaGuide ? (
+            <BuiltInViewBody
+              filePath={MEET_STELLA_GUIDE_VIEW_PATH}
+              title={MEET_STELLA_GUIDE_TITLE}
+              source={MEET_STELLA_GUIDE_VIEW_SOURCE}
+            />
+          ) : (loading || error) && swipeable ? (
             <SwipeArea onSwipe={onSwipe}>
               <View style={styles.center}>
                 {loading ? (
@@ -1406,7 +1400,6 @@ export function ArtifactViewerContent({
               location={canvasLocation}
               identity={canvasIdentity}
               onOpenLink={openCanvasLink}
-              onAction={canvas?.filePath === MEET_STELLA_GUIDE_PATH ? sendGuideAction : undefined}
             />
           ) : loaded?.kind === "html-document" ? (
             <DocumentWebView

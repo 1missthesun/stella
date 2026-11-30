@@ -65,3 +65,57 @@ export class ChatRowAnchors {
     return out;
   }
 }
+
+/**
+ * Where a message the user sent while Stella was busy was sent, as Stella numbers the chat: after a
+ * runtime entry (a computer's runtime marks it), or after a record of the chat (the cloud marks it,
+ * and a message still sending keeps the newest record it was sent after).
+ */
+export type QueuedPlace = { entry: number } | { sequence: number };
+
+export type QueuedRowView =
+  /** Stella's reply, by the runtime entry and the chat record it finished as (either may be unknown). */
+  | { kind: "reply"; entry?: number; sequence?: number }
+  /** A message the user sees; without a place it was sent while Stella was idle. */
+  | { kind: "message"; sentAfter?: QueuedPlace }
+  | { kind: "other" };
+
+const finishedAfter = (reply: { entry?: number; sequence?: number }, place: QueuedPlace): boolean =>
+  "entry" in place
+    ? reply.entry !== undefined && reply.entry > place.entry
+    : reply.sequence !== undefined && reply.sequence > place.sequence;
+
+/**
+ * A message the user sends while Stella is still answering shows at once, below what is there; the
+ * record has it after the answer the model finished meanwhile. That answer stays below it, as it
+ * appeared, and below every later message sent before it finished. A message sent while Stella was
+ * idle carries no place and nothing moves past it.
+ */
+export const keepRepliesBelowQueuedRows = <T>(rows: readonly T[], viewOf: (row: T) => QueuedRowView): T[] => {
+  const views = rows.map(viewOf);
+  const placedAfter = new Map<number, T[]>();
+  const moved = new Set<number>();
+  for (const [index, view] of views.entries()) {
+    if (view.kind !== "reply" || (view.entry === undefined && view.sequence === undefined)) continue;
+    let target = -1;
+    for (let next = index + 1; next < rows.length; next += 1) {
+      const later = views[next]!;
+      if (later.kind !== "message") continue;
+      if (later.sentAfter === undefined || !finishedAfter(view, later.sentAfter)) break;
+      target = next;
+    }
+    if (target < 0) continue;
+    moved.add(index);
+    const after = placedAfter.get(target);
+    if (after) after.push(rows[index]!);
+    else placedAfter.set(target, [rows[index]!]);
+  }
+  if (moved.size === 0) return rows as T[];
+  const out: T[] = [];
+  for (const [index, row] of rows.entries()) {
+    if (!moved.has(index)) out.push(row);
+    const after = placedAfter.get(index);
+    if (after) out.push(...after);
+  }
+  return out;
+};

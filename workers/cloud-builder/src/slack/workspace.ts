@@ -305,7 +305,10 @@ export const slackSkillCatalog = (
   ...snapshot,
   entries: snapshot.entries.filter(
     (entry) =>
-      entry.source === "bundled" && entry.slug !== "create-stella-cloud-app",
+      // Slack can't draw views, so a Slack thread makes HTML canvases instead.
+      entry.source === "bundled" &&
+      entry.slug !== "create-stella-cloud-app" &&
+      entry.slug !== "stella-views",
   ),
 });
 

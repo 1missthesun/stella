@@ -626,11 +626,6 @@ export const createTabs = (
       action: () => unknown | Promise<unknown>,
       rawOptions: Readonly<{ timeoutMs?: number }> = {},
     ): Promise<BrowserWorkerDownload> {
-      if (this.state().backend !== "in-app") {
-        throw new Error(
-          "tab.waitForDownload() works in Stella's browser (browser.use(\"in-app\")). In the user's browser, files download to their own Downloads folder.",
-        );
-      }
       if (typeof action !== "function") {
         throw new TypeError("waitForDownload action must be a function.");
       }

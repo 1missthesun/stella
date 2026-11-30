@@ -22,8 +22,8 @@ main (`packages/desktop/electron`, unchanged) under an `electron` module served 
    `stella.chat` mirrors the runtime's default conversation (`services/chat-feed.ts`).
 
 `services/headless.ts` boots the same services without an engine. `scripts/session.ts` runs
-isolated sessions (own data dir, HOME, protected-storage key, dev test account; a private Xvfb
-display on Linux, `RUNE_UNSEEN` windows on macOS, `--show` for a slotted visible one) and drives
+isolated sessions (own data dir, HOME, protected-storage key, dev test account; a private headless
+sway on Linux, `RUNE_UNSEEN` windows on macOS, `--show` for a slotted visible one) and drives
 them over the control port (`/eval` runs with `api` = the window's electronAPI; `shot` uses the
 engine's `/control/screenshot`). `--installed` lets app-source updates move the run's checkout;
 prove those from a separate clone.
@@ -87,11 +87,21 @@ The old tree stays on screen until then:
   - media and canvas protocols are still served;
   - interface changes reach the UI swap.
 - `MicrophoneCapture` is replaced (`services/microphone-capture.ts`): on Linux and Windows the
-  engine captures dictation's microphone (`engine/src/mic.rs`, 16 kHz mono s16le as master's
-  macOS helper streams), so dictation and its prewarm on composer focus start no WebView; macOS
+  engine captures dictation's microphone (`engine/src/mic.rs`, 16 kHz mono s16le with the helper's
+  makeup gain, as master's macOS helper streams: dictation's waveform subtracts a room-noise floor
+  that assumes it), so dictation and its prewarm on composer focus start no WebView; macOS
   keeps master's helper. `ui/replace/.../native-microphone.ts` reports native capture everywhere.
 - The launcher channel on fd 3 works: Bun's `new net.Socket({ fd })` closes at once, so
   `electron/fd-socket.ts` adopts the descriptor when a launcher started the app.
+
+## Shared with Electron main
+
+Host code that needs master's non-Electron services imports them from `@stella/node-shared`,
+never by path into `packages/desktop/electron`: app checkout git, draft worktree dependencies and
+directory links (`app-source/git`, `app-source/draft-deps`, `app-source/dir-links`), the renderer
+origin, `.env` loading and window URLs (`renderer/origin`, `renderer/env`, `renderer/window-url`).
+What still comes from `packages/desktop/electron` is Electron main itself and the modules the
+plugin replaces or wraps (`OVERRIDES` in `electron/plugin.ts`).
 
 ## Master-code changes the Rune branch depends on
 
@@ -102,7 +112,7 @@ These live on rune/desktop only and go to master at ship time:
   lazily, and some call `process.binding`). Under Rune the REPL child is Bun, not
   Electron-as-Node; without this every agent's `code` tool exits at start. Electron is unaffected.
 - `packages/desktop/electron/services/app-source/update-plan.ts`: with `STELLA_LAUNCHER_ENGINE=rune`
-  (the launcher's opt-in; the host sets it too), `interfaceOnly()` also matches
+  (the launcher sets it when it starts the engine; the host sets it too), `interfaceOnly()` also matches
   `packages/desktop-rune/ui/`, so a Rune UI draft is added without a click and taken by the UI
   swap, and `relaunches()` also matches `packages/desktop-rune/host/` (the host's own code needs a
   new process). Under Electron both keep master's prefixes.
@@ -140,7 +150,7 @@ These live on rune/desktop only and go to master at ship time:
 | safeStorage | Chromium os_crypt compatible: libsecret v11 / Keychain v10 / DPAPI; dev-harness key file override |
 | clipboard, dialog, shell, Menu, Tray, Notification, globalShortcut, screen, nativeTheme | engine API (`electron/engine.ts`) with OS-command fallbacks; message boxes go to a UI-drawn queue (`hostDialogs`) |
 | nativeImage | PNG/JPEG/RGBA via photon |
-| powerMonitor, powerSaveBlocker | logind PrepareForSleep, /sys battery; systemd-inhibit / caffeinate |
+| powerMonitor, powerSaveBlocker | the engine's `App::on_power` (logind, NSWorkspace, WM_POWERBROADCAST), /sys battery; systemd-inhibit / caffeinate |
 | utilityProcess | Bun fork with `process.parentPort` |
 | crashReporter, contentTracing, netLog, autoUpdater, TouchBar, inAppPurchase, … | no-ops |
 | desktopCapturer | macOS: ScreenCaptureKit; Windows: monitors and top-level windows (GDI thumbnails, Windows.Graphics.Capture items); both through the engine (`capture.sources`) with Electron ids and PNG thumbnails. Linux: no sources, as master has no Linux caller (Show Stella is macOS/Windows only). |

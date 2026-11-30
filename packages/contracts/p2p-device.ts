@@ -3,6 +3,9 @@
 // ConversationChannel for ConversationSocket, so the cloud's conversation client reads it), turn
 // starts and file moves. Files are base64 chunks so it needs nothing of the platform but the link.
 
+import { BackendClient, type BackendLiveTransport } from "./backend/client.js";
+import { RPC_PATH_PREFIX, rpcErrorStatus, type RpcResponse } from "./backend/protocol.js";
+import type { DriveFileUrl } from "./backend/drive.js";
 import {
   CHANNEL_CLOSED,
   CHANNEL_CONNECTING,
@@ -20,6 +23,7 @@ import {
   type P2pFileChunk,
   type P2pFilePut,
   type P2pHello,
+  type P2pLiveFrame,
   type P2pPeers,
   type P2pRequest,
   type P2pTransport,
@@ -108,6 +112,11 @@ export type ComputerLinkOptions = {
   /** Which chat is each computer's own (by computer id), kept across launches. */
   remembered: { load(): Record<string, string> | Promise<Record<string, string>>; save(chats: Record<string, string>): void };
   readFile?: LocalFileReader;
+  /**
+   * Where this device reads a file of a computer's own Drive (the computer's `drive.fileUrl` names
+   * its own loopback). Without it, Drive files of a computer don't open on this device.
+   */
+  driveUrl?: (computerId: string, file: DriveFileUrl) => string;
 };
 
 /** The computer's stream ended under the device: ConversationSocket opens it again. */
@@ -128,8 +137,11 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     .catch(() => undefined);
   const onlineWaiters = new Map<string, Set<() => void>>();
   /** Open streams, by computer and channel. */
-  const streams = new Map<string, { computerId: string; deliver(body: P2pEvent): void; drop(): void }>();
+  const streams = new Map<string, { computerId: string; deliver(body: Extract<P2pEvent, { ch: string }>): void; drop(): void }>();
   const streamKey = (computerId: string, ch: string) => `${computerId}\0${ch}`;
+  /** Live views this device watches on computers' own stores, by computer and id. */
+  const lives = new Map<string, { computerId: string; id: string; view: string; args: unknown; handlers: LiveHandlers }>();
+  const owners = new Map<string, BackendClient>();
 
   const computer = (id: string) => store.get().computers.find((c) => c.id === id) ?? null;
   const online = (id: string) => computer(id)?.link.state === "online";
@@ -318,6 +330,73 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     }
   };
 
+  /** One chunk of a file of a computer's own Drive, by its Drive path. */
+  const readDrive = async (computerId: string, path: string, offset: number, length = P2P_FILE_CHUNK): Promise<P2pFileChunk> => {
+    if (!online(computerId)) throw new Error("That computer is away.");
+    return await request<P2pFileChunk>(computerId, { m: "file.read", drive: path, offset, length: Math.min(length, P2P_FILE_CHUNK) });
+  };
+
+  const subscribeLive = (live: { computerId: string; id: string; view: string; args: unknown }) =>
+    void request(live.computerId, { m: "live.sub", id: live.id, view: live.view, args: live.args }, 15_000).catch(() => undefined);
+
+  const readableDriveUrl = (computerId: string, body: RpcResponse): RpcResponse => {
+    if (!body.ok || !options.driveUrl) return body;
+    const file = body.value as DriveFileUrl;
+    return { ok: true, value: { ...file, url: options.driveUrl(computerId, file) } };
+  };
+
+  /** A computer's own store, as a backend for this device: the account backend's calls and live views, over the link. */
+  const ownerBackend = (computerId: string): BackendClient => {
+    const known = owners.get(computerId);
+    if (known) return known;
+    const away = (): Response => rpcAnswer({ ok: false, error: { code: "UNAVAILABLE", message: "That computer is away.", retryable: true } });
+    const liveTransport: BackendLiveTransport = {
+      watch(view, args, handlers) {
+        const id = channelId();
+        const live = { computerId, id, view, args, handlers };
+        lives.set(streamKey(computerId, id), live);
+        if (online(computerId)) subscribeLive(live);
+        return () => {
+          if (!lives.delete(streamKey(computerId, id)) || !online(computerId)) return;
+          void request(computerId, { m: "live.unsub", id }, 10_000).catch(() => undefined);
+        };
+      },
+      reconnect() {
+        if (!online(computerId)) return;
+        for (const live of lives.values()) if (live.computerId === computerId) subscribeLive(live);
+      },
+      nudge: () => undefined,
+    };
+    const client = new BackendClient({
+      baseUrl: `http://p2p-${peerTag(computerId)}.invalid`,
+      getToken: async () => null,
+      liveTransport,
+      async fetch(input, init) {
+        const at = input.indexOf(RPC_PATH_PREFIX);
+        const name = at < 0 ? "" : decodeURIComponent(input.slice(at + RPC_PATH_PREFIX.length));
+        if (!name) return new Response("Not found", { status: 404 });
+        if (!online(computerId)) return away();
+        const args = typeof init.body === "string" ? ((JSON.parse(init.body) as { args?: unknown }).args ?? {}) : {};
+        const signal = init.signal;
+        if (signal?.aborted) throw signal.reason ?? new Error("The call was stopped.");
+        const answer = request<RpcResponse>(computerId, { m: "rpc", name, args }, 60_000)
+          .then((body) => (name === "drive.fileUrl" ? readableDriveUrl(computerId, body) : body))
+          .then(rpcAnswer, away);
+        if (!signal) return await answer;
+        return await new Promise<Response>((done, fail) => {
+          const stop = () => fail(signal.reason ?? new Error("The call was stopped."));
+          signal.addEventListener("abort", stop, { once: true });
+          void answer.then((response) => {
+            signal.removeEventListener("abort", stop);
+            done(response);
+          });
+        });
+      },
+    });
+    owners.set(computerId, client);
+    return client;
+  };
+
   const wasOnline = new Set<string>();
   store.subscribe(() => {
     for (const known of store.get().computers) {
@@ -325,6 +404,8 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       if (isOnline && !wasOnline.has(known.id)) {
         wasOnline.add(known.id);
         void hello(known).catch(() => undefined);
+        // A computer back on the link takes this device's live views again; their values stay meanwhile.
+        for (const live of lives.values()) if (live.computerId === known.id) subscribeLive(live);
         const waiters = onlineWaiters.get(known.id);
         onlineWaiters.delete(known.id);
         for (const done of waiters ?? []) done();
@@ -340,6 +421,12 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     const body = event.body as P2pEvent;
     if ((body?.t === "conv" || body?.t === "conv.closed") && typeof body.ch === "string") {
       streams.get(streamKey(event.from, body.ch))?.deliver(body);
+    } else if (body?.t === "live" && typeof body.id === "string") {
+      const live = lives.get(streamKey(event.from, body.id));
+      const frame = body.frame as P2pLiveFrame | undefined;
+      if (!live || !frame) return;
+      if (frame.t === "value") live.handlers.onValue(frame.value);
+      else if (frame.t === "error") live.handlers.onError(frame.error);
     }
   });
 
@@ -359,12 +446,22 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     channel,
     startTurn,
     download,
+    readDrive,
+    ownerBackend,
+    /** The store of the computer one of its chats (as this device names it) is on, and that chat's own id there. */
+    ownerFor(conversationId: string | null | undefined): { client: BackendClient; computerId: string; conversationId: string } | null {
+      const target = resolve(conversationId);
+      return target ? { client: ownerBackend(target.computer.id), computerId: target.computer.id, conversationId: target.conversationId } : null;
+    },
     /** The computer's own chat as this device names it, once the computer has said which it is. */
     conversationFor: (computerId: string) => {
       const id = chats.get(computerId);
       return id ? remoteConversationId(computerId, id) : null;
     },
     async forget(computerId: string) {
+      owners.get(computerId)?.dispose();
+      owners.delete(computerId);
+      for (const [liveKey, live] of [...lives]) if (live.computerId === computerId) lives.delete(liveKey);
       await remembered;
       if (!chats.delete(computerId)) return;
       options.remembered.save(Object.fromEntries(chats));
@@ -373,6 +470,14 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
 }
 
 export type ComputerLink = ReturnType<typeof createComputerLink>;
+
+type LiveHandlers = Parameters<BackendLiveTransport["watch"]>[2];
+
+const rpcAnswer = (body: RpcResponse): Response =>
+  new Response(JSON.stringify(body), {
+    status: body.ok ? 200 : rpcErrorStatus(body.error.code),
+    headers: { "content-type": "application/json" },
+  });
 
 const base64Bytes = (data: string): number => {
   if (!data) return 0;

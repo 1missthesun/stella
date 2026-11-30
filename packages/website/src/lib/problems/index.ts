@@ -58,7 +58,6 @@ export function getProblemPage(niche: string, slug: string) {
   return publishedProblemPages().find((page) => page.niche === niche && page.slug === slug);
 }
 
-export const problemId = (page: ProblemPage) => `${page.niche}/${page.slug}`;
 export const problemPath = (page: ProblemPage) => `${HOW_INDEX_PATH}/${page.niche}/${page.slug}`;
 export const nichePath = (niche: Niche | string) =>
   `${HOW_INDEX_PATH}/${typeof niche === "string" ? niche : niche.slug}`;

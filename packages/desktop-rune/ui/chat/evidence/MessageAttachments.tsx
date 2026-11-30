@@ -1,3 +1,4 @@
+import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 import { useMemo, useState } from "react";
 import { viewAtom } from "@/platform/view-state/view-state";
 import { EVIDENCE_TILE_WIDTH, isEvidenceMediaKind, type EvidenceCard } from "@stella/contracts/chat-evidence";
@@ -94,19 +95,23 @@ export const MessageAttachments = ({
   driveCards = NO_DRIVE_CARDS,
   expansionKey,
   expandedByDefault = false,
+  conversationId = null,
 }: {
   filePaths: string[];
   part: "media" | "documents";
   driveCards?: readonly EvidenceCard[];
   expansionKey?: string;
   expandedByDefault?: boolean;
+  /** The chat showing these files, which may read them from another computer. */
+  conversationId?: string | null;
 }) => {
   const t = useT();
   const tokens = useTokens();
   const expanded = useExpanded(expansionKey, expandedByDefault);
   const [showEverything, setShowEverything] = useState(false);
   const [rowWidth, setRowWidth] = useState(0);
-  const { cards, overflowCount } = useEvidenceCards(filePaths);
+  const { cards, overflowCount } = useEvidenceCards(filePaths, conversationId);
+  const driveOwner = isRemoteConversation(conversationId) ? conversationId : null;
 
   const { media, documents } = useMemo(() => {
     const media: EvidenceCard[] = [];
@@ -153,7 +158,7 @@ export const MessageAttachments = ({
         <row w="full" minW={0} gap={TILE_GAP} wrap={wrapped} clip={wrapped ? undefined : 0} onSize={(r) => setRowWidth(Math.floor(r.w))}>
           {shown.map((card) => (
             <box key={card.id} shrink={false}>
-              <MediaTile card={card} />
+              <MediaTile card={card} driveOwner={driveOwner} />
             </box>
           ))}
           {!wrapped && hiddenCount > 0 ? (

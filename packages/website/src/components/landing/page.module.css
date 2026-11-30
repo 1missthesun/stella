@@ -90,11 +90,6 @@
   color: rgba(10, 10, 13, 0.55);
 }
 
-.note {
-  width: min(520px, 100%);
-  margin-top: 18px;
-}
-
 .split {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
@@ -159,14 +154,6 @@
     radial-gradient(60% 70% at 20% 0%, rgba(0, 200, 255, 0.28), transparent 70%),
     radial-gradient(60% 70% at 100% 100%, rgba(255, 74, 192, 0.24), transparent 70%),
     #0c0c12;
-}
-
-.stageFree {
-  aspect-ratio: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: clamp(28px, 5cqw, 64px);
 }
 
 .window {

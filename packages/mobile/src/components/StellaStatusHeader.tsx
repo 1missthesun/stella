@@ -48,6 +48,7 @@ import {
 import { useColors } from "../theme/theme-context";
 import { fonts } from "../theme/fonts";
 import { useTPlural } from "../i18n";
+import { useActivityBoard } from "../lib/use-activity-board";
 
 const MARK_SIZE = STATUS_PILL_HEIGHT - STATUS_PILL_INSET * 2;
 const LABEL_GAP = 8;
@@ -75,6 +76,7 @@ export function StellaStatusHeader({
   const tPlural = useTPlural();
   const colors = useColors();
   const running = useActivityHubSelector(selectRunning, sameRunning);
+  const boardCount = useActivityBoard().itemCount;
   const count = running.length;
   const label = selectActivityIndicatorLabel(running, (total) =>
     tPlural("app.chat.activityPill.tasksInProgress", total),
@@ -194,7 +196,7 @@ export function StellaStatusHeader({
         width={width}
         slotWidth={slotWidth}
         onPress={() => {
-          if (busy) onPress(running);
+          if (busy || boardCount > 0) onPress(running);
         }}
         accessibilityLabel={busy && label ? label : "Stella"}
       >

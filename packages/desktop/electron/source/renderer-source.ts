@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { absolutizeCssUrls, createTailwindBuild, cssModule, isTailwindStylesheet, type TailwindBuild } from "./css.js";
 import { bundleDependencies, fileDigest, prewarmDependencyBuilder, releaseDependencyBuilder, type DepBundle } from "./deps.js";
-import { envDefines, loadRendererEnv } from "./env.js";
+import { envDefines, loadRendererEnv } from "@stella/node-shared/renderer/env.js";
 import {
   createModuleGraph,
   isInNodeModules,
@@ -11,7 +11,7 @@ import {
   isSideEffectImport,
   SOURCE_EXTENSIONS,
 } from "./modules.js";
-import { RENDERER_ORIGIN } from "./origin.js";
+import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
 import {
   buildPageBundleApart,
   liveShim,
@@ -27,7 +27,7 @@ import type { RendererBuildMode } from "./renderer-protocol.js";
 import { createRouteTreeGenerator } from "./routes.js";
 import { loadDepTools, loadOxcTools, loadRouteTools, loadTailwindTools } from "./tools.js";
 
-export { RENDERER_ORIGIN, RENDERER_SCHEME } from "./origin.js";
+export { RENDERER_ORIGIN, RENDERER_SCHEME } from "@stella/node-shared/renderer/origin.js";
 
 const HTML_ENTRIES = ["index.html", "overlay.html", "companion.html"];
 const HOT_CLIENT_URL = "/src/platform/hot/hot-client.ts";
@@ -1175,4 +1175,3 @@ export const createRendererSource = async (options: RendererSourceOptions) => {
   };
 };
 
-export type RendererSource = Awaited<ReturnType<typeof createRendererSource>>;

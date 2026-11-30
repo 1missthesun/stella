@@ -9,14 +9,13 @@ import {
   STELLA_APP_NAME,
   STELLA_DEV_APP_NAME,
   STELLA_SESSION_PARTITION,
-  STELLA_WINDOWS_APP_USER_MODEL_ID,
 } from "./bootstrap/constants.js";
 import { createBootstrapContext } from "./bootstrap/context.js";
 import { initMainProcessLogging } from "./observability/main-logger.js";
 import {
   getTotalSystemMemoryMb,
   isLowMemoryWindowsDevice,
-} from "./resource-profile.js";
+} from "@stella/node-shared/shared/resource-profile.js";
 import {
   desktopStellaDataMode,
   resolveDesktopStellaDataDirPath,
@@ -30,10 +29,14 @@ import {
   applyDevHarnessOptions,
   resolveDevHarnessOptions,
 } from "./bootstrap/dev-harness-options.js";
-import { connectLauncher } from "./launcher-client.js";
+import {
+  connectLauncher,
+  handOverToStagedLauncherAtStart,
+} from "./launcher-client.js";
 import { startLinuxRealtimeLimitCheck } from "./linux-realtime-limit.js";
-import { applyDesktopIdentityEnv } from "./source/env.js";
+import { applyDesktopIdentityEnv } from "@stella/node-shared/renderer/env.js";
 import { applySelfHostedServerEnv } from "./services/self-host-service.js";
+import { applyWindowsIdentity } from "./windows-identity.js";
 import { resolveRendererBuildMode } from "./source/renderer-protocol.js";
 const __dirname = import.meta.dirname;
 const install = resolveAppInstall({ isPackaged: app.isPackaged });
@@ -102,7 +105,12 @@ export const bootstrapMainProcess = () => {
     return;
   }
 
-  connectLauncher();
+  connectLauncher({ appDir: stellaAppDir });
+  // Before logging starts Electron's crash reporter, whose handler an exit this early leaves behind.
+  if (handOverToStagedLauncherAtStart()) {
+    app.exit(0);
+    return;
+  }
   initMainProcessLogging(stellaAppDir);
   installBrokenPipeGuards();
   startLinuxRealtimeLimitCheck();
@@ -115,7 +123,7 @@ export const bootstrapMainProcess = () => {
     Menu.setApplicationMenu(null);
   }
   if (process.platform === "win32") {
-    app.setAppUserModelId(STELLA_WINDOWS_APP_USER_MODEL_ID);
+    applyWindowsIdentity({ isInstalledProduct });
   }
   if (isLowMemoryWindowsDevice()) {
     console.log(

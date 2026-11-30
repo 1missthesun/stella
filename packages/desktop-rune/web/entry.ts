@@ -10,7 +10,7 @@ import { removeLaunchSplash } from "../ui/shell/launch-splash";
 import { adoptStaticHome } from "./static-home/adopt";
 
 installSheet();
-const store = createStore({ dark: true, sidebarOpen: true, messages: [], draft: "", activeChat: "", error: null, swaps: 0, lastSwapMs: null, preview: null });
+const store = createStore({ dark: true, sidebarOpen: true, draft: "", activeChat: "", error: null, swaps: 0, lastSwapMs: null, preview: null });
 (globalThis as Record<string, unknown>).stella = {
   store,
   useStore: makeUseStore(store),

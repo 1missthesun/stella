@@ -168,6 +168,7 @@ export type RunnerContext = {
       context: ToolContext,
       signal?: AbortSignal,
       onUpdate?: ToolUpdateCallback,
+      onHeld?: (held: boolean) => void,
     ) => Promise<ToolResult>;
     executeToolCall: (
       toolName: string,
@@ -175,6 +176,7 @@ export type RunnerContext = {
       context: ToolContext,
       signal?: AbortSignal,
       onUpdate?: ToolUpdateCallback,
+      onHeld?: (held: boolean) => void,
     ) => Promise<ToolResult>;
     buildAgentShellEnvironment: (
       context: ToolContext,
@@ -221,6 +223,8 @@ export type PiReportDelivery = (report: {
   requestId: string;
   text: string;
   agentReport?: import("@stella/contracts/agent-wake-prompt").AgentReportEnvelope;
+  /** Resolve only once the input is in Stella's transcript, for a sender that keeps it until then. */
+  untilPlaced?: true;
 }) => Promise<void>;
 
 export type PiCloudAgentThreads = {
@@ -249,6 +253,7 @@ export type PiCloudAgentThreads = {
     requestId: string;
     description: string;
     message: string;
+    model?: string;
     framed?: boolean;
   }) => Promise<"steered" | "resumed">;
   stop: (request: {
@@ -286,6 +291,8 @@ export type RunnerPublicApi = {
   stop: () => Promise<void>;
   waitUntilInitialized: () => Promise<void>;
   getStellaSiteAuth: () => { baseUrl: string; authToken: string } | null;
+  /** Signed out: the Stella backend a trial of Stella's model comes from. */
+  getStellaTrialSite: () => { baseUrl: string } | null;
   pushedDevices: () => import("@stella/contracts/turn-plane/placement").DeviceDestination[] | undefined;
   loadExecutionContext: () => Promise<
     import("@stella/contracts/execution-context").ExecutionContextSnapshot | undefined

@@ -1,5 +1,4 @@
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
-import { z } from "zod";
 import type {
   VoiceHistoryMessage,
   VoiceHistoryRole,
@@ -41,10 +40,8 @@ import type {
 } from "./providers/types";
 import type { RealtimeTransport } from "./transports/types";
 
-const eventRecordSchema = z.record(z.string(), z.unknown());
-
 const isEventRecord = (value: unknown): value is Record<string, unknown> =>
-  eventRecordSchema.safeParse(value).success;
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 export type VoiceSessionState =
   | "idle"

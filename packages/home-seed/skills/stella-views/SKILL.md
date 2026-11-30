@@ -1,17 +1,21 @@
 ---
 name: stella-views
-description: Build a Stella View, a native live mini-app or visual (tracker, dashboard, calculator, small tool, game, explainer) written as one TSX file that Stella draws itself on the user's device and updates within milliseconds as you edit it. Use for anything the user looks at or uses inside Stella when you have the `view` tool or `STELLA_VIEWS=1` is set in your shell; without either, make an HTML page instead.
+description: Build a Stella View, a native live mini-app or document (report, plan, dashboard, tracker, calculator, small tool, game, explainer, an app the user keeps) written as one TSX file that Stella draws itself on the user's devices and updates within milliseconds as you edit it. Use for anything the user looks at or uses inside Stella when you have the `view` tool or `STELLA_VIEWS=1` is set in your shell; without either, make an HTML page instead.
 ---
 
 # Stella Views
 
 A view is one `.view.tsx` file. Stella compiles it on the device, runs it in a small sandboxed VM and draws it with its own native components, so it follows the user's theme, needs no browser or server, and keeps working offline. Saving the file swaps the running view to the new code in a few milliseconds and keeps its state.
 
-Views run on the user's phone, in the web chat and in Stella's native desktop app. You can make one when you have the `view` tool (in the cloud and on that desktop) or `STELLA_VIEWS=1` is set in your shell. Without either, build an HTML page.
+Views run on the user's phone, in the web chat and in Stella's native desktop app. A view the `view` tool makes is also the user's to keep on every device: an app (`kind: "app"`, a tool they come back to and use: a tracker, calculator, planner, game) in Apps, and anything to read or look at (a report, comparison, benchmark, chart, explainer, one-pager; the default `kind: "view"`) in Views. Its `useStorage` values sync across devices, it keeps a version history they can undo, and they can share it as a link (visitors get their own copy of its data; `stella.ask` works only inside Stella). An app the user asks for, for their phone or every device, is a view. You can make one when you have the `view` tool (in the cloud and on that desktop) or `STELLA_VIEWS=1` is set in your shell. Without either, build an HTML page.
 
 ## Make one
 
-With the `view` tool, call it with a `slug`, a `title` and the whole file as `source` (and `data` for `useData()`). It saves the file, checks it (common mistakes, icon names and the compile devices do), says whether it rendered where Stella draws views, and puts it in the user's chat on every device, live. To change it, call `view` again with the same slug and the whole new file: open copies swap to it and keep their state. Link the path it returns in your report.
+With the `view` tool, call it with a `slug`, a `title` and the whole file as `source` (and `data` for `useData()`). It checks the file (common mistakes, icon names and the compile devices do), saves it, says whether it rendered where Stella draws views, and keeps it in the user's Apps or Views on every device, by its `kind`. Leave `kind` out on later edits and it keeps its list; the user can move a view between Apps and Views themselves. A view that doesn't compile, or fails when it runs, isn't saved: the call fails with each problem and its line (`await tools.view(...)` throws in `code`), so fix the source and call it again. To change part of it, call `view` with the slug and `edits` instead of `source`: `[{ oldString, newString }]`, each `oldString` copied exactly from the current source with enough around it to match once (or `replaceAll: true`). They apply in order, all or none, and the result is checked and run like a whole file. An `oldString` that isn't there, or matches twice, fails the call with where to look. For a view you didn't just write (made by a task, on another device or in the cloud), `view({ slug, read: true })` returns its newest source to copy from; it changes nothing. To rewrite it, send the whole new file. Either way open copies swap to it and keep their state.
+
+To change only what a view shows (fresh numbers, a new list), call `view({ slug, data })` with no `source`: every open copy on every device swaps to the new `useData()` at once, with its code and `useStorage` values unchanged. It works from Stella, a task, a scheduled task or a watch in the chat that has the view, so a schedule can keep a dashboard current without rewriting it.
+
+Stella's own views show live in her reply. A task's view stays out of the user's chat: name it in your report by its slug, and Stella shows it in the chat (her `view` call with just that slug) when it helps. The view is the deliverable: don't also make an HTML page or Markdown copy of it.
 
 Without the tool (`STELLA_VIEWS=1` only), the view reaches only this computer:
 
@@ -21,7 +25,7 @@ Without the tool (`STELLA_VIEWS=1` only), the view reaches only this computer:
    bun "$STELLA_APP_DIR/packages/views/scripts/check.ts" ~/.stella/outputs/views/<slug>.view.tsx
    ```
    This type-checks the file against the view API, checks icon names and compiles it the way devices do. When the view is open on this device, it then prints `on screen (rendered in N ms)` or the error it hit while running. Fix every problem it prints. A broken edit never blanks an open view: the last good version stays on screen with the error under it.
-3. Show it: link it in your report as `[Title](</absolute/path/<slug>.view.tsx>)`. The user gets it live in the chat and can open it in the panel.
+3. Name it in your report by its slug and path; Stella shows it in the chat when it helps.
 
 To change a file-only view, edit the file. Small edits are fine, and each save is live.
 
@@ -45,26 +49,34 @@ export default function App() {
 }
 ```
 
-- Write React-style TSX with `export default function`. Import everything only from `"@stella/view"`. There are no HTML elements, no CSS, no DOM and no npm packages.
-- The full API, with every component, prop and hook documented: `$STELLA_APP_DIR/packages/views/types/view.d.ts`. Read it before your first view. Worked examples: `$STELLA_APP_DIR/packages/desktop-rune/demo/view-samples/`.
-- **Layout:** Column, Row, Grid, Stack, Scroll, Spacer, Divider, Pressable. Spacing is in points; sizes take points, `"full"`, `"fit"` or `"50%"`.
-- **Content:** Text (variants display, title, heading, subheading, body, label, caption, mono), Markdown, Image, Icon, Code, Video, Audio, Progress.
-- **Inputs:** Button, TextField, Checkbox, Switch, Slider, Select, Segmented, Tabs, Disclosure, Modal.
-- **Data:** Table (sortable, formatted columns; `format: "currency"` with `currency: "EUR"` etc., defaulting to the user's locale), List (long lists stay fast), Chart (line, area, bar, pie, scatter; `currency` like Table), Canvas (drawing and pointer input; animate it with `useFrame`).
+- Write React-style TSX with `export default function`, importing from `"@stella/view"`. Build with the kit below, not HTML elements and CSS classes: it is what every device draws natively, so it looks and behaves best. There is no DOM and there are no npm packages. `Intl` and `toLocale…String` format numbers and dates as on the web.
+- **Layout:** Column, Row, Grid (`columns`), Stack (layers, the first at the back), Scroll (`horizontal`, `stickToBottom`; give it a height or a bounded parent), Spacer, Divider, Pressable (`onPress`, `onLongPress`, `onHover`, `onDrag`, `hoverBackground`). Boxes take `gap`, `padding` (n, `[vertical, horizontal]` or `[top, right, bottom, left]`), `align` (start, center, end, stretch, baseline), `justify` (start, center, end, between, around, evenly), `wrap`, `grow`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight` (points, `"full"`, `"fit"` or `"50%"`), `background`, `radius` (sm, md, lg, xl, full or points), `border`, `shadow` (sm, md, lg) and `animate`.
+- **Content:** Text (`variant` display, title, heading, subheading, body, label, caption or mono; `color`, `weight` 400, 500, 600 or 700, `size`, `lines`, `align` start, center or end, `href`; nest Text in Text for bold, coloured or linked runs), Markdown (its children are one string), Image (`src` https, a data: URI, a picked file's `dataUrl` or a `keepFile` src; `fit`, `aspect`, `zoomable`), Icon (`name`), Code, Video, Audio, Progress (`value` 0–1).
+- **Inputs:** Button (`variant` primary, secondary, ghost or danger; `icon`, `onPress`), TextField (`value`, `onChange`, `onSubmit`, `placeholder`, `label`, `multiline`), Checkbox and Switch (`checked`, `onChange`, `label`), Slider (`value`, `onChange`, `min`, `max`, `step`), Select, Segmented and Tabs (`value`, `onChange`, and `options`, or `tabs` for Tabs, as strings or `{ value, label }`; Tabs draws only the bar, so render the selected panel below it), DatePicker (`value`, `onChange`, `min`, `max`, `label`, `placeholder`; `time` for a day and time, `range` for `{ start, end }`, `inline` for the calendar alone; values are `"2026-03-14"` or `"2026-03-14T09:30"` strings), Disclosure (`title`), Modal (`open`, `onClose`, `title`).
+- **Data:** Table (`columns` of `{ key, title, align, format, currency, sortable, width }` with `format` number, currency, percent or date; `rows`, `renderCell`, `onRowPress`, `striped`), List (`items`, `renderItem`, `itemKey`, `dividers`; long lists stay fast; `onReorder={(from, to) => setItems((l) => moveItem(l, from, to))}` lets the user drag rows into order, for todos, queues and kanban columns), Chart (`type` line, area, bar, pie or scatter; `horizontal` bars for long labels or ranked lists; `data`, `x`, `y` as one field or several, `stacked`, `format`, `currency`, `height`; pointing at it or dragging a finger across shows the exact values; with no rows it draws an empty plot, so say why), Sparkline (`data` as numbers, or rows with `y`; `type` line, area or bar; `color`, `width`, `height`: a small trend for stat cards and table cells), Map (`markers` of `{ id, lat, lng, label, color, icon }`, `route` as points, `selected`, `userLocation`, `onMarkerPress(marker, index)`, `onPress({ lat, lng })`, `height`; pans and zooms, follows light and dark, needs no key; import `MapView` instead in a file that also uses `new Map()`), Canvas (`width`, `height`, `fit`, `draw(g)` with `g.rect`, `circle`, `ellipse`, `line`, `path`, `polyline`, `text`, `image`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`; `onPointer`; it redraws only when the view renders, so animate it by setting state in `useFrame` (`const [t, setT] = useState(0); useFrame((dt) => setT((v) => v + dt));`); a ref changed inside `useFrame` never redraws it). `currency` is an ISO code such as `"EUR"`, the user's own currency when left out.
 - **Icons:** any Lucide name, such as `droplet`, `calendar`, `trash-2` or `circle-check`. The checker suggests close names for a wrong one.
 - **Colours:** `text`, `muted`, `accent`, `danger`, `success`, `warning`, `surface`, `subtle`, `border`, or hex. Prefer the names: they follow light and dark mode.
 - **Hooks:**
   - React's: useState, useReducer, useEffect, useMemo, useCallback, useRef, useContext.
-  - `useStorage(key, initial)` keeps a value across restarts.
-  - `useData()` reads `<slug>.data.json` beside the view, live. Rewrite that file to update the view's data without touching its code.
+  - `useStorage(key, initial)` keeps a value across restarts and, for a view the tool made, syncs it across the user's devices.
+  - `useData()` gives the view's data, live (`null` until it has some). Update it with `view({ slug, data })` and no `source`; it reaches every device. Without the tool, rewrite `<slug>.data.json` beside the view (this computer only).
   - Also useViewport, useTheme, `useFrame((dt) => …)`, `useInterval(fn, ms)` and `useKey("mod+k", fn)`.
 - **`stella`:**
-  - `fetch(url, init)` reaches public https APIs.
+  - `fetch(url, init)` (or the global `fetch`) reaches any public http(s) URL on every device, including sites that send no CORS headers (the web chat relays those through Stella). Not on a shared link: visitors fetch from their own browser, so only CORS-enabled sites work there.
   - `clipboard.writeText` / `readText`.
   - `openUrl(url)`.
   - `notify(title, { body })`.
-  - `saveFile(name, text)` and `pickFile()`.
-  - `send(text)` posts to the chat as the user.
+  - `pickFile({ accept, imageSize })` resolves one file or null; `pickFiles(...)` an array (up to 30). `accept` takes `"images"`, MIME types or extensions (images open the photo library on phones). A file has `name`, `type`, `size`, `text` (text files up to 4 MB), and for images `width`, `height` and `dataUrl`, a preview whose long edge is `imageSize` (default 1024); `await file.bytes()` / `base64()` read the whole file (up to 16 MB). `<input type="file">` works too.
+  - `saveFile(name, content)` exports text, JSON, a data: URL, a `Uint8Array` or a picked file.
+  - To keep photos, store `const { src } = await stella.keepFile(file, { imageSize: 1600 })` in `useStorage` and show `<Image src={src} />`: it lives in the user's Drive (not on a shared link); `removeFile(src)` deletes it. Never store `dataUrl`s or bytes in `useStorage`.
+  - `sound(name)` plays a tone made on the device, no file: `"chime"`, `"bell"`, `"click"`, `"tap"`, `"tick"`, `"pop"`, `"success"`, `"complete"`, `"notify"`, `"error"`, `"warning"`, `"alarm"`, `"start"`, `"stop"`; a note (`"A4"`, `440`), `{ note, duration, wave, volume, to }`, or an array of those as a tune. Silent with the phone's ringer off and never throws, so call it straight from handlers.
+  - `ask(prompt, { system, images, schema, onStream })` asks Stella's model and resolves with its reply text.
+    - `schema` makes it resolve with parsed, checked JSON instead (it retries once when the reply doesn't fit, then throws). It takes a shape, e.g. `{ merchant: "string", total: "number", date: "string?", items: [{ name: "string", price: "number" }], category: ["food", "travel", "other"] }`, or a JSON Schema. In a shape, `"?"` marks a field that may be missing, a list of strings is a choice of one, and any other string describes a text field.
+    - `images` (up to 6, 5 MB each) lets it see: a picked file (its `dataUrl`; pick with `imageSize: 2048` for small print such as receipts), a `keepFile` `src`, a data: URI or an https URL.
+    - `onStream(text, delta, partial)` gets the reply as it is written; with a schema, `partial` is the JSON so far, so a form can fill in live. `await stella.ask(prompt)` alone still returns a string.
+  - `location()` resolves where the user is (`{ latitude, longitude, accuracy }`), or null; pass it to a Map's `userLocation`.
+  - `send(text)` posts to the chat, marked as from the view. Only from a press, submit or key handler (one message per press, within 10 s); never on mount or in an effect.
+- Every prop and type is in `$STELLA_APP_DIR/packages/views/types/view.d.ts` on a desktop, with worked examples in `$STELLA_APP_DIR/packages/desktop-rune/demo/view-samples/`. Open them only for something this list doesn't cover.
 
 State survives a swap by each hook's name and initial value. Renaming a `useState` variable, or changing its initial value, starts that one fresh; everything else carries over. `useStorage` values belong to the view: one the `view` tool made keeps them per chat and slug (each chat has its own folder of views), so calling it again with the same slug keeps them; a file-only view keeps them by its path, so renaming it starts them over.
 
@@ -77,3 +89,4 @@ Design it like a top information designer would for this exact content:
 - **Narrow-first:** views show in the chat, in a side panel about 400–500 points wide, and on phones. Use one column with `maxWidth` around 640, and nothing that needs a wide screen.
 - **Restrained look:** hierarchy comes from Text variants and spacing. Use one accent, and build structure from type and space rather than boxes and borders.
 - **Labels:** no subtext that restates its label.
+- **Documents:** a report or plan is a view too: headline and answer first in Text, prose in Markdown, figures in Table and Chart, the rest folded into Disclosure or Tabs.

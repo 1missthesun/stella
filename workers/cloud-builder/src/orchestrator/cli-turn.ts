@@ -267,6 +267,9 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
       ...(turn.context?.display
         ? { metadata: { context: turn.context.display } }
         : {}),
+      ...(turn.sentAfterSeq !== undefined
+        ? { sentAfterSeq: turn.sentAfterSeq }
+        : {}),
     } as AgentMessage;
     const promptPayload = await this.spillOversizePrompt(
       turn.turnId,

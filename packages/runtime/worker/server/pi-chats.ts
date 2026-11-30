@@ -19,6 +19,7 @@ import {
   getReasoningEffort,
   loadLocalPreferences,
   updateLocalModelPreferences,
+  conversationModelPatch,
 } from "@stella/node-shared/preferences/local-preferences.js";
 import {
   getAccessibleLocalLlmApiKey,
@@ -40,13 +41,14 @@ import { prepareChatInput } from "./chat-input.js";
 import { piUserContent } from "./pi-chat-input.js";
 import { brainFor } from "./pi-brain.js";
 import { cloudJournalFor } from "./pi-journal.js";
-import { localJournalRequest, localJournalsFor } from "./pi-local-journal.js";
+import { localJournalRequest, localJournalsFor, noteLocalChatEvents } from "./pi-local-journal.js";
 import {
   claudeCodeBackgroundOf,
+  claudeCodeBackgroundStartedSince,
   takeStoppedClaudeCodeBackground,
   type StoppedClaudeCodeBackground,
 } from "./claude-code-background.js";
-import { markClaudeCodeQuitting } from "../../kernel/integrations/claude-code-quitting.js";
+import { clearClaudeCodeQuitting, markClaudeCodeQuitting } from "../../kernel/integrations/claude-code-quitting.js";
 import { piUserReminders } from "./pi-reminders.js";
 import { piModelUsage } from "./pi-usage.js";
 import {
@@ -215,7 +217,7 @@ const cloudAgentThreadsFor = (
         ...(parentThreadId ? { parentThreadId } : {}),
         ...(workspace ? { workspace } : {}),
       }),
-    message: async ({ key, threadId, description, message, framed }) =>
+    message: async ({ key, threadId, description, message, framed, model }) =>
       await threads().message({
         conversationId,
         threadId,
@@ -223,6 +225,7 @@ const cloudAgentThreadsFor = (
         description,
         message,
         ...(framed ? { framed } : {}),
+        ...(model ? { model } : {}),
       }),
     stop: async (threadId) => await threads().stop({ conversationId, threadId, requestId: requestId(`stop:${threadId}:${Date.now()}`) }),
   };
@@ -250,7 +253,7 @@ const deviceAgentThreadsFor = (
         ...(model ? { model } : {}),
         ...(parentThreadId ? { parentThreadId } : {}),
       }),
-    message: async ({ key, threadId, description, message, framed }) =>
+    message: async ({ key, threadId, description, message, framed, model }) =>
       await threads().message({
         conversationId,
         threadId,
@@ -258,6 +261,7 @@ const deviceAgentThreadsFor = (
         description,
         message,
         ...(framed ? { framed } : {}),
+        ...(model ? { model } : {}),
       }),
     stop: async (threadId) => await threads().stop({ conversationId, threadId, requestId: requestId(`stop:${threadId}:${Date.now()}`) }),
   };
@@ -408,6 +412,16 @@ export const quitPiChats = async (session: OpenSession, stop: () => Promise<unkn
   await closing;
 };
 
+/**
+ * The shutdown `quitPiChats` began was abandoned (an app attached again, or work keeps the worker up):
+ * the session records its commands again and Claude Code turns retry failures instead of holding for
+ * a restart that is no longer coming.
+ */
+export const cancelPiChatsQuit = (session: OpenSession): void => {
+  quittingSessions.delete(session);
+  clearClaudeCodeQuitting();
+};
+
 export const terminatePiChatCommands = async (session: OpenSession): Promise<void> => {
   const chats = await chatsBySession.get(session)?.catch(() => undefined);
   await chats?.terminateCommands();
@@ -436,6 +450,7 @@ export const piChatsFor = (
       computerName: os.hostname().trim().slice(0, 96) || "this computer",
       workspace: os.homedir(),
       siteAuth: () => session.runnerCell.get()?.getStellaSiteAuth() ?? null,
+      trialSite: () => session.runnerCell.get()?.getStellaTrialSite() ?? null,
       memoryEnabled: () => loadLocalPreferences(session.config.get().stellaDataDirPath).memoryEnabled,
       executionContext: async () => await session.runnerCell.get()?.loadExecutionContext(),
       stellaModel: () => {
@@ -492,7 +507,7 @@ export const piChatsFor = (
       tools: (conversationId) => ({
         specs: (role) => session.runnerCell.get()?.piTools.specs(role) ?? [],
         readsImages: true,
-        run: async (call, context) => {
+        run: async (call, context, onHeld) => {
           const runner = session.runnerCell.get();
           if (!runner) throw new Error("Stella's runtime is restarting; try again.");
           const result = await runner.piTools.run({
@@ -505,6 +520,7 @@ export const piChatsFor = (
             ...(call.cwd ? { cwd: call.cwd } : {}),
             ...(call.withheld ? { withheld: call.withheld } : {}),
             ...(context.abortSignal ? { signal: context.abortSignal } : {}),
+            ...(onHeld ? { onHeld } : {}),
           });
           return {
             content: result.content,
@@ -572,13 +588,7 @@ export const piChatsFor = (
       },
       setStellaModel: (pick) => {
         const dataDir = session.config.get().stellaDataDirPath;
-        const claudeCode = /^claude-code\/(.+)$/.exec(pick)?.[1];
-        updateLocalModelPreferences(
-          dataDir,
-          claudeCode
-            ? { claudeCodeModel: claudeCode }
-            : { modelOverrides: { ...loadLocalPreferences(dataDir).modelOverrides, orchestrator: pick } },
-        );
+        updateLocalModelPreferences(dataDir, conversationModelPatch(loadLocalPreferences(dataDir), pick));
       },
       agentLogs: {
         append: async (args) => {
@@ -613,13 +623,18 @@ export const piChatsFor = (
           () => session.runnerCell.get()?.pushedDevices(),
         ),
       brain: (conversationId) => brainFor(session, hostBus, conversationId),
-      agentRunEnded: ({ conversationId, threadId, interrupted, waiting, report }) => {
+      agentRunEnded: ({ conversationId, threadId, interrupted, waiting, finished, report }) => {
         const runner = session.runnerCell.get();
         if (!runner) return;
         runner.piTools.agentBrowserEnded(threadId, waiting, report);
         void runner.piTools
           .releaseAgentComputerUse(threadId)
           .catch((error) => console.warn("[pi-chat] stopping the agent's computer-use helper failed", error));
+        // A finished task isn't woken by what it left running (that keeps running); a later turn still hears how it ended.
+        if (finished && !interrupted) {
+          runner.backgroundExits.disarm({ conversationId, agentId: threadId });
+          return;
+        }
         const sessionIds = runner.backgroundExits
           .untold(threadId)
           .filter((shell) => waiting || !shell.stoppedWithTask)
@@ -635,6 +650,7 @@ export const piChatsFor = (
           .filter((shell) => shell.agentId === threadId)
           .map((shell) => ({ id: shell.sessionId, command: shell.command.slice(0, HANDOFF_COMMAND_MAX_CHARS) })),
       wakeSources: (threadId) => taskWakeSources(session, hostBus, threadId),
+      startedWakeSince: (threadId, since) => taskStartedWakeSince(session, hostBus, threadId, since),
       agentStarted: (agent) => {
         session.runnerCell.get()?.backgroundExits.disarm({ conversationId: agent.conversationId, agentId: agent.threadId });
         session.runnerCell.get()?.piTools.agentBrowserStarted(agent.threadId);
@@ -668,6 +684,33 @@ export const piChatsFor = (
             ...(agent.text.trim() ? { result: agent.text.slice(0, AGENT_REPORT_MAX_CHARS) } : {}),
           });
         })().catch((error) => console.warn("[pi-chat] computer thread waiting record failed", error));
+      },
+      agentFinished: (agent) => {
+        if (agent.conversationId.startsWith("local_")) return;
+        void (async () => {
+          const runner = session.runnerCell.get();
+          if (!runner) return;
+          // The task had already finished, and this attempt adds nothing (no report, no wait). A backend from
+          // before this refuses `finished`, so the end is retried until it is live rather than filed as a report.
+          // Stale waits are settled as a chat opens, which can be before this device's cloud sign-in is ready:
+          // the owner is looked up again (backing off) until it is, and the queued end then retries on its own.
+          let ownerGeneration: string | undefined;
+          for (let tries = 0; ownerGeneration === undefined; tries += 1) {
+            try {
+              ownerGeneration = await runner.cloudJournal.ownerGeneration();
+            } catch (error) {
+              if (tries >= 12) throw error;
+              await sleepMs(Math.min(2_000 * 2 ** tries, 60_000));
+            }
+          }
+          await runner.computerAgents.complete({
+            agentId: agent.threadId,
+            attemptGeneration: agent.attempt,
+            ownerGeneration,
+            status: "completed",
+            finished: true,
+          });
+        })().catch((error) => console.warn("[pi-chat] computer thread finished record failed", error));
       },
       subagentEnded: (agent) => {
         if (agent.conversationId.startsWith("local_")) return;
@@ -724,7 +767,10 @@ export const piChatsFor = (
       },
       localLog: (conversationId) =>
         conversationId.startsWith("local_") ? piLocalLog(session, conversationId) : undefined,
-      emit: (payload) => hostBus.notify(NOTIFICATION_NAMES.PI_CHAT_EVENTS, payload),
+      emit: (payload) => {
+        hostBus.notify(NOTIFICATION_NAMES.PI_CHAT_EVENTS, payload);
+        noteLocalChatEvents(session, hostBus, chatsBySession.get(session), payload.conversationId);
+      },
       report: (error) => console.error("[pi-chat]", error),
     }),
   );
@@ -864,6 +910,22 @@ const taskWakeSources = async (session: OpenSession, hostBus: HostBus.Interface,
     recheckOnceListed(session, hostBus, threadId);
   }
   return found;
+};
+
+/** Whether the task started something that can wake it (a background command, monitor or schedule) at or after `since`. */
+const taskStartedWakeSince = async (session: OpenSession, hostBus: HostBus.Interface, threadId: string, since: number): Promise<boolean> => {
+  const runner = session.runnerCell.get();
+  if (runner?.runningTaskShells().some((shell) => shell.agentId === threadId && shell.startedAt >= since)) return true;
+  if (runner?.backgroundExits.untold(threadId).some((shell) => shell.startedAt >= since)) return true;
+  if (claudeCodeBackgroundStartedSince(threadId, since)) return true;
+  const listed = await listWakeJobs(hostBus);
+  return (listed?.jobs ?? []).some(
+    (job) =>
+      job.enabled &&
+      (job.payload.kind === "task" || job.payload.kind === "watch") &&
+      job.payload.threadId === threadId &&
+      job.createdAt >= since,
+  );
 };
 
 const listWakeJobs = async (hostBus: HostBus.Interface): Promise<{ jobs: LocalCronJobRecord[]; complete: boolean } | undefined> =>
@@ -1114,6 +1176,7 @@ export const piPlacedChat = async (
     visible: true,
     ...(run.scheduled || run.handoff ? {} : { steers: true }),
     placementRunId: run.placementRunId,
+    ...(run.handoff && run.model ? { model: run.model } : {}),
     ...(run.failover ? { failover: true } : {}),
   });
 };
@@ -1144,6 +1207,7 @@ export const piDeliverReport = async (
     requestId: report.requestId,
     text: report.text,
     ...(report.agentReport ? { agentReport: report.agentReport } : {}),
+    ...(report.untilPlaced ? { untilPlaced: true as const } : {}),
   });
 
 export const piPlacementCanceled = (

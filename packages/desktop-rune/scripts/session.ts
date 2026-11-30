@@ -1,47 +1,83 @@
-// Isolated Rune Stella sessions for proofs, like verify-stella's `session launch` for Electron:
-// a run folder outside the home with its own data dir, user-data dir, HOME, protected-storage key
-// and (optionally) a signed-in dev test account. Never touches the user's ~/.stella or account.
+// Isolated Rune Stella test copies for proofs: what the verify-stella skill drives on the desktop
+// (.agents/skills/verify-stella/references/desktop-rune.md). A run folder outside the home with its
+// own data dir, user-data dir, HOME, protected-storage key and (by default) a signed-in dev test
+// account, on the engine build users run. Never touches the user's ~/.stella or account.
 //
-//   bun scripts/session.ts start [--account pro|signed-out] [--email <test account>] [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--name <run>]
-// --keep-data restarts a stopped run on its own data, user-data and home (a real app restart).
-// --claude-login host lends the run this computer's Claude Code login (access token only, in the run's own
-// CLAUDE_CONFIG_DIR, deleted on stop) and picks Claude Code on Haiku, so a signed-out run gets real replies.
-//   bun scripts/session.ts eval '<async function body using api, windows, electron>'
-//   bun scripts/session.ts shot <file.png> [--window <window id>]
+// Lifecycle
+//   bun scripts/session.ts start [--account signed-in|plus|pro|max|signed-out] [--email <test account>] [--engine pinned|build|<path>]
+//       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--default-size] [--name <run>]
+//   bun scripts/session.ts restart          stop, then start again on the same data, home and account (a real app restart)
+//   bun scripts/session.ts info             the run record, health and open windows
 //   bun scripts/session.ts stop
+// Looking and driving (logical window points; `--window <id>` from `info` picks another window)
+//   bun scripts/session.ts elements [--key <part>] [--role <role>] [--label <part>] [--text <part>] [--all]
+//   bun scripts/session.ts tap (--key|--role|--label|--text … [--nth <n>] | --x <x> --y <y>) [--double] [--secondary]
+//   bun scripts/session.ts type --text <text> [--paste] [--enter]
+//   bun scripts/session.ts key <name> [--cmd] [--shift] [--alt] [--ctrl]
+//   bun scripts/session.ts wait (--key|--role|--label|--text …) [--gone] [--timeout <ms>]
+//   bun scripts/session.ts settle [--quiet <ms>] [--timeout <ms>] [--ignore <key part>]…     nothing moves, fades or changes: take the shot now
+//   bun scripts/session.ts input '<Rune script events JSON>'
+//   bun scripts/session.ts shot <file.png> [--window <id>] [--screen]   the window's pixels; --screen: the whole private display (Linux)
+//   bun scripts/session.ts record <dir> [--seconds <s>] [--fps <n>] [--window <id>]
+//   bun scripts/session.ts eval '<async function body using api, windows, electron, extra, main>'
+//
+// --engine: `pinned` (default) is the published engine packages/desktop/launcher.json pins, the one the
+// launchers start for this source; it is downloaded once into ~/.cache/stella-verify/rune-engine/<version>/.
+// `build` is your cargo build of packages/desktop-rune/engine (needed when the change touches engine/).
+// BIN=<path> still names a binary directly.
+// --keep-data restarts a stopped run on its own data, user-data and home.
+// --claude-login host lends the run this computer's Claude Code login (access token only, in the run's own
+// CLAUDE_CONFIG_DIR, deleted on stop) and picks Claude Code on Haiku, so a run gets real replies.
 // --installed lets app-source updates move this checkout, as in an installed app (prove those from a clone).
+// --audible plays sound; test copies are muted otherwise (STELLA_RUNE_MUTE_AUDIO).
 // With STELLA_LAUNCHER=1 and a socket on fd 3, the app gets that launcher channel, as from a launcher.
-// Linux runs the engine on a private Xvfb. macOS runs windows unseen (RUNE_UNSEEN: invisible,
-// click-through, never activated, still presenting for shot/record/input); --show puts a real
+// Linux runs the engine on a private headless Wayland display (sway on wlroots' headless backend,
+// software rendering; SCALE=<n> sets its output scale), inside a mount namespace where the real ~/.stella is the
+// run's data (bwrap; STELLA_VERIFY_HOME_JAIL=0 turns it off). macOS runs windows unseen (RUNE_UNSEEN:
+// invisible, click-through, never activated, still presenting for shot/record/input); --show puts a real
 // window on screen under a shared window slot (~/projects/rune-window-slot.sh), without focus.
 // Linux --show runs on the real display (Hyprland: floating, no initial focus, W×H at POS="x y").
+// --default-size opens the main window as the launcher does (no STELLA_RUNE_W/H: Electron's size and
+// place); SCREEN=WxH sizes the private display. The run name defaults to one per checkout.
 
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { borrowClaudeLogin, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
+import { borrowClaudeLogin, ensureSway, installedAppSharingGit, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(ROOT, "../..");
-const args = process.argv.slice(2);
+let args = process.argv.slice(2);
 const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? (args[i + 1] ?? "") : undefined; };
 const has = (name: string) => args.includes(name);
-const runName = flag("--name") ?? process.env.STELLA_RUNE_RUN ?? "default";
 const MAC = process.platform === "darwin";
 const WIN = process.platform === "win32";
+/** One run per checkout unless named: two agents in two checkouts never share (and wipe) a run folder. */
+const defaultRunName = () => `c${createHash("sha256").update(REPO).digest("hex").slice(0, 7)}`;
+const runName = flag("--name") ?? process.env.STELLA_RUNE_RUN ?? defaultRunName();
 /** Runtime and bridge sockets live under the run folder: macOS caps socket paths at 104 bytes. */
 const RUN_DIR = path.join(WIN ? os.tmpdir() : "/tmp", `sr-${runName}`);
-if (!WIN && RUN_DIR.length > 30) throw new Error(`Run folder ${RUN_DIR} is too long for runtime sockets; use a shorter --name.`);
+if (!/^[a-z0-9-]{1,22}$/i.test(runName)) throw new Error(`Run name "${runName}" must be 1-22 of a-z, 0-9 and -.`);
 const POINTER = path.join(RUN_DIR, "run.json");
 const DEV_BACKEND = "https://stella-v2-cloud-builder-dev.fromyou.workers.dev";
-const XVFB = process.env.XVFB ?? path.join(os.homedir(), ".cache/stella-verify/xvfb/usr/bin/Xvfb");
-const ENGINE = process.env.BIN ?? [path.join(os.homedir(), "projects/.rune-target/release/stella-engine"), path.join(ROOT, "engine/target/release/stella-engine")].find(existsSync) ?? "stella-engine";
 const SLOTS = process.env.STELLA_RUNE_SLOTS ?? path.join(os.homedir(), "projects/rune-window-slot.sh");
+const ENGINE_EXE = WIN ? "stella-engine.exe" : "stella-engine";
+const ENGINE_CACHE = path.join(os.homedir(), ".cache/stella-verify/rune-engine");
 
-type Run = { runDir: string; dataDir: string; userDataDir: string; homeDir: string; ctlPort: number; display?: string; slot?: string; unseen?: boolean; pids: Record<string, number>; account?: { email: string; plan?: string }; headless: boolean; startedAt: string };
+type EngineChoice = { path: string; source: "pinned" | "build" | "path"; version?: string; note?: string };
+type Run = {
+  runDir: string; dataDir: string; userDataDir: string; homeDir: string; evidenceDir: string; ctlPort: number;
+  display?: string; slot?: string; unseen?: boolean; homeJail?: string; muted?: boolean; engine?: EngineChoice;
+  pids: Record<string, number>; account?: { email: string; plan?: string }; headless: boolean; startedAt: string; startArgs?: string[];
+};
+
+const fail = (message: string): never => {
+  console.error(`session: ${message}`);
+  process.exit(1);
+};
 
 const acquireSlot = () => {
   if (!existsSync(SLOTS)) return undefined;
@@ -52,7 +88,10 @@ const acquireSlot = () => {
 };
 const releaseSlot = (slot?: string) => { if (slot) spawnSync(SLOTS, ["release", slot]); };
 
-const readRun = (): Run => JSON.parse(readFileSync(POINTER, "utf8"));
+const readRun = (): Run => {
+  if (!existsSync(POINTER)) fail(`no run named ${runName} (${POINTER}); start one first, or pass --name / STELLA_RUNE_RUN.`);
+  return JSON.parse(readFileSync(POINTER, "utf8"));
+};
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const cmdline = (pid: number): string[] => {
   if (WIN) {
@@ -66,18 +105,10 @@ const cmdline = (pid: number): string[] => {
   try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"); } catch { return []; }
 };
 
-/** A display no other X server (the verify harness's, another agent's) holds, outside the harness's range. */
-const freeDisplay = () => {
-  for (let n = 140; n < 200; n++) {
-    if (!existsSync(`/tmp/.X11-unix/X${n}`) && !existsSync(`/tmp/.X${n}-lock`)) return `:${n}`;
-  }
-  throw new Error("No free X display in :140-:199.");
-};
-
-/** The run's Xvfb, only while it is the process this script started and still serves the run's display. */
+/** The run's private compositor, only while it is the process this script started: its Wayland socket. */
 const ownDisplay = (run: Run) => {
-  const pid = run.pids.xvfb;
-  if (!run.display || !pid || !alive(pid) || !cmdline(pid).includes(run.display)) throw new Error(`Run ${runName} has no live display of its own.`);
+  const pid = run.pids.compositor;
+  if (!run.display || !pid || !alive(pid) || !cmdline(pid).join(" ").includes(path.join(RUN_DIR, "sway.conf")) || !existsSync(run.display)) throw new Error(`Run ${runName} has no live display of its own.`);
   return run.display;
 };
 
@@ -94,7 +125,7 @@ const adminSecret = (): string | null => {
 
 const mint = async (mode: string) => {
   const secret = adminSecret();
-  if (!secret) throw new Error("STELLA_ADMIN_API_SECRET is unavailable (env or workers/cloud-builder/.dev.vars).");
+  if (!secret) throw new Error("STELLA_ADMIN_API_SECRET is unavailable (env or workers/cloud-builder/.dev.vars; copy .dev.vars into a fresh worktree, mode 600).");
   const body: Record<string, string> = { email: flag("--email") ?? `agent-rune-${runName}-${Date.now().toString(36)}@test.stella.local` };
   if (mode === "plus" || mode === "pro" || mode === "max") { body.plan = mode; body.usageMode = "unlimited"; }
   const site = (process.env.STELLA_BACKEND_URL?.trim() || DEV_BACKEND).replace(/\/+$/, "");
@@ -123,22 +154,127 @@ const stellaBunOrExit = () => {
     if (version !== pinnedBunVersion() && process.env.STELLA_RUNE_ANY_BUN !== "1") throw new Error(`${bun} is Bun ${version || "(did not run)"}, not Stella's ${pinnedBunVersion()}.`);
     return bun;
   } catch (error) {
-    console.error(`session: ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(1);
+    return fail(error instanceof Error ? error.message : String(error));
   }
+};
+
+const git = (...gitArgs: string[]) => spawnSync("git", gitArgs, { cwd: REPO, encoding: "utf8" }).stdout?.trim() ?? "";
+
+/** The engine source as this checkout has it: the git tree id CI publishes under, and uncommitted edits. */
+const engineSource = () => ({
+  tree: git("rev-parse", "HEAD:packages/desktop-rune/engine").slice(0, 12),
+  edited: git("status", "--porcelain", "--", "packages/desktop-rune/engine").length > 0,
+});
+
+const platformAsset = () => `${MAC ? "darwin" : WIN ? "win" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
+
+/** The published engine launcher.json pins for this platform, downloaded and checked once per version. */
+const pinnedEngine = async (): Promise<EngineChoice> => {
+  const pin = (JSON.parse(readFileSync(path.join(REPO, "packages/desktop/launcher.json"), "utf8")).stellaEngine ?? {}) as { version?: string; assets?: Record<string, { url: string; sha256: string; member?: string; app?: string }> };
+  const asset = pin.assets?.[platformAsset()];
+  if (!pin.version || !asset) return fail(`launcher.json pins no stella-engine for ${platformAsset()}; start with --engine build (cargo build --release in packages/desktop-rune/engine).`);
+  const dir = path.join(ENGINE_CACHE, pin.version);
+  const exe = asset.app ? path.join(dir, asset.app, "Contents/MacOS/stella-engine") : path.join(dir, asset.member ?? ENGINE_EXE);
+  if (!existsSync(path.join(dir, ".complete")) || !existsSync(exe)) {
+    const response = await fetch(asset.url);
+    if (!response.ok) return fail(`engine download ${asset.url}: HTTP ${response.status}`);
+    const zip = Buffer.from(await response.arrayBuffer());
+    const sha = createHash("sha256").update(zip).digest("hex");
+    if (sha !== asset.sha256) return fail(`engine download ${asset.url}: sha256 ${sha}, launcher.json pins ${asset.sha256}`);
+    const staging = `${dir}.part-${process.pid}`;
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { recursive: true });
+    const zipPath = path.join(staging, "engine.zip");
+    writeFileSync(zipPath, zip);
+    const unpack = MAC ? spawnSync("ditto", ["-x", "-k", zipPath, staging]) : WIN ? spawnSync("tar", ["-xf", zipPath, "-C", staging]) : spawnSync("unzip", ["-q", "-o", zipPath, "-d", staging]);
+    if (unpack.status !== 0) return fail(`could not unpack ${zipPath}: ${unpack.stderr?.toString() ?? unpack.error?.message}`);
+    rmSync(zipPath);
+    if (!WIN && !asset.app) chmodSync(path.join(staging, asset.member ?? ENGINE_EXE), 0o755);
+    writeFileSync(path.join(staging, ".complete"), `${asset.url}\n${sha}\n`);
+    rmSync(dir, { recursive: true, force: true });
+    renameSync(staging, dir);
+  }
+  const src = engineSource();
+  const note = src.tree !== pin.version || src.edited
+    ? `This checkout's packages/desktop-rune/engine (${src.tree}${src.edited ? ", with uncommitted edits" : ""}) is not the pinned build ${pin.version}: users get this source's host and UI on engine ${pin.version}, so this is what they run. If your change touches engine/, build it and start with --engine build.`
+    : undefined;
+  return { path: exe, source: "pinned", version: pin.version, note };
+};
+
+/** Your cargo build of this checkout's engine; refuses one older than the engine sources. */
+const builtEngine = (): EngineChoice => {
+  const candidates = [
+    process.env.CARGO_TARGET_DIR ? path.join(process.env.CARGO_TARGET_DIR, "release", ENGINE_EXE) : "",
+    path.join(ROOT, "engine/target/release", ENGINE_EXE),
+    path.join(os.homedir(), "projects/.rune-target/release", ENGINE_EXE),
+  ].filter(Boolean);
+  const exe = candidates.find(existsSync);
+  if (!exe) return fail(`no engine build (looked in ${candidates.join(", ")}). Run \`cargo build --release\` in packages/desktop-rune/engine, or start with --engine pinned.`);
+  const built = statSync(exe).mtimeMs;
+  const newest = (dir: string): number => {
+    let latest = 0;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      latest = Math.max(latest, entry.isDirectory() ? newest(full) : statSync(full).mtimeMs);
+    }
+    return latest;
+  };
+  const engineDir = path.join(ROOT, "engine");
+  const sources = Math.max(newest(path.join(engineDir, "src")), ...["Cargo.toml", "Cargo.lock"].map((f) => statSync(path.join(engineDir, f)).mtimeMs));
+  const note = sources > built ? `${exe} is older than the engine sources: rebuild (cargo build --release in packages/desktop-rune/engine) unless that is intended.` : undefined;
+  return { path: exe, source: "build", version: engineSource().tree, note };
+};
+
+const resolveEngine = async (): Promise<EngineChoice> => {
+  if (process.env.BIN) return { path: process.env.BIN, source: "path" };
+  const choice = flag("--engine") ?? "pinned";
+  if (choice === "pinned") return pinnedEngine();
+  if (choice === "build") return builtEngine();
+  if (!existsSync(choice)) return fail(`--engine ${choice}: no such file`);
+  return { path: path.resolve(choice), source: "path" };
+};
+
+/** Where proof goes: outside /tmp/sr-<run> (wiped by the next start) and outside any worktree. */
+const evidenceRoot = () => {
+  const configured = process.env.STELLA_VERIFY_EVIDENCE_DIR?.trim();
+  if (configured) return configured;
+  const outputs = path.join(os.homedir(), ".stella/outputs");
+  return existsSync(outputs) ? path.join(outputs, "verify-stella") : path.join(REPO, ".agents/skills/verify-stella/artifacts");
+};
+
+/**
+ * Linux: the engine and host run in a mount namespace where the real ~/.stella is the run's data, so an
+ * agent in the test copy that writes an absolute real-home path (models expand `~` themselves) lands in the
+ * run. Paths this run needs from inside the real ~/.stella (a worktree there) stay bound through.
+ */
+const homeJail = (dataDir: string, keep: string[]): { prefix: string[]; status: string } => {
+  if (WIN || MAC) return { prefix: [], status: "unavailable on this platform" };
+  if (process.env.STELLA_VERIFY_HOME_JAIL === "0") return { prefix: [], status: "off (STELLA_VERIFY_HOME_JAIL=0)" };
+  const realStella = path.join(os.homedir(), ".stella");
+  if (!existsSync(realStella)) return { prefix: [], status: "not needed (no real ~/.stella)" };
+  const bwrap = ["/usr/bin/bwrap", "/bin/bwrap"].find(existsSync);
+  if (!bwrap) return { prefix: [], status: "missing bwrap (install bubblewrap)" };
+  const inside = (entry: string) => { const rel = path.relative(realStella, entry); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
+  const jailArgs = ["--dev-bind", "/", "/", "--bind", dataDir, realStella];
+  for (const entry of [...new Set(keep.map((k) => path.resolve(k)))].filter((k) => inside(k) && existsSync(k))) jailArgs.push("--bind", entry, entry);
+  const probe = spawnSync(bwrap, [...jailArgs, "true"], { encoding: "utf8", timeout: 10_000 });
+  if (probe.status !== 0) return { prefix: [], status: `bwrap failed: ${(probe.stderr || probe.error?.message || "").trim()}` };
+  return { prefix: [bwrap, ...jailArgs], status: "on" };
 };
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /** Linux `--show`: Hyprland execs the engine as a floating window that never takes focus; the wrapper records the engine's pid. */
-const showOnHyprland = async (env: Record<string, string>, w: number, h: number) => {
+const showOnHyprland = async (env: Record<string, string>, command: string[], w: number, h: number) => {
   const pidFile = path.join(RUN_DIR, "engine.pid");
   const script = path.join(RUN_DIR, "engine.sh");
   const vars = Object.entries(env).map(([key, value]) => `${key}=${shellQuote(value)}`).join(" ");
   const log = shellQuote(path.join(RUN_DIR, "host.log"));
-  writeFileSync(script, `#!/bin/sh\ncd ${shellQuote(REPO)} || exit 1\necho $$ > ${shellQuote(pidFile)}\nexec env -i ${vars} ${shellQuote(ENGINE)} >> ${log} 2>&1\n`, { mode: 0o700 });
+  writeFileSync(script, `#!/bin/sh\ncd ${shellQuote(REPO)} || exit 1\necho $$ > ${shellQuote(pidFile)}\nexec env -i ${vars} ${command.map(shellQuote).join(" ")} >> ${log} 2>&1\n`, { mode: 0o700 });
   const at = (process.env.POS ?? "80 80").trim();
   const rules = `{ float = true, size = "${w} ${h}", move = "${at}", no_initial_focus = true }`;
+  // A --keep-data restart still has the last run's pid file: wait for this engine's own.
+  rmSync(pidFile, { force: true });
   const r = spawnSync("hyprctl", ["dispatch", `hl.dsp.exec_cmd([[${script}]], ${rules})`], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`hyprctl exec failed: ${r.stderr || r.stdout}`);
   for (let i = 0; i < 200 && !existsSync(pidFile); i++) await Bun.sleep(20);
@@ -147,18 +283,33 @@ const showOnHyprland = async (env: Record<string, string>, w: number, h: number)
   return pid;
 };
 
+/** The last lines of the run's log that say something (sway's own chatter left out). */
+const logTail = (lines = 25) => {
+  try {
+    return readFileSync(path.join(RUN_DIR, "host.log"), "utf8").split("\n")
+      .filter((line) => line.trim() && !/^\d\d:\d\d:\d\d\.\d{3} \[(INFO|DEBUG|ERROR)\] \[(sway|wlr|backend|render|types)\//.test(line)).slice(-lines).join("\n");
+  } catch { return ""; }
+};
+
 async function start() {
+  const shared = installedAppSharingGit(REPO);
+  if (shared) fail(`INSTALLED_APP_CHECKOUT: this checkout shares its git data with the installed Stella at ${shared}; a test copy here would rewrite its update refs. Run from the stella-v2 clone, a worktree of it, or a separate clone.`);
   const BUN = stellaBunOrExit();
   if (existsSync(POINTER)) {
     const old = readRun();
-    if (Object.values(old.pids).some(alive)) throw new Error(`Run ${runName} is still running; stop it first.`);
+    if (Object.values(old.pids).some(alive)) fail(`Run ${runName} is still running; stop it first (or use another --name).`);
   }
+  const lastRun = path.join(RUN_DIR, "last-run.json");
+  const previous: Run | null = existsSync(POINTER) ? readRun() : existsSync(lastRun) ? JSON.parse(readFileSync(lastRun, "utf8")) : null;
   const keepData = has("--keep-data") && existsSync(path.join(RUN_DIR, "data"));
   if (!keepData) rmSync(RUN_DIR, { recursive: true, force: true });
   const dataDir = path.join(RUN_DIR, "data");
   const userDataDir = path.join(RUN_DIR, "user-data");
   const homeDir = path.join(RUN_DIR, "home");
   for (const dir of [dataDir, userDataDir, homeDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
+  const evidenceDir = keepData && previous?.evidenceDir ? previous.evidenceDir : path.join(evidenceRoot(), `rune-${runName}-${stamp}`);
+  mkdirSync(evidenceDir, { recursive: true });
   // The NVIDIA driver keeps its shader cache in ~/.cache only if the folder exists; without it every launch compiles
   // every shader again and the engine keeps ~100 MB more, so timings and memory wouldn't match a real home.
   mkdirSync(path.join(homeDir, ".cache"), { recursive: true });
@@ -167,27 +318,35 @@ async function start() {
   const keyFile = path.join(RUN_DIR, "protected-storage.key");
   if (!keepData || !existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32).toString("base64url"), { mode: 0o600 });
   const accountMode = flag("--account") ?? "pro";
+  if (!["signed-in", "plus", "pro", "max", "signed-out"].includes(accountMode)) fail(`--account takes signed-in, plus, pro, max or signed-out, not ${accountMode}.`);
   const firstRun = has("--first-run");
   const claudeLogin = flag("--claude-login");
-  if (claudeLogin && claudeLogin !== "host") throw new Error("--claude-login takes host.");
+  if (claudeLogin && claudeLogin !== "host") fail("--claude-login takes host.");
   const claudeConfigDir = path.join(RUN_DIR, "provider-homes", "claude");
   if (!keepData) {
     writeFileSync(path.join(dataDir, "ui-state.json"), JSON.stringify(firstRun ? {} : { "stella-onboarding-complete": "true" }));
     const prefs = { ...(firstRun ? {} : { onboardingCompleted: true }), ...(claudeLogin ? { agentRuntimeEngine: "claude_code_local", claudeCodeModel: "haiku" } : {}) };
     writeFileSync(path.join(dataDir, "preferences.json"), JSON.stringify(prefs));
   }
+  const headless = has("--headless");
+  const engineChoice = headless ? undefined : await resolveEngine();
   if (claudeLogin) borrowClaudeLogin({ claudeConfigDir, oauthToken: process.env.STELLA_VERIFY_CLAUDE_OAUTH_TOKEN });
   const minted = accountMode === "signed-out" ? null : await mint(accountMode);
   const ctlPort = await freePort();
-  const headless = has("--headless");
+  const muted = !has("--audible");
 
   const env: Record<string, string> = {};
   for (const key of ["PATH", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR", "TMPDIR", "XMODIFIERS", "DBUS_SESSION_BUS_ADDRESS"]) if (process.env[key]) env[key] = process.env[key]!;
   env.MIMALLOC_PURGE_DELAY = "0";
-  for (const [key, value] of Object.entries(process.env)) if (/^(MIMALLOC_|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_LOW_MEMORY_WINDOWS$|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS)$)/.test(key) && value) env[key] = value;
+  // BUN_OPTIONS reaches the host and its Bun children (e.g. `--preload <probe.ts>` to profile a launch);
+  // STELLA_RUNE_UI_MODE=production runs the UI as installed Stella does (perf.ts sets it).
+  // PIPEWIRE_NODE points the engine's microphone (and other PipeWire/ALSA clients) at one source, e.g. a
+  // virtual one a proof plays speech into.
+  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PIPEWIRE_NODE$|MIMALLOC_|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_LOW_MEMORY_WINDOWS$|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$)/.test(key) && value) env[key] = value;
   const launcherChannel = (() => { try { return process.env.STELLA_LAUNCHER === "1" && fstatSync(3).isSocket(); } catch { return false; } })();
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";
+  if (muted) env.STELLA_RUNE_MUTE_AUDIO = "1";
   env.PATH = (env.PATH ?? "").split(path.delimiter).filter((p) => path.basename(p) !== "shell-shims").join(path.delimiter);
   const realHome = os.homedir();
   for (const [key, rel] of [["BUN_INSTALL_CACHE_DIR", ".bun/install/cache"], ["MISE_DATA_DIR", ".local/share/mise"]] as const) {
@@ -215,21 +374,29 @@ async function start() {
     ...(claudeLogin ? { CLAUDE_CONFIG_DIR: claudeConfigDir } : {}),
     ...(process.env.STELLA_P2P_NAME?.trim() ? { STELLA_P2P_NAME: process.env.STELLA_P2P_NAME.trim() } : {}),
     ...(process.env.STELLA_P2P_RELAY?.trim() ? { STELLA_P2P_RELAY: process.env.STELLA_P2P_RELAY.trim() } : {}),
+    ...(process.env.STELLA_P2P_RENDEZVOUS?.trim() ? { STELLA_P2P_RENDEZVOUS: process.env.STELLA_P2P_RENDEZVOUS.trim() } : {}),
     ...(process.env.STELLA_BACKEND_URL?.trim() ? { VITE_STELLA_BACKEND_URL: process.env.STELLA_BACKEND_URL.trim() } : {}),
     ...(minted ? { STELLA_DEV_HARNESS_SESSION_TOKEN: minted.sessionToken } : {}),
   });
+  const jail = homeJail(dataDir, [REPO, RUN_DIR, evidenceDir, ...(engineChoice ? [path.dirname(engineChoice.path)] : [])]);
 
   const pids: Record<string, number> = {};
   const log = openSync(path.join(RUN_DIR, "host.log"), "a");
   let display: string | undefined;
   let slot: string | undefined;
+  let spawnError: string | undefined;
   const unseen = MAC && !headless && !has("--show");
+  const launch = (command: string[], stdio: ("ignore" | number)[]) => {
+    const [bin, ...rest] = [...jail.prefix, ...command];
+    const child = spawn(bin!, rest, { cwd: REPO, env, stdio, detached: true });
+    child.on("error", (error) => { spawnError = `${bin}: ${error.message}`; });
+    child.unref();
+    return child.pid ?? 0;
+  };
   if (headless) {
     const stdoutLog = openSync(path.join(RUN_DIR, "host.stdout"), "a");
-    const child = spawn(BUN, [path.join(ROOT, "host/services/headless.ts")], { cwd: REPO, env, stdio: ["ignore", stdoutLog, log, ...(launcherChannel ? [3] : [])], detached: true });
+    pids.host = launch([BUN, path.join(ROOT, "host/services/headless.ts")], ["ignore", stdoutLog, log, ...(launcherChannel ? [3] : [])]);
     closeSync(stdoutLog);
-    pids.host = child.pid!;
-    child.unref();
   } else {
     const w = Number(process.env.W ?? 1400);
     const h = Number(process.env.H ?? 940);
@@ -248,22 +415,53 @@ async function start() {
       if (unseen) env.RUNE_UNSEEN = "1";
       else slot = acquireSlot();
     } else if (has("--show")) {
-      for (const key of ["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE", "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE", "GDK_SCALE", "XCURSOR_THEME", "XCURSOR_SIZE", "XCURSOR_PATH"]) {
+      for (const key of ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE", "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE", "GDK_SCALE", "XCURSOR_THEME", "XCURSOR_SIZE", "XCURSOR_PATH"]) {
         if (process.env[key]) env[key] = process.env[key]!;
       }
-      if (process.env.STELLA_RUNE_BACKEND) env.STELLA_RUNE_BACKEND = process.env.STELLA_RUNE_BACKEND;
     } else {
-      display = flag("--display") ?? freeDisplay();
-      const xvfb = spawn(XVFB, [display, "-screen", "0", `${w + 40}x${h + 40}x24`, "-nolisten", "tcp"], { stdio: ["ignore", log, log], detached: true });
-      pids.xvfb = xvfb.pid!;
-      xvfb.unref();
-      for (let i = 0; i < 100 && alive(xvfb.pid!) && !existsSync(`/tmp/.X11-unix/X${display.slice(1)}`); i++) await Bun.sleep(50);
-      if (!alive(xvfb.pid!)) throw new Error(`Xvfb could not start on ${display}; see ${path.join(RUN_DIR, "host.log")}.`);
+      const sway = ensureSway();
+      if (!sway.path) fail(`no sway for the run's private display (system sway, STELLA_VERIFY_SWAY=<path>, or .agents/skills/verify-stella/scripts/fetch-sway.sh): ${sway.output ?? ""}`);
+      const [sw, sh] = process.env.SCREEN?.split("x").map(Number) ?? [w + 40, h + 40];
+      const scale = Number(process.env.SCALE ?? 1) || 1;
+      // Its own runtime folder: the socket, and nothing of the user's session (the engine keeps the
+      // real one, for the session bus and PipeWire).
+      const runtime = path.join(RUN_DIR, "wl");
+      rmSync(runtime, { recursive: true, force: true });
+      mkdirSync(runtime, { recursive: true, mode: 0o700 });
+      const conf = path.join(RUN_DIR, "sway.conf");
+      writeFileSync(conf, [
+        "xwayland disable",
+        `output HEADLESS-1 mode --custom ${Math.round(sw * scale)}x${Math.round(sh * scale)}@60Hz scale ${scale} position 0 0`,
+        "default_border none",
+        "default_floating_border none",
+        "focus_on_window_activation none",
+        // Floating at its own size, as on the user's screen, from the top left (the main window
+        // fills the screen as Electron sizes it: SCREEN is W+40×H+40 unless set).
+        `for_window [app_id=".*"] floating enable, move position 0 0`,
+        "",
+      ].join("\n"));
+      const compositor = spawn(sway.path!, ["--unsupported-gpu", "-c", conf], {
+        stdio: ["ignore", log, log],
+        detached: true,
+        env: {
+          HOME: homeDir, PATH: process.env.PATH ?? "/usr/bin:/bin", USER: process.env.USER ?? "", XDG_RUNTIME_DIR: runtime,
+          WLR_BACKENDS: "headless", WLR_RENDERER: "pixman", WLR_HEADLESS_OUTPUTS: "1", WLR_LIBINPUT_NO_DEVICES: "1",
+          ...(sway.libDir ? { LD_LIBRARY_PATH: sway.libDir } : {}),
+        },
+      });
+      pids.compositor = compositor.pid!;
+      compositor.unref();
+      display = path.join(runtime, "wayland-1");
+      for (let i = 0; i < 100 && alive(compositor.pid!) && !existsSync(display); i++) await Bun.sleep(50);
+      if (!alive(compositor.pid!) || !existsSync(display)) throw new Error(`The run's private display (sway) could not start; see ${path.join(RUN_DIR, "host.log")}.`);
       Object.assign(env, {
-        DISPLAY: display,
-        VK_ICD_FILENAMES: "/usr/share/vulkan/icd.d/lvp_icd.json",
-        STELLA_RUNE_SCREEN_W: String(w + 40),
-        STELLA_RUNE_SCREEN_H: String(h + 40),
+        // An absolute socket path: the engine keeps the real XDG_RUNTIME_DIR.
+        WAYLAND_DISPLAY: display,
+        XDG_SESSION_TYPE: "wayland",
+        // Software Vulkan (lavapipe) unless the caller names a driver (e.g. NVIDIA's ICD, to measure real GPU memory).
+        VK_ICD_FILENAMES: process.env.STELLA_RUNE_VK_ICD || "/usr/share/vulkan/icd.d/lvp_icd.json",
+        STELLA_RUNE_SCREEN_W: String(sw),
+        STELLA_RUNE_SCREEN_H: String(sh),
       });
     }
     Object.assign(env, {
@@ -271,55 +469,230 @@ async function start() {
       STELLA_RUNE_BUN: BUN,
       STELLA_RUNE_T0: String(Date.now()),
       STELLA_RUNE_METRICS: path.join(RUN_DIR, "metrics.jsonl"),
-      STELLA_RUNE_W: String(w),
-      STELLA_RUNE_H: String(h),
+      ...(has("--default-size") ? {} : { STELLA_RUNE_W: String(w), STELLA_RUNE_H: String(h) }),
       STELLA_RUNE_THEME: process.env.THEME ?? "dark",
       STELLA_RUNE_SERVICES: has("--no-services") ? "0" : "1",
-      ...Object.fromEntries(["STELLA_RUNE_APP", "STELLA_RUNE_WINDOW", "STELLA_RUNE_GALLERY"].filter((key) => process.env[key]).map((key) => [key, process.env[key]!])),
+      ...Object.fromEntries(["STELLA_RUNE_APP", "STELLA_RUNE_WINDOW", "STELLA_RUNE_GALLERY", "STELLA_VIEW_FILE", "STELLA_VIEW_THEME"].filter((key) => process.env[key]).map((key) => [key, process.env[key]!])),
     });
     // Rune's own diagnostics (RUNE_FRAME_LOG, RUNE_LOOP_CHECK) reach the engine as set.
     for (const [key, value] of Object.entries(process.env)) if (key.startsWith("RUNE_") && key !== "RUNE_RUN" && value) env[key] ??= value;
-    if (!MAC && !WIN && has("--show")) pids.engine = await showOnHyprland(env, w, h);
-    else {
-      const engine = spawn(ENGINE, [], { cwd: REPO, env, stdio: ["ignore", log, log, ...(launcherChannel ? [3] : [])], detached: true });
-      pids.engine = engine.pid!;
-      engine.unref();
-    }
+    if (!MAC && !WIN && has("--show")) pids.engine = await showOnHyprland(env, [...jail.prefix, engineChoice!.path], w, h);
+    else pids.engine = launch([engineChoice!.path], ["ignore", log, log, ...(launcherChannel ? [3] : [])]);
   }
   closeSync(log);
-  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, ctlPort, display, slot, unseen: unseen || undefined, pids, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString() };
+  const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email");
+  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, muted, engine: engineChoice, pids, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
   writeFileSync(POINTER, JSON.stringify(run, null, 1));
   const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    if (!Object.values(pids).every(alive)) break;
+  while (Date.now() < deadline && !spawnError) {
+    if (!Object.values(pids).every((pid) => pid && alive(pid))) break;
     try { if ((await fetch(`http://127.0.0.1:${ctlPort}/health`)).ok) break; } catch {}
     await Bun.sleep(300);
   }
   const ready = await fetch(`http://127.0.0.1:${ctlPort}/health`).then((r) => r.ok).catch(() => false);
-  console.log(JSON.stringify({ ...run, ready, log: path.join(RUN_DIR, "host.log") }, null, 1));
+  const warnings = [
+    ...(engineChoice?.note ? [engineChoice.note] : []),
+    ...(!WIN && !MAC && jail.status !== "on" ? [`Agents in the test copy can still write the real ~/.stella by absolute path: home jail ${jail.status}`] : []),
+  ];
+  console.log(JSON.stringify({ ...run, ready, log: path.join(RUN_DIR, "host.log"), ...(warnings.length ? { warnings } : {}) }, null, 1));
+  if (!ready) {
+    console.error(`session: run ${runName} is not ready${spawnError ? ` (${spawnError})` : ""}. Last log lines:\n${logTail()}`);
+    process.exitCode = 1;
+  }
 }
 
-async function evaluate(body: string) {
+const control = async (route: string, init?: RequestInit & { timeoutMs?: number }) => {
   const run = readRun();
-  const response = await fetch(`http://127.0.0.1:${run.ctlPort}/eval`, { method: "POST", body });
-  console.log(JSON.stringify(await response.json(), null, 1));
+  const response = await fetch(`http://127.0.0.1:${run.ctlPort}${route}`, { ...init, signal: AbortSignal.timeout(init?.timeoutMs ?? 30_000) })
+    .catch((error: Error) => fail(`run ${runName} does not answer on its control port (${error.message}); is it running?`));
+  const text = await response.text();
+  if (!response.ok) fail(`${route}: HTTP ${response.status} ${text.slice(0, 600)}`);
+  try { return JSON.parse(text); } catch { return text; }
+};
+
+/** `--window` as the engine names it: accepts the host id `info` lists (w1, w2…) or the engine's own id. */
+const engineWindow = async (): Promise<string | undefined> => {
+  const wanted = flag("--window");
+  if (!wanted) return undefined;
+  const windows = await control("/windows") as { id: string; engineId?: string }[];
+  const found = windows.find((w) => w.id === wanted || w.engineId === wanted);
+  if (!found?.engineId) fail(`no open window ${wanted}; \`info\` lists them.`);
+  return found!.engineId;
+};
+
+async function evaluate(body: string) {
+  // EVAL_TIMEOUT_MS: for a body that waits on something slow (a browser starting on a small CI machine).
+  const timeoutMs = Number(process.env.EVAL_TIMEOUT_MS) || undefined;
+  console.log(JSON.stringify(await control("/eval", { method: "POST", body, timeoutMs }), null, 1));
+}
+
+async function info() {
+  const run = readRun();
+  const health = await fetch(`http://127.0.0.1:${run.ctlPort}/health`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok).catch(() => false);
+  const windows = health ? (await control("/windows") as { id: string; engineId?: string; kind: string; title: string; visible: boolean; bounds: unknown }[]).map(({ id, engineId, kind, title, visible, bounds }) => ({ id, engineId, kind, title, visible, bounds })) : [];
+  const processes = Object.fromEntries(Object.entries(run.pids).map(([name, pid]) => [name, { pid, alive: alive(pid) }]));
+  console.log(JSON.stringify({ name: runName, ...run, healthy: health, processes, windows }, null, 1));
+}
+
+type Element = { key: string | null; path: string; role: string | null; label: string | null; text: string | null; rect: number[]; opacity: number; focused: boolean; focusable: boolean; inert: boolean; exiting: boolean };
+
+const fetchElements = async (): Promise<Element[]> => {
+  const window = await engineWindow();
+  return control(`/control/elements${window ? `?window=${encodeURIComponent(window)}` : ""}`);
+};
+
+const hasTarget = () => ["--key", "--role", "--label", "--text"].some(has);
+
+/** Elements matching every given filter (substring, case-insensitive; --role is exact), drawn and not leaving. */
+const matching = (els: Element[]) => {
+  const part = (value: string | null, wanted?: string) => wanted === undefined || (value ?? "").toLowerCase().includes(wanted.toLowerCase());
+  const role = flag("--role");
+  return els.filter((e) => !e.exiting && e.opacity > 0 && e.rect[2]! > 0 && e.rect[3]! > 0
+    && part(e.key, flag("--key")) && (role === undefined || e.role === role) && part(e.label, flag("--label")) && part(e.text, flag("--text")));
+};
+
+const brief = (e: Element) => ({
+  key: e.key, role: e.role, ...(e.label ? { label: e.label } : {}), ...(e.text ? { text: e.text.length > 100 ? `${e.text.slice(0, 100)}…` : e.text } : {}),
+  rect: e.rect.map((n) => Math.round(n)), ...(e.focused ? { focused: true } : {}), ...(e.focusable ? { focusable: true } : {}), ...(e.inert ? { inert: true } : {}),
+});
+
+async function elements() {
+  const els = await fetchElements();
+  const shown = hasTarget() ? matching(els) : els.filter((e) => !e.exiting && (has("--all") || (e.role && e.role !== "group") || e.label || e.text));
+  console.log(JSON.stringify(shown.map(brief), null, 1));
+}
+
+/** Plays Rune script events in the window and returns once the last one is due, so the next command sees its effect. */
+const play = async (events: Record<string, unknown>[]) => {
+  const window = await engineWindow();
+  await control("/control/input", { method: "POST", body: JSON.stringify({ events, ...(window ? { window } : {}) }) });
+  const length = (e: Record<string, unknown>) =>
+    Number(e.dur ?? 0) + Number(e.hold ?? 0.08) + (e.type === "type" ? String(e.text ?? "").length * Number(e.every ?? 0.035) : 0) + (/double|triple/.test(String(e.type)) ? 2 * Number(e.gap ?? 0.15) : 0);
+  const last = Math.max(0, ...events.map((e) => Number(e.t ?? 0) + length(e)));
+  await Bun.sleep(last * 1000 + 150);
+};
+
+const target = async (): Promise<Record<string, unknown>> => {
+  if (flag("--x") !== undefined && flag("--y") !== undefined) return { x: Number(flag("--x")), y: Number(flag("--y")) };
+  if (!hasTarget()) fail("name a target: --key, --role, --label or --text (or --x and --y).");
+  const all = await fetchElements();
+  const found = matching(all).filter((e) => !e.inert);
+  const nth = flag("--nth");
+  const pick = nth !== undefined ? found[Number(nth)] : found.length === 1 ? found[0] : undefined;
+  if (!pick) {
+    console.error(JSON.stringify({ error: found.length ? "AMBIGUOUS_TARGET" : "NO_TARGET", matches: found.length, candidates: found.slice(0, 20).map(brief) }, null, 1));
+    process.exit(2);
+  }
+  // By key Rune finds the element where it is when the event plays; a key that isn't unique goes by its centre.
+  const unique = pick.key && all.filter((e) => e.key === pick.key).length === 1;
+  return unique ? { key: pick.key } : { x: pick.rect[0]! + pick.rect[2]! / 2, y: pick.rect[1]! + pick.rect[3]! / 2 };
+};
+
+async function tap() {
+  const at = await target();
+  const type = has("--double") ? "double-click" : has("--secondary") ? "secondary-click" : "tap";
+  await play([{ type, ...at }]);
+  console.log(JSON.stringify({ tapped: at, type }));
+}
+
+async function typeText() {
+  const text = flag("--text");
+  if (text === undefined) fail("type needs --text.");
+  if (has("--paste") || text!.length > 40) await play([{ paste: text }]);
+  else await play([{ type: "type", text, every: 0.02 }]);
+  // Enter goes in its own request: in the same batch it can fire before the text lands.
+  if (has("--enter")) await play([{ type: "key", name: "Enter" }]);
+  console.log(JSON.stringify({ typed: text!.length, enter: has("--enter") }));
+}
+
+async function key(name?: string) {
+  if (!name) fail("key needs a name (Enter, Escape, Tab, Backspace, ArrowDown, a letter with --cmd, …).");
+  const mods = Object.fromEntries(["cmd", "shift", "alt", "ctrl"].filter((m) => has(`--${m}`)).map((m) => [m, true]));
+  await play([{ type: "key", name, ...mods }]);
+  console.log(JSON.stringify({ key: name, ...mods }));
+}
+
+async function wait() {
+  if (!hasTarget()) fail("wait needs --key, --role, --label or --text.");
+  const gone = has("--gone");
+  const deadline = Date.now() + Number(flag("--timeout") ?? 10_000);
+  for (;;) {
+    const found = matching(await fetchElements());
+    if (gone ? found.length === 0 : found.length > 0) {
+      console.log(JSON.stringify({ ok: true, matches: found.length, ...(found[0] ? { first: brief(found[0]) } : {}) }));
+      return;
+    }
+    if (Date.now() > deadline) {
+      console.log(JSON.stringify({ ok: false, matches: found.length, ...(found[0] ? { first: brief(found[0]) } : {}) }));
+      process.exit(2);
+    }
+    await Bun.sleep(200);
+  }
+}
+
+/** Waits until nothing drawn moves, fades or changes text for `--quiet` ms: run it before a screenshot. */
+async function settle() {
+  const quiet = Number(flag("--quiet") ?? 500);
+  const deadline = Date.now() + Number(flag("--timeout") ?? 10_000);
+  // Inert elements sit behind a layer (a decorative orbit there loops forever); --ignore skips other decorative loops by key.
+  const ignore = args.flatMap((a, i) => (args[i - 1] === "--ignore" ? [a] : []));
+  const signature = (els: Element[]) => JSON.stringify(els.filter((e) => !e.inert && !ignore.some((k) => e.key?.includes(k))).map((e) => [e.key, e.text, e.exiting, Math.round(e.opacity * 50), ...e.rect.map(Math.round)]));
+  let last = signature(await fetchElements());
+  let since = Date.now();
+  while (Date.now() - since < quiet) {
+    if (Date.now() > deadline) {
+      console.log(JSON.stringify({ settled: false, quietMs: quiet }));
+      process.exit(2);
+    }
+    await Bun.sleep(100);
+    const now = signature(await fetchElements());
+    if (now !== last) { last = now; since = Date.now(); }
+  }
+  console.log(JSON.stringify({ settled: true, quietMs: quiet }));
+}
+
+async function input(json?: string) {
+  if (!json) fail("input needs a JSON array of Rune script events.");
+  const events = JSON.parse(json!);
+  await play(Array.isArray(events) ? events : events.events);
+  console.log(JSON.stringify({ played: (Array.isArray(events) ? events : events.events).length }));
 }
 
 async function shot(file: string) {
   const run = readRun();
-  if (MAC || WIN || !run.display) {
-    const target = path.resolve(file);
-    const window = flag("--window");
-    const query = new URLSearchParams({ path: target, ...(window ? { window } : {}) });
-    const response = await fetch(`http://127.0.0.1:${run.ctlPort}/control/screenshot?${query}`, { signal: AbortSignal.timeout(30_000) });
-    const body = await response.text();
-    if (!response.ok || body.includes('"error"')) throw new Error(`screenshot failed: ${response.status} ${body}`);
+  const target = path.resolve(file);
+  mkdirSync(path.dirname(target), { recursive: true });
+  if (!has("--screen") || MAC || WIN || !run.display) {
+    // The engine writes the PNG; through the run's folder, so a jailed engine never writes inside the real ~/.stella.
+    const scratch = path.join(RUN_DIR, `shot-${process.pid}.png`);
+    const window = await engineWindow();
+    const query = new URLSearchParams({ path: scratch, ...(window ? { window } : {}) });
+    const body = await control(`/control/screenshot?${query}`);
+    if (JSON.stringify(body).includes('"error"')) fail(`screenshot failed: ${JSON.stringify(body)}`);
+    cpSync(scratch, target);
+    rmSync(scratch, { force: true });
     console.log(target);
     return;
   }
-  const r = spawnSync("import", ["-window", "root", file], { env: { ...process.env, DISPLAY: ownDisplay(run) }, stdio: "inherit" });
-  if (r.status !== 0) throw new Error("screenshot failed");
-  console.log(file);
+  // --screen: everything on the run's private display, separate pop-up windows included.
+  const tools = ensureSway();
+  const grimEnv: Record<string, string | undefined> = { ...process.env, WAYLAND_DISPLAY: ownDisplay(run) };
+  if (tools.grimLibDir) grimEnv.LD_LIBRARY_PATH = [tools.grimLibDir, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":");
+  const r = spawnSync(tools.grim ?? "grim", [target], { env: grimEnv, stdio: "inherit" });
+  if (r.status !== 0) fail("screenshot failed (`grim` on the run's display)");
+  console.log(target);
+}
+
+async function record(dir: string) {
+  const target = path.resolve(dir);
+  const scratch = path.join(RUN_DIR, `record-${process.pid}`);
+  const seconds = Number(flag("--seconds") ?? 3);
+  const window = await engineWindow();
+  const query = new URLSearchParams({ dir: scratch, seconds: String(seconds), fps: flag("--fps") ?? "30", ...(window ? { window } : {}) });
+  const result = await control(`/control/record?${query}`, { timeoutMs: (seconds + 60) * 1000 });
+  mkdirSync(target, { recursive: true });
+  if (existsSync(scratch)) { cpSync(scratch, target, { recursive: true }); rmSync(scratch, { recursive: true, force: true }); }
+  console.log(JSON.stringify({ ...result, dir: target }));
 }
 
 /** Every live process under `root`, from `ps` (pid → command); all were started by this run. */
@@ -338,11 +711,11 @@ const descendants = (root: number) => {
   return out;
 };
 
-async function stop() {
-  if (!existsSync(POINTER)) { console.log("no run"); return; }
+async function stop(): Promise<Run | null> {
+  if (!existsSync(POINTER)) { console.log("no run"); return null; }
   const run = readRun();
   const app = run.pids.host ?? run.pids.engine;
-  const marker: Record<string, string | undefined> = { host: "host/services/headless.ts", engine: ENGINE, xvfb: run.display };
+  const marker: Record<string, string | undefined> = { host: "host/services/headless.ts", engine: run.engine?.path ?? process.env.BIN ?? "stella-engine", compositor: path.join(RUN_DIR, "sway.conf") };
   const ours = (name: string, pid: number) => alive(pid) && !!marker[name] && cmdline(pid).join(" ").includes(marker[name]!);
   const tree = app && ours(run.pids.host ? "host" : "engine", app) ? descendants(app) : [];
   const quitAt = Date.now();
@@ -354,7 +727,7 @@ async function stop() {
   for (let i = 0; i < 30 && tree.some(alive); i++) await Bun.sleep(100);
   const lingering = tree.filter(alive).map((pid) => ({ pid, command: cmdline(pid).slice(0, 3).join(" ") }));
   const signal = (sig: NodeJS.Signals) => {
-    for (const name of ["host", "engine", "xvfb"]) {
+    for (const name of ["host", "engine", "compositor"]) {
       const pid = run.pids[name];
       if (!pid || !ours(name, pid)) continue;
       try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch {} }
@@ -368,15 +741,34 @@ async function stop() {
   for (let i = 0; i < 20 && pids.some(alive); i++) await Bun.sleep(100);
   releaseSlot(run.slot);
   if (pids.some(alive)) throw new Error(`Run ${runName} did not stop: ${pids.filter(alive).join(", ")}`);
+  const stopped = { ...run };
   rmSync(POINTER, { force: true });
+  // Keep the record beside the data so `restart` (and --keep-data) can reuse its account and evidence folder.
+  writeFileSync(path.join(RUN_DIR, "last-run.json"), JSON.stringify(stopped, null, 1));
   const claudeLoginRemoved = removeBorrowedClaudeLogin(path.join(RUN_DIR, "provider-homes", "claude"));
-  console.log(JSON.stringify({ stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
+  console.log(JSON.stringify({ stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, evidenceDir: run.evidenceDir, ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
+  return stopped;
+}
+
+async function restart() {
+  const run = await stop();
+  if (!run) fail(`no run named ${runName} to restart.`);
+  writeFileSync(POINTER, JSON.stringify({ ...run, pids: {} }, null, 1));
+  args = ["start", ...(run!.startArgs ?? []).filter((a) => a !== "start"), "--keep-data", ...(run!.account ? ["--email", run!.account.email] : [])];
+  await start();
 }
 
 const [command, ...rest] = args;
-if (command === "start") await start();
-else if (command === "eval") await evaluate(rest.join(" "));
-else if (command === "shot") await shot(rest[0] ?? path.join(RUN_DIR, "shot.png"));
-else if (command === "stop") await stop();
-else if (command === "dir") console.log(RUN_DIR);
-else { console.error("usage: session.ts start|eval|shot|stop|dir"); process.exit(2); }
+const SWITCHES = ["--paste", "--enter", "--gone", "--all", "--double", "--secondary", "--cmd", "--shift", "--alt", "--ctrl", "--screen"];
+const positional = rest.find((a, i) => !a.startsWith("--") && !(rest[i - 1]?.startsWith("--") && !SWITCHES.includes(rest[i - 1]!)));
+const commands: Record<string, () => Promise<unknown>> = {
+  start, restart, stop, info, elements, tap, wait, settle, record: () => record(positional ?? path.join(readRun().evidenceDir, `record-${Date.now()}`)),
+  type: typeText, key: () => key(positional), input: () => input(positional), eval: () => evaluate(rest.filter((a, i) => a !== "--name" && rest[i - 1] !== "--name").join(" ")),
+  shot: () => shot(positional ?? path.join(readRun().evidenceDir, `shot-${Date.now()}.png`)), dir: async () => console.log(RUN_DIR),
+};
+const run = command ? commands[command] : undefined;
+if (!run) {
+  console.error("usage: session.ts start|restart|info|stop|elements|tap|type|key|wait|settle|input|shot|record|eval|dir (see the header of scripts/session.ts)");
+  process.exit(2);
+}
+await run();

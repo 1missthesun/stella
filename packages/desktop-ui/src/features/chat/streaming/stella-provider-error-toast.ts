@@ -27,14 +27,15 @@ import {
   presentComposerNotice,
   type ComposerNoticeKind,
 } from '@/features/chat/composer-notice-store'
-import { CONNECT_PLAN_COPY } from '@stella/contracts/connect-plan-offer'
 import {
-  connectPlanChatGptOnly,
+  connectPlanActionLabel,
   connectPlanCopy,
   connectPlanOfferEnabled,
+  openConnectPlan,
   openEngineConnectFallback,
 } from '@/features/chat/connect-plan/connect-plan'
 import {
+  claudeCodeKeychainUnreachableMatcher,
   classifyStellaProviderError,
   isStellaLimitOrAuthClassification,
   type StellaProviderErrorKind,
@@ -89,11 +90,6 @@ const chooseModelAction = {
   onClick: openModelPicker,
 }
 
-const connectProviderAction = {
-  label: 'Connect a provider',
-  onClick: openModelPicker,
-}
-
 const upgradeAction = {
   label: 'Upgrade',
   onClick: openBilling,
@@ -137,10 +133,10 @@ export const resolveStellaProviderErrorToast = (
       return {
         title: 'Sign in to ChatGPT on this computer',
         description:
-          'Your selected ChatGPT model needs ChatGPT signed in here. Sign in under Settings › Claude and ChatGPT, or pick another model.',
+          'Your selected ChatGPT model needs ChatGPT signed in here. Sign in under Settings › AI plans, or pick another model.',
         variant: 'error',
         duration: 10000,
-        action: { label: 'Open Claude and ChatGPT', onClick: openAiSettings },
+        action: { label: 'Open AI plans', onClick: openAiSettings },
         secondaryAction: chooseModelAction,
       }
     }
@@ -203,6 +199,14 @@ export const resolveStellaProviderErrorToast = (
         duration: 10000,
       }
     case 'claude-code-unusable':
+      if (message.toLowerCase().includes(claudeCodeKeychainUnreachableMatcher)) {
+        return {
+          title: translateNow('claudeLogin.keychainTitle'),
+          description: translateNow('claudeLogin.keychainDescription'),
+          variant: 'error',
+          duration: 15000,
+        }
+      }
       return {
         title: "Claude Code can't start",
         description: stripClaudeCodeMark(message),
@@ -220,13 +224,20 @@ export const resolveStellaProviderErrorToast = (
       }
     case 'sign-in-required':
       return {
-        title: 'Stella models need a Stella account',
-        description:
-          'Sign in to use Stella models, or connect Claude Code, ChatGPT or an API key to keep going.',
+        title: translateNow('chat.heldSend.title'),
+        description: translateNow('chat.heldSend.description'),
         variant: 'error',
         duration: 8000,
-        action: signInAction,
-        secondaryAction: connectProviderAction,
+        action: { label: translateNow('chat.heldSend.signIn'), onClick: openSignInDialog },
+        secondaryAction: {
+          label: translateNow('chat.connectPlan.pillAction'),
+          onClick: () =>
+            openConnectPlan({
+              conversationId: null,
+              reason: 'no-engine',
+              description: translateNow('chat.connectPlan.chooseBody'),
+            }),
+        },
       }
     case 'chatgpt-auth':
       return {
@@ -267,13 +278,8 @@ export const resolveStellaProviderErrorToast = (
           description: copy.description,
           variant: 'error',
           duration: 10000,
-          action: {
-            label: connectPlanChatGptOnly()
-              ? CONNECT_PLAN_COPY.connectChatGpt
-              : CONNECT_PLAN_COPY.connect,
-            onClick: openEngineConnectFallback,
-          },
-          secondaryAction: { label: CONNECT_PLAN_COPY.plans, onClick: openBilling },
+          action: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback },
+          secondaryAction: { label: t('chat.connectPlan.plans'), onClick: openBilling },
         }
       }
       return {

@@ -33,6 +33,8 @@ import { rune } from "./engine";
 import { notePhoneComposerPill, onPhone } from "../shell/phone";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useRealtimeVoiceToggle } from "./realtime-voice-toggle";
+import { useViewport } from "../kit/viewport";
+import { useComputerModelKnown } from "../settings/model-preferences";
 
 const MemoComposerMicButton = memo(ComposerMicButton);
 const MemoComposerSubmitButton = memo(ComposerSubmitButton);
@@ -54,8 +56,16 @@ export const COMPOSER_PAD_TOP = 4;
 export const COMPOSER_GAP = 8;
 const COMPOSER_PAD_X = 24;
 
+/** The extra inset `.composer-shell`'s `max-width: min(50rem, 100% - 48px)` puts inside the padded `.composer` column. */
+const COMPOSER_SHELL_INSET = 24;
+/**
+ * The column's side padding where the shell is capped: the cap's `100% - 48px` is laid out as padding, not
+ * worked out from a measured width, so the shell follows the window in the frame it resizes instead of a
+ * bridge round trip later.
+ */
+export const COMPOSER_CAPPED_PAD_X = COMPOSER_PAD_X + COMPOSER_SHELL_INSET;
 /** `.composer-shell` / `.composer-context-peek-anchor` max-width: `min(50rem, 100% - 48px)` of the padded `.composer` column. */
-export const composerShellMaxW = (composerW: number) => (composerW > 0 ? Math.min(COMPOSER_MAX_W, composerW - COMPOSER_PAD_X * 2 - 48) : COMPOSER_MAX_W);
+export const composerShellMaxW = (composerW: number) => (composerW > 0 ? Math.min(COMPOSER_MAX_W, composerW - COMPOSER_CAPPED_PAD_X * 2) : COMPOSER_MAX_W);
 const MENU_KEYS = ["ArrowUp", "ArrowDown", "Tab", "Escape", "Enter"];
 const STOP_KEYS = ["Escape"];
 const NO_KEYS: string[] = [];
@@ -83,7 +93,6 @@ type ComposerProps = {
   onStop: () => void;
   isDragOver?: boolean;
   replyPeek?: AssistantReplyPeekProps | null;
-  catchUp?: boolean;
   suggestionsActive?: boolean;
   /** `.chat-sidebar-composer` / `.chat-sidebar-form` (chat-sidebar.css); `sidebar-wide` is `.chat-panel-tab--wide`; `viewer` floats inside the phone full-bleed viewer. */
   variant?: ComposerVariant;
@@ -113,8 +122,17 @@ export const composerShellLook = (t: ReturnType<typeof useTokens>) =>
  * than one line in the pill layout, measured by a hidden copy at the pill field's width.
  */
 function usePillExpansion(message: string) {
+  // The field's width matters only while there is text to measure: an empty composer keeps it
+  // aside, so a window resize doesn't render the composer on every step.
+  const fieldW = useRef(0);
   const [pillFieldW, setPillFieldW] = useState(0);
   const [pillTextH, setPillTextH] = useState(0);
+  const typing = message.length > 0;
+  if (typing && pillFieldW !== fieldW.current) setPillFieldW(fieldW.current);
+  const notePillFieldW = (w: number) => {
+    fieldW.current = w;
+    if (typing) setPillFieldW(w);
+  };
   const text = pillText();
   const overflows = message.length > 0 && pillFieldW > 0 && pillTextH > text.lineHeight + 0.5;
   // packages/mobile's composer, once expanded, stays expanded until its draft is empty
@@ -135,7 +153,7 @@ function usePillExpansion(message: string) {
         {message.endsWith("\n") ? `${message} ` : message}
       </text>
     ) : null;
-  return { expanded, measure, notePillFieldW: setPillFieldW };
+  return { expanded, measure, notePillFieldW };
 }
 
 function ComposerImpl({
@@ -153,7 +171,6 @@ function ComposerImpl({
   onStop,
   isDragOver = false,
   replyPeek,
-  catchUp = false,
   suggestionsActive: suggestionsRequested = true,
   variant = "full",
   placeholderOverride,
@@ -173,7 +190,8 @@ function ComposerImpl({
   const inputId = `composer-input:${useId()}`;
   const modelMentionMenuRef = useRef<ComposerModelMentionMenuHandle | null>(null);
   const [modelMentionTrigger, setModelMentionTrigger] = useState<ComposerModelMentionTrigger | null>(null);
-  const [composerW, setComposerW] = useState(0);
+  const [narrow, setNarrow] = useState(false);
+  const narrowWindow = useViewport((w) => w <= COMPOSER_NARROW_W);
   const caretRef = useRef<number | null>(null);
   const valueRef = useRef(message);
   valueRef.current = message;
@@ -214,6 +232,8 @@ function ComposerImpl({
   const dictationBelow = dictation.isRecordingVisible;
   const dictationOwnsControls = dictationBelow && dictation.showControls;
   const modelPinned = useComposerModelPinned() && !sidebar;
+  // Another computer's chat shows the model that computer runs, once it has said which.
+  const computerChat = useComputerModelKnown(conversationId) && !sidebar;
   const isExpanded = pill.expanded || dictation.isRecordingVisible || modelPinned;
 
   const focusedRequest = useRef(0);
@@ -272,13 +292,13 @@ function ComposerImpl({
 
   const look = composerShellLook(tokens);
   const mentionMarks = useMentionMarks(message, tokens);
-  const narrow = composerW > 0 && composerW < COMPOSER_NARROW_W;
-  const shellMaxW = viewer || variant === "sidebar" || (variant === "full" && narrow) ? undefined : composerShellMaxW(composerW);
+  const capped = !(viewer || variant === "sidebar" || (variant === "full" && narrow));
+  const shellMaxW = capped ? COMPOSER_MAX_W : undefined;
   const column = viewer
     ? { gap: 6, pt: 0, pb: 0, px: 8 }
     : sidebar
-      ? { gap: 6, pt: 4, pb: 8, px: variant === "sidebar-wide" ? COMPOSER_PAD_X : window.innerWidth <= COMPOSER_NARROW_W ? 6 : 12 }
-      : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: narrow ? 8 : COMPOSER_PAD_X };
+      ? { gap: 6, pt: 4, pb: 8, px: capped ? COMPOSER_CAPPED_PAD_X : narrowWindow ? 6 : 12 }
+      : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
   // packages/mobile's pill is 56 pt tall (formPill: minHeight 56, 11 pt above and below its 32 pt controls).
   const phone = onPhone();
   const pillH = phone ? PHONE_PILL_H : MIN_COMPOSER_SHELL_HEIGHT;
@@ -286,7 +306,7 @@ function ComposerImpl({
   const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} conversationId={conversationId} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} conversationId={conversationId} buttonHidden />;
   const field = (
-    <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onLayout={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
+    <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
       {pill.measure}
       {inputHidden ? null : (
         <ComposerTextarea
@@ -328,7 +348,7 @@ function ComposerImpl({
   );
   const rightControls = (
     <row key="right" shrink={false} align="center" gap={8}>
-      {modelPinned ? <MiniModelPicker /> : null}
+      {modelPinned || computerChat ? <MiniModelPicker /> : null}
       {dictationOwnsControls ? null : (
         <>
           <row align="center" gap={2}>
@@ -351,8 +371,8 @@ function ComposerImpl({
   );
 
   return (
-    <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setComposerW(r.w)}>
-      <ComposerLeadRow replyPeek={replyPeek} catchUpConversationId={catchUp && !sidebar ? conversationId : null} maxW={shellMaxW} />
+    <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
+      <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
       <col
         id={viewer ? "viewer-composer-glass" : sidebar ? undefined : COMPOSER_GLASS_ID}
         w="full"

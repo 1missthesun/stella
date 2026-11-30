@@ -46,7 +46,7 @@
     "prompts:sync-defaults": "bun workers/cloud-builder/scripts/sync-stella-prompt-defaults.ts",
     "prompts:check-defaults": "bun workers/cloud-builder/scripts/sync-stella-prompt-defaults.ts --check",
     "app-source:publish": "node scripts/publish-app-source.mjs",
-    "check:generated": "bun run routes:check && bun run prompts:check-defaults && node packages/mobile/scripts/sync-i18n-catalogs.mjs --check && bun run i18n:parity && bun packages/runtime/kernel/connectors/generate-oauth-provider-catalog-index.ts --check && bun run check:invariants",
+    "check:generated": "bun run routes:check && bun run prompts:check-defaults && node packages/mobile/scripts/sync-i18n-catalogs.mjs --check && bun run i18n:parity && bun packages/runtime/kernel/connectors/generate-oauth-provider-catalog-index.ts --check && bun run check:invariants && bun run check:electron-shim",
     "mobile:start": "cd packages/mobile && bun run start",
     "mobile:ios": "cd packages/mobile && bun run ios",
     "mobile:android": "cd packages/mobile && bun run android",
@@ -86,41 +86,26 @@
     "sites-host:lint:promises": "eslint --config eslint.workers.config.js workers/sites-host/src",
     "sites-host:build:dry-run": "cd workers/sites-host && bun run build:dry-run",
     "check:ratchet": "node packages/runtime/scripts/check-effect-ratchet.mjs",
-    "check:invariants": "node scripts/check-invariants.mjs"
+    "check:invariants": "node scripts/check-invariants.mjs",
+    "check:electron-shim": "bun packages/desktop-rune/scripts/check-electron-shim.ts"
   },
   "dependencies": {
-    "@googleapis/calendar": "^20.1.0",
-    "@googleapis/docs": "^14.1.0",
-    "@googleapis/drive": "^26.0.2",
-    "@googleapis/gmail": "^22.0.1",
-    "@googleapis/people": "^12.0.1",
     "@legendapp/list": "3.6.0",
-    "@modelcontextprotocol/sdk": "^1.32.0",
     "@radix-ui/react-dialog": "^1.1.23",
     "@radix-ui/react-dropdown-menu": "^2.1.24",
     "@radix-ui/react-popover": "^1.1.23",
     "@radix-ui/react-switch": "^1.3.7",
     "@radix-ui/react-visually-hidden": "^1.2.11",
-    "@silvia-odwyer/photon-node": "0.3.4",
-    "@sinclair/typebox": "0.34.52",
     "@tailwindcss/node": "4.3.3",
     "@tailwindcss/oxide": "4.3.3",
     "@tailwindcss/vite": "^4.3.3",
-    "@tanstack/react-router": "^1.170.41",
     "@tanstack/router-generator": "1.167.40",
     "@tanstack/router-plugin": "^1.168.42",
-    "ajv": "^8.20.0",
-    "better-auth": "1.7.7",
     "cjs-module-lexer": "^2.2.1",
     "clsx": "^2.1.1",
-    "croner": "^10.0.1",
     "electron": "44.5.1",
     "esbuild": "^0.28.2",
-    "gaxios": "^7.3.1",
-    "googleapis-common": "^9.1.0",
     "motion": "^14.0.0",
-    "picomatch": "^4.0.7",
-    "qrcode": "^1.5.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-pdf": "^11.0.0",
@@ -131,12 +116,7 @@
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.3",
     "tw-animate-css": "^1.4.0",
-    "uiohook-napi": "^1.5.5",
-    "undici": "^8.11.2",
-    "unified": "^11.0.5",
-    "ws": "^8.22.0",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.5"
+    "unified": "^11.0.5"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -144,7 +124,6 @@
     "@types/mdast": "^4.0.4",
     "@types/node": "^26.6.4",
     "@types/picomatch": "^4.0.3",
-    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
@@ -161,12 +140,16 @@
     "vite": "8.3.2"
   },
   "overrides": {
+    "@anthropic-ai/sdk": "workspace:*",
+    "@google/genai": "workspace:*",
     "@hono/node-server": "^1.19.15",
+    "@napi-rs/canvas": "file:./packages/desktop/stubs/no-node-canvas",
     "axios": "^1.13.5",
     "cross-spawn": "^7.0.6",
     "fast-uri": "^3.1.8",
     "ip-address": "^10.7.4",
     "node-abi": "4.35.0",
+    "openai": "workspace:*",
     "protobufjs": "^7.6.6",
     "proxy-addr": "^2.0.8",
     "qs": "^6.16.0",
@@ -179,15 +162,12 @@
     "mac-screen-capture-permissions": "^2.1.0"
   },
   "trustedDependencies": [
-    "@shopify/react-native-skia",
-    "better-sqlite3",
     "bun",
     "electron",
     "esbuild",
     "mac-screen-capture-permissions",
     "protobufjs",
     "sharp",
-    "sqlite3",
     "uiohook-napi"
   ],
   "patchedDependencies": {
@@ -196,6 +176,6 @@
     "expo-modules-jsi@57.1.1": "patches/expo-modules-jsi@57.1.1.patch",
     "react-native-nitro-markdown@0.6.2": "patches/react-native-nitro-markdown@0.6.2.patch",
     "streamdown@2.7.0": "patches/streamdown@2.7.0.patch",
-    "@earendil-works/pi-durable@1.6.1": "patches/@earendil-works%2Fpi-durable@1.6.1.patch"
+    "@earendil-works/pi-durable@1.7.0": "patches/@earendil-works%2Fpi-durable@1.7.0.patch"
   }
 }

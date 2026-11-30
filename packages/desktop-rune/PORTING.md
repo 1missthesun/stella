@@ -27,9 +27,10 @@ How every surface of `packages/desktop-ui/src` moves to `packages/desktop-rune/u
 
 ## Proof (unit tests are banned: never write, update or run them)
 
-- Run a real session: `STELLA_RUNE_RUN=<name> bun scripts/session.ts start --account pro`. It
-  gives an isolated data dir, a dev test account and a private Xvfb display from `:140`–`:199`.
-  Use `eval` to set state and inject input, and `shot` to capture.
+- Run a real session: `bun scripts/session.ts start` (a dev Pro test account, the pinned engine, an
+  isolated data dir, a private headless sway). Drive it with `elements`, `tap`, `type`,
+  `key`, `wait` and `settle`, capture with `shot` and `record`, read state with `eval`; the verify-stella
+  skill's `references/desktop-rune.md` documents them all.
 - Screenshot only displays you started. Never send input to a display you didn't start.
 - Capture the same state in Electron with the verify-stella harness
   (`.agents/skills/verify-stella/SKILL.md`) on its own Xvfb, with `STELLA_VERIFY_RUN=<name>` so

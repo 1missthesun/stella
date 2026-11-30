@@ -1,13 +1,14 @@
 // `stella.views` on the web, installed at start (web/entry.ts) so the UI draws views here as it does
 // on the desktop. The host itself (the session, the TSX compiler, the WebAssembly) loads on first
 // use: when a conversation carries a view, or a surface opens one.
-import type { ViewSnapshot } from "@stella/views/session";
+import type { ViewCanvasListener, ViewRelease, ViewSnapshot } from "@stella/views/session";
 import type { ViewTheme } from "@stella/views/protocol";
 import { VIEW_TOOL, type ViewToolEvent } from "@stella/views/conversation";
 import { isViewPath } from "@stella/views/paths";
-import type { ViewStorageBackend } from "@stella/views/storage-sync";
-import type { ViewPublishBackend, ViewVersion } from "@stella/views/history";
-import type { WebViewsHost } from "./views-host";
+import type { ViewVersion } from "@stella/views/history";
+import type { WebViewsBackend, WebViewsHost } from "./views-host";
+import type { RelayFetch } from "./capabilities";
+import type { ViewDriveClient } from "@stella/views/picked-files";
 
 type Message = { toolEvents?: readonly ViewToolEvent[] };
 
@@ -17,7 +18,7 @@ let loading: Promise<WebViewsHost> | null = null;
 const load = (): Promise<WebViewsHost> =>
   (loading ??= import("./views-host").then(
     (m) => {
-      host = m.createWebViewsHost();
+      host = m.createWebViewsHost({ relayFetch, drive: () => (backend && account ? drive : null) });
       if (account !== undefined) host.connectBackend(backend, account);
       return host;
     },
@@ -31,8 +32,28 @@ const load = (): Promise<WebViewsHost> =>
 const carriesView = (messages: readonly Message[]) =>
   messages.some((m) => m.toolEvents?.some((e) => e.type === "tool_result" && (e.payload as { toolName?: unknown } | undefined)?.toolName === VIEW_TOOL));
 
-let pending: { messages: readonly Message[]; conversationId: string | null } | null = null;
-let backend: (ViewStorageBackend & Partial<ViewPublishBackend>) | null = null;
+const pending = new Map<string | null, readonly Message[]>();
+let pendingFlush = false;
+let backend: WebViewsBackend | null = null;
+
+/**
+ * A view's fetch that the browser couldn't read (the site sends no CORS headers), relayed through
+ * Stella's backend (owner-store `views.fetch`), which reaches public sites only, as the desktop's does.
+ */
+const relayFetch: RelayFetch = async (request) => {
+  if (!backend || !account) throw new Error("fetching a site that doesn't allow web pages needs you signed in to Stella");
+  const { backendClient } = await import("@/platform/backend/backend-client");
+  return await backendClient.call("views.fetch", request, { timeoutMs: 45_000 });
+};
+
+/** Drive calls for `stella.keepFile` / `removeFile`, through the chat's backend client (loaded on first use). */
+const drive = {
+  call: async (name: string, args: unknown) => {
+    const { backendClient } = await import("@/platform/backend/backend-client");
+    return await (backendClient.call as (name: string, args: unknown) => Promise<unknown>)(name, args);
+  },
+} as unknown as ViewDriveClient;
+
 /** Not told yet: undefined. */
 let account: string | null | undefined;
 
@@ -53,23 +74,37 @@ const whenLoaded = (fn: (h: WebViewsHost) => () => void): (() => void) => {
   };
 };
 
-export const webViews = {
-  isViewPath,
-  subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): () => void {
-    if (host) return host.subscribe(filePath, theme, listener);
-    let release: (() => void) | null = null;
-    let released = false;
-    load().then(
-      (h) => {
-        if (!released) release = h.subscribe(filePath, theme, listener);
-      },
-      (error: unknown) => console.error("[views] the views host didn't load", error),
-    );
-    return () => {
+/** A view hold taken once the host loads, which remembers whether its surface is shown until then. */
+const holdWhenLoaded = (fn: (h: WebViewsHost) => ViewRelease): ViewRelease => {
+  if (host) return fn(host);
+  let release: ViewRelease | null = null;
+  let released = false;
+  let shown = true;
+  load().then(
+    (h) => {
+      if (released) return;
+      release = fn(h);
+      if (!shown) release.setShown?.(false);
+    },
+    (error: unknown) => console.error("[views] the views host didn't load", error),
+  );
+  return Object.assign(
+    () => {
       released = true;
       release?.();
-    };
-  },
+    },
+    {
+      setShown: (next: boolean) => {
+        shown = next;
+        release?.setShown?.(next);
+      },
+    },
+  );
+};
+
+export const webViews = {
+  isViewPath,
+  subscribe: (filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease => holdWhenLoaded((h) => h.subscribe(filePath, theme, listener)),
   snapshot: (filePath: string): ViewSnapshot | null => host?.snapshot(filePath) ?? null,
   dispatch: (filePath: string, handler: number, value?: unknown) => host?.dispatch(filePath, handler, value),
   key: (filePath: string, chord: string) => host?.key(filePath, chord),
@@ -100,12 +135,14 @@ export const webViews = {
       listener("*");
       return off;
     }),
-  subscribePreview: (filePath: string, versionId: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): (() => void) =>
-    whenLoaded((h) => h.subscribePreview(filePath, versionId, theme, listener)),
+  subscribePreview: (filePath: string, versionId: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease =>
+    holdWhenLoaded((h) => h.subscribePreview(filePath, versionId, theme, listener)),
   restore: async (filePath: string, versionId: string) => (await load()).restore(filePath, versionId),
+  subscribeCanvas: (filePath: string, canvasId: number, listener: ViewCanvasListener): (() => void) =>
+    host ? host.subscribeCanvas(filePath, canvasId, listener) : whenLoaded((h) => h.subscribeCanvas(filePath, canvasId, listener)),
   syncState: (filePath: string) => host?.syncState(filePath) ?? null,
   /** The signed-in account (`account:<userId>`) and its backend, which views' storage syncs and restores publish through. */
-  connectBackend(client: (ViewStorageBackend & Partial<ViewPublishBackend>) | null, signedIn?: string | null) {
+  connectBackend(client: WebViewsBackend | null, signedIn?: string | null) {
     backend = client;
     account = signedIn ?? null;
     host?.connectBackend(client, account);
@@ -113,18 +150,21 @@ export const webViews = {
   /** The views a conversation carries (its messages' `view` tool results): the newest of each runs. */
   offerMessages(messages: readonly Message[], conversationId?: string | null) {
     if (host) return host.offerMessages(messages, conversationId);
-    if (!pending && !carriesView(messages)) return;
-    const first = !pending;
-    pending = { messages, conversationId: conversationId ?? null };
-    if (!first) return;
+    const key = conversationId ?? null;
+    if (!pending.has(key) && !carriesView(messages)) return;
+    pending.set(key, messages);
+    if (pendingFlush) return;
+    pendingFlush = true;
     load().then(
       (h) => {
-        const latest = pending;
-        pending = null;
-        if (latest) h.offerMessages(latest.messages, latest.conversationId);
+        const queued = [...pending.entries()];
+        pending.clear();
+        pendingFlush = false;
+        for (const [id, batch] of queued) h.offerMessages(batch, id);
       },
       (error: unknown) => {
-        pending = null;
+        pending.clear();
+        pendingFlush = false;
         console.error("[views] the views host didn't load", error);
       },
     );

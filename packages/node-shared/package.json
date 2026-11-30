@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Node code both Electron main and the runtime run: Stella's home paths, preferences, credential stores, chat storage, logging and process helpers. It never imports @stella/runtime or @stella/agent.",
+  "description": "Node code Electron main, the Desktop Rune host and the runtime share: Stella's home paths, preferences, credential stores, chat storage, logging, process helpers, app checkout git/draft plumbing and renderer origin/env. It never imports @stella/runtime or @stella/agent.",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --pretty false --noEmit"
   },

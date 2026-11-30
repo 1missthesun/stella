@@ -16,12 +16,12 @@ import { useChatMessages } from "@/context/use-chat-messages";
 import { Composer } from "@/app/chat/Composer";
 import { buildInlineWorkingIndicatorProps } from "@/features/chat/working-indicator-state";
 import { useReadAloud } from "@/features/voice/services/read-aloud/use-read-aloud";
-import type { ChatColumnProps } from "@/features/chat/chat-column-types";
+import { canSubmitDraft, type ChatColumnProps, type ComposerSubmittable } from "@/features/chat/chat-column-types";
 import { useOverdueStop } from "@/features/chat/hooks/use-overdue-stop";
 import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply-peek";
 import { useDeferredChatMessages } from "@/features/chat/hooks/use-deferred-chat-messages";
+import { useChatScrollFlag, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
 import { useComposerMessage, type ComposerMessageStore } from "@/features/chat/hooks/use-composer-message-state";
-import { CATCH_UP_ENABLED } from "@stella/contracts/catch-up";
 import { useT } from "@/shared/i18n";
 import { SessionPausedBanner } from "@/global/local-mode/SessionPausedBanner";
 import { WaitingMessages } from "@/global/local-mode/WaitingMessages";
@@ -72,13 +72,13 @@ const SCROLLBAR_W = 10;
 const IMMERSIVE_FADE = { dur: 0.22, bounce: 0 };
 
 /** `inputHidden` is the Rune composer's own (desktop-ui's, which the types follow, has none). */
-type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message"> & { messageStore: ComposerMessageStore; inputHidden?: boolean };
+type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message" | "canSubmit"> & { messageStore: ComposerMessageStore; submittable: ComposerSubmittable; inputHidden?: boolean };
 
-const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, ...props }: StoreBackedComposerProps) {
+const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, submittable, ...props }: StoreBackedComposerProps) {
   const message = useComposerMessage(messageStore);
   return (
     <AdaptiveGlass>
-      <Composer {...props} message={message} />
+      <Composer {...props} message={message} canSubmit={canSubmitDraft(submittable, message)} />
     </AdaptiveGlass>
   );
 });
@@ -120,6 +120,16 @@ function useComposerAreaReport() {
     };
     return { chatAbove: on("above"), chatComposer: on("composer") };
   }, [report]);
+}
+
+/** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
+function ScrollToBottomSlot({ flags, hidden, bottom, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; bottom: number; onPress: () => void }) {
+  const show = useChatScrollFlag(flags, "showScrollButton");
+  return (
+    <AdaptiveGlass>
+      <ScrollToBottomButton shown={show && !hidden} bottom={bottom} onPress={onPress} />
+    </AdaptiveGlass>
+  );
 }
 
 /**
@@ -283,7 +293,8 @@ function PhoneScrollIndicator({ bind, bottomInset }: { bind: (handle: ChatScroll
 export const ChatColumn = memo(function ChatColumn({ conversation, composer, scroll, composerEntering, conversationId }: ChatColumnProps) {
   useStaticHomeLook(useTokens());
   const focus = useConversationFocus(conversationId);
-  const { noteManualScroll, showScrollButton, scrollToBottom, list, isFollowingLatest, isNearBottom, isUserScrolling } = scroll;
+  // The scroll flags (`scroll.flags`) are read only where they draw something, so scrolling doesn't render this column.
+  const { noteManualScroll, scrollToBottom, list, flags } = scroll;
   const bindThumb = scroll.thumbRef as unknown as (handle: ChatScrollThumbHandle | null) => void;
 
   const dragStartRef = useRef<number | null>(null);
@@ -306,6 +317,17 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     [list.ref, noteManualScroll],
   );
 
+  // Back at the latest message, the chat lets go of what it read back past its usual window (the
+  // store keeps what an open focus view still holds). Read imperatively, so scrolling doesn't render
+  // this column.
+  const releaseOlder = conversation.history.releaseOlder;
+  useEffect(() => {
+    if (!releaseOlder) return;
+    return flags.subscribe(() => {
+      if (flags.get().isAtBottom) releaseOlder();
+    });
+  }, [flags, releaseOlder]);
+
   const liveMessages = useChatMessages();
   // The conversation names its views (their storage syncs as `<conversationId>/<slug>`), and where a
   // view's file isn't on this device (the web, a view made in the cloud or elsewhere) it carries its source.
@@ -315,8 +337,9 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   // A wheel's scroll keeps the rows it has until it rests. A phone's doesn't wait: its list holds
   // what it shows where it is under a finger and through a fling (earlier messages land above it),
   // as packages/mobile's does.
-  const messages = useDeferredChatMessages(liveMessages, isUserScrolling && !onPhone(), conversationId);
-  const assistantReplyPeek = useAssistantReplyPeek({ messages, isFollowingLatest, isNearBottom });
+  const deferredMessages = useDeferredChatMessages(liveMessages, flags, conversationId);
+  const messages = onPhone() ? liveMessages : deferredMessages;
+  const assistantReplyPeek = useAssistantReplyPeek({ messages, flags });
 
   useReadAloud(messages);
 
@@ -411,14 +434,13 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
         selectedText={composer.selectedText}
         setSelectedText={composer.setSelectedText}
         isStreaming={conversation.streaming.isStreaming}
-        canSubmit={composer.canSubmit}
+        submittable={composer.submittable}
         focusRequestId={composer.focusRequestId}
         conversationId={conversationId}
         onSend={composer.onSend}
         onStop={composer.onStop}
         isDragOver={isDragOver}
         replyPeek={replyPeek}
-        catchUp={CATCH_UP_ENABLED}
       />
     );
   };
@@ -462,17 +484,16 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                     hasOlderMessages={conversation.history.hasOlderMessages}
                     isLoadingOlder={conversation.history.isLoadingOlder}
                     isLoadingHistory={conversation.history.isInitialLoading}
+                    historyNotice={conversation.history.notice}
                     list={list}
                     className="session-content"
                     contentContainerStyle={contentStyle}
                     estimatedItemSize={140}
                     extraTail={chatTail}
-                    takesMessageJumps
-                    onLoadOlder={conversation.history.loadOlder}
                   />
                 </UnderGlassContext.Provider>
               </MessageReplyContext.Provider>
-              <AdaptiveGlass><ScrollToBottomButton shown={showScrollButton && !assistantReplyPeek.visible} bottom={composerStackH} onPress={() => scrollToBottom("smooth")} /></AdaptiveGlass>
+              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} bottom={composerStackH} onPress={() => scrollToBottom("smooth")} />
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>

@@ -17,6 +17,7 @@ import { retireLegacyAppTurn } from "./session-core.js";
 import { validBuilderFallbackMessages } from "./public-helpers.js";
 import {
   AgentTurnAuthorityLostError,
+  OwnerFenceUnavailableError,
   OwnerPurgeFenceError,
 } from "./shared/errors.js";
 import {
@@ -24,6 +25,7 @@ import {
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
   BUILDER_FALLBACK_MAX_RETRIES,
+  OWNER_FENCE_LEASE_RETRY_MS,
   agentExecutionMarkerKey,
   agentRecoveryIdentity,
   builderFallbackRetryKey,
@@ -176,6 +178,18 @@ export const runAlarmWithLease = async (
     await host.runAlarm(turn);
     retireOriginalLease = !(await host.ctx.storage.get<TurnRequest>("turn"));
   } catch (error) {
+    if (error instanceof OwnerFenceUnavailableError) {
+      // Unknown is not purged: keep the turn, its undelivered result and its sandbox, and ask again.
+      log("error", "owner_fence_unavailable_alarm_deferred", {
+        turnId: turn.turnId,
+        threadId: turn.threadId,
+        message: errorMessage(error.cause ?? error),
+      });
+      if (await host.ownsExactTurn(turn)) {
+        await host.setExactTurnAlarm(turn, Date.now() + OWNER_FENCE_LEASE_RETRY_MS);
+      }
+      return;
+    }
     if (error instanceof OwnerPurgeFenceError) {
       if (!(await host.ownsExactTurn(turn))) return;
       const target = await host.currentSandboxTarget();

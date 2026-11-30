@@ -1,5 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow, SettingsTabContent, SettingsSelect } from "./parts";
-import { Select, Switch, T } from "../kit/compat";
+import { Switch, T } from "../kit/compat";
 import { useSettings } from "./settings.styles";
 import { SettingsTabHeader } from "./AiryControls";
 import { SettingsCardTitle } from "./settings-card-targets";

@@ -1,0 +1,20 @@
+{
+  "name": "@stella/owner-store",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The owner store's portable core: argument parsers, errors, rate limits and the domains that run both in the account's cloud store and in a computer's own store when no one is signed in.",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@stella/contracts": "workspace:*",
+    "@stella/views": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4"
+  }
+}

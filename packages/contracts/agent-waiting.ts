@@ -1,35 +1,4 @@
-export const END_TURN_WAITING_TOOL = "end_turn_waiting";
-
 export const WAITING_FOR_MAX_CHARS = 200;
-
-export const END_TURN_WAITING_DESCRIPTION =
-  "End this turn waiting instead of reporting: you keep your task, no report goes to whoever started you, and nobody is woken. Use it whenever your assignment is not done and is waiting on something still going (an agent you started, a background command or monitor that tells you when it ends, another task, a go-ahead, an upload, a set time); a message, a helper's report, a finished command or a scheduled fire resumes you as usual. Something live must be able to wake you: with nothing (no background command or monitor of yours running, no helper at work, no schedule aimed at you, no open question to whoever started you) the wait is refused, so set one up first (a scheduled check aimed at you survives restarts). If what you wait on is stopped or removed while you wait, you are woken and told. Call it as your last step, then end the turn with one short line. When the work is done or failed, or you need your starter, end your turn with your report instead.";
-
-export const END_TURN_WAITING_PARAMETERS = {
-  type: "object",
-  properties: {
-    waiting_for: {
-      type: "string",
-      description: "What you are waiting for, in a few words. It shows as your status.",
-    },
-  },
-  required: ["waiting_for"],
-  additionalProperties: false,
-} as const;
-
-export const parseWaitingFor = (args: Record<string, unknown>): string | undefined => {
-  const value = typeof args.waiting_for === "string" ? args.waiting_for.replace(/\s+/g, " ").trim() : "";
-  return value ? value.slice(0, WAITING_FOR_MAX_CHARS) : undefined;
-};
-
-export const END_TURN_WAITING_MISSING = "Say what you are waiting for in waiting_for.";
-
-export const endTurnWaitingResult = (waitingFor: string, wakers?: readonly string[]): string =>
-  [
-    `You end this turn waiting for ${waitingFor}. No report goes out and nobody is woken; a message, a helper's report or a scheduled fire resumes you.`,
-    ...(wakers && wakers.length > 0 ? [`What can wake you now: ${wakers.join("; ")}.`] : []),
-    "End your turn now with one short line.",
-  ].join(" ");
 
 const SCHEDULE_GONE_MARK = "[wake: the schedule \"";
 
@@ -41,23 +10,6 @@ export const scheduleGoneText = (name: string, change: "removed" | "paused"): st
     "",
     "You were resumed for this. If you were waiting on it, check directly whether what it was for has happened; if you still need to wait, set up another way to be woken (a background command or monitor that ends when it happens, or a scheduled check aimed at you), or report.",
   ].join("\n");
-
-export const NOTHING_CAN_WAKE_MARK = "[Nothing can wake you]";
-
-const NOTHING_LIVE =
-  "no background command or monitor of yours is running, no helper of yours is at work, no schedule is aimed at you, no message is on its way to you, and you have no question open with whoever started you";
-
-const NOTHING_CAN_WAKE_STEPS =
-  "Check directly now whether it has already happened. If it has not and you still need to wait, first set up what will wake you: a background command or monitor that ends when it happens, or a scheduled check aimed at you (schedule_add in code, a task with your thread). Then end your turn waiting again. If only a person can move it on, ask them (ask_user), or end your turn with your report.";
-
-export const nothingCanWakeRefusal = (waitingFor: string): string =>
-  `You can't end this turn waiting for ${waitingFor}: nothing that could wake you is live (${NOTHING_LIVE}), so you would wait until someone noticed. ${NOTHING_CAN_WAKE_STEPS}`;
-
-export const nothingCanWakeText = (waitingFor: string): string =>
-  `${NOTHING_CAN_WAKE_MARK} You ended your turn waiting for ${waitingFor}, but by the time it ended nothing that could wake you was live (${NOTHING_LIVE}). You were resumed for this. ${NOTHING_CAN_WAKE_STEPS}`;
-
-export const nothingCanWakeNowText = (waitingFor: string): string =>
-  `${NOTHING_CAN_WAKE_MARK} You are waiting for ${waitingFor}, but nothing that could wake you is live (${NOTHING_LIVE}). You were resumed for this. ${NOTHING_CAN_WAKE_STEPS}`;
 
 export const UNLISTED_SCHEDULES_WAKER = "schedules aimed at you (they could not be listed just now)";
 export const UNLISTED_WORK_WAKER = "work of yours on this computer that could not be listed just now";
@@ -79,20 +31,6 @@ export const resultWakers = (resultJson: string | null | undefined): string[] | 
     return undefined;
   }
 };
-
-export const resultWaitingReply = (resultJson: string | null | undefined): string | undefined => {
-  if (!resultJson?.trim()) return undefined;
-  try {
-    const parsed = JSON.parse(resultJson) as { reply?: unknown; waitingFor?: unknown } | null;
-    return parsed && typeof parsed === "object" && typeof parsed.waitingFor === "string" && typeof parsed.reply === "string" && parsed.reply.trim()
-      ? parsed.reply.trim()
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-export const HANDED_ON_WAITING_FOR = "a message already on its way to it, or a helper still working";
 
 export const resultWaitingFor = (resultJson: string | null | undefined): string | undefined => {
   if (!resultJson?.trim()) return undefined;
@@ -122,5 +60,3 @@ export const starterMessageSender = (texts: readonly string[]): { label: string;
   return found;
 };
 
-export const unansweredWaitingReply = (text: string, waitingFor: string): string =>
-  [text.trim(), `(Still working: it ended this turn waiting for ${waitingFor}.)`].filter(Boolean).join("\n\n");

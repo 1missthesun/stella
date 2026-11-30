@@ -1,6 +1,5 @@
 import { Button, Dialog, T, tx } from "../../kit/compat";
 import { useScheduleDetailsDialog } from "./schedule-details-dialog.styles";
-import { usePill } from "../shared/pill.styles";
 import { useEffect, useMemo, useState } from "react";
 import type {
   LocalCronJobRecord,

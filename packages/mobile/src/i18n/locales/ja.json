@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "ビュー",
+      "removeView": "アプリから削除",
+      "tabApps": "アプリ",
+      "addToApps": "アプリに追加",
+      "moveFailed": "このビューを移動できませんでした。",
+      "viewsEmptyBody": "Stella が作ったレポートや比較などのビューはここに保存されます。",
+      "emptyBodyWithViews": "Stella にアプリを作ってもらうか、ビューをアプリに追加しましょう。"
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -16,20 +25,6 @@
         "reasoningEffortLabel": "推論の強度",
         "triggerLabel": "モデル: {model}",
         "updateFailedTitle": "モデル設定を更新できませんでした"
-      },
-      "catchUp": {
-        "pill": "まとめ",
-        "pillLabel": "新着 {count} 件をまとめる",
-        "title": "まとめ",
-        "done": "完了",
-        "ongoing": "進行中",
-        "waiting": "あなたの返答待ち",
-        "loading": "まとめています…",
-        "failed": "まとめを作成できませんでした。",
-        "retry": "再試行",
-        "empty": "特に新しいことはありません。",
-        "close": "閉じる",
-        "notLoaded": "そのメッセージはもうチャットにありません。"
       }
     }
   },
@@ -179,8 +174,6 @@
     "continue": "続ける",
     "gotIt": "了解",
     "loading": "読み込み中…",
-    "next": "次へ",
-    "previous": "前へ",
     "tryAgain": "もう一度試す"
   },
   "errors": {
@@ -640,13 +633,18 @@
       }
     },
     "p2p": {
-      "entry": "パソコンのStellaを使う",
-      "intro": "パソコンのStellaで「設定 › アカウント › デバイスを接続」を開き、表示されたコードをスキャンするか、ここに入力してください。",
-      "scan": "コードをスキャン",
-      "orType": "またはコードを入力",
-      "cameraDenied": "Stellaはカメラを使用できません。設定で許可するか、コードを入力してください。",
-      "noCamera": "カメラがありません。コードを入力してください。",
-      "leave": "終了"
+      "title": "自分のコンピュータの Stella を使う",
+      "intro": "コンピュータで「設定 › アカウント › デバイスを接続」を開き、表示されたコードをスキャンしてください。アカウントなしでコンピュータに直接接続します。",
+      "cameraDenied": "Stella がカメラを使えません。「設定」で許可するか、代わりにコードを貼り付けてください。",
+      "invalidCode": "これは Stella のペアリングコードではありません。",
+      "confirmTitle": "{name} とペアリングしますか？",
+      "confirmTitleUnknown": "このコンピュータとペアリングしますか？",
+      "confirmIntro": "自分のコンピュータとだけペアリングしてください。このスマートフォンからそのStellaを使えるようになります。",
+      "confirmId": "コンピュータ ID {id}",
+      "confirmPair": "ペアリング",
+      "checking": "コンピュータを確認しています…",
+      "computers": "自分のコンピュータ",
+      "cloudChats": "{name} のチャットは Stella アカウントに保存されています。表示するには、ここでそのアカウントにサインインしてください。"
     },
     "search": {
       "cancelLabel": "検索をキャンセル",
@@ -947,7 +945,9 @@
         "reasonCloudLogin": "クラウドのログイン",
         "reasonOtherLogin": "Stella で追加",
         "reasonOwnLogin": "このコンピュータの Claude Code ログイン",
-        "reasonSelected": "Stella で選択"
+        "reasonSelected": "Stella で選択",
+        "noteKeychain": "{place}: サインインは保存されたままですが、Mac のキーチェーンで見つかりません。",
+        "rowKeychain": "キーチェーンに見つかりません"
       },
       "claudeLogin": {
         "whereCloud": "クラウドの Claude Code にサインインしています。",
@@ -1314,6 +1314,33 @@
       "a11y": {
         "back": "メールに戻る"
       }
+    }
+  },
+  "devices": {
+    "more": "{name} のその他",
+    "forget": "削除",
+    "forgetTitle": "{name} を削除しますか？",
+    "forgetBody": "このデバイスはそのコンピュータに接続しなくなります。チャットはそのコンピュータに残ります。",
+    "computerChat": "{name} の Stella",
+    "enter": {
+      "label": "コード",
+      "connect": "接続",
+      "connecting": "接続中…"
+    },
+    "status": {
+      "online": "オンライン",
+      "onlineRelay": "リレー経由でオンライン",
+      "offline": "スリープ中またはオフライン",
+      "connecting": "接続中…",
+      "unpaired": "ペアリング解除済み"
+    },
+    "chat": {
+      "offline": "{name} はスリープ中かオフラインです。自動的に再接続します。",
+      "held": "{name} はスリープ中かオフラインです。復帰したらメッセージを送信します。",
+      "connecting": "{name} に接続中…",
+      "unpaired": "{name} がこのデバイスのペアリングを解除しました。",
+      "memoryTitle": "{name} のメモリー",
+      "memoryEmpty": "まだ何も保存されていません。"
     }
   }
 }

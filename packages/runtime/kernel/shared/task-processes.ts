@@ -491,6 +491,19 @@ export const endTaskProcesses = async (args: { owner: string; stellaDataDir?: st
   }
 };
 
+/**
+ * Whether `pid` still has a live child process (a command an engine CLI runs in the background, a monitor, a server it
+ * started). Null when the process list can't be read.
+ */
+export const hasChildProcesses = async (pid: number): Promise<boolean | null> => {
+  try {
+    const rows = process.platform === "win32" ? await listWindows() : await listPosix();
+    return rows === null ? null : rows.some((row) => row.ppid === pid && row.pid !== pid);
+  } catch {
+    return null;
+  }
+};
+
 export const pruneTaskProcessLedgers = async (stellaDataDir: string): Promise<void> => {
   const root = path.join(path.resolve(stellaDataDir), LEDGER_DIRECTORY);
   let owners: string[];

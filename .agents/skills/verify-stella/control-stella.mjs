@@ -7,7 +7,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -35,6 +34,7 @@ import { ADMIN_SECRET_HELP, adminApiSecret, readDevVar } from "./cli/dev-vars.mj
 import {
   borrowClaudeLogin,
   ensureDisplay,
+  installedAppSharingGit,
   killGroup,
   prepareTestExtension,
   removeBorrowedClaudeLogin,
@@ -1045,42 +1045,18 @@ const startElectron = async (run, { minted, modelGateway, fakeMic, browserBridge
 // The installed Stella's checkout (and any worktree of it) is never a test
 // copy: worktrees share refs, so a test copy's sync rewrote an install's
 // update refs with dev-backend history and broke its Update (2026-11-13).
-const installedAppDirs = () =>
-  [
-    process.env.STELLA_APP_DIR,
-    path.join(os.homedir(), ".local/share/stella/app"),
-    path.join(os.homedir(), "Library/Application Support/Stella/app"),
-    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Stella", "app") : null,
-  ].filter((dir) => dir && existsSync(dir));
-
-const gitCommonDir = (dir) => {
-  const result = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    cwd: dir,
-    encoding: "utf8",
-  });
-  if (result.status !== 0) return null;
-  try {
-    return realpathSync(result.stdout.trim());
-  } catch {
-    return null;
-  }
-};
-
 const refuseInstalledAppCheckout = () => {
-  const ours = gitCommonDir(repoRoot);
-  if (!ours) return;
-  for (const dir of installedAppDirs()) {
-    if (gitCommonDir(dir) !== ours) continue;
-    fail(
-      `This checkout shares its git data with the installed Stella at ${dir} (it is that checkout or a worktree of it). A test copy here would rewrite the installed app's update refs.`,
-      1,
-      {
-        errorCode: "INSTALLED_APP_CHECKOUT",
-        recovery: "Run from the stella-v2 clone (or a worktree of it), or a separate `git clone`.",
-        retryable: false,
-      },
-    );
-  }
+  const dir = installedAppSharingGit(repoRoot);
+  if (!dir) return;
+  fail(
+    `This checkout shares its git data with the installed Stella at ${dir} (it is that checkout or a worktree of it). A test copy here would rewrite the installed app's update refs.`,
+    1,
+    {
+      errorCode: "INSTALLED_APP_CHECKOUT",
+      recovery: "Run from the stella-v2 clone (or a worktree of it), or a separate `git clone`.",
+      retryable: false,
+    },
+  );
 };
 
 const cmdLaunch = async (options) => {

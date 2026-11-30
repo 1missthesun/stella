@@ -5,6 +5,7 @@ import { serverNow } from "@stella/contracts/server-clock";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT } from "@/shared/i18n";
+import { qrSvgDataUrl } from "@stella/contracts/qr-code";
 
 type Pairing = { pairingId: string; link: string; expiresAt: number; qr: string };
 
@@ -40,12 +41,12 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
       setState({ kind: "failed", error: result.error });
       return;
     }
-    const { default: QRCode } = await import("qrcode");
-    const qr = await QRCode.toDataURL(result.link, {
+    const qr = qrSvgDataUrl(result.link, {
       width: 400,
       margin: 1,
-      errorCorrectionLevel: "M",
-      color: { dark: "#000000", light: "#ffffff" },
+      errorCorrection: "M",
+      dark: "#000000",
+      light: "#ffffff",
     });
     pendingId.current = result.pairingId;
     setState({ kind: "ready", pairing: { ...result, qr } });

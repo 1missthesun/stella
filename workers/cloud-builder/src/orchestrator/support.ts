@@ -1,5 +1,4 @@
 import type { SafeguardBlockInfo } from "@stella/contracts/safeguard-block";
-import { Buffer } from "node:buffer";
 import { reportStatusOf, type AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import type { DevicesResponse } from "@stella/contracts/turn-plane/placement";
 import { resolveManagedModelDescriptor } from "@stella/model-catalog/gateway-resolution";
@@ -205,9 +204,6 @@ export const log = (
     }),
   );
 };
-
-export const base64FromBytes = (bytes: Uint8Array): string =>
-  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 
 export const truncateMessage = (
   message: AgentMessage,

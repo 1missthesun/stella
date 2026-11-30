@@ -55,11 +55,6 @@ export type PairingLink = {
   secret: string;
 };
 
-export type PairingStartRequest = {
-  review?: boolean;
-  days?: number;
-};
-
 export const REVIEW_PAIRING_DEFAULT_DAYS = 30;
 export const REVIEW_PAIRING_MAX_DAYS = 90;
 

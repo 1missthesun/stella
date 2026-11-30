@@ -6,11 +6,6 @@ import * as Effect from "effect/Effect";
 
 import { ensurePrivateDir } from "@stella/node-shared/shared/private-fs.js";
 import {
-  migrateLegacyHomeLayout,
-  migrateLegacySystemSkillRoot,
-} from "./legacy-migration.js";
-import {
-  listIncludedBundledSkillIds,
   reconcileBundledSkillsEffect,
   summarizeSkillsSync,
 } from "./skills-sync.js";
@@ -87,15 +82,7 @@ export const ensureStellaDataDirSeededEffect = (
       );
     }
 
-    yield* tryIO(() => migrateLegacyHomeLayout(stellaDataDir));
-
     const bundledSkillsDir = path.join(seedPath, "skills");
-    const bundledSkillIds = yield* tryIO(() =>
-      listIncludedBundledSkillIds(bundledSkillsDir),
-    );
-    yield* tryIO(() =>
-      migrateLegacySystemSkillRoot(stellaDataDir, bundledSkillIds),
-    );
     const removedConnectorSkills = yield* tryIO(() =>
       removeGeneratedConnectorSkills(stellaDataDir),
     );

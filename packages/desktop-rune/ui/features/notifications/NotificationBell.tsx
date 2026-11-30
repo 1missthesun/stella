@@ -18,9 +18,9 @@ import {
 import { useWindowFocus } from "@/shared/hooks/use-window-focus";
 import { Icons, type IconData } from "../../kit";
 import { BODY_TEXT } from "../../kit/compat";
+import { useViewport } from "../../kit/viewport";
 import { derive, fontSize, layer, mix, mixOklch, radius, useTokens } from "../../theme";
 import { GroupIcon, Panel, TopbarButton } from "../../shell/topbar/chrome";
-import { SHELL_TOPBAR_HEIGHT } from "../../shell/metrics";
 
 const KIND_ICON: Record<NotificationKind, IconData> = {
   "device-change": Icons.stella.Download,
@@ -34,6 +34,9 @@ const KIND_ICON: Record<NotificationKind, IconData> = {
 
 const TOAST_MS = 6000;
 const TOAST_LEAVE_MS = 200;
+/** The toast hangs 4px under the top bar (the bell's bottom sits 6px above the bar's) and juts 6px past the bell's right edge. */
+const TOAST_GAP = 10;
+const TOAST_OUTSET = 6;
 const CLEAR_CONFIRM_MS = 4000;
 const PANEL_INSET = 32;
 const PANEL_GUTTER = 16;
@@ -254,10 +257,11 @@ const NotificationRow = ({ item, variant, now, onClose }: { item: AppNotificatio
   );
 };
 
-function NotificationToast({ bellRight }: { bellRight: number | null }) {
+function NotificationToast() {
   const item = useNotificationToast();
   const tk = useTokens();
   const now = useMinuteNow();
+  const toastW = useViewport((w) => Math.min(340, w - 16), item !== null);
   const windowFocused = useWindowFocus();
   const [held, setHeld] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -295,16 +299,15 @@ function NotificationToast({ bellRight }: { bellRight: number | null }) {
   }, [id]);
 
   if (!item) return null;
-  const right = Math.max(8, Math.round(window.innerWidth - (bellRight ?? window.innerWidth - 12) - 6));
   return (
     <col
       id="notification-toast"
       key={item.id}
       role="status"
-      fixed
-      absolute={{ top: SHELL_TOPBAR_HEIGHT + 4, right }}
+      anchor={{ to: "notification-bell", side: "bottom", align: "end", gap: TOAST_GAP }}
+      x={TOAST_OUTSET}
       raise={layer.toast}
-      w={Math.min(340, window.innerWidth - 16)}
+      w={toastW}
       radius={radius.lg}
       border={tk.c.borderBase}
       fill={tk.c.overlayTop}
@@ -360,7 +363,8 @@ export const NotificationBell = memo(function NotificationBell() {
   const unseen = useUnseenNotificationCount();
   const open = useNotificationPanelOpen();
   const now = useMinuteNow();
-  const [bellRight, setBellRight] = useState<number | null>(null);
+  const panelW = useViewport((w) => Math.min(392, w - 16), open);
+  const panelMaxH = useViewport((_, h) => Math.min(480, h - 64), open);
   const unreadItems = items.filter((item) => item.unread);
   const unreadCount = unreadItems.length;
   const ordered = unreadCount > 0 ? [...unreadItems, ...items.filter((item) => !item.unread)] : items;
@@ -368,17 +372,15 @@ export const NotificationBell = memo(function NotificationBell() {
 
   return (
     <>
-      <box onLayout={(r) => setBellRight(r.x + r.w)}>
-        <TopbarButton id="notification-bell" label={label} active={open} onPress={() => setNotificationPanelOpen(!open)}>
-          {(color) => (
-            <>
-              <GroupIcon icon={Icons.stella.Bell} size={19} strokeWidth={1.4} color={color} hoverColor={tk.c.textStrong} />
-              {unseen > 0 ? <box absolute={{ top: 4, right: 4 }} w={7} h={7} radius={3.5} fill={tk.c.ring} shadows={[{ spread: 1.5, color: tk.c.background }]} inert /> : null}
-            </>
-          )}
-        </TopbarButton>
-      </box>
-      <Panel id="notification-panel" anchor="notification-bell" focusSelf open={open} onClose={() => setNotificationPanelOpen(false)} w={Math.min(392, window.innerWidth - 16)} maxH={Math.min(480, window.innerHeight - 64)} label={t("shell.notifications.title")}>
+      <TopbarButton id="notification-bell" label={label} active={open} onPress={() => setNotificationPanelOpen(!open)}>
+        {(color) => (
+          <>
+            <GroupIcon icon={Icons.stella.Bell} size={19} strokeWidth={1.4} color={color} hoverColor={tk.c.textStrong} />
+            {unseen > 0 ? <box absolute={{ top: 4, right: 4 }} w={7} h={7} radius={3.5} fill={tk.c.ring} shadows={[{ spread: 1.5, color: tk.c.background }]} inert /> : null}
+          </>
+        )}
+      </TopbarButton>
+      <Panel id="notification-panel" anchor="notification-bell" focusSelf open={open} onClose={() => setNotificationPanelOpen(false)} w={panelW} maxH={panelMaxH} label={t("shell.notifications.title")}>
         <row w="full" pt={12} px={PANEL_INSET} pb={6} gap={12} align="center" justify="between">
           <text {...HEAD} color={tk.c.textStrong}>{t("shell.notifications.title")}</text>
           {items.length > 1 ? <ClearAllButton /> : null}
@@ -402,7 +404,7 @@ export const NotificationBell = memo(function NotificationBell() {
           </col>
         )}
       </Panel>
-      <NotificationToast bellRight={bellRight} />
+      <NotificationToast />
     </>
   );
 });

@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 
@@ -5,6 +6,8 @@ struct Options {
     var selfTest = false
     var startNow = false
     var showWindow = false
+    /// The window with its Start, rollback and reinstall controls instead of starting Stella.
+    var recovery = false
     var holdWindow: URL?
     var source: String?
     var sourceRef: String?
@@ -34,6 +37,7 @@ struct Options {
 
 enum RecoveryChoice: String {
     case returnToKnownGood = "return"
+    case repair
     case reinstall
     case retry
     case quit
@@ -42,6 +46,11 @@ enum RecoveryChoice: String {
 final class Launcher {
     static let relaunchExitCode: Int32 = 75
     static let knownGoodRef = "refs/stella/known-good"
+    /// What going back to the last working version left (the version that broke).
+    static let returnedFromRef = "refs/stella/returned-from"
+    /// The newest "Return to the last working version" commit already brought back.
+    static let healedReturnRef = "refs/stella/healed-return"
+    static let returnSubject = "Return to the last working version"
 
     private let options: Options
     private var paths: LauncherPaths
@@ -50,12 +59,43 @@ final class Launcher {
     private let hold = HoldWindow()
     private let updater: LauncherUpdater
     private var lastHold: [String: Any]?
-    private var state: LauncherState
-    private var git: GitTool?
-    private var signer: TreeSigner?
-    private var runtimes: Runtimes?
+    /// The coming start is the one a launcher handing over to this one asked for (--start).
+    private var handedOverStart = false
+    /// The update hold Stella left for its relaunch, for a launcher that takes over.
+    private var restartHold: [String: Any]?
+    private let state: StateStore
+    /// Hydration's thread sets git and the signer while the launcher's may read them.
+    private let toolsLock = NSLock()
+    private var _git: GitTool?
+    private var git: GitTool? {
+        get { toolsLock.lock(); defer { toolsLock.unlock() }; return _git }
+        set { toolsLock.lock(); _git = newValue; toolsLock.unlock() }
+    }
+    private var _signer: TreeSigner?
+    private var signer: TreeSigner? {
+        get { toolsLock.lock(); defer { toolsLock.unlock() }; return _signer }
+        set { toolsLock.lock(); _signer = newValue; toolsLock.unlock() }
+    }
+    private var _runtimes: Runtimes?
+    private var runtimes: Runtimes? {
+        get { toolsLock.lock(); defer { toolsLock.unlock() }; return _runtimes }
+        set { toolsLock.lock(); _runtimes = newValue; toolsLock.unlock() }
+    }
+    /// Bun before git is there (a first install's app bundle).
+    private var bun: (bin: URL, version: String)?
+    /// Stella runs from a first install's app bundle this session: git and the
+    /// packages come in behind it (hydrate).
+    private var bundleStage = false
+    private let hydrationLock = NSLock()
+    private var hydrating = false
+    private var hydrationFinished = false
+    private var hydrationStepName = "pending"
     private var engine: (bin: URL, version: String)?
     private var recoveryCount = 0
+    /// Repair runs once per launcher run.
+    private var repairUsed = false
+    /// Set when a repair saved a fix: a failure after it reads "still".
+    private var repaired = false
     private var identityRetry: String?
     private var crashTimes: [Date] = []
     private var outsideChanges: OutsideChanges?
@@ -67,7 +107,7 @@ final class Launcher {
         if options.backend == nil { paths.server = ServerConfig.load(paths.serverFile) }
         self.paths = paths
         ui = LauncherWindow(logs: paths.logs, captureDir: options.captureDir)
-        state = LauncherState.load(paths)
+        state = StateStore(LauncherState.load(paths))
         updater = LauncherUpdater(paths: paths, selfTest: options.selfTest)
     }
 
@@ -85,23 +125,41 @@ final class Launcher {
         ui.onShutdown = { [weak self] in self?.current?.events.post(.timer("shutdown")) }
         updater.start()
         let facts = installFacts()
-        ui.update(show: options.startNow && !options.showWindow ? .keep : .front) { [startNow = options.startNow] in
-            $0.phase = startNow ? .starting : .idle
+        // Opening Stella starts it: the window stays hidden unless there is something to show
+        // (a first install, an update or install step, a failure), or --recovery asks for it.
+        let autoStart = !options.recovery
+        let firstInstall = !FileManager.default.fileExists(atPath: paths.app.path)
+        let show: LauncherWindow.Show = !autoStart || (options.startNow && options.showWindow) || firstInstall || options.selfTest ? .front : .keep
+        ui.update(show: show) {
+            $0.phase = autoStart ? .starting : .idle
+            if firstInstall { $0.status = "Downloading Stella…" }
             $0.version = facts.version
             $0.hasKnownGood = facts.hasKnownGood
         }
-        if options.startNow { commands.post(.start) }
-        if options.selfTest {
-            ui.capture("home.png", after: 1) { [ui] in ui.perform("start", after: 0) }
-        }
+        if autoStart { commands.post(.start) }
+        if options.selfTest { ui.capture("home.png", after: 1) }
+        log("launcher: \(autoStart ? "starting Stella" : "recovery window: waiting for a choice")")
 
         var closeCode: Int32 = 0
+        var firstStart = autoStart && !options.startNow
         while let command = commands.next(until: nil) {
             switch command {
             case .close:
                 return closeCode
             case .start:
-                if !options.startNow || recoveryCount > 0 { updateBeforeStart() }
+                if firstStart || !options.startNow || recoveryCount > 0 {
+                    updateBeforeStart(quiet: firstStart)
+                } else {
+                    handedOverStart = true
+                }
+            case .repair:
+                ui.capture("repairing.png", after: 1.5)
+                if let failure = repair() {
+                    closeCode = 1
+                    recover(reason: failure.reason, output: failure.output, kind: .start, title: failure.title)
+                    firstStart = false
+                    continue
+                }
             case .returnToKnownGood:
                 do { try returnToKnownGood() } catch { log("recovery: return failed: \(error)") }
             case .acceptOutsideChanges:
@@ -109,9 +167,19 @@ final class Launcher {
             case .reinstall:
                 do { try reinstall() } catch { log("recovery: reinstall failed: \(error)") }
             }
-            guard let failure = launch() else {
+            guard var failure = launch() else {
                 log("launcher: Stella quit; exiting")
                 return 0
+            }
+            // A version that can't start can't update itself: a newer published version is
+            // tried before anything is asked.
+            while failure.kind == .start, pullForwardAfterFailure() {
+                crashTimes = []
+                guard let next = launch() else {
+                    log("launcher: Stella quit; exiting")
+                    return 0
+                }
+                failure = next
             }
             if failure.kind == .outsideChanges, let changes = outsideChanges {
                 closeCode = options.selfTest ? 1 : 0
@@ -119,12 +187,54 @@ final class Launcher {
                 continue
             }
             closeCode = 1
-            recover(reason: failure.reason, output: failure.output, kind: failure.kind)
+            recover(reason: failure.reason, output: failure.output, kind: failure.kind,
+                    title: repaired && failure.kind == .start ? "Stella still couldn’t start" : "")
+            firstStart = false
         }
         return 1
     }
 
-    private func updateBeforeStart() {
+    /// Opening Stella while it runs brings Stella forward instead of this window. Activating it
+    /// isn't enough when its window was closed (Stella keeps running in the menu bar), so it is
+    /// also asked to open its window, as Linux and Windows do; a Stella that doesn't answer
+    /// within 1.5s gets this window instead.
+    func reopened() {
+        let process = current
+        ui.reopen {
+            // Holding Option opens the launcher's own window (Shut down, recovery) instead.
+            guard !NSEvent.modifierFlags.contains(.option),
+                  let process, let app = NSRunningApplication(processIdentifier: process.pid) else { return false }
+            log("launcher: reopened while Stella runs; bringing Stella forward")
+            process.events.post(.timer("focus"))
+            return app.activate(options: [.activateAllWindows])
+        }
+    }
+
+    /// quiet: the start that opening Stella makes by itself. A launcher update already
+    /// downloaded takes over; a check still running is left for the next start rather than
+    /// shown or waited on.
+    private func updateBeforeStart(quiet: Bool = false) {
+        if quiet {
+            switch updater.waitForFirstCheck(timeout: 1.5, progress: { _, _, _ in }) {
+            case let .staged(version):
+                ui.update(show: .reveal) {
+                    $0.phase = .starting
+                    $0.status = "Starting the updated Stella…"
+                    $0.progress = 0.95
+                    $0.progressTo = 1
+                }
+                if updater.handOver(to: version, hold: nil, showWindow: true) {
+                    log("launcher: exit 0 (handed over to \(version) at start)")
+                    exit(0)
+                }
+                log("launcher: handing over to \(version) failed; starting the current version")
+            case .timedOut:
+                log("launcher: the update check is still running; starting the current version")
+            case .off, .current, .failed:
+                break
+            }
+            return
+        }
         let progress: (String, Double, Double) -> Void = { [ui] status, from, to in
             ui.update(show: .reveal) {
                 $0.phase = .starting
@@ -176,7 +286,57 @@ final class Launcher {
         let changes: OutsideChanges
     }
 
+    /// Before each start of Stella other than Start in the window (updateBeforeStart): an
+    /// update's relaunch, a crash restart, or the --start a launcher handing over to this one
+    /// asked for. A launcher staged since this one started takes over, so a launcher that runs
+    /// for weeks still moves on; a check still running right after a handover gets 1.5 s to
+    /// finish; a version of Stella that needs a newer launcher than this one gets it first when
+    /// one is published.
+    private func updateBeforeRestart(handedOver: Bool, hold: [String: Any]?) {
+        if handedOver {
+            if case .timedOut = updater.waitForFirstCheck(timeout: 1.5, progress: { _, _, _ in }) {
+                log("launcher: the update check is still running; starting the current version")
+            }
+        }
+        let minimum = launcherMinimum()
+        if minimum > LauncherUpdater.ownVersion, (updater.stagedOnDisk ?? 0) < minimum {
+            if updater.updatesOn {
+                log("update: this version of Stella needs launcher \(minimum) or newer (this is \(LauncherUpdater.ownVersion)); checking now")
+                _ = updater.checkNow(timeout: 120) { [ui] status, from, to in
+                    ui.update(show: .reveal) {
+                        $0.phase = .starting
+                        $0.status = status
+                        $0.progress = from
+                        $0.progressTo = to
+                    }
+                }
+            }
+            if (updater.stagedOnDisk ?? 0) < minimum {
+                log("update: no launcher \(minimum) or newer is available; starting Stella with \(LauncherUpdater.ownVersion)")
+            }
+        }
+        guard let version = updater.stagedOnDisk else { return }
+        if updater.handOver(to: version, hold: hold) {
+            log("launcher: exit 0 (handed over to \(version))")
+            exit(0)
+        }
+        log("launcher: handing over to \(version) failed; starting the current version")
+    }
+
+    /// launcher.json "minimumLauncher": the oldest launcher this version of Stella runs right
+    /// with (0 when it doesn't say).
+    private func launcherMinimum() -> Int {
+        let manifest = paths.app.appendingPathComponent("packages/desktop/launcher.json")
+        guard let data = try? Data(contentsOf: manifest),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let minimum = (json["minimumLauncher"] as? NSNumber)?.intValue, minimum > 0
+        else { return 0 }
+        return minimum
+    }
+
     private func launch() -> (reason: String, output: [String], kind: FailureKind)? {
+        // A relaunch or crash restart goes round again; a start after a recovery choice doesn't count.
+        var restart = handedOverStart
         while true {
             ui.update {
                 $0.phase = .starting
@@ -184,6 +344,12 @@ final class Launcher {
                 $0.progress = 0
                 $0.progressTo = 0.05
             }
+            if restart {
+                updateBeforeRestart(handedOver: handedOverStart, hold: restartHold)
+                handedOverStart = false
+                restartHold = nil
+            }
+            restart = true
             do {
                 let electronApp = try prepareForLaunch()
                 if let version = electronApp.pendingVersion { retryIdentityInBackground(version) }
@@ -195,12 +361,13 @@ final class Launcher {
                 switch supervise(electronApp: electronApp.app) {
                 case .quit:
                     return nil
+                case .quitBeforeReady:
+                    log("launcher: Stella quit before it finished starting.")
+                    guard pullForwardAfterFailure() else { return nil }
+                    crashTimes = []
                 case .relaunch:
                     log("launcher: relaunch requested")
-                    if let version = updater.stagedVersion, updater.handOver(to: version, hold: lastHold) {
-                        log("launcher: exit 0 (handed over to \(version))")
-                        exit(0)
-                    }
+                    restartHold = lastHold
                 case let .crashed(sinceReady, detail, output):
                     let now = Date()
                     if sinceReady < options.stableSeconds {
@@ -232,9 +399,9 @@ final class Launcher {
             ("Downloading git", "Getting things ready…", 0.02, 0.10),
             ("Downloading Stella", "Downloading Stella…", 0.10, 0.30),
             ("Downloading Bun", "Getting things ready…", 0.30, 0.40),
-            ("Installing Stella's dependencies", "Installing Stella…", 0.40, 0.75),
-            ("Preparing Stella", "Finishing setup…", 0.75, 0.85),
-            ("Setting up Stella.app", "Finishing setup…", 0.85, 0.94),
+            ("Installing Stella's dependencies", "Setting things up…", 0.40, 0.75),
+            ("Preparing Stella", "Finishing up…", 0.75, 0.85),
+            ("Setting up Stella.app", "Finishing up…", 0.85, 0.94),
         ]
         let step = steps.first { text.hasPrefix($0.prefix) }
         log("progress: \(text)")
@@ -256,7 +423,7 @@ final class Launcher {
         guard next != paths.server else { return }
         log("server: \(paths.server?.origin ?? "default") -> \(next?.origin ?? "default")")
         paths.server = next
-        state = LauncherState.load(paths)
+        state.replace(LauncherState.load(paths))
     }
 
     private func retryIdentityInBackground(_ version: String) {
@@ -279,20 +446,81 @@ final class Launcher {
     private func prepareForLaunch() throws -> ElectronIdentity.Resolved {
         let fm = FileManager.default
         followServerFile()
-        let firstInstall = !fm.fileExists(atPath: paths.app.appendingPathComponent(".git").path)
+        let gitDir = paths.app.appendingPathComponent(".git")
+        let firstInstall = !fm.fileExists(atPath: gitDir.path)
         if firstInstall {
             try fm.createDirectory(at: paths.runtimes, withIntermediateDirectories: true)
+            try fm.createDirectory(at: paths.logs, withIntermediateDirectories: true)
             Install.prefetchBun(paths: paths, baseEnv: baseEnvironment(), localBun: options.localBun)
         }
+
+        if firstInstall && !fm.fileExists(atPath: paths.app.path) && !electronForced {
+            // A first install: from the app bundle when there is one.
+            var manifest = Options.nonEmpty("STELLA_LAUNCHER_BUNDLE_MANIFEST")
+            if manifest == nil && options.source == nil {
+                do {
+                    manifest = try Install.bootstrapAccess(backend: backend).bundleManifest
+                } catch {
+                    log("install: bootstrap failed (\(error))")
+                }
+            }
+            if let manifest {
+                do {
+                    let bundle = try Install.installBundle(
+                        paths: paths, manifest: manifest, prefetchEngine: options.engineBin == nil, progress: status)
+                    var fresh = LauncherState()
+                    fresh.installedAt = ISO8601DateFormatter().string(from: Date())
+                    fresh.bundleCommit = bundle.commit
+                    fresh.bundleHistory = bundle.history?.ref
+                    fresh.bundleHistorySha256 = bundle.history?.sha256
+                    state.replace(fresh)
+                    state.update(paths) { _ in }
+                } catch {
+                    log("install: the app bundle failed (\(error)); cloning instead")
+                }
+            }
+        }
+
+        if !fm.fileExists(atPath: gitDir.path), let commit = state.current.bundleCommit, fm.fileExists(atPath: paths.app.path) {
+            for dir in [paths.root, paths.logs, paths.runtimes, paths.bundles] {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            if signer == nil { signer = try TreeSigner(paths: paths) }
+            if engineRequested {
+                // Rune opens from the bundle; hydration follows once it is up.
+                let bun = try Install.ensureBun(paths: paths, baseEnv: baseEnvironment(), localBun: options.localBun, progress: status)
+                self.bun = bun
+                let engine = try Install.ensureEngine(paths: paths, localBin: options.engineBin, progress: status)
+                self.engine = engine
+                bundleStage = true
+                if !hydrationStarted {
+                    hydrationStepName = "pending"
+                    writeHydration("pending")
+                }
+                log("install: starting stella-engine \(engine.version) from the app bundle \(commit.prefix(12)); hydrating once Stella is up")
+                return ElectronIdentity.Resolved(app: paths.app, pendingVersion: nil)
+            }
+            // Electron needs the packages: hydrate before the window.
+            log("install: Electron starts here; hydrating the app bundle first")
+            status("Installing Stella's dependencies…")
+            self.bun = try Install.ensureBun(paths: paths, baseEnv: baseEnvironment(), localBun: options.localBun, progress: status)
+            try hydrate(rune: false)
+        }
+        bundleStage = false
+        // A relaunch while hydration still installs the packages waits for it, rather than
+        // installing them beside it.
+        while hydrationRunning { Thread.sleep(forTimeInterval: 0.25) }
+
         let (git, signer) = try tools()
         let env = baseEnvironment()
 
-        if firstInstall {
+        if !fm.fileExists(atPath: gitDir.path) {
             try Install.cloneSource(paths: paths, git: git, source: source, progress: status)
             try signer.signHead(git: git, app: paths.app, expected: nil)
-            state = LauncherState()
-            state.installedAt = ISO8601DateFormatter().string(from: Date())
-            state.save(paths)
+            var fresh = LauncherState()
+            fresh.installedAt = ISO8601DateFormatter().string(from: Date())
+            state.replace(fresh)
+            state.update(paths) { _ in }
             if !engineRequested { ElectronIdentity.prefetch(paths: paths, env: env) }
         }
 
@@ -301,15 +529,17 @@ final class Launcher {
             throw OutsideChangesFound(changes: changes)
         }
         log("verify: HEAD signed and clean")
+        do { try healReturnedVersion(git: git, signer: signer) } catch { log("heal: \(error)") }
         let rune = engineRequested
         if rune && options.engineBin == nil { Install.prefetchEngine(paths: paths) }
 
         let (bun, bunVersion) = try Install.ensureBun(
             paths: paths, baseEnv: env, localBun: options.localBun, progress: status)
+        self.bun = (bun, bunVersion)
         let runtimes = Runtimes(bunBin: bun, bunVersion: bunVersion, git: git)
         self.runtimes = runtimes
         let electron = try Prepare.run(paths: paths, runtimes: runtimes, env: baseEnvironment(),
-                                       rune: rune, state: &state, progress: status)
+                                       rune: rune, state: state, progress: status)
         engine = nil
         if rune {
             let engine = try Install.ensureEngine(paths: paths, localBin: options.engineBin, progress: status)
@@ -319,17 +549,248 @@ final class Launcher {
         return electron
     }
 
+    /// Electron chosen by hand (engineRequested's flag, environment or <root>/electron-engine):
+    /// a first install then clones, since the app bundle is for Rune.
+    private var electronForced: Bool {
+        if let engine = options.engine { return engine != "rune" }
+        if options.engineBin != nil { return false }
+        return FileManager.default.fileExists(atPath: paths.root.appendingPathComponent("electron-engine").path)
+    }
+
+    // MARK: - Hydration (stage 2 of a first install from an app bundle)
+    //
+    // Stage 1 (prepareForLaunch, before the window): download the app bundle while Bun
+    // downloads, unpack it, fetch the engine and start Stella. Stage 2 (hydrate, once Stella is
+    // ready): check the same commit out in place, sign it, install the packages and prepare the
+    // install, then mark hydration.json done; what in Stella needs git or the packages waits on
+    // that file meanwhile (packages/node-shared/integrations/app-hydration.ts). Without a bundle
+    // (none offered, Electron forced, any step failing) a first install clones and installs
+    // before the window, as before.
+
+    private var hydrationStarted: Bool {
+        hydrationLock.lock()
+        defer { hydrationLock.unlock() }
+        return hydrating
+    }
+
+    private var hydrationRunning: Bool {
+        hydrationLock.lock()
+        defer { hydrationLock.unlock() }
+        return hydrating && !hydrationFinished
+    }
+
+    private func writeHydration(_ status: String, error: String? = nil) {
+        var body: [String: Any] = ["status": status, "pid": Int(getpid()), "step": hydrationStepName]
+        if let error { body["error"] = error }
+        guard var data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return }
+        data.append(0x0A)
+        try? data.write(to: paths.hydrationFile, options: .atomic)
+    }
+
+    private func hydrationStep(_ step: String) {
+        hydrationStepName = step
+        writeHydration("running")
+        log("hydrate: \(step)")
+    }
+
+    private func startHydration() {
+        hydrationLock.lock()
+        guard !hydrating else {
+            hydrationLock.unlock()
+            return
+        }
+        hydrating = true
+        hydrationFinished = false
+        hydrationLock.unlock()
+        let thread = Thread { [self] in
+            let started = Date()
+            do {
+                try hydrate(rune: true)
+                hydrationStepName = "done"
+                writeHydration("done")
+                log("hydrate: done in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
+            } catch {
+                log("hydrate: failed at \(hydrationStepName): \(error)")
+                writeHydration("failed", error: "\(error)")
+            }
+            hydrationLock.lock()
+            hydrationFinished = true
+            hydrationLock.unlock()
+        }
+        // Default, not utility (Shell.run passes it on): utility keeps git and bun on the
+        // efficiency cores with throttled I/O, so any other load on the Mac stretched a 3 s
+        // hydration to 35 s (and the old fetch path's checkout from 0.3 to 10 s).
+        thread.qualityOfService = .default
+        thread.start()
+    }
+
+    /// Stage 2: the git checkout of the bundle's commit, its signature, the packages.
+    private func hydrate(rune: Bool) throws {
+        let fm = FileManager.default
+        guard let commit = state.current.bundleCommit else { throw LauncherError("No app bundle to hydrate.") }
+        let app = paths.app
+        let hydrateDir = app.appendingPathComponent(".git-hydrate")
+        let finalDir = app.appendingPathComponent(".git")
+        let branch = options.sourceRef ?? Pins.upstreamBranch
+        let main = Pins.upstreamBranch
+        let upstream = Pins.upstreamRemoteName
+        var placed = false
+        var succeeded = false
+        defer {
+            if !succeeded {
+                try? fm.removeItem(at: hydrateDir)
+                // An unsigned checkout would read as changed outside Stella.
+                if placed { try? fm.removeItem(at: finalDir) }
+            }
+        }
+
+        hydrationStep("git")
+        // The packages install while git checks the commit out: neither needs the other
+        // (prepare-install, which reads HEAD, runs once both are done).
+        let packagesBeside = DispatchGroup()
+        if let bun {
+            packagesBeside.enter()
+            // Taken here: tools() below sets the git it reads.
+            let env = baseEnvironment()
+            let thread = Thread { [self] in
+                defer { packagesBeside.leave() }
+                do {
+                    try Prepare.packages(paths: paths, bunBin: bun.bin, env: env, rune: rune, state: state,
+                                         hydration: paths.hydrationFile, progress: { _ in })
+                } catch {
+                    log("hydrate: packages beside git failed (\(error)); trying again after it")
+                }
+            }
+            thread.qualityOfService = .default
+            thread.start()
+        }
+        defer { packagesBeside.wait() }
+        let (git, signer) = try tools(quiet: bundleStage)
+        let remote: String
+        var auth: [String: String] = [:]
+        if let source = options.source {
+            remote = source
+        } else {
+            let access = try Install.bootstrapAccess(backend: backend)
+            remote = access.remote
+            auth = [
+                "GIT_CONFIG_COUNT": "2",
+                "GIT_CONFIG_KEY_0": "http.extraHeader",
+                "GIT_CONFIG_VALUE_0": "Authorization: Bearer \(access.token)",
+                "GIT_CONFIG_KEY_1": "protocol.version",
+                "GIT_CONFIG_VALUE_1": "1",
+            ]
+        }
+        let gd = ["--git-dir", hydrateDir.path]
+        let hgit = { (args: [String]) throws -> String in
+            try git.run(gd + ["--work-tree", app.path] + args, cwd: app)
+        }
+        try? fm.removeItem(at: hydrateDir)
+        _ = try hgit(["init", "-q"])
+        _ = try hgit(["symbolic-ref", "HEAD", "refs/heads/\(main)"])
+        _ = try hgit(["remote", "add", upstream, remote])
+        if hydrateHistory(git: git, gitDir: hydrateDir, commit: commit) {
+            // The upstream's branch as of the bundle; Stella fetches what came after.
+            _ = try hgit(["update-ref", "refs/remotes/\(upstream)/\(branch)", commit])
+        } else {
+            let fetchStarted = Date()
+            try git.run(gd + ["fetch", "-q", "--no-tags", upstream, "+refs/heads/\(branch):refs/remotes/\(upstream)/\(branch)"],
+                        cwd: app, extraEnv: auth)
+            log("hydrate: fetched \(branch) in \(String(format: "%.1f", Date().timeIntervalSince(fetchStarted)))s")
+        }
+        if try git.raw(gd + ["cat-file", "-e", "\(commit)^{commit}"], cwd: app).code != 0 {
+            // The branch moved past the bundle's commit without keeping it: ask for it by name.
+            try git.run(gd + ["fetch", "-q", "--no-tags", upstream, commit], cwd: app, extraEnv: auth)
+        }
+        _ = try hgit(["update-ref", "refs/heads/\(main)", commit])
+        _ = try hgit(["config", "branch.\(main).remote", upstream])
+        _ = try hgit(["config", "branch.\(main).merge", "refs/heads/\(main)"])
+        // The index from the commit, against the files already there.
+        _ = try hgit(["reset", "-q"])
+        let changed = try hgit(["status", "--porcelain=v1", "--untracked-files=no"])
+        guard changed.isEmpty else {
+            throw LauncherError("The app bundle differs from \(commit.prefix(12)): \(changed.prefix(300))")
+        }
+        try fm.moveItem(at: hydrateDir, to: finalDir)
+        placed = true
+        // init with --work-tree records it; a clone does not.
+        _ = try? git.raw(["config", "--unset", "core.worktree"], cwd: app)
+
+        hydrationStep("sign")
+        try signer.signHead(git: git, app: app, expected: commit)
+        // A signed checkout: from here on the launcher treats it as installed,
+        // and installs what is missing before the window if this run stops.
+        state.update(paths) {
+            $0.bundleCommit = nil
+            $0.bundleHistory = nil
+            $0.bundleHistorySha256 = nil
+        }
+        placed = false
+
+        hydrationStep("packages")
+        packagesBeside.wait()
+        guard let bun else { throw LauncherError("Bun is not set up yet.") }
+        let runtimes = Runtimes(bunBin: bun.bin, bunVersion: bun.version, git: git)
+        self.runtimes = runtimes
+        _ = try Prepare.run(paths: paths, runtimes: runtimes, env: baseEnvironment(), rune: rune, state: state,
+                            hydration: paths.hydrationFile, progress: { _ in })
+        succeeded = true
+    }
+
+    /// The bundle's history from the CDN, one pack indexed into gitDir: what the upstream fetch
+    /// gets, without waiting on it (Artifacts serves a fresh fetch at ~1.5 MB/s, ~50 s for
+    /// Stella's history; the pack is a third of the size from the CDN). True once gitDir holds
+    /// the commit.
+    private func hydrateHistory(git: GitTool, gitDir: URL, commit: String) -> Bool {
+        let current = state.current
+        guard let ref = current.bundleHistory, let sha = current.bundleHistorySha256 else { return false }
+        let fm = FileManager.default
+        let started = Date()
+        let packDir = gitDir.appendingPathComponent("objects/pack")
+        let pack = packDir.appendingPathComponent("pack-stella-history.pack")
+        do {
+            try fm.createDirectory(at: packDir, withIntermediateDirectories: true)
+            if Install.isURL(ref) {
+                guard let url = URL(string: ref) else { throw LauncherError("Bad history pack URL \(ref).") }
+                try Net.download(url, to: pack, sha256: sha)
+            } else {
+                try? fm.removeItem(at: pack)
+                try fm.copyItem(at: URL(fileURLWithPath: ref), to: pack)
+                guard try sha256File(pack) == sha.lowercased() else { throw LauncherError("Checksum mismatch for \(ref).") }
+            }
+            _ = try git.run(["--git-dir", gitDir.path, "index-pack", pack.path], cwd: paths.app)
+            guard try git.raw(["--git-dir", gitDir.path, "cat-file", "-e", "\(commit)^{commit}"], cwd: paths.app).code == 0 else {
+                throw LauncherError("The history pack has no \(commit.prefix(12)).")
+            }
+            log("hydrate: history from the app bundle in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
+            return true
+        } catch {
+            log("hydrate: no history from the app bundle (\(error)); fetching it")
+            for ext in ["pack", "idx", "rev"] {
+                try? fm.removeItem(at: packDir.appendingPathComponent("pack-stella-history.\(ext)"))
+            }
+            return false
+        }
+    }
+
+    /// Rune is the engine wherever the source supports it; --engine, the environment and the files
+    /// <root>/electron-engine and <root>/rune-engine choose one by hand.
     private var engineRequested: Bool {
         if let engine = options.engine { return engine == "rune" }
         if options.engineBin != nil { return true }
-        return FileManager.default.fileExists(atPath: paths.root.appendingPathComponent("rune-engine").path)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: paths.root.appendingPathComponent("electron-engine").path) { return false }
+        if fm.fileExists(atPath: paths.root.appendingPathComponent("rune-engine").path) { return true }
+        return Install.engineAvailable(paths: paths)
     }
 
-    private func tools() throws -> (GitTool, TreeSigner) {
+    /// quiet: hydration's (Stella is already open; the launcher window stays hidden).
+    private func tools(quiet: Bool = false) throws -> (GitTool, TreeSigner) {
         for dir in [paths.root, paths.logs, paths.runtimes, paths.bundles] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        let git = try self.git ?? Install.ensureGit(paths: paths, baseEnv: baseEnvironment(), progress: status)
+        let progress: (String) -> Void = quiet ? { log("hydrate: \($0)") } : status
+        let git = try self.git ?? Install.ensureGit(paths: paths, baseEnv: baseEnvironment(), progress: progress)
         self.git = git
         let signer = try self.signer ?? TreeSigner(paths: paths)
         self.signer = signer
@@ -361,7 +822,7 @@ final class Launcher {
                         "STELLA_DEV_RESTART_REQUEST_FILE", "STELLA_DEV_USER_QUIT_REQUEST_FILE",
                         "STELLA_ELECTRON_DEV_RUNNER_PID", "STELLA_ELECTRON_READY_FILE", "NODE_OPTIONS",
                         "STELLA_LAUNCHER_ENGINE", "STELLA_LAUNCHER_ENGINE_BIN", "STELLA_RUNE_ROOT", "STELLA_RUNE_BUN",
-                        "STELLA_RUNE_SERVICES"]
+                        "STELLA_RUNE_SERVICES", "STELLA_APP_HYDRATION"]
         let harness = ["STELLA_DEV_HARNESS", "STELLA_DEV_HARNESS_STORAGE_KEY", "STELLA_V2_DEV_USER_DATA_DIR",
                        "STELLA_REMOTE_DEBUG_PORT", "STELLA_DEV_HARNESS_SESSION_TOKEN"]
         if !(paths.isolated && usesTestKey) { stripped += harness }
@@ -375,8 +836,10 @@ final class Launcher {
             env["STELLA_RELEASES_URL"] = Deployment.releasesURL
         }
         var front: [String] = []
-        if let runtimes { front.append(runtimes.bunBin.deletingLastPathComponent().path) }
-        if let root = git?.root { front.append(root.appendingPathComponent("bin").path) }
+        if let bin = runtimes?.bunBin ?? bun?.bin { front.append(bin.deletingLastPathComponent().path) }
+        if let root = (git ?? (bundleStage ? Install.plannedGit(paths: paths, baseEnv: [:]) : nil))?.root {
+            front.append(root.appendingPathComponent("bin").path)
+        }
         let existing = env["PATH"].flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/bin:/bin:/usr/sbin:/sbin"
         env["PATH"] = (front + [existing]).joined(separator: ":")
         return env
@@ -388,17 +851,30 @@ final class Launcher {
         env["VITE_STELLA_BACKEND_URL"] = backend
         env["STELLA_LAUNCHER_DATA_DIR"] = paths.root.path
         env["STELLA_LAUNCHER_VERSION"] = String(LauncherUpdater.ownVersion)
+        // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
+        // hands over for launchers without this (launcher-handover.ts).
+        env["STELLA_LAUNCHER_HANDOVER"] = "1"
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_ID")
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_NAME")
         if options.backend == nil, let server = paths.server {
             env["STELLA_LAUNCHER_SERVER_ID"] = server.serverId
             env["STELLA_LAUNCHER_SERVER_NAME"] = server.name
         }
+        if let bin = runtimes?.bunBin ?? bun?.bin { env["STELLA_BUN_PATH"] = bin.path }
         if let runtimes {
-            env["STELLA_BUN_PATH"] = runtimes.bunBin.path
             for (key, value) in runtimes.git.runtimeEnv { env[key] = value }
+        } else if bundleStage {
+            // The pinned git hydration puts in place: what runs git waits for hydration, and
+            // then finds it there (rather than /usr/bin/git, which may only offer to install
+            // the Command Line Tools).
+            for (key, value) in Install.plannedGit(paths: paths, baseEnv: [:]).runtimeEnv { env[key] = value }
         }
         if let signer { env["STELLA_LAUNCHER_PUBKEY"] = signer.publicKeySPKIBase64 }
+        if bundleStage {
+            // What needs git or the packages waits on this file (app-hydration.ts).
+            env["STELLA_APP_HYDRATION"] = paths.hydrationFile.path
+            env["GIT_CEILING_DIRECTORIES"] = paths.root.path
+        }
         if paths.isolated {
             env["STELLA_LAUNCHER_USER_DATA_DIR"] = paths.isolatedUserData.path
             env["STELLA_DATA_DIR"] = paths.isolatedHome.path
@@ -409,14 +885,17 @@ final class Launcher {
 
     enum Outcome {
         case quit
+        /// Stella exited 0 before it was ready without being asked to quit.
+        case quitBeforeReady
         case relaunch
         case crashed(sinceReady: TimeInterval, detail: String, output: [String])
         case failed(String, [String])
     }
 
     private func supervise(electronApp: URL) -> Outcome {
-        guard let git, let signer else { return .failed("The launcher is not set up.", []) }
-        let spawnedHead = (try? git.run(["rev-parse", "HEAD"], cwd: paths.app)) ?? ""
+        guard signer != nil else { return .failed("The launcher is not set up.", []) }
+        // A first install's app bundle has no checkout yet (bundleStage).
+        let spawnedHead = (try? git?.run(["rev-parse", "HEAD"], cwd: paths.app)) ?? ""
         let child = engine == nil ? "Electron" : "stella-engine"
         let process: ElectronProcess
         do {
@@ -427,7 +906,7 @@ final class Launcher {
                 env.removeValue(forKey: "BUN_RUNTIME_TRANSPILER_CACHE_PATH")
                 env["MIMALLOC_PURGE_DELAY"] = "0"
                 env["STELLA_RUNE_ROOT"] = paths.app.appendingPathComponent("packages/desktop-rune").path
-                if let runtimes { env["STELLA_RUNE_BUN"] = runtimes.bunBin.path }
+                if let bin = runtimes?.bunBin ?? bun?.bin { env["STELLA_RUNE_BUN"] = bin.path }
                 process = try ElectronProcess(
                     executable: engine.bin, args: [], cwd: paths.app, env: env, logFile: paths.electronLog, isEngine: true)
             } else {
@@ -457,6 +936,8 @@ final class Launcher {
         var quitRequested = false
         var announcedExit: Int32?
         var teardownForced = false
+        var focusAsked = 0
+        var focusPending = false
         while let event = process.events.next(until: nil) {
             switch event {
             case let .message(message):
@@ -465,6 +946,7 @@ final class Launcher {
                     guard readyAt == nil else { break }
                     readyAt = Date()
                     log("supervisor: ready")
+                    if bundleStage { startHydration() }
                     hold.hide(after: 0.25)
                     ui.update(show: .hide) {
                         $0.phase = .running
@@ -476,10 +958,12 @@ final class Launcher {
                         if options.captureDir != nil { ui.captureRunning() }
                         process.after(options.captureDir != nil ? max(options.hold, 4) : options.hold, "self-test-quit")
                     }
+                case "focused":
+                    focusPending = false
                 case "sign":
-                    handleSign(message, process: process, git: git, signer: signer)
+                    handleSign(message, process: process)
                 case "prepared":
-                    adoptPrepared(message, git: git)
+                    adoptPrepared(message)
                 case "hold":
                     if let update = UpdateHold(message) {
                         log("supervisor: holding the window for a restart")
@@ -507,18 +991,34 @@ final class Launcher {
                     log("supervisor: no ready within \(Int(options.readyTimeout))s")
                     pending = ("Stella didn't finish starting within \(Int(options.readyTimeout)) seconds.", process.output.lastLines)
                     process.terminate()
-                case "stable" where pending == nil:
+                case "stable" where pending == nil && !spawnedHead.isEmpty:
+                    guard let git else { break }
                     do {
                         try git.run(["update-ref", Launcher.knownGoodRef, spawnedHead], cwd: paths.app)
                         log("supervisor: \(Int(options.stableSeconds))s stable; \(Launcher.knownGoodRef) = \(spawnedHead.prefix(12))")
                     } catch {
                         log("supervisor: could not mark known-good: \(error)")
                     }
+                case "self-test-quit" where hydrationRunning:
+                    // A self-test proves the whole install, hydration included.
+                    process.after(0.5, "self-test-quit")
                 case "self-test-quit", "shutdown":
                     log("supervisor: \(name == "shutdown" ? "Shut down" : "self-test") asks \(child) to quit")
                     quitRequested = true
                     process.send(["op": "quit"])
                     process.after(30, "quit-timeout")
+                case "focus" where readyAt != nil:
+                    // The same path as opening a second instance: Stella shows and focuses its window.
+                    focusAsked += 1
+                    focusPending = true
+                    process.send(["op": "focus"])
+                    process.after(1.5, "focus-timeout-\(focusAsked)")
+                case let name where name.hasPrefix("focus-timeout-"):
+                    // Only the latest ask counts: an earlier one's answer may still be on its way.
+                    guard focusPending, name == "focus-timeout-\(focusAsked)" else { break }
+                    focusPending = false
+                    log("supervisor: \(child) didn't come forward; showing the launcher window")
+                    ui.update(show: .front) { _ in }
                 case "quit-timeout" where announcedExit == nil:
                     log("supervisor: \(child) did not quit in time; terminating")
                     process.terminate()
@@ -550,6 +1050,9 @@ final class Launcher {
                     if readyAt == nil && options.selfTest {
                         return .failed("Stella quit before it finished starting.", output)
                     }
+                    // Quitting before it was ready when nobody asked: a version that can't start
+                    // can look like this (launch() checks for a newer published version first).
+                    if readyAt == nil && !quitRequested { return .quitBeforeReady }
                     return .quit
                 }
                 guard let readyAt else {
@@ -561,29 +1064,36 @@ final class Launcher {
         return .failed("Lost track of Stella.", [])
     }
 
-    private func adoptPrepared(_ message: [String: Any], git: GitTool) {
+    private func adoptPrepared(_ message: [String: Any]) {
         var noted: [String] = []
-        if let lockHash = message["lockHash"] as? String,
+        var lockHash: String?
+        var preparedHead: String?
+        if let hash = message["lockHash"] as? String,
            let actual = try? sha256File(paths.app.appendingPathComponent("bun.lock")),
-           actual == lockHash {
-            state.bunLockHash = actual
+           actual == hash {
+            lockHash = actual
             noted.append("dependencies for lock \(actual.prefix(12))")
         }
         if let head = message["head"] as? String,
-           let actual = try? git.run(["rev-parse", "HEAD"], cwd: paths.app),
+           let actual = try? git?.run(["rev-parse", "HEAD"], cwd: paths.app),
            actual == head {
-            state.preparedHead = actual
+            preparedHead = actual
             noted.append("setup for \(actual.prefix(12))")
         }
         guard !noted.isEmpty else { return }
-        state.save(paths)
+        state.update(paths) {
+            if let lockHash { $0.bunLockHash = lockHash }
+            if let preparedHead { $0.preparedHead = preparedHead }
+        }
         log("supervisor: Stella prepared \(noted.joined(separator: " and "))")
     }
 
-    private func handleSign(_ message: [String: Any], process: ElectronProcess, git: GitTool, signer: TreeSigner) {
+    private func handleSign(_ message: [String: Any], process: ElectronProcess) {
         let id = message["id"] ?? NSNull()
         do {
+            guard let git, let signer else { throw LauncherError("git is not set up yet.") }
             let head = try signer.signHead(git: git, app: paths.app, expected: message["commit"] as? String)
+            state.forgetDepsIfLockMoved(paths)
             process.send(["op": "sign-result", "id": id, "ok": true, "commit": head])
         } catch {
             log("signing: refused: \(error)")
@@ -620,15 +1130,18 @@ final class Launcher {
         _ = try signer.acceptOutsideChanges(seen, git: git, app: paths.app)
     }
 
-    private func recover(reason: String, output: [String], kind: FailureKind = .start) {
+    private func recover(reason: String, output: [String], kind: FailureKind = .start, title: String = "") {
         recoveryCount += 1
         hold.hide(after: 0)
         log("launcher: failure: \(reason)")
+        lastFailure = (reason, output)
         let facts = installFacts()
+        let canRepair = kind == .start && !repairUsed && facts.version != ""
         ui.update(show: .front) {
             $0.phase = .failed
-            $0.title = kind == .download ? "Couldn’t download Stella" : ""
+            $0.title = kind == .download ? "Couldn’t download Stella" : title
             $0.offerRecovery = kind == .start
+            $0.canRepair = canRepair
             $0.reason = reason
             $0.output = output
             $0.hasKnownGood = facts.hasKnownGood
@@ -639,6 +1152,7 @@ final class Launcher {
         if let choice = options.recoveryChoice, recoveryCount == 1 {
             switch choice {
             case .returnToKnownGood: ui.perform(facts.hasKnownGood ? "return" : "reinstall", after: 2)
+            case .repair: ui.perform(canRepair ? "repair" : "close", after: 2)
             case .reinstall: ui.perform("reinstall", after: 2)
             case .retry: ui.perform("start", after: 2)
             case .quit: ui.perform("close", after: 2)
@@ -647,6 +1161,89 @@ final class Launcher {
             log("launcher: self-test failed: \(reason)")
             ui.perform("close", after: 1.5)
         }
+    }
+
+    private var lastFailure: (reason: String, output: [String])?
+
+    // MARK: - Repair
+    //
+    // One bounded pass of the user's own model at the checkout (packages/desktop/scripts/
+    // launcher-repair.mjs, copied out of the last version that started so a broken checkout
+    // can't break its own repair). It commits its fix; the launcher signs it and starts Stella.
+
+    private func repair() -> (reason: String, output: [String], title: String)? {
+        repairUsed = true
+        let fail = { (message: String) -> (reason: String, output: [String], title: String) in
+            log("repair: \(message)")
+            return (message, [], "Repair didn’t work")
+        }
+        let fm = FileManager.default
+        let work = paths.root.appendingPathComponent("repair")
+        let git: GitTool, signer: TreeSigner, bunBin: URL
+        do {
+            (git, signer) = try tools()
+            if let known = bun?.bin ?? runtimes?.bunBin {
+                bunBin = known
+            } else {
+                bunBin = try Install.ensureBun(paths: paths, baseEnv: baseEnvironment(), localBun: options.localBun, progress: { _ in }).0
+            }
+            try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        } catch {
+            return fail("Repair couldn’t set itself up: \(error)")
+        }
+        let app = paths.app
+        let knownGood = hasKnownGood() ? ((try? git.run(["rev-parse", Launcher.knownGoodRef], cwd: app)) ?? "") : ""
+        // The runner from the last version that started, else the current one.
+        let script = work.appendingPathComponent("launcher-repair.mjs")
+        var source = ""
+        for ref in [knownGood, "HEAD"] where !ref.isEmpty {
+            if let text = try? git.run(["show", "\(ref):packages/desktop/scripts/launcher-repair.mjs"], cwd: app), !text.isEmpty {
+                source = ref == "HEAD" ? "HEAD" : String(ref.prefix(12))
+                try? Data((text + "\n").utf8).write(to: script)
+                break
+            }
+        }
+        guard !source.isEmpty else { return fail("This version of Stella can’t repair itself.") }
+        let failureFile = work.appendingPathComponent("failure.txt")
+        let failureText = ([lastFailure?.reason ?? ""] + ["", "Output:"] + (lastFailure?.output ?? [])).joined(separator: "\n")
+        try? Data(failureText.utf8).write(to: failureFile)
+        let resultFile = work.appendingPathComponent("result.json")
+        try? fm.removeItem(at: resultFile)
+        let userData = paths.isolated
+            ? paths.isolatedUserData
+            : fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(ElectronIdentity.appName)
+        let electron = electronEnvironment()
+        let dataDir = electron["STELLA_DATA_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".stella").path
+        var env = baseEnvironment()
+        for (key, value) in git.runtimeEnv { env[key] = value }
+        if let server = electron["STELLA_LAUNCHER_SERVER_ID"] { env["STELLA_LAUNCHER_SERVER_ID"] = server }
+        let timeout = Options.seconds("STELLA_LAUNCHER_REPAIR_SECONDS", 180)
+        let args = [script.path, "--app", app.path, "--data-dir", dataDir, "--user-data", userData.path,
+                    "--work", work.path, "--failure", failureFile.path, "--log", paths.electronLog.path,
+                    "--known-good", knownGood, "--backend", backend, "--timeout", String(Int(timeout)),
+                    "--result", resultFile.path]
+        log("repair: running the repair from \(source) (\(Int(timeout))s)")
+        let started = Date()
+        do {
+            _ = try Shell.run(bunBin.path, args, cwd: app, env: env,
+                              outputFile: paths.logs.appendingPathComponent("repair.log"), timeout: timeout + 60)
+        } catch {
+            return fail("Repair ran out of time.")
+        }
+        guard let data = try? Data(contentsOf: resultFile),
+              let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return fail("Repair stopped without an answer.") }
+        let message = (result["message"] as? String) ?? ""
+        log("repair: \(result["route"] as? String ?? "?") finished in \(Int(Date().timeIntervalSince(started)))s: \(message)")
+        guard result["ok"] as? Bool == true else { return fail(message.isEmpty ? "Repair couldn’t fix it." : message) }
+        do {
+            try signer.signHead(git: git, app: app, expected: nil)
+        } catch {
+            return fail("Repair couldn’t save its fix: \(error)")
+        }
+        repaired = true
+        return nil
     }
 
     private func returnToKnownGood() throws {
@@ -666,13 +1263,198 @@ final class Launcher {
         let knownTree = try git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: app)
         let headTree = try git.run(["rev-parse", "HEAD^{tree}"], cwd: app)
         if knownTree != headTree {
-            let commit = try git.run(
-                ["commit-tree", knownTree, "-p", head, "-m", "Return to the last working version"],
-                cwd: app, extraEnv: GitTool.identityEnv)
-            try git.run(["merge", "--ff-only", commit], cwd: app)
-            log("recovery: returned to known-good tree \(knownTree.prefix(12)) as \(commit.prefix(12))")
+            let known = try git.run(["rev-parse", "\(Launcher.knownGoodRef)^{commit}"], cwd: app)
+            if isAncestor(git, known, of: head) {
+                // Back to that commit itself, not a new one with its tree: later updates then
+                // arrive as they would have, with nothing of the version that broke reverted
+                // inside them. returnedFromRef keeps what was left, so a failed start doesn't
+                // take it again.
+                try git.run(["update-ref", Launcher.returnedFromRef, head], cwd: app)
+                try git.run(["reset", "--hard", "--quiet", known], cwd: app)
+                log("recovery: went back from \(head.prefix(12)) to the last working version \(known.prefix(12))")
+            } else {
+                let commit = try git.run(
+                    ["commit-tree", knownTree, "-p", head, "-m", Launcher.returnSubject],
+                    cwd: app, extraEnv: GitTool.identityEnv)
+                try git.run(["merge", "--ff-only", commit], cwd: app)
+                log("recovery: returned to known-good tree \(knownTree.prefix(12)) as \(commit.prefix(12))")
+            }
         }
+        state.forgetDeps(paths)
         try signer.signHead(git: git, app: app, expected: nil)
+    }
+
+    private func isAncestor(_ git: GitTool, _ ancestor: String, of commit: String) -> Bool {
+        (try? git.raw(["merge-base", "--is-ancestor", ancestor, commit], cwd: paths.app).code) == 0
+    }
+
+    /// The commit a ref names, or nil when there is none.
+    private func refCommit(_ git: GitTool, _ ref: String) -> String? {
+        guard let result = try? git.raw(["rev-parse", "--verify", "--quiet", "\(ref)^{commit}"], cwd: paths.app),
+              result.code == 0 else { return nil }
+        let commit = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return commit.isEmpty ? nil : commit
+    }
+
+    /// A merge of two commits as a tree when it is clean, else nil. With a base, the changes
+    /// from base to theirs go onto ours.
+    private func cleanMergeTree(_ git: GitTool, base: String?, ours: String, theirs: String) -> String? {
+        var args = ["merge-tree", "--write-tree"]
+        if let base { args += ["--merge-base", base] }
+        args += [ours, theirs]
+        guard let result = try? git.raw(args, cwd: paths.app), result.code == 0,
+              let tree = result.stdout.split(separator: "\n").first.map({ $0.trimmingCharacters(in: .whitespaces) }),
+              !tree.isEmpty else { return nil }
+        return tree
+    }
+
+    /// The version of Stella published now, fetched into the upstream branch's remote ref.
+    private func fetchPublished(_ git: GitTool) throws -> String {
+        let app = paths.app
+        let upstream = "refs/remotes/\(Pins.upstreamRemoteName)/\(Pins.upstreamBranch)"
+        switch source {
+        case let .explicit(location, ref):
+            try git.run(["fetch", "--quiet", "--no-tags", location, "+\(ref ?? "HEAD"):\(upstream)"], cwd: app)
+        case let .upstream(backend):
+            let access = try Install.bootstrapAccess(backend: backend)
+            try git.run(
+                ["fetch", "--quiet", "--no-tags", access.remote, "+refs/heads/\(Pins.upstreamBranch):\(upstream)"],
+                cwd: app,
+                extraEnv: [
+                    "GIT_CONFIG_COUNT": "2",
+                    "GIT_CONFIG_KEY_0": "http.extraHeader",
+                    "GIT_CONFIG_VALUE_0": "Authorization: Bearer \(access.token)",
+                    "GIT_CONFIG_KEY_1": "protocol.version",
+                    "GIT_CONFIG_VALUE_1": "1",
+                ])
+        }
+        return try git.run(["rev-parse", "--verify", "\(upstream)^{commit}"], cwd: app)
+    }
+
+    /// HEAD moved onto `onto`: a fast-forward when HEAD has nothing of its own, else a clean
+    /// merge commit. nil when they don't merge cleanly.
+    private func ontoPublished(_ git: GitTool, head: String, onto: String) throws -> String? {
+        if isAncestor(git, head, of: onto) { return onto }
+        guard let tree = cleanMergeTree(git, base: nil, ours: head, theirs: onto) else { return nil }
+        return try git.run(
+            ["commit-tree", tree, "-p", head, "-p", onto, "-m", "Merge the published Stella update \(onto.prefix(12))"],
+            cwd: paths.app, extraEnv: GitTool.identityEnv)
+    }
+
+    /// Stella didn't start. When a newer version of Stella has been published, move to it and
+    /// start that before asking anything: a version that can't start can't update itself. Not
+    /// the version Stella last went back from, and only once per published version (after the
+    /// move it is part of HEAD).
+    private func pullForwardAfterFailure() -> Bool {
+        guard let git, let signer,
+              FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path) else { return false }
+        let app = paths.app
+        do {
+            guard try signer.changedFiles(git: git, app: app).isEmpty else {
+                log("start-failure: the checkout has uncommitted changes; not moving it")
+                return false
+            }
+            let head = try git.run(["rev-parse", "HEAD"], cwd: app)
+            let tip = try fetchPublished(git)
+            if isAncestor(git, tip, of: head) {
+                log("start-failure: nothing newer is published (published \(tip.prefix(12)), here \(head.prefix(12)))")
+                return false
+            }
+            if let fled = refCommit(git, Launcher.returnedFromRef), isAncestor(git, tip, of: fled) {
+                log("start-failure: the published \(tip.prefix(12)) is the version Stella went back from; not taking it again")
+                return false
+            }
+            guard let to = try ontoPublished(git, head: head, onto: tip) else {
+                log("start-failure: \(head.prefix(12)) and the published \(tip.prefix(12)) don't merge cleanly; leaving it")
+                return false
+            }
+            status("Updating Stella…")
+            try git.run(["merge", "--ff-only", "--quiet", to], cwd: app)
+            try signer.signHead(git: git, app: app, expected: to)
+            log("start-failure: moved \(head.prefix(12)) to \(to.prefix(12)) (published \(tip.prefix(12))); starting that")
+            return true
+        } catch {
+            log("start-failure: couldn't move to a newer version: \(error)")
+            return false
+        }
+    }
+
+    /// parent with each first-parent commit after ret (up to HEAD) applied again in order, then
+    /// the published tip merged: a commit, or nil when any step doesn't apply cleanly. The commits
+    /// it makes along the way are only for their trees and merge bases.
+    private func replayAfterReturn(_ git: GitTool, ret: String, parent: String, tip: String) throws -> String? {
+        let app = paths.app
+        var cur = parent
+        let list = try git.run(["rev-list", "--first-parent", "--reverse", "--parents", "\(ret)..HEAD"], cwd: app)
+        for line in list.split(separator: "\n") {
+            let ids = line.split(separator: " ").map(String.init)
+            guard ids.count >= 2 else { continue }
+            if ids.count == 2 {
+                // A change of its own: what it changed goes onto cur.
+                guard let tree = cleanMergeTree(git, base: ids[1], ours: cur, theirs: ids[0]) else { return nil }
+                cur = try git.run(["commit-tree", tree, "-p", cur, "-m", "replay"], cwd: app, extraEnv: GitTool.identityEnv)
+                continue
+            }
+            // A merge: what it merged is merged again.
+            for other in ids.dropFirst(2) {
+                guard let tree = cleanMergeTree(git, base: nil, ours: cur, theirs: other) else { return nil }
+                cur = try git.run(["commit-tree", tree, "-p", cur, "-p", other, "-m", "replay"], cwd: app,
+                                  extraEnv: GitTool.identityEnv)
+            }
+        }
+        if !isAncestor(git, tip, of: cur) {
+            guard let tree = cleanMergeTree(git, base: nil, ours: cur, theirs: tip) else { return nil }
+            cur = try git.run(["commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay"], cwd: app,
+                              extraEnv: GitTool.identityEnv)
+        }
+        return cur
+    }
+
+    /// Undo in launchers before this one added a commit with the last working version's tree
+    /// ("Return to the last working version"), and every update merged since kept that
+    /// version's files. Once a newer version is published, bring back what that commit took
+    /// out and take the published version, so the install runs the published version again.
+    /// Once per such commit (healedReturnRef), whatever the outcome.
+    private func healReturnedVersion(git: GitTool, signer: TreeSigner) throws {
+        let app = paths.app
+        let history = try git.run(["log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD"], cwd: app)
+        var found: (ret: String, parent: String)?
+        for line in history.split(separator: "\n") {
+            let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard fields.count == 3, fields[1] == "stella@localhost",
+                  fields[2].trimmingCharacters(in: .whitespaces) == Launcher.returnSubject else { continue }
+            let ids = fields[0].split(separator: " ")
+            guard ids.count == 2 else { continue }
+            found = (String(ids[0]), String(ids[1]))
+            break
+        }
+        guard let found, refCommit(git, Launcher.healedReturnRef) != found.ret,
+              try signer.changedFiles(git: git, app: app).isEmpty else { return }
+        let (ret, parent) = found
+        let head = try git.run(["rev-parse", "HEAD"], cwd: app)
+        let tip = try fetchPublished(git)
+        if isAncestor(git, tip, of: parent) {
+            log("heal: \(ret.prefix(12)) went back from \(parent.prefix(12)); nothing newer is published yet")
+            return
+        }
+        try git.run(["update-ref", Launcher.healedReturnRef, ret], cwd: app)
+        // What came after the return (updates merged, changes made) goes again onto the version
+        // it went back from, then the published version: the result is what the install would
+        // run had it never gone back. Merges since then kept the old files, so re-applying what
+        // the return took out onto HEAD would also undo fixes those merges brought.
+        guard let replayed = try replayAfterReturn(git, ret: ret, parent: parent, tip: tip) else {
+            log("heal: what came after \(ret.prefix(12)) doesn't apply cleanly onto \(parent.prefix(12)) and the published \(tip.prefix(12)); leaving it")
+            return
+        }
+        let tree = try git.run(["rev-parse", "\(replayed)^{tree}"], cwd: app)
+        var commit = ["commit-tree", tree, "-p", head]
+        if !isAncestor(git, tip, of: head) { commit += ["-p", tip] }
+        commit += ["-m", "Bring back the version the return to the last working version took out"]
+        let to = try git.run(commit, cwd: app, extraEnv: GitTool.identityEnv)
+        status("Updating Stella…")
+        try git.run(["merge", "--ff-only", "--quiet", to], cwd: app)
+        try signer.signHead(git: git, app: app, expected: to)
+        log("heal: brought back what \(ret.prefix(12)) took out and took the published \(tip.prefix(12)): \(head.prefix(12)) -> \(to.prefix(12))")
     }
 
     private func reinstall() throws {
@@ -686,8 +1468,9 @@ final class Launcher {
         }
         try Install.cloneSource(paths: paths, git: git, source: source, progress: status)
         try signer.signHead(git: git, app: paths.app, expected: nil)
-        state = LauncherState()
-        state.installedAt = ISO8601DateFormatter().string(from: Date())
-        state.save(paths)
+        var fresh = LauncherState()
+        fresh.installedAt = ISO8601DateFormatter().string(from: Date())
+        state.replace(fresh)
+        state.update(paths) { _ in }
     }
 }

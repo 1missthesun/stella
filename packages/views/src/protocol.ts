@@ -25,9 +25,9 @@ export const VIEW_NODE_TYPES = [
   // content
   "Text", "Markdown", "Image", "Icon", "Code", "Video", "Audio",
   // inputs
-  "Button", "TextField", "Checkbox", "Switch", "Slider", "Select", "Segmented",
+  "Button", "TextField", "Checkbox", "Switch", "Slider", "Select", "Segmented", "DatePicker",
   // structure
-  "Tabs", "Disclosure", "Modal", "Table", "List", "Chart", "Canvas", "Progress",
+  "Tabs", "Disclosure", "Modal", "Table", "List", "Chart", "Sparkline", "Map", "Canvas", "Progress",
 ] as const;
 export type ViewNodeType = (typeof VIEW_NODE_TYPES)[number];
 
@@ -37,7 +37,14 @@ export const VIEW_MODULE_EXPORTS = [
   "h", "createElement", "Fragment", "createContext", "memo",
   "useState", "useReducer", "useEffect", "useLayoutEffect", "useMemo", "useCallback", "useRef", "useContext",
   "useStorage", "useData", "useViewport", "useTheme", "useFrame", "useInterval", "useKey",
-  "stella",
+  "stella", "MapView", "moveItem",
+] as const;
+
+/** The rest of React's API, which the runtime gives views too ("@stella/view" and "react" export them). */
+export const VIEW_REACT_EXTRAS = [
+  "Children", "cloneElement", "isValidElement", "forwardRef", "StrictMode", "Suspense", "Profiler",
+  "useId", "useTransition", "startTransition", "useDeferredValue", "useInsertionEffect", "useImperativeHandle",
+  "useSyncExternalStore", "useDebugValue", "version",
 ] as const;
 
 /** useState/useReducer values by component path, then by hook signature (kind, binding, initial value). */
@@ -45,7 +52,8 @@ export type ViewHookState = Record<string, Record<string, unknown>>;
 
 /** Program → host posts. */
 export type ViewPost =
-  | { t: "render"; rev: number; tree: ViewChild | null; keys?: string[] }
+  | { t: "render"; rev: number; tree: ViewChild | null; keys?: string[]; drop?: number[] }
+  | { t: "canvas"; rev: number; c: Array<[number, unknown]> }
   | { t: "call"; id: number; m: ViewCallMethod; a: unknown[] }
   | { t: "frame" }
   | { t: "log"; level: "log" | "info" | "warn" | "error" | "debug"; text: string }
@@ -58,6 +66,8 @@ export type ViewMessage =
   | { t: "event"; h: number; v?: unknown }
   | { t: "frame"; time: number; dt: number }
   | { t: "reply"; id: number; ok: boolean; v?: unknown; e?: string }
+  /** Partial progress of a call still running (a streaming `ask`), before its `reply`. */
+  | { t: "progress"; id: number; v: unknown }
   | { t: "viewport"; width: number; height: number }
   | { t: "theme"; theme: ViewTheme }
   | { t: "data"; data: unknown }
@@ -78,7 +88,23 @@ export type ViewInput = {
   data: unknown;
   /** Hook state from the run this one replaces (hot swap). */
   restore?: ViewHookState;
+  /** What the host's renderer can do beyond the basics (VIEW_HOST_FEATURES). */
+  features?: ViewHostFeature[];
 };
+
+/**
+ * Optional renderer abilities a host declares in `ViewInput.features`.
+ * - `listWindows`: a List node may carry only some rows (`rows` from `rowStart`, of `count`) and an
+ *   `onVisibleRows` handler; the renderer reports `{ first, last }` (item indices, `last` inclusive)
+ *   as the user scrolls, and the program renders the rows around them. Without it every row comes.
+ * - `treeRefs`: unchanged subtrees may be tagged `$d: id` on first send and referenced as `{ $r: id }`
+ *   on subsequent renders (with `drop: id[]` when discarded), avoiding re-serializing static trees.
+ * - `canvasPatch`: Canvas nodes carry a stable `$c` id and frames that change only Canvas draw
+ *   commands post `{ t: "canvas", rev, c: [[id, commands], ...] }` instead of the full tree.
+ * - `compactCanvas`: Canvas `commands` may use the compact packed encoding (`@stella/views/canvas`).
+ */
+export const VIEW_HOST_FEATURES = ["listWindows", "treeRefs", "canvasPatch", "compactCanvas"] as const;
+export type ViewHostFeature = (typeof VIEW_HOST_FEATURES)[number];
 
 /** Every host capability a program can call (`stella.*` in the authoring API). */
 export const VIEW_CALL_METHODS = [
@@ -86,7 +112,8 @@ export const VIEW_CALL_METHODS = [
   "fetch",
   "clipboard.writeText", "clipboard.readText",
   "openUrl", "notify", "haptic", "share",
-  "pickFile", "saveFile",
+  "pickFile", "saveFile", "file.read", "keepFile", "removeFile",
+  "sound.play",
   "ask", "send",
   "location",
 ] as const;

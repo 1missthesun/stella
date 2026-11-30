@@ -254,42 +254,13 @@ export const nativeTheme = new NativeTheme();
 
 onEngine("appearance", (event) => nativeTheme.setSystemAppearance(event));
 
+// Electron's powerMonitor: the engine's `App::on_power` (logind on Linux, NSWorkspace on macOS,
+// WM_POWERBROADCAST and session changes on Windows) sends `suspend`, `resume`, `lock-screen` and
+// `unlock-screen` as they happen.
 class PowerMonitor extends EventEmitter {
-  private sleepWatcher: ChildProcess | null = null;
   constructor() {
     super();
     this.setMaxListeners(0);
-    this.on("newListener", (event: string) => {
-      if ((event === "suspend" || event === "resume") && !this.sleepWatcher && process.platform === "linux") this.watchSleep();
-    });
-  }
-  private watchSleep() {
-    // gdbus has to end with the host however the host ends, including the engine signalling the
-    // host's whole process group: the kernel's parent-death signal (setpriv) does that; a shell
-    // that stops it when our end of its stdin closes is the fallback. gdbus blocks SIGTERM.
-    const monitor = ["gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1", "--object-path", "/org/freedesktop/login1"];
-    const setpriv = Bun.which("setpriv");
-    const child = setpriv
-      ? spawn(setpriv, ["--pdeathsig", "KILL", ...monitor], { stdio: ["pipe", "pipe", "ignore"] })
-      : spawn("sh", ["-c", `${monitor.join(" ")} & m=$!; read _; kill -9 $m`], { stdio: ["pipe", "pipe", "ignore"] });
-    child.on("error", () => {});
-    child.unref();
-    for (const stream of [child.stdin, child.stdout] as ({ unref?: () => void } | null)[]) stream?.unref?.();
-    let buffer = "";
-    child.stdout!.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString();
-      let nl: number;
-      while ((nl = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, nl);
-        buffer = buffer.slice(nl + 1);
-        if (!line.includes("PrepareForSleep")) continue;
-        this.emit(line.includes("true") ? "suspend" : "resume");
-      }
-    });
-    this.sleepWatcher = child;
-    const stop = () => { child.stdin?.end(); if (setpriv) child.kill("SIGKILL"); };
-    app.once("will-quit", stop);
-    process.once("exit", stop);
   }
   getSystemIdleTime() { return 0; }
   getSystemIdleState(_threshold: number) { return "active"; }
@@ -308,6 +279,8 @@ class PowerMonitor extends EventEmitter {
 }
 
 export const powerMonitor = new PowerMonitor();
+
+onEngine("power", (event) => powerMonitor.emit(event.kind));
 
 const blockers = new Map<number, { type: string; child: ChildProcess | null }>();
 let nextBlocker = 1;

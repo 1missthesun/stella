@@ -50,16 +50,3 @@ export const recordFullSkillRead = (args) => {
         servedSkillReads.delete(oldest);
     }
 };
-export const resetSkillReadDedup = (threadKey) => {
-    if (!threadKey) {
-        servedSkillReads.clear();
-        return;
-    }
-    for (const [key, entry] of servedSkillReads) {
-        if (entry.scopeId === threadKey ||
-            entry.agentId === threadKey ||
-            entry.conversationId === threadKey) {
-            servedSkillReads.delete(key);
-        }
-    }
-};

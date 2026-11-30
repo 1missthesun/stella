@@ -2,7 +2,7 @@
 // carries (Stella's edits, tasks' edits, the user's restores), a preview of an older one on every
 // surface of the view, and a restore that makes it the newest version again on every device. A
 // restore is a new version, so it can be undone like any other change.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { undoTarget, type ViewVersion } from "@stella/views/history";
 import { viewLiveKey } from "@stella/views/paths";
 import type { ViewSnapshot } from "@stella/views/session";
@@ -53,7 +53,7 @@ export async function restoreViewVersion(t: T, filePath: string, version: ViewVe
 }
 
 /** The history button and its list of versions; choosing an older one previews it. */
-export function ViewHistoryButton({ filePath, scope, size = 26 }: { filePath: string; scope: string; size?: number }) {
+export function ViewHistoryButton({ filePath, scope, size = 26, renderTrigger }: { filePath: string; scope: string; size?: number; renderTrigger?: (p: { id: string; toggle: () => void; active: boolean; label: string }) => ReactNode }) {
   const t = useT();
   const tk = useTokens();
   const { versions, preview } = useViewHistory(filePath);
@@ -70,7 +70,13 @@ export function ViewHistoryButton({ filePath, scope, size = 26 }: { filePath: st
       minW={260}
       maxW={320}
       maxH={420}
-      trigger={({ id, toggle }) => <IconButton id={id} icon={Icons.stella.History} label={t("shell.display.viewHistory.title")} size={size} active={open || preview !== null} onPress={toggle} />}
+      trigger={({ id, toggle }) =>
+        renderTrigger ? (
+          renderTrigger({ id, toggle, active: open || preview !== null, label: t("shell.display.viewHistory.title") })
+        ) : (
+          <IconButton id={id} icon={Icons.stella.History} label={t("shell.display.viewHistory.title")} size={size} active={open || preview !== null} onPress={toggle} />
+        )
+      }
     >
       {[...versions].reverse().map((version) => (
         <MenuItem
@@ -99,6 +105,19 @@ export function ViewHistoryButton({ filePath, scope, size = 26 }: { filePath: st
         </MenuItem>
       ))}
     </DropdownMenu>
+  );
+}
+
+/** "Undo last change" in the viewer header's More menu, while there is an agent's change to undo. */
+export function ViewUndoMenuItem({ filePath, scope }: { filePath: string; scope: string }) {
+  const t = useT();
+  const { versions, preview } = useViewHistory(filePath);
+  const target = preview ? null : undoTarget(versions);
+  if (!target) return null;
+  return (
+    <MenuItem id={`${scope}-undo`} icon={Icons.stella.RotateCcw} onSelect={() => void restoreViewVersion(t, filePath, target)}>
+      {t("shell.display.viewHistory.undo")}
+    </MenuItem>
   );
 }
 

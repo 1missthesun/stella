@@ -25,6 +25,7 @@ import type * as RunnerModule from "./runner-module.js";
 import {
   closePiChats,
   quitPiChats,
+  cancelPiChatsQuit,
   trackTaskShells,
   piChatsBusy,
   piBackgroundExitTarget,
@@ -133,7 +134,10 @@ export interface Interface {
   readonly shutdown: () => Promise<void>;
   readonly current: () => OpenSession | null;
   readonly interruptWork: () => Promise<void>;
+  readonly resumeWork: () => void;
   readonly holdsWorkerAlive: () => boolean;
+  /** A turn or a host request is running in the current session. */
+  readonly hasWork: () => boolean;
 }
 
 export const requireSession = <E extends Error>(
@@ -507,12 +511,24 @@ export const make = (deps: {
     ).catch(() => undefined);
   };
 
+  // The shutdown that interrupted work was abandoned: what it stopped resumes as after a restart.
+  const resumeWork = (): void => {
+    const session = currentSession;
+    if (!session) return;
+    cancelPiChatsQuit(session);
+    void resumePiChats(session, hostBus).catch((error) => {
+      console.warn("[runtime-worker] pi chat resume after an abandoned shutdown failed:", (error as Error).message);
+    });
+  };
+
   return {
     initialize,
     configure,
     shutdown: () => withSessionLock(closeCurrent),
     current: () => currentSession,
     interruptWork,
+    resumeWork,
     holdsWorkerAlive,
+    hasWork: hasSessionWork,
   };
 };

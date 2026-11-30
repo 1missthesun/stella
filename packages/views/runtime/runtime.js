@@ -16,25 +16,34 @@ const __sv_main = (() => {
   const host = (name) => ({ $$host: name });
 
   function h(type, props) {
-    const all = props ? { ...props } : {};
     const count = arguments.length - 2;
+    const all = {};
+    let key = null;
+    if (props) {
+      for (const k in props) {
+        if (k === "key") {
+          const kv = props.key;
+          if (kv !== undefined && kv !== null) key = kv;
+        } else {
+          all[k] = props[k];
+        }
+      }
+    }
     if (count === 1) all.children = arguments[2];
     else if (count > 1) {
-      const children = [];
-      for (let i = 2; i < arguments.length; i++) children.push(arguments[i]);
+      const children = new Array(count);
+      for (let i = 0; i < count; i++) children[i] = arguments[i + 2];
       all.children = children;
     }
-    const key = all.key;
-    if (key !== undefined) delete all.key;
-    return { $$v: 1, type, props: all, key: key === undefined || key === null ? null : key };
+    return { $$v: 1, type, props: all, key };
   }
 
   const isElement = (value) => value !== null && typeof value === "object" && value.$$v === 1;
 
+  let nextContextId = 1;
   function createContext(defaultValue) {
-    const context = { $$context: 1, value: defaultValue };
-    context.Provider = { $$provider: context };
-    return context;
+    const id = nextContextId++;
+    return { $$context: id, value: defaultValue, Provider: { $$provider: id } };
   }
 
   function memo(component, equal) {
@@ -47,7 +56,10 @@ const __sv_main = (() => {
     const ak = Object.keys(a);
     const bk = Object.keys(b);
     if (ak.length !== bk.length) return false;
-    for (const k of ak) if (!Object.is(a[k], b[k])) return false;
+    for (let i = 0; i < ak.length; i++) {
+      const k = ak[i];
+      if (!Object.is(a[k], b[k])) return false;
+    }
     return true;
   }
 
@@ -61,17 +73,43 @@ const __sv_main = (() => {
   let data = null;
   let restore = {};
 
-  /** Component instances by path: { type, hooks, out (last host children), props }. */
+  /** Host-advertised protocol capabilities. */
+  let useTreeRefs = false;
+  let useCanvasPatch = false;
+  let useCompactCanvas = false;
+
+  /** Component instances by path: { fn, hooks, out, wireRefs, refIds, el, props, contexts, ownHandlers, ownKeys, childInsts, childProviders, hosts, sent }. */
   let instances = new Map();
   let seen = new Set();
   const dirty = new Set();
   let current = null;
+  /** The component whose output is being turned into nodes (`current` is only set while its function runs). */
+  let owner = "";
+  /** Active collector (component or cached host entry) recording direct handlers, keys, child components. */
+  let activeCollector = null;
+  /** Active component instance's previous & next host-element cache (for `useMemo(() => <Scroll>...</Scroll>, [])`). */
+  let activeHostPrev = null;
+  let activeHostNext = null;
+  let hostDepth = 0;
   let hookIndex = 0;
   /** Signature the compiler stamps on the next useState/useReducer call (its binding and initial value). */
   let pendingKey = null;
   const hookKey = (key) => { pendingKey = key; };
   let contextStack = [];
+  let providerValues = new Map();
+  let seenProviders = new Set();
+  let contextChangedDepth = 0;
   let effects = [];
+
+  /** Subtree wire-reference bookkeeping (`treeRefs` feature). */
+  let nextRefId = 1;
+  let pendingSent = [];
+  let deadRefs = [];
+
+  /** Stable integer canvas ids by node path (`canvasPatch` feature), plus previous wire tree. */
+  let canvasIds = new Map();
+  let nextCanvasId = 1;
+  let lastTree = null;
 
   /** Handler ids stay the same for the same node path and prop, so unchanged nodes stay equal. */
   let handlerIds = new Map();
@@ -90,6 +128,10 @@ const __sv_main = (() => {
     if (id === undefined) id = nextHandlerId++;
     usedHandlerIds.set(name, id);
     handlers.set(id, fn);
+    if (activeCollector) {
+      const oh = activeCollector.ownHandlers || (activeCollector.ownHandlers = []);
+      oh.push([name, id, fn]);
+    }
     return id;
   }
 
@@ -134,21 +176,47 @@ const __sv_main = (() => {
       renderInto(node.props.children, path + "/f", out);
       return;
     }
+    if (typeof type === "string") {
+      renderWeb(node, path, out);
+      return;
+    }
     if (type && type.$$host) {
+      const pr = node.props;
+      if (pr.className !== undefined || pr.style !== undefined || pr.onClick !== undefined || pr.class !== undefined || pr.onMouseEnter !== undefined || pr.onMouseLeave !== undefined || pr.onDoubleClick !== undefined) {
+        const made = adaptElement(node);
+        if (made !== node) {
+          renderInto(made, path, out);
+          return;
+        }
+      }
       out.push(renderHost(type.$$host, node, path));
       return;
     }
     if (type && type.$$provider) {
-      contextStack.push({ context: type.$$provider, value: node.props.value });
+      const ppath = path + "/p";
+      seenProviders.add(ppath);
+      if (activeCollector) {
+        const pv = activeCollector.childProviders || (activeCollector.childProviders = []);
+        pv.push(ppath);
+      }
+      // Keyed by place, holding which context and what value it gave last render: a Provider of
+      // another context in the same place (a conditional swapping them) counts as a change too.
+      const prev = providerValues.get(ppath);
+      const nextVal = node.props.value;
+      const changed = prev !== undefined && (prev.id !== type.$$provider || !Object.is(prev.value, nextVal));
+      if (prev === undefined || changed) providerValues.set(ppath, { id: type.$$provider, value: nextVal });
+      contextStack.push({ context: type.$$provider, value: nextVal });
+      if (changed) contextChangedDepth++;
       try {
-        renderInto(node.props.children, path + "/p", out);
+        renderInto(node.props.children, ppath, out);
       } finally {
+        if (changed) contextChangedDepth--;
         contextStack.pop();
       }
       return;
     }
     if (typeof type === "function" || (type && type.$$memo)) {
-      renderComponent(type, node.props, path, out);
+      renderComponent(type, node.props, node, path, out);
       return;
     }
     throw new TypeError("Unknown element type: " + describe(type) + ". Import components from \"@stella/view\".");
@@ -156,27 +224,148 @@ const __sv_main = (() => {
 
   function isDirtyBelow(path) {
     if (renderAll) return true;
-    for (const p of dirty) if (p === path || p.startsWith(path + "/")) return true;
+    if (dirty.size === 0) return false;
+    if (dirty.has(path)) return true;
+    const len = path.length;
+    for (const p of dirty) {
+      if (p.length > len && p.startsWith(path)) {
+        const ch = p.charCodeAt(len);
+        // Sub-paths start with '/', ':' (direct child component), or '@' (slot prop).
+        if (ch === 47 || ch === 58 || ch === 64) return true;
+      }
+    }
     return false;
   }
 
-  function renderComponent(type, props, path, out) {
+  function preserveCollector(col) {
+    const oh = col.ownHandlers;
+    if (oh) {
+      for (let i = 0; i < oh.length; i++) {
+        const e = oh[i];
+        usedHandlerIds.set(e[0], e[1]);
+        handlers.set(e[1], e[2]);
+      }
+    }
+    const ok = col.ownKeys;
+    if (ok) {
+      for (let i = 0; i < ok.length; i++) keyHandlers.set(ok[i][0], ok[i][1]);
+    }
+    const ch = col.childInsts;
+    if (ch) {
+      for (let i = 0; i < ch.length; i++) {
+        const ip = ch[i];
+        const ci = instances.get(ip);
+        if (ci) {
+          seen.add(ip);
+          preserveCollector(ci);
+        }
+      }
+    }
+    const pv = col.childProviders;
+    if (pv) {
+      for (let i = 0; i < pv.length; i++) seenProviders.add(pv[i]);
+    }
+  }
+
+  /** Adds what a cached host element registered (handlers, keys, child components, providers) to the collector around it. */
+  function mergeCollector(into, from) {
+    if (from.ownHandlers) {
+      const oh = into.ownHandlers || (into.ownHandlers = []);
+      for (let i = 0; i < from.ownHandlers.length; i++) oh.push(from.ownHandlers[i]);
+    }
+    if (from.ownKeys) {
+      const ok = into.ownKeys || (into.ownKeys = []);
+      for (let i = 0; i < from.ownKeys.length; i++) ok.push(from.ownKeys[i]);
+    }
+    if (from.childInsts) {
+      const ch = into.childInsts || (into.childInsts = []);
+      for (let i = 0; i < from.childInsts.length; i++) ch.push(from.childInsts[i]);
+    }
+    if (from.childProviders) {
+      const pv = into.childProviders || (into.childProviders = []);
+      for (let i = 0; i < from.childProviders.length; i++) pv.push(from.childProviders[i]);
+    }
+  }
+
+  function releaseRefs(entry) {
+    const ids = entry.refIds;
+    if (ids) {
+      for (let i = 0; i < ids.length; i++) deadRefs.push(ids[i]);
+      entry.refIds = null;
+    }
+    entry.wireRefs = null;
+    entry.wireRef = null;
+    entry.sent = false;
+  }
+
+  function releaseHostMap(map) {
+    if (!map) return;
+    for (const entry of map.values()) releaseRefs(entry);
+  }
+
+  function isCacheableNode(n) {
+    if (!n || typeof n !== "object" || n.$r !== undefined) return false;
+    if (n.c && n.c.length > 0) return true;
+    const p = n.p;
+    return !!(p && (p.rows || p.cells));
+  }
+
+  function renderComponent(type, props, element, path, out) {
     const fn = type.$$memo || type;
     const name = fn.name || "C";
     const ipath = path + ":" + name;
     seen.add(ipath);
+    if (activeCollector) {
+      const ch = activeCollector.childInsts || (activeCollector.childInsts = []);
+      ch.push(ipath);
+    }
     let inst = instances.get(ipath);
     if (!inst || inst.fn !== fn) {
       if (inst) unmount(ipath, inst);
-      inst = { fn, hooks: [], out: null, props: null, contexts: null };
+      inst = {
+        fn,
+        hooks: [],
+        out: null,
+        wireRefs: null,
+        refIds: null,
+        el: null,
+        props: null,
+        contexts: null,
+        ownHandlers: null,
+        ownKeys: null,
+        childInsts: null,
+        childProviders: null,
+        hosts: null,
+        sent: false,
+      };
       instances.set(ipath, inst);
-    } else if (type.$$memo && inst.out && type.equal(inst.props, props) && !isDirtyBelow(ipath) && sameContexts(inst)) {
-      markSeenBelow(ipath);
-      for (const child of inst.out) out.push(child);
+    } else if (
+      inst.out !== null &&
+      contextChangedDepth === 0 &&
+      (element === inst.el || (type.$$memo && type.equal(inst.props, props))) &&
+      !isDirtyBelow(ipath) &&
+      sameContexts(inst)
+    ) {
+      preserveCollector(inst);
+      const src = useTreeRefs && inst.sent && inst.wireRefs ? inst.wireRefs : inst.out;
+      for (let i = 0; i < src.length; i++) out.push(src[i]);
       return;
     }
+    releaseRefs(inst);
     const saved = current;
     const savedIndex = hookIndex;
+    const savedCollector = activeCollector;
+    const savedHostPrev = activeHostPrev;
+    const savedHostNext = activeHostNext;
+    const savedDepth = hostDepth;
+    inst.ownHandlers = null;
+    inst.ownKeys = null;
+    inst.childInsts = null;
+    inst.childProviders = null;
+    activeCollector = inst;
+    activeHostPrev = inst.hosts;
+    activeHostNext = null;
+    hostDepth = 0;
     current = { path: ipath, inst, keys: {} };
     hookIndex = 0;
     inst.contexts = [];
@@ -188,21 +377,63 @@ const __sv_main = (() => {
       hookIndex = savedIndex;
     }
     const mine = [];
-    renderInto(result, ipath, mine);
+    const outerOwner = owner;
+    owner = ipath;
+    try {
+      renderInto(result, ipath, mine);
+    } finally {
+      owner = outerOwner;
+      activeCollector = savedCollector;
+      // Release wire refs for any host-cache entries of this component that were not reused.
+      if (activeHostPrev) {
+        for (const [k, oldEntry] of activeHostPrev) {
+          if (!activeHostNext || activeHostNext.get(k) !== oldEntry) releaseRefs(oldEntry);
+        }
+      }
+      inst.hosts = activeHostNext;
+      activeHostPrev = savedHostPrev;
+      activeHostNext = savedHostNext;
+      hostDepth = savedDepth;
+    }
     inst.out = mine;
+    inst.el = element;
     inst.props = props;
-    for (const child of mine) out.push(child);
+    // Tag non-root component outputs as cacheable wire refs so a parent re-rendering never
+    // re-serializes a memoized child subtree.
+    if (useTreeRefs && path !== "" && mine.length > 0) {
+      let refIds = null;
+      let wireRefs = null;
+      for (let i = 0; i < mine.length; i++) {
+        const m = mine[i];
+        if (isCacheableNode(m)) {
+          if (!wireRefs) wireRefs = mine.slice();
+          // A node a child component (or a cached host element) already defined this render keeps
+          // its id: this component refers to it without owning it. Its owner can only re-render or
+          // unmount when this component re-renders too, so the id outlives this reference.
+          if (m.$d !== undefined) {
+            wireRefs[i] = { $r: m.$d };
+            continue;
+          }
+          const rid = nextRefId++;
+          m.$d = rid;
+          (refIds || (refIds = [])).push(rid);
+          wireRefs[i] = { $r: rid };
+        }
+      }
+      if (wireRefs) {
+        inst.refIds = refIds;
+        inst.wireRefs = wireRefs;
+        pendingSent.push(inst);
+      }
+    }
+    for (let i = 0; i < mine.length; i++) out.push(mine[i]);
   }
 
   function sameContexts(inst) {
-    if (!inst.contexts) return true;
-    for (const entry of inst.contexts) if (!Object.is(readContext(entry.context), entry.value)) return false;
+    const ctxs = inst.contexts;
+    if (!ctxs || ctxs.length === 0) return true;
+    for (let i = 0; i < ctxs.length; i++) if (!Object.is(readContext(ctxs[i].context), ctxs[i].value)) return false;
     return true;
-  }
-
-  function markSeenBelow(path) {
-    for (const p of instances.keys()) if (p === path || p.startsWith(path + "/")) seen.add(p);
-    for (const [name, id] of handlerIds) if (name.startsWith(path)) usedHandlerIds.set(name, id);
   }
 
   /** Function props a host node calls while rendering (not handlers). */
@@ -210,72 +441,199 @@ const __sv_main = (() => {
 
   function renderHost(type, element, path) {
     const props = element.props;
+    const depth = hostDepth++;
+    // Only cache host elements inside the top 2 levels of a component (e.g. `useMemo(() => <Scroll>...</Scroll>, [])`
+    // placed directly inside a parent); deep rows inside a List/Column never pay cache-map overhead.
+    const cacheableHost = depth < 3 && type !== "Canvas" && (props.children !== undefined || type === "List" || type === "Table");
+    const hkey = cacheableHost ? path + "#" + depth : "";
+    if (cacheableHost && activeHostPrev) {
+      const cached = activeHostPrev.get(hkey);
+      if (cached && cached.el === element && contextChangedDepth === 0 && !isDirtyBelow(path)) {
+        hostDepth--;
+        if (!activeHostNext) activeHostNext = new Map();
+        activeHostNext.set(hkey, cached);
+        // Propagate preserved handlers/children into the parent collector and active maps.
+        preserveCollector(cached);
+        if (activeCollector) mergeCollector(activeCollector, cached);
+        if (useTreeRefs) {
+          if (cached.sent && cached.wireRef) return cached.wireRef;
+          if (!cached.refIds && isCacheableNode(cached.node)) {
+            const rid = nextRefId++;
+            cached.node.$d = rid;
+            cached.refIds = [rid];
+            cached.wireRef = { $r: rid };
+            pendingSent.push(cached);
+          }
+        }
+        return cached.node;
+      }
+    }
+
+    const savedCollector = activeCollector;
+    let hostEntry = null;
+    if (cacheableHost) {
+      hostEntry = { el: element, node: null, wireRef: null, refIds: null, ownHandlers: null, ownKeys: null, childInsts: null, childProviders: null, sent: false };
+      activeCollector = hostEntry;
+    }
+
     const node = { t: type };
     if (element.key !== null) node.k = element.key;
     let p = null;
     let hs = null;
-    for (const name in props) {
-      if (name === "children") continue;
-      const value = props[name];
-      if (value === undefined) continue;
-      if (RENDER_PROPS[name] === 1 && typeof value === "function") continue;
-      if (typeof value === "function") {
-        (hs || (hs = {}))[name] = handlerFor(path, name, wrapHandler(type, name, value, props));
-        continue;
-      }
-      if (isElement(value) || (Array.isArray(value) && value.some(isElement))) {
-        const slot = [];
-        renderInto(value, path + "@" + name, slot);
-        (p || (p = {}))[name] = { $slot: slot };
-        continue;
-      }
-      (p || (p = {}))[name] = value;
-    }
-    if (type === "Canvas" && typeof props.draw === "function") (p || (p = {})).commands = drawCommands(props);
-    if (type === "List" && Array.isArray(props.items) && typeof props.renderItem === "function") {
-      const keyOf = typeof props.itemKey === "function" ? props.itemKey : (item, i) => (item && (item.id ?? item.key)) ?? i;
-      const rows = [];
-      const keys = [];
-      for (let i = 0; i < props.items.length; i++) {
-        const item = props.items[i];
-        const key = keyOf(item, i);
-        keys.push(key);
-        const row = [];
-        renderInto(props.renderItem(item, i), path + "/r" + key, row);
-        rows.push(row);
-      }
-      p = p || {};
-      delete p.items;
-      p.rows = rows;
-      p.rowKeys = keys;
-    }
-    if (type === "Table" && Array.isArray(props.rows) && typeof props.renderCell === "function") {
-      const columns = Array.isArray(props.columns) ? props.columns : [];
-      const cells = [];
-      for (let r = 0; r < props.rows.length; r++) {
-        const row = [];
-        for (let c = 0; c < columns.length; c++) {
-          const made = props.renderCell(props.rows[r], columns[c], r);
-          if (made === undefined || made === null) {
-            row.push(null);
-            continue;
-          }
-          const slot = [];
-          renderInto(made, path + "/c" + r + "." + c, slot);
-          row.push(slot);
+    try {
+      for (const name in props) {
+        if (name === "children") continue;
+        const value = props[name];
+        if (value === undefined) continue;
+        if (RENDER_PROPS[name] === 1 && typeof value === "function") continue;
+        if (typeof value === "function") {
+          (hs || (hs = {}))[name] = handlerFor(path, name, wrapHandler(type, name, value, props));
+          continue;
         }
-        cells.push(row);
+        if (isElement(value) || (Array.isArray(value) && value.some(isElement))) {
+          const slot = [];
+          renderInto(value, path + "@" + name, slot);
+          (p || (p = {}))[name] = { $slot: slot };
+          continue;
+        }
+        if (type === "DatePicker" && (name === "value" || name === "min" || name === "max")) {
+          (p || (p = {}))[name] = calendarValue(value, !!props.time && name === "value");
+          continue;
+        }
+        (p || (p = {}))[name] = value;
       }
-      (p || (p = {})).cells = cells;
+      if (type === "Canvas" && typeof props.draw === "function") {
+        p = p || {};
+        p.commands = drawCommands(props);
+        if (useCanvasPatch) {
+          let cid = canvasIds.get(path);
+          if (cid === undefined) {
+            cid = nextCanvasId++;
+            canvasIds.set(path, cid);
+          }
+          p.$c = cid;
+        }
+      }
+      if (type === "List" && Array.isArray(props.items) && typeof props.renderItem === "function") {
+        const keyOf = typeof props.itemKey === "function" ? props.itemKey : (item, i) => (item && (item.id ?? item.key)) ?? i;
+        const count = props.items.length;
+        // A host that windows lists gets the rows around what it shows (`rowStart` on, of `count`)
+        // and says where the user scrolled; others get every row.
+        const shown = listWindows ? listWindow(path, props, count) : { from: 0, to: count };
+        const rows = [];
+        const keys = [];
+        for (let i = shown.from; i < shown.to; i++) {
+          const item = props.items[i];
+          const key = keyOf(item, i);
+          keys.push(key);
+          const row = [];
+          renderInto(props.renderItem(item, i), path + "/r" + key, row);
+          rows.push(row);
+        }
+        p = p || {};
+        delete p.items;
+        p.rows = rows;
+        p.rowKeys = keys;
+        if (listWindows) {
+          p.rowStart = shown.from;
+          p.count = count;
+          (hs || (hs = {})).onVisibleRows = handlerFor(path, "onVisibleRows", (visible) => moveListWindow(path, visible));
+        }
+      }
+      if (type === "Table" && Array.isArray(props.rows) && typeof props.renderCell === "function") {
+        const columns = Array.isArray(props.columns) ? props.columns : [];
+        const cells = [];
+        for (let r = 0; r < props.rows.length; r++) {
+          const row = [];
+          for (let c = 0; c < columns.length; c++) {
+            const made = props.renderCell(props.rows[r], columns[c], r);
+            if (made === undefined || made === null) {
+              row.push(null);
+              continue;
+            }
+            const slot = [];
+            renderInto(made, path + "/c" + r + "." + c, slot);
+            row.push(slot);
+          }
+          cells.push(row);
+        }
+        (p || (p = {})).cells = cells;
+      }
+      if (p) node.p = p;
+      if (hs) node.h = hs;
+      if (props.children !== undefined && props.children !== null) {
+        const c = [];
+        renderInto(props.children, path, c);
+        if (c.length) node.c = c;
+      }
+    } finally {
+      hostDepth--;
+      activeCollector = savedCollector;
     }
-    if (p) node.p = p;
-    if (hs) node.h = hs;
-    if (props.children !== undefined && props.children !== null) {
-      const c = [];
-      renderInto(props.children, path, c);
-      if (c.length) node.c = c;
+
+    if (hostEntry) {
+      hostEntry.node = node;
+      if (savedCollector) mergeCollector(savedCollector, hostEntry);
+      if (!activeHostNext) activeHostNext = new Map();
+      activeHostNext.set(hkey, hostEntry);
     }
     return node;
+  }
+
+  // ------------------------------------------------------------------ dates
+
+  const pad2 = (n) => (n < 10 ? "0" : "") + n;
+  /** A Date (or a range of them) as the calendar strings `<DatePicker>` works in, in local time. */
+  function calendarValue(value, time) {
+    if (value instanceof Date) {
+      if (isNaN(value.getTime())) return null;
+      const day = value.getFullYear() + "-" + pad2(value.getMonth() + 1) + "-" + pad2(value.getDate());
+      return time ? day + "T" + pad2(value.getHours()) + ":" + pad2(value.getMinutes()) : day;
+    }
+    if (Array.isArray(value)) return { start: calendarValue(value[0], false), end: calendarValue(value[1], false) };
+    if (value && typeof value === "object" && ("start" in value || "end" in value || "from" in value || "to" in value)) {
+      return { start: calendarValue(value.start !== undefined ? value.start : value.from, false), end: calendarValue(value.end !== undefined ? value.end : value.to, false) };
+    }
+    return value === undefined ? null : value;
+  }
+
+  // ------------------------------------------------------------------ list windows
+
+  /** Rows rendered past each edge of what the host shows, and how close the edge may come before it moves. */
+  const LIST_AHEAD = 24;
+  const LIST_MARGIN = 6;
+  /** Each windowed List's rendered rows by node path, with the component that renders it; null when the host draws every row. */
+  let listWindows = null;
+
+  function listWindow(path, props, count) {
+    let w = listWindows.get(path);
+    if (!w) {
+      const estimate = typeof props.estimatedItemHeight === "number" && props.estimatedItemHeight > 0 ? props.estimatedItemHeight : 44;
+      const height = typeof props.height === "number" ? props.height : viewport.height > 0 ? viewport.height : 800;
+      w = { from: 0, to: Math.ceil(height / estimate) + LIST_AHEAD, count, owner: "" };
+      listWindows.set(path, w);
+    }
+    w.owner = owner;
+    w.count = count;
+    const from = Math.min(w.from, Math.max(0, count - (w.to - w.from)));
+    return { from: Math.max(0, from), to: Math.min(count, Math.max(from, 0) + (w.to - w.from)) };
+  }
+
+  /** The host shows rows `first`..`last` of a windowed List: render around them once they near an edge. */
+  function moveListWindow(path, visible) {
+    const w = listWindows && listWindows.get(path);
+    if (!w || !visible) return;
+    const first = Math.max(0, Math.floor(Number(visible.first) || 0));
+    const last = Math.max(first, Math.floor(Number(visible.last) || 0));
+    const topOk = w.from === 0 || first - w.from >= LIST_MARGIN;
+    const bottomOk = w.to >= w.count || w.to - 1 - last >= LIST_MARGIN;
+    if (first >= w.from && last < w.to && topOk && bottomOk) return;
+    w.from = Math.max(0, first - LIST_AHEAD);
+    w.to = Math.min(Math.max(w.count, last + 1), last + 1 + LIST_AHEAD);
+    // The List's own path is dirty too, so a cached host element holding it (a memoized
+    // `<List>` or a `<Scroll>` around one) renders again with the new rows.
+    dirty.add(path);
+    schedule(w.owner || undefined);
   }
 
   /** Host events carry one JSON value; handlers that take richer arguments are adapted here. */
@@ -284,41 +642,358 @@ const __sv_main = (() => {
       const rows = props.rows || [];
       return (index) => fn(rows[index], index);
     }
+    if (type === "Map" && name === "onMarkerPress") {
+      const markers = Array.isArray(props.markers) ? props.markers : [];
+      return (index) => fn(markers[index], index);
+    }
+    if (type === "List" && name === "onReorder") return (v) => fn(v && v.from, v && v.to);
     if (type === "Table" && name === "onSort") return (v) => fn(v && v.key, v && v.direction);
     return fn;
   }
 
+  // ------------------------------------------------------------------ canvas draw recorder
+
+  const num2 = (v) => (typeof v === "number" && v === v && v !== Infinity && v !== -Infinity ? Math.round(v * 100) / 100 : 0);
+  const num3 = (v) => (typeof v === "number" && v === v && v !== Infinity && v !== -Infinity ? Math.round(v * 1000) / 1000 : 0);
+
+  // Fixed-point values outside the fast range: NaN and ±Infinity are 0 (as the tuple encoding has
+  // them), finite values clamp to what a 32-bit integer holds, and angles wrap to one turn so a
+  // rotation that keeps growing (`g.rotate(time)`) keeps turning.
+  const FIXED_MAX = 2147483647;
+  function fixedBig(v, unit) {
+    if (typeof v !== "number" || v !== v || v === Infinity || v === -Infinity) return 0;
+    const scaled = Math.round(v * unit);
+    return scaled > FIXED_MAX ? FIXED_MAX : scaled < -FIXED_MAX ? -FIXED_MAX : scaled;
+  }
+  const TURN = Math.PI * 2;
+  function angleBig(v) {
+    if (typeof v !== "number" || v !== v || v === Infinity || v === -Infinity) return 0;
+    return Math.round((v % TURN) * 1000);
+  }
+
+  // Shared Graphics recorders: reused across every Canvas frame to eliminate per-frame closure churn.
+  // Outside a draw (a view that kept `g` and calls it from a timer) they record nothing.
+  // Compact mode writes pure integers (1/100 pt coords, 1/1000 angle/scale/alpha, pool indices) so
+  // PsychoScript's JSON writer hits its zero-allocation integer fast path for every element of `a`.
+  let cmdFlat = null;
+  let cmdPool = null;
+  let cmdColors = null;
+  let c0 = "";
+  let i0 = -1;
+  let c1 = "";
+  let i1 = -1;
+  let cmdLegacy = null;
+
+  function internColor(color) {
+    if (color === c0) return i0;
+    if (color === c1) return i1;
+    let idx = cmdColors.get(color);
+    if (idx === undefined) {
+      idx = cmdPool.length;
+      cmdPool.push(color);
+      cmdColors.set(color, idx);
+    }
+    if (i0 < 0) { c0 = color; i0 = idx; }
+    else if (i1 < 0) { c1 = color; i1 = idx; }
+    return idx;
+  }
+
+  const pushPool = (val) => {
+    const idx = cmdPool.length;
+    cmdPool.push(val);
+    return idx;
+  };
+  const pushStyle = (style) => (style && typeof style === "object" ? pushPool(style) : -1);
+
+  const gCompact = {
+    width: 0,
+    height: 0,
+    clear(color) {
+      if (cmdFlat === null) return gCompact;
+      cmdFlat.push(18, color ? internColor(String(color)) : -1);
+      return gCompact;
+    },
+    rect(x, y, w, h, style) {
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      const iw = typeof w === "number" && w > -2e7 && w < 2e7 ? (w * 100 + (w < 0 ? -0.5 : 0.5)) | 0 : fixedBig(w, 100);
+      const ih = typeof h === "number" && h > -2e7 && h < 2e7 ? (h * 100 + (h < 0 ? -0.5 : 0.5)) | 0 : fixedBig(h, 100);
+      if (style && typeof style.fill === "string" && style.fill !== "" && !style.stroke && style.opacity === undefined && style.radius === undefined) {
+        const f = style.fill;
+        cmdFlat.push(3, ix, iy, iw, ih, f === c0 ? i0 : f === c1 ? i1 : internColor(f));
+      } else {
+        cmdFlat.push(4, ix, iy, iw, ih, pushStyle(style));
+      }
+      return gCompact;
+    },
+    circle(x, y, r, style) {
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      const ir = typeof r === "number" && r > -2e7 && r < 2e7 ? (r * 100 + (r < 0 ? -0.5 : 0.5)) | 0 : fixedBig(r, 100);
+      if (style && typeof style.fill === "string" && style.fill !== "" && !style.stroke && style.opacity === undefined) {
+        const f = style.fill;
+        cmdFlat.push(1, ix, iy, ir, f === c0 ? i0 : f === c1 ? i1 : internColor(f));
+      } else {
+        cmdFlat.push(2, ix, iy, ir, pushStyle(style));
+      }
+      return gCompact;
+    },
+    ellipse(x, y, rx, ry, style) {
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      const irx = typeof rx === "number" && rx > -2e7 && rx < 2e7 ? (rx * 100 + (rx < 0 ? -0.5 : 0.5)) | 0 : fixedBig(rx, 100);
+      const iry = typeof ry === "number" && ry > -2e7 && ry < 2e7 ? (ry * 100 + (ry < 0 ? -0.5 : 0.5)) | 0 : fixedBig(ry, 100);
+      if (style && typeof style.fill === "string" && style.fill !== "" && !style.stroke && style.opacity === undefined) {
+        const f = style.fill;
+        cmdFlat.push(5, ix, iy, irx, iry, f === c0 ? i0 : f === c1 ? i1 : internColor(f));
+      } else {
+        cmdFlat.push(6, ix, iy, irx, iry, pushStyle(style));
+      }
+      return gCompact;
+    },
+    line(x1, y1, x2, y2, style) {
+      if (cmdFlat === null) return gCompact;
+      const ix1 = typeof x1 === "number" && x1 > -2e7 && x1 < 2e7 ? (x1 * 100 + (x1 < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x1, 100);
+      const iy1 = typeof y1 === "number" && y1 > -2e7 && y1 < 2e7 ? (y1 * 100 + (y1 < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y1, 100);
+      const ix2 = typeof x2 === "number" && x2 > -2e7 && x2 < 2e7 ? (x2 * 100 + (x2 < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x2, 100);
+      const iy2 = typeof y2 === "number" && y2 > -2e7 && y2 < 2e7 ? (y2 * 100 + (y2 < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y2, 100);
+      cmdFlat.push(7, ix1, iy1, ix2, iy2, pushStyle(style));
+      return gCompact;
+    },
+    path(d, style) {
+      if (cmdFlat === null) return gCompact;
+      cmdFlat.push(8, pushPool(String(d)), pushStyle(style));
+      return gCompact;
+    },
+    polyline(points, style) {
+      if (cmdFlat === null) return gCompact;
+      const n = points ? points.length : 0;
+      cmdFlat.push(9, pushStyle(style), n);
+      for (let i = 0; i < n; i++) {
+        const v = points[i];
+        cmdFlat.push(typeof v === "number" && v > -2e7 && v < 2e7 ? (v * 100 + (v < 0 ? -0.5 : 0.5)) | 0 : fixedBig(v, 100));
+      }
+      return gCompact;
+    },
+    text(text, x, y, style) {
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      cmdFlat.push(10, pushPool(String(text)), ix, iy, pushStyle(style));
+      return gCompact;
+    },
+    image(src, x, y, w, h) {
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      const iw = typeof w === "number" && w > -2e7 && w < 2e7 ? (w * 100 + (w < 0 ? -0.5 : 0.5)) | 0 : fixedBig(w, 100);
+      const ih = typeof h === "number" && h > -2e7 && h < 2e7 ? (h * 100 + (h < 0 ? -0.5 : 0.5)) | 0 : fixedBig(h, 100);
+      cmdFlat.push(11, pushPool(String(src)), ix, iy, iw, ih);
+      return gCompact;
+    },
+    save() {
+      if (cmdFlat === null) return gCompact;
+      cmdFlat.push(12);
+      return gCompact;
+    },
+    restore() {
+      if (cmdFlat === null) return gCompact;
+      cmdFlat.push(13);
+      return gCompact;
+    },
+    translate(x, y) {
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e7 && x < 2e7 ? (x * 100 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 100);
+      const iy = typeof y === "number" && y > -2e7 && y < 2e7 ? (y * 100 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 100);
+      cmdFlat.push(14, ix, iy);
+      return gCompact;
+    },
+    rotate(radians) {
+      if (cmdFlat === null) return gCompact;
+      const ir = typeof radians === "number" && radians > -2e6 && radians < 2e6 ? (radians * 1000 + (radians < 0 ? -0.5 : 0.5)) | 0 : angleBig(radians);
+      cmdFlat.push(15, ir);
+      return gCompact;
+    },
+    scale(x, y) {
+      if (cmdFlat === null) return gCompact;
+      const ix = typeof x === "number" && x > -2e6 && x < 2e6 ? (x * 1000 + (x < 0 ? -0.5 : 0.5)) | 0 : fixedBig(x, 1000);
+      const iy = y === undefined ? ix : typeof y === "number" && y > -2e6 && y < 2e6 ? (y * 1000 + (y < 0 ? -0.5 : 0.5)) | 0 : fixedBig(y, 1000);
+      cmdFlat.push(16, ix, iy);
+      return gCompact;
+    },
+    alpha(a) {
+      if (cmdFlat === null) return gCompact;
+      const ia = typeof a === "number" && a > -2e6 && a < 2e6 ? (a * 1000 + (a < 0 ? -0.5 : 0.5)) | 0 : fixedBig(a, 1000);
+      cmdFlat.push(17, ia);
+      return gCompact;
+    },
+  };
+
+  const gLegacy = {
+    width: 0,
+    height: 0,
+    clear(color) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["clear", color || null]); return gLegacy; },
+    rect(x, y, w, h, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["rect", num2(x), num2(y), num2(w), num2(h), style || {}]); return gLegacy; },
+    circle(x, y, r, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["circle", num2(x), num2(y), num2(r), style || {}]); return gLegacy; },
+    ellipse(x, y, rx, ry, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["ellipse", num2(x), num2(y), num2(rx), num2(ry), style || {}]); return gLegacy; },
+    line(x1, y1, x2, y2, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["line", num2(x1), num2(y1), num2(x2), num2(y2), style || {}]); return gLegacy; },
+    path(d, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["path", String(d), style || {}]); return gLegacy; },
+    polyline(points, style) {
+      if (cmdLegacy === null) return gLegacy;
+      const pts = [];
+      if (points) for (let i = 0; i < points.length; i++) pts.push(num2(points[i]));
+      cmdLegacy.push(["poly", pts, style || {}]);
+      return gLegacy;
+    },
+    text(text, x, y, style) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["text", String(text), num2(x), num2(y), style || {}]); return gLegacy; },
+    image(src, x, y, w, h) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["image", String(src), num2(x), num2(y), num2(w), num2(h)]); return gLegacy; },
+    save() { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["save"]); return gLegacy; },
+    restore() { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["restore"]); return gLegacy; },
+    translate(x, y) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["translate", num2(x), num2(y)]); return gLegacy; },
+    rotate(radians) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["rotate", num3(radians)]); return gLegacy; },
+    scale(x, y) { if (cmdLegacy === null) return gLegacy; const sx = num2(x); cmdLegacy.push(["scale", sx, y === undefined ? sx : num2(y)]); return gLegacy; },
+    alpha(a) { if (cmdLegacy === null) return gLegacy; cmdLegacy.push(["alpha", num2(a)]); return gLegacy; },
+  };
+
   function drawCommands(props) {
+    if (useCompactCanvas) {
+      const prevFlat = cmdFlat;
+      const prevPool = cmdPool;
+      const prevColors = cmdColors;
+      const prevC0 = c0, prevI0 = i0, prevC1 = c1, prevI1 = i1;
+      const prevW = gCompact.width;
+      const prevH = gCompact.height;
+      const flat = [];
+      const pool = [];
+      cmdFlat = flat;
+      cmdPool = pool;
+      cmdColors = new Map();
+      c0 = ""; i0 = -1; c1 = ""; i1 = -1;
+      gCompact.width = props.width || 0;
+      gCompact.height = props.height || 0;
+      try {
+        props.draw(gCompact);
+      } finally {
+        cmdFlat = prevFlat;
+        cmdPool = prevPool;
+        cmdColors = prevColors;
+        c0 = prevC0; i0 = prevI0; c1 = prevC1; i1 = prevI1;
+        gCompact.width = prevW;
+        gCompact.height = prevH;
+      }
+      return pool.length > 0 ? { $: 2, a: flat, p: pool } : { $: 2, a: flat };
+    }
+    const prevLegacy = cmdLegacy;
+    const prevW = gLegacy.width;
+    const prevH = gLegacy.height;
     const commands = [];
-    const push = (cmd) => {
-      commands.push(cmd);
-      return g;
-    };
-    const num = (v) => (typeof v === "number" && isFinite(v) ? Math.round(v * 100) / 100 : 0);
-    const g = {
-      width: props.width || 0,
-      height: props.height || 0,
-      clear: (color) => push(["clear", color || null]),
-      rect: (x, y, w, h, style) => push(["rect", num(x), num(y), num(w), num(h), style || {}]),
-      circle: (x, y, r, style) => push(["circle", num(x), num(y), num(r), style || {}]),
-      ellipse: (x, y, rx, ry, style) => push(["ellipse", num(x), num(y), num(rx), num(ry), style || {}]),
-      line: (x1, y1, x2, y2, style) => push(["line", num(x1), num(y1), num(x2), num(y2), style || {}]),
-      path: (d, style) => push(["path", String(d), style || {}]),
-      polyline: (points, style) => push(["poly", (points || []).map(num), style || {}]),
-      text: (text, x, y, style) => push(["text", String(text), num(x), num(y), style || {}]),
-      image: (src, x, y, w, h) => push(["image", String(src), num(x), num(y), num(w), num(h)]),
-      save: () => push(["save"]),
-      restore: () => push(["restore"]),
-      translate: (x, y) => push(["translate", num(x), num(y)]),
-      rotate: (radians) => push(["rotate", num(radians * 1000) / 1000]),
-      scale: (x, y) => push(["scale", num(x), num(y === undefined ? x : y)]),
-      alpha: (a) => push(["alpha", num(a)]),
-    };
-    props.draw(g);
+    cmdLegacy = commands;
+    gLegacy.width = props.width || 0;
+    gLegacy.height = props.height || 0;
+    try {
+      props.draw(gLegacy);
+    } finally {
+      cmdLegacy = prevLegacy;
+      gLegacy.width = prevW;
+      gLegacy.height = prevH;
+    }
     return commands;
   }
 
+  // ------------------------------------------------------------------ canvas-only diff
+
+  function sameDeep(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+    const aArr = Array.isArray(a);
+    if (aArr !== Array.isArray(b)) return false;
+    if (aArr) {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (!sameDeep(a[i], b[i])) return false;
+      return true;
+    }
+    let count = 0;
+    for (const k in a) {
+      count++;
+      if (!(k in b) || !sameDeep(a[k], b[k])) return false;
+    }
+    for (const k in b) {
+      if (!(k in a)) return false;
+      count--;
+    }
+    return count === 0;
+  }
+
+  function samePropsExcept(a, b, skip) {
+    if (a === b) return true;
+    if (!a || !b) return !a && !b;
+    let count = 0;
+    for (const k in a) {
+      if (k === skip) continue;
+      count++;
+      const av = a[k];
+      const bv = b[k];
+      if (av !== bv) {
+        if (!(k in b) || !sameDeep(av, bv)) return false;
+      }
+    }
+    for (const k in b) {
+      if (k === skip) continue;
+      if (!(k in a)) return false;
+      count--;
+    }
+    return count === 0;
+  }
+
+  function sameCommands(a, b) {
+    if (a === b) return true;
+    if (a && b && a.$ === 2 && b.$ === 2) {
+      const aa = a.a;
+      const ba = b.a;
+      if (aa.length !== ba.length) return false;
+      for (let i = 0; i < aa.length; i++) if (aa[i] !== ba[i]) return false;
+      return sameDeep(a.p, b.p);
+    }
+    return false;
+  }
+
+  /**
+   * True when `next` differs from `prev` only in `<Canvas>` draw commands (or not at all).
+   * Pushes `[canvasId, nextCommands, prevPropsObj]` for each changed canvas into `patches`.
+   */
+  function canvasOnlyDiff(prev, next, patches) {
+    if (prev === next) return true;
+    if (typeof prev !== "object" || prev === null || typeof next !== "object" || next === null) return false;
+    if (next.$r !== undefined) return prev.$r === next.$r || prev.$d === next.$r;
+    if (prev.$r !== undefined) return false;
+    if (prev.t !== next.t || prev.k !== next.k) return false;
+    if (!samePropsExcept(prev.h, next.h, null)) return false;
+    if (next.t === "Canvas" && next.p && typeof next.p.$c === "number") {
+      if (!samePropsExcept(prev.p, next.p, "commands")) return false;
+      if (prev.c || next.c) return false;
+      if (!sameCommands(prev.p && prev.p.commands, next.p.commands)) {
+        patches.push([next.p.$c, next.p.commands, prev.p]);
+      }
+      return true;
+    }
+    if (!samePropsExcept(prev.p, next.p, null)) return false;
+    const pc = prev.c;
+    const nc = next.c;
+    if (!pc && !nc) return true;
+    if (!pc || !nc || pc.length !== nc.length) return false;
+    for (let i = 0; i < nc.length; i++) {
+      if (!canvasOnlyDiff(pc[i], nc[i], patches)) return false;
+    }
+    return true;
+  }
+
   function unmount(path, inst) {
+    releaseRefs(inst);
+    releaseHostMap(inst.hosts);
+    inst.hosts = null;
     for (const hook of inst.hooks) {
       if (hook && hook.k === "effect" && typeof hook.cleanup === "function") {
         const cleanup = hook.cleanup;
@@ -333,32 +1008,86 @@ const __sv_main = (() => {
     scheduled = false;
     if (!root) return;
     seen = new Set();
+    seenProviders = new Set();
     usedHandlerIds = new Map();
     handlers = new Map();
     keyHandlers = new Map();
     effects = [];
+    pendingSent = [];
     const out = [];
     try {
       renderInto(h(root, null), "", out);
     } catch (error) {
       dirty.clear();
-      renderAll = false;
+      // What this pass changed is half done: the next render starts over from the root and is
+      // sent whole, not as canvas patches against the tree before it.
+      renderAll = true;
+      lastTree = null;
+      for (let i = 0; i < pendingSent.length; i++) {
+        pendingSent[i].out = null;
+        pendingSent[i].el = null;
+      }
+      pendingSent = [];
       fail("render", error);
       return;
     }
     dirty.clear();
     renderAll = false;
     handlerIds = usedHandlerIds;
-    for (const [path, inst] of instances) if (!seen.has(path)) unmount(path, inst);
-    rev += 1;
-    const keys = Array.from(keyHandlers.keys());
-    const message = { t: "render", rev, tree: out.length === 0 ? null : out.length === 1 ? out[0] : { t: "Column", c: out } };
-    const keyList = keys.join("\n");
-    if (keyList !== lastKeys) {
-      message.keys = keys;
-      lastKeys = keyList;
+    let unmountedAny = false;
+    for (const [path, inst] of instances) {
+      if (!seen.has(path)) {
+        unmount(path, inst);
+        unmountedAny = true;
+      }
     }
-    post(message);
+    if (providerValues.size > 0) {
+      for (const path of providerValues.keys()) {
+        if (!seenProviders.has(path)) providerValues.delete(path);
+      }
+    }
+    if (listWindows) for (const [path, w] of listWindows) if (!instances.has(w.owner)) listWindows.delete(path);
+    const keys = Array.from(keyHandlers.keys());
+    const keyList = keys.join("\n");
+    const tree = out.length === 0 ? null : out.length === 1 ? out[0] : { t: "Column", c: out };
+
+    let sentCanvasOnly = false;
+    if (useCanvasPatch && lastTree !== null && !unmountedAny && keyList === lastKeys && pendingSent.length === 0) {
+      const patches = [];
+      if (canvasOnlyDiff(lastTree, tree, patches)) {
+        if (patches.length > 0) {
+          rev += 1;
+          const wire = new Array(patches.length);
+          for (let i = 0; i < patches.length; i++) {
+            const p = patches[i];
+            if (p[2]) p[2].commands = p[1];
+            wire[i] = [p[0], p[1]];
+          }
+          post({ t: "canvas", rev, c: wire });
+          sentCanvasOnly = true;
+        } else if (deadRefs.length === 0) {
+          sentCanvasOnly = true;
+        }
+      }
+    }
+
+    if (!sentCanvasOnly) {
+      rev += 1;
+      const message = { t: "render", rev, tree };
+      if (keyList !== lastKeys) {
+        message.keys = keys;
+        lastKeys = keyList;
+      }
+      if (useTreeRefs && deadRefs.length > 0) {
+        message.drop = deadRefs;
+        deadRefs = [];
+      }
+      post(message);
+      lastTree = tree;
+      for (let i = 0; i < pendingSent.length; i++) pendingSent[i].sent = true;
+      pendingSent = [];
+    }
+
     const run = effects;
     effects = [];
     for (const effect of run) {
@@ -382,8 +1111,8 @@ const __sv_main = (() => {
     // initial value changed starts fresh. Repeats (a custom hook called twice) count up.
     const base = (kind === "state" || kind === "reducer") && pendingKey !== null ? kind + ":" + pendingKey : kind;
     pendingKey = null;
-    const seen = (current.keys[base] = (current.keys[base] || 0) + 1);
-    const key = base + "~" + seen;
+    const seenCount = (current.keys[base] = (current.keys[base] || 0) + 1);
+    const key = base + "~" + seenCount;
     let slot = inst.hooks[index];
     if (!slot || slot.k !== kind || slot.key !== key) {
       slot = make(restored(current.path, key));
@@ -459,7 +1188,8 @@ const __sv_main = (() => {
   }
 
   function readContext(context) {
-    for (let i = contextStack.length - 1; i >= 0; i--) if (contextStack[i].context === context) return contextStack[i].value;
+    const id = context.$$context;
+    for (let i = contextStack.length - 1; i >= 0; i--) if (contextStack[i].context === id) return contextStack[i].value;
     return context.value;
   }
 
@@ -484,7 +1214,12 @@ const __sv_main = (() => {
   }
 
   const useData = () => data;
-  const useViewport = () => viewport;
+  /** Components that read the viewport: only a change they can see renders again. */
+  const viewportReaders = new Set();
+  const useViewport = () => {
+    if (current) viewportReaders.add(current.path);
+    return viewport;
+  };
   const useTheme = () => theme;
 
   function useFrame(fn) {
@@ -519,7 +1254,14 @@ const __sv_main = (() => {
 
   function useKey(chords, fn) {
     const list = Array.isArray(chords) ? chords : [chords];
-    for (const chord of list) keyHandlers.set(String(chord), fn);
+    for (let i = 0; i < list.length; i++) {
+      const chord = String(list[i]);
+      keyHandlers.set(chord, fn);
+      if (activeCollector) {
+        const ok = activeCollector.ownKeys || (activeCollector.ownKeys = []);
+        ok.push([chord, fn]);
+      }
+    }
   }
 
   // ------------------------------------------------------------------ timers
@@ -580,11 +1322,11 @@ const __sv_main = (() => {
   let callSeq = 0;
   const calls = new Map();
 
-  function call(method, args) {
+  function call(method, args, progress) {
     const id = ++callSeq;
     post({ t: "call", id, m: method, a: args || [] });
     return new Promise((resolve, reject) => {
-      calls.set(id, { resolve, reject });
+      calls.set(id, { resolve, reject, progress });
     });
   }
 
@@ -600,6 +1342,114 @@ const __sv_main = (() => {
       text: () => Promise.resolve(body),
       json: () => Promise.resolve(JSON.parse(body)),
     };
+  }
+
+  // ------------------------------------------------------------------ files and sound
+
+  const toBase64 = (bytes) => {
+    if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+    const parts = [];
+    for (let i = 0; i < bytes.length; i += 8192) parts.push(String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 8192))));
+    return btoa(parts.join(""));
+  };
+  const fromBase64 = (text) => {
+    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
+    const s = atob(text);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  };
+  const hidden = (target, name, value) => Object.defineProperty(target, name, { value, enumerable: false });
+
+  /** A picked file as the view sees it: its facts as plain data (so it can go into useStorage), plus `bytes()` and `base64()`. */
+  function pickedFile(reply) {
+    if (!reply || typeof reply !== "object") return null;
+    const file = {};
+    for (const k in reply) if (k !== "id") file[k] = reply[k];
+    const id = reply.id;
+    const read = () => call("file.read", [id]);
+    hidden(file, "$file", id);
+    hidden(file, "base64", read);
+    hidden(file, "bytes", () => read().then(fromBase64));
+    return file;
+  }
+
+  /** What `saveFile` / `keepFile` were handed, in a shape the host can take. */
+  function fileContent(content) {
+    if (content instanceof Uint8Array) return { $bytes: toBase64(content) };
+    if (content && typeof content === "object" && !Array.isArray(content)) {
+      if (typeof content.$file === "string") return { $file: content.$file };
+      // A picked file kept in useStorage has lost its handle: what it still carries.
+      if (typeof content.name === "string" && typeof content.size === "number") {
+        if (typeof content.dataUrl === "string") return content.dataUrl;
+        if (typeof content.text === "string") return content.text;
+      }
+    }
+    return content;
+  }
+  const fileName = (content, fallback) => (content && typeof content === "object" && typeof content.name === "string" && content.name ? content.name : fallback);
+
+  function playSound(sound, options) {
+    return call("sound.play", [sound === undefined || sound === null ? "chime" : sound, options || {}]).then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+  const sound = (s, options) => playSound(s, options);
+  sound.play = playSound;
+
+  /** An image `ask` can look at, in a shape the host takes: a data: URI, an https or `stella://drive` URL, or bytes. */
+  function askImage(image) {
+    if (image instanceof Uint8Array) return { $bytes: toBase64(image) };
+    if (image && typeof image === "object") {
+      if (typeof image.dataUrl === "string") return image.dataUrl;
+      if (typeof image.src === "string") return image.src;
+      if (typeof image.url === "string") return image.url;
+      if (typeof image.uri === "string") return image.uri;
+    }
+    return image;
+  }
+
+  /**
+   * `stella.ask(prompt, options)`: the host answers with text, or with parsed JSON when the options
+   * carry a schema. `onStream(text, delta, partial)` (or `onDelta(delta, text)`) gets the reply as it
+   * is written; hosts that can't stream call it once with the whole reply.
+   */
+  function ask(prompt, options) {
+    const o = options && typeof options === "object" && !Array.isArray(options) ? options : typeof options === "string" ? { system: options } : {};
+    const onStream = typeof o.onStream === "function" ? o.onStream : typeof o.onText === "function" ? o.onText : typeof o.onPartial === "function" ? o.onPartial : null;
+    const onDelta = typeof o.onDelta === "function" ? o.onDelta : typeof o.onChunk === "function" ? o.onChunk : typeof o.onToken === "function" ? o.onToken : null;
+    const send = {};
+    for (const key in o) if (typeof o[key] !== "function" && key !== "signal") send[key] = o[key];
+    if (o.images !== undefined || o.image !== undefined) {
+      const given = o.images !== undefined ? o.images : o.image;
+      send.images = (Array.isArray(given) ? given : [given]).map(askImage);
+      delete send.image;
+    }
+    const streaming = Boolean(onStream || onDelta);
+    if (streaming) send.stream = true;
+    let text = "";
+    let streamed = false;
+    const tell = (all, delta, partial) => {
+      if (onStream) guard("event", () => onStream(all, delta, partial));
+      if (onDelta && delta) guard("event", () => onDelta(delta, all));
+    };
+    const progress = streaming
+      ? (v) => {
+          if (!v || typeof v !== "object") return;
+          streamed = true;
+          const delta = typeof v.delta === "string" ? v.delta : "";
+          text = typeof v.text === "string" ? v.text : text + delta;
+          tell(text, delta, v.partial);
+        }
+      : undefined;
+    return call("ask", [String(prompt === undefined || prompt === null ? "" : prompt), send], progress).then((value) => {
+      if (streaming && !streamed) {
+        const all = typeof value === "string" ? value : JSON.stringify(value);
+        tell(all, all, typeof value === "string" ? undefined : value);
+      }
+      return value;
+    });
   }
 
   const stella = {
@@ -631,9 +1481,20 @@ const __sv_main = (() => {
     notify: (title, options) => call("notify", [String(title), options || {}]),
     haptic: (kind) => call("haptic", [kind || "light"]).catch(() => undefined),
     share: (content) => call("share", [content]),
-    pickFile: (options) => call("pickFile", [options || {}]),
-    saveFile: (name, content, options) => call("saveFile", [String(name), content, options || {}]),
-    ask: (prompt, options) => call("ask", [String(prompt), options || {}]),
+    pickFile: (options) =>
+      call("pickFile", [options || {}, false]).then((reply) => (Array.isArray(reply) ? reply.map(pickedFile).filter(Boolean) : pickedFile(reply))),
+    pickFiles: (options) => call("pickFile", [options || {}, true]).then((reply) => (Array.isArray(reply) ? reply : reply ? [reply] : []).map(pickedFile).filter(Boolean)),
+    saveFile: (name, content, options) => {
+      if (content === undefined && name && typeof name === "object") return call("saveFile", [fileName(name, "file"), fileContent(name), options || {}]);
+      return call("saveFile", [String(name), fileContent(content), options || {}]);
+    },
+    keepFile: (content, options) => {
+      const o = options && typeof options === "object" ? options : typeof options === "string" ? { name: options } : {};
+      return call("keepFile", [fileContent(content), { ...o, name: o.name ? String(o.name) : fileName(content, "") }]);
+    },
+    removeFile: (src) => call("removeFile", [src && typeof src === "object" ? src.src : src]),
+    sound,
+    ask,
     send: (message) => call("send", [message]),
     location: () => call("location", []),
     get platform() {
@@ -711,7 +1572,12 @@ const __sv_main = (() => {
         frameRequested = false;
         const run = frameCallbacks;
         frameCallbacks = [];
-        for (const entry of run) guard("timer", () => entry.fn(message.time));
+        for (let i = 0; i < run.length; i++) guard("timer", () => run[i].fn(message.time));
+        return;
+      }
+      case "progress": {
+        const pending = calls.get(message.id);
+        if (pending && pending.progress) pending.progress(message.v);
         return;
       }
       case "reply": {
@@ -725,7 +1591,11 @@ const __sv_main = (() => {
       case "viewport":
         if (message.width !== viewport.width || message.height !== viewport.height) {
           viewport = { width: message.width, height: message.height };
-          schedule();
+          // A surface resizing (a window dragged) re-renders only views that read their size.
+          for (const path of viewportReaders) {
+            if (instances.has(path)) schedule(path);
+            else viewportReaders.delete(path);
+          }
         }
         return;
       case "theme":
@@ -754,9 +1624,94 @@ const __sv_main = (() => {
     }
   }
 
+// @include dialect.js
+
+  /** A lowercase HTML element: drawn as the kit element it stands for, with the text look and form it gives its children. */
+  function renderWeb(node, path, out) {
+    const made = adaptElement(node);
+    if (made === null || made === undefined || made === false) return;
+    const form = made.$$form !== undefined ? made : null;
+    const el = form ? form.el : made;
+    const inherited = inheritFrom(lookOf(node.props || {}));
+    if (form && form.$$form) formStack.push(form.$$form);
+    if (inherited) textStack.push(inherited);
+    try {
+      renderInto(el, path, out);
+    } finally {
+      if (inherited) textStack.pop();
+      if (form && form.$$form) formStack.pop();
+    }
+  }
+
+  // ------------------------------------------------------------------ React extras
+
+  // The rest of React's API that views write from habit, over the kit's own hooks.
+  let nextId = 1;
+  const flattenChildren = (children, out) => {
+    if (Array.isArray(children)) for (let i = 0; i < children.length; i++) flattenChildren(children[i], out);
+    else if (children !== null && children !== undefined && typeof children !== "boolean") out.push(children);
+    return out;
+  };
+  const Children = {
+    toArray: (children) => flattenChildren(children, []),
+    map: (children, fn) => (children === null || children === undefined ? children : flattenChildren(children, []).map(fn)),
+    forEach: (children, fn) => {
+      flattenChildren(children, []).forEach(fn);
+    },
+    count: (children) => flattenChildren(children, []).length,
+    only: (children) => {
+      const all = flattenChildren(children, []);
+      if (all.length !== 1) throw new Error("React.Children.only expected to receive a single child.");
+      return all[0];
+    },
+  };
+  function cloneElement(element, props) {
+    const all = { ...element.props };
+    let key = element.key;
+    if (props) for (const k in props) {
+      if (k === "key") key = props.key;
+      else all[k] = props[k];
+    }
+    if (arguments.length === 3) all.children = arguments[2];
+    else if (arguments.length > 3) all.children = Array.prototype.slice.call(arguments, 2);
+    return { $$v: 1, type: element.type, props: all, key };
+  }
+  const passThrough = (props) => props.children === undefined ? null : props.children;
+  const reactExtras = {
+    Children,
+    cloneElement,
+    isValidElement: isElement,
+    forwardRef: (render) => (props) => render(props, props.ref === undefined ? null : props.ref),
+    StrictMode: passThrough,
+    Suspense: passThrough,
+    Profiler: passThrough,
+    useId: () => {
+      const ref = useRef(null);
+      if (ref.current === null) ref.current = ":r" + (nextId++).toString(36) + ":";
+      return ref.current;
+    },
+    useTransition: () => [false, (fn) => fn()],
+    startTransition: (fn) => fn(),
+    useDeferredValue: (value) => value,
+    useInsertionEffect: useEffect,
+    useImperativeHandle: (ref, make, deps) =>
+      useEffect(() => {
+        if (typeof ref === "function") ref(make());
+        else if (ref) ref.current = make();
+      }, deps),
+    useSyncExternalStore: (subscribe, getSnapshot) => {
+      const [, bump] = useReducer((n) => n + 1, 0);
+      useEffect(() => subscribe(() => bump()), [subscribe]);
+      return getSnapshot();
+    },
+    useDebugValue: () => {},
+    version: "18.3.1",
+  };
+
   // ------------------------------------------------------------------ module
 
   const api = {
+    ...reactExtras,
     h,
     createElement: h,
     Fragment: FRAGMENT,
@@ -782,16 +1737,49 @@ const __sv_main = (() => {
   for (const name of [
     "Column", "Row", "Stack", "Grid", "Scroll", "Spacer", "Divider", "Pressable",
     "Text", "Markdown", "Image", "Icon", "Code", "Video", "Audio",
-    "Button", "TextField", "Checkbox", "Switch", "Slider", "Select", "Segmented",
-    "Tabs", "Disclosure", "Modal", "Table", "List", "Chart", "Canvas", "Progress",
+    "Button", "TextField", "Checkbox", "Switch", "Slider", "Select", "Segmented", "DatePicker",
+    "Tabs", "Disclosure", "Modal", "Table", "List", "Chart", "Sparkline", "Canvas", "Progress",
   ]) api[name] = host(name);
+  // `<Map>` is the kit's map, and `new Map()` in a file that imports it still makes the language's
+  // Map (PsychoScript constructs only classes and can't extend Map; `instanceof` reads false).
+  const LanguageMap = Map;
+  class MapHost {
+    constructor(entries) {
+      return new LanguageMap(entries);
+    }
+  }
+  if (typeof LanguageMap.groupBy === "function") MapHost.groupBy = LanguageMap.groupBy;
+  MapHost.$$host = "Map";
+  api.Map = MapHost;
+  api.MapView = MapHost;
+  api.moveItem = (list, from, to) => {
+    const out = Array.isArray(list) ? list.slice() : [];
+    if (!(from >= 0 && from < out.length)) return out;
+    const [item] = out.splice(from, 1);
+    out.splice(Math.max(0, Math.min(out.length, to)), 0, item);
+    return out;
+  };
 
+  let lucideNames = {};
+  let lucide = null;
   function requireModule(name) {
-    if (name === "@stella/view" || name === "react" || name === "react/jsx-runtime") return api;
+    if (name === "@stella/view" || name === "react" || name === "react/jsx-runtime" || name === "react-dom") return api;
+    if (name === "lucide-react" || name === "lucide" || name === "lucide-react-native") return lucide || (lucide = lucideModule(lucideNames));
+    if (name === "clsx" || name === "classnames" || name === "tailwind-merge" || name === "@/lib/utils" || name === "~/lib/utils" || name === "@/utils" || name === "@/lib/cn") return classNamesModule;
     throw new Error("A view can import only \"@stella/view\" (it asked for \"" + name + "\").");
   }
 
-  return async function main(given, factory) {
+  /** The component a module exports for the view: its default, else `App`, else its one exported component. */
+  function rootOf(exported) {
+    if (typeof exported === "function") return exported;
+    if (!exported) return null;
+    if (typeof exported.default === "function") return exported.default;
+    if (typeof exported.App === "function") return exported.App;
+    const named = Object.keys(exported).filter((k) => /^[A-Z]/.test(k) && typeof exported[k] === "function");
+    return named.length >= 1 ? exported[named[named.length - 1]] : null;
+  }
+
+  async function main(given, factory, meta) {
     input = given || {};
     if (input.protocol !== undefined && input.protocol !== PROTOCOL) {
       post({ t: "error", phase: "main", message: "This view needs a different version of Stella (view protocol " + PROTOCOL + ", host " + input.protocol + ")." });
@@ -802,11 +1790,17 @@ const __sv_main = (() => {
     storage = input.storage && typeof input.storage === "object" ? { ...input.storage } : {};
     data = input.data === undefined ? null : input.data;
     restore = input.restore || {};
+    const feats = Array.isArray(input.features) ? input.features : null;
+    listWindows = feats && feats.indexOf("listWindows") >= 0 ? new Map() : null;
+    useTreeRefs = !!(feats && feats.indexOf("treeRefs") >= 0);
+    useCanvasPatch = !!(feats && feats.indexOf("canvasPatch") >= 0);
+    useCompactCanvas = !!(feats && feats.indexOf("compactCanvas") >= 0);
+    lucideNames = meta && meta.lucide && typeof meta.lucide === "object" ? meta.lucide : {};
     const module = { exports: {} };
     try {
       factory(requireModule, module.exports, module, consoleShim, stella, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, h, FRAGMENT, hookKey);
       const exported = module.exports;
-      root = typeof exported === "function" ? exported : exported.default || exported.App || null;
+      root = rootOf(exported);
       if (typeof root !== "function") throw new Error("A view must `export default` its root component.");
     } catch (error) {
       fail("main", error);
@@ -818,5 +1812,7 @@ const __sv_main = (() => {
       const message = await __host.receive();
       handle(message);
     }
-  };
+  }
+  main.globals = webGlobals;
+  return main;
 })();

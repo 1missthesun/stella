@@ -51,6 +51,8 @@ import {
 } from "./journal-crypto.js";
 import {
   historySearchKinds,
+  historySnippetChars,
+  historySnippetWindow,
   historySearchLimit,
   historySearchMatch,
   historySearchTerms,
@@ -58,7 +60,7 @@ import {
   type HistorySearchHit,
   type HistorySearchOptions,
 } from "@stella/contracts/history-search";
-import { redactSensitiveJson } from "@stella/contracts/sensitive-data";
+import { redactToolResultJson } from "@stella/contracts/sensitive-data";
 
 const isAgentActivityPayload = (
   payload: unknown,
@@ -1032,12 +1034,12 @@ export class Journal {
       kind: row.kind,
       at: new Date(Number(row.created_at)).toISOString(),
       turnId: row.turn_id,
-      snippet: this.searchSnippet(row.seq, text),
+      snippet: this.searchSnippet(row.seq, text, historySnippetChars(options)),
       archived: row.seq < floor,
     }));
   }
 
-  private searchSnippet(seq: number, queryText: string): string {
+  private searchSnippet(seq: number, queryText: string, chars?: number): string {
     const crypto = this.ensureCrypto();
     let text: string | null = null;
     const side = this.sql
@@ -1075,11 +1077,14 @@ export class Journal {
     for (const token of historyTokens(queryText)) {
       const at = lower.indexOf(token);
       if (at < 0) continue;
-      const start = Math.max(0, at - 80);
-      const end = Math.min(text.length, at + token.length + 80);
+      const { start, end } =
+        chars !== undefined
+          ? historySnippetWindow(text, at, chars)
+          : { start: Math.max(0, at - 80), end: Math.min(text.length, at + token.length + 80) };
       return `${start > 0 ? "…" : ""}${text.slice(start, at)}[${text.slice(at, at + token.length)}]${text.slice(at + token.length, end)}${end < text.length ? "…" : ""}`;
     }
-    return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+    const head = chars ?? 160;
+    return text.length > head ? `${text.slice(0, head)}…` : text;
   }
 
   meta(): MetaRow {
@@ -1194,7 +1199,7 @@ export class Journal {
     const columns = { ...inputColumns };
     if (typeof columns.payload_json === "string") {
       if (columns.role === "toolResult") {
-        columns.payload_json = redactSensitiveJson(columns.payload_json);
+        columns.payload_json = redactToolResultJson(columns.payload_json);
       }
       columns.payload_json = this.encodePayload(columns.payload_json);
       if (typeof columns.bytes === "number") {
@@ -2543,13 +2548,15 @@ export class Journal {
     return rows[0] ?? null;
   }
 
-  insertSegment(row: SegmentRow): void {
-    this.sql.exec(
+  insertSegment(row: SegmentRow): boolean {
+    return this.sql.exec(
       `INSERT INTO segments (first_seq, last_seq, rows, bytes, r2_key, state, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(first_seq) DO UPDATE SET
          last_seq = excluded.last_seq, rows = excluded.rows, bytes = excluded.bytes,
-         r2_key = excluded.r2_key`,
+         r2_key = excluded.r2_key
+       WHERE segments.state <> 'uploading'
+       RETURNING first_seq`,
       row.first_seq,
       row.last_seq,
       row.rows,
@@ -2557,15 +2564,20 @@ export class Journal {
       row.r2_key,
       row.state,
       row.created_at,
-    );
+    ).toArray().length > 0;
   }
 
-  commitSegment(firstSeq: number, lastSeq: number): void {
-    this.ctx.storage.transactionSync(() => {
-      this.sql.exec(
-        `UPDATE segments SET state = 'committed' WHERE first_seq = ?`,
+  commitSegment(firstSeq: number, lastSeq: number, r2Key: string): boolean {
+    return this.ctx.storage.transactionSync(() => {
+      const marked = this.sql.exec(
+        `UPDATE segments SET state = 'committed'
+          WHERE first_seq = ? AND last_seq = ? AND r2_key = ? AND state = 'uploading'
+          RETURNING first_seq`,
         firstSeq,
-      );
+        lastSeq,
+        r2Key,
+      ).toArray().length;
+      if (marked === 0) return false;
       const removed = this.sql
         .exec<{ rows: number; bytes: number | null; tokens: number | null }>(
           `SELECT COUNT(*) AS rows, SUM(bytes) AS bytes, SUM(tokens) AS tokens
@@ -2597,6 +2609,7 @@ export class Journal {
         `DELETE FROM turns WHERE last_seq IS NOT NULL AND last_seq <= ?`,
         lastSeq,
       );
+      return true;
     });
   }
 

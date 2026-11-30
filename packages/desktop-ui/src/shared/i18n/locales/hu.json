@@ -84,6 +84,11 @@
         "add": "Hozzáadás",
         "dictationError": "Diktálás: {error}",
         "stop": "Leállítás",
+        "send": "Küldés",
+        "dictate": "Diktálás indítása",
+        "transcribing": "Átírás…",
+        "voiceStart": "Hangbeszélgetés indítása",
+        "voiceStop": "Hangbeszélgetés befejezése",
         "placeholder": {
           "capturing": "Képernyő rögzítése…",
           "recording": "Kérdezz a felvételről…",
@@ -306,20 +311,6 @@
       },
       "voiceSession": {
         "label": "Beszélgetés a Stellával"
-      },
-      "catchUp": {
-        "pill": "Összefoglaló",
-        "pillLabel": "{count} új üzenet összefoglalása",
-        "title": "Összefoglaló",
-        "done": "Kész",
-        "ongoing": "Folyamatban",
-        "waiting": "Rád vár",
-        "loading": "Összefoglalás…",
-        "failed": "Nem sikerült megírni az összefoglalót.",
-        "retry": "Újra",
-        "empty": "Semmi új, amit érdemes megemlíteni.",
-        "close": "Bezárás",
-        "notLoaded": "Ez az üzenet már nincs a csevegésben."
       },
       "attach": {
         "failedTitle": "Nem sikerült csatolni a fájlt",
@@ -679,10 +670,37 @@
     "stoppedReply": "A Stella nem tudta elindítani ezt a választ",
     "tryAgainHint": "Próbáld újra.",
     "heldSend": {
-      "title": "Az üzeneted várakozik",
-      "description": "Jelentkezz be a Stellába, vagy kapcsold össze a ChatGPT- vagy Claude-előfizetésedet. Amint megteszed, elküldjük.",
-      "signIn": "Bejelentkezés",
-      "connect": "Válaszd ki az AI-t"
+      "title": "Jelentkezz be, és folytasd ingyen",
+      "description": "Nincs szükség MI-előfizetésre. Az üzeneted elmegy, amint bejelentkeztél.",
+      "signIn": "Bejelentkezés"
+    },
+    "connectPlan": {
+      "outTitle": "Elhasználtad az ingyenes keretet",
+      "outBody": "Folytasd ingyen a már meglévő MI-előfizetéseddel.",
+      "outBodyChatGpt": "Folytasd ingyen a már meglévő ChatGPT-előfizetéseddel.",
+      "nearTitle": "Az ingyenes keret majdnem elfogyott",
+      "nearBody": "Utána folytasd ingyen a már meglévő MI-előfizetéseddel.",
+      "nearBodyChatGpt": "Utána folytasd ingyen a már meglévő ChatGPT-előfizetéseddel.",
+      "chooseTitle": "Kapcsold össze az MI-előfizetésedet",
+      "chooseBody": "A Stella ingyen fut vele. Az üzeneted elmegy, amint összekapcsoltad.",
+      "chooseBodyNoResend": "A Stella ingyen fut vele.",
+      "connect": "MI-előfizetés összekapcsolása",
+      "connectChatGpt": "ChatGPT összekapcsolása",
+      "plans": "Csomagok megtekintése",
+      "noPlan": "Nincs MI-előfizetésed?",
+      "plus": "Stella Plus · {price}/hó",
+      "otherWays": "API-kulcs vagy helyi modell használata",
+      "waiting": "Fejezd be a bejelentkezést a böngészőben.",
+      "claudeCliMissing": "Előbb telepítsd a Claude Code-ot, aztán próbáld újra.",
+      "failed": "Nem sikerült összekapcsolni. Újrapróbálod?",
+      "sending": "Összekapcsolva. Üzenet küldése…",
+      "connected": "Összekapcsolva. Minden kész.",
+      "plusSending": "Már Stella Plus-előfizető vagy. Üzenet küldése…",
+      "plusReady": "Már Stella Plus-előfizető vagy.",
+      "bubble": "Elhasználtad az ingyenes Stella-keretet. Kapcsold össze a ChatGPT-, Claude- vagy Gemini-előfizetésedet, hogy ingyen folytasd, vagy válts Stella Plusra.",
+      "pillLead": "Van Claude, ChatGPT vagy Gemini előfizetésed?",
+      "pillLeadChatGpt": "Van ChatGPT-d?",
+      "pillAction": "Csatlakoztasd az előfizetésed"
     }
   },
   "cloudBrowser": {
@@ -1075,15 +1093,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "Engedélyezed: {name}?",
+      "allowBody": "{name} megkapja az összes mentett belépésedet.",
       "notNow": "Most nem",
       "allow": "Engedélyezés",
       "failed": "Ez nem sikerült. Próbáld újra.",
       "matchTitle": "Nézd meg, hogy {name} ezt a kódot mutatja-e",
       "otherDevice": "a másik eszközöd",
-      "useAnother": "Másik eszköz",
       "matches": "Egyezik",
       "getTitle": "Hozd ide a belépéseidet",
       "getBody": "Engedélyezd itt: {names}.",
+      "unlockTitle": "Itt használod a mentett belépéseidet?",
+      "unlockBody": "Így ez a számítógép megkapja az összes mentett belépésedet. Engedélyezd itt: {names}.",
+      "unlockBodyFor": "A Stellának szüksége van a(z) {service} mentett belépésedre. Így ez a számítógép megkapja az összes mentett belépésedet. Engedélyezd itt: {names}.",
       "cloudUsed": "Felhőfeladat használta: {label}"
     }
   },
@@ -1785,6 +1806,20 @@
       "makePrivate": "Priváttá tétel",
       "shareFailed": "Nem sikerült módosítani a linket",
       "missing": "Ez a nézet már nincs az appjaid között."
+    },
+    "p2p": {
+      "title": "A Stella használata a számítógépeden",
+      "intro": "A számítógépeden nyisd meg a Beállítások › Fiók › Eszköz csatlakoztatása menüt, és olvasd be a megjelenő kódot. Közvetlenül a számítógépedhez csatlakozik, fiók nélkül.",
+      "cameraDenied": "A Stella nem tudja használni a kamerát. Engedélyezd a Beállításokban, vagy illeszd be a kódot.",
+      "invalidCode": "Ez nem Stella párosítási kód.",
+      "confirmTitle": "Párosítás ezzel: {name}?",
+      "confirmTitleUnknown": "Párosítás ezzel a számítógéppel?",
+      "confirmIntro": "Csak a saját számítógépeddel párosíts: ez a telefon használhatja majd a Stelláját.",
+      "confirmId": "Számítógép-azonosító: {id}",
+      "confirmPair": "Párosítás",
+      "checking": "A számítógép ellenőrzése…",
+      "computers": "Saját számítógépek",
+      "cloudChats": "{name} a Stella-fiókodban tárolja a beszélgetéseit. Jelentkezz be itt azzal a fiókkal, hogy lásd őket."
     }
   },
   "onboarding": {
@@ -1819,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Szia, én Stella vagyok. Először válaszd ki, hogyan gondolkodjak: a meglévő Claude- vagy ChatGPT-előfizetésed, a saját kulcsod vagy egy Stella-fiók."
+        "signin": "Szia, Stella vagyok. Azonnal kezdhetsz csevegni."
       },
       "progress": "Beállítás állapota",
       "replies": {
@@ -1827,40 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Bármelyik elég. A többit később is hozzáadhatod.",
+        "body": "Ingyenes kezdés, előfizetés nélkül.",
         "claudeCliMissing": "Előbb telepítsd a Claude Code-ot, majd próbáld újra.",
         "connect": "Csatlakozás",
         "error": "Nem sikerült csatlakozni. Próbáljuk újra?",
-        "hint": "Az indulás ingyenes.",
         "inUse": "Használatban",
         "options": {
           "apikey": {
-            "body": "Használd a saját Anthropic-, OpenAI-, Google- vagy más kulcsodat.",
             "title": "API-kulcs"
           },
           "chatgpt": {
             "body": "Jelentkezz be a ChatGPT-vel az előfizetésed használatához.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Jelentkezz be Google-lel a Gemini használatához.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Használd a Claude Pro vagy Max előfizetésedet.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google vagy e-mail. A beszélgetéseid követnek a telefonodra.",
-            "title": "Stella-fiók"
+            "body": "Beépített MI, ingyenes kezdés",
+            "title": "Stella"
           }
         },
         "settledDesc": "Bármikor módosíthatod a Beállításokban.",
         "settledEngine": "{name} használatban",
-        "settledStella": "Bejelentkezve a Stellába",
         "signIn": "Bejelentkezés",
-        "title": "Válaszd ki az MI-t",
+        "title": "Stella készen áll",
         "use": "Használat",
         "waiting": "Fejezd be a bejelentkezést a böngészőben, aztán gyere vissza ide.",
-        "settledNone": "Még nincs kiválasztva AI",
-        "settledNoneDesc": "Jelentkezz be vagy kapcsolj össze egy előfizetést bármikor, és kezdhetsz is.",
-        "fineOwnPlan": "A ChatGPT és a Claude Code a saját OpenAI- vagy Anthropic-előfizetésedet használja. Ezt bármikor módosíthatod a Beállításokban."
+        "settledTrial": "A Stella készen áll",
+        "settledTrialDesc": "Jelentkezz be bármikor, és folytasd ingyen.",
+        "useApiKey": "API-kulcs használata"
       },
       "skipSetup": "Skip setup"
     },
@@ -2133,7 +2169,7 @@
       "active": "Aktív",
       "addInCloud": "A felhőben",
       "addOnComputer": "Ezen a számítógépen",
-      "cardIntro": "Használd a már előfizetett Claude- vagy ChatGPT-csomagodat.",
+      "cardIntro": "Használd a már előfizetett Claude-, ChatGPT- vagy Gemini-csomagodat.",
       "chatgptBrowserWaiting": "Fejezd be a bejelentkezést a ChatGPT-be a böngésződben.",
       "chatgptCloudSignedIn": "A felhőd be van jelentkezve a ChatGPT-be.",
       "chatgptComputerSignedIn": "Ez a számítógép be van jelentkezve a ChatGPT-be.",
@@ -2178,7 +2214,9 @@
         "reasonCloudLogin": "A felhő bejelentkezése",
         "reasonOtherLogin": "Stellában hozzáadva",
         "reasonOwnLogin": "Ennek a számítógépnek a saját Claude Code-bejelentkezése",
-        "reasonSelected": "Kiválasztva a Stellában"
+        "reasonSelected": "Kiválasztva a Stellában",
+        "noteKeychain": "{place}: a bejelentkezés még el van mentve, de a Mac Kulcskarikája nem találja.",
+        "rowKeychain": "Nem található a Kulcskarikában"
       },
       "claudeLogin": {
         "approve": "Hagyd jóvá a megnyílt Anthropic-oldalon, és a bejelentkezés magától befejeződik.",
@@ -2246,14 +2284,13 @@
       "whereNone": "Nincs bejelentkezve",
       "stellaModels": "Stella modelljei",
       "stellaModelsHint": "A Stella-csomagod része",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Bejelentkezés Google-fiókkal",
-      "antigravitySignedIn": "Ez a számítógép be van jelentkezve a Google Antigravitybe.",
-      "antigravityHint": "Gemini a Google-előfizetéseddel",
+      "antigravitySignedIn": "Ez a számítógép be van jelentkezve a Geminibe.",
+      "antigravityHint": "A Google-előfizetésedet használja",
       "antigravityOpened": "Megnyílt a Google bejelentkezési oldala a böngésződben. Jelentkezz be ott, majd illeszd be a megjelenő kódot.",
       "antigravityCode": "Illeszd be a Google által mutatott kódot",
-      "antigravityPreparing": "A Google Antigravity előkészítése…",
-      "antigravityRisk": "A Google korlátozhatja a felügyelet nélküli munkára használt fiókokat."
+      "antigravityPreparing": "Gemini előkészítése…"
     },
     "engineModels": {
       "ariaLabel": "{engine} modellek",
@@ -2612,7 +2649,7 @@
       "general": "Általános",
       "shortcuts": "Gyorsbillentyűk",
       "privacy": "Adatvédelem",
-      "ai": "Claude és ChatGPT"
+      "ai": "AI-csomagok"
     },
     "title": "Beállítások",
     "voiceAgent": {
@@ -2676,6 +2713,11 @@
       "removedHere": "Eltávolítva az eszközeid közül",
       "declined": "Nem engedélyezett",
       "askAgain": "Újrakérés",
+      "onOtherDevices": "A mentett belépéseid itt vannak: {names}",
+      "useHereHint": "Ha itt használod őket, ez a számítógép mindet megkapja.",
+      "useHere": "Használat itt",
+      "notSyncingWith": "Nincs szinkronizálva ezzel: {names}",
+      "syncHere": "Szinkronizálás itt",
       "asked": "Kérés elküldve: {time}. Engedélyezd itt: {names}.",
       "askFailed": "Nem sikerült elküldeni a kérést. A Stella tovább próbálkozik.",
       "askedNow": "Elküldve",
@@ -2769,6 +2811,8 @@
         "developerCheckout": "A Stella itt egy fejlesztői példányból fut: a frissítések nem módosítják, és semmi sem kerül megosztásra a többi számítógépeddel."
       },
       "updating": "Frissítés…",
+      "gettingUpdateReady": "Frissítés előkészítése…",
+      "downloadingUpdate": "Frissítés letöltése…",
       "afterRecording": "A felvétel után",
       "afterReply": "Miután Stella befejezte a választ",
       "devices": {
@@ -3569,7 +3613,10 @@
     "signIn": "Bejelentkezés",
     "signedInContinuing": "Bejelentkeztél a Claude-ba. Stella most válaszol.",
     "signedInAsResend": "Bejelentkeztél a Claude-ba ezzel: {email}. A folytatáshoz küldd el újra az üzeneted.",
-    "signedInResend": "Bejelentkeztél a Claude-ba. A folytatáshoz küldd el újra az üzeneted."
+    "signedInResend": "Bejelentkeztél a Claude-ba. A folytatáshoz küldd el újra az üzeneted.",
+    "keychainTitle": "A Claude nem találja a bejelentkezésedet ezen a Macen",
+    "keychainDescription": "A Claude-bejelentkezésed továbbra is el van mentve ennek a Macnek a bejelentkezési kulcskarikájában, de a Kulcskarika-keresések nem találják, általában mert a bejelentkezési kulcskarikát eltávolították a keresési listáról. Semmi sem lett kijelentkeztetve.",
+    "keychainHeldDescription": "A Claude-bejelentkezésed továbbra is el van mentve ennek a Macnek a bejelentkezési kulcskarikájában, de a Kulcskarika-keresések nem találják. Semmi sem lett kijelentkeztetve. Az üzeneted megmarad, és elmegy, amint újra megtalálható."
   },
   "email": {
     "title": "E-mail",
@@ -3995,13 +4042,16 @@
     "forgetBody": "Ez az eszköz többé nem csatlakozik hozzá. A csevegések azon a számítógépen maradnak.",
     "computerChat": "Stella itt: {name}",
     "pair": {
-      "intro": "Olvasd be a telefonodon a Stellával, vagy illeszd be a kódot egy másik számítógép Stellájába. Közvetlenül ehhez a számítógéphez csatlakozik, fiók nélkül, és egyszer működik.",
-      "copy": "Kód másolása"
+      "intro": "Olvasd be a telefonodon a Stella alkalmazással. Másik számítógépen írd be az alábbi kódot a Stella „Másik számítógép Stellájának használata” részében.",
+      "copy": "Kód másolása",
+      "shortLabel": "Rövid párosítási kód",
+      "useOffline": "Offline kód használata",
+      "noShort": "A rövid kódokhoz internet kell. Inkább illeszd be ezt a kódot a másik számítógépen."
     },
     "enter": {
       "title": "Másik számítógép Stellájának használata",
-      "intro": "Azon a számítógépen nyisd meg a Beállítások › Fiók › Eszköz csatlakoztatása menüt, és illeszd be ide a kódot.",
-      "label": "Párosítási kód",
+      "intro": "Vagy írd be a másik számítógép Beállítások › Fiók › Eszköz csatlakoztatása menüjében látható kódot.",
+      "label": "Kód",
       "connect": "Csatlakozás",
       "connecting": "Csatlakozás…"
     },
@@ -4020,7 +4070,29 @@
       "held": "{name} alvó módban vagy offline. Az üzeneted elmegy, amint újra elérhető.",
       "connecting": "Csatlakozás ehhez: {name}…",
       "unpaired": "{name} megszüntette a párosítást ezzel az eszközzel.",
-      "back": "Vissza ehhez a számítógéphez"
+      "back": "Vissza ehhez a számítógéphez",
+      "memoryTitle": "{name} memóriája",
+      "memoryEmpty": "Még nincs semmi mentve."
+    },
+    "local": {
+      "label": "Eszközök keresése ezen a hálózaton",
+      "description": "Az azonos hálózaton lévő telefonok és számítógépek kód nélkül párosíthatók. A számítógép engedélyt kérhet a helyi hálózat eléréséhez."
+    },
+    "nearby": {
+      "title": "Közeli számítógépek",
+      "looking": "Számítógépek keresése ezen a hálózaton…",
+      "waiting": "A folytatáshoz engedélyezd a(z) {name} eszközön.",
+      "connectTo": "Csatlakozás ehhez: {name}",
+      "digitsTitle": "Csatlakozás ehhez: {name}",
+      "digitsIntro": "Írd be a {name} által most mutatott hat számjegyet.",
+      "digitsLabel": "Hatjegyű kód",
+      "denied": "{name} nem engedélyezte.",
+      "ended": "{name} lezárta a kérést. Próbáld újra.",
+      "requestTitle": "{name} használni szeretné a Stella alkalmazást ezen a számítógépen",
+      "requestIntro": "Írd be ezt a kódot a(z) {name} eszközön a hozzáféréshez. Ha nem te kérted, ne engedélyezd.",
+      "deny": "Tiltás",
+      "allow": "Engedélyezés",
+      "allowIntro": "Csak akkor engedélyezd, ha most csatlakoztatod a(z) {name} eszközt."
     }
   }
 }

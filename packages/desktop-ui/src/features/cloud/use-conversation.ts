@@ -140,9 +140,16 @@ export type CloudConversationView = {
   dismissSend: (clientMsgId: string) => void;
   cancelTurn: (turnId: string) => Promise<boolean>;
   cancelPending: (clientMsgId: string) => Promise<boolean>;
-  loadOlder: () => void;
+  /** False when no older page was asked for. */
+  loadOlder: () => boolean;
+  /** Keeps what a focus view reads back until the returned release runs. */
+  holdReadBack: () => () => void;
+  /** Drops records read back past the usual window (the chat is back at its latest message). */
+  releaseReadBack: () => void;
   retryConnection: () => void;
 };
+
+const noRelease = (): void => {};
 
 const newClientMsgId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -865,7 +872,9 @@ export const useConversation = (
     },
     [config.httpOrigin, remote, state.records, store],
   );
-  const loadOlder = useCallback(() => store?.loadOlder(), [store]);
+  const loadOlder = useCallback(() => store?.loadOlder() ?? false, [store]);
+  const holdReadBack = useCallback(() => store?.holdReadBack() ?? noRelease, [store]);
+  const releaseReadBack = useCallback(() => store?.releaseReadBack(), [store]);
   const retryConnection = useCallback(() => store?.retry(), [store]);
 
   return {
@@ -878,6 +887,8 @@ export const useConversation = (
     cancelTurn,
     cancelPending,
     loadOlder,
+    holdReadBack,
+    releaseReadBack,
     retryConnection,
   };
 };

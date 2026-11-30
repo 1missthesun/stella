@@ -1,9 +1,11 @@
 import type { Appearance, engine as BridgeEngine, EngineEvent, MenuItem } from "../host/bridge";
 import { registerAll } from "./dom/files";
 import { popupMenu } from "./dom/menu";
+import { loadHostedHtml } from "./dom/hosted-html";
 import { elementOf } from "./dom/registry";
 import { downloadPath } from "./downloads";
 import { createEngineViews } from "./views/wasm-vm";
+import { viewOpenableUrl } from "@stella/views/links";
 
 type Engine = typeof BridgeEngine;
 type Listener = (e: any) => void;
@@ -39,7 +41,7 @@ const fieldOf = (id: string) => target(id) as HTMLInputElement | HTMLTextAreaEle
 const mediaOf = (id: string) => elementOf(id) as HTMLMediaElement | undefined;
 const frameOf = (id: string) => elementOf(id) as HTMLIFrameElement | undefined;
 
-type Pinnable = HTMLElement & { __runePin?: () => void; __runeUnpin?: () => void };
+type Pinnable = HTMLElement & { __runePin?: () => void; __runeUnpin?: () => void; __runeGlideToEnd?: () => void };
 
 function scrollerOf(id: string): Pinnable | undefined {
   const el = elementOf(id) as Pinnable | undefined;
@@ -189,7 +191,12 @@ export const webEngine: Engine = {
   mic: { start: () => {}, stop: () => {} },
   inputHook: { start: () => unsupported("inputhook"), stop: async () => ({ stopped: true }) },
   shell: {
-    openExternal: async (url) => { window.open(url, "_blank", "noopener,noreferrer"); },
+    openExternal: async (url) => {
+      const target = viewOpenableUrl(url);
+      if (!target) throw new Error(`Only web, mail and phone links open from the browser, not ${String(url).split(":")[0]}:`);
+      if (target.protocol.startsWith("http")) window.open(target.toString(), "_blank", "noopener,noreferrer");
+      else window.location.href = target.toString();
+    },
     openPath: async () => "Opening files isn't available in the browser",
     showItemInFolder: async () => {},
   },
@@ -225,6 +232,8 @@ export const webEngine: Engine = {
     to: async (id, y, o = {}) => {
       const el = scrollerOf(id);
       if (!el) return;
+      // A pinned viewport's animated trip to the end glides as content growing under it does, so the two never fight.
+      if (y === "end" && o.animate && o.x === undefined && el.__runeGlideToEnd) return el.__runeGlideToEnd();
       const top = y === "end" ? el.scrollHeight : y;
       if (y === "end") el.__runePin?.();
       else el.__runeUnpin?.();
@@ -302,15 +311,27 @@ export const webEngine: Engine = {
     },
     loadHtml: async (id, html) => {
       const f = frameOf(id);
-      if (f) f.srcdoc = html;
+      if (f) loadHostedHtml(f, html);
     },
-    reload: async (id) => { frameOf(id)?.contentWindow?.location.reload(); },
+    reload: async (id) => {
+      const f = frameOf(id);
+      if (!f) return;
+      // A hosted page (dom/hosted-html.ts) is another origin: load the host again, which asks for the page again.
+      try {
+        f.contentWindow?.location.reload();
+      } catch {
+        const src = f.src;
+        f.src = src;
+      }
+    },
     back: async (id) => { frameOf(id)?.contentWindow?.history.back(); },
     forward: async (id) => { frameOf(id)?.contentWindow?.history.forward(); },
     focus: async (id) => { frameOf(id)?.focus(); },
     blur: async (id) => { frameOf(id)?.blur(); },
     zoom: async () => {},
     colorScheme: async () => {},
+    // The browser keeps page data itself.
+    dataDir: async () => {},
     url: async (id) => {
       const f = frameOf(id);
       try { return f?.contentWindow?.location.href ?? f?.src ?? null; } catch { return f?.src ?? null; }

@@ -18,7 +18,7 @@ import {
   STELLA_USAGE_LIMIT_MESSAGES,
   type StellaUsageLimit,
 } from "@stella/contracts/stella-usage-limit";
-import { normalizeBillingPlan, PLAN_CATALOG } from "@stella/contracts/billing-plans";
+import { normalizeBillingPlan } from "@stella/contracts/billing-plans";
 import {
   FIXED_INFRA_TARIFF,
   TARIFF_VERSION,
@@ -61,7 +61,6 @@ const CREDIT_TAX_CODE = "txcd_10103000";
 const CREDIT_PRESET_CENTS = [500, 1_000, 2_500, 5_000];
 const STRIPE_RATE_LIMIT = { count: 10, windowMs: 60_000 };
 const COST_LEDGER_RETENTION_MS = 120 * 24 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_MODEL_HOLD_MICRO_CENTS = 2_000_000;
 
 export const BILLING_MIGRATION = {
@@ -422,10 +421,9 @@ const accessFor = (
   }
   const retryAfterMs = Math.max(1_000, blocking.window.resetAt - now);
   const label = config.plans[current].label;
-  const message = current === "free"
-    ? blocking.lifetime
-      ? STELLA_USAGE_LIMIT_MESSAGES.free_allowance
-      : "Free plan usage limit reached. Upgrade to keep going, or wait until it resets."
+  const freeAllowance = current === "free";
+  const message = freeAllowance
+    ? STELLA_USAGE_LIMIT_MESSAGES.free_allowance
     : `You've used this period's ${label} budget. Add credit or upgrade to keep going, or wait until it resets.`;
   return {
     ...base,
@@ -434,7 +432,7 @@ const accessFor = (
     audience: audienceFor(current),
     retryAfterMs,
     message,
-    usageLimit: blocking.lifetime
+    usageLimit: freeAllowance
       ? { reason: "free_allowance", message }
       : { reason: "plan_limit", message, retryAfterMs },
   };
@@ -771,18 +769,6 @@ export const settleSpend = (
   return { charged: fresh };
 };
 
-export const reserveUsage = (
-  ctx: OwnerContext,
-  input: { id: string; budgetMicroCents: number; expiresAt: number },
-): SpendReservation =>
-  reserveSpend(ctx, { id: input.id, microCents: input.budgetMicroCents, expiresAt: input.expiresAt });
-
-export const settleReservation = (ctx: OwnerContext, id: string, costMicroCents: number): void => {
-  ctx.db.run("UPDATE billing_grants SET settled = settled + ? WHERE jti = ?", Math.max(0, Math.floor(costMicroCents)), id);
-};
-
-export const releaseReservation = releaseSpend;
-
 const claimReceipt = (ctx: OwnerContext, id: string, charged: number): boolean => {
   if (ctx.db.one("SELECT 1 AS seen FROM billing_receipts WHERE id = ?", id)) return false;
   ctx.db.run(
@@ -856,21 +842,6 @@ export const applyGatewayUsage = (ctx: OwnerContext, events: GatewayUsageEvent[]
     result.accepted.push(event.requestId);
   }
   return result;
-};
-
-export const recordUsage = (
-  ctx: OwnerContext,
-  records: Array<{ id: string; costMicroCents: number; cost?: CostEntry }>,
-): { recorded: number; duplicate: number } => {
-  let recorded = 0;
-  pruneReceipts(ctx);
-  for (const record of records) {
-    if (!claimReceipt(ctx, `use:${record.id}`, record.costMicroCents)) continue;
-    charge(ctx, record.costMicroCents);
-    if (record.cost) recordCost(ctx, record.cost, record.costMicroCents);
-    recorded += 1;
-  }
-  return { recorded, duplicate: records.length - recorded };
 };
 
 export const setAdminPlan = (

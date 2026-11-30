@@ -34,6 +34,8 @@ const REQUEST_TIMEOUT_MS = 1_000;
 
 export const isNativeWayland = (): boolean => {
   if (process.platform !== "linux") return false;
+  // Desktop Rune's windows are native Wayland on Linux.
+  if (process.env.STELLA_RUNE_BRIDGE_OUT_FD) return true;
   const forced =
     app.commandLine.getSwitchValue("ozone-platform") ||
     process.env.ELECTRON_OZONE_PLATFORM_HINT ||
@@ -41,6 +43,13 @@ export const isNativeWayland = (): boolean => {
   if (forced) return forced === "wayland";
   return Boolean(process.env.WAYLAND_DISPLAY);
 };
+
+/**
+ * The process Hyprland reports for this app's windows: Electron's own, or under Desktop Rune
+ * the engine that hosts this process (its parent) and owns every window.
+ */
+export const windowOwnerPid = (): number =>
+  process.env.STELLA_RUNE_BRIDGE_OUT_FD ? process.ppid : process.pid;
 
 const socketPath = (): string | null => {
   const signature = process.env.HYPRLAND_INSTANCE_SIGNATURE?.trim();

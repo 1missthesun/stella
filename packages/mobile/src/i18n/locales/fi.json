@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Näkymät",
+      "removeView": "Poista sovelluksista",
+      "tabApps": "Sovellukset",
+      "addToApps": "Lisää sovelluksiin",
+      "moveFailed": "Tätä näkymää ei voitu siirtää.",
+      "viewsEmptyBody": "Stellan tekemät raportit, vertailut ja muut näkymät säilytetään täällä.",
+      "emptyBodyWithViews": "Pyydä Stellaa tekemään sinulle sovellus tai lisää jokin näkymistäsi sovelluksiin."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -17,20 +26,6 @@
         "reasoningEffortLabel": "Päättelyn taso",
         "triggerLabel": "Malli: {model}",
         "updateFailedTitle": "Malliasetuksia ei voitu päivittää"
-      },
-      "catchUp": {
-        "pill": "Kooste",
-        "pillLabel": "Kooste {count} uudesta viestistä",
-        "title": "Kooste",
-        "done": "Valmis",
-        "ongoing": "Käynnissä",
-        "waiting": "Odottaa sinua",
-        "loading": "Koostetaan…",
-        "failed": "Koostetta ei voitu kirjoittaa.",
-        "retry": "Yritä uudelleen",
-        "empty": "Ei mitään uutta mainittavaa.",
-        "close": "Sulje",
-        "notLoaded": "Viesti ei ole enää keskustelussa."
       }
     }
   },
@@ -180,8 +175,6 @@
     "continue": "Jatka",
     "gotIt": "Selvä",
     "loading": "Ladataan…",
-    "next": "Seuraava",
-    "previous": "Edellinen",
     "tryAgain": "Yritä uudelleen"
   },
   "errors": {
@@ -641,13 +634,18 @@
       }
     },
     "p2p": {
-      "entry": "Käytä tietokoneesi Stellaa",
-      "intro": "Avaa tietokoneellasi Stellan Asetukset › Tili › Yhdistä laite. Skannaa näkyvä koodi tai kirjoita se tähän.",
-      "scan": "Skannaa koodi",
-      "orType": "tai kirjoita koodi",
-      "cameraDenied": "Stella ei voi käyttää kameraa. Salli se Asetuksissa tai kirjoita koodi.",
-      "noCamera": "Täällä ei ole kameraa. Kirjoita koodi.",
-      "leave": "Poistu"
+      "title": "Käytä tietokoneesi Stella-sovellusta",
+      "intro": "Avaa tietokoneellasi Asetukset › Tili › Yhdistä laite ja skannaa näkyvä koodi. Se yhdistää suoraan tietokoneeseesi ilman tiliä.",
+      "cameraDenied": "Stella ei voi käyttää kameraa. Salli se asetuksissa tai liitä koodi sen sijaan.",
+      "invalidCode": "Tämä ei ole Stella-pariliitoskoodi.",
+      "confirmTitle": "Muodostetaanko pari: {name}?",
+      "confirmTitleUnknown": "Muodostetaanko pari tämän tietokoneen kanssa?",
+      "confirmIntro": "Muodosta pari vain oman tietokoneesi kanssa: tämä puhelin voi käyttää sen Stellaa.",
+      "confirmId": "Tietokoneen tunnus {id}",
+      "confirmPair": "Muodosta pari",
+      "checking": "Tarkistetaan tietokonetta…",
+      "computers": "Omat tietokoneet",
+      "cloudChats": "{name} säilyttää keskustelunsa Stella-tililläsi. Kirjaudu täällä samalla tilillä nähdäksesi ne."
     },
     "search": {
       "cancelLabel": "Peruuta haku",
@@ -948,7 +946,9 @@
         "reasonCloudLogin": "Pilven kirjautuminen",
         "reasonOtherLogin": "Lisätty Stellassa",
         "reasonOwnLogin": "Tämän tietokoneen oma Claude Code -kirjautuminen",
-        "reasonSelected": "Valittu Stellassa"
+        "reasonSelected": "Valittu Stellassa",
+        "noteKeychain": "{place}: kirjautuminen on yhä tallessa, mutta Macin Avainnippu ei löydä sitä.",
+        "rowKeychain": "Ei löydy Avainnipusta"
       },
       "claudeLogin": {
         "whereCloud": "Kirjaudutaan Claude Codeen pilvessäsi.",
@@ -1335,6 +1335,33 @@
       "a11y": {
         "back": "Takaisin Sähköpostiin"
       }
+    }
+  },
+  "devices": {
+    "more": "Lisää: {name}",
+    "forget": "Unohda",
+    "forgetTitle": "Unohdetaanko {name}?",
+    "forgetBody": "Tämä laite lakkaa yhdistämästä siihen. Keskustelut jäävät sille tietokoneelle.",
+    "computerChat": "Stella: {name}",
+    "enter": {
+      "label": "Koodi",
+      "connect": "Yhdistä",
+      "connecting": "Yhdistetään…"
+    },
+    "status": {
+      "online": "Verkossa",
+      "onlineRelay": "Verkossa välityspalvelimen kautta",
+      "offline": "Lepotilassa tai offline-tilassa",
+      "connecting": "Yhdistetään…",
+      "unpaired": "Ei enää pariliitetty"
+    },
+    "chat": {
+      "offline": "{name} on lepotilassa tai offline-tilassa. Yhdistää automaattisesti uudelleen.",
+      "held": "{name} on lepotilassa tai offline-tilassa. Viestisi lähtee, kun se palaa.",
+      "connecting": "Yhdistetään: {name}…",
+      "unpaired": "{name} poisti pariliitoksen tähän laitteeseen.",
+      "memoryTitle": "Laitteen {name} muisti",
+      "memoryEmpty": "Mitään ei ole vielä tallennettu."
     }
   }
 }

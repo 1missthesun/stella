@@ -9,8 +9,9 @@ export const WELCOME_VERSION = 1;
 export type WelcomeCard = { type: typeof WELCOME_CARD_TYPE; version: number };
 export type WelcomeMark = { version: number };
 
-// The guide under the welcome: an HTML canvas every client carries with it
-// (./meet-stella-guide), opened in its viewer like any canvas Stella makes.
+// The guide under the welcome: a built-in Stella View every Rune desktop, web
+// and mobile client carries with it (./meet-stella-guide-view), with an HTML
+// fallback for Electron (./meet-stella-guide).
 export const MEET_STELLA_GUIDE_SLUG = "meet-stella";
 export const MEET_STELLA_GUIDE_TITLE = "Meet Stella";
 // Where a client that opens files by path (the phone) finds the guide.

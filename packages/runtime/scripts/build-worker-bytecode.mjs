@@ -11,6 +11,7 @@
  */
 import {
   closeSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -24,6 +25,7 @@ import {
   writeSync,
 } from "node:fs";
 import path from "node:path";
+import { appRootBanner, atAppRoot, MODULE_PATHS, relocateModulePaths } from "../../../scripts/lib/module-paths.mjs";
 import {
   checkRuntimeBytecode,
   computeRuntimeSourceStamp,
@@ -55,7 +57,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const current = JSON.parse(fs.readFileSync(path.join(__dirname, "current.json"), "utf8"));
 if (!/^entry-[0-9a-f]+\\.js$/.test(current.file)) throw new Error("runtime bytecode: bad current.json");
-globalThis.__stellaRuntimeBytecode = { stamp: current.stamp, file: current.file };
+const chunksDir = typeof current.chunksDir === "string" ? path.join(__dirname, current.chunksDir) : undefined;
+globalThis.__stellaRuntimeBytecode = { stamp: current.stamp, file: current.file, chunksDir };
+globalThis.__stellaRuntimeChunk = (rel) => {
+  if (!chunksDir) throw new Error(\`runtime bytecode: missing chunksDir for \${rel}\`);
+  return path.join(chunksDir, rel);
+};
 require(path.join(__dirname, current.file));
 `;
 
@@ -116,19 +123,23 @@ const releaseLock = () => {
 };
 
 /** Remove builds other than the current one and the newest previous one. */
-const prune = (currentFile) => {
+const prune = (currentFile, currentChunksDir) => {
   let names = [];
   try {
     names = readdirSync(outDir);
   } catch {
     return;
   }
-  const builds = names
+  const keptStamps = new Set([currentChunksDir]);
+  const allBuilds = names
     .filter((name) => /^entry-[0-9a-f]+\.js$/.test(name) && name !== currentFile)
     .map((name) => ({ name, mtimeMs: statSync(path.join(outDir, name)).mtimeMs }))
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)
-    .slice(KEEP_PREVIOUS);
-  for (const { name } of builds) {
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const { name } of allBuilds.slice(0, KEEP_PREVIOUS)) {
+    const m = name.match(/^entry-([0-9a-f]+)\.js$/);
+    if (m) keptStamps.add(`chunks-${m[1]}`);
+  }
+  for (const { name } of allBuilds.slice(KEEP_PREVIOUS)) {
     for (const file of [name, `${name}.jsc`]) {
       try {
         rmSync(path.join(outDir, file), { force: true });
@@ -138,38 +149,238 @@ const prune = (currentFile) => {
     }
   }
   for (const name of names) {
+    if (name.startsWith("chunks-") && !keptStamps.has(name)) {
+      try {
+        rmSync(path.join(outDir, name), { recursive: true, force: true });
+      } catch {
+        // In use on Windows: the next build tries again.
+      }
+    }
     if (name.startsWith(".build-") && !name.includes(`-${process.pid}`)) {
       rmSync(path.join(outDir, name), { recursive: true, force: true });
     }
   }
 };
 
+// The bundle's own paths (a module's import.meta.url, dir, __dirname) are expressions on the app
+// folder it runs from, which the banner finds from the bundle's real location: an app bundle's
+// build was made in another folder (scripts/build-app-bundle.mjs, scripts/lib/module-paths.mjs).
+const AT_APP = atAppRoot(repoRoot);
+const APP_ROOT_BANNER = appRootBanner(outDir, repoRoot);
+const SOURCE_FILE = /\.([cm]?[jt]sx?)$/;
+const LOADERS = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".jsx": "jsx" };
+
+const BUNDLED_PROVIDER_DATA_IDS = [
+  "anthropic",
+  "cerebras",
+  "github-copilot",
+  "google",
+  "huggingface",
+  "kimi-coding",
+  "meta",
+  "minimax",
+  "minimax-cn",
+  "openai",
+  "openai-codex",
+  "opencode",
+  "opencode-go",
+  "openrouter",
+  "vercel-ai-gateway",
+  "xai",
+  "xiaomi",
+  "xiaomi-token-plan-ams",
+  "xiaomi-token-plan-cn",
+  "xiaomi-token-plan-sgp",
+  "zai",
+];
+
+const CHUNK_LOAD_EXPR = (relPath) => `globalThis.__stellaRuntimeChunk(${JSON.stringify(relPath)})`;
+// `import()` of an absolute path as a file URL: an ESM loader reads a bare Windows path's `C:` as a URL scheme.
+const fileUrlOf = (pathExpr) => `require("node:url").pathToFileURL(${pathExpr}).href`;
+
+/**
+ * Builds cold sibling lazy chunks beside `entry-<stamp>.js`:
+ * - `sucrase.js` (~376 KB): only loaded when compiling a Stella View
+ * - `ajv.js` (~170 KB): only loaded when validating `models-store.json` or connector actions
+ * - `providers/*.js` (~1.33 MB across 44 providers): only loaded when a specific upstream provider runs
+ * - `provider-data/*.json`: raw JSON read on demand by `bundled-models.ts` instead of duplicating in `.js` + `.jsc`
+ * All sit inside `chunks-<stamp>/` so two-stage first-install app bundles carry them with zero `node_modules`.
+ */
+const buildLazyChunks = async (chunksDir) => {
+  const sucraseEntry = Bun.resolveSync("sucrase", path.join(repoRoot, "packages", "views"));
+  const ajvEntry = Bun.resolveSync("ajv", path.join(repoRoot, "packages", "runtime"));
+  const piAiDistDir = path.dirname(
+    Bun.resolveSync("@earendil-works/pi-ai/models", path.join(repoRoot, "packages", "agent")),
+  );
+  const providerDataSrc = path.join(piAiDistDir, "providers", "data");
+  const providerDataDst = path.join(chunksDir, "provider-data");
+  mkdirSync(providerDataDst, { recursive: true });
+  for (const id of BUNDLED_PROVIDER_DATA_IDS) {
+    copyFileSync(path.join(providerDataSrc, `${id}.json`), path.join(providerDataDst, `${id}.json`));
+  }
+
+  const lazyUpstreamPath = path.join(repoRoot, "packages", "agent", "src", "provider", "lazy-upstream.ts");
+  const lazyUpstreamSource = readFileSync(lazyUpstreamPath, "utf8");
+  const providerIds = [
+    ...new Set(
+      [...lazyUpstreamSource.matchAll(/import\("@earendil-works\/pi-ai\/providers\/([a-z0-9-]+)"\)/g)].map(
+        (m) => m[1],
+      ),
+    ),
+  ];
+  const providerEntries = providerIds.map((id) =>
+    Bun.resolveSync(`@earendil-works/pi-ai/providers/${id}`, path.join(repoRoot, "packages", "agent")),
+  );
+
+  const [sucraseRes, ajvRes, providersRes] = await Promise.all([
+    Bun.build({
+      entrypoints: [sucraseEntry],
+      outdir: chunksDir,
+      naming: { entry: "sucrase.js" },
+      target: "bun",
+      format: "cjs",
+      minify: { whitespace: true, syntax: true, identifiers: false },
+      sourcemap: "none",
+      throw: false,
+    }),
+    Bun.build({
+      entrypoints: [ajvEntry],
+      outdir: chunksDir,
+      naming: { entry: "ajv.js" },
+      target: "bun",
+      format: "cjs",
+      minify: { whitespace: true, syntax: true, identifiers: false },
+      sourcemap: "none",
+      throw: false,
+    }),
+    Bun.build({
+      entrypoints: providerEntries,
+      outdir: path.join(chunksDir, "providers"),
+      naming: { entry: "[name].[ext]" },
+      target: "bun",
+      format: "esm",
+      splitting: true,
+      minify: { whitespace: true, syntax: true, identifiers: false },
+      sourcemap: "none",
+      external: EXTERNALS,
+      throw: false,
+    }),
+  ]);
+  for (const [label, res] of [
+    ["sucrase", sucraseRes],
+    ["ajv", ajvRes],
+    ["providers", providersRes],
+  ]) {
+    if (!res.success) {
+      throw new Error(
+        `Bun.build (${label} lazy chunk) failed:\n${res.logs.map((log) => log.message ?? String(log)).join("\n")}`,
+      );
+    }
+  }
+};
+
 const bundle = async (stagingDir) => {
-  const result = await Bun.build({
-    entrypoints: [path.join(repoRoot, "packages", "runtime", "worker", "entry.ts")],
-    outdir: stagingDir,
-    naming: { entry: "entry.js" },
-    target: "bun",
-    format: "cjs",
-    bytecode: true,
-    sourcemap: "none",
-    external: EXTERNALS,
-    throw: false,
-    plugins: [
-      {
-        name: "stella-runtime-bytecode",
-        setup(build) {
-          // effect's ConfigProvider reads `import.meta?.env`, which is not
-          // valid in a CommonJS bundle and makes Bun skip the bytecode. The
-          // runtime reads configuration from process.env, never import.meta.
-          build.onLoad({ filter: /effect[/\\]dist[/\\]ConfigProvider\.js$/ }, (args) => ({
-            contents: readFileSync(args.path, "utf8").replaceAll("import.meta?.env", "undefined"),
-            loader: "js",
-          }));
+  const chunksDir = path.join(stagingDir, "chunks");
+  mkdirSync(chunksDir, { recursive: true });
+  const [result] = await Promise.all([
+    Bun.build({
+      entrypoints: [path.join(repoRoot, "packages", "runtime", "worker", "entry.ts")],
+      outdir: stagingDir,
+      naming: { entry: "entry.js" },
+      target: "bun",
+      format: "cjs",
+      bytecode: true,
+      minify: { whitespace: true, syntax: true, identifiers: false },
+      sourcemap: "none",
+      external: EXTERNALS,
+      banner: APP_ROOT_BANNER,
+      throw: false,
+      plugins: [
+        {
+          name: "stella-runtime-bytecode",
+          setup(build) {
+            // effect's ConfigProvider reads `import.meta?.env`, which is not
+            // valid in a CommonJS bundle and makes Bun skip the bytecode. The
+            // runtime reads configuration from process.env, never import.meta.
+            build.onLoad({ filter: /effect[/\\]dist[/\\]ConfigProvider\.js$/ }, (args) => ({
+              contents: readFileSync(args.path, "utf8").replaceAll("import.meta?.env", "undefined"),
+              loader: "js",
+            }));
+            build.onLoad({ filter: /packages[/\\]views[/\\]src[/\\]sucrase-loader\.ts$/ }, () => ({
+              contents: `let _fn; export const loadSucraseTransform = () => (_fn ??= require(${CHUNK_LOAD_EXPR("sucrase.js")}).transform);`,
+              loader: "js",
+            }));
+            build.onLoad({ filter: /@earendil-works[/\\]pi-ai[/\\]dist[/\\]providers[/\\]([a-z0-9-]+)\.models\.js$/ }, (args) => {
+              const source = readFileSync(args.path, "utf8");
+              const match = args.path.match(/([a-z0-9-]+)\.models\.js$/);
+              const providerId = match?.[1];
+              if (!providerId || !BUNDLED_PROVIDER_DATA_IDS.includes(providerId)) return undefined;
+              const exports = [...source.matchAll(/export const (\w+)\s*=\s*(flatten\w+ModelCatalog)\(/g)];
+              if (exports.length === 0) return undefined;
+              const lines = [
+                `import { readFileSync } from "node:fs";`,
+                `import { flattenChatModelCatalog, flattenClassifierModelCatalog, flattenImageModelCatalog } from "../model-catalog.js";`,
+                `const __lazyCatalog = (fn) => {`,
+                `  let target;`,
+                `  const load = () => (target ??= fn(${JSON.stringify(providerId)}, JSON.parse(readFileSync(${CHUNK_LOAD_EXPR(`provider-data/${providerId}.json`)}, "utf8"))));`,
+                `  return new Proxy({}, {`,
+                `    get(_t, p, r) { return Reflect.get(load(), p, r); },`,
+                `    has(_t, p) { return Reflect.has(load(), p); },`,
+                `    ownKeys() { return Reflect.ownKeys(load()); },`,
+                `    getOwnPropertyDescriptor(_t, p) { return Reflect.getOwnPropertyDescriptor(load(), p); },`,
+                `  });`,
+                `};`,
+                ...exports.map(([, name, fn]) => `export const ${name} = __lazyCatalog(${fn});`),
+              ];
+              return { contents: lines.join("\n"), loader: "js" };
+            });
+            build.onLoad({ filter: /packages[/\\]agent[/\\]src[/\\]provider[/\\]lazy-upstream\.ts$/ }, (args) => {
+              const source = readFileSync(args.path, "utf8").replace(
+                /import\("@earendil-works\/pi-ai\/providers\/([a-z0-9-]+)"\)/g,
+                (_m, id) => `import(${fileUrlOf(CHUNK_LOAD_EXPR(`providers/${id}.js`))})`,
+              );
+              return { contents: source, loader: "ts" };
+            });
+            build.onLoad({ filter: /packages[/\\]runtime[/\\]kernel[/\\]tools[/\\]defs[/\\]view\.ts$/ }, (args) => {
+              let source = readFileSync(args.path, "utf8").replace(
+                /import\("@stella\/views\/icons"\)/g,
+                `import(${fileUrlOf(`globalThis.__stellaAppPath("packages/views/src/icons.ts")`)})`,
+              );
+              if (MODULE_PATHS.test(source)) {
+                source = relocateModulePaths(source, args.path, repoRoot, AT_APP);
+              }
+              return { contents: source, loader: "ts" };
+            });
+            build.onLoad(
+              {
+                filter:
+                  /packages[/\\]runtime[/\\](?:kernel[/\\]model-config|worker[/\\]backend-connector-action-broker)\.ts$/,
+              },
+              (args) => {
+                let source = readFileSync(args.path, "utf8").replace(
+                  /import\("ajv"\)/g,
+                  `Promise.resolve(require(${CHUNK_LOAD_EXPR("ajv.js")}))`,
+                );
+                if (MODULE_PATHS.test(source)) {
+                  source = relocateModulePaths(source, args.path, repoRoot, AT_APP);
+                }
+                return { contents: source, loader: "ts" };
+              },
+            );
+            build.onLoad({ filter: SOURCE_FILE }, (args) => {
+              const source = readFileSync(args.path, "utf8");
+              if (!MODULE_PATHS.test(source)) return undefined;
+              return {
+                contents: relocateModulePaths(source, args.path, repoRoot, AT_APP),
+                loader: LOADERS[path.extname(args.path)] ?? "js",
+              };
+            });
+          },
         },
-      },
-    ],
-  });
+      ],
+    }),
+    buildLazyChunks(chunksDir),
+  ]);
   if (!result.success) {
     throw new Error(
       `Bun.build failed:\n${result.logs.map((log) => log.message ?? String(log)).join("\n")}`,
@@ -197,10 +408,13 @@ export const buildRuntimeWorkerBytecode = async ({ force = false, log = () => {}
     if (computeRuntimeSourceStamp(repoRoot) !== stamp) {
       return { built: false, reason: "source-changed-during-build" };
     }
-    const file = `entry-${stamp.slice(0, 16)}.js`;
-    // Bytecode first, then the bundle: a bundle never sits beside a
-    // missing or older .jsc. A same-stamp build already in place is kept
+    const shortStamp = stamp.slice(0, 16);
+    const file = `entry-${shortStamp}.js`;
+    const chunksDirName = `chunks-${shortStamp}`;
+    // Lazy chunks and bytecode first, then the bundle: a bundle never sits beside
+    // missing chunks or an older .jsc. A same-stamp build already in place is kept
     // (Windows refuses to replace a file a worker has open).
+    moveInto(path.join(stagingDir, "chunks"), path.join(outDir, chunksDirName));
     moveInto(path.join(stagingDir, "entry.js.jsc"), path.join(outDir, `${file}.jsc`));
     moveInto(path.join(stagingDir, "entry.js"), path.join(outDir, file));
     const packageJson = path.join(outDir, "package.json");
@@ -217,6 +431,7 @@ export const buildRuntimeWorkerBytecode = async ({ force = false, log = () => {}
           format: RUNTIME_BYTECODE_FORMAT,
           stamp,
           file,
+          chunksDir: chunksDirName,
           platform: process.platform,
           arch: process.arch,
           bunVersion: Bun.version,
@@ -229,7 +444,7 @@ export const buildRuntimeWorkerBytecode = async ({ force = false, log = () => {}
         2,
       )}\n`,
     );
-    prune(file);
+    prune(file, chunksDirName);
     const ms = Date.now() - startedAt;
     log(`built ${file} in ${ms}ms`);
     return { built: true, file, ms };

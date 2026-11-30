@@ -5,10 +5,10 @@
  */
 
 import crypto from 'node:crypto';
-import { calendar as createCalendarClient, calendar_v3 } from '@googleapis/calendar';
+import { createCalendarApi, type CalendarApi } from './calendar-api.js';
+import type * as calendar_v3 from './calendar-api.js';
 import type { AuthManager } from "./AuthManager.js";
 import { logToFile } from './logger.js';
-import { createGoogleClientOptions } from './GaxiosConfig.js';
 import { iso8601DateTimeSchema, emailArraySchema } from './validation.js';
 import { z } from 'zod';
 
@@ -86,7 +86,7 @@ export class CalendarService {
    * are provided, any existing attachments on the event will be removed.
    */
   private applyMeetAndAttachments(
-    event: calendar_v3.Schema$Event,
+    event: calendar_v3.Event,
     params: { conferenceDataVersion?: number; supportsAttachments?: boolean },
     addGoogleMeet?: boolean,
     attachments?: EventAttachment[],
@@ -140,14 +140,11 @@ export class CalendarService {
     };
   }
 
-  private async getCalendar(): Promise<calendar_v3.Calendar> {
+  private async getCalendar(): Promise<CalendarApi> {
     logToFile('Getting authenticated client for calendar...');
     const auth = await this.authManager.getAuthenticatedClient();
     logToFile('Got auth client, creating calendar instance...');
-    return createCalendarClient({
-      version: 'v3',
-      ...createGoogleClientOptions(auth),
-    });
+    return createCalendarApi(auth);
   }
 
   private async getPrimaryCalendarId(): Promise<string> {
@@ -247,7 +244,7 @@ export class CalendarService {
     }
 
     try {
-      const event: calendar_v3.Schema$Event = {
+      const event: calendar_v3.Event = {
         summary,
         description,
         start,
@@ -256,7 +253,7 @@ export class CalendarService {
       };
 
       const calendar = await this.getCalendar();
-      const insertParams: calendar_v3.Params$Resource$Events$Insert = {
+      const insertParams: calendar_v3.EventsInsertParams = {
         calendarId: finalCalendarId,
         requestBody: event,
         sendUpdates: finalSendUpdates,
@@ -478,7 +475,7 @@ export class CalendarService {
     try {
       const calendar = await this.getCalendar();
 
-      const requestBody: calendar_v3.Schema$Event = {};
+      const requestBody: calendar_v3.Event = {};
       if (summary !== undefined) requestBody.summary = summary;
       if (description !== undefined) requestBody.description = description;
       if (start) requestBody.start = start;
@@ -486,7 +483,7 @@ export class CalendarService {
       if (attendees)
         requestBody.attendees = attendees.map((email) => ({ email }));
 
-      const updateParams: calendar_v3.Params$Resource$Events$Update = {
+      const updateParams: calendar_v3.EventsUpdateParams = {
         calendarId: finalCalendarId,
         eventId,
         requestBody,

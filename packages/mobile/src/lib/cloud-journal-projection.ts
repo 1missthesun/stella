@@ -1,7 +1,7 @@
 import { VIEW_TOOL, viewFromToolEvent } from "@stella/views/conversation";
 import { VIEW_FILE_RE, viewFileName, viewTitle } from "@stella/views/paths";
 import { viewResultHasProblems } from "@stella/views/history";
-import { parseViewCard, VIEW_RESTORE_AUTHOR, type ViewCard } from "@stella/contracts/view-card";
+import { parseViewCard, viewCardQuiet, VIEW_RESTORE_AUTHOR, type ViewCard } from "@stella/contracts/view-card";
 import { reminderMarkOf } from "@stella/contracts/reminders";
 import { WELCOME_CARD_TYPE, WELCOME_TEXT, welcomeMarkOf } from "@stella/contracts/welcome-message";
 import { SCHEDULE_NOTICE_CARD_TYPE } from "@stella/contracts/schedule-notice";
@@ -30,7 +30,8 @@ import {
   storedJournalReplyRefs,
 } from "@stella/contracts/conversation-journal-projection";
 import { isMapRouteArtifact } from "@stella/contracts/map-artifact";
-import { isPiAgentText, isPiAskFirstText } from "@stella/contracts/pi-chat";
+import { withCodeShownCalls } from "@stella/contracts/code-nested-tools";
+import { isPiAgentText, isPiAskFirstText, piEntryOf } from "@stella/contracts/pi-chat";
 import type { ToolStep } from "./tool-activity";
 import {
   type JournalMessageRecord,
@@ -42,7 +43,12 @@ import {
   journalUserMessage,
   type JournalUserMessage,
 } from "@stella/contracts/journal-user-message";
-import { placeUnrecordedRows, type ChatRowPlace } from "@stella/contracts/chat-placement";
+import {
+  keepRepliesBelowQueuedRows,
+  placeUnrecordedRows,
+  type ChatRowPlace,
+  type QueuedRowView,
+} from "@stella/contracts/chat-placement";
 import { replaceEqualDeep } from "./structural-sharing";
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -159,7 +165,12 @@ const viewRefs = (
       toolCallId: block.id,
       by: view.by ?? { kind: "stella" },
     };
-    if (!viewResultHasProblems(result.payload)) all.push(ref);
+    if (viewResultHasProblems(result.payload)) {
+      // A broken draft stands for its file only until a good version does: it never replaces one.
+      ref.problems = true;
+      const prior = byFile.get(view.filePath);
+      if (prior && !prior.problems) continue;
+    } else all.push(ref);
     byFile.delete(view.filePath);
     byFile.set(view.filePath, ref);
   }
@@ -294,7 +305,7 @@ export const latestDestinationSwitch = (
   for (const record of records) {
     if (record.kind !== "message" || record.role !== "assistant") continue;
     for (const call of toolCalls(record)) {
-      if (call.name !== "switch_destination") continue;
+      if (call.name !== "switch_to" && call.name !== "switch_destination") continue;
       const at = results.get(call.id);
       const destination = call.args?.destination?.trim();
       if (at === undefined || !destination) continue;
@@ -306,13 +317,14 @@ export const latestDestinationSwitch = (
 
 const projectTurn = (
   turnId: string,
-  turn: readonly JournalRecord[],
+  recorded: readonly JournalRecord[],
   context: {
     conversationId?: string;
     recordsBySeq: () => Pick<ReadonlyMap<number, JournalRecord>, "get">;
     reactions: ReadonlyMap<number, { emoji: string; at: number }>;
   },
 ): ChatMessage[] => {
+  const turn = withCodeShownCalls(recorded);
   const { recordsBySeq, reactions } = context;
   const args = { conversationId: context.conversationId };
   const out: ChatMessage[] = [];
@@ -349,7 +361,8 @@ const projectTurn = (
     });
     return out;
   }
-  // A task's view: one row per task and view, running its newest version.
+  // A task's view: its versions feed the view's history, but no row shows it (the chat shows it only
+  // where Stella shows it in a reply). A restore is a row of its own, where it happened.
   const viewCards = turn.flatMap((record) => {
     const card = record.kind === "card" ? parseViewCard(record.card) : null;
     return card ? [{ record, card }] : [];
@@ -382,7 +395,7 @@ const projectTurn = (
       createdAt: first.createdAtMs,
       canonicalCreatedAt: first.createdAtMs,
       sequence: first.seq,
-      ...withVersions(all, byFile),
+      ...(viewCardQuiet(viewCards[0]!.card) ? (all.length ? { viewVersions: all } : {}) : withVersions(all, byFile)),
     });
     return out;
   }
@@ -459,6 +472,7 @@ const projectTurn = (
         createdAt,
         canonicalCreatedAt: record.createdAtMs,
         sequence: record.seq,
+        ...queuedPlaceOf(record.payload),
       });
       continue;
     }
@@ -492,11 +506,11 @@ const projectTurn = (
     const storedRefs = storedJournalReplyRefs(record.payload);
     const replyRefs = storedRefs.length
       ? storedRefs
-      : split.refs.length === 0
+      : !value.trim()
         ? []
         : resolveJournalReplyRefs({
           raw: split.refs,
-          recordsBySeq: recordsBySeq(),
+          recordsBySeq: { get: (seq) => recordsBySeq().get(seq) },
           turnUserRecord,
           messageId: projectedMessageId,
         });
@@ -543,6 +557,7 @@ const projectTurn = (
       createdAt,
       canonicalCreatedAt: record.createdAtMs,
       sequence: record.seq,
+      ...(piEntryOf(record.payload) !== undefined ? { piEntry: piEntryOf(record.payload) } : {}),
       ...(tools.length ? { toolSteps: tools } : {}),
       ...(spawnedThreadIds.length ? { spawnedThreadIds } : {}),
       ...(spawnedDescriptions.length ? { spawnedDescriptions } : {}),
@@ -856,36 +871,61 @@ export const canonicalCloudDispatchIdForTurn = (
   return null;
 };
 
-const turnDispatchIds = (turn: JournalTurn): readonly string[] => {
-  const memo = turn.memo as { dispatchIds?: readonly string[] };
-  return (memo.dispatchIds ??= turn.records.flatMap((record) =>
-    record.kind === "message" && record.role === "user" && record.clientMsgId
-      ? [record.clientMsgId]
-      : []));
+const turnSentMessageIds = (turn: JournalTurn): readonly string[] => {
+  const memo = turn.memo as { sentMessageIds?: readonly string[] };
+  return (memo.sentMessageIds ??= turn.records.flatMap((record) => {
+    if (record.kind !== "message" || record.role !== "user") return [];
+    const origin = record.payload.originUserMessageId;
+    return [
+      ...(record.clientMsgId ? [record.clientMsgId] : []),
+      ...(typeof origin === "string" && origin.trim() ? [origin.trim()] : []),
+    ];
+  }));
 };
 
-export const acknowledgedCloudDispatchIds = (
+/**
+ * The phone's sends whose message the journal window holds, by the phone's own
+ * message id. The journal names a send in different ways depending on where it
+ * ran: a computer keeps the phone's id as `clientMsgId`, a cloud turn uses the
+ * placement dispatch id (`dsp:…`) and keeps the phone's id as
+ * `originUserMessageId`. Match all of them, or a send that ran on a computer is
+ * never seen as recorded.
+ */
+export const recordedCloudSendIds = (
   index: JournalIndex,
   dispatchBindings: ReadonlyMap<string, string | null>,
 ): ReadonlySet<string> => {
-  const wanted = new Set<string>();
-  for (const dispatchId of dispatchBindings.values()) {
-    if (dispatchId) wanted.add(dispatchId);
-  }
   const found = new Set<string>();
-  for (let at = index.turns.length - 1; at >= 0 && found.size < wanted.size; at -= 1) {
-    for (const id of turnDispatchIds(index.turns[at]!)) {
-      if (wanted.has(id)) found.add(id);
+  if (dispatchBindings.size === 0) return found;
+  const sendByJournalId = new Map<string, string>();
+  for (const [localId, dispatchId] of dispatchBindings) {
+    sendByJournalId.set(localId, localId);
+    if (dispatchId) sendByJournalId.set(dispatchId, localId);
+  }
+  for (
+    let at = index.turns.length - 1;
+    at >= 0 && found.size < dispatchBindings.size;
+    at -= 1
+  ) {
+    for (const id of turnSentMessageIds(index.turns[at]!)) {
+      const localId = sendByJournalId.get(id);
+      if (localId) found.add(localId);
     }
   }
   return found;
 };
 
-export const createRecordedCloudDispatchIds = () => {
+/**
+ * Remembers every send the journal has recorded, for the whole session. The
+ * window can later drop that record (a long background reloads only the newest
+ * records); the send must stay recorded, or its local copy would come back as
+ * unsent below the newest reply.
+ */
+export const createRecordedCloudSends = () => {
   let recorded: ReadonlySet<string> = new Set();
-  return (acknowledged: ReadonlySet<string>): ReadonlySet<string> => {
+  return (seen: ReadonlySet<string>): ReadonlySet<string> => {
     let grown: Set<string> | null = null;
-    for (const id of acknowledged) {
+    for (const id of seen) {
       if (!recorded.has(id)) (grown ??= new Set(recorded)).add(id);
     }
     if (grown) recorded = grown;
@@ -898,11 +938,11 @@ const SWITCH_RECORDS: JournalView = {
   test: (record) => {
     if (record.kind !== "message") return false;
     if (record.role === "assistant") {
-      return toolCalls(record).some((call) => call.name === "switch_destination");
+      return toolCalls(record).some((call) => call.name === "switch_to" || call.name === "switch_destination");
     }
     if (record.role !== "toolResult") return false;
     const toolName = record.payload.toolName;
-    return typeof toolName !== "string" || toolName.includes("switch_destination");
+    return typeof toolName !== "string" || toolName.includes("switch_to") || toolName.includes("switch_destination");
   },
 };
 
@@ -920,13 +960,40 @@ export const latestJournalDestinationSwitch = (
   return latest;
 };
 
+const safeNumber = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) ? value : undefined;
+
+/** The place a message sent while Stella was busy keeps: a computer marks the runtime entry, the cloud the record. */
+const queuedPlaceOf = (payload: Record<string, unknown>): Pick<ChatMessage, "sentAfterEntry" | "sentAfterSequence"> => {
+  const entry = safeNumber(payload.sentAfterEntry);
+  if (entry !== undefined) return { sentAfterEntry: entry };
+  const sequence = safeNumber(payload.sentAfterSeq);
+  return sequence !== undefined ? { sentAfterSequence: sequence } : {};
+};
+
+const queuedRowView = (message: ChatMessage): QueuedRowView => {
+  if (message.role === "assistant") {
+    return {
+      kind: "reply",
+      ...(message.piEntry !== undefined ? { entry: message.piEntry } : {}),
+      ...(message.sequence !== undefined ? { sequence: message.sequence } : {}),
+    };
+  }
+  if (message.sentAfterEntry !== undefined) return { kind: "message", sentAfter: { entry: message.sentAfterEntry } };
+  return {
+    kind: "message",
+    ...(message.sentAfterSequence !== undefined ? { sentAfter: { sequence: message.sentAfterSequence } } : {}),
+  };
+};
+
 export const mergeCanonicalCloudMessages = (args: {
   canonical: readonly ChatMessage[];
   local: readonly ChatMessage[];
   dispatchBindings: ReadonlyMap<string, string | null>;
-  recordedDispatchIds: ReadonlySet<string>;
+  /** Local ids of the sends the journal has recorded (`recordedCloudSendIds`). */
+  recordedSendIds: ReadonlySet<string>;
 }): ChatMessage[] => {
-  if (args.local.length === 0) return args.canonical as ChatMessage[];
+  if (args.local.length === 0) return keepRepliesBelowQueuedRows(args.canonical, queuedRowView);
   const canonicalIds = new Set(args.canonical.map((message) => message.id));
   const canonicalAssistantOwners = new Set(
     args.canonical.flatMap((message) =>
@@ -936,10 +1003,8 @@ export const mergeCanonicalCloudMessages = (args: {
     ),
   );
   const pendingLocalIds = new Set(
-    [...args.dispatchBindings].flatMap(([localId, dispatchId]) =>
-      dispatchId && args.recordedDispatchIds.has(dispatchId)
-        ? []
-        : [localId],
+    [...args.dispatchBindings.keys()].filter(
+      (localId) => !args.recordedSendIds.has(localId),
     ),
   );
   const trackedLocalIds = new Set(args.dispatchBindings.keys());
@@ -973,7 +1038,7 @@ export const mergeCanonicalCloudMessages = (args: {
       ...(!message.quotedText && local.quotedText ? { quotedText: local.quotedText } : {}),
     };
   });
-  return placeUnrecordedRows(canonical, optimistic, placeOfMessage);
+  return keepRepliesBelowQueuedRows(placeUnrecordedRows(canonical, optimistic, placeOfMessage), queuedRowView);
 };
 
 const placeOfMessage = (message: ChatMessage): ChatRowPlace => ({

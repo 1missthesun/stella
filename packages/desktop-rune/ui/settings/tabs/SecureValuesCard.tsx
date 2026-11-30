@@ -1,7 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
 import { Button, Form, Switch, T, TextField, type DomEvent } from "../../kit/compat";
 import { useSettings } from "../settings.styles";
-import { usePill } from "../../global/shared/pill.styles";
 import { SettingsTabHeader } from "../AiryControls";
 import { useCallback, useEffect, useState } from "react";
 import type { UserAskStoredSecureValue } from "@stella/contracts/user-ask";
@@ -45,9 +44,13 @@ export function SecureValuesCard() {
     }
   }, [t]);
 
+  // Synced logins can arrive while this is open (this device just joined, or
+  // another device saved one), so the list follows the sync's state.
+  const syncedAt = sync?.lastSyncedAt;
+  const standing = sync?.standing;
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, syncedAt, standing]);
 
   const toggleSync = useCallback(
     async (enabled: boolean) => {
@@ -268,6 +271,19 @@ function SyncDevices({
         ? { label: t("settings.secureValues.removedHere"), ...askAgain }
         : standing === "waiting" && waiting?.declined
           ? { label: t("settings.secureValues.declined"), ...askAgain }
+          : standing === "waiting" && (waiting?.skipped || waiting?.idle)
+            ? sync.records > 0
+              ? {
+                  label: t("settings.secureValues.onOtherDevices", { names: askNames }),
+                  sub: t("settings.secureValues.useHereHint"),
+                  action: "askAgain" as const,
+                  button: t(justAsked ? "settings.secureValues.askedNow" : "settings.secureValues.useHere"),
+                }
+              : {
+                  label: t("settings.secureValues.notSyncingWith", { names: askNames }),
+                  action: "askAgain" as const,
+                  button: t(justAsked ? "settings.secureValues.askedNow" : "settings.secureValues.syncHere"),
+                }
           : standing === "waiting" && waiting?.confirmed
             ? { label: t("settings.secureValues.waitingFor", { name: waiting.approver || t("global.savedValuesDevices.otherDevice") }) }
             : standing === "waiting" && waiting?.code

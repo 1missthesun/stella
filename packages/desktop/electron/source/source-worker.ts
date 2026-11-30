@@ -3,7 +3,7 @@ import type { RendererBuildMode } from "./renderer-protocol.js";
 import { createTailwindBuild, type TailwindBuild } from "./css.js";
 import { createRendererSource, type RanImports } from "./renderer-source.js";
 import { loadTailwindTools } from "./tools.js";
-import { SOURCE_DATA_ARG } from "./origin.js";
+import { SOURCE_DATA_ARG } from "@stella/node-shared/renderer/origin.js";
 
 export type SourceWorkerData = {
   uiRoot: string;

@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "视图",
+      "removeView": "从应用中移除",
+      "tabApps": "应用",
+      "addToApps": "添加到应用",
+      "moveFailed": "无法移动此视图。",
+      "viewsEmptyBody": "Stella 制作的报告、对比和其他视图都保存在这里。",
+      "emptyBodyWithViews": "让 Stella 为你做一个应用，或把你的某个视图添加到应用。"
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -16,20 +25,6 @@
         "reasoningEffortLabel": "推理强度",
         "triggerLabel": "模型：{model}",
         "updateFailedTitle": "无法更新模型设置"
-      },
-      "catchUp": {
-        "pill": "摘要",
-        "pillLabel": "摘要：{count} 条新消息",
-        "title": "摘要",
-        "done": "已完成",
-        "ongoing": "进行中",
-        "waiting": "等你处理",
-        "loading": "正在整理…",
-        "failed": "无法生成这次摘要。",
-        "retry": "重试",
-        "empty": "没有值得一提的新内容。",
-        "close": "关闭",
-        "notLoaded": "该消息已不在对话中。"
       }
     }
   },
@@ -179,8 +174,6 @@
     "continue": "继续",
     "gotIt": "知道了",
     "loading": "加载中…",
-    "next": "下一步",
-    "previous": "上一步",
     "tryAgain": "重试"
   },
   "errors": {
@@ -640,13 +633,18 @@
       }
     },
     "p2p": {
-      "entry": "使用电脑上的 Stella",
-      "intro": "在电脑上打开 Stella 的「设置 › 账户 › 连接设备」，扫描显示的代码，或在此输入。",
-      "scan": "扫描代码",
-      "orType": "或输入代码",
-      "cameraDenied": "Stella 无法使用相机。请在设置中允许，或输入代码。",
-      "noCamera": "这里没有相机。请改为输入代码。",
-      "leave": "离开"
+      "title": "使用你电脑上的 Stella",
+      "intro": "在电脑上打开“设置 › 账户 › 连接设备”，扫描显示的代码。它会直接连接到你的电脑，无需账户。",
+      "cameraDenied": "Stella 无法使用摄像头。请在设置中允许，或改为粘贴代码。",
+      "invalidCode": "这不是 Stella 的配对码。",
+      "confirmTitle": "要与 {name} 配对吗？",
+      "confirmTitleUnknown": "要与这台电脑配对吗？",
+      "confirmIntro": "只与你自己的电脑配对：这部手机将能使用它的 Stella。",
+      "confirmId": "电脑 ID {id}",
+      "confirmPair": "配对",
+      "checking": "正在检查电脑…",
+      "computers": "你的电脑",
+      "cloudChats": "{name} 的聊天保存在你的 Stella 账户中。在这里登录该账户即可查看。"
     },
     "search": {
       "cancelLabel": "取消搜索",
@@ -947,7 +945,9 @@
         "reasonCloudLogin": "云端的登录",
         "reasonOtherLogin": "在 Stella 中添加",
         "reasonOwnLogin": "这台电脑自己的 Claude Code 登录",
-        "reasonSelected": "在 Stella 中选择"
+        "reasonSelected": "在 Stella 中选择",
+        "noteKeychain": "{place}：登录仍已保存，但 Mac 的钥匙串找不到它。",
+        "rowKeychain": "钥匙串中找不到"
       },
       "claudeLogin": {
         "whereCloud": "正在你的云端登录 Claude Code。",
@@ -1314,6 +1314,33 @@
       "a11y": {
         "back": "返回邮件"
       }
+    }
+  },
+  "devices": {
+    "more": "{name} 的更多选项",
+    "forget": "移除",
+    "forgetTitle": "要移除 {name} 吗？",
+    "forgetBody": "此设备将不再连接到它。聊天记录仍保留在那台电脑上。",
+    "computerChat": "{name} 上的 Stella",
+    "enter": {
+      "label": "代码",
+      "connect": "连接",
+      "connecting": "正在连接…"
+    },
+    "status": {
+      "online": "在线",
+      "onlineRelay": "通过中继在线",
+      "offline": "睡眠或离线",
+      "connecting": "正在连接…",
+      "unpaired": "已不再配对"
+    },
+    "chat": {
+      "offline": "{name} 处于睡眠或离线状态，会自动重新连接。",
+      "held": "{name} 处于睡眠或离线状态，恢复后会发送你的消息。",
+      "connecting": "正在连接到 {name}…",
+      "unpaired": "{name} 已取消与此设备的配对。",
+      "memoryTitle": "{name} 的记忆",
+      "memoryEmpty": "尚未保存任何内容。"
     }
   }
 }

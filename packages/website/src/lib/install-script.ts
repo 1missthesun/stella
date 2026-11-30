@@ -95,23 +95,61 @@ install_macos() {
   open "$apps/Stella.app"
 }
 
-# The launcher's window is a WebKitGTK view; install it when it's missing.
+# Stella's engine shows web pages with WebKitGTK 4.1 (the launcher draws its
+# own window and needs only GTK); install it when it's missing. The engine plays
+# video and audio through GStreamer, so the same install adds the GStreamer
+# decoders (WebM, MP4, H.264, AAC) when it runs.
 ensure_linux_libraries() {
-  if ! have ldd || ! ldd "$1" 2>/dev/null | grep -q "not found"; then
+  ldconfig_bin="$(command -v ldconfig || echo /sbin/ldconfig)"
+  if [ ! -x "$ldconfig_bin" ] || "$ldconfig_bin" -p 2>/dev/null | grep -q "libwebkit2gtk-4.1.so.0"; then
+    suggest_media_plugins
     return 0
   fi
   echo "Stella needs WebKitGTK 4.1. Installing it (this asks for your password)..."
   if have pacman; then
     sudo pacman -S --needed --noconfirm webkit2gtk-4.1 || die "could not install webkit2gtk-4.1."
+    sudo pacman -S --needed --noconfirm gst-plugins-good gst-libav || true
   elif have apt-get; then
     sudo apt-get install -y libwebkit2gtk-4.1-0 || die "could not install libwebkit2gtk-4.1-0."
+    sudo apt-get install -y gstreamer1.0-plugins-good gstreamer1.0-libav || true
   elif have dnf; then
     sudo dnf install -y webkit2gtk4.1 || die "could not install webkit2gtk4.1."
+    sudo dnf install -y gstreamer1-plugins-good gstreamer1-plugin-libav || true
   elif have zypper; then
     sudo zypper --non-interactive install libwebkit2gtk-4_1-0 || die "could not install libwebkit2gtk-4_1-0."
+    sudo zypper --non-interactive install gstreamer-plugins-good gstreamer-plugins-libav || true
   else
     die "install WebKitGTK 4.1 with your package manager, then run this again."
   fi
+}
+
+# Stella's engine draws through X11 (XWayland under Wayland) and loads
+# libxkbcommon-x11 when it starts; without it the launcher keeps Electron.
+ensure_engine_libraries() {
+  ldconfig_bin="$(command -v ldconfig || echo /sbin/ldconfig)"
+  [ -x "$ldconfig_bin" ] || return 0
+  "$ldconfig_bin" -p 2>/dev/null | grep -q "libxkbcommon-x11.so" && return 0
+  echo "Stella needs libxkbcommon-x11. Installing it (this asks for your password)..."
+  if have pacman; then sudo pacman -S --needed --noconfirm libxkbcommon-x11 || true
+  elif have apt-get; then sudo apt-get install -y libxkbcommon-x11-0 || true
+  elif have dnf; then sudo dnf install -y libxkbcommon-x11 || true
+  elif have zypper; then sudo zypper --non-interactive install libxkbcommon-x11-0 || true
+  fi
+}
+
+# Without sudo: name the GStreamer decoders when they are known to be missing.
+suggest_media_plugins() {
+  have gst-inspect-1.0 || return 0
+  if gst-inspect-1.0 matroskademux >/dev/null 2>&1 && gst-inspect-1.0 avdec_h264 >/dev/null 2>&1; then
+    return 0
+  fi
+  if have pacman; then packages="gst-plugins-good gst-libav"
+  elif have apt-get; then packages="gstreamer1.0-plugins-good gstreamer1.0-libav"
+  elif have dnf; then packages="gstreamer1-plugins-good gstreamer1-plugin-libav"
+  elif have zypper; then packages="gstreamer-plugins-good gstreamer-plugins-libav"
+  else return 0
+  fi
+  echo "For video and audio in Stella, install: $packages"
 }
 
 install_linux() {
@@ -145,7 +183,8 @@ install_linux() {
   staged=""
 
   echo "Installed the Stella launcher to $target"
-  ensure_linux_libraries "$target"
+  ensure_linux_libraries
+  ensure_engine_libraries
   echo "Starting Stella. It finishes installing and adds Stella to your application menu."
   nohup "$target" </dev/null >/dev/null 2>&1 &
 }

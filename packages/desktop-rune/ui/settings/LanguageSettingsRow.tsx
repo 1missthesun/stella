@@ -3,7 +3,7 @@ import { T } from "../kit/compat";
 import { useSettings } from "./settings.styles";
 import { SettingsCardTitle } from "./settings-card-targets";
 import { useMemo } from "react";
-import { useT, useI18n, LOCALE_NATIVE_LABELS, type Locale } from "@/shared/i18n";
+import { useT, useI18n, LOCALE_NATIVE_LABELS } from "@/shared/i18n";
 
 export function LanguageSettingsRow() {
   const s = useSettings();

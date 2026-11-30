@@ -167,14 +167,6 @@ export const loadEnvironment = async (
   };
 };
 
-export const deleteEnvironment = async (env: Cloudflare.Env, teamId: string): Promise<void> => {
-  if (!slackEnvironmentsEnabled(env)) return;
-  await d1(env).batch([
-    d1(env).prepare("DELETE FROM slack_environments WHERE team_id = ?").bind(teamId),
-    d1(env).prepare("DELETE FROM slack_environment_secrets WHERE team_id = ?").bind(teamId),
-  ]);
-};
-
 const HOST_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/u;
 
 export const normalizeHostPattern = (input: string): string | null => {

@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Modal,
   Platform,
@@ -28,16 +28,20 @@ import Animated, {
   ZoomIn,
   ZoomOut,
   cancelAnimation,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
   withTiming,
+  type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
 import Svg, { Path } from "react-native-svg";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
-import { centreViewContent } from "@stella/views/layout";
+import { centreViewContent, viewGrow } from "@stella/views/layout";
+import { viewHrefUrl } from "@stella/views/links";
+import { driveImagePath } from "@stella/views/picked-files";
 import { AssistantMarkdown } from "../components/AssistantMarkdown";
 import { AudioPlayerView } from "../components/AudioPlayerView";
 import { SegmentedControl } from "../components/SegmentedControl";
@@ -46,12 +50,17 @@ import { Text } from "../components/Text";
 import { VideoPlayerView } from "../components/VideoPlayerView";
 import { ZoomableImageView } from "../components/ZoomableImageView";
 import { openWebLink } from "../lib/open-web-link";
+import { useCloudDriveFileUri } from "../lib/use-cloud-drive-file-uri";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { ViewCanvas } from "./ViewCanvas";
-import { ViewChart } from "./ViewChart";
+import { ViewChart, ViewSparkline } from "./ViewChart";
+import { ViewDatePicker } from "./ViewDatePicker";
+import { ViewMap } from "./ViewMap";
+import { tapMedium } from "../lib/haptics";
 import { ViewIcon } from "./ViewIcon";
 import { ViewTable } from "./ViewTable";
+import { ViewScrollArea, useViewScrollPort } from "./view-scroll";
 import { boxStyle, familyFor, mix, optionList, paintFor, radiusOf, sizeOf, textOf, variantStyle, type Paint } from "./view-style";
 
 type Dispatch = (handler: number, value?: unknown) => void;
@@ -69,7 +78,8 @@ const fillMain = (width: unknown, inRow: boolean): ViewStyle => {
 };
 
 const openLink = (href: string) => {
-  if (/^https?:/iu.test(href)) void openWebLink(href);
+  const url = viewHrefUrl(href);
+  if (url) void openWebLink(url.toString());
 };
 
 // ------------------------------------------------------------------ motion
@@ -136,7 +146,7 @@ function Kids({ node, row = false }: { node: ViewNode; row?: boolean }) {
 // ------------------------------------------------------------------ nodes
 
 export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChild }) {
-  const { dispatch, colors, paint, modals } = useRender();
+  const { dispatch, colors, paint, modals, dark } = useRender();
   const inRow = useContext(InRow);
   if (typeof node === "string") {
     return <Text style={[variantStyle("body").style, { color: colors.text }]}>{node}</Text>;
@@ -147,19 +157,19 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
   switch (node.t) {
     case "Column":
       return (
-        <Box p={p} style={boxStyle(p, colors, paint)}>
+        <Box p={p} style={boxStyle(p, colors, paint, inRow)}>
           <Kids node={node} />
         </Box>
       );
     case "Row":
       return (
-        <Box p={p} style={[{ flexDirection: "row" }, boxStyle({ align: "center", ...p }, colors, paint)]}>
+        <Box p={p} style={[{ flexDirection: "row" }, boxStyle({ align: "center", ...p }, colors, paint, inRow)]}>
           <Kids node={node} row />
         </Box>
       );
     case "Stack":
       return (
-        <Box p={p} style={[{ position: "relative" }, boxStyle(p, colors, paint)]}>
+        <Box p={p} style={[{ position: "relative" }, boxStyle(p, colors, paint, inRow)]}>
           {(node.c ?? []).map((child, i) =>
             i === 0 ? (
               <ViewNodeView key={childKey(child, i)} node={child} />
@@ -205,7 +215,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
       );
     case "Video":
       return (
-        <View style={[{ width: "100%", aspectRatio: 16 / 9, overflow: "hidden" }, boxStyle({ ...p, padding: undefined }, colors, paint)]}>
+        <View style={[{ width: "100%", aspectRatio: 16 / 9, overflow: "hidden" }, boxStyle({ ...p, padding: undefined }, colors, paint, inRow)]}>
           <VideoPlayerView uri={String(p.src ?? "")} posterUri={null} colors={colors} />
         </View>
       );
@@ -249,6 +259,12 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
       return <ViewList node={node} />;
     case "Chart":
       return <ViewChart p={p} colors={colors} paint={paint} />;
+    case "Sparkline":
+      return <ViewSparkline p={p} colors={colors} paint={paint} />;
+    case "Map":
+      return <ViewMap p={p} colors={colors} paint={paint} dark={dark} fire={fire} />;
+    case "DatePicker":
+      return <ViewDatePicker p={p} colors={colors} onChange={fire("onChange")} fill={fillMain(p.width, inRow)} />;
     case "Canvas":
       return <ViewCanvas p={p} colors={colors} paint={paint} onPointer={fire("onPointer")} />;
     default:
@@ -260,6 +276,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
 
 function ViewGrid({ node }: { node: ViewNode }) {
   const { colors, paint } = useRender();
+  const inRow = useContext(InRow);
   const p = node.p ?? {};
   const columns = Math.max(1, Math.round(Number(p.columns) || 2));
   const gap = typeof p.gap === "number" ? p.gap : 0;
@@ -267,7 +284,7 @@ function ViewGrid({ node }: { node: ViewNode }) {
   const rows: ViewChild[][] = [];
   for (let i = 0; i < children.length; i += columns) rows.push(children.slice(i, i + columns));
   return (
-    <Box p={p} style={[boxStyle({ ...p, gap: undefined }, colors, paint), { gap }]}>
+    <Box p={p} style={[boxStyle({ ...p, gap: undefined }, colors, paint, inRow), { gap }]}>
       {rows.map((row, r) => (
         <View key={r} style={{ flexDirection: "row", gap }}>
           {Array.from({ length: columns }, (_, c) => {
@@ -286,10 +303,11 @@ function ViewGrid({ node }: { node: ViewNode }) {
 
 function ViewScroll({ node }: { node: ViewNode }) {
   const { colors, paint } = useRender();
+  const inRow = useContext(InRow);
   const p = node.p ?? {};
   const ref = useRef<ScrollView>(null);
   const gap = typeof p.gap === "number" ? p.gap : undefined;
-  const outer = boxStyle({ ...p, padding: undefined, gap: undefined, align: undefined, justify: undefined, ...(p.height === undefined && p.maxHeight === undefined && p.grow === undefined ? { grow: 1 } : {}) }, colors, paint);
+  const outer = boxStyle({ ...p, padding: undefined, gap: undefined, align: undefined, justify: undefined, ...(p.height === undefined && p.maxHeight === undefined && p.grow === undefined ? { grow: 1 } : {}) }, colors, paint, inRow);
   const inner = boxStyle({ padding: p.padding, gap: p.gap, align: p.align, justify: p.justify }, colors, paint);
   if (p.horizontal) {
     return (
@@ -301,21 +319,22 @@ function ViewScroll({ node }: { node: ViewNode }) {
     );
   }
   return (
-    <ScrollView
+    <ViewScrollArea
       ref={ref}
       style={[outer, { minHeight: 0 }]}
-      contentContainerStyle={inner}
+      contentStyle={inner}
       nestedScrollEnabled
       keyboardShouldPersistTaps="handled"
       onContentSizeChange={p.stickToBottom ? () => ref.current?.scrollToEnd({ animated: false }) : undefined}
     >
       <Kids node={node} />
-    </ScrollView>
+    </ViewScrollArea>
   );
 }
 
 function ViewPressable({ node, fire }: { node: ViewNode; fire: (name: string) => ((value?: unknown) => void) | undefined }) {
   const { colors, paint } = useRender();
+  const inRow = useContext(InRow);
   const p = node.p ?? {};
   const press = fire("onPress");
   const double = fire("onDoublePress");
@@ -325,7 +344,7 @@ function ViewPressable({ node, fire }: { node: ViewNode; fire: (name: string) =>
   const disabled = Boolean(p.disabled);
   const lastTap = useRef(0);
   const pressFill = paint(p.pressBackground) ?? (press || double ? mix(colors.text, 8, "transparent") : undefined);
-  const base = boxStyle(p, colors, paint);
+  const base = boxStyle(p, colors, paint, inRow);
   const body = (
     <Pressable
       disabled={disabled || (!press && !double && !long)}
@@ -415,7 +434,7 @@ function ViewText({ node }: { node: ViewNode }) {
     color: v.muted ? colors.textMuted : colors.text,
     ...runStyle(p, paint),
     ...(typeof p.align === "string" ? { textAlign: p.align === "end" ? "right" : p.align === "center" ? "center" : "left" } : {}),
-    ...(typeof p.grow === "number" ? { flexGrow: p.grow, flexShrink: 1 } : {}),
+    ...(viewGrow(p.grow) !== undefined ? { flexGrow: viewGrow(p.grow), flexShrink: 1 } : {}),
     ...(sizeOf(p.width) !== undefined ? { width: sizeOf(p.width) } : {}),
     ...(sizeOf(p.maxWidth) !== undefined ? { maxWidth: sizeOf(p.maxWidth) } : {}),
     ...(p.hidden ? { display: "none" } : {}),
@@ -442,7 +461,11 @@ function ViewImage({ p }: { p: Record<string, unknown> }) {
   const { colors } = useRender();
   const [open, setOpen] = useState(false);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
-  const src = String(p.src ?? "");
+  const given = String(p.src ?? "");
+  // Photos a view kept in Drive (`stella://drive/…`) load through a signed URL.
+  const drivePath = driveImagePath(given);
+  const drive = useCloudDriveFileUri(drivePath);
+  const src = drivePath ? (drive.uri ?? "") : given;
   const r = radiusOf(p.radius);
   const width = sizeOf(p.width);
   const height = sizeOf(p.height);
@@ -549,7 +572,7 @@ function ViewButton({ node, press }: { node: ViewNode; press?: (value?: unknown)
   );
 }
 
-function FieldLabel({ text }: { text: unknown }) {
+export function FieldLabel({ text }: { text: unknown }) {
   const { colors } = useRender();
   if (typeof text !== "string" || !text) return null;
   return <Text style={{ fontFamily: fonts.sans.semiBold, fontSize: 13, lineHeight: 18, color: colors.textMuted }}>{text}</Text>;
@@ -572,7 +595,7 @@ function ViewTextField({ p, inRow, onChange, onSubmit }: { p: Record<string, unk
   }, [value]);
   const multiline = Boolean(p.multiline);
   const error = typeof p.error === "string" && p.error ? p.error : null;
-  const outer = typeof p.grow === "number" ? { flexGrow: p.grow, flexBasis: 0, minWidth: 0, ...(sizeOf(p.width) !== undefined ? { width: sizeOf(p.width) } : {}) } : fillMain(p.width, inRow);
+  const outer = viewGrow(p.grow) ? { flexGrow: viewGrow(p.grow), flexBasis: 0, minWidth: 0, ...(sizeOf(p.width) !== undefined ? { width: sizeOf(p.width) } : {}) } : fillMain(p.width, inRow);
   return (
     <View style={[outer, { gap: 6 }]}>
       <FieldLabel text={p.label} />
@@ -758,13 +781,13 @@ function ViewSlider({ p, inRow, onChange }: { p: Record<string, unknown>; inRow:
   );
 }
 
-function BottomSheet({ open, onClose, title, children, scroll = true }: { open: boolean; onClose: () => void; title?: string; children: ReactNode; scroll?: boolean }) {
+export function BottomSheet({ open, onClose, title, children, scroll = true }: { open: boolean; onClose: () => void; title?: string; children: ReactNode; scroll?: boolean }) {
   const { colors, dark } = useRender();
   const insets = useSafeAreaInsets();
   const body = scroll ? (
-    <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: Math.max(20, insets.bottom + 8), gap: 14 }} keyboardShouldPersistTaps="handled">
+    <ViewScrollArea style={{ flexGrow: 0 }} contentStyle={{ paddingHorizontal: 20, paddingBottom: Math.max(20, insets.bottom + 8), gap: 14 }} keyboardShouldPersistTaps="handled">
       {children}
-    </ScrollView>
+    </ViewScrollArea>
   ) : (
     children
   );
@@ -905,23 +928,319 @@ function ViewDisclosure({ p, onToggle, children }: { p: Record<string, unknown>;
 }
 
 function ViewList({ node }: { node: ViewNode }) {
-  const { colors } = useRender();
+  const visibleHandler = node.h?.onVisibleRows;
+  if (visibleHandler !== undefined) return <WindowedList node={node} onVisibleRows={visibleHandler} />;
+  return <WholeList node={node} />;
+}
+
+function WholeList({ node }: { node: ViewNode }) {
   const p = node.p ?? {};
   const rows = (Array.isArray(p.rows) ? p.rows : []) as ViewChild[][];
   const keys = (Array.isArray(p.rowKeys) ? p.rowKeys : []) as (string | number)[];
   const gap = typeof p.gap === "number" ? p.gap : 0;
-  const body = rows.map((row, i) => (
-    <View key={String(keys[i] ?? i)} style={{ paddingBottom: i < rows.length - 1 ? gap : 0 }}>
-      {p.dividers && i > 0 ? <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginBottom: gap }} /> : null}
-      <ViewChildren nodes={row} />
-    </View>
-  ));
+  const reorder = useListReorder(node, 0);
+  const body = rows.map((row, i) => <ListRow key={String(keys[i] ?? i)} row={row} index={i} last={i === rows.length - 1} gap={gap} dividers={Boolean(p.dividers)} reorder={reorder} slot={i} slots={rows.length} />);
   const height = sizeOf(p.height);
-  if (height === undefined && typeof p.grow !== "number") return <View style={{ alignSelf: "stretch" }}>{body}</View>;
+  if (height === undefined && viewGrow(p.grow) === undefined) return <View style={{ alignSelf: "stretch" }}>{body}</View>;
   return (
-    <ScrollView style={{ alignSelf: "stretch", minHeight: 0, ...(height !== undefined ? { height } : {}), ...(typeof p.grow === "number" ? { flexGrow: p.grow } : {}) }} nestedScrollEnabled removeClippedSubviews>
+    <ScrollView style={listScrollStyle(height, p.grow)} nestedScrollEnabled removeClippedSubviews>
       {body}
     </ScrollView>
+  );
+}
+
+const listScrollStyle = (height: number | `${number}%` | undefined, grow: unknown): ViewStyle => ({
+  alignSelf: "stretch",
+  minHeight: 0,
+  ...(height !== undefined ? { height } : {}),
+  ...(viewGrow(grow) !== undefined ? { flexGrow: viewGrow(grow) } : {}),
+});
+
+function ListRow({ row, index, last, gap, dividers, onHeight, reorder, slot = 0, slots = 0 }: { row: ViewChild[]; index: number; last: boolean; gap: number; dividers: boolean; onHeight?: (index: number, height: number) => void; reorder?: ListReorder | null; slot?: number; slots?: number }) {
+  const { colors } = useRender();
+  const body = (
+    <>
+      {dividers && index > 0 ? <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginBottom: gap }} /> : null}
+      <ViewChildren nodes={row} />
+    </>
+  );
+  if (reorder) {
+    return (
+      <ReorderRow reorder={reorder} slot={slot} slots={slots} style={{ paddingBottom: last ? 0 : gap }} onHeight={(h) => onHeight?.(index, h)}>
+        {body}
+      </ReorderRow>
+    );
+  }
+  return (
+    <View style={{ paddingBottom: last ? 0 : gap }} onLayout={onHeight ? (e) => onHeight(index, e.nativeEvent.layout.height) : undefined}>
+      {body}
+    </View>
+  );
+}
+
+// ------------------------------------------------------------------ reorder
+
+/**
+ * A List with `onReorder`: a long press lifts a row, dragging moves it, and the rows it passes slide
+ * out of its way. On release it glides into its slot and the move goes to the view; the rows hold
+ * where they slid until the view's new order arrives (or a moment passes, if it never does).
+ */
+type ListReorder = {
+  lift: SharedValue<number>;
+  target: SharedValue<number>;
+  y: SharedValue<number>;
+  heights: SharedValue<number[]>;
+  noteHeight: (slot: number, h: number) => void;
+  drop: (from: number, to: number) => void;
+  lifted: string;
+};
+const REORDER_WAIT_MS = 1200;
+
+function useListReorder(node: ViewNode, first: number): ListReorder | null {
+  const { dispatch, colors } = useRender();
+  const handler = node.h?.onReorder;
+  const lift = useSharedValue(-1);
+  const target = useSharedValue(-1);
+  const y = useSharedValue(0);
+  const heights = useSharedValue<number[]>([]);
+  const wait = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reset = () => {
+    if (wait.current) clearTimeout(wait.current);
+    wait.current = null;
+    lift.value = -1;
+    target.value = -1;
+    y.value = 0;
+  };
+  // The new order is drawn: every row back to where it lays out, before that frame shows.
+  const order = JSON.stringify(node.p?.rowKeys ?? []);
+  useLayoutEffect(reset, [order]);
+  useEffect(() => () => void (wait.current && clearTimeout(wait.current)), []);
+  const noteHeight = useCallback((slot: number, h: number) => {
+    const next = heights.value.slice();
+    next[slot] = h;
+    heights.value = next;
+  }, []);
+  const dropNow = useRef((_from: number, _to: number) => {});
+  dropNow.current = (from, to) => {
+    if (from === to || handler === undefined) return reset();
+    dispatch(handler, { from: first + from, to: first + to });
+    wait.current = setTimeout(reset, REORDER_WAIT_MS);
+  };
+  const drop = useCallback((from: number, to: number) => dropNow.current(from, to), []);
+  if (handler === undefined) return null;
+  return { lift, target, y, heights, noteHeight, drop, lifted: colors.background };
+}
+
+function ReorderRow({ reorder, slot, slots, style, onHeight, children }: { reorder: ListReorder; slot: number; slots: number; style: ViewStyle; onHeight: (h: number) => void; children: ReactNode }) {
+  const { lift, target, y, heights } = reorder;
+  const drop = reorder.drop;
+  const gesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activateAfterLongPress(250)
+        .onStart(() => {
+          lift.value = slot;
+          target.value = slot;
+          y.value = 0;
+          runOnJS(tapMedium)();
+        })
+        .onUpdate((e) => {
+          y.value = e.translationY;
+          // The slot under the lifted row's middle.
+          const hs = heights.value;
+          let top = 0;
+          for (let i = 0; i < slot; i++) top += hs[i] ?? 0;
+          const mid = top + (hs[slot] ?? 0) / 2 + e.translationY;
+          let at = 0;
+          let acc = 0;
+          for (let i = 0; i < slots; i++) {
+            acc += hs[i] ?? 0;
+            at = i;
+            if (mid < acc) break;
+          }
+          target.value = at;
+        })
+        .onEnd(() => {
+          const hs = heights.value;
+          const to = target.value;
+          let offset = 0;
+          if (to > slot) for (let i = slot + 1; i <= to; i++) offset += hs[i] ?? 0;
+          else for (let i = to; i < slot; i++) offset -= hs[i] ?? 0;
+          y.value = withTiming(offset, { duration: 160 }, () => runOnJS(drop)(slot, to));
+        })
+        .onFinalize((_e, ok) => {
+          // Cancelled (the list scrolled away, a call came in): back into place.
+          if (!ok && lift.value === slot) y.value = withTiming(0, { duration: 160 }, () => runOnJS(drop)(slot, slot));
+        }),
+    [slot, slots, drop],
+  );
+  const lifted = reorder.lifted;
+  const animated = useAnimatedStyle(() => {
+    const L = lift.value;
+    if (L < 0) return { transform: [{ translateY: 0 }, { scale: 1 }], zIndex: 0, shadowOpacity: 0, elevation: 0, backgroundColor: "transparent" };
+    if (L === slot) return { transform: [{ translateY: y.value }, { scale: withTiming(1.02, { duration: 140 }) }], zIndex: 10, shadowOpacity: withTiming(0.18), elevation: 6, backgroundColor: lifted };
+    const T = target.value;
+    const lh = heights.value[L] ?? 0;
+    const shift = L < slot && slot <= T ? -lh : T <= slot && slot < L ? lh : 0;
+    return { transform: [{ translateY: withTiming(shift, { duration: 180 }) }, { scale: 1 }], zIndex: 0, shadowOpacity: 0, elevation: 0, backgroundColor: "transparent" };
+  });
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        style={[style, { shadowColor: "#000", shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, borderRadius: 10 }, animated]}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          reorder.noteHeight(slot, h);
+          onHeight(h);
+        }}
+        accessibilityActions={[
+          ...(slot > 0 ? [{ name: "moveUp", label: "Move up" }] : []),
+          ...(slot < slots - 1 ? [{ name: "moveDown", label: "Move down" }] : []),
+        ]}
+        onAccessibilityAction={(e) => drop(slot, e.nativeEvent.actionName === "moveUp" ? slot - 1 : slot + 1)}
+      >
+        {children}
+      </Animated.View>
+    </GestureDetector>
+  );
+}
+
+/**
+ * A windowed List (VIEW_HOST_FEATURES "listWindows") carries only the rows around what's shown,
+ * from `rowStart` on, of `count`. The rows outside it are one spacer above and one below, as tall
+ * as those rows were when last drawn (rows never drawn take the first rows' average height), so
+ * moving the window barely moves what's on screen. When the rows on screen near an edge of the
+ * window, they go back to the program, which renders the rows around them.
+ */
+function WindowedList({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: number }) {
+  const p = node.p ?? {};
+  const height = sizeOf(p.height);
+  if (height === undefined && viewGrow(p.grow) === undefined) return <WindowedRows node={node} onVisibleRows={onVisibleRows} />;
+  return (
+    // No removeClippedSubviews: the window already keeps off-screen rows out, and on iOS it blanked
+    // the whole list for seconds during fling bursts.
+    <ViewScrollArea style={listScrollStyle(height, p.grow)} nestedScrollEnabled>
+      <WindowedRows node={node} onVisibleRows={onVisibleRows} />
+    </ViewScrollArea>
+  );
+}
+
+/** Rows the runtime keeps rendered past each side of the reported ones, and how close the reported rows may come to the window's edge (runtime.js LIST_AHEAD, LIST_MARGIN). */
+const LIST_MARGIN = 6;
+/** While scrolling, the rows this far ahead count as shown too, so they're drawn before they arrive. */
+const LIST_LEAD_MS = 250;
+/** Rows drawn before the height of rows never drawn is settled, from their average. */
+const LIST_SAMPLE = 8;
+/** How long a window move may go unanswered before it's asked for again. */
+const LIST_RETRY_MS = 500;
+
+function WindowedRows({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: number }) {
+  // Only the surface in front drives the window: a card under the full-screen view shares its run,
+  // and two surfaces reporting different rows would move the one window back and forth for ever.
+  const { dispatch, modals: front } = useRender();
+  const port = useViewScrollPort();
+  const p = node.p ?? {};
+  const rows = (Array.isArray(p.rows) ? p.rows : []) as ViewChild[][];
+  const keys = (Array.isArray(p.rowKeys) ? p.rowKeys : []) as (string | number)[];
+  const gap = typeof p.gap === "number" ? p.gap : 0;
+  const estimate = typeof p.estimatedItemHeight === "number" && p.estimatedItemHeight > 0 ? p.estimatedItemHeight : 44;
+  const start = typeof p.rowStart === "number" ? p.rowStart : 0;
+  const count = typeof p.count === "number" ? Math.max(p.count, start + rows.length) : start + rows.length;
+  const end = start + rows.length;
+  const box = useRef<View>(null);
+  // Each drawn row's height (gap and divider included) by item index, and the height rows never
+  // drawn take: the estimate until LIST_SAMPLE rows are drawn, then their average, kept from then
+  // on so the spacers don't creep as more rows are seen.
+  const heights = useRef(new Map<number, number>());
+  const unseen = useRef<number | null>(null);
+  const unseenHeight = unseen.current ?? estimate + gap;
+  const heightOf = (i: number) => heights.current.get(i) ?? unseenHeight;
+  const span = (from: number, to: number) => {
+    let h = 0;
+    for (let i = from; i < to; i++) h += heightOf(i);
+    return h;
+  };
+  // The window on screen, and the move asked for and not yet answered (at most one at a time, so
+  // a fling doesn't queue a move per row; the latest rows go once the window lands).
+  const shown = useRef({ start, end, count });
+  shown.current = { start, end, count };
+  const asked = useRef<{ at: number; start: number; end: number } | null>(null);
+
+  const ask = (first: number, last: number) => {
+    asked.current = { at: Date.now(), start, end };
+    dispatch(onVisibleRows, { first, last });
+  };
+  const holds = (first: number, last: number) => {
+    const w = shown.current;
+    return first >= w.start && last < w.end && (w.start === 0 || first - w.start >= LIST_MARGIN) && (w.end >= w.count || w.end - 1 - last >= LIST_MARGIN);
+  };
+  const want = (first: number, last: number) => {
+    if (holds(first, last)) return;
+    const pending = asked.current;
+    if (pending && pending.start === shown.current.start && pending.end === shown.current.end && Date.now() - pending.at < LIST_RETRY_MS) return;
+    ask(first, last);
+  };
+  // The rows in the scroller's band (stretched ahead while it moves), found by walking the rows'
+  // heights down the list.
+  const measure = () => {
+    if (!front || count === 0) return;
+    // Outside every scroller, the whole list counts as shown.
+    if (!port) return want(0, count - 1);
+    const content = port.content.current;
+    if (!content || !box.current) return;
+    // A measure that fails (mid-unmount) is retried by the next scroll or layout.
+    box.current.measureLayout(
+      content,
+      (_x, y, _w, h) => {
+        const band = port.band();
+        const lead = Math.min(band.height, Math.abs(band.velocity) * LIST_LEAD_MS);
+        const top = Math.max(0, band.top - y - (band.velocity < 0 ? lead : 0));
+        const bottom = Math.min(h, band.top + band.height - y + (band.velocity > 0 ? lead : 0));
+        if (bottom <= top) return;
+        let at = 0;
+        let first = -1;
+        let last = -1;
+        for (let i = 0; i < count && at < bottom; i++) {
+          const next = at + heightOf(i);
+          if (first < 0 && next > top) first = i;
+          last = i;
+          at = next;
+        }
+        if (first >= 0) want(first, last);
+      },
+      () => undefined,
+    );
+  };
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
+  useEffect(() => port?.subscribe(() => measureRef.current()), [port]);
+  // A new window (the one asked for, or a new run after an edit, back at the top), or this surface
+  // coming back in front: check it holds what's on screen.
+  useEffect(() => {
+    asked.current = null;
+    measureRef.current();
+  }, [start, end, count, front]);
+  const noteHeight = useCallback(
+    (index: number, h: number) => {
+      heights.current.set(index, h);
+      if (unseen.current === null && heights.current.size >= Math.min(LIST_SAMPLE, count)) {
+        let sum = 0;
+        for (const v of heights.current.values()) sum += v;
+        unseen.current = sum / heights.current.size;
+      }
+    },
+    [count],
+  );
+  const dividers = Boolean(p.dividers);
+  const reorder = useListReorder(node, start);
+  return (
+    <View ref={box} style={{ alignSelf: "stretch" }} onLayout={() => measureRef.current()}>
+      {start > 0 ? <View style={{ height: span(0, start) }} /> : null}
+      {rows.map((row, r) => (
+        <ListRow key={`k${String(keys[r] ?? start + r)}`} row={row} index={start + r} last={start + r === count - 1} gap={gap} dividers={dividers} onHeight={noteHeight} reorder={reorder} slot={r} slots={rows.length} />
+      ))}
+      {end < count ? <View style={{ height: span(end, count) }} /> : null}
+    </View>
   );
 }
 

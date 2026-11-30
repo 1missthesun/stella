@@ -12,7 +12,8 @@ import { editTool } from "./edit.js";
 import { createExecCommandTool } from "./exec-command.js";
 import { grepTool } from "./grep.js";
 import { createHtmlTool } from "./html.js";
-import { cloudSessionViewIndexer, cloudSessionViewPublisher, createViewTool, hostRendersViews } from "./view.js";
+import { cloudSessionViewDataSetter, cloudSessionViewIndexer, cloudSessionViewKindSetter, cloudSessionViewLookup, cloudSessionViewPublisher, createViewTool, hostRendersViews } from "./view.js";
+import { cloudSessionActivityWriter, createBoardTool, createStepsTool } from "./activity.js";
 import { createDriveTool } from "./drive.js";
 import { createDriveTransferTools } from "./drive-transfer.js";
 import { createImageGenTool } from "./image-gen.js";
@@ -114,28 +115,54 @@ export const buildBuiltinTools = (
   );
   tools.push(createWebTool({ webSearch: options.webSearch }));
 
-  tools.push(
-    createHtmlTool({
-      stellaDataDir: options.stellaDataDir,
-      ...(options.getCloudBackendAuth
-        ? { getCloudBackendAuth: options.getCloudBackendAuth }
-        : {}),
-    }),
-  );
-  // Views: drawn here on the Rune desktop; in the cloud sandbox a task's views reach the user's
-  // devices through the chat (publishView), and nothing draws them where they're written.
+  // Views are how Stella shows anything visual: drawn here on the Rune desktop; in the cloud sandbox
+  // a task's views reach the user's devices through the conversation (publishView, out of sight
+  // until Stella shows them), and nothing draws them where they're written. Only a desktop that can't draw views (the Electron fallback) still makes
+  // HTML canvases.
   if (hostRendersViews() || options.publishView) {
     const publish =
       options.publishView ??
       (options.getCloudBackendAuth ? cloudSessionViewPublisher(options.getCloudBackendAuth) : undefined);
+    // The view index (Apps, live data) is the account's while signed in, else this computer's own store.
+    const ownerAuth = options.getOwnerBackendAuth ?? options.getCloudBackendAuth;
+    const setData =
+      options.setViewData ??
+      (ownerAuth ? cloudSessionViewDataSetter(ownerAuth) : undefined);
+    const lookup =
+      options.lookupView ??
+      (ownerAuth ? cloudSessionViewLookup(ownerAuth) : undefined);
     tools.push(
       createViewTool({
         stellaDataDir: options.stellaDataDir,
         rendersHere: hostRendersViews(),
         ...(publish ? { publish } : {}),
-        ...(options.getCloudBackendAuth ? { index: cloudSessionViewIndexer(options.getCloudBackendAuth) } : {}),
+        ...(setData ? { setData } : {}),
+        ...(lookup ? { lookup } : {}),
+        ...(ownerAuth
+          ? {
+              index: cloudSessionViewIndexer(ownerAuth),
+              setKind: cloudSessionViewKindSetter(ownerAuth),
+            }
+          : {}),
       }),
     );
+  } else {
+    tools.push(
+      createHtmlTool({
+        stellaDataDir: options.stellaDataDir,
+        ...(options.getCloudBackendAuth
+          ? { getCloudBackendAuth: options.getCloudBackendAuth }
+          : {}),
+      }),
+    );
+  }
+  // A task's step checklist and the orchestrator's board live in the account, so every device shows them.
+  const activityWriter =
+    options.activityWriter ??
+    (options.getCloudBackendAuth ? cloudSessionActivityWriter(options.getCloudBackendAuth) : undefined);
+  if (activityWriter) {
+    tools.push(createStepsTool(activityWriter));
+    tools.push(createBoardTool(activityWriter));
   }
   tools.push(
     createMapTool({
@@ -181,19 +208,17 @@ export const buildBuiltinTools = (
     }),
   );
 
+  // The Drive is the account's while signed in, else this computer's own (its local owner store).
+  const driveAuth = options.getOwnerBackendAuth ?? options.getCloudBackendAuth;
   tools.push(
     createDriveTool({
-      ...(options.getCloudBackendAuth
-        ? { getCloudBackendAuth: options.getCloudBackendAuth }
-        : {}),
+      ...(driveAuth ? { getCloudBackendAuth: driveAuth } : {}),
     }),
   );
 
   tools.push(
     ...createDriveTransferTools({
-      ...(options.getCloudBackendAuth
-        ? { getCloudBackendAuth: options.getCloudBackendAuth }
-        : {}),
+      ...(driveAuth ? { getCloudBackendAuth: driveAuth } : {}),
     }),
   );
 

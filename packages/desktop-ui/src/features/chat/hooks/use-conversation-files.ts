@@ -11,7 +11,7 @@ import {
   subscribeToLocalFilesWindow,
   type LocalFilesWindowSnapshot,
 } from "@/features/chat/services/local-files-store";
-import { notify, withdrawNotification } from "@/features/notifications/notification-store";
+import { notify, retractNotification } from "@/features/notifications/notification-store";
 import { translateNow } from "@/shared/i18n/active-translator";
 import type { EventRecord } from "@stella/contracts/local-chat";
 import { localCacheRetryDelayMs } from "./local-cache-retry";
@@ -107,7 +107,8 @@ export const useConversationFiles = (
         if (!snapshot.error) {
           if (snapshot.hasLoaded) {
             localRetryAttemptRef.current = 0;
-            withdrawNotification(noticeId);
+            // Loaded: an earlier failure is over, so it leaves the bell's history too.
+            retractNotification(noticeId);
           }
           return;
         }

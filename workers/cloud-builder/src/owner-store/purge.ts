@@ -4,6 +4,7 @@ import { deleteConversationAgentLogs } from "./domains/agent-logs.js";
 import { AGENT_REPORT_JOB, deleteConversationAgentReports } from "./domains/agent-reports.js";
 import { deleteConversationViewStorage } from "./domains/view-storage.js";
 import { deleteConversationViewIndex } from "./domains/view-index.js";
+import { deleteConversationActivity } from "./domains/activity.js";
 import type { JobDef, OwnerContext, OwnerDb, OwnerJobs, PurgeDef } from "./registry.js";
 
 const PURGE_BATCH = 25;
@@ -88,16 +89,6 @@ const deleteThreadRows = (db: OwnerDb, jobs: OwnerJobs, conversationId: string):
   db.run("DELETE FROM agent_threads WHERE conversation_id = ?", conversationId);
 };
 
-const deleteConversationCatchUps = (db: OwnerDb, jobs: OwnerJobs, conversationId: string): void => {
-  for (const { catch_up_id } of db.all<{ catch_up_id: string }>(
-    "SELECT catch_up_id FROM catch_ups WHERE conversation_id = ? AND state = 'pending'",
-    conversationId,
-  )) {
-    jobs.cancel(`catchUps.generate:${catch_up_id}`);
-  }
-  db.run("DELETE FROM catch_ups WHERE conversation_id = ?", conversationId);
-};
-
 const runConversationPurge = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
   const { conversationId } = payload as ConversationPurgeJob;
   if (typeof conversationId !== "string" || !conversationId) return;
@@ -105,9 +96,9 @@ const runConversationPurge = async (ctx: OwnerContext, payload: unknown): Promis
     throw new Error("The conversation's storage is not purged yet.");
   }
   deleteThreadRows(ctx.db, ctx.jobs, conversationId);
-  deleteConversationCatchUps(ctx.db, ctx.jobs, conversationId);
   deleteConversationViewStorage(ctx.db, conversationId);
   deleteConversationViewIndex(ctx.db, conversationId);
+  deleteConversationActivity(ctx.db, conversationId);
   ctx.db.run(
     `UPDATE conversations SET title = '', last_preview = NULL, last_role = NULL, activity = NULL
       WHERE conversation_id = ? AND deleted_at IS NOT NULL`,

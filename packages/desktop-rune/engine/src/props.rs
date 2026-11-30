@@ -789,6 +789,11 @@ pub struct Props {
     /// `<vector>`: names its `svg`, so a drawing sent before comes back as its key alone
     /// (`media::keep_drawing`).
     pub svg_key: Option<u64>,
+    /// For a `<vector>`, a hash of every prop but its drawing (`svg`, else `paths`) as the host
+    /// sent them, so a set that changes only the drawing redraws it in place without rebuilding
+    /// the window (`media::redraw_vector`). 0 when it has neither.
+    #[serde(skip)]
+    pub drawing_rest: u64,
     pub name: Option<String>,
     pub view: Option<f32>,
     pub view_box: Option<[f32; 2]>,

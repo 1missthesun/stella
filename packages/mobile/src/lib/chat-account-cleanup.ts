@@ -1,4 +1,3 @@
-import { deleteLegacyChatIndex } from "./legacy-chat-index";
 import {
   beginAccountChatCleanupIntent,
   finalizeAccountChatCleanup,
@@ -12,7 +11,6 @@ import {
 export async function clearAccountChatData(): Promise<void> {
   const token = await beginAccountChatCleanupIntent();
   invalidateChatStorageForAccountCleanup();
-  await deleteLegacyChatIndex();
   await clearAllChatStorage();
   await markAccountCanonicalChatCleared(token);
   if (!(await finalizeAccountChatCleanup(token))) {

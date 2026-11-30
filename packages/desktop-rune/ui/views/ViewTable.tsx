@@ -2,12 +2,11 @@
 // header, sorting on sortable columns, striping, and rows that press.
 import { useMemo, useState, type ReactNode } from "react";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
-import { estimateTextWidth, formatValue } from "@stella/views/format";
+import { estimateTextWidth, formatValue, tableColumns, type TableColumnSpec as Column } from "@stella/views/format";
 import { Icon, Icons } from "../kit";
 import { font, fontSize, look, mix, useTokens } from "../theme";
 import type { Paint } from "./ViewRenderer";
 
-type Column = { key: string; title: string; align?: "start" | "center" | "end"; width?: number | string; format?: string; currency?: string; sortable?: boolean };
 
 const BODY = look(fontSize.base, 400, { lh: 1.45 });
 const HEAD = look(fontSize.sm, font.emphasisWeight, { lh: 1.4 });
@@ -17,7 +16,7 @@ const cellText = (row: Record<string, unknown>, column: Column) => formatValue(r
 export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: string; node: ViewNode; paint: Paint; onRowPress?: (v: unknown) => void; renderSlot: (nodes: ViewChild[], key: string) => ReactNode }) {
   const t = useTokens();
   const p = node.p ?? {};
-  const columns = (Array.isArray(p.columns) ? p.columns : []) as Column[];
+  const columns = useMemo(() => tableColumns(p.columns), [p.columns]);
   const rows = (Array.isArray(p.rows) ? p.rows : []) as Record<string, unknown>[];
   const cells = (Array.isArray(p.cells) ? p.cells : null) as (ViewChild[] | null)[][] | null;
   const initial = p.sort && typeof p.sort === "object" ? (p.sort as { key: string; direction: "asc" | "desc" }) : null;

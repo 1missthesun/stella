@@ -88,17 +88,6 @@ export const readProcessParent = (pid: number): number | null => {
 export const isOwnUnreapedChild = (pid: number): boolean =>
   pidIsAlive(pid) && readProcessParent(pid) === process.pid;
 
-export const processEnvironmentHas = (pid: number, entry: string): boolean => {
-  if (process.platform !== "linux") return false;
-  try {
-    const environ = readFileSync(`/proc/${pid}/environ`);
-    const needle = Buffer.from(`\0${entry}\0`);
-    return environ.subarray(0, needle.length - 1).equals(needle.subarray(1)) || environ.includes(needle);
-  } catch {
-    return false;
-  }
-};
-
 export const pidIsAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {

@@ -25,7 +25,12 @@
 #include <wintrust.h>
 #include <softpub.h>
 
-#include "WebView2.h"
+#include <d2d1.h>
+#include <dwrite_3.h>
+#include <wincodec.h>
+#include <windowsx.h>
+
+#include "../common/launcher_ui.h"
 
 #include <algorithm>
 #include <atomic>
@@ -41,6 +46,7 @@
 #include <memory>
 #include <future>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -64,7 +70,7 @@ static const char *kBunVersion = "1.4.4";
 #define STELLA_DEFAULT_BACKEND_URL "https://stella-v2-cloud-builder-prod.fromyou.workers.dev"
 #endif
 #ifndef STELLA_RELEASES_URL
-#define STELLA_RELEASES_URL "https://pub-a319aaada8144dc9be5a83625033769c.r2.dev"
+#define STELLA_RELEASES_URL "https://dl.stella.sh"
 #endif
 #ifndef STELLA_UPDATE_SIGNER
 #define STELLA_UPDATE_SIGNER "FromYou, LLC"
@@ -75,6 +81,11 @@ static const wchar_t *kDefaultBackendURL = STELLA_WIDEN(STELLA_DEFAULT_BACKEND_U
 static const char *kUpstreamBranch = "main";
 static const char *kUpstreamRemoteName = "stella-upstream";
 static const char *kKnownGoodRef = "refs/stella/known-good";
+// What going back to the last working version left (the version that broke).
+static const char *kReturnedFromRef = "refs/stella/returned-from";
+// The newest "Return to the last working version" commit already brought back.
+static const char *kHealedReturnRef = "refs/stella/healed-return";
+static const char *kReturnSubject = "Return to the last working version";
 static const char *kNotesRef = "stella-signed";
 static const DWORD kRelaunchExitCode = 75;
 static const size_t kOutputLines = 40;
@@ -106,6 +117,16 @@ static const Asset kGitAssets[] = {
      "b365da794b1d2225eb24d5f5e09ef7792cfd5fa26c3a3586210280c80dff3a2a", nullptr},
     {"arm64", "https://github.com/git-for-windows/git/releases/download/v2.53.0.windows.3/PortableGit-2.53.0.3-arm64.7z.exe",
      "0db54010054c01f35501cf69e1e32d3710138ecb934d188bd77093afed24300e", nullptr},
+};
+// The same PortableGit repacked for Windows' tar.exe (scripts/publish-portable-git.mjs): what
+// tar.exe writes Defender scans when it is first read, not as it is written, so it unpacks in
+// seconds where the self-extractor took 35-45 s (~185 s beside the packages). Without it, or if
+// it fails, the self-extractor above.
+static const Asset kGitArchives[] = {
+    {"x64", "https://dl.stella.sh/runtimes/portable-git/2.53.0.3/PortableGit-2.53.0.3-x64-4f7d5782ec3bc44e.tar.zst",
+     "4f7d5782ec3bc44e1da44e51917132c50d5e56504ddd886645481228df8fbced", nullptr},
+    {"arm64", "https://dl.stella.sh/runtimes/portable-git/2.53.0.3/PortableGit-2.53.0.3-arm64-ad01f93c1c7be213.tar.zst",
+     "ad01f93c1c7be21376925563c5bd7aa51bae437863e0704a8af912887e963a7c", nullptr},
 };
 
 static bool nativeArm64() {
@@ -324,6 +345,7 @@ struct Paths {
     wstring lockFile() const { return root + L"\\launcher.lock"; }
     wstring isolatedUserData() const { return root + L"\\user-data"; }
     wstring isolatedHome() const { return root + L"\\stella-home"; }
+    wstring hydrationFile() const { return root + L"\\hydration.json"; }
 
     static Paths resolve() {
         Paths p;
@@ -398,8 +420,16 @@ static bool loadServer(Server &out) {
     return ok;
 }
 
+// The hydration thread changes and saves the state while the supervisor may too.
+static std::recursive_mutex gStateLock;
+
 struct State {
     string bunLockHash, preparedHead, installedAt, caughtUpTo;
+    // Set while the app folder is a first install's app bundle (no git, no
+    // packages): the commit it was built from, which hydration checks out.
+    string bundleCommit;
+    // The manifest's `history` for that commit (a git pack on the CDN), if it has one.
+    string bundleHistory, bundleHistorySha256;
 
     static State load() {
         State s;
@@ -410,11 +440,15 @@ struct State {
         if (const char *v = mj_get_string(json, "preparedHead")) s.preparedHead = v;
         if (const char *v = mj_get_string(json, "installedAt")) s.installedAt = v;
         if (const char *v = mj_get_string(json, "caughtUpTo")) s.caughtUpTo = v;
+        if (const char *v = mj_get_string(json, "bundleCommit")) s.bundleCommit = v;
+        if (const char *v = mj_get_string(json, "bundleHistory")) s.bundleHistory = v;
+        if (const char *v = mj_get_string(json, "bundleHistorySha256")) s.bundleHistorySha256 = v;
         mj_free(json);
         return s;
     }
 
     void save() const {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
         string out = "{";
         bool first = true;
         auto add = [&](const char *name, const string &value) {
@@ -425,6 +459,9 @@ struct State {
             first = false;
         };
         add("bunLockHash", bunLockHash);
+        add("bundleCommit", bundleCommit);
+        add("bundleHistory", bundleHistory);
+        add("bundleHistorySha256", bundleHistorySha256);
         add("caughtUpTo", caughtUpTo);
         add("installedAt", installedAt);
         add("preparedHead", preparedHead);
@@ -435,7 +472,7 @@ struct State {
 
 static State S;
 
-enum class Choice { None, Return, Reinstall, Retry, Accept, Quit };
+enum class Choice { None, Return, Reinstall, Retry, Accept, Repair, Quit };
 
 static const char *choiceName(Choice c) {
     switch (c) {
@@ -443,6 +480,7 @@ static const char *choiceName(Choice c) {
     case Choice::Reinstall: return "reinstall";
     case Choice::Retry: return "retry";
     case Choice::Accept: return "accept";
+    case Choice::Repair: return "repair";
     case Choice::Quit: return "quit";
     default: return "none";
     }
@@ -458,6 +496,7 @@ struct Options {
     bool selfTest = false;
     bool start = false;
     bool show = false;
+    bool recovery = false;
     DWORD after = 0;
     bool backendArg = false;
     bool backendOverride = false;
@@ -496,10 +535,14 @@ static void followServerFile() {
 static const char *kUsage =
     "usage: Stella.exe [--self-test] [--source <path|git url>] [--source-ref <ref>]\n"
     "                  [--backend <url>] [--bun <path>] [--hold <seconds>]\n"
-    "                  [--recovery-choice return|retry|quit] [--capture-dir <dir>]\n"
-    "                  [--start [--show]] [--after <pid>]\n"
+    "                  [--recovery-choice return|repair|retry|quit] [--capture-dir <dir>]\n"
+    "                  [--start [--show]] [--recovery] [--after <pid>]\n"
     "                  [--engine electron|rune] [--engine-bin <path>]\n"
     "       Stella.exe --version\n"
+    "\n"
+    "Opening Stella starts it; the window shows only for an install or update step, or when\n"
+    "Stella can't start. --recovery (or holding Shift while opening Stella) shows the window\n"
+    "with Start, rollback and reinstall instead.\n"
     "\n"
     "Environment: STELLA_LAUNCHER_ROOT (install root, for testing),\n"
     "STELLA_LAUNCHER_KEY_FILE (PKCS#8 PEM instead of the DPAPI key),\n"
@@ -508,7 +551,10 @@ static const char *kUsage =
     "STELLA_LAUNCHER_INSTALL_DIR (instead of %LOCALAPPDATA%\\Programs\\Stella),\n"
     "STELLA_LAUNCHER_UPDATE_URL, STELLA_LAUNCHER_UPDATE_DELAY_SECONDS and\n"
     "STELLA_LAUNCHER_UPDATE_SKIP_SIGNATURE=1 (with an update URL; for testing),\n"
-    "STELLA_LAUNCHER_ENGINE=rune or the file <root>\\rune-engine (start the Rune engine instead of Electron),\n"
+    "STELLA_LAUNCHER_MIRROR_URL (where GitHub runtime downloads are tried first; \"off\" for none),\n"
+    "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 180 by default),\n"
+    "STELLA_LAUNCHER_ENGINE=rune|electron or the file <root>\\rune-engine or <root>\\electron-engine\n"
+    "(the engine; by default Rune wherever the source pins a stella-engine build for this platform),\n"
     "STELLA_LAUNCHER_ENGINE_BIN (a local stella-engine.exe; implies rune).\n";
 
 static void parseOptions() {
@@ -532,6 +578,7 @@ static void parseOptions() {
         else if (a == L"--backend") { O.backend = value(); O.backendArg = true; O.backendOverride = true; }
         else if (a == L"--start") O.start = true;
         else if (a == L"--show") O.show = true;
+        else if (a == L"--recovery") O.recovery = true;
         else if (a == L"--after") O.after = wcstoul(value().c_str(), nullptr, 10);
         else if (a == L"--bun") O.localBun = value();
         else if (a == L"--engine") O.engine = value();
@@ -542,6 +589,7 @@ static void parseOptions() {
             wstring v = value();
             if (v == L"return") O.recoveryChoice = Choice::Return;
             else if (v == L"retry") O.recoveryChoice = Choice::Retry;
+            else if (v == L"repair") O.recoveryChoice = Choice::Repair;
             else if (v == L"quit") O.recoveryChoice = Choice::Quit;
             else { LOG("unknown recovery choice"); ExitProcess(64); }
         } else if (a == L"-h" || a == L"--help" || a == L"/?") {
@@ -660,8 +708,12 @@ static HANDLE openNul() {
     return CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
 }
 
+// Hydration's thread starts its commands below normal priority, behind the
+// open window (their children inherit it).
+static thread_local DWORD tChildPriority = 0;
+
 static CmdResult runCmd(const vector<wstring> &argv, const wstring &cwd, const Env &env, const wstring &outputFile = L"",
-                        double timeoutSeconds = 0, const wstring &rawCmdline = L"") {
+                        double timeoutSeconds = 0, const wstring &rawCmdline = L"", bool keepBackground = false) {
     CmdResult r;
     SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
     HANDLE nul = openNul();
@@ -682,13 +734,18 @@ static CmdResult runCmd(const vector<wstring> &argv, const wstring &cwd, const E
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
     ZeroMemory(&limits, sizeof(limits));
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    // The job ends whatever the command left running when it returns, unless
+    // the command leaves work in the background on purpose (install-deps.mjs
+    // installs Claude Code and Antigravity while Stella opens); a timeout
+    // still ends all of it.
+    if (!keepBackground) limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
 
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof(pi));
     wstring cmdline = rawCmdline.empty() ? commandLine(argv) : rawCmdline;
-    bool started = createProcess(argv[0], cmdline, cwd, env, nul, outWrite, errWrite, CREATE_NO_WINDOW | CREATE_SUSPENDED, &pi);
+    bool started = createProcess(argv[0], cmdline, cwd, env, nul, outWrite, errWrite,
+                                 CREATE_NO_WINDOW | CREATE_SUSPENDED | tChildPriority, &pi);
     DWORD startError = GetLastError();
     if (outputFile.empty()) {
         CloseHandle(outWrite);
@@ -1124,8 +1181,12 @@ static void downloadOnce(const string &url, const wstring &dest, const string &s
 static void download(const string &url, const wstring &dest, const string &sha256) {
     static const string kGitHub = "https://github.com/";
     vector<string> sources;
-    if (url.compare(0, kGitHub.size(), kGitHub) == 0)
-        sources.push_back(string(STELLA_RELEASES_URL) + "/runtimes/github/" + url.substr(kGitHub.size()));
+    // STELLA_LAUNCHER_MIRROR_URL points the mirror elsewhere (a test server), or "off".
+    string base = trim(utf8(envVar(L"STELLA_LAUNCHER_MIRROR_URL")));
+    if (base.empty()) base = STELLA_RELEASES_URL;
+    while (!base.empty() && base.back() == '/') base.pop_back();
+    if (base != "off" && url.compare(0, kGitHub.size(), kGitHub) == 0)
+        sources.push_back(base + "/runtimes/github/" + url.substr(kGitHub.size()));
     sources.push_back(url);
     static const DWORD kPauseSeconds[] = {0, 5, 15, 30};
     string lastError;
@@ -1136,7 +1197,19 @@ static void download(const string &url, const wstring &dest, const string &sha25
         }
         for (const string &source : sources) {
             try {
+                ULONGLONG started = GetTickCount64();
                 downloadOnce(source, dest, sha256);
+                WIN32_FILE_ATTRIBUTE_DATA info = {};
+                unsigned long long size = GetFileAttributesExW(dest.c_str(), GetFileExInfoStandard, &info)
+                                              ? ((unsigned long long)info.nFileSizeHigh << 32) | info.nFileSizeLow
+                                              : 0;
+                size_t hostStart = source.find("://");
+                hostStart = hostStart == string::npos ? 0 : hostStart + 3;
+                string host = source.substr(hostStart, source.find('/', hostStart) - hostStart);
+                size_t slash = dest.find_last_of(L"\\/");
+                logLine(format("install: %s from %s (%llu MB, sha256 checked) in %.1fs",
+                               utf8(slash == wstring::npos ? dest : dest.substr(slash + 1)).c_str(), host.c_str(),
+                               size / 1000000, (GetTickCount64() - started) / 1000.0));
                 return;
             } catch (const LauncherError &e) {
                 lastError = e.message;
@@ -1179,6 +1252,9 @@ struct GitTool {
             if (kv.first != L"STELLA_GIT_BIN" && kv.first != L"LOCAL_GIT_DIRECTORY" && kv.first != L"STELLA_GIT_BASH")
                 env[kv.first] = kv.second;
         env[L"GIT_TERMINAL_PROMPT"] = L"0";
+        // An app folder without .git (a first install's app bundle, before
+        // hydration) must not find a repository above it.
+        env[L"GIT_CEILING_DIRECTORIES"] = P.root;
         for (auto &kv : extra) env[kv.first] = kv.second;
         vector<wstring> argv = {bin()};
         for (auto &a : args) argv.push_back(wide(a));
@@ -1231,12 +1307,25 @@ static Env baseEnvironment() {
     return env;
 }
 
+// Stella runs from a first install's app bundle this session: git and the
+// packages come in behind it (hydrateMain).
+static std::atomic<bool> gBundleStage{false};
+
 static Env electronEnvironment(const wstring &pipeName) {
     Env env = baseEnvironment();
     env[L"STELLA_LAUNCHER"] = L"1";
+    env.erase(L"STELLA_APP_HYDRATION");
+    if (gBundleStage) {
+        // What needs git or the packages waits on this file (app-hydration.ts).
+        env[L"STELLA_APP_HYDRATION"] = P.hydrationFile();
+        env[L"GIT_CEILING_DIRECTORIES"] = P.root;
+    }
     env[L"VITE_STELLA_BACKEND_URL"] = backendURL();
     env[L"STELLA_LAUNCHER_DATA_DIR"] = P.root;
     env[L"STELLA_LAUNCHER_VERSION"] = std::to_wstring(kLauncherVersion);
+    // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
+    // hands over for launchers without this (launcher-handover.ts).
+    env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";
     env.erase(L"STELLA_LAUNCHER_SERVER_ID");
     env.erase(L"STELLA_LAUNCHER_SERVER_NAME");
     if (!O.backendOverride && gHasServer) {
@@ -1259,7 +1348,10 @@ static Env electronEnvironment(const wstring &pipeName) {
 struct Recovery {
     string reason;
     vector<string> output;
+    string title;
     bool hasKnownGood = false;
+    // Repair is offered once per launcher run; after it, Undo is the button.
+    bool canRepair = false;
     Choice automation = Choice::None;
     double automationDelay = 0;
     wstring capturePath;
@@ -1282,6 +1374,8 @@ public:
     virtual Choice failed(const Recovery &recovery) = 0;
     virtual Choice changed(const OutsideChanges &changes, bool hasKnownGood) = 0;
     virtual void installInfo(const string &version, bool hasKnownGood) {}
+    // The launcher's own window (a reopen Stella didn't answer).
+    virtual void reveal() {}
 };
 
 static Ui *gUi = nullptr;
@@ -1292,6 +1386,7 @@ static void progress(const string &status, double from, double to) {
 }
 
 static void requestShutdown();
+static bool requestFocus();
 
 class ProgressWindow {
 public:
@@ -1382,7 +1477,7 @@ struct RecoveryDialog {
     const Recovery &recovery;
     bool clicked = false;
 
-    enum { kReturn = 101, kReinstall = 102, kRetry = 103, kQuit = 104 };
+    enum { kReturn = 101, kReinstall = 102, kRetry = 103, kQuit = 104, kRepair = 105 };
 
     static HRESULT CALLBACK callback(HWND hwnd, UINT msg, WPARAM wParam, LPARAM, LONG_PTR ref) {
         auto self = (RecoveryDialog *)ref;
@@ -1393,6 +1488,7 @@ struct RecoveryDialog {
             self->clicked = true;
             int id = r.automation == Choice::Return ? (r.hasKnownGood ? kReturn : kReinstall)
                      : r.automation == Choice::Retry ? kRetry
+                     : r.automation == Choice::Repair && r.canRepair ? kRepair
                                                      : kQuit;
             LOG("recovery: self-test clicks %s", choiceName(r.automation));
             PostMessageW(hwnd, TDM_CLICK_BUTTON, id, 0);
@@ -1406,11 +1502,12 @@ struct RecoveryDialog {
         for (size_t i = 0; i < r.output.size(); i++) joined += (i ? "\n" : "") + r.output[i];
         wstring content = wide(r.reason);
         wstring details = wide(r.output.empty() ? string("(Stella wrote no output.)") : joined);
-        TASKDIALOG_BUTTON buttons[] = {
-            {r.hasKnownGood ? kReturn : kReinstall, r.hasKnownGood ? L"Return to last working version" : L"Reinstall"},
-            {kRetry, L"Try again"},
-            {kQuit, L"Quit"},
-        };
+        vector<TASKDIALOG_BUTTON> buttons;
+        if (r.canRepair) buttons.push_back({kRepair, L"Repair"});
+        buttons.push_back({r.hasKnownGood ? kReturn : kReinstall, r.hasKnownGood ? L"Undo last change" : L"Reinstall"});
+        buttons.push_back({kRetry, L"Try again"});
+        buttons.push_back({kQuit, L"Quit"});
+        wstring title = wide(r.title.empty() ? string("Stella couldn't start") : r.title);
         TASKDIALOGCONFIG config;
         ZeroMemory(&config, sizeof(config));
         config.cbSize = sizeof(config);
@@ -1418,13 +1515,13 @@ struct RecoveryDialog {
         config.dwFlags = TDF_EXPANDED_BY_DEFAULT | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION;
         config.pszWindowTitle = L"Stella";
         config.pszMainIcon = TD_WARNING_ICON;
-        config.pszMainInstruction = L"Stella couldn't start";
+        config.pszMainInstruction = title.c_str();
         config.pszContent = content.c_str();
         config.pszExpandedInformation = details.c_str();
         config.pszExpandedControlText = L"Hide output";
         config.pszCollapsedControlText = L"Show output";
-        config.pButtons = buttons;
-        config.cButtons = 3;
+        config.pButtons = buttons.data();
+        config.cButtons = (UINT)buttons.size();
         config.nDefaultButton = buttons[0].nButtonID;
         config.cxWidth = 320;
         config.pfCallback = callback;
@@ -1438,6 +1535,7 @@ struct RecoveryDialog {
         Choice choice = pressed == kReturn ? Choice::Return
                         : pressed == kReinstall ? Choice::Reinstall
                         : pressed == kRetry ? Choice::Retry
+                        : pressed == kRepair ? Choice::Repair
                                             : Choice::Quit;
         if (choice == Choice::Return && !r.hasKnownGood) choice = Choice::Reinstall;
         LOG("recovery: chose %s", choiceName(choice));
@@ -1492,111 +1590,11 @@ public:
     }
 };
 
-// Stella.exe ships no WebView2Loader.dll; it does the loader's job for the
-// installed Evergreen runtime. EdgeUpdate records the runtime's directory
-// under ClientState\{stable channel} (EBWebView) and its version under
-// Clients\{stable channel} (pv); the runtime's EmbeddedBrowserWebView.dll
-// exports the factory that CreateCoreWebView2EnvironmentWithOptions calls.
-typedef HRESULT(STDMETHODCALLTYPE *CreateWebViewEnvironmentFn)(
-    bool checkRunningInstance, int runtimeType , PCWSTR userDataFolder, IUnknown *options,
-    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *handler);
-
-static wstring registryString(HKEY root, const wstring &key, const wchar_t *name) {
-    wchar_t buf[1024];
-    DWORD size = sizeof(buf);
-    // EdgeUpdate is a 32-bit program: its HKLM keys are under WOW6432Node.
-    if (RegGetValueW(root, key.c_str(), name, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY, nullptr, buf, &size) != ERROR_SUCCESS)
-        return wstring();
-    return buf;
-}
-
-static CreateWebViewEnvironmentFn loadWebView2(string &dllPath) {
-    static const wstring kStableChannel = L"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-#if defined(__aarch64__)
-    static const wchar_t *kArch = L"arm64";
-#else
-    static const wchar_t *kArch = L"x64";
-#endif
-    vector<wstring> dirs;
-    for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
-        wstring dir = registryString(root, L"SOFTWARE\\Microsoft\\EdgeUpdate\\ClientState\\" + kStableChannel, L"EBWebView");
-        if (!dir.empty()) dirs.push_back(dir);
-        wstring pv = registryString(root, L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\" + kStableChannel, L"pv");
-        if (!pv.empty() && pv != L"0.0.0.0")
-            dirs.push_back((root == HKEY_LOCAL_MACHINE ? envVar(L"ProgramFiles(x86)") : knownFolder(FOLDERID_LocalAppData)) +
-                           L"\\Microsoft\\EdgeWebView\\Application\\" + pv);
-    }
-    for (auto &dir : dirs) {
-        wstring dll = dir + L"\\EBWebView\\" + kArch + L"\\EmbeddedBrowserWebView.dll";
-        if (!exists(dll)) continue;
-        HMODULE module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-        auto fn = module ? (CreateWebViewEnvironmentFn)(void *)GetProcAddress(module, "CreateWebViewEnvironmentWithOptionsInternal")
-                         : nullptr;
-        if (fn) {
-            dllPath = utf8(dll);
-            return fn;
-        }
-        LOG("ui: could not load %s (error %lu)", utf8(dll).c_str(), GetLastError());
-    }
-    return nullptr;
-}
-
-// WebView2.h declares its IIDs for WebView2LoaderStatic.lib to define; these
-// are the ones Stella.exe needs, from the header's MIDL_INTERFACE lines.
-static const IID kIID_EnvironmentCompleted = {0x4e8a3389, 0xc9d8, 0x4bd2, {0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d}};
-static const IID kIID_ControllerCompleted = {0x6c4819f3, 0xc9b7, 0x4260, {0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c}};
-static const IID kIID_WebMessageReceived = {0x57213f19, 0x00e6, 0x49fa, {0x8e, 0x07, 0x89, 0x8e, 0xa0, 0x1e, 0xcb, 0xd2}};
-static const IID kIID_NavigationCompleted = {0xd33a35bf, 0x1c49, 0x4f98, {0x93, 0xab, 0x00, 0x6e, 0x05, 0x33, 0xfe, 0x1c}};
-static const IID kIID_CapturePreviewCompleted = {0x697e05e9, 0x3d8f, 0x45fa, {0x96, 0xf4, 0x8f, 0xfe, 0x1e, 0xde, 0xda, 0xf5}};
-static const IID kIID_Controller2 = {0xc979903e, 0xd4ca, 0x4228, {0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab}};
-static const IID kIID_Settings3 = {0xfdb5ab74, 0xaf33, 0x4854, {0x84, 0xf0, 0x0a, 0x63, 0x1d, 0xeb, 0x5e, 0xba}};
-
-template <typename I, typename M = decltype(&I::Invoke)> class Callback;
-template <typename I, typename... A> class Callback<I, HRESULT (STDMETHODCALLTYPE I::*)(A...)> final : public I {
-public:
-    Callback(const IID &iid, std::function<HRESULT(A...)> fn) : iid_(iid), fn_(std::move(fn)) {}
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
-    ULONG STDMETHODCALLTYPE Release() override {
-        ULONG n = --refs_;
-        if (n == 0) delete this;
-        return n;
-    }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **out) override {
-        if (!IsEqualIID(riid, IID_IUnknown) && !IsEqualIID(riid, iid_)) {
-            *out = nullptr;
-            return E_NOINTERFACE;
-        }
-        *out = static_cast<I *>(this);
-        AddRef();
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE Invoke(A... args) override { return fn_(args...); }
-
-private:
-    const IID &iid_;
-    std::function<HRESULT(A...)> fn_;
-    std::atomic<ULONG> refs_{1};
-};
-
-static string launcherPage() {
-    HRSRC res = FindResourceW(nullptr, L"LAUNCHER_HTML", RT_RCDATA);
-    HGLOBAL data = res ? LoadResource(nullptr, res) : nullptr;
-    if (!data) return string();
-    return string((const char *)LockResource(data), SizeofResource(nullptr, res));
-}
-
 static bool systemUsesDarkTheme() {
     DWORD light = 1, size = sizeof(light);
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
                  RRF_RT_REG_DWORD, nullptr, &light, &size);
     return light == 0;
-}
-
-static string jsonString(const string &s) {
-    char *q = mj_quote(s.c_str());
-    string out = q ? q : "\"\"";
-    free(q);
-    return out;
 }
 
 static const wchar_t *kWindowClass = L"StellaLauncherWindow";
@@ -1614,22 +1612,163 @@ static ULONG_PTR rootTag() {
 enum : UINT {
     WM_UI_RENDER = WM_APP + 1,
     WM_UI_VISIBLE,
-    WM_UI_SCRIPT,
+    WM_UI_SETTINGS,
     WM_UI_CAPTURE,
     WM_UI_DONE,
     WM_UI_ACTIVATE,
 };
 
-class WebUi : public Ui {
+template <typename T> static void releaseCom(T *&p) {
+    if (p) p->Release();
+    p = nullptr;
+}
+
+// The faces in launcher/common/fonts (RCDATA in stella-launcher.rc) and their
+// DirectWrite text formats. Without IDWriteFactory5 (before Windows 10 1703)
+// the text is Segoe UI at the same weights.
+class LauncherFonts {
+public:
+    bool init(IDWriteFactory *factory) {
+        factory_ = factory;
+        static const wchar_t *const kResources[] = {L"FONT_DISPLAY_600", L"FONT_TEXT_400", L"FONT_TEXT_500", L"FONT_TEXT_600",
+                                                    L"FONT_TEXT_650"};
+        IDWriteFactory5 *factory5 = nullptr;
+        IDWriteFontSetBuilder1 *builder = nullptr;
+        IDWriteFontSet *set = nullptr;
+        bool ok = SUCCEEDED(factory->QueryInterface(__uuidof(IDWriteFactory5), (void **)&factory5)) &&
+                  SUCCEEDED(factory5->CreateInMemoryFontFileLoader(&loader_)) && SUCCEEDED(factory->RegisterFontFileLoader(loader_)) &&
+                  SUCCEEDED(factory5->CreateFontSetBuilder(&builder));
+        for (size_t i = 0; ok && i < sizeof(kResources) / sizeof(kResources[0]); i++) {
+            HRSRC res = FindResourceW(nullptr, kResources[i], RT_RCDATA);
+            HGLOBAL data = res ? LoadResource(nullptr, res) : nullptr;
+            IDWriteFontFile *file = nullptr;
+            // The resource stays mapped for the life of the process: no owner to keep alive.
+            ok = data && SUCCEEDED(loader_->CreateInMemoryFontFileReference(factory, LockResource(data), SizeofResource(nullptr, res),
+                                                                             nullptr, &file)) &&
+                 SUCCEEDED(builder->AddFontFile(file));
+            releaseCom(file);
+        }
+        ok = ok && SUCCEEDED(builder->CreateFontSet(&set)) && SUCCEEDED(factory5->CreateFontCollectionFromFontSet(set, &collection_));
+        releaseCom(set);
+        releaseCom(builder);
+        releaseCom(factory5);
+        if (!ok) {
+            LOG("ui: the embedded fonts did not load; using Segoe UI");
+            releaseCom(collection_);
+        }
+        factory->CreateTypography(&tabular_);
+        if (tabular_) tabular_->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1});
+        return true;
+    }
+
+    // A one-line layout of UTF-8 text in a style, tracking and figures applied.
+    IDWriteTextLayout *layout(const LuiTextStyle &style, const char *text, int len) {
+        IDWriteTextFormat *format = textFormat(style);
+        if (!format) return nullptr;
+        wstring w = wide(string(text ? text : "", text && len > 0 ? (size_t)len : 0));
+        IDWriteTextLayout *layout = nullptr;
+        if (FAILED(factory_->CreateTextLayout(w.c_str(), (UINT32)w.size(), format, 100000.0f, 1000.0f, &layout))) return nullptr;
+        DWRITE_TEXT_RANGE all = {0, (UINT32)w.size()};
+        if (style.tracking != 0) {
+            IDWriteTextLayout1 *layout1 = nullptr;
+            if (SUCCEEDED(layout->QueryInterface(__uuidof(IDWriteTextLayout1), (void **)&layout1))) {
+                layout1->SetCharacterSpacing(0, style.tracking, 0, all);
+                layout1->Release();
+            }
+        }
+        if (style.tabular && tabular_) layout->SetTypography(tabular_, all);
+        return layout;
+    }
+
+    // Ascent and descent per em of a face.
+    void metrics(LuiFont font, float &ascent, float &descent) {
+        auto found = metrics_.find(font);
+        if (found == metrics_.end()) {
+            float a = 0.9f, d = 0.25f;
+            IDWriteFontCollection *collection = nullptr;
+            if (collection_ && font != LUI_FONT_MONO) {
+                collection = collection_;
+                collection->AddRef();
+            } else {
+                factory_->GetSystemFontCollection(&collection);
+            }
+            UINT32 index = 0;
+            BOOL present = FALSE;
+            IDWriteFontFamily *family = nullptr;
+            IDWriteFont *face = nullptr;
+            if (collection && SUCCEEDED(collection->FindFamilyName(familyName(font), &index, &present)) && present &&
+                SUCCEEDED(collection->GetFontFamily(index, &family)) &&
+                SUCCEEDED(family->GetFirstMatchingFont(weight(font), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &face))) {
+                DWRITE_FONT_METRICS m;
+                face->GetMetrics(&m);
+                a = (float)m.ascent / m.designUnitsPerEm;
+                d = (float)m.descent / m.designUnitsPerEm;
+            }
+            releaseCom(face);
+            releaseCom(family);
+            releaseCom(collection);
+            found = metrics_.emplace(font, std::make_pair(a, d)).first;
+        }
+        ascent = found->second.first;
+        descent = found->second.second;
+    }
+
+private:
+    IDWriteFactory *factory_ = nullptr;
+    IDWriteInMemoryFontFileLoader *loader_ = nullptr;
+    IDWriteFontCollection1 *collection_ = nullptr;
+    IDWriteTypography *tabular_ = nullptr;
+    std::map<std::pair<int, int>, IDWriteTextFormat *> formats_;
+    std::map<int, std::pair<float, float>> metrics_;
+
+    const wchar_t *familyName(LuiFont font) const {
+        static const wchar_t *const kEmbedded[] = {L"Stella Display", L"Stella Text 400", L"Stella Text 500", L"Stella Text 600",
+                                                   L"Stella Text 650"};
+        if (font == LUI_FONT_MONO) return L"Consolas";
+        return collection_ ? kEmbedded[font] : L"Segoe UI";
+    }
+
+    DWRITE_FONT_WEIGHT weight(LuiFont font) const {
+        if (collection_ && font != LUI_FONT_MONO) return DWRITE_FONT_WEIGHT_NORMAL;
+        switch (font) {
+        case LUI_FONT_DISPLAY: return DWRITE_FONT_WEIGHT_SEMI_BOLD;
+        case LUI_FONT_TEXT_500: return DWRITE_FONT_WEIGHT_MEDIUM;
+        case LUI_FONT_TEXT_600: return DWRITE_FONT_WEIGHT_SEMI_BOLD;
+        case LUI_FONT_TEXT_650: return (DWRITE_FONT_WEIGHT)650;
+        default: return DWRITE_FONT_WEIGHT_NORMAL;
+        }
+    }
+
+    IDWriteTextFormat *textFormat(const LuiTextStyle &style) {
+        auto key = std::make_pair((int)style.font, (int)(style.size * 100 + 0.5f));
+        auto found = formats_.find(key);
+        if (found != formats_.end()) return found->second;
+        IDWriteTextFormat *format = nullptr;
+        IDWriteFontCollection *collection = style.font == LUI_FONT_MONO ? nullptr : collection_;
+        if (FAILED(factory_->CreateTextFormat(familyName(style.font), collection, weight(style.font), DWRITE_FONT_STYLE_NORMAL,
+                                              DWRITE_FONT_STRETCH_NORMAL, style.size, L"en-us", &format)))
+            return nullptr;
+        format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        formats_[key] = format;
+        return format;
+    }
+};
+
+// The launcher's window: the screens in launcher/common/launcher_ui.c, drawn
+// with Direct2D (software, so no GPU process or device memory) and DirectWrite.
+class NativeUi : public Ui {
 public:
     bool create() {
-        string dll;
-        CreateWebViewEnvironmentFn createEnvironment = loadWebView2(dll);
-        if (!createEnvironment) {
-            LOG("ui: no WebView2 runtime; using the TaskDialog fallback");
+        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, (void **)&d2d_)) ||
+            FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown **)&dwrite_))) {
+            LOG("ui: Direct2D is unavailable; using the TaskDialog fallback");
             return false;
         }
-        LOG("ui: WebView2 runtime %s", dll.c_str());
+        fonts_.init(dwrite_);
+        D2D1_STROKE_STYLE_PROPERTIES round = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                                         D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+        d2d_->CreateStrokeStyle(round, nullptr, 0, &roundStroke_);
+        lui_ = lui_new(LUI_WINDOWS);
 
         HINSTANCE instance = GetModuleHandleW(nullptr);
         WNDCLASSEXW wc;
@@ -1651,45 +1790,25 @@ public:
         GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &monitor);
         const RECT &work = monitor.rcWork;
         DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        hwnd_ = CreateWindowExW(0, kWindowClass, L"Stella", style, work.left, work.top, 380, 460, nullptr, nullptr, instance, this);
+        hwnd_ = CreateWindowExW(0, kWindowClass, L"Stella", style, work.left, work.top, LUI_WIDTH, LUI_HEIGHT, nullptr, nullptr,
+                                instance, this);
         if (!hwnd_) {
             LOG("ui: could not create the window (error %lu); using the TaskDialog fallback", GetLastError());
             return false;
         }
         SetPropW(hwnd_, kRootProperty, (HANDLE)rootTag());
         UINT dpi = GetDpiForWindow(hwnd_);
-        RECT rc = {0, 0, MulDiv(380, dpi, 96), MulDiv(460, dpi, 96)};
+        RECT rc = {0, 0, MulDiv(LUI_WIDTH, dpi, 96), MulDiv(LUI_HEIGHT, dpi, 96)};
         AdjustWindowRectExForDpi(&rc, style, FALSE, 0, dpi);
         int w = rc.right - rc.left, h = rc.bottom - rc.top;
         SetWindowPos(hwnd_, nullptr, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h,
                      SWP_NOZORDER | SWP_NOACTIVATE);
         applyTheme();
-
-        wstring userData = P.root + L"\\webview";
-        mkdirs(userData);
-        auto *handler = new Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-            kIID_EnvironmentCompleted,
-            [this](HRESULT hr, ICoreWebView2Environment *env) -> HRESULT { return environmentCreated(hr, env); });
-        HRESULT hr = createEnvironment(true, 0, userData.c_str(), nullptr, handler);
-        handler->Release();
-        if (FAILED(hr)) {
-            LOG("ui: WebView2 could not start (0x%08lx); using the TaskDialog fallback", (unsigned long)hr);
-        } else {
-            SetTimer(hwnd_, kCreateTimer, 30000, nullptr);
-            MSG msg;
-            while (creating_ == 0 && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            KillTimer(hwnd_, kCreateTimer);
-            if (creating_ == 1) return true;
-            LOG("ui: WebView2 did not start; using the TaskDialog fallback");
-        }
-        creating_ = -1;
-        if (controller_) controller_->Close();
-        DestroyWindow(hwnd_);
-        hwnd_ = nullptr;
-        return false;
+        // Launchers before this one kept a WebView2 profile here.
+        wstring webview = P.root + L"\\webview";
+        if (exists(webview)) removeTree(webview);
+        render();
+        return true;
     }
 
     int run(int (*work)()) {
@@ -1717,7 +1836,6 @@ public:
         });
         setVisible(true);
         if (!O.selfTest) return waitCommand();
-        waitLoaded();
         pause(1);
         capture(L"home.png");
         LOG("ui: self-test presses Start");
@@ -1745,7 +1863,6 @@ public:
             if (captureNow) startingCaptured_ = true;
         }
         if (captureNow) {
-            waitLoaded();
             pause(0.5);
             capture(L"starting.png");
         }
@@ -1761,13 +1878,12 @@ public:
         });
         if (tour) {
             PostMessageW(hwnd_, WM_UI_ACTIVATE, 0, 0);
-            waitLoaded();
             pause(0.7);
             capture(L"running.png");
-            script(L"window.stellaLauncher.showSettings(true)");
+            PostMessageW(hwnd_, WM_UI_SETTINGS, 1, 0);
             pause(0.5);
             capture(L"settings.png");
-            script(L"window.stellaLauncher.showSettings(false)");
+            PostMessageW(hwnd_, WM_UI_SETTINGS, 0, 0);
         }
         setVisible(false);
     }
@@ -1777,6 +1893,8 @@ public:
             phase_ = "failed";
             reason_ = r.reason;
             output_ = r.output;
+            title_ = r.title;
+            canRepair_ = r.canRepair;
             hasKnownGood_ = r.hasKnownGood;
             command_ = Choice::None;
         });
@@ -1784,7 +1902,6 @@ public:
         LOG("recovery: shown reason: %s", r.reason.c_str());
         ULONGLONG shown = GetTickCount64();
         Choice choice;
-        if (!r.capturePath.empty() || r.automation != Choice::None) waitLoaded();
         if (!r.capturePath.empty()) {
             pause(0.7);
             capture(r.capturePath);
@@ -1806,13 +1923,14 @@ public:
         update([&]() {
             phase_ = "changed";
             reason_.clear();
+            title_.clear();
+            canRepair_ = false;
             changes_ = changes.files;
             hasKnownGood_ = hasKnownGood;
             command_ = Choice::None;
         });
         setVisible(true);
         if (!O.selfTest) return waitCommand();
-        waitLoaded();
         pause(0.7);
         if (!O.captureDir.empty()) capture(O.captureDir + L"\\changes.png");
         LOG("launcher: self-test found files changed outside Stella");
@@ -1826,27 +1944,40 @@ public:
         });
     }
 
+    void reveal() override { PostMessageW(hwnd_, WM_UI_ACTIVATE, 0, 0); }
+
 private:
-    enum { kCreateTimer = 1, kLoadTimer = 2 };
+    enum { kFrameTimer = 1 };
 
     HWND hwnd_ = nullptr;
-    ICoreWebView2Controller *controller_ = nullptr;
-    ICoreWebView2 *webview_ = nullptr;
     HBRUSH background_ = nullptr;
     COLORREF backgroundColor_ = 0;
-    int creating_ = 0;
-    vector<wstring> pendingScripts_;
+    ID2D1Factory *d2d_ = nullptr;
+    IDWriteFactory *dwrite_ = nullptr;
+    ID2D1HwndRenderTarget *target_ = nullptr;
+    ID2D1StrokeStyle *roundStroke_ = nullptr;
+    LauncherFonts fonts_;
+    Lui *lui_ = nullptr;
+    bool animating_ = false, tracking_ = false;
 
     std::mutex mutex_;
     std::condition_variable cond_;
-    string phase_ = "idle", status_, reason_, version_;
+    string phase_ = "idle", status_, reason_, version_, title_;
+    bool canRepair_ = false;
     double progress_ = 0, progressTo_ = 0;
     vector<string> output_;
     vector<OutsideChanges::File> changes_;
-    bool hasKnownGood_ = false, loaded_ = false, wantVisible_ = false;
+    bool hasKnownGood_ = false, wantVisible_ = false;
     bool startingCaptured_ = false, toured_ = false;
     Choice command_ = Choice::None;
     int captureRequests_ = 0, capturesDone_ = 0;
+
+    // What the painter callbacks draw into.
+    struct Canvas {
+        NativeUi *ui;
+        ID2D1RenderTarget *rt;
+        ID2D1SolidColorBrush *brush;
+    };
 
     void update(const std::function<void()> &change) {
         {
@@ -1864,14 +1995,7 @@ private:
         PostMessageW(hwnd_, WM_UI_VISIBLE, 0, 0);
     }
 
-    void waitLoaded() {
-        std::unique_lock<std::mutex> lock(mutex_);
-        if (!cond_.wait_for(lock, std::chrono::seconds(30), [&]() { return loaded_; })) LOG("ui: the page has not loaded");
-    }
-
     static void pause(double seconds) { Sleep((DWORD)(seconds * 1000)); }
-
-    void script(const wstring &code) { PostMessageW(hwnd_, WM_UI_SCRIPT, 0, (LPARAM) new wstring(code)); }
 
     void capture(const wstring &name) {
         if (O.captureDir.empty()) return;
@@ -1894,38 +2018,58 @@ private:
                 phase_ = "starting";
                 status_ = choice == Choice::Return      ? "Restoring the last working version…"
                           : choice == Choice::Reinstall ? "Reinstalling Stella…"
+                          : choice == Choice::Repair    ? "Repairing Stella…"
                                                         : "Starting Stella…";
-                progress_ = 0;
-                progressTo_ = 0.05;
+                progress_ = choice == Choice::Repair ? 0.02 : 0;
+                progressTo_ = choice == Choice::Repair ? 0.9 : 0.05;
             }
         }
         PostMessageW(hwnd_, WM_UI_RENDER, 0, 0);
         return choice;
     }
 
+    static double now() {
+        static LARGE_INTEGER frequency = []() {
+            LARGE_INTEGER f;
+            QueryPerformanceFrequency(&f);
+            return f;
+        }();
+        LARGE_INTEGER count;
+        QueryPerformanceCounter(&count);
+        return (double)count.QuadPart / (double)frequency.QuadPart;
+    }
+
+    // Client pixels to window points.
+    float points(int px) const { return px * 96.0f / (float)GetDpiForWindow(hwnd_); }
+
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (msg == WM_NCCREATE)
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lParam)->lpCreateParams);
-        auto self = (WebUi *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+        auto self = (NativeUi *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
         return self ? self->handle(hwnd, msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            BeginPaint(hwnd, &ps);
+            paintWindow();
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
         case WM_SIZE:
-            if (controller_) {
-                RECT rc;
-                GetClientRect(hwnd, &rc);
-                controller_->put_Bounds(rc);
-                if (IsWindowVisible(hwnd)) controller_->put_IsVisible(wParam != SIZE_MINIMIZED);
-            }
+            if (target_) target_->Resize(D2D1::SizeU(LOWORD(lParam), HIWORD(lParam)));
             return 0;
         case WM_DPICHANGED: {
             const RECT *r = (const RECT *)lParam;
+            if (target_) target_->SetDpi((float)HIWORD(wParam), (float)HIWORD(wParam));
             SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
         case WM_ERASEBKGND: {
+            if (target_) return 1;
             RECT rc;
             GetClientRect(hwnd, &rc);
             FillRect((HDC)wParam, &rc, background_);
@@ -1938,33 +2082,90 @@ private:
             closeRequested();
             return 0;
         case WM_TIMER:
-            KillTimer(hwnd, wParam);
-            if (wParam == kCreateTimer && creating_ == 0) {
-                LOG("ui: WebView2 took over 30s to start");
-                creating_ = -1;
-            } else if (wParam == kLoadTimer && !isLoaded()) {
-                LOG("ui: the page never said it loaded; showing it anyway");
-                pageLoaded();
+            if (wParam == kFrameTimer) {
+                if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
+                else stopAnimating();
             }
             return 0;
+        case WM_MOUSEMOVE:
+            if (!tracking_) {
+                TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, hwnd, 0};
+                tracking_ = TrackMouseEvent(&track) != 0;
+            }
+            lui_pointer_move(lui_, points(GET_X_LPARAM(lParam)), points(GET_Y_LPARAM(lParam)), now());
+            afterInput();
+            return 0;
+        case WM_MOUSELEAVE:
+            tracking_ = false;
+            lui_pointer_leave(lui_, now());
+            afterInput();
+            return 0;
+        case WM_LBUTTONDOWN:
+            SetFocus(hwnd);
+            SetCapture(hwnd);
+            lui_pointer_down(lui_, points(GET_X_LPARAM(lParam)), points(GET_Y_LPARAM(lParam)), now());
+            afterInput();
+            return 0;
+        case WM_LBUTTONUP:
+            ReleaseCapture();
+            lui_pointer_up(lui_, points(GET_X_LPARAM(lParam)), points(GET_Y_LPARAM(lParam)), now());
+            afterInput();
+            return 0;
+        case WM_MOUSEWHEEL: {
+            POINT p = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &p);
+            UINT lines = 3;
+            SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+            float dy = -(float)GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA * (float)(lines == WHEEL_PAGESCROLL ? 10 : lines) * 16;
+            lui_scroll(lui_, points(p.x), points(p.y), dy, now());
+            afterInput();
+            return 0;
+        }
+        case WM_KEYDOWN: {
+            bool shift = GetKeyState(VK_SHIFT) < 0, ctrl = GetKeyState(VK_CONTROL) < 0;
+            switch (wParam) {
+            case VK_RETURN: lui_key(lui_, LUI_KEY_ENTER, shift, now()); break;
+            case VK_SPACE: lui_key(lui_, LUI_KEY_SPACE, shift, now()); break;
+            case VK_ESCAPE: lui_key(lui_, LUI_KEY_ESCAPE, shift, now()); break;
+            case VK_TAB: lui_key(lui_, LUI_KEY_TAB, shift, now()); break;
+            case 'C':
+                if (!ctrl) return DefWindowProcW(hwnd, msg, wParam, lParam);
+                lui_key(lui_, LUI_KEY_COPY, shift, now());
+                break;
+            default: return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
+            afterInput();
+            return 0;
+        }
         case WM_UI_RENDER:
             render();
             return 0;
         case WM_UI_VISIBLE:
             applyVisibility();
             return 0;
-        case WM_UI_SCRIPT: {
-            std::unique_ptr<wstring> code((wstring *)lParam);
-            if (isLoaded()) webview_->ExecuteScript(code->c_str(), nullptr);
-            else pendingScripts_.push_back(*code);
+        case WM_UI_SETTINGS:
+            lui_show_settings(lui_, wParam ? 1 : 0, now());
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
-        }
         case WM_UI_CAPTURE: {
             std::unique_ptr<wstring> path((wstring *)lParam);
-            capturePreview((int)wParam, *path);
+            capturePng(*path);
+            std::lock_guard<std::mutex> lock(mutex_);
+            capturesDone_ = std::max(capturesDone_, (int)wParam);
+            cond_.notify_all();
             return 0;
         }
-        case WM_UI_ACTIVATE:
+        case WM_UI_ACTIVATE: {
+            // wParam 1: Stella was opened again; it comes forward itself while it runs.
+            bool running;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                running = phase_ == "running";
+            }
+            if (wParam == 1 && running && requestFocus()) {
+                LOG("ui: Stella was opened again; bringing it forward");
+                return 0;
+            }
             LOG("ui: asked to show the window");
             {
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -1972,8 +2173,10 @@ private:
             }
             applyVisibility();
             return 0;
+        }
         case WM_UI_DONE:
-            if (controller_) controller_->Close();
+            stopAnimating();
+            releaseCom(target_);
             DestroyWindow(hwnd);
             PostQuitMessage(0);
             return 0;
@@ -1981,99 +2184,233 @@ private:
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
-    bool isLoaded() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return loaded_;
+    // ---- drawing ----
+
+    static Canvas &canvas(void *ctx) { return *(Canvas *)ctx; }
+    static D2D1_COLOR_F color(LuiColor c) { return D2D1::ColorF(c.r, c.g, c.b, c.a); }
+
+    static D2D1_ROUNDED_RECT roundedRect(float x, float y, float w, float h, float radius) {
+        float r = std::max(0.0f, std::min(radius, std::min(w, h) / 2));
+        return D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r);
     }
 
-    HRESULT environmentCreated(HRESULT hr, ICoreWebView2Environment *env) {
-        if (creating_ != 0) return S_OK;
-        if (FAILED(hr) || !env) {
-            LOG("ui: WebView2 environment failed (0x%08lx)", (unsigned long)hr);
-            creating_ = -1;
-            return S_OK;
+    ID2D1PathGeometry *geometry(const LuiPathOp *ops, int count, bool filled) {
+        ID2D1PathGeometry *geometry = nullptr;
+        ID2D1GeometrySink *sink = nullptr;
+        if (FAILED(d2d_->CreatePathGeometry(&geometry)) || FAILED(geometry->Open(&sink))) {
+            releaseCom(geometry);
+            return nullptr;
         }
-        auto *handler = new Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-            kIID_ControllerCompleted,
-            [this](HRESULT hr, ICoreWebView2Controller *controller) -> HRESULT { return controllerCreated(hr, controller); });
-        hr = env->CreateCoreWebView2Controller(hwnd_, handler);
-        handler->Release();
-        if (FAILED(hr)) {
-            LOG("ui: WebView2 controller failed (0x%08lx)", (unsigned long)hr);
-            creating_ = -1;
-        }
-        return S_OK;
-    }
-
-    HRESULT controllerCreated(HRESULT hr, ICoreWebView2Controller *controller) {
-        if (FAILED(hr) || !controller) {
-            LOG("ui: WebView2 controller failed (0x%08lx)", (unsigned long)hr);
-            if (creating_ == 0) creating_ = -1;
-            return S_OK;
-        }
-        if (creating_ != 0) {
-            controller->Close();
-            return S_OK;
-        }
-        controller_ = controller;
-        controller_->AddRef();
-        controller_->get_CoreWebView2(&webview_);
-        applyTheme();
-
-        ICoreWebView2Settings *settings = nullptr;
-        if (SUCCEEDED(webview_->get_Settings(&settings))) {
-            settings->put_AreDefaultContextMenusEnabled(FALSE);
-            settings->put_AreDevToolsEnabled(FALSE);
-            settings->put_IsZoomControlEnabled(FALSE);
-            settings->put_IsStatusBarEnabled(FALSE);
-            ICoreWebView2Settings3 *settings3 = nullptr;
-            if (SUCCEEDED(settings->QueryInterface(kIID_Settings3, (void **)&settings3))) {
-                settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
-                settings3->Release();
+        sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+        bool open = false;
+        D2D1_FIGURE_BEGIN begin = filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW;
+        for (int i = 0; i < count; i++) {
+            const LuiPathOp &o = ops[i];
+            switch (o.verb) {
+            case LUI_PATH_MOVE:
+                if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                sink->BeginFigure(D2D1::Point2F(o.x, o.y), begin);
+                open = true;
+                break;
+            case LUI_PATH_LINE:
+                if (open) sink->AddLine(D2D1::Point2F(o.x, o.y));
+                break;
+            case LUI_PATH_CUBIC:
+                if (open) sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(o.x1, o.y1), D2D1::Point2F(o.x2, o.y2), D2D1::Point2F(o.x, o.y)));
+                break;
+            case LUI_PATH_CLOSE:
+                if (open) sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                open = false;
+                break;
             }
-            settings->Release();
         }
-        RECT rc;
-        GetClientRect(hwnd_, &rc);
-        controller_->put_Bounds(rc);
-        // A controller created under a hidden window starts invisible and never
-        // follows the window (seen with WebView2 156): applyVisibility and
-        // WM_SIZE drive IsVisible, or the shown window stays blank.
-        controller_->put_IsVisible(IsWindowVisible(hwnd_));
+        if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        sink->Release();
+        return geometry;
+    }
 
-        EventRegistrationToken token;
-        auto *onMessage = new Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-            kIID_WebMessageReceived, [this](ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *args) -> HRESULT {
-                LPWSTR text = nullptr;
-                if (SUCCEEDED(args->TryGetWebMessageAsString(&text)) && text) pageMessage(utf8(text));
-                CoTaskMemFree(text);
-                return S_OK;
-            });
-        webview_->add_WebMessageReceived(onMessage, &token);
-        onMessage->Release();
-        auto *onNavigated = new Callback<ICoreWebView2NavigationCompletedEventHandler>(
-            kIID_NavigationCompleted, [this](ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *args) -> HRESULT {
-                BOOL ok = FALSE;
-                args->get_IsSuccess(&ok);
-                if (!ok) {
-                    COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
-                    args->get_WebErrorStatus(&status);
-                    LOG("ui: the page failed to load (status %d)", (int)status);
+    static void pFillRect(void *ctx, float x, float y, float w, float h, float radius, LuiColor c) {
+        Canvas &cv = canvas(ctx);
+        if (c.a <= 0 || w <= 0 || h <= 0) return;
+        cv.brush->SetColor(color(c));
+        if (radius <= 0) cv.rt->FillRectangle(D2D1::RectF(x, y, x + w, y + h), cv.brush);
+        else cv.rt->FillRoundedRectangle(roundedRect(x, y, w, h, radius), cv.brush);
+    }
+
+    static void pStrokeRect(void *ctx, float x, float y, float w, float h, float radius, float width, LuiColor c) {
+        Canvas &cv = canvas(ctx);
+        if (c.a <= 0) return;
+        cv.brush->SetColor(color(c));
+        cv.rt->DrawRoundedRectangle(roundedRect(x, y, w, h, radius), cv.brush, width);
+    }
+
+    static void pFillPath(void *ctx, const LuiPathOp *ops, int count, const LuiPaint *paint) {
+        Canvas &cv = canvas(ctx);
+        ID2D1PathGeometry *geo = cv.ui->geometry(ops, count, true);
+        if (!geo) return;
+        if (paint->kind == LUI_PAINT_SOLID) {
+            cv.brush->SetColor(color(paint->color));
+            cv.rt->FillGeometry(geo, cv.brush);
+        } else {
+            vector<D2D1_GRADIENT_STOP> stops;
+            for (int i = 0; i < paint->stop_count; i++) stops.push_back({paint->stops[i].offset, color(paint->stops[i].color)});
+            ID2D1GradientStopCollection *collection = nullptr;
+            ID2D1Brush *brush = nullptr;
+            if (SUCCEEDED(cv.rt->CreateGradientStopCollection(stops.data(), (UINT32)stops.size(), &collection))) {
+                if (paint->kind == LUI_PAINT_LINEAR) {
+                    ID2D1LinearGradientBrush *linear = nullptr;
+                    cv.rt->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(paint->x1, paint->y1), D2D1::Point2F(paint->x2, paint->y2)),
+                        collection, &linear);
+                    brush = linear;
+                } else {
+                    ID2D1RadialGradientBrush *radial = nullptr;
+                    cv.rt->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(D2D1::Point2F(paint->x1, paint->y1),
+                                                                                         D2D1::Point2F(0, 0), paint->r, paint->r),
+                                                     collection, &radial);
+                    brush = radial;
                 }
-                SetTimer(hwnd_, kLoadTimer, 3000, nullptr);
-                return S_OK;
-            });
-        webview_->add_NavigationCompleted(onNavigated, &token);
-        onNavigated->Release();
-
-        string page = launcherPage();
-        if (page.empty() || FAILED(webview_->NavigateToString(wide(page).c_str()))) {
-            LOG("ui: the launcher page could not be shown");
-            creating_ = -1;
-            return S_OK;
+            }
+            if (brush) cv.rt->FillGeometry(geo, brush);
+            releaseCom(brush);
+            releaseCom(collection);
         }
-        creating_ = 1;
-        return S_OK;
+        geo->Release();
+    }
+
+    static void pStrokePath(void *ctx, const LuiPathOp *ops, int count, float width, LuiColor c) {
+        Canvas &cv = canvas(ctx);
+        if (c.a <= 0) return;
+        ID2D1PathGeometry *geo = cv.ui->geometry(ops, count, false);
+        if (!geo) return;
+        cv.brush->SetColor(color(c));
+        cv.rt->DrawGeometry(geo, cv.brush, width, cv.ui->roundStroke_);
+        geo->Release();
+    }
+
+    static void pMetrics(void *ctx, const LuiTextStyle *s, float *ascent, float *descent) {
+        float a, d;
+        canvas(ctx).ui->fonts_.metrics(s->font, a, d);
+        *ascent = a * s->size;
+        *descent = d * s->size;
+    }
+
+    static float pMeasure(void *ctx, const LuiTextStyle *s, const char *text, int len) {
+        IDWriteTextLayout *layout = canvas(ctx).ui->fonts_.layout(*s, text, len);
+        if (!layout) return 0;
+        DWRITE_TEXT_METRICS m;
+        float width = SUCCEEDED(layout->GetMetrics(&m)) ? m.widthIncludingTrailingWhitespace : 0;
+        layout->Release();
+        return width;
+    }
+
+    static void pDrawText(void *ctx, const LuiTextStyle *s, float x, float y, LuiColor c, const char *text, int len) {
+        Canvas &cv = canvas(ctx);
+        IDWriteTextLayout *layout = cv.ui->fonts_.layout(*s, text, len);
+        if (!layout) return;
+        DWRITE_LINE_METRICS line;
+        UINT32 lines = 0;
+        float baseline = SUCCEEDED(layout->GetLineMetrics(&line, 1, &lines)) && lines ? line.baseline : 0;
+        cv.brush->SetColor(color(c));
+        cv.rt->DrawTextLayout(D2D1::Point2F(x, y - baseline), layout, cv.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        layout->Release();
+    }
+
+    static void pPushClip(void *ctx, float x, float y, float w, float h) {
+        canvas(ctx).rt->PushAxisAlignedClip(D2D1::RectF(x, y, x + w, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+
+    static void pPopClip(void *ctx) { canvas(ctx).rt->PopAxisAlignedClip(); }
+
+    // Draws a frame into a render target set up in window points. Returns 1 while it moves.
+    int paint(ID2D1RenderTarget *rt) {
+        Canvas cv = {this, rt, nullptr};
+        if (FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &cv.brush))) return 0;
+        LuiPainter painter = {&cv, pFillRect, pStrokeRect, pFillPath, pStrokePath, pMetrics, pMeasure, pDrawText, pPushClip, pPopClip};
+        int moving = lui_paint(lui_, &painter, now());
+        cv.brush->Release();
+        return moving;
+    }
+
+    void paintWindow() {
+        if (!target_) {
+            RECT rc;
+            GetClientRect(hwnd_, &rc);
+            float dpi = (float)GetDpiForWindow(hwnd_);
+            // Software: the window is small, and a GPU device would cost more memory than it saves time.
+            D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+                D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), dpi, dpi);
+            if (FAILED(d2d_->CreateHwndRenderTarget(props,
+                                                    D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(rc.right - rc.left, rc.bottom - rc.top)),
+                                                    &target_))) {
+                LOG("ui: could not create a render target");
+                return;
+            }
+        }
+        target_->BeginDraw();
+        target_->SetTransform(D2D1::Matrix3x2F::Identity());
+        int moving = paint(target_);
+        if (target_->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) releaseCom(target_);
+        if (moving && !animating_) {
+            animating_ = true;
+            SetTimer(hwnd_, kFrameTimer, 15, nullptr);
+        } else if (!moving) {
+            stopAnimating();
+        }
+    }
+
+    void stopAnimating() {
+        if (!animating_) return;
+        animating_ = false;
+        KillTimer(hwnd_, kFrameTimer);
+    }
+
+    void afterInput() {
+        LuiAction action;
+        while (lui_next_action(lui_, &action)) runAction(action);
+        if (lui_dirty(lui_)) InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+
+    // The window as it is drawn now, at its DPI, whether or not it is on screen.
+    void capturePng(const wstring &path) {
+        UINT dpi = GetDpiForWindow(hwnd_);
+        UINT w = (UINT)MulDiv(LUI_WIDTH, dpi, 96), h = (UINT)MulDiv(LUI_HEIGHT, dpi, 96);
+        IWICImagingFactory *wic = nullptr;
+        IWICBitmap *bitmap = nullptr;
+        ID2D1RenderTarget *rt = nullptr;
+        IWICStream *stream = nullptr;
+        IWICBitmapEncoder *encoder = nullptr;
+        IWICBitmapFrameEncode *frame = nullptr;
+        WICPixelFormatGUID pixelFormat = GUID_WICPixelFormat32bppPBGRA;
+        mkdirs(parentDir(path));
+        bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void **)&wic)) &&
+                  SUCCEEDED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)) &&
+                  SUCCEEDED(d2d_->CreateWicBitmapRenderTarget(
+                      bitmap,
+                      D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                                                   D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                                   (float)dpi, (float)dpi),
+                      &rt));
+        if (ok) {
+            rt->BeginDraw();
+            paint(rt);
+            ok = SUCCEEDED(rt->EndDraw());
+        }
+        ok = ok && SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+             SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+             SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
+             SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
+             SUCCEEDED(frame->SetSize(w, h)) && SUCCEEDED(frame->SetPixelFormat(&pixelFormat)) &&
+             SUCCEEDED(frame->WriteSource(bitmap, nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+        releaseCom(frame);
+        releaseCom(encoder);
+        releaseCom(stream);
+        releaseCom(rt);
+        releaseCom(bitmap);
+        releaseCom(wic);
+        if (ok) LOG("ui: captured %s", utf8(path).c_str());
+        else LOG("ui: capture of %s failed", utf8(path).c_str());
     }
 
     void applyTheme() {
@@ -2085,40 +2422,35 @@ private:
         DwmSetWindowAttribute(hwnd_, 34 , &backgroundColor_, sizeof(backgroundColor_));
         if (background_) DeleteObject(background_);
         background_ = CreateSolidBrush(backgroundColor_);
-        ICoreWebView2Controller2 *controller2 = nullptr;
-        if (controller_ && SUCCEEDED(controller_->QueryInterface(kIID_Controller2, (void **)&controller2))) {
-            COREWEBVIEW2_COLOR color = {255, GetRValue(backgroundColor_), GetGValue(backgroundColor_), GetBValue(backgroundColor_)};
-            controller2->put_DefaultBackgroundColor(color);
-            controller2->Release();
-        }
-        InvalidateRect(hwnd_, nullptr, TRUE);
+        lui_set_dark(lui_, dark ? 1 : 0);
+        InvalidateRect(hwnd_, nullptr, FALSE);
     }
 
-    void pageMessage(const string &text) {
-        mj_value *json = mj_parse(text.data(), text.size());
-        const char *raw = mj_get_string(json, "action");
-        string action = raw ? raw : "";
-        double index = -1;
-        mj_get_number(json, "index", &index);
-        mj_free(json);
-        if (action == "loaded") {
-            pageLoaded();
-        } else if (action == "start") {
-            command(Choice::Retry, action);
-        } else if (action == "return") {
-            command(Choice::Return, action);
-        } else if (action == "accept") {
+    void runAction(const LuiAction &action) {
+        switch (action.kind) {
+        case LUI_ACT_START: command(Choice::Retry, "start"); break;
+        case LUI_ACT_REPAIR: {
+            bool can;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                can = phase_ == "failed" && canRepair_;
+            }
+            if (can) command(Choice::Repair, "repair");
+            break;
+        }
+        case LUI_ACT_RETURN: command(Choice::Return, "return"); break;
+        case LUI_ACT_REINSTALL: command(Choice::Reinstall, "reinstall"); break;
+        case LUI_ACT_ACCEPT: {
             bool changed;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 changed = phase_ == "changed";
             }
-            if (changed) command(Choice::Accept, action);
-        } else if (action == "reveal") {
-            reveal(index);
-        } else if (action == "reinstall") {
-            command(Choice::Reinstall, action);
-        } else if (action == "shutdown") {
+            if (changed) command(Choice::Accept, "accept");
+            break;
+        }
+        case LUI_ACT_REVEAL: reveal(action.index); break;
+        case LUI_ACT_SHUTDOWN: {
             bool running;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -2132,16 +2464,30 @@ private:
             LOG("ui: shut down");
             render();
             requestShutdown();
-        } else if (action == "openLogs") {
-            ShellExecuteW(hwnd_, L"open", P.logs().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        } else if (action == "close") {
-            PostMessageW(hwnd_, WM_CLOSE, 0, 0);
-        } else if (action != "drag") {
-            LOG("ui: ignored page message %s", text.substr(0, 200).c_str());
+            break;
+        }
+        case LUI_ACT_OPEN_LOGS: ShellExecuteW(hwnd_, L"open", P.logs().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+        case LUI_ACT_CLOSE: PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;
+        case LUI_ACT_COPY: copyLog(); break;
+        default: break;
         }
     }
 
-    void reveal(double index) {
+    void copyLog() {
+        wstring text = wide(lui_log_text(lui_));
+        if (text.empty() || !OpenClipboard(hwnd_)) return;
+        EmptyClipboard();
+        HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
+        if (mem) {
+            memcpy(GlobalLock(mem), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(mem);
+            if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+        }
+        CloseClipboard();
+        LOG("ui: copied the last error");
+    }
+
+    void reveal(int index) {
         string path;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -2189,101 +2535,66 @@ private:
         applyVisibility();
     }
 
-    void pageLoaded() {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (loaded_) return;
-            loaded_ = true;
-            cond_.notify_all();
-        }
-        KillTimer(hwnd_, kLoadTimer);
-        LOG("ui: page loaded");
-        render();
-        for (auto &code : pendingScripts_) webview_->ExecuteScript(code.c_str(), nullptr);
-        pendingScripts_.clear();
-        applyVisibility();
+    static LuiPhase luiPhase(const string &phase) {
+        if (phase == "starting") return LUI_STARTING;
+        if (phase == "running") return LUI_RUNNING;
+        if (phase == "stopping") return LUI_STOPPING;
+        if (phase == "failed") return LUI_FAILED;
+        if (phase == "changed") return LUI_CHANGED;
+        return LUI_IDLE;
     }
 
     void render() {
-        string json;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (!loaded_) return;
-            bool starting = phase_ == "starting";
-            json = "{\"platform\":\"windows\",\"phase\":" + jsonString(phase_) + ",\"status\":" + jsonString(status_) +
-                   ",\"reason\":" + jsonString(reason_) + format(",\"progress\":%.3f,\"progressTo\":%.3f",
-                                                                   starting ? progress_ : 0, starting ? progressTo_ : 0) +
-                   ",\"output\":[";
-            for (size_t i = 0; i < output_.size(); i++) json += (i ? "," : "") + jsonString(output_[i]);
-            json += string("],\"hasKnownGood\":") + (hasKnownGood_ ? "true" : "false") + ",\"version\":" + jsonString(version_) +
-                    ",\"changes\":[";
-            const size_t shown = 200;
-            for (size_t i = 0; i < changes_.size() && i < shown; i++)
-                json += string(i ? "," : "") + "{\"path\":" + jsonString(changes_[i].path) + ",\"kind\":" +
-                        jsonString(changes_[i].kind) + "}";
-            json += format("],\"moreChanges\":%zu}", changes_.size() > shown ? changes_.size() - shown : (size_t)0);
+            const size_t shown = std::min(changes_.size(), (size_t)200);
+            vector<const char *> output;
+            vector<LuiChange> changes;
+            for (auto &line : output_) output.push_back(line.c_str());
+            for (size_t i = 0; i < shown; i++) changes.push_back({changes_[i].path.c_str(), changes_[i].kind.c_str()});
+            bool starting = phase_ == "starting", failed = phase_ == "failed";
+            LuiState st;
+            memset(&st, 0, sizeof(st));
+            st.phase = luiPhase(phase_);
+            st.status = status_.c_str();
+            st.reason = reason_.c_str();
+            st.title = failed ? title_.c_str() : "";
+            st.version = version_.c_str();
+            st.progress = starting ? progress_ : 0;
+            st.progress_to = starting ? progressTo_ : 0;
+            st.offer_recovery = 1;
+            st.can_repair = canRepair_ && failed;
+            st.has_known_good = hasKnownGood_;
+            st.output = output.data();
+            st.output_count = (int)output.size();
+            st.changes = changes.data();
+            st.change_count = (int)changes.size();
+            st.more_changes = (int)(changes_.size() - shown);
+            lui_set_state(lui_, &st, now());
         }
-        webview_->ExecuteScript(wide("window.stellaLauncher.render(" + json + ")").c_str(), nullptr);
+        InvalidateRect(hwnd_, nullptr, FALSE);
     }
 
     void applyVisibility() {
-        bool want, loaded;
+        bool want;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             want = wantVisible_;
-            loaded = loaded_;
         }
-        if (want && loaded) {
+        if (want) {
             ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
             SetForegroundWindow(hwnd_);
-            controller_->put_IsVisible(TRUE);
-            controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-        } else if (!want && IsWindowVisible(hwnd_)) {
-            controller_->put_IsVisible(FALSE);
+            SetFocus(hwnd_);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        } else if (IsWindowVisible(hwnd_)) {
             ShowWindow(hwnd_, SW_HIDE);
-        }
-    }
-
-    void capturePreview(int id, const wstring &path) {
-        auto finish = [this, id]() {
-            std::lock_guard<std::mutex> lock(mutex_);
-            capturesDone_ = std::max(capturesDone_, id);
-            cond_.notify_all();
-        };
-        mkdirs(parentDir(path));
-        IStream *stream = nullptr;
-        HRESULT hr = SHCreateStreamOnFileEx(path.c_str(), STGM_CREATE | STGM_WRITE, FILE_ATTRIBUTE_NORMAL, TRUE, nullptr, &stream);
-        if (FAILED(hr)) {
-            LOG("ui: could not write %s (0x%08lx)", utf8(path).c_str(), (unsigned long)hr);
-            finish();
-            return;
-        }
-        auto *done = new Callback<ICoreWebView2CapturePreviewCompletedHandler>(
-            kIID_CapturePreviewCompleted, [stream, path, finish](HRESULT hr) -> HRESULT {
-                stream->Release();
-                if (SUCCEEDED(hr)) LOG("ui: captured %s", utf8(path).c_str());
-                else LOG("ui: capture of %s failed (0x%08lx)", utf8(path).c_str(), (unsigned long)hr);
-                finish();
-                return S_OK;
-            });
-        hr = webview_->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream, done);
-        // CapturePreview takes the next frame, and a still page draws none
-        // (it would capture whatever the page shows next): keep it drawing
-        // for a second with an invisible change.
-        webview_->ExecuteScript(L"(() => { let n = 0; const s = document.body.style;"
-                                L" const t = setInterval(() => { s.opacity = ++n % 2 ? '0.999' : '';"
-                                L" if (n >= 40) { clearInterval(t); s.opacity = ''; } }, 25); })()",
-                                nullptr);
-        done->Release();
-        if (FAILED(hr)) {
-            LOG("ui: capture of %s failed (0x%08lx)", utf8(path).c_str(), (unsigned long)hr);
-            stream->Release();
-            finish();
+            stopAnimating();
         }
     }
 };
 
-static bool showRunningLauncher() {
+// focus: Stella itself comes forward (a plain reopen); else the launcher's window.
+static bool showRunningLauncher(bool focus) {
     struct Search {
         ULONG_PTR tag;
         HWND found;
@@ -2300,30 +2611,93 @@ static bool showRunningLauncher() {
         },
         (LPARAM)&search);
     if (!search.found) return false;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(search.found, &pid);
-    AllowSetForegroundWindow(pid);
-    return PostMessageW(search.found, WM_UI_ACTIVATE, 0, 0) != 0;
+    // This process was just opened by the user, so it may hand the foreground on:
+    // to the launcher, or to the Stella it asks to come forward.
+    AllowSetForegroundWindow(ASFW_ANY);
+    return PostMessageW(search.found, WM_UI_ACTIVATE, focus ? 1 : 0, 0) != 0;
+}
+
+static wstring gitRoot() { return P.runtimes() + L"\\git-" + wide(kGitVersion); }
+
+// gGit names where PortableGit is (or, for a first install from the app
+// bundle, will be: hydration downloads it behind the open window), so set it
+// only once: the supervisor thread reads it while hydration runs.
+static void useGitAt(const wstring &root) {
+    if (!gGit || gGit->root != root) gGit.reset(new GitTool{root});
 }
 
 static bool adoptGit() {
-    GitTool git{P.runtimes() + L"\\git-" + wide(kGitVersion)};
-    if (!exists(git.bin())) return false;
-    gGit.reset(new GitTool(git));
+    wstring root = gitRoot();
+    if (!exists(root + L"\\cmd\\git.exe")) return false;
+    useGitAt(root);
     return true;
 }
 
-static void ensureGit() {
+static void extractZip(const wstring &archive, const wstring &dir) {
+    // tar.exe (bsdtar) ships with Windows 10 1803 and later and reads zips.
+    wstring tar = envVar(L"SystemRoot") + L"\\System32\\tar.exe";
+    mkdirs(dir);
+    CmdResult r = runCmd({tar, L"-xf", archive, L"-C", dir}, L"", baseEnvironment(), L"", 600);
+    if (r.code != 0) fail(format("Could not unpack %s: %s", utf8(archive).c_str(), trim(r.err).c_str()));
+}
+
+// PortableGit from its tar.exe archive into staging, post-install included. False (staging
+// gone) if any of it fails.
+static bool unpackGitArchive(const wstring &staging) {
+    const Asset &asset = kGitArchives[nativeArm64() ? 1 : 0];
+    wstring archive = P.runtimes() + L"\\PortableGit-" + wide(kGitVersion) + L".tar.zst";
+    ULONGLONG started = GetTickCount64();
+    try {
+        download(asset.url, archive, asset.sha256);
+        extractZip(archive, staging);
+        DeleteFileW(archive.c_str());
+        if (!exists(staging + L"\\cmd\\git.exe")) fail("the archive has no cmd\\git.exe");
+        // What the self-extractor runs once it has unpacked (its RunProgram): /dev, /etc and
+        // git's DLLs beside its helpers. By full path (cmd won't run a bare name from the
+        // current folder under NoDefaultCurrentDirectoryInExePath), with this git first on
+        // PATH (its scripts ask `git --exec-path`). It deletes itself as its last step, so cmd
+        // then exits 1 ("The batch file cannot be found"): what it leaves behind says it ran.
+        wstring postInstall = staging + L"\\post-install.bat";
+        if (exists(postInstall)) {
+            Env env = baseEnvironment();
+            // Another git's (a launcher started from inside Stella inherits them) would answer
+            // `git --exec-path` for this one.
+            for (const wchar_t *key : {L"GIT_EXEC_PATH", L"GIT_TEMPLATE_DIR", L"MSYSTEM", L"EXEPATH"}) env.erase(key);
+            env[L"Path"] = staging + L"\\mingw64\\bin;" + staging + L"\\cmd;" + staging + L"\\usr\\bin;" + env[L"Path"];
+            CmdResult r = runCmd({staging + L"\\git-bash.exe", L"--needs-console", L"--hide", L"--no-cd",
+                                  L"--command=" + postInstall},
+                                 staging, env, P.installLog(), 5 * 60);
+            if (exists(postInstall) || !exists(staging + L"\\etc\\hosts"))
+                fail(format("post-install.bat did not finish (exit %lu)", r.code));
+        }
+        LOG("install: PortableGit from %s in %.1fs", asset.url, (GetTickCount64() - started) / 1000.0);
+        return true;
+    } catch (const LauncherError &e) {
+        LOG("install: PortableGit's tar.exe archive failed (%s); using its self-extractor", e.message.c_str());
+        DeleteFileW(archive.c_str());
+        removeTree(staging);
+        return false;
+    }
+}
+
+// showProgress is false on hydration's thread (Stella already open).
+static void ensureGit(bool showProgress = true) {
     if (adoptGit()) return;
-    wstring root = P.runtimes() + L"\\git-" + wide(kGitVersion);
-    const Asset &asset = kGitAssets[nativeArm64() ? 1 : 0];
-    progress("Getting things ready…", 0.02, 0.10);
-    LOG("install: downloading PortableGit %s from %s", kGitVersion, asset.url);
+    wstring root = gitRoot();
+    if (showProgress) progress("Getting things ready…", 0.02, 0.10);
     mkdirs(P.runtimes());
-    wstring archive = P.runtimes() + L"\\PortableGit-" + wide(kGitVersion) + L".7z.exe";
-    download(asset.url, archive, asset.sha256);
     wstring staging = P.runtimes() + L"\\.git-" + wide(kGitVersion) + L".partial";
     removeTree(staging);
+    if (unpackGitArchive(staging)) {
+        removeTree(root);
+        if (!MoveFileExW(staging.c_str(), root.c_str(), 0) || !adoptGit()) fail("Could not move git into place.");
+        LOG("install: git ready: %s", gGit->run({"--version"}, L"").c_str());
+        return;
+    }
+    const Asset &asset = kGitAssets[nativeArm64() ? 1 : 0];
+    LOG("install: downloading PortableGit %s from %s", kGitVersion, asset.url);
+    wstring archive = P.runtimes() + L"\\PortableGit-" + wide(kGitVersion) + L".7z.exe";
+    download(asset.url, archive, asset.sha256);
     // The 7-Zip self-extractor takes -o"<dir>" with the quote inside the switch.
     wstring raw = quoteArg(archive) + L" -y -o\"" + staging + L"\"";
     CmdResult r = runCmd({archive}, P.runtimes(), baseEnvironment(), P.installLog(), 15 * 60, raw);
@@ -2335,13 +2709,6 @@ static void ensureGit() {
     LOG("install: git ready: %s", gGit->run({"--version"}, L"").c_str());
 }
 
-static void extractZip(const wstring &archive, const wstring &dir) {
-    // tar.exe (bsdtar) ships with Windows 10 1803 and later and reads zips.
-    wstring tar = envVar(L"SystemRoot") + L"\\System32\\tar.exe";
-    mkdirs(dir);
-    CmdResult r = runCmd({tar, L"-xf", archive, L"-C", dir}, L"", baseEnvironment(), L"", 600);
-    if (r.code != 0) fail(format("Could not unpack %s: %s", utf8(archive).c_str(), trim(r.err).c_str()));
-}
 
 static void installBun(const string &version, const string &url, const string &sha, const string &member);
 static void joinBunPrefetch();
@@ -2454,21 +2821,46 @@ static void joinBunPrefetch() {
 static wstring gEngineBin;
 static string gEngineVersion;
 
+static string enginePlatformKey() {
+    string key = bunPlatformKey();
+    return key == "win-x64-baseline" ? "win-x64" : key;
+}
+
+// Whether this source can run on the Rune engine here: it has the Rune app and its launcher.json
+// pins a stella-engine build for this platform. Sources from before Rune start Electron.
+static bool engineAvailable() {
+    if (!exists(P.app() + L"\\packages\\desktop-rune\\host\\main.tsx")) return false;
+    string manifest;
+    if (!readFile(P.app() + L"\\packages\\desktop\\launcher.json", manifest)) return false;
+    mj_value *json = mj_parse(manifest.data(), manifest.size());
+    const mj_value *engine = mj_get(json, "stellaEngine");
+    const mj_value *asset = mj_get(mj_get(engine, "assets"), enginePlatformKey().c_str());
+    bool ok = mj_get_string(engine, "version") && mj_get_string(asset, "url") && mj_get_string(asset, "sha256");
+    mj_free(json);
+    return ok;
+}
+
+// Rune is the engine wherever the source supports it; --engine, the environment and the files
+// <root>\electron-engine and <root>\rune-engine choose one by hand.
 static bool engineRequested() {
     if (!O.engine.empty()) return O.engine == L"rune";
     if (!O.engineBin.empty()) return true;
-    return exists(P.root + L"\\rune-engine");
+    if (exists(P.root + L"\\electron-engine")) return false;
+    if (exists(P.root + L"\\rune-engine")) return true;
+    return engineAvailable();
 }
 
 static bool isEngine(const wstring &exe) { return !gEngineBin.empty() && exe == gEngineBin; }
+
+static void installEngineAsset(const string &version, const string &url, const string &sha, const string &member,
+                               bool showProgress);
 
 // launcher.json "stellaEngine": {"version", "assets": {<platform>: {"url", "sha256", "member"?}}};
 // an asset without "member" is the bare binary, one with it is a zip holding it.
 // Also runs on a thread while dependencies install (startEnginePrefetch), with
 // showProgress false, so nothing here may touch the UI then.
 static void installEngine(bool showProgress) {
-    string key = bunPlatformKey();
-    if (key == "win-x64-baseline") key = "win-x64";
+    string key = enginePlatformKey();
     wstring host = P.app() + L"\\packages\\desktop-rune\\host\\main.tsx";
     if (!exists(host)) fail("This version of Stella has no Rune app (" + utf8(host) + " is missing).");
     if (!O.engineBin.empty()) {
@@ -2492,6 +2884,12 @@ static void installEngine(bool showProgress) {
         mj_free(json);
     }
     if (version.empty() || url.empty() || sha.empty()) fail("This version of Stella has no Rune engine for " + key + ".");
+    installEngineAsset(version, url, sha, member, showProgress);
+}
+
+// Downloads (unless it is already there) and, with showProgress, selects one stella-engine build.
+static void installEngineAsset(const string &version, const string &url, const string &sha, const string &member,
+                               bool showProgress) {
     wstring dir = P.runtimes() + L"\\stella-engine-" + wide(version);
     wstring bin = dir + L"\\stella-engine.exe";
     if (!exists(bin)) {
@@ -2564,6 +2962,9 @@ static DWORD parentProcessId(DWORD pid) {
     return parent;
 }
 
+// The app bundle the backend offers a first install (bootstrap's "bundle").
+static string gBundleManifest;
+
 static void bootstrapAccess(string &remote, string &token) {
     wstring base = backendURL();
     while (!base.empty() && base.back() == L'/') base.pop_back();
@@ -2573,6 +2974,10 @@ static void bootstrapAccess(string &remote, string &token) {
     if (r.status != 200) fail(format("The app source bootstrap returned HTTP %lu.", r.status));
     mj_value *json = mj_parse(r.body.data(), r.body.size());
     if (!json) fail("The app source bootstrap returned an unexpected body.");
+    {
+        const char *manifest = mj_get_string(mj_get(json, "bundle"), "manifest");
+        gBundleManifest = manifest ? manifest : "";
+    }
     const mj_value *body = mj_get(json, "upstream");
     if (!body) body = json;
     const char *rm = mj_get_string(body, "remote"), *tk = mj_get_string(body, "token");
@@ -2701,6 +3106,11 @@ static CheckResult gFirstCheck = CheckResult::Off;
 static string gCheckStatus;
 static double gCheckFrom = 0, gCheckTo = 0;
 static unsigned gCheckSeq = 0;
+// The update thread checks on its schedule or when asked (checkForUpdateNow).
+static std::condition_variable gCheckWake;
+static bool gUpdatesOn = false, gCheckRequested = false;
+static unsigned gChecksDone = 0;
+static CheckResult gLastCheck = CheckResult::Off;
 
 static void reportUpdate(const string &status, double from, double to) {
     std::lock_guard<std::mutex> lock(gCheckLock);
@@ -2720,6 +3130,24 @@ static string checksumFor(const string &sums, const string &name) {
         if (file == name && hash.find_first_not_of("0123456789abcdefABCDEF") == string::npos) return hash;
     }
     return string();
+}
+
+// A publisher name as the signing certificate spells it, reduced to what identifies the company:
+// no case, commas, periods or repeated spaces. "FromYou, LLC" (the DigiCert certificate) and
+// "FROMYOU, LLC" or "FromYou LLC" (the same validated company as another CA writes it) all match,
+// so a launcher installed today still takes updates signed through a different signing service.
+static wstring publisherKey(const wstring &name) {
+    wstring key;
+    for (wchar_t c : name) {
+        if (c == L',' || c == L'.') continue;
+        if (iswspace(c)) {
+            if (!key.empty() && key.back() != L' ') key.push_back(L' ');
+            continue;
+        }
+        key.push_back((wchar_t)towlower(c));
+    }
+    while (!key.empty() && key.back() == L' ') key.pop_back();
+    return key;
 }
 
 static void verifySigner(const wstring &path) {
@@ -2750,7 +3178,7 @@ static void verifySigner(const wstring &path) {
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &data);
     if (status != ERROR_SUCCESS) fail(format("its signature does not verify (0x%08lx)", (unsigned long)status));
-    if (signer != kUpdateSigner) fail("it is signed by \"" + utf8(signer) + "\", not " + utf8(kUpdateSigner));
+    if (signer.empty() || publisherKey(signer) != publisherKey(kUpdateSigner)) fail("it is signed by \"" + utf8(signer) + "\", not " + utf8(kUpdateSigner));
 }
 
 static void stageUpdate(const wstring &update, unsigned long long version) {
@@ -2771,6 +3199,8 @@ static void stageUpdate(const wstring &update, unsigned long long version) {
     LOG("update: staged %llu at %s", version, utf8(installed).c_str());
 }
 
+static unsigned long long stagedLauncherVersion();
+
 static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
     LOG("update: checking %s/VERSION (this is %llu)", utf8(base).c_str(), kLauncherVersion);
     HttpResponse r = http(base + L"/VERSION", L"GET", string(), L"");
@@ -2781,12 +3211,14 @@ static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
         std::lock_guard<std::mutex> lock(gUpdateLock);
         staged = gStagedVersion;
     }
+    unsigned long long onDisk = stagedLauncherVersion();
+    if (onDisk > staged) staged = onDisk;
     if (available <= kLauncherVersion || available <= staged) {
         LOG("update: up to date (available %llu%s)", available, staged ? format(", staged %llu", staged).c_str() : "");
         return CheckResult::Current;
     }
     LOG("update: %llu available", available);
-    reportUpdate("Downloading the update…", 0.05, 0.7);
+    reportUpdate("Downloading update…", 0.05, 0.7);
     r = http(base + L"/SHA256SUMS", L"GET", string(), L"");
     if (r.status != 200) fail(format("SHA256SUMS returned HTTP %lu", r.status));
     string expected = checksumFor(r.body, "Stella.exe");
@@ -2802,7 +3234,7 @@ static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
         string actual = sha256File(update);
         if (_stricmp(actual.c_str(), expected.c_str()) != 0)
             fail("Stella.exe's sha256 is " + actual + ", SHA256SUMS says " + expected);
-        reportUpdate("Installing the update…", 0.7, 0.95);
+        reportUpdate("Setting things up…", 0.7, 0.95);
         if (skipSignature) LOG("update: not checking the signature (STELLA_LAUNCHER_UPDATE_SKIP_SIGNATURE)");
         else verifySigner(update);
         CmdResult probe = runCmd({update, L"--version"}, dir, currentEnvironment(), L"", 30);
@@ -2831,11 +3263,26 @@ static void startUpdateChecks() {
     while (!base.empty() && base.back() == L'/') base.pop_back();
     bool skipSignature = overridden && trim(utf8(envVar(L"STELLA_LAUNCHER_UPDATE_SKIP_SIGNATURE"))) == "1";
     double delay = envSeconds(L"STELLA_LAUNCHER_UPDATE_DELAY_SECONDS", 0);
+    double interval = envSeconds(L"STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS", kUpdateIntervalMs / 1000.0);
+    if (interval < 5) interval = 5;
     gFirstCheck = CheckResult::Pending;
-    std::thread([base, skipSignature, delay]() {
+    gUpdatesOn = true;
+    // At start, then every six hours for as long as Stella runs (an hour after a check that
+    // failed), on wall-clock time so a computer that sleeps still checks when it's awake; a
+    // launcher staged here takes over at Stella's next start (updateBeforeRestart).
+    std::thread([base, skipSignature, delay, interval]() {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (delay > 0) Sleep((DWORD)(delay * 1000));
+        auto wall = []() { return (double)time(nullptr); };
+        double due = wall() + delay;
         for (;;) {
+            {
+                std::unique_lock<std::mutex> lock(gCheckLock);
+                while (!gCheckRequested && wall() < due) {
+                    double left = due - wall();
+                    gCheckWake.wait_for(lock, std::chrono::milliseconds((long long)((left > 300 ? 300 : left) * 1000) + 1));
+                }
+                gCheckRequested = false;
+            }
             CheckResult result = CheckResult::Failed;
             try {
                 result = checkForUpdate(base, skipSignature);
@@ -2847,16 +3294,124 @@ static void startUpdateChecks() {
             {
                 std::lock_guard<std::mutex> lock(gCheckLock);
                 if (gFirstCheck == CheckResult::Pending) gFirstCheck = result;
+                gLastCheck = result;
+                gChecksDone++;
                 gCheckStatus.clear();
             }
-            Sleep(kUpdateIntervalMs);
+            gCheckWake.notify_all();
+            due = wall() + (result == CheckResult::Failed && interval > 3600 ? 3600 : interval);
         }
     }).detach();
 }
 
+// Asks the update thread to check now and waits for that check, showing what it does;
+// Pending when it takes longer than timeout.
+static CheckResult checkForUpdateNow(double timeout) {
+    if (!gUpdatesOn) return CheckResult::Off;
+    unsigned done;
+    {
+        std::lock_guard<std::mutex> lock(gCheckLock);
+        done = gChecksDone;
+        gCheckRequested = true;
+    }
+    gCheckWake.notify_all();
+    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)(timeout * 1000);
+    unsigned seen = 0;
+    for (;;) {
+        CheckResult result = CheckResult::Pending;
+        string status;
+        double from, to;
+        unsigned seq;
+        {
+            std::lock_guard<std::mutex> lock(gCheckLock);
+            if (gChecksDone != done) result = gLastCheck;
+            status = gCheckStatus;
+            from = gCheckFrom;
+            to = gCheckTo;
+            seq = gCheckSeq;
+        }
+        if (!status.empty() && seq != seen) {
+            seen = seq;
+            progress(status, from, to);
+        }
+        if (result != CheckResult::Pending || GetTickCount64() >= deadline) return result;
+        Sleep(100);
+    }
+}
+
+struct FileIdentity {
+    bool known = false;
+    DWORD volume = 0, indexHigh = 0, indexLow = 0, sizeHigh = 0, sizeLow = 0;
+    FILETIME written = {0, 0};
+    bool sameFile(const FileIdentity &o) const {
+        return known && o.known && volume == o.volume && indexHigh == o.indexHigh && indexLow == o.indexLow;
+    }
+    bool sameContent(const FileIdentity &o) const {
+        return sameFile(o) && sizeHigh == o.sizeHigh && sizeLow == o.sizeLow &&
+               written.dwLowDateTime == o.written.dwLowDateTime && written.dwHighDateTime == o.written.dwHighDateTime;
+    }
+};
+
+static FileIdentity fileIdentity(const wstring &path) {
+    FileIdentity id;
+    HANDLE h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return id;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (GetFileInformationByHandle(h, &info)) {
+        id.known = true;
+        id.volume = info.dwVolumeSerialNumber;
+        id.indexHigh = info.nFileIndexHigh;
+        id.indexLow = info.nFileIndexLow;
+        id.sizeHigh = info.nFileSizeHigh;
+        id.sizeLow = info.nFileSizeLow;
+        id.written = info.ftLastWriteTime;
+    }
+    CloseHandle(h);
+    return id;
+}
+
+// This launcher's own image, taken at start: staging moves it aside, so a file at the
+// installed path that isn't this one is a launcher something else put there.
+static FileIdentity gOwnImage;
+
+static void rememberOwnImage() {
+    wchar_t self[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameW(nullptr, self, (DWORD)(sizeof(self) / sizeof(self[0])));
+    if (n > 0 && n < sizeof(self) / sizeof(self[0])) gOwnImage = fileIdentity(self);
+}
+
+// The launcher at the installed path when it is newer than this one, whoever put it
+// there (this launcher's update thread, an earlier one, the installer); 0 if none. A
+// file probed before isn't run again.
+static unsigned long long stagedLauncherVersion() {
+    static std::mutex probeLock;
+    static FileIdentity probed;
+    static unsigned long long probedVersion = 0;
+    if (kLauncherVersion == 0 || O.selfTest) return 0;
+    wstring installed = installedLauncher();
+    FileIdentity id = fileIdentity(installed);
+    if (!id.known || id.sameFile(gOwnImage)) return 0;
+    std::lock_guard<std::mutex> lock(probeLock);
+    if (!id.sameContent(probed)) {
+        unsigned long long version = 0;
+        try {
+            CmdResult probe = runCmd({installed, L"--version"}, installDir(), currentEnvironment(), L"", 30);
+            if (!probe.timedOut && probe.code == 0 && !parseVersion(probe.out, version)) version = 0;
+        } catch (const LauncherError &e) {
+            LOG("update: could not ask %s its version: %s", utf8(installed).c_str(), e.message.c_str());
+        }
+        probed = id;
+        probedVersion = version;
+    }
+    return probedVersion > kLauncherVersion ? probedVersion : 0;
+}
+
 static bool handOverToUpdate(bool show = false) {
+    unsigned long long version = stagedLauncherVersion();
     std::lock_guard<std::mutex> lock(gUpdateLock);
-    if (gStagedVersion <= kLauncherVersion) return false;
+    if (gStagedVersion > version) version = gStagedVersion;
+    if (version <= kLauncherVersion) return false;
     wstring exe = installedLauncher();
     vector<wstring> argv = {exe, L"--start", L"--after", std::to_wstring(GetCurrentProcessId())};
     if (show) argv.push_back(L"--show");
@@ -2875,7 +3430,7 @@ static bool handOverToUpdate(bool show = false) {
         LOG("update: could not start %s (error %lu); relaunching Stella here", utf8(exe).c_str(), GetLastError());
         return false;
     }
-    LOG("update: handing over to %llu (pid %lu)", gStagedVersion, pi.dwProcessId);
+    LOG("update: handing over to %llu (pid %lu)", version, pi.dwProcessId);
     AllowSetForegroundWindow(pi.dwProcessId);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
@@ -2883,8 +3438,16 @@ static bool handOverToUpdate(bool show = false) {
 }
 
 static bool hasStagedUpdate() {
-    std::lock_guard<std::mutex> lock(gUpdateLock);
-    return gStagedVersion > kLauncherVersion;
+    {
+        std::lock_guard<std::mutex> lock(gUpdateLock);
+        if (gStagedVersion > kLauncherVersion) return true;
+    }
+    return stagedLauncherVersion() > 0;
+}
+
+static bool firstCheckPending() {
+    std::lock_guard<std::mutex> lock(gCheckLock);
+    return gFirstCheck == CheckResult::Pending;
 }
 
 static CheckResult waitForFirstCheck(double timeout) {
@@ -2918,7 +3481,22 @@ static void fallBack(const string &message) {
     Sleep(2500);
 }
 
-static bool updateBeforeStart() {
+// quiet: the start opening Stella makes by itself. A launcher update already
+// downloaded takes over; a check still running is left for the next start
+// rather than shown or waited on.
+static bool updateBeforeStart(bool quiet = false) {
+    if (quiet) {
+        ULONGLONG deadline = GetTickCount64() + 1500;
+        while (!hasStagedUpdate() && GetTickCount64() < deadline && firstCheckPending()) Sleep(100);
+        if (hasStagedUpdate()) {
+            progress("Starting the updated Stella…", 0.95, 1);
+            if (handOverToUpdate(true)) return true;
+            LOG("launcher: handing over failed; starting the current version");
+        } else if (firstCheckPending()) {
+            LOG("launcher: the update check is still running; starting the current version");
+        }
+        return false;
+    }
     CheckResult result = waitForFirstCheck(0.5);
     if (result == CheckResult::Pending) {
         progress("Checking for updates…", 0, 0.05);
@@ -2933,6 +3511,50 @@ static bool updateBeforeStart() {
     } else if (result == CheckResult::Pending) {
         fallBack("Update is slow. Starting the current version…");
     }
+    return false;
+}
+
+// launcher.json "minimumLauncher": the oldest launcher this version of Stella runs
+// right with (0 when it doesn't say).
+static unsigned long long launcherMinimum() {
+    string text;
+    if (!readFile(P.app() + L"\\packages\\desktop\\launcher.json", text)) return 0;
+    mj_value *json = mj_parse(text.data(), text.size());
+    double minimum = 0;
+    if (!json || !mj_get_number(json, "minimumLauncher", &minimum)) minimum = 0;
+    mj_free(json);
+    return minimum > 0 && minimum < 1e15 ? (unsigned long long)minimum : 0;
+}
+
+// Before each start of Stella other than Start in the window (updateBeforeStart): an
+// update's relaunch, a crash restart, or the --start a launcher handing over to this one
+// asked for. A launcher staged since this one started takes over, so a launcher that runs
+// for weeks still moves on; a check still running right after a handover gets 1.5 s to
+// finish; a version of Stella that needs a newer launcher than this one gets it first
+// when one is published. True when the staged launcher took over.
+static bool updateBeforeRestart(bool handedOver) {
+    if (handedOver && gUpdatesOn) {
+        ULONGLONG deadline = GetTickCount64() + 1500;
+        while (GetTickCount64() < deadline && firstCheckPending()) Sleep(100);
+    }
+    unsigned long long minimum = launcherMinimum();
+    auto staged = []() {
+        unsigned long long version = stagedLauncherVersion();
+        std::lock_guard<std::mutex> lock(gUpdateLock);
+        return gStagedVersion > version ? gStagedVersion : version;
+    };
+    if (minimum > kLauncherVersion && staged() < minimum) {
+        if (gUpdatesOn) {
+            LOG("update: this version of Stella needs launcher %llu or newer (this is %llu); checking now", minimum,
+                kLauncherVersion);
+            checkForUpdateNow(120);
+        }
+        if (staged() < minimum)
+            LOG("update: no launcher %llu or newer is available; starting Stella with %llu", minimum, kLauncherVersion);
+    }
+    if (!hasStagedUpdate()) return false;
+    if (handOverToUpdate()) return true;
+    LOG("launcher: handing over failed; starting the current version");
     return false;
 }
 
@@ -3067,15 +3689,42 @@ static string signHead(const string &expected) {
     return head;
 }
 
-// Electron keeps its own name: it decides app.isPackaged from the executable's
-// name, and launcher runs are source runs.
-// With rune (the Rune engine starts instead) Electron is neither fetched nor
-// needed, and this returns "".
-static wstring prepare(bool rune) {
+// The cache says which bun.lock node_modules was installed for. It goes,
+// durably, before anything changes node_modules or when the lock moves.
+static void forgetDeps() {
+    std::lock_guard<std::recursive_mutex> lock(gStateLock);
+    S.bunLockHash.clear();
+    S.preparedHead.clear();
+    S.save();
+}
+
+static void forgetDepsIfLockMoved() {
+    std::lock_guard<std::recursive_mutex> lock(gStateLock);
+    if (S.bunLockHash.empty()) return;
+    string actual;
+    try {
+        actual = sha256File(P.app() + L"\\bun.lock");
+    } catch (const LauncherError &) {
+    }
+    if (actual == S.bunLockHash) return;
+    LOG("prepare: bun.lock moved, so the installed dependencies no longer count");
+    forgetDeps();
+}
+
+// The packages for bun.lock (install-deps.mjs), unless the state says they are
+// in. baseEnv is the environment to start from, when another thread took it.
+static void preparePackages(bool rune, bool quiet, const Env *baseEnv = nullptr) {
     wstring app = P.app();
     string lockHash = sha256File(app + L"\\bun.lock");
-    if (S.bunLockHash != lockHash || !exists(app + L"\\node_modules\\electron\\package.json")) {
-        progress("Installing Stella…", 0.40, 0.82);
+    string knownLock;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        knownLock = S.bunLockHash;
+    }
+    // Rune installs leave Electron out (install-deps.mjs), so only Electron's
+    // own runs reinstall for a missing Electron package: switching back to it.
+    if (knownLock != lockHash || (!rune && !exists(app + L"\\node_modules\\electron\\package.json"))) {
+        if (!quiet) progress("Setting things up…", 0.40, 0.82);
         // install-deps.mjs (newer app sources) starts bun's cache from a
         // per-platform seed and fetches Electron and the prepare-install
         // helpers alongside; older sources get a plain bun install.
@@ -3084,31 +3733,59 @@ static wstring prepare(bool rune) {
         LOG("prepare: %s (lock %s)", seeded ? "install-deps.mjs" : "bun install --frozen-lockfile",
             short12(lockHash).c_str());
         ULONGLONG started = GetTickCount64();
-        Env env = baseEnvironment();
+        Env env = baseEnv ? *baseEnv : baseEnvironment();
         env[L"STELLA_SKIP_BROWSER_HYDRATE"] = L"1";
         env[L"STELLA_SKIP_OFFICE_HYDRATE"] = L"1";
         // baseEnvironment() strips the engine choice; install-deps.mjs skips
         // Electron and its bundle for Rune.
         if (rune) env[L"STELLA_LAUNCHER_ENGINE"] = L"rune";
+        // Stella is already up: what install-deps holds back for its start
+        // (Claude Code and Antigravity) can go now.
+        if (quiet) env[L"STELLA_APP_HYDRATION"] = P.hydrationFile();
+        // Hydration installs beside its git checkout: until .git is in place, the
+        // scripts' git (prepare-install's HEAD) must not find a repository above it.
+        if (!exists(app + L"\\.git")) {
+            size_t slash = app.find_last_of(L"\\/");
+            if (slash != wstring::npos && slash > 0) env[L"GIT_CEILING_DIRECTORIES"] = app.substr(0, slash);
+        }
         vector<wstring> argv = seeded ? vector<wstring>{gBunBin, installDeps}
                                       : vector<wstring>{gBunBin, L"install", L"--frozen-lockfile"};
-        CmdResult r = runCmd(argv, app, env, P.installLog(), 30 * 60);
+        forgetDeps();
+        CmdResult r = runCmd(argv, app, env, P.installLog(), 30 * 60, L"", seeded);
         if (r.timedOut) fail("bun install timed out after 30 minutes:\n" + lastLines(r.err, 20));
         if (r.code != 0) fail(format("bun install failed (exit %lu):\n", r.code) + lastLines(r.err, 20));
         LOG("prepare: bun install finished in %ds", (int)((GetTickCount64() - started) / 1000));
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
         S.bunLockHash = lockHash;
         S.save();
+    }
+}
+
+// Electron keeps its own name: it decides app.isPackaged from the executable's
+// name, and launcher runs are source runs.
+// With rune (the Rune engine starts instead) Electron is neither fetched nor
+// needed, and this returns "".
+// quiet is hydration's run (a thread, Stella already open from its app bundle
+// under Rune): no progress, and nothing to return but "".
+static wstring prepare(bool rune, bool quiet = false) {
+    wstring app = P.app();
+    preparePackages(rune, quiet);
+    string knownHead;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        knownHead = S.preparedHead;
     }
 
     string head = gGit->run({"rev-parse", "HEAD"}, app);
     wstring script = app + L"\\packages\\desktop\\scripts\\prepare-install.mjs";
-    if (S.preparedHead != head && exists(script)) {
-        progress("Finishing setup…", 0.82, 0.94);
+    if (knownHead != head && exists(script)) {
+        if (!quiet) progress("Finishing up…", 0.82, 0.94);
         LOG("prepare: prepare-install.mjs for %s", short12(head).c_str());
         double timeout = envSeconds(L"STELLA_LAUNCHER_PREPARE_TIMEOUT_SECONDS", 10 * 60);
         try {
             CmdResult r = runCmd({gBunBin, script}, app, baseEnvironment(), P.installLog(), timeout);
             if (!r.timedOut && r.code == 0) {
+                std::lock_guard<std::recursive_mutex> lock(gStateLock);
                 S.preparedHead = head;
                 S.save();
             } else if (r.timedOut) {
@@ -3121,7 +3798,7 @@ static wstring prepare(bool rune) {
         }
     }
 
-    if (rune) return L"";
+    if (rune || quiet) return L"";
     wstring electron = app + L"\\node_modules\\electron\\dist\\electron.exe";
     wstring ensure = app + L"\\packages\\desktop\\scripts\\ensure-electron-binary.mjs";
     if (!exists(electron) && exists(ensure)) {
@@ -3469,6 +4146,7 @@ static void handlePrepared(const mj_value *message) {
     const char *lockHash = mj_get_string(message, "lockHash");
     const char *head = mj_get_string(message, "head");
     bool noted = false;
+    std::lock_guard<std::recursive_mutex> lock(gStateLock);
     try {
         if (lockHash) {
             string actual = sha256File(P.app() + L"\\bun.lock");
@@ -3505,6 +4183,7 @@ static void handleSign(const mj_value *message, ElectronProcess &process) {
     const char *commit = mj_get_string(message, "commit");
     try {
         string head = signHead(commit ? commit : "");
+        forgetDepsIfLockMoved();
         char *q = mj_quote(head.c_str());
         process.send(format("{\"op\":\"sign-result\",\"id\":%s,\"ok\":true,\"commit\":%s}", idText.c_str(), q));
         free(q);
@@ -3535,12 +4214,22 @@ static void requestShutdown() {
     if (gSupervised) gSupervised->post({Event::Timer, "shutdown"});
 }
 
+static bool requestFocus() {
+    std::lock_guard<std::mutex> lock(gSupervisedLock);
+    if (!gSupervised) return false;
+    gSupervised->post({Event::Timer, "focus"});
+    return true;
+}
+
 static void refreshInstallInfo();
+static void hydrateStart();
+static bool hydrationRunning();
 
 static Outcome supervise(const wstring &electron) {
     const char *child = isEngine(electron) ? "stella-engine" : "Electron";
     string spawnedHead;
-    try { spawnedHead = gGit->run({"rev-parse", "HEAD"}, P.app()); } catch (const LauncherError &) {}
+    if (!gBundleStage)
+        try { spawnedHead = gGit->run({"rev-parse", "HEAD"}, P.app()); } catch (const LauncherError &) {}
     std::unique_ptr<ElectronProcess> process;
     try {
         process.reset(new ElectronProcess(electron, P.app(), P.electronLog()));
@@ -3553,7 +4242,7 @@ static Outcome supervise(const wstring &electron) {
     bool ready = false;
     ULONGLONG readyAt = 0;
     string pendingReason;
-    bool pending = false, quitRequested = false, announced = false, teardownForced = false;
+    bool pending = false, quitRequested = false, announced = false, teardownForced = false, focusPending = false;
     DWORD announcedCode = 0;
     for (;;) {
         Event event = process->events.next();
@@ -3567,10 +4256,13 @@ static Outcome supervise(const wstring &electron) {
                     ready = true;
                     readyAt = GetTickCount64();
                     LOG("supervisor: ready");
+                    if (gBundleStage) hydrateStart();
                     process->events.after(O.stableSeconds, "stable");
                     gUi->running();
                     if (O.selfTest) process->events.after(O.hold, "self-test-quit");
                 }
+            } else if (op && !strcmp(op, "focused")) {
+                focusPending = false;
             } else if (op && !strcmp(op, "sign")) {
                 handleSign(message, *process);
             } else if (op && !strcmp(op, "prepared")) {
@@ -3609,11 +4301,23 @@ static Outcome supervise(const wstring &electron) {
                 } catch (const LauncherError &e) {
                     LOG("supervisor: could not mark known-good: %s", e.message.c_str());
                 }
+            } else if (name == "self-test-quit" && !quitRequested && hydrationRunning()) {
+                // A self-test proves the whole install, hydration included.
+                process->events.after(0.5, "self-test-quit");
             } else if ((name == "self-test-quit" || name == "shutdown") && !quitRequested) {
                 LOG("supervisor: %s asks %s to quit", name == "shutdown" ? "Shut down" : "self-test", child);
                 quitRequested = true;
                 process->send("{\"op\":\"quit\"}");
                 process->events.after(30, "quit-timeout");
+            } else if (name == "focus") {
+                focusPending = true;
+                process->send("{\"op\":\"focus\"}");
+                process->events.after(1.5, "focus-timeout");
+            } else if (name == "focus-timeout" && focusPending) {
+                // A Stella from before "focus" doesn't answer: the window shows instead.
+                focusPending = false;
+                LOG("supervisor: %s didn't come forward; showing the launcher window", child);
+                gUi->reveal();
             } else if (name == "quit-timeout" && !announced) {
                 LOG("supervisor: %s did not quit in time; terminating", child);
                 process->terminate();
@@ -3638,6 +4342,10 @@ static Outcome supervise(const wstring &electron) {
             if (code == 0) {
                 if (!ready && O.selfTest)
                     return {OutcomeKind::Failed, 0, detail, "Stella quit before it finished starting.", output};
+                // Quitting before it was ready when nobody asked: a version that can't start
+                // can look like this (run() checks for a newer published version first).
+                if (!ready && !quitRequested)
+                    return {OutcomeKind::Quit, 0, detail, "Stella quit before it finished starting.", output};
                 return {OutcomeKind::Quit, 0, detail, string(), output};
             }
             if (!ready)
@@ -3674,6 +4382,10 @@ static void reinstall() {
     resetInstallState();
 }
 
+static bool isAncestor(const string &ancestor, const string &of) {
+    return gGit->raw({"merge-base", "--is-ancestor", ancestor, of}, P.app()).code == 0;
+}
+
 static void returnToKnownGood() {
     if (!hasKnownGood()) {
         reinstall();
@@ -3688,12 +4400,209 @@ static void returnToKnownGood() {
     string knownTree = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, app);
     string headTree = gGit->run({"rev-parse", "HEAD^{tree}"}, app);
     if (knownTree != headTree) {
-        string commit = gGit->run({"commit-tree", knownTree, "-p", head, "-m", "Return to the last working version"}, app,
-                                  kIdentityEnv);
-        gGit->run({"merge", "--ff-only", commit}, app);
-        LOG("recovery: returned to known-good tree %s as %s", short12(knownTree).c_str(), short12(commit).c_str());
+        string known = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{commit}"}, app);
+        if (isAncestor(known, head)) {
+            // Back to that commit itself, not a new one with its tree: later updates then
+            // arrive as they would have, with nothing of the version that broke reverted inside
+            // them. kReturnedFromRef keeps what was left, so a failed start doesn't take it again.
+            gGit->run({"update-ref", kReturnedFromRef, head}, app);
+            gGit->run({"reset", "--hard", "--quiet", known}, app);
+            LOG("recovery: went back from %s to the last working version %s", short12(head).c_str(),
+                short12(known).c_str());
+        } else {
+            string commit = gGit->run({"commit-tree", knownTree, "-p", head, "-m", kReturnSubject}, app, kIdentityEnv);
+            gGit->run({"merge", "--ff-only", commit}, app);
+            LOG("recovery: returned to known-good tree %s as %s", short12(knownTree).c_str(), short12(commit).c_str());
+        }
     }
+    forgetDeps();
     signHead("");
+}
+
+// The version of Stella published now, fetched into the upstream branch's remote ref.
+static string fetchPublished() {
+    wstring app = P.app();
+    string upstream = string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch;
+    if (!O.source.empty()) {
+        gGit->run({"fetch", "--quiet", "--no-tags", O.source,
+                   "+" + (O.sourceRef.empty() ? string("HEAD") : O.sourceRef) + ":" + upstream},
+                  app);
+    } else {
+        string remote, token;
+        bootstrapAccess(remote, token);
+        vector<std::pair<wstring, wstring>> env = {{L"GIT_CONFIG_COUNT", L"2"},
+                                                  {L"GIT_CONFIG_KEY_0", L"http.extraHeader"},
+                                                  {L"GIT_CONFIG_VALUE_0", wide("Authorization: Bearer " + token)},
+                                                  {L"GIT_CONFIG_KEY_1", L"protocol.version"},
+                                                  {L"GIT_CONFIG_VALUE_1", L"1"}};
+        gGit->run({"fetch", "--quiet", "--no-tags", remote, string("+refs/heads/") + kUpstreamBranch + ":" + upstream},
+                  app, env);
+    }
+    return gGit->run({"rev-parse", "--verify", upstream + "^{commit}"}, app);
+}
+
+// The commit a ref names, or "" when there is none.
+static string refCommit(const string &ref) {
+    CmdResult r = gGit->raw({"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, P.app());
+    return r.code == 0 ? trim(r.out) : string();
+}
+
+// A merge of two commits as a tree when it is clean, else "". With a base, the changes
+// from base to theirs go onto ours.
+static string cleanMergeTree(const string &base, const string &ours, const string &theirs) {
+    vector<string> args = {"merge-tree", "--write-tree"};
+    if (!base.empty()) {
+        args.push_back("--merge-base");
+        args.push_back(base);
+    }
+    args.push_back(ours);
+    args.push_back(theirs);
+    CmdResult r = gGit->raw(args, P.app());
+    if (r.code != 0) return string();
+    vector<string> lines = splitLines(r.out);
+    return lines.empty() ? string() : trim(lines[0]);
+}
+
+// HEAD moved onto `onto`: a fast-forward when HEAD has nothing of its own, else a clean
+// merge commit. "" when they don't merge cleanly.
+static string ontoPublished(const string &head, const string &onto) {
+    if (isAncestor(head, onto)) return onto;
+    string tree = cleanMergeTree("", head, onto);
+    if (tree.empty()) return string();
+    return gGit->run({"commit-tree", tree, "-p", head, "-p", onto, "-m", "Merge the published Stella update " + short12(onto)},
+                     P.app(), kIdentityEnv);
+}
+
+// Stella didn't start. When a newer version of Stella has been published, move to it and
+// start that before asking anything: a version that can't start can't update itself. Not
+// the version Stella last went back from, and only once per published version (after the
+// move it is part of HEAD).
+static bool pullForwardAfterFailure() {
+    if (!gGit || !exists(P.app() + L"\\.git")) return false;
+    try {
+        if (!changedFiles().empty()) {
+            LOG("start-failure: the checkout has uncommitted changes; not moving it");
+            return false;
+        }
+        wstring app = P.app();
+        string head = gGit->run({"rev-parse", "HEAD"}, app);
+        string tip = fetchPublished();
+        if (isAncestor(tip, head)) {
+            LOG("start-failure: nothing newer is published (published %s, here %s)", short12(tip).c_str(),
+                short12(head).c_str());
+            return false;
+        }
+        string fled = refCommit(kReturnedFromRef);
+        if (!fled.empty() && isAncestor(tip, fled)) {
+            LOG("start-failure: the published %s is the version Stella went back from; not taking it again",
+                short12(tip).c_str());
+            return false;
+        }
+        string to = ontoPublished(head, tip);
+        if (to.empty()) {
+            LOG("start-failure: %s and the published %s don't merge cleanly; leaving it", short12(head).c_str(),
+                short12(tip).c_str());
+            return false;
+        }
+        progress("Updating Stella…", 0.30, 0.40);
+        gGit->run({"merge", "--ff-only", "--quiet", to}, app);
+        signHead(to);
+        LOG("start-failure: moved %s to %s (published %s); starting that", short12(head).c_str(), short12(to).c_str(),
+            short12(tip).c_str());
+        return true;
+    } catch (const LauncherError &e) {
+        LOG("start-failure: couldn't move to a newer version: %s", e.message.c_str());
+        return false;
+    }
+}
+
+// parent with each first-parent commit after ret (up to HEAD) applied again in order, then the
+// published tip merged: a commit, or "" when any step doesn't apply cleanly. The commits it makes
+// along the way are only for their trees and merge bases.
+static string replayAfterReturn(const string &ret, const string &parent, const string &tip) {
+    wstring app = P.app();
+    string cur = parent;
+    for (const string &line : splitLines(gGit->run({"rev-list", "--first-parent", "--reverse", "--parents", ret + "..HEAD"}, app))) {
+        std::istringstream fields(line);
+        vector<string> ids;
+        for (string id; fields >> id;) ids.push_back(id);
+        if (ids.size() < 2) continue;
+        if (ids.size() == 2) {
+            // A change of its own: what it changed goes onto cur.
+            string tree = cleanMergeTree(ids[1], cur, ids[0]);
+            if (tree.empty()) return string();
+            cur = gGit->run({"commit-tree", tree, "-p", cur, "-m", "replay"}, app, kIdentityEnv);
+            continue;
+        }
+        // A merge: what it merged is merged again.
+        for (size_t i = 2; i < ids.size(); i++) {
+            string tree = cleanMergeTree("", cur, ids[i]);
+            if (tree.empty()) return string();
+            cur = gGit->run({"commit-tree", tree, "-p", cur, "-p", ids[i], "-m", "replay"}, app, kIdentityEnv);
+        }
+    }
+    if (!isAncestor(tip, cur)) {
+        string tree = cleanMergeTree("", cur, tip);
+        if (tree.empty()) return string();
+        cur = gGit->run({"commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay"}, app, kIdentityEnv);
+    }
+    return cur;
+}
+
+// Undo in launchers before this one added a commit with the last working version's tree
+// ("Return to the last working version"), and every update merged since kept that version's
+// files. Once a newer version is published, bring back what that commit took out and take
+// the published version, so the install runs the published version again. Once per such
+// commit (kHealedReturnRef), whatever the outcome.
+static void healReturnedVersion() {
+    wstring app = P.app();
+    string ret, parent;
+    for (const string &line : splitLines(gGit->run({"log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD"}, app))) {
+        size_t tab = line.find('\t');
+        if (tab == string::npos) continue;
+        size_t tab2 = line.find('\t', tab + 1);
+        if (tab2 == string::npos) continue;
+        if (line.substr(tab + 1, tab2 - tab - 1) != "stella@localhost" || trim(line.substr(tab2 + 1)) != kReturnSubject)
+            continue;
+        string ids = line.substr(0, tab);
+        size_t space = ids.find(' ');
+        if (space == string::npos || space + 1 >= ids.size() || ids.find(' ', space + 1) != string::npos) continue;
+        ret = ids.substr(0, space);
+        parent = ids.substr(space + 1);
+        break;
+    }
+    if (ret.empty() || refCommit(kHealedReturnRef) == ret || !changedFiles().empty()) return;
+    string head = gGit->run({"rev-parse", "HEAD"}, app);
+    string tip = fetchPublished();
+    if (isAncestor(tip, parent)) {
+        LOG("heal: %s went back from %s; nothing newer is published yet", short12(ret).c_str(), short12(parent).c_str());
+        return;
+    }
+    gGit->run({"update-ref", kHealedReturnRef, ret}, app);
+    // What came after the return (updates merged, changes made) goes again onto the version it
+    // went back from, then the published version: the result is what the install would run had it
+    // never gone back. Merges since then kept the old files, so re-applying what the return took
+    // out onto HEAD would also undo fixes those merges brought.
+    string replayed = replayAfterReturn(ret, parent, tip);
+    if (replayed.empty()) {
+        LOG("heal: what came after %s doesn't apply cleanly onto %s and the published %s; leaving it",
+            short12(ret).c_str(), short12(parent).c_str(), short12(tip).c_str());
+        return;
+    }
+    string tree = gGit->run({"rev-parse", replayed + "^{tree}"}, app);
+    vector<string> commit = {"commit-tree", tree, "-p", head};
+    if (!isAncestor(tip, head)) {
+        commit.push_back("-p");
+        commit.push_back(tip);
+    }
+    commit.push_back("-m");
+    commit.push_back("Bring back the version the return to the last working version took out");
+    string to = gGit->run(commit, app, kIdentityEnv);
+    progress("Updating Stella…", 0.30, 0.40);
+    gGit->run({"merge", "--ff-only", "--quiet", to}, app);
+    signHead(to);
+    LOG("heal: brought back what %s took out and took the published %s: %s -> %s", short12(ret).c_str(),
+        short12(tip).c_str(), short12(head).c_str(), short12(to).c_str());
 }
 
 static const char *kBrokenUpdateCheck = "packages/desktop/electron/services/app-source/update-gate.ts";
@@ -3779,14 +4688,21 @@ static void refreshInstallInfo() {
     gUi->installInfo(version, hasKnownGood());
 }
 
-static Choice recover(const string &reason, const vector<string> &output) {
+static bool gRepairUsed = false, gRepaired = false;
+
+static Choice recover(const string &reason, const vector<string> &output, const string &title = string()) {
     gRecoveryCount++;
     Recovery recovery;
     recovery.reason = reason;
     recovery.output = output;
+    recovery.title = title;
+    if (!gRepairUsed && gGit && exists(P.app() + L"\\.git")) {
+        CmdResult head = gGit->raw({"rev-parse", "--verify", "--quiet", "HEAD"}, P.app());
+        recovery.canRepair = head.code == 0;
+    }
     bool forcedExit = false;
     if (O.selfTest) {
-        if (O.recoveryChoice != Choice::None && gRecoveryCount == 1) {
+        if (O.recoveryChoice != Choice::None && gRecoveryCount == 1 && (O.recoveryChoice != Choice::Repair || recovery.canRepair)) {
             recovery.automation = O.recoveryChoice;
             recovery.automationDelay = 2;
         } else {
@@ -3805,20 +4721,449 @@ static Choice recover(const string &reason, const vector<string> &output) {
 
 static void ensureTools() {
     for (auto &dir : {P.root, P.logs(), P.runtimes()}) mkdirs(dir);
-    if (!gGit) ensureGit();
+    ensureGit();
     if (!gSigner) gSigner.reset(new TreeSigner());
 }
 
 struct OutsideChangesFound {};
 static OutsideChanges gOutside;
 
-static wstring prepareForLaunch() {
-    if (!exists(P.app() + L"\\.git")) {
-        mkdirs(P.runtimes());
-        startBunPrefetch();
+// ---- First install from an app bundle (Rune) ----
+//
+// Stage 1 (before the window): download the app bundle (scripts/
+// build-app-bundle.mjs: the published tree plus the Rune host and UI boot
+// bundles, the runtime bytecode and React, without node_modules or .git)
+// while Bun and the engine download, unpack it and start Stella. Stage 2
+// (hydrateMain, once Stella is ready): fetch PortableGit, check the same
+// commit out in place, sign it, install the packages and prepare the install,
+// then mark hydration.json done; what in Stella needs git or the packages
+// waits on that file meanwhile. Without a bundle (none offered, Electron
+// forced, any step failing) a first install fetches git, clones and installs
+// before the window, as before.
+
+static bool isURL(const string &s) { return s.rfind("https://", 0) == 0 || s.rfind("http://", 0) == 0; }
+
+// A manifest entry's file is relative to the manifest unless it is a URL or an absolute path.
+static string bundleResolve(const string &manifest, const string &ref) {
+    if (isURL(ref) || ref[0] == '/' || ref[0] == '\\' || (ref.size() > 1 && ref[1] == ':')) return ref;
+    size_t slash = manifest.find_last_of(isURL(manifest) ? "/" : "/\\");
+    if (slash == string::npos) return ref;
+    return manifest.substr(0, slash) + (isURL(manifest) ? "/" : "\\") + ref;
+}
+
+// Windows' own bsdtar reads .tar.gz.
+static void extractTarGz(const wstring &archive, const wstring &dir) {
+    wstring tar = envVar(L"SystemRoot") + L"\\System32\\tar.exe";
+    mkdirs(dir);
+    CmdResult r = runCmd({tar, L"-xzf", archive, L"-C", dir}, L"", baseEnvironment(), L"", 600);
+    if (r.code != 0) fail(format("Could not unpack %s: %s", utf8(archive).c_str(), trim(r.err).c_str()));
+}
+
+// Defender and the indexer briefly hold files just written; a rename right
+// after waits them out.
+static bool moveWithRetry(const wstring &from, const wstring &to) {
+    for (int attempt = 0; attempt < 40; attempt++) {
+        if (MoveFileExW(from.c_str(), to.c_str(), 0)) return true;
+        DWORD error = GetLastError();
+        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) return false;
+        Sleep(250);
     }
-    ensureTools();
+    return false;
+}
+
+// The engine named in the app bundle's manifest (the bundle's own launcher.json pin), fetched
+// beside the bundle rather than after it; ensureEngine joins it.
+static void startBundleEnginePrefetch(const mj_value *engine) {
+    const char *version = mj_get_string(engine, "version"), *url = mj_get_string(engine, "url");
+    const char *sha = mj_get_string(engine, "sha256"), *member = mj_get_string(engine, "member");
+    if (!O.engineBin.empty() || gEnginePrefetch.valid() || !version || !url || !sha) return;
+    string v = version, u = url, s = sha, m = member ? member : "";
+    auto done = std::make_shared<std::promise<void>>();
+    gEnginePrefetch = done->get_future().share();
+    std::thread([v, u, s, m, done]() {
+        try {
+            installEngineAsset(v, u, s, m, false);
+        } catch (const LauncherError &e) {
+            LOG("install: early stella-engine download failed (%s); trying again", e.message.c_str());
+        } catch (...) {
+            LOG("install: early stella-engine download failed; trying again");
+        }
+        done->set_value();
+    }).detach();
+}
+
+// Stage 1's download: leaves P.app() holding the bundle and S.bundleCommit set.
+static void bundleInstall(const string &manifest) {
+    string text;
+    if (isURL(manifest)) {
+        HttpResponse r = http(wide(manifest), L"GET", string(), L"");
+        if (r.status != 200) fail(format("could not fetch the app bundle manifest %s (HTTP %lu)", manifest.c_str(), r.status));
+        text = r.body;
+    } else if (!readFile(wide(manifest), text)) {
+        fail("could not read the app bundle manifest " + manifest);
+    }
+    mj_value *json = mj_parse(text.data(), text.size());
+    if (!json) fail("could not read the app bundle manifest " + manifest);
+    string key = enginePlatformKey();
+    const mj_value *platform = mj_get(mj_get(json, "platforms"), key.c_str());
+    const char *commitV = mj_get_string(json, "commit");
+    const char *fileV = mj_get_string(platform, "url");
+    if (!fileV) fileV = mj_get_string(platform, "file");
+    const char *shaV = mj_get_string(platform, "sha256");
+    if (!commitV || !fileV || !shaV) {
+        mj_free(json);
+        fail("the app bundle manifest has no " + key + " bundle");
+    }
+    string commit = commitV, url = bundleResolve(manifest, fileV), sha = shaV, historyUrl, historySha;
+    {
+        const mj_value *history = mj_get(json, "history");
+        const char *historyFile = mj_get_string(history, "url");
+        if (!historyFile) historyFile = mj_get_string(history, "file");
+        const char *historyShaV = mj_get_string(history, "sha256");
+        if (historyFile && historyShaV) {
+            historyUrl = bundleResolve(manifest, historyFile);
+            historySha = historyShaV;
+        }
+    }
+    startBundleEnginePrefetch(mj_get(platform, "engine"));
+    mj_free(json);
+
+    ULONGLONG started = GetTickCount64();
+    progress("Downloading Stella…", 0.05, 0.60);
+    LOG("install: app bundle %s from %s", short12(commit).c_str(), url.c_str());
+    wstring archive = P.runtimes() + L"\\app-bundle.tar.gz";
+    wstring staging = P.appStaging();
+    try {
+        if (isURL(url)) {
+            download(url, archive, sha);
+        } else {
+            if (!CopyFileW(wide(url).c_str(), archive.c_str(), FALSE)) fail("could not copy the app bundle " + url);
+            if (_stricmp(sha256File(archive).c_str(), sha.c_str()) != 0) fail("Checksum mismatch for " + url + ".");
+        }
+        ULONGLONG unpacking = GetTickCount64();
+        removeTree(staging);
+        mkdirs(P.installRoot());
+        extractTarGz(archive, staging);
+        LOG("install: unpacked the app bundle in %.1fs", (GetTickCount64() - unpacking) / 1000.0);
+        if (!moveWithRetry(staging, P.app()))
+            fail(format("could not move the app into place (error %lu)", GetLastError()));
+    } catch (...) {
+        removeTree(staging);
+        DeleteFileW(archive.c_str());
+        throw;
+    }
+    DeleteFileW(archive.c_str());
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        S = State();
+        S.installedAt = isoNow();
+        S.bundleCommit = commit;
+        S.bundleHistory = historyUrl;
+        S.bundleHistorySha256 = historySha;
+        S.save();
+    }
+    LOG("install: app bundle in place in %.1fs", (GetTickCount64() - started) / 1000.0);
+}
+
+static std::atomic<bool> gHydrating{false}, gHydrateFinished{false};
+static std::mutex gHydrationLock;
+static string gHydrateStep = "pending";
+
+static void hydrationWrite(const string &status, const string *error = nullptr) {
+    std::lock_guard<std::mutex> lock(gHydrationLock);
+    char *qStatus = mj_quote(status.c_str()), *qStep = mj_quote(gHydrateStep.c_str());
+    string body = format("{\"status\":%s,\"pid\":%lu,\"step\":%s", qStatus, GetCurrentProcessId(), qStep);
+    if (error) {
+        char *qError = mj_quote(error->c_str());
+        body += string(",\"error\":") + qError;
+        free(qError);
+    }
+    body += "}\n";
+    free(qStatus);
+    free(qStep);
+    writeFileAtomic(P.hydrationFile(), body);
+}
+
+static void hydrationStep(const char *step) {
+    {
+        std::lock_guard<std::mutex> lock(gHydrationLock);
+        gHydrateStep = step;
+    }
+    hydrationWrite("running");
+    LOG("hydrate: %s", step);
+}
+
+// The bundle's history from the CDN, one pack indexed into gitDir: what the
+// upstream fetch gets, without waiting on it (Artifacts serves a fresh fetch at
+// ~1.5 MB/s, ~50 s for Stella's history; the pack is a third of the size from
+// the CDN). True once gitDir holds the commit.
+static bool hydrateHistory(const wstring &gitDir, const string &commit) {
+    string url, sha;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        url = S.bundleHistory;
+        sha = S.bundleHistorySha256;
+    }
+    if (url.empty() || sha.empty()) return false;
+    ULONGLONG started = GetTickCount64();
+    wstring packDir = gitDir + L"\\objects\\pack", pack = packDir + L"\\pack-stella-history.pack";
+    string gd = utf8(gitDir);
+    try {
+        mkdirs(packDir);
+        if (isURL(url)) {
+            download(url, pack, sha);
+        } else {
+            if (!CopyFileW(wide(url).c_str(), pack.c_str(), FALSE)) fail("could not copy the history pack " + url);
+            if (_stricmp(sha256File(pack).c_str(), sha.c_str()) != 0) fail("Checksum mismatch for " + url + ".");
+        }
+        gGit->run({"--git-dir", gd, "index-pack", utf8(pack)}, P.app());
+        if (gGit->raw({"--git-dir", gd, "cat-file", "-e", commit + "^{commit}"}, P.app()).code != 0)
+            fail("the history pack has no " + short12(commit));
+        LOG("hydrate: history from the app bundle in %.1fs", (GetTickCount64() - started) / 1000.0);
+        return true;
+    } catch (const LauncherError &e) {
+        LOG("hydrate: no history from the app bundle (%s); fetching it", e.message.c_str());
+        for (const wchar_t *ext : {L"pack", L"idx", L"rev"}) DeleteFileW((packDir + L"\\pack-stella-history." + ext).c_str());
+        return false;
+    }
+}
+
+// The packages install while git checks the commit out: neither needs the other
+// (prepare-install, which reads HEAD, runs once both are done).
+class PackagesBeside {
+public:
+    explicit PackagesBeside(bool rune) {
+        if (gBunBin.empty()) return;
+        // Taken here: ensureGit() sets the gGit it reads.
+        Env env = baseEnvironment();
+        thread_ = std::thread([rune, env]() {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            tChildPriority = BELOW_NORMAL_PRIORITY_CLASS;
+            try {
+                preparePackages(rune, true, &env);
+            } catch (const LauncherError &e) {
+                LOG("hydrate: packages beside git failed (%s); trying again after it", e.message.c_str());
+            } catch (...) {
+                LOG("hydrate: packages beside git failed; trying again after it");
+            }
+        });
+    }
+    ~PackagesBeside() { join(); }
+    void join() {
+        if (thread_.joinable()) thread_.join();
+    }
+
+private:
+    std::thread thread_;
+};
+
+// Stage 2: PortableGit, the git checkout of the bundle's commit, its signature, the packages.
+static void hydrate(bool rune) {
+    wstring app = P.app(), gitDir = app + L"\\.git-hydrate", finalDir = app + L"\\.git";
+    string branch = O.sourceRef.empty() ? kUpstreamBranch : O.sourceRef;
+    string commit;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        commit = S.bundleCommit;
+    }
+    if (commit.empty()) fail("no app bundle to hydrate");
+    bool placed = false;
+    try {
+        hydrationStep("git");
+        PackagesBeside packages(rune);
+        ensureGit(false);
+        string remote;
+        vector<std::pair<wstring, wstring>> auth;
+        if (!O.source.empty()) {
+            remote = O.source;
+        } else {
+            string token;
+            bootstrapAccess(remote, token);
+            auth = {{L"GIT_CONFIG_COUNT", L"2"},
+                    {L"GIT_CONFIG_KEY_0", L"http.extraHeader"},
+                    {L"GIT_CONFIG_VALUE_0", wide("Authorization: Bearer " + token)},
+                    {L"GIT_CONFIG_KEY_1", L"protocol.version"},
+                    {L"GIT_CONFIG_VALUE_1", L"1"}};
+        }
+        string gd = utf8(gitDir), wt = utf8(app);
+        auto hgit = [&](vector<string> args) {
+            vector<string> full = {"--git-dir", gd, "--work-tree", wt};
+            full.insert(full.end(), args.begin(), args.end());
+            return gGit->run(full, app);
+        };
+        removeTree(gitDir);
+        hgit({"init", "-q"});
+        // As cloneSource: an LF working tree whatever PortableGit's system
+        // autocrlf says, or every file reads as changed.
+        hgit({"config", "core.autocrlf", "false"});
+        hgit({"config", "core.longpaths", "true"});
+        // Windows' ctime is when a file was made (here, when the bundle unpacked): with it
+        // trusted, the bundle's index below would read every file as changed.
+        hgit({"config", "core.trustctime", "false"});
+        hgit({"symbolic-ref", "HEAD", string("refs/heads/") + kUpstreamBranch});
+        hgit({"remote", "add", kUpstreamRemoteName, remote});
+        if (hydrateHistory(gitDir, commit)) {
+            // The upstream's branch as of the bundle; Stella fetches what came after.
+            hgit({"update-ref", string("refs/remotes/") + kUpstreamRemoteName + "/" + branch, commit});
+        } else {
+            ULONGLONG started = GetTickCount64();
+            gGit->run({"--git-dir", gd, "fetch", "-q", "--no-tags", kUpstreamRemoteName,
+                       "+refs/heads/" + branch + ":refs/remotes/" + kUpstreamRemoteName + "/" + branch},
+                      app, auth);
+            LOG("hydrate: fetched %s in %.1fs", branch.c_str(), (GetTickCount64() - started) / 1000.0);
+        }
+        if (gGit->raw({"--git-dir", gd, "cat-file", "-e", commit + "^{commit}"}, app).code != 0) {
+            // The branch moved past the bundle's commit without keeping it: ask for it by name.
+            gGit->run({"--git-dir", gd, "fetch", "-q", "--no-tags", kUpstreamRemoteName, commit}, app, auth);
+        }
+        hgit({"update-ref", string("refs/heads/") + kUpstreamBranch, commit});
+        hgit({"config", string("branch.") + kUpstreamBranch + ".remote", kUpstreamRemoteName});
+        hgit({"config", string("branch.") + kUpstreamBranch + ".merge", string("refs/heads/") + kUpstreamBranch});
+        // The bundle's index of the commit, against its files (build-app-bundle.mjs): the
+        // reset then reads no file. Without it git hashes every one, and Defender scans each
+        // as it is first read (~60 s).
+        wstring bundledIndex = app + L"\\packages\\desktop-rune\\.cache\\hydrate-git-index";
+        if (exists(bundledIndex) && MoveFileExW(bundledIndex.c_str(), (gitDir + L"\\index").c_str(), MOVEFILE_REPLACE_EXISTING))
+            LOG("hydrate: git index from the app bundle");
+        // The index from the commit, against the files already there.
+        ULONGLONG resetStarted = GetTickCount64();
+        hgit({"reset", "-q"});
+        string status = hgit({"status", "--porcelain=v1", "--untracked-files=no"});
+        if (!status.empty()) fail("the app bundle differs from " + short12(commit) + ": " + status.substr(0, 300));
+        LOG("hydrate: checked the bundle against %s in %.1fs", short12(commit).c_str(), (GetTickCount64() - resetStarted) / 1000.0);
+        if (!moveWithRetry(gitDir, finalDir)) fail(format("could not move .git into place (error %lu)", GetLastError()));
+        placed = true;
+        // init with --work-tree records it; a clone does not.
+        gGit->raw({"config", "--unset", "core.worktree"}, app);
+
+        hydrationStep("sign");
+        if (!gSigner) gSigner.reset(new TreeSigner());
+        signHead(commit);
+        // A signed checkout: from here on the launcher treats it as installed,
+        // and installs what is missing before the window if this run stops.
+        {
+            std::lock_guard<std::recursive_mutex> lock(gStateLock);
+            S.bundleCommit.clear();
+            S.bundleHistory.clear();
+            S.bundleHistorySha256.clear();
+            S.save();
+        }
+        placed = false;
+
+        hydrationStep("packages");
+        packages.join();
+        prepare(rune, true);
+    } catch (...) {
+        removeTree(gitDir);
+        // An unsigned checkout would read as changed outside Stella.
+        if (placed) removeTree(finalDir);
+        throw;
+    }
+}
+
+static void hydrateMain() {
+    ULONGLONG started = GetTickCount64();
+    // Behind the open window: never ahead of it for the CPU.
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    tChildPriority = BELOW_NORMAL_PRIORITY_CLASS;
+    try {
+        hydrate(true);
+        {
+            std::lock_guard<std::mutex> lock(gHydrationLock);
+            gHydrateStep = "done";
+        }
+        hydrationWrite("done");
+        LOG("hydrate: done in %.1fs", (GetTickCount64() - started) / 1000.0);
+    } catch (const LauncherError &e) {
+        string step;
+        {
+            std::lock_guard<std::mutex> lock(gHydrationLock);
+            step = gHydrateStep;
+        }
+        LOG("hydrate: failed at %s: %s", step.c_str(), e.message.c_str());
+        hydrationWrite("failed", &e.message);
+    } catch (...) {
+        string error = "unexpected error";
+        LOG("hydrate: failed: %s", error.c_str());
+        hydrationWrite("failed", &error);
+    }
+    gHydrateFinished = true;
+}
+
+static bool hydrationRunning() { return gHydrating && !gHydrateFinished; }
+
+static void hydrateStart() {
+    if (gHydrating.exchange(true)) return;
+    std::thread(hydrateMain).detach();
+}
+
+// Electron chosen by hand (engineRequested's flag, environment or <root>\electron-engine):
+// a first install then clones, since the app bundle is for Rune.
+static bool electronForced() {
+    if (!O.engine.empty()) return O.engine != L"rune";
+    if (!O.engineBin.empty()) return false;
+    return exists(P.root + L"\\electron-engine");
+}
+
+static wstring prepareForLaunch() {
+    for (auto &dir : {P.root, P.logs(), P.runtimes()}) mkdirs(dir);
+    if (!exists(P.app() + L"\\.git")) startBunPrefetch();
     followServerFile();
+    if (!exists(P.app() + L"\\.git") && !exists(P.app()) && !electronForced()) {
+        // A first install: from the app bundle when there is one.
+        string manifest = trim(utf8(envVar(L"STELLA_LAUNCHER_BUNDLE_MANIFEST")));
+        if (manifest.empty() && O.source.empty()) {
+            try {
+                string remote, token;
+                bootstrapAccess(remote, token);
+                manifest = gBundleManifest;
+            } catch (const LauncherError &e) {
+                LOG("install: bootstrap failed (%s)", e.message.c_str());
+            }
+        }
+        if (!manifest.empty()) {
+            try {
+                bundleInstall(manifest);
+            } catch (const LauncherError &e) {
+                LOG("install: the app bundle failed (%s); cloning instead", e.message.c_str());
+            }
+        }
+    }
+    string bundleCommit;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        bundleCommit = S.bundleCommit;
+    }
+    if (!exists(P.app() + L"\\.git") && !bundleCommit.empty() && exists(P.app())) {
+        if (!gSigner) gSigner.reset(new TreeSigner());
+        startEnginePrefetch();
+        if (engineRequested()) {
+            // Rune opens from the bundle; hydration (PortableGit included)
+            // follows once it is up. gGit already names where PortableGit
+            // goes, so Stella's environment points there from the start.
+            ensureBun();
+            ensureEngine();
+            useGitAt(gitRoot());
+            gBundleStage = true;
+            if (!gHydrating) {
+                {
+                    std::lock_guard<std::mutex> lock(gHydrationLock);
+                    gHydrateStep = "pending";
+                }
+                hydrationWrite("pending");
+            }
+            LOG("install: starting stella-engine %s from the app bundle %s; hydrating once Stella is up",
+                gEngineVersion.c_str(), short12(bundleCommit).c_str());
+            return gEngineBin;
+        }
+        // Electron needs the packages: hydrate before the window.
+        LOG("install: Electron starts here; hydrating the app bundle first");
+        progress("Setting things up…", 0.40, 0.90);
+        ensureBun();
+        hydrate(false);
+    }
+    gBundleStage = false;
+    ensureTools();
     if (!exists(P.app() + L"\\.git")) {
         cloneSource();
         signHead("");
@@ -3835,6 +5180,11 @@ static wstring prepareForLaunch() {
     } catch (const LauncherError &e) {
         LOG("catch-up: %s", e.message.c_str());
     }
+    try {
+        healReturnedVersion();
+    } catch (const LauncherError &e) {
+        LOG("heal: %s", e.message.c_str());
+    }
     refreshInstallInfo();
     startEnginePrefetch();
     ensureBun();
@@ -3846,22 +5196,119 @@ static wstring prepareForLaunch() {
     return gEngineBin;
 }
 
+// Repair: one bounded pass of the user's own model at the checkout
+// (packages/desktop/scripts/launcher-repair.mjs, taken from the last version
+// that started so a broken checkout can't break its own repair). It commits
+// its fix; the launcher signs it. Returns "" or why it didn't work.
+static string repair(const string &failure, const vector<string> &output) {
+    gRepairUsed = true;
+    auto fail = [](const string &why) {
+        LOG("repair: %s", why.c_str());
+        return why;
+    };
+    wstring work = P.root + L"\\repair", script = work + L"\\launcher-repair.mjs";
+    wstring failureFile = work + L"\\failure.txt", resultFile = work + L"\\result.json";
+    try {
+        ensureTools();
+        if (gBunBin.empty()) ensureBun();
+    } catch (const LauncherError &e) {
+        return fail("Repair couldn't set itself up: " + e.message);
+    }
+    mkdirs(work);
+    string knownGood;
+    if (hasKnownGood()) try { knownGood = gGit->run({"rev-parse", kKnownGoodRef}, P.app()); } catch (const LauncherError &) {}
+    string text, source;
+    for (const string &ref : {knownGood, string("HEAD")}) {
+        if (ref.empty()) continue;
+        CmdResult r = gGit->raw({"show", ref + ":packages/desktop/scripts/launcher-repair.mjs"}, P.app());
+        if (r.code == 0 && !r.out.empty()) {
+            text = r.out;
+            source = ref == "HEAD" ? ref : short12(ref);
+            break;
+        }
+    }
+    if (text.empty()) return fail("This version of Stella can't repair itself.");
+    writeFileAtomic(script, text);
+    string details = failure + "\n\nOutput:\n";
+    for (auto &line : output) details += line + "\n";
+    writeFileAtomic(failureFile, details);
+    DeleteFileW(resultFile.c_str());
+    wstring userData, dataDir;
+    if (P.isolated) {
+        userData = P.isolatedUserData();
+        dataDir = P.isolatedHome();
+    } else {
+        userData = envVar(L"APPDATA") + L"\\Stella";
+        dataDir = envVar(L"STELLA_DATA_DIR");
+        if (dataDir.empty()) dataDir = envVar(L"USERPROFILE") + L"\\.stella";
+    }
+    Env env = baseEnvironment();
+    for (auto &kv : gGit->runtimeEnv()) env[kv.first] = kv.second;
+    if (!O.backendOverride && gHasServer) env[L"STELLA_LAUNCHER_SERVER_ID"] = wide(gServer.serverId);
+    double timeout = envSeconds(L"STELLA_LAUNCHER_REPAIR_SECONDS", 180);
+    vector<wstring> argv = {gBunBin, script, L"--app", P.app(), L"--data-dir", dataDir, L"--user-data", userData,
+                            L"--work", work, L"--failure", failureFile, L"--log", P.electronLog(),
+                            L"--known-good", wide(knownGood), L"--backend", backendURL(),
+                            L"--timeout", std::to_wstring((int)timeout), L"--result", resultFile};
+    LOG("repair: running the repair from %s (%ds)", source.c_str(), (int)timeout);
+    ULONGLONG started = GetTickCount64();
+    CmdResult r;
+    try {
+        r = runCmd(argv, P.app(), env, P.logs() + L"\\repair.log", timeout + 60);
+    } catch (const LauncherError &e) {
+        return fail("Repair couldn't start: " + e.message);
+    }
+    if (r.timedOut) return fail("Repair ran out of time.");
+    string data;
+    mj_value *json = readFile(resultFile, data) ? mj_parse(data.data(), data.size()) : nullptr;
+    if (!json) return fail("Repair stopped without an answer.");
+    const mj_value *ok = mj_get(json, "ok");
+    const char *message = mj_get_string(json, "message"), *route = mj_get_string(json, "route");
+    bool fixed = ok && ok->type == MJ_BOOL && ok->boolean;
+    string said = message ? message : "";
+    LOG("repair: %s finished in %ds: %s", route ? route : "?", (int)((GetTickCount64() - started) / 1000), said.c_str());
+    mj_free(json);
+    if (!fixed) return fail(said.empty() ? "Repair couldn't fix it." : said);
+    try {
+        signHead("");
+    } catch (const LauncherError &e) {
+        return fail("Repair couldn't save its fix: " + e.message);
+    }
+    gRepaired = true;
+    return string();
+}
+
 static int run() {
     LOG("launcher: start version=%llu root=%s server=%s selfTest=%d pid=%lu", kLauncherVersion, utf8(P.root).c_str(),
         gHasServer ? gServer.origin.c_str() : "default", O.selfTest ? 1 : 0, GetCurrentProcessId());
     adoptGit();
     refreshInstallInfo();
     if (O.start && O.show) gUi->starting("Starting Stella…", 0, 0.05, true);
-    Choice next = O.start ? Choice::Retry : gUi->idle();
+    // Opening Stella starts it; the window shows only for real work (an install or
+    // update step), a failure, or --recovery. A self-test still shows (and captures) it.
+    Choice next = O.start || (!O.recovery && !O.selfTest) ? Choice::Retry : gUi->idle();
     if (next == Choice::Quit || next == Choice::None) return 0;
-    bool checkUpdate = !O.start;
+    bool checkUpdate = !O.start, quietCheck = !O.start && !O.recovery && !O.selfTest, handedOver = O.start;
+    LOG("launcher: %s", O.recovery ? "recovery window" : "starting Stella");
     vector<ULONGLONG> crashTimes;
+    string lastReason;
+    vector<string> lastOutput;
     for (;;) {
         bool failed = false;
         string reason;
         vector<string> output;
+        // Not after a recovery choice in the window: what was chosen runs here.
+        bool restart = next == Choice::Retry;
         try {
-            if (next == Choice::Accept) {
+            if (next == Choice::Repair) {
+                string why = repair(lastReason, lastOutput);
+                if (!why.empty()) {
+                    next = recover(why, lastOutput, "Repair didn't work");
+                    if (next == Choice::Quit || next == Choice::None) return 1;
+                    checkUpdate = false;
+                    continue;
+                }
+            } else if (next == Choice::Accept) {
                 gUi->starting("Starting Stella…", 0, 0.05, false);
                 ensureTools();
                 try {
@@ -3884,21 +5331,33 @@ static int run() {
             gUi->starting("Starting Stella…", 0, 0.05, false);
             if (checkUpdate) {
                 checkUpdate = false;
-                if (updateBeforeStart()) {
+                bool quiet = quietCheck;
+                quietCheck = false;
+                if (updateBeforeStart(quiet)) {
                     LOG("launcher: handed over to the update at Start");
                     return 0;
                 }
+            } else if (restart && updateBeforeRestart(handedOver)) {
+                LOG("launcher: handed over to the update before starting Stella again");
+                return 0;
             }
+            handedOver = false;
             wstring electron = prepareForLaunch();
             gUi->starting("Starting Stella…", 0.94, 1, false);
             Outcome outcome = supervise(electron);
             switch (outcome.kind) {
             case OutcomeKind::Quit:
+                if (!outcome.reason.empty()) {
+                    LOG("launcher: %s", outcome.reason.c_str());
+                    if (pullForwardAfterFailure()) {
+                        crashTimes.clear();
+                        continue;
+                    }
+                }
                 LOG("launcher: Stella quit; exiting");
                 return 0;
             case OutcomeKind::Relaunch:
                 LOG("launcher: relaunch requested");
-                if (handOverToUpdate()) return 0;
                 continue;
             case OutcomeKind::Crashed: {
                 ULONGLONG now = GetTickCount64();
@@ -3943,7 +5402,16 @@ static int run() {
         }
         if (!failed) continue;
         LOG("launcher: failure: %s", reason.c_str());
-        next = recover(reason, output);
+        if (pullForwardAfterFailure()) {
+            crashTimes.clear();
+            next = Choice::Retry;
+            checkUpdate = false;
+            continue;
+        }
+        lastReason = reason;
+        lastOutput = output;
+        quietCheck = false;
+        next = recover(reason, output, gRepaired ? "Stella still couldn't start" : "");
         if (next == Choice::Quit || next == Choice::None) return 1;
         checkUpdate = next == Choice::Retry;
     }
@@ -3958,10 +5426,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (AttachConsole(ATTACH_PARENT_PROCESS)) gConsole = GetStdHandle(STD_ERROR_HANDLE);
 
     P = Paths::resolve();
+    rememberOwnImage();
     mkdirs(P.logs());
     gLogFile = CreateFileW(P.launcherLog().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     parseOptions();
+    // Holding Shift while opening Stella opens the launcher's own window instead of starting it.
+    if (!O.selfTest && !O.start && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) O.recovery = true;
     if (O.after) waitForPreviousLauncher(O.after);
     removeOldLauncher();
 
@@ -3973,7 +5444,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         Sleep(250);
     }
     if (lock == INVALID_HANDLE_VALUE) {
-        if (showRunningLauncher()) {
+        if (showRunningLauncher(!O.recovery)) {
             LOG("launcher: another launcher owns %s; showed its window", utf8(P.root).c_str());
             return 0;
         }
@@ -3985,12 +5456,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!P.isolated && !O.selfTest) installSelf();
     startUpdateChecks();
 
-    static WebUi web;
+    static NativeUi window;
     static DialogUi dialogs;
     int code;
-    if (web.create()) {
-        gUi = &web;
-        code = web.run(run);
+    if (window.create()) {
+        gUi = &window;
+        code = window.run(run);
     } else {
         gUi = &dialogs;
         code = run();

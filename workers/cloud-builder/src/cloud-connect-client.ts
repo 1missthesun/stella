@@ -106,11 +106,6 @@ export type CloudConnectorConnection = Readonly<{
   accounts?: readonly IntegrationAccount[];
 }>;
 
-export const accountsListText = (accounts: readonly IntegrationAccount[]): string =>
-  accounts
-    .map((account) => `${account.email ?? account.label}${account.primary ? " (primary)" : ""}${account.connected ? "" : " (needs reconnecting)"}`)
-    .join(", ");
-
 const DISCOVER_MAX_MATCHES = 8;
 const MCP_LIST_TTL_MS = 10_000;
 const ACTIONS_PAGE_LIMIT = 100;

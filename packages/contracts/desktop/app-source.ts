@@ -53,6 +53,27 @@ export const isRemoteMergeDraft = (name: string) => /^merge-[0-9a-f]{12}$/.test(
 export const isStellaDraft = (name: string) =>
   isUpdateDraft(name) || isRemoteMergeDraft(name);
 
+/**
+ * A new version being got ready in the background, before Update is offered. During one step the
+ * bar runs from `from` toward `to` (fractions of the whole), slowing as the step outlasts its
+ * usual length `expectMs`, so the renderer animates it without a state push per percent.
+ */
+export type AppSourcePreparing = {
+  step: "prepare" | "download";
+  from: number;
+  to: number;
+  since: number;
+  started: number;
+  expectMs: number;
+};
+
+/** How far `preparing` is at `now`, 0–1: inside its step, never reaching the step's end. */
+export const preparingProgress = (preparing: AppSourcePreparing, now: number) => {
+  const elapsed = Math.max(0, now - preparing.since);
+  const share = elapsed / (elapsed + Math.max(1, preparing.expectMs));
+  return Math.min(1, Math.max(0, preparing.from + (preparing.to - preparing.from) * share));
+};
+
 export type AppSourceState = {
   remote: { status: "none" | "ahead" | "diverged"; count: number };
   upstream: {
@@ -61,6 +82,8 @@ export type AppSourceState = {
     subject: string;
   };
   merging?: { from: "upstream" | "remote" | "draft"; draft: string };
+  /** The new version is being got ready; Update is offered once it is. */
+  preparing?: AppSourcePreparing;
   recent: AppSourceCommit[];
   developerCheckout: boolean;
   notShared?: "conflict" | "build";

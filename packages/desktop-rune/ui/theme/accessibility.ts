@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Appearance } from "../../host/bridge";
-import { isLowMemoryWindowsDevice } from "../../../desktop/electron/resource-profile";
+import { isLowMemoryWindowsDevice } from "@stella/node-shared/shared/resource-profile";
 import { GLASS_MATERIAL, type MaterialPrefs } from "./tokens";
 
 /**

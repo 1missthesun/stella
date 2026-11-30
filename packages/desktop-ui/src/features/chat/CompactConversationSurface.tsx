@@ -49,7 +49,7 @@ export function CompactConversationSurface({
 }: CompactConversationSurfaceProps) {
   const paintedMessages = useDeferredChatMessages(
     messages,
-    scroll.isUserScrolling,
+    scroll.flags,
     conversationId,
   );
   return (

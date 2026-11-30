@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Visninger",
+      "removeView": "Fjern fra Apps",
+      "tabApps": "Apps",
+      "addToApps": "Føj til Apps",
+      "moveFailed": "Kunne ikke flytte denne visning.",
+      "viewsEmptyBody": "Rapporter, sammenligninger og andre visninger, Stella laver, gemmes her.",
+      "emptyBodyWithViews": "Bed Stella om at bygge en app til dig, eller føj en af dine visninger til Apps."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -17,20 +26,6 @@
         "reasoningEffortLabel": "Ræsonneringsindsats",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Kunne ikke opdatere modelindstillinger"
-      },
-      "catchUp": {
-        "pill": "Opsummering",
-        "pillLabel": "Opsummer {count} nye beskeder",
-        "title": "Opsummering",
-        "done": "Færdigt",
-        "ongoing": "I gang",
-        "waiting": "Venter på dig",
-        "loading": "Opsummerer…",
-        "failed": "Kunne ikke skrive opsummeringen.",
-        "retry": "Prøv igen",
-        "empty": "Intet nyt værd at nævne.",
-        "close": "Luk",
-        "notLoaded": "Den besked er ikke længere i chatten."
       }
     }
   },
@@ -180,8 +175,6 @@
     "continue": "Fortsæt",
     "gotIt": "Forstået",
     "loading": "Indlæser…",
-    "next": "Næste",
-    "previous": "Forrige",
     "tryAgain": "Prøv igen"
   },
   "errors": {
@@ -641,13 +634,18 @@
       }
     },
     "p2p": {
-      "entry": "Brug Stella på din computer",
-      "intro": "Åbn Stellas Indstillinger › Konto › Forbind en enhed på din computer. Scan koden, der vises, eller skriv den her.",
-      "scan": "Scan kode",
-      "orType": "eller skriv koden",
-      "cameraDenied": "Stella kan ikke bruge kameraet. Tillad det i Indstillinger, eller skriv koden.",
-      "noCamera": "Der er intet kamera her. Skriv koden i stedet.",
-      "leave": "Forlad"
+      "title": "Brug din computers Stella",
+      "intro": "Åbn Indstillinger › Konto › Forbind en enhed på din computer, og scan den viste kode. Den forbinder direkte til din computer uden en konto.",
+      "cameraDenied": "Stella kan ikke bruge kameraet. Tillad det i Indstillinger, eller indsæt koden i stedet.",
+      "invalidCode": "Det er ikke en parringskode fra Stella.",
+      "confirmTitle": "Par med {name}?",
+      "confirmTitleUnknown": "Par med denne computer?",
+      "confirmIntro": "Par kun med din egen computer: denne telefon vil kunne bruge dens Stella.",
+      "confirmId": "Computer-id {id}",
+      "confirmPair": "Par",
+      "checking": "Tjekker computeren…",
+      "computers": "Dine computere",
+      "cloudChats": "{name} gemmer sine chats på din Stella-konto. Log ind her med den for at se dem."
     },
     "search": {
       "cancelLabel": "Annuller søgning",
@@ -948,7 +946,9 @@
         "reasonCloudLogin": "Skyens login",
         "reasonOtherLogin": "Tilføjet i Stella",
         "reasonOwnLogin": "Denne computers eget Claude Code-login",
-        "reasonSelected": "Valgt i Stella"
+        "reasonSelected": "Valgt i Stella",
+        "noteKeychain": "{place}: loginet er stadig gemt, men Macens Nøglering kan ikke finde det.",
+        "rowKeychain": "Ikke fundet i Nøglering"
       },
       "claudeLogin": {
         "whereCloud": "Logger ind på Claude Code i din cloud.",
@@ -1335,6 +1335,33 @@
       "a11y": {
         "back": "Tilbage til E-mail"
       }
+    }
+  },
+  "devices": {
+    "more": "Mere for {name}",
+    "forget": "Glem",
+    "forgetTitle": "Glem {name}?",
+    "forgetBody": "Denne enhed holder op med at forbinde til den. Chattene bliver på den computer.",
+    "computerChat": "Stella på {name}",
+    "enter": {
+      "label": "Kode",
+      "connect": "Forbind",
+      "connecting": "Forbinder…"
+    },
+    "status": {
+      "online": "Online",
+      "onlineRelay": "Online via et relæ",
+      "offline": "I dvale eller offline",
+      "connecting": "Forbinder…",
+      "unpaired": "Ikke længere parret"
+    },
+    "chat": {
+      "offline": "{name} er i dvale eller offline. Forbinder automatisk igen.",
+      "held": "{name} er i dvale eller offline. Din besked sendes, når den er tilbage.",
+      "connecting": "Forbinder til {name}…",
+      "unpaired": "{name} fjernede parringen med denne enhed.",
+      "memoryTitle": "Hukommelse på {name}",
+      "memoryEmpty": "Intet gemt endnu."
     }
   }
 }

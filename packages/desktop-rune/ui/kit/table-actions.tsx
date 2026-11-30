@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TableAction } from "../../host/rune-jsx/props";
 import { derive, fontSize, layer, mix, type Tokens, useTokens } from "../theme";
 import { systemFontFamily } from "../theme/system-font";
 import { engine } from "./engine";
 import { markdownStyle } from "./Markdown";
+import { tableWidthStyle } from "./markdown-table-width";
 import { STREAMDOWN_ICON as ICON } from "./streamdown-icons";
 
 /** Streamdown's `shadow-lg`, the same in every theme. */
@@ -174,6 +175,9 @@ function Fullscreen({ id, table, onClose }: { id: string; table: Table; onClose:
   const [menu, setMenu] = useState<Menu | null>(null);
   const [copied, markCopied] = useCopied();
   const style = derive(t, "table-fullscreen", fullscreenStyle);
+  // The viewport's width, padding off: prose cells wrap to the window, as a page's table does.
+  const [viewW, setViewW] = useState(0);
+  const sized = useMemo(() => (viewW > 0 ? { ...style, ...tableWidthStyle(t, viewW), tableFullWidth: true } : style), [t, style, viewW]);
   const align = (i: number) => ({ center: ":---:", end: "---:" })[table.align[i] as "center" | "end"] ?? "---";
   return (
     <col id={id} role="dialog" label="View fullscreen" fixed inset={0} raise={layer.lightbox} fill={t.c.background} modal={{ clickOutside: false }} onDismiss={onClose}>
@@ -182,8 +186,8 @@ function Fullscreen({ id, table, onClose }: { id: string; table: Table; onClose:
         <ControlButton id={`${id}-download`} label="Download table" icon={ICON.download} size={16} onPress={() => setMenu({ kind: "download", anchor: `${id}-download` })} />
         <ControlButton id={`${id}-close`} label="Exit fullscreen" icon={ICON.close} size={16} round onPress={onClose} />
       </row>
-      <col grow={1} minH={0} scrollY scrollX px={16} pb={16}>
-        <markdown id={`${id}-table`} src={markdownTable(table, align)} mdStyle={style} w="full" />
+      <col grow={1} minH={0} scrollY scrollX px={16} pb={16} onSize={(size) => setViewW(size.w - 2 * 16)}>
+        <markdown id={`${id}-table`} src={markdownTable(table, align)} mdStyle={sized} w="full" />
       </col>
       {menu ? <FormatMenu id={`${id}-fs`} menu={menu} table={table} onClose={() => setMenu(null)} onCopied={markCopied} /> : null}
     </col>

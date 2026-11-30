@@ -1,5 +1,5 @@
 import { CloudHomeStore, isHomeControlOp, type HomeControlOp } from "./cloud-home-store.js";
-import { builtinCloudAppSkill } from "./builtin-cloud-app-skill.js";
+import { builtinViewsSkill } from "./builtin-views-skill.js";
 import type { OwnerHomeContext } from "./owner-home-context.js";
 import {
   type CloudChatHandoff,
@@ -8,6 +8,7 @@ import {
 } from "./cloud-chat-admission.js";
 import { verifyUserToken } from "./auth-jwt.js";
 import { releasingStub } from "./rpc-release.js";
+import { computerOnlyEngineInCloudMessage, isComputerOnlyProviderId } from "@stella/contracts/backend/providers";
 import { HEADER_SESSION, HEADER_TOKEN_EXP, HEADER_TOKEN_IAT } from "./conversation-types.js";
 import { OwnerStore } from "./owner-store/store.js";
 import type {
@@ -177,7 +178,6 @@ import type {
   OwnerFenceUnregisterInput,
   OwnerFenceUnregisterResult,
 } from "./owner-fence.js";
-import { serveLegacyOwnerFenceRoute } from "./owner-fence-legacy-route.js";
 import type {
   TurnStateOwnerOp,
   TurnStateOwnerResult,
@@ -389,9 +389,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       };
     }
     noteCallerIdentity(db, input.caller);
-    const changes = this.sqlChanges();
     const response = await store.call(input.name, input.args, input.caller);
-    if (changes === null || this.sqlChanges() !== changes) {
+    if (store.consumeDeadlinesDirty()) {
       await this.scheduleAlarm(Date.now());
     }
     return response;
@@ -534,16 +533,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     };
   }
 
-  private sqlChanges(): number | null {
-    try {
-      return this.ctx.storage.sql
-        .exec<{ n: number }>("SELECT total_changes() AS n")
-        .one().n;
-    } catch {
-      return null;
-    }
-  }
-
   async claudeSessionCommit(input: {
     staged: unknown;
     caller: OwnerCaller;
@@ -562,12 +551,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       };
     }
     noteCallerIdentity(db, input.caller);
-    const changes = this.sqlChanges();
     const response = await store.internalCall(
       "claudeSessions.commitStaged",
       input.staged,
     );
-    if (changes === null || this.sqlChanges() !== changes) {
+    if (store.consumeDeadlinesDirty()) {
       await this.scheduleAlarm(Date.now());
     }
     return response;
@@ -939,7 +927,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   ): Promise<OwnerHomeContext> {
     return await this.homeContextCache().load({
       ownerGeneration,
-      builtins: (await builtinCloudAppSkill()).versionId,
+      builtins: (await builtinViewsSkill()).versionId,
       assertPolicy: (policy) =>
         this.memoryPolicy().assert(policy, fenceGeneration),
       fetch: async () => {
@@ -1119,6 +1107,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     try {
       const state = readOwnerState(ctx.db);
       const enforcement = enforcementForSnapshot(ctx);
+      const sandboxAccess = cloudSandboxAccess(ctx);
       const owned: OwnerSnapshot = {
         v: OWNER_SNAPSHOT_VERSION,
         ownerId: this.ownerId(),
@@ -1134,7 +1123,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
           budgetMicroCents: 0,
         },
         ...snapshotDevices(ctx.db),
-        ...snapshotEngines(ctx.db, { cloudSandbox: cloudSandboxAccess(ctx).enabled, ownerMode, ...(managedModels === undefined ? {} : { managedModels }) }),
+        ...snapshotEngines(ctx.db, { cloudSandbox: sandboxAccess.enabled, ownerMode, ...(managedModels === undefined ? {} : { managedModels }) }),
         ...snapshotTimeZone(ctx.db),
         fetchedAt: now,
         ttlMs: SNAPSHOT_TTL_MS,
@@ -1154,7 +1143,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       return {
         ...owned,
         plan: billing.plan,
-        cloudSandbox: cloudSandboxAccess(ctx),
+        cloudSandbox: sandboxAccess,
         identityLevel: billing.identityLevel,
         allowance: billing.allowance,
         ...(billing.usageLimit ? { usageLimit: billing.usageLimit } : {}),
@@ -1378,6 +1367,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   async acquireAgentContainer(input: {
     sandboxId: string;
+    /** The attempt (its sandbox session) taking the container; a release names it to drop only its own hold. */
+    holder?: string;
     now?: number;
   }): Promise<{ ok: boolean; running: number }> {
     this.ensureSchema();
@@ -1403,10 +1394,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       return { ok: false, running };
     }
     sql.exec(
-      `INSERT INTO agent_containers (sandbox_id, acquired_at) VALUES (?, ?)
-       ON CONFLICT(sandbox_id) DO UPDATE SET acquired_at = excluded.acquired_at`,
+      `INSERT INTO agent_containers (sandbox_id, acquired_at, holder) VALUES (?, ?, ?)
+       ON CONFLICT(sandbox_id) DO UPDATE SET acquired_at = excluded.acquired_at, holder = excluded.holder`,
       sandboxId,
       now,
+      input.holder?.trim() || null,
     );
     return {
       ok: true,
@@ -1414,10 +1406,24 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     };
   }
 
-  async releaseAgentContainer(input: { sandboxId: string }): Promise<void> {
+  /**
+   * Drops a container's hold. With a `holder`, only that attempt's own: a later attempt on the same sandbox took the
+   * hold over, and an earlier attempt's late release (as the sandbox ignores one for an older session) leaves it, so
+   * the live container stays counted and in the purge inventory.
+   */
+  async releaseAgentContainer(input: { sandboxId: string; holder?: string }): Promise<void> {
     this.ensureSchema();
     const sandboxId = input.sandboxId?.trim() ?? "";
     if (!sandboxId) return;
+    const holder = input.holder?.trim();
+    if (holder) {
+      this.ctx.storage.sql.exec(
+        `DELETE FROM agent_containers WHERE sandbox_id = ? AND (holder IS NULL OR holder = ?)`,
+        sandboxId,
+        holder,
+      );
+      return;
+    }
     this.ctx.storage.sql.exec(
       `DELETE FROM agent_containers WHERE sandbox_id = ?`,
       sandboxId,
@@ -1463,22 +1469,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/owner-fence/")) {
-      return await serveLegacyOwnerFenceRoute(
-        {
-          register: (input) => this.fenceRegister(input),
-          unregister: (input) => this.fenceUnregister(input),
-          assert: (input) => this.fenceAssert(input),
-          begin: (input) => this.beginOwnerFence(input),
-          assertBlocked: (generation) =>
-            this.ownerFence().assertBlocked(generation),
-          release: (generation) => this.ownerFence().release(generation),
-          turnState: (op, body) => this.turnStateOperation(op, body),
-        },
-        url.pathname.slice("/owner-fence/".length),
-        request,
-      );
-    }
     if (url.pathname === "/live") {
       if (
         (request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket"
@@ -2010,6 +2000,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
 
     if (
+      state === "cloud_committed" &&
+      isComputerOnlyProviderId(input.computerOnlyProvider)
+    ) {
+      return await refuse(
+        "capability_unavailable",
+        computerOnlyEngineInCloudMessage(input.computerOnlyProvider),
+      );
+    }
+    if (
       request.kind === "agent" &&
       state === "cloud_committed" &&
       !snapshotAllowsCloudSandbox(snapshot)
@@ -2395,6 +2394,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   async alarm(): Promise<void> {
     this.ensureSchema();
+    this.invalidateCachedAlarm();
     const now = Date.now();
     try {
       const pendingFence = await this.modelGrants().pendingFenceBarrier();

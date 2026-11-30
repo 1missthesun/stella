@@ -21,8 +21,6 @@ const description = (agent: boolean): string =>
     "Afterwards only these notes and what follows are in your context; the conversation's history stays searchable.",
   ].join(" ");
 
-export const CONTEXT_HANDOFF_DESCRIPTION = description(false);
-
 export const CONTEXT_HANDOFF_AGENT_DESCRIPTION = description(true);
 
 export const CONTEXT_HANDOFF_NOTES_DESCRIPTION = "Your handoff notes, plain text or markdown.";

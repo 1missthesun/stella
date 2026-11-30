@@ -1,4 +1,4 @@
-import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { serverNow } from "@stella/contracts/server-clock";
 import { EMAIL_PAGE_CANVAS } from "@stella/contracts/email-page";
 import type { DisplayPayload } from "@stella/contracts/desktop/display-payload";
@@ -12,7 +12,8 @@ import type { ReplyRef } from "@stella/contracts/reply-refs";
 import { pastedTextPreview, type PastedTextDescriptor } from "@/features/chat/lib/paste-context";
 import type { Attachment, ChannelEnvelope } from "@/features/chat/lib/event-transforms";
 import { localFilePathForPayload } from "@/features/workspace-display/path-to-viewer";
-import type { ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { withDriveOwner, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 import { evidenceCardDrivePath, useDriveEvidenceCards } from "@/features/chat/hooks/use-drive-evidence-cards";
 import { sanitizeAttachmentImageUrl } from "@/shared/lib/url-safety";
 import { useMessageReply } from "@/app/chat/message-reply-context";
@@ -30,6 +31,7 @@ import { eventRowEqual } from "@/features/chat/lib/row-equality";
 import { assistantRowHasVisibleContent, shownAgentLabelIds } from "@/features/chat/lib/assistant-row-content";
 import type { AssistantRowViewModel, UserRowViewModel } from "@/features/chat/conversation-row-types";
 import { derive, fontSize, radius, useTokens } from "../theme";
+import { markdownHasTable } from "../kit";
 import { ContextPill, FileAttachmentChip, ImageAttachmentChip, fileAttachmentTypeLabelKey } from "./ComposerContextChips";
 import { AttachmentTileRow, PastedTextTile, type AttachmentTileItem } from "./AttachmentTiles";
 import { ChipPreview, useHoverPreview } from "./HoverPreview";
@@ -62,6 +64,8 @@ import { useBubblePop } from "./bubble-pop";
 type Translate = ReturnType<typeof useT>;
 
 export const PART_GAP = 8;
+/** Between consecutive assistant bubbles, and between answered question cards and the bubble beside them. */
+export const ASSISTANT_RUN_GAP = 6;
 const BUBBLE_MAX_FRACTION = 0.85;
 const CHIP_GAP = 6;
 
@@ -138,7 +142,7 @@ function HoverChip({ kind, label, title, children, previewW, previewMaxH, previe
   const hover = useHoverPreview();
   return (
     <box id={`hover-chip:${id}`} maxW={340} minW={0} onHover={children ? hover.onHover : undefined} onFocus={children ? hover.onFocus : undefined} focusable={Boolean(children)}>
-      <ContextPill kind={kind} label={label} title={title} hovered={hover.open} />
+      <ContextPill kind={kind} label={label} title={children ? undefined : title} hovered={hover.open} />
       {children ? (
         <ChipPreview anchor={`hover-chip:${id}`} open={hover.open} interactive={kind === "selected-text"} onHover={hover.onHover} w={previewW} maxH={previewMaxH} py={previewPad?.[0]} px={previewPad?.[1]} radius={12} clip={12} {...previewCard(tokens)}>
           {children}
@@ -399,6 +403,20 @@ function useReplyArrival(justArrived: boolean, finalAnswer: boolean) {
 export const rowViewPayloads = (row: AssistantRowViewModel): DisplayPayload[] =>
   row.viewPayloads ?? (row.resourcePayload?.kind === "canvas-html" && isViewFile(row.resourcePayload.filePath) ? [row.resourcePayload] : []);
 
+/**
+ * The most a reply bubble's text may take, for a reply with a table: the row's width at the
+ * bubble's `maxW`, less its padding. The bubble fits its content, so it can't be measured itself
+ * (a table sized to it would hold it at that width); the row is always the column's full width.
+ * Only a reply with a table listens, so resizing the window doesn't re-render every reply.
+ */
+function useBubbleTableWidth(text: string, bubble: { maxW: `${number}%`; px: number }): { onSize?: (s: { w: number }) => void; textWidth?: number } {
+  const hasTable = useMemo(() => markdownHasTable(text), [text]);
+  const [rowW, setRowW] = useState(0);
+  const onSize = useCallback((s: { w: number }) => setRowW(s.w), []);
+  if (!hasTable) return {};
+  return { onSize, textWidth: rowW > 0 ? (rowW * Number.parseFloat(bubble.maxW)) / 100 - 2 * bubble.px : undefined };
+}
+
 export const AssistantMessageRow = memo(
   function AssistantMessageRow({ row, conversationId, latestMedia = false, liveViews = "" }: { row: AssistantRowViewModel; conversationId?: string | null; latestMedia?: boolean; /** The files of the views this reply shows live (newline-separated): those it was the newest to touch. */ liveViews?: string }) {
     const tokens = useTokens();
@@ -426,7 +444,8 @@ export const AssistantMessageRow = memo(
           }),
         ),
     ];
-    const linkedFiles = row.linkedFiles ?? [];
+    const driveOwner = isRemoteConversation(conversationId) ? conversationId! : null;
+    const linkedFiles = withDriveOwner(row.linkedFiles ?? [], driveOwner);
     const linkTargets = hasText ? extractFileLinkTargets(text) : [];
     const resourcePayload = row.resourcePayload;
     const canvasPage = resourcePayload?.kind === "canvas-html" && isHtmlPagePath(resourcePayload.filePath) ? resourcePayload : null;
@@ -457,7 +476,7 @@ export const AssistantMessageRow = memo(
         ...linkedFiles.flatMap((file) => (file.cloudDriveFile ? [file.cloudDriveFile.path.replace(/^\/+/, "")] : [])),
       ]),
     ];
-    const driveCards = useDriveEvidenceCards(linkedDrivePaths.filter((drivePath) => replyAttachmentPlacement(drivePath) === "media"));
+    const driveCards = useDriveEvidenceCards(linkedDrivePaths.filter((drivePath) => replyAttachmentPlacement(drivePath) === "media"), driveOwner);
     const previewedDrivePaths = new Set(
       driveCards.flatMap((card) => {
         const drivePath = evidenceCardDrivePath(card);
@@ -497,6 +516,7 @@ export const AssistantMessageRow = memo(
           return hiddenFileKeySet.has(`local:${filePath}`) || (drivePath !== null && hiddenFileKeySet.has(`cloud:${drivePath}`));
         })
       : text;
+    const tableWidth = useBubbleTableWidth(bodyText, surface.assistant);
     const hasBody = !row.reminder && bodyText.trim().length > 0;
     const inlineImages = (row.inlineImagePayloads ?? []).filter(
       (payload): payload is Extract<DisplayPayload, { kind: "media" }> => payload.kind === "media" && payload.presentation === "inline-image" && payload.asset.kind === "image",
@@ -510,18 +530,24 @@ export const AssistantMessageRow = memo(
         <col w="full" gap={PART_GAP} loop={pop.loop}>
           {row.voiceSession ? <VoiceSessionCard durationMs={row.voiceSession.durationMs} /> : null}
           {conversationId && (pillRefs.length > 0 || pillCompletions.length > 0) ? <ReplyPreview refs={pillRefs} completions={pillCompletions} conversationId={conversationId} /> : null}
-          {row.askRecords?.map((record) => <UserAskRecordCard key={record.id} record={record} />)}
+          {row.askRecords?.length ? (
+            <col w="full" gap={ASSISTANT_RUN_GAP} mb={hasBody && !row.scheduleNotice ? ASSISTANT_RUN_GAP - PART_GAP : 0}>
+              {row.askRecords.map((record) => (
+                <UserAskRecordCard key={record.id} record={record} />
+              ))}
+            </col>
+          ) : null}
           {row.scheduleNotice ? <ScheduleNotices first={row.scheduleNotice} run={row.scheduleNoticeRun} /> : null}
           {hasBody ? (
-            <row w="full" minW={0} align="start" gap={4}>
+            <row w="full" minW={0} align="start" gap={4} onSize={tableWidth.onSize}>
               <HeldBubble
                 message={{ role: "assistant", messageKey: row.id, text, shown: bodyText, onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }}
                 bubble={{ w: "fit", maxW: surface.assistant.maxW, minW: 0, py: surface.assistant.py, px: surface.assistant.px, radius: surface.assistant.radius, fill: tokens.c.chatAssistantBubbleFillTop, gradient: tokens.gradient.assistantBubble }}
               >
                 {(lifted) => (
                   <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
-                    {row.welcome ? <WelcomeMessage /> : <Markdown text={bodyText} cacheKey={lifted ? `${row.cacheKey ?? row.id}:held` : row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={phone ? undefined : menu} joinSelection />}
-                    {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} part="documents" /> : null}
+                    {row.welcome ? <WelcomeMessage /> : <Markdown text={bodyText} cacheKey={lifted ? `${row.cacheKey ?? row.id}:held` : row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={phone ? undefined : menu} joinSelection textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
+                    {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" /> : null}
                     {replyFiles.length > 0 ? <FilePills files={replyFiles} variant="bubble" /> : null}
                   </ChatTextColor.Provider>
                 )}
@@ -536,13 +562,13 @@ export const AssistantMessageRow = memo(
           {hasBody && (inlineImageStrip || hasMedia) ? (
             <col w="full" gap={PART_GAP}>
               {inlineImageStrip}
-              {hasMedia ? <MessageAttachments filePaths={evidencePaths} part="media" driveCards={driveCards} expansionKey={row.id} expandedByDefault={latestMedia} /> : null}
+              {hasMedia ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} expansionKey={row.id} expandedByDefault={latestMedia} /> : null}
             </col>
           ) : null}
           {!hasBody && hasMedia ? (
             <col w="full" gap={PART_GAP}>
-              <MessageAttachments filePaths={evidencePaths} part="media" driveCards={driveCards} expansionKey={row.id} expandedByDefault={latestMedia} />
-              <MessageAttachments filePaths={evidencePaths} part="documents" />
+              <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} expansionKey={row.id} expandedByDefault={latestMedia} />
+              <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" />
             </col>
           ) : null}
           {!hasBody && replyFiles.length > 0 ? <FilePills files={replyFiles} /> : null}

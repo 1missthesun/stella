@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Weergaven",
+      "removeView": "Verwijderen uit Apps",
+      "tabApps": "Apps",
+      "addToApps": "Toevoegen aan Apps",
+      "moveFailed": "Kan deze weergave niet verplaatsen.",
+      "viewsEmptyBody": "Rapporten, vergelijkingen en andere weergaven die Stella maakt, worden hier bewaard.",
+      "emptyBodyWithViews": "Vraag Stella een app voor je te bouwen, of voeg een van je weergaven toe aan Apps."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -17,20 +26,6 @@
         "reasoningEffortLabel": "Redeneerinspanning",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Kon modelinstellingen niet bijwerken"
-      },
-      "catchUp": {
-        "pill": "Samenvatting",
-        "pillLabel": "{count} nieuwe berichten samenvatten",
-        "title": "Samenvatting",
-        "done": "Klaar",
-        "ongoing": "Bezig",
-        "waiting": "Wacht op jou",
-        "loading": "Samenvatten…",
-        "failed": "Deze samenvatting kon niet worden geschreven.",
-        "retry": "Opnieuw",
-        "empty": "Niets nieuws om te melden.",
-        "close": "Sluiten",
-        "notLoaded": "Dat bericht staat niet meer in de chat."
       }
     }
   },
@@ -180,8 +175,6 @@
     "continue": "Doorgaan",
     "gotIt": "Begrepen",
     "loading": "Laden…",
-    "next": "Volgende",
-    "previous": "Vorige",
     "tryAgain": "Opnieuw proberen"
   },
   "errors": {
@@ -641,13 +634,18 @@
       }
     },
     "p2p": {
-      "entry": "Stella op je computer gebruiken",
-      "intro": "Open op je computer in Stella Instellingen › Account › Apparaat koppelen. Scan de code die verschijnt of typ hem hier.",
-      "scan": "Code scannen",
-      "orType": "of typ de code",
-      "cameraDenied": "Stella kan de camera niet gebruiken. Sta het toe in Instellingen of typ de code.",
-      "noCamera": "Hier is geen camera. Typ de code in plaats daarvan.",
-      "leave": "Verlaten"
+      "title": "Stella op je computer gebruiken",
+      "intro": "Open Instellingen › Account › Apparaat verbinden op je computer en scan de getoonde code. Er wordt rechtstreeks verbinding gemaakt met je computer, zonder account.",
+      "cameraDenied": "Stella kan de camera niet gebruiken. Sta dit toe in Instellingen of plak de code.",
+      "invalidCode": "Dat is geen koppelcode van Stella.",
+      "confirmTitle": "Koppelen met {name}?",
+      "confirmTitleUnknown": "Koppelen met deze computer?",
+      "confirmIntro": "Koppel alleen met je eigen computer: deze telefoon kan dan de Stella ervan gebruiken.",
+      "confirmId": "Computer-ID {id}",
+      "confirmPair": "Koppelen",
+      "checking": "Computer controleren…",
+      "computers": "Je computers",
+      "cloudChats": "{name} bewaart zijn chats in je Stella-account. Log hier met dat account in om ze te zien."
     },
     "search": {
       "cancelLabel": "Zoeken annuleren",
@@ -948,7 +946,9 @@
         "reasonCloudLogin": "De login van de cloud",
         "reasonOtherLogin": "Toegevoegd in Stella",
         "reasonOwnLogin": "De eigen Claude Code-login van deze computer",
-        "reasonSelected": "Gekozen in Stella"
+        "reasonSelected": "Gekozen in Stella",
+        "noteKeychain": "{place}: de aanmelding staat er nog, maar de Sleutelhanger van de Mac vindt haar niet.",
+        "rowKeychain": "Niet gevonden in Sleutelhanger"
       },
       "claudeLogin": {
         "whereCloud": "Inloggen bij Claude Code in je cloud.",
@@ -1335,6 +1335,33 @@
       "a11y": {
         "back": "Terug naar E-mail"
       }
+    }
+  },
+  "devices": {
+    "more": "Meer voor {name}",
+    "forget": "Vergeten",
+    "forgetTitle": "{name} vergeten?",
+    "forgetBody": "Dit apparaat maakt er geen verbinding meer mee. De chats blijven op die computer.",
+    "computerChat": "Stella op {name}",
+    "enter": {
+      "label": "Code",
+      "connect": "Verbinden",
+      "connecting": "Verbinden…"
+    },
+    "status": {
+      "online": "Online",
+      "onlineRelay": "Online via een relay",
+      "offline": "In slaapstand of offline",
+      "connecting": "Verbinden…",
+      "unpaired": "Niet meer gekoppeld"
+    },
+    "chat": {
+      "offline": "{name} is in slaapstand of offline. Maakt automatisch opnieuw verbinding.",
+      "held": "{name} is in slaapstand of offline. Je bericht wordt verstuurd zodra hij terug is.",
+      "connecting": "Verbinden met {name}…",
+      "unpaired": "{name} heeft dit apparaat ontkoppeld.",
+      "memoryTitle": "Geheugen van {name}",
+      "memoryEmpty": "Nog niets opgeslagen."
     }
   }
 }

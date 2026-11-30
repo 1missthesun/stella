@@ -25,14 +25,18 @@ export type StellaPromptRenderContext = Readonly<{
 }>;
 
 export const STELLA_PROMPT_FENCE_TOOLS = [
+  "TaskCreate",
   "ask_user",
+  "board",
   "code",
   "history",
   "memory",
   "request_secure_input",
   "send_message",
   "spawn_agent",
+  "steps",
   "switch_destination",
+  "switch_to",
   "use_secure_value",
   "write_stdin",
 ] as const;

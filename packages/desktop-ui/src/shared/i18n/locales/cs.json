@@ -92,6 +92,11 @@
         "add": "Přidat",
         "dictationError": "Diktování: {error}",
         "stop": "Zastavit",
+        "send": "Odeslat",
+        "dictate": "Spustit diktování",
+        "transcribing": "Přepisuji…",
+        "voiceStart": "Zahájit hlasový rozhovor",
+        "voiceStop": "Ukončit hlasový rozhovor",
         "placeholder": {
           "capturing": "Zachytávám obrazovku…",
           "recording": "Zeptejte se na záznam…",
@@ -318,20 +323,6 @@
       },
       "voiceSession": {
         "label": "Rozhovor se Stellou"
-      },
-      "catchUp": {
-        "pill": "Shrnutí",
-        "pillLabel": "Shrnutí {count} nových zpráv",
-        "title": "Shrnutí",
-        "done": "Hotovo",
-        "ongoing": "Probíhá",
-        "waiting": "Čeká na vás",
-        "loading": "Shrnuji…",
-        "failed": "Shrnutí se nepodařilo napsat.",
-        "retry": "Zkusit znovu",
-        "empty": "Nic nového k zmínění.",
-        "close": "Zavřít",
-        "notLoaded": "Tato zpráva už v chatu není."
       },
       "attach": {
         "failedTitle": "Soubor se nepodařilo připojit",
@@ -691,10 +682,37 @@
     "stoppedReply": "Stella nemohla zahájit tuto odpověď",
     "tryAgainHint": "Zkuste to znovu.",
     "heldSend": {
-      "title": "Vaše zpráva čeká",
-      "description": "Přihlaste se do Stelly nebo připojte své předplatné ChatGPT či Claude. Odešle se, jakmile to uděláte.",
-      "signIn": "Přihlásit se",
-      "connect": "Vyberte AI"
+      "title": "Přihlaste se a pokračujte zdarma",
+      "description": "Nepotřebujete žádné předplatné AI. Zpráva se odešle, jakmile se přihlásíte.",
+      "signIn": "Přihlásit se"
+    },
+    "connectPlan": {
+      "outTitle": "Bezplatné využití je vyčerpané",
+      "outBody": "Pokračujte zdarma s předplatným AI, které už máte.",
+      "outBodyChatGpt": "Pokračujte zdarma s předplatným ChatGPT, které už máte.",
+      "nearTitle": "Bezplatné využití je skoro vyčerpané",
+      "nearBody": "Potom pokračujte zdarma s předplatným AI, které už máte.",
+      "nearBodyChatGpt": "Potom pokračujte zdarma s předplatným ChatGPT, které už máte.",
+      "chooseTitle": "Připojte své předplatné AI",
+      "chooseBody": "Stella na něm běží zdarma. Zpráva se odešle, jakmile se připojíte.",
+      "chooseBodyNoResend": "Stella na něm běží zdarma.",
+      "connect": "Připojit předplatné AI",
+      "connectChatGpt": "Připojit ChatGPT",
+      "plans": "Zobrazit plány",
+      "noPlan": "Nemáte předplatné AI?",
+      "plus": "Pořídit Stella Plus · {price}/měs.",
+      "otherWays": "Použít klíč API nebo místní model",
+      "waiting": "Dokončete přihlášení v prohlížeči.",
+      "claudeCliMissing": "Nejdřív nainstalujte Claude Code a pak to zkuste znovu.",
+      "failed": "Připojení se nepovedlo. Zkusit znovu?",
+      "sending": "Připojeno. Odesílám vaši zprávu…",
+      "connected": "Připojeno. Vše je připraveno.",
+      "plusSending": "Máte Stella Plus. Odesílám vaši zprávu…",
+      "plusReady": "Máte Stella Plus.",
+      "bubble": "Bezplatné využití Stelly je vyčerpané. Připojte své předplatné ChatGPT, Claude nebo Gemini a pokračujte zdarma, nebo si pořiďte Stella Plus.",
+      "pillLead": "Máte Claude, ChatGPT nebo Gemini?",
+      "pillLeadChatGpt": "Máte ChatGPT?",
+      "pillAction": "Připojte svůj tarif"
     }
   },
   "cloudBrowser": {
@@ -1095,15 +1113,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "Povolit {name}?",
+      "allowBody": "{name} získá všechna vaše uložená přihlášení.",
       "notNow": "Teď ne",
       "allow": "Povolit",
       "failed": "Nepodařilo se to. Zkuste to znovu.",
       "matchTitle": "Zkontrolujte, že {name} ukazuje tento kód",
       "otherDevice": "vaše jiné zařízení",
-      "useAnother": "Jiné zařízení",
       "matches": "Shoduje se",
       "getTitle": "Získat přihlášení sem",
       "getBody": "Povolte ho na {names}.",
+      "unlockTitle": "Použít tady vaše uložená přihlášení?",
+      "unlockBody": "Tento počítač tím získá všechna vaše uložená přihlášení. Povolte ho na {names}.",
+      "unlockBodyFor": "Stella potřebuje vaše uložené přihlášení pro {service}. Tento počítač tím získá všechna vaše uložená přihlášení. Povolte ho na {names}.",
       "cloudUsed": "Úloha v cloudu použila {label}"
     }
   },
@@ -1805,6 +1826,20 @@
       "makePrivate": "Nastavit jako soukromé",
       "shareFailed": "Odkaz se nepodařilo změnit",
       "missing": "Toto zobrazení už ve vašich aplikacích není."
+    },
+    "p2p": {
+      "title": "Použít Stella na svém počítači",
+      "intro": "Na počítači otevřete Nastavení › Účet › Připojit zařízení a naskenujte zobrazený kód. Připojí se přímo k vašemu počítači bez účtu.",
+      "cameraDenied": "Stella nemůže používat fotoaparát. Povolte ho v Nastavení nebo místo toho vložte kód.",
+      "invalidCode": "To není párovací kód aplikace Stella.",
+      "confirmTitle": "Spárovat s {name}?",
+      "confirmTitleUnknown": "Spárovat s tímto počítačem?",
+      "confirmIntro": "Párujte jen se svým vlastním počítačem: tento telefon bude moci používat jeho Stellu.",
+      "confirmId": "ID počítače {id}",
+      "confirmPair": "Spárovat",
+      "checking": "Ověřuji počítač…",
+      "computers": "Vaše počítače",
+      "cloudChats": "{name} ukládá své chaty do vašeho účtu Stella. Přihlaste se tu tímto účtem a zobrazte je."
     }
   },
   "onboarding": {
@@ -1839,7 +1874,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Ahoj, jsem Stella. Nejdřív vyberte, jak budu přemýšlet: předplatné Claude nebo ChatGPT, které už máte, vlastní klíč nebo účet Stella."
+        "signin": "Ahoj, jsem Stella. Můžete hned začít psát."
       },
       "progress": "Průběh nastavení",
       "replies": {
@@ -1847,40 +1882,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Stačí kterákoli z těchto možností. Ostatní můžeš přidat později.",
+        "body": "Zdarma na začátek, bez předplatného.",
         "claudeCliMissing": "Nejdřív nainstalujte Claude Code a pak to zkuste znovu.",
         "connect": "Připojit",
         "error": "Nepodařilo se připojit. Zkusit znovu?",
-        "hint": "Začít je zdarma.",
         "inUse": "Používá se",
         "options": {
           "apikey": {
-            "body": "Použij vlastní klíč od Anthropicu, OpenAI, Googlu a dalších.",
             "title": "Klíč API"
           },
           "chatgpt": {
             "body": "Přihlaste se přes ChatGPT a používejte svůj tarif.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Přihlaste se přes Google a používejte Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Použij své předplatné Claude Pro nebo Max.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google nebo e-mail. Tvoje chaty tě následují do telefonu.",
-            "title": "Účet Stella"
+            "body": "Vestavěná AI, zdarma na začátek",
+            "title": "Stella"
           }
         },
         "settledDesc": "Změnit to můžeš kdykoli v Nastavení.",
         "settledEngine": "Používá se {name}",
-        "settledStella": "Přihlášeno ke Stelle",
         "signIn": "Přihlásit se",
-        "title": "Vyberte si AI",
+        "title": "Stella je připravená",
         "use": "Použít",
         "waiting": "Dokonči přihlášení v prohlížeči a pak se vrať sem.",
-        "settledNone": "Zatím není vybrána žádná AI",
-        "settledNoneDesc": "Kdykoli se přihlaste nebo připojte předplatné a můžete začít chatovat.",
-        "fineOwnPlan": "ChatGPT a Claude Code používají vaše vlastní předplatné u OpenAI nebo Anthropic. Změnit to můžete kdykoli v Nastavení."
+        "settledTrial": "Stella je připravená",
+        "settledTrialDesc": "Přihlaste se kdykoli a pokračujte zdarma.",
+        "useApiKey": "Použít klíč API"
       },
       "skipSetup": "Skip setup"
     },
@@ -2153,7 +2189,7 @@
       "active": "Aktivní",
       "addInCloud": "V cloudu",
       "addOnComputer": "Na tomto počítači",
-      "cardIntro": "Využijte tarif Claude nebo ChatGPT, který už platíte.",
+      "cardIntro": "Využijte tarif Claude, ChatGPT nebo Gemini, který už platíte.",
       "chatgptBrowserWaiting": "Dokončete přihlášení do ChatGPT v prohlížeči.",
       "chatgptCloudSignedIn": "Váš cloud je přihlášený k ChatGPT.",
       "chatgptComputerSignedIn": "Tento počítač je přihlášený k ChatGPT.",
@@ -2198,7 +2234,9 @@
         "reasonCloudLogin": "Přihlášení cloudu",
         "reasonOtherLogin": "Přidáno ve Stella",
         "reasonOwnLogin": "Vlastní přihlášení tohoto počítače ke Claude Code",
-        "reasonSelected": "Vybráno ve Stella"
+        "reasonSelected": "Vybráno ve Stella",
+        "noteKeychain": "{place}: přihlášení je stále uložené, ale Klíčenka na Macu ho nenajde.",
+        "rowKeychain": "Nenalezeno v Klíčence"
       },
       "claudeLogin": {
         "approve": "Schvalte to na stránce Anthropic, která se otevřela, a přihlášení se dokončí samo.",
@@ -2266,14 +2304,13 @@
       "whereNone": "Nepřihlášeno",
       "stellaModels": "Modely Stelly",
       "stellaModelsHint": "Součást vašeho plánu Stelly",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Přihlásit se přes Google",
-      "antigravitySignedIn": "Tento počítač je přihlášen do Google Antigravity.",
-      "antigravityHint": "Gemini z vašeho tarifu Google",
+      "antigravitySignedIn": "Tento počítač je přihlášen do Gemini.",
+      "antigravityHint": "Využívá váš tarif Google",
       "antigravityOpened": "V prohlížeči se otevřela přihlašovací stránka Googlu. Přihlaste se tam a vložte kód, který se zobrazí.",
       "antigravityCode": "Vložte kód zobrazený Googlem",
-      "antigravityPreparing": "Připravuje se Google Antigravity…",
-      "antigravityRisk": "Google může omezit účty používané pro práci bez dozoru."
+      "antigravityPreparing": "Připravuji Gemini…"
     },
     "engineModels": {
       "ariaLabel": "Modely {engine}",
@@ -2632,7 +2669,7 @@
       "general": "Obecné",
       "shortcuts": "Zkratky",
       "privacy": "Soukromí",
-      "ai": "Claude a ChatGPT"
+      "ai": "Tarify AI"
     },
     "title": "Nastavení",
     "voiceAgent": {
@@ -2696,6 +2733,11 @@
       "removedHere": "Odebráno z vašich zařízení",
       "declined": "Nepovoleno",
       "askAgain": "Zeptat se znovu",
+      "onOtherDevices": "Vaše uložená přihlášení jsou na {names}",
+      "useHereHint": "Když je použijete tady, tento počítač získá všechna.",
+      "useHere": "Použít je tady",
+      "notSyncingWith": "Nesynchronizuje se s {names}",
+      "syncHere": "Synchronizovat zde",
       "asked": "Požádáno v {time}. Povolte ho na {names}.",
       "askFailed": "Žádost se nepodařilo odeslat. Stella to zkouší dál.",
       "askedNow": "Požádáno",
@@ -2791,6 +2833,8 @@
         "developerCheckout": "Stella tu běží z vývojářské kopie: aktualizace ji nemění a nic se nesdílí s vašimi ostatními počítači."
       },
       "updating": "Aktualizace…",
+      "gettingUpdateReady": "Připravuje se aktualizace…",
+      "downloadingUpdate": "Stahuje se aktualizace…",
       "afterRecording": "Po dokončení záznamu",
       "afterReply": "Až Stella dokončí odpověď",
       "devices": {
@@ -3633,7 +3677,10 @@
     "signIn": "Přihlásit se",
     "signedInContinuing": "Přihlášeno ke Claude. Stella právě odpovídá.",
     "signedInAsResend": "Přihlášeno ke Claude jako {email}. Pokračujte odesláním zprávy znovu.",
-    "signedInResend": "Přihlášeno ke Claude. Pokračujte odesláním zprávy znovu."
+    "signedInResend": "Přihlášeno ke Claude. Pokračujte odesláním zprávy znovu.",
+    "keychainTitle": "Claude na tomto Macu nemůže najít vaše přihlášení",
+    "keychainDescription": "Vaše přihlášení ke Claude je stále uložené v přihlašovací klíčence tohoto Macu, ale vyhledávání v Klíčence ho nenajde, obvykle proto, že přihlašovací klíčenka byla odebrána ze seznamu hledání. Nic nebylo odhlášeno.",
+    "keychainHeldDescription": "Vaše přihlášení ke Claude je stále uložené v přihlašovací klíčence tohoto Macu, ale vyhledávání v Klíčence ho nenajde. Nic nebylo odhlášeno. Vaše zpráva je uložená a odejde, jakmile se přihlášení znovu najde."
   },
   "email": {
     "title": "E-mail",
@@ -4109,13 +4156,16 @@
     "forgetBody": "Toto zařízení se k němu přestane připojovat. Chaty zůstanou na tom počítači.",
     "computerChat": "Stella na {name}",
     "pair": {
-      "intro": "Naskenujte to ve Stelle v telefonu, nebo vložte kód do Stelly na jiném počítači. Připojí se přímo k tomuto počítači, bez účtu, a funguje jednou.",
-      "copy": "Kopírovat kód"
+      "intro": "Naskenujte to pomocí Stella na telefonu. Na jiném počítači zadejte kód níže v aplikaci Stella v části „Použít Stellu jiného počítače“.",
+      "copy": "Kopírovat kód",
+      "shortLabel": "Krátký párovací kód",
+      "useOffline": "Použít offline kód",
+      "noShort": "Krátké kódy potřebují internet. Místo toho vložte tento kód na druhém počítači."
     },
     "enter": {
       "title": "Použít Stellu jiného počítače",
-      "intro": "Na tom počítači otevřete Nastavení › Účet › Připojit zařízení a vložte sem kód.",
-      "label": "Párovací kód",
+      "intro": "Nebo zadejte kód z nabídky Nastavení › Účet › Připojit zařízení na daném počítači.",
+      "label": "Kód",
       "connect": "Připojit",
       "connecting": "Připojování…"
     },
@@ -4134,7 +4184,29 @@
       "held": "{name} je v režimu spánku nebo offline. Vaše zpráva se odešle, až bude zpět.",
       "connecting": "Připojování k {name}…",
       "unpaired": "{name} zrušil spárování s tímto zařízením.",
-      "back": "Zpět na tento počítač"
+      "back": "Zpět na tento počítač",
+      "memoryTitle": "Paměť {name}",
+      "memoryEmpty": "Zatím nic uloženo."
+    },
+    "local": {
+      "label": "Hledat zařízení v této síti",
+      "description": "Telefony a počítače ve stejné síti se mohou spárovat bez kódu. Počítač se může zeptat na povolení přístupu k místní síti."
+    },
+    "nearby": {
+      "title": "Počítače v okolí",
+      "looking": "Hledání počítačů v této síti…",
+      "waiting": "Pro pokračování to povolte na {name}.",
+      "connectTo": "Připojit k {name}",
+      "digitsTitle": "Připojit k {name}",
+      "digitsIntro": "Zadejte šest číslic, které teď zobrazuje {name}.",
+      "digitsLabel": "Šestimístný kód",
+      "denied": "{name} připojení nepovolil.",
+      "ended": "{name} ukončil žádost. Zkuste to znovu.",
+      "requestTitle": "{name} chce používat Stella na tomto počítači",
+      "requestIntro": "Zadejte tento kód na {name} a povolte přístup. Pokud jste o to nežádali, přístup nepovolujte.",
+      "deny": "Nepovolit",
+      "allow": "Povolit",
+      "allowIntro": "Povolte to, jen pokud právě připojujete {name}."
     }
   }
 }

@@ -2,18 +2,19 @@
 // registry, each window's electronAPI, the message-box queue main raises, and the plumbing of web
 // windows' `<webview>`s (custom schemes, navigation, executeJavaScript).
 
-import path from "node:path";
 import { blob, freeBlob } from "../bridge";
 import { BrowserWindow, hostWindows, openWindowFrom, type WindowSnapshot } from "../electron/browser-window";
 import { engine } from "../electron/engine";
 import { hostDialogs, type HostDialogRequest } from "../electron/native";
-import { defaultSession, fetchProtocolIn } from "../electron/session";
+import { defaultSession, fetchProtocolIn, frameOf } from "../electron/session";
 import { WebContents } from "../electron/web-contents";
 import type { PageKey, PagePointer, PageWheel } from "../electron/chromium-page";
 import { rendererApiFor, type ElectronApi } from "./renderer-api";
 import { mediaPage, voicePage, type MediaPage } from "../media/media-page";
 import type { P2pApi } from "@stella/contracts/p2p";
 import { p2pApi } from "./p2p";
+import { localOwnerApi, type LocalOwnerApi } from "./local-owner";
+import { scheduleHostShrink } from "./memory-trim";
 
 export type ImagePreview = { dataUrl: string; width: number; height: number };
 
@@ -32,6 +33,8 @@ export type UiHost = {
   apiFor(windowId: string): ElectronApi | null;
   /** Pairing with phones and other computers directly, without an account (services/p2p). */
   p2p: P2pApi;
+  /** This computer's own owner store, which the UI reads and writes while no one is signed in (services/local-owner). */
+  localOwner: LocalOwnerApi;
   /** Focus changes of a host window (a DOM window's `focus` / `blur` for an aux window's tree); returns the stop. */
   onFocusChange(windowId: string, listener: (focused: boolean) => void): () => void;
   isFocused(windowId: string): boolean;
@@ -76,24 +79,43 @@ export type UiHost = {
 
 const FRAME_INTERVAL_MS = 1000 / 60;
 
-let previewWorker: Worker | null = null;
-let previewSeq = 0;
-const previewWaiters = new Map<number, (preview: ImagePreview | null) => void>();
+/**
+ * How many image previews decode at once. Each holds the whole file plus its decoded pixels (a 12 MP photo is ~48 MB
+ * decoded), so a drop of 20–30 photos runs through a short queue instead of all at once.
+ */
+const PREVIEW_CONCURRENCY = 2;
+let previewsRunning = 0;
+const previewsWaiting: Array<() => void> = [];
 
-function imagePreview(file: string, maxEdge: number): Promise<ImagePreview | null> {
-  if (!previewWorker) {
-    previewWorker = new Worker(path.join(import.meta.dir, "image-preview-worker.ts"));
-    previewWorker.onmessage = (e: MessageEvent<{ id: number; preview: ImagePreview | null }>) => {
-      previewWaiters.get(e.data.id)?.(e.data.preview);
-      previewWaiters.delete(e.data.id);
-    };
-    (previewWorker as Worker & { unref(): void }).unref();
+/** Decodes and scales an image off the JS thread using Bun's native Rust `Bun.Image` (no WASM worker or heap retention). */
+async function imagePreview(file: string, maxEdge: number): Promise<ImagePreview | null> {
+  if (previewsRunning < PREVIEW_CONCURRENCY) previewsRunning += 1;
+  else await new Promise<void>((resolve) => previewsWaiting.push(resolve));
+  try {
+    return await decodePreview(file, maxEdge);
+  } finally {
+    // The slot passes straight to the next waiting preview, or is given back.
+    const next = previewsWaiting.shift();
+    if (next) next();
+    else previewsRunning -= 1;
   }
-  const id = ++previewSeq;
-  return new Promise((resolve) => {
-    previewWaiters.set(id, resolve);
-    previewWorker!.postMessage({ id, file, maxEdge });
-  });
+}
+
+async function decodePreview(file: string, maxEdge: number): Promise<ImagePreview | null> {
+  try {
+    const bytes = await Bun.file(file).bytes();
+    const img = new Bun.Image(bytes);
+    const { width, height } = await img.metadata();
+    if (!(width > 0 && height > 0)) return null;
+    const scale = Math.min(1, maxEdge / Math.max(width, height, 1));
+    const preview = scale < 1 ? img.resize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))) : img;
+    const opaque = /\.jpe?g$/i.test(file);
+    const dataUrl = await (opaque ? preview.jpeg({ quality: 80 }) : preview.webp()).dataurl();
+    scheduleHostShrink();
+    return { dataUrl, width, height };
+  } catch {
+    return null;
+  }
 }
 
 const STANDARD_SCHEMES = new Set(["http", "https", "file", "data", "blob", "about", "javascript", "ws", "wss"]);
@@ -206,6 +228,7 @@ export function createUiHost(): UiHost {
       return win ? rendererApiFor(win.webContents) : null;
     },
     p2p: p2pApi(),
+    localOwner: localOwnerApi(),
     onFocusChange(windowId, listener) {
       const win = hostWindows.get(windowId);
       if (!win) return () => {};
@@ -262,10 +285,13 @@ export function createUiHost(): UiHost {
         const e = engine();
         if (!e) return;
         const respond = (status: number, headers: Record<string, string>, body: string | Uint8Array) => void e.webview.respond(req.rid, { status, headers, body }).catch(() => {});
-        const session = contentsId === undefined ? rendererSession() ?? defaultSession() : contentsById(contentsId)?.session;
+        const contents = contentsId === undefined ? undefined : contentsById(contentsId);
+        const session = contentsId === undefined ? rendererSession() ?? defaultSession() : contents?.session;
         if (!session) return respond(404, {}, "");
         const hasBody = req.body !== undefined && req.method !== "GET" && req.method !== "HEAD";
-        fetchProtocolIn(session, new Request(req.url, { method: req.method, headers: req.headers, body: hasBody ? req.body ?? undefined : undefined }))
+        // A WebView without contents of its own is a canvas page (agent-made HTML): an opaque origin, never the app's.
+        const frame = contents ? frameOf(contents.getURL()) : frameOf(null);
+        fetchProtocolIn(session, new Request(req.url, { method: req.method, headers: req.headers, body: hasBody ? req.body ?? undefined : undefined }), frame)
           .then(async (response) => {
             if (!response) return respond(404, { "content-type": "text/plain" }, "Not found");
             const headers: Record<string, string> = {};

@@ -5,7 +5,8 @@
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, ContinuousEventPriority, DefaultEventPriority, DiscreteEventPriority } from "react-reconciler/constants";
 import { createContext, type ReactNode } from "react";
-import { blob, command, commitCtx, ID_BASE, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./bridge";
+import { blob, command, commitCtx, currentGeneration, ID_BASE, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./bridge";
+import { TRACE, instrumentReact, traceCommitted, traceCreated, traceRenders, traceSpan, traceUpdate } from "./services/trace";
 
 type Handlers = Record<string, (...args: any[]) => void>;
 /** Props set through a ref, outside React. They stay over React's until set again. */
@@ -80,7 +81,7 @@ const ARGS: Record<string, (e: ElementEvent) => unknown[]> = {
   hover: (e) => [e.inside], focus: (e) => [e.focused, e.visible], focusWithin: (e) => [e.within],
   input: (e) => [e.value], submit: (e) => [e.value], link: (e) => [e.href], dropFiles: (e) => [e.paths],
   dropHover: (e) => [e.over], atBottom: (e) => [e.atBottom], farFromBottom: (e) => [e.far], title: (e) => [e.title], error: (e) => [e.error],
-  layout: (e) => [{ x: e.x, y: e.y, w: e.w, h: e.h }],
+  layout: (e) => [{ x: e.x, y: e.y, w: e.w, h: e.h }], size: (e) => [{ w: e.w, h: e.h }],
 };
 
 function payload(e: ElementEvent): unknown[] {
@@ -95,8 +96,8 @@ const APP_SCHEME_SRC = /^(?!file:|blob:)[a-z][a-z0-9+.-]*:\/\//i;
 
 async function fetchSrc(src: string): Promise<Response> {
   if (!APP_SCHEME_SRC.test(src) || /^(https?|blob):/i.test(src)) return fetch(src);
-  const { fetchProtocol } = await import("./electron/session");
-  const response = await fetchProtocol("", new Request(src));
+  const { APP_FRAME, fetchProtocol } = await import("./electron/session");
+  const response = await fetchProtocol("", new Request(src), APP_FRAME);
   if (!response) throw new Error(`no protocol handler for ${src}`);
   return response;
 }
@@ -187,7 +188,7 @@ function bytesOf(src: string): Uint8Array {
   const comma = src.indexOf(",");
   const meta = src.slice(5, comma);
   const body = src.slice(comma + 1);
-  return meta.endsWith(";base64") ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(body));
+  return meta.endsWith(";base64") ? Buffer.from(body, "base64") : new TextEncoder().encode(decodeURIComponent(body));
 }
 
 /** `<markdown images>` targets the engine can't read itself load as blobs, as `<image src>` does: one per source,
@@ -232,9 +233,10 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
     out[k] = v;
   }
   const size = inst.handlers.size;
-  if (size) {
-    // `onSize` rides the engine's layout events and fires only when the size changes: content
-    // moving under a scroll changes every rect it reports, never its size.
+  // The engine's `size` event fires only when the size changes, so content moving under a scroll
+  // sends nothing. An `id`'d element rides its layout events instead: those are replayed to an
+  // element remounted under the same id, which the engine never reports again.
+  if (size && typeof props.id === "string") {
     delete inst.handlers.size;
     on.splice(on.indexOf("size"), 1);
     const layout = inst.handlers.layout;
@@ -338,6 +340,7 @@ function dispatchElement(e: ElementEvent) {
   const fn = inst?.handlers[e.e];
   if (!fn) return;
   const discrete = DISCRETE.has(e.e);
+  const traceStart = TRACE ? performance.now() : 0;
   const previous = currentPriority;
   pressKeys = e.e === "press" && e.keys === true;
   currentPriority = discrete ? DiscreteEventPriority : CONTINUOUS.has(e.e) ? ContinuousEventPriority : DefaultEventPriority;
@@ -353,6 +356,7 @@ function dispatchElement(e: ElementEvent) {
   } finally {
     currentPriority = previous;
     pressKeys = false;
+    if (TRACE) traceSpan("event", e.e, traceStart, e.n, inst?.react.id ?? inst?.type);
   }
 }
 
@@ -371,6 +375,7 @@ function place(inst: Instance) {
   } else {
     instances.set(inst.id, inst);
     const props = inst.react;
+    if (TRACE) traceCreated(props.id);
     inst.json = serialize(inst, props);
     ops.props(inst.id, inst.json);
     if (typeof props.id === "string" && inst.handlers.layout) {
@@ -394,6 +399,57 @@ function release(inst: Instance) {
   }
   instances.delete(inst.id);
   dropSrc(inst);
+}
+
+let commitTrace: { start: number; ops: number; bytes: number } | null = null;
+
+const isIgnored = (k: string, v: unknown) =>
+  k === "children" || k === "ref" || v === undefined || v === null || (v === false && !KEEPS_FALSE.has(k));
+
+const isEventProp = (k: string, v: unknown): v is (...args: any[]) => void =>
+  typeof v === "function" && k.length > 2 && k.startsWith("on") && k[2] === k[2].toUpperCase();
+
+/**
+ * Fast path for `commitUpdate`: when React re-renders an element whose serialized props are
+ * identical (e.g. parent re-rendered or only inline callback closures changed), refresh the
+ * handler table in place without allocating an intermediate props object or running JSON.stringify.
+ */
+function samePropsFast(inst: Instance, prev: Record<string, any>, next: Record<string, any>): boolean {
+  if (inst.direct || inst.forced || inst.type === "image" || inst.type === "markdown") return false;
+  if (typeof next.id === "string" && (typeof next.onSize === "function" || typeof prev.onSize === "function")) return false;
+  if (inst.type === "text" && textOf(prev.children) !== textOf(next.children)) return false;
+  let prevHandlerCount = 0;
+  for (const k in prev) {
+    const pv = prev[k];
+    if (isIgnored(k, pv)) continue;
+    const nv = next[k];
+    if (isEventProp(k, pv)) {
+      if (!isEventProp(k, nv)) return false;
+      prevHandlerCount++;
+      continue;
+    }
+    if (!Object.is(pv, nv)) return false;
+  }
+  let nextHandlerCount = 0;
+  for (const k in next) {
+    const nv = next[k];
+    if (isIgnored(k, nv)) continue;
+    if (isEventProp(k, nv)) {
+      nextHandlerCount++;
+      if (!(k in prev) || !isEventProp(k, prev[k])) return false;
+      continue;
+    }
+    if (!(k in prev) || isIgnored(k, prev[k])) return false;
+  }
+  if (prevHandlerCount !== nextHandlerCount) return false;
+  inst.react = next;
+  if (nextHandlerCount > 0) {
+    for (const k in next) {
+      const nv = next[k];
+      if (isEventProp(k, nv)) inst.handlers[eventName(k)] = nv;
+    }
+  }
+  return true;
 }
 
 const config: any = {
@@ -440,8 +496,13 @@ const config: any = {
   insertInContainerBefore: (p: Container | Instance, c: Instance, b: Instance) => { place(c); ops.insert(p.id, c.id, b.id); },
   removeChild: (p: Instance, c: Instance) => { release(c); ops.remove(p.id, c.id); },
   removeChildFromContainer: (p: Container | Instance, c: Instance) => { release(c); ops.remove(p.id, c.id); },
-  commitUpdate(inst: Instance, _type: string, _old: any, next: any) {
+  commitUpdate(inst: Instance, _type: string, old: any, next: any) {
+    if (samePropsFast(inst, old, next)) {
+      if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, false);
+      return;
+    }
     const json = serialize(inst, next);
+    if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, json !== inst.json);
     if (json !== inst.json) { inst.json = json; ops.props(inst.id, json); }
   },
   commitTextUpdate(inst: Instance, _old: string, text: string) {
@@ -462,11 +523,19 @@ const config: any = {
   getRootHostContext: () => ({}),
   getChildHostContext: (ctx: object) => ctx,
   getPublicInstance: (i: Instance) => i,
-  prepareForCommit: () => null,
+  prepareForCommit: () => {
+    if (TRACE) commitTrace = { start: performance.now(), ops: stats.ops, bytes: stats.bytes };
+    return null;
+  },
   resetAfterCommit: () => {
     stats.renders++;
     joinTask();
     flushFrame(true);
+    if (TRACE && commitTrace) {
+      traceSpan("commit", "commit", commitTrace.start, stats.ops - commitTrace.ops, stats.bytes - commitTrace.bytes);
+      traceCommitted(currentGeneration());
+      commitTrace = null;
+    }
     if (fresh.length && (swapping || gone.size)) queueMicrotask(replayFresh);
     else if (!swapping) { fresh = []; gone.clear(); }
   },
@@ -495,11 +564,14 @@ const config: any = {
   bindToConsole: (methodName: string, args: unknown[]) => (console as any)[methodName].bind(console, ...args),
 };
 
+instrumentReact(config);
+
 // @types/react-reconciler (0.32) lags the 0.34 runtime's sync APIs; type what we use.
 const reconciler = Reconciler(config) as ReturnType<typeof Reconciler> & {
   updateContainerSync(el: ReactNode, root: unknown, parent: null, cb: null): void;
   flushSyncWork(): void;
 };
+traceRenders(reconciler);
 const container: Container = { id: 0, scope: "" };
 // A concurrent root batches a task's updates into one render, as createRoot does in a browser;
 // discrete element events flush before returning, so each one is answered by its own commit.

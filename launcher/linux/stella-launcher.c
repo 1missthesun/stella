@@ -19,6 +19,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/un.h>
@@ -26,15 +27,18 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <fontconfig/fontconfig.h>
 #include <glib-unix.h>
 #include <gtk/gtk.h>
+#include <pango/pangocairo.h>
+#include <pango/pangofc-fontmap.h>
 #include <libsecret/secret.h>
-#include <webkit2/webkit2.h>
 #include <openssl/bio.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 
+#include "../common/launcher_ui.h"
 #include "../common/mini_json.h"
 
 extern char **environ;
@@ -47,7 +51,7 @@ extern char **environ;
 #define DEFAULT_BACKEND_URL "https://stella-v2-cloud-builder-prod.fromyou.workers.dev"
 #endif
 #ifndef RELEASES_URL
-#define RELEASES_URL "https://pub-a319aaada8144dc9be5a83625033769c.r2.dev"
+#define RELEASES_URL "https://dl.stella.sh"
 #endif
 #ifndef UPDATE_PUBLIC_KEY
 #define UPDATE_PUBLIC_KEY ""
@@ -55,6 +59,12 @@ extern char **environ;
 #define UPSTREAM_BRANCH "main"
 #define UPSTREAM_REMOTE_NAME "stella-upstream"
 #define KNOWN_GOOD_REF "refs/stella/known-good"
+/* What going back to the last working version left (the version that broke). */
+#define RETURNED_FROM_REF "refs/stella/returned-from"
+/* The newest "Return to the last working version" commit already brought back. */
+#define HEALED_RETURN_REF "refs/stella/healed-return"
+#define PUBLISHED_REF "refs/remotes/" UPSTREAM_REMOTE_NAME "/" UPSTREAM_BRANCH
+#define RETURN_SUBJECT "Return to the last working version"
 #define NOTES_REF "stella-signed"
 #define RELAUNCH_EXIT_CODE 75
 #define OUTPUT_LINES 40
@@ -302,6 +312,7 @@ typedef struct {
     char *install_root, *app, *app_staging, *server_file;
     char *runtimes, *logs, *launcher_log, *electron_log, *install_log;
     char *signing_pub, *state_file, *lock_file, *isolated_user_data, *isolated_home, *bin_dir;
+    char *hydration_file;
 } Paths;
 
 static Paths P;
@@ -340,6 +351,7 @@ static void paths_resolve(void) {
     P.isolated_user_data = xasprintf("%s/user-data", P.root);
     P.isolated_home = xasprintf("%s/stella-home", P.root);
     P.bin_dir = xasprintf("%s/bin", P.root);
+    P.hydration_file = xasprintf("%s/hydration.json", P.root);
 }
 
 typedef struct {
@@ -432,9 +444,17 @@ typedef struct {
     char *prepared_head;
     char *installed_at;
     char *key_store;
+    /* Set while the app folder is a first install's app bundle (no git, no
+     * packages): the commit it was built from, which hydration checks out. */
+    char *bundle_commit;
+    /* The manifest's `history` for that commit (a git pack on the CDN), if it has one. */
+    char *bundle_history_url;
+    char *bundle_history_sha256;
 } State;
 
 static State S;
+/* The hydration thread saves the state while the supervisor may too. */
+static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void state_load(void) {
     char *data = read_file(P.state_file, NULL);
@@ -446,18 +466,25 @@ static void state_load(void) {
         if ((v = mj_get_string(json, "preparedHead"))) S.prepared_head = xstrdup(v);
         if ((v = mj_get_string(json, "installedAt"))) S.installed_at = xstrdup(v);
         if ((v = mj_get_string(json, "keyStore"))) S.key_store = xstrdup(v);
+        if ((v = mj_get_string(json, "bundleCommit"))) S.bundle_commit = xstrdup(v);
+        if ((v = mj_get_string(json, "bundleHistory"))) S.bundle_history_url = xstrdup(v);
+        if ((v = mj_get_string(json, "bundleHistorySha256"))) S.bundle_history_sha256 = xstrdup(v);
     }
     mj_free(json);
     free(data);
 }
 
 static void state_save(void) {
-    const char *names[] = {"bunLockHash", "installedAt", "keyStore", "preparedHead"};
-    const char *values[] = {S.bun_lock_hash, S.installed_at, S.key_store, S.prepared_head};
-    char *out = xstrdup("{");
+    const char *names[] = {"bunLockHash", "bundleCommit", "bundleHistory", "bundleHistorySha256",
+                           "installedAt", "keyStore", "preparedHead"};
+    const char *values[] = {S.bun_lock_hash, S.bundle_commit, S.bundle_history_url, S.bundle_history_sha256,
+                            S.installed_at, S.key_store, S.prepared_head};
+    char *out;
     int first = 1;
     size_t i;
-    for (i = 0; i < 4; i++) {
+    pthread_mutex_lock(&state_lock);
+    out = xstrdup("{");
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         char *q, *next;
         if (!values[i]) continue;
         q = mj_quote(values[i]);
@@ -473,6 +500,7 @@ static void state_save(void) {
         out = next;
     }
     write_file_atomic(P.state_file, out, strlen(out), 0644);
+    pthread_mutex_unlock(&state_lock);
     free(out);
 }
 
@@ -481,19 +509,23 @@ static void state_reset_install(void) {
     free(S.bun_lock_hash);
     free(S.prepared_head);
     free(S.installed_at);
+    free(S.bundle_commit);
+    free(S.bundle_history_url);
+    free(S.bundle_history_sha256);
     memset(&S, 0, sizeof(S));
     S.key_store = key_store;
     S.installed_at = iso_now();
     state_save();
 }
 
-typedef enum { CHOICE_NONE, CHOICE_RETURN, CHOICE_REINSTALL, CHOICE_RETRY, CHOICE_QUIT } Choice;
+typedef enum { CHOICE_NONE, CHOICE_RETURN, CHOICE_REINSTALL, CHOICE_RETRY, CHOICE_REPAIR, CHOICE_QUIT } Choice;
 
 static const char *choice_name(Choice c) {
     switch (c) {
     case CHOICE_RETURN: return "return";
     case CHOICE_REINSTALL: return "reinstall";
     case CHOICE_RETRY: return "retry";
+    case CHOICE_REPAIR: return "repair";
     case CHOICE_QUIT: return "quit";
     default: return "none";
     }
@@ -511,6 +543,7 @@ typedef struct {
     int self_test;
     int start;
     int show;
+    int recovery;
     char *source;
     char *source_ref;
     char *backend;
@@ -554,18 +587,26 @@ static void follow_server_file(void) {
 }
 
 static const char *USAGE =
-    "usage: stella-launcher [--start [--show]] [--version] [--self-test] [--source <path|git url>]\n"
+    "usage: stella-launcher [--start [--show]] [--recovery] [--version] [--self-test] [--source <path|git url>]\n"
     "                       [--source-ref <ref>] [--backend <url>] [--bun <path>] [--hold <seconds>]\n"
-    "                       [--recovery-choice return|retry|quit] [--capture-dir <dir>]\n"
+    "                       [--recovery-choice return|repair|retry|quit] [--capture-dir <dir>]\n"
     "                       [--engine electron|rune] [--engine-bin <path>]\n"
+    "\n"
+    "Opening the launcher starts Stella; its window shows only for an install or update step, or\n"
+    "when Stella can't start. --recovery shows the window with Start, rollback and reinstall instead.\n"
     "\n"
     "Environment: STELLA_LAUNCHER_ROOT (install root, for testing),\n"
     "STELLA_LAUNCHER_KEY_FILE (0600 PEM instead of the Secret Service),\n"
     "STELLA_LAUNCHER_BACKEND_URL (wins over <root>/server.json), STELLA_LAUNCHER_STABLE_SECONDS,\n"
     "STELLA_LAUNCHER_READY_TIMEOUT_SECONDS, STELLA_LAUNCHER_PREPARE_TIMEOUT_SECONDS,\n"
     "STELLA_LAUNCHER_PACKAGED=1 (a distribution package provides the menu entry and icon),\n"
-    "STELLA_LAUNCHER_ENGINE=rune or the file <root>/rune-engine (start the Rune engine instead of Electron),\n"
-    "STELLA_LAUNCHER_ENGINE_BIN (a local stella-engine binary; implies rune).\n";
+    "STELLA_LAUNCHER_ENGINE=rune|electron or the file <root>/rune-engine or <root>/electron-engine\n"
+    "(the engine; by default Rune wherever the source pins a stella-engine build for this platform),\n"
+    "STELLA_LAUNCHER_ENGINE_BIN (a local stella-engine binary; implies rune),\n"
+    "STELLA_LAUNCHER_MIRROR_URL (where GitHub runtime downloads are tried first; \"off\" for none),\n"
+    "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 180 by default),\n"
+    "STELLA_LAUNCHER_UPDATE_URL (check this launcher/stable/ instead, even for a local build or a test root),\n"
+    "STELLA_LAUNCHER_UPDATE_DELAY_SECONDS, STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS (6 hours by default).\n";
 
 static void parse_options(int argc, char **argv) {
     int i;
@@ -584,6 +625,7 @@ static void parse_options(int argc, char **argv) {
         if (!strcmp(a, "--self-test")) O.self_test = 1;
         else if (!strcmp(a, "--start")) O.start = 1;
         else if (!strcmp(a, "--show")) O.show = 1;
+        else if (!strcmp(a, "--recovery")) O.recovery = 1;
         else if (!strcmp(a, "--source")) O.source = xstrdup(VALUE());
         else if (!strcmp(a, "--source-ref")) O.source_ref = xstrdup(VALUE());
         else if (!strcmp(a, "--backend")) { free(O.backend); O.backend = xstrdup(VALUE()); }
@@ -596,6 +638,7 @@ static void parse_options(int argc, char **argv) {
             const char *v = VALUE();
             if (!strcmp(v, "return")) O.recovery_choice = CHOICE_RETURN;
             else if (!strcmp(v, "retry")) O.recovery_choice = CHOICE_RETRY;
+            else if (!strcmp(v, "repair")) O.recovery_choice = CHOICE_REPAIR;
             else if (!strcmp(v, "quit")) O.recovery_choice = CHOICE_QUIT;
             else { fprintf(stderr, "unknown recovery choice\n"); exit(64); }
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { fputs(USAGE, stdout); exit(0); }
@@ -1089,12 +1132,20 @@ static const char *IDENTITY_ENV[] = {"GIT_AUTHOR_NAME=Stella", "GIT_AUTHOR_EMAIL
                                      "GIT_COMMITTER_NAME=Stella", "GIT_COMMITTER_EMAIL=stella@localhost", NULL};
 
 static int git_raw(const char *const *args, const char *cwd, const char *const *extra_env, CmdResult *r) {
-    StrList argv = {0}, env = base_environment();
+    StrList argv = {0}, env;
     size_t i;
     int rc;
+    if (!g_git) {
+        set_error("git is not set up yet.");
+        return -1;
+    }
+    env = base_environment();
     sl_push(&argv, g_git->bin);
     for (i = 0; args[i]; i++) sl_push(&argv, args[i]);
     env_set(&env, "GIT_TERMINAL_PROMPT", "0");
+    /* An app folder without .git (a first install's app bundle, before
+     * hydration) must not find a repository above it. */
+    env_set(&env, "GIT_CEILING_DIRECTORIES", P.root);
     for (i = 0; extra_env && extra_env[i]; i++) {
         char *key = xstrdup(extra_env[i]), *eq = strchr(key, '=');
         if (eq) { *eq = 0; env_set(&env, key, eq + 1); }
@@ -1325,38 +1376,34 @@ static int accept_outside_changes(const OutsideChanges *seen) {
     return 0;
 }
 
-__asm__(".section .rodata\n"
-        ".global launcher_html\n"
-        "launcher_html:\n"
-        ".incbin \"" LAUNCHER_HTML "\"\n"
-        ".byte 0\n"
-        ".previous\n");
-extern const char launcher_html[];
-
 typedef enum { PHASE_IDLE, PHASE_STARTING, PHASE_RUNNING, PHASE_STOPPING, PHASE_FAILED, PHASE_CHANGED } Phase;
-static const char *const PHASE_NAMES[] = {"idle", "starting", "running", "stopping", "failed", "changed"};
 
-typedef enum { CMD_NONE, CMD_START, CMD_RETURN, CMD_REINSTALL, CMD_ACCEPT, CMD_QUIT } Command;
+typedef enum { CMD_NONE, CMD_START, CMD_RETURN, CMD_REINSTALL, CMD_ACCEPT, CMD_REPAIR, CMD_QUIT } Command;
 
 #define SHOWN_CHANGES 200
 
 static int g_ui;
 static volatile sig_atomic_t g_shutdown;
+/* Opening Stella again while it runs: the supervisor asks Stella to come forward. */
+static volatile sig_atomic_t g_focus;
 
 typedef struct {
     GMutex lock;
     GCond cond;
     Phase phase;
-    char *status, *reason, *version;
+    char *status, *reason, *version, *title;
     double progress, progress_to;
     StrList output;
     int has_known_good;
+    int can_repair;
     OutsideChanges changes;
     Command command;
     int loaded;
     int captures;
-    GtkWidget *window;
-    WebKitWebView *view;
+    GtkWidget *window, *area;
+    Lui *lui;
+    guint tick_id;
+    GSettings *interface_settings;
     int want_visible;
     int captured_starting;
 } Ui;
@@ -1366,61 +1413,278 @@ static int has_known_good(void);
 
 static int idle_or_failed(Phase p) { return p == PHASE_IDLE || p == PHASE_FAILED || p == PHASE_CHANGED; }
 
-static char *ui_state_json(void) {
-    GString *s = g_string_new(NULL);
-    char *status = mj_quote(U.status ? U.status : ""), *reason = mj_quote(U.reason ? U.reason : "");
-    char *version = mj_quote(U.version ? U.version : "");
+/* The launcher window: launcher/common/launcher_ui drawn with cairo and pango.
+ * No web view, so no web or network processes beside the launcher. */
+#define FONT_INCBIN(sym, file)                                                                                        \
+    __asm__(".section .rodata\n"                                                                                       \
+            ".global " #sym "\n"                                                                                       \
+            ".balign 16\n" #sym ":\n"                                                                                  \
+            ".incbin \"" LAUNCHER_FONTS "/" file "\"\n"                                                                \
+            ".global " #sym "_end\n" #sym "_end:\n"                                                                    \
+            ".previous\n");                                                                                            \
+    extern const unsigned char sym[], sym##_end[];
+FONT_INCBIN(font_display_600, "stella-display-600.ttf")
+FONT_INCBIN(font_text_400, "stella-text-400.ttf")
+FONT_INCBIN(font_text_500, "stella-text-500.ttf")
+FONT_INCBIN(font_text_600, "stella-text-600.ttf")
+FONT_INCBIN(font_text_650, "stella-text-650.ttf")
+
+static PangoFontDescription *g_font_desc[LUI_FONT_COUNT];
+static PangoContext *g_pango;
+
+/* fontconfig takes fonts by path: each embedded face goes into a memfd that
+ * stays open, named /proc/self/fd/N. */
+static void ui_fonts_load(void) {
+    static const struct {
+        const unsigned char *start, *end;
+    } faces[] = {{font_display_600, font_display_600_end}, {font_text_400, font_text_400_end},
+                 {font_text_500, font_text_500_end},       {font_text_600, font_text_600_end},
+                 {font_text_650, font_text_650_end}};
+    static const char *const families[LUI_FONT_COUNT] = {"Stella Display", "Stella Text 400", "Stella Text 500",
+                                                         "Stella Text 600", "Stella Text 650", "monospace"};
     size_t i;
-    g_string_append_printf(s, "{\"platform\":\"linux\",\"phase\":\"%s\",\"status\":%s,\"reason\":%s,"
-                              "\"progress\":%.3f,\"progressTo\":%.3f,\"hasKnownGood\":%s,\"version\":%s,\"output\":[",
-                           PHASE_NAMES[U.phase], status, reason, U.progress, U.progress_to,
-                           U.has_known_good ? "true" : "false", version);
-    for (i = 0; i < U.output.count; i++) {
-        char *q = mj_quote(U.output.items[i]);
-        g_string_append_printf(s, "%s%s", i ? "," : "", q);
-        free(q);
+    for (i = 0; i < sizeof(faces) / sizeof(faces[0]); i++) {
+        size_t size = (size_t)(faces[i].end - faces[i].start);
+        int fd = (int)syscall(SYS_memfd_create, "stella-launcher-font", 1u /* MFD_CLOEXEC */);
+        char path[64];
+        if (fd < 0 || write(fd, faces[i].start, size) != (ssize_t)size) {
+            LOG("ui: could not stage a font (%s)", strerror(errno));
+            if (fd >= 0) close(fd);
+            continue;
+        }
+        snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+        if (!FcConfigAppFontAddFile(NULL, (const FcChar8 *)path)) LOG("ui: fontconfig refused %s", path);
     }
-    g_string_append(s, "],\"changes\":[");
-    for (i = 0; i < U.changes.paths.count && i < SHOWN_CHANGES; i++) {
-        char *path = mj_quote(U.changes.paths.items[i]), *kind = mj_quote(U.changes.kinds.items[i]);
-        g_string_append_printf(s, "%s{\"path\":%s,\"kind\":%s}", i ? "," : "", path, kind);
-        free(path);
-        free(kind);
+    pango_fc_font_map_config_changed(PANGO_FC_FONT_MAP(pango_cairo_font_map_get_default()));
+    /* Set the family directly: parsing "Stella Text 400" would read 400 as a size. */
+    for (i = 0; i < LUI_FONT_COUNT; i++) {
+        g_font_desc[i] = pango_font_description_new();
+        pango_font_description_set_family_static(g_font_desc[i], families[i]);
     }
-    g_string_append_printf(s, "],\"moreChanges\":%zu}",
-                           U.changes.paths.count > SHOWN_CHANGES ? U.changes.paths.count - SHOWN_CHANGES : 0);
-    free(status);
-    free(reason);
-    free(version);
-    return g_string_free(s, FALSE);
+    g_pango = pango_font_map_create_context(pango_cairo_font_map_get_default());
+    pango_context_set_round_glyph_positions(g_pango, FALSE);
 }
 
-static void ui_eval_main(const char *script) {
-    webkit_web_view_evaluate_javascript(U.view, script, -1, NULL, NULL, NULL, NULL, NULL);
+/* The page's font options: the desktop's antialiasing and hinting, but glyphs at
+ * fractional positions like a browser lays them out. */
+static void ui_font_options(void) {
+    const cairo_font_options_t *screen = gdk_screen_get_font_options(gdk_screen_get_default());
+    cairo_font_options_t *options = screen ? cairo_font_options_copy(screen) : cairo_font_options_create();
+    cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+    pango_cairo_context_set_font_options(g_pango, options);
+    cairo_font_options_destroy(options);
+}
+
+static PangoLayout *ui_layout(const LuiTextStyle *s, const char *text, int len) {
+    PangoLayout *layout = pango_layout_new(g_pango);
+    PangoFontDescription *desc = pango_font_description_copy_static(g_font_desc[s->font]);
+    PangoAttrList *attrs = pango_attr_list_new();
+    pango_font_description_set_absolute_size(desc, s->size * PANGO_SCALE);
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+    if (s->tracking != 0) pango_attr_list_insert(attrs, pango_attr_letter_spacing_new((int)(s->tracking * PANGO_SCALE + (s->tracking < 0 ? -0.5f : 0.5f))));
+    if (s->tabular) pango_attr_list_insert(attrs, pango_attr_font_features_new("tnum"));
+    pango_layout_set_attributes(layout, attrs);
+    pango_attr_list_unref(attrs);
+    pango_layout_set_text(layout, text, len);
+    return layout;
+}
+
+static void cr_color(cairo_t *cr, LuiColor c) { cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a); }
+
+static void cr_round_rect(cairo_t *cr, float x, float y, float w, float h, float r) {
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (r <= 0) {
+        cairo_rectangle(cr, x, y, w, h);
+        return;
+    }
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - r, y + r, r, -G_PI / 2, 0);
+    cairo_arc(cr, x + w - r, y + h - r, r, 0, G_PI / 2);
+    cairo_arc(cr, x + r, y + h - r, r, G_PI / 2, G_PI);
+    cairo_arc(cr, x + r, y + r, r, G_PI, 3 * G_PI / 2);
+    cairo_close_path(cr);
+}
+
+static void cr_path(cairo_t *cr, const LuiPathOp *ops, int count) {
+    int i;
+    cairo_new_path(cr);
+    for (i = 0; i < count; i++) {
+        const LuiPathOp *o = &ops[i];
+        switch (o->verb) {
+        case LUI_PATH_MOVE: cairo_move_to(cr, o->x, o->y); break;
+        case LUI_PATH_LINE: cairo_line_to(cr, o->x, o->y); break;
+        case LUI_PATH_CUBIC: cairo_curve_to(cr, o->x1, o->y1, o->x2, o->y2, o->x, o->y); break;
+        case LUI_PATH_CLOSE: cairo_close_path(cr); break;
+        }
+    }
+}
+
+static void p_fill_rect(void *ctx, float x, float y, float w, float h, float radius, LuiColor c) {
+    cairo_t *cr = ctx;
+    if (c.a <= 0 || w <= 0 || h <= 0) return;
+    cr_round_rect(cr, x, y, w, h, radius);
+    cr_color(cr, c);
+    cairo_fill(cr);
+}
+
+static void p_stroke_rect(void *ctx, float x, float y, float w, float h, float radius, float width, LuiColor c) {
+    cairo_t *cr = ctx;
+    if (c.a <= 0) return;
+    cr_round_rect(cr, x, y, w, h, radius);
+    cr_color(cr, c);
+    cairo_set_line_width(cr, width);
+    cairo_stroke(cr);
+}
+
+static void p_fill_path(void *ctx, const LuiPathOp *ops, int count, const LuiPaint *paint) {
+    cairo_t *cr = ctx;
+    cairo_pattern_t *pattern = NULL;
+    int i;
+    cr_path(cr, ops, count);
+    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+    if (paint->kind == LUI_PAINT_SOLID) {
+        cr_color(cr, paint->color);
+    } else {
+        pattern = paint->kind == LUI_PAINT_LINEAR
+                      ? cairo_pattern_create_linear(paint->x1, paint->y1, paint->x2, paint->y2)
+                      : cairo_pattern_create_radial(paint->x1, paint->y1, 0, paint->x1, paint->y1, paint->r);
+        for (i = 0; i < paint->stop_count; i++) {
+            LuiColor c = paint->stops[i].color;
+            cairo_pattern_add_color_stop_rgba(pattern, paint->stops[i].offset, c.r, c.g, c.b, c.a);
+        }
+        cairo_set_source(cr, pattern);
+    }
+    cairo_fill(cr);
+    if (pattern) cairo_pattern_destroy(pattern);
+}
+
+static void p_stroke_path(void *ctx, const LuiPathOp *ops, int count, float width, LuiColor c) {
+    cairo_t *cr = ctx;
+    if (c.a <= 0) return;
+    cr_path(cr, ops, count);
+    cr_color(cr, c);
+    cairo_set_line_width(cr, width);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_stroke(cr);
+}
+
+static void p_metrics(void *ctx, const LuiTextStyle *s, float *ascent, float *descent) {
+    PangoFontDescription *desc = pango_font_description_copy_static(g_font_desc[s->font]);
+    PangoFontMetrics *m;
+    (void)ctx;
+    pango_font_description_set_absolute_size(desc, s->size * PANGO_SCALE);
+    m = pango_context_get_metrics(g_pango, desc, NULL);
+    *ascent = (float)pango_font_metrics_get_ascent(m) / PANGO_SCALE;
+    *descent = (float)pango_font_metrics_get_descent(m) / PANGO_SCALE;
+    pango_font_metrics_unref(m);
+    pango_font_description_free(desc);
+}
+
+static float p_measure(void *ctx, const LuiTextStyle *s, const char *text, int len) {
+    PangoLayout *layout = ui_layout(s, text, len);
+    PangoRectangle logical;
+    (void)ctx;
+    pango_layout_get_extents(layout, NULL, &logical);
+    g_object_unref(layout);
+    return (float)logical.width / PANGO_SCALE;
+}
+
+static void p_draw_text(void *ctx, const LuiTextStyle *s, float x, float y, LuiColor c, const char *text, int len) {
+    cairo_t *cr = ctx;
+    PangoLayout *layout = ui_layout(s, text, len);
+    cr_color(cr, c);
+    cairo_move_to(cr, x, y - (float)pango_layout_get_baseline(layout) / PANGO_SCALE);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+}
+
+static void p_push_clip(void *ctx, float x, float y, float w, float h) {
+    cairo_t *cr = ctx;
+    cairo_save(cr);
+    cairo_rectangle(cr, x, y, w, h);
+    cairo_clip(cr);
+}
+
+static void p_pop_clip(void *ctx) { cairo_restore((cairo_t *)ctx); }
+
+static double ui_now(void) { return (double)g_get_monotonic_time() / 1e6; }
+
+/* Draws a frame into cr (in window points). Returns 1 while it moves. */
+static int ui_paint(cairo_t *cr) {
+    LuiPainter painter = {cr,           p_fill_rect, p_stroke_rect, p_fill_path, p_stroke_path, p_metrics,
+                          p_measure,    p_draw_text, p_push_clip,   p_pop_clip};
+    pango_cairo_update_context(cr, g_pango);
+    return lui_paint(U.lui, &painter, ui_now());
+}
+
+static int ui_tick_wanted;
+
+static gboolean ui_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+    (void)clock;
+    (void)data;
+    if (!ui_tick_wanted) {
+        U.tick_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+    gtk_widget_queue_draw(widget);
+    return G_SOURCE_CONTINUE;
+}
+
+static void ui_redraw(void) {
+    if (U.area) gtk_widget_queue_draw(U.area);
+}
+
+static gboolean ui_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    (void)data;
+    ui_tick_wanted = ui_paint(cr);
+    if (ui_tick_wanted && !U.tick_id) U.tick_id = gtk_widget_add_tick_callback(widget, ui_tick, NULL, NULL);
+    return TRUE;
 }
 
 static void ui_render_main(void) {
-    char *json, *script;
+    LuiState st;
+    LuiChange *changes;
+    size_t i, shown;
+    memset(&st, 0, sizeof(st));
     g_mutex_lock(&U.lock);
-    if (!U.loaded) {
-        g_mutex_unlock(&U.lock);
-        return;
+    shown = U.changes.paths.count < SHOWN_CHANGES ? U.changes.paths.count : SHOWN_CHANGES;
+    changes = g_new0(LuiChange, shown ? shown : 1);
+    for (i = 0; i < shown; i++) {
+        changes[i].path = U.changes.paths.items[i];
+        changes[i].kind = U.changes.kinds.items[i];
     }
-    json = ui_state_json();
+    st.phase = (LuiPhase)U.phase;
+    st.status = U.status;
+    st.reason = U.reason;
+    st.title = U.title;
+    st.version = U.version;
+    st.progress = U.phase == PHASE_STARTING ? U.progress : 0;
+    st.progress_to = U.phase == PHASE_STARTING ? U.progress_to : 0;
+    st.offer_recovery = 1;
+    st.can_repair = U.can_repair;
+    st.has_known_good = U.has_known_good;
+    st.output = (const char *const *)U.output.items;
+    st.output_count = (int)U.output.count;
+    st.changes = changes;
+    st.change_count = (int)shown;
+    st.more_changes = (int)(U.changes.paths.count - shown);
+    lui_set_state(U.lui, &st, ui_now());
     g_mutex_unlock(&U.lock);
-    script = xasprintf("window.stellaLauncher.render(%s)", json);
-    ui_eval_main(script);
-    free(script);
-    g_free(json);
+    g_free(changes);
+    ui_redraw();
+}
+
+static void ui_show_settings_main(int open) {
+    lui_show_settings(U.lui, open, ui_now());
+    ui_redraw();
 }
 
 static void ui_present_main(void) {
-    int loaded;
     U.want_visible = 1;
-    g_mutex_lock(&U.lock);
-    loaded = U.loaded;
-    g_mutex_unlock(&U.lock);
-    if (loaded) gtk_window_present(GTK_WINDOW(U.window));
+    gtk_window_present(GTK_WINDOW(U.window));
 }
 
 static void ui_hide_main(void) {
@@ -1428,26 +1692,33 @@ static void ui_hide_main(void) {
     gtk_widget_hide(U.window);
 }
 
-static void ui_snapshot_done(GObject *source, GAsyncResult *result, gpointer data) {
-    char *path = data, *dir = xstrdup(path), *slash;
-    GError *error = NULL;
-    cairo_surface_t *surface = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source), result, &error);
-    if ((slash = strrchr(dir, '/'))) { *slash = 0; mkdirs(dir, 0755); }
-    if (surface && cairo_surface_write_to_png(surface, path) == CAIRO_STATUS_SUCCESS) LOG("ui: captured %s", path);
-    else LOG("ui: could not capture %s: %s", path, error ? error->message : "write failed");
-    if (surface) cairo_surface_destroy(surface);
-    g_clear_error(&error);
+/* The window as it is drawn now, at the display's scale, whether or not it is on screen. */
+static void ui_snapshot(const char *path) {
+    int scale = U.area ? gtk_widget_get_scale_factor(U.area) : 1;
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, LUI_WIDTH * scale, LUI_HEIGHT * scale);
+    cairo_t *cr = cairo_create(surface);
+    char *dir = xstrdup(path), *slash;
+    cairo_scale(cr, scale, scale);
+    ui_paint(cr);
+    cairo_destroy(cr);
+    if ((slash = strrchr(dir, '/'))) {
+        *slash = 0;
+        mkdirs(dir, 0755);
+    }
+    if (cairo_surface_write_to_png(surface, path) == CAIRO_STATUS_SUCCESS) LOG("ui: captured %s", path);
+    else LOG("ui: could not capture %s", path);
+    cairo_surface_destroy(surface);
     free(dir);
+}
+
+static gboolean ui_capture_cb(gpointer data) {
+    char *path = data;
+    ui_snapshot(path);
     free(path);
     g_mutex_lock(&U.lock);
     U.captures--;
     g_cond_broadcast(&U.cond);
     g_mutex_unlock(&U.lock);
-}
-
-static gboolean ui_capture_cb(gpointer data) {
-    webkit_web_view_get_snapshot(U.view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE, NULL,
-                                 ui_snapshot_done, data);
     return G_SOURCE_REMOVE;
 }
 
@@ -1460,13 +1731,13 @@ static void ui_capture_later(const char *name, guint delay_ms) {
 
 static gboolean tour_settings_closed(gpointer data) {
     (void)data;
-    ui_eval_main("window.stellaLauncher.showSettings(false)");
+    ui_show_settings_main(0);
     ui_hide_main();
     return G_SOURCE_REMOVE;
 }
 static gboolean tour_settings(gpointer data) {
     (void)data;
-    ui_eval_main("window.stellaLauncher.showSettings(true)");
+    ui_show_settings_main(1);
     ui_capture_later("settings.png", 700);
     g_timeout_add(1400, tour_settings_closed, NULL);
     return G_SOURCE_REMOVE;
@@ -1540,38 +1811,31 @@ static void ui_reveal_main(double index) {
     free(path);
 }
 
-static void ui_message(WebKitUserContentManager *manager, WebKitJavascriptResult *result, gpointer data) {
-    char *text = jsc_value_to_string(webkit_javascript_result_get_js_value(result));
-    mj_value *msg = text ? mj_parse(text, strlen(text)) : NULL;
-    const char *action = mj_get_string(msg, "action");
-    (void)manager;
-    (void)data;
-    if (!action) {
-        LOG("ui: ignored message %.200s", text ? text : "");
-    } else if (!strcmp(action, "loaded")) {
+static GdkEventButton *g_press; /* the press being handled, for a window drag */
+
+static void ui_action(const LuiAction *a) {
+    switch (a->kind) {
+    case LUI_ACT_START: ui_command_main(CMD_START); break;
+    case LUI_ACT_REPAIR: {
+        int can;
         g_mutex_lock(&U.lock);
-        U.loaded = 1;
-        g_cond_broadcast(&U.cond);
+        can = U.phase == PHASE_FAILED && U.can_repair;
         g_mutex_unlock(&U.lock);
-        ui_render_main();
-        if (U.want_visible) gtk_window_present(GTK_WINDOW(U.window));
-    } else if (!strcmp(action, "start")) {
-        ui_command_main(CMD_START);
-    } else if (!strcmp(action, "return")) {
-        ui_command_main(CMD_RETURN);
-    } else if (!strcmp(action, "accept")) {
+        if (can) ui_command_main(CMD_REPAIR);
+        break;
+    }
+    case LUI_ACT_RETURN: ui_command_main(CMD_RETURN); break;
+    case LUI_ACT_ACCEPT: {
         int changed;
         g_mutex_lock(&U.lock);
         changed = U.phase == PHASE_CHANGED;
         g_mutex_unlock(&U.lock);
         if (changed) ui_command_main(CMD_ACCEPT);
-    } else if (!strcmp(action, "reveal")) {
-        double index = -1;
-        mj_get_number(msg, "index", &index);
-        ui_reveal_main(index);
-    } else if (!strcmp(action, "reinstall")) {
-        ui_command_main(CMD_REINSTALL);
-    } else if (!strcmp(action, "shutdown")) {
+        break;
+    }
+    case LUI_ACT_REVEAL: ui_reveal_main(a->index); break;
+    case LUI_ACT_REINSTALL: ui_command_main(CMD_REINSTALL); break;
+    case LUI_ACT_SHUTDOWN: {
         int running;
         g_mutex_lock(&U.lock);
         running = U.phase == PHASE_RUNNING;
@@ -1586,44 +1850,105 @@ static void ui_message(WebKitUserContentManager *manager, WebKitJavascriptResult
             g_shutdown = 1;
             ui_render_main();
         }
-    } else if (!strcmp(action, "openLogs")) {
+        break;
+    }
+    case LUI_ACT_OPEN_LOGS: {
         char *uri = g_filename_to_uri(P.logs, NULL, NULL);
         if (!uri || !g_app_info_launch_default_for_uri(uri, NULL, NULL)) LOG("ui: could not open %s", P.logs);
         g_free(uri);
-    } else if (!strcmp(action, "close")) {
-        ui_close_main();
-    } else if (!strcmp(action, "drag")) {
-        GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
-        GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
-        int x = 0, y = 0;
-        if (pointer) gdk_device_get_position(pointer, NULL, &x, &y);
-        gtk_window_begin_move_drag(GTK_WINDOW(U.window), 1, x, y, GDK_CURRENT_TIME);
-    } else {
-        LOG("ui: ignored action %s", action);
+        break;
     }
-    mj_free(msg);
-    g_free(text);
+    case LUI_ACT_CLOSE: ui_close_main(); break;
+    case LUI_ACT_DRAG:
+        if (g_press)
+            gtk_window_begin_move_drag(GTK_WINDOW(U.window), (int)g_press->button, (int)g_press->x_root,
+                                       (int)g_press->y_root, g_press->time);
+        break;
+    case LUI_ACT_COPY:
+        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), lui_log_text(U.lui), -1);
+        break;
+    default: break;
+    }
+}
+
+/* After any input: carry out what was asked, then draw what changed. */
+static void ui_after_input(void) {
+    LuiAction a;
+    while (lui_next_action(U.lui, &a)) {
+        if (a.kind != LUI_ACT_DRAG) LOG("ui: %s", lui_action_name(a.kind));
+        ui_action(&a);
+    }
+    if (lui_dirty(U.lui)) ui_redraw();
+}
+
+static gboolean ui_motion(GtkWidget *w, GdkEventMotion *e, gpointer data) {
+    (void)w, (void)data;
+    lui_pointer_move(U.lui, (float)e->x, (float)e->y, ui_now());
+    ui_after_input();
+    return TRUE;
+}
+
+static gboolean ui_leave(GtkWidget *w, GdkEventCrossing *e, gpointer data) {
+    (void)w, (void)e, (void)data;
+    lui_pointer_leave(U.lui, ui_now());
+    ui_after_input();
+    return TRUE;
+}
+
+static gboolean ui_button(GtkWidget *w, GdkEventButton *e, gpointer data) {
+    (void)data;
+    if (e->button != 1 || e->type == GDK_2BUTTON_PRESS || e->type == GDK_3BUTTON_PRESS) return TRUE;
+    gtk_widget_grab_focus(w);
+    g_press = e;
+    if (e->type == GDK_BUTTON_PRESS) lui_pointer_down(U.lui, (float)e->x, (float)e->y, ui_now());
+    else lui_pointer_up(U.lui, (float)e->x, (float)e->y, ui_now());
+    ui_after_input();
+    g_press = NULL;
+    return TRUE;
+}
+
+static gboolean ui_scroll(GtkWidget *w, GdkEventScroll *e, gpointer data) {
+    double dy = 0;
+    (void)w, (void)data;
+    if (e->direction == GDK_SCROLL_SMOOTH) {
+        double dx;
+        gdk_event_get_scroll_deltas((GdkEvent *)e, &dx, &dy);
+        dy *= 40;
+    } else if (e->direction == GDK_SCROLL_UP) {
+        dy = -40;
+    } else if (e->direction == GDK_SCROLL_DOWN) {
+        dy = 40;
+    }
+    if (dy != 0) lui_scroll(U.lui, (float)e->x, (float)e->y, (float)dy, ui_now());
+    ui_after_input();
+    return TRUE;
+}
+
+static gboolean ui_key(GtkWidget *w, GdkEventKey *e, gpointer data) {
+    int shift = (e->state & GDK_SHIFT_MASK) != 0, ctrl = (e->state & GDK_CONTROL_MASK) != 0;
+    (void)w, (void)data;
+    switch (e->keyval) {
+    case GDK_KEY_Return:
+    case GDK_KEY_KP_Enter: lui_key(U.lui, LUI_KEY_ENTER, shift, ui_now()); break;
+    case GDK_KEY_space: lui_key(U.lui, LUI_KEY_SPACE, shift, ui_now()); break;
+    case GDK_KEY_Escape: lui_key(U.lui, LUI_KEY_ESCAPE, shift, ui_now()); break;
+    case GDK_KEY_Tab: lui_key(U.lui, LUI_KEY_TAB, shift, ui_now()); break;
+    case GDK_KEY_ISO_Left_Tab: lui_key(U.lui, LUI_KEY_TAB, 1, ui_now()); break;
+    case GDK_KEY_c:
+    case GDK_KEY_C:
+        if (!ctrl) return FALSE;
+        lui_key(U.lui, LUI_KEY_COPY, shift, ui_now());
+        break;
+    default: return FALSE;
+    }
+    ui_after_input();
+    return TRUE;
 }
 
 static gboolean ui_deleted(GtkWidget *w, GdkEvent *e, gpointer data) {
     (void)w; (void)e; (void)data;
     ui_close_main();
     return TRUE;
-}
-
-static gboolean ui_decide_policy(WebKitWebView *view, WebKitPolicyDecision *decision, WebKitPolicyDecisionType type,
-                                 gpointer data) {
-    (void)view; (void)data;
-    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
-        WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(
-            WEBKIT_NAVIGATION_POLICY_DECISION(decision));
-        const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
-        if (uri && strcmp(uri, "about:blank") != 0) {
-            webkit_policy_decision_ignore(decision);
-            return TRUE;
-        }
-    }
-    return FALSE;
 }
 
 static int ui_prefers_dark(void) {
@@ -1634,7 +1959,9 @@ static int ui_prefers_dark(void) {
     char *theme = NULL;
     int dark;
     g_object_get(settings, "gtk-application-prefer-dark-theme", &prefer_dark, "gtk-theme-name", &theme, NULL);
-    dark = prefer_dark || (theme && g_str_has_suffix(theme, "-dark"));
+    const char *env_theme = getenv("GTK_THEME");
+    dark = prefer_dark || (theme && g_str_has_suffix(theme, "-dark")) ||
+           (env_theme && g_str_has_suffix(env_theme, ":dark"));
     if (schema && g_settings_schema_has_key(schema, "color-scheme")) {
         GSettings *gs = g_settings_new("org.gnome.desktop.interface");
         char *scheme = g_settings_get_string(gs, "color-scheme");
@@ -1645,7 +1972,6 @@ static int ui_prefers_dark(void) {
     }
     if (schema) g_settings_schema_unref(schema);
     g_free(theme);
-    if (dark) g_object_set(settings, "gtk-application-prefer-dark-theme", TRUE, NULL);
     return dark;
 }
 
@@ -1653,9 +1979,22 @@ static gboolean ui_socket_ready(gint fd, GIOCondition condition, gpointer data) 
     int client = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
     (void)condition; (void)data;
     if (client >= 0) {
+        struct timeval wait = {0, 300000};
+        char ask = 0;
+        int running;
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+        if (read(client, &ask, 1) != 1) ask = 0;
         close(client);
-        LOG("ui: another launcher asked for the window");
-        ui_present_main();
+        g_mutex_lock(&U.lock);
+        running = U.phase == PHASE_RUNNING;
+        g_mutex_unlock(&U.lock);
+        if (ask == 'f' && running) {
+            LOG("ui: Stella was opened again; bringing it forward");
+            g_focus = 1;
+        } else {
+            LOG("ui: another launcher asked for the window");
+            ui_present_main();
+        }
     }
     return G_SOURCE_CONTINUE;
 }
@@ -1693,7 +2032,8 @@ static void ui_listen(void) {
     free(path);
 }
 
-static void ask_running_launcher_to_show(void) {
+/* focus: Stella itself comes forward (a plain reopen); else the launcher's window. */
+static void ask_running_launcher_to_show(int focus) {
     struct sockaddr_un addr;
     char *path = socket_path();
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -1701,38 +2041,76 @@ static void ask_running_launcher_to_show(void) {
     addr.sun_family = AF_UNIX;
     if (fd >= 0 && strlen(path) < sizeof(addr.sun_path)) {
         strcpy(addr.sun_path, path);
-        if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) LOG("launcher: asked the running launcher to show");
+        if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+            char ask = focus ? 'f' : 'w';
+            if (write(fd, &ask, 1) != 1) LOG("launcher: could not ask the running launcher (%s)", strerror(errno));
+            LOG("launcher: asked the running launcher to %s", focus ? "bring Stella forward" : "show");
+        }
     }
     if (fd >= 0) close(fd);
     free(path);
 }
 
+static void ui_theme_changed(void) {
+    lui_set_dark(U.lui, ui_prefers_dark());
+    ui_redraw();
+}
+
+static void ui_theme_notify(GObject *object, GParamSpec *spec, gpointer data) {
+    (void)object, (void)spec, (void)data;
+    ui_theme_changed();
+}
+
+static void ui_scheme_changed(GSettings *settings, gchar *key, gpointer data) {
+    (void)settings, (void)key, (void)data;
+    ui_theme_changed();
+}
+
 static void ui_build(void) {
-    WebKitUserContentManager *content = webkit_user_content_manager_new();
-    WebKitSettings *settings;
-    GdkRGBA background;
-    int dark = ui_prefers_dark();
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+    GSettingsSchema *schema = source ? g_settings_schema_source_lookup(source, "org.gnome.desktop.interface", TRUE) : NULL;
+
+    ui_fonts_load();
+    ui_font_options();
+    U.lui = lui_new(LUI_LINUX);
+    lui_set_dark(U.lui, ui_prefers_dark());
+    U.loaded = 1;
 
     U.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(U.window), "Stella");
-    gtk_window_set_default_size(GTK_WINDOW(U.window), 380, 460);
+    gtk_window_set_default_size(GTK_WINDOW(U.window), LUI_WIDTH, LUI_HEIGHT);
     gtk_window_set_resizable(GTK_WINDOW(U.window), FALSE);
     gtk_window_set_decorated(GTK_WINDOW(U.window), FALSE);
     gtk_window_set_position(GTK_WINDOW(U.window), GTK_WIN_POS_CENTER);
     g_signal_connect(U.window, "delete-event", G_CALLBACK(ui_deleted), NULL);
 
-    g_signal_connect(content, "script-message-received::stella", G_CALLBACK(ui_message), NULL);
-    webkit_user_content_manager_register_script_message_handler(content, "stella");
-    U.view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(content));
-    settings = webkit_web_view_get_settings(U.view);
-    webkit_settings_set_enable_developer_extras(settings, FALSE);
-    webkit_settings_set_enable_write_console_messages_to_stdout(settings, FALSE);
-    gdk_rgba_parse(&background, dark ? "#0f0f0d" : "#fdfdfb");
-    webkit_web_view_set_background_color(U.view, &background);
-    g_signal_connect(U.view, "decide-policy", G_CALLBACK(ui_decide_policy), NULL);
-    gtk_container_add(GTK_CONTAINER(U.window), GTK_WIDGET(U.view));
-    gtk_widget_show(GTK_WIDGET(U.view));
-    webkit_web_view_load_html(U.view, launcher_html, NULL);
+    U.area = gtk_drawing_area_new();
+    gtk_widget_set_size_request(U.area, LUI_WIDTH, LUI_HEIGHT);
+    gtk_widget_set_can_focus(U.area, TRUE);
+    gtk_widget_add_events(U.area, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
+                                      GDK_LEAVE_NOTIFY_MASK | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK |
+                                      GDK_KEY_PRESS_MASK);
+    g_signal_connect(U.area, "draw", G_CALLBACK(ui_draw), NULL);
+    g_signal_connect(U.area, "motion-notify-event", G_CALLBACK(ui_motion), NULL);
+    g_signal_connect(U.area, "leave-notify-event", G_CALLBACK(ui_leave), NULL);
+    g_signal_connect(U.area, "button-press-event", G_CALLBACK(ui_button), NULL);
+    g_signal_connect(U.area, "button-release-event", G_CALLBACK(ui_button), NULL);
+    g_signal_connect(U.area, "scroll-event", G_CALLBACK(ui_scroll), NULL);
+    g_signal_connect(U.area, "key-press-event", G_CALLBACK(ui_key), NULL);
+    gtk_container_add(GTK_CONTAINER(U.window), U.area);
+    gtk_widget_show(U.area);
+    gtk_widget_grab_focus(U.area);
+
+    /* Follow the desktop's light / dark setting while the window lives. */
+    g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(ui_theme_notify), NULL);
+    g_signal_connect(gtk_settings_get_default(), "notify::gtk-application-prefer-dark-theme",
+                     G_CALLBACK(ui_theme_notify), NULL);
+    if (schema && g_settings_schema_has_key(schema, "color-scheme")) {
+        U.interface_settings = g_settings_new("org.gnome.desktop.interface");
+        g_signal_connect(U.interface_settings, "changed::color-scheme", G_CALLBACK(ui_scheme_changed), NULL);
+    }
+    if (schema) g_settings_schema_unref(schema);
+    ui_render_main();
     ui_listen();
 }
 
@@ -1780,11 +2158,14 @@ static void progress_show(const char *status, double from, double to) {
     }
 }
 
-static void ui_fail(const char *reason, const StrList *output) {
+static void ui_fail(const char *reason, const StrList *output, const char *title, int can_repair) {
     int known_good = has_known_good();
     size_t i;
     g_mutex_lock(&U.lock);
     U.phase = PHASE_FAILED;
+    free(U.title);
+    U.title = xstrdup(title ? title : "");
+    U.can_repair = can_repair;
     free(U.status);
     U.status = xstrdup("");
     free(U.reason);
@@ -1876,7 +2257,7 @@ static StrList base_environment(void) {
                               "STELLA_V2_DEV_DATA_DIR", "STELLA_APP_DIR", "STELLA_RUNTIME_STATE_DIR",
                               "STELLA_DEV_RESTART_REQUEST_FILE", "STELLA_DEV_USER_QUIT_REQUEST_FILE",
                               "STELLA_ELECTRON_DEV_RUNNER_PID", "STELLA_ELECTRON_READY_FILE", "NODE_OPTIONS",
-                              "WEBKIT_DISABLE_DMABUF_RENDERER", "STELLA_LAUNCHER_RTTIME_RELAUNCHED",
+                              "STELLA_LAUNCHER_RTTIME_RELAUNCHED",
                               "STELLA_LAUNCHER_ENGINE", "STELLA_LAUNCHER_ENGINE_BIN", "STELLA_RUNE_ROOT", "STELLA_RUNE_BUN",
                               "STELLA_RUNE_SERVICES",
                               NULL};
@@ -1911,6 +2292,10 @@ static StrList base_environment(void) {
     return env;
 }
 
+/* Stella runs from a first install's app bundle this session: git and the
+ * packages come in behind it (hydrate_main). */
+static int g_bundle_stage;
+
 static StrList electron_environment(void) {
     StrList env = base_environment();
     env_set(&env, "STELLA_LAUNCHER", "1");
@@ -1919,6 +2304,9 @@ static StrList electron_environment(void) {
     char version[24];
     snprintf(version, sizeof version, "%d", LAUNCHER_VERSION);
     env_set(&env, "STELLA_LAUNCHER_VERSION", version);
+    /* Moves onto a staged launcher itself before every start (update_before_restart):
+     * Stella hands over for launchers without this (launcher-handover.ts). */
+    env_set(&env, "STELLA_LAUNCHER_HANDOVER", "1");
     env_unset(&env, "STELLA_LAUNCHER_SERVER_ID");
     env_unset(&env, "STELLA_LAUNCHER_SERVER_NAME");
     if (!O.backend && g_server) {
@@ -1928,6 +2316,12 @@ static StrList electron_environment(void) {
     if (g_bun_bin) env_set(&env, "STELLA_BUN_PATH", g_bun_bin);
     if (g_git) env_set(&env, "STELLA_GIT_BIN", g_git->bin);
     if (g_signer) env_set(&env, "STELLA_LAUNCHER_PUBKEY", g_signer->spki_base64);
+    env_unset(&env, "STELLA_APP_HYDRATION");
+    if (g_bundle_stage) {
+        /* What needs git or the packages waits on this file (app-hydration.ts). */
+        env_set(&env, "STELLA_APP_HYDRATION", P.hydration_file);
+        env_set(&env, "GIT_CEILING_DIRECTORIES", P.root);
+    }
     env_set(&env, "CHROME_DESKTOP", "stella.desktop");
     env_unset(&env, "STELLA_LAUNCHER_RTKIT");
     env_unset(&env, "STELLA_LAUNCHER_RTTIME");
@@ -1991,8 +2385,13 @@ static int download(const char *url, const char *dest, const char *sha256) {
     const char *sources[2];
     int count = 0;
     size_t round;
-    if (!strncmp(url, GITHUB_PREFIX, strlen(GITHUB_PREFIX)))
-        mirror = xasprintf("%s/runtimes/github/%s", RELEASES_URL, url + strlen(GITHUB_PREFIX));
+    const char *base = getenv("STELLA_LAUNCHER_MIRROR_URL");
+    if (!base || !*base) base = RELEASES_URL;
+    if (strcmp(base, "off") != 0 && !strncmp(url, GITHUB_PREFIX, strlen(GITHUB_PREFIX))) {
+        size_t n = strlen(base);
+        mirror = xasprintf("%.*s/runtimes/github/%s", (int)(n && base[n - 1] == '/' ? n - 1 : n), base,
+                           url + strlen(GITHUB_PREFIX));
+    }
     if (mirror) sources[count++] = mirror;
     sources[count++] = url;
     for (round = 0; round < sizeof(pauses) / sizeof(pauses[0]); round++) {
@@ -2002,7 +2401,14 @@ static int download(const char *url, const char *dest, const char *sha256) {
             sleep(pauses[round]);
         }
         for (i = 0; i < count; i++) {
+            double started = now_seconds();
             if (download_once(sources[i], dest, sha256) == 0) {
+                struct stat st;
+                const char *host = strstr(sources[i], "://");
+                host = host ? host + 3 : sources[i];
+                LOG("install: %s from %.*s (%lld MB, sha256 checked) in %.1fs", strrchr(dest, '/') ? strrchr(dest, '/') + 1 : dest,
+                    (int)strcspn(host, "/"), host, stat(dest, &st) == 0 ? (long long)st.st_size / 1000000 : 0LL,
+                    now_seconds() - started);
                 free(mirror);
                 return 0;
             }
@@ -2182,23 +2588,108 @@ out:
 static char *g_engine_bin;
 static char *g_engine_version;
 
+static const char *engine_platform_key(void) {
+    return strcmp(platform_key(), "linux-x64-baseline") ? platform_key() : "linux-x64";
+}
+
+/* Whether this source can run on the Rune engine here: it has the Rune app and
+ * its launcher.json pins a stella-engine build for this platform. Sources from
+ * before Rune, and platforms without a published engine, start Electron. */
+static int engine_available(void) {
+    char *host = xasprintf("%s/packages/desktop-rune/host/main.tsx", P.app);
+    char *manifest_path = xasprintf("%s/packages/desktop/launcher.json", P.app);
+    char *manifest = file_exists(host) ? read_file(manifest_path, NULL) : NULL;
+    mj_value *json = manifest ? mj_parse(manifest, strlen(manifest)) : NULL;
+    const mj_value *engine = mj_get(json, "stellaEngine");
+    const mj_value *asset = mj_get(mj_get(engine, "assets"), engine_platform_key());
+    int ok = mj_get_string(engine, "version") && mj_get_string(asset, "url") && mj_get_string(asset, "sha256");
+    mj_free(json);
+    free(manifest);
+    free(manifest_path);
+    free(host);
+    return ok;
+}
+
+/* Whether the dynamic linker would find a library, without loading it into the
+ * launcher: the linker's cache, LD_LIBRARY_PATH, then the usual folders. */
+static int library_installed(const char *soname) {
+    static const char *const dirs[] = {"/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/local/lib",
+#if defined(__x86_64__)
+                                       "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu",
+#elif defined(__aarch64__)
+                                       "/usr/lib/aarch64-linux-gnu", "/lib/aarch64-linux-gnu",
+#endif
+                                       NULL};
+    size_t name_len = strlen(soname) + 1, i;
+    char *paths, *dir, *save = NULL;
+    int found = 0;
+    FILE *f = fopen("/etc/ld.so.cache", "rb");
+    if (f) {
+        long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+        char *cache = size > 0 ? malloc((size_t)size) : NULL;
+        rewind(f);
+        /* the cache's string table holds each soname with its NUL */
+        if (cache && fread(cache, 1, (size_t)size, f) == (size_t)size)
+            found = memmem(cache, (size_t)size, soname, name_len) != NULL;
+        free(cache);
+        fclose(f);
+        if (found) return 1;
+    }
+    paths = xstrdup(getenv("LD_LIBRARY_PATH") ? getenv("LD_LIBRARY_PATH") : "");
+    for (dir = strtok_r(paths, ":", &save); dir && !found; dir = strtok_r(NULL, ":", &save)) {
+        char *path = xasprintf("%s/%s", dir, soname);
+        found = file_exists(path);
+        free(path);
+    }
+    free(paths);
+    for (i = 0; dirs[i] && !found; i++) {
+        char *path = xasprintf("%s/%s", dirs[i], soname);
+        found = file_exists(path);
+        free(path);
+    }
+    return found;
+}
+
+/* The Rune engine links WebKitGTK 4.1 for the web pages it shows, which the
+ * launcher no longer needs itself: a system without it keeps Electron until it
+ * is installed. Electron carries its own. */
+static int engine_libraries_present(void) {
+    static int known = -1;
+    if (known >= 0) return known;
+    if (!library_installed("libwebkit2gtk-4.1.so.0") || !library_installed("libjavascriptcoregtk-4.1.so.0")) {
+        LOG("launcher: WebKitGTK 4.1 is not installed, and Stella's engine needs it; starting Electron "
+            "(install webkit2gtk-4.1 or libwebkit2gtk-4.1-0)");
+        return known = 0;
+    }
+    return known = 1;
+}
+
+/* Rune is the engine wherever the source supports it. --engine, the
+ * environment and the files <root>/electron-engine and <root>/rune-engine
+ * choose one by hand. */
 static int engine_requested(void) {
     char *flag;
     int on;
     if (O.engine) return !strcmp(O.engine, "rune");
     if (O.engine_bin) return 1;
+    flag = xasprintf("%s/electron-engine", P.root);
+    on = file_exists(flag);
+    free(flag);
+    if (on) return 0;
     flag = xasprintf("%s/rune-engine", P.root);
     on = file_exists(flag);
     free(flag);
-    return on;
+    return on || (engine_available() && engine_libraries_present());
 }
+
+static int install_engine_asset(const char *version, const char *url, const char *sha, const char *member, int show_progress);
 
 /* launcher.json "stellaEngine": {"version", "assets": {<platform>: {"url", "sha256", "member"?}}};
  * an asset without "member" is the bare binary, one with it is a zip holding it.
  * Also run on a thread while dependencies install (engine_prefetch), with
  * show_progress 0, so nothing here may touch the UI then. */
 static int install_engine(int show_progress) {
-    const char *key = strcmp(platform_key(), "linux-x64-baseline") ? platform_key() : "linux-x64";
+    const char *key = engine_platform_key();
     char *manifest_path = xasprintf("%s/packages/desktop/launcher.json", P.app);
     char *manifest = read_file(manifest_path, NULL);
     mj_value *json = manifest ? mj_parse(manifest, strlen(manifest)) : NULL;
@@ -2208,7 +2699,6 @@ static int install_engine(int show_progress) {
     const char *url = mj_get_string(asset, "url"), *sha = mj_get_string(asset, "sha256");
     const char *member = mj_get_string(asset, "member");
     char *host = xasprintf("%s/packages/desktop-rune/host/main.tsx", P.app);
-    char *dir = NULL, *bin = NULL;
     int rc = -1;
     free(manifest_path);
     free(manifest);
@@ -2227,8 +2717,18 @@ static int install_engine(int show_progress) {
         set_error("This version of Stella has no Rune engine for %s.", key);
         goto out;
     }
-    dir = xasprintf("%s/stella-engine-%s", P.runtimes, version);
-    bin = xasprintf("%s/stella-engine", dir);
+    rc = install_engine_asset(version, url, sha, member, show_progress);
+out:
+    mj_free(json);
+    free(host);
+    return rc;
+}
+
+/* Downloads (unless it is already there) and, with show_progress, selects one stella-engine build. */
+static int install_engine_asset(const char *version, const char *url, const char *sha, const char *member, int show_progress) {
+    char *dir = xasprintf("%s/stella-engine-%s", P.runtimes, version);
+    char *bin = xasprintf("%s/stella-engine", dir);
+    int rc = -1;
     if (!is_executable(bin)) {
         char *download_path = xasprintf("%s/.stella-engine-%s.download", P.runtimes, version);
         if (show_progress) progress_show("Getting things ready…", 0.30, 0.40);
@@ -2263,8 +2763,6 @@ static int install_engine(int show_progress) {
     }
     rc = 0;
 out:
-    mj_free(json);
-    free(host);
     free(dir);
     free(bin);
     return rc;
@@ -2298,6 +2796,9 @@ static int ensure_engine(void) {
     return install_engine(1);
 }
 
+/* The app bundle the backend offers a first install (bootstrap's "bundle"). */
+static char *g_bundle_manifest;
+
 static int bootstrap_access(char **remote, char **token) {
     char *base = xstrdup(backend_url()), *url;
     char *argv[12];
@@ -2326,6 +2827,11 @@ static int bootstrap_access(char **remote, char **token) {
     json = mj_parse(r.out, strlen(r.out));
     cmd_free(&r);
     if (!json) { set_error("The app source bootstrap returned an unexpected body."); return -1; }
+    {
+        const char *manifest = mj_get_string(mj_get(json, "bundle"), "manifest");
+        free(g_bundle_manifest);
+        g_bundle_manifest = manifest && *manifest ? xstrdup(manifest) : NULL;
+    }
     body = mj_get(json, "upstream");
     if (!body) body = json;
     if (!mj_get_string(body, "remote") || !mj_get_string(body, "token")) {
@@ -2389,7 +2895,7 @@ out:
 static int probe_version(const char *binary);
 
 static void install_desktop_entry(void) {
-    char self[PATH_MAX], *installed, *apps, *entry_path, *entry, *icon_src, *icon, *existing;
+    char self[PATH_MAX], *installed, *apps, *entry_path, *entry, *old_entry, *icon_src, *icon, *existing;
     const char *xdg = getenv("XDG_DATA_HOME"), *packaged = getenv("STELLA_LAUNCHER_PACKAGED");
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
     if (n <= 0) return;
@@ -2418,9 +2924,18 @@ static void install_desktop_entry(void) {
         "StartupWMClass=Stella\n"
         "StartupNotify=true\n",
         installed, icon);
+    /* The entry before it had the recovery action: a packaged install removes either. */
+    old_entry = entry;
+    entry = xasprintf("%s"
+                      "Actions=recovery;\n"
+                      "\n"
+                      "[Desktop Action recovery]\n"
+                      "Name=Open the launcher (recovery)\n"
+                      "Exec=\"%s\" --recovery\n",
+                      old_entry, installed);
     existing = read_file(entry_path, NULL);
     if (packaged && *packaged && strcmp(packaged, "0") != 0) {
-        if (existing && strcmp(existing, entry) == 0 && unlink(entry_path) == 0)
+        if (existing && (strcmp(existing, entry) == 0 || strcmp(existing, old_entry) == 0) && unlink(entry_path) == 0)
             LOG("install: packaged; removed %s", entry_path);
     } else {
         if (file_exists(icon_src)) copy_file(icon_src, icon, 0644);
@@ -2430,6 +2945,7 @@ static void install_desktop_entry(void) {
     }
     free(existing);
     free(entry);
+    free(old_entry);
     free(entry_path);
     free(apps);
     free(icon);
@@ -2437,18 +2953,48 @@ static void install_desktop_entry(void) {
     free(installed);
 }
 
+/* The cache says which bun.lock node_modules was installed for. It goes,
+ * durably, before anything changes node_modules or when the lock moves. */
+static void forget_deps(void) {
+    pthread_mutex_lock(&state_lock);
+    free(S.bun_lock_hash);
+    S.bun_lock_hash = NULL;
+    free(S.prepared_head);
+    S.prepared_head = NULL;
+    pthread_mutex_unlock(&state_lock);
+    state_save();
+}
+
+static void forget_deps_if_lock_moved(void) {
+    char *lock = xasprintf("%s/bun.lock", P.app);
+    char *actual = sha256_file(lock);
+    free(lock);
+    if (S.bun_lock_hash && (!actual || strcmp(actual, S.bun_lock_hash) != 0)) {
+        LOG("prepare: bun.lock moved, so the installed dependencies no longer count");
+        forget_deps();
+    }
+    free(actual);
+}
+
 /* Returns Electron's binary. With rune set (the Rune engine starts instead)
  * Electron is neither fetched nor needed, and this returns "". */
-static char *prepare(int rune) {
+/* `quiet` is hydration's run (a thread, Stella already open from its app
+ * bundle under Rune): no progress, and nothing to return but "". */
+/* The packages for bun.lock (install-deps.mjs), unless the state says they are in. */
+static int prepare_packages(int rune, int quiet) {
     char *lock = xasprintf("%s/bun.lock", P.app);
     char *lock_hash = sha256_file(lock);
     char *electron_pkg = xasprintf("%s/node_modules/electron/package.json", P.app);
-    char *script = xasprintf("%s/packages/desktop/scripts/prepare-install.mjs", P.app);
-    char *electron = xasprintf("%s/node_modules/electron/dist/electron", P.app);
-    char *head = NULL, *result = NULL;
+    char *git_dir = xasprintf("%s/.git", P.app);
+    int rc = -1, wanted;
     free(lock);
     if (!lock_hash) goto out;
-    if (!S.bun_lock_hash || strcmp(S.bun_lock_hash, lock_hash) != 0 || !file_exists(electron_pkg)) {
+    pthread_mutex_lock(&state_lock);
+    /* Rune installs leave Electron out (install-deps.mjs), so only Electron's
+     * own runs reinstall for a missing Electron package: switching back to it. */
+    wanted = !S.bun_lock_hash || strcmp(S.bun_lock_hash, lock_hash) != 0 || (!rune && !file_exists(electron_pkg));
+    pthread_mutex_unlock(&state_lock);
+    if (wanted) {
         StrList env = base_environment();
         /* install-deps.mjs (newer app sources) starts bun's cache from a
          * per-platform seed and fetches Electron and the prepare-install
@@ -2460,13 +3006,25 @@ static char *prepare(int rune) {
         char **argv = seeded ? seeded_argv : plain_argv;
         CmdResult r;
         double started = now_seconds();
-        progress_show("Installing Stella…", 0.40, 0.82);
+        if (!quiet) progress_show("Setting things up…", 0.40, 0.82);
         LOG("prepare: %s (lock %.12s)", seeded ? "install-deps.mjs" : "bun install --frozen-lockfile", lock_hash);
         env_set(&env, "STELLA_SKIP_BROWSER_HYDRATE", "1");
         env_set(&env, "STELLA_SKIP_OFFICE_HYDRATE", "1");
         /* base_environment() strips the engine choice; install-deps.mjs
          * skips Electron and its bundle for Rune. */
         if (rune) env_set(&env, "STELLA_LAUNCHER_ENGINE", "rune");
+        /* Stella is already up: what install-deps holds back for its start
+         * (Claude Code and Antigravity) can go now. */
+        if (quiet) env_set(&env, "STELLA_APP_HYDRATION", P.hydration_file);
+        /* Hydration installs beside its git checkout: until .git is in place, the
+         * scripts' git (prepare-install's HEAD) must not find a repository above it. */
+        if (!file_exists(git_dir)) {
+            char *parent = xstrdup(P.app), *slash = strrchr(parent, '/');
+            if (slash && slash != parent) *slash = 0;
+            env_set(&env, "GIT_CEILING_DIRECTORIES", parent);
+            free(parent);
+        }
+        forget_deps();
         if (run_cmd(argv, P.app, env.items, P.install_log, 30 * 60, &r) != 0) {
             sl_free(&env);
             free(install_deps);
@@ -2484,10 +3042,25 @@ static char *prepare(int rune) {
         }
         cmd_free(&r);
         LOG("prepare: bun install finished in %ds", (int)(now_seconds() - started));
+        pthread_mutex_lock(&state_lock);
         free(S.bun_lock_hash);
         S.bun_lock_hash = xstrdup(lock_hash);
+        pthread_mutex_unlock(&state_lock);
         state_save();
     }
+    rc = 0;
+out:
+    free(lock_hash);
+    free(electron_pkg);
+    free(git_dir);
+    return rc;
+}
+
+static char *prepare_with(int rune, int quiet) {
+    char *script = xasprintf("%s/packages/desktop/scripts/prepare-install.mjs", P.app);
+    char *electron = xasprintf("%s/node_modules/electron/dist/electron", P.app);
+    char *head = NULL, *result = NULL;
+    if (prepare_packages(rune, quiet) != 0) goto out;
 
     head = GIT("rev-parse", "HEAD");
     if (!head) goto out;
@@ -2496,11 +3069,13 @@ static char *prepare(int rune) {
         char *argv[] = {g_bun_bin, script, NULL};
         double timeout = env_seconds("STELLA_LAUNCHER_PREPARE_TIMEOUT_SECONDS", 10 * 60);
         CmdResult r;
-        progress_show("Finishing setup…", 0.82, 0.94);
+        if (!quiet) progress_show("Finishing up…", 0.82, 0.94);
         LOG("prepare: prepare-install.mjs for %.12s", head);
         if (run_cmd(argv, P.app, env.items, P.install_log, timeout, &r) == 0 && !r.timed_out && r.code == 0) {
+            pthread_mutex_lock(&state_lock);
             free(S.prepared_head);
             S.prepared_head = xstrdup(head);
+            pthread_mutex_unlock(&state_lock);
             state_save();
         } else {
             char *tail = last_lines(r.err ? r.err : "", 10);
@@ -2512,7 +3087,7 @@ static char *prepare(int rune) {
         sl_free(&env);
     }
 
-    if (rune) {
+    if (rune || quiet) {
         result = xstrdup("");
         goto out;
     }
@@ -2538,8 +3113,6 @@ static char *prepare(int rune) {
     result = xstrdup(electron);
 out:
     free(head);
-    free(lock_hash);
-    free(electron_pkg);
     free(script);
     free(electron);
     return result;
@@ -2763,7 +3336,7 @@ typedef struct {
     StrList output;
 } Outcome;
 
-enum { T_READY_TIMEOUT, T_STABLE, T_SELF_TEST_QUIT, T_QUIT_TIMEOUT, T_EXIT_GRACE, T_COUNT };
+enum { T_READY_TIMEOUT, T_STABLE, T_SELF_TEST_QUIT, T_QUIT_TIMEOUT, T_EXIT_GRACE, T_FOCUS, T_COUNT };
 
 static void handle_prepared(const mj_value *msg) {
     const char *lock_hash = mj_get_string(msg, "lockHash");
@@ -2811,6 +3384,7 @@ static void handle_sign(Electron *e, const mj_value *msg) {
     head = sign_head(commit);
     if (head) {
         char *q = mj_quote(head);
+        forget_deps_if_lock_moved();
         line = xasprintf("{\"op\":\"sign-result\",\"id\":%s,\"ok\":true,\"commit\":%s}\n", id_text, q);
         free(q);
         free(head);
@@ -2823,6 +3397,9 @@ static void handle_sign(Electron *e, const mj_value *msg) {
     electron_send(e, line);
     free(line);
 }
+
+static void hydrate_start(void);
+static int hydration_running(void);
 
 static Outcome supervise(const char *electron_bin) {
     Outcome result;
@@ -2847,6 +3424,7 @@ static Outcome supervise(const char *electron_bin) {
     }
     g_current = e;
     g_shutdown = 0;
+    g_focus = 0;
     timers[T_READY_TIMEOUT] = now_seconds() + O.ready_timeout;
 
     while (!exited) {
@@ -2883,6 +3461,7 @@ static Outcome supervise(const char *electron_bin) {
                         if (ready_at == 0) {
                             ready_at = now_seconds();
                             LOG("supervisor: ready");
+                            if (g_bundle_stage) hydrate_start();
                             timers[T_STABLE] = ready_at + O.stable_seconds;
                             ui_set(PHASE_RUNNING, NULL);
                             if (O.self_test && g_ui && O.capture_dir) {
@@ -2893,6 +3472,8 @@ static Outcome supervise(const char *electron_bin) {
                                 if (O.self_test) timers[T_SELF_TEST_QUIT] = ready_at + O.hold;
                             }
                         }
+                    } else if (op && !strcmp(op, "focused")) {
+                        timers[T_FOCUS] = 0;
                     } else if (op && !strcmp(op, "sign")) {
                         handle_sign(e, msg);
                     } else if (op && !strcmp(op, "prepared")) {
@@ -2922,6 +3503,12 @@ static Outcome supervise(const char *electron_bin) {
         }
 
         now = now_seconds();
+        if (g_focus) {
+            g_focus = 0;
+            electron_send(e, "{\"op\":\"focus\"}\n");
+            /* A Stella from before "focus" doesn't answer: the window shows instead. */
+            timers[T_FOCUS] = now + 1.5;
+        }
         if (g_shutdown && !quit_requested) {
             LOG("supervisor: the window asks Stella to quit");
             quit_requested = 1;
@@ -2948,6 +3535,11 @@ static Outcome supervise(const char *electron_bin) {
                 }
                 break;
             case T_SELF_TEST_QUIT:
+                /* A self-test proves the whole install, hydration included. */
+                if (hydration_running()) {
+                    timers[T_SELF_TEST_QUIT] = now + 0.5;
+                    break;
+                }
                 LOG("supervisor: self-test asks %s to quit", child);
                 quit_requested = 1;
                 electron_send(e, "{\"op\":\"quit\"}\n");
@@ -2963,6 +3555,10 @@ static Outcome supervise(const char *electron_bin) {
                 LOG("supervisor: %s's teardown is still running 10s after it announced its exit; terminating", child);
                 result.teardown_forced = 1;
                 electron_terminate(e);
+                break;
+            case T_FOCUS:
+                LOG("supervisor: %s didn't come forward; showing the launcher window", child);
+                ui_show();
                 break;
             }
         }
@@ -3018,6 +3614,10 @@ static Outcome supervise(const char *electron_bin) {
                 result.reason = xstrdup("Stella quit before it finished starting.");
             } else {
                 result.kind = OUT_QUIT;
+                /* Quitting before it was ready when nobody asked: a version that
+                 * can't start can look like this (launcher_run checks for a newer
+                 * published version first). */
+                if (ready_at == 0 && !quit_requested) result.reason = xstrdup("Stella quit before it finished starting.");
             }
             goto done;
         }
@@ -3067,6 +3667,290 @@ static int reinstall(void) {
     return 0;
 }
 
+static int git_succeeds(const char *const *args) {
+    CmdResult r;
+    int ok;
+    if (git_raw(args, P.app, NULL, &r) != 0) return 0;
+    ok = r.code == 0;
+    cmd_free(&r);
+    return ok;
+}
+
+static int is_ancestor(const char *ancestor, const char *of) {
+    return git_succeeds((const char *const[]){"merge-base", "--is-ancestor", ancestor, of, NULL});
+}
+
+/* The commit a ref names, or NULL when there is none. */
+static char *ref_commit(const char *ref) {
+    CmdResult r;
+    char *spec = xasprintf("%s^{commit}", ref), *out = NULL;
+    if (git_raw((const char *const[]){"rev-parse", "--verify", "--quiet", spec, NULL}, P.app, NULL, &r) == 0) {
+        if (r.code == 0) out = trimmed(r.out);
+        cmd_free(&r);
+    }
+    free(spec);
+    if (out && !*out) { free(out); out = NULL; }
+    return out;
+}
+
+/* A merge of two commits as a tree when it is clean, else NULL. With base, the
+ * changes from base to theirs go onto ours. */
+static char *clean_merge_tree(const char *base, const char *ours, const char *theirs) {
+    CmdResult r;
+    char *tree = NULL, *nl;
+    int rc = base ? git_raw((const char *const[]){"merge-tree", "--write-tree", "--merge-base", base, ours, theirs, NULL},
+                            P.app, NULL, &r)
+                  : git_raw((const char *const[]){"merge-tree", "--write-tree", ours, theirs, NULL}, P.app, NULL, &r);
+    if (rc != 0) return NULL;
+    if (r.code == 0) {
+        tree = trimmed(r.out);
+        if ((nl = strchr(tree, '\n'))) *nl = 0;
+        if (!*tree) { free(tree); tree = NULL; }
+    }
+    cmd_free(&r);
+    return tree;
+}
+
+/* Fetches the version of Stella published now into PUBLISHED_REF and returns it. */
+static char *fetch_published(void) {
+    char *out;
+    if (O.source) {
+        char *spec = xasprintf("+%s:%s", O.source_ref ? O.source_ref : "HEAD", PUBLISHED_REF);
+        out = GIT("fetch", "--quiet", "--no-tags", O.source, spec);
+        free(spec);
+    } else {
+        char *remote = NULL, *token = NULL, *header;
+        StrList auth = {0};
+        if (bootstrap_access(&remote, &token) != 0) return NULL;
+        header = xasprintf("GIT_CONFIG_VALUE_0=Authorization: Bearer %s", token);
+        sl_push(&auth, "GIT_CONFIG_COUNT=2");
+        sl_push(&auth, "GIT_CONFIG_KEY_0=http.extraHeader");
+        sl_push(&auth, header);
+        sl_push(&auth, "GIT_CONFIG_KEY_1=protocol.version");
+        sl_push(&auth, "GIT_CONFIG_VALUE_1=1");
+        free(header);
+        out = git_run((const char *const[]){"fetch", "--quiet", "--no-tags", remote,
+                                            "+refs/heads/" UPSTREAM_BRANCH ":" PUBLISHED_REF, NULL},
+                      P.app, (const char *const *)auth.items);
+        sl_free(&auth);
+        free(remote);
+        free(token);
+    }
+    if (!out) return NULL;
+    free(out);
+    return GIT("rev-parse", "--verify", PUBLISHED_REF "^{commit}");
+}
+
+/* HEAD moved onto `onto`: a fast-forward when HEAD has nothing of its own, else
+ * a clean merge commit. NULL when they don't merge cleanly. */
+static char *onto_published(const char *head, const char *onto) {
+    char *tree, *subject, *commit;
+    if (is_ancestor(head, onto)) return xstrdup(onto);
+    if (!(tree = clean_merge_tree(NULL, head, onto))) return NULL;
+    subject = xasprintf("Merge the published Stella update %.12s", onto);
+    commit = git_run((const char *const[]){"commit-tree", tree, "-p", head, "-p", onto, "-m", subject, NULL}, P.app,
+                     IDENTITY_ENV);
+    free(subject);
+    free(tree);
+    return commit;
+}
+
+static int checkout_clean(void) {
+    StrList dirty = {0};
+    int clean;
+    if (changed_files(&dirty) != 0) return 0;
+    clean = dirty.count == 0;
+    sl_free(&dirty);
+    return clean;
+}
+
+/* Fast-forwards HEAD to `to` (a descendant) and signs it. */
+static int advance_head(const char *to) {
+    char *out = GIT("merge", "--ff-only", "--quiet", to), *signed_head;
+    if (!out) return -1;
+    free(out);
+    signed_head = sign_head(to);
+    if (!signed_head) return -1;
+    free(signed_head);
+    return 0;
+}
+
+/* Stella didn't start. When a newer version of Stella has been published, move
+ * to it and start that before asking anything: a version that can't start
+ * can't update itself. Not the version Stella last went back from, and only
+ * once per published version (after the move it is part of HEAD). */
+static int pull_forward_after_failure(void) {
+    char *head = NULL, *tip = NULL, *fled = NULL, *to = NULL, *git_dir;
+    int moved = 0, has_git;
+    if (!g_git || !g_signer) return 0;
+    git_dir = xasprintf("%s/.git", P.app);
+    has_git = file_exists(git_dir);
+    free(git_dir);
+    if (!has_git) return 0;
+    if (!checkout_clean()) {
+        LOG("start-failure: the checkout has uncommitted changes; not moving it");
+        return 0;
+    }
+    if (!(head = GIT("rev-parse", "HEAD"))) goto out;
+    if (!(tip = fetch_published())) {
+        LOG("start-failure: couldn't check for a newer version: %s", last_error());
+        goto out;
+    }
+    if (is_ancestor(tip, head)) {
+        LOG("start-failure: nothing newer is published (published %.12s, here %.12s)", tip, head);
+        goto out;
+    }
+    if ((fled = ref_commit(RETURNED_FROM_REF)) && is_ancestor(tip, fled)) {
+        LOG("start-failure: the published %.12s is the version Stella went back from; not taking it again", tip);
+        goto out;
+    }
+    if (!(to = onto_published(head, tip))) {
+        LOG("start-failure: %.12s and the published %.12s don't merge cleanly; leaving it", head, tip);
+        goto out;
+    }
+    progress_show("Updating Stella…", 0.30, 0.40);
+    if (advance_head(to) != 0) {
+        LOG("start-failure: moving to %.12s failed: %s", to, last_error());
+        goto out;
+    }
+    LOG("start-failure: moved %.12s to %.12s (published %.12s); starting that", head, to, tip);
+    moved = 1;
+out:
+    free(head);
+    free(tip);
+    free(fled);
+    free(to);
+    return moved;
+}
+
+/* parent with each first-parent commit after ret (up to HEAD) applied again in
+ * order, then the published tip merged: a commit, or NULL when any step doesn't
+ * apply cleanly. The commits it makes along the way are only for their trees
+ * and merge bases. */
+static char *replay_after_return(const char *ret, const char *parent, const char *tip) {
+    char *range = xasprintf("%s..HEAD", ret), *list, *line, *save = NULL, *cur = xstrdup(parent);
+    list = GIT("rev-list", "--first-parent", "--reverse", "--parents", range);
+    free(range);
+    if (!list) { free(cur); return NULL; }
+    for (line = strtok_r(list, "\n", &save); line && cur; line = strtok_r(NULL, "\n", &save)) {
+        char *fields = NULL, *commit = strtok_r(line, " ", &fields), *first = strtok_r(NULL, " ", &fields), *other;
+        if (!commit || !first) continue;
+        other = strtok_r(NULL, " ", &fields);
+        if (!other) {
+            /* A change of its own: what it changed goes onto cur. */
+            char *tree = clean_merge_tree(first, cur, commit), *next = NULL;
+            if (tree)
+                next = git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-m", "replay", NULL}, P.app,
+                               IDENTITY_ENV);
+            free(tree);
+            free(cur);
+            cur = next;
+            continue;
+        }
+        /* A merge: what it merged is merged again. */
+        for (; other && cur; other = strtok_r(NULL, " ", &fields)) {
+            char *tree = clean_merge_tree(NULL, cur, other), *next = NULL;
+            if (tree)
+                next = git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-p", other, "-m", "replay", NULL},
+                               P.app, IDENTITY_ENV);
+            free(tree);
+            free(cur);
+            cur = next;
+        }
+    }
+    free(list);
+    if (cur && !is_ancestor(tip, cur)) {
+        char *tree = clean_merge_tree(NULL, cur, tip), *next = NULL;
+        if (tree)
+            next = git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay", NULL}, P.app,
+                           IDENTITY_ENV);
+        free(tree);
+        free(cur);
+        cur = next;
+    }
+    return cur;
+}
+
+/* Undo in launchers before this one added a commit with the last working
+ * version's tree ("Return to the last working version"), and every update
+ * merged since kept that version's files. Once a newer version is published,
+ * bring back what that commit took out and take the published version, so
+ * the install runs the published version again. Once per such commit
+ * (HEALED_RETURN_REF), whatever the outcome. */
+static void heal_returned_version(void) {
+    char *log_out, *line, *save = NULL;
+    char *ret = NULL, *parent = NULL, *healed = NULL, *head = NULL, *tip = NULL;
+    char *tree = NULL, *back = NULL, *to = NULL;
+    log_out = GIT("log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD");
+    if (!log_out) return;
+    for (line = strtok_r(log_out, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *tab = strchr(line, '\t'), *tab2, *space;
+        if (!tab) continue;
+        *tab = 0;
+        if (!(tab2 = strchr(tab + 1, '\t'))) continue;
+        *tab2 = 0;
+        if (strcmp(tab + 1, "stella@localhost") != 0 || strcmp(tab2 + 1, RETURN_SUBJECT) != 0) continue;
+        space = strchr(line, ' ');
+        if (!space || !space[1] || strchr(space + 1, ' ')) continue;
+        *space = 0;
+        ret = xstrdup(line);
+        parent = xstrdup(space + 1);
+        break;
+    }
+    free(log_out);
+    if (!ret) return;
+    healed = ref_commit(HEALED_RETURN_REF);
+    if (healed && !strcmp(healed, ret)) goto out;
+    if (!checkout_clean()) goto out;
+    if (!(head = GIT("rev-parse", "HEAD"))) goto out;
+    if (!(tip = fetch_published())) {
+        LOG("heal: couldn't check for a newer version: %s", last_error());
+        goto out;
+    }
+    if (is_ancestor(tip, parent)) {
+        LOG("heal: %.12s went back from %.12s; nothing newer is published yet", ret, parent);
+        goto out;
+    }
+    {
+        char *mark = GIT("update-ref", HEALED_RETURN_REF, ret);
+        if (!mark) goto out;
+        free(mark);
+    }
+    /* What came after the return (updates merged, changes made) goes again onto
+     * the version it went back from, then the published version: the result is
+     * what the install would run had it never gone back. Merges since then kept
+     * the old files, so re-applying what the return took out onto HEAD would
+     * also undo fixes those merges brought. */
+    if (!(back = replay_after_return(ret, parent, tip))) {
+        LOG("heal: what came after %.12s doesn't apply cleanly onto %.12s and the published %.12s; leaving it", ret,
+            parent, tip);
+        goto out;
+    }
+    {
+        char *spec = xasprintf("%s^{tree}", back);
+        tree = GIT("rev-parse", spec);
+        free(spec);
+    }
+    if (!tree) goto out;
+    to = is_ancestor(tip, head)
+             ? git_run((const char *const[]){"commit-tree", tree, "-p", head, "-m",
+                                             "Bring back the version the return to the last working version took out", NULL},
+                       P.app, IDENTITY_ENV)
+             : git_run((const char *const[]){"commit-tree", tree, "-p", head, "-p", tip, "-m",
+                                             "Bring back the version the return to the last working version took out", NULL},
+                       P.app, IDENTITY_ENV);
+    if (!to) goto out;
+    progress_show("Updating Stella…", 0.30, 0.40);
+    if (advance_head(to) != 0) {
+        LOG("heal: moving to %.12s failed: %s", to, last_error());
+        goto out;
+    }
+    LOG("heal: brought back what %.12s took out and took the published %.12s: %.12s -> %.12s", ret, tip, head, to);
+out:
+    free(ret); free(parent); free(healed); free(head); free(tip);
+    free(tree); free(back); free(to);
+}
+
 static int return_to_known_good(void) {
     StrList dirty = {0};
     char *head, *known_tree, *head_tree, *signed_head;
@@ -3088,16 +3972,32 @@ static int return_to_known_good(void) {
     head_tree = GIT("rev-parse", "HEAD^{tree}");
     if (!head || !known_tree || !head_tree) { free(head); free(known_tree); free(head_tree); return -1; }
     if (strcmp(known_tree, head_tree) != 0) {
-        char *commit = git_run((const char *const[]){"commit-tree", known_tree, "-p", head, "-m",
-                                                     "Return to the last working version", NULL},
-                               P.app, IDENTITY_ENV);
-        char *merged = commit ? GIT("merge", "--ff-only", commit) : NULL;
-        if (!merged) { free(commit); free(head); free(known_tree); free(head_tree); return -1; }
-        LOG("recovery: returned to known-good tree %.12s as %.12s", known_tree, commit);
-        free(merged);
-        free(commit);
+        char *known = GIT("rev-parse", KNOWN_GOOD_REF "^{commit}");
+        if (known && is_ancestor(known, head)) {
+            /* Back to that commit itself, not a new one with its tree: later
+             * updates then arrive as they would have, with nothing of the
+             * version that broke reverted inside them. RETURNED_FROM_REF keeps
+             * what was left, so a failed start doesn't take it again. */
+            char *saved = GIT("update-ref", RETURNED_FROM_REF, head);
+            char *moved = saved ? GIT("reset", "--hard", "--quiet", known) : NULL;
+            free(saved);
+            if (!moved) { free(known); free(head); free(known_tree); free(head_tree); return -1; }
+            LOG("recovery: went back from %.12s to the last working version %.12s", head, known);
+            free(moved);
+        } else {
+            char *commit = git_run((const char *const[]){"commit-tree", known_tree, "-p", head, "-m",
+                                                         RETURN_SUBJECT, NULL},
+                                   P.app, IDENTITY_ENV);
+            char *merged = commit ? GIT("merge", "--ff-only", commit) : NULL;
+            if (!merged) { free(commit); free(known); free(head); free(known_tree); free(head_tree); return -1; }
+            LOG("recovery: returned to known-good tree %.12s as %.12s", known_tree, commit);
+            free(merged);
+            free(commit);
+        }
+        free(known);
     }
     free(head); free(known_tree); free(head_tree);
+    forget_deps();
     signed_head = sign_head(NULL);
     if (!signed_head) return -1;
     free(signed_head);
@@ -3115,6 +4015,15 @@ static CheckResult g_first_check = CHECK_OFF;
 static const char *g_update_status;
 static double g_update_from, g_update_to;
 static unsigned g_update_seq;
+/* The update thread checks on its schedule or when asked (check_for_update_now). */
+static GCond g_update_cond;
+static int g_updates_on, g_check_requested;
+static unsigned g_checks_done;
+static CheckResult g_last_check = CHECK_OFF;
+
+/* The running image, to tell a launcher staged at bin/stella-launcher from this one. */
+static struct stat g_own_exe;
+static int g_own_exe_known;
 
 static void update_report(const char *status, double from, double to) {
     g_mutex_lock(&g_update_lock);
@@ -3220,6 +4129,8 @@ static char *sum_for(const char *sums, const char *name) {
     return NULL;
 }
 
+static int staged_launcher_version(void);
+
 static CheckResult update_check(const char *base) {
     char *url = xasprintf("%s/VERSION", base), *text = fetch_text(url), *end;
     long published = text ? strtol(text, &end, 10) : -1;
@@ -3231,13 +4142,13 @@ static CheckResult update_check(const char *base) {
         LOG("update: no published version (%s)", text ? text : "unreachable");
         goto out;
     }
-    if (published <= LAUNCHER_VERSION || published <= g_staged_version) {
+    if (published <= LAUNCHER_VERSION || published <= g_staged_version || published <= staged_launcher_version()) {
         LOG("update: %ld is current", published);
         result = CHECK_CURRENT;
         goto out;
     }
     LOG("update: %ld available (running %d)", published, LAUNCHER_VERSION);
-    update_report("Downloading the update…", 0.05, 0.7);
+    update_report("Downloading update…", 0.05, 0.7);
     url = xasprintf("%s/SHA256SUMS", base);
     sums = fetch(url, 0);
     free(url);
@@ -3260,7 +4171,7 @@ static CheckResult update_check(const char *base) {
     }
     free(url);
     chmod(staged, 0755);
-    update_report("Installing the update…", 0.7, 0.95);
+    update_report("Setting things up…", 0.7, 0.95);
     probed = probe_version(staged);
     if (probed != (int)published) {
         LOG("update: the download reports version %d, not %ld; discarded", probed, published);
@@ -3287,19 +4198,39 @@ out:
     return result;
 }
 
+static double wall_seconds(void) { return (double)g_get_real_time() / G_USEC_PER_SEC; }
+
+/* Checks at start, then every six hours (STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS)
+ * for as long as Stella runs, and an hour after a check that failed. The schedule
+ * is wall-clock time, so a computer that sleeps at night still checks when it is
+ * awake; a launcher staged here takes over at Stella's next start
+ * (update_before_restart). */
 static gpointer updater(gpointer data) {
     const char *base = data;
-    unsigned delay = (unsigned)env_seconds("STELLA_LAUNCHER_UPDATE_DELAY_SECONDS", 0);
-    if (delay) sleep(delay);
+    double interval = env_seconds("STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS", 6 * 60 * 60);
+    double due = wall_seconds() + env_seconds("STELLA_LAUNCHER_UPDATE_DELAY_SECONDS", 0);
+    if (interval < 5) interval = 5;
     for (;;) {
         CheckResult result;
+        g_mutex_lock(&g_update_lock);
+        while (!g_check_requested && wall_seconds() < due) {
+            double left = due - wall_seconds();
+            if (left > 300) left = 300;
+            g_cond_wait_until(&g_update_cond, &g_update_lock,
+                              g_get_monotonic_time() + (gint64)(left * G_TIME_SPAN_SECOND) + 1);
+        }
+        g_check_requested = 0;
+        g_mutex_unlock(&g_update_lock);
         LOG("update: checking %s", base);
         result = update_check(base);
         g_mutex_lock(&g_update_lock);
         if (g_first_check == CHECK_PENDING) g_first_check = result;
+        g_last_check = result;
+        g_checks_done++;
         g_update_status = NULL;
+        g_cond_broadcast(&g_update_cond);
         g_mutex_unlock(&g_update_lock);
-        sleep(6 * 60 * 60);
+        due = wall_seconds() + (result == CHECK_FAILED && interval > 60 * 60 ? 60 * 60 : interval);
     }
     return NULL;
 }
@@ -3309,7 +4240,40 @@ static void updater_start(void) {
     int custom = url && *url;
     if (LAUNCHER_VERSION <= 0 || O.self_test || (P.isolated && !custom)) return;
     g_first_check = CHECK_PENDING;
+    g_updates_on = 1;
     g_thread_new("update", updater, xstrdup(custom ? url : UPDATE_BASE_URL));
+}
+
+/* Asks the update thread to check now and waits for that check, showing what it
+ * does. CHECK_PENDING when it takes longer than timeout. */
+static CheckResult check_for_update_now(double timeout) {
+    double deadline = now_seconds() + timeout;
+    unsigned done, seen = 0;
+    if (!g_updates_on) return CHECK_OFF;
+    g_mutex_lock(&g_update_lock);
+    done = g_checks_done;
+    g_check_requested = 1;
+    g_cond_broadcast(&g_update_cond);
+    g_mutex_unlock(&g_update_lock);
+    for (;;) {
+        CheckResult result = CHECK_PENDING;
+        const char *status;
+        double from, to;
+        unsigned seq;
+        g_mutex_lock(&g_update_lock);
+        if (g_checks_done != done) result = g_last_check;
+        status = g_update_status;
+        from = g_update_from;
+        to = g_update_to;
+        seq = g_update_seq;
+        g_mutex_unlock(&g_update_lock);
+        if (status && seq != seen) {
+            seen = seq;
+            progress_show(status, from, to);
+        }
+        if (result != CHECK_PENDING || now_seconds() >= deadline) return result;
+        g_usleep(100000);
+    }
 }
 
 static CheckResult wait_first_check(double timeout) {
@@ -3336,11 +4300,44 @@ static CheckResult wait_first_check(double timeout) {
     }
 }
 
+/* The launcher at bin/stella-launcher when it is newer than this one, whoever put
+ * it there (this launcher's update thread, an earlier one, a second copy opened
+ * from the menu); 0 if there is none. A file probed before isn't run again. */
+static int staged_launcher_version(void) {
+    static GMutex lock;
+    static struct stat probed;
+    static int probed_version = -1;
+    struct stat st;
+    char *installed;
+    int version = 0;
+    if (LAUNCHER_VERSION <= 0 || O.self_test) return 0;
+    installed = installed_launcher();
+    g_mutex_lock(&lock);
+    if (stat(installed, &st) == 0 && S_ISREG(st.st_mode) &&
+        !(g_own_exe_known && st.st_dev == g_own_exe.st_dev && st.st_ino == g_own_exe.st_ino)) {
+        if (probed_version >= 0 && st.st_dev == probed.st_dev && st.st_ino == probed.st_ino &&
+            st.st_size == probed.st_size && st.st_mtim.tv_sec == probed.st_mtim.tv_sec &&
+            st.st_mtim.tv_nsec == probed.st_mtim.tv_nsec) {
+            version = probed_version;
+        } else {
+            version = probe_version(installed);
+            probed = st;
+            probed_version = version;
+        }
+    }
+    g_mutex_unlock(&lock);
+    free(installed);
+    return version > LAUNCHER_VERSION ? version : 0;
+}
+
+/* Replaces this launcher with the staged one (the lock is close-on-exec, so it
+ * takes the lock over); returns only when that fails. */
 static void hand_over_if_updated(int show) {
     char *installed;
-    if (g_staged_version <= LAUNCHER_VERSION) return;
+    int version = staged_launcher_version();
+    if (!version) return;
     installed = installed_launcher();
-    LOG("update: handing over to %d", g_staged_version);
+    LOG("update: handing over to %d", version);
     {
         char *argv[] = {installed, "--start", show ? "--show" : NULL, NULL};
         execv(installed, argv);
@@ -3349,19 +4346,91 @@ static void hand_over_if_updated(int show) {
     free(installed);
 }
 
+/* launcher.json "minimumLauncher": the oldest launcher this version of Stella
+ * runs right with (0 when it doesn't say). */
+static int launcher_minimum(void) {
+    char *path = xasprintf("%s/packages/desktop/launcher.json", P.app);
+    char *text = read_file(path, NULL);
+    mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
+    double minimum = 0;
+    if (json && !mj_get_number(json, "minimumLauncher", &minimum)) minimum = 0;
+    mj_free(json);
+    free(text);
+    free(path);
+    return minimum > 0 && minimum < 1e9 ? (int)minimum : 0;
+}
+
+/* Before each start of Stella other than Start in the window (update_before_start):
+ * an update's relaunch, a crash restart, or the start a launcher handing over to
+ * this one asked for. A launcher staged since this one started takes over, so a
+ * launcher that runs for weeks still moves on; a check still running right after
+ * a handover gets 1.5 s to finish; a version of Stella that needs a newer launcher
+ * than this one gets it first when one is published. */
+static void update_before_restart(int handed_over) {
+    int minimum = launcher_minimum(), staged;
+    if (handed_over && g_updates_on) {
+        double deadline = now_seconds() + 1.5;
+        for (;;) {
+            CheckResult result;
+            g_mutex_lock(&g_update_lock);
+            result = g_first_check;
+            g_mutex_unlock(&g_update_lock);
+            if (result != CHECK_PENDING || now_seconds() >= deadline) break;
+            g_usleep(100000);
+        }
+    }
+    staged = staged_launcher_version();
+    if (minimum > LAUNCHER_VERSION && staged < minimum) {
+        if (g_updates_on) {
+            LOG("update: this version of Stella needs launcher %d or newer (this is %d); checking now", minimum,
+                LAUNCHER_VERSION);
+            check_for_update_now(120);
+            staged = staged_launcher_version();
+        }
+        if (staged < minimum)
+            LOG("update: no launcher %d or newer is available; starting Stella with %d", minimum, LAUNCHER_VERSION);
+    }
+    if (staged) {
+        hand_over_if_updated(0);
+        LOG("launcher: handing over failed; starting the current version");
+    }
+}
+
 static void fall_back(const char *message) {
     LOG("launcher: %s", message);
     progress_show(message, 0, 0.05);
     g_usleep(2500000);
 }
 
-static void update_before_start(void) {
-    CheckResult result = wait_first_check(0.5);
+/* quiet: the start opening Stella makes by itself. A launcher update already
+ * downloaded takes over; a check still running is left for the next start
+ * rather than shown or waited on. */
+static void update_before_start(int quiet) {
+    CheckResult result;
+    if (quiet) {
+        double deadline = now_seconds() + 1.5;
+        for (;;) {
+            g_mutex_lock(&g_update_lock);
+            result = g_first_check;
+            g_mutex_unlock(&g_update_lock);
+            if (result != CHECK_PENDING || now_seconds() >= deadline) break;
+            g_usleep(100000);
+        }
+        if (staged_launcher_version()) {
+            progress_show("Starting the updated Stella…", 0.95, 1);
+            hand_over_if_updated(1);
+            LOG("launcher: handing over failed; starting the current version");
+        } else if (result == CHECK_PENDING) {
+            LOG("launcher: the update check is still running; starting the current version");
+        }
+        return;
+    }
+    result = wait_first_check(0.5);
     if (result == CHECK_PENDING) {
         progress_show("Checking for updates…", 0, 0.05);
         result = wait_first_check(120);
     }
-    if (g_staged_version > LAUNCHER_VERSION) {
+    if (staged_launcher_version()) {
         progress_show("Starting the updated Stella…", 0.95, 1);
         hand_over_if_updated(1);
         fall_back("Update failed. Starting the current version…");
@@ -3374,10 +4443,16 @@ static void update_before_start(void) {
 
 static int g_recovery_count;
 
-static Command recover(const char *reason, const StrList *output) {
+static int g_repair_used, g_repaired;
+
+static Command recover(const char *reason, const StrList *output, const char *title) {
     size_t i;
+    int can_repair = !g_repair_used && g_git && file_exists(P.app);
+    char *head = can_repair ? GIT("rev-parse", "--verify", "--quiet", "HEAD") : NULL;
+    can_repair = head != NULL;
+    free(head);
     g_recovery_count++;
-    ui_fail(reason, output);
+    ui_fail(reason, output, title, can_repair);
     if (!g_ui) {
         LOG("recovery: (no display) %s", reason);
         for (i = 0; i < output->count; i++) LOG("recovery: | %s", output->items[i]);
@@ -3396,6 +4471,7 @@ static Command recover(const char *reason, const StrList *output) {
         case CHOICE_RETURN: return has_known_good() ? CMD_RETURN : CMD_REINSTALL;
         case CHOICE_REINSTALL: return CMD_REINSTALL;
         case CHOICE_RETRY: return CMD_START;
+        case CHOICE_REPAIR: return can_repair ? CMD_REPAIR : CMD_QUIT;
         default: return CMD_QUIT;
         }
     }
@@ -3403,6 +4479,374 @@ static Command recover(const char *reason, const StrList *output) {
 }
 
 static OutsideChanges g_outside;
+
+static char *prepare(int rune) { return prepare_with(rune, 0); }
+
+/* ---- First install from an app bundle (Rune) ----
+ *
+ * Stage 1 (before the window): download the app bundle (scripts/
+ * build-app-bundle.mjs: the published tree plus the Rune host and UI boot
+ * bundles, the runtime bytecode and React, without node_modules or .git)
+ * while Bun downloads, unpack it, fetch the engine and start Stella. Stage 2
+ * (hydrate_main, once Stella is ready): check the same commit out in place,
+ * sign it, install the packages and prepare the install, then mark
+ * hydration.json done; what in Stella needs git or the packages waits on that
+ * file meanwhile. Without a bundle (none offered, Electron forced, any step
+ * failing) a first install clones and installs before the window, as before. */
+
+static int is_url(const char *s) { return !strncmp(s, "https://", 8) || !strncmp(s, "http://", 7); }
+
+/* A manifest entry's file is relative to the manifest unless it is a URL. */
+static char *bundle_resolve(const char *manifest, const char *ref) {
+    const char *slash;
+    if (is_url(ref) || ref[0] == '/') return xstrdup(ref);
+    slash = strrchr(manifest, '/');
+    if (!slash) return xstrdup(ref);
+    return xasprintf("%.*s/%s", (int)(slash - manifest), manifest, ref);
+}
+
+static int extract_tar_gz(const char *archive, const char *dir) {
+    StrList env = base_environment();
+    char *argv[] = {"tar", "-xzf", (char *)archive, "-C", (char *)dir, NULL};
+    CmdResult r;
+    int rc = -1;
+    mkdirs(dir, 0755);
+    if (run_cmd(argv, NULL, env.items, NULL, 600, &r) == 0) {
+        if (r.code == 0) rc = 0;
+        else set_error("could not unpack %s: %s", archive, r.err);
+        cmd_free(&r);
+    }
+    sl_free(&env);
+    return rc;
+}
+
+/* Stage 1's download: leaves P.app holding the bundle and S.bundle_commit set. */
+/* The engine named in the app bundle's manifest (the bundle's own launcher.json pin), fetched
+ * beside the bundle rather than after it; ensure_engine joins it. */
+typedef struct { char *version, *url, *sha, *member; } EngineAsset;
+
+static void *bundle_engine_main(void *arg) {
+    EngineAsset *a = arg;
+    if (install_engine_asset(a->version, a->url, a->sha, a->member, 0) != 0)
+        LOG("install: early stella-engine download failed (%s); trying again", last_error());
+    free(a->version); free(a->url); free(a->sha); free(a->member); free(a);
+    return NULL;
+}
+
+static void start_bundle_engine_prefetch(const mj_value *engine) {
+    const char *version = mj_get_string(engine, "version"), *url = mj_get_string(engine, "url");
+    const char *sha = mj_get_string(engine, "sha256"), *member = mj_get_string(engine, "member");
+    EngineAsset *a;
+    if (O.engine_bin || g_engine_prefetching || !version || !url || !sha) return;
+    a = calloc(1, sizeof *a);
+    if (!a) return;
+    a->version = xstrdup(version); a->url = xstrdup(url); a->sha = xstrdup(sha);
+    a->member = member ? xstrdup(member) : NULL;
+    if (pthread_create(&g_engine_prefetch, NULL, bundle_engine_main, a) == 0) {
+        g_engine_prefetching = 1;
+    } else {
+        free(a->version); free(a->url); free(a->sha); free(a->member); free(a);
+    }
+}
+
+static int bundle_install(const char *manifest) {
+    char *text = is_url(manifest) ? fetch(manifest, 0) : read_file(manifest, NULL);
+    mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
+    const mj_value *platform = mj_get(mj_get(json, "platforms"), platform_key());
+    const mj_value *history = mj_get(json, "history");
+    const char *commit = mj_get_string(json, "commit"), *file, *sha;
+    const char *history_file = mj_get_string(history, "url"), *history_sha = mj_get_string(history, "sha256");
+    char *url = NULL, *archive = xasprintf("%s/app-bundle.tar.gz", P.runtimes);
+    double started = now_seconds();
+    int rc = -1;
+    file = mj_get_string(platform, "url");
+    if (!file) file = mj_get_string(platform, "file");
+    sha = mj_get_string(platform, "sha256");
+    if (!json) { set_error("could not read the app bundle manifest %s", manifest); goto out; }
+    if (!commit || !file || !sha) { set_error("the app bundle manifest has no %s bundle", platform_key()); goto out; }
+    url = bundle_resolve(manifest, file);
+    start_bundle_engine_prefetch(mj_get(platform, "engine"));
+    progress_show("Downloading Stella…", 0.05, 0.60);
+    LOG("install: app bundle %.12s from %s", commit, url);
+    if (download(url, archive, sha) != 0) goto out;
+    remove_tree(P.app_staging);
+    if (extract_tar_gz(archive, P.app_staging) != 0) goto out;
+    if (rename(P.app_staging, P.app) != 0) { set_error("could not move the app into place: %s", strerror(errno)); goto out; }
+    state_reset_install();
+    if (!history_file) history_file = mj_get_string(history, "file");
+    pthread_mutex_lock(&state_lock);
+    S.bundle_commit = xstrdup(commit);
+    if (history_file && history_sha) {
+        S.bundle_history_url = bundle_resolve(manifest, history_file);
+        S.bundle_history_sha256 = xstrdup(history_sha);
+    }
+    pthread_mutex_unlock(&state_lock);
+    state_save();
+    LOG("install: app bundle in place in %.1fs", now_seconds() - started);
+    rc = 0;
+out:
+    if (rc != 0) remove_tree(P.app_staging);
+    unlink(archive);
+    free(archive);
+    free(url);
+    mj_free(json);
+    free(text);
+    return rc;
+}
+
+static pthread_t g_hydrate_thread;
+static int g_hydrating;
+static volatile int g_hydrate_finished;
+static const char *g_hydrate_step = "pending";
+
+static void hydration_write(const char *status, const char *error) {
+    char *q_status = mj_quote(status), *q_step = mj_quote(g_hydrate_step), *q_error = mj_quote(error ? error : "");
+    char *body = xasprintf("{\"status\":%s,\"pid\":%d,\"step\":%s%s%s}\n", q_status, (int)getpid(), q_step,
+                           error ? ",\"error\":" : "", error ? q_error : "");
+    write_file_atomic(P.hydration_file, body, strlen(body), 0644);
+    free(body); free(q_status); free(q_step); free(q_error);
+}
+
+static void hydration_step(const char *step) {
+    g_hydrate_step = step;
+    hydration_write("running", NULL);
+    LOG("hydrate: %s", step);
+}
+
+#define HGIT(...) git_run((const char *const[]){"--git-dir", git_dir, "--work-tree", P.app, __VA_ARGS__, NULL}, P.app, NULL)
+
+/* Stage 2: the git checkout of the bundle's commit, its signature, the packages. */
+/* The bundle's history from the CDN, one pack indexed into git_dir: what the
+ * fetch below gets from the upstream, without waiting on it (Artifacts serves a
+ * fresh fetch at ~1.5 MB/s, ~50 s for Stella's history; the pack is a third
+ * of the size from the CDN). 0 once git_dir holds the commit. */
+static int hydrate_history(const char *git_dir, const char *commit) {
+    char *url = NULL, *sha = NULL, *pack_dir, *pack, *idx, *rev, *object;
+    double started = now_seconds();
+    int rc = -1;
+    pthread_mutex_lock(&state_lock);
+    if (S.bundle_history_url && S.bundle_history_sha256) {
+        url = xstrdup(S.bundle_history_url);
+        sha = xstrdup(S.bundle_history_sha256);
+    }
+    pthread_mutex_unlock(&state_lock);
+    if (!url) return -1;
+    pack_dir = xasprintf("%s/objects/pack", git_dir);
+    pack = xasprintf("%s/pack-stella-history.pack", pack_dir);
+    idx = xasprintf("%s/pack-stella-history.idx", pack_dir);
+    rev = xasprintf("%s/pack-stella-history.rev", pack_dir);
+    object = xasprintf("%s^{commit}", commit);
+    mkdirs(pack_dir, 0755);
+    if (download(url, pack, sha) == 0) {
+        CmdResult r;
+        char *out = git_run((const char *const[]){"--git-dir", git_dir, "index-pack", pack, NULL}, P.app, NULL);
+        if (out && git_raw((const char *const[]){"--git-dir", git_dir, "cat-file", "-e", object, NULL}, P.app, NULL, &r) == 0) {
+            if (r.code == 0) rc = 0;
+            else set_error("the history pack has no %.12s", commit);
+            cmd_free(&r);
+        }
+        free(out);
+    }
+    if (rc == 0) {
+        LOG("hydrate: history from the app bundle in %.1fs", now_seconds() - started);
+    } else {
+        LOG("hydrate: no history from the app bundle (%s); fetching it", last_error());
+        unlink(pack); unlink(idx); unlink(rev);
+    }
+    free(url); free(sha); free(pack_dir); free(pack); free(idx); free(rev); free(object);
+    return rc;
+}
+
+/* The packages install while git checks the commit out: neither needs the
+ * other (prepare-install, which reads HEAD, runs once both are done). */
+typedef struct { int rune; pthread_t thread; int started; } PackagesBeside;
+
+static void *packages_beside_main(void *arg) {
+    PackagesBeside *p = arg;
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+    if (prepare_packages(p->rune, 1) != 0)
+        LOG("hydrate: packages beside git failed (%s); trying again after it", last_error());
+    return NULL;
+}
+
+static void packages_beside_join(PackagesBeside *p) {
+    if (!p->started) return;
+    pthread_join(p->thread, NULL);
+    p->started = 0;
+}
+
+static int hydrate(int rune) {
+    char *git_dir = xasprintf("%s/.git-hydrate", P.app), *final_dir = xasprintf("%s/.git", P.app);
+    char *commit, *remote = NULL, *token = NULL, *out = NULL, *head = NULL;
+    const char *branch = O.source_ref ? O.source_ref : UPSTREAM_BRANCH;
+    StrList auth = {0};
+    PackagesBeside packages = {rune, 0, 0};
+    int rc = -1, placed = 0;
+    pthread_mutex_lock(&state_lock);
+    commit = S.bundle_commit ? xstrdup(S.bundle_commit) : NULL;
+    pthread_mutex_unlock(&state_lock);
+    if (!commit) { set_error("no app bundle to hydrate"); goto out; }
+
+    hydration_step("git");
+    if (g_bun_bin && pthread_create(&packages.thread, NULL, packages_beside_main, &packages) == 0) packages.started = 1;
+    if (ensure_git() != 0) goto out;
+    if (O.source) {
+        remote = xstrdup(O.source);
+    } else {
+        char *header;
+        if (bootstrap_access(&remote, &token) != 0) goto out;
+        header = xasprintf("GIT_CONFIG_VALUE_0=Authorization: Bearer %s", token);
+        sl_push(&auth, "GIT_CONFIG_COUNT=2");
+        sl_push(&auth, "GIT_CONFIG_KEY_0=http.extraHeader");
+        sl_push(&auth, header);
+        sl_push(&auth, "GIT_CONFIG_KEY_1=protocol.version");
+        sl_push(&auth, "GIT_CONFIG_VALUE_1=1");
+        free(header);
+    }
+    remove_tree(git_dir);
+    if (!(out = HGIT("init", "-q"))) goto out;
+    free(out);
+    if (!(out = HGIT("symbolic-ref", "HEAD", "refs/heads/" UPSTREAM_BRANCH))) goto out;
+    free(out);
+    if (!(out = HGIT("remote", "add", UPSTREAM_REMOTE_NAME, remote))) goto out;
+    free(out);
+    if (hydrate_history(git_dir, commit) == 0) {
+        /* The upstream's branch as of the bundle; Stella fetches what came after. */
+        char *ref = xasprintf("refs/remotes/%s/%s", UPSTREAM_REMOTE_NAME, branch);
+        out = HGIT("update-ref", ref, commit);
+        free(ref);
+        if (!out) goto out;
+        free(out);
+    } else {
+        char *refspec = xasprintf("+refs/heads/%s:refs/remotes/%s/%s", branch, UPSTREAM_REMOTE_NAME, branch);
+        double started = now_seconds();
+        out = git_run((const char *const[]){"--git-dir", git_dir, "fetch", "-q", "--no-tags", UPSTREAM_REMOTE_NAME,
+                                            refspec, NULL},
+                      P.app, auth.items ? (const char *const *)auth.items : NULL);
+        free(refspec);
+        if (!out) goto out;
+        free(out);
+        LOG("hydrate: fetched %s in %.1fs", branch, now_seconds() - started);
+    }
+    {
+        char *object = xasprintf("%s^{commit}", commit);
+        CmdResult r;
+        int ran = git_raw((const char *const[]){"--git-dir", git_dir, "cat-file", "-e", object, NULL}, P.app, NULL,
+                          &r) == 0;
+        int have = ran && r.code == 0;
+        if (ran) cmd_free(&r);
+        free(object);
+        if (!have) {
+            /* The branch moved past the bundle's commit without keeping it: ask for it by name. */
+            out = git_run((const char *const[]){"--git-dir", git_dir, "fetch", "-q", "--no-tags", UPSTREAM_REMOTE_NAME,
+                                                commit, NULL},
+                          P.app, auth.items ? (const char *const *)auth.items : NULL);
+            if (!out) goto out;
+            free(out);
+        }
+    }
+    if (!(out = HGIT("update-ref", "refs/heads/" UPSTREAM_BRANCH, commit))) goto out;
+    free(out);
+    if (!(out = HGIT("config", "branch." UPSTREAM_BRANCH ".remote", UPSTREAM_REMOTE_NAME))) goto out;
+    free(out);
+    if (!(out = HGIT("config", "branch." UPSTREAM_BRANCH ".merge", "refs/heads/" UPSTREAM_BRANCH))) goto out;
+    free(out);
+    /* The index from the commit, against the files already there. */
+    if (!(out = HGIT("reset", "-q"))) goto out;
+    free(out);
+    if (!(out = HGIT("status", "--porcelain=v1", "--untracked-files=no"))) goto out;
+    if (*out) {
+        set_error("the app bundle differs from %.12s: %.300s", commit, out);
+        goto out;
+    }
+    free(out);
+    out = NULL;
+    if (rename(git_dir, final_dir) != 0) { set_error("could not move .git into place: %s", strerror(errno)); goto out; }
+    placed = 1;
+    {
+        /* init with --work-tree records it; a clone does not. */
+        CmdResult r;
+        if (git_raw((const char *const[]){"config", "--unset", "core.worktree", NULL}, P.app, NULL, &r) == 0) cmd_free(&r);
+    }
+
+    hydration_step("sign");
+    if (!g_signer && !(g_signer = signer_create())) goto out;
+    if (!(head = sign_head(commit))) goto out;
+    /* A signed checkout: from here on the launcher treats it as installed,
+     * and installs what is missing before the window if this run stops. */
+    pthread_mutex_lock(&state_lock);
+    free(S.bundle_commit);
+    free(S.bundle_history_url);
+    free(S.bundle_history_sha256);
+    S.bundle_commit = S.bundle_history_url = S.bundle_history_sha256 = NULL;
+    pthread_mutex_unlock(&state_lock);
+    state_save();
+    placed = 0;
+
+    hydration_step("packages");
+    packages_beside_join(&packages);
+    {
+        char *prepared = prepare_with(rune, 1);
+        if (!prepared) goto out;
+        free(prepared);
+    }
+    rc = 0;
+out:
+    packages_beside_join(&packages);
+    if (rc != 0) {
+        remove_tree(git_dir);
+        /* An unsigned checkout would read as changed outside Stella. */
+        if (placed) remove_tree(final_dir);
+    }
+    sl_free(&auth);
+    free(out); free(head); free(remote); free(token); free(commit); free(git_dir); free(final_dir);
+    return rc;
+}
+
+static void *hydrate_main(void *arg) {
+    double started = now_seconds();
+    (void)arg;
+    /* Behind the open window: never ahead of it for the CPU. */
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+    if (hydrate(1) == 0) {
+        g_hydrate_step = "done";
+        hydration_write("done", NULL);
+        LOG("hydrate: done in %.1fs", now_seconds() - started);
+    } else {
+        char *error = xstrdup(last_error());
+        LOG("hydrate: failed at %s: %s", g_hydrate_step, error);
+        hydration_write("failed", error);
+        free(error);
+    }
+    g_hydrate_finished = 1;
+    return NULL;
+}
+
+static int hydration_running(void) { return g_hydrating && !g_hydrate_finished; }
+
+static void hydrate_start(void) {
+    if (g_hydrating) return;
+    if (pthread_create(&g_hydrate_thread, NULL, hydrate_main, NULL) == 0) {
+        pthread_detach(g_hydrate_thread);
+        g_hydrating = 1;
+    } else {
+        hydration_write("failed", "could not start hydration");
+    }
+}
+
+/* Electron chosen by hand (engine_requested's flag, environment or <root>/electron-engine):
+ * a first install then clones, since the app bundle is for Rune. */
+static int electron_forced(void) {
+    char *flag;
+    int on;
+    if (O.engine) return strcmp(O.engine, "rune") != 0;
+    if (O.engine_bin) return 0;
+    flag = xasprintf("%s/electron-engine", P.root);
+    on = file_exists(flag);
+    free(flag);
+    return on;
+}
+
 
 static char *prepare_for_launch_steps(void);
 
@@ -3419,11 +4863,49 @@ static char *prepare_for_launch_steps(void) {
     mkdirs(P.logs, 0755);
     mkdirs(P.runtimes, 0755);
     start_bun_prefetch();
-    if (ensure_git() != 0) return NULL;
-    if (!g_signer && !(g_signer = signer_create())) return NULL;
     follow_server_file();
 
     git_dir = xasprintf("%s/.git", P.app);
+    if (!file_exists(git_dir) && !file_exists(P.app) && !electron_forced()) {
+        /* A first install: from the app bundle when there is one. */
+        const char *manifest = getenv("STELLA_LAUNCHER_BUNDLE_MANIFEST");
+        if (!(manifest && *manifest) && !O.source) {
+            char *remote = NULL, *token = NULL;
+            if (bootstrap_access(&remote, &token) == 0) manifest = g_bundle_manifest;
+            else LOG("install: bootstrap failed (%s)", last_error());
+            free(remote);
+            free(token);
+        }
+        if (manifest && *manifest && bundle_install(manifest) != 0)
+            LOG("install: the app bundle failed (%s); cloning instead", last_error());
+    }
+    if (!file_exists(git_dir) && S.bundle_commit && file_exists(P.app)) {
+        free(git_dir);
+        if (!g_signer && !(g_signer = signer_create())) return NULL;
+        if (!P.isolated && !O.self_test) install_desktop_entry();
+        start_engine_prefetch();
+        if (engine_requested()) {
+            /* Rune opens from the bundle; hydration follows once it is up. */
+            if (ensure_bun() != 0 || ensure_engine() != 0) return NULL;
+            g_bundle_stage = 1;
+            if (!g_hydrating) {
+                g_hydrate_step = "pending";
+                hydration_write("pending", NULL);
+            }
+            LOG("install: starting stella-engine %s from the app bundle %.12s; hydrating once Stella is up",
+                g_engine_version, S.bundle_commit);
+            return xstrdup(g_engine_bin);
+        }
+        /* Electron needs the packages: hydrate before the window. */
+        LOG("install: Electron starts here; hydrating the app bundle first");
+        progress_show("Setting things up…", 0.40, 0.90);
+        if (ensure_bun() != 0) return NULL;
+        if (hydrate(0) != 0) return NULL;
+        git_dir = xasprintf("%s/.git", P.app);
+    }
+    g_bundle_stage = 0;
+    if (ensure_git() != 0) { free(git_dir); return NULL; }
+    if (!g_signer && !(g_signer = signer_create())) { free(git_dir); return NULL; }
     if (!file_exists(git_dir)) {
         char *head;
         free(git_dir);
@@ -3451,6 +4933,7 @@ static char *prepare_for_launch_steps(void) {
         return NULL;
     }
     LOG("verify: HEAD signed and clean");
+    heal_returned_version();
     start_engine_prefetch();
     if (ensure_bun() != 0) return NULL;
     {
@@ -3464,11 +4947,116 @@ static char *prepare_for_launch_steps(void) {
     }
 }
 
+/* Repair: one bounded pass of the user's own model at the checkout
+ * (packages/desktop/scripts/launcher-repair.mjs, taken from the last version
+ * that started so a broken checkout can't break its own repair). It commits
+ * its fix; the launcher signs it. Returns NULL, or why it didn't work. */
+static char *repair(const char *failure, const StrList *output) {
+    char *work = xasprintf("%s/repair", P.root);
+    char *script = xasprintf("%s/launcher-repair.mjs", work);
+    char *failure_file = xasprintf("%s/failure.txt", work), *result_file = xasprintf("%s/result.json", work);
+    char *repair_log = xasprintf("%s/repair.log", P.logs);
+    char *known_good = NULL, *text = NULL, *user_data = NULL, *data_dir = NULL, *why = NULL, *data = NULL;
+    char timeout_text[16];
+    const char *source = NULL;
+    double timeout = env_seconds("STELLA_LAUNCHER_REPAIR_SECONDS", 180), started;
+    StrList env = {0}, argv = {0};
+    GString *details = g_string_new(failure ? failure : "");
+    CmdResult r = {0};
+    mj_value *json = NULL;
+    size_t i;
+    g_repair_used = 1;
+    if (ensure_git() != 0 || (!g_bun_bin && ensure_bun() != 0) || !g_signer) {
+        why = xasprintf("Repair couldn't set itself up: %s", last_error());
+        goto out;
+    }
+    mkdirs(work, 0755);
+    known_good = has_known_good() ? GIT("rev-parse", KNOWN_GOOD_REF) : NULL;
+    if (known_good) {
+        char *spec = xasprintf("%s:packages/desktop/scripts/launcher-repair.mjs", known_good);
+        text = GIT("show", spec);
+        free(spec);
+        if (text) source = known_good;
+    }
+    if (!text && (text = GIT("show", "HEAD:packages/desktop/scripts/launcher-repair.mjs"))) source = "HEAD";
+    if (!text) {
+        why = xstrdup("This version of Stella can't repair itself.");
+        goto out;
+    }
+    write_file_atomic(script, text, strlen(text), 0644);
+    g_string_append(details, "\n\nOutput:\n");
+    for (i = 0; output && i < output->count; i++) g_string_append_printf(details, "%s\n", output->items[i]);
+    write_file_atomic(failure_file, details->str, details->len, 0600);
+    unlink(result_file);
+    if (P.isolated) {
+        user_data = xstrdup(P.isolated_user_data);
+        data_dir = xstrdup(P.isolated_home);
+    } else {
+        const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME"), *dd = getenv("STELLA_DATA_DIR");
+        user_data = config && *config ? xasprintf("%s/Stella", config) : xasprintf("%s/.config/Stella", home ? home : "");
+        data_dir = dd && *dd ? xstrdup(dd) : xasprintf("%s/.stella", home ? home : "");
+    }
+    env = base_environment();
+    env_set(&env, "STELLA_GIT_BIN", g_git->bin);
+    if (!O.backend && g_server) env_set(&env, "STELLA_LAUNCHER_SERVER_ID", g_server->server_id);
+    snprintf(timeout_text, sizeof timeout_text, "%d", (int)timeout);
+    {
+        const char *args[] = {g_bun_bin, script, "--app", P.app, "--data-dir", data_dir, "--user-data", user_data,
+                              "--work", work, "--failure", failure_file, "--log", P.electron_log,
+                              "--known-good", known_good ? known_good : "", "--backend", backend_url(),
+                              "--timeout", timeout_text, "--result", result_file, NULL};
+        for (i = 0; args[i]; i++) sl_push(&argv, args[i]);
+    }
+    LOG("repair: running the repair from %.12s (%ds)", source, (int)timeout);
+    started = now_seconds();
+    if (run_cmd(argv.items, P.app, env.items, repair_log, timeout + 60, &r) != 0 || r.timed_out) {
+        why = xstrdup(r.timed_out ? "Repair ran out of time." : "Repair couldn't start.");
+        goto out;
+    }
+    data = read_file(result_file, NULL);
+    json = data ? mj_parse(data, strlen(data)) : NULL;
+    if (!json) {
+        why = xstrdup("Repair stopped without an answer.");
+        goto out;
+    }
+    {
+        const mj_value *ok = mj_get(json, "ok");
+        const char *message = mj_get_string(json, "message"), *route = mj_get_string(json, "route");
+        LOG("repair: %s finished in %ds: %s", route ? route : "?", (int)(now_seconds() - started), message ? message : "");
+        if (!ok || ok->type != MJ_BOOL || !ok->boolean) {
+            why = xstrdup(message && *message ? message : "Repair couldn't fix it.");
+            goto out;
+        }
+    }
+    {
+        char *signed_head = sign_head(NULL);
+        if (!signed_head) {
+            why = xasprintf("Repair couldn't save its fix: %s", last_error());
+            goto out;
+        }
+        free(signed_head);
+    }
+    g_repaired = 1;
+out:
+    if (why) LOG("repair: %s", why);
+    cmd_free(&r);
+    mj_free(json);
+    sl_free(&env);
+    sl_free(&argv);
+    g_string_free(details, TRUE);
+    free(work); free(script); free(failure_file); free(result_file); free(repair_log);
+    free(known_good); free(text); free(user_data); free(data_dir); free(data);
+    return why;
+}
+
 static int launcher_run(void) {
     double crash_times[8];
     int crash_count = 0;
-    Command command = g_ui && !O.start ? CMD_NONE : CMD_START;
-    int check_update = !O.start;
+    /* Opening Stella starts it; the window shows only for real work (an install
+     * or update step), a failure, or --recovery. */
+    Command command = g_ui && O.recovery && !O.self_test ? CMD_NONE : CMD_START;
+    int check_update = !O.start, quiet_check = !O.start && !O.recovery, handed_over = O.start;
+    char *title = NULL;
     char *reason = NULL;
     StrList output = {0};
     LOG("launcher: start version=%d root=%s server=%s selfTest=%d pid=%d", LAUNCHER_VERSION, P.root,
@@ -3491,20 +5079,36 @@ static int launcher_run(void) {
             }
             command = ui_wait_command();
             check_update = 1;
+            quiet_check = 0;
             LOG("launcher: the window asks for %s",
                 command == CMD_START ? "start" : command == CMD_RETURN ? "return" :
-                command == CMD_REINSTALL ? "reinstall" : command == CMD_ACCEPT ? "accept" : "quit");
+                command == CMD_REINSTALL ? "reinstall" : command == CMD_ACCEPT ? "accept" :
+                command == CMD_REPAIR ? "repair" : "quit");
         }
         if (command == CMD_QUIT) {
             int code = reason ? 1 : 0;
+            free(title);
             free(reason);
             sl_free(&output);
             return code;
         }
+        if (command == CMD_REPAIR) {
+            char *why;
+            ui_step("Repairing Stella…", 0.02, 0.9);
+            why = repair(reason, &output);
+            if (why) {
+                free(reason);
+                reason = why;
+                command = recover(reason, &output, "Repair didn't work");
+                continue;
+            }
+        }
         free(reason);
         reason = NULL;
         sl_free(&output);
-        if (command == CMD_ACCEPT) {
+        if (command == CMD_REPAIR) {
+            ui_step("Starting Stella…", 0.9, 0.95);
+        } else if (command == CMD_ACCEPT) {
             progress_show("Starting Stella…", 0, 0.05);
             if (g_outside.head && accept_outside_changes(&g_outside) != 0)
                 LOG("outside: accepting failed: %s", last_error());
@@ -3516,9 +5120,12 @@ static int launcher_run(void) {
             if (reinstall() != 0) LOG("recovery: reinstall failed: %s", last_error());
         } else {
             ui_step("Starting Stella…", 0, 0.05);
-            if (check_update) update_before_start();
+            if (check_update) update_before_start(quiet_check);
+            else update_before_restart(handed_over);
         }
+        handed_over = 0;
         check_update = 0;
+        quiet_check = 0;
         command = CMD_NONE;
 
         electron = prepare_for_launch();
@@ -3544,6 +5151,18 @@ static int launcher_run(void) {
             free(electron);
             switch (outcome.kind) {
             case OUT_QUIT:
+                if (outcome.reason) {
+                    LOG("launcher: %s", outcome.reason);
+                    if (pull_forward_after_failure()) {
+                        free(outcome.reason);
+                        sl_free(&outcome.output);
+                        free(outcome.detail);
+                        crash_count = 0;
+                        command = CMD_START;
+                        continue;
+                    }
+                    free(outcome.reason);
+                }
                 LOG(outcome.teardown_forced ? "launcher: Stella quit after a forced teardown; exiting"
                                             : "launcher: Stella quit; exiting");
                 sl_free(&outcome.output);
@@ -3554,7 +5173,6 @@ static int launcher_run(void) {
                                             : "launcher: relaunch requested");
                 sl_free(&outcome.output);
                 free(outcome.detail);
-                hand_over_if_updated(0);
                 command = CMD_START;
                 continue;
             case OUT_CRASHED: {
@@ -3604,7 +5222,17 @@ static int launcher_run(void) {
         }
 
         LOG("launcher: failure: %s", reason);
-        command = recover(reason, &output);
+        if (pull_forward_after_failure()) {
+            free(reason);
+            reason = NULL;
+            sl_free(&output);
+            crash_count = 0;
+            command = CMD_START;
+            continue;
+        }
+        free(title);
+        title = xstrdup(g_repaired ? "Stella still couldn't start" : "");
+        command = recover(reason, &output, title);
     }
 }
 
@@ -3888,7 +5516,7 @@ static gpointer worker(gpointer data) {
 }
 
 int main(int argc, char **argv) {
-    int lock_fd;
+    int lock_fd, gl_unset;
     struct sigaction sa;
 
     if (argc == 2 && !strcmp(argv[1], "--version")) {
@@ -3896,6 +5524,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     paths_resolve();
+    g_own_exe_known = stat("/proc/self/exe", &g_own_exe) == 0;
     mkdirs(P.logs, 0755);
     log_file = fopen(P.launcher_log, "a");
     if (log_file) fcntl(fileno(log_file), F_SETFD, FD_CLOEXEC);
@@ -3905,7 +5534,7 @@ int main(int argc, char **argv) {
     if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
         LOG("launcher: another launcher owns %s; exiting", P.root);
         if (O.self_test) return 1;
-        ask_running_launcher_to_show();
+        ask_running_launcher_to_show(!O.recovery);
         return 0;
     }
     stop_inherited_children();
@@ -3922,10 +5551,13 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
 
     g_set_prgname("stella");
-    /* WebKit's DMA-BUF renderer kills the connection on some Wayland/NVIDIA
-     * setups (protocol error 71); this page doesn't need it. */
-    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
+    /* The window draws with cairo alone: without this, GDK on X11 loads the GL
+     * driver (Mesa: gallium, LLVM) at startup just to pick visuals. GDK reads it
+     * once, so Stella's own processes don't inherit it. */
+    gl_unset = !getenv("GDK_GL");
+    if (gl_unset) setenv("GDK_GL", "disable", 1);
     g_ui = gtk_init_check(&argc, &argv);
+    if (gl_unset) unsetenv("GDK_GL");
     reap_inherited_children(g_ui);
     if (!g_ui) {
         LOG("launcher: no display; running without windows");

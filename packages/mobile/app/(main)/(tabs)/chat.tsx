@@ -47,12 +47,9 @@ import {
   useComposerModelPinned,
 } from "../../../src/lib/composer-model-pin";
 import { useCloudModelSettings } from "../../../src/lib/use-cloud-model-settings";
+import { composerModelPicker as composerModelPickerFor } from "../../../src/lib/composer-model-picker";
 import { usesCloudModelSettings } from "../../../src/lib/cloud-model-selection";
 import { resolveRealtimeVoiceRoute } from "../../../src/lib/realtime-voice-routing";
-import {
-  REASONING_OPTIONS,
-  type ReasoningEffort,
-} from "../../../src/lib/stella-model-catalog";
 import { useIsOffline } from "../../../src/lib/use-network-status";
 import {
   publishActivityHub,
@@ -527,26 +524,7 @@ function ChatSurface(props: {
   );
 
   const composerModelPicker = useMemo(
-    () => ({
-      pinned: composerModelPinned,
-      label: cloudModelSettings.label,
-      loading: cloudModelSettings.loading && !cloudModelSettings.execution,
-      effortLabel: t(`settings.reasoningEffort.${cloudModelSettings.effort}`),
-      effortOptions: cloudModelSettings.supportsEffortSelection
-        ? REASONING_OPTIONS.map((option) => ({
-            ...option,
-            label: t(`settings.reasoningEffort.${option.id}`),
-            selected: option.id === cloudModelSettings.effort,
-          }))
-        : [],
-      recentModels: cloudModelSettings.models,
-      onOpen: () => {
-        void cloudModelSettings.refresh();
-      },
-      onSelectEffort: (id: string) =>
-        cloudModelSettings.selectEffort(id as ReasoningEffort),
-      onSelectModel: cloudModelSettings.selectModel,
-    }),
+    () => composerModelPickerFor(cloudModelSettings, composerModelPinned, t),
     [cloudModelSettings, composerModelPinned, t],
   );
   const issue = thread.authorityIssue ?? null;

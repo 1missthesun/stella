@@ -37,7 +37,7 @@ import {
   json,
   log,
 } from "./shared/keys.js";
-import { OwnerPurgeFenceError } from "./shared/errors.js";
+import { OwnerFenceUnavailableError, OwnerPurgeFenceError } from "./shared/errors.js";
 import type {
   PendingTerminal,
   TurnRequest,
@@ -761,7 +761,11 @@ export const cancelExactAgentTurn = async (
       preservePendingTerminal: true,
     });
   } catch (error) {
-    if (!(error instanceof OwnerPurgeFenceError)) throw error;
+    if (error instanceof OwnerFenceUnavailableError) {
+      await host.setExactTurnAlarm(turn, Date.now() + 30_000);
+    } else if (!(error instanceof OwnerPurgeFenceError)) {
+      throw error;
+    }
   } finally {
     if (auxiliaryLeaseId && auxiliaryGeneration) {
       await host.unregisterTurnLease(

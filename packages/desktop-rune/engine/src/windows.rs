@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Duration;
 
 use rune::{AppSpec, CloseResponse, Cx, El, Spring, Tx, Waker, WindowOptions, WindowSpec, col};
 use serde_json::json;
@@ -131,6 +130,9 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
             let slot = e.windows.entry(s.node).or_default();
             let size = Some((w, h));
             let changed = slot.size != size;
+            if changed && slot.size.is_some() {
+                slot.resized_at = Some(std::time::Instant::now());
+            }
             slot.size = size;
             (w, h, changed)
         });
@@ -263,7 +265,7 @@ pub fn options(p: &Props) -> WindowOptions {
         borderless: p.frameless || overlay || background,
         click_through: p.click_through || background,
         always_on_top: p.always_on_top || overlay,
-        visible: p.visible.unwrap_or(true),
+        visible: opens(p),
         logical_position: placed(p).map(|[x, y]| (f64::from(x), f64::from(y))),
         min_size: if background { Some((0.0, 0.0)) } else { p.min_size.map(|[w, h]| (w, h)) },
         max_size: p.max_size.map(|[w, h]| (w, h)),
@@ -279,11 +281,26 @@ fn is_background(p: &Props) -> bool {
     p.kind.as_deref() == Some("background")
 }
 
+/// Whether the window opens. A Linux background window doesn't: Wayland has no window that stays
+/// out of the compositor's way, so its views run without one (`webview_wayland`). An unseen one
+/// does, never on screen.
+pub fn opens(p: &Props) -> bool {
+    p.visible.unwrap_or(true) && !(cfg!(target_os = "linux") && is_background(p) && !unseen(p))
+}
+
 /// An `isolated` background window draws an app nobody sees (the draft preview reads its frames).
 /// On macOS a window off every screen, or one AppKit reports occluded, gets no frames, so it sits
-/// on screen unseen (`MacWindowOptions::unseen`) wherever the system puts it.
+/// on screen unseen (`MacWindowOptions::unseen`) wherever the system puts it. On Linux it draws
+/// offscreen (`LinuxWindowOptions::offscreen`): its surface never gets a buffer, so the
+/// compositor never maps it.
 pub fn unseen(p: &Props) -> bool {
-    cfg!(target_os = "macos") && is_background(p) && p.isolated
+    cfg!(any(target_os = "macos", target_os = "linux")) && is_background(p) && p.isolated
+}
+
+/// Whether the window's views run without its surface: it never opens, or (Linux) its surface
+/// is never on screen, where a view's subsurface would never be shown or paced either.
+pub fn surfaceless(p: &Props) -> bool {
+    !opens(p) || (cfg!(target_os = "linux") && unseen(p))
 }
 
 /// Where the window goes: an unseen one ignores its position.
@@ -305,7 +322,7 @@ fn background_window(app: rune::App<Win>, unseen: bool) -> rune::App<Win> {
             .unseen(unseen),
     )
     .windows_window(rune::WindowsWindowOptions::default().no_activate(true).tool_window(true))
-    .linux_window(rune::LinuxWindowOptions::default().unmanaged(true))
+    .linux_window(rune::LinuxWindowOptions::default().unmanaged(true).offscreen(unseen))
     .exclude_from_capture(true)
     .accessible(false)
 }
@@ -358,17 +375,99 @@ fn moved(node: Option<u32>, h: &rune::WindowHandle) {
     window_event(node, "move", json!({ "bounds": bounds }));
 }
 
-/// Puts the window's content in the middle of the primary display's work area, as Electron places
-/// Stella's full window; the frame's invisible resize borders stay outside it.
-pub fn centre_in_work_area(h: &rune::WindowHandle) {
-    let Some(p) = h.placement() else { return };
+/// Electron's full window size (`full-window.js` `FULL_SHELL_DEFAULT_SIZE`), the main window's
+/// size when nothing overrides it.
+pub const FULL_WINDOW: (f32, f32) = (1400.0, 940.0);
+
+/// How the main window opens when no place is given: where Electron opens Stella's full window,
+/// so the host's first `<window>` props, which full-window.js computed the same way from the
+/// `screen` the engine reports, neither resize nor move it.
+#[derive(Clone, Copy)]
+pub struct MainOpen {
+    /// The content size asked for: Electron's default, or `STELLA_RUNE_W`/`H`.
+    pub size: (f32, f32),
+    /// Fit the size into the work area as Electron does its default (not an override).
+    pub fit: bool,
+    pub min: (f32, f32),
+}
+
+impl MainOpen {
+    /// The frame's outer top-left and the content size in points for the primary display's
+    /// work area `work` (`[x, y, w, h]` points, as `screen.getPrimaryDisplay().workArea` gives
+    /// it): full-window.js's `resolveFullWindowInitialBounds` on Windows and Linux.
+    /// The origin is the outer top-left, as `BrowserWindow`'s `x`/`y` and `setBounds` take it.
+    pub fn bounds(&self, work: [f64; 4]) -> ([f64; 2], (f32, f32)) {
+        let fit = |want: f32, room: f64, min: f32| if self.fit { f64::from(want).min(room).max(f64::from(min)) } else { f64::from(want) };
+        let (w, h) = (fit(self.size.0, work[2], self.min.0), fit(self.size.1, work[3], self.min.1));
+        let x = (work[0] + ((work[2] - w) / 2.0).max(0.0)).round();
+        let y = (work[1] + ((work[3] - h) / 2.0).max(0.0)).round();
+        ([x, y], (w as f32, h as f32))
+    }
+}
+
+/// The primary display's work area in points as `screen` reports it (commands.rs `displays`),
+/// and its scale, read before any window exists so the main window is made where it belongs.
+#[cfg(windows)]
+pub fn primary_work_area() -> Option<([f64; 4], f64)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
+    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext};
+    // Per-Monitor-V2 for this query only, before winit makes the process DPI aware, so the
+    // rect is in the desktop pixels winit and `rune::displays` use.
+    // SAFETY: plain Win32 queries on the primary monitor into locals; the thread's previous
+    // awareness is put back.
+    unsafe {
+        let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let (mut dx, mut dy) = (0u32, 0u32);
+        let ok = !monitor.is_invalid() && GetMonitorInfoW(monitor, &mut info).as_bool() && GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx > 0;
+        if !prev.is_invalid() {
+            SetThreadDpiAwarenessContext(prev);
+        }
+        if !ok {
+            return None;
+        }
+        let k = f64::from(dx) / 96.0;
+        let r = info.rcWork;
+        let pt = |v: i32| (f64::from(v) / k).round();
+        Some(([pt(r.left), pt(r.top), pt(r.right - r.left), pt(r.bottom - r.top)], k))
+    }
+}
+
+/// The main window's minimum content size when its props give none (Electron's full window).
+pub const MAIN_MIN_SIZE: (f32, f32) = (480.0, 600.0);
+
+/// The content size and limits the main window opened with, which the host's first `<window>`
+/// props for it then find already applied.
+static MAIN_OPENED: Mutex<Option<((f32, f32), crate::engine::SizeLimits)>> = Mutex::new(None);
+
+/// Records the size and limits the main window opens with (`p`, its minimum `min`).
+pub fn main_opened(p: &Props, min: (f32, f32)) {
+    *MAIN_OPENED.lock().unwrap_or_else(|e| e.into_inner()) = Some((size_of(p), (Some([min.0, min.1]), p.max_size)));
+}
+
+/// Places the main window as Electron opens its full window, now that `rune::displays` can say
+/// where the primary work area is (Linux, which can't ask before a window exists). macOS centres
+/// it as AppKit's `center` does, as Electron does there (full-window.js gives it no place).
+pub fn place_main(h: &rune::WindowHandle, open: MainOpen) {
+    if cfg!(target_os = "macos") {
+        h.center();
+        return;
+    }
     let Some(d) = rune::displays().into_iter().find(|d| d.primary) else { return };
+    let k = if d.scale > 0.0 { d.scale } else { 1.0 };
     let ((wx, wy), (ww, wh)) = d.work_area();
-    let (cw, ch) = (p.content_size.0 as i32, p.content_size.1 as i32);
-    let x = wx + (ww as i32 - cw).max(0) / 2;
-    let y = wy + (wh as i32 - ch).max(0) / 2;
-    let (dx, dy) = (p.content_position.0 - p.position.0, p.content_position.1 - p.position.1);
-    h.set_position((x - dx, y - dy));
+    let pt = |v: f64| (v / k).round();
+    let ([x, y], size) = open.bounds([pt(f64::from(wx)), pt(f64::from(wy)), pt(f64::from(ww)), pt(f64::from(wh))]);
+    if size == open.size {
+        h.set_position(((x * k).round() as i32, (y * k).round() as i32));
+    } else {
+        h.set_bounds((x as f32, y as f32), size);
+        if let Some((opened, _)) = MAIN_OPENED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            *opened = size;
+        }
+    }
 }
 
 /// The default band's height on a main window whose tree asks for no titlebar: its content
@@ -424,7 +523,7 @@ fn applied_at_open(p: &Props) -> Applied {
     Applied {
         title: p.title.clone(),
         size: Some(size_of(p)),
-        visible: Some(p.visible.unwrap_or(true)),
+        visible: Some(opens(p)),
         on_top: Some(p.always_on_top),
         position: p.position,
         dark: Some(p.dark),
@@ -503,13 +602,17 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
                 slot.waker = waker;
                 slot.is_main = true;
                 slot.dirty = true;
-                slot.applied = Applied { dark: Some(None), ..Applied::default() };
+                // What the window opened with is applied already: props that ask for the same
+                // (full-window.js's, by default) neither resize it nor reset its limits.
+                let opened = *MAIN_OPENED.lock().unwrap_or_else(|x| x.into_inner());
+                slot.applied = Applied { dark: Some(None), size: opened.map(|o| o.0), size_limits: opened.map(|o| o.1), ..Applied::default() };
                 slot.swap_view = swap_view;
             });
         } else {
             open(node, &props);
         }
     }
+    let had_closed = !freed.is_empty();
     for (node, slot) in freed {
         engine::with(|e| e.rebound.retain(|_, now| *now != node));
         #[cfg(feature = "webview")]
@@ -522,6 +625,9 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
             }
         }
     }
+    if had_closed {
+        crate::trim::schedule();
+    }
 }
 
 thread_local! {
@@ -531,6 +637,13 @@ thread_local! {
 
 /// How long after a hot swap lands its follow-up commits (layout-driven reveals) skip motion.
 const SWAP_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// How long after the window's size last changed the host's commits lay out as the resize does
+/// (`Tx::follows_resize`): what the UI sizes from measured layout or the window's width (the
+/// composer, the top bar, breakpoints) answers a step a bridge round trip or two later, and
+/// springing it there would trail the window's edge. Longer than a slow chain of answers, shorter
+/// than a person going from the edge to a control.
+pub const RESIZE_ECHO: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Drains the bridge: applies ops, runs global commands, queues window commands, and wakes the
 /// windows it dirtied.
@@ -558,6 +671,7 @@ fn drain(polling: u32) {
     let mut cmds: Vec<serde_json::Value> = Vec::new();
     let mut added = Vec::new();
     let mut gone = Vec::new();
+    let mut freed_blobs = Vec::new();
     let mut queue = held.into_iter();
     while let Some(Msg::Batch(ops, received_at)) = queue.next() {
         if crate::swapfx::hold_commit() && ops.iter().any(|op| matches!(op, Op::Commit { kind: 1, .. })) {
@@ -588,7 +702,9 @@ fn drain(polling: u32) {
                         e.blobs.insert(id, bytes);
                     }
                     Op::FreeBlob { id } => {
-                        e.blobs.remove(&id);
+                        if e.blobs.remove(&id).is_some() {
+                            freed_blobs.push(id);
+                        }
                     }
                     op => {
                         let root_child = match &op {
@@ -612,9 +728,24 @@ fn drain(polling: u32) {
             }
         });
     }
+    if !freed_blobs.is_empty() {
+        for id in freed_blobs {
+            crate::media::forget_blob(id);
+        }
+        crate::trim::schedule();
+    }
     engine::with(|e| e.tree.settle());
     windows_changed(added, gone);
-    let removed = engine::with(|e| std::mem::take(&mut e.tree.removed));
+    let removed = engine::with(|e| {
+        let removed = std::mem::take(&mut e.tree.removed);
+        for n in &removed {
+            e.scrolled.remove(n);
+            for slot in e.windows.values_mut() {
+                slot.typed.remove(n);
+            }
+        }
+        removed
+    });
     for n in &removed {
         #[cfg(feature = "webview")]
         crate::webview::close(*n);
@@ -680,7 +811,7 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
         next.size = size;
     }
     if let Some(h) = &handle {
-        let visible = Some(p.visible.unwrap_or(true));
+        let visible = Some(opens(&p));
         if visible != applied.visible {
             h.set_visible(visible == Some(true));
             if visible == Some(true) && applied.visible.is_some() && !is_background(&p) {
@@ -711,7 +842,11 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
         crate::webview::forward_pointer(node, click_through && p.forward_mouse);
         let limits = Some((p.min_size, p.max_size));
         if limits != applied.size_limits && !is_background(&p) {
-            h.set_size_limits(p.min_size.map(|[w, ht]| (w, ht)), p.max_size.map(|[w, ht]| (w, ht)));
+            // `None` removes Rune's floor: the main window keeps the minimum it opened with
+            // instead, as its app's own minimum did before; other windows open with none.
+            let main = engine::read(|e| e.main_node == Some(node));
+            let min = p.min_size.map(|[w, ht]| (w, ht)).or_else(|| main.then_some(MAIN_MIN_SIZE));
+            h.set_size_limits(min, p.max_size.map(|[w, ht]| (w, ht)));
             next.size_limits = limits;
         }
         let protect = p.content_protection || is_background(&p);
@@ -751,6 +886,23 @@ pub fn font_smoothing(css: Option<&str>) -> rune::FontSmoothing {
     match css {
         Some("subpixel-antialiased" | "auto") => rune::FontSmoothing::On,
         _ => rune::FontSmoothing::Off,
+    }
+}
+
+/// Linux text as Chromium draws it at the window's scale (`desktop_fonts::smoothing`), chosen
+/// again when the window moves to an output with another scale.
+#[cfg(target_os = "linux")]
+fn smoothing_at_scale(node: u32, tx: &mut Tx) {
+    let Some(k) = engine::read(|e| e.windows.get(&node).and_then(|w| w.handle.as_ref()?.scale())) else { return };
+    let changed = engine::with(|e| match e.windows.get_mut(&node) {
+        Some(w) if w.smoothing_scale != Some(k) => {
+            w.smoothing_scale = Some(k);
+            true
+        }
+        _ => false,
+    });
+    if changed && let Some(mode) = crate::desktop_fonts::smoothing_at(k) {
+        tx.set_font_smoothing(mode);
     }
 }
 
@@ -852,6 +1004,8 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
         s.node = engine::read(|e| e.window_now(s.node));
     }
     let node = s.node;
+    #[cfg(target_os = "linux")]
+    smoothing_at_scale(node, tx);
     let focus = crate::swap_view::seen(s, tx);
     crate::text_services::note(s, tx);
     engine::with(|e| {
@@ -868,6 +1022,7 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
     let taken = engine::with(|e| {
         let settling = e.swap_settle.is_some_and(|(until, input)| std::time::Instant::now() < until && crate::swap_view::USER_INPUT.load(std::sync::atomic::Ordering::Relaxed) == input);
         let slot = e.windows.get_mut(&node)?;
+        let resizing = slot.resized_at.is_some_and(|at| at.elapsed() < RESIZE_ECHO);
         let dirty = std::mem::take(&mut slot.dirty);
         let cmds = std::mem::take(&mut slot.cmds);
         let first_commit = dirty && !slot.committed;
@@ -875,10 +1030,10 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
             slot.committed = true;
             e.first_commit = true;
         }
-        Some((dirty, cmds, first_commit, settling))
+        Some((dirty, cmds, first_commit, settling, resizing))
     });
     let mut changed = false;
-    if let Some((dirty, cmds, first_commit, settling)) = taken {
+    if let Some((dirty, cmds, first_commit, settling, resizing)) = taken {
         if dirty {
             apply_window_props(node, tx);
             sync_inputs(s);
@@ -890,6 +1045,9 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
                 tx.animated();
                 if let Some(d) = engine::read(|e| e.color_motion) {
                     tx.color_motion(Spring::new(d, 0.0));
+                }
+                if resizing {
+                    tx.follows_resize();
                 }
             }
             changed = true;
@@ -910,14 +1068,16 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
     crate::control::tick(s, tx);
     if s.main {
         crate::views::poll(tx);
+        #[cfg(all(feature = "webview", target_os = "windows"))]
+        crate::webview::prewarm(s.node, tx);
     }
     #[cfg(feature = "webview")]
     if crate::webview::active() {
         crate::webview::retry_waiting();
         crate::webview::refresh_all();
         crate::webview::pump();
-        if crate::webview::needs_ticks() {
-            tx.wake_after(Duration::from_millis(8));
+        if let Some(every) = crate::webview::tick_every() {
+            tx.wake_after(every);
         }
     }
     changed
@@ -940,7 +1100,7 @@ fn sync_webviews(node: u32) {
     // A hidden window lays nothing out, yet its pages run as in Electron's `show: false` windows
     // (Turnstile solves there before the window ever shows): its views open at the window's size,
     // and its first shown frame places them.
-    let hidden = engine::read(|e| e.tree.get(node).filter(|n| n.props.visible == Some(false)).map(|n| size_of(&n.props)));
+    let hidden = engine::read(|e| e.tree.get(node).filter(|n| surfaceless(&n.props)).map(|n| size_of(&n.props)));
     if let Some((w, h)) = hidden {
         for (id, _) in &views {
             crate::webview::place_hidden(*id, node, [0.0, 0.0, w, h]);

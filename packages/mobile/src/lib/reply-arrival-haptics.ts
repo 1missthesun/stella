@@ -1,8 +1,5 @@
 import type { ChatMessage } from "../types";
-import {
-  hasToolCalls,
-  type JournalRecord,
-} from "@stella/contracts/conversation-protocol";
+import { hasToolCalls } from "@stella/contracts/conversation-protocol";
 import type { ConversationState } from "./cloud-conversation-store";
 import { cloudTurnActivity, journalTurnUnsuccessful } from "./cloud-journal-projection";
 import type { JournalIndex } from "./journal-index";

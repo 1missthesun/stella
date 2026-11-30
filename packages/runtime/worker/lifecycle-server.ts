@@ -19,6 +19,8 @@ export type LifecycleServerOptions = {
   stellaAppDir: string;
   idleShutdownMs?: number;
   interruptWork?: () => Promise<void>;
+  /** The shutdown that interrupted work was abandoned: let work run again. */
+  resumeWork?: () => void;
   shouldKeepAlive?: () => Promise<boolean> | boolean;
   runtimeBuildStamp?: string;
   onShutdown: (reason: WorkerShutdownReason) => Promise<void> | void;
@@ -38,6 +40,9 @@ export class WorkerLifecycleServer {
   private clientCount = 0;
   private shuttingDown = false;
   private quitRequested = false;
+  private workInterrupted = false;
+  private interrupting = false;
+  private connects = 0;
   private relaunchGraceUntil = 0;
   private readonly idleShutdownMs: number;
 
@@ -106,12 +111,15 @@ export class WorkerLifecycleServer {
 
   noteClientConnected() {
     this.clientCount += 1;
+    this.connects += 1;
     this.quitRequested = false;
     this.relaunchGraceUntil = 0;
     if (this.idleTimer) {
       this.idleTimer.cancel();
       this.idleTimer = null;
     }
+    // An app is back before the worker closed: whatever shutdown began is abandoned.
+    this.resumeWork();
   }
 
   noteClientDisconnected() {
@@ -142,9 +150,37 @@ export class WorkerLifecycleServer {
     });
   }
 
+  /** Undo an interrupt whose shutdown didn't happen, so the worker's work (Claude Code turns included) isn't left held for a quit. */
+  private resumeWork() {
+    // One still being interrupted is resumed when that ends (interruptWork), not mid-way.
+    if (!this.workInterrupted || this.shuttingDown || this.interrupting) return;
+    this.workInterrupted = false;
+    getFileLogger()?.process("worker.shutdown-abandoned", {});
+    try {
+      this.options.resumeWork?.();
+    } catch (error) {
+      this.logStream?.write(
+        `[${new Date().toISOString()}] resuming work failed: ${(error as Error)?.message ?? String(error)}\n`,
+      );
+    }
+  }
+
   private async interruptWork() {
     const interrupt = this.options.interruptWork;
     if (!interrupt) return;
+    this.workInterrupted = true;
+    this.interrupting = true;
+    const connects = this.connects;
+    try {
+      await this.interruptWithin(interrupt);
+    } finally {
+      this.interrupting = false;
+    }
+    // An app attached while work was being interrupted: the shutdown is off.
+    if (this.connects !== connects) this.resumeWork();
+  }
+
+  private async interruptWithin(interrupt: () => Promise<void>) {
     let deadline: WorkerTimerHandle | null = null;
     const timedOut = await Promise.race([
       interrupt().then(
@@ -195,10 +231,14 @@ export class WorkerLifecycleServer {
       );
       return true;
     });
+    // An app attached while the keep-alive check ran: the shutdown is off (connecting resumed the work).
+    if (this.shuttingDown || this.clientCount > 0) return;
     if (keepAlive) {
       this.logStream?.write(
         `[${new Date().toISOString()}] worker has active work; delaying idle shutdown\n`,
       );
+      // The worker stays up for now: work runs normally until the next idle check interrupts it again.
+      this.resumeWork();
       this.scheduleIdleShutdown();
       return;
     }

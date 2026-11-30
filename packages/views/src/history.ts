@@ -5,11 +5,12 @@
 // the card a restore publishes.
 import type { PublishViewArgs } from "@stella/contracts/backend/conversations";
 import { VIEW_RESTORE_AUTHOR } from "@stella/contracts/view-card";
-import { viewAuthorOf, viewFromToolEvent, viewToolCallArgs, type ViewAuthor, type ViewToolEvent } from "./conversation";
+import { viewAuthorOf, viewFromToolEvent, viewOwnedBy, viewResultHasProblems, viewToolCallArgs, type ViewAuthor, type ViewToolEvent } from "./conversation";
 import { viewLiveKey, viewSourceHash } from "./paths";
 import type { ViewStorage } from "./session";
 
 export type { ViewAuthor } from "./conversation";
+export { viewResultHasProblems } from "./conversation";
 
 /** One version of a view. */
 export type ViewVersion = {
@@ -26,18 +27,6 @@ export type ViewVersion = {
 export const viewVersionId = (createdAt: number, source: string): string => `${Math.max(0, Math.round(createdAt)).toString(36)}-${viewSourceHash(source)}`;
 
 const slugOf = (filePath: string) => (filePath.split(/[\\/]/u).pop() ?? filePath).replace(/\.view\.(tsx|ts|jsx|js)$/iu, "");
-
-const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
-
-/**
- * Whether a `view` result reports problems (it was saved but doesn't compile, lint or render):
- * a broken draft the agent fixes next, so not a version anyone would go back to.
- */
-export function viewResultHasProblems(payload: unknown): boolean {
-  const p = asRecord(payload);
-  const details = asRecord(p?.details) ?? asRecord(p?.result) ?? p;
-  return Array.isArray(details?.problems) && details.problems.length > 0;
-}
 
 /** Every version of every view among `events` (one message's, in order), leaving out broken drafts. */
 export function viewVersionsOf(events: readonly ViewToolEvent[]): ViewVersion[] {
@@ -80,7 +69,7 @@ export class ViewHistory {
   private listeners = new Set<(filePath: string) => void>();
   private previews = new Map<string, string>();
 
-  /** A conversation's messages, as the chat has them: replaces the history of each view they carry. */
+  /** A conversation's messages, as the chat has them: adds the versions of each view they carry. */
   offerMessages(messages: readonly Message[], conversationId?: string | null) {
     const versions: ViewVersion[] = [];
     for (const message of messages) {
@@ -96,10 +85,11 @@ export class ViewHistory {
     this.offerVersions(versions, conversationId);
   }
 
-  /** Versions from one conversation (in any order): replaces the history of each view among them. */
+  /** Versions from one conversation (in any order), merged by identity into each view's history. */
   offerVersions(versions: readonly ViewVersion[], conversationId?: string | null) {
     const grouped = new Map<string, ViewVersion[]>();
     for (const version of versions) {
+      if (!viewOwnedBy(version, conversationId)) continue;
       const key = viewLiveKey(version.filePath);
       const list = grouped.get(key) ?? [];
       list.push(version);
@@ -114,7 +104,8 @@ export class ViewHistory {
         if (still.length) this.pending.set(filePath, still);
         else this.pending.delete(filePath);
       }
-      this.set(filePath, list);
+      // What's offered adds to what's known (the chat's versions and the Apps list's newest alike).
+      this.set(filePath, [...(this.byFile.get(filePath) ?? []), ...list]);
     }
   }
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createChatScrollFlags, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
 import type { LegendListRef } from "@legendapp/list/react";
 import { AT_BOTTOM_TOLERANCE_PX, shouldFollowSend } from "@/shell/chat-follow-target";
 import {
@@ -45,6 +46,12 @@ const THUMB_FADE_MS = 1200;
 const PHONE_THUMB_FADE_MS = 500;
 const MANUAL_SCROLL_SETTLE_MS = 140;
 const FOLLOW_REARM_THRESHOLD_PX = 24;
+/**
+ * A reader this close to the end when something lands below (a message, a card, an image laid out late)
+ * is pulled down to it on a glide; farther up, nothing moves. The engine only follows a viewport that sits
+ * on its very end, so without this a reader a few points short of it was left behind.
+ */
+const NEAR_END_PULL_PX = 160;
 const GESTURE_IDLE_MS = 160;
 const PROGRAMMATIC_MS = 700;
 /** packages/mobile's POST_SEND_REANCHOR_WINDOW_MS: how long a sent message is kept placed above the composer as its row settles. */
@@ -72,8 +79,8 @@ export type ChatListRef = LegendListRef & {
 
 /**
  * The Rune list binding: desktop-ui's `ChatListBinding` shape (ref, dataKey, onScroll, onReady)
- * plus what the engine's scroll box needs. `scrollId` is the `scrollY` box id and `follow` its
- * `stickBottom`.
+ * plus what the engine's scroll box needs. `scrollId` is the `scrollY` box id; its `stickBottom`
+ * follows `flags`' `isFollowingLatest`.
  */
 export type ChatListBinding = {
   ref: { current: ChatListRef | null };
@@ -81,7 +88,7 @@ export type ChatListBinding = {
   onScroll: (pos?: ScrollPos) => void;
   onReady: () => void;
   scrollId: string;
-  follow: boolean;
+  flags: ChatScrollFlagStore;
   onViewport: (pos: ScrollPos) => void;
 };
 
@@ -149,13 +156,9 @@ export function useChatScrollManagement({
   const historyOptionsRef = useRef({ hasOlderEvents, isLoadingOlder, onLoadOlder, hasNewerEvents, isLoadingNewer, onLoadNewer, onLoadLatest });
   historyOptionsRef.current = { hasOlderEvents, isLoadingOlder, onLoadOlder, hasNewerEvents, isLoadingNewer, onLoadNewer, onLoadLatest };
 
-  const [isAtBottom, setIsAtBottom] = useState(true);
-  const [isNearBottom, setIsNearBottom] = useState(true);
-  const [isFollowingLatest, setIsFollowingLatest] = useState(true);
-  const [isUserScrolling, setIsUserScrolling] = useState(false);
-  const [showScrollButton, setShowScrollButton] = useState(false);
-  const isAtBottomRef = useRef(true);
-  const isNearBottomRef = useRef(true);
+  // Flags flip while the user scrolls: a store, so whoever holds this hook doesn't render with them.
+  const [flags] = useState(createChatScrollFlags);
+  const hasNewerEventsRef = useRef(hasNewerEvents);
   const showScrollButtonRef = useRef(false);
   const isUserScrollingRef = useRef(false);
   const manualScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -198,7 +201,7 @@ export function useChatScrollManagement({
     manualScrollAtRef.current = performance.now();
     if (!isUserScrollingRef.current) {
       isUserScrollingRef.current = true;
-      setIsUserScrolling(true);
+      flags.set({ isUserScrolling: true });
     }
     if (manualScrollTimerRef.current) return;
     const settle = () => {
@@ -210,17 +213,17 @@ export function useChatScrollManagement({
       manualScrollTimerRef.current = null;
       if (!isUserScrollingRef.current) return;
       isUserScrollingRef.current = false;
-      setIsUserScrolling(false);
+      flags.set({ isUserScrolling: false });
     };
     manualScrollTimerRef.current = setTimeout(settle, MANUAL_SCROLL_SETTLE_MS);
-  }, []);
+  }, [flags]);
 
   const setFollow = useCallback((following: boolean) => {
     if (following) followRearmBlockedRef.current = false;
     if (followRef.current === following) return;
     followRef.current = following;
-    setIsFollowingLatest(following);
-  }, []);
+    flags.set({ isFollowingLatest: following });
+  }, [flags]);
 
   useEffect(() => {
     paginationGateRef.current = newOlderGate();
@@ -315,19 +318,9 @@ export function useChatScrollManagement({
     const nearBottom = atEnd || distFromEnd <= AT_BOTTOM_TOLERANCE_PX;
     chatAtEnd.current = nearBottom;
     const showButton = distFromEnd > SCROLL_BUTTON_THRESHOLD;
-    if (isAtBottomRef.current !== atEnd) {
-      isAtBottomRef.current = atEnd;
-      setIsAtBottom(atEnd);
-    }
-    if (isNearBottomRef.current !== nearBottom) {
-      isNearBottomRef.current = nearBottom;
-      setIsNearBottom(nearBottom);
-    }
-    if (showScrollButtonRef.current !== showButton) {
-      showScrollButtonRef.current = showButton;
-      setShowScrollButton(showButton);
-    }
-  }, []);
+    showScrollButtonRef.current = showButton;
+    flags.set({ isAtBottom: atEnd, isNearBottom: nearBottom, showScrollButton: showButton || hasNewerEventsRef.current });
+  }, [flags]);
   /** A phone's list has had time to reach the end it was rising to: where it stopped is where it stands. */
   const settleRise = useCallback(() => {
     risingTimerRef.current = null;
@@ -336,6 +329,23 @@ export function useChatScrollManagement({
     else if (metricsRef.current) noteEndState(metricsRef.current);
   }, [noteEndState]);
   useEffect(() => () => { if (risingTimerRef.current !== null) clearTimeout(risingTimerRef.current); }, []);
+
+  // Content grew below and the view stayed put: the engine wasn't following. A reader near the end
+  // (resting a little short of it) glides down to it and follows again; one reading higher up stays.
+  const pullToEndIfNear = useCallback(
+    (prev: Metrics, next: Metrics) => {
+      const grew = next.maxY - prev.maxY;
+      if (grew <= 0.5 || next.y - prev.y >= grew - 0.5) return;
+      const before = prev.maxY - prev.y;
+      if (before > NEAR_END_PULL_PX) return;
+      if (followRef.current && before <= 0.5) return;
+      if (isUserScrollingRef.current || hasNewerEventsRef.current) return;
+      setFollow(true);
+      programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+      void engine().scroll.to(scrollId, "end", { animate: true });
+    },
+    [scrollId, setFollow],
+  );
 
   const handleScroll = useCallback(
     (pos?: ScrollPos) => {
@@ -426,8 +436,9 @@ export function useChatScrollManagement({
         }
       }
       if (!followRearmBlockedRef.current && (atEnd || distFromEnd <= FOLLOW_REARM_THRESHOLD_PX)) setFollow(true);
+      if (prev) pullToEndIfNear(prev, next);
     },
-    [attemptHistoryLoad, noteEndState, noteManualScroll, scrollId, setFollow, settleRise, updateThumb],
+    [attemptHistoryLoad, flags, noteEndState, noteManualScroll, pullToEndIfNear, scrollId, setFollow, settleRise, updateThumb],
   );
 
   const markProgrammatic = () => {
@@ -464,13 +475,15 @@ export function useChatScrollManagement({
   const [placedDataKey, setPlacedDataKey] = useState<string | undefined>();
   const handleListReady = useCallback(() => setPlacedDataKey(dataKeyRef.current), []);
 
-  // The engine follows (`stickBottom`) from the same render that turns following on: a send's
-  // scroll to the end then already rides the end as the message grows in.
-  const follow = isFollowingLatest;
+  // Newer history still to load counts as content below: the jump button shows.
+  useEffect(() => {
+    hasNewerEventsRef.current = hasNewerEvents;
+    flags.set({ showScrollButton: showScrollButtonRef.current || hasNewerEvents });
+  }, [flags, hasNewerEvents]);
 
   const list = useMemo<ChatListBinding>(
-    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, follow, onViewport: handleScroll }),
-    [dataKey, follow, handleListReady, handleScroll, listRef, scrollId],
+    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll }),
+    [dataKey, flags, handleListReady, handleScroll, listRef, scrollId],
   );
 
   const scrollToBottom = useCallback(
@@ -501,8 +514,8 @@ export function useChatScrollManagement({
   }, []);
   const getIsEffectivelyAtBottom = useCallback(() => {
     const d = distanceFromBottom();
-    return d === null ? isNearBottomRef.current : d <= AT_BOTTOM_TOLERANCE_PX;
-  }, []);
+    return d === null ? flags.get().isNearBottom : d <= AT_BOTTOM_TOLERANCE_PX;
+  }, [flags]);
 
   useEffect(
     () => () => {
@@ -568,12 +581,8 @@ export function useChatScrollManagement({
     list,
     listRef,
     isPlacingInitialScroll: placedDataKey !== dataKey,
-    isAtBottom,
-    isNearBottom,
-    isFollowingLatest,
-    isUserScrolling,
+    flags,
     noteManualScroll,
-    showScrollButton: showScrollButton || hasNewerEvents,
     scrollToBottom,
     releaseFollow,
     followAfterSend,

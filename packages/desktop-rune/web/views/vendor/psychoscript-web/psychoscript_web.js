@@ -1,5 +1,5 @@
-// wasm-bindgen 0.2.130 glue for psychoscript_web_bg.wasm, unchanged: anomalyco/psychoscript web
-// e16ce7e65168f94e47efd092a61eb8b46e40e530, web/wasm/psychoscript_web.js (from web/dist/worker.js.map). See README.md.
+// wasm-bindgen 0.2.130 glue for psychoscript_web_bg.wasm, unchanged: built by anomalyco/psychoscript web/scripts/build-wasm.sh
+// at 9952eede6a9b199629099d064aed600dc7123ad8 with branch web's crate (psychoscript-web.patch). See README.md.
 /* eslint-disable */
 
 /**

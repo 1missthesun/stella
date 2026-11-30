@@ -1,4 +1,4 @@
-import { git, gitRaw } from "./git.js";
+import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
 
 const RESTART_PREFIX = "packages/desktop/electron/";
 export const installs = (paths: string[]) =>

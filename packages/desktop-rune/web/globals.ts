@@ -1,4 +1,3 @@
-import { Buffer } from "buffer";
 import { webFile } from "./dom/files";
 import { writeDownload } from "./downloads";
 
@@ -7,7 +6,6 @@ const platform = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgen
 const g = globalThis as Record<string, unknown>;
 
 g.process ??= { platform, env: {}, versions: {}, arch: "", cwd: () => "/", getuid: () => 0, nextTick: (fn: () => void) => queueMicrotask(fn) };
-g.Buffer ??= Buffer;
 
 function missing(path: string) {
   const fail = () => Promise.reject(new Error(`${path} is not readable in the browser`));

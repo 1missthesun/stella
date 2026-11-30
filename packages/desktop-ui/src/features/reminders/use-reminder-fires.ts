@@ -19,11 +19,6 @@ export const useReminderFires = (): ReadonlyMap<string, ReminderFire> | undefine
   );
 };
 
-export const useReminderFireList = (): readonly ReminderFire[] | undefined => {
-  const { hasConnectedAccount } = useAuthSessionState();
-  return useBackendView("schedules.reminders", hasConnectedAccount ? {} : "skip").value;
-};
-
 export const markReminderDone = (fireId: string): Promise<ReminderFire> =>
   backendClient.call("schedules.reminderDone", { fireId });
 

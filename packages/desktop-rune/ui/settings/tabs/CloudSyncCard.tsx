@@ -1,7 +1,6 @@
 import { SettingsCard, SettingsRow } from "../parts";
 import { Button, T } from "../../kit/compat";
 import { useSettings } from "../settings.styles";
-import { usePill } from "../../global/shared/pill.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { useLocale, useT } from "@/shared/i18n";

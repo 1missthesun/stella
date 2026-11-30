@@ -8,6 +8,8 @@ import {
   ANONYMOUS_COUNTS_SCHEMA_VERSION,
   ANONYMOUS_COUNT_PLATFORMS,
   DAY1_MESSAGE_CAP,
+  LINUX_DESKTOPS,
+  LINUX_SESSION_TYPES,
   TURN_ERRORS_PER_DAY,
   isAnonymousCountsInstallId,
   isFoundViaChoice,
@@ -19,6 +21,8 @@ import {
   type AnonymousCountPlatform,
   type AnonymousCountRequest,
   type AnonymousCountsBatch,
+  type LinuxDesktop,
+  type LinuxSessionType,
 } from "@stella/contracts/telemetry/anonymous-counts";
 import {
   getAnonymousCountsEnabled,
@@ -40,6 +44,40 @@ type CountsState = {
 };
 
 const DAY_MS = 24 * 60 * 60_000;
+
+/** A Linux install's session type and desktop for its `active_day`: names from fixed lists only. */
+const linuxSession = (): { session: LinuxSessionType; desktop: LinuxDesktop } | null => {
+  if (process.platform !== "linux") return null;
+  const env = process.env;
+  const declared = env.XDG_SESSION_TYPE?.trim().toLowerCase() ?? "";
+  const session: LinuxSessionType = (LINUX_SESSION_TYPES as readonly string[]).includes(declared)
+    ? (declared as LinuxSessionType)
+    : env.WAYLAND_DISPLAY
+      ? "wayland"
+      : env.DISPLAY
+        ? "x11"
+        : "unknown";
+  const names = [env.XDG_CURRENT_DESKTOP, env.XDG_SESSION_DESKTOP, env.DESKTOP_SESSION]
+    .flatMap((value) => (value ?? "").split(":"))
+    .map((name) => name.trim().toLowerCase().replace(/^x-/, ""));
+  const alias: Record<string, LinuxDesktop> = { plasma: "kde", plasmawayland: "kde", "ubuntu": "gnome", "gnome-classic": "gnome", "pop": "cosmic" };
+  const desktop =
+    names.map((name) => (LINUX_DESKTOPS as readonly string[]).includes(name) ? (name as LinuxDesktop) : undefined).find(Boolean) ??
+    names.map((name) => alias[name]).find(Boolean) ??
+    "other";
+  return { session, desktop };
+};
+
+/** The batch without the session fields an older telemetry worker refuses. */
+const withoutSession = (batch: AnonymousCountsBatch): AnonymousCountsBatch | null => {
+  if (!batch.events.some((item) => item.event.type === "active_day" && item.event.session)) return null;
+  return {
+    ...batch,
+    events: batch.events.map((item) =>
+      item.event.type === "active_day" ? { ...item, event: { type: "active_day" } } : item,
+    ),
+  };
+};
 
 const onceKey = (event: AnonymousCountEvent): string | null => {
   switch (event.type) {
@@ -73,6 +111,23 @@ const SEND_TIMEOUT_MS = 10_000;
 const localDay = (date = new Date()): string =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
+/**
+ * A launcher test install counts in the development dataset, by the launchers'
+ * own rule for what is a test (they turn updates off for it too): a test root
+ * (STELLA_LAUNCHER_ROOT, which the launchers hand on as
+ * STELLA_LAUNCHER_USER_DATA_DIR) or an unpublished launcher build (version 0).
+ * Agents' first-install runs on real launchers otherwise show up as new
+ * production installs that never reply.
+ */
+const countsEnvironment = (
+  environment: AnonymousCountsOptions["environment"],
+): AnonymousCountsOptions["environment"] => {
+  if (environment !== "production") return environment;
+  const testRoot = Boolean(process.env.STELLA_LAUNCHER_USER_DATA_DIR?.trim());
+  const unpublishedLauncher = process.env.STELLA_LAUNCHER_VERSION?.trim() === "0";
+  return testRoot || unpublishedLauncher ? "development" : environment;
+};
+
 const platform = (): AnonymousCountPlatform | null =>
   (ANONYMOUS_COUNT_PLATFORMS as readonly string[]).includes(process.platform)
     ? (process.platform as AnonymousCountPlatform)
@@ -98,8 +153,10 @@ export class AnonymousCounts {
   private chain: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | null = null;
   private sending = false;
+  private readonly environment: AnonymousCountsOptions["environment"];
 
   constructor(private readonly options: AnonymousCountsOptions) {
+    this.environment = countsEnvironment(options.environment);
     this.statePath = path.join(
       options.stellaDataDirPath,
       "telemetry",
@@ -221,7 +278,7 @@ export class AnonymousCounts {
       const today = localDay();
       if (state.lastActiveDay === today) return null;
       state.lastActiveDay = today;
-      return { type: "active_day" };
+      return { type: "active_day", ...linuxSession() };
     });
     await this.flush();
   }
@@ -265,13 +322,15 @@ export class AnonymousCounts {
         release ??= await releaseLabel(this.options.getStellaAppDir?.());
         const batch: AnonymousCountsBatch = {
           schemaVersion: ANONYMOUS_COUNTS_SCHEMA_VERSION,
-          environment: this.options.environment,
+          environment: this.environment,
           installId: state.installId,
           release,
           platform: currentPlatform,
           events,
         };
-        const outcome = await this.send(batch);
+        let outcome = await this.send(batch);
+        const plain = outcome === "drop" ? withoutSession(batch) : null;
+        if (plain) outcome = await this.send(plain);
         if (outcome === "retry") return;
         const done = new Set(events.map((item) => item.eventId));
         await this.serial(async () => {
@@ -288,7 +347,7 @@ export class AnonymousCounts {
   private async send(batch: AnonymousCountsBatch): Promise<"sent" | "drop" | "retry"> {
     const endpoint =
       process.env.STELLA_ANONYMOUS_COUNTS_ENDPOINT?.trim() ||
-      ANONYMOUS_COUNTS_ENDPOINTS[this.options.environment];
+      ANONYMOUS_COUNTS_ENDPOINTS[this.environment];
     try {
       const response = await fetch(endpoint, {
         method: "POST",

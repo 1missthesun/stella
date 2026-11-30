@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Svg, { G, Image as SvgImage, Path, Text as SvgText } from "react-native-svg";
+import { decodeCanvasCommands } from "@stella/views/canvas";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { familyFor, type Paint } from "./view-style";
@@ -217,7 +218,7 @@ export function ViewCanvas({ p, colors, paint, onPointer }: { p: Record<string, 
   const h = typeof p.height === "number" && p.height > 0 ? p.height : 150;
   const [shown, setShown] = useState(w);
   const scale = p.fit ? shown / w : 1;
-  const scene = useMemo(() => build(Array.isArray(p.commands) ? p.commands : [], paint, colors), [p.commands, paint, colors]);
+  const scene = useMemo(() => build(decodeCanvasCommands(p.commands), paint, colors), [p.commands, paint, colors]);
   const fill = scene.background ?? paint(p.background);
   const handler = useRef(onPointer);
   handler.current = onPointer;

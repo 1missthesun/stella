@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { Text } from "./Text";
 import Animated, {
   FadeInLeft,
@@ -7,7 +7,6 @@ import Animated, {
   FadeOut,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Icon } from "./Icon";
 import { EngineAccountSection } from "./EngineAccountsSettings";
 import {
   BrainSection,
@@ -17,7 +16,6 @@ import {
 } from "./chat-settings/BrainSection";
 import { Hairline, KIT, SectionLabel } from "./chat-settings/kit";
 import { PlaceSwitcher } from "./chat-settings/PlaceSwitcher";
-import { ProviderMark } from "./chat-settings/ProviderMark";
 import { BrainPage, ProvidersPage } from "./chat-settings/ProviderPages";
 import { DrawerScrollView } from "./sidebar/DrawerStage";
 import { PanelPageHeader } from "./sidebar/PanelPageHeader";
@@ -32,7 +30,6 @@ import { useDrawerOpen, useDrawerSide } from "../lib/drawer";
 import { tapLight } from "../lib/haptics";
 import { useComputerControl } from "../lib/main-shell-store";
 import { takeChatSettingsBrainRequest } from "../lib/connect-plan";
-import { CONTENT_MAX_FONT_SCALE } from "../lib/font-scale";
 import { useT } from "../i18n";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";

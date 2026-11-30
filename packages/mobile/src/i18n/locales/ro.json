@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Vizualizări",
+      "removeView": "Elimină din Aplicații",
+      "tabApps": "Aplicații",
+      "addToApps": "Adaugă la Aplicații",
+      "moveFailed": "Nu s-a putut muta această vizualizare.",
+      "viewsEmptyBody": "Rapoartele, comparațiile și alte vizualizări create de Stella sunt păstrate aici.",
+      "emptyBodyWithViews": "Cere-i Stellei să-ți construiască o aplicație sau adaugă una dintre vizualizările tale la Aplicații."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -18,20 +27,6 @@
         "reasoningEffortLabel": "Efort de raționare",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Nu s-au putut actualiza setările de model"
-      },
-      "catchUp": {
-        "pill": "Rezumat",
-        "pillLabel": "Rezumă {count} mesaje noi",
-        "title": "Rezumat",
-        "done": "Gata",
-        "ongoing": "În desfășurare",
-        "waiting": "Așteaptă răspunsul tău",
-        "loading": "Se rezumă…",
-        "failed": "Rezumatul nu a putut fi scris.",
-        "retry": "Încearcă din nou",
-        "empty": "Nimic nou de menționat.",
-        "close": "Închide",
-        "notLoaded": "Mesajul nu mai este în conversație."
       }
     }
   },
@@ -181,8 +176,6 @@
     "continue": "Continuă",
     "gotIt": "Am înțeles",
     "loading": "Se încarcă…",
-    "next": "Următor",
-    "previous": "Anterior",
     "tryAgain": "Încearcă din nou"
   },
   "errors": {
@@ -642,13 +635,18 @@
       }
     },
     "p2p": {
-      "entry": "Folosește Stella de pe computer",
-      "intro": "Pe computer, deschide în Stella Setări › Cont › Conectează un dispozitiv. Scanează codul afișat sau introdu-l aici.",
-      "scan": "Scanează codul",
-      "orType": "sau introdu codul",
-      "cameraDenied": "Stella nu poate folosi camera. Permite accesul în Setări sau introdu codul.",
-      "noCamera": "Nu există cameră aici. Introdu codul.",
-      "leave": "Ieși"
+      "title": "Folosește Stella de pe computerul tău",
+      "intro": "Pe computer, deschide Setări › Cont › Conectează un dispozitiv și scanează codul afișat. Se conectează direct la computerul tău, fără cont.",
+      "cameraDenied": "Stella nu poate folosi camera. Permite accesul în Setări sau lipește codul.",
+      "invalidCode": "Acesta nu este un cod de asociere Stella.",
+      "confirmTitle": "Asociezi cu {name}?",
+      "confirmTitleUnknown": "Asociezi cu acest computer?",
+      "confirmIntro": "Asociază doar cu propriul computer: acest telefon va putea folosi Stella de pe el.",
+      "confirmId": "ID computer {id}",
+      "confirmPair": "Asociază",
+      "checking": "Se verifică computerul…",
+      "computers": "Computerele tale",
+      "cloudChats": "{name} își păstrează conversațiile în contul tău Stella. Autentifică-te aici cu acel cont ca să le vezi."
     },
     "search": {
       "cancelLabel": "Anulează căutarea",
@@ -949,7 +947,9 @@
         "reasonCloudLogin": "Conectarea din cloud",
         "reasonOtherLogin": "Adăugat în Stella",
         "reasonOwnLogin": "Conectarea proprie a acestui computer la Claude Code",
-        "reasonSelected": "Ales în Stella"
+        "reasonSelected": "Ales în Stella",
+        "noteKeychain": "{place}: autentificarea este încă salvată, dar Acces Portchei de pe Mac nu o găsește.",
+        "rowKeychain": "Negăsit în Acces Portchei"
       },
       "claudeLogin": {
         "whereCloud": "Conectare la Claude Code în cloudul tău.",
@@ -1356,6 +1356,33 @@
       "a11y": {
         "back": "Înapoi la E-mail"
       }
+    }
+  },
+  "devices": {
+    "more": "Mai multe pentru {name}",
+    "forget": "Uită",
+    "forgetTitle": "Uiți {name}?",
+    "forgetBody": "Acest dispozitiv nu se mai conectează la el. Conversațiile rămân pe acel computer.",
+    "computerChat": "Stella de pe {name}",
+    "enter": {
+      "label": "Cod",
+      "connect": "Conectează",
+      "connecting": "Se conectează…"
+    },
+    "status": {
+      "online": "Online",
+      "onlineRelay": "Online printr-un releu",
+      "offline": "În repaus sau offline",
+      "connecting": "Se conectează…",
+      "unpaired": "Nu mai este asociat"
+    },
+    "chat": {
+      "offline": "{name} este în repaus sau offline. Se reconectează automat.",
+      "held": "{name} este în repaus sau offline. Mesajul tău se trimite când revine.",
+      "connecting": "Se conectează la {name}…",
+      "unpaired": "{name} a anulat asocierea cu acest dispozitiv.",
+      "memoryTitle": "Memoria lui {name}",
+      "memoryEmpty": "Nimic salvat încă."
     }
   }
 }

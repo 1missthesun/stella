@@ -9,10 +9,6 @@ import {
 } from "@stella/contracts/turn-plane/turn-start";
 import { HEADER_TURN_AUTH_KIND } from "./turn-start-request.js";
 import { JOURNAL_CHECKPOINT_PATH } from "@stella/contracts/journal-checkpoint";
-import {
-  catchUpMessagesFromJournal,
-  type CatchUpSource,
-} from "@stella/contracts/catch-up";
 import { HEADER_OWNER, parseSocketIdentity } from "./conversation-types.js";
 import { CLOUD_CLI_TURN_DO_PATHS } from "@stella/contracts/cloud-orchestrator-cli";
 import { parseExactTurnCancellationRequest } from "./execution-placement-turn-cancellation.js";
@@ -24,18 +20,7 @@ import type {
   LocalTurnFinishReceipt,
   OwedTerminal,
 } from "./orchestrator/types.js";
-import {
-  AGENT_RUNTIME_KEY,
-  PI_LIVE_KEY,
-  CHAT_TURN_HEARTBEAT_MS,
-  OWNER_PURGE_STALE_LEASE_GRACE_MS,
-  LOCAL_TURN_CANCEL_GRACE_MS,
-  LOCAL_TURN_LEASE_KEY,
-  localTurnReceiptKey,
-  ownerPurgeImportedLeaseKey,
-  orchestratorFenceLeaseReceiptKey,
-  TERMINAL_NOTICE,
-} from "./orchestrator/constants.js";
+import { AGENT_RUNTIME_KEY, PI_LIVE_KEY, CHAT_TURN_HEARTBEAT_MS, OWNER_PURGE_STALE_LEASE_GRACE_MS, LOCAL_TURN_LEASE_KEY, localTurnReceiptKey, ownerPurgeImportedLeaseKey, orchestratorFenceLeaseReceiptKey, TERMINAL_NOTICE } from "./orchestrator/constants.js";
 import {
   OwnerPurgeFenceError,
   json,
@@ -701,17 +686,5 @@ export class OrchestratorSessionObject extends OrchestratorTurnStart {
       throw new Error("history is unavailable in this session.");
     }
     return await this.runHistoryOp(request);
-  }
-
-  async catchUpSource(ownerId: string): Promise<CatchUpSource> {
-    if (this.purged() || !ownerId || this.journal.ownerId() !== ownerId) {
-      throw new Error("This conversation is unavailable.");
-    }
-    return {
-      messages: catchUpMessagesFromJournal(this.journal.newest(800)),
-      running: this.journal
-        .runningAgents()
-        .map((agent) => ({ title: agent.title, startedAt: agent.createdAtMs })),
-    };
   }
 }

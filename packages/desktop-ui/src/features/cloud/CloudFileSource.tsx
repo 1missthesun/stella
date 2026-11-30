@@ -2,6 +2,7 @@ import { serverNow, steadyNow } from "@stella/contracts/server-clock";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { isDocumentFolderAsset } from "@stella/contracts/html-relative-assets";
 import type { DriveFileUrl } from "@stella/contracts/backend/drive";
+import { remoteConversations } from "@stella/contracts/remote-conversations";
 import { DisplayFileSourceContext } from "@/shared/hooks/display-file-source";
 import {
   backendClient,
@@ -45,7 +46,18 @@ subscribeBackendAccount(() => {
   reads.clear();
 });
 
-const isLinkFresh = (path: string, entry: CachedLink, link: DriveFileUrl): boolean => {
+/**
+ * Whose Drive a file is in: this device's backend's, or, for a file a paired computer's chat links
+ * to (`owner`: that chat), that computer's own.
+ */
+export type DriveOwner = string | null | undefined;
+
+const driveBackend = (owner: DriveOwner) => (owner ? remoteConversations()?.drive?.(owner) : null) ?? backendClient;
+const linkKey = (path: string, owner: DriveOwner) => (owner ? `${owner}\0${path}` : path);
+
+const isLinkFresh = (path: string, entry: CachedLink, link: DriveFileUrl, owner?: DriveOwner): boolean => {
+  // Another computer's Drive versions aren't watched here: its links hold until they expire.
+  if (owner) return link.expiresAt - LINK_MARGIN_MS > serverNow();
   const known = driveFileVersions.version(path);
   return (
     link.expiresAt - LINK_MARGIN_MS > serverNow() &&
@@ -54,29 +66,30 @@ const isLinkFresh = (path: string, entry: CachedLink, link: DriveFileUrl): boole
   );
 };
 
-export const peekDriveFileLink = (path: string): DriveFileUrl | null => {
-  const entry = links.get(path);
+export const peekDriveFileLink = (path: string, owner?: DriveOwner): DriveFileUrl | null => {
+  const entry = links.get(linkKey(path, owner));
   if (!entry?.resolved) return null;
-  return isLinkFresh(path, entry, entry.resolved) ? entry.resolved : null;
+  return isLinkFresh(path, entry, entry.resolved, owner) ? entry.resolved : null;
 };
 
-export const driveFileLink = async (path: string): Promise<DriveFileUrl> => {
-  const pending = links.get(path);
+export const driveFileLink = async (path: string, owner?: DriveOwner): Promise<DriveFileUrl> => {
+  const key = linkKey(path, owner);
+  const pending = links.get(key);
   if (pending) {
     const link = await pending.value.catch(() => null);
-    if (link && isLinkFresh(path, pending, link)) {
+    if (link && isLinkFresh(path, pending, link, owner)) {
       return link;
     }
   }
-  const value = backendClient.call("drive.fileUrl", { path });
+  const value = driveBackend(owner).call("drive.fileUrl", { path });
   const entry: CachedLink = { at: steadyNow(), value, resolved: null };
-  links.set(path, entry);
+  links.set(key, entry);
   value.then(
     (link) => {
       entry.resolved = link;
     },
     () => {
-      if (links.get(path) === entry) links.delete(path);
+      if (links.get(key) === entry) links.delete(key);
     },
   );
   return await value;
@@ -132,9 +145,9 @@ const keepRead = (key: string, value: Promise<DriveRead>) => {
   );
 };
 
-export const readDriveFile = async (path: string, maxBytes: number): Promise<DriveRead> => {
-  const link = await driveFileLink(path);
-  const key = `${path}\0${link.version}\0${maxBytes}`;
+export const readDriveFile = async (path: string, maxBytes: number, owner?: DriveOwner): Promise<DriveRead> => {
+  const link = await driveFileLink(path, owner);
+  const key = `${linkKey(path, owner)}\0${link.version}\0${maxBytes}`;
   const kept = reads.get(key);
   if (kept) {
     reads.delete(key);
@@ -148,32 +161,33 @@ export const readDriveFile = async (path: string, maxBytes: number): Promise<Dri
 
 export const prefetchDriveFile = (
   path: string,
-  options?: { readMaxBytes?: number },
+  options?: { readMaxBytes?: number; owner?: DriveOwner },
 ): void => {
-  driveFileVersions.track(path);
+  const owner = options?.owner;
+  if (!owner) driveFileVersions.track(path);
   if (options?.readMaxBytes) {
-    void readDriveFile(path, options.readMaxBytes).catch(() => undefined);
+    void readDriveFile(path, options.readMaxBytes, owner).catch(() => undefined);
   } else {
-    void driveFileLink(path).catch(() => undefined);
+    void driveFileLink(path, owner).catch(() => undefined);
   }
 };
 
-const initialDriveTag = (path: string): string | null =>
-  driveFileVersions.version(path) ?? peekDriveFileLink(path)?.version ?? null;
+const initialDriveTag = (path: string, owner: DriveOwner): string | null =>
+  (owner ? undefined : driveFileVersions.version(path)) ?? peekDriveFileLink(path, owner)?.version ?? null;
 
-export function CloudFileSource({ path, children }: { path: string; children: ReactNode }) {
+export function CloudFileSource({ path, owner, children }: { path: string; owner?: DriveOwner; children: ReactNode }) {
   const id = useId();
-  const revision = useDriveFileRevision(path);
+  const revision = useDriveFileRevision(owner ? null : path);
   const [base, setBase] = useState<{ path: string; tag: string | null }>(() => ({
     path,
-    tag: initialDriveTag(path),
+    tag: initialDriveTag(path, owner),
   }));
-  const current = base.path === path ? base : { path, tag: initialDriveTag(path) };
+  const current = base.path === path ? base : { path, tag: initialDriveTag(path, owner) };
   if (current !== base) setBase(current);
   useEffect(() => {
     if (current.tag !== null) return;
     let live = true;
-    void driveFileLink(path).then(
+    void driveFileLink(path, owner).then(
       (link) => {
         if (live) setBase({ path, tag: link.version });
       },
@@ -184,24 +198,24 @@ export function CloudFileSource({ path, children }: { path: string; children: Re
     return () => {
       live = false;
     };
-  }, [current.tag, id, path]);
+  }, [current.tag, id, owner, path]);
   useEffect(() => {
-    driveFileVersions.track(path);
-  }, [path]);
+    if (!owner) driveFileVersions.track(path);
+  }, [owner, path]);
   const tag = revision || current.tag;
   const source = useMemo(() => tag === null ? null : ({
     key: `drive:${path}:${tag}`,
     drivePath: path,
     async mediaUrl() {
-      return (await driveFileLink(path)).url;
+      return (await driveFileLink(path, owner)).url;
     },
     peekMediaUrl() {
-      return peekDriveFileLink(path)?.url ?? null;
+      return peekDriveFileLink(path, owner)?.url ?? null;
     },
     async read(filePath: string, maxBytes = 32 * 1024 * 1024) {
-      return await readDriveFile(drivePathFor(path, filePath), maxBytes);
+      return await readDriveFile(drivePathFor(path, filePath), maxBytes, owner);
     },
-  }), [path, tag]);
+  }), [owner, path, tag]);
   if (!source) return null;
   return <DisplayFileSourceContext.Provider value={source}>{children}</DisplayFileSourceContext.Provider>;
 }

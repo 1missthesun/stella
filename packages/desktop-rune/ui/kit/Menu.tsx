@@ -44,11 +44,15 @@ export type DropdownMenuProps = {
   matchTriggerWidth?: boolean;
   /** `false`: closing leaves nothing focused (an `onCloseAutoFocus` that prevents the return to the trigger). */
   returnFocus?: boolean;
+  /** Drop from this element instead of the trigger. */
+  anchorTo?: string;
+  /** Web pages under it stay live (a page's own menu, opened over it) rather than shown as a still. */
+  livePages?: boolean;
   children: ReactNode;
 };
 
 /** desktop-ui's `DropdownMenu` (Radix): a trigger and an anchored, modal menu that closes on choice, Escape or outside click. Radix lays menu content left to right unless a DirectionProvider says otherwise, and desktop-ui has none. */
-export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom", align = "start", sideOffset = 4, minW = 180, maxW, maxH, matchTriggerWidth, returnFocus, children }: DropdownMenuProps) {
+export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom", align = "start", sideOffset = 4, minW = 180, maxW, maxH, matchTriggerWidth, returnFocus, anchorTo, livePages, children }: DropdownMenuProps) {
   const triggerId = `${id}-trigger`;
   const close = () => onOpenChange(false);
   return (
@@ -56,7 +60,7 @@ export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom",
       {trigger({ id: triggerId, open, toggle: () => onOpenChange(!open) })}
       {open ? (
         <MenuClose.Provider value={close}>
-          <MenuPanel id={id} triggerId={triggerId} side={side} align={align} sideOffset={sideOffset} minW={minW} maxW={maxW} maxH={maxH} matchTriggerWidth={matchTriggerWidth} returnFocus={returnFocus} close={close}>
+          <MenuPanel id={id} triggerId={anchorTo ?? triggerId} side={side} align={align} sideOffset={sideOffset} minW={minW} maxW={maxW} maxH={maxH} matchTriggerWidth={matchTriggerWidth} returnFocus={returnFocus} livePages={livePages} close={close}>
             {children}
           </MenuPanel>
         </MenuClose.Provider>
@@ -75,7 +79,7 @@ function MenuPanel(props: MenuPanelProps) {
   );
 }
 
-function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, maxH, matchTriggerWidth, returnFocus, close, children }: MenuPanelProps) {
+function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, maxH, matchTriggerWidth, returnFocus, livePages, close, children }: MenuPanelProps) {
   const t = useTokens();
   const entry = useMenuEntryFocus();
   return (
@@ -85,7 +89,7 @@ function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, ma
       dir="ltr"
       anchor={{ to: triggerId, side, align, gap: sideOffset, fit: matchTriggerWidth }}
       raise={layer.menu}
-      modal={{ clickOutside: true, returnFocus }}
+      modal={{ clickOutside: true, returnFocus, livePages }}
       onDismiss={close}
       focusGroup
       {...entry}

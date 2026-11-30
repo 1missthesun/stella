@@ -155,19 +155,30 @@ export class ChromiumProcess extends EventEmitter {
       "--force-device-scale-factor=1",
       "--window-size=1280,720",
       ...(accountHome ? ["--use-mock-keychain", "--password-store=basic"] : []),
+      ...(process.env.STELLA_RUNE_MUTE_AUDIO === "1" ? ["--mute-audio"] : []),
       ...extraArgs,
       "about:blank",
     ], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: chromiumEnv() });
     this.writer = this.child.stdio[3] as NodeJS.WritableStream;
     const reader = this.child.stdio[4] as NodeJS.ReadableStream;
-    let pending: Buffer = Buffer.alloc(0);
+    // Messages end in NUL. A screenshot's reply is tens of MB in ~64 KB chunks: keep the chunks of
+    // the message in progress and join them once when its NUL arrives. (Joining on every chunk and
+    // rescanning from the start copied O(size²) bytes: 16 s and +300 MB of host memory a shot.)
+    const parts: Buffer[] = [];
+    let partBytes = 0;
     reader.on("data", (chunk: Buffer) => {
-      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      let end: number;
-      while ((end = pending.indexOf(0)) >= 0) {
-        const text = pending.subarray(0, end).toString("utf8");
-        pending = pending.subarray(end + 1);
-        try { this.dispatch(JSON.parse(text)); } catch (error) { console.error("[chromium] bad message", error); }
+      let start = 0;
+      for (let end = chunk.indexOf(0); end >= 0; end = chunk.indexOf(0, start)) {
+        const tail = chunk.subarray(start, end);
+        const message = parts.length ? Buffer.concat([...parts, tail], partBytes + tail.length) : tail;
+        parts.length = 0;
+        partBytes = 0;
+        start = end + 1;
+        try { this.dispatch(JSON.parse(message.toString("utf8"))); } catch (error) { console.error("[chromium] bad message", error); }
+      }
+      if (start < chunk.length) {
+        parts.push(start ? chunk.subarray(start) : chunk);
+        partBytes += chunk.length - start;
       }
     });
     (this.child.stdio[2] as NodeJS.ReadableStream).on("data", (chunk: Buffer) => {

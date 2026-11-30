@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from "react";
-
 const SHELL_DISPLAY_PANEL_TAKEOVER_WIDTH = 720;
 
 export type ShellBreakpointState = {
@@ -39,9 +37,3 @@ export const shellBreakpointStore = {
   },
 };
 
-export const useShellBreakpointState = (): ShellBreakpointState =>
-  useSyncExternalStore(
-    shellBreakpointStore.subscribe,
-    shellBreakpointStore.getSnapshot,
-    shellBreakpointStore.getSnapshot,
-  );

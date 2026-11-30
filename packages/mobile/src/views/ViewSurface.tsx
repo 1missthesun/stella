@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, Share, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import type { IndexedViewSource } from "@stella/contracts/backend/view-index";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ViewTheme } from "@stella/views/protocol";
@@ -14,10 +14,11 @@ import { useColors, useTheme } from "../theme/theme-context";
 import type { Colors } from "../theme/colors";
 import { NativeKeyCapture, viewsAvailable } from "./native-vm";
 import { chordTable } from "./view-keys";
-import { closeAppView, closeViewFullScreen, conversationViewId, openViewFullScreen, useAppView, useAppViewSession, useFullScreenView, useIsLiveView, useNewestView, useViewHistory, useViewSession, type AppViewRef } from "./view-host";
+import { closeAppView, closeViewFullScreen, conversationViewId, openViewFullScreen, useAppView, useAppViewSession, useBuiltInViewSession, useFullScreenView, useIsLiveView, useNewestView, useViewHistory, useViewSession, type AppViewRef } from "./view-host";
 import { HeaderButton, ViewPreviewBar, ViewUndoButton, ViewVersionList } from "./ViewHistory";
 import { ViewIcon } from "./ViewIcon";
 import { ViewRoot } from "./ViewRenderer";
+import { ViewScrollArea } from "./view-scroll";
 import { mix } from "./view-style";
 
 /** How tall a view's chat card grows before it scrolls. */
@@ -58,6 +59,33 @@ function FirstProblem({ message, onRestart, colors }: { message: string; onResta
   );
 }
 
+type DrawBoundaryState = { error: Error | null; tree: unknown };
+
+/**
+ * A tree the phone can't draw (a prop shape no component expected) fails inside its own card
+ * or screen, with a retry, instead of taking the chat down. The next tree the view sends draws again.
+ */
+class ViewDrawBoundary extends Component<{ tree: unknown; colors: Colors; children: ReactNode }, DrawBoundaryState> {
+  state: DrawBoundaryState = { error: null, tree: this.props.tree };
+
+  static getDerivedStateFromError(error: Error): Partial<DrawBoundaryState> {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(props: { tree: unknown }, state: DrawBoundaryState): Partial<DrawBoundaryState> | null {
+    return props.tree === state.tree ? null : { error: null, tree: props.tree };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.warn("[views] couldn't draw a view:", error, info.componentStack);
+  }
+
+  render(): ReactNode {
+    if (this.state.error) return <FirstProblem message={this.state.error.message} onRestart={() => this.setState({ error: null })} colors={this.props.colors} />;
+    return this.props.children;
+  }
+}
+
 /** Draws a running view's latest tree, keeping it with an error strip when the program fails. */
 function ViewBody({ session, snapshot, colors, dark, covered, scroll, onArea }: { session: ViewSession | null; snapshot: ViewSnapshot | null; colors: Colors; dark: boolean; covered: boolean; scroll: "card" | "fill"; onArea: (w: number, h: number) => void }) {
   const dispatch = useCallback((handler: number, value?: unknown) => session?.dispatch(handler, value), [session]);
@@ -74,15 +102,18 @@ function ViewBody({ session, snapshot, colors, dark, covered, scroll, onArea }: 
   const layout = (e: LayoutChangeEvent) => onArea(e.nativeEvent.layout.width, e.nativeEvent.layout.height);
   return (
     <KeyChords session={session} keys={snapshot.keys} autoFocus={scroll === "fill"} fill={scroll === "fill"}>
-      <ScrollView
+      <ViewScrollArea
         style={scroll === "card" ? { maxHeight: CARD_MAX_H } : { flex: 1 }}
-        contentContainerStyle={{ padding: CARD_PAD, ...(scroll === "fill" ? { flexGrow: 1 } : {}) }}
+        contentContainerStyle={scroll === "fill" ? { flexGrow: 1 } : undefined}
+        contentStyle={{ padding: CARD_PAD, ...(scroll === "fill" ? { flexGrow: 1 } : {}) }}
         nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
         onLayout={layout}
       >
-        <ViewRoot tree={snapshot.tree} dispatch={dispatch} colors={colors} dark={dark} modals={!covered} />
-      </ScrollView>
+        <ViewDrawBoundary tree={snapshot.tree} colors={colors}>
+          <ViewRoot tree={snapshot.tree} dispatch={dispatch} colors={colors} dark={dark} modals={!covered} />
+        </ViewDrawBoundary>
+      </ViewScrollArea>
       {problem ? <ProblemStrip message={problem.message} onRestart={restart} colors={colors} /> : null}
     </KeyChords>
   );
@@ -342,6 +373,23 @@ function AppViewBody({ view }: { view: AppViewRef }) {
   const theme = useViewTheme();
   const { session, snapshot } = useAppViewSession(view, theme);
   const report = useCallback((w: number, h: number) => session?.setViewport(Math.round(w - CARD_PAD * 2), Math.round(h - CARD_PAD * 2)), [session]);
+  return <ViewBody session={session} snapshot={snapshot} colors={colors} dark={theme.dark} covered={false} scroll="fill" onArea={report} />;
+}
+
+/** A built-in Stella View bundled with the app (e.g. Meet Stella), rendered natively with zero WebView. */
+export function BuiltInViewBody({ filePath, title, source }: { filePath: string; title: string; source: string }) {
+  const t = useT();
+  const colors = useColors();
+  const theme = useViewTheme();
+  const { session, snapshot } = useBuiltInViewSession(filePath, title, source, theme);
+  const report = useCallback((w: number, h: number) => session?.setViewport(Math.round(w - CARD_PAD * 2), Math.round(h - CARD_PAD * 2)), [session]);
+  if (!viewsAvailable()) {
+    return (
+      <Text style={{ padding: 20, fontFamily: fonts.sans.regular, fontSize: 15, color: colors.textMuted }}>
+        {t("mobile.views.missing")}
+      </Text>
+    );
+  }
   return <ViewBody session={session} snapshot={snapshot} colors={colors} dark={theme.dark} covered={false} scroll="fill" onArea={report} />;
 }
 

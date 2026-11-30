@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Views",
+      "removeView": "Remove from Apps",
+      "tabApps": "Apps",
+      "addToApps": "Add to Apps",
+      "moveFailed": "Couldn't move this view.",
+      "viewsEmptyBody": "Reports, comparisons and other views Stella makes are kept here.",
+      "emptyBodyWithViews": "Ask Stella to build you an app, or add one of your views to Apps."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -17,20 +26,6 @@
         "reasoningEffortLabel": "Reasoning effort",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Couldn't update model settings"
-      },
-      "catchUp": {
-        "pill": "Summary",
-        "pillLabel": "Summary of {count} new messages",
-        "title": "Summary",
-        "done": "Done",
-        "ongoing": "In progress",
-        "waiting": "Waiting on you",
-        "loading": "Summarizing…",
-        "failed": "Couldn't write this summary.",
-        "retry": "Try again",
-        "empty": "Nothing new worth noting.",
-        "close": "Close",
-        "notLoaded": "That message is no longer in the chat."
       }
     }
   },
@@ -180,8 +175,6 @@
     "continue": "Continue",
     "gotIt": "Got it",
     "loading": "Loading…",
-    "next": "Next",
-    "previous": "Previous",
     "tryAgain": "Try again"
   },
   "errors": {
@@ -641,13 +634,18 @@
       }
     },
     "p2p": {
-      "entry": "Use your computer's Stella",
-      "intro": "On your computer, open Stella's Settings › Account › Connect a device. Scan the code it shows, or type it here.",
-      "scan": "Scan code",
-      "orType": "or type the code",
-      "cameraDenied": "Stella can't use the camera. Allow it in Settings, or type the code.",
-      "noCamera": "There's no camera here. Type the code instead.",
-      "leave": "Leave"
+      "title": "Use your computer's Stella",
+      "intro": "On your computer, open Settings › Account › Connect a device and scan the code it shows. It connects straight to your computer, with no account.",
+      "cameraDenied": "Stella can't use the camera. Allow it in Settings, or paste the code instead.",
+      "invalidCode": "That isn't a pairing code from Stella.",
+      "confirmTitle": "Pair with {name}?",
+      "confirmTitleUnknown": "Pair with this computer?",
+      "confirmIntro": "Only pair with your own computer: this phone will be able to use its Stella.",
+      "confirmId": "Computer ID {id}",
+      "confirmPair": "Pair",
+      "checking": "Checking the computer…",
+      "computers": "Your computers",
+      "cloudChats": "{name} keeps its chats in your Stella account. Sign in here with it to see them."
     },
     "search": {
       "cancelLabel": "Cancel search",
@@ -948,7 +946,9 @@
         "reasonCloudLogin": "The cloud's login",
         "reasonOtherLogin": "Added in Stella",
         "reasonOwnLogin": "This computer's own Claude Code login",
-        "reasonSelected": "Chosen in Stella"
+        "reasonSelected": "Chosen in Stella",
+        "noteKeychain": "{place}: the sign-in is still saved, but the Mac's Keychain can't find it.",
+        "rowKeychain": "Not found in Keychain"
       },
       "claudeLogin": {
         "whereCloud": "Signing in to Claude Code in your cloud.",
@@ -1335,6 +1335,33 @@
       "a11y": {
         "back": "Back to Email"
       }
+    }
+  },
+  "devices": {
+    "more": "More for {name}",
+    "forget": "Forget",
+    "forgetTitle": "Forget {name}?",
+    "forgetBody": "This device stops connecting to it. Its chats stay on that computer.",
+    "computerChat": "{name}'s Stella",
+    "enter": {
+      "label": "Code",
+      "connect": "Connect",
+      "connecting": "Connecting…"
+    },
+    "status": {
+      "online": "Online",
+      "onlineRelay": "Online through a relay",
+      "offline": "Asleep or offline",
+      "connecting": "Connecting…",
+      "unpaired": "No longer paired"
+    },
+    "chat": {
+      "offline": "{name} is asleep or offline. Reconnects automatically.",
+      "held": "{name} is asleep or offline. Your message sends when it's back.",
+      "connecting": "Connecting to {name}…",
+      "unpaired": "{name} unpaired this device.",
+      "memoryTitle": "{name}'s memory",
+      "memoryEmpty": "Nothing saved yet."
     }
   }
 }

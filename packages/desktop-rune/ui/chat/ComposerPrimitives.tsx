@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useT } from "@/shared/i18n";
 import type { InputKeyEvent } from "../../host/rune-jsx/props";
 import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { APP_TRACKING } from "../kit/compat";
@@ -73,31 +74,34 @@ function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, fil
 export function ComposerAddButton({ children, ...props }: ButtonBase) {
   const tokens = useTokens();
   const look = primitiveLook(tokens);
+  const t = useT();
   return (
-    <IconButton {...props} disabled={props.disabled ?? !props.onPress} fill={look.addFill} hoverFill={look.addHover} hoverColor={tokens.c.textBase}>
+    <IconButton {...props} label={props.label ?? props.title ?? t("app.chat.composer.add")} disabled={props.disabled ?? !props.onPress} fill={look.addFill} hoverFill={look.addHover} hoverColor={tokens.c.textBase}>
       {children ?? <Icon icon={withStroke(Icons.stella.Plus, phoneIcons().plusStroke)} size={phoneIcons().plus} color={tokens.c.textWeak} />}
     </IconButton>
   );
 }
 
-export function ComposerMicButton({ isTranscribing, title, children, ...props }: ButtonBase & { isTranscribing?: boolean }) {
+export function ComposerMicButton({ isTranscribing, title, label, children, ...props }: ButtonBase & { isTranscribing?: boolean }) {
   const tokens = useTokens();
   const look = primitiveLook(tokens);
-  const computedTitle = title ?? (isTranscribing ? "Transcribing…" : "Start dictation");
+  const t = useT();
+  const name = label ?? t(isTranscribing ? "app.chat.composer.transcribing" : "app.chat.composer.dictate");
   const color = isTranscribing ? tokens.c.textStrong : tokens.c.textBase;
   return (
-    <IconButton {...props} title={computedTitle} hoverFill={look.ghostHover} hoverColor={tokens.c.textStrong} disabledOpacity={isTranscribing ? 1 : 0.45}>
+    <IconButton {...props} title={title ?? name} label={name} hoverFill={look.ghostHover} hoverColor={tokens.c.textStrong} disabledOpacity={isTranscribing ? 1 : 0.45}>
       {children ?? (isTranscribing ? <Icon icon={SPINNER} size={16} color={color} spin={0.85} /> : <Icon icon={withStroke(Icons.stella.Mic, phoneIcons().stroke)} size={phoneIcons().mic} color={color} />)}
     </IconButton>
   );
 }
 
-export function ComposerRealtimeVoiceButton({ active = false, title, children, ...props }: ButtonBase & { active?: boolean }) {
+export function ComposerRealtimeVoiceButton({ active = false, title, label, children, ...props }: ButtonBase & { active?: boolean }) {
   const tokens = useTokens();
   const look = primitiveLook(tokens);
-  const computedTitle = title ?? (active ? "Stop realtime voice conversation" : "Start realtime voice conversation");
+  const t = useT();
+  const name = label ?? t(active ? "app.chat.composer.voiceStop" : "app.chat.composer.voiceStart");
   return (
-    <IconButton {...props} title={computedTitle} checked={active} fill={active ? look.ghostHover : undefined} hoverFill={look.ghostHover} hoverColor={tokens.c.textStrong}>
+    <IconButton {...props} title={title ?? name} label={name} checked={active} fill={active ? look.ghostHover : undefined} hoverFill={look.ghostHover} hoverColor={tokens.c.textStrong}>
       {children ?? <Icon icon={withStroke(Icons.stella.AudioLines, phoneIcons().stroke)} size={phoneIcons().voice} color={active || onPhone() ? tokens.c.textStrong : tokens.c.textBase} />}
     </IconButton>
   );
@@ -106,6 +110,7 @@ export function ComposerRealtimeVoiceButton({ active = false, title, children, .
 export function ComposerSubmitButton({ animated = false, disabled, children, id, title, label, onPress }: ButtonBase & { animated?: boolean }) {
   const tokens = useTokens();
   const look = primitiveLook(tokens);
+  const t = useT();
   const canSubmit = !disabled;
   return (
     <box
@@ -114,7 +119,7 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
       focusable={canSubmit}
       disabled={disabled}
       title={title}
-      label={label ?? title}
+      label={label ?? title ?? t("app.chat.composer.send")}
       shrink={false}
       w={BUTTON}
       h={BUTTON}

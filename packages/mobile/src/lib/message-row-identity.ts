@@ -87,17 +87,6 @@ const pushVisible = (visible: ChatMessage[], message: ChatMessage): void => {
   visible.push(message);
 };
 
-export const visibleChatMessages = (
-  messages: ChatMessage[],
-  options: VisibleOptions = {},
-): ChatMessage[] => {
-  const visible: ChatMessage[] = [];
-  for (const message of messages) {
-    if (!hiddenVerdict(message, options).hidden) pushVisible(visible, message);
-  }
-  return visible.length === messages.length ? messages : visible;
-};
-
 export const createVisibleChatMessages = () => {
   let previous: {
     messages: readonly ChatMessage[];

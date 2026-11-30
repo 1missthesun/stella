@@ -1,4 +1,4 @@
-import { isScheduleGoneText, UNLISTED_SCHEDULES_WAKER } from "@stella/contracts/agent-waiting";
+import { isScheduleGoneText } from "@stella/contracts/agent-waiting";
 import { parseHandoffTokens } from "@stella/contracts/context-handoff";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
@@ -75,6 +75,7 @@ import {
   deviceStanding,
   movedAgentBrief,
   offlineMoveRefusal,
+  switchedBrainBrief,
   type AgentMove,
   type StellaExecutionHost,
 } from "@stella/agent/stella/execution";
@@ -129,7 +130,7 @@ import type { JournalCheckpointFirstKept } from "@stella/contracts/journal-check
 export { journalSeqOf } from "@stella/agent/stella/journal-sync";
 import type { AgentModelReasoningEffort, CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import type { AgentActivityEntry } from "@stella/contracts/conversation-agent-activity";
-import type { ExecutionContextSnapshot } from "@stella/contracts/execution-context";
+import { deviceModelRefusal, type ExecutionContextSnapshot } from "@stella/contracts/execution-context";
 import {
   mergePiEntries,
   piEntriesForClients,
@@ -269,7 +270,14 @@ export type PiAgentLedgerEvent = {
   depth: number;
   turnId: string;
   authority: PiAuthority;
-  ended?: { outcome: import("@stella/contracts/agent-status").AgentAttemptOutcome; text?: string; waitingFor?: string; wakers?: string[] };
+  ended?: {
+    outcome: import("@stella/contracts/agent-status").AgentAttemptOutcome;
+    text?: string;
+    waitingFor?: string;
+    wakers?: string[];
+    /** A finished task's later turn that added nothing: it stays finished, with no report. */
+    finished?: true;
+  };
 };
 
 export type PiAgentIdleEvent = {
@@ -310,6 +318,8 @@ export type PiTurnSources = {
   executionContext: ExecutionContextSnapshot;
   locale?: string;
   history?: boolean;
+  /** The conversation's board as the turn began (`boardContextBlock`). */
+  board?: string;
 };
 
 export type PiTurnBinding = {
@@ -401,7 +411,7 @@ export type PiRuntimeOptions = {
       args: { moveId: string; threadId: string; targetDeviceId: string; prompt: string; requesterThreadId?: string },
     ): Promise<AgentMoveResult>;
   };
-  moveBrain?(authority: PiAuthority, host: Extract<PiBrainHost, { host: "device" }>, brief: string): Promise<void>;
+  moveBrain?(authority: PiAuthority, host: Extract<PiBrainHost, { host: "device" }>, brief: string, model?: string): Promise<void>;
   heartbeat(): void;
   agentTools(
     authority: PiAuthority,
@@ -848,6 +858,7 @@ export class PiConversationRuntime {
         const sources = await turn();
         return sources.history ?? sources.memory.enabled;
       },
+      board: async () => (await turn()).board,
     };
   }
 
@@ -1173,7 +1184,11 @@ export class PiConversationRuntime {
             authority,
             ended?.turnId ?? `pi:${authority.conversationId}:${run.runId}`,
             context,
-            end?.waitingFor !== undefined ? { ...outcome, waitingFor: end.waitingFor, ...(end.wakers ? { wakers: end.wakers } : {}) } : outcome,
+            end?.waitingFor !== undefined
+              ? { ...outcome, waitingFor: end.waitingFor, ...(end.wakers ? { wakers: end.wakers } : {}) }
+              : end?.finished && !end.answer
+                ? { ...outcome, finished: true }
+                : outcome,
           ).catch((error: unknown) => this.#options.report(error));
         }
         if (end?.waitingFor !== undefined && run.parentConversationId === (await this.open()).root.id) {
@@ -1312,7 +1327,7 @@ export class PiConversationRuntime {
           const name = there?.label?.trim() || deviceId;
           if (there?.online && there.availability && !there.availability.capabilities.includes("claude-code")) {
             throw new Error(
-              `${name} isn't signed in to Claude Code, so a Claude Code agent can't run there. Ask the user to sign in to Claude on ${name} (Settings › Claude and ChatGPT there) and try again, or start the agent in the cloud with destination "cloud".`,
+              `${name} isn't signed in to Claude Code, so a Claude Code agent can't run there. Ask the user to sign in to Claude on ${name} (Settings › AI plans there) and try again, or start the agent in the cloud with destination "cloud".`,
             );
           }
         }
@@ -1443,7 +1458,7 @@ export class PiConversationRuntime {
         if (refusal) return { error: refusal };
         if (needs.claudeCode && device.availability && !device.availability.capabilities.includes("claude-code")) {
           return {
-            error: `${name} isn't signed in to Claude Code, so you, on Claude Code, can't run there. Ask the user to sign in to Claude on ${name} (Settings › Claude and ChatGPT there) and try again.`,
+            error: `${name} isn't signed in to Claude Code, so you, on Claude Code, can't run there. Ask the user to sign in to Claude on ${name} (Settings › AI plans there) and try again.`,
           };
         }
         return { deviceId: device.deviceId, name };
@@ -1459,7 +1474,7 @@ export class PiConversationRuntime {
       },
       ...(this.#options.moveBrain
         ? {
-            moveBrain: async (target, brief, context) => {
+            moveBrain: async (target, brief, context, model) => {
               if (target.kind !== "device") return { error: "You already run in the cloud." };
               const { authority } = await this.#agentState();
               const listed = await this.#gate(authority)
@@ -1473,11 +1488,22 @@ export class PiConversationRuntime {
                 };
               }
               const name = device.label?.trim() || device.deviceId;
-              const refusal = deviceRefusal(device, name);
+              const refusal = deviceRefusal(device, name) ?? (model ? deviceModelRefusal(device, model) : undefined);
               if (refusal) return { error: refusal };
               const turn = await this.#turn(context.abortSignal);
-              await this.#options.moveBrain!(turn.authority, { host: "device", deviceId: device.deviceId, label: name }, brief);
+              await this.#options.moveBrain!(turn.authority, { host: "device", deviceId: device.deviceId, label: name }, brief, model);
               return { moved: { kind: "device", deviceId: device.deviceId, label: name } };
+            },
+            switchBrainModel: async (model, brief, context, callKey) => {
+              const turn = await this.#turn(context.abortSignal);
+              const requestId = (await sha256Hex(`${turn.turnId}\0${callKey}\0${model}`)).slice(0, 48);
+              return await this.#ownerCall<{ label: string }>(turn.authority, "agentThreads.switchOwnModel", {
+                ownerGeneration: turn.authority.ownerGeneration,
+                conversationId: turn.authority.conversationId,
+                requestId,
+                pick: model,
+                ...(brief ? { brief: switchedBrainBrief(model, brief) } : {}),
+              });
             },
           }
         : {}),

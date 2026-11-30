@@ -1,7 +1,5 @@
+import { parseMarkdown } from "../../ui/chat/parse-markdown";
 import { createElement, Fragment, useMemo, type ReactNode } from "react";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
 import type { LinkStyle, MarkdownProps } from "../../host/rune-jsx/props";
 import { useHost } from "./host";
 import { FAMILY, type Css } from "./style";
@@ -10,8 +8,6 @@ type Md = { type: string; children?: Md[]; value?: string; depth?: number; order
 type Font = { size?: number; weight?: number; lineHeight?: number; tracking?: number; family?: string; features?: string };
 type Style = Record<string, any>;
 type Ctx = { s: Style; p: MarkdownProps; codeIndex: { n: number }; tableIndex: { n: number } };
-
-const parser = unified().use(remarkParse).use(remarkGfm);
 
 const px = (v: number | undefined) => (v === undefined ? undefined : `${v}px`);
 const pair = (v: unknown, d: [number, number]): [number, number] => (Array.isArray(v) && v.length >= 2 ? [Number(v[0]), Number(v[1])] : d);
@@ -335,7 +331,7 @@ export function Markdown(p: MarkdownProps) {
   const s = (p.mdStyle ?? {}) as Style;
   const tree = useMemo(() => {
     try {
-      return parser.parse(p.src ?? "") as unknown as Md;
+      return parseMarkdown(p.src ?? "") as unknown as Md;
     } catch {
       return { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value: p.src }] }] } as Md;
     }

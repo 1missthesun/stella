@@ -80,6 +80,11 @@
         "add": "添加",
         "dictationError": "听写：{error}",
         "stop": "停止",
+        "send": "发送",
+        "dictate": "开始听写",
+        "transcribing": "正在转写…",
+        "voiceStart": "开始语音对话",
+        "voiceStop": "结束语音对话",
         "placeholder": {
           "capturing": "正在截取屏幕…",
           "recording": "询问这段录制…",
@@ -300,20 +305,6 @@
       },
       "voiceSession": {
         "label": "与 Stella 通话"
-      },
-      "catchUp": {
-        "pill": "摘要",
-        "pillLabel": "摘要：{count} 条新消息",
-        "title": "摘要",
-        "done": "已完成",
-        "ongoing": "进行中",
-        "waiting": "等你处理",
-        "loading": "正在整理…",
-        "failed": "无法生成这次摘要。",
-        "retry": "重试",
-        "empty": "没有值得一提的新内容。",
-        "close": "关闭",
-        "notLoaded": "该消息已不在对话中。"
       },
       "attach": {
         "failedTitle": "无法附加文件",
@@ -673,10 +664,37 @@
     "stoppedReply": "Stella 无法开始此次回复",
     "tryAgainHint": "请重试。",
     "heldSend": {
-      "title": "你的消息正在等待发送",
-      "description": "登录 Stella，或连接你的 ChatGPT 或 Claude 套餐。完成后会立即发送。",
-      "signIn": "登录",
-      "connect": "选择你的 AI"
+      "title": "登录即可继续免费使用",
+      "description": "无需任何 AI 订阅。登录后你的消息会立即发送。",
+      "signIn": "登录"
+    },
+    "connectPlan": {
+      "outTitle": "你的免费额度已用完",
+      "outBody": "用你已有的 AI 订阅继续免费使用。",
+      "outBodyChatGpt": "用你已有的 ChatGPT 订阅继续免费使用。",
+      "nearTitle": "你的免费额度快用完了",
+      "nearBody": "之后可以用你已有的 AI 订阅继续免费使用。",
+      "nearBodyChatGpt": "之后可以用你已有的 ChatGPT 订阅继续免费使用。",
+      "chooseTitle": "连接你的 AI 订阅",
+      "chooseBody": "Stella 可在其上免费运行。连接后会立即发送你的消息。",
+      "chooseBodyNoResend": "Stella 可在其上免费运行。",
+      "connect": "连接你的 AI 订阅",
+      "connectChatGpt": "连接 ChatGPT",
+      "plans": "查看方案",
+      "noPlan": "没有 AI 订阅？",
+      "plus": "开通 Stella Plus · {price}/月",
+      "otherWays": "使用 API 密钥或本地模型",
+      "waiting": "请在浏览器中完成登录。",
+      "claudeCliMissing": "请先安装 Claude Code，然后重试。",
+      "failed": "连接失败。要重试吗？",
+      "sending": "已连接。正在发送你的消息…",
+      "connected": "已连接。一切就绪。",
+      "plusSending": "你已开通 Stella Plus。正在发送你的消息…",
+      "plusReady": "你已开通 Stella Plus。",
+      "bubble": "你的 Stella 免费额度已用完。连接你的 ChatGPT、Claude 或 Gemini 订阅即可继续免费使用，或开通 Stella Plus。",
+      "pillLead": "有 Claude、ChatGPT 或 Gemini？",
+      "pillLeadChatGpt": "有 ChatGPT？",
+      "pillAction": "连接你的套餐"
     }
   },
   "cloudBrowser": {
@@ -1065,15 +1083,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "允许 {name}？",
+      "allowBody": "{name} 将获得你保存的所有登录信息。",
       "notNow": "暂不",
       "allow": "允许",
       "failed": "没有成功，请重试。",
       "matchTitle": "确认 {name} 显示的是这个代码",
       "otherDevice": "你的另一台设备",
-      "useAnother": "换一台设备",
       "matches": "一致",
       "getTitle": "在这里获取登录信息",
       "getBody": "请在 {names} 上允许。",
+      "unlockTitle": "在这里使用你保存的登录信息？",
+      "unlockBody": "这台电脑将获得你保存的所有登录信息。请在 {names} 上允许。",
+      "unlockBodyFor": "Stella 需要你为 {service} 保存的登录信息。这台电脑将获得你保存的所有登录信息。请在 {names} 上允许。",
       "cloudUsed": "云端任务使用了 {label}"
     }
   },
@@ -1775,6 +1796,20 @@
       "makePrivate": "设为私密",
       "shareFailed": "无法更改链接",
       "missing": "此视图已不在你的应用中。"
+    },
+    "p2p": {
+      "title": "使用你电脑上的 Stella",
+      "intro": "在电脑上打开“设置 › 账户 › 连接设备”，扫描显示的代码。它会直接连接到你的电脑，无需账户。",
+      "cameraDenied": "Stella 无法使用摄像头。请在设置中允许，或改为粘贴代码。",
+      "invalidCode": "这不是 Stella 的配对码。",
+      "confirmTitle": "要与 {name} 配对吗？",
+      "confirmTitleUnknown": "要与这台电脑配对吗？",
+      "confirmIntro": "只与你自己的电脑配对：这部手机将能使用它的 Stella。",
+      "confirmId": "电脑 ID {id}",
+      "confirmPair": "配对",
+      "checking": "正在检查电脑…",
+      "computers": "你的电脑",
+      "cloudChats": "{name} 的聊天保存在你的 Stella 账户中。在这里登录该账户即可查看。"
     }
   },
   "onboarding": {
@@ -1809,7 +1844,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "你好，我是 Stella。首先，选择我的思考方式：你已有的 Claude 或 ChatGPT 套餐、你自己的密钥，或 Stella 账户。"
+        "signin": "你好，我是 Stella。现在就可以开始聊天。"
       },
       "progress": "设置进度",
       "replies": {
@@ -1817,40 +1852,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "任选其一就够了。其他的以后再添加。",
+        "body": "免费开始，无需订阅。",
         "claudeCliMissing": "请先安装 Claude Code，然后重试。",
         "connect": "连接",
         "error": "没能连接上。再试一次？",
-        "hint": "免费开始。",
         "inUse": "使用中",
         "options": {
           "apikey": {
-            "body": "使用你自己的 Anthropic、OpenAI、Google 等密钥。",
             "title": "API 密钥"
           },
           "chatgpt": {
             "body": "使用 ChatGPT 登录，即可使用你的套餐。",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "使用 Google 登录即可使用 Gemini。",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "使用你的 Claude Pro 或 Max 套餐。",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "使用 Google 或邮箱。你的聊天会同步到手机。",
-            "title": "Stella 账号"
+            "body": "内置 AI，免费开始",
+            "title": "Stella"
           }
         },
         "settledDesc": "随时可以在“设置”中更改。",
         "settledEngine": "正在使用 {name}",
-        "settledStella": "已登录 Stella",
         "signIn": "登录",
-        "title": "选择你的 AI",
+        "title": "Stella 已就绪",
         "use": "使用",
         "waiting": "请在浏览器中完成登录，然后回到这里。",
-        "settledNone": "尚未选择 AI",
-        "settledNoneDesc": "随时登录或连接套餐即可开始聊天。",
-        "fineOwnPlan": "ChatGPT 和 Claude Code 使用你自己在 OpenAI 或 Anthropic 的订阅。可随时在设置中更改。"
+        "settledTrial": "Stella 已准备好",
+        "settledTrialDesc": "随时登录即可继续免费使用。",
+        "useApiKey": "使用 API 密钥"
       },
       "skipSetup": "Skip setup"
     },
@@ -2123,7 +2159,7 @@
       "active": "使用中",
       "addInCloud": "在云端",
       "addOnComputer": "在这台电脑上",
-      "cardIntro": "使用你已付费的 Claude 或 ChatGPT 套餐。",
+      "cardIntro": "使用你已付费的 Claude、ChatGPT 或 Gemini 套餐。",
       "chatgptBrowserWaiting": "请在浏览器中完成 ChatGPT 登录。",
       "chatgptCloudSignedIn": "你的云端已登录 ChatGPT。",
       "chatgptComputerSignedIn": "这台电脑已登录 ChatGPT。",
@@ -2168,7 +2204,9 @@
         "reasonCloudLogin": "云端的登录",
         "reasonOtherLogin": "在 Stella 中添加",
         "reasonOwnLogin": "这台电脑自己的 Claude Code 登录",
-        "reasonSelected": "在 Stella 中选择"
+        "reasonSelected": "在 Stella 中选择",
+        "noteKeychain": "{place}：登录仍已保存，但 Mac 的钥匙串找不到它。",
+        "rowKeychain": "钥匙串中找不到"
       },
       "claudeLogin": {
         "approve": "在打开的 Anthropic 页面上批准，登录会自动完成。",
@@ -2236,14 +2274,13 @@
       "whereNone": "未登录",
       "stellaModels": "Stella 的模型",
       "stellaModelsHint": "包含在你的 Stella 套餐中",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "使用 Google 登录",
-      "antigravitySignedIn": "这台电脑已登录 Google Antigravity。",
-      "antigravityHint": "使用你的 Google 方案运行 Gemini",
+      "antigravitySignedIn": "这台电脑已登录 Gemini。",
+      "antigravityHint": "使用你的 Google 方案",
       "antigravityOpened": "Google 登录页面已在浏览器中打开。请在那里登录，然后粘贴显示的代码。",
       "antigravityCode": "粘贴 Google 显示的代码",
-      "antigravityPreparing": "正在准备 Google Antigravity…",
-      "antigravityRisk": "Google 可能会限制用于无人值守工作的账号。"
+      "antigravityPreparing": "正在准备 Gemini…"
     },
     "engineModels": {
       "ariaLabel": "{engine} 模型",
@@ -2602,7 +2639,7 @@
       "general": "通用",
       "shortcuts": "快捷键",
       "privacy": "隐私",
-      "ai": "Claude 和 ChatGPT"
+      "ai": "AI 套餐"
     },
     "title": "设置",
     "voiceAgent": {
@@ -2666,6 +2703,11 @@
       "removedHere": "已从你的设备中移除",
       "declined": "未获允许",
       "askAgain": "再次请求",
+      "onOtherDevices": "你保存的登录信息在 {names} 上",
+      "useHereHint": "在这里使用会让这台电脑获得全部登录信息。",
+      "useHere": "在这里使用",
+      "notSyncingWith": "未与 {names} 同步",
+      "syncHere": "在此同步",
       "asked": "已于 {time} 请求。请在 {names} 上允许。",
       "askFailed": "请求未能发出。Stella 会继续尝试。",
       "askedNow": "已请求",
@@ -2758,6 +2800,8 @@
         "developerCheckout": "此处的 Stella 从开发者检出副本运行：更新不会更改它，也不会与你的其他电脑共享任何内容。"
       },
       "updating": "正在更新…",
+      "gettingUpdateReady": "正在准备更新…",
+      "downloadingUpdate": "正在下载更新…",
       "afterRecording": "录制结束后",
       "afterReply": "等 Stella 回复完",
       "devices": {
@@ -3535,7 +3579,10 @@
     "signIn": "登录",
     "signedInContinuing": "已登录 Claude。Stella 正在回复。",
     "signedInAsResend": "已以 {email} 登录 Claude。请重新发送消息以继续。",
-    "signedInResend": "已登录 Claude。请重新发送消息以继续。"
+    "signedInResend": "已登录 Claude。请重新发送消息以继续。",
+    "keychainTitle": "Claude 在这台 Mac 上找不到你的登录",
+    "keychainDescription": "你的 Claude 登录仍保存在这台 Mac 的登录钥匙串中，但钥匙串查找不到它，通常是因为登录钥匙串被移出了钥匙串搜索列表。没有任何账户被退出登录。",
+    "keychainHeldDescription": "你的 Claude 登录仍保存在这台 Mac 的登录钥匙串中，但钥匙串查找不到它。没有任何账户被退出登录。你的消息已保留，一旦再次找到就会发送。"
   },
   "email": {
     "title": "邮件",
@@ -3936,13 +3983,16 @@
     "forgetBody": "此设备将不再连接到它。聊天记录仍保留在那台电脑上。",
     "computerChat": "{name} 上的 Stella",
     "pair": {
-      "intro": "用手机上的 Stella 扫描，或将代码粘贴到另一台电脑上的 Stella 中。它会直接连接到这台电脑，无需账户，且只能使用一次。",
-      "copy": "复制代码"
+      "intro": "用手机上的 Stella 扫描。在另一台电脑上，打开 Stella 的“使用另一台电脑上的 Stella”，输入下方代码。",
+      "copy": "复制代码",
+      "shortLabel": "短配对码",
+      "useOffline": "使用离线代码",
+      "noShort": "短码需要联网。请改为在另一台电脑上粘贴此代码。"
     },
     "enter": {
       "title": "使用另一台电脑上的 Stella",
-      "intro": "在那台电脑上打开「设置 › 账户 › 连接设备」，然后把代码粘贴到这里。",
-      "label": "配对代码",
+      "intro": "或输入那台电脑的“设置 › 账户 › 连接设备”中显示的代码。",
+      "label": "代码",
       "connect": "连接",
       "connecting": "正在连接…"
     },
@@ -3961,7 +4011,29 @@
       "held": "{name} 处于睡眠或离线状态，恢复后会发送你的消息。",
       "connecting": "正在连接到 {name}…",
       "unpaired": "{name} 已取消与此设备的配对。",
-      "back": "返回这台电脑"
+      "back": "返回这台电脑",
+      "memoryTitle": "{name} 的记忆",
+      "memoryEmpty": "尚未保存任何内容。"
+    },
+    "local": {
+      "label": "查找此网络上的设备",
+      "description": "同一网络上的手机和电脑无需代码即可配对。电脑可能会请求允许访问本地网络。"
+    },
+    "nearby": {
+      "title": "附近的电脑",
+      "looking": "正在查找此网络上的电脑…",
+      "waiting": "请在 {name} 上允许以继续。",
+      "connectTo": "连接到 {name}",
+      "digitsTitle": "连接到 {name}",
+      "digitsIntro": "输入 {name} 当前显示的六位数字。",
+      "digitsLabel": "六位数代码",
+      "denied": "{name} 未允许连接。",
+      "ended": "{name} 已结束请求。请重试。",
+      "requestTitle": "{name} 想使用这台电脑上的 Stella",
+      "requestIntro": "在 {name} 上输入此代码以允许访问。如果不是你发起的请求，请勿允许。",
+      "deny": "不允许",
+      "allow": "允许",
+      "allowIntro": "仅当你正在连接 {name} 时才允许。"
     }
   }
 }

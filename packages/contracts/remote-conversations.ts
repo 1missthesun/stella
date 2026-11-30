@@ -2,6 +2,7 @@
 // conversation client, outbox and turn dispatch are the cloud's; only the transport differs:
 // the conversation stream comes from `channel`, and a send starts with `startTurn`.
 
+import type { BackendClient } from "./backend/client.js";
 import type { ConversationChannelOpener } from "./conversation-channel.js";
 import type { CloudTurnContext } from "./turn-plane/turn-start.js";
 
@@ -31,6 +32,8 @@ export type RemoteConversations = {
   away?(conversationId: string): boolean;
   /** Fires when a computer comes or goes. */
   subscribe?(listener: () => void): () => void;
+  /** The other computer's own store, where the Drive files its chat links to are, or null. */
+  drive?(conversationId: string): Pick<BackendClient, "call"> | null;
 };
 
 let provided: RemoteConversations | null = null;

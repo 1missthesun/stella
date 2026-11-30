@@ -17,7 +17,6 @@ const ring = (arc: number) => ({
 const RING_BUSY = ring(28);
 const RING_FULL = ring(100);
 const RING_FILL_MS = 210;
-const SWAP_OUT_MS = 280;
 
 type SwapVariant = "text" | "icon" | "label";
 

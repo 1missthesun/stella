@@ -33,9 +33,9 @@ type Props = {
   contentContainerStyle?: LegendContentStyle;
   estimatedItemSize?: number;
   extraTail?: React.ReactNode;
+  /** Why the history stops where it does, shown at its top. */
+  historyNotice?: string | null;
   alignItemsAtEnd?: boolean;
-  takesMessageJumps?: boolean;
-  onLoadOlder?: () => boolean | void | Promise<boolean>;
 };
 
 const isMessageRow = (row: EventRowViewModel): boolean =>
@@ -150,9 +150,8 @@ export const ConversationEvents = memo(function ConversationEvents({
   contentContainerStyle,
   estimatedItemSize,
   extraTail,
+  historyNotice,
   alignItemsAtEnd,
-  takesMessageJumps,
-  onLoadOlder,
 }: Props) {
   const activity = useThreadActivity(conversationId);
   const agentTitlesKey = activity.records
@@ -223,9 +222,8 @@ export const ConversationEvents = memo(function ConversationEvents({
       contentContainerStyle={contentContainerStyle}
       estimatedItemSize={estimatedItemSize}
       extraTail={extraTail}
+      historyNotice={historyNotice}
       alignItemsAtEnd={alignItemsAtEnd}
-      takesMessageJumps={takesMessageJumps}
-      onLoadOlder={onLoadOlder}
       settledLandingAt={settledLandingAt(conversationId)}
     />
   );

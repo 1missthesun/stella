@@ -4,13 +4,16 @@ export const NICHES: Niche[] = [
   {
     slug: "game-mods",
     recommended: "claude",
+    needsTopModel: true,
     name: "Game mods",
-    h1: "Game mods, installed and working.",
+    h1: "Game mods, checked, installed and working.",
     title: "Game mods: get them in your game, fixed or made for you",
     description:
-      "Mods for GTA, Skyrim, Fallout, Baldur's Gate 3, Stardew Valley, Minecraft and more: installed, fixed or made for you by Stella (stella.sh).",
+      "Mods for GTA, Skyrim, Minecraft, Sims 4 and more: found, checked for malware, installed, fixed or made for you by Stella (stella.sh) on your PC.",
     intro:
-      "Pick your game, say what you want, and play it. Stella (stella.sh) installs mods, fixes the ones that broke and makes new ones.",
+      "Pick your game, say what you want, and play it. In a browser, Claude, Gemini or ChatGPT can only write out steps. Stella (stella.sh) puts that same plan on your PC to find mods, check them for malware before anything runs, install them, fix clashes and make your own.",
+    planBody:
+      "In a browser tab they can only write out steps. Stella puts that same plan on your PC: it finds mods, checks them for malware before anything runs, installs them, fixes clashes and makes your own.",
     sections: [
       { title: "Grand Theft Auto and Red Dead.", slugs: ["gta-6-mods", "mod-gta-5", "gta-5-mods-not-working", "gta-5-car-mods", "install-script-hook-v", "install-fivem-mods", "mod-gta-san-andreas", "mod-rdr2"] },
       { title: "Skyrim, Fallout and Starfield.", slugs: ["mod-skyrim", "install-skse", "skyrim-load-order", "skyrim-crash-log", "mod-fallout-4", "downgrade-fallout-4", "install-f4se", "mod-fallout-new-vegas", "mod-starfield", "mod-oblivion-remastered"] },
@@ -44,6 +47,7 @@ export const NICHES: Niche[] = [
   {
     slug: "apps",
     recommended: "claude",
+    needsTopModel: true,
     name: "Your own apps",
     h1: "Little apps, made just for you.",
     title: "Make your own app without coding: trackers, planners, tools",
@@ -61,6 +65,7 @@ export const NICHES: Niche[] = [
   {
     slug: "websites",
     recommended: "claude",
+    needsTopModel: true,
     name: "Your own website",
     h1: "Your own website, without code.",
     title: "Make a website without code: portfolio, wedding or business",
@@ -113,6 +118,7 @@ export const NICHES: Niche[] = [
   {
     slug: "emulation",
     recommended: "gemini",
+    needsTopModel: true,
     name: "Emulators and retro games",
     h1: "Console and retro games, on your computer.",
     title: "Emulators made easy: Switch, PS2, PS3, 3DS, GameCube, RetroArch",
@@ -130,6 +136,7 @@ export const NICHES: Niche[] = [
   {
     slug: "local-ai",
     recommended: "claude",
+    needsTopModel: true,
     name: "Local AI and ComfyUI",
     h1: "AI that runs on your own computer.",
     title: "Local AI made easy: ComfyUI, Ollama and models on your PC",
@@ -149,6 +156,7 @@ export const NICHES: Niche[] = [
   {
     slug: "pc-gaming",
     recommended: "claude",
+    needsTopModel: true,
     name: "PC and gaming fixes",
     h1: "A PC that runs games smoothly.",
     title: "PC gaming fixes: FPS drops, stutter, crashes, drivers, temps",
@@ -168,6 +176,7 @@ export const NICHES: Niche[] = [
   {
     slug: "game-servers",
     recommended: "claude",
+    needsTopModel: true,
     name: "Game servers and Discord",
     h1: "A server for you and your friends.",
     title: "Game servers made easy: Minecraft, Palworld, Valheim, Discord",
@@ -203,6 +212,7 @@ export const NICHES: Niche[] = [
   {
     slug: "make-games",
     recommended: "claude",
+    needsTopModel: true,
     name: "Make your own game",
     h1: "Your own game, from your idea.",
     title: "Make your own game without coding: Roblox, Ren'Py, browser games",
@@ -221,6 +231,7 @@ export const NICHES: Niche[] = [
   {
     slug: "sideloading",
     recommended: "gemini",
+    needsTopModel: true,
     name: "Phone, VR and console mods",
     h1: "Apps and mods on your phone, headset and console.",
     title: "Sideloading made easy: iPhone, Android, Quest and handhelds",
@@ -600,6 +611,7 @@ export const NICHES: Niche[] = [
   {
     slug: "torrenting",
     recommended: "gemini",
+    needsTopModel: true,
     name: "Torrenting",
     h1: "Torrents, set up, fixed and automated.",
     title: "Torrenting made easy: set up, fixed and sorted",
@@ -611,6 +623,7 @@ export const NICHES: Niche[] = [
   {
     slug: "reverse-engineering",
     recommended: "gemini",
+    needsTopModel: true,
     name: "Reverse engineering",
     h1: "Programs, games and files, taken apart.",
     title: "Reverse engineering made easy: just ask",

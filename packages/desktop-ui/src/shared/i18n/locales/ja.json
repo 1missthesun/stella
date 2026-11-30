@@ -80,6 +80,11 @@
         "add": "追加",
         "dictationError": "音声入力: {error}",
         "stop": "停止",
+        "send": "送信",
+        "dictate": "音声入力を開始",
+        "transcribing": "文字起こし中…",
+        "voiceStart": "音声会話を開始",
+        "voiceStop": "音声会話を終了",
         "placeholder": {
           "capturing": "画面をキャプチャ中…",
           "recording": "録画について質問…",
@@ -300,20 +305,6 @@
       },
       "voiceSession": {
         "label": "Stella と会話しました"
-      },
-      "catchUp": {
-        "pill": "まとめ",
-        "pillLabel": "新着 {count} 件をまとめる",
-        "title": "まとめ",
-        "done": "完了",
-        "ongoing": "進行中",
-        "waiting": "あなたの返答待ち",
-        "loading": "まとめています…",
-        "failed": "まとめを作成できませんでした。",
-        "retry": "再試行",
-        "empty": "特に新しいことはありません。",
-        "close": "閉じる",
-        "notLoaded": "そのメッセージはもうチャットにありません。"
       },
       "attach": {
         "failedTitle": "ファイルを添付できませんでした",
@@ -673,10 +664,37 @@
     "stoppedReply": "Stella はこの返信を開始できませんでした",
     "tryAgainHint": "もう一度お試しください。",
     "heldSend": {
-      "title": "メッセージは送信待ちです",
-      "description": "Stella にサインインするか、ChatGPT または Claude のプランを接続してください。接続するとすぐに送信されます。",
-      "signIn": "サインイン",
-      "connect": "AI を選択"
+      "title": "サインインして無料で続ける",
+      "description": "AI のサブスクリプションは不要です。サインインするとすぐにメッセージが送信されます。",
+      "signIn": "サインイン"
+    },
+    "connectPlan": {
+      "outTitle": "無料枠を使い切りました",
+      "outBody": "お持ちの AI プランで、引き続き無料で使えます。",
+      "outBodyChatGpt": "お持ちの ChatGPT プランで、引き続き無料で使えます。",
+      "nearTitle": "無料枠がもうすぐなくなります",
+      "nearBody": "その後は、お持ちの AI プランで引き続き無料で使えます。",
+      "nearBodyChatGpt": "その後は、お持ちの ChatGPT プランで引き続き無料で使えます。",
+      "chooseTitle": "AI プランを接続",
+      "chooseBody": "Stella はそのプランで無料で動きます。接続するとメッセージが送信されます。",
+      "chooseBodyNoResend": "Stella はそのプランで無料で動きます。",
+      "connect": "AI プランを接続",
+      "connectChatGpt": "ChatGPT を接続",
+      "plans": "プランを見る",
+      "noPlan": "AI プランをお持ちでない場合",
+      "plus": "Stella Plus にする · 月額{price}",
+      "otherWays": "API キーまたはローカルモデルを使う",
+      "waiting": "ブラウザでサインインを完了してください。",
+      "claudeCliMissing": "先に Claude Code をインストールしてから、もう一度お試しください。",
+      "failed": "接続できませんでした。もう一度試しますか？",
+      "sending": "接続しました。メッセージを送信しています…",
+      "connected": "接続しました。準備完了です。",
+      "plusSending": "Stella Plus になりました。メッセージを送信しています…",
+      "plusReady": "Stella Plus になりました。",
+      "bubble": "Stella の無料枠を使い切りました。ChatGPT、Claude、Gemini のプランを接続すると引き続き無料で使えます。または Stella Plus にアップグレードしてください。",
+      "pillLead": "Claude、ChatGPT、Gemini をお持ちですか？",
+      "pillLeadChatGpt": "ChatGPT をお持ちですか？",
+      "pillAction": "プランを接続"
     }
   },
   "cloudBrowser": {
@@ -1065,15 +1083,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "{name} を許可しますか？",
+      "allowBody": "{name} に保存済みのログイン情報がすべて渡されます。",
       "notNow": "今はしない",
       "allow": "許可",
       "failed": "うまくいきませんでした。もう一度お試しください。",
       "matchTitle": "{name} にこのコードが表示されているか確認",
       "otherDevice": "ほかのデバイス",
-      "useAnother": "別のデバイス",
       "matches": "一致しています",
       "getTitle": "ログイン情報をここで使う",
       "getBody": "{names} で許可してください。",
+      "unlockTitle": "保存済みのログイン情報をここで使いますか？",
+      "unlockBody": "このコンピュータに保存済みのログイン情報がすべて渡されます。{names} で許可してください。",
+      "unlockBodyFor": "Stella が {service} の保存済みログイン情報を必要としています。このコンピュータに保存済みのログイン情報がすべて渡されます。{names} で許可してください。",
       "cloudUsed": "クラウドタスクが {label} を使用"
     }
   },
@@ -1775,6 +1796,20 @@
       "makePrivate": "非公開にする",
       "shareFailed": "リンクを変更できませんでした",
       "missing": "このビューはもうアプリにありません。"
+    },
+    "p2p": {
+      "title": "自分のコンピュータの Stella を使う",
+      "intro": "コンピュータで「設定 › アカウント › デバイスを接続」を開き、表示されたコードをスキャンしてください。アカウントなしでコンピュータに直接接続します。",
+      "cameraDenied": "Stella がカメラを使えません。「設定」で許可するか、代わりにコードを貼り付けてください。",
+      "invalidCode": "これは Stella のペアリングコードではありません。",
+      "confirmTitle": "{name} とペアリングしますか？",
+      "confirmTitleUnknown": "このコンピュータとペアリングしますか？",
+      "confirmIntro": "自分のコンピュータとだけペアリングしてください。このスマートフォンからそのStellaを使えるようになります。",
+      "confirmId": "コンピュータ ID {id}",
+      "confirmPair": "ペアリング",
+      "checking": "コンピュータを確認しています…",
+      "computers": "自分のコンピュータ",
+      "cloudChats": "{name} のチャットは Stella アカウントに保存されています。表示するには、ここでそのアカウントにサインインしてください。"
     }
   },
   "onboarding": {
@@ -1809,7 +1844,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "こんにちは、Stella です。まず、私の考え方を選んでください。お持ちの Claude や ChatGPT のプラン、ご自身のキー、または Stella アカウントを使えます。"
+        "signin": "こんにちは、Stella です。すぐにチャットを始められます。"
       },
       "progress": "セットアップの進行状況",
       "replies": {
@@ -1817,40 +1852,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "どれかひとつで十分です。ほかはあとから追加できます。",
+        "body": "無料で始められます。サブスクリプションは不要です。",
         "claudeCliMissing": "先に Claude Code をインストールしてから、もう一度お試しください。",
         "connect": "接続",
         "error": "接続できませんでした。もう一度試しますか？",
-        "hint": "無料で始められます。",
         "inUse": "使用中",
         "options": {
           "apikey": {
-            "body": "Anthropic、OpenAI、Google などの自分のキーを使います。",
             "title": "API キー"
           },
           "chatgpt": {
             "body": "ChatGPT でサインインして、プランを利用しましょう。",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Google でサインインして Gemini を使います。",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "お使いの Claude Pro または Max プランを使います。",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google またはメールで。チャットはスマートフォンにも引き継がれます。",
-            "title": "Stella アカウント"
+            "body": "内蔵 AI、無料で始められます",
+            "title": "Stella"
           }
         },
         "settledDesc": "設定でいつでも変更できます。",
         "settledEngine": "{name} を使用中",
-        "settledStella": "Stella にサインイン済み",
         "signIn": "サインイン",
-        "title": "AIを選ぶ",
+        "title": "Stella の準備ができました",
         "use": "使う",
         "waiting": "ブラウザーでサインインを完了して、こちらに戻ってください。",
-        "settledNone": "まだ AI が選ばれていません",
-        "settledNoneDesc": "いつでもサインインするかプランを接続すると、チャットを始められます。",
-        "fineOwnPlan": "ChatGPT と Claude Code は、OpenAI または Anthropic のご自身のサブスクリプションを使います。設定からいつでも変更できます。"
+        "settledTrial": "Stella の準備ができました",
+        "settledTrialDesc": "いつでもサインインすると、無料で続けられます。",
+        "useApiKey": "API キーを使う"
       },
       "skipSetup": "Skip setup"
     },
@@ -2123,7 +2159,7 @@
       "active": "使用中",
       "addInCloud": "クラウド",
       "addOnComputer": "このコンピュータ",
-      "cardIntro": "契約済みの Claude または ChatGPT のプランを使います。",
+      "cardIntro": "契約済みの Claude、ChatGPT、または Gemini のプランを使います。",
       "chatgptBrowserWaiting": "ブラウザで ChatGPT へのサインインを完了してください。",
       "chatgptCloudSignedIn": "クラウドは ChatGPT にサインイン済みです。",
       "chatgptComputerSignedIn": "このコンピュータは ChatGPT にサインイン済みです。",
@@ -2168,7 +2204,9 @@
         "reasonCloudLogin": "クラウドのログイン",
         "reasonOtherLogin": "Stella で追加",
         "reasonOwnLogin": "このコンピュータの Claude Code ログイン",
-        "reasonSelected": "Stella で選択"
+        "reasonSelected": "Stella で選択",
+        "noteKeychain": "{place}: サインインは保存されたままですが、Mac のキーチェーンで見つかりません。",
+        "rowKeychain": "キーチェーンに見つかりません"
       },
       "claudeLogin": {
         "approve": "開いた Anthropic のページで承認すると、自動的に完了します。",
@@ -2236,14 +2274,13 @@
       "whereNone": "サインインしていません",
       "stellaModels": "Stella のモデル",
       "stellaModelsHint": "Stella プランに含まれます",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Google でログイン",
-      "antigravitySignedIn": "このコンピュータは Google Antigravity にログインしています。",
-      "antigravityHint": "Google のプランで使う Gemini",
+      "antigravitySignedIn": "このコンピュータは Gemini にログインしています。",
+      "antigravityHint": "Google のプランを使います",
       "antigravityOpened": "Google のログインページをブラウザで開きました。そこでログインし、表示されたコードを貼り付けてください。",
       "antigravityCode": "Google に表示されたコードを貼り付け",
-      "antigravityPreparing": "Google Antigravity を準備しています…",
-      "antigravityRisk": "無人の作業に使われたアカウントは Google に制限されることがあります。"
+      "antigravityPreparing": "Gemini を準備しています…"
     },
     "engineModels": {
       "ariaLabel": "{engine} のモデル",
@@ -2602,7 +2639,7 @@
       "general": "基本",
       "shortcuts": "ショートカット",
       "privacy": "プライバシー",
-      "ai": "Claude と ChatGPT"
+      "ai": "AI プラン"
     },
     "title": "設定",
     "voiceAgent": {
@@ -2666,6 +2703,11 @@
       "removedHere": "デバイスから削除されました",
       "declined": "許可されませんでした",
       "askAgain": "もう一度依頼",
+      "onOtherDevices": "保存済みのログイン情報は {names} にあります",
+      "useHereHint": "ここで使うと、このコンピュータにすべて渡されます。",
+      "useHere": "ここで使う",
+      "notSyncingWith": "{names} と同期していません",
+      "syncHere": "ここで同期",
       "asked": "{time} に依頼しました。{names} で許可してください。",
       "askFailed": "依頼できませんでした。Stella が引き続き試します。",
       "askedNow": "依頼しました",
@@ -2758,6 +2800,8 @@
         "developerCheckout": "ここでは Stella が開発者のチェックアウトから実行されています。アップデートで変更されることはなく、他のコンピューターとも何も共有されません。"
       },
       "updating": "アップデート中…",
+      "gettingUpdateReady": "アップデートを準備中…",
+      "downloadingUpdate": "アップデートをダウンロード中…",
       "afterRecording": "録画の終了後",
       "afterReply": "Stellaの返信が終わったら",
       "devices": {
@@ -3535,7 +3579,10 @@
     "signIn": "サインイン",
     "signedInContinuing": "Claude にサインインしました。Stella が応答しています。",
     "signedInAsResend": "{email} として Claude にサインインしました。続けるにはメッセージをもう一度送信してください。",
-    "signedInResend": "Claude にサインインしました。続けるにはメッセージをもう一度送信してください。"
+    "signedInResend": "Claude にサインインしました。続けるにはメッセージをもう一度送信してください。",
+    "keychainTitle": "この Mac で Claude のサインインが見つかりません",
+    "keychainDescription": "Claude のサインインはこの Mac のログインキーチェーンにまだ保存されていますが、キーチェーンの検索で見つかりません。多くの場合、ログインキーチェーンが検索リストから外されたためです。サインアウトはされていません。",
+    "keychainHeldDescription": "Claude のサインインはこの Mac のログインキーチェーンにまだ保存されていますが、キーチェーンの検索で見つかりません。サインアウトはされていません。メッセージは保持され、再び見つかりしだい送信されます。"
   },
   "email": {
     "title": "メール",
@@ -3936,13 +3983,16 @@
     "forgetBody": "このデバイスはそのコンピュータに接続しなくなります。チャットはそのコンピュータに残ります。",
     "computerChat": "{name} の Stella",
     "pair": {
-      "intro": "スマートフォンの Stella でスキャンするか、別のコンピュータの Stella にコードを貼り付けてください。アカウントなしでこのコンピュータに直接接続し、1回だけ使えます。",
-      "copy": "コードをコピー"
+      "intro": "スマートフォンの Stella でスキャンしてください。別のコンピュータでは、Stella の「別のコンピュータの Stella を使う」で下のコードを入力してください。",
+      "copy": "コードをコピー",
+      "shortLabel": "短いペアリングコード",
+      "useOffline": "オフラインコードを使う",
+      "noShort": "短いコードにはインターネット接続が必要です。代わりに、このコードを別のコンピュータに貼り付けてください。"
     },
     "enter": {
       "title": "別のコンピュータの Stella を使う",
-      "intro": "そのコンピュータで「設定 › アカウント › デバイスを接続」を開き、表示されたコードをここに貼り付けてください。",
-      "label": "ペアリングコード",
+      "intro": "または、そのコンピュータの「設定 › アカウント › デバイスを接続」にあるコードを入力してください。",
+      "label": "コード",
       "connect": "接続",
       "connecting": "接続中…"
     },
@@ -3961,7 +4011,29 @@
       "held": "{name} はスリープ中かオフラインです。復帰したらメッセージを送信します。",
       "connecting": "{name} に接続中…",
       "unpaired": "{name} がこのデバイスのペアリングを解除しました。",
-      "back": "このコンピュータに戻る"
+      "back": "このコンピュータに戻る",
+      "memoryTitle": "{name} のメモリー",
+      "memoryEmpty": "まだ何も保存されていません。"
+    },
+    "local": {
+      "label": "このネットワーク上のデバイスを探す",
+      "description": "同じネットワーク上のスマートフォンやコンピュータをコードなしでペアリングできます。ローカルネットワークへのアクセス許可を求められることがあります。"
+    },
+    "nearby": {
+      "title": "近くのコンピュータ",
+      "looking": "このネットワーク上のコンピュータを探しています…",
+      "waiting": "続けるには {name} で許可してください。",
+      "connectTo": "{name} に接続",
+      "digitsTitle": "{name} に接続",
+      "digitsIntro": "{name} に今表示されている6桁の数字を入力してください。",
+      "digitsLabel": "6桁のコード",
+      "denied": "{name} が許可しませんでした。",
+      "ended": "{name} がリクエストを終了しました。もう一度お試しください。",
+      "requestTitle": "{name} がこのコンピュータの Stella を使おうとしています",
+      "requestIntro": "接続を許可するには、{name} でこのコードを入力してください。心当たりがなければ許可しないでください。",
+      "deny": "許可しない",
+      "allow": "許可",
+      "allowIntro": "今 {name} を接続している場合にのみ許可してください。"
     }
   }
 }

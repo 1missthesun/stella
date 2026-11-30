@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Ansichten",
+      "removeView": "Aus Apps entfernen",
+      "tabApps": "Apps",
+      "addToApps": "Zu Apps hinzufügen",
+      "moveFailed": "Diese Ansicht konnte nicht verschoben werden.",
+      "viewsEmptyBody": "Berichte, Vergleiche und andere Ansichten, die Stella erstellt, werden hier aufbewahrt.",
+      "emptyBodyWithViews": "Bitte Stella, dir eine App zu bauen, oder füge eine deiner Ansichten zu Apps hinzu."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -17,20 +26,6 @@
         "reasoningEffortLabel": "Denkaufwand",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Modelleinstellungen konnten nicht aktualisiert werden"
-      },
-      "catchUp": {
-        "pill": "Zusammenfassung",
-        "pillLabel": "Zusammenfassung von {count} neuen Nachrichten",
-        "title": "Zusammenfassung",
-        "done": "Erledigt",
-        "ongoing": "In Arbeit",
-        "waiting": "Wartet auf dich",
-        "loading": "Fasse zusammen…",
-        "failed": "Diese Zusammenfassung konnte nicht erstellt werden.",
-        "retry": "Erneut versuchen",
-        "empty": "Nichts Neues von Bedeutung.",
-        "close": "Schließen",
-        "notLoaded": "Diese Nachricht ist nicht mehr im Chat."
       }
     }
   },
@@ -180,8 +175,6 @@
     "continue": "Weiter",
     "gotIt": "Verstanden",
     "loading": "Wird geladen…",
-    "next": "Weiter",
-    "previous": "Zurück",
     "tryAgain": "Erneut versuchen"
   },
   "errors": {
@@ -641,13 +634,18 @@
       }
     },
     "p2p": {
-      "entry": "Stella deines Computers verwenden",
-      "intro": "Öffne auf deinem Computer in Stella Einstellungen › Konto › Gerät verbinden. Scanne den angezeigten Code oder gib ihn hier ein.",
-      "scan": "Code scannen",
-      "orType": "oder Code eingeben",
-      "cameraDenied": "Stella kann die Kamera nicht verwenden. Erlaube es in den Einstellungen oder gib den Code ein.",
-      "noCamera": "Hier gibt es keine Kamera. Gib den Code stattdessen ein.",
-      "leave": "Verlassen"
+      "title": "Stella auf deinem Computer nutzen",
+      "intro": "Öffne auf deinem Computer Einstellungen › Konto › Gerät verbinden und scanne den angezeigten Code. Die Verbindung geht direkt zu deinem Computer, ohne Konto.",
+      "cameraDenied": "Stella kann die Kamera nicht nutzen. Erlaube es in den Einstellungen oder füge stattdessen den Code ein.",
+      "invalidCode": "Das ist kein Kopplungscode von Stella.",
+      "confirmTitle": "Mit {name} koppeln?",
+      "confirmTitleUnknown": "Mit diesem Computer koppeln?",
+      "confirmIntro": "Kopple nur mit deinem eigenen Computer: Dieses Telefon kann dann dessen Stella nutzen.",
+      "confirmId": "Computer-ID {id}",
+      "confirmPair": "Koppeln",
+      "checking": "Computer wird geprüft…",
+      "computers": "Deine Computer",
+      "cloudChats": "{name} speichert seine Chats in deinem Stella-Konto. Melde dich hier damit an, um sie zu sehen."
     },
     "search": {
       "cancelLabel": "Suche abbrechen",
@@ -948,7 +946,9 @@
         "reasonCloudLogin": "Anmeldung der Cloud",
         "reasonOtherLogin": "In Stella hinzugefügt",
         "reasonOwnLogin": "Eigene Claude Code-Anmeldung dieses Computers",
-        "reasonSelected": "In Stella ausgewählt"
+        "reasonSelected": "In Stella ausgewählt",
+        "noteKeychain": "{place}: Die Anmeldung ist noch gespeichert, aber der Schlüsselbund des Mac findet sie nicht.",
+        "rowKeychain": "Nicht im Schlüsselbund gefunden"
       },
       "claudeLogin": {
         "whereCloud": "Anmeldung bei Claude Code in deiner Cloud.",
@@ -1335,6 +1335,33 @@
       "a11y": {
         "back": "Zurück zu E-Mail"
       }
+    }
+  },
+  "devices": {
+    "more": "Mehr für {name}",
+    "forget": "Vergessen",
+    "forgetTitle": "{name} vergessen?",
+    "forgetBody": "Dieses Gerät verbindet sich nicht mehr damit. Die Chats bleiben auf diesem Computer.",
+    "computerChat": "Stella auf {name}",
+    "enter": {
+      "label": "Code",
+      "connect": "Verbinden",
+      "connecting": "Wird verbunden…"
+    },
+    "status": {
+      "online": "Online",
+      "onlineRelay": "Online über ein Relay",
+      "offline": "Im Ruhezustand oder offline",
+      "connecting": "Wird verbunden…",
+      "unpaired": "Nicht mehr gekoppelt"
+    },
+    "chat": {
+      "offline": "{name} ist im Ruhezustand oder offline. Verbindet sich automatisch wieder.",
+      "held": "{name} ist im Ruhezustand oder offline. Deine Nachricht wird gesendet, sobald er wieder da ist.",
+      "connecting": "Verbindung mit {name}…",
+      "unpaired": "{name} hat dieses Gerät entkoppelt.",
+      "memoryTitle": "Erinnerungen von {name}",
+      "memoryEmpty": "Noch nichts gespeichert."
     }
   }
 }

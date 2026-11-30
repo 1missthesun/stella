@@ -34,7 +34,7 @@ export type DeviceDestination = {
   remoteExecutionAskedAt?: number;
   brainHome?: true;
   online: boolean;
-  presenceSessionId?: string;
+  presenceConnectionId?: string;
   availability?: DeviceAvailability;
   lastSeenAt?: number;
 };
@@ -113,6 +113,7 @@ export const EXECUTION_CAPABILITIES = [
   "engine-sign-ins",
   "email-page",
   "chat-failover",
+  "agent-model-switch",
 ] as const;
 export type ExecutionCapability = (typeof EXECUTION_CAPABILITIES)[number];
 

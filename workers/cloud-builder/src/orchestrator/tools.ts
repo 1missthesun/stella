@@ -1,3 +1,4 @@
+import { ORCHESTRATOR_CODE_ONLY_TOOLS } from "@stella/contracts/code-nested-tools";
 import type { IntegrationConnection } from "@stella/contracts/backend/integrations";
 import { AgentHome } from "../agent-home.js";
 import { createWorldMemory, ownerMemoryWorld } from "../world-memory.js";
@@ -13,6 +14,7 @@ import { createCloudVideoGenTool } from "../cloud-video-gen-tool.js";
 import { createCloudWebTool } from "../cloud-web-tool.js";
 import { createCloudHtmlTool } from "../cloud-html-tool.js";
 import { createCloudViewTool } from "../cloud-view-tool.js";
+import { createCloudBoardTool } from "../cloud-board-tool.js";
 import { unwrapRpc } from "../owner-store/errors.js";
 import { createCloudDriveTool } from "../cloud-drive-tool.js";
 import { createCloudReadTool } from "../cloud-read-tool.js";
@@ -234,15 +236,14 @@ export abstract class OrchestratorTools extends OrchestratorPi {
         publishFiles: (writerKey, files) =>
           this.publishTurnFilesCard(turn.turnId, writerKey, files),
       }),
-      createCloudHtmlTool({
-        turnId: turn.turnId,
-        ownerInternal: toolContext.ownerInternal,
-        publishFiles: (writerKey, files) =>
-          this.publishTurnFilesCard(turn.turnId, writerKey, files),
-      }),
-      // The user's phone, the web chat and the desktop run views from this call's arguments.
+      // Stella shows anything visual as a view: the user's phone, the web chat and the desktop run
+      // it from this call's arguments. (Slack threads above keep HTML canvases: Slack can't draw views.)
       createCloudViewTool({
         turnId: turn.turnId,
+        conversationId: turn.conversationId,
+        ownerInternal: toolContext.ownerInternal,
+      }),
+      createCloudBoardTool({
         conversationId: turn.conversationId,
         ownerInternal: toolContext.ownerInternal,
       }),
@@ -279,6 +280,10 @@ export abstract class OrchestratorTools extends OrchestratorPi {
           ),
       }),
     ];
+    // The orchestrator calls these only inside `code`, as on the desktop.
+    const orchestratorTools = tools.map((tool) =>
+      ORCHESTRATOR_CODE_ONLY_TOOLS.has(tool.name) && !tool.demoted ? { ...tool, demoted: {} } : tool,
+    );
     const memory =
       memoryEnabled && worldBinding
         ? createWorldMemory(
@@ -288,13 +293,13 @@ export abstract class OrchestratorTools extends OrchestratorPi {
         : undefined;
     const codeTool = await createCloudCodeAgentTool({
       loader: this.env.LOADER,
-      tools,
+      tools: orchestratorTools,
       executionScope: `${turn.ownerGeneration}:${turn.conversationId}:${turn.turnId}`,
       connect: createCloudConnectClient(connectors),
       ...(memory ? { memory } : {}),
       ...(memoryEnabled ? { history: this.historyClient() } : {}),
     });
-    return { catalog: [codeTool, ...tools] };
+    return { catalog: [codeTool, ...orchestratorTools] };
   }
 
   private historyClient() {

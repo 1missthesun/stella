@@ -20,6 +20,25 @@ thread_local! {
     static OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Building inside a `style::lands_whole` element: what sets no `enter`/`exit` lands whole too.
     static WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The size each `size` listener last reported, so a rect that only moved (content scrolling
+    /// under a viewport, a window move) sends nothing to the host.
+    static SIZES: std::cell::RefCell<std::collections::HashMap<u32, [f32; 2]>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/** A destroyed node's `size` memory. */
+pub fn forget_size(n: u32) {
+    SIZES.with_borrow_mut(|m| m.remove(&n));
+}
+
+/// Whether `r`'s size differs from what node `n` last reported; records it.
+fn size_changed(n: u32, r: [f32; 4]) -> bool {
+    SIZES.with_borrow_mut(|m| m.insert(n, [r[2], r[3]]) != Some([r[2], r[3]]))
+}
+
+fn size_event(n: u32, r: [f32; 4]) {
+    if size_changed(n, r) {
+        element_event(n, "size", json!({ "w": r[2], "h": r[3] }), None);
+    }
 }
 
 pub fn build(s: &Win, eng: &Engine, id: u32) -> El {
@@ -335,7 +354,10 @@ fn build_kind(s: &Win, eng: &Engine, id: u32, n: &Node, p: &Props) -> El {
         Kind::Row => crate::fx::over(children(s, eng, id, n, crate::fx::under(row(), id, p)), id, p),
         Kind::Col | Kind::Window => crate::fx::over(children(s, eng, id, n, crate::fx::under(col(), id, p)), id, p),
         Kind::Box => crate::fx::over(children(s, eng, id, n, crate::fx::under(el(), id, p)), id, p),
-        Kind::Text => text::build(p),
+        Kind::Text => match eng.tree.get(n.parent).filter(|x| x.kind != Kind::Text).and_then(|x| text::inherit(p, &x.props)) {
+            Some(inherited) => text::build(&inherited),
+            None => text::build(p),
+        },
         Kind::Input => crate::input::build(s, id, p),
         Kind::Image => media::image(eng, id, p),
         Kind::Icon => media::icon(p),
@@ -439,7 +461,30 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
             "focusWithin" => e.on_focus_within_change(move |_s: &mut Win, within: bool, tx: &mut Tx| {
                 element_event(n, "focusWithin", json!({ "within": within }), Some(tx))
             }),
-            "layout" => e.on_layout(move |_s: &mut Win, r: [f32; 4]| element_event(n, "layout", json!({ "x": r[0], "y": r[1], "w": r[2], "h": r[3] }), None)),
+            // On a webview this takes the place of its slot's own layout handler (`webview::slot`).
+            // One layout handler per element serves both `layout` (every rect change) and `size`
+            // (size changes only): a second `on_layout` would replace the first.
+            "layout" => {
+                let sized = p.on.iter().any(|h| h == "size");
+                e.on_layout(move |s: &mut Win, r: [f32; 4]| {
+                    #[cfg(feature = "webview")]
+                    crate::webview::laid_out(n, s.node, r);
+                    #[cfg(not(feature = "webview"))]
+                    let _ = s;
+                    element_event(n, "layout", json!({ "x": r[0], "y": r[1], "w": r[2], "h": r[3] }), None);
+                    if sized {
+                        size_event(n, r);
+                    }
+                })
+            }
+            "size" if p.on.iter().any(|h| h == "layout") => e,
+            "size" => e.on_layout(move |s: &mut Win, r: [f32; 4]| {
+                #[cfg(feature = "webview")]
+                crate::webview::laid_out(n, s.node, r);
+                #[cfg(not(feature = "webview"))]
+                let _ = s;
+                size_event(n, r);
+            }),
             "farFromBottom" => {
                 let min = p.far_from_bottom.unwrap_or(180.0);
                 e.on_far_from_bottom(min, move |_s: &mut Win, far: bool| element_event(n, "farFromBottom", json!({ "far": far }), None))

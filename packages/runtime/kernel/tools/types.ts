@@ -34,6 +34,8 @@ export type ToolContext = {
   conversationId: string;
   deviceId: string;
   requestId: string;
+  /** Set for a call made from inside a `code` cell: unique per call there, and the same when the cell runs again. */
+  nestedCallId?: string;
   runId?: string;
   rootRunId?: string;
   attemptGeneration?: number;
@@ -73,9 +75,13 @@ export type ToolResult = {
 
 export type ToolUpdateCallback = (update: ToolResult) => void;
 
+export type ToolHeldCallback = (held: boolean) => void;
+
 export type ToolHandlerExtras = {
   signal?: AbortSignal;
   onUpdate?: ToolUpdateCallback;
+  /** Told while the call waits on the user or a held media call inside it, so a long-call watchdog pauses. */
+  onHeld?: ToolHeldCallback;
 };
 
 export type ToolMetadata = {
@@ -160,8 +166,16 @@ export type ToolHostOptions = {
   }>;
   getStellaSiteAuth?: () => { baseUrl: string; authToken: string } | null;
   getCloudBackendAuth?: () => { baseUrl: string; authToken: string } | null;
+  /** The account's owner store while signed in, else this computer's own (`@stella/owner-store/local`). */
+  getOwnerBackendAuth?: () => { baseUrl: string; authToken: string } | null;
   /** Where the host can't post a task's view through a Stella Cloud session (the cloud sandbox). */
   publishView?: import("./defs/view.js").ViewPublisher;
+  /** Where the host can't put a view's new data into the account through a Stella Cloud session (the cloud sandbox). */
+  setViewData?: import("./defs/view.js").ViewDataSetter;
+  /** Where the host can't read a view's newest version from the account through a Stella Cloud session (the cloud sandbox). */
+  lookupView?: import("./defs/view.js").ViewLookup;
+  /** Where the host can't write a task's steps or the board through a Stella Cloud session (the cloud sandbox). */
+  activityWriter?: import("./defs/activity.js").ActivityWriter;
   codeConnectClient?: import("../connectors/connect-service.js").ReplConnectClient;
   codeHistoryQuery?: (
     args: Record<string, unknown>,
@@ -231,3 +245,9 @@ export type ToolDefinition = {
   execute: ToolHandler;
 };
 
+export const nestedToolCallId = (outerCallId: string, toolName: string, sequence: number): string =>
+  `${outerCallId}\0${toolName}\0${sequence}`;
+
+/** The id of this exact tool call: a nested call's own id inside a `code` cell, or the model's tool call id. */
+export const toolCallIdentity = (context: Pick<ToolContext, "requestId" | "nestedCallId">): string =>
+  context.nestedCallId ?? context.requestId;

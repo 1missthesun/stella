@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { SourceMap } from "node:module";
 import path from "node:path";
-import { RENDERER_ORIGIN } from "./origin.js";
+import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
 import { BUNDLE_SCRIPT_PREFIX, bundlesDirIn } from "./page-bundle-paths.js";
 
 const FRAME = new RegExp(`${RENDERER_ORIGIN}${BUNDLE_SCRIPT_PREFIX}([\\w-]+)\\.js:(\\d+):(\\d+)`, "g");

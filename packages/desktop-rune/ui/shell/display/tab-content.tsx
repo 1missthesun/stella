@@ -12,11 +12,12 @@ import { sourceDiffBatches, useSourceDiffBatches, type SourceDiffBatch } from "@
 import { isPlainTextPath } from "@/features/workspace-display/path-to-viewer";
 import { useRegisterViewerActions, useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace-stage/viewer-item-context";
 import { usePreviewParser } from "../../replace/shell/display/use-preview-parser";
-import { EmptyState, Icons, useRetainedSurfaceActive, type EmptyStateMotif } from "../../kit";
-import { CHAT_TEXT } from "../../kit";
+import { useRetainedSurfaceActive } from "../../kit";
+import { CHAT_TEXT, markdownHasTable } from "../../kit";
 import { alpha, font, look, mixOklch, derive, useTokens, type Tokens } from "../../theme";
 import { Markdown } from "../../chat/Markdown";
 import { lazyScreen } from "../../kit/lazy";
+import { useViewport } from "../../kit/viewport";
 
 // The viewers below load when a tab of their kind first opens; their loading states cover the wait.
 export const MediaTabContent = lazyScreen(() => import("./media-tab/MediaTabContent"), (module) => module.MediaTabContent);
@@ -82,10 +83,11 @@ function PreviewHeader({ id, eyebrow, title, tooltip, actions, status }: { id: s
 }
 
 /** `.right-sidebar__rich` without a variant: `clamp(1rem, 2vw, 1.5rem)` around, 12 on top. */
-const richPad = () => Math.min(24, Math.max(16, window.innerWidth * 0.02));
+const richPad = (w: number) => Math.round(Math.min(24, Math.max(16, w * 0.02)));
 
 function Rich({ id, pad = 12, children, fill }: { id: string; pad?: number | "rich"; children: ReactNode; fill?: string }) {
-  const around = pad === "rich" ? richPad() : pad;
+  const rich = useViewport(richPad, pad === "rich");
+  const around = pad === "rich" ? rich : pad;
   return (
     <col id={id} grow={1} minH={0} w="full" pad={around} pt={pad === "rich" ? 12 : around} clip={0} fill={fill}>
       {children}
@@ -278,6 +280,11 @@ export const PdfTabContent = ({ filePath, title }: { filePath: string; title?: s
 };
 
 const DOCUMENT_TEXT = { ...CHAT_TEXT, lineHeight: 1.7 };
+/**
+ * A document is drawn formatted up to this length; past it, as plain text. The engine lays Markdown out
+ * natively and the source pass skips text without links, so documents go far beyond a chat reply's bound.
+ */
+const DOCUMENT_PLAIN_TEXT_FROM = 200_000;
 
 export const MarkdownTabContent = (props: { filePath: string; title?: string }) => {
   const [attempt, setAttempt] = useState(0);
@@ -294,6 +301,8 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
   const request = useMemo(() => (bytes ? { kind: "markdown" as const, bytes, truncated } : null), [bytes, truncated]);
   const parsed = usePreviewParser(request);
   const markdown = parsed?.result?.text ?? "";
+  const hasTable = useMemo(() => markdownHasTable(markdown), [markdown]);
+  const [textW, setTextW] = useState(0);
   const { actionStatus, handleSave, handleCopy } = useFilePreviewActions({
     sourcePath: filePath,
     ...(parsed?.result && !parsed.result.limited ? { copyText: markdown } : {}),
@@ -335,8 +344,8 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
               {markdown}
             </text>
           ) : (
-            <col maxW={760}>
-              <Markdown text={markdown} cacheKey={`document:${filePath}`} chat={DOCUMENT_TEXT} />
+            <col w="full" maxW={760} onSize={hasTable ? (size) => setTextW(size.w) : undefined}>
+              <Markdown text={markdown} cacheKey={`document:${filePath}`} chat={DOCUMENT_TEXT} plainTextFrom={DOCUMENT_PLAIN_TEXT_FROM} textWidth={hasTable && textW > 0 ? textW : undefined} />
             </col>
           )}
         </col>

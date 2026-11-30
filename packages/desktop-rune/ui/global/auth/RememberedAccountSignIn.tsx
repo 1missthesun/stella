@@ -1,6 +1,5 @@
 import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, Press, T, showToast, tx } from "../../kit/compat";
 import { useLocalMode } from "../local-mode/local-mode.styles";
-import { usePill } from "../shared/pill.styles";
 import { useAuthDialog } from "./AuthDialog.styles";
 import { useState } from "react";
 import type { AccountHint } from "@stella/contracts/auth-session";

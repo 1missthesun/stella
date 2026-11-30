@@ -3,8 +3,10 @@ import fs from "node:fs/promises";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { BackendClient } from "@stella/contracts/backend/client";
 import { compileView, lintView } from "@stella/views/compile";
-import { iconProblems } from "@stella/views/icons";
+import { ViewEditError, applyViewEdits, viewEditsOf, viewEditsSummary, viewSourceReadout } from "@stella/views/edits";
 import { awaitViewStatus, liveViewHost, readViewRestoreMark, readViewStatus, tellViewRestore, viewDataPath, viewFilePathFor, viewSourceHash } from "@stella/views/files";
+import { isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataResult, type ViewKind } from "@stella/contracts/backend/view-index";
+import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import type { ToolContext, ToolDefinition } from "../types.js";
 import { htmlCanvasSlug } from "./html-def.js";
 import { VIEW_TOOL_DESCRIPTION, VIEW_TOOL_NAME, VIEW_TOOL_PARAMETERS } from "./view-def.js";
@@ -17,22 +19,39 @@ export type PublishedView = {
   source: string;
   data?: unknown;
   createdAt: number;
+  /** Apps or Views, when the caller gave one (`ViewIndexRecordArgs.kind`). */
+  kind?: ViewKind;
 };
 
-/** Puts a task's view into the user's chat; resolves to an error message when it couldn't. */
+/** Saves a version of a task's view in the user's conversation (out of sight: Stella shows it if she chooses); resolves to an error message when it couldn't. */
 export type ViewPublisher = (view: PublishedView, context: ToolContext) => Promise<{ posted: boolean } | { error: string }>;
 
 /** Records a version of one of Stella's own views in the account's view index (the Apps list). */
 export type ViewIndexer = (view: PublishedView, context: ToolContext) => Promise<void>;
 
+/** Moves a view between Apps and Views in the account's view index, at the user's request. */
+export type ViewKindSetter = (conversationId: string, slug: string, kind: ViewKind) => Promise<void>;
+
+/** The newest version of a view in the account's view index (wherever it was made), or null. */
+export type ViewLookup = (conversationId: string, slug: string) => Promise<IndexedViewSource | null>;
+
+/** Replaces a view's live data in the account's view index (every device showing it swaps to it); rejects when it can't. */
+export type ViewDataSetter = (args: { conversationId: string; slug: string; data: unknown; createdAt: number }) => Promise<ViewIndexSetDataResult>;
+
 export type ViewToolOptions = {
   stellaDataDir: string;
   /** Whether this host draws views itself (the Rune desktop); the cloud doesn't. */
   rendersHere: boolean;
-  /** How a task's view reaches the user's chat (Stella's own views ride in her tool calls). */
+  /** How a task's view reaches the user's conversation and Apps (Stella's own views ride in her tool calls). */
   publish?: ViewPublisher;
   /** How Stella's own views reach the Apps list (a task's go there with its view card). */
   index?: ViewIndexer;
+  /** Where Stella finds a view made elsewhere (a task on another computer or in the cloud) to show it. */
+  lookup?: ViewLookup;
+  /** How Stella moves a view she shows by its slug to Apps or Views. */
+  setKind?: ViewKindSetter;
+  /** How new data alone (`view({ slug, data })`) reaches every device showing the view. */
+  setData?: ViewDataSetter;
   /** How long to wait for an open view to run the new source. */
   statusWaitMs?: number;
 };
@@ -49,20 +68,37 @@ const withLine = (text: string, line: number | undefined, source: string): strin
 
 export { hostRendersViews } from "../views-env.js";
 
-/** A desktop task's views go into the chat through the user's Stella Cloud session. */
+/** The error a broken view fails the call with: what's wrong, line by line, and what to do. */
+const brokenView = (title: string, problems: string[], why: string, edits = false): string =>
+  `View "${title}" wasn't saved: ${why}.\n${problems.join("\n")}\n` +
+  (edits
+    ? "None of the edits were applied; the view is as it was. Fix them and call view again (the line numbers are of the source with the edits)."
+    : "Fix the source and call view again with the whole file; an open view keeps its last good version until then.");
+
+const writeWhole = async (file: string, text: string) => {
+  await fs.writeFile(`${file}.tmp`, text, "utf8");
+  await fs.rename(`${file}.tmp`, file);
+};
+
+/** Puts a file back as it was before this call: its old text, or no file when there was none. */
+const putBack = async (file: string, text: string | null) => {
+  if (text === null) await fs.rm(file, { force: true });
+  else await writeWhole(file, text);
+};
+
+/** A desktop task's views go into the conversation (and Apps) through the user's Stella Cloud session. */
 export const cloudSessionViewPublisher =
   (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewPublisher =>
   async (view, context) => {
     const auth = getCloudBackendAuth();
     if (!auth) return { error: "this computer isn't signed in to Stella Cloud" };
-    if (!context.conversationId || !context.agentId) return { error: "this task has no chat to show it in" };
+    const { conversationId, agentId } = context;
+    if (!conversationId || !agentId) return { error: "this task has no chat to show it in" };
     const client = new BackendClient({ baseUrl: auth.baseUrl, getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken });
+    const publish = (version: PublishedView) =>
+      client.call("conversations.publishView", { conversationId, agentId, ...version });
     try {
-      return await client.call("conversations.publishView", {
-        conversationId: context.conversationId,
-        agentId: context.agentId,
-        ...view,
-      });
+      return await withoutKindOnOldServers(view, publish);
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) };
     } finally {
@@ -97,20 +133,170 @@ export const cloudSessionViewIndexer =
   (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewIndexer =>
   async (view, context) => {
     const auth = getCloudBackendAuth();
-    if (!auth || !context.conversationId) return;
+    const { conversationId } = context;
+    if (!auth || !conversationId) return;
     const client = new BackendClient({
       baseUrl: auth.baseUrl,
       getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken,
       fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(INDEX_TIMEOUT_MS) }),
     });
     try {
-      await client.call("viewIndex.record", { conversationId: context.conversationId, ...view });
+      await withoutKindOnOldServers(view, (version) => client.call("viewIndex.record", { conversationId, ...version }));
     } finally {
       client.dispose();
     }
   };
 
 const INDEX_TIMEOUT_MS = 15_000;
+
+/** Stella moves a view she shows by its slug through the user's Stella Cloud session. */
+export const cloudSessionViewKindSetter =
+  (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewKindSetter =>
+  async (conversationId, slug, kind) => {
+    const auth = getCloudBackendAuth();
+    if (!auth) throw new Error("this computer isn't signed in to Stella Cloud");
+    const client = new BackendClient({ baseUrl: auth.baseUrl, getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken });
+    try {
+      await client.call("viewIndex.setKind", { id: viewIndexId(conversationId, slug), kind });
+    } finally {
+      client.dispose();
+    }
+  };
+
+/**
+ * A server from before kinds refuses a version that names one: the version still lands there,
+ * without it, in the one list that server has.
+ */
+async function withoutKindOnOldServers<T>(view: PublishedView, send: (view: PublishedView) => Promise<T>): Promise<T> {
+  try {
+    return await send(view);
+  } catch (error) {
+    if (view.kind === undefined || !/\bkind is not allowed\b/u.test(error instanceof Error ? error.message : String(error))) throw error;
+    const { kind: _kind, ...rest } = view;
+    return await send(rest);
+  }
+}
+
+/** New data for a view, into the account's view index through the user's Stella Cloud session. */
+export const cloudSessionViewDataSetter =
+  (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewDataSetter =>
+  async (args) => {
+    const auth = getCloudBackendAuth();
+    if (!auth) throw new Error("this computer isn't signed in to Stella Cloud");
+    if (!args.conversationId) throw new Error("this work has no chat");
+    const client = new BackendClient({
+      baseUrl: auth.baseUrl,
+      getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken,
+      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(INDEX_TIMEOUT_MS) }),
+    });
+    try {
+      return await client.call("viewIndex.setData", args);
+    } finally {
+      client.dispose();
+    }
+  };
+
+/** Views made on another computer or in the cloud, from the account's view index through the user's Stella Cloud session. */
+export const cloudSessionViewLookup =
+  (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewLookup =>
+  async (conversationId, slug) => {
+    const auth = getCloudBackendAuth();
+    if (!auth) return null;
+    const client = new BackendClient({ baseUrl: auth.baseUrl, getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken });
+    try {
+      return await client.read("viewIndex.get", { id: viewIndexId(conversationId, slug) }, { timeoutMs: INDEX_TIMEOUT_MS });
+    } finally {
+      client.dispose();
+    }
+  };
+
+type FoundView = { title: string; source: string; data?: unknown; createdAt: number };
+
+/**
+ * The newest version of a view Stella shows by its slug: the account's index has whichever device
+ * or task wrote it last; this computer's file stands in when the index can't be reached or the file
+ * is newer (a task here that couldn't reach Stella Cloud).
+ */
+async function findView(filePath: string, conversationId: string, slug: string, lookup: ViewLookup | undefined): Promise<FoundView | null> {
+  const local = await fs
+    .readFile(filePath, "utf8")
+    .then(async (source) => {
+      const stat = await fs.stat(filePath);
+      const dataText = await fs.readFile(viewDataPath(filePath), "utf8").catch(() => null);
+      let data: unknown;
+      try {
+        data = dataText === null ? undefined : JSON.parse(dataText);
+      } catch {
+        data = undefined;
+      }
+      return { source, createdAt: Math.round(stat.mtimeMs), ...(data !== undefined ? { data } : {}) };
+    })
+    .catch(() => null);
+  const indexed = lookup && conversationId ? await lookup(conversationId, slug).catch(() => null) : null;
+  if (indexed && (!local || local.source === indexed.source || indexed.updatedAt >= local.createdAt)) {
+    return {
+      title: indexed.title,
+      source: indexed.source,
+      createdAt: indexed.updatedAt,
+      ...(indexed.data !== undefined ? { data: indexed.data } : local?.data !== undefined ? { data: local.data } : {}),
+    };
+  }
+  return local ? { title: "", ...local } : null;
+}
+
+const MAX_DATA_BYTES = 1024 * 1024;
+
+/**
+ * `view({ slug, data })` with no source: new data for a view that exists, with its code and saved
+ * state as they are. This computer's `<slug>.data.json` takes it (an open view here swaps to it at
+ * once), and the account's view index takes it as the view's live data, which every other device
+ * showing it (the web, the phone, other computers, a shared link) watches.
+ */
+async function updateViewData(options: ViewToolOptions, slugArg: string, data: unknown, context: ToolContext) {
+  const task = context.agentType !== AGENT_IDS.ORCHESTRATOR;
+  const slug = htmlCanvasSlug(slugArg, slugArg);
+  const text = JSON.stringify(data, null, 2);
+  if (text === undefined) return { error: "data must be JSON." };
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > MAX_DATA_BYTES) return { error: `The data is ${bytes} bytes; keep it under ${MAX_DATA_BYTES}.` };
+  const { stellaDataDir } = options;
+  const at = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
+  const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
+  const exists = async (file: string) => fs.access(file).then(() => true, () => false);
+  const local = (await exists(at)) ? at : at !== flat && (await exists(flat)) ? flat : null;
+  const createdAt = Date.now();
+  // The account's copy first: it is what every other device shows, and it knows whether this chat has the view.
+  let cloud: ViewIndexSetDataResult | null = null;
+  let cloudError: string | null = null;
+  // (The cloud sandbox's setter knows its chat from the turn; a computer's names it.)
+  if (options.setData) {
+    try {
+      cloud = await options.setData({ conversationId: context.conversationId ?? "", slug, data, createdAt });
+    } catch (error) {
+      cloudError = error instanceof Error ? error.message : String(error);
+    }
+  } else {
+    cloudError = "this computer isn't signed in to Stella Cloud";
+  }
+  if (!local && !cloud) {
+    return {
+      error:
+        cloudError && !/no view with slug/u.test(cloudError)
+          ? `The data for "${slug}" couldn't be saved: ${cloudError}.`
+          : `This chat has no view with slug "${slug}". Write the view with title and source first; data alone updates a view that exists.`,
+    };
+  }
+  if (local && (cloud?.updated ?? true)) await writeWhole(viewDataPath(local), text);
+  const filePath = local ?? cloud!.filePath;
+  const title = cloud?.title || slug;
+  const everywhere = cloud
+    ? cloud.updated
+      ? " Every device showing it (phone, web chat, other computers, a shared link on reload) swaps to it now."
+      : " The account already had newer data for it, so other devices keep that."
+    : ` It couldn't reach the user's other devices (${cloudError}).`;
+  const result = `View "${title}" has the new data${local ? ` (${slug}.data.json beside it here)` : ""}, with its code and saved values unchanged.${everywhere}${task ? ` Name it in your report by its slug "${slug}" when it matters.` : ""}`;
+  return { result, details: { filePath, slug, title, createdAt: cloud?.dataAt ?? createdAt, dataOnly: true } };
+}
 
 export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
   const { stellaDataDir } = options;
@@ -120,38 +306,118 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
     agentTypes: [AGENT_IDS.ORCHESTRATOR, AGENT_IDS.GENERAL],
     description: VIEW_TOOL_DESCRIPTION,
     parameters: VIEW_TOOL_PARAMETERS,
-    execute: async (args, context) => {
-      const title = typeof args.title === "string" ? args.title.trim() : "";
-      const source = typeof args.source === "string" ? args.source : "";
+    execute: async (rawArgs, context) => {
+      const task = context.agentType !== AGENT_IDS.ORCHESTRATOR;
+      let args = rawArgs;
+      let title = typeof args.title === "string" ? args.title.trim() : "";
+      let source = typeof args.source === "string" ? args.source : "";
+      const slugArg = typeof args.slug === "string" ? args.slug.trim() : "";
+      if (args.kind !== undefined && !isViewKind(args.kind)) return { error: 'kind is "app" or "view".' };
+      const kind = isViewKind(args.kind) ? args.kind : undefined;
+      // Stella shows a view that already exists (a task's, or one of her own) by its slug alone.
+      let shown: FoundView | null = null;
+      let moved = "";
+      // The newest source of a view, wherever it was made, to edit it from; nothing changes.
+      if (args.read === true) {
+        if (!slugArg) return { error: "slug is required with read." };
+        const slug = htmlCanvasSlug(slugArg, slugArg);
+        const at = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
+        const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
+        const found = (await findView(at, context.conversationId ?? "", slug, options.lookup)) ?? (at === flat ? null : await findView(flat, "", slug, undefined));
+        if (!found) return { error: `This chat has no view with slug "${slug}".` };
+        return { result: viewSourceReadout({ slug, title: found.title || slug, source: found.source, hasData: found.data !== undefined }), details: { slug, read: true } };
+      }
+      const editsArg = args.edits ?? args.patch;
+      // Surgical edits to a view that exists: its current source with each edit applied, then
+      // checked, run and saved as a whole-file write is.
+      let edited: { counts: number[]; snippets: string[] } | null = null;
+      if (editsArg !== undefined) {
+        if (source.trim()) return { error: "Give either source (the whole file) or edits, not both." };
+        if (!slugArg) return { error: "slug is required with edits: it names the view to change." };
+        const slug = htmlCanvasSlug(slugArg, title || slugArg);
+        const at = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
+        const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
+        const current = (await findView(at, context.conversationId ?? "", slug, options.lookup)) ?? (at === flat ? null : await findView(flat, "", slug, undefined));
+        if (!current) return { error: `This chat has no view with slug "${slug}" to edit. Write it with title and source first.` };
+        let patched: ReturnType<typeof applyViewEdits>;
+        try {
+          patched = applyViewEdits(current.source, viewEditsOf(editsArg));
+        } catch (error) {
+          if (error instanceof ViewEditError) return { error: `View "${current.title || slug}" wasn't changed: ${error.message}` };
+          throw error;
+        }
+        edited = { counts: patched.counts, snippets: patched.snippets };
+        title ||= current.title || slug;
+        source = patched.source;
+        // A view this computer hasn't got (made on another device) takes its data along with it.
+        const here = await fs.access(at).then(() => true, () => false);
+        const { edits: _edits, patch: _patch, ...rest } = args;
+        args = {
+          ...rest,
+          slug,
+          title,
+          source,
+          ...(args.data === undefined && !here && current.data !== undefined ? { data: current.data } : {}),
+        };
+      }
+      // New data alone for a view that exists: its code and saved state stay.
+      if (!source.trim() && slugArg && args.data !== undefined) return await updateViewData(options, slugArg, args.data, context);
+      if (!source.trim()) {
+        if (task || !slugArg) return { error: "source is required." };
+        const slug = htmlCanvasSlug(slugArg, title || slugArg);
+        const at = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
+        // A view a task wrote by hand (no `view` tool) sits in the flat views folder.
+        const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
+        shown = (await findView(at, context.conversationId, slug, options.lookup)) ?? (at === flat ? null : await findView(flat, "", slug, undefined));
+        if (!shown) return { error: `This chat has no view with slug "${slug}". Give the slug a task reported, or write the view with title and source.` };
+        title ||= shown.title || slug;
+        source = shown.source;
+        args = { slug, title, source, ...(shown.data !== undefined ? { data: shown.data } : {}) };
+        // Showing it with a kind moves it there for the user.
+        if (kind && options.setKind && context.conversationId) {
+          moved = await options
+            .setKind(context.conversationId, slug, kind)
+            .then(() => ` It is in the user's ${kind === "app" ? "Apps" : "Views"} now.`)
+            .catch((error: unknown) => ` It couldn't be moved to ${kind === "app" ? "Apps" : "Views"} (${error instanceof Error ? error.message : String(error)}).`);
+        }
+      }
       if (!title) return { error: "title is required." };
       if (!source.trim()) return { error: "source is required." };
 
-      const slug = htmlCanvasSlug(typeof args.slug === "string" ? args.slug.trim() : "", title);
+      const slug = htmlCanvasSlug(slugArg, title);
       // Each chat keeps its views in a folder of its own, so the same slug in two chats is two views.
       const filePath = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
-      const restored = await restoredSinceLastCall(stellaDataDir, filePath, source, context);
+      // Edits apply to the file as it is now, a restore included.
+      const restored = shown || edited ? null : await restoredSinceLastCall(stellaDataDir, filePath, source, context);
       if (restored) return restored;
-      await fs.mkdir(path.dirname(filePath), { recursive: true });
-      if (args.data !== undefined) {
-        const dataPath = viewDataPath(filePath);
-        await fs.writeFile(`${dataPath}.tmp`, JSON.stringify(args.data, null, 2), "utf8");
-        await fs.rename(`${dataPath}.tmp`, dataPath);
-      }
-      // Write the source whole in one rename, so an open view never reads half a file.
-      await fs.writeFile(`${filePath}.tmp`, source, "utf8");
-      await fs.rename(`${filePath}.tmp`, filePath);
 
+      // A view that wouldn't compile or run fails the call (it throws in `code`), so the caller fixes
+      // it before it moves on; nothing is saved, and an open view keeps its last good version.
+      const { iconProblems } = await import("@stella/views/icons");
       const problems = [...lintView(source), ...iconProblems(source)].map((p) => withLine(`line ${p.line ?? "?"}: ${p.message}`, p.line, source));
       const compiled = compileView(source, `${slug}.view.tsx`);
       if (!compiled.ok) problems.unshift(withLine(`line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`, compiled.error.line, source));
+      if (problems.length > 0) return { error: brokenView(title, problems, edited ? "with these edits it has problems" : "it has problems", edited !== null) };
+
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      const dataPath = viewDataPath(filePath);
+      const before = { source: await fs.readFile(filePath, "utf8").catch(() => null), data: await fs.readFile(dataPath, "utf8").catch(() => null) };
+      if (args.data !== undefined) await writeWhole(dataPath, JSON.stringify(args.data, null, 2));
+      // Write the source whole in one rename, so an open view never reads half a file.
+      await writeWhole(filePath, source);
 
       // A views host runs each view written here as soon as it lands, so even the first write can
       // say whether it rendered; with no host, only a view already open reports.
-      const host = options.rendersHere && problems.length === 0 && (await liveViewHost(stellaDataDir));
-      const run = options.rendersHere && problems.length === 0 ? await awaitViewStatus(filePath, source, host ? FIRST_RENDER_WAIT_MS : (options.statusWaitMs ?? 1500), { appear: host }) : null;
-      if (run?.problem) problems.push(withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source));
+      const host = options.rendersHere && (await liveViewHost(stellaDataDir));
+      const run = options.rendersHere ? await awaitViewStatus(filePath, source, host ? FIRST_RENDER_WAIT_MS : (options.statusWaitMs ?? 1500), { appear: host }) : null;
+      if (run?.problem) {
+        // The version that failed comes out again, so the file stays the last good version every device has.
+        await putBack(filePath, before.source);
+        if (args.data !== undefined) await putBack(dataPath, before.data);
+        return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source)], edited ? "with these edits it failed when it ran" : "it failed when it ran", edited !== null) };
+      }
       let notRendered: string | null = null;
-      if (host && !run && problems.length === 0) {
+      if (host && !run) {
         const last = await readViewStatus(filePath);
         notRendered =
           last?.status === "loading"
@@ -159,47 +425,45 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
             : `Stella didn't pick the file up within ${FIRST_RENDER_WAIT_MS / 1000} s`;
       }
 
-      const createdAt = Date.now();
-      // Stella's own calls reach her other devices as they are; a task's calls stay in its thread,
-      // so each good version of its view goes into the user's chat as a view card.
-      const task = context.agentType !== AGENT_IDS.ORCHESTRATOR;
+      // A view shown by its slug keeps its version's time, so every device's history has it once.
+      const createdAt = shown?.createdAt ?? Date.now();
+      // Stella's own calls reach her other devices as they are, and her reply shows them; a task's
+      // calls stay in its thread, so each good version of its view goes into the conversation as a
+      // view card that no chat shows by itself: Stella shows it, by its slug, when she chooses.
       const published =
-        task && options.publish && problems.length === 0
-          ? await options.publish({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt }, context)
+        task && options.publish
+          ? await options.publish({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt, ...(kind ? { kind } : {}) }, context)
           : null;
       // Stella's own good versions go to the Apps list in the background: the chat doesn't wait on it.
-      if (!task && options.index && problems.length === 0) {
-        void options.index({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt }, context).catch((error: unknown) => {
+      if (!task && !shown && options.index) {
+        void options.index({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt, ...(kind ? { kind } : {}) }, context).catch((error: unknown) => {
           console.error(`[views] couldn't add "${title}" to Apps: ${error instanceof Error ? error.message : String(error)}`);
         });
       }
       const where = `${filePath}${args.data !== undefined ? ` (data in ${slug}.data.json)` : ""}`;
-      const chat =
-        !task || problems.length > 0
-          ? ""
-          : published && "posted" in published && published.posted
-            ? options.rendersHere
-              ? " It is also live in the user's chat on their phone and the web."
-              : " It is live in the user's chat on their phone, the web and Stella's desktop app."
-            : published && "error" in published
-              ? ` It couldn't reach the user's chat on their other devices (${published.error}).`
-              : "";
-      const link = task && problems.length === 0 ? ` Link it in your report as [${title}](<${filePath}>).` : "";
+      const chat = !task
+        ? ""
+        : published && "posted" in published && published.posted
+          ? " It is kept for the user on every device but isn't in their chat."
+          : published && "error" in published
+            ? ` It couldn't reach the user's other devices (${published.error}).`
+            : " It isn't in the user's chat.";
+      const link = task ? ` Name it in your report by its slug "${slug}"; Stella shows it in the chat when it helps.` : "";
       const ms = Math.round(run?.renderMs ?? 0);
       const result =
-        problems.length > 0
-          ? `View "${title}" saved at ${where}, but it has problems; fix them in the file (the open view keeps its last good version until then):\n${problems.join("\n")}`
-          : notRendered
-            ? `View "${title}" saved at ${where}, but it hasn't rendered: ${notRendered}.${chat}${link}`
-            : run
-              ? run.shown === false
-                ? task
-                  ? `View "${title}" rendered (first screen in ${ms} ms); saved at ${where}.${chat}${link}`
-                  : `View "${title}" rendered (first screen in ${ms} ms) and shows in the chat with this reply; saved at ${where}.`
-                : `View "${title}" is on screen (rendered in ${ms} ms); saved at ${where}.${chat}${link}`
-              : options.rendersHere
-                ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`
-                : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`;
+        (notRendered
+          ? `View "${title}" saved at ${where}, but it hasn't rendered: ${notRendered}.${chat}${link}`
+          : run
+            ? run.shown === false
+              ? task
+                ? `View "${title}" rendered (first screen in ${ms} ms); saved at ${where}.${chat}${link}`
+                : `View "${title}" rendered (first screen in ${ms} ms) and shows in the chat with this reply; saved at ${where}.`
+              : `View "${title}" is on screen (rendered in ${ms} ms); saved at ${where}.${chat}${link}`
+            : options.rendersHere
+              ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`
+              : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`) +
+        moved +
+        (edited ? viewEditsSummary(edited) : "");
       // Other devices (the phone, the web chat) run the newest version of each slug from this
       // call's arguments, which sync as written; tool results are redacted on the way to the cloud.
       return {
@@ -210,9 +474,12 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
           title,
           createdAt,
           bytes: Buffer.byteLength(source, "utf8"),
-          ...(problems.length > 0 ? { problems } : {}),
           ...(run?.renderMs != null ? { renderMs: run.renderMs } : {}),
-          ...(run ? { rendered: !run.problem } : {}),
+          ...(run ? { rendered: true } : {}),
+          // A view shown by its slug: the chat records the call with the source it showed, so every
+          // device runs it from this reply as it runs a view Stella wrote.
+          // Edits likewise record the whole new source in place of the edits.
+          ...(shown || edited ? { [SHOWN_ARGS_KEY]: args } : {}),
         },
       };
     },

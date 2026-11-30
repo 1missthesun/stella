@@ -2,9 +2,11 @@
 // and imports into plain calls without moving lines, so a program line maps to a source line by
 // a fixed offset. It is pure JavaScript, so every device compiles its own copy in a millisecond or
 // two (Bun on the desktop, Hermes on phones, a browser on the web): no build step or artifact.
-import { transform } from "sucrase";
-import { VIEW_RUNTIME } from "./runtime.gen";
-import { VIEW_LIMITS, VIEW_MODULE_EXPORTS } from "./protocol";
+import { loadSucraseTransform } from "./sucrase-loader";
+import { VIEW_INTL, VIEW_RUNTIME } from "./runtime.gen";
+import { VIEW_LIMITS, VIEW_MODULE_EXPORTS, VIEW_REACT_EXTRAS } from "./protocol";
+import { nearIconNames, viewIconName } from "./icons";
+import { CLASS_NAME_EXPORTS, CLASS_NAME_MODULES, LUCIDE_MODULES, isViewModule, lucideIconImports, viewImports } from "./imports";
 
 export type CompiledView = {
   /** The whole program: runtime, then the view's module. */
@@ -20,6 +22,12 @@ export type CompiledView = {
   lines: number;
   /** Text `stampHooks` inserted: [offset in the module as run, length], in order. */
   inserts: Array<[number, number]>;
+  /** Length of the program before the view's module. */
+  headLength: number;
+  /** The imports the compiler added to the start of the view's first line (`autoImports`), "" when none. */
+  prelude: string;
+  /** What "@stella/view" names the view used without importing them, which the compiler imported for it. */
+  autoImported: string[];
 };
 
 export type ViewCompileError = { message: string; line?: number; column?: number };
@@ -30,9 +38,15 @@ const FACTORY_PARAMS = [
   "requestAnimationFrame", "cancelAnimationFrame", "__h", "__F", "__hk",
 ].join(", ");
 
-const runtimeLines = VIEW_RUNTIME.split("\n").length;
-const head = `${VIEW_RUNTIME}\nreturn await __sv_main(__input(), function (${FACTORY_PARAMS}) {\n`;
-const SOURCE_LINE = runtimeLines + 2;
+/** The web's globals a view has under their usual names (runtime/dialect.js `webGlobals`); its own declarations shadow them. */
+const WEB_GLOBALS = ["fetch", "localStorage", "sessionStorage", "window", "navigator", "alert", "FileReader"];
+const globalsLine = `var ${WEB_GLOBALS.map((name) => `${name} = __sv_main.globals.${name}`).join(", ")};\n`;
+const mainLine = `return await __sv_main(__input(), function (${FACTORY_PARAMS}) {\n`;
+const plainHead = `${VIEW_RUNTIME}\n${globalsLine}${mainLine}`;
+const intlHead = `${VIEW_RUNTIME}\n${VIEW_INTL}\n${globalsLine}${mainLine}`;
+const lineCount = (text: string) => text.split("\n").length - 1;
+/** Views that format numbers or dates get the `Intl` layer (the VM has none); the rest skip its startup cost. */
+const USES_INTL_RE = /\bIntl\b|\btoLocale(?:Date|Time)?String\b/u;
 
 const hashOf = (text: string): string => {
   let a = 0x811c9dc5;
@@ -56,26 +70,88 @@ const transformOptions = (fileName: string) => ({
   filePath: fileName,
 });
 
+/** Sucrase's output for a source, or the error it stopped at (positions in `source` less a first-line `prelude`). */
+function transform(source: string, fileName: string, prelude: string): { ok: true; code: string } | { ok: false; error: ViewCompileError } {
+  try {
+    return { ok: true, code: loadSucraseTransform()(prelude + source, transformOptions(fileName)).code };
+  } catch (caught) {
+    const error = caught as { message?: string; loc?: { line: number; column: number } };
+    const message = (error.message ?? String(caught)).replace(/\s*\(\d+:\d+\)$/u, "");
+    // Sucrase's `loc.column` already counts from 1 (its offset from the newline before the line).
+    const loc = error.loc ? { line: error.loc.line, column: error.loc.line === 1 ? Math.max(1, error.loc.column - prelude.length) : error.loc.column } : null;
+    return { ok: false, error: { message, ...(loc ? loc : {}) } };
+  }
+}
+
 export function compileView(source: string, fileName = "view.tsx"): { ok: true; view: CompiledView } | { ok: false; error: ViewCompileError } {
   if (source.length > VIEW_LIMITS.maxSourceBytes) return { ok: false, error: { message: `The view is bigger than ${VIEW_LIMITS.maxSourceBytes / 1024} KB.` } };
   const key = fileName + "\0" + source;
   const hit = cache.get(key);
   if (hit) return { ok: true, view: hit };
-  let code: string;
-  try {
-    code = transform(source, transformOptions(fileName)).code;
-  } catch (caught) {
-    const error = caught as { message?: string; loc?: { line: number; column: number } };
-    const message = (error.message ?? String(caught)).replace(/\s*\(\d+:\d+\)$/u, "");
-    // Sucrase's `loc.column` already counts from 1 (its offset from the newline before the line).
-    return { ok: false, error: { message, ...(error.loc ? { line: error.loc.line, column: error.loc.column } : {}) } };
-  }
-  const stamped = stampHooks(code);
-  const program = `${head}${stamped.code}\n});\n`;
-  const view: CompiledView = { program, sourceLine: SOURCE_LINE, hash: hashOf(program), source, fileName, lines: stamped.code.split("\n").length, inserts: stamped.inserts };
+  const first = transform(source, fileName, "");
+  if (!first.ok) return first;
+  // Names from "@stella/view" the view uses without importing them are imported for it, at the start of
+  // its first line so every other line keeps its number.
+  const missing = unimportedNames(first.code, source);
+  const prelude = missing.names.length || missing.react ? `${missing.names.length ? `import { ${missing.names.join(", ")} } from "@stella/view"; ` : ""}${missing.react ? `import * as React from "@stella/view"; ` : ""}` : "";
+  const out = prelude ? transform(source, fileName, prelude) : first;
+  if (!out.ok) return out;
+  const stamped = stampHooks(out.code);
+  const head = USES_INTL_RE.test(source) ? intlHead : plainHead;
+  // The tail tells the runtime which lucide-react icons the view imports and the catalog name of each (the VM has no Proxy to answer any name).
+  const meta = { lucide: Object.fromEntries(lucideIconImports(source).map((icon) => [icon.name, viewIconName(icon.name) ?? icon.name])) };
+  const program = `${head}${stamped.code}\n}, ${JSON.stringify(meta)});\n`;
+  const view: CompiledView = {
+    program,
+    sourceLine: lineCount(head) + 1,
+    hash: hashOf(program),
+    source,
+    fileName,
+    lines: stamped.code.split("\n").length,
+    inserts: stamped.inserts,
+    headLength: head.length,
+    prelude,
+    autoImported: [...missing.names, ...(missing.react ? ["React"] : [])],
+  };
   cache.set(key, view);
   if (cache.size > 64) cache.delete(cache.keys().next().value!);
   return { ok: true, view };
+}
+
+/** Kit names that are also the language's own globals. */
+const LANGUAGE_NAMES = new Set(["Map"]);
+const AUTO_IMPORTABLE = [...VIEW_MODULE_EXPORTS, ...VIEW_REACT_EXTRAS].filter((name) => name !== "stella" && name !== "h");
+const LITERALS_RE = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/gu;
+const escapeRe = (name: string) => name.replace(/[$]/gu, "\\$");
+
+/**
+ * "@stella/view" exports the view calls or renders without importing them (and whether it reaches
+ * for `React.` without importing React). Sucrase turns imported names into `_view.Name`, so in its
+ * output a bare call `Name(` or element `__h(Name` is a name the view never imported. A name the view
+ * declares or imports itself anywhere is left alone, so the compiler never takes over a view's own
+ * `Row`; one only a function's parameter names is safe, as Sucrase leaves shadowed names as they are.
+ */
+function unimportedNames(code: string, source: string): { names: string[]; react: boolean } {
+  const plain = code.replace(LITERALS_RE, '""');
+  const imported = new Set<string>();
+  for (const imp of viewImports(source)) {
+    for (const spec of imp.named) imported.add(spec.local);
+    if (imp.whole) imported.add(imp.whole);
+  }
+  const declared = (n: string) =>
+    imported.has(n) ||
+    new RegExp(`(?:function\\*?|class|const|let|var|enum)\\s+${escapeRe(n)}(?![\\w$])`, "u").test(source) ||
+    new RegExp(`(?:const|let|var)\\s*[{[][^;=]*(?:^|[^\\w$.:])${escapeRe(n)}(?![\\w$])(?!\\s*:)[^;=]*[}\\]]\\s*=`, "u").test(source);
+  const names: string[] = [];
+  for (const name of AUTO_IMPORTABLE) {
+    const n = escapeRe(name);
+    // `Map(` alone is the language's Map (`new Map()`): only `<Map>` is the kit's.
+    const used = LANGUAGE_NAMES.has(name) ? new RegExp(`__h\\(\\s*${n}\\s*[,)]`, "u") : new RegExp(`(?:^|[^\\w$.])${n}\\s*\\(|__h\\(\\s*${n}\\s*[,)]`, "u");
+    if (!used.test(plain)) continue;
+    if (!declared(name)) names.push(name);
+  }
+  const react = new RegExp(`(?:^|[^\\w$.])React\\s*\\.`, "u").test(plain) && !declared("React");
+  return { names, react };
 }
 
 /** Offsets in `code` that sit inside a string, template or comment. */
@@ -118,7 +194,7 @@ function argsAt(code: string, open: number): string | null {
   return null;
 }
 
-const STATE_HOOK_RE = /\b(_[\w$]*)\.(useState|useReducer)(\.call\(void 0,\s*|\()/gu;
+const STATE_HOOK_RE = /\b(_[\w$]*(?:\.default)?)\.(useState|useReducer)(\.call\(void 0,\s*|\()/gu;
 const BINDING_RE = /(?:const|let|var)\s+(?:\[\s*)?([A-Za-z_$][\w$]*)[^=;\n]*=\s*$/u;
 
 /**
@@ -194,7 +270,7 @@ function mapOf(view: CompiledView) {
   let map = maps.get(view);
   if (map === undefined) {
     try {
-      const result = transform(view.source, { ...transformOptions(view.fileName), sourceMapOptions: { compiledFilename: "view.js" } });
+      const result = loadSucraseTransform()(view.prelude + view.source, { ...transformOptions(view.fileName), sourceMapOptions: { compiledFilename: "view.js" } });
       map = { code: result.code, lines: decodeLines(result.sourceMap?.mappings ?? "") };
     } catch {
       map = null;
@@ -235,7 +311,8 @@ export function locateInSource(view: CompiledView, programLine: number, programC
     best = segment;
   }
   const sourceLine = view.source.split("\n")[line] ?? "";
-  const mapped = best ? best[1] + (column - best[0]) : column;
+  // Sucrase mapped into the source with the compiler's imports on its first line.
+  const mapped = (best ? best[1] + (column - best[0]) : column) - (line === 0 ? view.prelude.length : 0);
   return { line: line + 1, column: Math.max(1, Math.min(mapped + 1, sourceLine.length + 1)) };
 }
 
@@ -244,7 +321,7 @@ const lineStarts = new WeakMap<CompiledView, number[]>();
 function moduleLineStarts(view: CompiledView): number[] {
   let starts = lineStarts.get(view);
   if (!starts) {
-    const module = view.program.slice(head.length);
+    const module = view.program.slice(view.headLength);
     starts = [0];
     for (let i = 0; i < module.length && starts.length <= view.lines; i++) if (module.charCodeAt(i) === 10) starts.push(i + 1);
     lineStarts.set(view, starts);
@@ -286,36 +363,41 @@ export function describeError(message: string, stack: string | undefined, view: 
   return { message: position ? withPosition(text, position.line, position.column) : text, position };
 }
 
-const KNOWN = new Set<string>(VIEW_MODULE_EXPORTS);
-const IMPORT_RE = /import\s+(type\s+)?([\s\S]*?)\s+from\s+["']([^"']+)["']/gu;
+const KNOWN = new Set<string>([...VIEW_MODULE_EXPORTS, ...VIEW_REACT_EXTRAS]);
+/** Type-only names, fine to import: TypeScript erases them. */
+const TYPE_NAMES_RE =
+  /^(Key|Child|Element|Component|HostComponent|Color|Size|Padding|IconName|BoxProps|DragEvent|TextStyle|Option|TableColumn|ChartType|DateString|DateRange|LatLng|MapMarker|MapRegion|MapProps|Paint|TextPaint|Graphics|PointerEvent|Context|FetchInit|FetchResponse|PickedFile|ReactNode|ReactElement|FC|FunctionComponent|ComponentType|ComponentProps|PropsWithChildren|CSSProperties|Dispatch|SetStateAction|MutableRefObject|RefObject|Ref|ChangeEvent|MouseEvent|FormEvent|KeyboardEvent|SyntheticEvent|HTMLAttributes|ButtonHTMLAttributes|InputHTMLAttributes|JSX)$/u;
 
 /**
- * Problems a device would only find when it runs the view: imports from anywhere but
- * "@stella/view", names it doesn't export, and a missing `export default`. Cheap enough for an
- * agent tool to run on every write, where TypeScript isn't available.
+ * Problems a device would only find when it runs the view: imports from modules a view can't have,
+ * names "@stella/view" doesn't export, lucide-react icons the catalog lacks, and no root component.
+ * Cheap enough for an agent tool to run on every write, where TypeScript isn't available.
  */
 export function lintView(source: string): ViewCompileError[] {
   const problems: ViewCompileError[] = [];
-  const lineAt = (index: number) => source.slice(0, index).split("\n").length;
-  for (const match of source.matchAll(IMPORT_RE)) {
-    const [, typeOnly, clause = "", from] = match;
-    const line = lineAt(match.index ?? 0);
-    if (from !== "@stella/view" && from !== "react") {
-      problems.push({ message: `A view can import only "@stella/view" (it imports "${from}").`, line });
+  for (const imp of viewImports(source)) {
+    if (!isViewModule(imp.from)) {
+      problems.push({ message: `A view can import only "@stella/view" (it imports "${imp.from}").`, line: imp.line });
       continue;
     }
-    if (typeOnly) continue;
-    const named = /\{([\s\S]*)\}/u.exec(clause)?.[1] ?? "";
-    for (const part of named.split(",")) {
-      const spec = part.trim();
-      if (!spec || spec.startsWith("type ")) continue;
-      const name = spec.split(/\s+as\s+/u)[0]!.trim();
-      if (KNOWN.has(name)) continue;
-      // Type-only names are fine to import; TypeScript erases them.
-      if (/^(Key|Child|Element|Component|HostComponent|Color|Size|Padding|IconName|BoxProps|DragEvent|TextStyle|Option|TableColumn|ChartType|Paint|TextPaint|Graphics|PointerEvent|Context|FetchInit|FetchResponse|PickedFile)$/u.test(name)) continue;
-      problems.push({ message: `"@stella/view" has no export named "${name}".`, line });
+    if (imp.typeOnly) continue;
+    for (const spec of imp.named) {
+      if (spec.typeOnly) continue;
+      if (CLASS_NAME_MODULES.has(imp.from)) {
+        if (!CLASS_NAME_EXPORTS.has(spec.name)) problems.push({ message: `"${imp.from}" gives views only cn, clsx, twMerge and twJoin (it imports "${spec.name}").`, line: imp.line });
+        continue;
+      }
+      if (LUCIDE_MODULES.has(imp.from) || KNOWN.has(spec.name) || TYPE_NAMES_RE.test(spec.name)) continue;
+      problems.push({ message: `"${imp.from}" has no export named "${spec.name}".`, line: imp.line });
     }
   }
-  if (!/export\s+default\b/u.test(source)) problems.push({ message: "A view must `export default` its root component." });
+  for (const icon of lucideIconImports(source)) {
+    if (viewIconName(icon.name)) continue;
+    const near = nearIconNames(icon.name);
+    problems.push({ message: `lucide-react has no icon "${icon.name}"${near.length ? `; close names: ${near.join(", ")}` : ""}.`, line: icon.line });
+  }
+  if (!/export\s+default\b/u.test(source) && !/export\s+(?:async\s+)?(?:function|const|let|class)\s+[A-Z]/u.test(source)) {
+    problems.push({ message: "A view must `export default` its root component." });
+  }
   return problems;
 }

@@ -1,6 +1,7 @@
 import { steadyNow } from "@stella/contracts/server-clock";
 import { ChatRowAnchors } from "@stella/contracts/chat-placement";
-import type { ReplyRef } from "@stella/contracts/reply-refs";
+import { toReplyPreview, type ReplyRef } from "@stella/contracts/reply-refs";
+import { subscribeReplyFocusRequests } from "../lib/reply-focus-request";
 import { isAgentScheduleNotice } from "@stella/contracts/schedule-notice-group";
 import { agentIdsOf, type AgentLabelRow } from "@stella/contracts/agent-labels";
 import { presentAssistantText } from "@stella/contracts/assistant-internal-text";
@@ -13,6 +14,7 @@ import { publishConversationViews } from "../views/view-host";
 import { type ReplyAgentStatus } from "./ReplyPreview";
 import {
   createMobileReplyContexts,
+  mobileReplyLineage,
   type MobileReplyContexts,
 } from "../lib/mobile-reply-context";
 import { useAgentReplyTitles } from "../lib/use-agent-reply-titles";
@@ -94,16 +96,7 @@ import {
   INLINE_ASK_RECORD_PREFIX,
   type ChatRowEnv,
 } from "./chat/ChatListRow";
-import {
-  ASSISTANT_ROW_PAD_VERTICAL,
-  ChatMessageRow,
-  messageCompletionQuotes,
-  MessageEntry,
-  createCompletionQuoteCarry,
-  makeMessageRowStyles,
-  type MessageMenuRequest,
-  type MessageRowActions,
-} from "./chat/MessageRow";
+import { ASSISTANT_ROW_PAD_VERTICAL, ChatMessageRow, messageCompletionQuotes, createCompletionQuoteCarry, makeMessageRowStyles, type MessageMenuRequest, type MessageRowActions } from "./chat/MessageRow";
 import {
   CHAT_HORIZONTAL_INSET,
   Composer,
@@ -114,13 +107,6 @@ import {
 } from "./chat/Composer";
 import type { AskRoom } from "./chat/ask-slot";
 import { CatchUpPill, ScrollToBottomFab } from "./chat/FloatingControls";
-import {
-  SummaryPill,
-  SummaryPopover,
-  useConversationSummaries,
-} from "./chat/ConversationSummary";
-import type { CatchUpLink } from "@stella/contracts/backend/catch-ups";
-import { CATCH_UP_ENABLED, CATCH_UP_MIN_NEW_MESSAGES } from "@stella/contracts/catch-up";
 import { selectableMarkdownText } from "../lib/selectable-message-text";
 import {
   type AnchorRect,
@@ -788,6 +774,29 @@ export function ChatPane({
   useEffect(() => {
     setReplyFocus(null);
   }, [conversationId]);
+  // The activity menu opens a topic here, over the chat: its task once that has something to show
+  // (a running task with no messages yet would open empty), else its message, else the task.
+  const visibleMessagesRef = useRef(visibleMessages);
+  visibleMessagesRef.current = visibleMessages;
+  useEffect(
+    () =>
+      subscribeReplyFocusRequests((request) => {
+        if (!conversationId || request.conversationId !== conversationId) return;
+        const loaded = visibleMessagesRef.current;
+        const agent = request.threadId ? { kind: "agent" as const, threadId: request.threadId, title: request.title } : undefined;
+        if (agent && mobileReplyLineage(loaded, agent).length > 0) {
+          setReplyFocus(agent);
+          return;
+        }
+        const message = request.seq === undefined ? undefined : loaded.find((entry) => entry.sequence === request.seq);
+        if (message && message.sequence !== undefined) {
+          setReplyFocus({ kind: "message", sequence: message.sequence, id: message.id, role: message.role, preview: toReplyPreview(message.text) });
+          return;
+        }
+        if (agent) setReplyFocus(agent);
+      }),
+    [conversationId],
+  );
   const contextStatusFor = useCallback(
     (
       contexts: MobileReplyContexts,
@@ -1737,56 +1746,6 @@ export function ChatPane({
     searchQuery,
   );
 
-  const summaries = useConversationSummaries(
-    conversationId,
-    visibleMessages,
-    CATCH_UP_ENABLED && Boolean(conversationId),
-  );
-  const [summaryOpen, setSummaryOpen] = useState<{ requestNew: boolean } | null>(null);
-  const [summaryJump, setSummaryJump] = useState<{ link: CatchUpLink; pages: number } | null>(null);
-  const summaryJumpAfterCloseRef = useRef<CatchUpLink | null>(null);
-  useEffect(() => {
-    if (!summaryJump) return;
-    const { link } = summaryJump;
-    const index = listMessages.findIndex(
-      (message) =>
-        message.sequence === link.seq ||
-        link.messageIds.includes(message.id) ||
-        (message.canonicalId !== undefined && link.messageIds.includes(message.canonicalId)),
-    );
-    if (index >= 0) {
-      setSummaryJump(null);
-      scroll.releaseFollow();
-      scroll.listRef.current?.scrollToIndex({ index, animated: true, viewOffset: topInset + 24 });
-      return;
-    }
-    if (historyPageLoading) return;
-    if (!hasOlderHistory || !onLoadOlderHistory || summaryJump.pages >= 8) {
-      setSummaryJump(null);
-      Alert.alert(t("app.chat.catchUp.notLoaded"));
-      return;
-    }
-    setSummaryJump({ link, pages: summaryJump.pages + 1 });
-    void onLoadOlderHistory();
-  }, [
-    hasOlderHistory,
-    historyPageLoading,
-    listMessages,
-    onLoadOlderHistory,
-    scroll,
-    summaryJump,
-    t,
-    topInset,
-  ]);
-  const openSummary = useCallback(() => {
-    inputRef.current?.blur();
-    setSummaryOpen({
-      requestNew:
-        summaries.offer.count >= CATCH_UP_MIN_NEW_MESSAGES && !summaries.pending,
-    });
-  }, [summaries.offer.count, summaries.pending]);
-  const showSummaryPill = summaries.visible && !searchOpen;
-
   const jumpToMessage = useCallback(
     (index: number) => {
       search.close();
@@ -2057,13 +2016,6 @@ export function ChatPane({
               </Text>
             </View>
           ) : null}
-          {showSummaryPill ? (
-            <SummaryPill
-              count={summaries.offer.count}
-              onPress={openSummary}
-              colors={colors}
-            />
-          ) : null}
           <Composer
             colors={colors}
             inputRef={inputRef}
@@ -2128,23 +2080,6 @@ export function ChatPane({
               : undefined
           }
         />
-        {summaryOpen && conversationId ? (
-          <SummaryPopover
-            conversationId={conversationId}
-            catchUps={summaries.catchUps}
-            requestNew={summaryOpen.requestNew}
-            onJump={(link) => {
-              summaryJumpAfterCloseRef.current = link;
-            }}
-            onClose={() => {
-              setSummaryOpen(null);
-              const link = summaryJumpAfterCloseRef.current;
-              summaryJumpAfterCloseRef.current = null;
-              if (link) setTimeout(() => setSummaryJump({ link, pages: 0 }), 60);
-            }}
-            colors={colors}
-          />
-        ) : null}
         {messageMenu && messageMenuActions.length > 0 ? (
           <MessageContextMenu
             key={messageMenu.message.id}

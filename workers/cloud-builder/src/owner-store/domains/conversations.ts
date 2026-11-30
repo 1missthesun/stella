@@ -27,8 +27,8 @@ import {
   VIEW_CARD_TYPE,
   viewCardGroup,
 } from "@stella/contracts/view-card";
-import { empty, json, number, object, optional, string } from "../args.js";
-import { recordViewVersion } from "./view-index.js";
+import { empty, json, literal, number, object, optional, string } from "../args.js";
+import { assertOwnViewPath, boundedViewTime, recordViewVersion } from "./view-index.js";
 import { RpcError } from "../errors.js";
 import {
   CONVERSATION_PURGE_JOB,
@@ -97,6 +97,12 @@ export const CONVERSATIONS_MAIN_MIGRATION = {
        pinned_at INTEGER NOT NULL
      )`,
   ],
+};
+
+// Catch-up summaries, retired: their domain created catch_ups as catchUps.1-init.
+export const CONVERSATIONS_DROP_CATCH_UPS_MIGRATION = {
+  id: "conversations.4-drop-catch-ups",
+  statements: [`DROP TABLE IF EXISTS catch_ups`],
 };
 
 export const CONVERSATION_ID_PATTERN =
@@ -479,6 +485,7 @@ const publishViewArgs = object({
   data: optional(json({ maxBytes: VIEW_CARD_MAX_DATA_BYTES })),
   createdAt: number({ min: 0 }),
   restoredFrom: optional(number({ min: 0 })),
+  kind: optional(literal("view", "app")),
 });
 
 /** Puts a task's view (or the user's restore of one) into the user's chat as a view card, so every device shows it. */
@@ -486,7 +493,16 @@ const publishView = async (ctx: OwnerContext, args: PublishViewArgs): Promise<{ 
   if (!isLiveConversation(ctx.db, args.conversationId)) {
     throw new RpcError("NOT_FOUND", "That conversation doesn't exist.");
   }
-  const card = parseViewCard({ type: VIEW_CARD_TYPE, ...args });
+  assertOwnViewPath(ctx.db, args.conversationId, args.slug, args.filePath);
+  // The card's times order the view's versions on every device: bounded by the server's clock.
+  const createdAt = boundedViewTime(args.createdAt, ctx.now);
+  const { kind, ...cardArgs } = args;
+  const card = parseViewCard({
+    type: VIEW_CARD_TYPE,
+    ...cardArgs,
+    createdAt,
+    ...(args.restoredFrom !== undefined ? { restoredFrom: Math.min(args.restoredFrom, createdAt) } : {}),
+  });
   if (!card) throw new RpcError("BAD_REQUEST", "That isn't a view.");
   const snapshot = await ctx.host.snapshot();
   if (!snapshot.writable) return { posted: false };
@@ -500,6 +516,7 @@ const publishView = async (ctx: OwnerContext, args: PublishViewArgs): Promise<{ 
       source: card.source,
       ...(card.data !== undefined ? { data: card.data } : {}),
       createdAt: card.createdAt,
+      ...(kind !== undefined ? { kind } : {}),
     });
   } catch (error) {
     console.error(JSON.stringify({
@@ -522,6 +539,7 @@ export const conversationsDomain = {
     CONVERSATIONS_MIGRATION,
     CONVERSATIONS_DROP_EDITS_MIGRATION,
     CONVERSATIONS_MAIN_MIGRATION,
+    CONVERSATIONS_DROP_CATCH_UPS_MIGRATION,
   ],
   purge: purgeConversationData,
   internal: {

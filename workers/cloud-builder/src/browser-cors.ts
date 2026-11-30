@@ -26,6 +26,7 @@ const isBrowserRoute = (path: string): boolean =>
   path.startsWith("/api/media/v1/") ||
   path.startsWith("/api/voice/") ||
   path.startsWith("/api/dictation/") ||
+  path.startsWith("/api/views/") ||
   isUserAsksRoute(path) ||
   path.startsWith(SLACK_WORKSPACES_PATH) ||
   path === SLACK_INSTALL_START_PATH ||
@@ -57,6 +58,7 @@ export async function withBrowserCors(
     path.startsWith("/api/media/v1/") ||
     path.startsWith("/api/voice/") ||
   path.startsWith("/api/dictation/") ||
+  path.startsWith("/api/views/") ||
   isUserAsksRoute(path) ||
   path.startsWith(SLACK_WORKSPACES_PATH) ||
   path === SLACK_INSTALL_START_PATH ||

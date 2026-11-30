@@ -153,12 +153,27 @@ export const NOTIFICATION_NAMES = {
   THREAD_TRANSCRIPT_UPDATED: "localChat.threadTranscriptUpdated",
   SCHEDULE_UPDATED: "schedule.updated",
   MODEL_CATALOG_UPDATED: "modelCatalog.updated",
+  ONE_SHOT_DELTA: "oneShot.delta",
 } as const;
+
+/** The values of Node's `process.platform`, spelled out so browser builds need no Node types. */
+export type RuntimePlatform =
+  | "aix"
+  | "android"
+  | "darwin"
+  | "freebsd"
+  | "haiku"
+  | "linux"
+  | "openbsd"
+  | "sunos"
+  | "win32"
+  | "cygwin"
+  | "netbsd";
 
 export type RuntimeInitializeParams = {
   clientName: string;
   clientVersion: string;
-  platform: NodeJS.Platform;
+  platform: RuntimePlatform;
   protocolVersion: string;
   isDev: boolean;
   stellaAppDir: string;
@@ -207,6 +222,7 @@ export type HostLlmCredentialsResult =
       configDir: string | null;
       email?: string;
       signedIn: boolean;
+      unreachable?: "keychain";
     }
   | { ok: false; reason: string };
 
@@ -324,7 +340,14 @@ export type RuntimeOneShotCompletionRequest = {
   sessionKey?: string;
   closeSession?: boolean;
   sessionIdleTtlMs?: number;
+  /** Images the model looks at with `userText` (base64, PNG/JPEG/GIF/WebP). */
+  images?: Array<{ data: string; mimeType: string }>;
+  /** Streams the reply as it is written: each delta goes out as `NOTIFICATION_NAMES.ONE_SHOT_DELTA` with this id. */
+  streamId?: string;
 };
+
+/** A piece of a streaming one-shot completion's reply (`RuntimeOneShotCompletionRequest.streamId`). */
+export type RuntimeOneShotDelta = { streamId: string; delta: string };
 
 export type RuntimeOneShotCompletionResult = {
   text: string;
@@ -374,6 +397,7 @@ export type RuntimeLocalAgentRequest = {
   lineage?: AgentLineage;
   requestedModel?: string;
   attachments?: RuntimeAttachmentRef[];
+  inputId?: string;
 };
 
 export type RuntimeLocalAgentSteerRequest = {

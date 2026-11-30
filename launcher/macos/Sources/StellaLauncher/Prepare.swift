@@ -3,64 +3,92 @@ import Foundation
 
 enum Prepare {
     /// With rune (the Rune engine starts instead) Electron's signed app is
-    /// neither fetched nor needed, and the result's app is unused.
+    /// neither fetched nor needed, and the result's app is unused. `hydration`
+    /// is hydration's run (its own thread, Stella already open from its app
+    /// bundle): nothing to show, and nothing to return but the app folder.
     static func run(
         paths: LauncherPaths,
         runtimes: Runtimes,
         env: [String: String],
         rune: Bool,
-        state: inout LauncherState,
+        state: StateStore,
+        hydration: URL? = nil,
         progress: (String) -> Void
     ) throws -> ElectronIdentity.Resolved {
         let app = paths.app
-        let lockHash = try sha256File(app.appendingPathComponent("bun.lock"))
-        let electronPackage = app.appendingPathComponent("node_modules/electron/package.json")
-        if state.bunLockHash != lockHash || !FileManager.default.fileExists(atPath: electronPackage.path) {
-            progress("Installing Stella's dependencies…")
-            // install-deps.mjs (newer app sources) starts bun's cache from a
-            // per-platform seed and runs prepare-install alongside; older
-            // sources get a plain bun install.
-            let installDeps = app.appendingPathComponent("packages/desktop/scripts/install-deps.mjs")
-            let seeded = FileManager.default.fileExists(atPath: installDeps.path)
-            log("prepare: \(seeded ? "install-deps.mjs" : "bun install --frozen-lockfile") (lock \(lockHash.prefix(12)))")
-            let started = Date()
-            var installEnv = env
-            installEnv["STELLA_SKIP_BROWSER_HYDRATE"] = "1"
-            installEnv["STELLA_SKIP_OFFICE_HYDRATE"] = "1"
-            // baseEnvironment() strips the engine choice; install-deps.mjs
-            // skips Electron and its bundle for Rune.
-            if rune { installEnv["STELLA_LAUNCHER_ENGINE"] = "rune" }
-            let result = try Shell.run(runtimes.bunBin.path,
-                                       seeded ? [installDeps.path] : ["install", "--frozen-lockfile"],
-                                       cwd: app, env: installEnv, outputFile: paths.installLog,
-                                       timeout: 30 * 60)
-            guard result.code == 0 else {
-                throw LauncherError("bun install failed (exit \(result.code)):\n\(lastLines(result.stderr, 20))")
-            }
-            log("prepare: bun install finished in \(Int(Date().timeIntervalSince(started)))s")
-            state.bunLockHash = lockHash
-            state.save(paths)
-        }
+        try packages(paths: paths, bunBin: runtimes.bunBin, env: env, rune: rune, state: state,
+                     hydration: hydration, progress: progress)
 
         let head = try runtimes.git.run(["rev-parse", "HEAD"], cwd: app)
         let script = app.appendingPathComponent("packages/desktop/scripts/prepare-install.mjs")
-        if state.preparedHead != head, FileManager.default.fileExists(atPath: script.path) {
+        if state.current.preparedHead != head, FileManager.default.fileExists(atPath: script.path) {
             progress("Preparing Stella…")
             log("prepare: prepare-install.mjs for \(head.prefix(12))")
             let timeout = Options.seconds("STELLA_LAUNCHER_PREPARE_TIMEOUT_SECONDS", 10 * 60)
             let result = try? Shell.run(runtimes.bunBin.path, [script.path],
                                         cwd: app, env: env, outputFile: paths.installLog, timeout: timeout)
             if let result, result.code == 0 {
-                state.preparedHead = head
-                state.save(paths)
+                state.update(paths) { $0.preparedHead = head }
             } else {
                 let detail = result.map { "exit \($0.code)" } ?? "timed out after \(Int(timeout))s"
                 log("prepare: prepare-install.mjs incomplete (\(detail)):\n\(lastLines(result?.stderr ?? "", 10))")
             }
         }
 
-        if rune { return ElectronIdentity.Resolved(app: paths.app, pendingVersion: nil) }
+        if rune || hydration != nil { return ElectronIdentity.Resolved(app: paths.app, pendingVersion: nil) }
         return try ElectronIdentity.ensure(paths: paths, env: env, progress: progress)
+    }
+
+    /// The packages for bun.lock (install-deps.mjs), unless the state says they are in. It needs
+    /// no git, so hydration runs it beside its checkout.
+    static func packages(
+        paths: LauncherPaths,
+        bunBin: URL,
+        env: [String: String],
+        rune: Bool,
+        state: StateStore,
+        hydration: URL? = nil,
+        progress: (String) -> Void
+    ) throws {
+        let app = paths.app
+        let lockHash = try sha256File(app.appendingPathComponent("bun.lock"))
+        let electronPackage = app.appendingPathComponent("node_modules/electron/package.json")
+        // Rune installs leave Electron out (install-deps.mjs), so only Electron's
+        // own runs reinstall for a missing Electron package: switching back to it.
+        guard state.current.bunLockHash != lockHash || (!rune && !FileManager.default.fileExists(atPath: electronPackage.path))
+        else { return }
+        progress("Installing Stella's dependencies…")
+        // install-deps.mjs (newer app sources) starts bun's cache from a
+        // per-platform seed and runs prepare-install alongside; older
+        // sources get a plain bun install.
+        let installDeps = app.appendingPathComponent("packages/desktop/scripts/install-deps.mjs")
+        let seeded = FileManager.default.fileExists(atPath: installDeps.path)
+        log("prepare: \(seeded ? "install-deps.mjs" : "bun install --frozen-lockfile") (lock \(lockHash.prefix(12)))")
+        let started = Date()
+        var installEnv = env
+        installEnv["STELLA_SKIP_BROWSER_HYDRATE"] = "1"
+        installEnv["STELLA_SKIP_OFFICE_HYDRATE"] = "1"
+        // baseEnvironment() strips the engine choice; install-deps.mjs
+        // skips Electron and its bundle for Rune.
+        if rune { installEnv["STELLA_LAUNCHER_ENGINE"] = "rune" }
+        // Stella is already up: what install-deps holds back for its start
+        // (Claude Code and Antigravity) can go now.
+        if let hydration { installEnv["STELLA_APP_HYDRATION"] = hydration.path }
+        // Hydration installs beside its git checkout: until .git is in place, the
+        // scripts' git (prepare-install's HEAD) must not find a repository above it.
+        if !FileManager.default.fileExists(atPath: app.appendingPathComponent(".git").path) {
+            installEnv["GIT_CEILING_DIRECTORIES"] = app.deletingLastPathComponent().path
+        }
+        state.forgetDeps(paths)
+        let result = try Shell.run(bunBin.path,
+                                   seeded ? [installDeps.path] : ["install", "--frozen-lockfile"],
+                                   cwd: app, env: installEnv, outputFile: paths.installLog,
+                                   timeout: 30 * 60)
+        guard result.code == 0 else {
+            throw LauncherError("bun install failed (exit \(result.code)):\n\(lastLines(result.stderr, 20))")
+        }
+        log("prepare: bun install finished in \(Int(Date().timeIntervalSince(started)))s")
+        state.update(paths) { $0.bunLockHash = lockHash }
     }
 
     static func lastLines(_ text: String, _ count: Int) -> String {
@@ -289,16 +317,41 @@ enum ElectronIdentity {
         return target
     }
 
+    /// The current build's checksum and its zip. A build lives under its own checksum, so the two
+    /// always match; versions published before that have only the first build's pair.
+    private static func signedBuild(version: String, name: String) throws -> (sha: String, zip: URL) {
+        let base = "\(signedBase)/\(version)"
+        let current = "Stella-darwin-\(arch).current.sha256"
+        guard let pointerURL = URL(string: "\(base)/\(current)"),
+              let legacySumURL = URL(string: "\(base)/\(name).sha256"),
+              let legacyZipURL = URL(string: "\(base)/\(name)")
+        else { throw LauncherError("Bad signed bundle URL.") }
+        let checksum = { (data: Data) -> String? in
+            let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return text.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil ? text : nil
+        }
+        var pointer = URLRequest(url: pointerURL)
+        pointer.cachePolicy = .reloadIgnoringLocalCacheData
+        let (pointerData, pointerResponse) = try Net.fetch(pointer)
+        if pointerResponse.statusCode == 200 {
+            guard let sha = checksum(pointerData), let zip = URL(string: "\(base)/\(sha)/\(name)")
+            else { throw LauncherError("\(current) isn't a checksum.") }
+            return (sha, zip)
+        }
+        guard pointerResponse.statusCode == 404 else {
+            throw LauncherError("HTTP \(pointerResponse.statusCode) for \(current)")
+        }
+        let (sumData, sumResponse) = try Net.fetch(URLRequest(url: legacySumURL))
+        guard sumResponse.statusCode == 200 else { throw LauncherError("HTTP \(sumResponse.statusCode) for \(name).sha256") }
+        guard let sha = checksum(sumData) else { throw LauncherError("\(name).sha256 isn't a checksum.") }
+        return (sha, legacyZipURL)
+    }
+
     private static func installSigned(
         version: String, dir: URL, target: URL, env: [String: String], progress: (String) -> Void
     ) throws {
         let name = "Stella-darwin-\(arch).zip"
-        guard let sumURL = URL(string: "\(signedBase)/\(version)/\(name).sha256"),
-              let zipURL = URL(string: "\(signedBase)/\(version)/\(name)")
-        else { throw LauncherError("Bad signed bundle URL.") }
-        let (sumData, sumResponse) = try Net.fetch(URLRequest(url: sumURL))
-        guard sumResponse.statusCode == 200 else { throw LauncherError("HTTP \(sumResponse.statusCode) for \(name).sha256") }
-        let sha = String(decoding: sumData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let (sha, zipURL) = try signedBuild(version: version, name: name)
         progress("Setting up Stella.app…")
         log("identity: downloading signed Stella.app for Electron \(version)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -73,7 +73,8 @@ export const DDL = [
   `CREATE INDEX IF NOT EXISTS running_lane ON running(lane)`,
   `CREATE TABLE IF NOT EXISTS agent_containers (
      sandbox_id  TEXT    PRIMARY KEY,
-     acquired_at INTEGER NOT NULL
+     acquired_at INTEGER NOT NULL,
+     holder      TEXT
    )`,
   `CREATE TABLE IF NOT EXISTS device_presence (
      device_id           TEXT    PRIMARY KEY,

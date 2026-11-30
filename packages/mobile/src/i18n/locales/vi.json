@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Chế độ xem",
+      "removeView": "Xóa khỏi Ứng dụng",
+      "tabApps": "Ứng dụng",
+      "addToApps": "Thêm vào Ứng dụng",
+      "moveFailed": "Không thể chuyển chế độ xem này.",
+      "viewsEmptyBody": "Báo cáo, bảng so sánh và các chế độ xem khác Stella tạo được lưu ở đây.",
+      "emptyBodyWithViews": "Nhờ Stella tạo ứng dụng cho bạn, hoặc thêm một chế độ xem của bạn vào Ứng dụng."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -16,20 +25,6 @@
         "reasoningEffortLabel": "Mức độ suy luận",
         "triggerLabel": "Mô hình: {model}",
         "updateFailedTitle": "Không cập nhật được cài đặt mô hình"
-      },
-      "catchUp": {
-        "pill": "Tóm tắt",
-        "pillLabel": "Tóm tắt {count} tin nhắn mới",
-        "title": "Tóm tắt",
-        "done": "Đã xong",
-        "ongoing": "Đang thực hiện",
-        "waiting": "Đang chờ bạn",
-        "loading": "Đang tóm tắt…",
-        "failed": "Không thể viết bản tóm tắt này.",
-        "retry": "Thử lại",
-        "empty": "Không có gì mới đáng chú ý.",
-        "close": "Đóng",
-        "notLoaded": "Tin nhắn đó không còn trong cuộc trò chuyện."
       }
     }
   },
@@ -179,8 +174,6 @@
     "continue": "Tiếp tục",
     "gotIt": "Đã hiểu",
     "loading": "Đang tải…",
-    "next": "Tiếp",
-    "previous": "Trước",
     "tryAgain": "Thử lại"
   },
   "errors": {
@@ -640,13 +633,18 @@
       }
     },
     "p2p": {
-      "entry": "Dùng Stella trên máy tính của bạn",
-      "intro": "Trên máy tính, mở Cài đặt › Tài khoản › Kết nối thiết bị trong Stella. Quét mã hiển thị hoặc nhập mã ở đây.",
-      "scan": "Quét mã",
-      "orType": "hoặc nhập mã",
-      "cameraDenied": "Stella không thể dùng camera. Hãy cho phép trong Cài đặt hoặc nhập mã.",
-      "noCamera": "Không có camera. Hãy nhập mã.",
-      "leave": "Rời đi"
+      "title": "Dùng Stella của máy tính bạn",
+      "intro": "Trên máy tính, mở Cài đặt › Tài khoản › Kết nối thiết bị rồi quét mã hiển thị. Kết nối trực tiếp với máy tính của bạn, không cần tài khoản.",
+      "cameraDenied": "Stella không dùng được camera. Cho phép trong Cài đặt hoặc dán mã thay thế.",
+      "invalidCode": "Đây không phải mã ghép nối của Stella.",
+      "confirmTitle": "Ghép nối với {name}?",
+      "confirmTitleUnknown": "Ghép nối với máy tính này?",
+      "confirmIntro": "Chỉ ghép nối với máy tính của chính bạn: điện thoại này sẽ dùng được Stella trên đó.",
+      "confirmId": "ID máy tính {id}",
+      "confirmPair": "Ghép nối",
+      "checking": "Đang kiểm tra máy tính…",
+      "computers": "Máy tính của bạn",
+      "cloudChats": "{name} lưu các cuộc trò chuyện trong tài khoản Stella của bạn. Đăng nhập tại đây bằng tài khoản đó để xem."
     },
     "search": {
       "cancelLabel": "Hủy tìm kiếm",
@@ -947,7 +945,9 @@
         "reasonCloudLogin": "Đăng nhập của đám mây",
         "reasonOtherLogin": "Đã thêm trong Stella",
         "reasonOwnLogin": "Đăng nhập Claude Code riêng của máy tính này",
-        "reasonSelected": "Đã chọn trong Stella"
+        "reasonSelected": "Đã chọn trong Stella",
+        "noteKeychain": "{place}: thông tin đăng nhập vẫn được lưu, nhưng Chuỗi khóa của máy Mac không tìm thấy.",
+        "rowKeychain": "Không có trong Chuỗi khóa"
       },
       "claudeLogin": {
         "whereCloud": "Đang đăng nhập Claude Code trên đám mây của bạn.",
@@ -1314,6 +1314,33 @@
       "a11y": {
         "back": "Quay lại Email"
       }
+    }
+  },
+  "devices": {
+    "more": "Thêm cho {name}",
+    "forget": "Quên",
+    "forgetTitle": "Quên {name}?",
+    "forgetBody": "Thiết bị này sẽ ngừng kết nối với máy đó. Các cuộc trò chuyện vẫn ở trên máy tính đó.",
+    "computerChat": "Stella trên {name}",
+    "enter": {
+      "label": "Mã",
+      "connect": "Kết nối",
+      "connecting": "Đang kết nối…"
+    },
+    "status": {
+      "online": "Trực tuyến",
+      "onlineRelay": "Trực tuyến qua máy chuyển tiếp",
+      "offline": "Đang ngủ hoặc ngoại tuyến",
+      "connecting": "Đang kết nối…",
+      "unpaired": "Không còn ghép đôi"
+    },
+    "chat": {
+      "offline": "{name} đang ngủ hoặc ngoại tuyến. Sẽ tự động kết nối lại.",
+      "held": "{name} đang ngủ hoặc ngoại tuyến. Tin nhắn của bạn sẽ được gửi khi nó trở lại.",
+      "connecting": "Đang kết nối tới {name}…",
+      "unpaired": "{name} đã hủy ghép đôi thiết bị này.",
+      "memoryTitle": "Bộ nhớ của {name}",
+      "memoryEmpty": "Chưa có gì được lưu."
     }
   }
 }

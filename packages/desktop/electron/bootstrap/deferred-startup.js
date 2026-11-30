@@ -3,7 +3,7 @@ import { getMainLogger } from "../observability/main-logger.js";
 import { startupAppPainted } from "../observability/app-paint.js";
 import { sweepOrphanedHelpers } from "../services/orphaned-helpers.js";
 import { resolveStellaBrowserBinaryPath } from "../utils/stella-browser-paths.js";
-import { getTotalSystemMemoryMb, isLowMemoryWindowsDevice, } from "../resource-profile.js";
+import { getTotalSystemMemoryMb, isLowMemoryWindowsDevice, } from "@stella/node-shared/shared/resource-profile.js";
 import { getCompanionEnabled } from "@stella/node-shared/preferences/local-preferences";
 import { noticeLinuxRealtimeLimitOnce } from "../linux-realtime-limit.js";
 const OVERLAY_STARTUP_WARM_DELAY_MS = 5_000;

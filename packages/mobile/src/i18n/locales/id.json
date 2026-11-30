@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Tampilan",
+      "removeView": "Hapus dari Aplikasi",
+      "tabApps": "Aplikasi",
+      "addToApps": "Tambahkan ke Aplikasi",
+      "moveFailed": "Tidak dapat memindahkan tampilan ini.",
+      "viewsEmptyBody": "Laporan, perbandingan, dan tampilan lain yang dibuat Stella disimpan di sini.",
+      "emptyBodyWithViews": "Minta Stella membuatkan aplikasi, atau tambahkan salah satu tampilan Anda ke Aplikasi."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -16,20 +25,6 @@
         "reasoningEffortLabel": "Upaya penalaran",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Tidak dapat memperbarui pengaturan model"
-      },
-      "catchUp": {
-        "pill": "Ringkasan",
-        "pillLabel": "Ringkas {count} pesan baru",
-        "title": "Ringkasan",
-        "done": "Selesai",
-        "ongoing": "Sedang berjalan",
-        "waiting": "Menunggu Anda",
-        "loading": "Meringkas…",
-        "failed": "Ringkasan ini gagal ditulis.",
-        "retry": "Coba lagi",
-        "empty": "Tidak ada hal baru yang penting.",
-        "close": "Tutup",
-        "notLoaded": "Pesan itu sudah tidak ada di chat."
       }
     }
   },
@@ -179,8 +174,6 @@
     "continue": "Lanjutkan",
     "gotIt": "Mengerti",
     "loading": "Memuat…",
-    "next": "Berikutnya",
-    "previous": "Sebelumnya",
     "tryAgain": "Coba lagi"
   },
   "errors": {
@@ -640,13 +633,18 @@
       }
     },
     "p2p": {
-      "entry": "Gunakan Stella di komputer Anda",
-      "intro": "Di komputer Anda, buka Pengaturan › Akun › Hubungkan perangkat di Stella. Pindai kode yang muncul, atau ketik di sini.",
-      "scan": "Pindai kode",
-      "orType": "atau ketik kodenya",
-      "cameraDenied": "Stella tidak dapat menggunakan kamera. Izinkan di Pengaturan, atau ketik kodenya.",
-      "noCamera": "Tidak ada kamera di sini. Ketik kodenya saja.",
-      "leave": "Keluar"
+      "title": "Gunakan Stella di komputermu",
+      "intro": "Di komputermu, buka Pengaturan › Akun › Hubungkan perangkat dan pindai kode yang ditampilkan. Koneksi langsung ke komputermu, tanpa akun.",
+      "cameraDenied": "Stella tidak dapat menggunakan kamera. Izinkan di Pengaturan, atau tempel kode sebagai gantinya.",
+      "invalidCode": "Itu bukan kode penyandingan dari Stella.",
+      "confirmTitle": "Pasangkan dengan {name}?",
+      "confirmTitleUnknown": "Pasangkan dengan komputer ini?",
+      "confirmIntro": "Pasangkan hanya dengan komputermu sendiri: ponsel ini akan bisa memakai Stella-nya.",
+      "confirmId": "ID komputer {id}",
+      "confirmPair": "Pasangkan",
+      "checking": "Memeriksa komputer…",
+      "computers": "Komputermu",
+      "cloudChats": "{name} menyimpan chat di akun Stella milikmu. Masuk di sini dengan akun tersebut untuk melihatnya."
     },
     "search": {
       "cancelLabel": "Batalkan pencarian",
@@ -947,7 +945,9 @@
         "reasonCloudLogin": "Login cloud",
         "reasonOtherLogin": "Ditambahkan di Stella",
         "reasonOwnLogin": "Login Claude Code milik komputer ini",
-        "reasonSelected": "Dipilih di Stella"
+        "reasonSelected": "Dipilih di Stella",
+        "noteKeychain": "{place}: proses masuk masih tersimpan, tetapi Rantai Kunci Mac tidak menemukannya.",
+        "rowKeychain": "Tidak ditemukan di Rantai Kunci"
       },
       "claudeLogin": {
         "whereCloud": "Masuk ke Claude Code di cloud Anda.",
@@ -1314,6 +1314,33 @@
       "a11y": {
         "back": "Kembali ke Email"
       }
+    }
+  },
+  "devices": {
+    "more": "Lainnya untuk {name}",
+    "forget": "Lupakan",
+    "forgetTitle": "Lupakan {name}?",
+    "forgetBody": "Perangkat ini berhenti terhubung ke sana. Chat tetap ada di komputer itu.",
+    "computerChat": "Stella di {name}",
+    "enter": {
+      "label": "Kode",
+      "connect": "Hubungkan",
+      "connecting": "Menghubungkan…"
+    },
+    "status": {
+      "online": "Online",
+      "onlineRelay": "Online lewat relay",
+      "offline": "Tidur atau offline",
+      "connecting": "Menghubungkan…",
+      "unpaired": "Tidak lagi dipasangkan"
+    },
+    "chat": {
+      "offline": "{name} sedang tidur atau offline. Akan terhubung lagi otomatis.",
+      "held": "{name} sedang tidur atau offline. Pesan Anda terkirim saat ia kembali.",
+      "connecting": "Menghubungkan ke {name}…",
+      "unpaired": "{name} memutuskan pasangan perangkat ini.",
+      "memoryTitle": "Memori {name}",
+      "memoryEmpty": "Belum ada yang disimpan."
     }
   }
 }

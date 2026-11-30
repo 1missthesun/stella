@@ -14,8 +14,11 @@ type Runner = { stop(options: { shutdownRuntime?: boolean; quit?: boolean; exitT
 export function installQuitHandling() {
   const state = mainContext()?.state as { processRuntime?: { registerCleanup(phase: string, key: string, run: () => Promise<void>): void }; stellaHostRunner?: Runner | null } | undefined;
   state?.processRuntime?.registerCleanup("before-quit", "rune-runtime-quit", async () => {
-    const { isRelaunching } = require("../../../desktop/electron/launcher-client.ts") as { isRelaunching(): boolean };
-    if (isRelaunching()) return;
+    const { isRelaunching, relaunchKeepsRuntime } = require("../../../desktop/electron/launcher-client.ts") as {
+      isRelaunching(): boolean;
+      relaunchKeepsRuntime(): boolean;
+    };
+    if (isRelaunching() && relaunchKeepsRuntime()) return;
     await state.stellaHostRunner?.stop({ shutdownRuntime: true, quit: true, exitTimeoutMs: RUNTIME_EXIT_TIMEOUT_MS });
   });
 
@@ -27,6 +30,13 @@ export function installQuitHandling() {
       if (signalled) return;
       signalled = true;
       setTimeout(() => process.exit(0), SIGNAL_QUIT_DEADLINE_MS).unref();
+      // A signal means the engine (or the launcher through it) is already ending: once main's quit
+      // is done the host exits at once instead of waiting for the engine to end it.
+      const engineExit = app.hooks.exit;
+      app.hooks.exit = (code) => {
+        engineExit(code);
+        process.exit(code);
+      };
       app.quit();
     });
   }

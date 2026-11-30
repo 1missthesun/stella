@@ -158,4 +158,3 @@ export const localeDir = (locale: Locale): "ltr" | "rtl" =>
 
 export const LOCALE_STORAGE_KEY = "stella:locale";
 
-export const LOCALE_PREFERENCE_KEY = "locale";

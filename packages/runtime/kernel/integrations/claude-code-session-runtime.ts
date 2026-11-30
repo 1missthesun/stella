@@ -1,6 +1,7 @@
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
+import { forkTimeoutFiber } from "../cli/effect-runtime.js";
 import { spawn } from "child_process";
-import { claudeCodeQuitting, markClaudeCodeQuitting } from "./claude-code-quitting.js";
+import { claudeCodeQuitting, claudeCodeResumed, markClaudeCodeQuitting } from "./claude-code-quitting.js";
 import { signalOwnChild } from "@stella/node-shared/shared/process-identity.js";
 import {
   claudeUsageLimitOf,
@@ -19,13 +20,15 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { executeToolWithInactivityBound } from "./tool-inactivity.js";
 import { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT_MS } from "./claude-code-mcp-timeouts.js";
+import { claudeCodeImageBlock } from "./claude-code-transcript.js";
 import {
   forkCancelableTimeout,
   integrationsRuntime,
 } from "./effect-runtime.js";
 import { watchChildStdio } from "../shared/child-stdio.js";
 import { trackAgentProcess } from "../shared/agent-process-registry.js";
-import { recordTaskProcess } from "../shared/task-processes.js";
+import { adoptContainedProcess, createTaskContainment, releaseContainment } from "../shared/task-containment.js";
+import { hasChildProcesses, recordTaskProcess } from "../shared/task-processes.js";
 import { sanitizeSensitiveData } from "@stella/contracts/sensitive-data";
 import {
   isSafeguardBlockText,
@@ -39,6 +42,7 @@ import {
   recordClaudeCodeResolvedModel,
 } from "./claude-code-resolved-models.js";
 import { buildExternalCliChildEnv } from "@stella/node-shared/integrations/external-cli-resolution.js";
+import { CLAUDE_CODE_GUARDED_SHELL_TOOLS } from "./claude-code-output-redaction.js";
 import {
   CLAUDE_CLI_UNUSABLE_CODE,
   noteClaudeCliLaunchFailed,
@@ -56,6 +60,7 @@ import {
   stellaToolNameFromClaudeCode,
 } from "@stella/contracts/claude-code-tool-names";
 import { getClaudeCodeConfig } from "../storage/local-llm-credential-access.js";
+import { prepareClaudeHostLogin, CLAUDE_HOST_LOGIN_FD, type ClaudeHostLogin } from "./claude-code-host-login.js";
 import {
   claudeCliHasOption,
   claudeCliResumesAtMessage,
@@ -90,7 +95,7 @@ type ClaudeCodeStatusChange =
   | { state: "running" | "compacting" | "model-fallback"; text: string }
   | { state: "usage-limit"; text: string; until?: number; monthly?: true }
   | { state: "usage-limit-end"; text: string; resumed: boolean }
-  | { state: "login-required"; text: string; email?: string }
+  | { state: "login-required"; text: string; email?: string; cause?: "keychain" }
   | { state: "login-required-end"; text: string; resumed: boolean };
 type ClaudeCodeImage = { mimeType: string; data: string };
 type ClaudeCodeUsage = {
@@ -118,6 +123,8 @@ type ClaudeCodeInjectInput = {
 export type ClaudeCodeTurnRequest = {
   runId?: string;
   sessionKey: string;
+  /** How long the session's process may sit idle before it is closed (the next turn resumes it). */
+  idleCloseMs?: number;
   persistedSessionId?: string;
   modelId: string;
   stellaAppDir?: string;
@@ -139,6 +146,8 @@ export type ClaudeCodeTurnRequest = {
   cwd?: string;
   settingSources?: readonly ("user" | "project" | "local")[];
   attachments?: readonly { url: string; mimeType?: string }[];
+  /** Images sent with the prompt itself, as image blocks the model sees. */
+  images?: readonly ClaudeCodeImage[];
   tools: readonly ToolMetadata[];
   nativeTools?: readonly string[];
   nativeToolCallIds?: boolean;
@@ -270,6 +279,8 @@ type ClaudeCodeProcessState = {
   lastEntryUuid?: string;
   handleLine?: (line: ClaudeStreamEvent) => "stop" | undefined;
   toolChannel?: ClaudeCodeToolControlChannel;
+  /** macOS: the login Stella hands this process and keeps fresh (claude-code-host-login.ts). */
+  hostLogin?: ClaudeHostLogin;
   adrift?: {
     lines: ClaudeStreamEvent[];
     woke: boolean;
@@ -281,6 +292,14 @@ type ClaudeCodeProcessState = {
   finished?: BackgroundTask[];
   echoAt?: number;
   background?: ClaudeCodeBackgroundTaskInfo[];
+  /** When its background commands last changed or one reported: its wake may still be on the way. */
+  backgroundChangedAt?: number;
+  /**
+   * Commands Claude Code runs in the foreground of a tool call (`task_started` with `is_backgrounded: false`, verified
+   * against CLI 2.1.332). It still announces their end with a `task_notification` (no `output_file`), which is the
+   * tool call's own result, not a background command reporting.
+   */
+  foregroundTasks?: Set<string>;
   endReason?: string;
   backgroundTold?: true;
 };
@@ -345,6 +364,34 @@ const backgroundTaskOf = (
     ...(outputFile ? { outputFile } : {}),
   };
 };
+/**
+ * Tracks the commands Claude Code runs in the foreground; true for the `task_notification` that ends one, which is no
+ * background work (it must not hold the process as a wake that never comes). A command moved to the background later
+ * shows up in `background_tasks_changed` and counts as background from then on.
+ */
+const noteForegroundTask = (
+  processState: ClaudeCodeProcessState,
+  line: ClaudeStreamEvent,
+  backgroundList: ClaudeCodeBackgroundTaskInfo[] | undefined,
+): boolean => {
+  if (backgroundList) {
+    for (const task of backgroundList) processState.foregroundTasks?.delete(task.id);
+    return false;
+  }
+  if (line.type !== "system" || typeof line.task_id !== "string") return false;
+  if (line.subtype === "task_started") {
+    if (line.is_backgrounded === false) (processState.foregroundTasks ??= new Set()).add(line.task_id);
+    return false;
+  }
+  if (line.subtype === "task_updated") {
+    const patch = asObject(line.patch);
+    if (patch?.is_backgrounded === true) processState.foregroundTasks?.delete(line.task_id);
+    return false;
+  }
+  if (line.subtype !== "task_notification" || !processState.foregroundTasks?.has(line.task_id)) return false;
+  processState.foregroundTasks.delete(line.task_id);
+  return !(typeof line.output_file === "string" && line.output_file.trim());
+};
 type ClaudeCodeSession = {
   sessionId: string;
   reseededSessionId?: string;
@@ -353,6 +400,8 @@ type ClaudeCodeSession = {
   turnCount: number;
   resumeReady: boolean;
   running: boolean;
+  /** Its request's `idleCloseMs`: how long its process may sit idle. */
+  idleCloseMs?: number;
   queue: {
     request: ClaudeCodeTurnRequest;
     resolve: (result: ClaudeCodeTurnResult) => void;
@@ -363,6 +412,7 @@ type ClaudeCodeSession = {
   mcpHost?: ClaudeCodeToolMcpHost;
   mcpToolCatalogKey?: string;
   settingsPath?: string;
+  settingsText?: string;
   activeMcpTurn?: ClaudeCodeToolMcpActiveTurn;
   activeNativeToolUseCorrelator?: ClaudeNativeToolUseCorrelator;
   modelOverride?: string;
@@ -389,6 +439,18 @@ const OVERLOAD_FABLE_ATTEMPTS = 3;
 /** CLI error text for an exhausted-overload failure. Wording verified against CLI 2.1.32. */
 export const isClaudeCodeOverloadError = (message: string) =>
   /overloaded/i.test(message);
+/**
+ * Claude Code's own report of a failed API request ("API Error: …"), which it writes as an assistant message of its
+ * own (`is_api_error_message`, model `<synthetic>`, an `error` kind; verified against CLI 2.1.332). It is never the
+ * model's reply: when the failure ends the turn the result repeats it as the turn's error, and otherwise the CLI has
+ * already retried without what failed (`media_removed`: an image or document the API refused).
+ */
+export const isClaudeCodeApiErrorMessage = (event: { type?: unknown; [key: string]: unknown }): boolean => {
+  if (event.type !== "assistant") return false;
+  if (event.is_api_error_message === true) return true;
+  const message = event.message && typeof event.message === "object" ? (event.message as { model?: unknown }) : undefined;
+  return message?.model === "<synthetic>" && typeof event.error === "string" && event.error.length > 0;
+};
 export type ClaudeCodeSafeguardBlock = { model?: string };
 /**
  * What a stream event says about a safety block on the step's last model
@@ -486,6 +548,8 @@ const DEFAULT_STEP_TOOL_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
 const DEFAULT_TOOL_CATALOG_TIMEOUT_MS = 40 * 1000;
 const MAX_ADRIFT_LINES = 50_000;
 const ADRIFT_REWAKE_INTERVAL_MS = 30 * 1000;
+/** A process whose background commands changed this recently is kept: the wake for one that ended may still be coming. */
+const BACKGROUND_SETTLE_MS = 2 * 60 * 1000;
 const endAdrift = (processState: ClaudeCodeProcessState) => {
   const held = processState.adrift;
   held?.rewake?.();
@@ -613,13 +677,20 @@ export class ClaudeCodeCompactionLoopError extends Error {
 }
 export const claudeLoginEndedText = (email: string | undefined) =>
   email
-    ? `Your Claude sign-in for ${email} on this computer has ended. Sign in again in Settings › Claude and ChatGPT to continue.`
-    : "Your Claude sign-in on this computer has ended. Sign in again in Settings › Claude and ChatGPT to continue.";
+    ? `Your Claude sign-in for ${email} on this computer has ended. Sign in again in Settings › AI plans to continue.`
+    : "Your Claude sign-in on this computer has ended. Sign in again in Settings › AI plans to continue.";
 const CLAUDE_LOGIN_HOLD_TEXT = "Waiting for you to sign in to Claude again. Your message is kept and goes out once you do.";
+export const claudeLoginUnreachableText = (email: string | undefined) =>
+  `Claude Code on this Mac can't find your Claude sign-in${email ? ` for ${email}` : ""} in the Keychain, although it is still saved in your login keychain. Usually this means the login keychain was taken off the Mac's Keychain search list. Nothing was signed out, and signing in again isn't needed: it works again once the login keychain is back on the search list.`;
+const CLAUDE_LOGIN_KEYCHAIN_HOLD_TEXT =
+  "Claude Code can't find your Claude sign-in in this Mac's Keychain, although it is still saved there. Your message is kept and goes out once it is found again.";
 export const checkClaudeCodeAuth = async () => {
   const config = await getClaudeCodeConfig();
   if (config.signedIn) return { status: "ok" };
-  return { status: "reauth_required", message: claudeLoginEndedText(config.email) };
+  return {
+    status: "reauth_required",
+    message: config.unreachable ? claudeLoginUnreachableText(config.email) : claudeLoginEndedText(config.email),
+  };
 };
 /**
  * The CLI's wording for a login that is over (time limit, refresh refused,
@@ -730,6 +801,20 @@ const buildSideEffectReconciliationPrompt = (
 };
 const buildResultRetryPrompt = () =>
   "Your previous reply produced no result text. Provide your complete final answer to the pending request now.";
+const withClaudeLoginUnreachable = (error: unknown, email: string | undefined) => {
+  console.warn("[claude-code] Claude Code can't find its login in this Mac's Keychain", {
+    ...(email ? { email } : {}),
+    detail: normalizeErrorMessage(error).slice(0, 400),
+  });
+  const failure: ClaudeCodeError = new Error(claudeLoginUnreachableText(email));
+  failure.code = "CLAUDE_CODE_KEYCHAIN_UNREACHABLE";
+  return failure;
+};
+const withClaudeLoginUnavailable = (
+  error: unknown,
+  email: string | undefined,
+  unreachable: "keychain" | undefined,
+) => (unreachable ? withClaudeLoginUnreachable(error, email) : withClaudeLoginRejected(error, email));
 const withClaudeLoginRejected = (error: unknown, email: string | undefined) => {
   console.warn("[claude-code] Anthropic refused the Claude login", {
     ...(email ? { email } : {}),
@@ -838,6 +923,13 @@ const buildClaudeCodeRedactingSettings = (
   if (denyTools) {
     settings.hooks.PreToolUse = [
       { matcher: ".*", hooks: [{ type: "command", command: DENY_TOOLS_HOOK_COMMAND }] },
+    ];
+  } else if (process.platform === "darwin") {
+    settings.hooks.PreToolUse = [
+      {
+        matcher: CLAUDE_CODE_GUARDED_SHELL_TOOLS,
+        hooks: [{ type: "http", url: hook.url, headers: hook.headers, timeout: 15 }],
+      },
     ];
   }
   settings.hooks.PostToolUse = [
@@ -1323,12 +1415,15 @@ const parseDataUrlAttachment = (attachment: {
     return null;
   }
 };
+// Each session object gets its own folder: several can carry the same Claude
+// session id (a handoff fork, a replaced session), and one closing must not
+// remove the files another one's process is launched with.
 const ensureArtifactDir = (session: ClaudeCodeSession) => {
   if (!session.artifactDir) {
     session.artifactDir = path.join(
       os.tmpdir(),
       "stella-claude-code",
-      session.sessionId,
+      `${session.sessionId}-${crypto.randomUUID().slice(0, 8)}`,
     );
   }
   fs.mkdirSync(session.artifactDir, { recursive: true });
@@ -1517,14 +1612,7 @@ const buildStreamJsonUserMessage = (
         images.length > 0
           ? [
               { type: "text", text },
-              ...images.map((image) => ({
-                type: "image",
-                source: {
-                  type: "base64",
-                  media_type: image.mimeType,
-                  data: image.data,
-                },
-              })),
+              ...images.map((image) => claudeCodeImageBlock(image)),
             ]
           : text,
     },
@@ -1812,6 +1900,33 @@ export const getClaudeCodeModelFallbackFromStreamEvent = (
     `The rest of this session runs on ${toModel}.`;
   return { fromModel, toModel, text };
 };
+/**
+ * Writes the session's `--settings` file unless it is already there, so every
+ * launch (a retry included) finds it even after something removed the folder.
+ */
+const writeSessionSettings = (session: ClaudeCodeSession) => {
+  if (session.settingsText === undefined) return;
+  const settingsPath = path.join(ensureArtifactDir(session), "claude-code-settings.json");
+  if (session.settingsPath === settingsPath && fs.existsSync(settingsPath)) return;
+  fs.writeFileSync(settingsPath, session.settingsText, { encoding: "utf8", mode: 0o600 });
+  fs.chmodSync(settingsPath, 0o600);
+  session.settingsPath = settingsPath;
+};
+/**
+ * What keeps a session's process open right now: a turn, Claude Code's own background commands or monitors (which
+ * wake the task when they end, and end with the process), or a wake it is answering.
+ */
+const processHeldNow = (session: ClaudeCodeSession): string | undefined => {
+  const processState = session.process;
+  if (!processState) return undefined;
+  if (session.running || session.queue.length > 0 || processState.pending.length > 0) return "a turn";
+  if ((session.backgroundTasks ?? 0) > 0 || (processState.background?.length ?? 0) > 0) return "background commands";
+  if (processState.adrift) return "a background wake";
+  if (processState.backgroundChangedAt !== undefined && steadyNow() - processState.backgroundChangedAt < BACKGROUND_SETTLE_MS) {
+    return "a background command that just ended";
+  }
+  return undefined;
+};
 const cleanupSessionArtifacts = (session: ClaudeCodeSession) => {
   if (!session.artifactDir) {
     return;
@@ -1846,6 +1961,7 @@ const cleanupSessionMcpHost = (session: ClaudeCodeSession) => {
   session.mcpHost = undefined;
   session.mcpToolCatalogKey = undefined;
   session.settingsPath = undefined;
+  session.settingsText = undefined;
   session.activeMcpTurn = undefined;
   if (host) {
     void host.close().catch(() => {});
@@ -1901,6 +2017,7 @@ class ClaudeCodeSessionRuntime {
   activeProcesses = new Map<string, ChildProcess>();
   closeWhenIdle = new Set<string>();
   idleCloseTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  idleTimers = new Map<string, () => void>();
   usageLimitWakers = new Map<string, () => void>();
   wakeUsageLimitHolds(select: (sessionKey: string) => boolean = () => true): number {
     let woken = 0;
@@ -1914,6 +2031,7 @@ class ClaudeCodeSessionRuntime {
   }
   async runTurn(request: ClaudeCodeTurnRequest): Promise<ClaudeCodeTurnResult> {
     this.clearIdleCloseTimer(request.sessionKey);
+    this.clearIdleTimer(request.sessionKey);
     const session = ensureSessionState(
       this.sessions,
       request,
@@ -1924,6 +2042,7 @@ class ClaudeCodeSessionRuntime {
       request.onSessionId?.(session.sessionId);
     }
     session.lastUsedAt = steadyNow();
+    if (request.idleCloseMs !== undefined) session.idleCloseMs = request.idleCloseMs;
     return await new Promise<ClaudeCodeTurnResult>((resolve, reject) => {
       session.queue.push({ request, resolve, reject });
       this.pumpSession(request.sessionKey, session);
@@ -1954,6 +2073,16 @@ class ClaudeCodeSessionRuntime {
     }
     this.closeSession(sessionKey, session);
   }
+  /**
+   * A task's run is over: closes its process unless anything of it may still be going (a turn, Claude Code's own
+   * background commands or monitors, a wake it is answering, any live child process). Those are left to the idle close,
+   * which keeps checking.
+   */
+  releaseSession(sessionKey: string) {
+    const session = this.sessions.get(sessionKey);
+    if (!session?.process || session.running || session.queue.length > 0) return;
+    void this.closeIfIdle(sessionKey, session, "finished");
+  }
   scheduleSessionCloseWhenIdle(sessionKey: string, timeoutMs: number) {
     this.clearIdleCloseTimer(sessionKey);
     const timer = setTimeout(
@@ -1968,8 +2097,53 @@ class ClaudeCodeSessionRuntime {
     if (timer) clearTimeout(timer);
     this.idleCloseTimers.delete(sessionKey);
   }
+  clearIdleTimer(sessionKey: string) {
+    this.idleTimers.get(sessionKey)?.();
+    this.idleTimers.delete(sessionKey);
+  }
+  /**
+   * Closes the session's process once it has sat idle for its `idleCloseMs` (default SESSION_IDLE_TTL_MS), on its own
+   * timer: before, idle processes were only swept when some other session's turn ended. Re-checks while it is held.
+   */
+  armIdleClose(sessionKey: string, session: ClaudeCodeSession) {
+    this.clearIdleTimer(sessionKey);
+    if (!session.process) return;
+    const ttl = session.idleCloseMs ?? SESSION_IDLE_TTL_MS;
+    const cancel = forkTimeoutFiber(Math.max(1_000, ttl), () => {
+      this.idleTimers.delete(sessionKey);
+      void this.closeIfIdle(sessionKey, session, "idle");
+    });
+    this.idleTimers.set(sessionKey, cancel);
+  }
+  /** What still needs this session's process, if anything; a process that may be running work is never closed. */
+  async processHeldBy(session: ClaudeCodeSession): Promise<string | undefined> {
+    const held = processHeldNow(session);
+    if (held || !session.process) return held;
+    const pid = session.process.child.pid;
+    if (pid === undefined) return undefined;
+    const children = await hasChildProcesses(pid);
+    if (children === null) return "an unreadable process list";
+    return children ? "live child processes" : undefined;
+  }
+  async closeIfIdle(sessionKey: string, session: ClaudeCodeSession, why: "idle" | "finished") {
+    const processState = session.process;
+    if (!processState || processState.closed) return;
+    let held = await this.processHeldBy(session).catch(() => "a failed check");
+    // The check takes a moment: whatever started meanwhile (a turn, a wake) wins.
+    if (this.sessions.get(sessionKey) !== session || session.process !== processState || processState.closed) return;
+    held ??= processHeldNow(session);
+    if (held === "a turn") return;
+    if (held) {
+      console.info("[claude-code] kept a session's process", { sessionKey, why, heldBy: held });
+      this.armIdleClose(sessionKey, session);
+      return;
+    }
+    console.info("[claude-code] closed a session's process", { sessionKey, why, idleMs: steadyNow() - session.lastUsedAt });
+    this.closeSession(sessionKey, session);
+  }
   closeSession(sessionKey: string, session: ClaudeCodeSession) {
     this.clearIdleCloseTimer(sessionKey);
+    this.clearIdleTimer(sessionKey);
     const child = session.process?.child;
     if (child && this.activeProcesses.get(sessionKey) === child) {
       this.activeProcesses.delete(sessionKey);
@@ -2012,27 +2186,31 @@ class ClaudeCodeSessionRuntime {
     this.closeWhenIdle.clear();
     for (const timer of this.idleCloseTimers.values()) clearTimeout(timer);
     this.idleCloseTimers.clear();
+    for (const cancel of this.idleTimers.values()) cancel();
+    this.idleTimers.clear();
   }
   pruneIdleSessions() {
     const now = steadyNow();
     for (const [sessionKey, session] of this.sessions.entries()) {
       if (session.running || session.queue.length > 0) continue;
-      if ((session.backgroundTasks ?? 0) > 0 || session.process?.adrift) {
+      if (now - session.lastUsedAt <= (session.idleCloseMs ?? SESSION_IDLE_TTL_MS)) continue;
+      if (session.process) {
+        void this.closeIfIdle(sessionKey, session, "idle");
         continue;
       }
-      if (now - session.lastUsedAt > SESSION_IDLE_TTL_MS) {
-        cleanupSessionProcess(session);
-        cleanupSessionMcpHost(session);
-        cleanupSessionArtifacts(session);
-        this.sessions.delete(sessionKey);
-      }
+      this.clearIdleTimer(sessionKey);
+      cleanupSessionMcpHost(session);
+      cleanupSessionArtifacts(session);
+      this.sessions.delete(sessionKey);
     }
   }
   pumpSession(sessionKey: string, session: ClaudeCodeSession) {
     if (session.running) return;
     const job = session.queue.shift();
     if (!job) {
+      session.lastUsedAt = steadyNow();
       this.pruneIdleSessions();
+      if (this.sessions.get(sessionKey) === session) this.armIdleClose(sessionKey, session);
       return;
     }
     session.running = true;
@@ -2166,7 +2344,7 @@ class ClaudeCodeSessionRuntime {
         request,
         effectiveSystemPrompt,
         prompt,
-        [],
+        [...(request.images ?? [])],
         { remaining: MAX_STEP_RECOVERIES_PER_TURN },
       );
       let current = request;
@@ -2248,6 +2426,14 @@ class ClaudeCodeSessionRuntime {
         if (request.abortSignal?.aborted) {
           throw error;
         }
+        if (claudeCodeQuitting()) {
+          // Stella is quitting and stopped the CLI with it: a retry would start
+          // another one in a closing worker and could end the task. The turn
+          // stays open until Stella closes it, and resumes after the restart.
+          // If the quit is called off (an app came back first), the stopped
+          // CLI is recovered below like any other failure.
+          await waitUntil(undefined, request.abortSignal, claudeCodeResumed());
+        }
         const recoverable = asRecoverableStepError(error);
         const hasPossibleSideEffects = Boolean(
           recoverable && recoverable.mcpCalls.length > 0,
@@ -2303,12 +2489,16 @@ class ClaudeCodeSessionRuntime {
             ...(ended ? { rejectedConfigDir: usedDir } : {}),
           });
           if (!next.signedIn || loginRechecks > 1) {
+            const unreachable = next.signedIn ? undefined : next.unreachable;
             if (!request.holdOnLoginRequired) {
-              throw withClaudeLoginRejected(error, session.claudeLoginEmail ?? next.email);
+              throw withClaudeLoginUnavailable(error, session.claudeLoginEmail ?? next.email, unreachable);
             }
-            console.warn("[claude-code] waiting for a Claude sign-in", {
-              detail: normalizeErrorMessage(error).slice(0, 400),
-            });
+            console.warn(
+              unreachable
+                ? "[claude-code] waiting for this Mac's Keychain to find the Claude login again"
+                : "[claude-code] waiting for a Claude sign-in",
+              { detail: normalizeErrorMessage(error).slice(0, 400) },
+            );
             await this.awaitClaudeLogin(request, {
               email: session.claudeLoginEmail ?? next.email,
               force: true,
@@ -2393,14 +2583,24 @@ class ClaudeCodeSessionRuntime {
     let config = await getClaudeCodeConfig();
     if (config.signedIn && !options.force) return;
     if (!request.holdOnLoginRequired) {
-      throw withClaudeLoginRejected("Claude Code isn't signed in on this computer.", options.email ?? config.email);
+      throw withClaudeLoginUnavailable(
+        "Claude Code isn't signed in on this computer.",
+        options.email ?? config.email,
+        config.signedIn ? undefined : config.unreachable,
+      );
     }
     const email = options.email ?? config.email;
-    request.onStatusChange?.({
-      state: "login-required",
-      text: CLAUDE_LOGIN_HOLD_TEXT,
-      ...(email ? { email } : {}),
-    });
+    let cause: "keychain" | undefined;
+    const announce = (next: "keychain" | undefined) => {
+      cause = next;
+      request.onStatusChange?.({
+        state: "login-required",
+        text: next ? CLAUDE_LOGIN_KEYCHAIN_HOLD_TEXT : CLAUDE_LOGIN_HOLD_TEXT,
+        ...(email ? { email } : {}),
+        ...(next ? { cause: next } : {}),
+      });
+    };
+    announce(config.signedIn ? undefined : config.unreachable);
     const deadline = steadyNow() + CLAUDE_LOGIN_HOLD_MAX_MS;
     let resumed = false;
     let reprobes = options.earlierHolds ?? 0;
@@ -2418,6 +2618,7 @@ class ClaudeCodeSessionRuntime {
           resumed = true;
           return;
         }
+        if (config.unreachable !== cause) announce(config.unreachable);
         if (steadyNow() >= reprobeAt) {
           reprobes += 1;
           reprobeAt =
@@ -2430,7 +2631,7 @@ class ClaudeCodeSessionRuntime {
           }
         }
         if (steadyNow() >= deadline) {
-          throw withClaudeLoginRejected("Waited for a Claude sign-in.", email);
+          throw withClaudeLoginUnavailable("Waited for a Claude sign-in.", email, cause);
         }
       }
     } finally {
@@ -2786,6 +2987,7 @@ class ClaudeCodeSessionRuntime {
         session.mcpHost = undefined;
         session.mcpToolCatalogKey = undefined;
         session.settingsPath = undefined;
+        session.settingsText = undefined;
       }
       return undefined;
     }
@@ -2794,6 +2996,7 @@ class ClaudeCodeSessionRuntime {
       .update(JSON.stringify([request.tools, Boolean(request.denyTools)]))
       .digest("hex");
     if (session.mcpHost && session.mcpToolCatalogKey === catalogKey) {
+      writeSessionSettings(session);
       return session.mcpHost;
     }
     this.resetStreamingProcess(request.sessionKey, session);
@@ -2806,20 +3009,13 @@ class ClaudeCodeSessionRuntime {
       getActiveTurn: () => activeMcpTurnFor(session),
     });
     session.mcpToolCatalogKey = catalogKey;
-    session.settingsPath = path.join(
-      ensureArtifactDir(session),
-      "claude-code-settings.json",
+    session.settingsText = buildClaudeCodeRedactingSettings(
+      session.mcpHost.postToolUseHook,
+      session.mcpHost.claudeToolNames,
+      request.denyTools === true,
     );
-    fs.writeFileSync(
-      session.settingsPath,
-      buildClaudeCodeRedactingSettings(
-        session.mcpHost.postToolUseHook,
-        session.mcpHost.claudeToolNames,
-        request.denyTools === true,
-      ),
-      { encoding: "utf8", mode: 0o600 },
-    );
-    fs.chmodSync(session.settingsPath, 0o600);
+    session.settingsPath = undefined;
+    writeSessionSettings(session);
     return session.mcpHost;
   }
   async ensureStreamingProcess(
@@ -2864,9 +3060,11 @@ class ClaudeCodeSessionRuntime {
           (session.backgroundTasks ?? 0) > 0 ||
           session.process.adrift !== undefined)
       ) {
+        await session.process.hostLogin?.sync();
         return session.process;
       }
       if (session.process.pending.length > 0) {
+        await session.process.hostLogin?.sync();
         return session.process;
       }
       this.resetStreamingProcess(request.sessionKey, session);
@@ -2888,13 +3086,26 @@ class ClaudeCodeSessionRuntime {
     );
     // Claude Code prefers an API key or an injected token over its own
     // login, so a stray one in the environment would run on something other
-    // than the login the user chose. Stella never injects a credential.
+    // than the login the user chose.
     delete childEnv.ANTHROPIC_API_KEY;
     delete childEnv.ANTHROPIC_AUTH_TOKEN;
     delete childEnv.CLAUDE_CODE_OAUTH_TOKEN;
+    // And what only goes with an injected token: its pipe, its plan, its wait.
+    for (const name of [
+      "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+      "CLAUDE_CODE_OAUTH_401_WAIT_MS",
+      "CLAUDE_CODE_SUBSCRIPTION_TYPE",
+      "CLAUDE_CODE_RATE_LIMIT_TIER",
+    ]) {
+      delete childEnv[name];
+    }
     if (claudeConfigDir) {
       childEnv.CLAUDE_CONFIG_DIR = claudeConfigDir;
     }
+    // On macOS Stella hands Claude Code that login itself (on a private pipe),
+    // so the Mac's Keychain search list never decides whether it is signed in.
+    const hostLogin = await prepareClaudeHostLogin(childEnv.CLAUDE_CONFIG_DIR || null);
+    if (hostLogin) Object.assign(childEnv, hostLogin.env);
     if (effortLevel) {
       childEnv.CLAUDE_CODE_EFFORT_LEVEL = effortLevel;
     }
@@ -2938,13 +3149,19 @@ class ClaudeCodeSessionRuntime {
         ...(resumeAt ? ["--resume-session-at", resumeAt] : []),
       ],
       {
-        stdio: ["pipe", "pipe", "pipe"],
+        stdio: hostLogin?.stdio ?? ["pipe", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,
         cwd: request.cwd,
         env: childEnv,
       },
-    );
+    ) as ClaudeCodeChild;
+    // Its own memory scope (Linux) / job (Windows): a runaway command it runs
+    // is OOM-killed there instead of taking Stella's own cgroup down with it.
+    const containment = createTaskContainment("claude-code");
+    adoptContainedProcess(containment, child.pid);
+    child.once("exit", () => releaseContainment(containment));
+    hostLogin?.handOver(child.stdio[CLAUDE_HOST_LOGIN_FD] as Writable | null | undefined);
     watchChildStdio(child, `claude-code ${request.sessionKey}`);
     trackAgentProcess(child, `claude-code ${request.sessionKey}`, {
       processGroup: process.platform !== "win32",
@@ -2965,7 +3182,11 @@ class ClaudeCodeSessionRuntime {
       cliIdentity,
       executable: executablePath,
       printed: false,
+      ...(hostLogin ? { hostLogin } : {}),
     };
+    hostLogin?.attach((line) => {
+      if (!processState.closed) child.stdin.write(`${line}\n`, () => {});
+    });
     if (mcpHost) {
       const channel = mcpHost.openControlChannel((line) => {
         if (!processState.closed) child.stdin.write(`${line}\n`, () => {});
@@ -2996,6 +3217,13 @@ class ClaudeCodeSessionRuntime {
         typeof parsedLine.uuid === "string"
       ) {
         processState.lastEntryUuid = parsedLine.uuid;
+      }
+      if (isClaudeCodeApiErrorMessage(parsedLine)) {
+        console.warn("[claude-code] Claude Code reported an API error", {
+          sessionKey: request.sessionKey,
+          kind: parsedLine.api_error ?? parsedLine.error,
+          media: parsedLine.api_error_params,
+        });
       }
       if (parsedLine.type === "user" && parsedLine.isReplay === true) {
         for (const pending of processState.pending) {
@@ -3232,6 +3460,7 @@ class ClaudeCodeSessionRuntime {
         if (!parsedLine) {
           continue;
         }
+        if (processState.hostLogin?.handle(parsedLine)) continue;
         if (processState.toolChannel?.handle(parsedLine)) continue;
         if (
           this.holdAdrift(request.sessionKey, session, processState, parsedLine)
@@ -3265,6 +3494,7 @@ class ClaudeCodeSessionRuntime {
       if (!processState.printed) noteClaudeCliLaunchFailed(executablePath);
       processState.closed = true;
       processState.toolChannel?.close();
+      processState.hostLogin?.close();
       const ownsSessionProcess = session.process === processState;
       if (ownsSessionProcess) {
         resetSessionMcpClients(session, wrapped);
@@ -3291,6 +3521,7 @@ class ClaudeCodeSessionRuntime {
       endAdrift(processState);
       if (session.process === processState) releaseMcpTurnWaiters(session);
       processState.toolChannel?.close();
+      processState.hostLogin?.close();
       if (session.resumeReady) {
         try {
           request.onSessionCheckpoint?.({
@@ -3537,6 +3768,9 @@ class ClaudeCodeSessionRuntime {
     line: ClaudeStreamEvent,
   ) {
     const backgroundList = backgroundTaskListOf(line);
+    if (noteForegroundTask(processState, line, backgroundList)) return false;
+    const finished = backgroundTaskOf(line);
+    if (backgroundList || finished) processState.backgroundChangedAt = steadyNow();
     if (backgroundList) {
       session.backgroundTasks = backgroundList.length;
       processState.background = backgroundList;
@@ -3544,7 +3778,6 @@ class ClaudeCodeSessionRuntime {
         session.onBackgroundTasks?.(backgroundList);
       } catch {}
     }
-    const finished = backgroundTaskOf(line);
     const echo = finished !== undefined && echoesEndedSession(finished);
     if (processState.closed) return false;
     if (processState.pending.length > 0) {
@@ -3915,6 +4148,10 @@ export const wakeClaudeCodeUsageLimitHolds = (select?: (sessionKey: string) => b
   runtime.wakeUsageLimitHolds(select);
 export const closeClaudeCodeSessionWhenIdle = (sessionKey: string) => {
   runtime.closeSessionWhenIdle(sessionKey);
+};
+/** Closes a finished task's process now unless Claude Code still runs its own background commands, which its idle close waits out. */
+export const releaseClaudeCodeSession = (sessionKey: string) => {
+  runtime.releaseSession(sessionKey);
 };
 export const scheduleClaudeCodeSessionCloseWhenIdle = (
   sessionKey: string,

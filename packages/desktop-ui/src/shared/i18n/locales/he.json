@@ -88,6 +88,11 @@
         "add": "הוסף",
         "dictationError": "הכתבה: {error}",
         "stop": "עצור",
+        "send": "שליחה",
+        "dictate": "התחל הכתבה",
+        "transcribing": "מתמלל…",
+        "voiceStart": "התחל שיחה קולית",
+        "voiceStop": "סיים שיחה קולית",
         "placeholder": {
           "capturing": "מצלם את המסך…",
           "recording": "שאלו על ההקלטה…",
@@ -312,20 +317,6 @@
       },
       "voiceSession": {
         "label": "שיחה עם Stella"
-      },
-      "catchUp": {
-        "pill": "תקציר",
-        "pillLabel": "תקציר של {count} הודעות חדשות",
-        "title": "תקציר",
-        "done": "הושלם",
-        "ongoing": "בתהליך",
-        "waiting": "ממתין לך",
-        "loading": "מסכם…",
-        "failed": "לא ניתן היה לכתוב את התקציר.",
-        "retry": "נסה שוב",
-        "empty": "אין חדש שראוי לציין.",
-        "close": "סגירה",
-        "notLoaded": "ההודעה הזו כבר לא נמצאת בצ׳אט."
       },
       "attach": {
         "failedTitle": "לא ניתן היה לצרף קובץ",
@@ -685,10 +676,37 @@
     "stoppedReply": "Stella לא הצליחה להתחיל את התגובה הזו",
     "tryAgainHint": "אנא נסו שוב.",
     "heldSend": {
-      "title": "ההודעה שלך ממתינה",
-      "description": "התחבר ל-Stella, או חבר את המינוי שלך ל-ChatGPT או ל-Claude. היא תישלח ברגע שתעשה זאת.",
-      "signIn": "התחברות",
-      "connect": "בחר AI"
+      "title": "התחברו כדי להמשיך בחינם",
+      "description": "לא צריך מינוי ל-AI. ההודעה תישלח מיד כשתתחברו.",
+      "signIn": "התחברות"
+    },
+    "connectPlan": {
+      "outTitle": "השתמשת בשימוש החינמי שלך",
+      "outBody": "אפשר להמשיך בחינם עם מנוי ה-AI שכבר יש לך.",
+      "outBodyChatGpt": "אפשר להמשיך בחינם עם מנוי ה-ChatGPT שכבר יש לך.",
+      "nearTitle": "השימוש החינמי שלך כמעט נגמר",
+      "nearBody": "אחר כך אפשר להמשיך בחינם עם מנוי ה-AI שכבר יש לך.",
+      "nearBodyChatGpt": "אחר כך אפשר להמשיך בחינם עם מנוי ה-ChatGPT שכבר יש לך.",
+      "chooseTitle": "חיבור מנוי ה-AI שלך",
+      "chooseBody": "Stella פועלת עליו בחינם. ההודעה שלך תישלח ברגע שתתחבר.",
+      "chooseBodyNoResend": "Stella פועלת עליו בחינם.",
+      "connect": "חיבור מנוי ה-AI שלך",
+      "connectChatGpt": "חיבור ChatGPT",
+      "plans": "הצגת תוכניות",
+      "noPlan": "אין לך מנוי AI?",
+      "plus": "מעבר ל-Stella Plus · {price} לחודש",
+      "otherWays": "שימוש במפתח API או במודל מקומי",
+      "waiting": "יש לסיים את ההתחברות בדפדפן.",
+      "claudeCliMissing": "יש להתקין קודם את Claude Code ולנסות שוב.",
+      "failed": "החיבור לא הצליח. לנסות שוב?",
+      "sending": "מחובר. ההודעה שלך נשלחת…",
+      "connected": "מחובר. הכול מוכן.",
+      "plusSending": "עברת ל-Stella Plus. ההודעה שלך נשלחת…",
+      "plusReady": "עברת ל-Stella Plus.",
+      "bubble": "השתמשת בשימוש החינמי שלך ב-Stella. אפשר לחבר את מנוי ה-ChatGPT, Claude או Gemini שלך כדי להמשיך בחינם, או לעבור ל-Stella Plus.",
+      "pillLead": "יש לך Claude,‏ ChatGPT או Gemini?",
+      "pillLeadChatGpt": "יש לך ChatGPT?",
+      "pillAction": "חבר את התוכנית שלך"
     }
   },
   "cloudBrowser": {
@@ -1085,15 +1103,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "לאפשר את {name}?",
+      "allowBody": "{name} יקבל את כל הכניסות השמורות שלך.",
       "notNow": "לא עכשיו",
       "allow": "לאפשר",
       "failed": "זה לא עבר. נסה שוב.",
       "matchTitle": "ודא ש-{name} מציג את הקוד הזה",
       "otherDevice": "המכשיר השני שלך",
-      "useAnother": "מכשיר אחר",
       "matches": "תואם",
       "getTitle": "קבל לכאן את הכניסות שלך",
       "getBody": "יש לאשר ב-{names}.",
+      "unlockTitle": "להשתמש כאן בכניסות השמורות שלך?",
+      "unlockBody": "כך המחשב הזה יקבל את כל הכניסות השמורות שלך. יש לאשר ב-{names}.",
+      "unlockBodyFor": "Stella צריכה את הכניסה השמורה שלך עבור {service}. כך המחשב הזה יקבל את כל הכניסות השמורות שלך. יש לאשר ב-{names}.",
       "cloudUsed": "משימת ענן השתמשה ב-{label}"
     }
   },
@@ -1795,6 +1816,20 @@
       "makePrivate": "הפיכה לפרטי",
       "shareFailed": "לא ניתן לשנות את הקישור",
       "missing": "התצוגה הזו כבר לא נמצאת באפליקציות שלך."
+    },
+    "p2p": {
+      "title": "שימוש ב-Stella של המחשב שלכם",
+      "intro": "במחשב שלכם, פתחו את הגדרות › חשבון › חיבור מכשיר וסרקו את הקוד שמוצג. החיבור ישיר למחשב שלכם, ללא חשבון.",
+      "cameraDenied": "ל-Stella אין גישה למצלמה. אפשרו זאת בהגדרות, או הדביקו את הקוד במקום.",
+      "invalidCode": "זה אינו קוד צימוד של Stella.",
+      "confirmTitle": "לצמד עם {name}?",
+      "confirmTitleUnknown": "לצמד עם המחשב הזה?",
+      "confirmIntro": "צמד רק עם המחשב שלך: הטלפון הזה יוכל להשתמש ב-Stella שלו.",
+      "confirmId": "מזהה מחשב {id}",
+      "confirmPair": "צמד",
+      "checking": "בודק את המחשב…",
+      "computers": "המחשבים שלכם",
+      "cloudChats": "{name} שומר את השיחות שלו בחשבון Stella שלכם. היכנסו כאן עם החשבון הזה כדי לראות אותן."
     }
   },
   "onboarding": {
@@ -1829,7 +1864,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "היי, אני Stella. קודם כול, בחרו איך אני חושבת: מנוי Claude או ChatGPT שכבר יש לכם, מפתח משלכם או חשבון Stella."
+        "signin": "היי, אני Stella. אפשר להתחיל לשוחח מיד."
       },
       "progress": "התקדמות ההגדרה",
       "replies": {
@@ -1837,40 +1872,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "אחת מהאפשרויות מספיקה. אפשר להוסיף את האחרות אחר כך.",
+        "body": "חינם להתחלה, בלי מנוי.",
         "claudeCliMissing": "קודם צריך להתקין את Claude Code, ואז לנסות שוב.",
         "connect": "חבר",
         "error": "ההתחברות לא הצליחה. לנסות שוב?",
-        "hint": "ההתחלה בחינם.",
         "inUse": "בשימוש",
         "options": {
           "apikey": {
-            "body": "אפשר להשתמש במפתח שלך מ-Anthropic,‏ OpenAI,‏ Google ועוד.",
             "title": "מפתח API"
           },
           "chatgpt": {
             "body": "התחברו עם ChatGPT כדי להשתמש במינוי שלכם.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "התחברו עם Google כדי להשתמש ב-Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "השתמש במנוי Claude Pro או Max שלך.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google או אימייל. השיחות שלך מלוות אותך לטלפון.",
-            "title": "חשבון Stella"
+            "body": "AI מובנית, חינם להתחלה",
+            "title": "Stella"
           }
         },
         "settledDesc": "אפשר לשנות זאת בכל רגע בהגדרות.",
         "settledEngine": "משתמש ב-{name}",
-        "settledStella": "מחובר ל-Stella",
         "signIn": "התחבר",
-        "title": "בחרו את ה-AI שלכם",
+        "title": "Stella מוכנה",
         "use": "השתמש",
         "waiting": "סיים את ההתחברות בדפדפן, ואז חזור לכאן.",
-        "settledNone": "עדיין לא נבחר AI",
-        "settledNoneDesc": "התחבר או חבר מינוי בכל עת כדי להתחיל לשוחח.",
-        "fineOwnPlan": "ChatGPT ו-Claude Code משתמשים במינוי שלך אצל OpenAI או Anthropic. אפשר לשנות זאת בכל עת בהגדרות."
+        "settledTrial": "Stella מוכנה",
+        "settledTrialDesc": "התחברו מתי שתרצו כדי להמשיך בחינם.",
+        "useApiKey": "שימוש במפתח API"
       },
       "skipSetup": "Skip setup"
     },
@@ -2143,7 +2179,7 @@
       "active": "פעיל",
       "addInCloud": "בענן",
       "addOnComputer": "במחשב הזה",
-      "cardIntro": "השתמשו במינוי Claude או ChatGPT שאתם כבר משלמים עליו.",
+      "cardIntro": "השתמשו במינוי Claude, ChatGPT או Gemini שאתם כבר משלמים עליו.",
       "chatgptBrowserWaiting": "סיימו את ההתחברות ל-ChatGPT בדפדפן.",
       "chatgptCloudSignedIn": "הענן שלכם מחובר ל-ChatGPT.",
       "chatgptComputerSignedIn": "המחשב הזה מחובר ל-ChatGPT.",
@@ -2188,7 +2224,9 @@
         "reasonCloudLogin": "החיבור של הענן",
         "reasonOtherLogin": "נוסף ב‑Stella",
         "reasonOwnLogin": "החיבור של המחשב הזה ל-Claude Code",
-        "reasonSelected": "נבחר ב-Stella"
+        "reasonSelected": "נבחר ב-Stella",
+        "noteKeychain": "{place}: ההתחברות עדיין שמורה, אבל מחזיק המפתחות של ה-Mac לא מוצא אותה.",
+        "rowKeychain": "לא נמצא במחזיק המפתחות"
       },
       "claudeLogin": {
         "approve": "אשרו בדף של Anthropic שנפתח, וההתחברות תושלם מעצמה.",
@@ -2256,14 +2294,13 @@
       "whereNone": "לא מחובר",
       "stellaModels": "המודלים של Stella",
       "stellaModelsHint": "חלק מהתוכנית שלך ב-Stella",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "כניסה עם Google",
-      "antigravitySignedIn": "המחשב הזה מחובר ל-Google Antigravity.",
-      "antigravityHint": "Gemini בתוכנית Google שלך",
+      "antigravitySignedIn": "המחשב הזה מחובר ל-Gemini.",
+      "antigravityHint": "משתמש בתוכנית Google שלך",
       "antigravityOpened": "דף הכניסה של Google נפתח בדפדפן שלך. יש להיכנס שם ואז להדביק את הקוד שמוצג.",
       "antigravityCode": "הדבקת הקוד ש-Google מציגה",
-      "antigravityPreparing": "מכינים את Google Antigravity…",
-      "antigravityRisk": "ייתכן ש-Google תגביל חשבונות שמשמשים לעבודה ללא השגחה."
+      "antigravityPreparing": "מכינים את Gemini…"
     },
     "engineModels": {
       "ariaLabel": "מודלים של {engine}",
@@ -2622,7 +2659,7 @@
       "general": "כללי",
       "shortcuts": "קיצורים",
       "privacy": "פרטיות",
-      "ai": "Claude ו-ChatGPT"
+      "ai": "מינויי AI"
     },
     "title": "הגדרות",
     "voiceAgent": {
@@ -2686,6 +2723,11 @@
       "removedHere": "הוסר מהמכשירים שלך",
       "declined": "לא אושר",
       "askAgain": "לבקש שוב",
+      "onOtherDevices": "הכניסות השמורות שלך נמצאות ב-{names}",
+      "useHereHint": "שימוש בהן כאן נותן למחשב הזה את כולן.",
+      "useHere": "להשתמש בהן כאן",
+      "notSyncingWith": "לא מסונכרן עם {names}",
+      "syncHere": "סנכרון כאן",
       "asked": "נשלחה בקשה ב-{time}. יש לאשר ב-{names}.",
       "askFailed": "לא ניתן לשלוח בקשה. Stella ממשיכה לנסות.",
       "askedNow": "נשלחה בקשה",
@@ -2780,6 +2822,8 @@
         "developerCheckout": "Stella פועלת כאן מעותק של מפתח: עדכונים לא משנים אותו, ושום דבר לא משותף עם המחשבים האחרים שלך."
       },
       "updating": "מעדכן…",
+      "gettingUpdateReady": "מכין את העדכון…",
+      "downloadingUpdate": "מוריד את העדכון…",
       "afterRecording": "אחרי ההקלטה",
       "afterReply": "אחרי ש-Stella תסיים לענות",
       "devices": {
@@ -3601,7 +3645,10 @@
     "signIn": "התחברות",
     "signedInContinuing": "התחברת ל-Claude. Stella עונה עכשיו.",
     "signedInAsResend": "התחברת ל-Claude בתור {email}. שלח את ההודעה שוב כדי להמשיך.",
-    "signedInResend": "התחברת ל-Claude. שלח את ההודעה שוב כדי להמשיך."
+    "signedInResend": "התחברת ל-Claude. שלח את ההודעה שוב כדי להמשיך.",
+    "keychainTitle": "Claude לא מוצא את ההתחברות שלך ב-Mac הזה",
+    "keychainDescription": "ההתחברות שלך ל-Claude עדיין שמורה במחזיק המפתחות של ההתחברות ב-Mac הזה, אבל חיפושים במחזיק המפתחות לא מוצאים אותה, בדרך כלל כי מחזיק המפתחות של ההתחברות הוסר מרשימת החיפוש. שום דבר לא התנתק.",
+    "keychainHeldDescription": "ההתחברות שלך ל-Claude עדיין שמורה במחזיק המפתחות של ההתחברות ב-Mac הזה, אבל חיפושים במחזיק המפתחות לא מוצאים אותה. שום דבר לא התנתק. ההודעה שלך נשמרת ותישלח ברגע שההתחברות תימצא שוב."
   },
   "email": {
     "title": "דוא\"ל",
@@ -4052,13 +4099,16 @@
     "forgetBody": "המכשיר הזה יפסיק להתחבר אליו. הצ׳אטים נשארים במחשב ההוא.",
     "computerChat": "Stella ב-{name}",
     "pair": {
-      "intro": "סרקו את זה עם Stella בטלפון, או הדביקו את הקוד ב-Stella במחשב אחר. החיבור הוא ישירות למחשב הזה, בלי חשבון, ועובד פעם אחת.",
-      "copy": "העתקת הקוד"
+      "intro": "סרקו את זה עם Stella בטלפון שלכם. במחשב אחר, הזינו את הקוד שלמטה ב-Stella תחת „שימוש ב-Stella של מחשב אחר”.",
+      "copy": "העתקת הקוד",
+      "shortLabel": "קוד צימוד קצר",
+      "useOffline": "שימוש בקוד לא מקוון",
+      "noShort": "קודים קצרים דורשים אינטרנט. במקום זאת, הדביקו את הקוד הזה במחשב האחר."
     },
     "enter": {
       "title": "שימוש ב-Stella של מחשב אחר",
-      "intro": "במחשב ההוא, פתחו הגדרות › חשבון › חיבור מכשיר, והדביקו כאן את הקוד.",
-      "label": "קוד צימוד",
+      "intro": "או הזינו את הקוד מתוך הגדרות › חשבון › חיבור מכשיר במחשב ההוא.",
+      "label": "קוד",
       "connect": "התחברות",
       "connecting": "מתחבר…"
     },
@@ -4077,7 +4127,29 @@
       "held": "{name} במצב שינה או לא מקוון. ההודעה שלך תישלח כשיחזור.",
       "connecting": "מתחבר אל {name}…",
       "unpaired": "{name} ביטל את הצימוד של המכשיר הזה.",
-      "back": "חזרה למחשב הזה"
+      "back": "חזרה למחשב הזה",
+      "memoryTitle": "הזיכרון של {name}",
+      "memoryEmpty": "עדיין לא נשמר דבר."
+    },
+    "local": {
+      "label": "חיפוש מכשירים ברשת הזו",
+      "description": "טלפונים ומחשבים באותה רשת יכולים להתחבר בלי קוד. ייתכן שהמחשב יבקש לאשר גישה לרשת המקומית."
+    },
+    "nearby": {
+      "title": "מחשבים קרובים",
+      "looking": "מחפש מחשבים ברשת הזו…",
+      "waiting": "אפשר זאת ב-{name} כדי להמשיך.",
+      "connectTo": "התחברות אל {name}",
+      "digitsTitle": "התחברות אל {name}",
+      "digitsIntro": "הזינו את שש הספרות שמוצגות עכשיו ב-{name}.",
+      "digitsLabel": "קוד בן שש ספרות",
+      "denied": "{name} לא אישר את החיבור.",
+      "ended": "{name} סיים את הבקשה. נסו שוב.",
+      "requestTitle": "{name} רוצה להשתמש ב-Stella של המחשב הזה",
+      "requestIntro": "הזינו את הקוד הזה ב-{name} כדי לאפשר גישה. אם לא ביקשתם זאת, אל תאשרו.",
+      "deny": "לא לאפשר",
+      "allow": "לאפשר",
+      "allowIntro": "אפשר זאת רק אם אתה מחבר את {name} עכשיו."
     }
   }
 }

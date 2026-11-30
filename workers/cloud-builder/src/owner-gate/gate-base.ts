@@ -406,30 +406,53 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
   protected ensureSchema(): void {
     if (this.schemaReady) return;
     const startedAt = performance.now();
-    for (const statement of DDL) this.ctx.storage.sql.exec(statement);
-    const dispatchColumns = this.ctx.storage.sql
-      .exec<{ name: string }>("PRAGMA table_info(dispatches)")
-      .toArray();
-    if (!dispatchColumns.some((column) => column.name === "result_json")) {
-      this.ctx.storage.sql.exec(
-        "ALTER TABLE dispatches ADD COLUMN result_json TEXT",
+    const sql = this.ctx.storage.sql;
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS gate_schema_state (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)",
+    );
+    const currentVersion =
+      sql.exec<{ version: number }>("SELECT version FROM gate_schema_state WHERE id = 1").toArray()[0]
+        ?.version ?? 0;
+    if (currentVersion < 1) {
+      for (const statement of DDL) sql.exec(statement);
+      const dispatchColumns = sql
+        .exec<{ name: string }>("PRAGMA table_info(dispatches)")
+        .toArray();
+      if (!dispatchColumns.some((column) => column.name === "result_json")) {
+        sql.exec("ALTER TABLE dispatches ADD COLUMN result_json TEXT");
+      }
+      const presenceColumns = sql
+        .exec<{ name: string }>("PRAGMA table_info(device_presence)")
+        .toArray();
+      if (!presenceColumns.some((column) => column.name === "antigravity_models")) {
+        sql.exec("ALTER TABLE device_presence ADD COLUMN antigravity_models TEXT");
+      }
+      this.migrateDispatchStateCheck();
+      sql.exec(
+        "INSERT INTO gate_schema_state (id, version) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET version = excluded.version",
       );
     }
-    const presenceColumns = this.ctx.storage.sql
-      .exec<{ name: string }>("PRAGMA table_info(device_presence)")
-      .toArray();
-    if (!presenceColumns.some((column) => column.name === "antigravity_models")) {
-      this.ctx.storage.sql.exec(
-        "ALTER TABLE device_presence ADD COLUMN antigravity_models TEXT",
+    if (currentVersion < 2) {
+      // Which attempt holds each agent container (its sandbox session), so a stale attempt's release can't drop a
+      // later attempt's live container from the inventory.
+      const containerColumns = sql
+        .exec<{ name: string }>("PRAGMA table_info(agent_containers)")
+        .toArray();
+      if (!containerColumns.some((column) => column.name === "holder")) {
+        sql.exec("ALTER TABLE agent_containers ADD COLUMN holder TEXT");
+      }
+      sql.exec(
+        "INSERT INTO gate_schema_state (id, version) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET version = excluded.version",
       );
     }
-    this.migrateDispatchStateCheck();
     this.schemaReady = true;
     const schemaMs = Math.round(performance.now() - startedAt);
-    log("info", "owner_gate_wake_timing", {
-      schemaMs,
-      totalMs: schemaMs,
-    });
+    if (schemaMs >= 50) {
+      log("info", "owner_gate_wake_timing", {
+        schemaMs,
+        totalMs: schemaMs,
+      });
+    }
   }
 
   private migrateDispatchStateCheck(): void {

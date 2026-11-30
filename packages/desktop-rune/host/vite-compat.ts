@@ -4,10 +4,83 @@
 import type { BunPlugin } from "bun";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { atAppRoot, fromRoot, MODULE_PATHS, relocateModulePaths } from "../../../scripts/lib/module-paths.mjs";
 import { uiBuildMode } from "./services/ui-mode";
 
 const DESKTOP_UI_SRC = resolve(import.meta.dir, "../../desktop-ui/src");
+const REPO_ROOT = resolve(import.meta.dir, "../../..");
+// Files the UI names by path (assets, lazy JSON, a module's own location) are expressions on the
+// app folder it runs from, not this build's folder: the boot bundle a first install opens from
+// is built elsewhere (scripts/build-app-bundle.mjs, scripts/lib/module-paths.mjs).
+const AT_APP = atAppRoot(REPO_ROOT);
+const assetUrl = (path: string) => `export default ${AT_APP.url(fromRoot(REPO_ROOT, path))};`;
+/**
+ * A lazily imported JSON file, read from the app folder when it is imported. The path is a call Bun
+ * can't resolve at build time, so the bundle doesn't carry every file a glob names: `AT_APP.path`'s
+ * literal fallback put all 28 of desktop-ui's locale catalogs (5.5 MB of JSON, 7.3 MB once escaped to
+ * ASCII) into the UI boot bundle and its bytecode, resident in the host for good.
+ */
+const appFileAtRuntime = (path: string) =>
+  `(globalThis.__stellaAppPath ?? ((relative) => ${JSON.stringify(`${REPO_ROOT}/`)} + relative))(${JSON.stringify(fromRoot(REPO_ROOT, path))})`;
+
+/**
+ * Large static prose/HTML contract modules the UI reads only once a page opens (Meet Stella, What's
+ * New, Legal, Email). On Desktop Rune (`appPaths`, Stage 1 app bundles included: they ship every
+ * `packages/contracts` file) the bundle holds a stub instead, which loads the module from the app
+ * folder on first use: ~386 KB of source and ~900 KB of bytecode stay out of `App.js` + `App.js.jsc`.
+ * The stub serves the module's own exports, read at build time; `eager` names string constants the
+ * UI reads at boot, inlined from the source so reading them loads nothing.
+ */
+const LAZY_PROSE_CONTRACTS: Readonly<Record<string, { eager?: readonly string[] }>> = {
+  "packages/contracts/meet-stella-guide.ts": {},
+  "packages/contracts/meet-stella-guide-view.ts": { eager: ["MEET_STELLA_GUIDE_VIEW_PATH"] },
+  "packages/contracts/stella-releases.ts": {},
+  "packages/contracts/legal-text.ts": {},
+  "packages/contracts/email-page.ts": { eager: ["EMAIL_PAGE_CANVAS"] },
+};
+
+const proseScanner = new Bun.Transpiler({ loader: "ts" });
+
+/**
+ * The stub for a lazy prose module, or null to bundle it as usual (a default export, an
+ * `export *`, or an eager name that isn't a plain string constant).
+ *
+ * The module is loaded with a `require` of its own (`createRequire`): the UI module registry's
+ * `require` reads `C:` in a Windows path as one of its tags. It is loaded again when its file
+ * changed since this process last loaded it, so a swapped-in UI shows an edited release note or
+ * legal text rather than the copy an earlier generation cached.
+ */
+function lazyProseStub(filePath: string, src: string, eager: readonly string[]): string | null {
+  if (/^\s*export\s*\*/m.test(src)) return null;
+  const { exports } = proseScanner.scan(src);
+  if (exports.includes("default")) return null;
+  const inline: Record<string, string> = {};
+  for (const name of eager) {
+    const literal = src.match(new RegExp(`^export const ${name}\\s*=\\s*("(?:[^"\\\\\\n]|\\\\.)*")\\s*;?\\s*$`, "m"))?.[1];
+    if (literal === undefined) return null;
+    inline[name] = JSON.parse(literal) as string;
+  }
+  const lazy = exports.filter((name) => !(name in inline));
+  return [
+    `let _m;`,
+    `const _l = () => (_m ??= (() => {`,
+    `  const file = ${appFileAtRuntime(filePath)};`,
+    `  const loaded = (globalThis.__stellaLazyAppModules ??= new Map());`,
+    `  let stamp = "";`,
+    `  try { const s = require("node:fs").statSync(file); stamp = s.mtimeMs + ":" + s.size; } catch {}`,
+    `  const hit = loaded.get(file);`,
+    `  if (hit && hit.stamp === stamp) return hit.exports;`,
+    `  const load = require("node:module").createRequire(file);`,
+    `  delete load.cache[load.resolve(file)];`,
+    `  const mod = load(file);`,
+    `  loaded.set(file, { stamp, exports: mod });`,
+    `  return mod;`,
+    `})());`,
+    `Object.defineProperty(exports, "__esModule", { value: true });`,
+    ...Object.entries(inline).map(([name, value]) => `exports[${JSON.stringify(name)}] = ${JSON.stringify(value)};`),
+    `for (const _k of ${JSON.stringify(lazy)}) Object.defineProperty(exports, _k, { enumerable: true, get: () => _l()[_k] });`,
+  ].join("\n");
+}
 const REPLACE_DIR = resolve(import.meta.dir, "../ui/replace");
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".json"];
 const ASSET = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|mov|wasm|pdf|txt|md|html)$/i;
@@ -113,7 +186,7 @@ function querySuffix(o: GlobOptions): string {
   return `?${new URLSearchParams(o.query)}`;
 }
 
-function rewriteGlobs(src: string, file: string): string {
+function rewriteGlobs(src: string, file: string, appPaths: boolean): string {
   const hoisted: string[] = [];
   let out = "";
   let at = 0;
@@ -144,7 +217,8 @@ function rewriteGlobs(src: string, file: string): string {
         entries.push(`${JSON.stringify(key)}: ${name}`);
       } else {
         const pick = options.import && options.import !== "*" ? `.then((m) => m[${JSON.stringify(options.import)}])` : "";
-        const target = path.endsWith(".json") && !suffix ? `String(${spec})` : spec;
+        // The web page bundles lazy JSON (its own chunk); the desktop reads it from the app folder.
+        const target = path.endsWith(".json") && !suffix ? (appPaths ? appFileAtRuntime(path) : AT_APP.path(fromRoot(REPO_ROOT, path))) : spec;
         entries.push(`${JSON.stringify(key)}: () => import(${target})${pick}`);
       }
     }
@@ -155,56 +229,92 @@ function rewriteGlobs(src: string, file: string): string {
   return hoisted.join("\n") + (hoisted.length ? "\n" : "") + out + src.slice(at);
 }
 
-export const viteCompat: BunPlugin = {
-  name: "stella-vite-compat",
-  setup(build) {
-    // The UI is a client, as in Chromium; Bun's `bun` condition would make the router a server.
-    build.onResolve({ filter: /^@tanstack\/router-core\/isServer$/ }, (args) => {
-      const pkg = Bun.resolveSync("@tanstack/router-core/package.json", args.importer);
-      return { path: join(dirname(pkg), "dist/esm/isServer/client.js") };
-    });
+const READY = slashed(resolve(import.meta.dir, "services/ui-ready.ts"));
+/** `import("./x")` / `import("@/x")` of a UI source module (not JSON, an asset or a query). */
+const DYNAMIC_IMPORT = /(?<![\w$.])import\(\s*(["'])((?:\.{1,2}|@)\/[^"'\n?]+?)\1\s*\)/g;
+const NOT_SOURCE = /\.(json|css)$|\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|mov|wasm|pdf|txt|md|html)$/i;
 
-    build.onResolve({ filter: /^@\// }, (args) => {
-      const path = resolveSpecifier(args.path, args.importer);
-      return path ? { path: replacementFor(path, args.importer) ?? path } : undefined;
-    });
+/**
+ * The desktop UI is one bundle that holds every module it can import, yet Bun answers its
+ * `import()` a microtask later, and `React.lazy` suspends on that: each lazily imported viewer,
+ * dialog or tab showed nothing on its first open for React's fallback throttle (300 ms). Here an
+ * `import()` of a UI module takes the bundled module at once, as a settled thenable (ui-ready.ts)
+ * that React's `lazy` reads within the render. Type positions (`typeof import("./x")`,
+ * `import("./x").Name`) stay as they are. The helper's import goes last, keeping line numbers.
+ */
+function readyImports(src: string): string {
+  let n = 0;
+  const out = src.replace(DYNAMIC_IMPORT, (all: string, _quote: string, spec: string, at: number) => {
+    if (NOT_SOURCE.test(spec) || /\btypeof\s*$/.test(src.slice(Math.max(0, at - 24), at))) return all;
+    if (/^\s*\.\s*(?!(?:then|catch|finally)\b)[A-Za-z_$]/.test(src.slice(at + all.length, at + all.length + 40))) return all;
+    n++;
+    return `__stellaReadyImport(() => require(${JSON.stringify(spec)}))`;
+  });
+  return n ? `${out}\nimport { readyImport as __stellaReadyImport } from ${JSON.stringify(READY)};\n` : src;
+}
 
-    build.onResolve({ filter: /^\.\.?\// }, (args) => {
-      if (!args.importer.startsWith(DESKTOP_UI_SRC + sep)) return undefined;
-      const path = resolveSpecifier(args.path, args.importer);
-      const replacement = path && replacementFor(path, args.importer);
-      return replacement ? { path: replacement } : undefined;
-    });
+/**
+ * The Bun plugin for building desktop-ui's modules as Vite would. `readyImports` (the desktop
+ * UI bundle, which holds every module) settles `import()` of the UI's own modules at once.
+ * `appPaths: false` (the web page) leaves a module's own location (`import.meta.url`,
+ * `__dirname`) to the browser, where it is the chunk's URL, instead of the app folder's files.
+ */
+export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: boolean } = {}): BunPlugin {
+  const appPaths = options.appPaths ?? true;
+  return {
+    name: "stella-vite-compat",
+    setup(build) {
+      build.onResolve({ filter: /^@\// }, (args) => {
+        const path = resolveSpecifier(args.path, args.importer);
+        return path ? { path: replacementFor(path, args.importer) ?? path } : undefined;
+      });
 
-    build.onResolve({ filter: /\?(url|raw|inline|worker|worker&url)$/ }, (args) => {
-      const [spec, query] = args.path.split("?");
-      const path = resolveSpecifier(spec, args.importer) ?? (spec.startsWith("/") ? spec : undefined);
-      return path ? { path, namespace: "vite-asset", pluginData: { query } } : undefined;
-    });
+      build.onResolve({ filter: /^\.\.?\// }, (args) => {
+        if (!args.importer.startsWith(DESKTOP_UI_SRC + sep)) return undefined;
+        const path = resolveSpecifier(args.path, args.importer);
+        const replacement = path && replacementFor(path, args.importer);
+        return replacement ? { path: replacement } : undefined;
+      });
 
-    build.onLoad({ filter: /.*/, namespace: "vite-asset" }, (args) => {
-      const query = (args as { pluginData?: { query?: string } }).pluginData?.query ?? "url";
-      if (query === "raw") return { contents: `export default ${JSON.stringify(readFileSync(args.path, "utf8"))};`, loader: "js" };
-      return { contents: `export default ${JSON.stringify(pathToFileURL(args.path).href)};`, loader: "js" };
-    });
+      build.onResolve({ filter: /\?(url|raw|inline|worker|worker&url)$/ }, (args) => {
+        const [spec, query] = args.path.split("?");
+        const path = resolveSpecifier(spec, args.importer) ?? (spec.startsWith("/") ? spec : undefined);
+        return path ? { path, namespace: "vite-asset", pluginData: { query } } : undefined;
+      });
 
-    build.onLoad({ filter: /\.css$/ }, () => ({ contents: "export default {};", loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "vite-asset" }, (args) => {
+        const query = (args as { pluginData?: { query?: string } }).pluginData?.query ?? "url";
+        if (query === "raw") return { contents: `export default ${JSON.stringify(readFileSync(args.path, "utf8"))};`, loader: "js" };
+        return { contents: assetUrl(args.path), loader: "js" };
+      });
 
-    build.onLoad({ filter: ASSET }, (args) => {
-      if (args.path.includes("/node_modules/") && !/\.(png|jpe?g|gif|webp|svg)$/i.test(args.path)) return undefined;
-      return { contents: `export default ${JSON.stringify(pathToFileURL(args.path).href)};`, loader: "js" };
-    });
+      build.onLoad({ filter: /\.css$/ }, () => ({ contents: "export default {};", loader: "js" }));
 
-    build.onLoad({ filter: SOURCE }, (args) => {
-      if (args.path.includes("/node_modules/")) return undefined;
-      const src = readFileSync(args.path, "utf8");
-      const glob = src.includes("import.meta.glob");
-      const env = src.includes("import.meta.env");
-      if (!glob && !env) return undefined;
-      let contents = glob ? rewriteGlobs(src, args.path) : src;
-      if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, envExpression());
-      const ext = args.path.match(SOURCE)![1];
-      return { contents, loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
-    });
-  },
-};
+      build.onLoad({ filter: ASSET }, (args) => {
+        if (args.path.includes("/node_modules/") && !/\.(png|jpe?g|gif|webp|svg)$/i.test(args.path)) return undefined;
+        return { contents: assetUrl(args.path), loader: "js" };
+      });
+
+      build.onLoad({ filter: SOURCE }, (args) => {
+        const src = readFileSync(args.path, "utf8");
+        const lazyProse = appPaths ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
+        const stub = lazyProse ? lazyProseStub(args.path, src, lazyProse.eager ?? []) : null;
+        if (stub !== null) return { contents: stub, loader: "js" };
+        const ownPaths = appPaths && MODULE_PATHS.test(src);
+        if (/[\\/]node_modules[\\/]/.test(args.path) && !ownPaths) return undefined;
+        const glob = src.includes("import.meta.glob");
+        const env = src.includes("import.meta.env");
+        const ready = !!options.readyImports && src.includes("import(");
+        if (!glob && !env && !ownPaths && !ready) return undefined;
+        let contents = glob ? rewriteGlobs(src, args.path, appPaths) : src;
+        if (ready) contents = readyImports(contents);
+        if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, envExpression());
+        if (ownPaths) contents = relocateModulePaths(contents, args.path, REPO_ROOT, AT_APP);
+        const ext = args.path.match(SOURCE)![1];
+        return { contents, loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
+      });
+    },
+  };
+}
+
+export const viteCompat: BunPlugin = viteCompatPlugin();

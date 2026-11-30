@@ -7,8 +7,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 import { compileView } from "../src/compile";
-import { iconProblems } from "../src/icons";
+import { iconProblems, VIEW_ICONS } from "../src/icons";
+import { LUCIDE_ALIASES } from "../src/icon-aliases.gen";
 import { awaitViewStatus } from "../src/files";
+import { VIEW_MODULE_EXPORTS, VIEW_REACT_EXTRAS } from "../src/protocol";
 
 const files = process.argv.slice(2).map((f) => resolve(f));
 if (files.length === 0) {
@@ -17,13 +19,49 @@ if (files.length === 0) {
 }
 
 const typesFile = resolve(import.meta.dirname, "../types/view.d.ts");
+const habitsFile = resolve(import.meta.dirname, "../types/habits.d.ts");
 const scratch = mkdtempSync(join(tmpdir(), "stella-view-check-"));
 const ambient = join(scratch, "ambient.d.ts");
-writeFileSync(ambient, `/// <reference path="${typesFile}" />\n`);
+const lucideTypes = join(scratch, "lucide.d.ts");
+const ambientFiles = ambientTypes();
+writeFileSync(ambient, ambientFiles.globals);
+writeFileSync(lucideTypes, ambientFiles.lucide);
+
+/**
+ * What every device gives a view without an import, as the compiler does: the kit's names (it
+ * imports those a view uses for it) and lucide-react's icon components by every name React has.
+ */
+function ambientTypes(): { globals: string; lucide: string } {
+  const pascal = (kebab: string) => kebab.replace(/(^|-)([a-z0-9])/gu, (_, __, c: string) => c.toUpperCase());
+  const icons = new Set<string>();
+  for (const key of [...Object.keys(VIEW_ICONS), ...Object.keys(LUCIDE_ALIASES)]) {
+    const name = pascal(key);
+    if (!/^[A-Z][\w$]*$/u.test(name)) continue;
+    icons.add(name);
+    icons.add(`${name}Icon`);
+    icons.add(`Lucide${name}`);
+  }
+  const lucide = [...icons].map((name) => `  export const ${name}: LucideIcon;`).join("\n");
+  const lucideModule = (from: string) =>
+    `declare module "${from}" {\n  export type LucideProps = { size?: number | string; color?: string; strokeWidth?: number | string; className?: string; style?: StellaWeb.Style; onClick?: (event: StellaWeb.Event) => void; key?: import("@stella/view").Key };\n  export type LucideIcon = (props: LucideProps) => import("@stella/view").Element;\n  export const Icon: LucideIcon;\n${lucide}\n}\n`;
+  const globals = [...VIEW_MODULE_EXPORTS, ...VIEW_REACT_EXTRAS].filter((name) => name !== "h").map((name) => `  const ${name}: typeof V.${name};`).join("\n");
+  return {
+    // A module (it imports), so `declare global` adds globals.
+    globals: [
+      `/// <reference path="${typesFile}" />`,
+      `/// <reference path="${habitsFile}" />`,
+      `import type * as V from "@stella/view";`,
+      `declare global {\n${globals}\n  const React: typeof import("react").default;\n}`,
+      "",
+    ].join("\n"),
+    // A script, so these declare the modules rather than augment them.
+    lucide: ["lucide-react", "lucide", "lucide-react-native"].map(lucideModule).join("\n"),
+  };
+}
 
 let problems = 0;
 try {
-  const program = ts.createProgram([...files, ambient, typesFile], {
+  const program = ts.createProgram([...files, ambient, lucideTypes, typesFile, habitsFile], {
     strict: true,
     noEmit: true,
     target: ts.ScriptTarget.ES2022,

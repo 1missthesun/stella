@@ -14,15 +14,19 @@ import {
 import type { ClaudeLocalLogin, EngineConnection } from "@stella/contracts/backend/engines";
 import { readStoredClaudeLogin, type StoredClaudeLogin } from "@stella/contracts/claude-login";
 import { buildExternalCliChildEnv } from "@stella/node-shared/integrations/external-cli-resolution";
+import { effectiveClaudeConfigDir, readClaudeLogin } from "@stella/node-shared/integrations/claude-login-store";
 import type {
   ClaudeCliInstallProgress,
   ClaudeCliInstallResult,
 } from "@stella/contracts/claude-local-accounts";
 import { callRuntimeAppService, watchAppServiceProgress } from "./runtime-app-services.js";
+import { claudeKeychainReach } from "./claude-keychain-reach.js";
 import type { EngineAccountAccess } from "./engine-account-access.js";
 
 const ACCOUNTS_DIR = "claude-accounts";
 const DEFAULT_CONFIG_ID = "default";
+/** The login Stella last used, for the launcher's Repair (launcher-repair.mjs). */
+const ACTIVE_FILE = "active.json";
 const LOGIN_TIMEOUT_MS = 15 * 60_000;
 const LOGIN_URL_TIMEOUT_MS = 30_000;
 const STATUS_TIMEOUT_MS = 20_000;
@@ -42,34 +46,22 @@ type ConfigStatus = ClaudeLocalConfig & {
   createdAt: number;
 };
 
-/**
- * The login stored in a config directory, read from Claude Code's own file
- * without any secret leaving this function. Used when `claude auth status`
- * reports a different credential (a token in Claude Code's settings) than
- * the login Stella's turns run on. macOS keeps the login in the keychain,
- * where the status is read instead.
- */
 /** Claude Code's own default: `CLAUDE_CONFIG_DIR` when set, else ~/.claude. */
 const defaultConfigDir = (): string | null => process.env.CLAUDE_CONFIG_DIR?.trim() || null;
 
-const readStoredLogin = (dir: string | null): StoredClaudeLogin & { plan?: string } => {
-  let raw: string | null = null;
-  try {
-    raw = fs.readFileSync(
-      path.join(dir ?? defaultConfigDir() ?? path.join(homedir(), ".claude"), ".credentials.json"),
-      "utf8",
-    );
-  } catch {
-    return { present: false, alive: false };
-  }
-  const stored = readStoredClaudeLogin(raw);
-  let plan: string | undefined;
-  try {
-    plan = text((JSON.parse(raw) as { claudeAiOauth?: { subscriptionType?: unknown } }).claudeAiOauth?.subscriptionType);
-  } catch {
-    plan = undefined;
-  }
-  return { ...stored, ...(plan ? { plan } : {}) };
+/**
+ * The login stored for a config directory, read where Claude Code keeps it
+ * (on macOS the login keychain by path, not through the Keychain search list)
+ * without any secret leaving this function. Used when `claude auth status`
+ * reports a different credential (a token in Claude Code's settings), or none
+ * because its own Keychain lookup came back empty: the stored login is what
+ * Stella's turns run on (the runtime hands it to Claude Code).
+ */
+const readStoredLogin = async (dir: string | null): Promise<StoredClaudeLogin & { plan?: string }> => {
+  const stored = await readClaudeLogin(effectiveClaudeConfigDir(dir)).catch(() => null);
+  if (!stored) return { present: false, alive: false };
+  const plan = text(stored.oauth.subscriptionType);
+  return { ...readStoredClaudeLogin(JSON.stringify(stored.document)), ...(plan ? { plan } : {}) };
 };
 
 const storedEmail = (dir: string | null): string | undefined => {
@@ -112,6 +104,7 @@ export type ClaudeCodeConfigForTurn = {
   configDir: string | null;
   email?: string;
   signedIn: boolean;
+  unreachable?: "keychain";
 };
 
 export type ClaudeLocalAccountsOptions = {
@@ -215,13 +208,30 @@ export class ClaudeLocalAccounts {
     return resolved;
   }
 
-  noteRejected(configDir: string | null): void {
-    const config = (this.configs ?? []).find((entry) => entry.dir === configDir);
+  async noteRejected(configDir: string | null): Promise<void> {
+    const found = (this.configs ?? []).find((entry) => entry.dir === configDir);
+    if (!found) return;
+    // A login Stella can read by path is handed to Claude Code as it is, so a
+    // refusal of it is Anthropic's, whatever the Keychain search list says.
+    const unreachable =
+      !(await readStoredLogin(configDir)).present &&
+      (await claudeKeychainReach(configDir ?? defaultConfigDir())) === "unreachable";
+    const config = (this.configs ?? []).find((entry) => entry.configId === found.configId);
     if (!config) return;
-    this.rejected.set(config.configId, config.loginExpiresAt ?? null);
-    this.configs = (this.configs ?? []).map((entry) =>
-      entry === config ? { ...entry, loggedIn: false, ended: true } : entry,
-    );
+    if (unreachable) {
+      console.warn("[claude-accounts] a Claude login is in the login keychain but Keychain lookups don't find it", {
+        configId: config.configId,
+      });
+    } else {
+      this.rejected.set(config.configId, config.loginExpiresAt ?? null);
+    }
+    this.configs = (this.configs ?? []).map((entry) => {
+      if (entry !== config) return entry;
+      const { ended: _ended, unreachable: _unreachable, ...rest } = entry;
+      return unreachable
+        ? { ...rest, loggedIn: false, unreachable: "keychain" as const }
+        : { ...rest, loggedIn: false, ended: true };
+    });
     this.broadcastIfChanged();
     void this.reportIfChanged();
   }
@@ -239,7 +249,7 @@ export class ClaudeLocalAccounts {
     return {
       cliInstalled: this.cliInstalled,
       configs: (this.configs ?? []).map(
-        ({ configId, isDefault, loggedIn, email, plan, loginExpiresAt, ended }) => ({
+        ({ configId, isDefault, loggedIn, email, plan, loginExpiresAt, ended, unreachable }) => ({
           configId,
           isDefault,
           loggedIn,
@@ -247,6 +257,7 @@ export class ClaudeLocalAccounts {
           ...(plan ? { plan } : {}),
           ...(loginExpiresAt !== undefined ? { loginExpiresAt } : {}),
           ...(ended ? { ended: true } : {}),
+          ...(unreachable ? { unreachable } : {}),
         }),
       ),
       activeConfigId: active?.configId ?? null,
@@ -268,9 +279,21 @@ export class ClaudeLocalAccounts {
         expiresAt,
       };
     }
+    const wanted = lower(this.chosenAccount()?.email);
+    const unreachable = (this.configs ?? []).filter((config) => config.unreachable);
+    if (unreachable.length > 0) {
+      const config =
+        (wanted ? unreachable.find((entry) => lower(entry.email) === wanted) : undefined) ??
+        unreachable.find((entry) => entry.isDefault) ??
+        unreachable[0]!;
+      return {
+        state: "unreachable",
+        configId: config.configId,
+        ...(config.email ? { email: config.email } : {}),
+      };
+    }
     const ended = (this.configs ?? []).filter((config) => config.ended);
     if (ended.length === 0) return undefined;
-    const wanted = lower(this.chosenAccount()?.email);
     const config =
       (wanted ? ended.find((entry) => lower(entry.email) === wanted) : undefined) ??
       ended.find((entry) => entry.isDefault) ??
@@ -614,7 +637,7 @@ export class ClaudeLocalAccounts {
       plan = text(status.subscriptionType);
       loginExpiresAt = epochMs(status.loginExpiresAt);
     } else {
-      const stored = readStoredLogin(dir);
+      const stored = await readStoredLogin(dir);
       loggedIn = stored.alive;
       present = stored.present;
       email = storedEmail(dir);
@@ -622,6 +645,16 @@ export class ClaudeLocalAccounts {
       loginExpiresAt = stored.expiresAt;
     }
     if (loggedIn && loginExpiresAt !== undefined && loginExpiresAt <= Date.now()) loggedIn = false;
+    if (!loggedIn && !present && (await claudeKeychainReach(dir ?? defaultConfigDir())) === "unreachable") {
+      this.rejected.delete(configId);
+      return {
+        ...base,
+        loggedIn: false,
+        known: true,
+        unreachable: "keychain",
+        ...(email ? { email } : {}),
+      };
+    }
     if (this.rejected.has(configId)) {
       if (loggedIn && this.rejected.get(configId) === (loginExpiresAt ?? null)) loggedIn = false;
       else if (loggedIn) this.rejected.delete(configId);
@@ -751,7 +784,13 @@ export class ClaudeLocalAccounts {
       return { configDir: null, signedIn: true };
     }
     const config = this.activeConfig();
-    if (!config) return { configDir: null, signedIn: false };
+    if (!config) {
+      return {
+        configDir: null,
+        signedIn: false,
+        ...(configs.some((entry) => entry.unreachable) ? { unreachable: "keychain" as const } : {}),
+      };
+    }
     return {
       configDir: config.dir,
       ...(config.email ? { email: config.email } : {}),
@@ -833,10 +872,45 @@ export class ClaudeLocalAccounts {
   }
 
   private broadcastIfChanged(): void {
-    const key = JSON.stringify(this.state());
+    const state = this.state();
+    const key = JSON.stringify(state);
     if (key === this.lastBroadcast) return;
     this.lastBroadcast = key;
+    this.rememberActive(state);
     this.options.onChanged();
+  }
+
+  /**
+   * Records which login Stella's turns use, for the launcher's Repair: it
+   * runs while Stella can't start, so it can't ask Stella or reach the
+   * account settings. The chosen email is kept while the settings aren't
+   * loaded (offline, signed out of Stella).
+   */
+  private rememberActive(state: ClaudeLocalAccountsState): void {
+    if (!this.configs || this.configs.some((config) => !config.known)) return;
+    const file = path.join(this.accountsDir, ACTIVE_FILE);
+    let previous: { chosenEmail?: unknown } = {};
+    try {
+      previous = JSON.parse(fs.readFileSync(file, "utf8")) as { chosenEmail?: unknown };
+    } catch {}
+    const chosenEmail = this.options.engineAccounts.settings()
+      ? state.chosenEmail
+      : text(previous.chosenEmail);
+    const active = this.configs.find((config) => config.configId === state.activeConfigId);
+    // Logins Anthropic refused, by the expiry they had then, so Repair passes over them too.
+    const record = {
+      configId: state.activeConfigId,
+      ...(active?.email ? { email: active.email } : {}),
+      ...(chosenEmail ? { chosenEmail } : {}),
+      ...(this.rejected.size ? { rejected: Object.fromEntries(this.rejected) } : {}),
+    };
+    try {
+      if (JSON.stringify(previous) === JSON.stringify(record)) return;
+      fs.mkdirSync(this.accountsDir, { recursive: true });
+      const temp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+      fs.renameSync(temp, file);
+    } catch {}
   }
 
   private async reportIfChanged(): Promise<void> {

@@ -13,9 +13,9 @@ if [ -n "${STELLA_LINUX_UPDATE_PUBLIC_KEY:-}" ]; then
   defaults+=("-DUPDATE_PUBLIC_KEY=\"$STELLA_LINUX_UPDATE_PUBLIC_KEY\"")
 fi
 cc -O2 -g0 -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations \
-  -DLAUNCHER_HTML="\"$(cd ../common && pwd)/launcher.html\"" \
+  -DLAUNCHER_FONTS="\"$(cd ../common/fonts && pwd)\"" \
   -DLAUNCHER_VERSION="${STELLA_LAUNCHER_VERSION:-0}" \
   ${defaults[@]+"${defaults[@]}"} \
-  -o build/stella-launcher stella-launcher.c \
-  $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1 libcrypto) $(pkg-config --cflags libsecret-1) -ldl -pthread
+  -o build/stella-launcher stella-launcher.c ../common/launcher_ui.c \
+  $(pkg-config --cflags --libs gtk+-3.0 pangocairo pangoft2 fontconfig libcrypto) $(pkg-config --cflags libsecret-1) -ldl -lm -pthread
 echo "Built $(pwd)/build/stella-launcher"

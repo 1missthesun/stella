@@ -1,7 +1,6 @@
 import { classifyStellaProviderError } from "@/features/chat/streaming/stella-provider-error-classifier";
 import { dismissComposerNotice, presentComposerNotice } from "@/features/chat/composer-notice-store";
 import { openConnectPlan } from "@/features/chat/connect-plan/connect-plan";
-import { CONNECT_PLAN_COPY } from "@stella/contracts/connect-plan-offer";
 import { translateNow } from "@/shared/i18n/active-translator";
 import { detectLlmRouteFailureKind } from "@stella/contracts/llm-route-failure";
 
@@ -33,8 +32,6 @@ export const clearHeldSend = (conversationId?: string | null): void => {
   if (conversationId !== undefined && held.conversationId !== conversationId) return;
   held = null;
 };
-
-export const hasHeldSend = (): boolean => held !== null;
 
 export const isRetryingHeldSend = (): boolean => quietMisses;
 
@@ -70,7 +67,7 @@ const openEnginePicker = (conversationId: string | null) => {
   openConnectPlan({
     conversationId,
     reason: "no-engine",
-    description: CONNECT_PLAN_COPY.chooseBody,
+    description: translateNow("chat.connectPlan.chooseBody"),
     resend: () => void retryHeldSend({ attempts: 3 }),
   });
 };
@@ -84,7 +81,7 @@ export const presentHeldSendNotice = (conversationId: string | null): void => {
     description: translateNow("chat.heldSend.description"),
     action: { label: translateNow("chat.heldSend.signIn"), onClick: openSignIn },
     secondaryAction: {
-      label: translateNow("chat.heldSend.connect"),
+      label: translateNow("chat.connectPlan.pillAction"),
       onClick: () => openEnginePicker(conversationId),
     },
   });

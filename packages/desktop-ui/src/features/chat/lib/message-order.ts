@@ -1,4 +1,9 @@
-import { placeUnrecordedRows, type ChatRowPlace } from "@stella/contracts/chat-placement";
+import {
+  keepRepliesBelowQueuedRows,
+  placeUnrecordedRows,
+  type ChatRowPlace,
+  type QueuedRowView,
+} from "@stella/contracts/chat-placement";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 
 export const assistantOwnerId = (message: MessageRecord): string | undefined => {
@@ -40,3 +45,26 @@ export const newestSequence = (messages: readonly MessageRecord[]): number | und
   }
   return newest;
 };
+
+const isShownUserRow = (message: MessageRecord): boolean =>
+  message.type === "user_message" &&
+  (message.payload?.metadata as { ui?: { visibility?: unknown } } | undefined)?.ui?.visibility !== "hidden";
+
+const entryNumber = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) ? value : undefined;
+
+const queuedRowView = (message: MessageRecord): QueuedRowView => {
+  if (message.type === "assistant_message") {
+    const entry = entryNumber(message.payload?.piEntry);
+    return { kind: "reply", ...(entry !== undefined ? { entry } : {}), ...(message.sequence !== undefined ? { sequence: message.sequence } : {}) };
+  }
+  if (!isShownUserRow(message)) return { kind: "other" };
+  const entry = entryNumber(message.payload?.sentAfterEntry);
+  if (entry !== undefined) return { kind: "message", sentAfter: { entry } };
+  const sequence = entryNumber(message.payload?.sentAfterSequence);
+  return { kind: "message", ...(sequence !== undefined ? { sentAfter: { sequence } } : {}) };
+};
+
+/** `keepRepliesBelowQueuedRows` for the chat's records. */
+export const keepRepliesBelowQueuedMessages = (messages: MessageRecord[]): MessageRecord[] =>
+  keepRepliesBelowQueuedRows(messages, queuedRowView);

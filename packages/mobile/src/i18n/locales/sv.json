@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Vyer",
+      "removeView": "Ta bort från Appar",
+      "tabApps": "Appar",
+      "addToApps": "Lägg till i Appar",
+      "moveFailed": "Det gick inte att flytta vyn.",
+      "viewsEmptyBody": "Rapporter, jämförelser och andra vyer som Stella gör sparas här.",
+      "emptyBodyWithViews": "Be Stella bygga en app åt dig, eller lägg till en av dina vyer i Appar."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -17,20 +26,6 @@
         "reasoningEffortLabel": "Resonemangsnivå",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Det gick inte att uppdatera modellinställningarna"
-      },
-      "catchUp": {
-        "pill": "Sammanfattning",
-        "pillLabel": "Sammanfatta {count} nya meddelanden",
-        "title": "Sammanfattning",
-        "done": "Klart",
-        "ongoing": "Pågår",
-        "waiting": "Väntar på dig",
-        "loading": "Sammanfattar…",
-        "failed": "Det gick inte att skriva sammanfattningen.",
-        "retry": "Försök igen",
-        "empty": "Inget nytt värt att nämna.",
-        "close": "Stäng",
-        "notLoaded": "Meddelandet finns inte längre i chatten."
       }
     }
   },
@@ -180,8 +175,6 @@
     "continue": "Fortsätt",
     "gotIt": "Uppfattat",
     "loading": "Laddar…",
-    "next": "Nästa",
-    "previous": "Föregående",
     "tryAgain": "Försök igen"
   },
   "errors": {
@@ -641,13 +634,18 @@
       }
     },
     "p2p": {
-      "entry": "Använd Stella på din dator",
-      "intro": "Öppna Inställningar › Konto › Anslut en enhet i Stella på datorn. Skanna koden som visas, eller skriv den här.",
-      "scan": "Skanna kod",
-      "orType": "eller skriv koden",
-      "cameraDenied": "Stella kan inte använda kameran. Tillåt det i Inställningar, eller skriv koden.",
-      "noCamera": "Det finns ingen kamera här. Skriv koden i stället.",
-      "leave": "Lämna"
+      "title": "Använd din dators Stella",
+      "intro": "Öppna Inställningar › Konto › Anslut en enhet på din dator och skanna koden som visas. Den ansluter direkt till din dator, utan konto.",
+      "cameraDenied": "Stella kan inte använda kameran. Tillåt det i Inställningar eller klistra in koden i stället.",
+      "invalidCode": "Det är inte en parkopplingskod från Stella.",
+      "confirmTitle": "Parkoppla med {name}?",
+      "confirmTitleUnknown": "Parkoppla med den här datorn?",
+      "confirmIntro": "Parkoppla bara med din egen dator: den här telefonen kommer att kunna använda dess Stella.",
+      "confirmId": "Dator-ID {id}",
+      "confirmPair": "Parkoppla",
+      "checking": "Kontrollerar datorn…",
+      "computers": "Dina datorer",
+      "cloudChats": "{name} sparar sina chattar i ditt Stella-konto. Logga in här med det kontot för att se dem."
     },
     "search": {
       "cancelLabel": "Avbryt sökning",
@@ -948,7 +946,9 @@
         "reasonCloudLogin": "Molnets inloggning",
         "reasonOtherLogin": "Tillagd i Stella",
         "reasonOwnLogin": "Den här datorns egen Claude Code-inloggning",
-        "reasonSelected": "Vald i Stella"
+        "reasonSelected": "Vald i Stella",
+        "noteKeychain": "{place}: inloggningen finns kvar, men Macens Nyckelring hittar den inte.",
+        "rowKeychain": "Hittades inte i Nyckelring"
       },
       "claudeLogin": {
         "whereCloud": "Loggar in på Claude Code i ditt moln.",
@@ -1335,6 +1335,33 @@
       "a11y": {
         "back": "Tillbaka till E-post"
       }
+    }
+  },
+  "devices": {
+    "more": "Mer för {name}",
+    "forget": "Glöm",
+    "forgetTitle": "Glöm {name}?",
+    "forgetBody": "Den här enheten slutar ansluta till den. Chattarna finns kvar på den datorn.",
+    "computerChat": "Stella på {name}",
+    "enter": {
+      "label": "Kod",
+      "connect": "Anslut",
+      "connecting": "Ansluter…"
+    },
+    "status": {
+      "online": "Online",
+      "onlineRelay": "Online via ett relä",
+      "offline": "I viloläge eller offline",
+      "connecting": "Ansluter…",
+      "unpaired": "Inte längre parkopplad"
+    },
+    "chat": {
+      "offline": "{name} är i viloläge eller offline. Ansluter igen automatiskt.",
+      "held": "{name} är i viloläge eller offline. Ditt meddelande skickas när den är tillbaka.",
+      "connecting": "Ansluter till {name}…",
+      "unpaired": "{name} kopplade från den här enheten.",
+      "memoryTitle": "Minne på {name}",
+      "memoryEmpty": "Inget sparat ännu."
     }
   }
 }

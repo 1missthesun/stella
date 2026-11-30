@@ -1,4 +1,4 @@
-import { mixOklch, sheet } from "../../theme";
+import { sheet } from "../../theme";
 
 export const useAiAccounts = sheet((c) => ({
   aiProviderHead: { mb: 10, align: "center", justify: "between", gap: 12 },

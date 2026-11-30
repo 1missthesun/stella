@@ -11,6 +11,8 @@ import {
   type MediaAccess,
 } from "@stella/contracts/execution-context";
 import { STELLA_PROMPTS_PATH } from "@stella/contracts/stella-api";
+import { boardContextBlock, type ActivitySnapshot } from "@stella/contracts/backend/activity";
+import { BackendClient } from "@stella/contracts/backend/client";
 import { readOrSeedPersonality } from "@stella/runtime/kernel/personality/personality";
 import { resolveRuntimeSourceAsset } from "@stella/runtime/kernel/shared/runtime-paths";
 import { renderSkillCatalogBlock } from "@stella/runtime/kernel/shared/skill-catalog";
@@ -69,6 +71,51 @@ function servedPrompts(backendUrl: string | undefined) {
   };
 }
 
+const BOARD_FIRST_READ_MS = 1_500;
+
+let boardClient: { baseUrl: string; client: BackendClient } | undefined;
+const boardWatches = new Map<string, { latest?: ActivitySnapshot; first: Promise<void> }>();
+
+/**
+ * The orchestrator's board for one cloud-stored conversation, as its context shows it. The board is
+ * watched live (one socket for every conversation), so a turn reads the newest without a request.
+ */
+export function desktopBoardSource(
+  auth: () => { baseUrl: string; authToken: string } | null,
+  conversationId: string,
+): () => Promise<string | undefined> {
+  return async () => {
+    const current = auth();
+    if (!current) return undefined;
+    if (boardClient?.baseUrl !== current.baseUrl) {
+      boardClient?.client.dispose();
+      boardWatches.clear();
+      boardClient = {
+        baseUrl: current.baseUrl,
+        client: new BackendClient({ baseUrl: current.baseUrl, getToken: async () => auth()?.authToken ?? null }),
+      };
+    }
+    let watch = boardWatches.get(conversationId);
+    if (!watch) {
+      let settle: () => void = () => {};
+      const entry: { latest?: ActivitySnapshot; first: Promise<void> } = { first: new Promise((resolve) => (settle = resolve)) };
+      boardClient.client.watch(
+        "activity.get",
+        { conversationId },
+        (value) => {
+          entry.latest = value;
+          settle();
+        },
+        () => settle(),
+      );
+      boardWatches.set(conversationId, entry);
+      watch = entry;
+    }
+    if (!watch.latest) await Promise.race([watch.first, new Promise((resolve) => setTimeout(resolve, BOARD_FIRST_READ_MS))]);
+    return watch.latest ? boardContextBlock(watch.latest, Date.now()) : undefined;
+  };
+}
+
 export type DesktopSourcesOptions = {
   stellaHome: string;
   backendUrl?: string;
@@ -78,6 +125,7 @@ export type DesktopSourcesOptions = {
   locale?: () => Promise<string | undefined>;
   cloudStored?: boolean;
   executionContext?: () => Promise<ExecutionContextSnapshot | undefined>;
+  board?: () => Promise<string | undefined>;
 };
 
 export function desktopContextSources(options: DesktopSourcesOptions): StellaContextSources {
@@ -110,5 +158,6 @@ export function desktopContextSources(options: DesktopSourcesOptions): StellaCon
     },
     locale: async () => options.locale?.(),
     codeHistory: async (agentType) => agentType !== "orchestrator" || options.cloudStored === true,
+    ...(options.board ? { board: options.board } : {}),
   };
 }

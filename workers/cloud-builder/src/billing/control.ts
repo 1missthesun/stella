@@ -21,6 +21,8 @@ import { dollarsToMicroCents } from "@stella/model-catalog/pricing";
 import { readManagedModelPrices } from "../catalog/prices.js";
 import { ownerGateStub } from "../rpc-release.js";
 import { reportCharges } from "./charge-telemetry.js";
+import { ingestAnonTrialUsage } from "./anon-trial.js";
+import { isAnonTrialSubject } from "@stella/contracts/anon-trial";
 
 const tierCeilingMicroCents = (env: Env, name: string, defaultUsd: number): number => {
   const raw = (env as unknown as Record<string, unknown>)[name];
@@ -163,13 +165,19 @@ export class BillingControl extends WorkerEntrypoint<Env> implements BillingCont
 
   async ingestUsage(batch: GatewayUsageBatch): Promise<GatewayUsageBatchResult> {
     const byOwner = new Map<string, GatewayUsageEvent[]>();
+    const trialEvents: GatewayUsageEvent[] = [];
     for (const event of batch.events) {
+      if (isAnonTrialSubject(event.ownerId)) {
+        trialEvents.push(event);
+        continue;
+      }
       const events = byOwner.get(event.ownerId) ?? [];
       events.push(event);
       byOwner.set(event.ownerId, events);
     }
-    const results = await Promise.all(
-      [...byOwner].map(async ([ownerId, events]) => {
+    const results = await Promise.all([
+      ...(trialEvents.length > 0 ? [ingestAnonTrialUsage(this.env, trialEvents)] : []),
+      ...[...byOwner].map(async ([ownerId, events]) => {
         const result = await ownerGateStub(this.env.OWNER_GATES, ownerId).applyGatewayUsage(events);
         const accepted = new Set(result.accepted);
         this.ctx.waitUntil(
@@ -181,7 +189,7 @@ export class BillingControl extends WorkerEntrypoint<Env> implements BillingCont
         );
         return result;
       }),
-    );
+    ]);
     return {
       accepted: results.flatMap((result) => result.accepted),
       duplicate: results.flatMap((result) => result.duplicate),

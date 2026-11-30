@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { deriveComposerState } from "@/features/chat/composer-context";
+import { canSubmitDraft } from "@/features/chat/chat-column-types";
 import { conversationTabs } from "@/features/chat/services/conversation-tabs-store";
 import { useConversationActivity } from "@/features/chat/hooks/use-conversation-activity";
 import { newestSequence, placeInConversation } from "@/features/chat/lib/message-order";
@@ -97,7 +98,6 @@ const useOwnDeviceId = (enabled: boolean) => {
   }, [enabled]);
   return enabled ? deviceId : null;
 };
-const hasNonWhitespaceText = (text: string) => text.trim().length > 0;
 export function useFullShellChat({
   activeConversationId,
   isOnChatRoute,
@@ -116,10 +116,6 @@ export function useFullShellChat({
   } = useCloudConversationSession();
   const { store: composerMessageStore, setMessage } =
     useComposerMessageStore();
-  const hasComposerText = useComposerMessageSelector(
-    composerMessageStore,
-    hasNonWhitespaceText,
-  );
   const [composerFocusRequestId, setComposerFocusRequestId] = useState(0);
   const { chatContext, setChatContext, selectedText, setSelectedText } =
     useCapturedChatContext();
@@ -504,12 +500,23 @@ export function useFullShellChat({
   const isLoadingNewerMessages = isPrivateChat
     ? localMessageFeed.isLoadingNewer
     : false;
-  const isInitialLoadingMessages = isPrivateChat
-    ? localMessageFeed.isInitialLoading
-    : cloudChat.isInitialLoading;
+  // No conversation yet: the shell is still finding the one to open (the session, the account's
+  // main conversation, the chat picked locally). That is loading too, not an empty chat, so a
+  // reload never flashes "Start a conversation" before the history arrives.
+  const isInitialLoadingMessages =
+    activeConversationId === null ||
+    (isPrivateChat
+      ? localMessageFeed.isInitialLoading
+      : cloudChat.isInitialLoading);
   const loadOlderMessages = isPrivateChat
     ? localMessageFeed.loadOlder
     : cloudChat.conversation.loadOlder;
+  const historyNotice = isPrivateChat
+    ? null
+    : cloudChat.conversation.state.olderNotice;
+  const releaseOlderMessages = isPrivateChat
+    ? undefined
+    : cloudChat.conversation.releaseReadBack;
   const loadNewerMessages = isPrivateChat
     ? localMessageFeed.loadNewer
     : NO_NEWER_CLOUD_MESSAGES;
@@ -559,15 +566,11 @@ export function useFullShellChat({
   const {
     list,
     isPlacingInitialScroll,
-    isAtBottom,
-    isNearBottom,
-    isFollowingLatest,
-    isUserScrolling,
+    flags: scrollFlags,
     noteManualScroll,
     getIsFollowing,
     getShouldFollowSend,
     getIsEffectivelyAtBottom,
-    showScrollButton,
     scrollToBottom,
     releaseFollow,
     followAfterSend,
@@ -587,8 +590,10 @@ export function useFullShellChat({
     displayMessages.length > 0 &&
     isPlacingInitialScroll;
   // A chat holding only Stella's welcome opens on its first line, not its
-  // end; the first message sent from there follows as usual.
+  // end; the first message sent from there follows as usual. Only once its
+  // history is in: a chat still loading may show the welcome before the rest.
   const welcomeOnly =
+    !isInitialLoadingMessages &&
     displayMessages.length === 1 &&
     Boolean(
       parseWelcomeMark(
@@ -693,13 +698,22 @@ export function useFullShellChat({
     setSelectedText,
   ]);
   const hasUnsentAttachments = useHasUnsentBrowserAttachments();
-  const { canSubmit } = deriveComposerState({
-    hasMessage: hasComposerText || hasUnsentAttachments,
-    chatContext,
-    selectedText,
-    conversationId: activeConversationId,
-    requireConversationId: true,
-  });
+  // The draft's text is left to the composer (it follows the draft anyway): following it here
+  // would re-render the whole chat on the first character and on clearing the draft.
+  const submitWith = (hasMessage: boolean) =>
+    deriveComposerState({
+      hasMessage,
+      chatContext,
+      selectedText,
+      conversationId: activeConversationId,
+      requireConversationId: true,
+    }).canSubmit;
+  const canSubmitWithText = submitWith(true);
+  const canSubmitWithoutText = submitWith(hasUnsentAttachments);
+  const submittable = useMemo(
+    () => ({ withText: canSubmitWithText, withoutText: canSubmitWithoutText }),
+    [canSubmitWithText, canSubmitWithoutText],
+  );
   const autoSendDraftReady = useComposerMessageSelector(
     composerMessageStore,
     (text) =>
@@ -708,13 +722,14 @@ export function useFullShellChat({
   );
   useEffect(() => {
     const text = pendingAutoSendTextRef.current;
-    if (!text || !canSubmit || isStreaming) return;
+    if (!text || isStreaming) return;
     if (composerMessageStore.getSnapshot() !== text) return;
+    if (!canSubmitDraft(submittable, text)) return;
     pendingAutoSendTextRef.current = null;
     void handleSend();
   }, [
     autoSendDraftReady,
-    canSubmit,
+    submittable,
     handleSend,
     isStreaming,
     composerMessageStore,
@@ -756,6 +771,8 @@ export function useFullShellChat({
         isLoadingNewer: isLoadingNewerMessages,
         isInitialLoading: isInitialLoadingMessages,
         loadOlder: loadOlderMessages,
+        notice: historyNotice,
+        releaseOlder: releaseOlderMessages,
       },
     }),
     [
@@ -780,6 +797,8 @@ export function useFullShellChat({
       loadOlderActivity,
       loadOlderFiles,
       loadOlderMessages,
+      historyNotice,
+      releaseOlderMessages,
       pendingUserMessageId,
       persistedFiles,
       runtimeStatusText,
@@ -797,7 +816,7 @@ export function useFullShellChat({
       setChatContext,
       selectedText,
       setSelectedText,
-      canSubmit,
+      submittable,
       focusRequestId: composerFocusRequestId,
       requestFocus: () => setComposerFocusRequestId((id) => id + 1),
       onSend: handleSend,
@@ -810,7 +829,7 @@ export function useFullShellChat({
       setChatContext,
       selectedText,
       setSelectedText,
-      canSubmit,
+      submittable,
       composerFocusRequestId,
       handleSend,
       cancelCurrentStream,
@@ -819,11 +838,7 @@ export function useFullShellChat({
   const chatColumnScroll = useMemo(
     () => ({
       list,
-      showScrollButton,
-      isAtBottom,
-      isNearBottom,
-      isFollowingLatest,
-      isUserScrolling,
+      flags: scrollFlags,
       noteManualScroll,
       getIsFollowing,
       scrollToBottom,
@@ -833,11 +848,7 @@ export function useFullShellChat({
     [
       isOpeningScroll,
       list,
-      showScrollButton,
-      isAtBottom,
-      isNearBottom,
-      isFollowingLatest,
-      isUserScrolling,
+      scrollFlags,
       noteManualScroll,
       getIsFollowing,
       scrollToBottom,

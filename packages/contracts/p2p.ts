@@ -5,6 +5,8 @@
 // (`conv.*`), turns started like a cloud turn (`turn.start`) and files moved in chunks. This is the
 // wire contract between the computer's service and a device's client, plus the shapes the UI sees.
 
+import type { BackendClient } from "./backend/client.js";
+import type { BackendError } from "./backend/protocol.js";
 import type { CloudTurnContext } from "./turn-plane/turn-start.js";
 import type { ConversationChannelOpener } from "./conversation-channel.js";
 import type { ComputerTurn } from "./p2p-device.js";
@@ -13,13 +15,6 @@ export const P2P_PROTOCOL_VERSION = 2;
 
 /** QR codes carry `stella://p2p?c=<code>`; the code alone is `stella-p2p1.<…>`. */
 export const P2P_CODE_PREFIX = "stella-p2p1.";
-export const P2P_URL_PREFIX = "stella://p2p?c=";
-
-export const looksLikeP2pCode = (text: string): boolean => {
-  const cleaned = text.replace(/\s+/g, "");
-  return cleaned.startsWith(P2P_CODE_PREFIX) || cleaned.startsWith(P2P_URL_PREFIX + P2P_CODE_PREFIX);
-};
-
 /**
  * A computer's chat as a device shows it: `local_p2p-<first 16 hex of the computer's id>-<rest
  * of its local_ id>`. It stays a private (`local_`) chat to the UI, and the device routes it to
@@ -62,7 +57,14 @@ export type P2pRequest =
   | { m: "conv.close"; ch: string }
   | { m: "turn.start"; conversationId: string; turn: P2pTurnStart }
   | { m: "file.read"; path: string; offset: number; length: number }
-  | { m: "file.put"; upload: string; name: string; mimeType?: string; offset: number; data: string; done: boolean };
+  // A file in the computer's own Drive (while no one is signed in there), by its Drive path.
+  | { m: "file.read"; drive: string; offset: number; length: number }
+  | { m: "file.put"; upload: string; name: string; mimeType?: string; offset: number; data: string; done: boolean }
+  // The computer's own store, while no one is signed in there: the account backend's calls and live
+  // views (`@stella/contracts/backend`), answered as its `/api/rpc` and live socket would.
+  | { m: "rpc"; name: string; args: unknown }
+  | { m: "live.sub"; id: string; view: string; args: unknown }
+  | { m: "live.unsub"; id: string };
 
 export type P2pHello = {
   v: number;
@@ -71,13 +73,21 @@ export type P2pHello = {
   /** The computer's own chat (a `local_` id); null while it keeps its chats in the cloud. */
   conversationId: string | null;
   signedIn: boolean;
+  /** It serves its own store (`rpc`, `live.*`); absent from computers from before it did. */
+  owner?: boolean;
 };
 
 export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string };
 export type P2pFilePut = { path: string } | { received: number };
 
 /** What a computer pushes to a device: a frame of a conversation it opened, or that conversation's end. */
-export type P2pEvent = { t: "conv"; ch: string; frame: string } | { t: "conv.closed"; ch: string; code: number };
+export type P2pEvent =
+  | { t: "conv"; ch: string; frame: string }
+  | { t: "conv.closed"; ch: string; code: number }
+  | { t: "live"; id: string; frame: P2pLiveFrame };
+
+/** A live view's value, or why it has none (`live.sub`). */
+export type P2pLiveFrame = { t: "value"; value: unknown } | { t: "error"; error: BackendError };
 
 export type P2pDevice = {
   id: string;
@@ -107,7 +117,24 @@ export type P2pPeers = { devices: P2pDevice[]; computers: P2pComputer[] };
 
 export type P2pPairing = { code: string; url: string; expiresAt: number };
 
-export type P2pStatus = { id: string; name: string; platform: string; relay: string | null; addrs: string[] };
+/** A short code (`K7M-Q2X-49P`) for the live pairing offer, through Stella's pairing mailbox. */
+export type P2pShortCode = P2pPairing & { short: string };
+
+/** A computer on this network that takes nearby devices. */
+export type P2pNearbyComputer = { id: string; name: string; platform: string; paired: boolean };
+
+/**
+ * A nearby device asking this computer to pair. `code` is null until the person allows the
+ * request; then it is the six digits the device must type.
+ */
+export type P2pConfirmRequest = { request: number; code: string | null; device: { id: string; name: string; platform: string } };
+
+/** Who a full pairing code names, as that computer answered before any pairing (`pair.preview`). */
+export type P2pComputerPreview = { id: string; name: string; platform: string; paired: boolean };
+
+export type P2pPairResult = { computer: P2pComputer; conversationId: string | null };
+
+export type P2pStatus = { id: string; name: string; platform: string; relay: string | null; addrs: string[]; localNetwork?: boolean };
 
 /** What the UI reaches (Rune: `stella.host.p2p`). */
 export type P2pApi = {
@@ -120,8 +147,34 @@ export type P2pApi = {
   /** Fires when a device pairs with the code on screen. */
   onPaired(listener: (device: P2pDevice) => void): () => void;
   revokeDevice(id: string): Promise<void>;
-  /** Pairs this device to the computer whose code this is; resolves with its chat. */
-  pair(code: string): Promise<{ computer: P2pComputer; conversationId: string | null }>;
+  /** A short code for the code on screen (making one if none is), good for 5 minutes. */
+  createShortCode(): Promise<P2pShortCode>;
+  /** Fires when the short code on screen stops working: a wrong guess spent it, or it expired. */
+  onShortCodeEnded(listener: (reason: string) => void): () => void;
+  /** Pairs this device to the computer whose code (full or short) this is; resolves with its chat. */
+  pair(code: string): Promise<P2pPairResult>;
+  /**
+   * Finding and answering devices on this network (mDNS, router port mapping). Off until the person
+   * turns it on in Settings, so opening Stella never asks for local network access.
+   */
+  localNetwork(): boolean;
+  subscribeLocalNetwork(listener: () => void): () => void;
+  setLocalNetwork(on: boolean): Promise<void>;
+  /** Computers on this network, kept current while anyone watches (empty while localNetwork is off). */
+  nearby(): P2pNearbyComputer[];
+  watchNearby(listener: () => void): () => void;
+  /** Asks a nearby computer to pair; it then shows six digits for `confirmNearby`. */
+  askNearby(id: string): Promise<void>;
+  confirmNearby(id: string, digits: string): Promise<P2pPairResult>;
+  cancelNearby(id: string): void;
+  /** Fires when the computer ended a request (`denied`, `failed`, `cancelled`). */
+  onNearbyEnded(listener: (id: string, reason: string) => void): () => void;
+  /** On the computer: the nearby device asking to pair right now. */
+  confirming(): P2pConfirmRequest | null;
+  subscribeConfirming(listener: () => void): () => void;
+  /** Lets the asking device in: this computer then shows the six digits to type on it. */
+  allowNearby(request: number): Promise<void>;
+  denyNearby(request: number): Promise<void>;
   forgetComputer(id: string): Promise<void>;
   /** The computer's chat on this device, once it has said which it is. */
   conversationFor(computerId: string): Promise<string | null>;
@@ -137,6 +190,8 @@ export type P2pConversations = {
   startTurn(conversationId: string, turn: ComputerTurn): Promise<P2pTurnStarted>;
   /** A copy on this device of a file the computer's chat links to (an image it made), or null. */
   localCopy(conversationId: string, path: string): Promise<string | null>;
+  /** The store of the computer a chat is on (its views' data and saved values), and the chat's id there. */
+  owner(conversationId: string | null | undefined): { client: BackendClient; conversationId: string } | null;
   /** The computer holding this chat can't be reached right now. */
   away(conversationId: string): boolean;
 };
@@ -147,7 +202,13 @@ export type P2pNodeEvent =
   | { kind: "event"; from: string; body: unknown }
   | { kind: "device"; id: string; state: "paired" | "connected" | "disconnected" | "revoked" | "rejected"; device?: Omit<P2pDevice, "connected"> }
   | ({ kind: "computer"; id: string; name?: string } & (P2pComputerState | { state: "paired" | "forgotten" }))
-  | { kind: "pairing"; state: "used" | "expired" | "withdrawn" };
+  | { kind: "pairing"; state: "used" | "expired" | "withdrawn" }
+  | { kind: "pairing"; state: "short_ended"; reason: string }
+  | ({ kind: "pairing"; state: "confirm" } & P2pConfirmRequest)
+  | { kind: "pairing"; state: "confirm_done"; request: number; result: string }
+  | ({ kind: "nearby"; state: "found" } & P2pNearbyComputer)
+  | { kind: "nearby"; id: string; state: "lost" }
+  | { kind: "nearby"; id: string; state: "ended"; reason: string };
 
 /** The device link as the desktop engine and the phone engine expose it: `p2p.<name>` commands and their events. */
 export type P2pTransport = {

@@ -1,3 +1,11 @@
+diff -ruN a/.cargo/config.toml b/.cargo/config.toml
+--- a/.cargo/config.toml
++++ b/.cargo/config.toml
+@@ -1,4 +0,0 @@
+-# [build]
+-# target = "aarch64-linux-android"
+-[target.x86_64-apple-darwin]
+-rustflags = ["-C", "link-arg=-mmacosx-version-min=10.12"]
 diff -ruN a/src/webkitgtk/mod.rs b/src/webkitgtk/mod.rs
 --- a/src/webkitgtk/mod.rs
 +++ b/src/webkitgtk/mod.rs
@@ -34,3 +42,28 @@ diff -ruN a/src/wkwebview/class/wry_web_view_delegate.rs b/src/wkwebview/class/w
              if let Ok(r) = Request::builder().uri(url).body(js.to_string()) {
                ipc_handler(r);
              } else {
+diff -ruN a/src/wkwebview/mod.rs b/src/wkwebview/mod.rs
+--- a/src/wkwebview/mod.rs
++++ b/src/wkwebview/mod.rs
+@@ -132,8 +132,12 @@
+ }
+ 
+ /// Decrements `controller`'s reference count, returning if this is the last webview using it.
++///
++/// A webview dropped while its thread's locals are being destroyed (a webview still open when
++/// the process exits) may find the count already gone: it is not the last one then, and the
++/// controller goes with the process, instead of a panic in a thread-local destructor aborting it.
+ fn release_controller(controller: &WKUserContentController) -> bool {
+-  CONTROLLER_REF_COUNT.with(|counts| {
++  CONTROLLER_REF_COUNT.try_with(|counts| {
+     let mut counts = counts.borrow_mut();
+     let key = controller as *const _ as usize;
+     if let Some(count) = counts.get_mut(&key) {
+@@ -148,6 +152,7 @@
+       false
+     }
+   })
++  .unwrap_or(false)
+ }
+ 
+ struct WebViewState {

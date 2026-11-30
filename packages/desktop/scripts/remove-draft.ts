@@ -1,5 +1,5 @@
 import path from "node:path";
-import { removeWorktree } from "../electron/services/app-source/dir-links.js";
+import { removeWorktree } from "@stella/node-shared/app-source/dir-links.js";
 
 // Removes a finished draft's worktree; its `draft/<name>` branch stays.
 //   bun "$STELLA_APP_DIR/packages/desktop/scripts/remove-draft.ts" "$STELLA_DRAFTS_DIR/<name>"

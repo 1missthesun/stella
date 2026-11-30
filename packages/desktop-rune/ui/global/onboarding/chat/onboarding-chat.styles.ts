@@ -35,6 +35,8 @@ export const useOnboardingChat = sheet((c, t) => ({
   obcActions: { pt: 2, align: "center", gap: 10 },
   obcActionsSpacer: { grow: 1, shrink: true, minW: 0 },
   obcActionsHint: { size: 11, color: c.textWeaker },
+  obcActionsLink: { pad: 0, size: 11, color: c.textWeaker, hoverColor: c.textStrong },
+  obcSigninLead: { mt: 10, mb: 2, mx: 2, size: 12, color: c.textWeak },
   obcLinkBtn: { pad: 0, size: 12, color: c.textStrong, underline: true },
   obcCardSectionDisabled: { opacity: 0.5 },
   obcCardFine: { size: 11, lh: 1.5, color: c.textWeaker },

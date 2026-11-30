@@ -30,13 +30,7 @@ import {
   unprotectValue,
 } from "@stella/node-shared/shared/protected-storage";
 import type { HostRuntimeAuthRefreshResult } from "@stella/contracts/protocol";
-import {
-  AUTH_CAPTCHA_HEADER,
-  AUTH_CHALLENGE_DEEP_LINK_HOST,
-  AUTH_CHALLENGE_PAGE_PATH,
-  AUTH_CHALLENGE_STATE_PARAM,
-  AUTH_CHALLENGE_TOKEN_PARAM,
-} from "@stella/contracts/auth-challenge";
+import { AUTH_CHALLENGE_DEEP_LINK_HOST, AUTH_CHALLENGE_PAGE_PATH, AUTH_CHALLENGE_STATE_PARAM, AUTH_CHALLENGE_TOKEN_PARAM } from "@stella/contracts/auth-challenge";
 import { resolveDevHarnessSessionToken } from "../bootstrap/dev-harness-options.js";
 import {
   fetchWithDeadline,
@@ -439,6 +433,24 @@ export class AuthService {
 
   private invalidateCredentialEpoch() {
     this.credentialEpoch += 1;
+    this.notifyAccountChange();
+  }
+
+  private readonly accountListeners = new Set<() => void>();
+  private accountNotify: ReturnType<typeof setTimeout> | null = null;
+
+  /** `listener` runs (once per burst, after it) when the account, its credentials or the backend may have changed. */
+  onAccountChange(listener: () => void): () => void {
+    this.accountListeners.add(listener);
+    return () => this.accountListeners.delete(listener);
+  }
+
+  private notifyAccountChange() {
+    if (this.accountNotify || this.accountListeners.size === 0) return;
+    this.accountNotify = setTimeout(() => {
+      this.accountNotify = null;
+      for (const listener of [...this.accountListeners]) listener();
+    }, 0);
   }
 
   private getBearerToken(): string {
@@ -787,6 +799,7 @@ export class AuthService {
       return;
     }
     this.hostHasConnectedAccount = hasConnectedAccount;
+    this.notifyAccountChange();
     this.options.runnerTarget
       .getRunner()
       ?.setHasConnectedAccount(hasConnectedAccount);
@@ -1309,6 +1322,8 @@ export class AuthService {
   }
 
   registerAuthProtocol() {
+    // A test copy must not take the sign-in links away from the installed Stella.
+    if (isDevHarness()) return;
     app.setAsDefaultProtocolClient(this.options.authProtocol, process.execPath, [
       app.getAppPath(),
     ]);
@@ -1379,12 +1394,14 @@ export class AuthService {
   }
 
   configurePiRuntime(config: { backendUrl: string }) {
+    const backendBefore = this.getBackendUrl();
     this.pendingBackendUrl = readConfiguredBackendUrl(config.backendUrl);
     if (this.pendingBackendUrl) {
       this.setAuthStorageItem(BACKEND_URL_STORAGE_KEY, this.pendingBackendUrl);
     }
     const runner = this.options.runnerTarget.getRunner();
     runner?.setBackendUrl(this.getBackendUrl());
+    if (this.getBackendUrl() !== backendBefore) this.notifyAccountChange();
     this.hydrateSessionStateFromDisk();
     if (this.hostAuthToken) {
       runner?.setAuthToken(this.hostAuthToken);

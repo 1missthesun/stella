@@ -1,4 +1,4 @@
-import React, { type CSSProperties, type ReactNode } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 import { ChatWindow, designScale, PIN_ICON } from "./ChatLooks";
 import type { SkinProps } from "./content";
 import { F, hash, lerp, STAR, starEyes } from "./kit";

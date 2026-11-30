@@ -1,5 +1,5 @@
 import { session, type WebContents } from "electron";
-import { RENDERER_ORIGIN } from "../source/origin.js";
+import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
 import { isCanvasUrl } from "../source/canvas-protocol.js";
 
 const APP_ALLOWED_PERMISSIONS = new Set([

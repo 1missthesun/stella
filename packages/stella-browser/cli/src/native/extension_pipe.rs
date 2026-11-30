@@ -119,9 +119,6 @@ impl PipeOwners {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|owner| !owner.is_empty());
-        if !bridge.has_debugger_pipe(generation).await {
-            return PipeOutcome::UseExtension;
-        }
         let Some(owner_id) = owner_id else {
             if !is_piped_action(action) {
                 return PipeOutcome::UseExtension;
@@ -141,6 +138,7 @@ impl PipeOwners {
             if let Some(owner) = owner {
                 let owner = owner.lock().await;
                 owner.link.set_lease(command);
+                owner.state.release_pipe_downloads().await;
                 owner.link.detach_all().await;
             }
             return PipeOutcome::UseExtension;
@@ -253,6 +251,7 @@ async fn detach_when_idle(owner: Weak<Mutex<PipeOwner>>) {
         if owner.last_used.elapsed() < IDLE_DETACH || owner.state.observes_network() {
             continue;
         }
+        owner.state.release_pipe_downloads().await;
         owner.link.detach_all().await;
         owner.state.forget_pipe_pages();
     }

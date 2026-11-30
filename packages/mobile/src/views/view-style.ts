@@ -3,7 +3,7 @@ import { mixSrgbCss } from "@stella/theme";
 import { oklchToHex } from "@stella/theme/color";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
-import { VIEW_CENTRE_PROP } from "@stella/views/layout";
+import { VIEW_CENTRE_PROP, viewGrow } from "@stella/views/layout";
 
 export type Paint = (value: unknown) => string | undefined;
 
@@ -66,7 +66,12 @@ export function radiusOf(value: unknown): number | undefined {
   return undefined;
 }
 
-export function boxStyle(p: Record<string, unknown>, colors: Colors, paint: Paint): ViewStyle {
+/**
+ * The style for the box props every node shares. `inRow` is for a direct child of a Row: there a
+ * `grow` box shares the row's width from nothing (`flex: g 1 0%`, as on desktop and the web),
+ * rather than growing from its content and pushing past the row.
+ */
+export function boxStyle(p: Record<string, unknown>, colors: Colors, paint: Paint, inRow = false): ViewStyle {
   const s: ViewStyle = {};
   if (typeof p.gap === "number") s.gap = p.gap;
   const pad = p.padding;
@@ -76,7 +81,11 @@ export function boxStyle(p: Record<string, unknown>, colors: Colors, paint: Pain
   if (typeof p.align === "string" && ALIGN[p.align]) s.alignItems = ALIGN[p.align];
   if (typeof p.justify === "string" && JUSTIFY[p.justify]) s.justifyContent = JUSTIFY[p.justify];
   if (p.wrap) s.flexWrap = "wrap";
-  if (typeof p.grow === "number") s.flexGrow = p.grow;
+  const grow = viewGrow(p.grow);
+  if (grow !== undefined) {
+    s.flexGrow = grow;
+    if (inRow) Object.assign(s, { flexBasis: 0, flexShrink: 1, minWidth: 0 });
+  }
   if (typeof p.shrink === "number") s.flexShrink = p.shrink;
   else if (p.shrink === false) s.flexShrink = 0;
   for (const key of ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight"] as const) {

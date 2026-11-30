@@ -2,7 +2,7 @@ import type { OwnerFenceClient } from "../owner-fence-client.js";
 import { sha256Hex } from "../hash.js";
 import { OWNER_FENCE_LEASE_TTL_MS } from "../owner-fence.js";
 import type { BuildSessionInternals } from "./host.js";
-import { OwnerPurgeFenceError } from "./shared/errors.js";
+import { OwnerFenceUnavailableError, OwnerPurgeFenceError, ownerFenceRefusalError } from "./shared/errors.js";
 import {
   BUILD_OWNER_FENCE_LEASE_RECEIPT_PREFIX,
   BUILD_OWNER_FENCE_LEASE_SLOT_PREFIX,
@@ -191,7 +191,7 @@ export const registerBuildOwnerFenceLease = async (
       kind: receipt.kind,
       message: errorMessage(error),
     });
-    throw new OwnerPurgeFenceError();
+    throw new OwnerFenceUnavailableError(error);
   }
   if (!response.ok) {
     log("info", "agent_turn_owner_fence_registration_rejected", {
@@ -202,7 +202,7 @@ export const registerBuildOwnerFenceLease = async (
       code: response.code ?? "unknown",
       kind: args.kind,
     });
-    throw new OwnerPurgeFenceError();
+    throw ownerFenceRefusalError(response);
   }
   const body = response;
   let committed = false;

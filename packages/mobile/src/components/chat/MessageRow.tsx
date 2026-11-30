@@ -858,7 +858,6 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   if (item.role === "user") {
     const thumbs = item.thumbnailUris ?? [];
     const attachmentPreviews = item.attachmentPreviews ?? [];
-    const showThumbs = thumbs.length > 0;
     const documentNames = item.documentNames ?? [];
     const canvasAction = canvasActionDisplay(item.text);
     const userText = canvasAction ? canvasAction.text : item.text;

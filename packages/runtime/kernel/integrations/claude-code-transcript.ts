@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { AssistantMessage, ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import { isSilentReplyText, SILENT_REPLY_MARKER } from "@stella/contracts/reply-refs";
+import { sanitizeInlineImagePayload } from "../shared/image-payload.js";
+import { isImageRef } from "../shared/image-ref.js";
 
 export type ClaudeCodeTranscriptMeta = { sessionId: string; cwd: string; version: string };
 
@@ -17,7 +19,25 @@ const toolName = (name: string): string => {
   return safe || "tool";
 };
 
-const blocksOf = (content: string | readonly (TextContent | ImageContent)[]): Block[] =>
+/**
+ * An image as Claude Code sends it, or a note in its place. The API refuses a whole request for one image it can't
+ * decode, and Claude Code then drops it with an "API Error" of its own, so only a complete PNG, JPEG, GIF or WebP
+ * within the API's size goes in as an image. A stored-image reference (`stella-r2-image:`) is a pointer, not bytes:
+ * it goes in as an image only once whoever can reach the storage has turned it back into bytes.
+ */
+export const claudeCodeImageBlock = (image: { data: string; mimeType: string }, path?: string): Block => {
+  const clean = isImageRef(image.data) ? null : sanitizeInlineImagePayload(image.data, image.mimeType);
+  if (clean) return { type: "image", source: { type: "base64", media_type: clean.mediaType, data: clean.data } };
+  const why = isImageRef(image.data)
+    ? "its bytes are kept in Stella's storage and could not be loaded here"
+    : "it could not be decoded as a valid image";
+  return {
+    type: "text",
+    text: `[Image${path ? ` ${path}` : ""} left out: ${why}.${path ? " Read that file again if you need to see it." : ""}]`,
+  };
+};
+
+const blocksOf = (content: string | readonly (TextContent | ImageContent)[], path?: string): Block[] =>
   typeof content === "string"
     ? content.trim()
       ? [{ type: "text", text: content }]
@@ -27,8 +47,18 @@ const blocksOf = (content: string | readonly (TextContent | ImageContent)[]): Bl
           ? part.text.trim()
             ? [{ type: "text", text: part.text }]
             : []
-          : [{ type: "image", source: { type: "base64", media_type: part.mimeType, data: part.data } }],
+          : [claudeCodeImageBlock(part, path)],
       );
+
+const PATH_ARGUMENTS = ["file_path", "path", "filePath", "drivePath"] as const;
+
+const pathArgument = (args: Record<string, unknown> | undefined): string | undefined => {
+  for (const key of PATH_ARGUMENTS) {
+    const value = args?.[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+};
 
 /**
  * A reply that said only "nothing to post" in an older form (Claude Code's own
@@ -43,6 +73,7 @@ const turnsOf = (
   keepsThinking: (message: AssistantMessage) => boolean,
 ): Turn[] => {
   const turns: Turn[] = [];
+  const paths = new Map<string, string>();
   let pending = new Set<string>();
   const userTurn = (): Turn => {
     const last = turns.at(-1);
@@ -70,7 +101,7 @@ const turnsOf = (
       }
       case "toolResult": {
         const id = toolId(message.toolCallId);
-        const blocks = blocksOf(message.content);
+        const blocks = blocksOf(message.content, paths.get(message.toolCallId));
         if (pending.delete(id)) {
           userTurn().results.push({
             type: "tool_result",
@@ -99,6 +130,8 @@ const turnsOf = (
           }
           if (part.type === "text" && part.text.trim()) blocks.push({ type: "text", text: replyText(part.text) });
           if (part.type === "toolCall") {
+            const path = pathArgument(part.arguments);
+            if (path) paths.set(part.id, path);
             const id = toolId(part.id);
             pending.add(id);
             blocks.push({ type: "tool_use", id, name: name(part.name), input: part.arguments ?? {} });

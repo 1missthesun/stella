@@ -344,6 +344,8 @@ export type SurfaceKey = { type: "down" | "up"; key: string; text: string | null
 /** Streamed frames (`src="blob:N"`, JPEG/PNG/WebP), decoded off the UI thread and swapped in place, with raw input in its own points. */
 export type SurfaceProps = BoxProps & {
   src?: string; fit?: "stretch" | "contain";
+  /** On a touch screen (web), which pans stay the page's: "none" (the default with `onPointer`) gives the surface every touch, "pan-y" leaves vertical scrolling to the page. */
+  touch?: "none" | "pan-y";
   onPointer?: (e: SurfacePointer) => void;
   /** Wheels over the surface never scroll what's around it. */
   onWheel?: (e: SurfaceWheel) => void;

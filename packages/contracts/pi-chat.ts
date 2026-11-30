@@ -15,6 +15,7 @@ export type PiPartMarks = {
   seq?: number;
   source?: "schedule";
   agentReport?: AgentReportEnvelope;
+  sentAfterEntry?: number;
 };
 
 export type PiUserDisplay = {
@@ -56,7 +57,7 @@ export type PiAssistantMessage = {
   errorMessage?: string;
   rawStopReason?: string;
   timestamp: number;
-  stella?: { hidden?: true };
+  stella?: { hidden?: true; entry?: number };
 } & PiVoiceMarks;
 export type PiToolResultMessage = {
   role: "toolResult";
@@ -115,7 +116,7 @@ export type PiChatEvent =
   | {
       type: "journal";
       records?: import("./conversation-protocol.js").JournalRecord[];
-      frame?: Extract<import("./conversation-protocol.js").ServerFrame, { type: "tool" }>;
+      frame?: Extract<import("./conversation-protocol.js").ServerFrame, { type: "tool" | "agents" }>;
     }
   | { type: "run_start"; inputs: number[] }
   | { type: "run_end"; inputs: number[] }
@@ -148,13 +149,15 @@ export type PiChatEvent =
       paused?: import("./claude-usage-limit.js").UsageLimitSummary;
     }
   | { type: "engine_status"; state: "usage-limit-end"; text: string; resumed: boolean }
-  | { type: "engine_status"; state: "login-required"; text: string; email?: string }
+  | { type: "engine_status"; state: "login-required"; text: string; email?: string; cause?: "keychain" }
   | { type: "engine_status"; state: "login-required-end"; text: string; resumed: boolean }
   | { type: "safeguard"; notice: SafeguardNotice | null }
   | { type: "remote_turns"; turns: PiRemoteTurn[] }
   | { type: "brain"; brain: PiChatBrainResult }
   | { type: "send_failed"; requestId: string; message: string }
-  | { type: "send_moved"; requestId: string; userMessageId: string };
+  | { type: "send_moved"; requestId: string; userMessageId: string }
+  /** Stella put this conversation on another model (switch_to); the app's model picker follows. */
+  | { type: "model_picked"; pick: string };
 
 export type PiRemoteTurn = {
   turnId: string;
@@ -240,9 +243,12 @@ export type PiChatImportLocalResult = { imported: number };
 
 export type PiChatMoveTarget = { mode: "automatic" } | { mode: "cloud" } | { mode: "device"; deviceId: string };
 
+/** The computer the user chose for this chat while it is away and Stella works somewhere else until it is back. */
+export type PiChatBrainAway = { deviceId: string; label?: string };
+
 export type PiChatBrainResult =
-  | { here: true }
-  | { here: false; target: { mode: "cloud" } | { mode: "device"; deviceId: string }; label?: string };
+  | { here: true; away?: PiChatBrainAway }
+  | { here: false; target: { mode: "cloud" } | { mode: "device"; deviceId: string }; label?: string; away?: PiChatBrainAway };
 
 export type PiChatUsageRequest = {
   op: "usage";
@@ -498,8 +504,8 @@ export const piTerminalNotice = (message: {
           (message.errorMessage?.trimStart().startsWith("[claude-code/not-installed]")
             ? "Stella couldn't answer: Claude Code isn't installed on this computer."
             : null) ??
-          (message.errorMessage?.trimStart().startsWith("[claude-code/login-required]")
-            ? message.errorMessage.replace(ENGINE_ERROR_MARK, "").trim()
+          (/^\s*\[claude-code\/(?:login-required|keychain-unreachable)\]/.test(message.errorMessage ?? "")
+            ? (message.errorMessage ?? "").replace(ENGINE_ERROR_MARK, "").trim()
             : null) ??
           `Stella couldn't answer: ${message.errorMessage?.replace(ENGINE_ERROR_MARK, "").trim() || "the model request failed."}`,
       }
@@ -580,6 +586,7 @@ export const piJournalUserMessage = (
         )[0];
   const hidden = piUserHidden(message);
   const agentReport = hidden ? piAgentReport(message) : null;
+  const sentAfterEntry = hidden ? undefined : piSentAfterEntry(message);
   const images: PiContentBlock[] = [];
   const files: Array<Record<string, unknown>> = [];
   const drivePaths: string[] = [];
@@ -613,8 +620,43 @@ export const piJournalUserMessage = (
       ...(providerAttachments.length > 0 ? { providerContext: { attachments: providerAttachments } } : {}),
       ...(display?.context ? { metadata: { context: display.context } } : {}),
       ...(agentReport ? { agentReport } : {}),
+      ...(sentAfterEntry !== undefined ? { sentAfterEntry } : {}),
     },
   };
+};
+
+/**
+ * A message sent while Stella was still working waits for the next step, so replies the
+ * model finishes meanwhile are recorded before it. They were shown below it, though: the
+ * newest entry at sending is kept on the message so those replies can stay below it.
+ */
+export const withSentAfterEntry = (content: string | PiUserPart[], entryId: number): PiUserPart[] => {
+  const parts: PiUserPart[] = typeof content === "string" ? [{ type: "text", text: content }] : [...content];
+  const at = parts.findIndex((part) => !part.stella?.hidden);
+  if (at < 0) return parts;
+  const part = parts[at]!;
+  parts[at] = { ...part, stella: { ...part.stella, sentAfterEntry: entryId } };
+  return parts;
+};
+
+export const piSentAfterEntry = (message: PiUserMessage): number | undefined => {
+  if (typeof message.content === "string") return undefined;
+  for (const part of message.content) {
+    if ((part.type === "text" || part.type === "image") && typeof part.stella?.sentAfterEntry === "number") {
+      return part.stella.sentAfterEntry;
+    }
+  }
+  return undefined;
+};
+
+export const withPiEntry = <T extends object>(message: T, entryId: number): T => {
+  const stella = (message as { stella?: Record<string, unknown> }).stella;
+  return { ...message, stella: { ...stella, entry: entryId } };
+};
+
+export const piEntryOf = (payload: unknown): number | undefined => {
+  const entry = (payload as { stella?: { entry?: unknown } } | null | undefined)?.stella?.entry;
+  return typeof entry === "number" && Number.isSafeInteger(entry) ? entry : undefined;
 };
 
 export const piProviderAttachmentPaths = (message: PiUserMessage): string[] => {

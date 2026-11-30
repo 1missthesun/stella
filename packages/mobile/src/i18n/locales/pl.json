@@ -1,5 +1,14 @@
 {
   "app": {
+    "apps": {
+      "viewsHeading": "Widoki",
+      "removeView": "Usuń z aplikacji",
+      "tabApps": "Aplikacje",
+      "addToApps": "Dodaj do aplikacji",
+      "moveFailed": "Nie udało się przenieść tego widoku.",
+      "viewsEmptyBody": "Tu są przechowywane raporty, porównania i inne widoki tworzone przez Stellę.",
+      "emptyBodyWithViews": "Poproś Stellę o aplikację albo dodaj jeden ze swoich widoków do aplikacji."
+    },
     "chat": {
       "activityPill": {
         "tasksInProgress": {
@@ -19,20 +28,6 @@
         "reasoningEffortLabel": "Poziom rozumowania",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Nie udało się zaktualizować ustawień modeli"
-      },
-      "catchUp": {
-        "pill": "Podsumowanie",
-        "pillLabel": "Podsumuj {count} nowych wiadomości",
-        "title": "Podsumowanie",
-        "done": "Zrobione",
-        "ongoing": "W toku",
-        "waiting": "Czeka na Ciebie",
-        "loading": "Podsumowuję…",
-        "failed": "Nie udało się napisać podsumowania.",
-        "retry": "Spróbuj ponownie",
-        "empty": "Nic nowego wartego uwagi.",
-        "close": "Zamknij",
-        "notLoaded": "Tej wiadomości nie ma już w czacie."
       }
     }
   },
@@ -182,8 +177,6 @@
     "continue": "Dalej",
     "gotIt": "Rozumiem",
     "loading": "Ładowanie…",
-    "next": "Dalej",
-    "previous": "Poprzedni",
     "tryAgain": "Spróbuj ponownie"
   },
   "errors": {
@@ -643,13 +636,18 @@
       }
     },
     "p2p": {
-      "entry": "Użyj Stelli z komputera",
-      "intro": "Na komputerze otwórz w Stelli Ustawienia › Konto › Połącz urządzenie. Zeskanuj wyświetlony kod lub wpisz go tutaj.",
-      "scan": "Zeskanuj kod",
-      "orType": "lub wpisz kod",
-      "cameraDenied": "Stella nie może użyć aparatu. Zezwól na to w Ustawieniach lub wpisz kod.",
-      "noCamera": "Brak aparatu. Wpisz kod.",
-      "leave": "Wyjdź"
+      "title": "Użyj Stella na swoim komputerze",
+      "intro": "Na komputerze otwórz Ustawienia › Konto › Połącz urządzenie i zeskanuj wyświetlony kod. Połączy się bezpośrednio z komputerem, bez konta.",
+      "cameraDenied": "Stella nie może używać aparatu. Zezwól na to w Ustawieniach albo wklej kod.",
+      "invalidCode": "To nie jest kod parowania Stella.",
+      "confirmTitle": "Sparować z {name}?",
+      "confirmTitleUnknown": "Sparować z tym komputerem?",
+      "confirmIntro": "Paruj tylko z własnym komputerem: ten telefon będzie mógł używać jego Stelli.",
+      "confirmId": "ID komputera {id}",
+      "confirmPair": "Sparuj",
+      "checking": "Sprawdzanie komputera…",
+      "computers": "Twoje komputery",
+      "cloudChats": "{name} przechowuje czaty na Twoim koncie Stella. Zaloguj się tutaj na to konto, aby je zobaczyć."
     },
     "search": {
       "cancelLabel": "Anuluj wyszukiwanie",
@@ -950,7 +948,9 @@
         "reasonCloudLogin": "Logowanie chmury",
         "reasonOtherLogin": "Dodane w Stella",
         "reasonOwnLogin": "Własne logowanie tego komputera do Claude Code",
-        "reasonSelected": "Wybrane w Stella"
+        "reasonSelected": "Wybrane w Stella",
+        "noteKeychain": "{place}: logowanie jest nadal zapisane, ale Pęk kluczy Maca go nie znajduje.",
+        "rowKeychain": "Nie znaleziono w Pęku kluczy"
       },
       "claudeLogin": {
         "whereCloud": "Logowanie do Claude Code w Twojej chmurze.",
@@ -1377,6 +1377,33 @@
       "a11y": {
         "back": "Wróć do E-mail"
       }
+    }
+  },
+  "devices": {
+    "more": "Więcej dla {name}",
+    "forget": "Zapomnij",
+    "forgetTitle": "Zapomnieć {name}?",
+    "forgetBody": "To urządzenie przestanie się z nim łączyć. Czaty zostaną na tamtym komputerze.",
+    "computerChat": "Stella na {name}",
+    "enter": {
+      "label": "Kod",
+      "connect": "Połącz",
+      "connecting": "Łączenie…"
+    },
+    "status": {
+      "online": "Online",
+      "onlineRelay": "Online przez przekaźnik",
+      "offline": "Uśpiony lub offline",
+      "connecting": "Łączenie…",
+      "unpaired": "Już nie sparowano"
+    },
+    "chat": {
+      "offline": "{name} jest uśpiony lub offline. Połączy się ponownie automatycznie.",
+      "held": "{name} jest uśpiony lub offline. Wiadomość zostanie wysłana, gdy wróci.",
+      "connecting": "Łączenie z {name}…",
+      "unpaired": "{name} rozłączył parowanie z tym urządzeniem.",
+      "memoryTitle": "Pamięć: {name}",
+      "memoryEmpty": "Nic jeszcze nie zapisano."
     }
   }
 }

@@ -331,6 +331,11 @@ export async function adoptJournalCheckpoint(
     if (marker && journalCheckpointOf(marker) !== undefined && journalCheckpointOf(marker)! >= checkpoint.throughSeq) {
       return undefined;
     }
+    // This context's own boundary, published from here: taking it again would only restart the engine's session.
+    if (marker && isSummaryMarker(marker) && messageText(marker.model?.[0]) === checkpoint.summary) {
+      doc.adoptedCheckpoint = Math.max(doc.adoptedCheckpoint ?? -1, checkpoint.throughSeq);
+      return undefined;
+    }
     let head: EntryId | undefined;
     let covered = false;
     let cursor: Cursor | undefined;

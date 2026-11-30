@@ -5,9 +5,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
 } from "react";
 import {
@@ -38,12 +36,6 @@ import { replyAttachmentPlacement } from "@stella/contracts/reply-attachments";
 import { UserAskRecordCard } from "@/features/user-ask/UserAskRecordCard";
 import { useConversationUserAskRecords } from "@/features/user-ask/user-ask-store";
 import { useT } from "@/shared/i18n";
-import { showToast } from "@/ui/toast";
-import {
-  finishMessageJump,
-  readMessageJump,
-  subscribeMessageJump,
-} from "@/features/catch-up/message-jump";
 
 type LegendSummedPadding =
   | "padding"
@@ -72,6 +64,8 @@ type ChatTimelineProps = {
   isLoadingHistory?: boolean;
   emptyState?: React.ReactNode;
   extraTail?: React.ReactNode;
+  /** Why the history stops where it does, shown at its top. */
+  historyNotice?: string | null;
   indicator?: InlineWorkingIndicatorMountProps;
   list?: ChatListBinding;
   recycleItems?: boolean;
@@ -79,14 +73,10 @@ type ChatTimelineProps = {
   estimatedItemSize?: number;
   className?: string;
   contentContainerStyle?: LegendContentStyle;
-  takesMessageJumps?: boolean;
-  onLoadOlder?: () => boolean | void | Promise<boolean>;
   /** When rows last landed settled (a catch-up), so they appear in place without easing in. */
   settledLandingAt?: number;
 };
 
-const MESSAGE_JUMP_MAX_PAGES = 8;
-const MESSAGE_JUMP_FLASH_MS = 1_800;
 
 const ROW_GAP = 20;
 const ASSISTANT_RUN_GAP = 6;
@@ -125,6 +115,26 @@ const gapAfterRow = (
     return USER_RUN_GAP;
   }
   return ROW_GAP;
+};
+
+/** An answered question card sits on the assistant's side, so it keeps the
+ *  assistant's tight run gap to an assistant message or another card beside it;
+ *  a user bubble still gets the turn gap. */
+const gapAfterItem = (
+  current: ChatTimelineItem,
+  next: ChatTimelineItem,
+): number => {
+  const nextRow = next.type === "message" ? next.row : undefined;
+  if (current.type === "message") {
+    if (next.type === "ask-record") {
+      return current.row.kind === "assistant" ? ASSISTANT_RUN_GAP : ROW_GAP;
+    }
+    return gapAfterRow(current.row, nextRow);
+  }
+  if (next.type === "ask-record") return ASSISTANT_RUN_GAP;
+  return nextRow?.kind === "assistant" && !hasReplyPreview(nextRow)
+    ? ASSISTANT_RUN_GAP
+    : ROW_GAP;
 };
 
 type TimelineListItem = ChatTimelineItem & {
@@ -209,6 +219,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   isLoadingHistory,
   emptyState,
   extraTail,
+  historyNotice,
   indicator,
   list,
   recycleItems = true,
@@ -216,8 +227,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   estimatedItemSize = 120,
   className,
   contentContainerStyle,
-  takesMessageJumps = false,
-  onLoadOlder,
 }: ChatTimelineProps) {
   const t = useT();
   const [replyHandoffController] = useState(createReplyHandoffController);
@@ -247,16 +256,15 @@ export const ChatTimeline = memo(function ChatTimeline({
           timeHeaderMs,
         };
       }
+      if (item.type === "working-indicator") return { ...item, gapAfter: 0 };
       if (item.type === "message") {
-        const nextRow = next?.type === "message" ? next.row : undefined;
         return {
           ...item,
-          gapAfter: gapAfterRow(item.row, nextRow),
+          gapAfter: gapAfterItem(item, next),
           timeHeaderMs,
         };
       }
-      if (item.type === "working-indicator") return { ...item, gapAfter: 0 };
-      return { ...item, gapAfter: ROW_GAP };
+      return { ...item, gapAfter: gapAfterItem(item, next) };
     });
   }, [askRecords, indicator, rows]);
   const latestMediaRowId = useMemo(() => {
@@ -277,62 +285,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   useEffect(() => {
     if (tailUserRowId) replyHandoffController.userMessageSent();
   }, [replyHandoffController, tailUserRowId]);
-  const messageJump = useSyncExternalStore(subscribeMessageJump, readMessageJump);
-  const [flashItemId, setFlashItemId] = useState<string | null>(null);
-  const jumpPagesRef = useRef<{ requestId: number; pages: number } | null>(null);
-  useEffect(() => {
-    if (!takesMessageJumps || !messageJump || !conversationId) return;
-    if (messageJump.conversationId !== conversationId) return;
-    const ids = new Set(messageJump.messageIds);
-    const index = listItems.findIndex(
-      (item) =>
-        item.type === "message" &&
-        (ids.has(item.id) ||
-          (item.row.kind === "assistant" &&
-            item.row.sourceMessageId !== undefined &&
-            ids.has(item.row.sourceMessageId))),
-    );
-    if (index >= 0) {
-      finishMessageJump(messageJump.requestId);
-      jumpPagesRef.current = null;
-      void list?.ref.current?.scrollToIndex({
-        index,
-        animated: true,
-        viewPosition: 0.2,
-      });
-      setFlashItemId(listItems[index]!.id);
-      return;
-    }
-    if (isLoadingOlder) return;
-    const progress =
-      jumpPagesRef.current?.requestId === messageJump.requestId
-        ? jumpPagesRef.current
-        : { requestId: messageJump.requestId, pages: 0 };
-    jumpPagesRef.current = progress;
-    if (!hasOlderEvents || !onLoadOlder || progress.pages >= MESSAGE_JUMP_MAX_PAGES) {
-      finishMessageJump(messageJump.requestId);
-      jumpPagesRef.current = null;
-      showToast({ title: t("app.chat.catchUp.notLoaded") });
-      return;
-    }
-    progress.pages += 1;
-    void onLoadOlder();
-  }, [
-    conversationId,
-    hasOlderEvents,
-    isLoadingOlder,
-    list,
-    listItems,
-    messageJump,
-    onLoadOlder,
-    t,
-    takesMessageJumps,
-  ]);
-  useEffect(() => {
-    if (!flashItemId) return;
-    const timer = window.setTimeout(() => setFlashItemId(null), MESSAGE_JUMP_FLASH_MS);
-    return () => window.clearTimeout(timer);
-  }, [flashItemId]);
 
   const renderedMessageRowCount = listItems.reduce(
     (count, item) => count + (item.type === "message" ? 1 : 0),
@@ -373,13 +325,10 @@ export const ChatTimeline = memo(function ChatTimeline({
             <ChatTimeDivider timestampMs={item.timeHeaderMs} />
           )}
           {row}
-          {flashItemId === item.id ? (
-            <div className="chat-jump-flash" aria-hidden="true" />
-          ) : null}
         </>
       );
     },
-    [conversationId, flashItemId, indicator, latestMediaRowId],
+    [conversationId, indicator, latestMediaRowId],
   );
 
   const keyExtractor = useCallback((item: TimelineListItem) => item.id, []);
@@ -388,13 +337,20 @@ export const ChatTimeline = memo(function ChatTimeline({
   );
 
   const ListHeader = useMemo(() => {
-    if (!isLoadingOlder || !hasOlderEvents) return null;
+    if (isLoadingOlder && hasOlderEvents) {
+      return (
+        <div className="event-history-status" role="status" aria-live="polite">
+          Loading earlier messages...
+        </div>
+      );
+    }
+    if (!historyNotice) return null;
     return (
-      <div className="event-history-status" role="status" aria-live="polite">
-        Loading earlier messages...
+      <div className="event-history-end" role="status">
+        {historyNotice}
       </div>
     );
-  }, [hasOlderEvents, isLoadingOlder]);
+  }, [hasOlderEvents, historyNotice, isLoadingOlder]);
 
   const ListFooter = useMemo(
     () =>
@@ -467,7 +423,6 @@ export const ChatTimeline = memo(function ChatTimeline({
         data={listItems}
         keyExtractor={keyExtractor}
         renderItem={renderItem}
-        extraData={flashItemId}
         estimatedItemSize={estimatedItemSize}
         drawDistance={drawDistance}
         recycleItems={recycleItems}

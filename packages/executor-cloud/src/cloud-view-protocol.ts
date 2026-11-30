@@ -1,5 +1,10 @@
 // A cloud task's `view` tool hands each version of a view to its turn broker, which puts it into
-// the user's chat as a view card (`@stella/contracts/view-card`).
+// the user's chat as a view card (`@stella/contracts/view-card`), and new data alone for a view
+// that exists (`dataOnly`), which the broker puts into the account's view index as the view's live
+// data (`viewIndex.setData`) for every device showing it; and reads a view's newest version
+// (`lookup`), so a task can edit a view it didn't write in this sandbox.
+import type { IndexedViewSource } from "@stella/contracts/backend/view-index";
+
 export const CLOUD_VIEW_PATH = "/api/cloud/view";
 
 export type CloudViewRequest = {
@@ -10,6 +15,28 @@ export type CloudViewRequest = {
   source: string;
   data?: unknown;
   createdAt: number;
+  /** Where the task made it to be listed: Apps or Views (`ViewIndexRecordArgs.kind`). */
+  kind?: "view" | "app";
 };
 
+/** New data for a view the chat already has; its code and saved state stay. */
+export type CloudViewDataRequest = {
+  turnId: string;
+  dataOnly: true;
+  slug: string;
+  data: unknown;
+  createdAt: number;
+};
+
+/** The newest version of a view the chat has (from the account's view index), for a task's edits to it. */
+export type CloudViewLookupRequest = {
+  turnId: string;
+  lookup: true;
+  slug: string;
+};
+
+export type CloudViewLookupResponse = { ok: true; view: IndexedViewSource | null } | { ok: false; error: string };
+
 export type CloudViewResponse = { ok: true; posted: boolean } | { ok: false; error: string };
+
+export type CloudViewDataResponse = { ok: true; updated: boolean; title: string; filePath: string; dataAt: number } | { ok: false; error: string };

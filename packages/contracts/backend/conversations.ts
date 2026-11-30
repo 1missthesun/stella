@@ -1,3 +1,5 @@
+import type { ViewKind } from "./view-index.js";
+
 export type ConversationSummary = {
   ownerId: string;
   conversationId: string;
@@ -50,6 +52,8 @@ export type PublishViewArgs = {
   createdAt: number;
   /** A restore (by `VIEW_RESTORE_AUTHOR`): the `createdAt` of the version it brings back. */
   restoredFrom?: number;
+  /** Where the task made it to be listed (`ViewIndexRecordArgs.kind`). */
+  kind?: ViewKind;
 };
 
 export type ConversationViews = {

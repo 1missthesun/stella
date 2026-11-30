@@ -1,5 +1,16 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 /**
@@ -33,7 +44,7 @@ export const RUNTIME_BYTECODE_DIR_PARTS = [
   "runtime-bytecode",
 ] as const;
 
-export const RUNTIME_BYTECODE_FORMAT = 1;
+export const RUNTIME_BYTECODE_FORMAT = 2;
 
 const STAMP_ROOTS = [
   "packages/runtime",
@@ -46,6 +57,7 @@ const STAMP_EXTRA_FILES = [
   "bun.lock",
   "package.json",
   "packages/runtime/scripts/build-worker-bytecode.mjs",
+  "scripts/lib/module-paths.mjs",
 ];
 
 const STAMP_EXTRA_DIRS = ["patches"];
@@ -160,6 +172,7 @@ export type RuntimeBytecodeBuild = {
   readonly format: number;
   readonly stamp: string;
   readonly file: string;
+  readonly chunksDir?: string;
   readonly platform: string;
   readonly arch: string;
   readonly bunVersion: string;
@@ -167,6 +180,13 @@ export type RuntimeBytecodeBuild = {
   readonly bunSize: number;
   readonly bunMtimeMs: number;
   readonly builtAt: string;
+  /**
+   * Set on a build made ahead for an app bundle (scripts/build-app-bundle.mjs),
+   * on another computer: the build is good for any
+   * Bun binary with this digest, and the first check on this computer
+   * records the local one's path in its place.
+   */
+  readonly portable?: { readonly bunSha256: string };
 };
 
 export const readRuntimeBytecodeBuild = (
@@ -197,9 +217,66 @@ export type RuntimeBytecodeVerdict =
   | { readonly usable: true; readonly loaderPath: string; readonly stamp: string }
   | { readonly usable: false; readonly reason: string; readonly stamp: string | null };
 
-const sameFile = (a: string, b: string): boolean => {
+const fileSha256 = (file: string): string => {
+  const hash = createHash("sha256");
+  const fd = openSync(file, "r");
   try {
-    return path.resolve(a) === path.resolve(b);
+    const chunk = Buffer.allocUnsafe(4 * 1024 * 1024);
+    for (let read; (read = readSync(fd, chunk, 0, chunk.length, null)) > 0; ) {
+      hash.update(chunk.subarray(0, read));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest("hex");
+};
+
+/** Takes a portable build for `bunPath` when that Bun is the one it was made with. */
+const adoptPortableBuild = (
+  stellaRoot: string,
+  build: RuntimeBytecodeBuild,
+  bunPath: string,
+): RuntimeBytecodeBuild | null => {
+  if (!build.portable) return null;
+  try {
+    if (fileSha256(bunPath) !== build.portable.bunSha256) return null;
+    const stat = statSync(bunPath);
+    const { portable: _portable, ...rest } = build;
+    const adopted: RuntimeBytecodeBuild = {
+      ...rest,
+      bunPath: path.resolve(bunPath),
+      bunSize: stat.size,
+      bunMtimeMs: Math.round(stat.mtimeMs),
+    };
+    const file = path.join(runtimeBytecodeDir(stellaRoot), "current.json");
+    const temp = `${file}.${process.pid}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(adopted, null, 2)}\n`);
+    renameSync(temp, file);
+    return adopted;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Whether two paths name the same file, compared by file identity rather
+ * than spelling: macOS and Windows volumes are usually case-insensitive (the
+ * app spells its data folder `Stella` while the OS reports the Bun it ran as
+ * `stella`), and a path may run through a symlink. Two paths that stat to the
+ * same device and inode are one file; a filesystem that reports no inode
+ * (some Windows volumes give 0) falls back to the canonical real paths.
+ */
+const sameFile = (a: string, b: string): boolean => {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  if (left === right) return true;
+  try {
+    const leftStat = statSync(left, { bigint: true });
+    const rightStat = statSync(right, { bigint: true });
+    if (leftStat.ino !== 0n && rightStat.ino !== 0n) {
+      return leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino;
+    }
+    return realpathSync.native(left) === realpathSync.native(right);
   } catch {
     return false;
   }
@@ -218,7 +295,7 @@ export const checkRuntimeBytecode = (
   if (process.env.STELLA_RUNTIME_FROM_SOURCE === "1") {
     return { usable: false, reason: "disabled", stamp: null };
   }
-  const build = readRuntimeBytecodeBuild(stellaRoot);
+  let build = readRuntimeBytecodeBuild(stellaRoot);
   if (!build) return { usable: false, reason: "missing", stamp: null };
   if (build.platform !== process.platform || build.arch !== process.arch) {
     return { usable: false, reason: "platform", stamp: build.stamp };
@@ -228,13 +305,18 @@ export const checkRuntimeBytecode = (
   if (
     !existsSync(loaderPath) ||
     !existsSync(path.join(dir, build.file)) ||
-    !existsSync(path.join(dir, `${build.file}.jsc`))
+    !existsSync(path.join(dir, `${build.file}.jsc`)) ||
+    (typeof build.chunksDir === "string" &&
+      (!/^chunks-[0-9a-f]+$/.test(build.chunksDir) ||
+        !existsSync(path.join(dir, build.chunksDir))))
   ) {
     return { usable: false, reason: "files", stamp: build.stamp };
   }
   const bun = bunBinaryPath?.trim();
   if (bun && bun !== "bun" && !sameFile(bun, build.bunPath)) {
-    return { usable: false, reason: "bun-path", stamp: build.stamp };
+    const adopted = adoptPortableBuild(stellaRoot, build, bun);
+    if (!adopted) return { usable: false, reason: "bun-path", stamp: build.stamp };
+    build = adopted;
   }
   try {
     const stat = statSync(build.bunPath);

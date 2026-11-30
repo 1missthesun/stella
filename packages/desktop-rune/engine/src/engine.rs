@@ -32,6 +32,9 @@ pub struct WinSlot {
     pub fonts_applied: usize,
     pub families_applied: u64,
     pub size: Option<(f32, f32)>,
+    /// When the window's size last changed after it first laid out: the host's commits answering
+    /// a resize (layouts it measured, breakpoints) land with it until `windows::RESIZE_ECHO` after.
+    pub resized_at: Option<std::time::Instant>,
     pub focused: bool,
     /// What had focus at the window's last poll.
     pub focus: Option<crate::swap_view::Seen>,
@@ -41,6 +44,9 @@ pub struct WinSlot {
     /// What a `<window>` replacing this one (same `id`, same options fixed at open) must share
     /// to take over its native window instead of opening another.
     pub baked: Option<String>,
+    /// The scale the window's text mode was last chosen for (`windows::smoothing_at_scale`).
+    #[cfg(target_os = "linux")]
+    pub smoothing_scale: Option<f64>,
 }
 
 /// A window's (min, max) inner size, logical points; `None` = no limit on that side.
@@ -123,7 +129,6 @@ impl Engine {
 
 thread_local! {
     pub static ENGINE: RefCell<Engine> = RefCell::new(Engine::new());
-    static OUT: RefCell<Option<Box<dyn Write>>> = const { RefCell::new(None) };
 }
 
 pub fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
@@ -134,23 +139,19 @@ pub fn read<R>(f: impl FnOnce(&Engine) -> R) -> R {
     ENGINE.with(|e| f(&e.borrow()))
 }
 
-pub fn set_out(w: Box<dyn Write>) {
-    OUT.with(|o| *o.borrow_mut() = Some(w));
+pub fn set_out(w: Box<dyn Write + Send>) {
+    crate::to_host::start(w);
 }
 
 /// Writes one JSON line to the TS host. A closed pipe means the host is gone.
 pub fn send(v: serde_json::Value) {
-    let line = v.to_string();
-    let dead = OUT.with(|o| {
-        let mut o = o.borrow_mut();
-        let Some(w) = o.as_mut() else { return false };
-        if w.write_all(line.as_bytes()).and_then(|_| w.write_all(b"\n")).and_then(|_| w.flush()).is_err() {
-            *o = None;
-            return true;
-        }
-        false
-    });
-    if dead {
+    send_keyed(v, None);
+}
+
+fn send_keyed(v: serde_json::Value, key: Option<crate::to_host::Key>) {
+    let mut line = v.to_string().into_bytes();
+    line.push(b'\n');
+    if !crate::to_host::push(line, key) {
         ENGINE.with(|e| {
             if let Ok(mut e) = e.try_borrow_mut() {
                 e.ts_dead = true;
@@ -161,6 +162,12 @@ pub fn send(v: serde_json::Value) {
 
 /// An element event: `{t:"ev", n, e, seq, at, input, ...extra}`. `seq` lets the next commit
 /// acknowledge it (input-to-photon metrics).
+/// The events whose commit carries their `seq` back (host/reconciler.ts DISCRETE).
+const ACKED_EVENTS: &[&str] = &[
+    "press", "doublePress", "dismiss", "input", "submit", "key", "keyRaw", "paste", "link", "linkContextMenu", "contextMenu", "dropFiles", "focus",
+    "focusWithin", "selection",
+];
+
 pub fn element_event(node: u32, name: &str, extra: serde_json::Value, tx: Option<&mut Tx>) {
     let input = tx.and_then(|t| t.input_time()).map(epoch_of);
     if input.is_some() {
@@ -171,14 +178,19 @@ pub fn element_event(node: u32, name: &str, extra: serde_json::Value, tx: Option
         let mut m = METRICS.lock().unwrap_or_else(|e| e.into_inner());
         m.event_seq += 1;
         let seq = m.event_seq;
-        m.pending_events.insert(seq, (input.unwrap_or(now), now, name.to_owned()));
+        // Only events the host answers with an acknowledging commit are kept for input→frame
+        // metrics; layout, scroll and hover reports are never acknowledged and used to pile up.
+        if ACKED_EVENTS.contains(&name) {
+            m.remember_event(seq, input.unwrap_or(now), now, name);
+        }
         seq
     };
     let mut v = serde_json::json!({ "t": "ev", "n": node, "e": name, "seq": seq, "at": now, "input": input });
     if let (Some(o), serde_json::Value::Object(extra)) = (v.as_object_mut(), extra) {
         o.extend(extra);
     }
-    send(v);
+    let key = crate::to_host::SUPERSEDED.iter().find(|k| **k == name).map(|k| (node, *k));
+    send_keyed(v, key);
 }
 
 /// A reply to a request: `{t:"reply", rid, ok, value | error}`.

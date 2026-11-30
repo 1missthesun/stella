@@ -427,21 +427,9 @@ button.composer-chip-previewable,
   border-radius: 6px;
 }
 
-.compact-context-pending-inner {
-  width: 48px;
-  height: 36px;
-  border-radius: 6px;
-}
-
 .composer-context-thumb {
   width: 56px;
   height: 42px;
-}
-
-.compact-context-thumb {
-  width: 48px;
-  height: 36px;
-  cursor: default;
 }
 
 .composer-context-chip--window {

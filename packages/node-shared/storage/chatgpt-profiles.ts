@@ -1,5 +1,4 @@
 import { serverNow } from "@stella/contracts/server-clock";
-import fs from "fs";
 import path from "path";
 import {
   CHATGPT_UNUSABLE_REFRESH_CODES,

@@ -4,7 +4,7 @@ import path from "node:path";
 import { touchCacheEntry } from "./cache-prune.js";
 import { COMPACT, runBuilder } from "./deps.js";
 import { createModuleGraph, isInNodeModules, SOURCE_EXTENSIONS } from "./modules.js";
-import { RENDERER_ORIGIN } from "./origin.js";
+import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
 import { BUNDLE_SCRIPT_PREFIX, bundlesDirIn } from "./page-bundle-paths.js";
 import type { DepTools, OxcTools } from "./tools.js";
 

@@ -25,6 +25,7 @@ import { useCapturedChatContext } from "@/shell/use-captured-chat-context";
 import { UnderGlassContext, type LegendContentStyle } from "../../chat/ChatTimeline";
 import { AdaptiveGlass } from "../../shell/glass";
 import { useFileDrop } from "../../chat/use-file-drop";
+import { useViewport } from "../../kit/viewport";
 
 const SIDEBAR_CONTENT_STYLE: LegendContentStyle = { paddingLeft: 10, paddingRight: 10, paddingTop: 8, paddingBottom: 12 };
 
@@ -139,16 +140,12 @@ function AccountScopedChatPanelTab({
   });
   const { scrollToBottom: scrollSidebarToBottom } = sidebarScroll;
 
-  const assistantReplyPeek = useAssistantReplyPeek({ messages, isFollowingLatest: sidebarScroll.isFollowingLatest, isNearBottom: sidebarScroll.isNearBottom });
+  const assistantReplyPeek = useAssistantReplyPeek({ messages, flags: sidebarScroll.flags });
 
   const sidebarScrollApi = useMemo<ChatColumnScroll>(
     () => ({
       list: sidebarScroll.list as unknown as ChatColumnScroll["list"],
-      showScrollButton: sidebarScroll.showScrollButton,
-      isAtBottom: sidebarScroll.isAtBottom,
-      isNearBottom: sidebarScroll.isNearBottom,
-      isFollowingLatest: sidebarScroll.isFollowingLatest,
-      isUserScrolling: sidebarScroll.isUserScrolling,
+      flags: sidebarScroll.flags,
       noteManualScroll: sidebarScroll.noteManualScroll,
       getIsFollowing: sidebarScroll.getIsFollowing,
       scrollToBottom: sidebarScroll.scrollToBottom,
@@ -156,11 +153,7 @@ function AccountScopedChatPanelTab({
     }),
     [
       sidebarScroll.list,
-      sidebarScroll.showScrollButton,
-      sidebarScroll.isAtBottom,
-      sidebarScroll.isNearBottom,
-      sidebarScroll.isFollowingLatest,
-      sidebarScroll.isUserScrolling,
+      sidebarScroll.flags,
       sidebarScroll.noteManualScroll,
       sidebarScroll.getIsFollowing,
       sidebarScroll.scrollToBottom,
@@ -190,6 +183,7 @@ function AccountScopedChatPanelTab({
   );
 
   const { chatContext, setChatContext, selectedText, setSelectedText } = useCapturedChatContext();
+  const narrowWindow = useViewport((w) => w <= 600);
   const { isDragOver, dropHandlers } = useFileDrop({ setChatContext, conversationId });
 
   useEffect(() => {
@@ -260,7 +254,7 @@ function AccountScopedChatPanelTab({
           />
         </UnderGlassContext.Provider>
         <col absolute={{ left: 0, right: 0, bottom: 0 }} raise={2} onLayout={(r) => setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h))}>
-          <col id="chat-sidebar-composer" w="full" shrink={false} align="center" gap={6} px={wideLayout ? 24 : window.innerWidth <= 600 ? 6 : 12}>
+          <col id="chat-sidebar-composer" w="full" shrink={false} align="center" gap={6} px={wideLayout ? 24 : narrowWindow ? 6 : 12}>
             <ConnectorConnectCard compact conversationId={conversationId} />
             <CloudBrowserInterventionCard compact conversationId={conversationId} />
             <ComposerNotice compact conversationId={conversationId} />

@@ -1,8 +1,9 @@
 import {
-  builtinCloudAppSkill,
-  CLOUD_APP_SKILL_ID,
-  cloudAppSkillSource,
-} from "./builtin-cloud-app-skill.js";
+  builtinViewsSkill,
+  VIEWS_SKILL_ID,
+  VIEWS_SKILL_SLUG,
+  viewsSkillSource,
+} from "./builtin-views-skill.js";
 import type { BackendError, RpcResponse } from "@stella/contracts/backend/protocol";
 import { sha256BytesHex, sha256Hex } from "./hash.js";
 import { ownerGateStub } from "./rpc-release.js";
@@ -479,7 +480,12 @@ export class CloudHomeStore {
     }
     const parsed = payload
       .map(parseSkillEntry)
-      .filter((entry) => entry.slug !== "create-stella-cloud-app");
+      // Retired (Cloud Apps gave way to views), and the built-in views skill replaces mirrored copies.
+      .filter(
+        (entry) =>
+          entry.slug !== "create-stella-cloud-app" &&
+          entry.slug !== VIEWS_SKILL_SLUG,
+      );
     const identities = new Set<string>();
     const slugs = new Set<string>();
     const entries: CloudSkillCatalogEntry[] = [];
@@ -513,7 +519,7 @@ export class CloudHomeStore {
       agentType,
       loadedAt: Date.now(),
       entries: Object.freeze(
-        [await builtinCloudAppSkill(), ...entries].map((entry) =>
+        [await builtinViewsSkill(), ...entries].map((entry) =>
           Object.freeze(entry),
         ),
       ),
@@ -568,8 +574,8 @@ export class CloudHomeStore {
         "That file is not in the pinned mirrored skill version.",
       );
     }
-    if (entry.skillId === CLOUD_APP_SKILL_ID && safePath === "SKILL.md")
-      return new TextEncoder().encode(cloudAppSkillSource);
+    if (entry.skillId === VIEWS_SKILL_ID && safePath === "SKILL.md")
+      return new TextEncoder().encode(viewsSkillSource);
     return await this.verifyObject(file.r2Key, {
       sha256: file.sha256,
       sizeBytes: file.sizeBytes,

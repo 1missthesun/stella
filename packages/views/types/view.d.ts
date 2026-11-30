@@ -16,7 +16,9 @@ declare module "@stella/view" {
     readonly key: Key | null;
   }
   export type Component<P = {}> = (props: P) => Child;
-  export type HostComponent<P> = { readonly $$host: string; (props: P): Element };
+  /** Props every kit element takes besides its own (empty here; types/habits.d.ts adds React's). */
+  export interface HostHabits {}
+  export type HostComponent<P> = { readonly $$host: string; (props: P & HostHabits): Element };
 
   export type Color = "text" | "muted" | "accent" | "danger" | "success" | "warning" | "surface" | "subtle" | "border" | (string & {});
   export type Size = number | "full" | "fit" | `${number}%`;
@@ -31,7 +33,8 @@ declare module "@stella/view" {
     align?: "start" | "center" | "end" | "stretch" | "baseline";
     justify?: "start" | "center" | "end" | "between" | "around" | "evenly";
     wrap?: boolean;
-    grow?: number;
+    /** Share of the free room along the parent's direction: `grow` alone is a share of 1, a number that share (two `grow` Columns in a Row split it evenly). */
+    grow?: number | boolean;
     shrink?: number;
     width?: Size;
     height?: Size;
@@ -154,12 +157,36 @@ declare module "@stella/view" {
     disabled?: boolean;
     autoFocus?: boolean;
     width?: Size;
-    grow?: number;
+    grow?: number | boolean;
   }>;
   export const Checkbox: HostComponent<{ key?: Key; checked: boolean; onChange?: (checked: boolean) => void; label?: string; disabled?: boolean }>;
   export const Switch: HostComponent<{ key?: Key; checked: boolean; onChange?: (checked: boolean) => void; label?: string; description?: string; disabled?: boolean }>;
   export const Slider: HostComponent<{ key?: Key; value: number; onChange?: (value: number) => void; min?: number; max?: number; step?: number; label?: string; disabled?: boolean; width?: Size }>;
   export type Option = string | { value: string; label: string };
+  /** A calendar day "2026-11-29", or with `time` "2026-11-29T09:30" (local wall time, no zone). */
+  export type DateString = string;
+  export type DateRange = { start: DateString | null; end: DateString | null };
+  /** A date field that opens a calendar. Values are calendar strings, so they mean the same day on every device and store as they are (`new Date(value)` reads them back). */
+  export const DatePicker: HostComponent<
+    {
+      key?: Key;
+      label?: string;
+      placeholder?: string;
+      /** Earliest and latest day that can be picked ("2026-01-01"). */
+      min?: DateString | Date;
+      max?: DateString | Date;
+      disabled?: boolean;
+      width?: Size;
+      /** Show the calendar itself instead of a field (planners, habit trackers). */
+      inline?: boolean;
+    } & (
+      | { range?: false; time?: false; value: DateString | Date | null; onChange?: (value: DateString) => void }
+      /** Pick a day and a time: values read "2026-11-29T09:30". `minuteStep` spaces the times (15). */
+      | { range?: false; time: true; minuteStep?: number; value: DateString | Date | null; onChange?: (value: DateString) => void }
+      /** Pick a first and last day: `end` is null until the second press. */
+      | { range: true; time?: false; value: DateRange | null; onChange?: (value: DateRange) => void }
+    )
+  >;
   export const Select: HostComponent<{ key?: Key; value: string; options: Option[]; onChange?: (value: string) => void; placeholder?: string; label?: string; disabled?: boolean; width?: Size }>;
   /** A row of mutually exclusive choices. */
   export const Segmented: HostComponent<{ key?: Key; value: string; options: Option[]; onChange?: (value: string) => void }>;
@@ -201,21 +228,34 @@ declare module "@stella/view" {
     items: Item[];
     renderItem: (item: Item, index: number) => Child;
     itemKey?: (item: Item, index: number) => Key;
+    /**
+     * Lets the user drag rows into a new order (a press and drag with a mouse, a long press then
+     * drag on touch); called once on drop with where the row was and where it goes. Reorder
+     * `items` yourself: `setItems((list) => moveItem(list, from, to))`. Give rows a stable `itemKey`.
+     */
+    onReorder?: (from: number, to: number) => void;
     /** Typical row height, for scrolling before rows are measured. */
     estimatedItemHeight?: number;
     gap?: number;
     dividers?: boolean;
     height?: Size;
-    grow?: number;
+    grow?: number | boolean;
   }): Element;
   export type ChartType = "line" | "area" | "bar" | "pie" | "scatter";
-  /** A chart of `data` rows: `x` names the category or x field, `y` one or more series fields. With no rows it draws an empty plot: say why yourself. */
+  /**
+   * A chart of `data` rows: `x` names the category or x field, `y` one or more series fields. With
+   * no rows it draws an empty plot: say why yourself. Pointing at (or dragging a finger across) a
+   * line, area, bar or scatter chart shows the exact values at that point.
+   */
   export function Chart<Row extends Record<string, unknown>>(props: {
     key?: Key;
     type: ChartType;
     data: Row[];
     x: keyof Row & string;
     y: (keyof Row & string) | (keyof Row & string)[];
+    /** Bars run left to right, one row per category (long labels, rankings). Bar charts only. */
+    horizontal?: boolean;
+    /** Height in points; a horizontal bar chart is as tall as its rows when left out. */
     height?: number;
     stacked?: boolean;
     colors?: Color[];
@@ -226,6 +266,69 @@ declare module "@stella/view" {
     currency?: string;
     title?: string;
   }): Element;
+
+  /** A small inline trend line (or bars) with no axes, for stat cards, list rows and table cells. */
+  export const Sparkline: HostComponent<{
+    key?: Key;
+    /** The values, or rows read at `y`. */
+    data: number[] | Record<string, unknown>[];
+    y?: string;
+    type?: "line" | "area" | "bar";
+    color?: Color;
+    /** Points; 80 × 24 when left out ("full" fills the width). */
+    width?: Size;
+    height?: number;
+    /** Fixed ends for the value scale (so several sparklines compare). */
+    min?: number;
+    max?: number;
+  }>;
+
+  // ---------------------------------------------------------------- map
+  export type LatLng = { lat: number; lng: number };
+  export type MapMarker = {
+    id?: Key;
+    lat: number;
+    lng: number;
+    /** Shown beside the pin. */
+    label?: string;
+    color?: Color;
+    /** A Lucide icon drawn in the pin. */
+    icon?: IconName;
+  };
+  export type MapRegion = { center: LatLng; zoom: number };
+  export type MapProps<M extends MapMarker = MapMarker> = {
+    key?: Key;
+    markers?: M[];
+    /** A line through these points (a route, a run, a trip), or an encoded polyline string. */
+    route?: LatLng[] | readonly (readonly number[])[] | string;
+    routeColor?: Color;
+    /** Where the map opens; by default it fits every marker and the route. */
+    center?: LatLng;
+    /** 1 (the world) to 18 (a street); 14 is a neighbourhood. */
+    zoom?: number;
+    /** A blue dot for where the user is: pass what `stella.location()` resolved, as it came. */
+    userLocation?: LatLng | { latitude: number; longitude: number } | null;
+    /** The marker drawn as chosen. */
+    selected?: Key;
+    /** "auto" follows light and dark mode; "streets" is the colourful street map. */
+    basemap?: "auto" | "light" | "dark" | "streets";
+    /** Points (280 when left out). */
+    height?: Size;
+    width?: Size;
+    radius?: BoxProps["radius"];
+    onMarkerPress?: (marker: M, index: number) => void;
+    /** A press on the map itself, with the place pressed. */
+    onPress?: (point: LatLng) => void;
+    /** After the user pans or zooms. */
+    onRegionChange?: (region: MapRegion) => void;
+  };
+  /**
+   * An interactive street map: drag to pan, scroll, pinch or the buttons to zoom. It needs no key and
+   * follows light and dark mode. Importing it hides the language's `Map` in that file: import
+   * `MapView` (the same component) instead when the file also uses `new Map()`.
+   */
+  export const Map: HostComponent<MapProps>;
+  export const MapView: HostComponent<MapProps>;
 
   // ---------------------------------------------------------------- canvas
   export type Paint = { fill?: Color; stroke?: Color; width?: number; opacity?: number; cap?: "butt" | "round" | "square" };
@@ -251,7 +354,7 @@ declare module "@stella/view" {
     alpha(opacity: number): Graphics;
   }
   export type PointerEvent = { type: "down" | "move" | "up"; x: number; y: number };
-  /** 2D drawing, redrawn whenever the component renders: pair it with `useFrame` for animation. */
+  /** 2D drawing, redrawn only when the component renders: to animate, set state from `useFrame` (a ref changed there never redraws it). */
   export const Canvas: HostComponent<{
     key?: Key;
     width: number;
@@ -262,6 +365,9 @@ declare module "@stella/view" {
     /** Scale to the parent's width, keeping the ratio. */
     fit?: boolean;
   }>;
+
+  /** `list` with the item at `from` moved to `to` (a new array), for `List`'s `onReorder`. */
+  export function moveItem<T>(list: readonly T[], from: number, to: number): T[];
 
   // ---------------------------------------------------------------- React
   export const Fragment: unknown;
@@ -295,7 +401,79 @@ declare module "@stella/view" {
 
   export type FetchInit = { method?: string; headers?: Record<string, string>; body?: string };
   export type FetchResponse = { ok: boolean; status: number; statusText: string; headers: Record<string, string>; url: string; text(): Promise<string>; json<T = unknown>(): Promise<T> };
-  export type PickedFile = { name: string; path?: string; text: string };
+  /**
+   * A file the user picked. Its facts are plain data, so it can go into `useStorage` as is (images
+   * through their small `dataUrl`; keep big files and photos you store with `stella.keepFile`).
+   */
+  export type PickedFile = {
+    name: string;
+    /** "image/jpeg", "application/pdf", "text/csv"…; "" when the device can't tell. */
+    type: string;
+    /** Bytes. */
+    size: number;
+    /** Where it is on this computer (desktop only). */
+    path?: string;
+    /** The contents, for text files (CSV, JSON, Markdown, TXT, code, SVG…) up to 4 MB. */
+    text?: string;
+    /** Images: the size in pixels, upright. */
+    width?: number;
+    height?: number;
+    /** Images: a JPEG copy as a data: URI, long edge `imageSize` (1024 by default, about 60–200 KB), for `<Image src={file.dataUrl} />`. */
+    dataUrl?: string;
+    /** The whole file (up to 16 MB), while the view stays open. */
+    bytes(): Promise<Uint8Array>;
+    /** The whole file as base64 (up to 16 MB), while the view stays open. */
+    base64(): Promise<string>;
+  };
+  export type PickFileOptions = {
+    /** What may be picked: "image/*" (the photo library on phones), ".csv", "application/pdf", or a list. */
+    accept?: string | string[];
+    /** Long edge of an image's `dataUrl`, 32–2048 points. */
+    imageSize?: number;
+  };
+  /** A file kept in the user's Stella Drive: `src` shows in `<Image>` on all their devices and survives restarts. */
+  export type KeptFile = { src: string; name: string; type: string; size: number; width?: number; height?: number };
+  /** What `saveFile` and `keepFile` take: text, a data: URI, bytes, a picked file, or any value (saved as JSON). */
+  export type FileContent = string | Uint8Array | PickedFile | object;
+  /**
+   * The JSON `ask` replies with: a shape (`{ total: "number", items: [{ name: "string", price: "number" }],
+   * note: "string?" }`; a list of strings is a choice of one, "a|b" either type, a trailing "?" may be
+   * missing, any other string describes a string field) or a JSON Schema.
+   */
+  export type AskSchema = Record<string, unknown>;
+  /** An image `ask` looks at: a picked file, a kept file's `src`, a data: URI, an https URL or bytes. */
+  export type AskImage = PickedFile | KeptFile | string | Uint8Array;
+  export type AskOptions = {
+    /** Instructions that frame the request (role, tone, format). */
+    system?: string;
+    /** Up to 6 images (5 MB each) for the model to look at. */
+    images?: AskImage | AskImage[];
+    /** Called as the reply grows: all of it so far, the new piece, and with a schema the JSON parsed so far. */
+    onStream?: (text: string, delta: string, partial?: any) => void;
+    /** Called with each new piece of the reply. */
+    onDelta?: (delta: string, text: string) => void;
+  };
+  /** Built-in sounds, all made on the device (no files). */
+  export type SoundName = "chime" | "bell" | "click" | "tap" | "tick" | "pop" | "success" | "complete" | "notify" | "error" | "warning" | "alarm" | "start" | "stop";
+  /** A note: `{ note: "C5" }` or `{ frequency: 440 }`, `duration` and `at` in seconds. */
+  export type SoundNote = {
+    note?: string;
+    frequency?: number;
+    /** Slide to this note or frequency over the note. */
+    to?: string | number;
+    /** Seconds (0.25 by default). */
+    duration?: number;
+    /** Seconds from the start; in a list, notes without `at` play one after another. */
+    at?: number;
+    wave?: "sine" | "triangle" | "square" | "sawtooth";
+    /** 0–1. */
+    volume?: number;
+    attack?: number;
+    release?: number;
+    /** Rings out like a struck bell instead of holding. */
+    ring?: boolean;
+  };
+  export type Sound = SoundName | string | number | SoundNote | Array<SoundName | string | number | SoundNote>;
 
   /** What the device can do for the view. Each call is a Promise. */
   export const stella: {
@@ -313,12 +491,33 @@ declare module "@stella/view" {
     notify(title: string, options?: { body?: string }): Promise<void>;
     haptic(kind?: "light" | "medium" | "heavy" | "success" | "warning" | "error" | "selection"): Promise<void>;
     share(content: { text?: string; url?: string; title?: string }): Promise<void>;
-    pickFile(options?: { accept?: string[] }): Promise<PickedFile | null>;
-    /** Saves text (or JSON) where the user picks; resolves with the path, or null if cancelled. */
-    saveFile(name: string, content: string | object): Promise<string | null>;
-    /** Asks Stella's language model; resolves with its reply text. */
-    ask(prompt: string, options?: { system?: string }): Promise<string>;
-    /** Sends a message to the conversation the view belongs to, as the user. */
+    /** Opens the device's picker; null if cancelled. Images come with `width`, `height` and a `dataUrl` preview. */
+    pickFile(options?: PickFileOptions & { multiple?: false }): Promise<PickedFile | null>;
+    pickFile(options: PickFileOptions & { multiple: true }): Promise<PickedFile[]>;
+    /** Several files at once (`max`, up to 30); empty if cancelled. */
+    pickFiles(options?: PickFileOptions & { max?: number }): Promise<PickedFile[]>;
+    /** Saves text, JSON, bytes, a data: URI or a picked file where the user picks; resolves with the path (or name), or null if cancelled. */
+    saveFile(name: string, content: FileContent, options?: { type?: string }): Promise<string | null>;
+    /**
+     * Keeps a file in the user's Stella Drive (Views/<view title>/), for photos and files a view stores:
+     * put the returned `src` in `useStorage`, not the file. `imageSize` shrinks an image first (long edge).
+     */
+    keepFile(content: FileContent, options?: { name?: string; imageSize?: number; type?: string }): Promise<KeptFile>;
+    /** Deletes a file `keepFile` kept, by its `src`. */
+    removeFile(src: string | KeptFile): Promise<void>;
+    /**
+     * Plays a short sound made on the device: `stella.sound.play("success")`, a note
+     * (`{ note: "A5", duration: 0.3 }`) or a tune (a list of notes). It follows the device's mute and
+     * silent switch and never throws; `stella.sound("chime")` works too.
+     */
+    sound: ((sound?: Sound, options?: { volume?: number }) => Promise<void>) & { play(sound?: Sound, options?: { volume?: number }): Promise<void> };
+    /**
+     * Asks Stella's language model; resolves with its reply text, or with parsed, checked JSON when
+     * given a `schema`. `images` lets it see photos. `onStream` gets the reply as it is written.
+     */
+    ask<T = any>(prompt: string, options: AskOptions & { schema: AskSchema }): Promise<T>;
+    ask(prompt: string, options?: AskOptions | string): Promise<string>;
+    /** Sends a message to the conversation the view belongs to, marked as from the view. Call it from a press, submit or key handler: one message per press, within 10 s of it (it rejects otherwise, and past 6 a minute). */
     send(message: string): Promise<void>;
     location(): Promise<{ latitude: number; longitude: number; accuracy: number } | null>;
     readonly platform: "desktop" | "web" | "ios" | "android";

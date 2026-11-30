@@ -126,20 +126,6 @@ const PRESETS: Record<string, Effect> = {
 
 export const presenceEffect = (p: Presence): Effect => (typeof p === "string" ? (PRESETS[p] ?? PRESETS.fade!) : p);
 
-const effectTransform = (e: Effect) => `translate(${px(e.x ?? 0)}, ${px(e.y ?? 0)}) scale(${e.scale ?? 1})`;
-
-/** A keyframes animation from the presence effect to rest (enter), or the reverse (exit). */
-export function presenceAnimation(p: Presence, direction: "enter" | "exit", base?: string): { animation: string; dur: number } {
-  const e = presenceEffect(p);
-  const dur = e.dur ?? 0.25;
-  const from = `opacity: ${e.opacity ?? 1}; transform: ${base ? `${base} ` : ""}${effectTransform(e)};${e.blur ? ` filter: blur(${px(e.blur)});` : ""}`;
-  const to = `opacity: 1; transform: ${base ?? "none"};${e.blur ? " filter: blur(0);" : ""}`;
-  const name = `rp-${hash(from + to)}`;
-  ensureRule(name, `@keyframes ${name} { from { ${from} } to { ${to} } }`);
-  const curve = springCurve(e.bounce ?? 0);
-  return { animation: `${name} ${dur}s ${curve} both${direction === "exit" ? " reverse" : ""}`, dur };
-}
-
 export type BoxStyle = { className: string; style: Css };
 
 /** The CSS for the box props every element shares (host/ELEMENTS.md, "Common props"). */
@@ -152,7 +138,9 @@ export function boxStyle(p: BoxProps, base: string): BoxStyle {
   if (p.maxW !== undefined) s.maxWidth = size(p.maxW);
   if (p.minH !== undefined) s.minHeight = size(p.minH);
   if (p.maxH !== undefined) s.maxHeight = size(p.maxH);
-  if (p.grow !== undefined) s.flex = `${p.grow} 1 0%`;
+  // `grow` alone (`true`, past its number type) is a share of 1, as a View's `grow` is: CSS has no `flex: true 1 0%`.
+  const grow = (p.grow as unknown) === true ? 1 : p.grow;
+  if (typeof grow === "number") s.flex = `${grow} 1 0%`;
   if (p.basis !== undefined) s.flexBasis = typeof p.basis === "number" ? px(p.basis) : p.basis;
   if (p.shrink) {
     s.flexShrink = 1;

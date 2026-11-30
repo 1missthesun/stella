@@ -219,5 +219,3 @@ export const removeSelfHostedServer = async (id: string) => {
   if (readRaw(ACTIVE_KEY) === id) writeRaw(ACTIVE_KEY, HOSTED_SERVER_ID);
 };
 
-export const serverHost = (entry: ServerEntry, hostedLabel: string): string =>
-  entry.kind === "hosted" ? hostedLabel : new URL(entry.origin).host;

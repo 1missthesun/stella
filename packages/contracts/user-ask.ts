@@ -59,8 +59,6 @@ export const USER_ASK_MAX_OPTIONS = 4;
 export const USER_ASK_MAX_QUESTIONS = 4;
 export const USER_ASK_MAX_RESPONSE_TEXT = 2000;
 
-export const USER_ASK_SKIPPED_NOTE = "The user chose not to answer this question.";
-
 export const USER_ASK_DEFAULT_TIMEOUT_MS = 3 * 60_000;
 export const USER_ASK_MIN_TIMEOUT_MS = 30_000;
 export const USER_ASK_MAX_TIMEOUT_MS = 3 * 60_000;

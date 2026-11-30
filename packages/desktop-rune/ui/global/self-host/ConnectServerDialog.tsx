@@ -1,6 +1,5 @@
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Form, Input, T } from "../../kit/compat";
 import { useSelfHost } from "./self-host.styles";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerDiscovery } from "@stella/contracts/self-host";
 import { useT } from "@/shared/i18n";

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { AGENT_IDS, getAgentDefinition } from "@stella/contracts/agent-runtime";
+import { CHAT_SHOWN_TOOLS } from "@stella/contracts/code-nested-tools";
 
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
@@ -76,7 +77,7 @@ import type { ToolDefinition } from "../extensions/types.js";
 import type { HookEmitter } from "../extensions/hook-emitter.js";
 import { runToolCallPipeline } from "./tool-call-pipeline.js";
 import { getToolArgumentPreparer } from "./argument-preparers.js";
-import { historyReadView } from "@stella/contracts/history-search";
+import { historyReadOptions, historyReadView } from "@stella/contracts/history-search";
 
 export type { ToolContext, ToolHandlerExtras, ToolResult };
 
@@ -184,11 +185,16 @@ export const createToolHost = ({
   webSearch,
   getStellaSiteAuth,
   getCloudBackendAuth,
+  getOwnerBackendAuth,
   codeConnectClient,
   cloudBrowser,
   codeHistoryQuery,
   agentHistoryQuery,
   deviceId,
+  publishView,
+  setViewData,
+  lookupView,
+  activityWriter,
 }: ToolHostOptions) => {
   const stateRoot = stellaDataDir ?? stellaAppDir;
   const toolCatalog = new Map<string, ToolMetadata>();
@@ -211,6 +217,7 @@ export const createToolHost = ({
     context: ToolContext,
     signal?: AbortSignal,
     onUpdate?: ToolHandlerExtras["onUpdate"],
+    onHeld?: ToolHandlerExtras["onHeld"],
   ) => Promise<ToolResult>;
   let toolCallHooks: Pick<HookEmitter, "emit"> | undefined;
   const executeToolCall = (
@@ -219,6 +226,7 @@ export const createToolHost = ({
     context: ToolContext,
     signal?: AbortSignal,
     onUpdate?: ToolHandlerExtras["onUpdate"],
+    onHeld?: ToolHandlerExtras["onHeld"],
   ): Promise<ToolResult> => {
     const parameters = toolCatalog.get(toolName)?.parameters;
     const prepareArguments = getToolArgumentPreparer(toolName);
@@ -232,7 +240,7 @@ export const createToolHost = ({
         : {}),
       ...(prepareArguments ? { prepareArguments } : {}),
       execute: (effectiveArgs) =>
-        executeTool(toolName, effectiveArgs, context, signal, onUpdate),
+        executeTool(toolName, effectiveArgs, context, signal, onUpdate, onHeld),
     });
   };
   const executeNestedToolCall = (
@@ -351,8 +359,8 @@ export const createToolHost = ({
       }
     },
     executeTool: executeNestedToolCall,
-    toolAwaitsUser: (toolName) =>
-      toolCatalog.get(toolName)?.awaitsUser === true,
+    toolHoldsCell: (toolName) =>
+      toolCatalog.get(toolName)?.awaitsUser === true || CHAT_SHOWN_TOOLS.has(toolName),
     searchTools: async (query, context, limit) =>
       searchToolCatalog(
         [
@@ -379,10 +387,12 @@ export const createToolHost = ({
         }
       : {}),
     queryHistory: async (args, context) => {
+      const view =
+        args.op === "read" && args.raw !== true
+          ? historyReadOptions(args)
+          : undefined;
       const result = await queryCodeHistory(args, context);
-      return args.op === "read" && args.raw !== true
-        ? historyReadView(result)
-        : result;
+      return view ? historyReadView(result, view) : result;
     },
     describeTool: async (name, context, cursor) => {
       const tool =
@@ -476,6 +486,11 @@ export const createToolHost = ({
     webSearch,
     getStellaSiteAuth,
     getCloudBackendAuth,
+    ...(getOwnerBackendAuth ? { getOwnerBackendAuth } : {}),
+    ...(publishView ? { publishView } : {}),
+    ...(setViewData ? { setViewData } : {}),
+    ...(lookupView ? { lookupView } : {}),
+    ...(activityWriter ? { activityWriter } : {}),
     shellState,
     nodeReplRegistry,
     executeTool: executeNestedToolCall,
@@ -521,10 +536,12 @@ export const createToolHost = ({
     context: ToolContext,
     signal?: AbortSignal,
     onUpdate?: ToolHandlerExtras["onUpdate"],
+    onHeld?: ToolHandlerExtras["onHeld"],
   ) => {
     const extras: ToolHandlerExtras = {
       ...(signal ? { signal } : {}),
       ...(onUpdate ? { onUpdate } : {}),
+      ...(onHeld ? { onHeld } : {}),
     };
     log(`Executing tool: ${toolName}`, {
       args: toolArgs,

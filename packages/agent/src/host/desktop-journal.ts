@@ -34,6 +34,7 @@ import {
   piJournalUserMessage,
   piTerminalNotice,
   piUserView,
+  withPiEntry,
   type PiRemoteTurn,
   type PiUserMessage,
 } from "@stella/contracts/pi-chat";
@@ -41,6 +42,7 @@ import { CLIENT_MSG_ID_PATTERN } from "@stella/contracts/turn-plane/turn-start";
 import type { JournalCheckpointFirstKept } from "@stella/contracts/journal-checkpoint";
 import { PI_BRAIN_ELSEWHERE_CODE, type PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
 import {
+  adoptJournalCheckpoint,
   checkpointToPublish,
   importJournal,
   journalImportAfter,
@@ -74,6 +76,9 @@ export type JournalReadRecord = {
 };
 
 const AGENT_OPERATION = /^pia:/;
+
+/** How long after another computer's turns its context checkpoint may still be published (a compaction's summary). */
+const CHECKPOINT_PUBLISH_LAG_MS = 10 * 60_000;
 
 export type DesktopJournal = {
   deviceId: string;
@@ -199,6 +204,17 @@ export type JournalMirror = {
   importNow(): Promise<void>;
   remoteTurns(): PiRemoteTurn[];
   turnOpen(): boolean;
+  /**
+   * A message Stella runs elsewhere for: this computer stopped its own run and sent the message on.
+   * Resolves true once it reached her there, false if it couldn't; undefined for a message it kept.
+   */
+  handedOn(clientMsgId: string): Promise<boolean> | undefined;
+  /**
+   * Takes the newest checkpoint another computer published (its compaction or handoff) as this context's boundary,
+   * when other computers' turns came in since the last look. Run before a turn here, so a chat that moves to this
+   * computer starts from that boundary instead of everything since this computer's own last one.
+   */
+  adoptCheckpoint(): Promise<boolean>;
   delivered(withinMs: number): Promise<boolean>;
   standing: Promise<boolean>;
   sync(): void;
@@ -314,6 +330,7 @@ export async function journalMirror(args: {
   let again = false;
   let stopped = false;
   const relayed = new Set<string>();
+  const handedOn = new Map<string, Promise<boolean>>();
   const unsent = new Map<string, { attempts: number; said: string }>();
   let unsentRetry: ReturnType<typeof setTimeout> | undefined;
 
@@ -330,17 +347,17 @@ export async function journalMirror(args: {
     unsentRetry.unref?.();
   };
 
-  const relayTyped = async (outgoing: RelayedMessage): Promise<void> => {
+  const relayTyped = async (outgoing: RelayedMessage): Promise<boolean> => {
     const relay = journal.relay;
-    if (!relay) return;
+    if (!relay) return false;
     const clientMsgId = outgoing.clientMsgId;
     let failure: unknown;
     for (const delay of RELAY_DELAYS_MS) {
-      if (stopped) return;
+      if (stopped) return false;
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       try {
         await relay(outgoing);
-        return;
+        return true;
       } catch (error) {
         failure = error;
       }
@@ -367,6 +384,7 @@ export async function journalMirror(args: {
       await tx.appendEntry(root.id, { kind: AssistantEntry.kind, model: [notice] });
       return undefined;
     }, context);
+    return false;
   };
 
   const doc = async (): Promise<Readonly<JournalSyncState>> =>
@@ -454,6 +472,24 @@ export async function journalMirror(args: {
     }
   };
 
+  // Another computer's turns came in since this one last looked: it may have handed its context on, and its checkpoint
+  // is what keeps this computer's context as short as its own. That checkpoint can land a while after its turns (it is
+  // published once its summary is written), so a look that finds none soon after an import looks again on the next
+  // turn, until one comes far enough after the import that it would be in. Starts at 0, so a chat opened here looks once.
+  let importedAt: number | undefined = 0;
+  const noteImported = () => {
+    importedAt = Date.now();
+  };
+  const adoptCheckpoint = async (): Promise<boolean> => {
+    const since = importedAt;
+    if (since === undefined) return false;
+    const lookedAt = Date.now();
+    const { checkpoint } = await journal.start();
+    const adopted = checkpoint ? await adoptJournalCheckpoint(harness, root, checkpoint, context) : false;
+    if (importedAt === since && (adopted || lookedAt - since >= CHECKPOINT_PUBLISH_LAG_MS)) importedAt = undefined;
+    return adopted;
+  };
+
   const importNow = async () => {
     await rebuildHolds();
     const synced = await doc();
@@ -476,7 +512,7 @@ export async function journalMirror(args: {
         });
         if (safeguard) {
           if (safeguard.e === "card") {
-            await importJournal(harness, root, messages, record.seq - 1, context, start.seed);
+            if ((await importJournal(harness, root, messages, record.seq - 1, context, start.seed)) > 0) noteImported();
             messages = [];
             await args.onSafeguardCard?.(safeguard.card, {
               seq: record.seq,
@@ -561,7 +597,7 @@ export async function journalMirror(args: {
         messages.push(message);
       }
       const through: number = page.records.at(-1)?.seq ?? after;
-      await importJournal(harness, root, messages, through, context, start.seed);
+      if ((await importJournal(harness, root, messages, through, context, start.seed)) > 0) noteImported();
       if (page.complete || through <= after) break;
       after = through;
     }
@@ -590,7 +626,10 @@ export async function journalMirror(args: {
         if (entry?.model?.[0]) entries.push(entry);
       }
       if (known.get(localTurnId)?.s !== "held") return;
-      const messages = entries.map((entry) => entry.model![0]!);
+      const messages = entries.map((entry) => {
+        const message = entry.model![0]!;
+        return message.role === "assistant" ? withPiEntry(message, entry.id) : message;
+      });
       const last = [...messages].reverse().find((message) => message.role === "assistant");
       const safeguard =
         last?.role === "assistant" && isSafeguardBlock(last) ? ((await args.safeguardInfo?.(last)) ?? {}) : undefined;
@@ -814,7 +853,12 @@ export async function journalMirror(args: {
                       await save((current) => {
                         current.relayed = [...(current.relayed ?? []).filter((id) => id !== relayId), relayId].slice(-50);
                       });
-                      void relayTyped(typed).catch(report);
+                      const sent = relayTyped(typed).catch((failure: unknown) => {
+                        report(failure);
+                        return false;
+                      });
+                      handedOn.set(relayId, sent);
+                      if (handedOn.size > PAGE) handedOn.delete(handedOn.keys().next().value!);
                       await root.abort(context).catch(report);
                     } else {
                       await stopStella(harness, root, context).catch(report);
@@ -914,8 +958,10 @@ export async function journalMirror(args: {
 
   return {
     importNow,
+    adoptCheckpoint,
     remoteTurns,
     turnOpen: () => [...known.values()].some((turn) => turn.s === "held" || turn.s === "beginning"),
+    handedOn: (clientMsgId) => handedOn.get(clientMsgId),
     async delivered(withinMs) {
       const deadline = performance.now() + withinMs;
       for (;;) {

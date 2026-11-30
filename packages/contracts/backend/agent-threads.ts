@@ -182,9 +182,7 @@ export type AgentInvariantKind =
   | "report_to_stella_not_lead"
   | "report_lost"
   | "stopped_task_took_input"
-  | "waiting_on_nothing_seen"
-  | "two_hosts_one_attempt"
-  | "report_carried_not_sent";
+  | "two_hosts_one_attempt";
 
 export type AgentInvariantReport = {
   since: number;
@@ -223,6 +221,8 @@ export type AgentThreadCalls = {
       text: string;
       from: AgentMessageSender;
       framed?: boolean;
+      /** From the agent's starter: the model it runs on from this message on, as for spawn_agent. */
+      model?: string;
     };
     result: AgentMessageDelivery;
   };
@@ -280,6 +280,8 @@ export type AgentThreadCalls = {
       prompt: string;
       requesterThreadId?: string;
       execution?: CloudExecutionSelection;
+      /** The model it runs on where it moves, as for spawn_agent. */
+      model?: string;
     };
     result: AgentMoveResult;
   };
@@ -328,6 +330,8 @@ export type AgentThreadCalls = {
       waitingFor?: string;
       wakers?: string[];
       done?: true;
+      /** The task had already finished, and this attempt added nothing: no report, no wait. */
+      finished?: true;
     };
     result: { updated: boolean; status: string };
   };

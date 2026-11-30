@@ -84,6 +84,11 @@
         "add": "Toevoegen",
         "dictationError": "Dictee: {error}",
         "stop": "Stoppen",
+        "send": "Versturen",
+        "dictate": "Dictee starten",
+        "transcribing": "Transcriberen…",
+        "voiceStart": "Spraakgesprek starten",
+        "voiceStop": "Spraakgesprek beëindigen",
         "placeholder": {
           "capturing": "Scherm vastleggen…",
           "recording": "Vraag over de opname…",
@@ -306,20 +311,6 @@
       },
       "voiceSession": {
         "label": "Met Stella gepraat"
-      },
-      "catchUp": {
-        "pill": "Samenvatting",
-        "pillLabel": "{count} nieuwe berichten samenvatten",
-        "title": "Samenvatting",
-        "done": "Klaar",
-        "ongoing": "Bezig",
-        "waiting": "Wacht op jou",
-        "loading": "Samenvatten…",
-        "failed": "Deze samenvatting kon niet worden geschreven.",
-        "retry": "Opnieuw",
-        "empty": "Niets nieuws om te melden.",
-        "close": "Sluiten",
-        "notLoaded": "Dat bericht staat niet meer in de chat."
       },
       "attach": {
         "failedTitle": "Kan bestand niet bijvoegen",
@@ -679,10 +670,37 @@
     "stoppedReply": "Stella kon dit antwoord niet starten",
     "tryAgainHint": "Probeer het opnieuw.",
     "heldSend": {
-      "title": "Je bericht wacht",
-      "description": "Log in bij Stella of koppel je ChatGPT- of Claude-abonnement. Het wordt verstuurd zodra je dat doet.",
-      "signIn": "Inloggen",
-      "connect": "Kies je AI"
+      "title": "Log in om gratis door te gaan",
+      "description": "Geen AI-abonnement nodig. Je bericht wordt verstuurd zodra je bent ingelogd.",
+      "signIn": "Inloggen"
+    },
+    "connectPlan": {
+      "outTitle": "Je gratis gebruik is op",
+      "outBody": "Ga gratis verder met het AI-abonnement dat je al hebt.",
+      "outBodyChatGpt": "Ga gratis verder met het ChatGPT-abonnement dat je al hebt.",
+      "nearTitle": "Je gratis gebruik is bijna op",
+      "nearBody": "Ga daarna gratis verder met het AI-abonnement dat je al hebt.",
+      "nearBodyChatGpt": "Ga daarna gratis verder met het ChatGPT-abonnement dat je al hebt.",
+      "chooseTitle": "Koppel je AI-abonnement",
+      "chooseBody": "Stella werkt er gratis mee. Je bericht wordt verstuurd zodra je gekoppeld bent.",
+      "chooseBodyNoResend": "Stella werkt er gratis mee.",
+      "connect": "Je AI-abonnement koppelen",
+      "connectChatGpt": "ChatGPT koppelen",
+      "plans": "Abonnementen bekijken",
+      "noPlan": "Geen AI-abonnement?",
+      "plus": "Neem Stella Plus · {price}/mnd",
+      "otherWays": "Een API-sleutel of lokaal model gebruiken",
+      "waiting": "Rond het inloggen af in je browser.",
+      "claudeCliMissing": "Installeer eerst Claude Code en probeer het dan opnieuw.",
+      "failed": "Koppelen is niet gelukt. Opnieuw proberen?",
+      "sending": "Gekoppeld. Je bericht wordt verstuurd…",
+      "connected": "Gekoppeld. Alles staat klaar.",
+      "plusSending": "Je hebt nu Stella Plus. Je bericht wordt verstuurd…",
+      "plusReady": "Je hebt nu Stella Plus.",
+      "bubble": "Je gratis Stella-gebruik is op. Koppel je ChatGPT-, Claude- of Gemini-abonnement om gratis verder te gaan, of neem Stella Plus.",
+      "pillLead": "Heb je Claude, ChatGPT of Gemini?",
+      "pillLeadChatGpt": "Heb je ChatGPT?",
+      "pillAction": "Koppel je abonnement"
     }
   },
   "cloudBrowser": {
@@ -1075,15 +1093,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "{name} toestaan?",
+      "allowBody": "{name} krijgt al je opgeslagen logins.",
       "notNow": "Niet nu",
       "allow": "Toestaan",
       "failed": "Dat is niet gelukt. Probeer het opnieuw.",
       "matchTitle": "Controleer of {name} deze code toont",
       "otherDevice": "je andere apparaat",
-      "useAnother": "Ander apparaat",
       "matches": "Klopt",
       "getTitle": "Haal je logins hierheen",
       "getBody": "Sta het toe op {names}.",
+      "unlockTitle": "Je opgeslagen logins hier gebruiken?",
+      "unlockBody": "Deze computer krijgt zo al je opgeslagen logins. Sta het toe op {names}.",
+      "unlockBodyFor": "Stella heeft je opgeslagen login voor {service} nodig. Deze computer krijgt zo al je opgeslagen logins. Sta het toe op {names}.",
       "cloudUsed": "Cloudtaak gebruikte {label}"
     }
   },
@@ -1785,6 +1806,20 @@
       "makePrivate": "Privé maken",
       "shareFailed": "Kan de link niet wijzigen",
       "missing": "Deze weergave staat niet meer in je apps."
+    },
+    "p2p": {
+      "title": "Stella op je computer gebruiken",
+      "intro": "Open Instellingen › Account › Apparaat verbinden op je computer en scan de getoonde code. Er wordt rechtstreeks verbinding gemaakt met je computer, zonder account.",
+      "cameraDenied": "Stella kan de camera niet gebruiken. Sta dit toe in Instellingen of plak de code.",
+      "invalidCode": "Dat is geen koppelcode van Stella.",
+      "confirmTitle": "Koppelen met {name}?",
+      "confirmTitleUnknown": "Koppelen met deze computer?",
+      "confirmIntro": "Koppel alleen met je eigen computer: deze telefoon kan dan de Stella ervan gebruiken.",
+      "confirmId": "Computer-ID {id}",
+      "confirmPair": "Koppelen",
+      "checking": "Computer controleren…",
+      "computers": "Je computers",
+      "cloudChats": "{name} bewaart zijn chats in je Stella-account. Log hier met dat account in om ze te zien."
     }
   },
   "onboarding": {
@@ -1819,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Hoi, ik ben Stella. Kies eerst hoe ik denk: je Claude- of ChatGPT-abonnement, je eigen sleutel of een Stella-account."
+        "signin": "Hoi, ik ben Stella. Je kunt meteen beginnen met chatten."
       },
       "progress": "Voortgang van de installatie",
       "replies": {
@@ -1827,40 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Eén van deze is genoeg. De rest kun je later toevoegen.",
+        "body": "Gratis om te beginnen, geen abonnement nodig.",
         "claudeCliMissing": "Installeer eerst Claude Code en probeer het daarna opnieuw.",
         "connect": "Verbinden",
         "error": "Dat is niet gelukt. Opnieuw proberen?",
-        "hint": "Gratis om mee te beginnen.",
         "inUse": "In gebruik",
         "options": {
           "apikey": {
-            "body": "Gebruik je eigen sleutel van Anthropic, OpenAI, Google en anderen.",
             "title": "API-sleutel"
           },
           "chatgpt": {
             "body": "Log in met ChatGPT om je abonnement te gebruiken.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Log in met Google om Gemini te gebruiken.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Gebruik je Claude Pro- of Max-abonnement.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google of e-mail. Je chats volgen je naar je telefoon.",
-            "title": "Stella-account"
+            "body": "Ingebouwde AI, gratis om te beginnen",
+            "title": "Stella"
           }
         },
         "settledDesc": "Wijzig het op elk moment in Instellingen.",
         "settledEngine": "{name} in gebruik",
-        "settledStella": "Ingelogd bij Stella",
         "signIn": "Inloggen",
-        "title": "Kies je AI",
+        "title": "Stella is klaar",
         "use": "Gebruiken",
         "waiting": "Rond het inloggen af in je browser en kom dan hier terug.",
-        "settledNone": "Nog geen AI gekozen",
-        "settledNoneDesc": "Log in of koppel op elk moment een abonnement om te beginnen.",
-        "fineOwnPlan": "ChatGPT en Claude Code gebruiken je eigen abonnement bij OpenAI of Anthropic. Je kunt dit altijd wijzigen in Instellingen."
+        "settledTrial": "Stella is klaar",
+        "settledTrialDesc": "Log op elk moment in om gratis door te gaan.",
+        "useApiKey": "Een API-sleutel gebruiken"
       },
       "skipSetup": "Skip setup"
     },
@@ -2133,7 +2169,7 @@
       "active": "Actief",
       "addInCloud": "In de cloud",
       "addOnComputer": "Op deze computer",
-      "cardIntro": "Gebruik het Claude- of ChatGPT-abonnement waarvoor je al betaalt.",
+      "cardIntro": "Gebruik het Claude-, ChatGPT- of Gemini-abonnement waarvoor je al betaalt.",
       "chatgptBrowserWaiting": "Rond het inloggen bij ChatGPT af in je browser.",
       "chatgptCloudSignedIn": "Je cloud is ingelogd bij ChatGPT.",
       "chatgptComputerSignedIn": "Deze computer is ingelogd bij ChatGPT.",
@@ -2178,7 +2214,9 @@
         "reasonCloudLogin": "De login van de cloud",
         "reasonOtherLogin": "Toegevoegd in Stella",
         "reasonOwnLogin": "De eigen Claude Code-login van deze computer",
-        "reasonSelected": "Gekozen in Stella"
+        "reasonSelected": "Gekozen in Stella",
+        "noteKeychain": "{place}: de aanmelding staat er nog, maar de Sleutelhanger van de Mac vindt haar niet.",
+        "rowKeychain": "Niet gevonden in Sleutelhanger"
       },
       "claudeLogin": {
         "approve": "Keur goed op de geopende pagina van Anthropic, dan wordt het vanzelf afgerond.",
@@ -2246,14 +2284,13 @@
       "whereNone": "Niet ingelogd",
       "stellaModels": "Modellen van Stella",
       "stellaModelsHint": "Onderdeel van je Stella-abonnement",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Inloggen met Google",
-      "antigravitySignedIn": "Deze computer is ingelogd bij Google Antigravity.",
-      "antigravityHint": "Gemini via je Google-abonnement",
+      "antigravitySignedIn": "Deze computer is ingelogd bij Gemini.",
+      "antigravityHint": "Gebruikt je Google-abonnement",
       "antigravityOpened": "De inlogpagina van Google is geopend in je browser. Log daar in en plak daarna de code die je ziet.",
       "antigravityCode": "Plak de code die Google toont",
-      "antigravityPreparing": "Google Antigravity wordt klaargezet…",
-      "antigravityRisk": "Google kan accounts beperken die voor onbeheerd werk worden gebruikt."
+      "antigravityPreparing": "Gemini wordt klaargezet…"
     },
     "engineModels": {
       "ariaLabel": "{engine}-modellen",
@@ -2612,7 +2649,7 @@
       "general": "Algemeen",
       "shortcuts": "Sneltoetsen",
       "privacy": "Privacy",
-      "ai": "Claude en ChatGPT"
+      "ai": "AI-abonnementen"
     },
     "title": "Instellingen",
     "voiceAgent": {
@@ -2676,6 +2713,11 @@
       "removedHere": "Verwijderd uit je apparaten",
       "declined": "Niet toegestaan",
       "askAgain": "Opnieuw vragen",
+      "onOtherDevices": "Je opgeslagen logins staan op {names}",
+      "useHereHint": "Als je ze hier gebruikt, krijgt deze computer ze allemaal.",
+      "useHere": "Hier gebruiken",
+      "notSyncingWith": "Niet gesynchroniseerd met {names}",
+      "syncHere": "Hier synchroniseren",
       "asked": "Gevraagd om {time}. Sta het toe op {names}.",
       "askFailed": "Vragen is niet gelukt. Stella blijft het proberen.",
       "askedNow": "Gevraagd",
@@ -2769,6 +2811,8 @@
         "developerCheckout": "Stella draait hier vanuit een ontwikkelaarskopie: updates wijzigen die niet en er wordt niets gedeeld met je andere computers."
       },
       "updating": "Bijwerken…",
+      "gettingUpdateReady": "Update wordt klaargezet…",
+      "downloadingUpdate": "Update wordt gedownload…",
       "afterRecording": "Na je opname",
       "afterReply": "Zodra Stella klaar is met antwoorden",
       "devices": {
@@ -3569,7 +3613,10 @@
     "signIn": "Inloggen",
     "signedInContinuing": "Ingelogd bij Claude. Stella antwoordt nu.",
     "signedInAsResend": "Ingelogd bij Claude als {email}. Stuur je bericht opnieuw om verder te gaan.",
-    "signedInResend": "Ingelogd bij Claude. Stuur je bericht opnieuw om verder te gaan."
+    "signedInResend": "Ingelogd bij Claude. Stuur je bericht opnieuw om verder te gaan.",
+    "keychainTitle": "Claude kan je aanmelding op deze Mac niet vinden",
+    "keychainDescription": "Je Claude-aanmelding staat nog in de inlogsleutelhanger van deze Mac, maar zoekopdrachten in Sleutelhanger vinden haar niet, meestal omdat de inlogsleutelhanger van de zoeklijst is gehaald. Er is niets afgemeld.",
+    "keychainHeldDescription": "Je Claude-aanmelding staat nog in de inlogsleutelhanger van deze Mac, maar zoekopdrachten in Sleutelhanger vinden haar niet. Er is niets afgemeld. Je bericht blijft bewaard en gaat weg zodra ze weer gevonden wordt."
   },
   "email": {
     "title": "E-mail",
@@ -3995,13 +4042,16 @@
     "forgetBody": "Dit apparaat maakt er geen verbinding meer mee. De chats blijven op die computer.",
     "computerChat": "Stella op {name}",
     "pair": {
-      "intro": "Scan dit met Stella op je telefoon of plak de code in Stella op een andere computer. Die maakt rechtstreeks verbinding met deze computer, zonder account, en werkt één keer.",
-      "copy": "Code kopiëren"
+      "intro": "Scan dit met Stella op je telefoon. Voer op een andere computer de code hieronder in Stella in onder ‘Stella van een andere computer gebruiken’.",
+      "copy": "Code kopiëren",
+      "shortLabel": "Korte koppelcode",
+      "useOffline": "Offlinecode gebruiken",
+      "noShort": "Korte codes hebben internet nodig. Plak in plaats daarvan deze code op de andere computer."
     },
     "enter": {
       "title": "Stella van een andere computer gebruiken",
-      "intro": "Open op die computer Instellingen › Account › Apparaat verbinden en plak de code hier.",
-      "label": "Koppelcode",
+      "intro": "Of voer de code in uit Instellingen › Account › Apparaat verbinden op die computer.",
+      "label": "Code",
       "connect": "Verbinden",
       "connecting": "Verbinden…"
     },
@@ -4020,7 +4070,29 @@
       "held": "{name} is in slaapstand of offline. Je bericht wordt verstuurd zodra hij terug is.",
       "connecting": "Verbinden met {name}…",
       "unpaired": "{name} heeft dit apparaat ontkoppeld.",
-      "back": "Terug naar deze computer"
+      "back": "Terug naar deze computer",
+      "memoryTitle": "Geheugen van {name}",
+      "memoryEmpty": "Nog niets opgeslagen."
+    },
+    "local": {
+      "label": "Apparaten op dit netwerk zoeken",
+      "description": "Telefoons en computers op hetzelfde netwerk kunnen zonder code koppelen. Je computer kan vragen om toegang tot het lokale netwerk."
+    },
+    "nearby": {
+      "title": "Computers in de buurt",
+      "looking": "Zoeken naar computers op dit netwerk…",
+      "waiting": "Sta het toe op {name} om verder te gaan.",
+      "connectTo": "Verbinden met {name}",
+      "digitsTitle": "Verbinden met {name}",
+      "digitsIntro": "Voer de zes cijfers in die {name} nu toont.",
+      "digitsLabel": "Code van zes cijfers",
+      "denied": "{name} heeft het niet toegestaan.",
+      "ended": "{name} heeft het verzoek beëindigd. Probeer het opnieuw.",
+      "requestTitle": "{name} wil Stella op deze computer gebruiken",
+      "requestIntro": "Voer deze code in op {name} om toegang te geven. Sta het niet toe als je hier niet om hebt gevraagd.",
+      "deny": "Niet toestaan",
+      "allow": "Toestaan",
+      "allowIntro": "Sta het alleen toe als je {name} nu aan het verbinden bent."
     }
   }
 }

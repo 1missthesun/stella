@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { removeScratchDir } from "./dir-links.js";
-import { git, gitRaw } from "./git.js";
+import { removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
+import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
 import {
   buildOnScratch,
   changesMainBundle,
@@ -11,6 +11,7 @@ import {
 } from "./update-gate.js";
 import { classifyUpdate, installs, relaunches, type UpdatePlan } from "./update-plan.js";
 import { mergeInBackground, type ModelResolve } from "./update-merge.js";
+import { preparingProgress, type AppSourcePreparing } from "@stella/contracts/desktop/app-source";
 
 export type ResolveLevel = "none" | "rerere" | "model";
 
@@ -49,12 +50,62 @@ export const prepareKey = (head: string, tip: string) => `${head}:${tip}`;
 
 const dirName = (head: string, tip: string) => `${head.slice(0, 20)}-${tip.slice(0, 20)}`;
 
+type Step = "merge" | "check" | "download";
+
+/** Each step's share of the bar and its usual length on an ordinary computer. */
+const STEPS: Record<Step, { weight: number; expectMs: number; shows: AppSourcePreparing["step"] }> = {
+  merge: { weight: 3, expectMs: 90_000, shows: "prepare" },
+  check: { weight: 2, expectMs: 45_000, shows: "prepare" },
+  download: { weight: 3, expectMs: 90_000, shows: "download" },
+};
+
+/**
+ * The steps one preparation will take, as the bar shows them. A step that turns out to be needed
+ * after all joins the plan; the bar never moves back.
+ */
+class StepPlan {
+  private steps: Step[] = [];
+  private shown: AppSourcePreparing | null = null;
+
+  constructor(
+    private readonly started: number,
+    private readonly show: (preparing: AppSourcePreparing) => void,
+  ) {}
+
+  expect(steps: Step[]) {
+    for (const step of steps) if (!this.steps.includes(step)) this.steps.push(step);
+  }
+
+  enter(step: Step) {
+    this.expect([step]);
+    const total = this.steps.reduce((sum, each) => sum + STEPS[each].weight, 0);
+    const before = this.steps
+      .slice(0, this.steps.indexOf(step))
+      .reduce((sum, each) => sum + STEPS[each].weight, 0);
+    const now = Date.now();
+    const reached = this.shown ? preparingProgress(this.shown, now) : 0;
+    const from = Math.max(reached, before / total);
+    const to = Math.max(from, (before + STEPS[step].weight) / total);
+    this.shown = {
+      step: STEPS[step].shows,
+      from,
+      to,
+      since: now,
+      started: this.started,
+      expectMs: STEPS[step].expectMs,
+    };
+    this.show(this.shown);
+  }
+}
+
 export class UpdatePreparer {
   private readonly cwd: string;
   private readonly root: string;
   private readonly scratch: string;
   private readonly log: Log;
   private readonly onPrepared: () => void;
+  private readonly onProgress: () => void;
+  private progress: { key: string; preparing: AppSourcePreparing } | null = null;
   private readonly model: () => ModelResolve | null;
   private records = new Map<string, PreparedUpdate>();
   private loading: Promise<void> | null = null;
@@ -68,6 +119,7 @@ export class UpdatePreparer {
     scratch: string;
     log: Log;
     onPrepared: () => void;
+    onProgress?: () => void;
     model?: () => ModelResolve | null;
   }) {
     this.cwd = options.cwd;
@@ -75,6 +127,7 @@ export class UpdatePreparer {
     this.scratch = options.scratch;
     this.log = options.log;
     this.onPrepared = options.onPrepared;
+    this.onProgress = options.onProgress ?? (() => undefined);
     this.model = options.model ?? (() => null);
   }
 
@@ -142,6 +195,12 @@ export class UpdatePreparer {
     this.next();
   }
 
+  /** How far getting `tip` ready on `head` is, while it runs. */
+  progressFor(head: string, tip: string): AppSourcePreparing | null {
+    const key = prepareKey(head, tip);
+    return this.running?.key === key && this.progress?.key === key ? this.progress.preparing : null;
+  }
+
   async recordFor(head: string, tip: string): Promise<PreparedUpdate | null> {
     await this.load();
     const record = this.records.get(prepareKey(head, tip));
@@ -186,6 +245,10 @@ export class UpdatePreparer {
       )
       .finally(() => {
         if (this.running?.key === key) this.running = null;
+        if (this.progress?.key === key) {
+          this.progress = null;
+          this.onProgress();
+        }
         this.next();
       });
   }
@@ -195,6 +258,12 @@ export class UpdatePreparer {
     const cwd = this.cwd;
     const dir = path.join(this.root, dirName(job.head, job.tip));
     const options = { background: true, signal };
+    const key = prepareKey(job.head, job.tip);
+    const steps = new StepPlan(startedAt, (preparing) => {
+      if (signal.aborted) return;
+      this.progress = { key, preparing };
+      this.onProgress();
+    });
     const record = (fields: Partial<PreparedUpdate>): PreparedUpdate => ({
       head: job.head,
       tip: job.tip,
@@ -218,6 +287,12 @@ export class UpdatePreparer {
       let resolvedBy: "rerere" | "model" | undefined;
       if (plan.kind === "conflict") {
         if (level === "none") return record({ plan, resolve: level });
+        // What the merge will bring is what the new version changed since the two met.
+        const coming = (await git(cwd, ["diff", "--name-only", `${job.head}...${job.tip}`], options))
+          .split("\n")
+          .filter(Boolean);
+        steps.expect(["merge", "check", ...(installs(coming) ? (["download"] as const) : [])]);
+        steps.enter("merge");
         const merged = await mergeInBackground({
           cwd,
           head: job.head,
@@ -252,16 +327,20 @@ export class UpdatePreparer {
         (relaunches(paths) || (await changesMainBundle(cwd, paths))) && !install ? dir : undefined;
       const checked =
         plan.kind === "conflict" || (plan.kind === "clean" && !(job.trustIdenticalTree && plan.identical));
+      steps.expect([...(checked || keep ? (["check"] as const) : []), ...(install ? (["download"] as const) : [])]);
       let gate: GateResult | null = null;
       let bundles = false;
       if (checked) {
+        steps.enter("check");
         gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, { ...options, keep });
         bundles = Boolean(keep) && gate.ok;
       } else if (keep) {
+        steps.enter("check");
         const built = await buildOnScratch({ cwd, commit: to, scratch: this.scratch, keep, ...options });
         bundles = built.ok;
       }
       if (install && (gate?.ok ?? true)) {
+        steps.enter("download");
         await warmDependencies({
           cwd,
           from: job.head,

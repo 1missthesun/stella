@@ -276,32 +276,25 @@ function CloudConversationStatusTail({
   const showConnection =
     state.status === "blocked" ||
     (state.status === "offline" && sustainedOffline);
-  if (!showConnection && !state.olderNotice) {
+  if (!showConnection) {
     return null;
   }
   return (
     <div className="cloud-chat-status-tail">
-      {showConnection ? (
-        <div
-          className="cloud-chat-status-tail__notice"
-          data-status={state.status}
-          role="status"
-        >
-          <span>
-            {state.statusMessage ?? "Reconnecting to Stella's cloud…"}
-          </span>
-          {state.status === "blocked" && state.statusRetryable ? (
-            <button type="button" onClick={retryConnection}>
-              Retry
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-      {state.olderNotice ? (
-        <div className="cloud-chat-status-tail__notice">
-          {state.olderNotice}
-        </div>
-      ) : null}
+      <div
+        className="cloud-chat-status-tail__notice"
+        data-status={state.status}
+        role="status"
+      >
+        <span>
+          {state.statusMessage ?? "Reconnecting to Stella's cloud…"}
+        </span>
+        {state.status === "blocked" && state.statusRetryable ? (
+          <button type="button" onClick={retryConnection}>
+            Retry
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -403,9 +396,10 @@ export function useCloudChatBridge({
   const isAwaitingFirstHistory = Boolean(
     enabled &&
       conversationId &&
-      (conversation.state.recordsSource ?? "none") === "none" &&
-      conversation.state.epoch === null &&
-      conversation.state.status !== "blocked",
+      conversation.state.status !== "blocked" &&
+      (((conversation.state.recordsSource ?? "none") === "none" &&
+        conversation.state.epoch === null) ||
+        conversation.state.catchingUp),
   );
   const webShell = isWebShell();
   const sendsHere = webShell || remote;
@@ -615,15 +609,19 @@ export function useCloudChatBridge({
       hasOlder: conversation.state.hasOlder,
       isLoadingOlder: conversation.state.loadingOlder,
       loadOlder: conversation.loadOlder,
+      holdReadBack: conversation.holdReadBack,
+      notice: conversation.state.olderNotice,
       tasks,
     });
     return () => {
       provideLineageSource(conversationId, null);
     };
   }, [
+    conversation.holdReadBack,
     conversation.loadOlder,
     conversation.state.hasOlder,
     conversation.state.loadingOlder,
+    conversation.state.olderNotice,
     conversationId,
     enabled,
     persistedMessages,

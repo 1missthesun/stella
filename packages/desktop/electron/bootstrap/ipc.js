@@ -400,6 +400,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     registerAgentHandlers({
         getStellaHostRunner: lifecycle.getRunner,
+        onStellaHostRunnerChanged: lifecycle.onRunnerChanged,
         uiState: services.uiStateService.state,
         assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
@@ -534,6 +535,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             hasConnectedAccount: () => services.authService.getHostHasConnectedAccount(),
             getBackendUrl: () => services.authService.getBackendUrl(),
             getAuthToken: (request) => services.authService.getBackendToken(request),
+            onAccountChange: (listener) => services.authService.onAccountChange(listener),
             log: (event, data) => getMainLogger()?.process(event, data),
             beforeAction: assertHeadSigned,
             afterApply: signHead,

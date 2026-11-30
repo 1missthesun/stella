@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createChatScrollFlags } from "@/features/chat/chat-scroll-flags";
 import type { LegendListRef } from "@legendapp/list/react";
 import {
   AT_BOTTOM_TOLERANCE_PX,
@@ -133,17 +134,15 @@ export function useChatScrollManagement({
     onLoadNewer,
     onLoadLatest,
   };
-  const [isAtBottom, setIsAtBottom] = useState(true);
+  // Flags flip while the user scrolls: a store, so whoever holds this hook doesn't render with them.
+  const [flags] = useState(createChatScrollFlags);
+  const hasNewerEventsRef = useRef(hasNewerEvents);
 
   useEffect(() => {
     paginationGateRef.current = new ChatHistoryPaginationGate();
     newerPaginationGateRef.current = new ChatHistoryPaginationGate("end");
     jumpToLatestPendingRef.current = false;
   }, [paginationKey]);
-  const [isNearBottom, setIsNearBottom] = useState(true);
-  const [isFollowingLatest, setIsFollowingLatest] = useState(true);
-  const [isUserScrolling, setIsUserScrolling] = useState(false);
-  const [showScrollButton, setShowScrollButton] = useState(false);
   const thumbElRef = useRef<HTMLDivElement | null>(null);
   const thumbVisibleRef = useRef(false);
   const thumbTopRef = useRef(0);
@@ -163,7 +162,7 @@ export function useChatScrollManagement({
   const noteManualScroll = useCallback(() => {
     if (!isUserScrollingRef.current) {
       isUserScrollingRef.current = true;
-      setIsUserScrolling(true);
+      flags.set({ isUserScrolling: true });
     }
     if (manualScrollTimerRef.current) {
       clearTimeout(manualScrollTimerRef.current);
@@ -172,9 +171,9 @@ export function useChatScrollManagement({
       manualScrollTimerRef.current = null;
       if (!isUserScrollingRef.current) return;
       isUserScrollingRef.current = false;
-      setIsUserScrolling(false);
+      flags.set({ isUserScrolling: false });
     }, MANUAL_SCROLL_SETTLE_MS);
-  }, []);
+  }, [flags]);
 
   const followRef = useRef(true);
   const isFollowingLatestRef = useRef(true);
@@ -190,8 +189,8 @@ export function useChatScrollManagement({
     }
     followRef.current = following;
     isFollowingLatestRef.current = following;
-    setIsFollowingLatest(following);
-  }, []);
+    flags.set({ isFollowingLatest: following });
+  }, [flags]);
 
   const followApi = useRef<FollowApi | null>(null);
 
@@ -252,18 +251,14 @@ export function useChatScrollManagement({
     const shouldShowScrollButton = distFromEnd > SCROLL_BUTTON_THRESHOLD;
     const nearBottom = isAtEnd || distFromEnd <= AT_BOTTOM_TOLERANCE_PX;
 
-    if (isAtBottomRef.current !== isAtEnd) {
-      isAtBottomRef.current = isAtEnd;
-      setIsAtBottom(isAtEnd);
-    }
-    if (isNearBottomRef.current !== nearBottom) {
-      isNearBottomRef.current = nearBottom;
-      setIsNearBottom(nearBottom);
-    }
-    if (showScrollButtonRef.current !== shouldShowScrollButton) {
-      showScrollButtonRef.current = shouldShowScrollButton;
-      setShowScrollButton(shouldShowScrollButton);
-    }
+    isAtBottomRef.current = isAtEnd;
+    isNearBottomRef.current = nearBottom;
+    showScrollButtonRef.current = shouldShowScrollButton;
+    flags.set({
+      isAtBottom: isAtEnd,
+      isNearBottom: nearBottom,
+      showScrollButton: shouldShowScrollButton || hasNewerEventsRef.current,
+    });
     updateThumb(scroll, scrollLength, contentLength);
 
     if (
@@ -272,7 +267,15 @@ export function useChatScrollManagement({
     ) {
       setFollow(true);
     }
-  }, [listRef, setFollow, updateThumb]);
+  }, [flags, listRef, setFollow, updateThumb]);
+
+  // Newer history still to load counts as content below: the jump button shows.
+  useEffect(() => {
+    hasNewerEventsRef.current = hasNewerEvents;
+    flags.set({
+      showScrollButton: showScrollButtonRef.current || hasNewerEvents,
+    });
+  }, [flags, hasNewerEvents]);
 
   const listScrollHandlerRef = useRef<(() => void) | null>(null);
   const handleListScroll = useCallback(() => {
@@ -921,12 +924,8 @@ export function useChatScrollManagement({
     list,
     listRef,
     isPlacingInitialScroll: placedDataKey !== dataKey,
-    isAtBottom,
-    isNearBottom,
-    isFollowingLatest,
-    isUserScrolling,
+    flags,
     noteManualScroll,
-    showScrollButton: showScrollButton || hasNewerEvents,
     scrollToBottom,
     releaseFollow,
     followAfterSend,

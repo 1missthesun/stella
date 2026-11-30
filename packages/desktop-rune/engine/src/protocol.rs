@@ -23,9 +23,7 @@ use crate::props::{Kind, Props};
 
 pub enum Op {
     Create { id: u32, kind: Kind },
-    /// `svg_rest`: for props carrying an `svg`, a hash of everything else, so a new drawing with
-    /// nothing else changed repaints its pixels without a relayout (`Tree::apply`).
-    Props { id: u32, props: Box<Props>, svg_rest: Option<u64> },
+    Props { id: u32, props: Box<Props> },
     Append { parent: u32, child: u32 },
     Insert { parent: u32, child: u32, before: u32 },
     Remove { parent: u32, child: u32 },
@@ -72,10 +70,13 @@ impl Cur<'_> {
     }
 }
 
-fn decode_props(id: u32, j: &[u8]) -> serde_json::Result<(Props, Option<u64>)> {
-    let keyed = j.windows(9).any(|w| w == b"\"svgKey\":");
-    if !keyed && !j.windows(6).any(|w| w == b"\"svg\":") {
-        return Ok((serde_json::from_slice(j)?, None));
+/// A props object, with a keyed `<vector>` drawing (`svgKey`, and `svgBase`/`svgEdits` for a
+/// pose sent as edits of a kept one) resolved to its SVG through `media::keep_drawing`. A keyed
+/// drawing's `drawing_rest` hashes everything but those, so a new pose with nothing else
+/// changed redraws in place.
+fn decode_props(id: u32, j: &[u8]) -> serde_json::Result<Props> {
+    if !j.windows(9).any(|w| w == b"\"svgKey\":") {
+        return serde_json::from_slice(j);
     }
     let mut v: serde_json::Value = serde_json::from_slice(j)?;
     let mut svg = v.as_object_mut().and_then(|o| o.remove("svg"));
@@ -91,7 +92,7 @@ fn decode_props(id: u32, j: &[u8]) -> serde_json::Result<(Props, Option<u64>)> {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         v.to_string().hash(&mut h);
-        h.finish()
+        h.finish().max(1)
     };
     if let Some(o) = v.as_object_mut() {
         if let Some(svg) = svg {
@@ -101,7 +102,59 @@ fn decode_props(id: u32, j: &[u8]) -> serde_json::Result<(Props, Option<u64>)> {
             o.insert("svgKey".into(), key);
         }
     }
-    Ok((serde_json::from_value(v)?, Some(rest)))
+    let mut props: Props = serde_json::from_value(v)?;
+    props.drawing_rest = rest;
+    Ok(props)
+}
+
+/// Hashes a props object's JSON with a `<vector>`'s drawing left out (its `"svg"` string, else its
+/// `"paths"` array), so two sets that differ only in the drawing hash the same. 0 when it has
+/// neither.
+fn drawing_rest_hash(j: &[u8]) -> u64 {
+    use std::hash::Hasher;
+    let find = |key: &[u8]| j.windows(key.len()).position(|w| w == key).map(|at| at + key.len());
+    let (start, end) = if let Some(start) = find(b"\"svg\":\"") {
+        (start, string_end(j, start))
+    } else if let Some(start) = find(b"\"paths\":[") {
+        (start, array_end(j, start))
+    } else {
+        return 0;
+    };
+    let Some(end) = end else { return 0 };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(&j[..start]);
+    h.write(&j[end..]);
+    h.finish().max(1)
+}
+
+/// The index of the quote closing the JSON string whose contents start at `i`.
+fn string_end(j: &[u8], mut i: usize) -> Option<usize> {
+    while i < j.len() {
+        match j[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// The index of the bracket closing the JSON array whose contents start at `i`.
+fn array_end(j: &[u8], mut i: usize) -> Option<usize> {
+    let mut depth = 1u32;
+    while i < j.len() {
+        match j[i] {
+            b'"' => i = string_end(j, i + 1)?,
+            b'[' | b'{' => depth += 1,
+            b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 { return Some(i); }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 fn decode(frame: &[u8]) -> Vec<Op> {
@@ -117,11 +170,14 @@ fn decode(frame: &[u8]) -> Vec<Op> {
             2 => {
                 let (Some(id), Some(n)) = (c.u32(), c.u32()) else { break };
                 let Some(j) = c.bytes(n as usize) else { break };
-                let (props, svg_rest) = decode_props(id, j).unwrap_or_else(|e| {
+                let mut props = Box::new(decode_props(id, j).unwrap_or_else(|e| {
                     eprintln!("stella-engine: bad props for node {id}: {e}");
-                    (Props::default(), None)
-                });
-                Op::Props { id, props: Box::new(props), svg_rest }
+                    Props::default()
+                }));
+                if props.drawing_rest == 0 && (props.svg.is_some() || props.paths.is_some()) {
+                    props.drawing_rest = drawing_rest_hash(j);
+                }
+                Op::Props { id, props }
             }
             4 => {
                 let (Some(parent), Some(child)) = (c.u32(), c.u32()) else { break };

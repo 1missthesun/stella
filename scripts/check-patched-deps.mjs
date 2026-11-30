@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// `bun install --omit peer` skips patchedDependencies.
+// Refuses installs whose patched dependencies lack their patch (bun skips
+// patchedDependencies under `--omit peer`) or are linked from split copies.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";

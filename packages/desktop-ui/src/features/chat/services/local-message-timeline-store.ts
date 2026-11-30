@@ -141,13 +141,24 @@ function mergeReadMessages(
   return mergeOrderedMessages(current, reconciled);
 }
 
+/**
+ * The newest page re-read over the window: what the page covers is taken from it (so a message hidden
+ * there goes), and with `keepOlder` the messages already loaded before the page stay. Someone reading
+ * those older messages keeps them on screen while new ones arrive at the end.
+ */
 function reconcileLatestMessages(
   current: MessageRecord[],
   incoming: MessageRecord[],
+  keepOlder: boolean,
 ): MessageRecord[] {
   const incomingIds = new Set(incoming.map((message) => message._id));
-  return mergeReadMessages(current, incoming).filter((message) =>
-    incomingIds.has(message._id),
+  const oldestIncoming = incoming[0];
+  return mergeReadMessages(current, incoming).filter(
+    (message) =>
+      incomingIds.has(message._id) ||
+      (keepOlder &&
+        oldestIncoming !== undefined &&
+        compareMessageOrder(message, oldestIncoming) < 0),
   );
 }
 
@@ -356,13 +367,36 @@ async function readInitial(entry: TimelineEntry, kind: "initial" | "latest") {
     });
     const incoming = visibleMessages(result.messages);
     if (entry.requestId !== requestId) return false;
-    const messages =
+    const current = entry.snapshot.messages;
+    const page = newestMessages(incoming, MESSAGE_TIMELINE_PAGE_SIZE);
+    // A refresh of a window that ends at the newest message (new messages landing together, a
+    // hide) keeps the older pages loaded before it, so nothing the reader is looking at goes. A
+    // window away from the end (jumping to the latest), or one the page no longer reaches (more
+    // than a page arrived), starts over from the newest page.
+    const newestCurrent = current.at(-1);
+    const keepOlder =
+      kind === "latest" &&
+      !entry.snapshot.hasNewer &&
+      result.visibleMessageCount > MESSAGE_TIMELINE_PAGE_SIZE &&
+      page[0] !== undefined &&
+      newestCurrent !== undefined &&
+      compareMessageOrder(newestCurrent, page[0]) >= 0;
+    let messages =
       kind === "latest"
-        ? reconcileLatestMessages(entry.snapshot.messages, incoming)
+        ? reconcileLatestMessages(current, keepOlder ? page : incoming, keepOlder)
         : incoming;
-    const hasOlder =
+    let hasOlder =
       result.visibleMessageCount > MESSAGE_TIMELINE_PAGE_SIZE ||
       messages.length > MESSAGE_TIMELINE_PAGE_SIZE;
+    if (keepOlder) {
+      if (messages.length > page.length) hasOlder = entry.snapshot.hasOlder;
+      if (messages.length > MAX_RETAINED_TIMELINE_MESSAGES) {
+        messages = newestMessages(messages, MAX_RETAINED_TIMELINE_MESSAGES);
+        hasOlder = true;
+      }
+    } else {
+      messages = newestMessages(messages, MESSAGE_TIMELINE_PAGE_SIZE);
+    }
     const newestIncoming = incoming.at(-1);
     const nextCursor =
       result.nextCursor ??
@@ -370,7 +404,7 @@ async function readInitial(entry: TimelineEntry, kind: "initial" | "latest") {
     if (kind === "initial") entry.tailCursor = nextCursor ?? null;
     else advanceTailCursor(entry, nextCursor);
     publish(entry, {
-      messages: newestMessages(messages, MESSAGE_TIMELINE_PAGE_SIZE),
+      messages,
       hasLoaded: true,
       hasOlder,
       hasNewer: false,

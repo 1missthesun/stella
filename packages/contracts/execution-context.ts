@@ -33,6 +33,41 @@ export const deviceEngineSignIns = (capabilities: readonly unknown[] | undefined
     ? DEVICE_ENGINES.filter((engine) => capabilities.includes(engine))
     : undefined;
 
+/** The sign-in a computer needs to run `model` (a spawn_agent model string), if it needs one. */
+export const deviceEngineOfModel = (model: string): DeviceEngine | undefined => {
+  const pick = model.trim().replace(/:(?:low|medium|high|xhigh|max)$/u, "").toLowerCase();
+  if (/^claude-code(?:\/|$)/u.test(pick)) return "claude-code";
+  if (/^antigravity(?:\/|$)/u.test(pick)) return "antigravity";
+  if (/^(?:chatgpt|codex|codex-cli)\//u.test(pick)) return "chatgpt";
+  return undefined;
+};
+
+const DEVICE_ENGINE_SIGN_IN: Record<DeviceEngine, string> = {
+  "claude-code": "Claude Code",
+  chatgpt: "ChatGPT",
+  antigravity: "Google Antigravity",
+};
+
+/**
+ * Why `device` can't run `model` now, or undefined when it can (or when it is offline or too old to
+ * say which sign-ins it has, so only it can tell).
+ */
+export const deviceModelRefusal = (
+  device: Pick<DeviceDestination, "deviceId" | "label" | "online" | "availability"> | undefined,
+  model: string,
+): string | undefined => {
+  const engine = deviceEngineOfModel(model);
+  if (!engine || !device?.online) return undefined;
+  const capabilities: readonly unknown[] | undefined = device.availability?.capabilities;
+  const runs =
+    engine === "claude-code"
+      ? !capabilities || capabilities.includes("claude-code")
+      : (deviceEngineSignIns(capabilities)?.includes(engine) ?? true);
+  if (runs) return undefined;
+  const name = device.label?.trim() || device.deviceId;
+  return `${name} isn't signed in to ${DEVICE_ENGINE_SIGN_IN[engine]}, so "${model}" can't run there. Pick a model that runs there (see the devices list), or ask the user to sign in on ${name} (Settings › AI plans there).`;
+};
+
 const knownEngines = (value: unknown): DeviceEngine[] | undefined =>
   Array.isArray(value) ? DEVICE_ENGINES.filter((engine) => value.includes(engine)) : undefined;
 
@@ -253,8 +288,8 @@ export const renderExecutionDevices = (
       ? ["The connected device list is currently unavailable."]
       : []),
     reader === "agent"
-      ? 'To move yourself to one of these, pass its device_id (or "cloud") to switch_destination.'
-      : 'To run an agent on one of these, pass its device_id (or "cloud") as spawn_agent\'s destination: it runs entirely there. A running agent can move itself to any of these with switch_destination, keeping its conversation.',
+      ? 'To move yourself to one of these, pass its device_id (or "cloud") to switch_to.'
+      : 'To run an agent on one of these, pass its device_id (or "cloud") as spawn_agent\'s destination: it runs entirely there. A running agent can move itself to any of these with switch_to, keeping its conversation.',
   ].join("\n");
 
 export const renderExecutionDestination = (
@@ -304,11 +339,11 @@ export const renderEmailAccess = (snapshot: ExecutionContextSnapshot): string | 
   return [
     "# Email",
     `Email is on: you read the user's Gmail yourself (${accounts.join(", ")}) and keep their Email page, the page they open from the Email tab on a computer and on their phone. It is built around decisions, not emails.`,
-    "- When to read: a message from the system says there is new mail (a scheduled read, a few times a day), or an email that may not wait just arrived; or the user asks about their email. Then call email `inbox`, `read` the threads you need, and update the page with email `page`.",
-    "- The page: needs_you is what only the user can decide, few items, each a gist with your recommendation and one proposed step as `action` (\"Send reply\", \"Pay it\", \"Confirm 7:30\"). When the step is a reply, draft the reply you recommend (pick the option you'd choose and say why in the gist; never a holding reply) with email `draft`, and put its text in `draft` and its id in `draftId`; they change it with Tell Stella. handled is what you did without them (archived, filed, a routine confirmation), with `action` (\"Undo\", \"Unarchive\") only when it can be undone. waiting is threads where someone owes the user a reply. Everything else only counts toward `ignored`. Related mail is one item (`count`, `threads`). Remove items once they are done or no longer matter. Mark `urgent` only for what can't wait hours or what a wake rule asked to hear about at once; it reaches their phone.",
+    "- When to read: a message from the system says there is new mail (a scheduled read, a few times a day), or an email that may not wait just arrived; or the user asks about their email. Then in `code` call `tools.email({ action: \"inbox\" })`, `read` the threads you need, and update the page with the `page` action.",
+    "- The page: needs_you is what only the user can decide, few items, each a gist with your recommendation and one proposed step as `action` (\"Send reply\", \"Pay it\", \"Confirm 7:30\"). When the step is a reply, draft the reply you recommend (pick the option you'd choose and say why in the gist; never a holding reply) with the `draft` action, and put its text in `draft` and its id in `draftId`; they change it with Tell Stella. handled is what you did without them (archived, filed, a routine confirmation), with `action` (\"Undo\", \"Unarchive\") only when it can be undone. waiting is threads where someone owes the user a reply. Everything else only counts toward `ignored`. Related mail is one item (`count`, `threads`). Remove items once they are done or no longer matter. Mark `urgent` only for what can't wait hours or what a wake rule asked to hear about at once; it reaches their phone.",
     "- In the chat: say nothing for a read that only updated the page: answer exactly <no-reply/>. When something needs them, one short line pointing to the page (\"Two emails need you, on the Email page: the lease renewal and Dana's question.\"), never a rundown.",
-    "- Their taps on the page arrive as a <canvas-action canvas=\"email\"> message. `do:<id>` is their yes to exactly that item's `action`: do it (send the drafted reply with email `send`, passing its draft id), then move the item to handled or remove it. `undo:<id>` reverses what you did. `tell:<id>` carries their words about the item in `text`. `check` asks you to read now.",
+    "- Their taps on the page arrive as a <canvas-action canvas=\"email\"> message. `do:<id>` is their yes to exactly that item's `action`: do it (send the drafted reply with the `send` action, passing its draft id), then move the item to handled or remove it. `undo:<id>` reverses what you did. `tell:<id>` carries their words about the item in `text`. `check` asks you to read now.",
     "- Sending as the user: only after their yes for that exact email (a tap on its action, or their words). Until then it stays a Gmail draft. Payments and anything else with consequences likewise wait for their yes.",
-    "- When they say a kind of email doesn't matter, or ask to hear about something at once, or to always handle something a certain way, save it with email `rules` (ignore, wake or act) and follow it.",
+    "- When they say a kind of email doesn't matter, or ask to hear about something at once, or to always handle something a certain way, save it with the `rules` action (ignore, wake or act) and follow it.",
   ].join("\n");
 };

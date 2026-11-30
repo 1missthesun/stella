@@ -59,7 +59,7 @@ Options:
                   \`next start\` and load the real /chat page around the frame
   --start-next    run \`next start\` on --port (default 3140) and use it as --next
   --variants a=DIR,b=DIR
-                  serve two chat builds (build-web-renderer --out DIR) from the
+                  serve two chat builds (each a build:chat --out DIR) from the
                   same server and alternate them run by run (ABBA), so machine
                   load drifts out of the comparison; needs --out-dir
 `;
@@ -275,7 +275,7 @@ const launchBrowser = async (chromePath, port, gpu) => {
     "--disable-features=Translate,MediaRouter,OptimizationHints",
     "--hide-scrollbars",
     "--mute-audio",
-    ...(gpu ? ["--enable-gpu", "--ignore-gpu-blocklist"] : []),
+    ...(gpu ? ["--enable-gpu", "--ignore-gpu-blocklist", ...(process.platform === "linux" ? ["--use-angle=vulkan"] : [])] : []),
     "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
   const wsUrl = await new Promise((resolve, reject) => {

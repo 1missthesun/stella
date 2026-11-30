@@ -80,6 +80,11 @@
         "add": "Tambah",
         "dictationError": "Dikte: {error}",
         "stop": "Berhenti",
+        "send": "Kirim",
+        "dictate": "Mulai dikte",
+        "transcribing": "Mentranskripsi…",
+        "voiceStart": "Mulai percakapan suara",
+        "voiceStop": "Akhiri percakapan suara",
         "placeholder": {
           "capturing": "Menangkap layar…",
           "recording": "Tanyakan tentang rekaman…",
@@ -300,20 +305,6 @@
       },
       "voiceSession": {
         "label": "Berbicara dengan Stella"
-      },
-      "catchUp": {
-        "pill": "Ringkasan",
-        "pillLabel": "Ringkas {count} pesan baru",
-        "title": "Ringkasan",
-        "done": "Selesai",
-        "ongoing": "Sedang berjalan",
-        "waiting": "Menunggu Anda",
-        "loading": "Meringkas…",
-        "failed": "Ringkasan ini gagal ditulis.",
-        "retry": "Coba lagi",
-        "empty": "Tidak ada hal baru yang penting.",
-        "close": "Tutup",
-        "notLoaded": "Pesan itu sudah tidak ada di chat."
       },
       "attach": {
         "failedTitle": "Tidak dapat melampirkan file",
@@ -673,10 +664,37 @@
     "stoppedReply": "Stella tidak dapat memulai balasan ini",
     "tryAgainHint": "Silakan coba lagi.",
     "heldSend": {
-      "title": "Pesan Anda sedang menunggu",
-      "description": "Masuk ke Stella, atau hubungkan paket ChatGPT atau Claude Anda. Pesan akan terkirim begitu Anda melakukannya.",
-      "signIn": "Masuk",
-      "connect": "Pilih AI Anda"
+      "title": "Masuk untuk lanjut gratis",
+      "description": "Tidak perlu langganan AI. Pesanmu terkirim begitu kamu masuk.",
+      "signIn": "Masuk"
+    },
+    "connectPlan": {
+      "outTitle": "Penggunaan gratismu sudah habis",
+      "outBody": "Lanjutkan gratis dengan paket AI yang sudah kamu punya.",
+      "outBodyChatGpt": "Lanjutkan gratis dengan paket ChatGPT yang sudah kamu punya.",
+      "nearTitle": "Penggunaan gratismu hampir habis",
+      "nearBody": "Setelah itu, lanjutkan gratis dengan paket AI yang sudah kamu punya.",
+      "nearBodyChatGpt": "Setelah itu, lanjutkan gratis dengan paket ChatGPT yang sudah kamu punya.",
+      "chooseTitle": "Hubungkan paket AI-mu",
+      "chooseBody": "Stella berjalan gratis dengannya. Pesanmu terkirim begitu kamu terhubung.",
+      "chooseBodyNoResend": "Stella berjalan gratis dengannya.",
+      "connect": "Hubungkan paket AI-mu",
+      "connectChatGpt": "Hubungkan ChatGPT",
+      "plans": "Lihat paket",
+      "noPlan": "Belum punya paket AI?",
+      "plus": "Ambil Stella Plus · {price}/bln",
+      "otherWays": "Gunakan kunci API atau model lokal",
+      "waiting": "Selesaikan masuk di browsermu.",
+      "claudeCliMissing": "Pasang Claude Code dulu, lalu coba lagi.",
+      "failed": "Gagal terhubung. Coba lagi?",
+      "sending": "Terhubung. Mengirim pesanmu…",
+      "connected": "Terhubung. Semua siap.",
+      "plusSending": "Kamu sekarang di Stella Plus. Mengirim pesanmu…",
+      "plusReady": "Kamu sekarang di Stella Plus.",
+      "bubble": "Penggunaan gratis Stella-mu sudah habis. Hubungkan paket ChatGPT, Claude, atau Gemini-mu untuk lanjut gratis, atau ambil Stella Plus.",
+      "pillLead": "Punya Claude, ChatGPT, atau Gemini?",
+      "pillLeadChatGpt": "Punya ChatGPT?",
+      "pillAction": "Hubungkan paket Anda"
     }
   },
   "cloudBrowser": {
@@ -1065,15 +1083,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "Izinkan {name}?",
+      "allowBody": "{name} akan mendapatkan semua login tersimpan Anda.",
       "notNow": "Jangan sekarang",
       "allow": "Izinkan",
       "failed": "Gagal. Coba lagi.",
       "matchTitle": "Pastikan {name} menampilkan kode ini",
       "otherDevice": "perangkat Anda yang lain",
-      "useAnother": "Perangkat lain",
       "matches": "Cocok",
       "getTitle": "Bawa login Anda ke sini",
       "getBody": "Izinkan di {names}.",
+      "unlockTitle": "Gunakan login tersimpan Anda di sini?",
+      "unlockBody": "Ini memberi komputer ini semua login tersimpan Anda. Izinkan di {names}.",
+      "unlockBodyFor": "Stella memerlukan login tersimpan Anda untuk {service}. Ini memberi komputer ini semua login tersimpan Anda. Izinkan di {names}.",
       "cloudUsed": "Tugas cloud memakai {label}"
     }
   },
@@ -1775,6 +1796,20 @@
       "makePrivate": "Jadikan pribadi",
       "shareFailed": "Tidak dapat mengubah tautan",
       "missing": "Tampilan ini sudah tidak ada di Aplikasimu."
+    },
+    "p2p": {
+      "title": "Gunakan Stella di komputermu",
+      "intro": "Di komputermu, buka Pengaturan › Akun › Hubungkan perangkat dan pindai kode yang ditampilkan. Koneksi langsung ke komputermu, tanpa akun.",
+      "cameraDenied": "Stella tidak dapat menggunakan kamera. Izinkan di Pengaturan, atau tempel kode sebagai gantinya.",
+      "invalidCode": "Itu bukan kode penyandingan dari Stella.",
+      "confirmTitle": "Pasangkan dengan {name}?",
+      "confirmTitleUnknown": "Pasangkan dengan komputer ini?",
+      "confirmIntro": "Pasangkan hanya dengan komputermu sendiri: ponsel ini akan bisa memakai Stella-nya.",
+      "confirmId": "ID komputer {id}",
+      "confirmPair": "Pasangkan",
+      "checking": "Memeriksa komputer…",
+      "computers": "Komputermu",
+      "cloudChats": "{name} menyimpan chat di akun Stella milikmu. Masuk di sini dengan akun tersebut untuk melihatnya."
     }
   },
   "onboarding": {
@@ -1809,7 +1844,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Halo, saya Stella. Pertama, pilih cara aku berpikir: paket Claude atau ChatGPT yang sudah kamu punya, kunci milikmu sendiri, atau akun Stella."
+        "signin": "Hai, saya Stella. Anda bisa langsung mulai mengobrol."
       },
       "progress": "Kemajuan penyiapan",
       "replies": {
@@ -1817,40 +1852,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Salah satunya sudah cukup. Anda bisa menambahkan yang lain nanti.",
+        "body": "Gratis untuk memulai, tanpa langganan.",
         "claudeCliMissing": "Pasang Claude Code terlebih dahulu, lalu coba lagi.",
         "connect": "Hubungkan",
         "error": "Tidak tersambung. Coba lagi?",
-        "hint": "Gratis untuk memulai.",
         "inUse": "Digunakan",
         "options": {
           "apikey": {
-            "body": "Gunakan kunci Anda sendiri dari Anthropic, OpenAI, Google, dan lainnya.",
             "title": "Kunci API"
           },
           "chatgpt": {
             "body": "Masuk dengan ChatGPT untuk menggunakan paket Anda.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Masuk dengan Google untuk menggunakan Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Gunakan paket Claude Pro atau Max Anda.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google atau email. Obrolan Anda ikut ke ponsel Anda.",
-            "title": "Akun Stella"
+            "body": "AI bawaan, gratis untuk memulai",
+            "title": "Stella"
           }
         },
         "settledDesc": "Ubah kapan saja di Pengaturan.",
         "settledEngine": "Menggunakan {name}",
-        "settledStella": "Sudah masuk ke Stella",
         "signIn": "Masuk",
-        "title": "Pilih AI kamu",
+        "title": "Stella siap",
         "use": "Gunakan",
         "waiting": "Selesaikan proses masuk di browser Anda, lalu kembali ke sini.",
-        "settledNone": "Belum ada AI yang dipilih",
-        "settledNoneDesc": "Masuk atau hubungkan paket kapan saja untuk mulai mengobrol.",
-        "fineOwnPlan": "ChatGPT dan Claude Code memakai langganan Anda sendiri di OpenAI atau Anthropic. Ubah kapan saja di Pengaturan."
+        "settledTrial": "Stella siap",
+        "settledTrialDesc": "Masuk kapan saja untuk lanjut gratis.",
+        "useApiKey": "Gunakan kunci API"
       },
       "skipSetup": "Skip setup"
     },
@@ -2123,7 +2159,7 @@
       "active": "Aktif",
       "addInCloud": "Di cloud",
       "addOnComputer": "Di komputer ini",
-      "cardIntro": "Gunakan paket Claude atau ChatGPT yang sudah Anda bayar.",
+      "cardIntro": "Gunakan paket Claude, ChatGPT, atau Gemini yang sudah Anda bayar.",
       "chatgptBrowserWaiting": "Selesaikan proses masuk ke ChatGPT di browser Anda.",
       "chatgptCloudSignedIn": "Cloud Anda sudah masuk ke ChatGPT.",
       "chatgptComputerSignedIn": "Komputer ini sudah masuk ke ChatGPT.",
@@ -2168,7 +2204,9 @@
         "reasonCloudLogin": "Login cloud",
         "reasonOtherLogin": "Ditambahkan di Stella",
         "reasonOwnLogin": "Login Claude Code milik komputer ini",
-        "reasonSelected": "Dipilih di Stella"
+        "reasonSelected": "Dipilih di Stella",
+        "noteKeychain": "{place}: proses masuk masih tersimpan, tetapi Rantai Kunci Mac tidak menemukannya.",
+        "rowKeychain": "Tidak ditemukan di Rantai Kunci"
       },
       "claudeLogin": {
         "approve": "Setujui di halaman Anthropic yang terbuka, lalu proses masuk selesai dengan sendirinya.",
@@ -2236,14 +2274,13 @@
       "whereNone": "Belum masuk",
       "stellaModels": "Model Stella",
       "stellaModelsHint": "Bagian dari paket Stella Anda",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Masuk dengan Google",
-      "antigravitySignedIn": "Komputer ini sudah masuk ke Google Antigravity.",
-      "antigravityHint": "Gemini dengan paket Google Anda",
+      "antigravitySignedIn": "Komputer ini sudah masuk ke Gemini.",
+      "antigravityHint": "Menggunakan paket Google Anda",
       "antigravityOpened": "Halaman masuk Google terbuka di browser Anda. Masuk di sana, lalu tempelkan kode yang ditampilkan.",
       "antigravityCode": "Tempelkan kode yang ditampilkan Google",
-      "antigravityPreparing": "Menyiapkan Google Antigravity…",
-      "antigravityRisk": "Google dapat membatasi akun yang dipakai untuk pekerjaan tanpa pengawasan."
+      "antigravityPreparing": "Menyiapkan Gemini…"
     },
     "engineModels": {
       "ariaLabel": "Model {engine}",
@@ -2602,7 +2639,7 @@
       "general": "Umum",
       "shortcuts": "Pintasan",
       "privacy": "Privasi",
-      "ai": "Claude dan ChatGPT"
+      "ai": "Paket AI"
     },
     "title": "Pengaturan",
     "voiceAgent": {
@@ -2666,6 +2703,11 @@
       "removedHere": "Dihapus dari perangkat Anda",
       "declined": "Tidak diizinkan",
       "askAgain": "Minta lagi",
+      "onOtherDevices": "Login tersimpan Anda ada di {names}",
+      "useHereHint": "Menggunakannya di sini memberi komputer ini semuanya.",
+      "useHere": "Gunakan di sini",
+      "notSyncingWith": "Tidak disinkronkan dengan {names}",
+      "syncHere": "Sinkronkan di sini",
       "asked": "Diminta pukul {time}. Izinkan di {names}.",
       "askFailed": "Gagal meminta. Stella terus mencoba.",
       "askedNow": "Diminta",
@@ -2758,6 +2800,8 @@
         "developerCheckout": "Stella berjalan dari checkout developer di sini: pembaruan tidak mengubahnya, dan tidak ada yang dibagikan ke komputer Anda yang lain."
       },
       "updating": "Memperbarui…",
+      "gettingUpdateReady": "Menyiapkan pembaruan…",
+      "downloadingUpdate": "Mengunduh pembaruan…",
       "afterRecording": "Setelah rekaman Anda",
       "afterReply": "Setelah Stella selesai membalas",
       "devices": {
@@ -3535,7 +3579,10 @@
     "signIn": "Masuk",
     "signedInContinuing": "Sudah masuk ke Claude. Stella sedang menjawab.",
     "signedInAsResend": "Sudah masuk ke Claude sebagai {email}. Kirim ulang pesan Anda untuk melanjutkan.",
-    "signedInResend": "Sudah masuk ke Claude. Kirim ulang pesan Anda untuk melanjutkan."
+    "signedInResend": "Sudah masuk ke Claude. Kirim ulang pesan Anda untuk melanjutkan.",
+    "keychainTitle": "Claude tidak dapat menemukan proses masuk Anda di Mac ini",
+    "keychainDescription": "Proses masuk Claude Anda masih tersimpan di rantai kunci login Mac ini, tetapi pencarian Rantai Kunci tidak menemukannya, biasanya karena rantai kunci login dihapus dari daftar pencarian. Tidak ada yang dikeluarkan.",
+    "keychainHeldDescription": "Proses masuk Claude Anda masih tersimpan di rantai kunci login Mac ini, tetapi pencarian Rantai Kunci tidak menemukannya. Tidak ada yang dikeluarkan. Pesan Anda disimpan dan dikirim begitu ditemukan lagi."
   },
   "email": {
     "title": "Email",
@@ -3936,13 +3983,16 @@
     "forgetBody": "Perangkat ini berhenti terhubung ke sana. Chat tetap ada di komputer itu.",
     "computerChat": "Stella di {name}",
     "pair": {
-      "intro": "Pindai ini dengan Stella di ponsel, atau tempel kodenya di Stella pada komputer lain. Koneksinya langsung ke komputer ini, tanpa akun, dan hanya berlaku sekali.",
-      "copy": "Salin kode"
+      "intro": "Pindai ini dengan Stella di ponselmu. Di komputer lain, masukkan kode di bawah ini di Stella pada Gunakan Stella di komputer lain.",
+      "copy": "Salin kode",
+      "shortLabel": "Kode penyandingan singkat",
+      "useOffline": "Gunakan kode offline",
+      "noShort": "Kode singkat memerlukan internet. Tempel kode ini di komputer lain sebagai gantinya."
     },
     "enter": {
       "title": "Gunakan Stella di komputer lain",
-      "intro": "Di komputer itu, buka Pengaturan › Akun › Hubungkan perangkat, lalu tempel kodenya di sini.",
-      "label": "Kode pemasangan",
+      "intro": "Atau masukkan kode dari Pengaturan › Akun › Hubungkan perangkat di komputer tersebut.",
+      "label": "Kode",
       "connect": "Hubungkan",
       "connecting": "Menghubungkan…"
     },
@@ -3961,7 +4011,29 @@
       "held": "{name} sedang tidur atau offline. Pesan Anda terkirim saat ia kembali.",
       "connecting": "Menghubungkan ke {name}…",
       "unpaired": "{name} memutuskan pasangan perangkat ini.",
-      "back": "Kembali ke komputer ini"
+      "back": "Kembali ke komputer ini",
+      "memoryTitle": "Memori {name}",
+      "memoryEmpty": "Belum ada yang disimpan."
+    },
+    "local": {
+      "label": "Cari perangkat di jaringan ini",
+      "description": "Ponsel dan komputer di jaringan yang sama bisa dipasangkan tanpa kode. Komputer Anda mungkin meminta izin akses jaringan lokal."
+    },
+    "nearby": {
+      "title": "Komputer di sekitar",
+      "looking": "Mencari komputer di jaringan ini…",
+      "waiting": "Izinkan di {name} untuk melanjutkan.",
+      "connectTo": "Hubungkan ke {name}",
+      "digitsTitle": "Hubungkan ke {name}",
+      "digitsIntro": "Masukkan enam digit yang sedang ditampilkan {name}.",
+      "digitsLabel": "Kode enam digit",
+      "denied": "{name} tidak mengizinkannya.",
+      "ended": "{name} mengakhiri permintaan. Coba lagi.",
+      "requestTitle": "{name} ingin menggunakan Stella di komputer ini",
+      "requestIntro": "Masukkan kode ini di {name} untuk mengizinkan akses. Jika kamu tidak memintanya, jangan izinkan.",
+      "deny": "Jangan izinkan",
+      "allow": "Izinkan",
+      "allowIntro": "Izinkan hanya jika kamu sedang menghubungkan {name} sekarang."
     }
   }
 }

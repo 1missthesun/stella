@@ -84,6 +84,11 @@
         "add": "Hinzufügen",
         "dictationError": "Diktat: {error}",
         "stop": "Stopp",
+        "send": "Senden",
+        "dictate": "Diktat starten",
+        "transcribing": "Wird transkribiert…",
+        "voiceStart": "Sprachunterhaltung starten",
+        "voiceStop": "Sprachunterhaltung beenden",
         "placeholder": {
           "capturing": "Bildschirm wird erfasst…",
           "recording": "Frag zur Aufnahme…",
@@ -306,20 +311,6 @@
       },
       "voiceSession": {
         "label": "Mit Stella gesprochen"
-      },
-      "catchUp": {
-        "pill": "Zusammenfassung",
-        "pillLabel": "Zusammenfassung von {count} neuen Nachrichten",
-        "title": "Zusammenfassung",
-        "done": "Erledigt",
-        "ongoing": "In Arbeit",
-        "waiting": "Wartet auf dich",
-        "loading": "Fasse zusammen…",
-        "failed": "Diese Zusammenfassung konnte nicht erstellt werden.",
-        "retry": "Erneut versuchen",
-        "empty": "Nichts Neues von Bedeutung.",
-        "close": "Schließen",
-        "notLoaded": "Diese Nachricht ist nicht mehr im Chat."
       },
       "attach": {
         "failedTitle": "Datei konnte nicht angehängt werden",
@@ -679,10 +670,37 @@
     "stoppedReply": "Stella konnte diese Antwort nicht starten",
     "tryAgainHint": "Bitte versuch es erneut.",
     "heldSend": {
-      "title": "Deine Nachricht wartet",
-      "description": "Melde dich bei Stella an oder verbinde dein ChatGPT- oder Claude-Abo. Sie wird gesendet, sobald du das tust.",
-      "signIn": "Anmelden",
-      "connect": "KI auswählen"
+      "title": "Melde dich an, um kostenlos weiterzumachen",
+      "description": "Kein KI-Abo nötig. Deine Nachricht wird gesendet, sobald du angemeldet bist.",
+      "signIn": "Anmelden"
+    },
+    "connectPlan": {
+      "outTitle": "Dein kostenloses Kontingent ist aufgebraucht",
+      "outBody": "Mach kostenlos weiter mit dem KI-Abo, das du schon hast.",
+      "outBodyChatGpt": "Mach kostenlos weiter mit dem ChatGPT-Abo, das du schon hast.",
+      "nearTitle": "Dein kostenloses Kontingent ist fast aufgebraucht",
+      "nearBody": "Danach machst du kostenlos weiter mit dem KI-Abo, das du schon hast.",
+      "nearBodyChatGpt": "Danach machst du kostenlos weiter mit dem ChatGPT-Abo, das du schon hast.",
+      "chooseTitle": "Verbinde dein KI-Abo",
+      "chooseBody": "Stella läuft damit kostenlos. Deine Nachricht wird gesendet, sobald du verbunden bist.",
+      "chooseBodyNoResend": "Stella läuft damit kostenlos.",
+      "connect": "KI-Abo verbinden",
+      "connectChatGpt": "ChatGPT verbinden",
+      "plans": "Abos ansehen",
+      "noPlan": "Kein KI-Abo?",
+      "plus": "Stella Plus holen · {price}/Monat",
+      "otherWays": "API-Schlüssel oder lokales Modell verwenden",
+      "waiting": "Schließ die Anmeldung in deinem Browser ab.",
+      "claudeCliMissing": "Installiere zuerst Claude Code und versuch es dann noch einmal.",
+      "failed": "Das hat nicht geklappt. Noch einmal versuchen?",
+      "sending": "Verbunden. Deine Nachricht wird gesendet…",
+      "connected": "Verbunden. Alles bereit.",
+      "plusSending": "Du hast jetzt Stella Plus. Deine Nachricht wird gesendet…",
+      "plusReady": "Du hast jetzt Stella Plus.",
+      "bubble": "Dein kostenloses Stella-Kontingent ist aufgebraucht. Verbinde dein ChatGPT-, Claude- oder Gemini-Abo, um kostenlos weiterzumachen, oder hol dir Stella Plus.",
+      "pillLead": "Du hast Claude, ChatGPT oder Gemini?",
+      "pillLeadChatGpt": "Du hast ChatGPT?",
+      "pillAction": "Verbinde dein Abo"
     }
   },
   "cloudBrowser": {
@@ -1075,15 +1093,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "{name} erlauben?",
+      "allowBody": "{name} erhält alle deine gespeicherten Logins.",
       "notNow": "Nicht jetzt",
       "allow": "Erlauben",
       "failed": "Das hat nicht geklappt. Versuch es noch einmal.",
       "matchTitle": "Prüf, ob {name} diesen Code zeigt",
       "otherDevice": "dein anderes Gerät",
-      "useAnother": "Anderes Gerät",
       "matches": "Stimmt überein",
       "getTitle": "Deine Logins hierher holen",
       "getBody": "Erlaube es auf {names}.",
+      "unlockTitle": "Deine gespeicherten Logins hier nutzen?",
+      "unlockBody": "Dieser Computer erhält damit alle deine gespeicherten Logins. Erlaube es auf {names}.",
+      "unlockBodyFor": "Stella braucht dein gespeichertes Login für {service}. Dieser Computer erhält damit alle deine gespeicherten Logins. Erlaube es auf {names}.",
       "cloudUsed": "Cloud-Aufgabe hat {label} verwendet"
     }
   },
@@ -1785,6 +1806,20 @@
       "makePrivate": "Privat machen",
       "shareFailed": "Link konnte nicht geändert werden",
       "missing": "Diese Ansicht ist nicht mehr in deinen Apps."
+    },
+    "p2p": {
+      "title": "Stella auf deinem Computer nutzen",
+      "intro": "Öffne auf deinem Computer Einstellungen › Konto › Gerät verbinden und scanne den angezeigten Code. Die Verbindung geht direkt zu deinem Computer, ohne Konto.",
+      "cameraDenied": "Stella kann die Kamera nicht nutzen. Erlaube es in den Einstellungen oder füge stattdessen den Code ein.",
+      "invalidCode": "Das ist kein Kopplungscode von Stella.",
+      "confirmTitle": "Mit {name} koppeln?",
+      "confirmTitleUnknown": "Mit diesem Computer koppeln?",
+      "confirmIntro": "Kopple nur mit deinem eigenen Computer: Dieses Telefon kann dann dessen Stella nutzen.",
+      "confirmId": "Computer-ID {id}",
+      "confirmPair": "Koppeln",
+      "checking": "Computer wird geprüft…",
+      "computers": "Deine Computer",
+      "cloudChats": "{name} speichert seine Chats in deinem Stella-Konto. Melde dich hier damit an, um sie zu sehen."
     }
   },
   "onboarding": {
@@ -1819,7 +1854,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Hallo, ich bin Stella. Wähle zuerst, wie ich denke: dein Claude- oder ChatGPT-Abo, deinen eigenen Schlüssel oder ein Stella-Konto."
+        "signin": "Hallo, ich bin Stella. Du kannst sofort loslegen."
       },
       "progress": "Einrichtung",
       "replies": {
@@ -1827,40 +1862,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Eine Möglichkeit reicht. Die anderen kannst du später hinzufügen.",
+        "body": "Kostenlos zum Start, kein Abo nötig.",
         "claudeCliMissing": "Installiere zuerst Claude Code und versuche es dann erneut.",
         "connect": "Verbinden",
         "error": "Das hat nicht geklappt. Nochmal versuchen?",
-        "hint": "Der Start ist kostenlos.",
         "inUse": "In Verwendung",
         "options": {
           "apikey": {
-            "body": "Nutze deinen eigenen Schlüssel von Anthropic, OpenAI, Google und anderen.",
             "title": "API-Schlüssel"
           },
           "chatgpt": {
             "body": "Melde dich mit ChatGPT an, um dein Abo zu nutzen.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Melde dich mit Google an, um Gemini zu nutzen.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Nutze dein Claude-Pro- oder Max-Abo.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google oder E-Mail. Deine Chats folgen dir auf dein Handy.",
-            "title": "Stella-Konto"
+            "body": "Eingebaute KI, kostenlos zum Start",
+            "title": "Stella"
           }
         },
         "settledDesc": "Jederzeit in den Einstellungen änderbar.",
         "settledEngine": "{name} wird verwendet",
-        "settledStella": "Bei Stella angemeldet",
         "signIn": "Anmelden",
-        "title": "Wähle deine KI",
+        "title": "Stella ist bereit",
         "use": "Nutzen",
         "waiting": "Schließe die Anmeldung in deinem Browser ab und komm dann hierher zurück.",
-        "settledNone": "Noch keine KI ausgewählt",
-        "settledNoneDesc": "Melde dich jederzeit an oder verbinde ein Abo, um loszulegen.",
-        "fineOwnPlan": "ChatGPT und Claude Code nutzen dein eigenes Abo bei OpenAI oder Anthropic. Du kannst das jederzeit in den Einstellungen ändern."
+        "settledTrial": "Stella ist bereit",
+        "settledTrialDesc": "Melde dich jederzeit an, um kostenlos weiterzumachen.",
+        "useApiKey": "API-Schlüssel verwenden"
       },
       "skipSetup": "Skip setup"
     },
@@ -2133,7 +2169,7 @@
       "active": "Aktiv",
       "addInCloud": "In der Cloud",
       "addOnComputer": "Auf diesem Computer",
-      "cardIntro": "Nutze das Claude- oder ChatGPT-Abo, das du schon bezahlst.",
+      "cardIntro": "Nutze das Claude-, ChatGPT- oder Gemini-Abo, das du schon bezahlst.",
       "chatgptBrowserWaiting": "Schließe die Anmeldung bei ChatGPT in deinem Browser ab.",
       "chatgptCloudSignedIn": "Deine Cloud ist bei ChatGPT angemeldet.",
       "chatgptComputerSignedIn": "Dieser Computer ist bei ChatGPT angemeldet.",
@@ -2178,7 +2214,9 @@
         "reasonCloudLogin": "Anmeldung der Cloud",
         "reasonOtherLogin": "In Stella hinzugefügt",
         "reasonOwnLogin": "Eigene Claude Code-Anmeldung dieses Computers",
-        "reasonSelected": "In Stella ausgewählt"
+        "reasonSelected": "In Stella ausgewählt",
+        "noteKeychain": "{place}: Die Anmeldung ist noch gespeichert, aber der Schlüsselbund des Mac findet sie nicht.",
+        "rowKeychain": "Nicht im Schlüsselbund gefunden"
       },
       "claudeLogin": {
         "approve": "Bestätige auf der geöffneten Seite von Anthropic, dann wird die Anmeldung automatisch abgeschlossen.",
@@ -2246,14 +2284,13 @@
       "whereNone": "Nicht angemeldet",
       "stellaModels": "Stellas Modelle",
       "stellaModelsHint": "Teil deines Stella-Plans",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Mit Google anmelden",
-      "antigravitySignedIn": "Dieser Computer ist bei Google Antigravity angemeldet.",
-      "antigravityHint": "Gemini über dein Google-Abo",
+      "antigravitySignedIn": "Dieser Computer ist bei Gemini angemeldet.",
+      "antigravityHint": "Nutzt dein Google-Abo",
       "antigravityOpened": "Die Anmeldeseite von Google wurde in deinem Browser geöffnet. Melde dich dort an und füge dann den angezeigten Code ein.",
       "antigravityCode": "Den von Google angezeigten Code einfügen",
-      "antigravityPreparing": "Google Antigravity wird vorbereitet…",
-      "antigravityRisk": "Google kann Konten einschränken, die für unbeaufsichtigte Arbeit genutzt werden."
+      "antigravityPreparing": "Gemini wird vorbereitet…"
     },
     "engineModels": {
       "ariaLabel": "{engine}-Modelle",
@@ -2612,7 +2649,7 @@
       "general": "Allgemein",
       "shortcuts": "Tastenkürzel",
       "privacy": "Datenschutz",
-      "ai": "Claude und ChatGPT"
+      "ai": "KI-Abos"
     },
     "title": "Einstellungen",
     "voiceAgent": {
@@ -2676,6 +2713,11 @@
       "removedHere": "Von deinen Geräten entfernt",
       "declined": "Nicht erlaubt",
       "askAgain": "Erneut fragen",
+      "onOtherDevices": "Deine gespeicherten Logins sind auf {names}",
+      "useHereHint": "Wenn du sie hier nutzt, erhält dieser Computer alle.",
+      "useHere": "Hier nutzen",
+      "notSyncingWith": "Nicht mit {names} synchronisiert",
+      "syncHere": "Hier synchronisieren",
       "asked": "Angefragt um {time}. Erlaube es auf {names}.",
       "askFailed": "Anfrage nicht möglich. Stella versucht es weiter.",
       "askedNow": "Angefragt",
@@ -2769,6 +2811,8 @@
         "developerCheckout": "Stella läuft hier aus einer Entwickler-Arbeitskopie: Updates ändern sie nicht, und nichts wird mit deinen anderen Computern geteilt."
       },
       "updating": "Wird aktualisiert…",
+      "gettingUpdateReady": "Update wird vorbereitet…",
+      "downloadingUpdate": "Update wird geladen…",
       "afterRecording": "Nach deiner Aufnahme",
       "afterReply": "Wenn Stella fertig geantwortet hat",
       "devices": {
@@ -3569,7 +3613,10 @@
     "signIn": "Anmelden",
     "signedInContinuing": "Bei Claude angemeldet. Stella antwortet jetzt.",
     "signedInAsResend": "Bei Claude als {email} angemeldet. Sende deine Nachricht erneut, um fortzufahren.",
-    "signedInResend": "Bei Claude angemeldet. Sende deine Nachricht erneut, um fortzufahren."
+    "signedInResend": "Bei Claude angemeldet. Sende deine Nachricht erneut, um fortzufahren.",
+    "keychainTitle": "Claude findet deine Anmeldung auf diesem Mac nicht",
+    "keychainDescription": "Deine Claude-Anmeldung ist noch im Anmeldeschlüsselbund dieses Mac gespeichert, aber Schlüsselbund-Abfragen finden sie nicht, meist weil der Anmeldeschlüsselbund aus der Suchliste entfernt wurde. Nichts wurde abgemeldet.",
+    "keychainHeldDescription": "Deine Claude-Anmeldung ist noch im Anmeldeschlüsselbund dieses Mac gespeichert, aber Schlüsselbund-Abfragen finden sie nicht. Nichts wurde abgemeldet. Deine Nachricht bleibt erhalten und wird gesendet, sobald sie wieder gefunden wird."
   },
   "email": {
     "title": "E-Mail",
@@ -3995,13 +4042,16 @@
     "forgetBody": "Dieses Gerät verbindet sich nicht mehr damit. Die Chats bleiben auf diesem Computer.",
     "computerChat": "Stella auf {name}",
     "pair": {
-      "intro": "Scanne dies mit Stella auf deinem Handy oder füge den Code in Stella auf einem anderen Computer ein. Die Verbindung geht direkt zu diesem Computer, ohne Konto, und funktioniert einmal.",
-      "copy": "Code kopieren"
+      "intro": "Scanne dies mit Stella auf deinem Handy. Gib auf einem anderen Computer den Code unten in Stella unter „Stella eines anderen Computers nutzen“ ein.",
+      "copy": "Code kopieren",
+      "shortLabel": "Kurzer Kopplungscode",
+      "useOffline": "Offline-Code verwenden",
+      "noShort": "Kurze Codes brauchen Internet. Füge stattdessen diesen Code auf dem anderen Computer ein."
     },
     "enter": {
       "title": "Stella eines anderen Computers nutzen",
-      "intro": "Öffne auf diesem Computer Einstellungen › Konto › Gerät verbinden und füge den Code hier ein.",
-      "label": "Kopplungscode",
+      "intro": "Oder gib den Code aus Einstellungen › Konto › Gerät verbinden auf dem anderen Computer ein.",
+      "label": "Code",
       "connect": "Verbinden",
       "connecting": "Wird verbunden…"
     },
@@ -4020,7 +4070,29 @@
       "held": "{name} ist im Ruhezustand oder offline. Deine Nachricht wird gesendet, sobald er wieder da ist.",
       "connecting": "Verbindung mit {name}…",
       "unpaired": "{name} hat dieses Gerät entkoppelt.",
-      "back": "Zurück zu diesem Computer"
+      "back": "Zurück zu diesem Computer",
+      "memoryTitle": "Erinnerungen von {name}",
+      "memoryEmpty": "Noch nichts gespeichert."
+    },
+    "local": {
+      "label": "Geräte in diesem Netzwerk finden",
+      "description": "Telefone und Computer im selben Netzwerk können ohne Code gekoppelt werden. Dein Computer fragt eventuell nach Zugriff auf das lokale Netzwerk."
+    },
+    "nearby": {
+      "title": "Computer in der Nähe",
+      "looking": "Suche nach Computern in diesem Netzwerk…",
+      "waiting": "Lass es auf {name} zu, um fortzufahren.",
+      "connectTo": "Mit {name} verbinden",
+      "digitsTitle": "Mit {name} verbinden",
+      "digitsIntro": "Gib die sechs Ziffern ein, die {name} gerade anzeigt.",
+      "digitsLabel": "Sechsstelliger Code",
+      "denied": "{name} hat es nicht erlaubt.",
+      "ended": "{name} hat die Anfrage beendet. Versuch es erneut.",
+      "requestTitle": "{name} möchte Stella auf diesem Computer nutzen",
+      "requestIntro": "Gib diesen Code auf {name} ein, um den Zugriff zu erlauben. Wenn du das nicht angefordert hast, erlaube es nicht.",
+      "deny": "Nicht erlauben",
+      "allow": "Zulassen",
+      "allowIntro": "Lass es nur zu, wenn du {name} gerade verbindest."
     }
   }
 }

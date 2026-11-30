@@ -84,7 +84,7 @@ export function OnboardingComposer({
                 <ComposerSubmitButton
                   className="composer-submit"
                   disabled={!canSubmit}
-                  aria-label={t("onboarding.chat.send")}
+                  aria-label={t("app.chat.composer.send")}
                   animated
                 />
               </div>

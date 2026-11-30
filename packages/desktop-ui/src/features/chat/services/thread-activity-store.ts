@@ -52,6 +52,8 @@ export type ThreadActivitySnapshot = {
   records: ThreadActivityRecord[];
   hasLoaded: boolean;
   error: Error | null;
+  /** With an error: whether another attempt is scheduled. */
+  retrying?: boolean;
 };
 
 type ThreadActivityEntry = {
@@ -190,16 +192,6 @@ const refreshEntry = (entry: ThreadActivityEntry): Promise<void> => {
       if (entry.disposed || requestGeneration !== entry.requestGeneration) {
         return;
       }
-      entry.snapshot = {
-        ...entry.snapshot,
-        hasLoaded: false,
-        error: error instanceof Error ? error : new Error(String(error)),
-      };
-      for (const listener of entry.listeners) listener(entry.snapshot);
-      for (const [threadId, listeners] of entry.recordListeners) {
-        const record = entry.recordsByThreadId.get(threadId) ?? null;
-        for (const listener of listeners) listener(record, false);
-      }
       if (
         (entry.listeners.size > 0 || entry.recordListeners.size > 0) &&
         entry.retryTimer === null &&
@@ -213,6 +205,17 @@ const refreshEntry = (entry: ThreadActivityEntry): Promise<void> => {
             void refreshEntry(entry);
           }
         }, delayMs);
+      }
+      entry.snapshot = {
+        ...entry.snapshot,
+        hasLoaded: false,
+        error: error instanceof Error ? error : new Error(String(error)),
+        retrying: entry.retryTimer !== null,
+      };
+      for (const listener of entry.listeners) listener(entry.snapshot);
+      for (const [threadId, listeners] of entry.recordListeners) {
+        const record = entry.recordsByThreadId.get(threadId) ?? null;
+        for (const listener of listeners) listener(record, false);
       }
     })
     .finally(() => {

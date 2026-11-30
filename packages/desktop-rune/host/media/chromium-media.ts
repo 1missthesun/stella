@@ -46,6 +46,8 @@ export type ChromiumMediaCallbacks = {
   source(): Promise<string>;
   message(data: unknown): void;
   failed(error: string): void;
+  /** Chromium is being started a second time (without its sandbox): the page gets a fresh start window. */
+  relaunching?(): void;
 };
 
 export type ChromiumMediaStats = { pid: number | undefined; stage: string; launchMs: number | null; pageMs: number | null };
@@ -88,6 +90,7 @@ export class ChromiumMediaHost {
       if (UNSANDBOXED.has(binary) || !NO_USABLE_SANDBOX.test(this.lastStderr)) return this.fail(error as Error);
       console.error("[media] Chromium has no usable sandbox here; starting it with --no-sandbox");
       UNSANDBOXED.add(binary);
+      this.callbacks.relaunching?.();
       try {
         await this.launch(["--no-sandbox"]);
       } catch (retryError) {

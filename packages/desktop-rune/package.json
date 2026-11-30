@@ -11,14 +11,22 @@
     "icons:check": "bun --tsconfig-override=../desktop-ui/tsconfig.app.json scripts/gen-icons.ts --check"
   },
   "dependencies": {
+    "@silvia-odwyer/photon-node": "0.3.4",
     "@stella/contracts": "workspace:*",
+    "@stella/node-shared": "workspace:*",
+    "@stella/owner-store": "workspace:*",
     "@stella/theme": "workspace:*",
     "@stella/views": "workspace:*",
+    "@tanstack/react-router": "^1.170.41",
+    "mdast-util-from-markdown": "^2.0.3",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "pdfjs-dist": "6.3.289",
     "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "react-reconciler": "0.34.0",
-    "remark-gfm": "^4.0.1",
-    "remark-parse": "^11.0.0",
-    "unified": "^11.0.5"
+    "scheduler": "^0.28.0",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",

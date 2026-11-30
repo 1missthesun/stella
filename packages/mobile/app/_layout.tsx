@@ -70,6 +70,7 @@ import { ChatSearchProvider } from "../src/lib/chat-search";
 import { I18nProvider, useT } from "../src/i18n";
 import { ShareIntentHandler } from "../src/lib/share-intent-handler";
 import { useSavedValuesSync } from "../src/lib/saved-values";
+import { resumeDeviceLinkIfPaired, stellaP2pAvailable } from "../src/lib/p2p/link";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -158,6 +159,7 @@ function RootStack() {
       <Stack.Screen name="onboarding" />
       <Stack.Screen name="connect-server" />
       <Stack.Screen name="pair" />
+      <Stack.Screen name="p2p" />
       <Stack.Screen name="(main)" />
       <Stack.Screen name="dev-test-session" />
     </Stack>
@@ -244,6 +246,15 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
     primeCloudConversationAuthority(cloudIdentity);
   }, [cloudIdentity, session.isPending]);
 
+  // Signed out, a phone that has paired a computer opens on that computer's chat it had open last
+  // (or its computers) instead of sign-in. Undefined until known; null when it never paired.
+  const [directLanding, setDirectLanding] = useState<
+    { computerId: string | null } | null | undefined
+  >(stellaP2pAvailable ? undefined : null);
+  useEffect(() => {
+    void resumeDeviceLinkIfPaired().then(setDirectLanding, () => setDirectLanding(null));
+  }, []);
+
   useEffect(() => {
     let dispose: (() => void) | null = null;
     let cancelled = false;
@@ -277,6 +288,8 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
     const onOnboarding = pathname === "/onboarding";
     const onServerConnect =
       pathname === "/connect-server" || pathname === "/pair";
+    // A computer's Stella over the direct link needs no account, signed in or not.
+    const onDirectLink = pathname === "/p2p" || pathname.startsWith("/p2p/");
     const onMain = [
       "/chat",
       "/schedule",
@@ -287,7 +300,7 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
       "/engine-accounts",
     ].some((route) => pathname.startsWith(route));
 
-    if (onOnboarding || onServerConnect) {
+    if (onOnboarding || onServerConnect || onDirectLink) {
       return;
     }
 
@@ -329,7 +342,13 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
     }
 
     if (onMain || onIndex || (mainChatRequested && !onLogin && !onWelcome)) {
-      router.replace(selfHostServersAvailable ? "/welcome" : "/login");
+      if (directLanding === undefined) return;
+      if (directLanding?.computerId) {
+        router.replace("/p2p");
+        router.push({ pathname: "/p2p/[id]", params: { id: directLanding.computerId } });
+      } else {
+        router.replace(directLanding ? "/p2p" : selfHostServersAvailable ? "/welcome" : "/login");
+      }
     }
   }, [
     fontsReady,
@@ -341,6 +360,7 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
     session.isPending,
     guestReady,
     initialMainHref,
+    directLanding,
   ]);
 
   const authoritySettled =

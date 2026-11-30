@@ -101,9 +101,18 @@ class EnginePlayback implements AudioPlayback {
   }
 }
 
+/** Test copies (STELLA_RUNE_MUTE_AUDIO=1, set by scripts/session.ts) play every sound at volume 0. */
+const muted = process.env.STELLA_RUNE_MUTE_AUDIO === "1";
+
 /** Starts `file` on the output `deviceId` (null: the system default); null when nothing can play. */
 export function playAudioFile(file: string, options: { volume: number; deviceId: string | null }): AudioPlayback | null {
-  if (process.platform === "darwin") return playOnMac(file, { volume: options.volume, deviceUid: options.deviceId });
+  const volume = muted ? 0 : options.volume;
+  const playback = process.platform === "darwin" ? playOnMac(file, { volume, deviceUid: options.deviceId }) : startOnEngine(file, { ...options, volume });
+  if (playback && muted) playback.setVolume = () => {};
+  return playback;
+}
+
+function startOnEngine(file: string, options: { volume: number; deviceId: string | null }): AudioPlayback | null {
   const api = engine();
   if (!api) return null;
   listen();

@@ -541,12 +541,19 @@ const nodeReplWorkerMain = async (
       callTool("$history", { op: "search", text, options }),
     sql: (query: string, params: unknown[] = []) =>
       callTool("$history", { op: "sql", query, params }),
-    read: (fromSeq: number, toSeq: number, options: { raw?: boolean } = {}) =>
+    read: (
+      fromSeq: number,
+      toSeq: number,
+      options: { raw?: boolean; kinds?: unknown; roles?: unknown; maxChars?: unknown } = {},
+    ) =>
       callTool("$history", {
         op: "read",
         fromSeq,
         toSeq,
         ...(options?.raw === true ? { raw: true } : {}),
+        ...(options?.kinds !== undefined ? { kinds: options.kinds } : {}),
+        ...(options?.roles !== undefined ? { roles: options.roles } : {}),
+        ...(options?.maxChars !== undefined ? { maxChars: options.maxChars } : {}),
       }),
   });
   const memory = Object.freeze({
@@ -1122,6 +1129,46 @@ const nodeReplWorkerMain = async (
     if (firstFailure) throw firstFailure;
   };
 
+  const evalCell = (source: string) =>
+    new Promise<string>((resolve, reject) => {
+      outputErrorReject = reject;
+      server.eval(source, server.context, "stella-code", (error, value) => {
+        clearTimeout(outputErrorTimer);
+        outputErrorTimer = undefined;
+        outputErrorReject = undefined;
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve(
+          value === undefined
+            ? ""
+            : typeof value === "string"
+              ? value
+              : inspect(value, {
+                  colors: false,
+                  depth: 6,
+                  maxArrayLength: 100,
+                  maxStringLength: 100_000,
+                }),
+        );
+      });
+    });
+  // The REPL rejects a cell with a top-level `return` before running any of
+  // it; such a cell is a function body, so it runs again as one.
+  const AsyncFunction = (async () => {}).constructor as new (
+    body: string,
+  ) => unknown;
+  const asFunctionBody = (code: string) => {
+    if (!/\breturn\b/.test(code)) return undefined;
+    try {
+      new AsyncFunction(code);
+    } catch {
+      return undefined;
+    }
+    return `await (async () => {\n${code}\n})()`;
+  };
+
   const evaluate = async (evaluationId: number, code: string) => {
     if (activeEvaluationId !== null) {
       post({
@@ -1139,30 +1186,17 @@ const nodeReplWorkerMain = async (
     contentCursor = 0;
     outputBuffer = "";
     try {
-      const rendered = await new Promise<string>((resolve, reject) => {
-        outputErrorReject = reject;
-        server.eval(code, server.context, "stella-code", (error, value) => {
-          clearTimeout(outputErrorTimer);
-          outputErrorTimer = undefined;
-          outputErrorReject = undefined;
-          if (error) {
-            reject(error);
-            return;
-          }
-          resolve(
-            value === undefined
-              ? ""
-              : typeof value === "string"
-                ? value
-                : inspect(value, {
-                    colors: false,
-                    depth: 6,
-                    maxArrayLength: 100,
-                    maxStringLength: 100_000,
-                  }),
-          );
-        });
-      });
+      let rendered: string;
+      try {
+        rendered = await evalCell(code);
+      } catch (error) {
+        const body =
+          (error as Error | undefined)?.name === "SyntaxError"
+            ? asFunctionBody(code)
+            : undefined;
+        if (body === undefined) throw error;
+        rendered = await evalCell(body);
+      }
       await drainPendingToolCalls();
       if (rendered) appendContent({ type: "text", text: rendered });
       post({

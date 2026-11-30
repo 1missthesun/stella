@@ -2,7 +2,12 @@ import { app, type BrowserWindow } from "electron";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { fstatSync } from "node:fs";
 import net from "node:net";
-import { git, gitRaw } from "./services/app-source/git.js";
+import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
+import {
+  findStagedLauncher,
+  startStagedLauncher,
+  type StagedLauncher,
+} from "./launcher-handover.js";
 
 export const LAUNCHER_RELAUNCH_EXIT_CODE = 75;
 const SIGNED_NOTES_REF = "stella-signed";
@@ -22,6 +27,11 @@ let relaunchRequested = false;
 let relaunching = false;
 let nextSignId = 1;
 const pendingSigns = new Map<number, PendingSign>();
+let appDir: string | null = null;
+// The relaunch moves onto a newer staged launcher (launcher-handover.ts), looked up once per relaunch.
+let handover: { plan: StagedLauncher | null; at: number } | null = null;
+let heldForHandover: Record<string, unknown> | null = null;
+const HANDOVER_LOOKUP_FRESH_MS = 60_000;
 
 const detectLauncher = (): boolean => {
   if (process.env.STELLA_LAUNCHER !== "1") return false;
@@ -55,6 +65,13 @@ const handleMessage = (message: Record<string, unknown>) => {
   }
   if (message.op === "quit") {
     app.quit();
+    return;
+  }
+  if (message.op === "focus") {
+    // Stella was opened again while it runs: the same path as a second instance
+    // (it shows and focuses the window). The answer keeps the launcher's window down.
+    app.emit("second-instance", { preventDefault() {} }, [], process.cwd(), {});
+    send({ op: "focused" });
   }
 };
 
@@ -66,7 +83,8 @@ const rejectAllPending = (reason: string) => {
   }
 };
 
-export const connectLauncher = () => {
+export const connectLauncher = (options: { appDir?: string } = {}) => {
+  if (options.appDir) appDir = options.appDir;
   if (channel || !isLauncherPresent()) return;
   const socket =
     process.platform === "win32"
@@ -116,6 +134,11 @@ export const holdForRelaunch = (hold: {
   dark: boolean;
   frame: { x: number; y: number; width: number; height: number };
 }) => {
+  // The macOS launcher that takes over shows the hold instead of the one that is leaving.
+  if (process.platform === "darwin" && relaunchHandover()) {
+    heldForHandover = { op: "hold", ...hold };
+    return;
+  }
   send({ op: "hold", ...hold });
 };
 
@@ -175,10 +198,19 @@ export const assertHeadSigned = async (cwd: string): Promise<void> => {
   if (!valid) throw unsigned;
 };
 
+const relaunchHandover = (): StagedLauncher | null => {
+  if (!isLauncherPresent()) return null;
+  if (!handover || Date.now() - handover.at > HANDOVER_LOOKUP_FRESH_MS) {
+    handover = { plan: findStagedLauncher(appDir), at: Date.now() };
+  }
+  return handover.plan;
+};
+
 export const relaunchApp = () => {
   relaunching = true;
   if (isLauncherPresent()) {
     relaunchRequested = true;
+    relaunchHandover();
     app.quit();
     return;
   }
@@ -188,9 +220,32 @@ export const relaunchApp = () => {
 
 export const isRelaunching = () => relaunching;
 
+/** A relaunch onto a launcher that may start the other engine leaves the runtime to quit with Stella. */
+export const relaunchKeepsRuntime = () => !(handover?.plan?.mayChangeEngine ?? false);
+
+/**
+ * At start: Stella runs under a launcher too old to move onto the newer one staged beside it (it was
+ * started by a handover or a crash restart, or something else staged it). The staged launcher takes
+ * over now, before any window shows; the caller exits with 0.
+ */
+export const handOverToStagedLauncherAtStart = (): boolean => {
+  if (!isLauncherPresent()) return false;
+  const plan = findStagedLauncher(appDir);
+  if (!plan || !startStagedLauncher(plan)) return false;
+  send({ op: "exiting", code: 0 });
+  return true;
+};
+
 export const launcherExitCode = () => {
-  const code =
+  let code =
     relaunchRequested && isLauncherPresent() ? LAUNCHER_RELAUNCH_EXIT_CODE : 0;
+  if (code === LAUNCHER_RELAUNCH_EXIT_CODE) {
+    const plan = relaunchHandover();
+    // Exit 0 is "Stella quit" to every launcher: it exits without a window instead of
+    // starting Stella again, and the staged launcher takes over once it has.
+    if (plan && startStagedLauncher(plan, { hold: heldForHandover })) code = 0;
+    else if (heldForHandover) send(heldForHandover);
+  }
   send({ op: "exiting", code });
   return code;
 };

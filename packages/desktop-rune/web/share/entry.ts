@@ -3,6 +3,11 @@
 // web chat runs views (web/views), for a visitor with no Stella account. Its storage is local to
 // the visitor's browser, and it can't ask Stella or send to a chat; everything else a view can do
 // is the browser's (fetch subject to CORS, clipboard, links, downloads, notifications).
+//
+// fetch here has no relay for sites that send no CORS headers (the web chat's `views.fetch`): a
+// visitor has no account, so a relay would be an open proxy anyone could drive from Stella's
+// network (a link is free to make), and charging it to the sharer's account would let strangers use
+// up the sharer's own limits. Signed-in web views, desktop and phone reach every public site.
 import "../globals";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -22,7 +27,13 @@ preloadViews();
 installSheet();
 
 const views = createWebViewsHost({
-  capabilities: (browser) => ({ ...browser, ask: ONLY_IN_STELLA("stella.ask"), send: ONLY_IN_STELLA("stella.send") }),
+  capabilities: (browser) => ({
+    ...browser,
+    ask: ONLY_IN_STELLA("stella.ask"),
+    send: ONLY_IN_STELLA("stella.send"),
+    keepFile: ONLY_IN_STELLA("stella.keepFile"),
+    removeFile: ONLY_IN_STELLA("stella.removeFile"),
+  }),
 });
 (globalThis as Record<string, unknown>).stella = {
   now: () => performance.timeOrigin + performance.now(),

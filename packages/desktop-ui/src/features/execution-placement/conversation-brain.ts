@@ -85,3 +85,35 @@ export function useConversationBrain(conversationId: string | null) {
     move,
   };
 }
+
+const computerName = (label: string | undefined): string | undefined =>
+  label?.trim().replace(/\.local$/iu, "") || undefined;
+
+/** The place the user chose for this chat and, while that computer is away, where Stella works until it is back. */
+export function chosenBrainPlace(
+  brain: PiChatBrainResult | undefined,
+  currentDeviceId: string | null,
+  labelOf: (deviceId: string) => string | undefined,
+): { chosen: PiChatMoveTarget; awayNote?: string } {
+  const running: PiChatMoveTarget =
+    !brain || brain.here ? { mode: "automatic" } : brain.target;
+  const away = brain?.away;
+  if (!brain || !away) return { chosen: running };
+  const awayHere = away.deviceId === currentDeviceId;
+  const awayName = awayHere
+    ? "this computer"
+    : (computerName(labelOf(away.deviceId)) ??
+      computerName(away.label) ??
+      "your computer");
+  const where = brain.here
+    ? "on this computer"
+    : brain.target.mode === "cloud"
+      ? "in the cloud"
+      : `on ${computerName(brain.label) ?? computerName(labelOf(brain.target.deviceId)) ?? "another computer"}`;
+  return {
+    chosen: awayHere
+      ? { mode: "automatic" }
+      : { mode: "device", deviceId: away.deviceId },
+    awayNote: `Working ${where} until ${awayName} is back`,
+  };
+}

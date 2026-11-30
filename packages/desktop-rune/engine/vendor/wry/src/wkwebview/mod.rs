@@ -132,8 +132,12 @@ fn retain_controller(controller: &WKUserContentController) -> bool {
 }
 
 /// Decrements `controller`'s reference count, returning if this is the last webview using it.
+///
+/// A webview dropped while its thread's locals are being destroyed (a webview still open when
+/// the process exits) may find the count already gone: it is not the last one then, and the
+/// controller goes with the process, instead of a panic in a thread-local destructor aborting it.
 fn release_controller(controller: &WKUserContentController) -> bool {
-  CONTROLLER_REF_COUNT.with(|counts| {
+  CONTROLLER_REF_COUNT.try_with(|counts| {
     let mut counts = counts.borrow_mut();
     let key = controller as *const _ as usize;
     if let Some(count) = counts.get_mut(&key) {
@@ -148,6 +152,7 @@ fn release_controller(controller: &WKUserContentController) -> bool {
       false
     }
   })
+  .unwrap_or(false)
 }
 
 struct WebViewState {

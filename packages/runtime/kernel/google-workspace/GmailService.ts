@@ -5,7 +5,8 @@
  */
 
 import { Effect } from 'effect';
-import { gmail as createGmailClient, gmail_v1 } from '@googleapis/gmail';
+import { createGmailApi, type GmailApi } from './gmail-api.js';
+import type * as gmail_v1 from './gmail-api.js';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
@@ -20,7 +21,6 @@ import {
   GMAIL_BATCH_MODIFY_MAX_IDS,
   GMAIL_NO_LABEL_CHANGES_MESSAGE,
 } from './constants.js';
-import { createGoogleClientOptions } from './GaxiosConfig.js';
 import { emailArraySchema } from './validation.js';
 
 type SendEmailParams = {
@@ -46,12 +46,9 @@ interface GmailAttachment {
 export class GmailService {
   constructor(private authManager: AuthManager) {}
 
-  private async getGmailClient(): Promise<gmail_v1.Gmail> {
+  private async getGmailClient(): Promise<GmailApi> {
     const auth = await this.authManager.getAuthenticatedClient();
-    return createGmailClient({
-      version: 'v1',
-      ...createGoogleClientOptions(auth),
-    });
+    return createGmailApi(auth);
   }
 
   private handleError(error: unknown, context: string) {
@@ -709,7 +706,7 @@ export class GmailService {
   };
 
   private extractAttachmentsAndBody(
-    payload: gmail_v1.Schema$MessagePart,
+    payload: gmail_v1.MessagePart,
     result: { body: string; attachments: GmailAttachment[] } = {
       body: '',
       attachments: [],

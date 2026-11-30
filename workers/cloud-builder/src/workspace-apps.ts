@@ -96,7 +96,12 @@ const assetResponse = (
   });
 };
 
+export const NEW_APPS_RETIRED =
+  "New cloud apps are retired: build it as a Stella View with the `view` tool, which opens in Apps on every device.";
+
 export class WorkspaceApps {
+  /** Slugs the last reconcile didn't build because they would be new apps. */
+  refused: readonly string[] = [];
   private bundles = new Map<string, Bundle>();
   private loading = new Map<string, Promise<Bundle>>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -170,6 +175,8 @@ export class WorkspaceApps {
     if (manifests.length > 50)
       throw new Error("At most 50 apps are supported.");
     const apps: WorkspaceApp[] = [];
+    const refused: string[] = [];
+    this.refused = refused;
     for (const entry of manifests) {
       const slug = entry.path.split("/")[1]!;
       let manifest;
@@ -187,6 +194,29 @@ export class WorkspaceApps {
       const attemptKey = `workspace-app-attempt:${slug}`;
       const attempted = await this.ctx.storage.get<Attempt>(attemptKey);
       const now = Date.now();
+      // Cloud apps gave way to Stella Views: an app that never built is not started now, while one
+      // that has a release keeps serving and building new revisions.
+      if (!old) {
+        refused.push(slug);
+        if (attempted?.revision !== manifest.revision || attempted?.error !== NEW_APPS_RETIRED) {
+          const app: WorkspaceApp = {
+            appId: slug,
+            slug,
+            title: manifest.name,
+            revision: manifest.revision,
+            status: "error",
+            error: NEW_APPS_RETIRED,
+            createdAt: now,
+            updatedAt: now,
+          };
+          await this.ctx.storage.put(attemptKey, app satisfies Attempt);
+          await this.world.writeFile(
+            `apps/${slug}/build-status.json`,
+            new TextEncoder().encode(JSON.stringify(app, null, 2)),
+          );
+        }
+        continue;
+      }
       const same =
         attempted?.revision === manifest.revision ? attempted : undefined;
       if (same && !(same.retry && same.retry.at <= now)) {

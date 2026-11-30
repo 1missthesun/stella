@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { gitRaw } from "./git.js";
+import { gitRaw } from "@stella/node-shared/app-source/git.js";
 
 const MARKER = "stella-checkout-guard v5";
 

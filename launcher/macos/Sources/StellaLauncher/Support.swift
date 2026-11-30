@@ -40,6 +40,8 @@ struct LauncherPaths {
     var lockFile: URL { root.appendingPathComponent("launcher.lock") }
     var isolatedUserData: URL { root.appendingPathComponent("user-data") }
     var isolatedHome: URL { root.appendingPathComponent("stella-home") }
+    /// A first install's hydration progress (app-hydration.ts reads it).
+    var hydrationFile: URL { root.appendingPathComponent("hydration.json") }
 }
 
 struct ServerConfig: Equatable {
@@ -83,7 +85,7 @@ enum Deployment {
     }
 
     static let backendURL = value("StellaBackendURL", "https://stella-v2-cloud-builder-prod.fromyou.workers.dev")
-    static let releasesURL = value("StellaReleasesURL", "https://pub-a319aaada8144dc9be5a83625033769c.r2.dev")
+    static let releasesURL = value("StellaReleasesURL", "https://dl.stella.sh")
     static let appleTeamID = value("StellaAppleTeamID", "7UVYHQ763X")
 }
 
@@ -184,6 +186,9 @@ enum Shell {
         process.arguments = args
         if let cwd { process.currentDirectoryURL = cwd }
         process.environment = env
+        // Work run behind the open window (hydration) keeps its children behind it too.
+        let qos = Thread.current.qualityOfService
+        if qos == .utility || qos == .background { process.qualityOfService = qos }
         process.standardInput = FileHandle.nullDevice
 
         if let outputFile {
@@ -295,11 +300,21 @@ enum Net {
 
     /// GitHub release downloads answer 502/504 or time out for minutes at a
     /// time, so a GitHub asset is fetched from Stella's mirror of it first.
+    /// STELLA_LAUNCHER_MIRROR_URL points the mirror elsewhere (a test server), or turns it
+    /// off with "off"; by default it is the releases bucket.
+    static var mirrorBase: String? {
+        let raw = ProcessInfo.processInfo.environment["STELLA_LAUNCHER_MIRROR_URL"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if raw == "off" { return nil }
+        let base = raw.isEmpty ? Deployment.releasesURL : raw
+        return base.hasSuffix("/") ? String(base.dropLast()) : base
+    }
+
     static func download(_ url: URL, to destination: URL, sha256 expected: String) throws {
         let github = "https://github.com/"
         var sources = [url]
-        if url.absoluteString.hasPrefix(github),
-           let mirror = URL(string: "\(Deployment.releasesURL)/runtimes/github/" + url.absoluteString.dropFirst(github.count)) {
+        if url.absoluteString.hasPrefix(github), let base = mirrorBase,
+           let mirror = URL(string: "\(base)/runtimes/github/" + url.absoluteString.dropFirst(github.count)) {
             sources.insert(mirror, at: 0)
         }
         var lastError: Error = LauncherError("Download of \(url.absoluteString) failed.")
@@ -310,7 +325,10 @@ enum Net {
             }
             for source in sources {
                 do {
+                    let started = Date()
                     try downloadOnce(source, to: destination, sha256: expected)
+                    let size = ((try? FileManager.default.attributesOfItem(atPath: destination.path)[.size]) as? NSNumber)?.intValue ?? 0
+                    log("install: \(destination.lastPathComponent) from \(source.host ?? "?") (\(size / 1_000_000) MB, sha256 checked) in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
                     return
                 } catch {
                     lastError = error
@@ -361,6 +379,12 @@ struct LauncherState: Codable {
     var bunLockHash: String?
     var preparedHead: String?
     var installedAt: String?
+    /// Set while the app folder is a first install's app bundle (no git, no packages): the commit
+    /// it was built from, which hydration checks out.
+    var bundleCommit: String?
+    /// The manifest's `history` for that commit (a git pack on the CDN), if it has one.
+    var bundleHistory: String?
+    var bundleHistorySha256: String?
 
     static func load(_ paths: LauncherPaths) -> LauncherState {
         guard let data = try? Data(contentsOf: paths.stateFile),
@@ -374,5 +398,49 @@ struct LauncherState: Codable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(self) else { return }
         try? data.write(to: paths.stateFile, options: .atomic)
+    }
+}
+
+/// The launcher's state, which hydration (on its own thread) records while the supervisor may too.
+final class StateStore {
+    private let lock = NSLock()
+    private var state: LauncherState
+
+    init(_ state: LauncherState) { self.state = state }
+
+    var current: LauncherState {
+        lock.lock()
+        defer { lock.unlock() }
+        return state
+    }
+
+    func replace(_ next: LauncherState) {
+        lock.lock()
+        state = next
+        lock.unlock()
+    }
+
+    /// Changes the state and saves it.
+    func update(_ paths: LauncherPaths, _ change: (inout LauncherState) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        change(&state)
+        state.save(paths)
+    }
+
+    /// The cache says which bun.lock node_modules was installed for. It goes,
+    /// durably, before anything changes node_modules or when the lock moves.
+    func forgetDeps(_ paths: LauncherPaths) {
+        update(paths) {
+            $0.bunLockHash = nil
+            $0.preparedHead = nil
+        }
+    }
+
+    func forgetDepsIfLockMoved(_ paths: LauncherPaths) {
+        guard let known = current.bunLockHash else { return }
+        if (try? sha256File(paths.app.appendingPathComponent("bun.lock"))) == known { return }
+        log("prepare: bun.lock moved, so the installed dependencies no longer count")
+        forgetDeps(paths)
     }
 }

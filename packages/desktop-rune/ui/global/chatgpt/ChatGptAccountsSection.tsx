@@ -1,5 +1,4 @@
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, showToast } from "../../kit/compat";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useState } from "react";
 import type {
   ChatGptSharedRegistration,

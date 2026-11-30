@@ -33,6 +33,8 @@ import { GOOGLE_WORKSPACE_ACCOUNTS } from "./google-workspace/accounts.js";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { canResolveRunnerLlmRoute } from "./runner/model-selection.js";
 import { sanitizeStellaBase } from "./runner/shared.js";
+import { reconcileComputerAgents } from "./runner/computer-agent-reconcile.js";
+import { loadGoogleWorkspaceTools } from "./google-workspace/load-google-workspace-tools.js";
 import type {
   AgentHealth,
   PiReportDelivery,
@@ -389,6 +391,10 @@ export const createStellaHostRunner = (
       const authToken = context.state.authToken?.trim();
       return baseUrl && authToken ? { baseUrl, authToken } : null;
     },
+    getStellaTrialSite: () => {
+      const baseUrl = context.state.backendUrl?.trim();
+      return baseUrl && !context.state.authToken?.trim() ? { baseUrl } : null;
+    },
     pushedDevices: () =>
       context.state.authToken?.trim() ? pushedDevices(context.backend.client()) : undefined,
     loadExecutionContext: async () => await context.loadExecutionContext?.(),
@@ -463,9 +469,6 @@ export const createStellaHostRunner = (
       reconcile: async (elsewhere) => {
         const backend = context.backend.client();
         if (!backend || !context.state.authToken?.trim()) return { settled: [] };
-        const { reconcileComputerAgents } = await import(
-          "./runner/computer-agent-reconcile.js"
-        );
         const ownerGeneration = await context.cloudOwnerGeneration();
         const fence = { originDeviceId: context.deviceId, ownerGeneration };
         return await reconcileComputerAgents({
@@ -583,9 +586,6 @@ export const createStellaHostRunner = (
     },
 
     googleWorkspaceConnect: async () => {
-      const { loadGoogleWorkspaceTools } = await import(
-        "./google-workspace/load-google-workspace-tools.js"
-      );
       const { callTool, disconnect } = await loadGoogleWorkspaceTools({
         stellaAppDir: context.stellaDataDir,
       });

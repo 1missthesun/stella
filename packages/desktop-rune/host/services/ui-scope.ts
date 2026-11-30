@@ -29,6 +29,26 @@ const FILE_FRAME = /([^\s(]+\?swapfile):(\d+):\d+/;
 const fileLines = new Map<string, (line: number) => number | undefined>();
 /** Host files the UI reaches a registration through (DOM stand-ins, its electronAPI and renderer IPC, this file); the frame past them decides. */
 const TRANSPARENT_FRAME = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|renderer-api)\.|electron[/\\]ipc\.)|[/\\]contracts[/\\]desktop[/\\]electron-api\.|\(native|at native|\[native code\]/;
+const NATIVE_FRAME = /\(native|at native|\[native code\]/;
+const BUNDLE_POS = /:(\d+):(\d+)\)?$/;
+type HostBundleTransparent = { file: string; transparent: Record<string, Array<[number, number]>> };
+function isTransparentFrame(line: string): boolean {
+  if (NATIVE_FRAME.test(line)) return true;
+  const bundle = (globalThis as { __stellaHostBundle?: HostBundleTransparent }).__stellaHostBundle;
+  if (bundle && line.includes(bundle.file)) {
+    const pos = BUNDLE_POS.exec(line);
+    if (!pos) return false;
+    const ranges = bundle.transparent[pos[1]!];
+    if (!ranges) return false;
+    const col = Number(pos[2]);
+    for (let i = 0; i < ranges.length; i++) {
+      const r = ranges[i]!;
+      if (col >= r[0] && col <= r[1]) return true;
+    }
+    return false;
+  }
+  return TRANSPARENT_FRAME.test(line);
+}
 const holder: { stack?: string } = {};
 /**
  * A replaced generation's timeouts due within this run right after it is retired instead of
@@ -63,7 +83,7 @@ function callerGeneration(fn: Function): Generation | null {
       const id = fileLines.get(inFile[1]!)?.(Number(inFile[2]));
       return id === undefined ? null : generations.get(id) ?? null;
     }
-    if (!TRANSPARENT_FRAME.test(line)) return null;
+    if (!isTransparentFrame(line)) return null;
     start = end;
   }
   return null;
@@ -201,6 +221,36 @@ export function scopeDisposerMethod(proto: object, method: string) {
   target[method] = scoped;
 }
 
+const SUBSCRIBE = /^on[A-Z]/;
+const scopedSurfaces = new WeakSet<object>();
+
+/**
+ * Scopes every subscription on `surface` (an `on…` method returning its unsubscribe, as all of
+ * `window.electronAPI`'s are) and on its nested objects to the generation that calls it. The
+ * renderer IPC's own `on` is scoped too, but only when every frame between it and the UI is a
+ * transparent one; host code layered over the API (the device link's chat routing, which keeps
+ * listener sets of its own) is not, and what the UI subscribed through it would outlive its
+ * generation and pin all of that generation's code.
+ */
+export function scopeSubscriptions<T extends object>(surface: T): T {
+  const visit = (target: object, depth: number) => {
+    if (depth > 4 || scopedSurfaces.has(target)) return;
+    scopedSurfaces.add(target);
+    for (const key of Object.keys(target)) {
+      const descriptor = Object.getOwnPropertyDescriptor(target, key);
+      if (!descriptor || !("value" in descriptor) || !(descriptor.writable || descriptor.configurable)) continue;
+      const value = descriptor.value as unknown;
+      if (typeof value === "function") {
+        if (SUBSCRIBE.test(key)) scopeDisposerMethod(target, key);
+      } else if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+        visit(value, depth + 1);
+      }
+    }
+  };
+  visit(surface, 0);
+  return surface;
+}
+
 /**
  * Scopes a one-shot callback scheduler such as requestAnimationFrame: a replaced generation's
  * pending callbacks are cancelled and it can't schedule new ones.
@@ -251,10 +301,11 @@ function adopt(generation: Generation, value: unknown): unknown {
   }
   const forget = own(generation, dispose);
   if (typeof value !== "function") return value;
-  return function (this: unknown, ...args: unknown[]) {
+  // A release can carry methods of its hold (a view's `setShown`): they come along.
+  return Object.assign(function (this: unknown, ...args: unknown[]) {
     forget();
     return (value as Function).apply(this, args);
-  };
+  }, value);
 }
 
 /**

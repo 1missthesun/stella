@@ -17,12 +17,24 @@
     "./history": "./src/history.ts",
     "./icons": "./src/icons.ts",
     "./storage-sync": "./src/storage-sync.ts",
+    "./live-data": "./src/live-data.ts",
     "./chart": "./src/chart.ts",
+    "./map": "./src/map.ts",
+    "./dates": "./src/dates.ts",
+    "./canvas": "./src/canvas.ts",
     "./format": "./src/format.ts",
-    "./layout": "./src/layout.ts"
+    "./layout": "./src/layout.ts",
+    "./share": "./src/share.ts",
+    "./links": "./src/links.ts",
+    "./network": "./src/network.ts",
+    "./picked-files": "./src/picked-files.ts",
+    "./sound": "./src/sound.ts",
+    "./ask": "./src/ask.ts",
+    "./edits": "./src/edits.ts",
+    "./owner-route": "./src/owner-route.ts"
   },
   "scripts": {
-    "gen": "bun scripts/gen-runtime.ts && bun scripts/gen-icons.ts",
+    "gen": "bun scripts/gen-runtime.ts && bun scripts/gen-icons.ts && bun scripts/gen-icon-aliases.ts",
     "check": "bun scripts/check.ts",
     "typecheck": "tsc -p tsconfig.json"
   },

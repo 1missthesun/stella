@@ -59,6 +59,7 @@ import { fitCodeDescriptionForClaudeCode } from "@stella/runtime/kernel/tools/co
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { residentContextAsOf, residentContextKind, withResidentContext } from "../stella/resident-context.ts";
 import { claudeCodeTranscript, type ClaudeCodeTranscriptMeta } from "@stella/runtime/kernel/integrations/claude-code-transcript";
+import { isImageRef } from "@stella/runtime/kernel/shared/image-ref";
 import { isPiCompactionBoundary } from "../stella/handover.ts";
 import { isSafeguardContextBoundary } from "../stella/safeguard.ts";
 import { ANTIGRAVITY_CLI_ENGINE_EXTENSION, ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_ENGINE_EXTENSION, CLAUDE_CODE_PROVIDER_ID } from "./selection.ts";
@@ -80,11 +81,14 @@ export const CLAUDE_CODE_BUILTIN_TOOLS = [
   "Glob",
   "WebSearch",
   "WebFetch",
+  "TaskCreate",
+  "TaskUpdate",
+  "TodoWrite",
 ] as const;
 const CLI_WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
 
 const sameToolName = (name: string): string => name;
-const ENGINE_ONLY_TOOLS = ["TaskStop", "Monitor", "Grep", "Glob", "WebSearch", "WebFetch"] as const;
+const ENGINE_ONLY_TOOLS = ["TaskStop", "Monitor", "Grep", "Glob", "WebSearch", "WebFetch", "TaskCreate", "TaskUpdate", "TodoWrite"] as const;
 const WRAPPED_TOOLS = ["Read", "Edit", "Write", "Bash"] as const;
 
 export const claudeCodeContextWindow = (model: string): number => (/\[1m\]/i.test(model) ? 1_000_000 : 200_000);
@@ -139,7 +143,7 @@ export const ANTIGRAVITY_CLI_FLAVOR: CliEngineFlavor = {
   providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
   extensionName: ANTIGRAVITY_CLI_ENGINE_EXTENSION,
   api: ANTIGRAVITY_CLI_API,
-  label: "Google Antigravity",
+  label: "Gemini",
   modelAliases: ANTIGRAVITY_MODEL_IDS,
   engineOnlyTools: [...ANTIGRAVITY_NATIVE_TOOLS.map((name) => `${ANTIGRAVITY_NATIVE_PREFIX}${name}`), ANTIGRAVITY_OTHER_TOOL],
   wrappedTools: [],
@@ -177,7 +181,7 @@ export type ClaudeCodeStatus =
   | { state: "running" | "compacting" | "model-fallback"; text: string }
   | { state: "usage-limit"; text: string; until?: number; monthly?: true }
   | { state: "usage-limit-end"; text: string; resumed: boolean }
-  | { state: "login-required"; text: string; email?: string }
+  | { state: "login-required"; text: string; email?: string; cause?: "keychain" }
   | { state: "login-required-end"; text: string; resumed: boolean };
 
 export type ClaudeCodeBackgroundWake = {
@@ -214,7 +218,10 @@ export type ClaudeCodeTurnSpec = {
   backgroundWake: boolean;
   quiet: boolean;
   compact?: true;
-  /** Resume `resumeSessionId` into a throwaway copy, leaving that session as it was. Only for transports that `forks`. */
+  /**
+   * Resume `resumeSessionId` into a throwaway copy, leaving that session as it was. Only for transports that `forks`.
+   * A transport whose copy doesn't open throws an error with `forkUnavailable: true`, and the run is written out instead.
+   */
   fork?: true;
   /** A side run answered in text alone: no tool runs, and nothing of it joins the conversation's own session. */
   textOnly?: true;
@@ -224,10 +231,23 @@ export type ClaudeCodeTransport = {
   runTurn(spec: ClaudeCodeTurnSpec): Promise<{ text: string; sessionId: string }>;
   /** Whether `runTurn` takes `fork`. */
   forks?: boolean;
+  /**
+   * Makes the copy that `session`'s next `fork` turn resumes, for a transport that copies a session ahead of the turn.
+   * False when `sessionId` can't be copied here (it isn't on this computer, say): the run is written out instead.
+   */
+  prepareFork?(session: ClaudeCodeSessionRef, sessionId: string): Promise<boolean>;
   preflight?(session: ClaudeCodeSessionRef): Promise<void>;
   resume?(session: ClaudeCodeSessionRef, args: { held?: string; lastReply?: string }): Promise<{ sessionId?: string; restored?: boolean }>;
   hydrate?(session: ClaudeCodeSessionRef, transcript: (meta: ClaudeCodeTranscriptMeta) => string): Promise<string>;
+  /**
+   * Turns the conversation's stored-image references (`stella-r2-image:`) back into bytes, for a transport that can
+   * reach that storage. A session `hydrate` writes carries only real image bytes; a reference left as it is goes in
+   * as a note that the image was left out.
+   */
+  inlineImages?<T extends { type: string }>(content: readonly T[]): Promise<readonly T[]>;
   close?(session: ClaudeCodeSessionRef): void;
+  /** Closes the session's process when nothing of it is still running (else leaves it to its idle close); defaults to `close`. */
+  release?(session: ClaudeCodeSessionRef): void;
   wakeUsageLimitHolds?(sessionKeys: ReadonlySet<string>): number;
 };
 
@@ -347,12 +367,11 @@ const asRecord = (value: unknown): Record<string, any> | undefined =>
 const errorText = (error: unknown): string =>
   error instanceof Error && error.message.trim() ? error.message.trim() : String(error ?? "Claude Code failed.");
 
-export const CLAUDE_CODE_ERROR_MARK = /^\[claude-code\/([a-z-]+)\]\s*/;
-
 const markedError = (error: unknown): string => {
   const code = (error as { code?: unknown })?.code;
   const message = errorText(error);
   if (code === "CLAUDE_CODE_AUTH_REAUTH_REQUIRED") return `[claude-code/login-required] ${message}`;
+  if (code === "CLAUDE_CODE_KEYCHAIN_UNREACHABLE") return `[claude-code/keychain-unreachable] ${message}`;
   if (code === "CLAUDE_CODE_USAGE_LIMIT") return `[claude-code/usage-limit] ${message}`;
   if (/Claude Code CLI executable was not found/i.test(message)) return `[claude-code/not-installed] ${message}`;
   if (code === "CLAUDE_CODE_CLI_UNUSABLE") return `[claude-code/cli-unusable] ${message}`;
@@ -380,6 +399,9 @@ const cliResultText = (content: unknown): string =>
 
 const imagesOf = (content: Message["content"]): ImageContent[] =>
   typeof content === "string" ? [] : (content as { type: string }[]).filter((part): part is ImageContent => part.type === "image");
+
+const holdsImageRef = (message: Message): boolean =>
+  (message.role === "user" || message.role === "toolResult") && imagesOf(message.content).some((image) => isImageRef(image.data));
 
 const hash = (value: string): string => createHash("sha256").update(value).digest("hex").slice(0, 32);
 
@@ -634,6 +656,23 @@ export type ClaudeCodeEngine = ReturnType<typeof createClaudeCodeEngine>;
 export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
   const flavor = options.flavor ?? CLAUDE_CODE_FLAVOR;
   const report = options.report ?? ((error: unknown) => console.error(`[${flavor.extensionName}]`, error));
+
+  /** `messages` with their stored-image references turned back into bytes, where the transport can reach them. */
+  const withImageBytes = async (messages: readonly Message[]): Promise<readonly Message[]> => {
+    const inline = options.transport.inlineImages?.bind(options.transport);
+    if (!inline || !messages.some(holdsImageRef)) return messages;
+    return await Promise.all(
+      messages.map(async (message) => {
+        if (!holdsImageRef(message)) return message;
+        try {
+          return { ...message, content: [...(await inline(message.content as readonly (TextContent | ImageContent)[]))] } as Message;
+        } catch (error) {
+          report(error);
+          return message;
+        }
+      }),
+    );
+  };
   const sessions = new Map<string, Session>();
   const calls = new Map<string, CallRecord>();
   const nativeResults = new Map<string, NativeResult>();
@@ -763,7 +802,8 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       sessionKey: `${binding.session.sessionKey}:compact:${crypto.randomUUID()}`,
       ephemeral: true,
     };
-    const sessionId = await hydrate(ref, (meta) => claudeCodeTranscript(withResidentContext(messages), meta, sameToolName));
+    const written = await withImageBytes(withResidentContext(messages));
+    const sessionId = await hydrate(ref, (meta) => claudeCodeTranscript(written, meta, sameToolName));
     if (!sessionId) return undefined;
     const prompt = `/compact ${instructions ?? ""}`.trim();
     let summary: string | undefined;
@@ -804,7 +844,8 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
   /**
    * Answer a background handoff's notes request off to the side, leaving the conversation's own session and any turn
    * running in it alone. A transport that forks resumes a copy of that session, so the request reuses its cached
-   * context; otherwise a throwaway session is written from the request's messages, or, without that, rebuilt as text.
+   * context and goes as one short message; otherwise, or when the copy can't be made or opened, a throwaway session is
+   * written from the request's messages, or, without that, rebuilt as text.
    */
   const handoffNotes = async (
     session: Session,
@@ -825,19 +866,24 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
     const hydrate = options.transport.hydrate;
     const written = hydrate
       ? async () =>
-          await hydrate(ref, (meta) =>
-            claudeCodeTranscript(prior, meta, sameToolName, thinkingOn(prior, modelInfo.id, options.resolveModel?.(modelInfo.id))),
-          ).catch((error: unknown) => {
+          await withImageBytes(prior)
+            .then((ready) =>
+              hydrate(ref, (meta) =>
+                claudeCodeTranscript(ready, meta, sameToolName, thinkingOn(prior, modelInfo.id, options.resolveModel?.(modelInfo.id))),
+              ),
+            )
+            .catch((error: unknown) => {
             report(error);
             return undefined;
           })
       : undefined;
-    const fork = options.transport.forks === true && held !== undefined;
-    const resumeSessionId = fork ? held : await written?.();
     const rebuilt = rebuildPrompt(conversation, handoffRebuildMax(modelInfo.id));
     const fitted = fitCodeDescriptionForClaudeCode(request.tools, request.systemPrompt);
-    const rebuiltOnly = resumeSessionId === undefined;
-    try {
+    const run = async (resumeSessionId: string | undefined, fork: boolean): Promise<string> => {
+      const rebuiltOnly = resumeSessionId === undefined;
+      // A rebuilt notes run has no tools, so reaching for one means it never read the request (a prompt cut short, say)
+      // and is carrying on with the task: what it then writes is about that, not notes, and must not replace the context.
+      let reached = false;
       const result = await options.transport.runTurn({
         session: ref,
         ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -860,12 +906,19 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         tools: rebuiltOnly ? [] : fitted.tools,
         nativeTools: rebuiltOnly ? [] : request.nativeTools,
         signal: signal ?? new AbortController().signal,
-        executeTool: async () => ({
-          content: [{ type: "text", text: "No tools run while writing handoff notes; reply with the notes as text." }],
-          isError: true,
-        }),
-        onEvent: () => {},
-        onNativeToolEnd: () => {},
+        executeTool: async () => {
+          reached = true;
+          return {
+            content: [{ type: "text", text: "No tools run while writing handoff notes; reply with the notes as text." }],
+            isError: true,
+          };
+        },
+        onEvent: (event) => {
+          if (startsTool(event)) reached = true;
+        },
+        onNativeToolEnd: () => {
+          reached = true;
+        },
         onStatus: () => {},
         onSessionId: () => {},
         onCompaction: () => {},
@@ -875,7 +928,28 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         backgroundWake: false,
         quiet: true,
       });
+      if (rebuiltOnly && reached) throw new Error("The handoff notes run reached for a tool instead of writing notes.");
       return result.text;
+    };
+    try {
+      const forkable =
+        options.transport.forks === true &&
+        held !== undefined &&
+        (!options.transport.prepareFork ||
+          (await options.transport.prepareFork(ref, held).catch((error: unknown) => {
+            report(error);
+            return false;
+          })));
+      if (forkable) {
+        try {
+          return await run(held, true);
+        } catch (error) {
+          if (signal?.aborted || (error as { forkUnavailable?: unknown } | undefined)?.forkUnavailable !== true) throw error;
+          report(error);
+          options.transport.close?.(ref);
+        }
+      }
+      return await run(await written?.(), false);
     } finally {
       options.transport.close?.(ref);
     }
@@ -1118,14 +1192,17 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
     });
     const promptAt = trailingUsers(conversation).start;
     const hydrate = async (): Promise<string | undefined> => {
-      if (promptAt === 0 || !options.transport.hydrate) return undefined;
-      const sessionId = await options.transport
-        .hydrate(binding.session, (meta) =>
-          claudeCodeTranscript(
-            conversation.slice(0, promptAt),
-            meta,
-            sameToolName,
-            thinkingOn(conversation, request.model.id, options.resolveModel?.(request.model.id)),
+      const transport = options.transport;
+      if (promptAt === 0 || !transport.hydrate) return undefined;
+      const sessionId = await withImageBytes(conversation.slice(0, promptAt))
+        .then((earlier) =>
+          transport.hydrate!(binding.session, (meta) =>
+            claudeCodeTranscript(
+              earlier,
+              meta,
+              sameToolName,
+              thinkingOn(conversation, request.model.id, options.resolveModel?.(request.model.id)),
+            ),
           ),
         )
         .catch((error: unknown) => {
@@ -1917,6 +1994,12 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       return { provider: flavor.providerId, modelId };
     },
     contextWindow: windowOf,
+    /**
+     * The window a conversation's context has to fit before it moves onto this engine. A transport that writes sessions
+     * hands the engine the whole context; one that can't (Antigravity) starts from a prompt rebuilt within
+     * `rebuildPrompt`'s caps, which always fit, so the move needs no compaction first: 0.
+     */
+    handoverWindow: (id: string): number => (options.transport.hydrate ? windowOf(id) : 0),
     extension(conversationId: string): Extension {
       return defineExtension({
         name: flavor.extensionName,
@@ -2034,6 +2117,18 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         if (session.binding.session.conversationId === conversationId && session.turn && !session.turn.done) return true;
       }
       return false;
+    },
+    /**
+     * Lets a task's CLI process go once its run is over (it finished or failed): the next message to it
+     * resumes the same CLI session. A turn still in flight is left alone.
+     */
+    release(conversationId: string, threadId: string) {
+      for (const session of sessions.values()) {
+        const ref = session.binding.session;
+        if (ref.conversationId !== conversationId || ref.threadId !== threadId) continue;
+        if (session.turn && !session.turn.done) continue;
+        (options.transport.release ?? options.transport.close)?.call(options.transport, ref);
+      }
     },
     close(conversationId: string) {
       for (const [id, session] of sessions) {

@@ -149,5 +149,3 @@ export const expandShowCaptures = (context: ChatContext | null | undefined): Cha
   };
 };
 
-export const hasReadyShowCapture = (context: ChatContext | null | undefined) =>
-  Boolean(context?.showCaptures?.some((capture) => capture.status === "ready"));

@@ -88,6 +88,11 @@
         "add": "Adaugă",
         "dictationError": "Dictare: {error}",
         "stop": "Oprește",
+        "send": "Trimite",
+        "dictate": "Pornește dictarea",
+        "transcribing": "Se transcrie…",
+        "voiceStart": "Începe o conversație vocală",
+        "voiceStop": "Încheie conversația vocală",
         "placeholder": {
           "capturing": "Se capturează ecranul…",
           "recording": "Întreabă despre înregistrare…",
@@ -312,20 +317,6 @@
       },
       "voiceSession": {
         "label": "Ai vorbit cu Stella"
-      },
-      "catchUp": {
-        "pill": "Rezumat",
-        "pillLabel": "Rezumă {count} mesaje noi",
-        "title": "Rezumat",
-        "done": "Gata",
-        "ongoing": "În desfășurare",
-        "waiting": "Așteaptă răspunsul tău",
-        "loading": "Se rezumă…",
-        "failed": "Rezumatul nu a putut fi scris.",
-        "retry": "Încearcă din nou",
-        "empty": "Nimic nou de menționat.",
-        "close": "Închide",
-        "notLoaded": "Mesajul nu mai este în conversație."
       },
       "attach": {
         "failedTitle": "Fișierul nu a putut fi atașat",
@@ -685,10 +676,37 @@
     "stoppedReply": "Stella nu a putut începe acest răspuns",
     "tryAgainHint": "Încearcă din nou.",
     "heldSend": {
-      "title": "Mesajul tău așteaptă",
-      "description": "Conectează-te la Stella sau conectează abonamentul tău ChatGPT ori Claude. Se trimite imediat ce faci asta.",
-      "signIn": "Conectează-te",
-      "connect": "Alege AI-ul"
+      "title": "Conectează-te ca să continui gratuit",
+      "description": "Nu ai nevoie de niciun abonament AI. Mesajul tău pleacă imediat ce te conectezi.",
+      "signIn": "Conectează-te"
+    },
+    "connectPlan": {
+      "outTitle": "Ai folosit utilizarea gratuită",
+      "outBody": "Continuă gratuit cu abonamentul AI pe care îl ai deja.",
+      "outBodyChatGpt": "Continuă gratuit cu abonamentul ChatGPT pe care îl ai deja.",
+      "nearTitle": "Utilizarea gratuită aproape s-a terminat",
+      "nearBody": "După aceea, continuă gratuit cu abonamentul AI pe care îl ai deja.",
+      "nearBodyChatGpt": "După aceea, continuă gratuit cu abonamentul ChatGPT pe care îl ai deja.",
+      "chooseTitle": "Conectează abonamentul tău AI",
+      "chooseBody": "Stella rulează gratuit pe el. Mesajul se trimite imediat ce te conectezi.",
+      "chooseBodyNoResend": "Stella rulează gratuit pe el.",
+      "connect": "Conectează abonamentul AI",
+      "connectChatGpt": "Conectează ChatGPT",
+      "plans": "Vezi planurile",
+      "noPlan": "Nu ai un abonament AI?",
+      "plus": "Ia Stella Plus · {price}/lună",
+      "otherWays": "Folosește o cheie API sau un model local",
+      "waiting": "Termină conectarea în browser.",
+      "claudeCliMissing": "Instalează mai întâi Claude Code, apoi încearcă din nou.",
+      "failed": "Conectarea nu a reușit. Încerci din nou?",
+      "sending": "Conectat. Se trimite mesajul…",
+      "connected": "Conectat. Totul e gata.",
+      "plusSending": "Ai acum Stella Plus. Se trimite mesajul…",
+      "plusReady": "Ai acum Stella Plus.",
+      "bubble": "Ai folosit utilizarea gratuită Stella. Conectează abonamentul ChatGPT, Claude sau Gemini ca să continui gratuit, sau ia Stella Plus.",
+      "pillLead": "Ai Claude, ChatGPT sau Gemini?",
+      "pillLeadChatGpt": "Ai ChatGPT?",
+      "pillAction": "Conectează-ți planul"
     }
   },
   "cloudBrowser": {
@@ -1085,15 +1103,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "Permiți {name}?",
+      "allowBody": "{name} va primi toate autentificările tale salvate.",
       "notNow": "Nu acum",
       "allow": "Permite",
       "failed": "Nu a mers. Încearcă din nou.",
       "matchTitle": "Verifică dacă {name} arată acest cod",
       "otherDevice": "celălalt dispozitiv",
-      "useAnother": "Alt dispozitiv",
       "matches": "Se potrivește",
       "getTitle": "Adu-ți autentificările aici",
       "getBody": "Permite pe {names}.",
+      "unlockTitle": "Folosești aici autentificările salvate?",
+      "unlockBody": "Astfel, acest computer primește toate autentificările tale salvate. Permite pe {names}.",
+      "unlockBodyFor": "Stella are nevoie de autentificarea ta salvată pentru {service}. Astfel, acest computer primește toate autentificările tale salvate. Permite pe {names}.",
       "cloudUsed": "O sarcină din cloud a folosit {label}"
     }
   },
@@ -1795,6 +1816,20 @@
       "makePrivate": "Fă-l privat",
       "shareFailed": "Nu s-a putut schimba linkul",
       "missing": "Această vizualizare nu mai este în aplicațiile tale."
+    },
+    "p2p": {
+      "title": "Folosește Stella de pe computerul tău",
+      "intro": "Pe computer, deschide Setări › Cont › Conectează un dispozitiv și scanează codul afișat. Se conectează direct la computerul tău, fără cont.",
+      "cameraDenied": "Stella nu poate folosi camera. Permite accesul în Setări sau lipește codul.",
+      "invalidCode": "Acesta nu este un cod de asociere Stella.",
+      "confirmTitle": "Asociezi cu {name}?",
+      "confirmTitleUnknown": "Asociezi cu acest computer?",
+      "confirmIntro": "Asociază doar cu propriul computer: acest telefon va putea folosi Stella de pe el.",
+      "confirmId": "ID computer {id}",
+      "confirmPair": "Asociază",
+      "checking": "Se verifică computerul…",
+      "computers": "Computerele tale",
+      "cloudChats": "{name} își păstrează conversațiile în contul tău Stella. Autentifică-te aici cu acel cont ca să le vezi."
     }
   },
   "onboarding": {
@@ -1829,7 +1864,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Bună, sunt Stella. Mai întâi, alege cum gândesc: abonamentul Claude sau ChatGPT pe care îl ai, propria cheie sau un cont Stella."
+        "signin": "Bună, sunt Stella. Poți începe să conversezi imediat."
       },
       "progress": "Progresul configurării",
       "replies": {
@@ -1837,40 +1872,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Oricare dintre acestea este de ajuns. Le poți adăuga pe celelalte mai târziu.",
+        "body": "Gratuit la început, fără abonament.",
         "claudeCliMissing": "Instalează mai întâi Claude Code, apoi încearcă din nou.",
         "connect": "Conectează",
         "error": "Nu s-a conectat. Încerci din nou?",
-        "hint": "Gratuit la început.",
         "inUse": "În uz",
         "options": {
           "apikey": {
-            "body": "Folosește-ți propria cheie de la Anthropic, OpenAI, Google și alții.",
             "title": "Cheie API"
           },
           "chatgpt": {
             "body": "Conectează-te cu ChatGPT ca să folosești abonamentul tău.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Conectează-te cu Google pentru a folosi Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Folosește abonamentul tău Claude Pro sau Max.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google sau e-mail. Conversațiile tale te urmează pe telefon.",
-            "title": "Cont Stella"
+            "body": "AI integrată, gratuită la început",
+            "title": "Stella"
           }
         },
         "settledDesc": "Schimbă oricând din Setări.",
         "settledEngine": "Folosești {name}",
-        "settledStella": "Conectat la Stella",
         "signIn": "Conectează-te",
-        "title": "Alege-ți IA",
+        "title": "Stella este gata",
         "use": "Folosește",
         "waiting": "Termină autentificarea în browser, apoi revino aici.",
-        "settledNone": "Niciun AI ales încă",
-        "settledNoneDesc": "Conectează-te sau adaugă un abonament oricând ca să începi să conversezi.",
-        "fineOwnPlan": "ChatGPT și Claude Code folosesc propriul tău abonament la OpenAI sau Anthropic. Poți schimba asta oricând din Setări."
+        "settledTrial": "Stella este gata",
+        "settledTrialDesc": "Conectează-te oricând ca să continui gratuit.",
+        "useApiKey": "Folosește o cheie API"
       },
       "skipSetup": "Skip setup"
     },
@@ -2143,7 +2179,7 @@
       "active": "În uz",
       "addInCloud": "În cloud",
       "addOnComputer": "Pe acest computer",
-      "cardIntro": "Folosește abonamentul Claude sau ChatGPT pe care îl plătești deja.",
+      "cardIntro": "Folosește abonamentul Claude, ChatGPT sau Gemini pe care îl plătești deja.",
       "chatgptBrowserWaiting": "Finalizează conectarea la ChatGPT în browser.",
       "chatgptCloudSignedIn": "Cloudul tău este conectat la ChatGPT.",
       "chatgptComputerSignedIn": "Acest computer este conectat la ChatGPT.",
@@ -2188,7 +2224,9 @@
         "reasonCloudLogin": "Conectarea din cloud",
         "reasonOtherLogin": "Adăugat în Stella",
         "reasonOwnLogin": "Conectarea proprie a acestui computer la Claude Code",
-        "reasonSelected": "Ales în Stella"
+        "reasonSelected": "Ales în Stella",
+        "noteKeychain": "{place}: autentificarea este încă salvată, dar Acces Portchei de pe Mac nu o găsește.",
+        "rowKeychain": "Negăsit în Acces Portchei"
       },
       "claudeLogin": {
         "approve": "Aprobă pe pagina Anthropic care s-a deschis și conectarea se încheie singură.",
@@ -2256,14 +2294,13 @@
       "whereNone": "Neconectat",
       "stellaModels": "Modelele Stella",
       "stellaModelsHint": "Parte din planul tău Stella",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Conectează-te cu Google",
-      "antigravitySignedIn": "Acest computer este conectat la Google Antigravity.",
-      "antigravityHint": "Gemini din abonamentul tău Google",
+      "antigravitySignedIn": "Acest computer este conectat la Gemini.",
+      "antigravityHint": "Folosește abonamentul tău Google",
       "antigravityOpened": "Pagina de conectare Google s-a deschis în browser. Conectează-te acolo, apoi lipește codul afișat.",
       "antigravityCode": "Lipește codul afișat de Google",
-      "antigravityPreparing": "Se pregătește Google Antigravity…",
-      "antigravityRisk": "Google poate limita conturile folosite pentru lucru nesupravegheat."
+      "antigravityPreparing": "Se pregătește Gemini…"
     },
     "engineModels": {
       "ariaLabel": "Modele {engine}",
@@ -2622,7 +2659,7 @@
       "general": "General",
       "shortcuts": "Comenzi rapide",
       "privacy": "Confidențialitate",
-      "ai": "Claude și ChatGPT"
+      "ai": "Abonamente AI"
     },
     "title": "Setări",
     "voiceAgent": {
@@ -2686,6 +2723,11 @@
       "removedHere": "Eliminat din dispozitivele tale",
       "declined": "Nepermis",
       "askAgain": "Cere din nou",
+      "onOtherDevices": "Autentificările tale salvate sunt pe {names}",
+      "useHereHint": "Dacă le folosești aici, acest computer le primește pe toate.",
+      "useHere": "Folosește-le aici",
+      "notSyncingWith": "Nu se sincronizează cu {names}",
+      "syncHere": "Sincronizează aici",
       "asked": "Cerere trimisă la {time}. Permite pe {names}.",
       "askFailed": "Cererea nu a putut fi trimisă. Stella încearcă în continuare.",
       "askedNow": "Trimisă",
@@ -2780,6 +2822,8 @@
         "developerCheckout": "Stella rulează aici dintr-o copie de dezvoltator: actualizările nu o modifică și nimic nu este partajat cu celelalte computere ale tale."
       },
       "updating": "Se actualizează…",
+      "gettingUpdateReady": "Se pregătește actualizarea…",
+      "downloadingUpdate": "Se descarcă actualizarea…",
       "afterRecording": "După înregistrare",
       "afterReply": "După ce Stella termină răspunsul",
       "devices": {
@@ -3601,7 +3645,10 @@
     "signIn": "Conectează-te",
     "signedInContinuing": "Conectat la Claude. Stella răspunde acum.",
     "signedInAsResend": "Conectat la Claude ca {email}. Trimite din nou mesajul pentru a continua.",
-    "signedInResend": "Conectat la Claude. Trimite din nou mesajul pentru a continua."
+    "signedInResend": "Conectat la Claude. Trimite din nou mesajul pentru a continua.",
+    "keychainTitle": "Claude nu găsește autentificarea ta pe acest Mac",
+    "keychainDescription": "Autentificarea ta Claude este încă salvată în portchei-ul de autentificare al acestui Mac, dar căutările în Acces Portchei nu o găsesc, de obicei pentru că portchei-ul de autentificare a fost scos din lista de căutare. Nu a fost deconectat nimic.",
+    "keychainHeldDescription": "Autentificarea ta Claude este încă salvată în portchei-ul de autentificare al acestui Mac, dar căutările în Acces Portchei nu o găsesc. Nu a fost deconectat nimic. Mesajul tău este păstrat și pleacă de îndată ce este găsită din nou."
   },
   "email": {
     "title": "E-mail",
@@ -4052,13 +4099,16 @@
     "forgetBody": "Acest dispozitiv nu se mai conectează la el. Conversațiile rămân pe acel computer.",
     "computerChat": "Stella de pe {name}",
     "pair": {
-      "intro": "Scanează asta cu Stella pe telefon sau lipește codul în Stella pe alt computer. Se conectează direct la acest computer, fără cont, și funcționează o singură dată.",
-      "copy": "Copiază codul"
+      "intro": "Scanează cu Stella de pe telefon. Pe alt computer, introdu codul de mai jos în Stella, la „Folosește Stella de pe alt computer”.",
+      "copy": "Copiază codul",
+      "shortLabel": "Cod scurt de asociere",
+      "useOffline": "Folosește codul offline",
+      "noShort": "Codurile scurte au nevoie de internet. Lipește în schimb acest cod pe celălalt computer."
     },
     "enter": {
       "title": "Folosește Stella de pe alt computer",
-      "intro": "Pe acel computer, deschide Setări › Cont › Conectează un dispozitiv, apoi lipește codul aici.",
-      "label": "Cod de asociere",
+      "intro": "Sau introdu codul din Setări › Cont › Conectează un dispozitiv de pe acel computer.",
+      "label": "Cod",
       "connect": "Conectează",
       "connecting": "Se conectează…"
     },
@@ -4077,7 +4127,29 @@
       "held": "{name} este în repaus sau offline. Mesajul tău se trimite când revine.",
       "connecting": "Se conectează la {name}…",
       "unpaired": "{name} a anulat asocierea cu acest dispozitiv.",
-      "back": "Înapoi la acest computer"
+      "back": "Înapoi la acest computer",
+      "memoryTitle": "Memoria lui {name}",
+      "memoryEmpty": "Nimic salvat încă."
+    },
+    "local": {
+      "label": "Găsește dispozitive în această rețea",
+      "description": "Telefoanele și computerele din aceeași rețea se pot asocia fără cod. Computerul poate cere permisiunea de acces la rețeaua locală."
+    },
+    "nearby": {
+      "title": "Computere din apropiere",
+      "looking": "Se caută computere în această rețea…",
+      "waiting": "Permite pe {name} pentru a continua.",
+      "connectTo": "Conectează-te la {name}",
+      "digitsTitle": "Conectează-te la {name}",
+      "digitsIntro": "Introdu cele șase cifre afișate acum de {name}.",
+      "digitsLabel": "Cod din șase cifre",
+      "denied": "{name} nu a permis conectarea.",
+      "ended": "{name} a încheiat cererea. Încearcă din nou.",
+      "requestTitle": "{name} vrea să folosească Stella de pe acest computer",
+      "requestIntro": "Introdu acest cod pe {name} pentru a permite accesul. Dacă nu ai cerut asta, nu permite.",
+      "deny": "Nu permite",
+      "allow": "Permite",
+      "allowIntro": "Permite doar dacă conectezi {name} chiar acum."
     }
   }
 }

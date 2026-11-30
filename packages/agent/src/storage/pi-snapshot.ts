@@ -9,7 +9,6 @@ import { copyFile, rename, rm, stat } from "node:fs/promises";
  */
 
 export const PI_SNAPSHOT_SUFFIX = ".pi-1.1.0";
-const UPGRADED_SUFFIX = ".pi-upgraded";
 const PRE_UPGRADE_SCHEMA = 1;
 
 const exists = async (path: string): Promise<boolean> =>
@@ -55,41 +54,3 @@ export async function snapshotBeforePiUpgrade(path: string): Promise<"taken" | "
   return "taken";
 }
 
-type Counters = { nextId: bigint; nextSeq: number };
-
-const countersOf = (database: Database): Counters => {
-  const row = database
-    .query<{ next_id: string; next_seq: number }, []>("SELECT next_id, next_seq FROM durable_metadata WHERE singleton = 1")
-    .get();
-  if (!row) throw new Error("pi's SQLite metadata is missing");
-  return { nextId: BigInt(row.next_id), nextSeq: Number(row.next_seq) };
-};
-
-export async function restorePiSnapshot(path: string): Promise<"restored" | "none"> {
-  const snapshot = `${path}${PI_SNAPSHOT_SUFFIX}`;
-  if (!(await exists(snapshot)) || !(await exists(path))) return "none";
-  const upgraded = new Database(path, { readwrite: true, create: false });
-  let reached: Counters;
-  try {
-    upgraded.run("PRAGMA wal_checkpoint(TRUNCATE)");
-    reached = countersOf(upgraded);
-  } finally {
-    upgraded.close();
-  }
-  const aside = `${path}${UPGRADED_SUFFIX}`;
-  for (const suffix of ["", "-wal", "-shm"]) {
-    if (await exists(`${path}${suffix}`)) await rename(`${path}${suffix}`, `${aside}${suffix}`);
-  }
-  if (await exists(`${snapshot}-wal`)) await cloneFile(`${snapshot}-wal`, `${path}-wal`);
-  await cloneFile(snapshot, path);
-  const restored = new Database(path, { readwrite: true, create: false });
-  try {
-    const kept = countersOf(restored);
-    const nextId = kept.nextId > reached.nextId ? kept.nextId : reached.nextId;
-    const nextSeq = Math.max(kept.nextSeq, reached.nextSeq);
-    restored.run("UPDATE durable_metadata SET next_id = ?, next_seq = ? WHERE singleton = 1", [String(nextId), nextSeq]);
-  } finally {
-    restored.close();
-  }
-  return "restored";
-}

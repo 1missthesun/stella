@@ -2,19 +2,28 @@
 // kit, so views look like the rest of Stella and follow its theme. Handlers in the tree are ids;
 // every event goes back to the view's program through `dispatch`. The same file renders on the
 // web through the DOM host.
-import { createContext, memo, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from "react";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
-import { VIEW_CENTRE_PROP, centreViewContent } from "@stella/views/layout";
+import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/layout";
+import { viewHrefUrl } from "@stella/views/links";
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Select, Switch, Tabs, TextField, type IconData } from "../kit";
 import { font, fontSize, hex, look, mix, radius as radii, useTokens, type Tokens } from "../theme";
 import type { Cursor } from "../rune";
-import { ViewCanvas } from "./ViewCanvas";
-import { ViewChart } from "./ViewChart";
+import { ViewCanvas, type SubscribeCanvas } from "./ViewCanvas";
+import { ViewChart, ViewSparkline } from "./ViewChart";
+import { ViewDatePicker } from "./ViewDatePicker";
+import { ViewMap } from "./ViewMap";
 import { ViewTable } from "./ViewTable";
+import { PreviewProblem } from "../shell/display/preview-states";
+import { reportRendererError } from "@/platform/diagnostics/report-error";
+import { driveImagePath } from "@stella/views/picked-files";
+import { viewDriveUrls as driveUrls } from "./view-drive";
 
 type Dispatch = (handler: number, value?: unknown) => void;
-type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean };
+type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean; subscribeCanvas?: SubscribeCanvas };
 const RenderCtx = createContext<Ctx>({ dispatch: () => {}, scope: "view" });
+/** Whether this surface is the one that moves the view's List windows (view-front.ts); its own context, so a change re-renders only Lists. */
+const ListFront = createContext(true);
 /** True for the direct children of a Row: there a field, slider or bar with no width shares the row instead of filling it. */
 const InRow = createContext(false);
 const fillMain = (width: unknown, inRow: boolean) => {
@@ -27,7 +36,11 @@ const fillMain = (width: unknown, inRow: boolean) => {
 
 export type Paint = (value: unknown) => string | undefined;
 
+const paintCache = new WeakMap<Tokens, Paint>();
+
 export function paintFor(t: Tokens): Paint {
+  const cached = paintCache.get(t);
+  if (cached) return cached;
   const c = t.c;
   const named: Record<string, string> = {
     text: c.foreground,
@@ -41,7 +54,7 @@ export function paintFor(t: Tokens): Paint {
     border: c.border,
     background: c.background,
   };
-  return (value) => {
+  const fn: Paint = (value) => {
     if (typeof value !== "string" || !value) return undefined;
     const token = named[value];
     if (token) return token;
@@ -51,6 +64,8 @@ export function paintFor(t: Tokens): Paint {
       return value;
     }
   };
+  paintCache.set(t, fn);
+  return fn;
 }
 
 const RADIUS: Record<string, number> = { sm: radii.sm, md: radii.md, lg: radii.lg, xl: radii.xl, full: radii.full };
@@ -67,7 +82,8 @@ function boxProps(p: Record<string, unknown>, t: Tokens, paint: Paint): Record<s
   else if (typeof p.align === "string") out.align = p.align;
   if (typeof p.justify === "string") out.justify = p.justify;
   if (p.wrap) out.wrap = true;
-  if (typeof p.grow === "number") out.grow = p.grow;
+  const grow = viewGrow(p.grow);
+  if (grow !== undefined) out.grow = grow;
   if (p.shrink === 0 || p.shrink === false) out.shrink = false;
   for (const [from, to] of [["width", "w"], ["height", "h"], ["minWidth", "minW"], ["maxWidth", "maxW"], ["minHeight", "minH"], ["maxHeight", "maxH"]] as const) {
     const v = size(p[from]);
@@ -126,7 +142,7 @@ function textRuns(children: ViewChild[] | undefined, paint: Paint, inherited: Om
     if (p.italic) run.i = true;
     if (p.strike) run.st = true;
     if (typeof p.size === "number") run.s = p.size;
-    if (typeof p.href === "string") {
+    if (typeof p.href === "string" && viewHrefUrl(p.href)) {
       run.href = p.href;
       run.u = run.c ?? paint("accent");
       run.c = run.c ?? paint("accent");
@@ -152,7 +168,7 @@ function ViewText({ node, paint, t }: { node: ViewNode; paint: Paint; t: Tokens 
     ...(typeof p.align === "string" ? { textAlign: p.align } : {}),
     ...(typeof p.lines === "number" ? { maxLines: p.lines, truncate: true } : {}),
     ...(p.selectable ? { selectable: true } : {}),
-    ...(typeof p.grow === "number" ? { grow: p.grow } : {}),
+    ...(viewGrow(p.grow) !== undefined ? { grow: viewGrow(p.grow) } : {}),
     ...(size(p.width) !== undefined ? { w: size(p.width) } : {}),
     ...(size(p.maxWidth) !== undefined ? { maxW: size(p.maxWidth) } : {}),
     ...(p.hidden ? { hidden: true } : {}),
@@ -165,14 +181,16 @@ function ViewText({ node, paint, t }: { node: ViewNode; paint: Paint; t: Tokens 
   return <text {...style}>{(node.c ?? []).join("")}</text>;
 }
 
-/** A link in a view: the engine opens it where there is one; a page alone (a shared view) opens web, mail and phone links. */
+/** A web link in a view: the engine opens it where there is one, a page alone (a shared view) in a new tab. */
 function openViewLink(href: string): void {
+  const url = viewHrefUrl(href);
+  if (!url) return;
   const engine = (globalThis as { stella?: { engine?: { shell: { openExternal(u: string): Promise<void> } } } }).stella?.engine;
   if (engine) {
-    void engine.shell.openExternal(href);
+    void engine.shell.openExternal(url.toString());
     return;
   }
-  if (/^(https?:|mailto:|tel:)/iu.test(href)) window.open(href, "_blank", "noopener,noreferrer");
+  window.open(url.toString(), "_blank", "noopener,noreferrer");
 }
 
 // ------------------------------------------------------------------ icons
@@ -240,10 +258,6 @@ export function iconNamed(name: unknown): IconData | null {
 const optionList = (options: unknown): { value: string; label: string }[] =>
   Array.isArray(options) ? options.map((o) => (typeof o === "string" ? { value: o, label: o } : { value: String((o as { value: unknown }).value), label: String((o as { label?: unknown }).label ?? (o as { value: unknown }).value) })) : [];
 
-function slot(value: unknown): ViewChild[] | null {
-  return value && typeof value === "object" && Array.isArray((value as { $slot?: unknown }).$slot) ? ((value as { $slot: ViewChild[] }).$slot) : null;
-}
-
 function Children({ nodes, path }: { nodes: ViewChild[] | undefined; path: string }) {
   if (!nodes || nodes.length === 0) return null;
   return (
@@ -257,8 +271,8 @@ function Children({ nodes, path }: { nodes: ViewChild[] | undefined; path: strin
 
 export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: ViewChild; path: string }) {
   const t = useTokens();
-  const paint = useMemo(() => paintFor(t), [t]);
-  const { dispatch, scope } = useContext(RenderCtx);
+  const paint = paintFor(t);
+  const { dispatch, scope, subscribeCanvas } = useContext(RenderCtx);
   if (typeof node === "string") {
     return <text {...TEXT_VARIANTS.body} color={t.c.foreground}>{node}</text>;
   }
@@ -365,7 +379,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
       const change = fire("onChange");
       const submit = fire("onSubmit");
       return (
-        <col {...(p.grow ? boxProps({ width: p.width, grow: p.grow }, t, paint) : fillMain(p.width, inRow))}>
+        <col {...(viewGrow(p.grow) ? boxProps({ width: p.width, grow: p.grow }, t, paint) : fillMain(p.width, inRow))}>
           <TextField id={id} value={String(p.value ?? "")} {...(typeof p.placeholder === "string" ? { placeholder: p.placeholder } : {})} {...(typeof p.label === "string" ? { label: p.label } : {})} {...(typeof p.error === "string" ? { error: p.error } : {})} multiline={Boolean(p.multiline)} secure={Boolean(p.secure)} disabled={Boolean(p.disabled)} autoFocus={Boolean(p.autoFocus)} onValueChange={(v) => change?.(v)} onSubmit={(v) => submit?.(v)} />
         </col>
       );
@@ -410,16 +424,40 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
       return <ViewList id={id} node={node} path={path} t={t} />;
     case "Chart":
       return <ViewChart p={p} paint={paint} />;
+    case "Sparkline":
+      return <ViewSparkline p={p} paint={paint} />;
+    case "Map":
+      return <ViewMap id={id} p={p} paint={paint} fire={fire} />;
+    case "DatePicker":
+      return <ViewDatePicker id={id} p={p} onChange={fire("onChange")} fill={fillMain(p.width, inRow)} />;
     case "Canvas":
-      return <ViewCanvas p={p} paint={paint} onPointer={fire("onPointer")} />;
+      return <ViewCanvas p={p} paint={paint} onPointer={fire("onPointer")} subscribeCanvas={subscribeCanvas} />;
     default:
       return kids;
   }
 });
 
+/** An Image `src` the engine can load: a Drive file's signed URL once it has one ("" until then). */
+function useImageSrc(src: string): string {
+  const path = driveImagePath(src);
+  const [resolved, setResolved] = useState<{ path: string; url: string | null } | null>(() => (path ? { path, url: driveUrls.peek(path) } : null));
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    void driveUrls.resolve(path).then((url) => {
+      if (live) setResolved({ path, url });
+    });
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  if (!path) return src;
+  return resolved?.path === path ? (resolved.url ?? "") : (driveUrls.peek(path) ?? "");
+}
+
 function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: Tokens }) {
   const [open, setOpen] = useState(false);
-  const src = String(p.src ?? "");
+  const src = useImageSrc(String(p.src ?? ""));
   const r = typeof p.radius === "number" ? p.radius : typeof p.radius === "string" ? RADIUS[p.radius] : undefined;
   return (
     <>
@@ -493,7 +531,7 @@ function ViewSlider({ id, p, t, onChange }: { id: string; p: Record<string, unkn
         focusable={!disabled}
         keys={["ArrowLeft", "ArrowRight"]}
         onKey={(e: { key: string }) => onChange?.(snap(value + (e.key === "ArrowRight" ? step : -step)))}
-        onLayout={(r: { w: number }) => setWidth(r.w)}
+        onSize={(r: { w: number }) => setWidth(r.w)}
         {...(disabled
           ? { opacity: 0.5 }
           : {
@@ -580,38 +618,267 @@ function ViewDisclosure({ p, t, onToggle, children }: { p: Record<string, unknow
   );
 }
 
+/** How close the shown rows may come to a List window's edge before it moves (runtime.js LIST_MARGIN). */
+const LIST_MARGIN = 6;
+/** How long a window move may go unanswered before it is asked for again. */
+const LIST_RETRY_MS = 500;
+
 function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: string; t: Tokens }) {
+  const { dispatch } = useContext(RenderCtx);
+  const front = useContext(ListFront);
   const p = node.p ?? {};
   const rows = (Array.isArray(p.rows) ? p.rows : []) as ViewChild[][];
   const keys = (Array.isArray(p.rowKeys) ? p.rowKeys : []) as (string | number)[];
   const gap = typeof p.gap === "number" ? p.gap : 0;
-  const bounded = p.height !== undefined || typeof p.grow === "number";
-  const body = rows.map((row, i) => (
-    <col key={String(keys[i] ?? i)} id={`${id}/r${String(keys[i] ?? i)}`} w="full" pb={i < rows.length - 1 ? gap : 0}>
+  const estimate = typeof p.estimatedItemHeight === "number" ? p.estimatedItemHeight : 44;
+  const bounded = p.height !== undefined || viewGrow(p.grow) !== undefined;
+  // A windowed list (VIEW_HOST_FEATURES "listWindows") carries only the rows around what's shown,
+  // from `rowStart` on, of `count`: the rest are placeholders of the estimated height. When the rows
+  // on screen near the window's edge they go back to the program, which renders the rows around them.
+  // Every surface showing the view draws the same window, so only the surface in front asks (two at
+  // different scroll positions would move it back and forth for ever), one move at a time: the latest
+  // rows go once the window lands.
+  const visibleHandler = node.h?.onVisibleRows;
+  const start = typeof p.rowStart === "number" ? p.rowStart : 0;
+  const count = typeof p.count === "number" ? Math.max(p.count, start + rows.length) : rows.length;
+  const end = start + rows.length;
+  const windowed = visibleHandler !== undefined;
+  const shown = useRef<{ first: number; last: number } | null>(null);
+  const asked = useRef<{ at: number; first: number; last: number } | null>(null);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const placeholders = useRef<{ h: number; made: Map<number, ReactNode> }>({ h: -1, made: new Map() });
+  if (placeholders.current.h !== estimate + gap) placeholders.current = { h: estimate + gap, made: new Map() };
+  const placeholder = (i: number): ReactNode => {
+    const made = placeholders.current.made;
+    let el = made.get(i);
+    if (!el) made.set(i, (el = <box key={`~${i}`} w="full" h={estimate + gap} />));
+    return el;
+  };
+  const want = () => {
+    const seen = shown.current;
+    if (!front || !seen || visibleHandler === undefined) return;
+    const holds = seen.first >= start && seen.last < end && (start === 0 || seen.first - start >= LIST_MARGIN) && (end >= count || end - 1 - seen.last >= LIST_MARGIN);
+    if (holds) return;
+    const pending = asked.current;
+    const now = Date.now();
+    if (pending && now - pending.at < LIST_RETRY_MS) {
+      retry.current ??= setTimeout(() => {
+        retry.current = null;
+        wantRef.current();
+      }, LIST_RETRY_MS - (now - pending.at));
+      return;
+    }
+    asked.current = { at: now, first: seen.first, last: seen.last };
+    dispatch(visibleHandler, { first: seen.first, last: seen.last });
+  };
+  const wantRef = useRef(want);
+  wantRef.current = want;
+  const report = (visible: { first: number; last: number }) => {
+    shown.current = { first: visible.first, last: visible.last };
+    wantRef.current();
+  };
+  // A new window that holds the rows asked for answers the move; then (or when this surface comes
+  // to the front, or a new run starts back at the top) check it holds what's on screen now.
+  useEffect(() => {
+    const pending = asked.current;
+    if (pending && pending.first >= start && pending.last < end) asked.current = null;
+    wantRef.current();
+  }, [start, end, count]);
+  useEffect(() => {
+    asked.current = null;
+    wantRef.current();
+  }, [front]);
+  useEffect(
+    () => () => {
+      if (retry.current) clearTimeout(retry.current);
+    },
+    [],
+  );
+  // The last window that held what this surface shows. Where the current window doesn't reach
+  // (another surface in front moved it, or a move is on its way), the surface draws those rows
+  // rather than blank ones until its own come.
+  const kept = useRef<{ start: number; rows: ViewChild[][]; keys: (string | number)[]; count: number } | null>(null);
+  const seen = shown.current;
+  if (!windowed || !seen || (seen.first >= start && seen.last < end) || kept.current?.count !== count) kept.current = { start, rows, keys, count };
+  const reorder = useReorder(node, start, keys, gap, count, dispatch);
+  const row = (i: number, nodes: ViewChild[] | undefined, key: string) => (
+    <col key={`k${key}`} id={`${id}/r${key}`} w="full" pb={i < count - 1 ? gap : 0} {...(reorder ? reorder.rowProps(i, key, t) : {})}>
       {p.dividers && i > 0 ? <box h={1} w="full" fill={t.c.border} mb={gap} /> : null}
-      <Children nodes={row} path={`${path}.r${String(keys[i] ?? i)}`} />
+      <Children nodes={nodes} path={`${path}.r${key}`} />
     </col>
-  ));
-  if (!bounded) return <col w="full">{body}</col>;
+  );
+  const old = kept.current.rows === rows ? null : kept.current;
+  const live = old ? new Set(keys.map(String)) : null;
+  const outside = (i: number): ReactNode => {
+    if (old && i >= old.start && i < old.start + old.rows.length) {
+      const key = String(old.keys[i - old.start] ?? i);
+      if (!live!.has(key)) return row(i, old.rows[i - old.start], key);
+    }
+    return placeholder(i);
+  };
+  const body: ReactNode[] = [];
+  for (let i = 0; i < start; i++) body.push(outside(i));
+  for (let r = 0; r < rows.length; r++) body.push(row(start + r, rows[r], String(keys[r] ?? start + r)));
+  for (let i = end; i < count; i++) body.push(outside(i));
+  const list = (
+    <list estimate={estimate} overscan={[6, 10]} growth={false} {...(windowed ? { onVisibleRows: report } : {})}>
+      {body}
+    </list>
+  );
+  if (!bounded) return windowed ? <col w="full">{list}</col> : <col w="full">{body}</col>;
   return (
-    <col id={`${id}-scroll`} scrollY w="full" minH={0} {...(size(p.height) !== undefined ? { h: size(p.height) } : {})} {...(typeof p.grow === "number" ? { grow: p.grow } : {})}>
-      <list estimate={typeof p.estimatedItemHeight === "number" ? p.estimatedItemHeight : 44} overscan={[6, 10]} growth={false}>
-        {body}
-      </list>
+    <col id={`${id}-scroll`} scrollY w="full" minH={0} {...(size(p.height) !== undefined ? { h: size(p.height) } : {})} {...(viewGrow(p.grow) !== undefined ? { grow: viewGrow(p.grow) } : {})}>
+      {list}
     </col>
   );
 }
 
-export function slotNodes(value: unknown): ViewChild[] | null {
-  return slot(value);
+/** A press that moves less than this before the row lifts is left to what's under it. */
+const REORDER_SLOP = 5;
+/** How long a dropped row waits for the view's new order before it slides back. */
+const REORDER_WAIT_MS = 1200;
+
+type ReorderDrag = { key: string; from: number; dy: number; to: number; lifted: boolean };
+type ReorderSettle = { from: number; to: number; key: string; order: string; at: number };
+
+/**
+ * `List onReorder`: a row pressed and dragged lifts and follows the pointer (a `y` offset, no
+ * layout), the rows it passes slide out of its way on a spring, and on drop it springs into its
+ * slot and `onReorder(from, to)` goes to the view. The offsets stay until the view's new order
+ * arrives, and go in the same frame as it (with no spring), so nothing jumps.
+ */
+function useReorder(node: ViewNode, start: number, keys: (string | number)[], gap: number, count: number, dispatch: Dispatch) {
+  const handler = node.h?.onReorder;
+  const heights = useRef(new Map<string, number>());
+  const [drag, setDragState] = useState<ReorderDrag | null>(null);
+  const dragRef = useRef<ReorderDrag | null>(null);
+  const setDrag = (next: ReorderDrag | null) => {
+    dragRef.current = next;
+    setDragState(next);
+  };
+  const [settle, setSettle] = useState<ReorderSettle | null>(null);
+  const order = keys.join("\u0000");
+  const settled = settle !== null && settle.order !== order;
+  useEffect(() => {
+    if (!settle) return;
+    if (settled) {
+      setSettle(null);
+      return;
+    }
+    const timer = setTimeout(() => setSettle(null), REORDER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [settle, settled]);
+  if (handler === undefined) return null;
+  const keyAt = (i: number) => String(keys[i - start] ?? i);
+  const heightAt = (i: number) => (heights.current.get(keyAt(i)) ?? 44) + (i < count - 1 ? gap : 0);
+  const targetFor = (from: number, dy: number) => {
+    let to = from;
+    if (dy > 0) {
+      let passed = 0;
+      for (let i = from + 1; i < start + keys.length; i++) {
+        const h = heightAt(i);
+        if (dy < passed + h / 2) break;
+        passed += h;
+        to = i;
+      }
+    } else if (dy < 0) {
+      let passed = 0;
+      for (let i = from - 1; i >= start; i--) {
+        const h = heightAt(i);
+        if (-dy < passed + h / 2) break;
+        passed += h;
+        to = i;
+      }
+    }
+    return to;
+  };
+  // Where each row is drawn, from the drag in flight or the drop waiting for its new order.
+  const live = drag?.lifted ? { from: drag.from, to: drag.to, key: drag.key } : settle && !settled ? settle : null;
+  const lift = live ? heightAt(live.from) : 0;
+  const slotOffset = (from: number, to: number) => {
+    let y = 0;
+    if (to > from) for (let i = from + 1; i <= to; i++) y += heightAt(i);
+    else for (let i = to; i < from; i++) y -= heightAt(i);
+    return y;
+  };
+  const rowProps = (i: number, key: string, t: Tokens): Record<string, unknown> => {
+    const out: Record<string, unknown> = {
+      cursor: drag?.lifted ? "grabbing" : "grab",
+      onSize: (r: { h: number }) => {
+        heights.current.set(key, r.h - (i < count - 1 ? gap : 0));
+      },
+      onDrag: (d: { phase: string; dy: number }) => {
+        if (d.phase === "start") {
+          setDrag({ key, from: i, dy: 0, to: i, lifted: false });
+          return;
+        }
+        const cur = dragRef.current;
+        if (!cur || cur.key !== key) return;
+        if (d.phase === "move") {
+          if (!cur.lifted && Math.abs(d.dy) < REORDER_SLOP) return;
+          setDrag({ ...cur, lifted: true, dy: d.dy, to: targetFor(cur.from, d.dy) });
+          return;
+        }
+        setDrag(null);
+        if (!cur.lifted) return;
+        const to = targetFor(cur.from, d.dy);
+        if (to === cur.from) return;
+        setSettle({ from: cur.from, to, key, order, at: Date.now() });
+        dispatch(handler, { from: cur.from, to });
+      },
+    };
+    if (settled) return Object.assign(out, { y: 0 });
+    if (!live) return out;
+    if (key === live.key) {
+      // The lifted row: on the pointer while dragging, then into its slot.
+      const y = drag?.lifted ? drag.dy : slotOffset(live.from, live.to);
+      Object.assign(out, { y, raise: 3, shadows: drag?.lifted ? t.shadow.lg : undefined, fill: t.c.background, radius: radii.md, ...(drag?.lifted ? {} : { motion: { dur: 0.22, bounce: 0 } }) });
+      return out;
+    }
+    const shift = live.to > live.from && i > live.from && i <= live.to ? -lift : live.to < live.from && i >= live.to && i < live.from ? lift : 0;
+    Object.assign(out, { y: shift, motion: { dur: 0.2, bounce: 0 } });
+    return out;
+  };
+  return { rowProps };
 }
 
+type DrawBoundaryState = { error: Error | null; tree: ViewChild };
+
+/**
+ * A tree the host can't draw (a prop shape no component expected) fails inside its own card or
+ * panel, with a retry, instead of taking the app's route down. The next tree the view sends
+ * draws again.
+ */
+class ViewDrawBoundary extends Component<{ tree: ViewChild; children: ReactNode }, DrawBoundaryState> {
+  state: DrawBoundaryState = { error: null, tree: this.props.tree };
+
+  static getDerivedStateFromError(error: Error): Partial<DrawBoundaryState> {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(props: { tree: ViewChild }, state: DrawBoundaryState): Partial<DrawBoundaryState> | null {
+    return props.tree === state.tree ? null : { error: null, tree: props.tree };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    reportRendererError({ kind: "react", message: error.message, ...(error.stack ? { stack: error.stack } : {}), source: info.componentStack?.trim().split("\n")[0]?.trim() ?? "view" });
+  }
+
+  render() {
+    if (this.state.error) return <PreviewProblem size="compact" error={this.state.error.message} onRetry={() => this.setState({ error: null })} />;
+    return this.props.children;
+  }
+}
+
+/** Each edge of the view's room fades in as content runs past it, so a view taller than a card or the panel reads as scrolling, not cut off. */
+const ROOT_FADE = { top: { size: 20, linear: true }, bottom: { size: 40, linear: true } };
+
 /** The whole view: the tree, scrolled when taller than its room, with the dispatch context. */
-export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number }) {
+export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true, subscribeCanvas }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean; subscribeCanvas?: SubscribeCanvas }) {
   useEffect(loadIconCatalog, []);
   // The catalog arriving re-renders every node through the context, past their memo.
   const icons = useSyncExternalStore(subscribeCatalog, catalogReady);
-  const ctx = useMemo(() => ({ dispatch, scope, icons }), [dispatch, scope, icons]);
+  const ctx = useMemo(() => ({ dispatch, scope, icons, subscribeCanvas }), [dispatch, scope, icons, subscribeCanvas]);
   // In the panel the view fills its room; elsewhere (a chat card) it is as tall as its content
   // up to maxHeight, then scrolls.
   const sizing = maxHeight === undefined ? { grow: 1, minH: 0 } : { maxH: maxHeight };
@@ -619,9 +886,16 @@ export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight }: { tree: V
   const shown = useMemo(() => centreViewContent(tree), [tree]);
   return (
     <RenderCtx.Provider value={ctx}>
-      <col id={`${scope}-root`} {...sizing} w="full" scrollY {...(onSize ? { onLayout: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
-        {shown === null ? null : <ViewNodeView node={shown} path="" />}
-      </col>
+      <ListFront.Provider value={front}>
+        {/* The room the view has (its `useViewport`), not its content's height. */}
+        <col id={`${scope}-root`} {...sizing} w="full" scrollY scrollFade={ROOT_FADE} {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
+          {shown === null ? null : (
+            <ViewDrawBoundary tree={shown}>
+              <ViewNodeView node={shown} path="" />
+            </ViewDrawBoundary>
+          )}
+        </col>
+      </ListFront.Provider>
     </RenderCtx.Provider>
   );
 }

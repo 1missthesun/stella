@@ -218,6 +218,11 @@ const registeredPids = (): Set<number> => {
 const LEGACY_DAEMON_PATTERN =
   /(?:^|\s)(\S*\/stella-browser(?:-[a-z0-9-]+)?)\s+service\s+run\s+--session\s+(stella-app-bridge|agent-[0-9a-f]{32})(?:\s|$)/;
 
+/** A Stella app that spawns browser daemons: Electron's main process, or the Rune host (bun running
+ *  `packages/desktop-rune/host/`). A daemon under one is that instance's, whatever registry it wrote to:
+ *  a test copy or preview with its own runtime dir can't see another install's registry. */
+const STELLA_APP_PARENT_PATTERN = /electron|\/packages\/desktop-rune\/host\//i;
+
 export const findLegacyOrphanedBrowserDaemons = (): Array<
   Readonly<{ pid: number; executable: string; session: string }>
 > => {
@@ -250,7 +255,7 @@ export const findLegacyOrphanedBrowserDaemons = (): Array<
     const match = LEGACY_DAEMON_PATTERN.exec(row.command);
     if (!match) continue;
     const parentCommand = row.ppid > 1 ? commandByPid.get(row.ppid) : undefined;
-    if (parentCommand && /electron/i.test(parentCommand)) continue;
+    if (parentCommand && STELLA_APP_PARENT_PATTERN.test(parentCommand)) continue;
     found.push({ pid: row.pid, executable: match[1]!, session: match[2]! });
   }
   return found;

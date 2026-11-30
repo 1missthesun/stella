@@ -16,37 +16,21 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import {
-  ConversationBusy,
-  type ContextEdit,
-  defineDoc,
-  InboxDoc,
-  LiveDoc,
-  type Agent,
-  type Conversation,
-  type ConversationId,
-  type Cursor,
-  type EntryId,
-  type EntryRecord,
-  type Harness,
-  type ModelRef,
-  type Submission,
-  type TaskId,
-  type UserInput,
-} from "@earendil-works/pi-durable";
+import { ConversationBusy, defineDoc, InboxDoc, LiveDoc, type Agent, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type Harness, type ModelRef, type Submission, type TaskId, type UserInput } from "@earendil-works/pi-durable";
 import {
   formatAgentMessage,
   type AgentDirectoryAgentRow,
   type AgentDirectorySessionRow,
   type AgentMessageSender,
 } from "@stella/contracts/agent-directory";
+import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
 import type { LocalAgentPause } from "@stella/contracts/agent-pause";
 import type { AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import { PLACED_AGENT_STOPPED, PLACED_CALL_PREFIX } from "../stella/agents.ts";
 import type { AgentMessageDelivery, AgentStopResult } from "@stella/contracts/backend/agent-threads";
 import { agentReportReceipt, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import { agentInputAction, agentInputSender, isAutomaticInputId, isOwnWakeId, type AgentInputSender } from "@stella/contracts/agent-rules";
-import { deviceEngineSignIns, type ExecutionContextSnapshot, type ExecutionDestination } from "@stella/contracts/execution-context";
+import { deviceEngineSignIns, deviceModelRefusal, type ExecutionContextSnapshot, type ExecutionDestination } from "@stella/contracts/execution-context";
 import { extractLocalFileLinkPaths } from "@stella/contracts/local-file-links";
 import { splitMessageReplyRefs } from "@stella/contracts/reply-refs";
 import {
@@ -59,9 +43,11 @@ import {
   piJournalUserMessage,
   piUserHidden,
   piUserView,
+  withSentAfterEntry,
   type PiChatEvent,
   type PiChatEventsPayload,
   type PiChatAgentsResult,
+  type PiChatBrainAway,
   type PiChatBrainResult,
   type PiChatImportLocalResult,
   type PiChatWelcomeResult,
@@ -146,13 +132,14 @@ import { historyIndexes } from "../storage/history-index.ts";
 import type { StellaPlacement } from "../stella/placement.ts";
 import { desktopAgentsHost, desktopEnvironments } from "./desktop-agents.ts";
 import { desktopExecution, type DesktopBrain, type DesktopDevices, type DesktopExecution } from "./desktop-execution.ts";
-import { PI_BRAIN_ELSEWHERE_CODE, piBrainHomeIsBack, type PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
+import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";
+import { PI_BRAIN_ELSEWHERE_CODE, piBrainPreferredDevice, piBrainReturnsTo, type PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
 import type { LiveProviderModel } from "@stella/contracts/provider-live-models";
 import { journalMirror, journalTurnGate, placedTaskGate, type DesktopJournal, type JournalMirror } from "./desktop-journal.ts";
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { localLogMirror, type DesktopLocalLog, type LocalLogMirror } from "./desktop-local-log.ts";
 import { desktopGatewayAccess, resolveStellaModels } from "./desktop-gateway.ts";
-import { desktopContextSources } from "./desktop-sources.ts";
+import { desktopContextSources, desktopBoardSource } from "./desktop-sources.ts";
 import { afterStop, stopStella } from "../stella/stop.ts";
 import {
   appendedEntries,
@@ -167,7 +154,7 @@ import { agentLogDeviceHolder, type AgentLogCalls } from "@stella/contracts/back
 import type { AgentThreadCalls } from "@stella/contracts/backend/agent-threads";
 import { agentLogSync, importAgentLog, type AgentLogTransport } from "../stella/agent-log-sync.ts";
 import { agentMoveModel } from "../stella/agent-move-model.ts";
-import { movedAgentBrief, type AgentMove } from "../stella/execution.ts";
+import { movedAgentBrief, switchedAgentBrief, switchedBrainBrief, type AgentMove } from "../stella/execution.ts";
 import { fetchWithDeadline, REQUEST_BUDGET_MS, withDeadline } from "@stella/contracts/request-deadline";
 import { boundedReplay } from "../stella/doc-checkpoint.ts";
 import { applyViewRestore } from "@stella/runtime/kernel/tools/view-restore";
@@ -182,6 +169,8 @@ const MODELS_READY_WAIT_MS = 30_000;
 const PLACED_MODELS_WAIT_MS = 120_000;
 const NOTE_APPEND_ATTEMPTS = 20;
 const NOTE_APPEND_RETRY_MS = 15_000;
+const REPORT_PLACED_POLL_MS = 1_000;
+const REPORT_ADMIT_ROUNDS = 8;
 const CLAUDE_SIGN_IN_NOTE_AFTER_MS = 3 * 60_000;
 const CLAUDE_SIGN_IN_EPISODE_GRACE_MS = 45 * 60_000;
 const CLAUDE_SIGN_IN_BACK_AFTER_MS = 60_000;
@@ -234,15 +223,25 @@ export const restartNoteText = (
 export const claudeSignInNoteText = (
   computer: { name: string; deviceId?: string },
   since: number,
-  held: { email?: string; reply: boolean; tasks: ReadonlyArray<ResumedTask> },
+  held: { email?: string; reply: boolean; tasks: ReadonlyArray<ResumedTask>; cause?: "keychain" },
 ): string => {
   const where = computer.deviceId ? `${computer.name} (device_id: ${computer.deviceId})` : computer.name;
+  if (held.cause === "keychain") {
+    return [
+      "[Claude login not found in Keychain]",
+      `Claude Code on ${where} can't answer since ${new Date(since).toISOString()}: it reports "Not logged in" because ordinary Keychain lookups on that Mac no longer find its Claude login${held.email ? ` (${held.email})` : ""}, although the login is still saved in the login keychain. Usually the login keychain was taken off the Mac's Keychain search list (a command changed it). The sign-in has not ended and nothing was signed out, so don't tell the user to sign in again. Waiting there:`,
+      ...held.tasks.map((task) => `- ${task.description} (thread_id: ${task.threadId})`),
+      ...(held.reply ? ["- your own reply in this chat"] : []),
+      `They continue by themselves, with their context, once the Keychain finds the login again; they give up after 12 hours. Until then agent_status shows them as waiting for a Claude sign-in, and messages to them wait too.`,
+      "Only the user can put the login keychain back on the search list (tasks are not allowed to change Keychain settings): in Terminal on that Mac, `security list-keychains -d user` shows the list, and `security list-keychains -d user -s ~/Library/Keychains/login.keychain-db` (plus any other keychains they keep there) restores it. Tell them when they're next around. A task that can't wait can be carried on elsewhere with send_message's destination (the cloud or another computer), or stopped.",
+    ].join("\n");
+  }
   return [
     "[Claude sign-in needed]",
     `Claude Code on ${where} can't answer since ${new Date(since).toISOString()}: its Claude sign-in${held.email ? ` (${held.email})` : ""} there has ended or was refused, so work there that runs on Claude waits for a sign-in instead of failing. Waiting there:`,
     ...held.tasks.map((task) => `- ${task.description} (thread_id: ${task.threadId})`),
     ...(held.reply ? ["- your own reply in this chat"] : []),
-    `They continue by themselves, with their context, as soon as someone signs in to Claude on ${computer.name} (Settings › Claude and ChatGPT there), or when the login answers again (that computer tries it every few minutes, in case Anthropic refused it by mistake); they give up after 12 hours. Until then agent_status shows them as waiting for a Claude sign-in, and messages to them wait too.`,
+    `They continue by themselves, with their context, as soon as someone signs in to Claude on ${computer.name} (Settings › AI plans there), or when the login answers again (that computer tries it every few minutes, in case Anthropic refused it by mistake); they give up after 12 hours. Until then agent_status shows them as waiting for a Claude sign-in, and messages to them wait too.`,
     "Only the user can sign in, so tell them when they're next around if it matters to them. A task that can't wait can be carried on elsewhere with send_message's destination (the cloud or another computer), or stopped.",
   ].join("\n");
 };
@@ -254,6 +253,8 @@ export type DesktopChatsOptions = {
   computerName?: string;
   workspace: string;
   siteAuth(): { baseUrl: string; authToken: string } | null;
+  /** Signed out with no AI of their own: the backend whose trial lets them chat on Stella's model. */
+  trialSite?(): { baseUrl: string } | null;
   refreshAuthToken?(): Promise<string | null | undefined>;
   getDeviceSigner(): Promise<DeviceSigner> | DeviceSigner;
   memoryEnabled?(): boolean;
@@ -295,7 +296,7 @@ export type DesktopChatsOptions = {
       conversationId: string,
       threadIds?: string[],
     ): Promise<{ agents: AgentDirectoryAgentRow[]; sessions: AgentDirectorySessionRow[] }>;
-    message(args: { messageId: string; to: string; text: string; from: AgentMessageSender }): Promise<AgentMessageDelivery>;
+    message(args: { messageId: string; to: string; text: string; from: AgentMessageSender; model?: string }): Promise<AgentMessageDelivery>;
     stop(args: { conversationId: string; threadId: string; controlRequestId: string; requesterThreadId?: string }): Promise<AgentStopResult>;
     note(args: { noteId: string; conversationId: string; fromThreadId: string; text: string; toThreadId?: string }): Promise<void>;
     move?(
@@ -314,6 +315,8 @@ export type DesktopChatsOptions = {
     threadId: string;
     interrupted: boolean;
     waiting: boolean;
+    /** The task is finished: nothing it left running wakes it any more. */
+    finished?: boolean;
     report?: string;
   }): void;
   agentWaiting?(agent: {
@@ -333,6 +336,8 @@ export type DesktopChatsOptions = {
     outcome: AgentAttemptOutcome;
     text?: string;
   }): void;
+  /** A task that had already sent its finished report ended a later turn with nothing new: it stays finished, with no report. */
+  agentFinished?(agent: { conversationId: string; threadId: string; attempt: number }): void;
   agentReported?(agent: {
     conversationId: string;
     threadId: string;
@@ -348,6 +353,8 @@ export type DesktopChatsOptions = {
   runningCommands?(threadId: string): Promise<{ id: string; command: string }[]>;
   handoffAtTokens?: number;
   wakeSources?(threadId: string): Promise<string[]>;
+  /** Whether the task started a background command, monitor or schedule since `since` (epoch ms). */
+  startedWakeSince?(threadId: string, since: number): Promise<boolean>;
   localLog?(conversationId: string): DesktopLocalLog | undefined;
   usageLimits?: {
     note(args: {
@@ -381,7 +388,7 @@ export type DesktopDeviceAgents = {
     threadId: string;
     waitingForDevice: boolean;
   }>;
-  message(args: { key: string; threadId: string; description: string; message: string; framed?: boolean }): Promise<"steered" | "resumed">;
+  message(args: { key: string; threadId: string; description: string; message: string; framed?: boolean; model?: string }): Promise<"steered" | "resumed">;
   stop(threadId: string): Promise<AgentStopResult | void>;
 };
 
@@ -394,11 +401,11 @@ export type DesktopEngineAgents = {
     parentThreadId?: string;
     workspace?: import("@stella/contracts/turn-plane/turn-start").AgentWorkspaceSize;
   }): Promise<{ threadId: string; note?: string }>;
-  message(args: { key: string; threadId: string; description: string; message: string; framed?: boolean }): Promise<"steered" | "resumed">;
+  message(args: { key: string; threadId: string; description: string; message: string; framed?: boolean; model?: string }): Promise<"steered" | "resumed">;
   stop(threadId: string): Promise<AgentStopResult | void>;
 };
 
-type DeliveredReport = { requestId: string; text: string; agentReport?: AgentReportEnvelope };
+type DeliveredReport = { requestId: string; text: string; agentReport?: AgentReportEnvelope; untilPlaced?: true };
 
 type Chat = {
   harness: Harness;
@@ -502,7 +509,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     return executionContextRead.snapshot;
   };
   const placedIn = new Map<string, string>();
-  const placedRuns = new Map<string, { runKey: string; cancel: AbortController }>();
+  const placedRuns = new Map<string, { runKey: string; cancel: AbortController; ended: Promise<void> }>();
   const directory = path.join(options.dataDir, "agent");
   const historyIndex = historyIndexes(path.join(directory, "history-index"));
 
@@ -552,25 +559,32 @@ export function desktopChats(options: DesktopChatsOptions) {
   const environments = desktopEnvironments(options.workspace, options.shellEnv);
   const brains = new Map<
     string,
-    { record: PiBrainRecord | null; host: PiBrainRecord | null; at: number; failed?: true }
+    { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; at: number; failed?: true }
   >();
   const otherHost = (record: PiBrainRecord | null) =>
     record && !(record.host === "device" && record.deviceId === options.deviceId) ? record : null;
-  const placementOfHost = (host: PiBrainRecord | null): PiChatBrainResult =>
-    !host
-      ? { here: true }
+  const placementOfHost = (host: PiBrainRecord | null, away?: PiChatBrainAway): PiChatBrainResult => {
+    const awayField = away ? { away } : {};
+    return !host
+      ? { here: true, ...awayField }
       : host.host === "cloud"
-        ? { here: false, target: { mode: "cloud" } }
-        : { here: false, target: { mode: "device", deviceId: host.deviceId }, ...(host.label ? { label: host.label } : {}) };
+        ? { here: false, target: { mode: "cloud" }, ...awayField }
+        : {
+            here: false,
+            target: { mode: "device", deviceId: host.deviceId },
+            ...(host.label ? { label: host.label } : {}),
+            ...awayField,
+          };
+  };
   const rememberBrain = (
     conversationId: string,
-    entry: { record: PiBrainRecord | null; host: PiBrainRecord | null; failed?: true },
+    entry: { record: PiBrainRecord | null; host: PiBrainRecord | null; away?: PiChatBrainAway; failed?: true },
     readAt = steadyNow(),
   ) => {
     const before = brains.get(conversationId);
     brains.set(conversationId, { ...entry, at: readAt });
-    const brain = placementOfHost(entry.host);
-    if (before && JSON.stringify(placementOfHost(before.host)) === JSON.stringify(brain)) return;
+    const brain = placementOfHost(entry.host, entry.away);
+    if (before && JSON.stringify(placementOfHost(before.host, before.away)) === JSON.stringify(brain)) return;
     options.emit({ conversationId, events: [{ type: "brain", brain }] });
   };
   const brainHost = async (conversationId: string): Promise<PiBrainRecord | null> => {
@@ -585,26 +599,32 @@ export function desktopChats(options: DesktopChatsOptions) {
       rememberBrain(conversationId, { record: known?.record ?? null, host: null, failed: true });
       return null;
     }
-    const host = await hostOfRecord(conversationId, record);
-    rememberBrain(conversationId, { record, host });
+    const { host, away } = await hostOfRecord(conversationId, record);
+    rememberBrain(conversationId, { record, host, ...(away ? { away } : {}) });
     return host;
   };
-  const hostOfRecord = async (conversationId: string, record: PiBrainRecord | null): Promise<PiBrainRecord | null> => {
+  const awayOf = (
+    record: PiBrainRecord | null,
+    host: PiBrainRecord | null,
+    listed: readonly DeviceDestination[] | undefined,
+  ): PiChatBrainAway | undefined => {
+    const preferred = listed ? piBrainPreferredDevice(record, listed) : undefined;
+    if (!preferred) return undefined;
+    const runsThere = host
+      ? host.host === "device" && host.deviceId === preferred.deviceId
+      : preferred.deviceId === options.deviceId;
+    return runsThere ? undefined : { deviceId: preferred.deviceId, ...(preferred.label ? { label: preferred.label } : {}) };
+  };
+  const hostOfRecord = async (
+    conversationId: string,
+    record: PiBrainRecord | null,
+  ): Promise<{ host: PiBrainRecord | null; away?: PiChatBrainAway }> => {
     let host = otherHost(record);
     const listed =
       host?.host === "device" || options.deviceId
         ? await options.devices?.(conversationId)?.devices().catch(() => undefined)
         : undefined;
-    const home = listed?.find(
-      (entry) =>
-        entry.brainHome &&
-        entry.online &&
-        entry.availability?.ready === true &&
-        piBrainHomeIsBack(record, {
-          deviceId: entry.deviceId,
-          ...(entry.presenceSessionId ? { presenceSessionId: entry.presenceSessionId } : {}),
-        }),
-    );
+    const home = listed ? piBrainReturnsTo(record, listed) : undefined;
     if (home && home.deviceId === options.deviceId) {
       host = null;
     } else if (home && !(host?.host === "device" && host.deviceId === home.deviceId)) {
@@ -621,7 +641,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       if (listed && !device?.online) host = null;
       else if (!host.label && device?.label) host = { ...host, label: device.label };
     }
-    return host;
+    const away = awayOf(record, host, listed);
+    return { host, ...(away ? { away } : {}) };
   };
   const expireBrain = (conversationId: string) => {
     const known = brains.get(conversationId);
@@ -633,8 +654,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       expireBrain(conversationId);
       return await brainHost(conversationId);
     }
-    const host = await hostOfRecord(conversationId, known.record);
-    rememberBrain(conversationId, { record: known.record, host }, known.at);
+    const { host, away } = await hostOfRecord(conversationId, known.record);
+    rememberBrain(conversationId, { record: known.record, host, ...(away ? { away } : {}) }, known.at);
     return host;
   };
   const failOverHere = async (conversationId: string): Promise<void> => {
@@ -642,15 +663,19 @@ export function desktopChats(options: DesktopChatsOptions) {
     if (!brain || !options.deviceId) return;
     try {
       const record = await brain.set({ host: "device", deviceId: options.deviceId }, { failover: true });
-      rememberBrain(conversationId, { record, host: null });
+      const listed = await options.devices?.(conversationId)?.devices().catch(() => undefined);
+      const away = awayOf(record, null, listed);
+      rememberBrain(conversationId, { record, host: null, ...(away ? { away } : {}) });
       console.info(`[pi-chat] ${conversationId} failed over to this computer from ${record.failedOver?.deviceId ?? "its last computer"}.`);
     } catch (error) {
       expireBrain(conversationId);
       options.report(error);
     }
   };
-  const brainPlacement = async (conversationId: string): Promise<PiChatBrainResult> =>
-    placementOfHost(await brainHost(conversationId));
+  const brainPlacement = async (conversationId: string): Promise<PiChatBrainResult> => {
+    const host = await brainHost(conversationId);
+    return placementOfHost(host, brains.get(conversationId)?.away);
+  };
   const noteOnBrain = async (
     conversationId: string,
     requestId: string,
@@ -815,11 +840,17 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
     return { woken, cloud };
   };
-  const loginHolds = new Map<string, Map<string, { text: string; email?: string }>>();
+  const loginHolds = new Map<string, Map<string, { text: string; email?: string; cause?: "keychain" }>>();
   const loginHoldEvent = (conversationId: string): PiChatEvent | undefined => {
     const first = loginHolds.get(conversationId)?.values().next().value;
     return first
-      ? { type: "engine_status", state: "login-required", text: first.text, ...(first.email ? { email: first.email } : {}) }
+      ? {
+          type: "engine_status",
+          state: "login-required",
+          text: first.text,
+          ...(first.email ? { email: first.email } : {}),
+          ...(first.cause ? { cause: first.cause } : {}),
+        }
       : undefined;
   };
   const loginHeldSince = new Map<string, Map<string, number>>();
@@ -838,6 +869,10 @@ export function desktopChats(options: DesktopChatsOptions) {
     signInAlert.timer = undefined;
     if (signInAlert.sent || !options.signInAlert) return;
     if (loginHeldSince.size === 0) return;
+    const signInWouldHelp = [...loginHolds.values()].some((holds) =>
+      [...holds.values()].some((hold) => hold.cause === undefined),
+    );
+    if (!signInWouldHelp) return;
     let tasks = 0;
     let reply = false;
     for (const held of loginHeldSince.values()) {
@@ -884,7 +919,11 @@ export function desktopChats(options: DesktopChatsOptions) {
     let held = loginHeldSince.get(conversationId);
     if (status.state === "login-required") {
       if (!holds) loginHolds.set(conversationId, (holds = new Map()));
-      holds.set(key, { text: status.text, ...(status.email ? { email: status.email } : {}) });
+      holds.set(key, {
+        text: status.text,
+        ...(status.email ? { email: status.email } : {}),
+        ...(status.cause ? { cause: status.cause } : {}),
+      });
       if (!held) loginHeldSince.set(conversationId, (held = new Map()));
       let episode = loginEpisodes.get(conversationId);
       if (!episode) loginEpisodes.set(conversationId, (episode = { since: Date.now() }));
@@ -998,7 +1037,7 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   const ensureGateway = () =>
     (gateway ??= (async () => {
-      const site = options.siteAuth();
+      const site = options.siteAuth() ?? options.trialSite?.() ?? null;
       if (!site) {
         throw new Error(
           "Stella models need a Stella account. Sign in to use them, or choose Claude Code, ChatGPT, an API key or a local model.",
@@ -1020,6 +1059,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           ? { refreshAuthToken: async () => (await options.refreshAuthToken?.()) ?? undefined }
           : {}),
         getDeviceSigner: options.getDeviceSigner,
+        trialBackendUrl: () => (options.siteAuth() ? null : (options.trialSite?.()?.baseUrl ?? null)),
       });
       return { access, gatewayOrigin };
     })().catch((error: unknown) => {
@@ -1111,19 +1151,39 @@ export function desktopChats(options: DesktopChatsOptions) {
     return await check?.().catch(() => undefined);
   };
 
+  const pickProblem = async (pick: ModelPick | undefined): Promise<string | undefined> => {
+    if (pick?.kind === "engine") return await engineProblem(pick.engine);
+    if (pick?.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID && !(await hasOwnKey(pick.provider, pick.modelId))) {
+      return "This computer isn't signed in to ChatGPT.";
+    }
+    return undefined;
+  };
+
+  /**
+   * What answers a turn here when the picked model can't, best first. The pick itself stays as it is, so the next turn
+   * on a computer that runs it is back on it.
+   */
+  const STAND_INS: readonly ModelPick[] = [
+    { kind: "engine", engine: CLAUDE_CODE_PROVIDER_ID, modelId: "opus" },
+    { kind: "direct", provider: CHATGPT_PROVIDER_ID, modelId: DEFAULT_CODEX_MODEL },
+    { kind: "engine", engine: ANTIGRAVITY_CLI_PROVIDER_ID, modelId: "default" },
+    { kind: "stella", alias: STELLA_DEFAULT_ALIAS },
+  ];
+
   const pickedModel = async (): Promise<ModelRef> => {
     const pick = parseModelPick(options.stellaModel?.());
-    if (pick?.kind !== "engine") return await modelOfPick(pick, "orchestrator");
-    const problem = await engineProblem(pick.engine);
+    const problem = await pickProblem(pick);
     if (!problem) return await modelOfPick(pick, "orchestrator");
-    if (pick.engine === CLAUDE_CODE_PROVIDER_ID || (await engineProblem(CLAUDE_CODE_PROVIDER_ID))) {
-      return await modelOfPick(pick, "orchestrator");
+    for (const standIn of STAND_INS) {
+      if (await pickProblem(standIn)) continue;
+      console.info("[pi-chat] The picked model can't run on this computer; another one answers here.", {
+        picked: options.stellaModel?.(),
+        problem,
+        standIn,
+      });
+      return await modelOfPick(standIn, "orchestrator");
     }
-    console.info("[pi-chat] The picked model can't run on this computer; Claude Code answers here.", {
-      picked: `${pick.engine}/${pick.modelId}`,
-      problem,
-    });
-    return await modelOfPick({ kind: "engine", engine: CLAUDE_CODE_PROVIDER_ID, modelId: "opus" }, "orchestrator");
+    return await modelOfPick(pick, "orchestrator");
   };
 
   const agentModel = async (
@@ -1143,7 +1203,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
     if (pick?.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID && !(await hasOwnKey(pick.provider, pick.modelId))) {
       throw new Error(
-        `"${reference}" runs on your ChatGPT plan, and this computer isn't signed in to ChatGPT. Sign in with ChatGPT in Settings › Claude and ChatGPT on this computer, or pick another model.`,
+        `"${reference}" runs on your ChatGPT plan, and this computer isn't signed in to ChatGPT. Sign in with ChatGPT in Settings › AI plans on this computer, or pick another model.`,
       );
     }
     if (pick?.kind === "engine" && pick.engine === ANTIGRAVITY_CLI_PROVIDER_ID) {
@@ -1157,6 +1217,23 @@ export function desktopChats(options: DesktopChatsOptions) {
     const model = await modelOfPick(pick, "general");
     const thinkingLevel = (effort?.[2] as ModelThinkingLevel | undefined) ?? options.thinkingLevel?.();
     return { runsOn: { model, ...(thinkingLevel ? { thinkingLevel } : {}) } };
+  };
+
+  const pickStellaModel = async (conversationId: string, requested: string): Promise<{ label: string }> => {
+    const setStellaModel = options.setStellaModel;
+    if (!setStellaModel) throw new Error("This computer can't change Stella's model from here; the user picks it in the app.");
+    const choice = await agentModel(conversationId, requested);
+    const runsOn = "runsOn" in choice ? choice.runsOn : undefined;
+    if (!runsOn?.model) throw new Error(`"${requested}" can't run this conversation here.`);
+    if (onClaudeCode(runsOn.model)) {
+      const problem = await options.claudeCodeProblem?.().catch(() => undefined);
+      if (problem) throw new Error(`${problem} Pick another model, or ask the user to sign in to Claude on this computer.`);
+    }
+    const effort = /:(low|medium|high|xhigh|max)$/u.exec(requested.trim())?.[1];
+    const label = agentMoveModel(runsOn.model, effort) ?? requested;
+    await setStellaModel(label);
+    options.emit({ conversationId, events: [{ type: "model_picked", pick: label }] });
+    return { label };
   };
 
   const engineHost = (
@@ -1189,9 +1266,9 @@ export function desktopChats(options: DesktopChatsOptions) {
           ...(parentThreadId ? { parentThreadId } : {}),
           ...(workspace ? { workspace } : {}),
         }),
-      message: async ({ key, threadId, message, framed }) => {
+      message: async ({ key, threadId, message, framed, model }) => {
         const description = await descriptionOf(threadId);
-        await engine.message({ key, threadId, description, message, ...(framed ? { framed } : {}) });
+        await engine.message({ key, threadId, description, message, ...(framed ? { framed } : {}), ...(model ? { model } : {}) });
       },
       stop: async (threadId) => {
         const result = await engine.stop(threadId);
@@ -1231,7 +1308,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           const name = there?.label?.trim() || deviceId;
           if (there?.online && there.availability && !there.availability.capabilities.includes("claude-code")) {
             throw new Error(
-              `${name} isn't signed in to Claude Code, so a Claude Code agent can't run there. Ask the user to sign in to Claude on ${name} (Settings › Claude and ChatGPT there) and try again, or start the agent in the cloud with destination "cloud".`,
+              `${name} isn't signed in to Claude Code, so a Claude Code agent can't run there. Ask the user to sign in to Claude on ${name} (Settings › AI plans there) and try again, or start the agent in the cloud with destination "cloud".`,
             );
           }
         }
@@ -1242,7 +1319,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           if (signedIn && !signedIn.includes("chatgpt")) {
             const name = there?.label?.trim() || deviceId;
             throw new Error(
-              `${name} isn't signed in to ChatGPT, so "${model}" can't run there and nothing was started. Pick a model that runs there (see the devices list), or ask the user to sign in with ChatGPT in Settings › Claude and ChatGPT on ${name}.`,
+              `${name} isn't signed in to ChatGPT, so "${model}" can't run there and nothing was started. Pick a model that runs there (see the devices list), or ask the user to sign in with ChatGPT in Settings › AI plans on ${name}.`,
             );
           }
         }
@@ -1252,7 +1329,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           if (signedIn && !signedIn.includes("antigravity")) {
             const name = there?.label?.trim() || deviceId;
             throw new Error(
-              `${name} isn't signed in to Google Antigravity, so "${model}" can't run there and nothing was started. Pick a computer that is (see the devices list), or ask the user to sign in with Google under Settings › Claude and ChatGPT on ${name}.`,
+              `${name} isn't signed in to Google Antigravity, so "${model}" can't run there and nothing was started. Pick a computer that is (see the devices list), or ask the user to sign in with Google under Settings › AI plans on ${name}.`,
             );
           }
         }
@@ -1266,9 +1343,13 @@ export function desktopChats(options: DesktopChatsOptions) {
         });
         return { threadId: started.threadId, ...(started.waitingForDevice ? { waiting: true } : {}) };
       },
-      message: async ({ key, threadId, message, framed }) => {
+      message: async ({ key, threadId, message, framed, model }) => {
+        if (model) {
+          const unfit = deviceModelRefusal(await device(), model);
+          if (unfit) throw new Error(`${unfit} Nothing was sent.`);
+        }
         const description = await descriptionOf(threadId);
-        await agents.message({ key, threadId, description, message, ...(framed ? { framed } : {}) });
+        await agents.message({ key, threadId, description, message, ...(framed ? { framed } : {}), ...(model ? { model } : {}) });
       },
       stop: async (threadId) => {
         const result = await agents.stop(threadId);
@@ -1318,6 +1399,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       try {
         return await ensureProvider(alias);
       } catch (error) {
+        // A finished trial: the resumed turn fails with the sign-in prompt instead of retrying.
+        if (!options.siteAuth() && /sign_in_required/.test(String(error))) return;
         if (attempt === 0 && options.siteAuth()) options.report(error);
         await new Promise((resolve) => setTimeout(resolve, PROVIDER_RETRY_MS));
       }
@@ -1383,15 +1466,16 @@ export function desktopChats(options: DesktopChatsOptions) {
           };
         }
       },
-      message: async ({ key, to, text, from, remoteStella }) => {
+      message: async ({ key, to, text, from, remoteStella, model }) => {
         const id = createHash("sha256").update(`${options.deviceId ?? ""}\0${conversationId}\0${key}`).digest("hex").slice(0, 48);
         const framed = formatAgentMessage(from, text);
-        if (!remoteStella && to !== conversationId) {
+        if (!remoteStella && !model && to !== conversationId) {
           if (chats.has(to) || localSessions().some((row) => row.conversationId === to)) {
             if (await noteOnBrain(to, `agent-note:${id}`, framed)) return { outcome: "queued", threadId: to };
             const chat = await ready(to);
+            await followPickedModel(chat);
             const note: TextContent & { stella: { hidden: true } } = { type: "text", text: framed, stella: { hidden: true } };
-            await chat.root.submit({ type: "input", content: [note], whenBusy: "followUp", requestId: `agent-note:${id}` }, context);
+            await chat.root.submit({ type: "input", content: [note], whenBusy: "followUp", onAbort: "keep", requestId: `agent-note:${id}` }, context);
             return { outcome: "queued", threadId: to };
           }
           const home = (await threadIndex())[to];
@@ -1406,7 +1490,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         }
         if (!cloud) return undefined;
         return await within(
-          cloud.message({ messageId: `pi-msg:${id}`, to, text, from }),
+          cloud.message({ messageId: `pi-msg:${id}`, to, text, from, ...(model ? { model } : {}) }),
           AGENT_MESSAGE_TIMEOUT_MS,
           "Stella's cloud did not answer, so the message may not have been delivered.",
         );
@@ -1434,7 +1518,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       },
       ...(cloud?.move
         ? {
-            move: async ({ key, threadId, to, message, requesterThreadId }) => {
+            move: async ({ key, threadId, to, message, requesterThreadId, model }) => {
               const id = createHash("sha256").update(`${options.deviceId ?? ""}\0${conversationId}\0${key}`).digest("hex").slice(0, 48);
               return await within(
                 cloud.move!({
@@ -1444,6 +1528,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   targetDeviceId: to,
                   prompt: message,
                   ...(requesterThreadId ? { requesterThreadId } : {}),
+                  ...(model ? { model } : {}),
                 }),
                 AGENT_MOVE_TIMEOUT_MS,
                 "Stella's cloud did not answer, so the move may not have happened. Check agent_status before trying again.",
@@ -1512,12 +1597,15 @@ export function desktopChats(options: DesktopChatsOptions) {
     const since = loginEpisodes.get(conversationId)?.since ?? Math.min(...held.values());
     const chat = await open(conversationId);
     const descriptions = new Map((await chat.agentRecords(context)).map((record) => [record.threadId, record.description]));
-    const email = [...(loginHolds.get(conversationId)?.values() ?? [])].find((hold) => hold.email)?.email;
+    const current = [...(loginHolds.get(conversationId)?.values() ?? [])];
+    const email = current.find((hold) => hold.email)?.email;
+    const cause = current.length > 0 && current.every((hold) => hold.cause === "keychain") ? ("keychain" as const) : undefined;
     const text = claudeSignInNoteText(
       { name: options.computerName ?? "this computer", ...(options.deviceId ? { deviceId: options.deviceId } : {}) },
       since,
       {
         ...(email ? { email } : {}),
+        ...(cause ? { cause } : {}),
         reply: held.has(""),
         tasks: [...held.keys()]
           .filter((threadId) => threadId !== "")
@@ -1591,32 +1679,48 @@ export function desktopChats(options: DesktopChatsOptions) {
                 const listed = await devices?.devices().catch(() => undefined);
                 const from = listed?.find((entry) => entry.deviceId === options.deviceId)?.label?.trim() || "the computer you ran on";
                 const brief = move.brief.length > 6_000 ? `${move.brief.slice(0, 6_000)}\n[brief cut]` : move.brief;
-                const model = agentMoveModel(move.model, move.thinkingLevel);
+                const model = move.pick ?? agentMoveModel(move.model, move.thinkingLevel);
+                if (move.inPlace && (!options.deviceId || !model)) return { error: "this computer can't record your new model in Stella's cloud." };
                 const moved = await handoff({
                   handoffId: `move:${createHash("sha256").update(`${conversationId}\0${move.threadId}\0${move.key}`).digest("hex").slice(0, 40)}`,
                   threadId: move.threadId,
                   conversationId,
-                  targetDeviceId: move.deviceId,
-                  prompt: movedAgentBrief(from, brief),
+                  targetDeviceId: move.inPlace ? options.deviceId! : move.deviceId,
+                  prompt: move.inPlace ? switchedAgentBrief(model!, brief) : movedAgentBrief(from, brief, [], move.pick),
                   ...(model ? { model } : {}),
                   ...(move.cwd ? { cwd: move.cwd } : {}),
                 });
                 return { where: moved.where };
               }
             : undefined;
+        const turnEnded = async () => {
+          const deadline = performance.now() + BRAIN_HANDOFF_WAIT_MS;
+          while (performance.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 1_000));
+            if (opened && (await opened.harness.snapshot(LiveDoc, opened.root.id, context))?.run === undefined) return;
+          }
+        };
+        const switchBrainModel = async (requested: string, brief: string | undefined, callKey: string) => {
+          const { label } = await pickStellaModel(conversationId, requested);
+          if (brief !== undefined) {
+            const requestId = `switch-model:${createHash("sha256").update(`${conversationId}\0${callKey}\0${label}\0${brief}`).digest("hex").slice(0, 32)}`;
+            void turnEnded()
+              .then(() => automation(conversationId, { requestId, prompt: switchedBrainBrief(label, brief), visible: false }))
+              .then((result) => {
+                if (result.status !== "ok") options.report(new Error(`Continuing on ${label} failed: ${result.error}`));
+              })
+              .catch((error: unknown) => options.report(error));
+          }
+          return { label };
+        };
         const execution = desktopExecution({
           ...(moveAgent ? { moveAgent, leftBehind: workLeftBehind } : {}),
+          switchBrainModel: (requested, brief, _context, callKey) => switchBrainModel(requested, brief, callKey),
           ...(options.deviceId ? { deviceId: options.deviceId } : {}),
           localOnly: conversationId.startsWith("local_"),
           ...(devices ? { devices } : {}),
           ...(brain ? { brain } : {}),
-          turnEnded: async () => {
-            const deadline = performance.now() + BRAIN_HANDOFF_WAIT_MS;
-            while (performance.now() < deadline) {
-              await new Promise((resolve) => setTimeout(resolve, 1_000));
-              if (opened && (await opened.harness.snapshot(LiveDoc, opened.root.id, context))?.run === undefined) return;
-            }
-          },
+          turnEnded,
           brainMoved: (record) => rememberBrain(conversationId, { record, host: otherHost(record) }),
           report: options.report,
         });
@@ -1642,6 +1746,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           recheckWaiting,
           runPlacedAgent,
           steerPlacedAgent,
+          settleFinishedWaits,
         } =
           await openStellaHarness(
           {
@@ -1658,9 +1763,10 @@ export function desktopChats(options: DesktopChatsOptions) {
               locale: async () =>
                 opened && (await opened.harness.snapshot(LocaleDoc, opened.root.id, context))?.locale,
               cloudStored: !conversationId.startsWith("local_"),
+              ...(conversationId.startsWith("local_") ? {} : { board: desktopBoardSource(options.siteAuth, conversationId) }),
             }),
             agents: (() => {
-              const { agentStarted, agentReported, agentStopped, subagentEnded, agentRunEnded, agentWaiting } = options;
+              const { agentStarted, agentReported, agentStopped, subagentEnded, agentRunEnded, agentWaiting, agentFinished } = options;
               const attempts = async (threadId: string) => {
                 if (!opened) return 1;
                 const state = await opened.harness.snapshot(StellaAgentsDoc, opened.root.id, context);
@@ -1684,6 +1790,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                 ...(options.endedCommands ? { endedCommands: options.endedCommands } : {}),
                 ...(options.runningCommands ? { runningCommands: options.runningCommands } : {}),
                 ...(options.wakeSources ? { wakeSources: options.wakeSources } : {}),
+                ...(options.startedWakeSince ? { startedWakeSince: options.startedWakeSince } : {}),
                 execution: execution.host,
                 ...(agentLog && agentLogTransport
                   ? {
@@ -1699,6 +1806,14 @@ export function desktopChats(options: DesktopChatsOptions) {
                     }
                   : {}),
                 ensureModel: (model) => ensureModel(model),
+                fitModel: async (agentConversationId, model, runContext) => {
+                  const into = harnessRef;
+                  const conversation = into ? await into.conversation(agentConversationId, runContext) : undefined;
+                  if (!into || !conversation) return;
+                  const window = handoverWindowOf(model);
+                  const fit = await fitForHandover({ harness: into, conversation, window, context: runContext, report: options.report });
+                  if (fit.fit !== "fits") console.info("[stella-handover] task", { agentConversationId, to: model, ...fit });
+                },
                 beginAgentRun: async (run) => {
                   if (!opened) return;
                   if (run.parentThreadId) subagentThreads.add(run.threadId);
@@ -1725,15 +1840,20 @@ export function desktopChats(options: DesktopChatsOptions) {
                     attempt: run.attempt,
                   });
                 },
-                ...(subagentEnded || agentRunEnded || agentWaiting
+                ...(subagentEnded || agentRunEnded || agentWaiting || agentFinished
                   ? {
                       endAgentRun: async (run, _context, end) => {
                         const outcome = agentRunOutcome(end);
+                        // A task that is done keeps no CLI process (each is ~120-220 MB); a later message resumes it.
+                        if (!end?.waiting && (end?.finished || end?.error !== undefined)) {
+                          for (const engine of cliEngines) engine.release(conversationId, run.threadId);
+                        }
                         agentRunEnded?.({
                           conversationId,
                           threadId: run.threadId,
                           interrupted: outcome === undefined,
                           waiting: end?.waiting === true,
+                          finished: end?.finished === true,
                           ...(end?.answer ? { report: end.answer } : {}),
                         });
                         if (end?.waitingFor !== undefined && agentWaiting && opened) {
@@ -1753,6 +1873,17 @@ export function desktopChats(options: DesktopChatsOptions) {
                             });
                           }
                         }
+                        if (end?.finished && !end.answer) {
+                          // Its report is already in: the attempt this turn opened ends finished, with no report and no wait.
+                          const state =
+                            run.parentConversationId === opened?.root.id
+                              ? await opened.harness.snapshot(StellaAgentsDoc, opened.root.id, context)
+                              : undefined;
+                          if (state?.agents[run.threadId]?.origin === undefined) {
+                            agentFinished?.({ conversationId, threadId: run.threadId, attempt: run.attempt });
+                          }
+                          return;
+                        }
                         if (!run.parentThreadId || !outcome || end?.waiting || !subagentEnded) return;
                         subagentEnded({
                           conversationId,
@@ -1770,8 +1901,9 @@ export function desktopChats(options: DesktopChatsOptions) {
                   if (await noteOnBrain(conversationId, report.requestId, report.text, report.threadId)) return;
                   const root = await harness.conversation(report.rootConversationId, context);
                   if (!root) return;
+                  if (opened && root.id === opened.root.id) await followPickedModel(opened);
                   await root.submit(
-                    { type: "input", content: report.text, whenBusy: "followUp", requestId: report.requestId },
+                    { type: "input", content: report.text, whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
                     context,
                   );
                 },
@@ -1787,8 +1919,9 @@ export function desktopChats(options: DesktopChatsOptions) {
                   }
                   const root = await harness.conversation(note.rootConversationId, context);
                   if (!root) throw new Error("Stella is not reachable from here.");
+                  if (opened && root.id === opened.root.id) await followPickedModel(opened);
                   const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: note.text, stella: { hidden: true } };
-                  await root.submit({ type: "input", content: [hidden], whenBusy: "followUp", requestId: note.requestId }, context);
+                  await root.submit({ type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: note.requestId }, context);
                 },
                 ...(agentReported
                   ? {
@@ -1877,6 +2010,14 @@ export function desktopChats(options: DesktopChatsOptions) {
                 ...accountRefs.map((ref) => ensureModel(ref).catch((error: unknown) => options.report(error))),
               ]).then(() => undefined);
         void modelsReady.then(() => harness.resume());
+        if (options.agentFinished && !conversationId.startsWith("local_")) {
+          const { agentFinished } = options;
+          void settleFinishedWaits(context)
+            .then((settled) => {
+              for (const agent of settled) agentFinished({ conversationId, threadId: agent.threadId, attempt: agent.attempt });
+            })
+            .catch((error: unknown) => options.report(error));
+        }
         const journal = options.journal?.(conversationId);
         // A chat kept here from before it had a journal: its history goes in before anything new.
         if (journal?.appendHistory && journal.takeFresh?.()) {
@@ -2227,6 +2368,46 @@ export function desktopChats(options: DesktopChatsOptions) {
     clearTimeout(timer);
   };
 
+  /**
+   * Input its sender can't take back (an agent's report or note) is submitted with `onAbort: "keep"`, so a stop of
+   * Stella's reply leaves it queued. An idle conversation with such input starts a run for it, as it would have for
+   * the same input arriving just after the stop.
+   */
+  const answerKept = async (chat: Pick<Chat, "harness" | "root">): Promise<void> => {
+    const inbox = await chat.harness.snapshot(InboxDoc, chat.root.id, context);
+    if (!inbox?.items.some((item) => item.mode !== "write" && item.onAbort === "keep")) return;
+    if ((await chat.harness.snapshot(LiveDoc, chat.root.id, context))?.run) return;
+    await followPickedModel(chat);
+    await chat.root.submit({ type: "continue" }, context).catch((error: unknown) => {
+      if (!(error instanceof ConversationBusy)) throw error;
+    });
+  };
+
+  /**
+   * Waits until a kept input is in the transcript (`placed`), or was withdrawn before it got there. While Stella's
+   * brain is on another computer a still-queued input is withdrawn (`elsewhere`), so it is sent to her there instead
+   * of answered here later as well.
+   */
+  const untilPlaced = async (
+    conversationId: string,
+    chat: Chat,
+    submission: Submission,
+  ): Promise<"placed" | "withdrawn" | "elsewhere"> => {
+    for (;;) {
+      const record = await submission.status(context);
+      if (record.type !== "input") return "placed";
+      if (record.status === "placed" || record.status === "done") return "placed";
+      if (record.status === "unanswered") return record.entry === undefined ? "withdrawn" : "placed";
+      if ((await brainHost(conversationId)) !== null) {
+        const withdrawn = await submission.abort(context);
+        if (withdrawn === "aborted") return "elsewhere";
+        continue;
+      }
+      await answerKept(chat);
+      await new Promise((resolve) => setTimeout(resolve, REPORT_PLACED_POLL_MS));
+    }
+  };
+
   const submit = async (
     conversationId: string,
     requestId: string,
@@ -2255,7 +2436,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       return { submissionId: null, alreadyAnswered: true };
     }
     await afterStop(chat.harness, chat.root, context);
-    const input = await withReminders(conversationId, chat, content, sent);
+    const input = await withQueuedPlace(chat, await withReminders(conversationId, chat, content, sent));
     const submission = await chat.root.submit(
       { type: "input", content: input, requestId, whenBusy: "steer" },
       context,
@@ -2302,6 +2483,12 @@ export function desktopChats(options: DesktopChatsOptions) {
     noteUserMessages(view.messages, fresh);
     chat.reminderContext = fresh;
     return fresh;
+  };
+
+  const withQueuedPlace = async (chat: Chat, input: UserInput): Promise<UserInput> => {
+    if ((await chat.harness.snapshot(LiveDoc, chat.root.id, context))?.run === undefined) return input;
+    const latest = (await chat.root.entries({}, 1, undefined, context)).items[0];
+    return latest ? (withSentAfterEntry(input as Parameters<typeof withSentAfterEntry>[0], latest.id) as UserInput) : input;
   };
 
   const withReminders = async (
@@ -2447,15 +2634,41 @@ export function desktopChats(options: DesktopChatsOptions) {
     return { ok: true };
   };
 
-  const followPickedModel = async (chat: Pick<Chat, "harness" | "root">): Promise<void> => {
+  /**
+   * The window a conversation's context must fit before it moves onto `model`: 0 for an engine that starts from a
+   * bounded rebuilt prompt (Antigravity), so that move never waits on a compaction.
+   */
+  const handoverWindowOf = (model: ModelRef): number =>
+    onCliEngine(model)
+      ? (cliEngineOf(model.provider)?.handoverWindow(model.modelId) ?? 0)
+      : (models.getModel(model.provider, model.modelId)?.contextWindow ?? 0);
+
+  type Following = Pick<Chat, "harness" | "root"> & Partial<Pick<Chat, "mirror">>;
+
+  /**
+   * Readies the chat's context and model for a turn here: one at a time per chat, since turns arriving together would
+   * each see the old model and fit the context again.
+   */
+  const modelFollows = new WeakMap<object, Promise<void>>();
+  const followPickedModel = (chat: Following): Promise<void> => {
+    const next = (modelFollows.get(chat.root) ?? Promise.resolve()).catch(() => undefined).then(() => followPickedModelNow(chat));
+    modelFollows.set(chat.root, next);
+    return next;
+  };
+
+  const followPickedModelNow = async (chat: Following): Promise<void> => {
+    // Another computer's handoff first, so the context this turn (and any fit below) starts from is as short as there.
+    const adopted = await chat.mirror?.adoptCheckpoint().catch((error: unknown) => {
+      options.report(error);
+      return false;
+    });
+    if (adopted) console.info("[pi-chat] took another computer's context checkpoint", { conversationId: chat.root.id });
     const model = await pickedModel();
     const agent = await chat.root.agent(context);
     const thinkingLevel = options.thinkingLevel?.() ?? "off";
     const moved = agent.model?.provider !== model.provider || agent.model?.modelId !== model.modelId;
     if (moved) {
-      const window = onCliEngine(model)
-        ? (cliEngineOf(model.provider)?.contextWindow(model.modelId) ?? 0)
-        : (models.getModel(model.provider, model.modelId)?.contextWindow ?? 0);
+      const window = handoverWindowOf(model);
       const fit = await fitForHandover({ harness: chat.harness, conversation: chat.root, window, context, report: options.report }).catch(
         (error: unknown) => options.report(error),
       );
@@ -2502,6 +2715,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       steers?: boolean;
       placementRunId?: string;
       failover?: boolean;
+      /** A brain move's model, applied here before the brief runs; a refusal reaches Stella as a hidden note. */
+      model?: string;
       observe?: (events: PiChatEvent[]) => void;
     },
   ): Promise<
@@ -2522,16 +2737,31 @@ export function desktopChats(options: DesktopChatsOptions) {
     try {
       const chat = await ready(conversationId);
       placement.chat = chat;
+      const unswitched = turn.model
+        ? await pickStellaModel(conversationId, turn.model).then(
+            () => undefined,
+            (error: unknown) =>
+              `[Your switch to "${turn.model}" didn't take here (${error instanceof Error ? error.message : String(error)}), so you carry on on this computer's current model. Tell the user if it matters.]`,
+          )
+        : undefined;
       const observer = observe ? await watchConversationEvents(chat.harness, chat.root, context) : undefined;
       observer?.start(async (events) => observe?.(events));
       try {
-        return await automationTurn(conversationId, chat, turn);
+        return await automationTurn(conversationId, chat, unswitched ? withHiddenNote(turn, unswitched) : turn);
       } finally {
         await observer?.stop().catch(() => undefined);
       }
     } finally {
       if (placementRunId && placements.get(placementRunId) === placement) placements.delete(placementRunId);
     }
+  };
+
+  const withHiddenNote = <T extends { prompt: string; content?: UserInput; visible: boolean }>(turn: T, note: string): T => {
+    const noted = { type: "text", text: note, stella: { hidden: true } } as TextContent;
+    const content: UserInput =
+      turn.content ??
+      (turn.visible ? turn.prompt : [{ type: "text", text: turn.prompt, stella: { hidden: true } } as TextContent]);
+    return { ...turn, content: typeof content === "string" ? [{ type: "text", text: content }, noted] : [...content, noted] };
   };
 
   const joinedLater = async (chat: Chat, message: EntryId, answer: EntryId): Promise<boolean> => {
@@ -2591,6 +2821,18 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
     const settled = await submission.wait(context);
     if (settled.status === "unanswered") {
+      // Stella's brain is on another computer: this one stopped its own run and sent the message on to her
+      // there, where she answers it in the conversation. That is the run's outcome, not a failure.
+      const handedOn = chat.mirror?.handedOn(turn.requestId);
+      if (handedOn) {
+        if (await handedOn) return { status: "ok", finalText: "" };
+        return {
+          status: "error",
+          finalText: "",
+          error: "Stella runs on another computer right now, and this message couldn't reach her there. Send it again in a moment.",
+        };
+      }
+      if (settled.reason === "aborted") return { status: "error", finalText: "", error: "Stopped." };
       return { status: "error", finalText: "", error: unansweredText(settled) || "The turn did not finish." };
     }
     const answer = settled.type === "input" ? settled.answer : undefined;
@@ -2710,13 +2952,20 @@ export function desktopChats(options: DesktopChatsOptions) {
     },
   ): ReturnType<OpenStellaHarness["runPlacedAgent"]> => {
     placedIn.set(run.agentKey, conversationId);
-    const placed = { runKey: run.runKey, cancel: new AbortController() };
+    let end = () => {};
+    const placed = { runKey: run.runKey, cancel: new AbortController(), ended: new Promise<void>((resolve) => (end = resolve)) };
+    // A newer attempt for the same task (a model switch, a resume) supersedes the run still here.
+    const superseded = placedRuns.get(run.agentKey);
     placedRuns.set(run.agentKey, placed);
     const { model, signal, ...placedRun } = run;
     const stop = () => placed.cancel.abort(signal?.reason);
     if (signal?.aborted) stop();
     else signal?.addEventListener("abort", stop, { once: true });
     try {
+      if (superseded && superseded.runKey !== run.runKey) {
+        superseded.cancel.abort();
+        await superseded.ended;
+      }
       let runsOn: RunsOn | undefined;
       if (model) {
         const choice = await agentModel(conversationId, model).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
@@ -2761,11 +3010,13 @@ export function desktopChats(options: DesktopChatsOptions) {
       const result = await chat.runPlacedAgent({ ...placedRun, ...(runsOn ? { runsOn } : {}), signal: placed.cancel.signal }, context);
       if (result.status !== "moved") await noteAgentThread(result.threadId, conversationId).catch((error: unknown) => options.report(error));
       if (result.status !== "moved") {
+        const record = (await chat.harness.snapshot(StellaAgentsDoc, chat.root.id, context).catch(() => undefined))?.agents[result.threadId];
         options.agentRunEnded?.({
           conversationId,
           threadId: result.threadId,
           interrupted: result.status === "canceled",
           waiting: result.status === "ok" && result.waitingFor !== undefined,
+          finished: result.status === "ok" && record?.finished === true,
           ...(result.status === "ok" && result.finalText ? { report: result.finalText } : {}),
         });
       }
@@ -2773,6 +3024,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     } finally {
       signal?.removeEventListener("abort", stop);
       if (placedRuns.get(run.agentKey) === placed) placedRuns.delete(run.agentKey);
+      end();
     }
   };
 
@@ -2819,11 +3071,12 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   const cancelPlacedAgent = async (agentKey: string, runKey: string, stopped?: boolean): Promise<boolean> => {
     const placed = placedRuns.get(agentKey);
-    if (placed) {
-      if (placed.runKey !== runKey) return false;
-      placed.cancel.abort(stopped ? PLACED_AGENT_STOPPED : undefined);
-      if (!stopped) return true;
+    if (placed && placed.runKey !== runKey) return false;
+    if (!stopped) {
+      placed?.cancel.abort();
+      return placed !== undefined;
     }
+    placed?.cancel.abort(PLACED_AGENT_STOPPED);
     const candidates = new Set([...(placedIn.has(agentKey) ? [placedIn.get(agentKey)!] : []), ...chats.keys(), ...(await activeSet())]);
     for (const conversationId of candidates) {
       const chat = await open(conversationId).catch(() => undefined);
@@ -2916,6 +3169,9 @@ export function desktopChats(options: DesktopChatsOptions) {
         : undefined;
       const receipt = reportId && parseAgentReportId(reportId) ? agentReportReceipt(reportId) : undefined;
       if (receipt && (await transcriptHasPrompt(chat, receipt))) return;
+      // A report starts a turn here like a message does, so it runs on the picked model, not the one this computer last
+      // used (after a failover that can be another engine entirely).
+      await followPickedModel(chat);
       const hidden: TextContent & { stella: PiPartMarks & { hidden: true } } = {
         type: "text",
         text: report.text,
@@ -2925,10 +3181,32 @@ export function desktopChats(options: DesktopChatsOptions) {
           ...(report.agentReport ? { agentReport: report.agentReport } : {}),
         },
       };
-      await chat.root.submit(
-        { type: "input", content: [hidden], whenBusy: "followUp", requestId: report.requestId },
-        context,
-      );
+      if (!report.untilPlaced) {
+        await chat.root.submit(
+          { type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
+          context,
+        );
+        return;
+      }
+      // The cloud keeps a report until this computer acknowledges it, so this returns only once the report is in
+      // Stella's transcript: a stop, restart or brain move before that leaves it with the cloud to offer again.
+      for (let round = 0; round < REPORT_ADMIT_ROUNDS; round += 1) {
+        const submission = await chat.root.submit(
+          {
+            type: "input",
+            content: [hidden],
+            whenBusy: "followUp",
+            onAbort: "keep",
+            requestId: round === 0 ? report.requestId : `${report.requestId}:again:${round}`,
+          },
+          context,
+        );
+        const outcome = await untilPlaced(conversationId, chat, submission);
+        if (outcome === "placed") return;
+        if (outcome === "elsewhere") throw new Error("Stella runs on another computer now; the cloud offers this report there.");
+        if (receipt && (await transcriptHasPrompt(chat, receipt))) return;
+      }
+      throw new Error(`Stella's chat withdrew ${report.requestId} ${REPORT_ADMIT_ROUNDS} times before taking it in.`);
     },
     async agentStatus(
       threadId: string,
@@ -3044,6 +3322,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           await modelsSettled(chat);
           for (const engine of cliEngines) engine.abort(request.conversationId);
           await stopStella(chat.harness, chat.root, context);
+          if ((await brainHost(request.conversationId)) === null) await answerKept(chat);
           return { ok: true };
         }
         case "watch":

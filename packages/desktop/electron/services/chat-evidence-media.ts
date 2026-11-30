@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { nativeImage, type NativeImage } from "electron";
 import { EVIDENCE_PEAK_COUNT } from "@stella/contracts/chat-evidence";
+import { readZipEntries } from "@stella/node-shared/shared/zip";
 import {
   offscreenAudioPeaks,
   offscreenMediaDurationMs,
@@ -494,17 +495,10 @@ export const archiveEntryExtensions = async (
 ): Promise<string[] | null> => {
   if (path.extname(filePath).toLowerCase() !== ".zip") return null;
   try {
-    const { BlobReader, ZipReader } = await import("@zip.js/zip.js");
-    const bytes = await fs.readFile(filePath);
-    const reader = new ZipReader(new BlobReader(new Blob([new Uint8Array(bytes)])));
-    try {
-      const entries = await reader.getEntries();
-      return entries
-        .filter((entry) => !entry.directory)
-        .map((entry) => path.extname(entry.filename));
-    } finally {
-      await reader.close().catch(() => undefined);
-    }
+    const entries = await readZipEntries(filePath);
+    return entries
+      .filter((entry) => !entry.directory)
+      .map((entry) => path.extname(entry.name));
   } catch {
     return null;
   }

@@ -56,6 +56,276 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-11-30",
+    title: "More of your computer on your other devices",
+    summary: "A paired phone or computer now opens this computer's files, memory and model, even with no account signed in.",
+    tags: ["Improvements"],
+    highlights: [
+      "Open the Drive files a computer's chat links to, right from your phone or another computer.",
+      "Read and switch a computer's memory, and pick the model it runs, from any paired device.",
+      "A message sent to a computer that's away says so, and sends when it's back.",
+      "On your phone, a computer's chat shows its history and running tasks even while it's away.",
+    ],
+  },
+  {
+    date: "2026-11-30",
+    title: "Views work without an account",
+    summary: "Signed out, your computer keeps your views, their data and their storage itself.",
+    tags: ["Improvements"],
+    highlights: [
+      "Apps lists the views you made on this computer and opens them, with no account needed.",
+      "Views update live and keep what you save in them, right on your computer.",
+      "Another computer paired to this one shows the same views, and changes on either side show on both.",
+    ],
+  },
+  {
+    date: "2026-11-30",
+    title: "Your computer's chats on your other devices",
+    summary: "A phone or computer paired to this one opens its chats the same way it opens your account's chats.",
+    tags: ["Improvements"],
+    highlights: [
+      "Chats kept on a paired computer load their full history and stream replies live on your phone and other computers.",
+      "Messages and files you send to a paired computer go out the same way as in your account's chats.",
+    ],
+    more: [
+      "Chats kept on this computer start replying right away.",
+    ],
+  },
+  {
+    date: "2026-11-30",
+    title: "A task's whole story in focus view",
+    summary: "Focus view reads back to the very start of a task, and the activity board's notes read cleanly.",
+    tags: ["Fixes"],
+    highlights: [
+      "Focus view loads a task's earlier messages all the way back to its start.",
+      "Notes on the activity board read as plain text, without stray formatting marks.",
+    ],
+    more: [
+      "Older chat history kept in the cloud loads in full again instead of stopping early.",
+    ],
+  },
+  {
+    date: "2026-11-30",
+    title: "See what Stella is working on",
+    summary: "The activity menu now shows a board of everything Stella and her helpers are doing, step by step, on desktop, web and phone.",
+    tags: ["New"],
+    highlights: [
+      "Click the activity button to see each task's checklist as it moves, and open any task from its row.",
+      { text: "On your phone, checklists unfold in place and a fresh task opens on its message.", product: "Mobile" },
+      "One click on an image zooms in, and you can drag to look around while zoomed.",
+    ],
+    more: [
+      "When you're reading near the end of a chat, new messages glide into view; older pages stay put when several messages arrive at once.",
+      "On Windows, Stella keeps its own name and icon in Start and the taskbar instead of showing Electron's.",
+      "Views Stella makes animate their drawings reliably.",
+    ],
+  },
+  {
+    date: "2026-11-30",
+    title: "Smooth dictation and live drawings again",
+    summary: "The dictation waveform and animated drawings in views move smoothly again, and Stella's list of what's running stays accurate.",
+    tags: ["Fixes"],
+    highlights: [
+      "The dictation waveform, animated drawings in views and Show Stella's ink move smoothly again, while Stella still draws nothing when the screen is still.",
+      "Helpers that finished their work show as done instead of running for days.",
+    ],
+    more: [
+      "Stella frees the memory an update's old screens used, instead of keeping it until restart.",
+      "Running a second copy of Stella no longer closes the first one's browser connection when it quits.",
+      "Stella reads back her own long conversations faster and more precisely.",
+    ],
+  },
+  {
+    date: "2026-11-30",
+    title: "Lighter, smoother, and richer views",
+    summary: "Stella uses much less memory and CPU, scrolls smoothly, and views can now show maps, photos, sound and ask AI.",
+    tags: ["New", "Polish", "Fixes"],
+    highlights: [
+      "Stella uses much less memory and CPU, and no longer keeps redrawing itself while nothing on screen is changing.",
+      "Chats scroll smoothly: new messages and replies glide into view instead of jumping.",
+      "Views can show maps, date pickers, small trend lines and reorderable lists, use your photos and files, play sounds, and ask AI for answers as they go.",
+      "On a new computer, Stella starts on her own free AI right away, and connecting a plan is optional.",
+    ],
+    more: [
+      "Stella's reply stays below a message you sent while she was still answering.",
+      "On Linux, the window keeps its picture while you resize it.",
+      "Your phone and the web show where each chat runs, as picked on any device.",
+      { text: "Cloud chats no longer stop right as they start.", product: "Backend" },
+      { text: "Agents can work faster, with higher request limits on every plan.", product: "Backend" },
+      { text: "A cloud chat set to an AI that only runs on a computer says so instead of failing quietly.", product: "Backend" },
+    ],
+  },
+  {
+    date: "2026-11-30",
+    title: "Chat before you sign in",
+    summary: "A new Stella answers your first few messages before you sign in, and Stella's own model is now Muse Ember.",
+    tags: ["New", "Fixes"],
+    highlights: [
+      "On a new computer, Stella answers your first few messages before you sign in or choose an AI, then asks you to sign in to keep going for free.",
+      { text: "Stella's own model is now Muse Ember, for chats and tasks alike.", product: "Backend" },
+    ],
+    more: [
+      "Pasted text's preview stays inside its card and scrolls there, with no tooltip on top of it.",
+    ],
+  },
+  {
+    date: "2026-11-30",
+    title: "Faster first start on Windows",
+    summary: "A new install on Windows finishes setting up in about half a minute instead of four, and Stella starts its work faster on a Mac.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      { text: "On Windows, a new install finishes setting up in about half a minute instead of four or five.", product: "Launcher" },
+      "On a Mac, Stella's background work gets going faster each time it starts.",
+    ],
+  },
+  {
+    date: "2026-11-29",
+    title: "Apps and Views, and a faster first start",
+    summary: "Your views sort into Apps you keep and Views you read once, and a new install of Stella finishes setting up in seconds.",
+    tags: ["New", "Polish", "Fixes"],
+    highlights: [
+      "Apps now has two tabs: Apps for the tools you keep coming back to, Views for reports and one-offs. Move any of them with Add to Apps or Remove from Apps.",
+      "A new install finishes setting up in a few seconds instead of most of a minute.",
+    ],
+    more: [
+      "Tables in chat wrap their text inside the message instead of running past it.",
+      "Stella's working mark no longer goes blank or freezes while she works.",
+      "The viewer's header is down to five icons, with Share right there and no Undo bar.",
+      "On Linux, .m4a audio plays, and a clip that can't play says why.",
+      "Tabs and the + button in the top bar no longer run into the activity label, and the open tab scrolls into view.",
+    ],
+  },
+  {
+    date: "2026-11-29",
+    title: "Undo just the last update",
+    summary: "Undo on a \"Stella updated\" notification takes back only that update, and tall views show when there's more to scroll.",
+    tags: ["Fixes"],
+    highlights: [
+      "Undo on \"Stella updated\" takes back just that update, and says so plainly when there's no earlier version to go back to.",
+      "A view taller than its space fades at the edge, so a list under a drawing reads as scrollable instead of cut off.",
+    ],
+  },
+  {
+    date: "2026-11-29",
+    title: "Smoother live views",
+    summary: "Animated views and drawings use far less of your computer, and a failed update leaves Stella exactly as it was.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Animated views and drawings, even ones with long lists, use a small fraction of the CPU they did.",
+      "If an update can't finish, Stella puts everything back the way it was and keeps your own changes.",
+    ],
+    more: [
+      "Screen readers name the buttons around the message box, in every language.",
+      "An update started from a notification that fails explains why, the same way the Updates page does.",
+    ],
+  },
+  {
+    date: "2026-11-29",
+    title: "Faster first start, steadier sign-in",
+    summary: "A new install of Stella opens in seconds, sign-in no longer fails now and then, and animated views run smoother on Linux.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "A new install opens Stella in a few seconds and finishes setting up behind the window.",
+      { text: "Signing in no longer fails now and then when several requests arrive at once.", product: "Backend" },
+    ],
+    more: [
+      "On Linux, animated views and drawings use much less CPU on fast displays, and the loading shimmer no longer freezes.",
+      "A synced view that breaks while it's being edited keeps showing its last working version.",
+      "A synced view switches to its file as soon as the file arrives on this computer.",
+    ],
+  },
+  {
+    date: "2026-11-29",
+    title: "Even less memory, and chats in the cloud work again",
+    summary: "Stella uses about a quarter less memory in the background, and chats that run in the cloud answer again.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Chats that run in the cloud answer again; for a few hours they stopped before replying.",
+      "Stella's background work uses about a quarter less memory, and Stella gives memory back when it's idle.",
+    ],
+    more: [
+      "Stopping a cloud chat no longer cancels a newer message you sent right after.",
+      "A finished task that wakes up and starts something new waits for it again instead of stopping early.",
+      "When two of your computers get the same update, the second no longer waits on a merge the first gave up on.",
+      "Opening many image previews at once no longer slows Stella down.",
+      "Claude Code tasks no longer stall after Stella started to quit and then stayed open.",
+    ],
+  },
+  {
+    date: "2026-11-29",
+    title: "Lighter on your computer",
+    summary: "Views you've scrolled past stop drawing, scrolling a chat takes about half the work, and image previews use less memory.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Views you've scrolled out of sight stop drawing, so a chat full of live views barely uses the processor.",
+      "Scrolling a chat takes about half the work it did, and image previews use less memory.",
+    ],
+    more: [
+      "Opening Stella no longer leaves a \"Couldn't load activity\" notice in the bell; ones already there clear themselves.",
+    ],
+  },
+  {
+    date: "2026-11-29",
+    title: "Smoother on Linux, lighter while tasks run, and steadier fallbacks",
+    summary: "Stella on Linux no longer freezes when the desktop stalls, uses less memory while tasks run, and keeps your chat on the computer you picked.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Stella on Linux no longer freezes after the desktop stalls or while it's busy, and menus in pages inside Stella open at their normal size.",
+      "Stella uses much less memory and redraws less while tasks run, especially on fast refresh-rate screens.",
+      "When the computer you chose for a chat is away, another one that runs your model takes over, and the chat goes back once your computer returns.",
+    ],
+    more: [
+      "GPT-6.2 Sol is now the default ChatGPT model and GPT-6.2 Astra the top one; earlier picks move over once.",
+      "A computer standing in for another answers on its best signed-in model instead of failing for a missing sign-in.",
+      "Reports from your tasks are no longer lost when you press Stop or Stella restarts.",
+      "Moving a chat onto Gemini starts right away instead of waiting to shorten its history first.",
+      "Views a task makes stay in Apps until Stella shows them in her reply.",
+      "The dictation waveform moves again on Linux and Windows.",
+      "PDFs no longer flash white while you scroll.",
+      "Messages you send from your phone no longer show as aborted when Stella answers them on another computer.",
+      { text: "The launcher draws its own window instead of a web page, so it uses far less memory while Stella runs.", product: "Launcher" },
+    ],
+  },
+  {
+    date: "2026-11-29",
+    title: "Views for every visual, and updates that show their progress",
+    summary: "Charts, trackers and other visuals Stella makes are now views you can use right in the chat, and Update shows how far along a new version is.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Every visual Stella makes, from a chart to a small tracker or tool, is now a view you can use right in the chat, on your computer and on stella.sh.",
+      "While a new version gets ready, the Update button shows how far along it is.",
+      "Stopping a task always sticks now, even when a message or a move to another computer is on its way at the same moment.",
+    ],
+    more: [
+      "Stella no longer makes new cloud apps; the apps you already have keep working.",
+      "If an update leaves Stella broken, Undo now also puts back the packages the older version needs.",
+      { text: "The launcher checks for a newer version of itself every few hours and moves onto it the next time Stella starts.", product: "Launcher" },
+      "On Windows, websites inside Stella keep you signed in after Stella's engine updates.",
+      "Stella quits in under a second on Mac and Linux.",
+      "On Windows, computer use and screen readers see what's in Stella's window right away.",
+      "A table with a label column no longer breaks the view it's in.",
+      "Sending from stella.sh no longer ends in \"Not sent\" when the chosen model only runs on a computer.",
+      "A task that has finished no longer shows as Waiting after it checks in again later.",
+    ],
+  },
+  {
+    date: "2026-11-28",
+    title: "A faster, lighter Stella, and Views you can use",
+    summary: "Stella on your computer moves to a new engine that opens faster and uses less memory, and Stella can now build small interactive views right in your chat.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Stella on your computer runs on a new, lighter engine: it opens faster, scrolls smoothly and uses less memory. Your chats, settings and sign-in carry over as they are; the first start after the update fetches the new engine once.",
+      "Stella can build small interactive views in the chat, like a tracker, a checklist or a dashboard, and they work on stella.sh too.",
+      "On the Free plan, reaching the limit offers a one-click switch to your ChatGPT, Claude or Gemini plan, with Stella Plus beside it.",
+    ],
+    more: [
+      "Settings › Claude and ChatGPT is now AI plans, and Google's models are called Gemini everywhere.",
+      "A command that runs away inside a task can no longer slow down or stop Stella itself.",
+      "On Windows, opening Stella again brings its window back when it was closed to the tray.",
+      "The web chat on stella.sh opens straight into your chat, without a sign-in flash.",
+    ],
+  },
+  {
     date: "2026-11-27",
     title: "A much bigger Drive, and a guide to meet Stella",
     summary: "Drive holds up to 2 TB with no file limit, a full Drive no longer stops you sending a photo, and Stella's first message comes with a Meet Stella guide.",
@@ -94,7 +364,7 @@ export const stellaReleases: readonly StellaRelease[] = [
     highlights: [
       "If the computer a chat runs on is asleep or offline, another of your computers that is on picks the chat up, and the cloud steps in only when none can.",
       "This works for messages you send from your phone or the web too, and when you write from a computer, that computer can answer itself.",
-      "If Antigravity isn't signed in on the computer that picks a chat up, Stella answers there with Claude Code when it can.",
+      "If Gemini isn't signed in on the computer that picks a chat up, Stella answers there with Claude Code when it can.",
     ],
     more: [
       "When a long conversation needs fresh notes, Stella now writes them in the background and keeps going, and anything you send in the meantime stays in order after them.",
@@ -190,7 +460,7 @@ export const stellaReleases: readonly StellaRelease[] = [
       "The Email page has a new look on your computer, on the web and on your phone.",
     ],
     more: [
-      "Google Antigravity signs in and installs just like Claude Code.",
+      "Gemini signs in and installs just like Claude Code.",
       "The model picker follows where the chat runs, so it only shows models that place can use.",
       "Stella opens faster and uses less power while it sits idle.",
       "You never have to sign in to use Stella on your computer.",
@@ -226,7 +496,7 @@ export const stellaReleases: readonly StellaRelease[] = [
     summary: "Use Gemini on your own Google plan, and Stella’s window opens up to twice as fast.",
     tags: ["New", "Polish"],
     highlights: [
-      "Sign in to Google Antigravity in Settings, next to Claude and ChatGPT, to use Gemini models on your own Google plan. They appear in the model picker on your computer and your phone, and run on the computer you signed in on.",
+      "Sign in with Google in Settings, next to Claude and ChatGPT, to use Gemini on your own Google plan. Its models appear in the model picker on your computer and your phone, and run on the computer you signed in on.",
       "Stella’s window opens up to twice as fast, and new installs download less.",
       "Scrolling on Windows is smooth, keeping up with high-refresh screens instead of dropping frames.",
     ],

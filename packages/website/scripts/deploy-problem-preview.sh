@@ -9,6 +9,7 @@ export NEXT_PUBLIC_STELLA_BACKEND_URL="https://stella-v2-cloud-builder-dev.fromy
 export NEXT_PUBLIC_STELLA_SITE_URL="https://stella-website-problem-preview.fromyou.workers.dev"
 export NEXT_PUBLIC_STELLA_NOINDEX=1
 export VITE_STELLA_BACKEND_URL="$NEXT_PUBLIC_STELLA_BACKEND_URL"
+export VITE_STELLA_AUTH_URL="https://auth-dev.stella.sh"
 export VITE_TURNSTILE_SITE_KEY="$NEXT_PUBLIC_TURNSTILE_SITE_KEY"
 
 config=wrangler.problem-preview.jsonc

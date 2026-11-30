@@ -88,6 +88,11 @@
         "add": "Aggiungi",
         "dictationError": "Dettatura: {error}",
         "stop": "Ferma",
+        "send": "Invia",
+        "dictate": "Avvia la dettatura",
+        "transcribing": "Trascrizione…",
+        "voiceStart": "Avvia una conversazione vocale",
+        "voiceStop": "Termina la conversazione vocale",
         "placeholder": {
           "capturing": "Acquisizione dello schermo…",
           "recording": "Chiedi della registrazione…",
@@ -312,20 +317,6 @@
       },
       "voiceSession": {
         "label": "Hai parlato con Stella"
-      },
-      "catchUp": {
-        "pill": "Riepilogo",
-        "pillLabel": "Riepiloga {count} nuovi messaggi",
-        "title": "Riepilogo",
-        "done": "Fatto",
-        "ongoing": "In corso",
-        "waiting": "In attesa di te",
-        "loading": "Riepilogo in corso…",
-        "failed": "Impossibile scrivere questo riepilogo.",
-        "retry": "Riprova",
-        "empty": "Niente di nuovo da segnalare.",
-        "close": "Chiudi",
-        "notLoaded": "Quel messaggio non è più nella chat."
       },
       "attach": {
         "failedTitle": "Impossibile allegare un file",
@@ -685,10 +676,37 @@
     "stoppedReply": "Stella non è riuscita ad avviare questa risposta",
     "tryAgainHint": "Riprova.",
     "heldSend": {
-      "title": "Il tuo messaggio è in attesa",
-      "description": "Accedi a Stella o collega il tuo abbonamento ChatGPT o Claude. Verrà inviato appena lo fai.",
-      "signIn": "Accedi",
-      "connect": "Scegli la tua IA"
+      "title": "Accedi per continuare gratis",
+      "description": "Non serve nessun abbonamento IA. Il tuo messaggio parte appena accedi.",
+      "signIn": "Accedi"
+    },
+    "connectPlan": {
+      "outTitle": "Hai esaurito l'uso gratuito",
+      "outBody": "Continua gratis con il piano IA che hai già.",
+      "outBodyChatGpt": "Continua gratis con il piano ChatGPT che hai già.",
+      "nearTitle": "L'uso gratuito è quasi esaurito",
+      "nearBody": "Poi continua gratis con il piano IA che hai già.",
+      "nearBodyChatGpt": "Poi continua gratis con il piano ChatGPT che hai già.",
+      "chooseTitle": "Collega il tuo piano IA",
+      "chooseBody": "Stella funziona gratis con quello. Il messaggio parte appena ti colleghi.",
+      "chooseBodyNoResend": "Stella funziona gratis con quello.",
+      "connect": "Collega il tuo piano IA",
+      "connectChatGpt": "Collega ChatGPT",
+      "plans": "Vedi i piani",
+      "noPlan": "Nessun piano IA?",
+      "plus": "Passa a Stella Plus · {price}/mese",
+      "otherWays": "Usa una chiave API o un modello locale",
+      "waiting": "Completa l'accesso nel browser.",
+      "claudeCliMissing": "Installa prima Claude Code, poi riprova.",
+      "failed": "Il collegamento non è riuscito. Riprovare?",
+      "sending": "Collegato. Invio del messaggio…",
+      "connected": "Collegato. È tutto pronto.",
+      "plusSending": "Ora hai Stella Plus. Invio del messaggio…",
+      "plusReady": "Ora hai Stella Plus.",
+      "bubble": "Hai esaurito l'uso gratuito di Stella. Collega il tuo piano ChatGPT, Claude o Gemini per continuare gratis, oppure passa a Stella Plus.",
+      "pillLead": "Hai Claude, ChatGPT o Gemini?",
+      "pillLeadChatGpt": "Hai ChatGPT?",
+      "pillAction": "Collega il tuo piano"
     }
   },
   "cloudBrowser": {
@@ -1085,15 +1103,18 @@
     },
     "savedValuesDevices": {
       "allowTitle": "Consentire {name}?",
+      "allowBody": "{name} riceverà tutti i tuoi accessi salvati.",
       "notNow": "Non ora",
       "allow": "Consenti",
       "failed": "Non è andato a buon fine. Riprova.",
       "matchTitle": "Controlla che {name} mostri questo codice",
       "otherDevice": "il tuo altro dispositivo",
-      "useAnother": "Usa un altro dispositivo",
       "matches": "Corrisponde",
       "getTitle": "Porta qui i tuoi accessi",
       "getBody": "Consentila su {names}.",
+      "unlockTitle": "Usare qui i tuoi accessi salvati?",
+      "unlockBody": "Così questo computer riceve tutti i tuoi accessi salvati. Consentilo su {names}.",
+      "unlockBodyFor": "Stella ha bisogno del tuo accesso salvato per {service}. Così questo computer riceve tutti i tuoi accessi salvati. Consentilo su {names}.",
       "cloudUsed": "Un'attività cloud ha usato {label}"
     }
   },
@@ -1795,6 +1816,20 @@
       "makePrivate": "Rendi privato",
       "shareFailed": "Impossibile modificare il link",
       "missing": "Questa vista non è più nelle tue app."
+    },
+    "p2p": {
+      "title": "Usa la Stella del tuo computer",
+      "intro": "Sul computer, apri Impostazioni › Account › Connetti un dispositivo e scansiona il codice visualizzato. Si connette direttamente al tuo computer, senza account.",
+      "cameraDenied": "Stella non può usare la fotocamera. Consenti l’accesso nelle Impostazioni o incolla il codice.",
+      "invalidCode": "Questo non è un codice di abbinamento di Stella.",
+      "confirmTitle": "Associare a {name}?",
+      "confirmTitleUnknown": "Associare a questo computer?",
+      "confirmIntro": "Associa solo il tuo computer: questo telefono potrà usare la sua Stella.",
+      "confirmId": "ID computer {id}",
+      "confirmPair": "Associa",
+      "checking": "Verifica del computer…",
+      "computers": "I tuoi computer",
+      "cloudChats": "{name} conserva le sue chat nel tuo account Stella. Accedi qui con quell’account per vederle."
     }
   },
   "onboarding": {
@@ -1829,7 +1864,7 @@
       },
       "messages": {
         "extras": "Almost done. A little housekeeping, then we start.",
-        "signin": "Ciao, sono Stella. Per prima cosa scegli come penso: il piano Claude o ChatGPT che hai già, la tua chiave o un account Stella."
+        "signin": "Ciao, sono Stella. Puoi iniziare a chattare subito."
       },
       "progress": "Avanzamento della configurazione",
       "replies": {
@@ -1837,40 +1872,41 @@
       },
       "send": "Send",
       "signin": {
-        "body": "Ne basta uno. Puoi aggiungere gli altri più tardi.",
+        "body": "Gratis per iniziare, nessun abbonamento.",
         "claudeCliMissing": "Installa prima Claude Code, poi riprova.",
         "connect": "Collega",
         "error": "Non si è collegato. Riprovi?",
-        "hint": "Iniziare è gratis.",
         "inUse": "In uso",
         "options": {
           "apikey": {
-            "body": "Usa la tua chiave di Anthropic, OpenAI, Google e altri.",
             "title": "Chiave API"
           },
           "chatgpt": {
             "body": "Accedi con ChatGPT per usare il tuo piano.",
             "title": "ChatGPT"
           },
+          "gemini": {
+            "body": "Accedi con Google per usare Gemini.",
+            "title": "Gemini"
+          },
           "claude": {
             "body": "Usa il tuo abbonamento Claude Pro o Max.",
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Google o e-mail. Le tue chat ti seguono sul telefono.",
-            "title": "Account Stella"
+            "body": "IA integrata, gratis per iniziare",
+            "title": "Stella"
           }
         },
         "settledDesc": "Puoi cambiarlo in qualsiasi momento nelle Impostazioni.",
         "settledEngine": "Uso di {name}",
-        "settledStella": "Accesso a Stella effettuato",
         "signIn": "Accedi",
-        "title": "Scegli la tua IA",
+        "title": "Stella è pronta",
         "use": "Usa",
         "waiting": "Completa l'accesso nel browser, poi torna qui.",
-        "settledNone": "Nessuna IA scelta per ora",
-        "settledNoneDesc": "Accedi o collega un abbonamento quando vuoi per iniziare a chattare.",
-        "fineOwnPlan": "ChatGPT e Claude Code usano il tuo abbonamento con OpenAI o Anthropic. Puoi cambiarlo quando vuoi nelle Impostazioni."
+        "settledTrial": "Stella è pronta",
+        "settledTrialDesc": "Accedi quando vuoi per continuare gratis.",
+        "useApiKey": "Usa una chiave API"
       },
       "skipSetup": "Skip setup"
     },
@@ -2143,7 +2179,7 @@
       "active": "Attivo",
       "addInCloud": "Nel cloud",
       "addOnComputer": "Su questo computer",
-      "cardIntro": "Usa il piano Claude o ChatGPT che paghi già.",
+      "cardIntro": "Usa il piano Claude, ChatGPT o Gemini che paghi già.",
       "chatgptBrowserWaiting": "Completa l'accesso a ChatGPT nel browser.",
       "chatgptCloudSignedIn": "Il tuo cloud ha eseguito l’accesso a ChatGPT.",
       "chatgptComputerSignedIn": "Questo computer ha eseguito l’accesso a ChatGPT.",
@@ -2188,7 +2224,9 @@
         "reasonCloudLogin": "L’accesso del cloud",
         "reasonOtherLogin": "Aggiunto in Stella",
         "reasonOwnLogin": "L’accesso a Claude Code di questo computer",
-        "reasonSelected": "Scelto in Stella"
+        "reasonSelected": "Scelto in Stella",
+        "noteKeychain": "{place}: l’accesso è ancora salvato, ma il Portachiavi del Mac non lo trova.",
+        "rowKeychain": "Non trovato nel Portachiavi"
       },
       "claudeLogin": {
         "approve": "Approva nella pagina di Anthropic che si è aperta e l'accesso si completerà da solo.",
@@ -2256,14 +2294,13 @@
       "whereNone": "Accesso non effettuato",
       "stellaModels": "Modelli di Stella",
       "stellaModelsHint": "Incluso nel tuo piano Stella",
-      "antigravityTitle": "Google Antigravity",
+      "antigravityTitle": "Gemini",
       "antigravitySignIn": "Accedi con Google",
-      "antigravitySignedIn": "Questo computer ha effettuato l'accesso a Google Antigravity.",
-      "antigravityHint": "Gemini con il tuo piano Google",
+      "antigravitySignedIn": "Questo computer ha effettuato l'accesso a Gemini.",
+      "antigravityHint": "Usa il tuo piano Google",
       "antigravityOpened": "La pagina di accesso di Google si è aperta nel browser. Accedi lì, poi incolla il codice che ti mostra.",
       "antigravityCode": "Incolla il codice mostrato da Google",
-      "antigravityPreparing": "Preparazione di Google Antigravity…",
-      "antigravityRisk": "Google può limitare gli account usati per lavoro non presidiato."
+      "antigravityPreparing": "Preparazione di Gemini…"
     },
     "engineModels": {
       "ariaLabel": "Modelli {engine}",
@@ -2622,7 +2659,7 @@
       "general": "Generale",
       "shortcuts": "Scorciatoie",
       "privacy": "Privacy",
-      "ai": "Claude e ChatGPT"
+      "ai": "Piani IA"
     },
     "title": "Impostazioni",
     "voiceAgent": {
@@ -2686,6 +2723,11 @@
       "removedHere": "Rimosso dai tuoi dispositivi",
       "declined": "Non consentito",
       "askAgain": "Chiedi di nuovo",
+      "onOtherDevices": "I tuoi accessi salvati sono su {names}",
+      "useHereHint": "Usarli qui li dà tutti a questo computer.",
+      "useHere": "Usali qui",
+      "notSyncingWith": "Non sincronizzato con {names}",
+      "syncHere": "Sincronizza qui",
       "asked": "Richiesta inviata alle {time}. Consentila su {names}.",
       "askFailed": "Impossibile inviare la richiesta. Stella continua a provare.",
       "askedNow": "Richiesta inviata",
@@ -2780,6 +2822,8 @@
         "developerCheckout": "Stella qui è avviata da una copia di sviluppo: gli aggiornamenti non la modificano e nulla viene condiviso con gli altri tuoi computer."
       },
       "updating": "Aggiornamento…",
+      "gettingUpdateReady": "Preparazione dell'aggiornamento…",
+      "downloadingUpdate": "Download dell'aggiornamento…",
       "afterRecording": "Dopo la registrazione",
       "afterReply": "Quando Stella ha finito di rispondere",
       "devices": {
@@ -3601,7 +3645,10 @@
     "signIn": "Accedi",
     "signedInContinuing": "Accesso a Claude eseguito. Stella sta rispondendo.",
     "signedInAsResend": "Accesso a Claude eseguito come {email}. Invia di nuovo il messaggio per continuare.",
-    "signedInResend": "Accesso a Claude eseguito. Invia di nuovo il messaggio per continuare."
+    "signedInResend": "Accesso a Claude eseguito. Invia di nuovo il messaggio per continuare.",
+    "keychainTitle": "Claude non trova il tuo accesso su questo Mac",
+    "keychainDescription": "Il tuo accesso a Claude è ancora salvato nel portachiavi di login di questo Mac, ma le ricerche nel Portachiavi non lo trovano, di solito perché il portachiavi di login è stato tolto dall’elenco di ricerca. Non è stata chiusa nessuna sessione.",
+    "keychainHeldDescription": "Il tuo accesso a Claude è ancora salvato nel portachiavi di login di questo Mac, ma le ricerche nel Portachiavi non lo trovano. Non è stata chiusa nessuna sessione. Il tuo messaggio è conservato e partirà non appena verrà ritrovato."
   },
   "email": {
     "title": "Email",
@@ -4052,13 +4099,16 @@
     "forgetBody": "Questo dispositivo smette di collegarsi. Le chat restano su quel computer.",
     "computerChat": "Stella su {name}",
     "pair": {
-      "intro": "Scansiona questo con Stella sul telefono o incolla il codice in Stella su un altro computer. Si collega direttamente a questo computer, senza account, e funziona una sola volta.",
-      "copy": "Copia codice"
+      "intro": "Scansiona questo codice con Stella sul telefono. Su un altro computer, inserisci il codice qui sotto in Stella, in «Usa la Stella di un altro computer».",
+      "copy": "Copia codice",
+      "shortLabel": "Codice di abbinamento breve",
+      "useOffline": "Usa codice offline",
+      "noShort": "I codici brevi richiedono Internet. Incolla invece questo codice sull’altro computer."
     },
     "enter": {
       "title": "Usa la Stella di un altro computer",
-      "intro": "Su quel computer apri Impostazioni › Account › Collega un dispositivo, poi incolla qui il codice.",
-      "label": "Codice di abbinamento",
+      "intro": "Oppure inserisci il codice da Impostazioni › Account › Connetti un dispositivo di quel computer.",
+      "label": "Codice",
       "connect": "Collega",
       "connecting": "Collegamento…"
     },
@@ -4077,7 +4127,29 @@
       "held": "{name} è in stop o offline. Il tuo messaggio partirà appena torna.",
       "connecting": "Collegamento a {name}…",
       "unpaired": "{name} ha scollegato questo dispositivo.",
-      "back": "Torna a questo computer"
+      "back": "Torna a questo computer",
+      "memoryTitle": "Memoria di {name}",
+      "memoryEmpty": "Non c’è ancora niente di salvato."
+    },
+    "local": {
+      "label": "Trova dispositivi su questa rete",
+      "description": "Telefoni e computer sulla stessa rete possono associarsi senza codice. Il computer potrebbe chiedere di consentire l’accesso alla rete locale."
+    },
+    "nearby": {
+      "title": "Computer nelle vicinanze",
+      "looking": "Ricerca di computer su questa rete…",
+      "waiting": "Consentilo su {name} per continuare.",
+      "connectTo": "Connetti a {name}",
+      "digitsTitle": "Connetti a {name}",
+      "digitsIntro": "Inserisci le sei cifre che {name} mostra ora.",
+      "digitsLabel": "Codice a sei cifre",
+      "denied": "{name} non ha consentito l’accesso.",
+      "ended": "{name} ha chiuso la richiesta. Riprova.",
+      "requestTitle": "{name} vuole usare la Stella di questo computer",
+      "requestIntro": "Inserisci questo codice su {name} per consentire l’accesso. Se non l’hai richiesto, non consentirlo.",
+      "deny": "Non consentire",
+      "allow": "Consenti",
+      "allowIntro": "Consentilo solo se stai collegando {name} in questo momento."
     }
   }
 }

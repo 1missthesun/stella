@@ -39,13 +39,13 @@ export const CLAUDE_ENGINE_MODELS: readonly EngineModelOption[] = [
 
 export const CHATGPT_ENGINE_MODELS: readonly EngineModelOption[] = [
   {
-    id: "gpt-6.1-sol",
-    name: "GPT-6.1 Sol",
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
     description: "Balanced default for everyday coding",
   },
   {
-    id: "gpt-6-astra",
-    name: "GPT-6 Astra",
+    id: "gpt-6.2-astra",
+    name: "GPT-6.2 Astra",
     description: "Most capable for hard, long tasks",
   },
   {
@@ -54,6 +54,21 @@ export const CHATGPT_ENGINE_MODELS: readonly EngineModelOption[] = [
     description: "Fast and low-cost",
   },
 ];
+
+/**
+ * ChatGPT picks saved before GPT-6.2 move to their successor once (desktop
+ * preferences and the account's cloud selection); a later pick of the older
+ * model sticks. Raise CHATGPT_MODEL_GENERATION when adding entries.
+ */
+export const CHATGPT_REPLACED_MODELS: Readonly<Record<string, string>> = {
+  "gpt-6.1-sol": "gpt-6.2-sol",
+  "gpt-6-astra": "gpt-6.2-astra",
+};
+
+export const CHATGPT_MODEL_GENERATION = 1;
+
+export const chatGptModelSuccessor = (id: string): string =>
+  Object.hasOwn(CHATGPT_REPLACED_MODELS, id) ? CHATGPT_REPLACED_MODELS[id]! : id;
 
 export const ANTIGRAVITY_MODEL_IDS: readonly string[] = [
   "gemini-4-neon",

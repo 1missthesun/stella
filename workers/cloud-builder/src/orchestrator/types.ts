@@ -70,6 +70,8 @@ export type ChatTurnRequest = {
   ownerPurgeGeneration?: string;
   ownerPurgeLeaseId?: string;
   queuedAt?: number;
+  /** The journal's newest row when this message arrived while another turn was still running. */
+  sentAfterSeq?: number;
 };
 
 export type ChatTurnAdmissionReceipt = {
@@ -196,6 +198,7 @@ export type BrainHandoff = {
   deviceId: string;
   clientMsgId: string;
   prompt: string;
+  model?: string;
 };
 
 export type AgentsView = {

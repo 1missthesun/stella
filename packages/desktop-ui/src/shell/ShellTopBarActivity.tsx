@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
   animate,
@@ -65,8 +64,6 @@ const preloadActivityOverview = (): void => {
 const ActivityOverview = lazy(loadActivityOverview);
 
 const PRELOAD_IDLE_TIMEOUT_MS = 3000;
-const HOVER_OPEN_DELAY_MS = 80;
-const HOVER_CLOSE_DELAY_MS = 220;
 
 const schedulePreloadWhenIdle = (): (() => void) => {
   if (typeof window.requestIdleCallback === "function") {
@@ -162,24 +159,10 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity() {
   useEffect(() => schedulePreloadWhenIdle(), []);
 
   const [open, setOpen] = useState(false);
-  const [pinned, setPinned] = useState(false);
-  const hoverTimer = useRef<number | null>(null);
-  const openedByHover = useRef(false);
-
-  const clearHoverTimer = useCallback(() => {
-    if (hoverTimer.current !== null) {
-      window.clearTimeout(hoverTimer.current);
-      hoverTimer.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearHoverTimer, [clearHoverTimer]);
 
   const closeMenu = useCallback(() => {
-    clearHoverTimer();
     setOpen(false);
-    setPinned(false);
-  }, [clearHoverTimer]);
+  }, []);
 
   useEffect(() => {
     if (!hasActivity && open) closeMenu();
@@ -187,69 +170,23 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity() {
 
   const handleOpenChange = useCallback(
     (next: boolean) => {
-      if (next) {
-        clearHoverTimer();
-        openedByHover.current = false;
+      if (next && hasActivity) {
         setOpen(true);
-        setPinned(true);
       } else {
         closeMenu();
       }
     },
-    [clearHoverTimer, closeMenu],
-  );
-
-  const handlePointerEnter = useCallback(
-    (event: ReactPointerEvent) => {
-      if (event.pointerType !== "mouse") return;
-      preloadActivityOverview();
-      clearHoverTimer();
-      if (open || !hasActivity) return;
-      hoverTimer.current = window.setTimeout(() => {
-        hoverTimer.current = null;
-        openedByHover.current = true;
-        setOpen(true);
-      }, HOVER_OPEN_DELAY_MS);
-    },
-    [clearHoverTimer, hasActivity, open],
-  );
-
-  const handlePointerLeave = useCallback(
-    (event: ReactPointerEvent) => {
-      if (event.pointerType !== "mouse") return;
-      clearHoverTimer();
-      if (pinned) return;
-      hoverTimer.current = window.setTimeout(() => {
-        hoverTimer.current = null;
-        setOpen(false);
-      }, HOVER_CLOSE_DELAY_MS);
-    },
-    [clearHoverTimer, pinned],
+    [closeMenu, hasActivity],
   );
 
   const handleTriggerClick = useCallback(
     (event: ReactMouseEvent) => {
       event.preventDefault();
-      clearHoverTimer();
-      if (open && pinned) {
-        closeMenu();
-        return;
-      }
-      openedByHover.current = false;
-      setOpen(true);
-      setPinned(true);
+      if (!hasActivity) return;
+      setOpen((prev) => !prev);
     },
-    [clearHoverTimer, closeMenu, open, pinned],
+    [hasActivity],
   );
-
-  const handleOpenAutoFocus = useCallback((event: Event) => {
-    if (openedByHover.current) event.preventDefault();
-  }, []);
-
-  const handleCloseAutoFocus = useCallback((event: Event) => {
-    if (openedByHover.current) event.preventDefault();
-    openedByHover.current = false;
-  }, []);
 
   const settle = reduceMotion
     ? { duration: 0 }
@@ -270,8 +207,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity() {
             className="shell-topbar-activity__trigger"
             data-open={open || undefined}
             disabled={!hasActivity}
-            onPointerEnter={handlePointerEnter}
-            onPointerLeave={handlePointerLeave}
+            onPointerEnter={preloadActivityOverview}
             onClick={handleTriggerClick}
             onFocus={preloadActivityOverview}
             aria-label={
@@ -337,10 +273,6 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity() {
           sideOffset={6}
           collisionPadding={8}
           className="shell-topbar-activity-menu-popover"
-          onPointerEnter={handlePointerEnter}
-          onPointerLeave={handlePointerLeave}
-          onOpenAutoFocus={handleOpenAutoFocus}
-          onCloseAutoFocus={handleCloseAutoFocus}
         >
           <ActivityMenu onNavigate={closeMenu} />
         </PopoverContent>

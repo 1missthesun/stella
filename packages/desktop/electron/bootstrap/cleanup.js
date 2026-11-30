@@ -3,7 +3,7 @@ import { stopOrphanedStellaBrowserDaemons } from "../services/stella-browser-bri
 import { stopNativeHelperDaemons } from "../native-helper-daemon.js";
 import { stopOfficePreviewSessions } from "./office-preview-bridge.js";
 import { joinWithTimeout } from "@stella/node-shared/shared/join-timeout";
-import { isRelaunching } from "../launcher-client.js";
+import { isRelaunching, relaunchKeepsRuntime } from "../launcher-client.js";
 const RUNTIME_SHELLS_SHUTDOWN_TIMEOUT_MS = 4_000;
 const RUNTIME_EXIT_TIMEOUT_MS = 2_500;
 const RUNTIME_TEARDOWN_TIMEOUT_MS = RUNTIME_SHELLS_SHUTDOWN_TIMEOUT_MS + RUNTIME_EXIT_TIMEOUT_MS + 500;
@@ -16,7 +16,7 @@ export const registerBootstrapProcessCleanups = (context) => {
             return Promise.resolve();
         }
         if (runtimeTeardown?.runner !== runner) {
-            const keep = isRelaunching() && context.state.keepRuntimeAcrossRelaunch;
+            const keep = isRelaunching() && context.state.keepRuntimeAcrossRelaunch && relaunchKeepsRuntime();
             const teardown = keep ? runner.stop({ relaunching: true }).catch((error) => {
                 console.warn("[cleanup] Runtime detach failed:", error);
             }) : (async () => {

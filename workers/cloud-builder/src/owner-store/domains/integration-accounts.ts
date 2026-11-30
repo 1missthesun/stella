@@ -348,8 +348,6 @@ const describeAccounts = (db: OwnerDbReader, integrationId: string): string =>
     .map((row, index) => `${labelOf(row, index)}${row.is_primary === 1 ? " (primary)" : ""}`)
     .join(", ");
 
-export const accountsSummaryText = describeAccounts;
-
 const toResolved = (row: AccountRow, index: number): ResolvedIntegrationAccount => ({
   accountId: row.account_id,
   sessionId: row.session_id,
@@ -470,14 +468,3 @@ export const purgeIntegrationAccountSessions = async (
   forgetIntegrationAccountSync(ctx, integrationId);
 };
 
-export const accountSessionsFor = async (
-  ctx: OwnerContext,
-  config: ComposioConfig,
-  integration: IntegrationRef,
-): Promise<ResolvedIntegrationAccount[]> => {
-  const active = await syncIntegrationAccounts(ctx, config, integration, { force: true });
-  return accountRowsOf(ctx.db, integration.id)
-    .map((row, index) => ({ row, index }))
-    .filter(({ row }) => active.has(row.account_id))
-    .map(({ row, index }) => toResolved(row, index));
-};

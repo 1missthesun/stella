@@ -76,7 +76,10 @@ fn syntax_kind(name: &str) -> Option<Syntax> {
 
 fn style(v: &Value) -> MarkdownStyle {
     let dark = v.get("dark").and_then(|d| d.as_bool()).unwrap_or(true);
-    let mut s = MarkdownStyle::neutral(dark);
+    // A wide table's sides cut hard, as the web chat's `overflow-x: auto` wrapper does (Rune
+    // fades them 24 pt by default); `tableFade` sets a fade in points.
+    let fade = v.get("tableFade").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+    let mut s = MarkdownStyle::neutral(dark).table_fade(fade);
     let body = rune::tok::type_::BODY;
     let colors: [(&str, Set<rune::Color>); 12] = [
         ("text", MarkdownStyle::text),
@@ -190,6 +193,20 @@ fn style(v: &Value) -> MarkdownStyle {
     }
     if let Some(o) = v.get("tableOutline") {
         s = s.table_outline(o.as_str().and_then(parse_color));
+    }
+    // `[thumb, thumbHover]`: a table too wide for `textWidth` even at its columns' longest words
+    // scrolls sideways with a scroll bar under its rows while the pointer is over it.
+    if let Some(b) = v.get("tableScrollBar").and_then(|a| a.as_array())
+        && let [Some(thumb), Some(hover)] = [0, 1].map(|i| b.get(i).and_then(Value::as_str).and_then(parse_color))
+    {
+        s = s.table_scroll_bar(thumb, hover);
+    }
+    // How columns narrow when they don't all fit on one line: `"widestFirst"` keeps short columns
+    // whole and wraps the prose ones first; `"proportional"` (the default) narrows every column.
+    match v.get("tableShrink").and_then(Value::as_str) {
+        Some("widestFirst") => s = s.table_shrink(rune_kit::TableShrink::WidestFirst),
+        Some("proportional") => s = s.table_shrink(rune_kit::TableShrink::Proportional),
+        _ => {}
     }
     if let Some(f) = v.get("body").or_else(|| v.get("bodyFont")) {
         s = s.body_font(font(f, body));
@@ -402,7 +419,7 @@ fn code_frame(n: u32, md: Markdown, v: &Value) -> Markdown {
             actions = actions.group_opacity(0.0, 1.0);
         }
         let floating = match f.actions_at {
-            Some([top, right]) => Some(actions.pin(None, Some(top), Some(right), None).raise()),
+            Some([top, right]) => Some(actions.pin(None, Some(top), Some(right), None).paint_order(1)),
             None => {
                 head = head.child(actions);
                 None
@@ -469,7 +486,7 @@ fn table_frame(n: u32, md: Markdown, v: &Value) -> Markdown {
             actions = actions.group_opacity(0.0, 1.0);
         }
         let [top, right] = f.actions_at.unwrap_or([6.0, 0.0]);
-        rune::col().key(format!("table-{}", t.index)).w_full().hover_group().child(table).child(actions.pin(None, Some(top), Some(right), None).raise())
+        rune::col().key(format!("table-{}", t.index)).w_full().hover_group().child(table).child(actions.pin(None, Some(top), Some(right), None).paint_order(1))
     })
 }
 

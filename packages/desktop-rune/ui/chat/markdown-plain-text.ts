@@ -1,86 +1,66 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
+// Plain text for chat Markdown, from Bun's native Markdown parser (no micromark/mdast in the
+// desktop UI). The web build swaps in an mdast walk (web/replace/ui/chat/markdown-plain-text.ts).
 
-type Node = { type: string; value?: string; children?: Node[]; spread?: boolean };
+type Render = (source: string, callbacks: Record<string, (children: string) => string>, options?: Record<string, boolean>) => string;
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+// Each block comes back wrapped in break marks (one line or a blank line), so nested blocks keep
+// their order in the returned string; runs of marks collapse to the widest when it is joined.
+const LINE = "\uE001";
+const PARA = "\uE002";
+const MARK_RUN = /[\uE001\uE002]+/g;
 
-type Piece = { text: string } | { breaks: number };
+const block = (mark: string, text = "") => `${mark}${text}${mark}`;
+const same = (children: string) => children;
+const none = () => "";
 
-const inline = (node: Node): string => {
-  switch (node.type) {
-    case "text":
-    case "inlineCode":
-      return node.value ?? "";
-    case "break":
-      return "\n";
-    case "image":
-    case "html":
-    case "footnoteReference":
-      return "";
-    default:
-      return (node.children ?? []).map(inline).join("");
-  }
+const CALLBACKS: Record<string, (children: string) => string> = {
+  paragraph: (children) => block(PARA, children),
+  heading: (children) => block(LINE, children),
+  code: (children) => block(LINE, children.replace(/\n$/, "")),
+  hr: () => block(LINE),
+  table: (children) => block(LINE, children.replace(/\n$/, "")),
+  thead: same,
+  tbody: same,
+  tr: (children) => `${children.replace(/\t$/, "")}\n`,
+  th: (children) => `${children}\t`,
+  td: (children) => `${children}\t`,
+  list: (children) => block(LINE, children),
+  listItem: (children) => block(LINE, children),
+  blockquote: same,
+  codespan: same,
+  strong: same,
+  emphasis: same,
+  strikethrough: same,
+  link: same,
+  image: none,
+  html: none,
+  softbreak: () => "\n",
+  hardbreak: () => "\n",
+  text: same,
 };
+const OPTIONS = { tables: true, strikethrough: true, tasklists: true };
 
 /**
  * The text a browser's `innerText` gives for chat Markdown as Streamdown draws it: paragraphs
  * apart by a blank line, other blocks by a line break, table cells by tabs, no Markdown syntax.
  */
 export function markdownPlainText(source: string): string {
-  const pieces: Piece[] = [];
-  const block = (breaks: number, text?: string) => {
-    pieces.push({ breaks });
-    if (text !== undefined) pieces.push({ text });
-    pieces.push({ breaks });
-  };
-  const walk = (node: Node) => {
-    switch (node.type) {
-      case "paragraph":
-        block(2, inline(node));
-        return;
-      case "heading":
-        block(1, inline(node));
-        return;
-      case "code":
-        block(1, node.value ?? "");
-        return;
-      case "thematicBreak":
-        block(1);
-        return;
-      case "table":
-        block(1, (node.children ?? []).map((row) => (row.children ?? []).map(inline).join("\t")).join("\n"));
-        return;
-      case "list":
-        pieces.push({ breaks: 1 });
-        for (const item of node.children ?? []) {
-          pieces.push({ breaks: 1 });
-          for (const child of item.children ?? []) {
-            if (child.type === "paragraph" && !node.spread && !item.spread) pieces.push({ breaks: 1 }, { text: inline(child) }, { breaks: 1 });
-            else walk(child);
-          }
-          pieces.push({ breaks: 1 });
-        }
-        pieces.push({ breaks: 1 });
-        return;
-      case "html":
-        return;
-      default:
-        for (const child of node.children ?? []) walk(child);
-    }
-  };
-  walk(parser.parse(source) as Node);
+  const render = (Bun as unknown as { markdown: { render: Render } }).markdown.render;
+  const marked = render(source, CALLBACKS, OPTIONS);
   let out = "";
   let pending = 0;
-  for (const piece of pieces) {
-    if ("breaks" in piece) {
-      pending = Math.max(pending, piece.breaks);
-      continue;
+  let at = 0;
+  for (const run of marked.matchAll(MARK_RUN)) {
+    const text = marked.slice(at, run.index);
+    if (text) {
+      if (out && pending) out += "\n".repeat(pending);
+      out += text;
+      pending = 0;
     }
-    if (out && pending) out += "\n".repeat(pending);
-    out += piece.text;
-    pending = 0;
+    pending = Math.max(pending, run[0].includes(PARA) ? 2 : 1);
+    at = run.index! + run[0].length;
   }
+  const tail = marked.slice(at);
+  if (tail) out += (out && pending ? "\n".repeat(pending) : "") + tail;
   return out;
 }

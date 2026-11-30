@@ -1,5 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsCardHeader, SettingsRow, SettingsSelect } from "../parts";
-import { Button, Play, Select, Switch, T } from "../../kit/compat";
+import { Button, Play, Switch, T } from "../../kit/compat";
 import { useSettings } from "../settings.styles";
 import { useState } from "react";
 import { MESSAGE_SOUNDS, type MessageSound } from "@stella/contracts/message-sound";

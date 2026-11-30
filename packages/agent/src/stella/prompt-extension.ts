@@ -39,8 +39,32 @@ const promptIdFor = (agent: StellaAgentRole): StellaAgentPromptId =>
 
 const AGENTS_MD_MAX_CHARS = 32_000;
 
-const homeFoldersLine = (folders: { home: string; stellaHome: string }): string =>
-  `Your home folder \`~\` is ${folders.home} and \`~/.stella/\` is ${folders.stellaHome}; expand \`~\` from these when a path must be absolute, never from other paths you see.`;
+type HomeFolders = { readonly home: string; readonly stellaHome: string };
+
+const trimSeparators = (dir: string): string => dir.replace(/[\\/]+$/u, "");
+
+/** Whether Stella's folder is `<home>/.stella`, the folder a shell or Claude Code reaches as `~/.stella`. */
+const stellaHomeUnderHome = (folders: HomeFolders): boolean => {
+  const home = trimSeparators(folders.home);
+  const stellaHome = trimSeparators(folders.stellaHome);
+  return stellaHome === `${home}/.stella` || stellaHome === `${home}\\.stella`;
+};
+
+/**
+ * Prompts name Stella's files as `~/.stella/...`. When Stella's folder is elsewhere (an isolated
+ * copy, a custom data folder) every tool would expand that `~` to the real home, so the prompt
+ * names the folder itself instead.
+ */
+const stellaHomePaths = (folders: HomeFolders | undefined): ((text: string) => string) => {
+  if (!folders || stellaHomeUnderHome(folders)) return (text) => text;
+  const stellaHome = trimSeparators(folders.stellaHome);
+  return (text) => text.replace(/~[\\/]\.stella(?![\w.-])/gu, () => stellaHome);
+};
+
+const homeFoldersLine = (folders: HomeFolders): string =>
+  stellaHomeUnderHome(folders)
+    ? `Your home folder \`~\` is ${folders.home} and \`~/.stella/\` is ${folders.stellaHome}; expand \`~\` from these when a path must be absolute, never from other paths you see.`
+    : `Your home folder \`~\` is ${folders.home}. Stella's own folder is ${trimSeparators(folders.stellaHome)}, outside \`~\`: use its full path, never \`~/.stella\`.`;
 
 const workingDirectory = async (
   input: PromptInput,
@@ -93,86 +117,103 @@ const orchestratorOnly = (
 
 export function stellaPromptExtension(sources: StellaContextSources, imageBudgetHook?: HookRegistration) {
   const memory = (context: Context) => sources.memory(context);
+  const localPaths = stellaHomePaths(sources.env === "cloud" ? undefined : sources.homeFolders);
+  const sections: PromptSection[] = [
+    section(
+      "preamble",
+      async (input, context) => {
+        const agent = await role(input, context);
+        const source = await sources.agentPrompt(promptIdFor(agent), context);
+        if (source === undefined) return undefined;
+        const memoryOn = agent.agentType === "orchestrator" && (await memory(context)).enabled;
+        const hasCode = input.agent.tools.some((tool) => tool.name === "code");
+        const tools = stellaPromptTools(
+          input.agent.tools.map((tool) => tool.name),
+          {
+            history: hasCode && ((await sources.codeHistory?.(agent.agentType, context)) ?? false),
+            memory: memoryOn && hasCode,
+          },
+        );
+        return renderStellaPrompt(promptBody(source), { env: sources.env, tools });
+      },
+      { tag: false },
+    ),
+    section(
+      "personality",
+      orchestratorOnly(async (_input, context) => startupDoc("~/.stella/PERSONALITY.md", await sources.personality(context))),
+      { tag: false },
+    ),
+    section(
+      "main-memory",
+      orchestratorOnly(async (_input, context) => {
+        const docs = await memory(context);
+        if (!docs.enabled) return undefined;
+        return memoryDoc(MAIN_MEMORY_DISPLAY_PATH, docs.main, MAIN_MEMORY_INJECTED_MAX_CHARS);
+      }),
+      { tag: false },
+    ),
+    section(
+      "standing-rules",
+      async (input, context) => {
+        if ((await role(input, context)).agentType !== "orchestrator") return standingRulesSection(await sources.rules?.(context));
+        const docs = await memory(context);
+        return docs.enabled ? rulesDoc(docs.rules) : undefined;
+      },
+      { tag: false },
+    ),
+    section("skills", async (_input, context) => sources.skillsCatalog(context), { tag: false }),
+    section("execution-devices", async (input, context) => {
+      const orchestrator = (await role(input, context)).agentType === "orchestrator";
+      if (!orchestrator && !input.agent.tools.some((tool) => tool.name === "switch_to" || tool.name === "switch_destination")) return undefined;
+      const snapshot = await sources.executionContext(input.conversationId, context);
+      return snapshot && renderExecutionDevices(snapshot, orchestrator ? "orchestrator" : "agent");
+    }),
+    section("execution-destination", async (input, context) => {
+      const snapshot = await sources.executionContext(input.conversationId, context);
+      return snapshot && renderExecutionDestination(snapshot);
+    }),
+    section(ENGINE_MODEL_SECTION, async (input) =>
+      input.agent.model ? engineModelText(runsOn(input.agent.model.provider, input.agent.model.modelId, input.agent.thinkingLevel)) : undefined,
+    ),
+    section("working-directory", async (input, context) =>
+      sources.env === "cloud" ? undefined : workingDirectory(input, context, sources.homeFolders),
+    ),
+    section("agent-identity", agentIdentity),
+    section("media-access", async (input, context) => {
+      const snapshot = await sources.executionContext(input.conversationId, context);
+      return snapshot && renderMediaAccess(snapshot);
+    }),
+    section(
+      "email",
+      orchestratorOnly(async (input, context) => {
+        const snapshot = await sources.executionContext(input.conversationId, context);
+        return snapshot && renderEmailAccess(snapshot);
+      }),
+    ),
+    section(
+      "conversation-board",
+      orchestratorOnly(async (_input, context) => {
+        const board = await sources.board?.(context).catch(() => undefined);
+        return board
+          ? `Your board (\`board\` tool): the topics in play. Keep it current; it is shown to the user.\n${board}`
+          : undefined;
+      }),
+    ),
+    section(
+      "response-language",
+      orchestratorOnly(async (_input, context) => responseLanguageSection(await sources.locale?.(context))?.text),
+      { tag: false },
+    ),
+  ];
   return defineExtension({
     name: STELLA_PROMPT_EXTENSION,
     hooks: [processableImagesHook, ...(imageBudgetHook ? [imageBudgetHook] : []), residentContextHook, messageIdsHook],
-    sections: [
-      section(
-        "preamble",
-        async (input, context) => {
-          const agent = await role(input, context);
-          const source = await sources.agentPrompt(promptIdFor(agent), context);
-          if (source === undefined) return undefined;
-          const memoryOn = agent.agentType === "orchestrator" && (await memory(context)).enabled;
-          const hasCode = input.agent.tools.some((tool) => tool.name === "code");
-          const tools = stellaPromptTools(
-            input.agent.tools.map((tool) => tool.name),
-            {
-              history: hasCode && ((await sources.codeHistory?.(agent.agentType, context)) ?? false),
-              memory: memoryOn && hasCode,
-            },
-          );
-          return renderStellaPrompt(promptBody(source), { env: sources.env, tools });
-        },
-        { tag: false },
-      ),
-      section(
-        "personality",
-        orchestratorOnly(async (_input, context) => startupDoc("~/.stella/PERSONALITY.md", await sources.personality(context))),
-        { tag: false },
-      ),
-      section(
-        "main-memory",
-        orchestratorOnly(async (_input, context) => {
-          const docs = await memory(context);
-          if (!docs.enabled) return undefined;
-          return memoryDoc(MAIN_MEMORY_DISPLAY_PATH, docs.main, MAIN_MEMORY_INJECTED_MAX_CHARS);
-        }),
-        { tag: false },
-      ),
-      section(
-        "standing-rules",
-        async (input, context) => {
-          if ((await role(input, context)).agentType !== "orchestrator") return standingRulesSection(await sources.rules?.(context));
-          const docs = await memory(context);
-          return docs.enabled ? rulesDoc(docs.rules) : undefined;
-        },
-        { tag: false },
-      ),
-      section("skills", async (_input, context) => sources.skillsCatalog(context), { tag: false }),
-      section("execution-devices", async (input, context) => {
-        const orchestrator = (await role(input, context)).agentType === "orchestrator";
-        if (!orchestrator && !input.agent.tools.some((tool) => tool.name === "switch_destination")) return undefined;
-        const snapshot = await sources.executionContext(input.conversationId, context);
-        return snapshot && renderExecutionDevices(snapshot, orchestrator ? "orchestrator" : "agent");
-      }),
-      section("execution-destination", async (input, context) => {
-        const snapshot = await sources.executionContext(input.conversationId, context);
-        return snapshot && renderExecutionDestination(snapshot);
-      }),
-      section(ENGINE_MODEL_SECTION, async (input) =>
-        input.agent.model ? engineModelText(runsOn(input.agent.model.provider, input.agent.model.modelId, input.agent.thinkingLevel)) : undefined,
-      ),
-      section("working-directory", async (input, context) =>
-        sources.env === "cloud" ? undefined : workingDirectory(input, context, sources.homeFolders),
-      ),
-      section("agent-identity", agentIdentity),
-      section("media-access", async (input, context) => {
-        const snapshot = await sources.executionContext(input.conversationId, context);
-        return snapshot && renderMediaAccess(snapshot);
-      }),
-      section(
-        "email",
-        orchestratorOnly(async (input, context) => {
-          const snapshot = await sources.executionContext(input.conversationId, context);
-          return snapshot && renderEmailAccess(snapshot);
-        }),
-      ),
-      section(
-        "response-language",
-        orchestratorOnly(async (_input, context) => responseLanguageSection(await sources.locale?.(context))?.text),
-        { tag: false },
-      ),
-    ],
+    sections: sections.map((s) => ({
+      ...s,
+      render: async (input: PromptInput, context: Context) => {
+        const text = await s.render(input, context);
+        return text === undefined ? undefined : localPaths(text);
+      },
+    })),
   });
 }

@@ -977,7 +977,7 @@ const makeComposerStyles = (colors: Colors) =>
       flexDirection: "row",
       gap: 4,
       height: 30,
-      maxWidth: 154,
+      maxWidth: 210,
       paddingHorizontal: 10,
     },
     miniModelPickerTriggerPressed: {

@@ -1,6 +1,6 @@
 // What a view can ask the browser for (`stella.*` in a view), as the desktop's capabilities
 // (host/views/views-host.ts) do with the engine: the browser's fetch, clipboard, new tabs,
-// notifications, downloads and file picker, the Web Share sheet and geolocation, and the chat.
+// notifications, the Web Share sheet and geolocation, and the chat; files and sounds are in view-files.ts.
 // `fetch` reads a site directly when it allows web pages to (CORS); one that doesn't is fetched
 // through Stella's backend instead (`relayFetch`, owner-store `views.fetch`), so a view reaches the
 // same public sites here as on the desktop and phone.
@@ -9,6 +9,8 @@ import { requireViewOpenableUrl } from "@stella/views/links";
 import { mayBePublicHost } from "@stella/views/network";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/shared/lib/stella-send-message";
 import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER, type ViewFetchArgs, type ViewFetchResult } from "@stella/contracts/backend/views";
+import type { ViewDriveClient } from "@stella/views/picked-files";
+import { browserFileCapabilities } from "./view-files";
 
 /** Fetches through Stella's backend, for a site the browser can't read itself. */
 export type RelayFetch = (request: ViewFetchArgs) => Promise<ViewFetchResult>;
@@ -17,34 +19,13 @@ export type RelayFetch = (request: ViewFetchArgs) => Promise<ViewFetchResult>;
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
 
 const MAX_BODY = 8 * 1024 * 1024;
-const MAX_PICKED = 4 * 1024 * 1024;
 
 const string = (v: unknown) => (typeof v === "string" ? v : String(v ?? ""));
-
-function pick(accept: string[]): Promise<File | null> {
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    if (accept.length) input.accept = accept.map((a) => (a.includes("/") || a.startsWith(".") ? a : `.${a}`)).join(",");
-    input.style.display = "none";
-    let settled = false;
-    const done = (file: File | null) => {
-      if (settled) return;
-      settled = true;
-      input.remove();
-      resolve(file);
-    };
-    input.onchange = () => done(input.files?.[0] ?? null);
-    input.addEventListener("cancel", () => done(null));
-    document.body.appendChild(input);
-    input.click();
-  });
-}
 
 /** How often one view may ask, on top of the backend's hourly limit per account. */
 const ASK_PER_VIEW_PER_MINUTE = 10;
 
-export function browserCapabilities(notice: (viewId: string, kind: "copied") => void, options: { relayFetch?: RelayFetch } = {}): ViewCapabilities {
+export function browserCapabilities(notice: (viewId: string, kind: "copied") => void, options: { relayFetch?: RelayFetch; drive?: () => ViewDriveClient | null } = {}): ViewCapabilities {
   const asked = new Map<string, number[]>();
   /** Sites this page has seen refuse a direct read: their next fetches go straight through the relay. */
   const relayed = new Set<string>();
@@ -167,27 +148,7 @@ export function browserCapabilities(notice: (viewId: string, kind: "copied") => 
       });
       if (!accepted) throw new Error("The chat didn't take the message");
     },
-    saveFile: async ([name, content]) => {
-      const fileName = string(name).split(/[\\/]/u).pop() || "download";
-      const text = typeof content === "string" ? content : JSON.stringify(content, null, 2);
-      const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      // A download has no path the view could use; its name is what the user sees.
-      return fileName;
-    },
-    pickFile: async ([options]) => {
-      const accept = Array.isArray((options as { accept?: unknown } | undefined)?.accept) ? ((options as { accept: unknown[] }).accept.map(string)) : [];
-      const file = await pick(accept);
-      if (!file) return null;
-      const text = await file.slice(0, MAX_PICKED).text();
-      return { name: file.name, text };
-    },
+    ...browserFileCapabilities(options.drive ?? (() => null)),
     location: async () => {
       if (!navigator.geolocation) return null;
       return new Promise((resolve) => {

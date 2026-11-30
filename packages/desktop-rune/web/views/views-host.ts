@@ -12,6 +12,7 @@ import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
 import { latestConversationViews, supersedesConversationView, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
 import { isViewPath, viewFileName, viewIdentityFromPath, viewKey, viewTitle } from "@stella/views/paths";
 import { browserCapabilities, type RelayFetch } from "./capabilities";
+import type { ViewDriveClient } from "@stella/views/picked-files";
 import { MovableViewStorage, ViewStorageSync, backendViewStorageRemote, syncedViewId, viewSlugFromPath, type ViewStorageBackend, type ViewStorageRemote } from "@stella/views/storage-sync";
 import { browserStorage, browserSyncedDisk, legacyBrowserStorage } from "./storage";
 import { ViewHistory, previewStorage, restoreCardArgs, restoredVersion, viewPreviewKey, type ViewPublishBackend, type ViewVersion } from "@stella/views/history";
@@ -54,6 +55,8 @@ export type WebViewsHostOptions = {
   capabilities?: (browser: ViewCapabilities) => ViewCapabilities;
   /** Fetches a URL the browser can't read itself (CORS) through Stella's backend; absent where there is no account (a shared view). */
   relayFetch?: RelayFetch;
+  /** The signed-in account's Drive, for `stella.keepFile` / `removeFile`. */
+  drive?: () => ViewDriveClient | null;
 };
 
 export type WebViewsBackend = ViewStorageBackend & ViewDataBackend & Partial<ViewPublishBackend>;
@@ -105,7 +108,7 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
       const entry = [...entries.values()].find((e) => e.session.id === viewId);
       if (entry) for (const listener of noticeListeners) listener({ filePath: entry.filePath, kind });
     },
-    options.relayFetch ? { relayFetch: options.relayFetch } : {},
+    { ...(options.relayFetch ? { relayFetch: options.relayFetch } : {}), ...(options.drive ? { drive: options.drive } : {}) },
   );
   const caps = options.capabilities ? options.capabilities(browserCaps) : browserCaps;
   const now = () => performance.now();

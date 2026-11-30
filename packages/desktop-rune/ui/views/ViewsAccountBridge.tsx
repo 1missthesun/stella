@@ -4,12 +4,14 @@
 import { useEffect } from "react";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { backendClient } from "@/platform/backend/backend-client";
+import { setViewDriveClient } from "./view-drive";
 
 export function ViewsAccountBridge() {
   const { hasSession, isLoading, cacheScope } = useAuthSessionState();
   useEffect(() => {
     if (isLoading) return;
     globalThis.stella.views?.connectBackend?.(hasSession ? backendClient : null, hasSession ? cacheScope : null);
+    setViewDriveClient(hasSession ? backendClient : null);
   }, [hasSession, isLoading, cacheScope]);
   return null;
 }

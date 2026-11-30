@@ -8,6 +8,7 @@ import { isViewPath } from "@stella/views/paths";
 import type { ViewVersion } from "@stella/views/history";
 import type { WebViewsBackend, WebViewsHost } from "./views-host";
 import type { RelayFetch } from "./capabilities";
+import type { ViewDriveClient } from "@stella/views/picked-files";
 
 type Message = { toolEvents?: readonly ViewToolEvent[] };
 
@@ -17,7 +18,7 @@ let loading: Promise<WebViewsHost> | null = null;
 const load = (): Promise<WebViewsHost> =>
   (loading ??= import("./views-host").then(
     (m) => {
-      host = m.createWebViewsHost({ relayFetch });
+      host = m.createWebViewsHost({ relayFetch, drive: () => (backend && account ? drive : null) });
       if (account !== undefined) host.connectBackend(backend, account);
       return host;
     },
@@ -44,6 +45,14 @@ const relayFetch: RelayFetch = async (request) => {
   const { backendClient } = await import("@/platform/backend/backend-client");
   return await backendClient.call("views.fetch", request, { timeoutMs: 45_000 });
 };
+
+/** Drive calls for `stella.keepFile` / `removeFile`, through the chat's backend client (loaded on first use). */
+const drive = {
+  call: async (name: string, args: unknown) => {
+    const { backendClient } = await import("@/platform/backend/backend-client");
+    return await (backendClient.call as (name: string, args: unknown) => Promise<unknown>)(name, args);
+  },
+} as unknown as ViewDriveClient;
 
 /** Not told yet: undefined. */
 let account: string | null | undefined;

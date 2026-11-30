@@ -16,6 +16,8 @@ import { ViewMap } from "./ViewMap";
 import { ViewTable } from "./ViewTable";
 import { PreviewProblem } from "../shell/display/preview-states";
 import { reportRendererError } from "@/platform/diagnostics/report-error";
+import { driveImagePath } from "@stella/views/picked-files";
+import { viewDriveUrls as driveUrls } from "./view-drive";
 
 type Dispatch = (handler: number, value?: unknown) => void;
 type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean; subscribeCanvas?: SubscribeCanvas };
@@ -439,9 +441,27 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
   }
 });
 
+/** An Image `src` the engine can load: a Drive file's signed URL once it has one ("" until then). */
+function useImageSrc(src: string): string {
+  const path = driveImagePath(src);
+  const [resolved, setResolved] = useState<{ path: string; url: string | null } | null>(() => (path ? { path, url: driveUrls.peek(path) } : null));
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    void driveUrls.resolve(path).then((url) => {
+      if (live) setResolved({ path, url });
+    });
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  if (!path) return src;
+  return resolved?.path === path ? (resolved.url ?? "") : (driveUrls.peek(path) ?? "");
+}
+
 function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: Tokens }) {
   const [open, setOpen] = useState(false);
-  const src = String(p.src ?? "");
+  const src = useImageSrc(String(p.src ?? ""));
   const r = typeof p.radius === "number" ? p.radius : typeof p.radius === "string" ? RADIUS[p.radius] : undefined;
   return (
     <>

@@ -27,7 +27,13 @@ preloadViews();
 installSheet();
 
 const views = createWebViewsHost({
-  capabilities: (browser) => ({ ...browser, ask: ONLY_IN_STELLA("stella.ask"), send: ONLY_IN_STELLA("stella.send") }),
+  capabilities: (browser) => ({
+    ...browser,
+    ask: ONLY_IN_STELLA("stella.ask"),
+    send: ONLY_IN_STELLA("stella.send"),
+    keepFile: ONLY_IN_STELLA("stella.keepFile"),
+    removeFile: ONLY_IN_STELLA("stella.removeFile"),
+  }),
 });
 (globalThis as Record<string, unknown>).stella = {
   now: () => performance.timeOrigin + performance.now(),

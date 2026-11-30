@@ -42,6 +42,8 @@ import {
 } from "@stella/views/storage-sync";
 import { requireViewOpenableUrl } from "@stella/views/links";
 import { publicFetch } from "./public-fetch";
+import { viewFileCapabilities } from "./view-files";
+import type { ViewDriveClient } from "@stella/views/picked-files";
 import type { engine as BridgeEngine, onEngineEvent as BridgeOn } from "../bridge";
 import { mainContext } from "../services/main-context";
 import { scheduleHostShrink } from "../services/memory-trim";
@@ -309,7 +311,7 @@ function rateLimiter() {
 /** A notice for the surfaces showing a view (what a capability did without a window of its own). */
 export type ViewNotice = { filePath: string; kind: "copied" };
 
-function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice["kind"]) => void): ViewCapabilities {
+function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice["kind"]) => void, drive: () => ViewDriveClient | null): ViewCapabilities {
   const string = (v: unknown) => (typeof v === "string" ? v : String(v ?? ""));
   const allowed = rateLimiter();
   let located: { at: number; value: { latitude: number; longitude: number; accuracy: number } } | null = null;
@@ -410,18 +412,7 @@ function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice[
       const message = string(text).trim();
       if (message) await sendToChat(message, context.title);
     },
-    saveFile: async ([name, content]) => {
-      const path = await engine.dialog.saveFile({ defaultPath: string(name) });
-      if (!path) return null;
-      writeFileSync(path, typeof content === "string" ? content : JSON.stringify(content, null, 2));
-      return path;
-    },
-    pickFile: async () => {
-      const path = (await engine.dialog.openFile({}))?.[0];
-      if (!path) return null;
-      const text = readFileSync(path, "utf8");
-      return { name: basename(path), path, text: text.length > 4 * 1024 * 1024 ? text.slice(0, 4 * 1024 * 1024) : text };
-    },
+    ...viewFileCapabilities(engine, drive),
   };
 }
 
@@ -599,7 +590,7 @@ export function createViewsHost(engine: Engine, on: On) {
   const caps = capabilities(engine, (viewId, kind) => {
     const entry = [...entries.values()].find((e) => e.session.id === viewId);
     if (entry) for (const listener of noticeListeners) listener({ filePath: entry.filePath, kind });
-  });
+  }, () => (backend && "call" in backend ? (backend as unknown as ViewDriveClient) : null));
   const now = () => performance.now();
   const requestFrame = displayFrameClock(engine, on, now);
 

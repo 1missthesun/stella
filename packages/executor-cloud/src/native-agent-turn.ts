@@ -100,7 +100,7 @@ import {
 import type { AgentInbox } from "./agent-inbox.js";
 import type { CloudAgentHandoff } from "./cloud-agent-handoff.js";
 import { isContextHandoffText } from "@stella/contracts/context-handoff";
-import type { ClaudeKeeperClient } from "./claude-keeper-client.js";
+import { claudeKeeperSocketPath, type ClaudeKeeperClient } from "./claude-keeper-client.js";
 import type { ClaudeKeeperState } from "./claude-keeper-protocol.js";
 import type { ClaudeCodeToolMcpHost } from "@stella/runtime/kernel/integrations/claude-code-tool-mcp-host.js";
 import { NATIVE_STATE_ATTESTATION_FILE } from "./native-state-integrity.js";
@@ -885,19 +885,19 @@ export const runCloudClaude = async (options: {
   let keeperReused = false;
   if (options.keeper && inbox) {
     const env = stringEnv(childEnv);
+    const keyParts = {
+      threadId: options.keeper.threadId,
+      command: realpathSync(claudeCommand),
+      account: options.claudeAccount,
+      toolCatalogHash: options.keeper.toolCatalogHash,
+      args: argsFor(false),
+      env,
+      cwd: profile.cwd,
+    };
     const key = createHash("sha256")
-      .update(
-        JSON.stringify({
-          threadId: options.keeper.threadId,
-          command: realpathSync(claudeCommand),
-          account: options.claudeAccount,
-          toolCatalogHash: options.keeper.toolCatalogHash,
-          args: argsFor(false),
-          env,
-          cwd: profile.cwd,
-        }),
-      )
+      .update(JSON.stringify(keyParts))
       .digest("hex");
+    await markChangedKeeperKeyParts(options.keeper.threadId, keyParts);
     const state: ClaudeKeeperState | null = options.keeper.sealedMac
       ? {
           mac: options.keeper.sealedMac,
@@ -1882,4 +1882,41 @@ const runNativeAgentTurnSignedIn = async (options: {
       mac: checkpoint.mac,
     },
   };
+};
+
+// Which part of a kept Claude's key changed since the thread's last turn
+// (claudeKeyChanged<Part> in the turn's timings), so a fresh process that
+// could have been a reuse can be traced. Only digests are kept, in the
+// keeper's root-only folder.
+const markChangedKeeperKeyParts = async (
+  threadId: string,
+  parts: Record<string, unknown>,
+): Promise<void> => {
+  const digest = (value: unknown): string =>
+    createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+  const digests: Record<string, string> = {};
+  for (const [name, value] of Object.entries(parts)) {
+    if (name === "args" && Array.isArray(value)) {
+      value.forEach((arg, index) => {
+        const flag = index > 0 && String(value[index - 1]).startsWith("--") ? String(value[index - 1]) : `arg${index}`;
+        digests[`args${flag.replace(/[^A-Za-z0-9]/gu, "")}`] = digest(arg);
+      });
+    } else if (name === "env" && value && typeof value === "object") {
+      for (const [variable, setting] of Object.entries(value)) {
+        digests[`env${variable.replace(/[^A-Za-z0-9]/gu, "")}`] = digest(setting);
+      }
+    } else {
+      digests[name] = digest(value);
+    }
+  }
+  const file = `${claudeKeeperSocketPath(threadId)}.parts.json`;
+  try {
+    const previous = JSON.parse(await readFile(file, "utf8")) as Record<string, string>;
+    for (const name of new Set([...Object.keys(previous), ...Object.keys(digests)])) {
+      if (previous[name] !== digests[name]) {
+        markTurnStep(`claudeKeyChanged${name[0]!.toUpperCase()}${name.slice(1)}`);
+      }
+    }
+  } catch {}
+  await writeFile(file, JSON.stringify(digests), { mode: 0o600 }).catch(() => undefined);
 };

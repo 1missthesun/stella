@@ -296,3 +296,12 @@
   color: var(--muted-foreground);
   white-space: nowrap;
 }
+
+/* An inline Stella View in a reply, which this app can't draw: its name, between the prose. */
+.inline-view-fallback {
+  margin: 6px 0;
+}
+
+.inline-view-fallback .agent-activity-files__pill-open {
+  cursor: default;
+}

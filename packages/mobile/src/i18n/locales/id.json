@@ -21,6 +21,10 @@
       "contextChips": {
         "removePastedText": "Hapus teks tempelan"
       },
+      "inlineView": {
+        "failed": "Tidak dapat menampilkan widget ini.",
+        "untitled": "Widget"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Upaya penalaran",
         "triggerLabel": "Model: {model}",

@@ -24,6 +24,10 @@
       "contextChips": {
         "removePastedText": "Убрать вставленный текст"
       },
+      "inlineView": {
+        "failed": "Не удалось показать этот виджет.",
+        "untitled": "Виджет"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Глубина рассуждений",
         "triggerLabel": "Модель: {model}",

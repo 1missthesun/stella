@@ -43,7 +43,7 @@ import {
   type ReplyAgentStatus,
 } from "../ReplyPreview";
 import { Icon } from "../Icon";
-import { AssistantMarkdown } from "../AssistantMarkdown";
+import { AssistantReplyBody } from "./AssistantReplyBody";
 import { meetStellaGuideArtifact, WelcomeMessage } from "./WelcomeMessage";
 import { MESSAGE_PRESS_SCALE } from "../MessageContextMenu";
 import { MessageEvidenceStrip } from "../evidence/MessageEvidenceStrip";
@@ -1162,10 +1162,12 @@ export const ChatMessageRow = memo(function ChatMessageRow({
           }
         />
       ) : (
-        <AssistantMarkdown
+        <AssistantReplyBody
           text={bodyText}
+          messageKey={item.id}
           colors={colors}
           fill={boundedAssistantBubble}
+          live={!menuClone}
           onStellaFileLink={onOpenStellaFile}
         />
       )}

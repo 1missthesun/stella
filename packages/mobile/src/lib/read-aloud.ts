@@ -1,4 +1,5 @@
 import { steadyNow } from "@stella/contracts/server-clock";
+import { stripInlineViews } from "@stella/contracts/inline-views";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
@@ -142,8 +143,9 @@ export async function setReadAloudEnabled(enabled: boolean) {
   }
 }
 
+// A reply's inline views are seen, not read: only its prose is spoken.
 const stripForSpeech = (text: string) =>
-  text
+  stripInlineViews(text)
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")

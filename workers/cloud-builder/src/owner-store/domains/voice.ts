@@ -1,3 +1,4 @@
+import { inlineViewsAsText } from "@stella/contracts/inline-views";
 import { isPaidBillingPlan, PLAN_CATALOG } from "@stella/contracts/billing-plans";
 import {
   DICTATION_TARIFF,
@@ -138,7 +139,8 @@ const buildSessionInput = (history: VoiceHistoryMessage[]): unknown[] => {
   let chars = 0;
   for (let index = history.length - 1; index >= 0; index -= 1) {
     const entry = history[index]!;
-    const text = entry.text.trim();
+    // A reply's inline views go in as their names: their source would crowd out the history and could be read aloud.
+    const text = (entry.role === "assistant" ? inlineViewsAsText(entry.text) : entry.text).trim();
     if (!text) continue;
     if (kept.length >= VOICE_HISTORY_MAX_MESSAGES || chars + text.length > VOICE_HISTORY_MAX_CHARS) break;
     chars += text.length;

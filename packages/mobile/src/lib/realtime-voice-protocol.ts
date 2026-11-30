@@ -1,3 +1,4 @@
+import { inlineViewsAsText } from "@stella/contracts/inline-views";
 import {
   VOICE_APPEND_MAX_CHARS,
   VOICE_HISTORY_MAX_CHARS,
@@ -122,7 +123,7 @@ export const buildAttachedChatVoiceHistory = (
     messages.map((message) => ({
       role:
         message.role === "user" ? ("user" as const) : ("assistant" as const),
-      text: message.text ?? "",
+      text: message.role === "user" ? (message.text ?? "") : inlineViewsAsText(message.text ?? ""),
     })),
   );
 
@@ -134,7 +135,7 @@ export const buildComputerVoiceHistory = (
       if (item.role === "user")
         return { role: "user" as const, text: item.content };
       if (item.role === "assistant") {
-        return { role: "assistant" as const, text: item.content };
+        return { role: "assistant" as const, text: inlineViewsAsText(item.content) };
       }
       return {
         role: "developer" as const,

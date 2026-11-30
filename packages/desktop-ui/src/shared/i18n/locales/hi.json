@@ -155,6 +155,12 @@
       "dropOverlay": {
         "label": "फ़ाइलें यहाँ छोड़ें"
       },
+      "inlineView": {
+        "failed": "यह विजेट नहीं दिखाया जा सका।",
+        "unfinished": "यह विजेट पूरा नहीं हुआ।",
+        "unavailable": "विजेट यहाँ उपलब्ध नहीं हैं।",
+        "untitled": "विजेट"
+      },
       "endResource": {
         "fileChangeCount": {
           "one": "{count} फ़ाइल बदलाव",

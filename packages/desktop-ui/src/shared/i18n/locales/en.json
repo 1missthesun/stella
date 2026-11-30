@@ -155,6 +155,12 @@
       "dropOverlay": {
         "label": "Drop files here"
       },
+      "inlineView": {
+        "failed": "Couldn't show this widget.",
+        "unfinished": "This widget didn't finish.",
+        "unavailable": "Widgets aren't available here.",
+        "untitled": "Widget"
+      },
       "endResource": {
         "fileChangeCount": {
           "one": "{count} file change",

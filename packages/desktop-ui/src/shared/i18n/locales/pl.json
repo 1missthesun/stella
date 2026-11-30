@@ -163,6 +163,12 @@
       "dropOverlay": {
         "label": "Upuść pliki tutaj"
       },
+      "inlineView": {
+        "failed": "Nie udało się wyświetlić tego widżetu.",
+        "unfinished": "Ten widżet nie został ukończony.",
+        "unavailable": "Widżety nie są tu dostępne.",
+        "untitled": "Widżet"
+      },
       "endResource": {
         "fileChangeCount": {
           "few": "{count} zmiany w plikach",

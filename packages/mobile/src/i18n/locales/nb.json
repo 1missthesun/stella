@@ -22,6 +22,10 @@
       "contextChips": {
         "removePastedText": "Fjern innlimt tekst"
       },
+      "inlineView": {
+        "failed": "Kunne ikke vise denne widgeten.",
+        "untitled": "Widget"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Resonneringsnivå",
         "triggerLabel": "Modell: {model}",

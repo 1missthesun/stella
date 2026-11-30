@@ -8,7 +8,7 @@ import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/lay
 import { viewHrefUrl } from "@stella/views/links";
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Select, Switch, Tabs, TextField, type IconData } from "../kit";
 import { parseColor } from "@stella/theme";
-import { font, fontSize, hex, look, mix, radius as radii, useTokens, type Tokens } from "../theme";
+import { font, fontSize, hex, look, mix, radius as radii, useTokens, type TextLook, type Tokens } from "../theme";
 import type { Cursor } from "../rune";
 import { ViewCanvas, type SubscribeCanvas } from "./ViewCanvas";
 import { ViewChart, ViewSparkline } from "./ViewChart";
@@ -123,6 +123,26 @@ const TEXT_VARIANTS = {
   mono: look(fontSize.sm, 400, { lh: 1.5, em: 0, family: font.mono }),
 } as const;
 
+type TextVariants = { [K in keyof typeof TEXT_VARIANTS]: TextLook & { features?: string } };
+
+/** The body text a host draws a view's text against (a reply bubble's): every variant keeps its size relative to it. */
+export type ViewBodyText = { size: number; weight: number; lineHeight: number; tracking: number; features?: string; color?: string };
+
+function textVariantsFor(body: ViewBodyText): TextVariants {
+  const scale = body.size / TEXT_VARIANTS.body.size;
+  const scaled = (v: TextLook): TextLook & { features?: string } => ({
+    ...v,
+    size: Math.round(v.size * scale * 2) / 2,
+    lineHeight: Math.round(v.lineHeight * scale * 2) / 2,
+    tracking: v.family ? v.tracking : Math.round(v.tracking * scale * 1000) / 1000,
+    ...(body.features && !v.family ? { features: body.features } : {}),
+  });
+  const scaledAll = Object.fromEntries(Object.entries(TEXT_VARIANTS).map(([k, v]) => [k, scaled(v)])) as TextVariants;
+  return { ...scaledAll, body: { ...TEXT_VARIANTS.body, size: body.size, weight: body.weight, lineHeight: body.lineHeight, tracking: body.tracking, ...(body.features ? { features: body.features } : {}) } };
+}
+
+const TextScale = createContext<{ variants: TextVariants; color?: string }>({ variants: TEXT_VARIANTS });
+
 type Run = { t: string; w?: number; c?: string; m?: boolean; i?: boolean; u?: string; st?: boolean; s?: number; href?: string };
 
 function textRuns(children: ViewChild[] | undefined, paint: Paint, inherited: Omit<Run, "t">, out: Run[]) {
@@ -151,9 +171,10 @@ function textRuns(children: ViewChild[] | undefined, paint: Paint, inherited: Om
 }
 
 function ViewText({ node, paint, t }: { node: ViewNode; paint: Paint; t: Tokens }) {
+  const { variants, color: bodyColor } = useContext(TextScale);
   const p = node.p ?? {};
-  const variant = TEXT_VARIANTS[(p.variant as keyof typeof TEXT_VARIANTS) ?? "body"] ?? TEXT_VARIANTS.body;
-  const color = paint(p.color) ?? (p.variant === "caption" ? t.c.textWeak : t.c.foreground);
+  const variant = variants[(p.variant as keyof typeof TEXT_VARIANTS) ?? "body"] ?? variants.body;
+  const color = paint(p.color) ?? (p.variant === "caption" ? t.c.textWeak : (bodyColor ?? t.c.foreground));
   const nested = (node.c ?? []).some((c) => typeof c !== "string");
   const style: Record<string, unknown> = {
     ...variant,
@@ -272,8 +293,9 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
   const t = useTokens();
   const paint = paintFor(t);
   const { dispatch, scope, subscribeCanvas } = useContext(RenderCtx);
+  const { variants, color: bodyColor } = useContext(TextScale);
   if (typeof node === "string") {
-    return <text {...TEXT_VARIANTS.body} color={t.c.foreground}>{node}</text>;
+    return <text {...variants.body} color={bodyColor ?? t.c.foreground}>{node}</text>;
   }
   const p = node.p ?? {};
   const h = node.h ?? {};
@@ -351,7 +373,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     case "Code":
       return (
         <col fill={mix(t.c.foreground, 5, t.c.background)} radius={radii.md} px={12} py={10} scrollX>
-          <text {...TEXT_VARIANTS.mono} color={t.c.foreground} selectable nowrap>
+          <text {...variants.mono} color={t.c.foreground} selectable nowrap>
             {(node.c ?? []).filter((c) => typeof c === "string").join("")}
           </text>
         </col>
@@ -490,6 +512,7 @@ function ViewProgress({ p, t, paint }: { p: Record<string, unknown>; t: Tokens; 
 }
 
 function ViewCheckbox({ id, p, t, onChange }: { id: string; p: Record<string, unknown>; t: Tokens; onChange?: (v: unknown) => void }) {
+  const { variants, color: bodyColor } = useContext(TextScale);
   const checked = Boolean(p.checked);
   const disabled = Boolean(p.disabled);
   return (
@@ -497,13 +520,14 @@ function ViewCheckbox({ id, p, t, onChange }: { id: string; p: Record<string, un
       <box w={16} h={16} radius={4} center fill={checked ? t.c.primary : t.c.background} border={checked ? t.c.primary : t.c.border} borderWidth={1}>
         {checked ? <Icon icon={Icons.stella.Check} size={12} color={t.c.primaryForeground} strokeWidth={3} /> : null}
       </box>
-      {typeof p.label === "string" ? <text {...TEXT_VARIANTS.body} color={t.c.foreground}>{p.label}</text> : null}
+      {typeof p.label === "string" ? <text {...variants.body} color={bodyColor ?? t.c.foreground}>{p.label}</text> : null}
     </row>
   );
 }
 
 function ViewSlider({ id, p, t, onChange }: { id: string; p: Record<string, unknown>; t: Tokens; onChange?: (v: unknown) => void }) {
   const inRow = useContext(InRow);
+  const { variants } = useContext(TextScale);
   const min = typeof p.min === "number" ? p.min : 0;
   const max = typeof p.max === "number" ? p.max : 1;
   const step = typeof p.step === "number" && p.step > 0 ? p.step : (max - min) / 100;
@@ -517,8 +541,8 @@ function ViewSlider({ id, p, t, onChange }: { id: string; p: Record<string, unkn
     <col {...fillMain(p.width, inRow)} gap={6}>
       {typeof p.label === "string" ? (
         <row justify="between">
-          <text {...TEXT_VARIANTS.label} color={t.c.mutedForeground}>{p.label}</text>
-          <text {...TEXT_VARIANTS.caption} color={t.c.textWeak}>{Math.round(value * 100) / 100}</text>
+          <text {...variants.label} color={t.c.mutedForeground}>{p.label}</text>
+          <text {...variants.caption} color={t.c.textWeak}>{Math.round(value * 100) / 100}</text>
         </row>
       ) : null}
       <box
@@ -577,7 +601,7 @@ function ViewSelect({ id, p, onChange }: { id: string; p: Record<string, unknown
 
 function ViewSegmented({ id, p, t, onChange }: { id: string; p: Record<string, unknown>; t: Tokens; onChange?: (v: unknown) => void }) {
   const value = String(p.value ?? "");
-  const text = look(fontSize.sm, font.emphasisWeight, { lh: 1.4 });
+  const text = useContext(TextScale).variants.label;
   return (
     <row id={id} role="radiogroup" pad={2} gap={2} radius={radii.md} fill={mix(t.c.foreground, 6, t.c.background)} focusGroup>
       {optionList(p.options).map((o) => {
@@ -593,6 +617,7 @@ function ViewSegmented({ id, p, t, onChange }: { id: string; p: Record<string, u
 }
 
 function ViewDisclosure({ p, t, onToggle, children }: { p: Record<string, unknown>; t: Tokens; onToggle?: (v: unknown) => void; children: ReactNode }) {
+  const { variants, color: bodyColor } = useContext(TextScale);
   const [local, setLocal] = useState(Boolean(p.defaultOpen));
   const controlled = typeof p.open === "boolean";
   const open = controlled ? (p.open as boolean) : local;
@@ -606,7 +631,7 @@ function ViewDisclosure({ p, t, onToggle, children }: { p: Record<string, unknow
         <box rotate={open ? Math.PI / 2 : 0} motion={{ dur: 0.2, bounce: 0 }}>
           <Icon icon={Icons.stella.ChevronRight} size={14} color={t.c.textWeak} />
         </box>
-        <text {...TEXT_VARIANTS.label} size={fontSize.md} color={t.c.foreground}>{String(p.title ?? "")}</text>
+        <text {...variants.label} size={variants.body.size} color={bodyColor ?? t.c.foreground}>{String(p.title ?? "")}</text>
       </row>
       {open ? (
         <col pl={20} pt={4} pb={8} gap={8} enter="fade">
@@ -873,11 +898,12 @@ class ViewDrawBoundary extends Component<{ tree: ViewChild; children: ReactNode 
 const ROOT_FADE = { top: { size: 20, linear: true }, bottom: { size: 40, linear: true } };
 
 /** The whole view: the tree, scrolled when taller than its room, with the dispatch context. */
-export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true, subscribeCanvas }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean; subscribeCanvas?: SubscribeCanvas }) {
+export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true, subscribeCanvas, bodyText }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean; subscribeCanvas?: SubscribeCanvas; /** The text the view sits among (a reply bubble's); its text variants scale to it. */ bodyText?: ViewBodyText }) {
   useEffect(loadIconCatalog, []);
   // The catalog arriving re-renders every node through the context, past their memo.
   const icons = useSyncExternalStore(subscribeCatalog, catalogReady);
   const ctx = useMemo(() => ({ dispatch, scope, icons, subscribeCanvas }), [dispatch, scope, icons, subscribeCanvas]);
+  const textScale = useMemo(() => (bodyText ? { variants: textVariantsFor(bodyText), color: bodyText.color } : { variants: TEXT_VARIANTS }), [bodyText]);
   // In the panel the view fills its room; elsewhere (a chat card) it is as tall as its content
   // up to maxHeight, then scrolls.
   const sizing = maxHeight === undefined ? { grow: 1, minH: 0 } : { maxH: maxHeight };
@@ -885,16 +911,18 @@ export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = tru
   const shown = useMemo(() => centreViewContent(tree), [tree]);
   return (
     <RenderCtx.Provider value={ctx}>
-      <ListFront.Provider value={front}>
-        {/* The room the view has (its `useViewport`), not its content's height. */}
-        <col id={`${scope}-root`} {...sizing} w="full" scrollY scrollFade={ROOT_FADE} {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
-          {shown === null ? null : (
-            <ViewDrawBoundary tree={shown}>
-              <ViewNodeView node={shown} path="" />
-            </ViewDrawBoundary>
-          )}
-        </col>
-      </ListFront.Provider>
+      <TextScale.Provider value={textScale}>
+        <ListFront.Provider value={front}>
+          {/* The room the view has (its `useViewport`), not its content's height. */}
+          <col id={`${scope}-root`} {...sizing} w="full" scrollY scrollFade={ROOT_FADE} {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
+            {shown === null ? null : (
+              <ViewDrawBoundary tree={shown}>
+                <ViewNodeView node={shown} path="" />
+              </ViewDrawBoundary>
+            )}
+          </col>
+        </ListFront.Provider>
+      </TextScale.Provider>
     </RenderCtx.Provider>
   );
 }

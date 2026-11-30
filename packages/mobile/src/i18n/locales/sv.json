@@ -22,6 +22,10 @@
       "contextChips": {
         "removePastedText": "Ta bort inklistrad text"
       },
+      "inlineView": {
+        "failed": "Det gick inte att visa den här widgeten.",
+        "untitled": "Widget"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Resonemangsnivå",
         "triggerLabel": "Modell: {model}",

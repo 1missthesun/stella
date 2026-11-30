@@ -21,6 +21,10 @@
       "contextChips": {
         "removePastedText": "Xóa văn bản đã dán"
       },
+      "inlineView": {
+        "failed": "Không thể hiển thị tiện ích này.",
+        "untitled": "Tiện ích"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Mức độ suy luận",
         "triggerLabel": "Mô hình: {model}",

@@ -1,11 +1,8 @@
 import {
-  TAU,
   clamp,
   toPath,
   polyPath,
   lerpRing,
-  spanAt,
-  profileMax,
   type Point,
 } from "./geometry";
 import {
@@ -20,6 +17,59 @@ import {
 } from "./shapes";
 import { EYE_N, EYE_POSES, lerpPose, type EyePoseName } from "./eyes";
 import {
+  ACTIVITY_OF,
+  BLINK_CLOSED,
+  BLINK_EVERY,
+  BLINK_HOLD_MS,
+  RIG_SPRINGS,
+  BODY_R,
+  BOUNCE_ENTRY_MS,
+  BOUNCE_RELEASE_MS,
+  BOUNCE_SLOTS,
+  DOTS_ZOOM,
+  ENV_W,
+  ENV_Z,
+  FADE_W,
+  FADE_Z,
+  INKS,
+  MORPH_END,
+  POSE_EVERY,
+  POSES,
+  SQ_CYCLE,
+  SQ_FACE_GIVE,
+  SQ_LEAD,
+  SQ_SIGMA,
+  STATE_POSE_MS,
+  SUBSTEP,
+  VIEW_SPAN,
+  ambientTargets,
+  buildActivityRing,
+  easeInOutCubic,
+  eyeLayout,
+  glowPulse,
+  orbitSparks,
+  particleLook,
+  placeEyes,
+  posePickMs,
+  progressArc,
+  radarRings,
+  sideDots,
+  smallness as smallnessAt,
+  spawnParticles,
+  spring,
+  squeezeBand,
+  squeezeWarp,
+  standbyAlpha,
+  stepParticle,
+  stepSpring,
+  swayDegrees,
+  type Activity,
+  type Particle as ParticleState,
+  type StellaCharacterShape,
+  type StellaCharacterState,
+  type Warp,
+} from "./rig-model";
+import {
   WORKING_DOTS_CYCLE_MS,
   WORKING_DOTS_STAGGER,
   sampleWorkingDots,
@@ -27,28 +77,8 @@ import {
   type WorkingDotsFrame,
 } from "@stella/contracts/working-dots-bounce";
 
-export type StellaCharacterState =
-  | "idle"
-  | "listening"
-  | "thinking"
-  | "working"
-  | "writing"
-  | "searching"
-  | "reading"
-  | "loading"
-  | "generating"
-  | "speaking"
-  | "uploading"
-  | "downloading"
-  | "happy"
-  | "celebrate"
-  | "confused"
-  | "sad"
-  | "sleeping"
-  | "waking"
-  | "powering-down";
-
-export type StellaCharacterShape = keyof typeof SHAPES;
+export type { StellaCharacterShape, StellaCharacterState };
+export { ACTIVITIES } from "./rig-model";
 
 export interface CreateStellaMarkOptions {
   size?: number | null;
@@ -86,45 +116,9 @@ export interface StellaMarkHandle {
   destroy(): void;
 }
 
-type Spring = { x: number; v: number; t: number };
-type Warp = (px: number, py: number) => Point;
-type Particle = {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  max: number;
-  r: number;
-  rot: number;
-  vr: number;
-  el: SVGPathElement | null;
-};
+type Particle = ParticleState & { el: SVGPathElement | null };
 
 const SVGNS = "http://www.w3.org/2000/svg";
-
-const RING_COS = new Float64Array(N);
-const RING_SIN = new Float64Array(N);
-const RING_SHIMMER_SIN = new Float64Array(N);
-const RING_SHIMMER_COS = new Float64Array(N);
-for (let i = 0; i < N; i++) {
-  const th = (i / N) * TAU;
-  RING_COS[i] = Math.cos(th);
-  RING_SIN[i] = Math.sin(th);
-  RING_SHIMMER_SIN[i] = Math.sin(th * 3);
-  RING_SHIMMER_COS[i] = Math.cos(th * 3);
-}
-
-const spring = (v: number): Spring => ({ x: v, v: 0, t: v });
-const stepSpring = (s: Spring, w: number, z: number, dt: number) => {
-  s.v += (-2 * z * w * s.v - w * w * (s.x - s.t)) * dt;
-  s.x += s.v * dt;
-  if (!Number.isFinite(s.x) || !Number.isFinite(s.v)) {
-    s.x = s.t;
-    s.v = 0;
-  }
-};
-const SUBSTEP = 1 / 120;
 
 let vsyncMs = 0;
 const noteVsyncSample = (ms: number) => {
@@ -135,41 +129,9 @@ const AMBIENT_EDGE_SPEED = 2e-5;
 const AMBIENT_STEP_DEVICE_PX = 0.05;
 const AMBIENT_MAX_INTERVAL_MS = 80;
 
-const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
-const easeOutBack = (t: number) =>
-  1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2);
-const easeInOutCubic = (t: number) =>
-  t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-const smoothstep = (t: number) => t * t * (3 - 2 * t);
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
-const DOT_R = 22,
-  DOT_X = 62,
-  DOT_FUDGE = 1.02,
-  DOT_STAGGER = 0.12;
-const DOTS_ZOOM = 1.5;
-
-const ZOOM_SMALL_PX = 44,
-  ZOOM_LARGE_PX = 134;
-
-const MORPH_END = 0.62;
-
-const ENV_W = 14,
-  ENV_Z = 1;
-const FADE_W = 11,
-  FADE_Z = 1;
-
-const BOUNCE_ENTRY_MS = 260;
-const BOUNCE_RELEASE_MS = 220;
 const REDUCED_SAMPLES = 24;
-
-const BOUNCE_SLOTS = [
-  { x: C - DOT_X, r: DOT_R * DOT_FUDGE },
-  { x: C, r: DOT_R },
-  { x: C + DOT_X, r: DOT_R * DOT_FUDGE },
-] as const;
-
-const VIEW_SPAN = C * 2 + BLEED * 2;
 
 function bounceOrigin(slot: number, zoom: number) {
   const { x, r } = BOUNCE_SLOTS[slot];
@@ -209,178 +171,6 @@ function bounceKeyframes(
   bounceKeyframeCache.set(key, frames);
   return frames;
 }
-
-const SQ_CYCLE = 1500;
-const SQ_SIGMA = 0.3;
-const SQ_PINCH = 0.34;
-const SQ_BULGE = 0.16;
-const SQ_LEAD = 0.62;
-const SQ_LIFT = 0.052;
-const SQ_TRAVEL = 1.78;
-const SQ_TIP_RELIEF = 0.55;
-const SQ_FACE_GIVE = 0.62;
-
-function squeezeBand(now: number, startedAt: number): number {
-  const p = ((((now - startedAt) / SQ_CYCLE) % 1) + 1) % 1;
-  return SQ_TRAVEL - 2 * SQ_TRAVEL * p;
-}
-
-function squeezeWarp(band: number, amount: number, scale = 1): Warp {
-  const lead = band - SQ_LEAD;
-  return (px, py) => {
-    const ny = (py - C) / C;
-    const a = (ny - band) / SQ_SIGMA;
-    const b = (ny - lead) / SQ_SIGMA;
-    const pinch = Math.exp(-a * a);
-    const swell = Math.exp(-b * b);
-
-    const ease = 1 - SQ_TIP_RELIEF * ny * ny * ny * ny;
-    const k = amount * scale;
-    const sx = 1 - (SQ_PINCH * pinch * ease - SQ_BULGE * swell) * k;
-    return [C + (px - C) * sx, py - SQ_LIFT * C * swell * k];
-  };
-}
-
-export const ACTIVITIES = [
-  "dots",
-  "twinkle",
-  "orbit",
-  "radar",
-  "progress",
-  "squeeze",
-  "standby",
-] as const;
-type Activity = (typeof ACTIVITIES)[number];
-
-const ACTIVITY_OF: Partial<Record<StellaCharacterState, Activity>> = {
-  thinking: "dots",
-  working: "twinkle",
-  writing: "twinkle",
-  searching: "orbit",
-  reading: "orbit",
-  listening: "radar",
-  speaking: "squeeze",
-  loading: "squeeze",
-  generating: "squeeze",
-  uploading: "progress",
-  downloading: "progress",
-  sleeping: "standby",
-  "powering-down": "standby",
-};
-
-const BODY_R: Record<Activity, number> = {
-  dots: DOT_R,
-  twinkle: C,
-  orbit: C * 0.9,
-  radar: C * 0.94,
-  progress: C * 0.78,
-  squeeze: C,
-  standby: C,
-};
-
-const POSES: Record<StellaCharacterState, EyePoseName[]> = {
-  idle: ["neutral", "open", "neutral", "curious"],
-  listening: ["wide", "open", "neutral"],
-  thinking: ["squint", "focus", "curious", "neutral"],
-  working: ["focus", "squint", "neutral"],
-  writing: ["focus", "neutral"],
-  searching: ["focus", "curious", "wide", "neutral"],
-  reading: ["focus", "squint"],
-  loading: ["neutral", "open"],
-  generating: ["neutral", "focus"],
-  speaking: ["open", "happy", "neutral"],
-  uploading: ["focus", "neutral"],
-  downloading: ["focus", "neutral"],
-  happy: ["happy", "open", "happy", "neutral"],
-  celebrate: ["star", "happy", "star"],
-  confused: ["curious", "squint", "wide"],
-  sad: ["sad", "sleepy", "sad"],
-  sleeping: ["sleepy"],
-  waking: ["sleepy", "open", "neutral"],
-  "powering-down": ["sleepy"],
-};
-
-const POSE_EVERY: Record<StellaCharacterState, [number, number]> = {
-  idle: [9000, 16000],
-  listening: [2800, 5000],
-  thinking: [2000, 3600],
-  working: [1800, 3200],
-  writing: [2400, 4200],
-  searching: [1000, 1800],
-  reading: [2200, 3800],
-  loading: [4000, 8000],
-  generating: [3000, 6000],
-  speaking: [1400, 2600],
-  uploading: [3000, 6000],
-  downloading: [3000, 6000],
-  happy: [2500, 4500],
-  celebrate: [1200, 2400],
-  confused: [2200, 3800],
-  sad: [4000, 7000],
-  sleeping: [6000, 10000],
-  waking: [800, 1400],
-  "powering-down": [6000, 9000],
-};
-
-const BLINK_EVERY: Record<StellaCharacterState, [number, number] | null> = {
-  idle: [6000, 14000],
-  listening: [3000, 7000],
-  thinking: [3500, 7000],
-  working: [2800, 5500],
-  writing: [3000, 6000],
-  searching: [1600, 4000],
-  reading: [3000, 6000],
-  loading: [5000, 9000],
-  generating: [4000, 8000],
-  speaking: [2500, 5000],
-  uploading: [4000, 8000],
-  downloading: [4000, 8000],
-  happy: [2500, 5000],
-  celebrate: [2200, 4500],
-  confused: [2800, 5500],
-  sad: [4000, 8000],
-  sleeping: null,
-  waking: [900, 1600],
-  "powering-down": null,
-};
-
-const FACE_TUNE: Partial<
-  Record<StellaCharacterState, [number, number, number]>
-> = {
-  idle: [1, 1, 1],
-  listening: [1.08, 1.03, 1.06],
-  thinking: [0.97, 0.98, 0.94],
-  working: [0.98, 1, 0.96],
-  writing: [0.96, 0.98, 0.95],
-  searching: [1.02, 1.02, 1],
-  reading: [0.96, 0.96, 0.98],
-  speaking: [1.04, 1.02, 1.02],
-  happy: [1.05, 1.02, 1],
-  celebrate: [1.12, 1.04, 1.08],
-  confused: [1.03, 1.05, 1],
-  sad: [0.94, 0.98, 0.92],
-  sleeping: [0.9, 0.98, 0.85],
-  "powering-down": [0.9, 0.98, 0.85],
-};
-const FACE_DEFAULT: [number, number, number] = [1, 1, 1];
-
-const INKS: Record<"aurora" | "vivid", [string, number][]> = {
-  aurora: [
-    ["#00aad8", 0],
-    ["#3493d9", 0.25],
-    ["#4878db", 0.5],
-    ["#7449c5", 0.75],
-    ["#be57a4", 1],
-  ],
-
-  vivid: [
-    ["#4ffff7", 0],
-    ["#00b5ff", 0.22],
-    ["#3164ff", 0.45],
-    ["#703cff", 0.68],
-    ["#ff45c3", 1],
-  ],
-};
 
 let uid = 0;
 
@@ -700,11 +490,7 @@ export function createStellaMark(
   let destroyed = false;
 
   const suspended = () => paused || !onscreen;
-  const smallness = () =>
-    1 -
-    smoothstep(
-      clamp((boxW - ZOOM_SMALL_PX) / (ZOOM_LARGE_PX - ZOOM_SMALL_PX), 0, 1),
-    );
+  const smallness = () => smallnessAt(boxW);
 
   const weightOf = (name: Activity) => {
     const e = clamp(env.x, 0, 1);
@@ -785,10 +571,7 @@ export function createStellaMark(
     poseIdx =
       (poseIdx + 1 + Math.floor(Math.random() * (pool.length - 1))) %
       pool.length;
-    setPose(
-      pool[poseIdx],
-      state === "searching" || state === "celebrate" ? 110 : 170,
-    );
+    setPose(pool[poseIdx], posePickMs(state));
   }
 
   function scheduleFace(now: number) {
@@ -820,7 +603,7 @@ export function createStellaMark(
     }
     const pool = POSES[state] ?? POSES.idle;
     poseIdx = 0;
-    setPose(pool[0], 200);
+    setPose(pool[0], STATE_POSE_MS);
     scheduleFace(clock);
     if (state === "celebrate") burst(18);
     syncBounce();
@@ -829,22 +612,7 @@ export function createStellaMark(
 
   function burst(count = 16) {
     if (reduced) return;
-    for (let i = 0; i < count; i++) {
-      const a = rand(0, TAU),
-        sp = rand(70, 210);
-      particles.push({
-        x: C,
-        y: C,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp - 40,
-        life: 0,
-        max: rand(0.5, 1.05),
-        r: rand(5, 13),
-        rot: rand(0, 360),
-        vr: rand(-260, 260),
-        el: null,
-      });
-    }
+    for (const p of spawnParticles(count, rand)) particles.push({ ...p, el: null });
     wake();
   }
 
@@ -852,19 +620,11 @@ export function createStellaMark(
     if (!particles.length) return;
     const next: Particle[] = [];
     for (const p of particles) {
-      p.life += dt;
-      if (p.life >= p.max) {
+      if (!stepParticle(p, dt)) {
         p.el?.remove();
         continue;
       }
-      p.vx *= 1 - 1.6 * dt;
-      p.vy = p.vy * (1 - 1.6 * dt) + 150 * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.rot += p.vr * dt;
-      const u = p.life / p.max;
-      const alpha = u < 0.12 ? u / 0.12 : Math.pow(1 - (u - 0.12) / 0.88, 1.7);
-      const size = p.r * (1 - u * 0.45);
+      const { alpha, size } = particleLook(p);
       if (!p.el) {
         p.el = document.createElementNS(SVGNS, "path");
         p.el.setAttribute("d", SPARKLE_PATH);
@@ -890,46 +650,17 @@ export function createStellaMark(
   ];
 
   function buildRing(now: number, twinkleW: number): Point[] {
-    const base = shape.profile;
-    const from = shapeFrom.profile;
-    const mixing = shapeMix.x < 0.999;
-    const m = easeInOutCubic(clamp(shapeMix.x, 0, 1));
-
-    const shimmerAmp = paused || reduced ? 0 : 0.012 * (1 - twinkleW);
-    const shimmerPhase = now * 0.0009;
-
-    const sweep = ((now - activityStart) / 1900) * TAU;
-
-    const twinkling = twinkleW > 0.004;
-
-    const shimmerSin = shimmerAmp ? Math.sin(shimmerPhase) : 0;
-    const shimmerCos = shimmerAmp ? Math.cos(shimmerPhase) : 0;
-
-    for (let i = 0; i < N; i++) {
-      let r = mixing ? from[i] + (base[i] - from[i]) * m : base[i];
-      if (shimmerAmp) {
-        const wobble =
-          RING_SHIMMER_SIN[i] * shimmerCos + RING_SHIMMER_COS[i] * shimmerSin;
-        r *= 1 + shimmerAmp * wobble;
-      }
-      if (twinkling) {
-        const th = (i / N) * TAU;
-        let d = Math.abs(((((th - sweep) % TAU) + TAU) % TAU) - Math.PI);
-        d = Math.PI - d;
-        const g = Math.exp(-(d * d) / (2 * 0.55 * 0.55));
-        r *= 1 + 0.17 * twinkleW * g;
-      }
-      workProfile[i] = r;
-    }
-    const max = profileMax(workProfile) || 1;
-    const k = C / max;
-    for (let i = 0; i < N; i++) {
-      const r = workProfile[i] * k;
-      const p = workRing[i];
-      p[0] = C + RING_COS[i] * r;
-      p[1] = C + RING_SIN[i] * r;
-    }
-    return workRing;
+    return buildActivityRing(
+      shape.profile,
+      shapeFrom.profile,
+      shapeMix.x,
+      paused || reduced ? 0 : 0.012 * (1 - twinkleW),
+      now,
+      activityStart,
+      twinkleW,
+      workProfile,
+      workRing,
+    );
   }
 
   function requestNext(now: number, remainingMs: number, inFrame = true) {
@@ -960,9 +691,10 @@ export function createStellaMark(
   }
 
   function setAmbientTargets(time: number) {
-    bobX.t = Math.sin(time * 0.00042) * 2.6 + Math.sin(time * 0.001) * 0.9;
-    bobY.t = Math.sin(time * 0.00058) * 2.0 + Math.sin(time * 0.0013) * 0.7;
-    breathe.t = 1 + 0.013 * Math.sin(time * 0.0016);
+    const a = ambientTargets(time);
+    bobX.t = a.bobX;
+    bobY.t = a.bobY;
+    breathe.t = a.breathe;
   }
 
   function frame(now: number) {
@@ -1008,14 +740,14 @@ export function createStellaMark(
         if (!paused) setAmbientTargets(t - dt * 1000 + (i + 1) * h * 1000);
         stepSpring(env, ENV_W, ENV_Z, h);
         stepSpring(fade, FADE_W, FADE_Z, h);
-        stepSpring(shapeMix, 10, 1, h);
-        stepSpring(blink, 26, 1, h);
-        stepSpring(eyeSize, 9, 0.85, h);
-        stepSpring(gazeX, 13, 1, h);
-        stepSpring(gazeY, 13, 1, h);
-        stepSpring(bobX, 3.5, 1, h);
-        stepSpring(bobY, 4, 1, h);
-        stepSpring(breathe, 6, 0.9, h);
+        stepSpring(shapeMix, ...RIG_SPRINGS.shapeMix, h);
+        stepSpring(blink, ...RIG_SPRINGS.blink, h);
+        stepSpring(eyeSize, ...RIG_SPRINGS.eyeSize, h);
+        stepSpring(gazeX, ...RIG_SPRINGS.gaze, h);
+        stepSpring(gazeY, ...RIG_SPRINGS.gaze, h);
+        stepSpring(bobX, ...RIG_SPRINGS.bobX, h);
+        stepSpring(bobY, ...RIG_SPRINGS.bobY, h);
+        stepSpring(breathe, ...RIG_SPRINGS.breathe, h);
       }
     }
     if (fade.x > 0.996) prevActivity = null;
@@ -1030,10 +762,10 @@ export function createStellaMark(
       }
       if (t >= nextBlinkAt) {
         blink.x = 1;
-        blink.t = 0.06;
+        blink.t = BLINK_CLOSED;
         setTimeout(() => {
           blink.t = 1;
-        }, 78);
+        }, BLINK_HOLD_MS);
         const b = BLINK_EVERY[state];
         nextBlinkAt = b ? t + rand(b[0], b[1]) : Infinity;
       }
@@ -1142,9 +874,9 @@ export function createStellaMark(
       ty -= C * 0.01 * inside * wSqueeze;
     }
     if (wStandby > 0.004)
-      bodyAlpha *= 1 - (0.3 + 0.18 * Math.sin(t * 0.0016)) * wStandby;
+      bodyAlpha *= standbyAlpha(t, wStandby);
     if (wProgress > 0.004 || wOrbit > 0.004)
-      rot += Math.sin(t * 0.0009) * 3 * (wProgress + wOrbit);
+      rot += swayDegrees(t, wProgress + wOrbit);
 
     const bodyTransform =
       `translate(${tx.toFixed(2)} ${ty.toFixed(2)}) rotate(${rot.toFixed(2)}) ` +
@@ -1161,8 +893,7 @@ export function createStellaMark(
 
     if (glowEl) {
       const gl =
-        (rest * breathe.x + act * (bodyR / C)) *
-        (1 + 0.05 * Math.sin(t * 0.0011));
+        (rest * breathe.x + act * (bodyR / C)) * glowPulse(t);
       const glowTransform = `translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${gl.toFixed(4)}) translate(${-C} ${-C})`;
       if (glowTransform !== lastGlowTransform) {
         glowEl.setAttribute("transform", glowTransform);
@@ -1175,45 +906,24 @@ export function createStellaMark(
       }
     }
 
-    const face = shape.face;
-    const [fSize, fGap, fHeight] = FACE_TUNE[state] ?? FACE_DEFAULT;
     const hideEyes = wDots > 0.5;
     if (hideEyes !== eyesHidden) {
       eyeG.style.display = hideEyes ? "none" : "";
       eyesHidden = hideEyes;
     }
     if (!hideEyes) {
-      const pts = currentPosePoints();
-      const socketX = C + face.dx;
-      const socketY = C + face.dy - face.ry * 0.05;
-
-      const half = face.rx * 0.42 * fGap;
-      const ew = face.rx * 0.78 * fSize * eyeSize.x;
-      const eh =
-        face.ry * 0.62 * fSize * fHeight * eyeSize.x * Math.max(blink.x, 0.04);
-      const [l, r] = spanAt(layoutRing, socketY + gazeY.x, [C, C]);
+      placeEyes(
+        eyeLayout(shape.face, state, eyeSize.x, blink.x),
+        currentPosePoints(),
+        layoutRing,
+        gazeX.x,
+        gazeY.x,
+        bobY.x * 0.25,
+        faceWarp,
+        eyeBuf,
+      );
       for (let i = 0; i < 2; i++) {
-        const dir = i === 0 ? -1 : 1;
-        let cx = socketX + dir * half + gazeX.x;
-        const cy = socketY + gazeY.x + bobY.x * 0.25;
-
-        cx = clamp(cx, l + ew * 0.8, r - ew * 0.8);
-        const placed = eyeBuf[i];
-        for (let k = 0; k < EYE_N; k++) {
-          const px = cx + pts[k][0] * ew;
-          const py = cy + pts[k][1] * eh;
-          const out = placed[k];
-          if (faceWarp) {
-            const [fx, fy] = faceWarp(px, py);
-            out[0] = fx;
-            out[1] = fy;
-          } else {
-            out[0] = px;
-            out[1] = py;
-          }
-        }
-
-        const eyePath = polyPath(placed);
+        const eyePath = polyPath(eyeBuf[i]);
         if (eyePath !== lastEyePath[i]) {
           eyes[i].setAttribute("d", eyePath);
           lastEyePath[i] = eyePath;
@@ -1290,75 +1000,54 @@ export function createStellaMark(
   }
 
   function drawDots(w: number) {
-    const xs = [C - DOT_X, C + DOT_X];
-    for (let i = 0; i < 2; i++) {
-      const k = clamp((w - i * DOT_STAGGER) / (1 - i * DOT_STAGGER), 0, 1);
-      if (k <= 0.004) continue;
-      const app = easeOutCubic(k),
-        spread = easeOutBack(k);
-      const s = (DOT_R * app * DOT_FUDGE) / C;
-      const x = C + (xs[i] - C) * spread,
-        y = C;
+    sideDots(w).forEach((d, i) => {
+      if (!d) return;
       dots[i].style.display = "";
       dots[i].setAttribute(
         "transform",
-        `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${s.toFixed(4)}) translate(${-C} ${-C})`,
+        `translate(${d.x.toFixed(1)} ${d.y.toFixed(1)}) scale(${d.scale.toFixed(4)}) translate(${-C} ${-C})`,
       );
-      dots[i].setAttribute("opacity", app.toFixed(3));
-    }
+      dots[i].setAttribute("opacity", d.opacity.toFixed(3));
+    });
   }
 
   function drawOrbit(w: number, t: number) {
-    const a0 = t * 0.0016;
-    const rx = C * 1.02,
-      ry = C * 0.42;
-    for (let i = 0; i < sparks.length; i++) {
-      const a = a0 + (i * TAU) / sparks.length;
-      const front = 0.5 + 0.5 * clamp(Math.cos(a), 0, 1);
+    orbitSparks(w, t, sparks.length).forEach((s, i) => {
       const el = sparks[i];
       el.style.display = "";
-      el.setAttribute(
-        "opacity",
-        (clamp((Math.cos(a) + 0.5) / 0.7, 0.2, 1) * w).toFixed(3),
-      );
+      el.setAttribute("opacity", s.opacity.toFixed(3));
       el.setAttribute(
         "transform",
-        `translate(${(C + rx * Math.sin(a)).toFixed(1)} ${(C - ry * Math.cos(a)).toFixed(1)}) ` +
-          `rotate(${((a * 40) % 360).toFixed(1)}) scale(${(17 * front * w).toFixed(2)})`,
+        `translate(${s.x.toFixed(1)} ${s.y.toFixed(1)}) ` +
+          `rotate(${s.rotate.toFixed(1)}) scale(${s.scale.toFixed(2)})`,
       );
-    }
+    });
   }
 
   function drawRadar(w: number, t: number, from: number) {
-    for (let i = 0; i < 3; i++) {
-      const p = (((t / 1500 + i / 3) % 1) + 1) % 1;
+    radarRings(w, t, from).forEach((ring, i) => {
       const el = rings[i];
       el.style.display = "";
-      el.setAttribute(
-        "r",
-        (from * 0.72 + (C * 1.2 - from * 0.72) * p).toFixed(1),
-      );
-      el.setAttribute("stroke-width", (4.2 * (1 - p * 0.55)).toFixed(2));
+      el.setAttribute("r", ring.r.toFixed(1));
+      el.setAttribute("stroke-width", ring.strokeWidth.toFixed(2));
       el.removeAttribute("stroke-dasharray");
-      el.setAttribute("opacity", (w * (1 - p) * 0.75).toFixed(3));
-    }
+      el.setAttribute("opacity", ring.opacity.toFixed(3));
+    });
   }
 
   function drawProgress(w: number, t: number) {
-    const r = C * 1.06;
+    const arc = progressArc(w, t, activityStart);
     const track = rings[3];
-    const circ = TAU * r;
-    const p = clamp(((t - activityStart) / 2600) % 1, 0, 1);
     track.style.display = "";
-    track.setAttribute("r", r.toFixed(1));
-    track.setAttribute("stroke-width", "5");
+    track.setAttribute("r", arc.r.toFixed(1));
+    track.setAttribute("stroke-width", String(arc.strokeWidth));
     track.setAttribute(
       "stroke-dasharray",
-      `${(circ * 0.28).toFixed(1)} ${(circ * 0.72).toFixed(1)}`,
+      `${arc.dash[0].toFixed(1)} ${arc.dash[1].toFixed(1)}`,
     );
-    track.setAttribute("stroke-dashoffset", (-circ * p).toFixed(1));
+    track.setAttribute("stroke-dashoffset", arc.dashOffset.toFixed(1));
     track.setAttribute("stroke-linecap", "round");
-    track.setAttribute("opacity", (w * 0.9).toFixed(3));
+    track.setAttribute("opacity", arc.opacity.toFixed(3));
   }
 
   function wake() {

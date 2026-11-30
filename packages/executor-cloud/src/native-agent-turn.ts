@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { Writable } from "node:stream";
+import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { markTurnStep } from "./turn-timing.js";
@@ -27,6 +26,7 @@ import {
 } from "@stella/contracts/claude-code-tool-names";
 import {
   CLOUD_ADOPTED_SESSION_DIR,
+  CLOUD_CLAUDE_ACCOUNTS_ROOT,
   cloudNativeStateRoot,
   isCloudClaudeAccountKey,
 } from "@stella/contracts/cloud-native-state";
@@ -34,13 +34,8 @@ import { isClaudeSessionId } from "@stella/contracts/backend/claude-sessions";
 import {
   cloudClaudeLoginEndedText,
   isClaudeLoginFailureText,
+  readStoredClaudeLogin,
 } from "@stella/contracts/claude-login";
-import {
-  CLOUD_CLAUDE_TOKEN_FD,
-  createCloudClaudeLogin,
-  type CloudClaudeRenew,
-} from "./claude-cloud-login.js";
-import { parseCloudClaudeToken, type CloudClaudeToken } from "./claude-token-protocol.js";
 import {
   claudeCliCanResume,
   claudeCliResumesAtMessage,
@@ -313,9 +308,17 @@ const consumeJsonLine = (
   }
 };
 
-const foldersIdentity = async (stateRoot: string): Promise<string> => {
-  const state = await stat(stateRoot);
-  return `${state.dev}:${state.ino}`;
+const credentialsIdentity = async (accountDirectory: string): Promise<string> =>
+  createHash("sha256")
+    .update(await readFile(path.join(accountDirectory, ".credentials.json")))
+    .digest("hex");
+
+const foldersIdentity = async (
+  accountDirectory: string,
+  stateRoot: string,
+): Promise<string> => {
+  const [account, state] = await Promise.all([stat(accountDirectory), stat(stateRoot)]);
+  return `${account.dev}:${account.ino}|${state.dev}:${state.ino}`;
 };
 
 const stateFilesIdentity = async (root: string): Promise<string> => {
@@ -365,8 +368,6 @@ const runJsonLines = async (options: {
   env: NodeJS.ProcessEnv;
   input?: string;
   feedInput?: (stdin: NodeJS.WritableStream) => void;
-  /** Written to the process's descriptor 3 (its Claude access token), then closed. */
-  token?: string;
   processIdentity?: ToolProcessIdentity;
   cancellation?: NativeTurnCancellation;
   onJson: (value: Record<string, unknown>) => void;
@@ -381,19 +382,14 @@ const runJsonLines = async (options: {
     const child = spawn(launch.command, launch.args, {
       cwd: options.cwd,
       env: options.env,
-      stdio: options.token === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
       ...(launch.nativeIdentity
         ? {
             uid: launch.nativeIdentity.uid,
             gid: launch.nativeIdentity.gid,
           }
         : {}),
-    }) as ChildProcessWithoutNullStreams;
-    if (options.token !== undefined) {
-      const tokenPipe = child.stdio[CLOUD_CLAUDE_TOKEN_FD] as Writable | null | undefined;
-      tokenPipe?.on("error", () => undefined);
-      tokenPipe?.end(`${options.token}\n`);
-    }
+    });
     let pending = "";
     let stderr = "";
     const consume = (line: string): void => consumeJsonLine(line, options.onJson);
@@ -530,38 +526,36 @@ export const cloudClaudeRoleProfile = (args: {
         autoCompactWindowTokens: CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW,
       };
 
-/**
- * The cloud Claude account a turn runs as, with the access token the owner's
- * store gave it for this turn (never a refresh token).
- */
-export type CloudClaudeAccountInput = { key: string; email: string; token: CloudClaudeToken };
+export type CloudClaudeAccountInput = { key: string; email: string };
 
 export const parseCloudClaudeAccountInput = (
   value: unknown,
 ): CloudClaudeAccountInput | null => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
-  const token = parseCloudClaudeToken(row.token);
   return isCloudClaudeAccountKey(row.key) &&
     typeof row.email === "string" &&
     row.email.length > 0 &&
-    row.email.length <= 320 &&
-    token
-    ? { key: row.key, email: row.email, token }
+    row.email.length <= 320
+    ? { key: row.key, email: row.email }
     : null;
 };
 
+export const cloudClaudeAccountDirectory = (account: CloudClaudeAccountInput): string =>
+  path.join(CLOUD_CLAUDE_ACCOUNTS_ROOT, account.key);
+
 /**
- * Claude Code talks to Anthropic directly with the access token it reads from
- * descriptor 3 (see claude-cloud-login.ts); `CLAUDE_CONFIG_DIR` stays the
- * thread's own native state root for its sessions. No base URL override and
- * no token in the environment; no stored login, so nothing in the container
- * ever holds or spends a refresh token.
+ * Claude Code talks to Anthropic directly on the login `claude auth login`
+ * left in the account's directory: `CLAUDE_SECURESTORAGE_CONFIG_DIR` is where
+ * the CLI keeps (and refreshes) that credential, while `CLAUDE_CONFIG_DIR`
+ * stays the thread's own native state root for its sessions. No base URL
+ * override, no token in the environment: nothing here ever reads, copies or
+ * relays the credential.
  */
 export const buildClaudeChildEnv = (options: {
   initialEnv: NodeJS.ProcessEnv;
   stateRoot: string;
-  loginEnv: Record<string, string>;
+  accountDirectory: string;
   reasoningEffort: AgentModelReasoningEffort;
   mcpToolTimeoutMs?: number;
   autoCompactWindowTokens?: number;
@@ -569,6 +563,7 @@ export const buildClaudeChildEnv = (options: {
   const childEnv: NodeJS.ProcessEnv = {
     ...options.initialEnv,
     CLAUDE_CONFIG_DIR: options.stateRoot,
+    CLAUDE_SECURESTORAGE_CONFIG_DIR: options.accountDirectory,
     CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0",
     // The executor (and so the CLI) runs as root inside the per-owner
     // sandbox container. Claude Code refuses --dangerously-skip-permissions
@@ -584,13 +579,6 @@ export const buildClaudeChildEnv = (options: {
   delete childEnv.ANTHROPIC_AUTH_TOKEN;
   delete childEnv.ANTHROPIC_CUSTOM_HEADERS;
   delete childEnv.CLAUDE_CODE_OAUTH_TOKEN;
-  delete childEnv.CLAUDE_CODE_OAUTH_REFRESH_TOKEN;
-  delete childEnv.CLAUDE_SECURESTORAGE_CONFIG_DIR;
-  delete childEnv.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR;
-  delete childEnv.CLAUDE_CODE_OAUTH_401_WAIT_MS;
-  delete childEnv.CLAUDE_CODE_SUBSCRIPTION_TYPE;
-  delete childEnv.CLAUDE_CODE_RATE_LIMIT_TIER;
-  Object.assign(childEnv, options.loginEnv);
   delete childEnv.STELLA_TURN_TOKEN;
   delete childEnv.STELLA_CODEX_TURN_TOKEN;
   // `unset` is Claude Code's supported "send no output_config.effort" value.
@@ -754,8 +742,6 @@ export const runCloudClaude = async (options: {
   systemPrompt: string;
   execution: Extract<CloudExecutionSelection, { engine: "anthropic" }>;
   claudeAccount: CloudClaudeAccountInput;
-  /** Asks the owner's store for a newer access token through the turn broker. */
-  renewClaudeToken: CloudClaudeRenew;
   stateRoot: string;
   toolHost: CloudClaudeToolHost;
   onStreamEvent?: (event: ClaudeStreamJsonEvent) => void;
@@ -778,13 +764,19 @@ export const runCloudClaude = async (options: {
   if (profile.role === "orchestrator") {
     await mkdir(profile.cwd, { recursive: true, mode: 0o700 });
   }
-  const login = createCloudClaudeLogin({
-    initial: options.claudeAccount.token,
-    renew: options.renewClaudeToken,
-  });
-  // Claude Code reads a stored login from its config folder when it has no
-  // other: none may sit there, or it could renew (and spend) a refresh token.
-  await rm(path.join(stateRoot, ".credentials.json"), { force: true });
+  const accountDirectory = cloudClaudeAccountDirectory(options.claudeAccount);
+  const stored = readStoredClaudeLogin(
+    await readFile(path.join(accountDirectory, ".credentials.json"), "utf8").catch(() => null),
+  );
+  if (!stored.alive) {
+    return {
+      finalText: "",
+      error: cloudClaudeLoginEndedText(options.claudeAccount.email),
+      usage: { inputTokens: 0, outputTokens: 0, llmCalls: 0 },
+      sessionId: "",
+      steered: [],
+    };
+  }
   const markerPath = path.join(stateRoot, NATIVE_SESSION_MARKER);
   const marked = await readFile(markerPath, "utf8").then(
     (text) => text.trim(),
@@ -827,7 +819,7 @@ export const runCloudClaude = async (options: {
   const baseEnv = buildClaudeChildEnv({
     initialEnv: process.env,
     stateRoot,
-    loginEnv: login.env,
+    accountDirectory,
     reasoningEffort: options.execution.reasoningEffort,
     ...(profile.mcpToolTimeoutMs !== undefined
       ? { mcpToolTimeoutMs: profile.mcpToolTimeoutMs }
@@ -848,6 +840,7 @@ export const runCloudClaude = async (options: {
   const claudeCommand = resolveExternalCliPath("claude");
   const sandbox = await prepareClaudeSandbox({
     stateRoot,
+    accountDirectory,
     cwd: profile.cwd,
     home: sandboxHome,
     threadKey: profile.sessionKey,
@@ -895,7 +888,7 @@ export const runCloudClaude = async (options: {
         JSON.stringify({
           threadId: options.keeper.threadId,
           command: realpathSync(claudeCommand),
-          account: { key: options.claudeAccount.key, email: options.claudeAccount.email },
+          account: options.claudeAccount,
           toolCatalogHash: options.keeper.toolCatalogHash,
           args: argsFor(false),
           env,
@@ -906,9 +899,9 @@ export const runCloudClaude = async (options: {
     const state: ClaudeKeeperState | null = options.keeper.sealedMac
       ? {
           mac: options.keeper.sealedMac,
-          credentials: options.claudeAccount.key,
+          credentials: await credentialsIdentity(accountDirectory),
           files: await stateFilesIdentity(stateRoot),
-          folders: await foldersIdentity(stateRoot),
+          folders: await foldersIdentity(accountDirectory, stateRoot),
         }
       : null;
     try {
@@ -921,7 +914,6 @@ export const runCloudClaude = async (options: {
           ...launchOf(argsFor(resume)),
           env,
           cwd: profile.cwd,
-          token: login.current(),
         },
       });
       keeper = options.keeper.client;
@@ -1148,7 +1140,6 @@ export const runCloudClaude = async (options: {
       outputTokens += numberAt(usage.output_tokens);
     };
     const onJson = (event: ClaudeStreamJsonEvent): void => {
-        if (login.handle(event)) return;
         if (toolChannel.handle(event)) {
           if (toolChannel.listed()) markTurnStep("claudeToolsListed");
           return;
@@ -1372,7 +1363,6 @@ export const runCloudClaude = async (options: {
             );
           },
         };
-        login.attach((line) => client.write(`${line}\n`), { pushNow: keeperReused });
         if (!keeperReused) stdin.write(`${toolChannel.initializeLine}\n`);
         sendPromptOnceListed();
       });
@@ -1381,12 +1371,10 @@ export const runCloudClaude = async (options: {
       : await runJsonLines({
           feedInput: (input: NodeJS.WritableStream) => {
             stdin = input;
-            login.attach((line) => input.write(`${line}\n`), { pushNow: false });
             input.write(`${toolChannel.initializeLine}\n`);
             sendPromptOnceListed();
           },
           ...launchOf(args),
-          token: login.current(),
           cwd: profile.cwd,
           env: childEnv,
           cancellation,
@@ -1400,9 +1388,9 @@ export const runCloudClaude = async (options: {
           try {
             await client.release({
               mac,
-              credentials: options.claudeAccount.key,
+              credentials: await credentialsIdentity(accountDirectory),
               files: await stateFilesIdentity(stateRoot),
-              folders: await foldersIdentity(stateRoot),
+              folders: await foldersIdentity(accountDirectory, stateRoot),
             });
           } catch (failure) {
             await client.kill();
@@ -1439,20 +1427,6 @@ export const runCloudClaude = async (options: {
           ? `Claude usage limit reached for ${options.claudeAccount.email}. It resets at ${new Date(limit.resetsAt).toISOString()}.`
           : `Claude usage limit reached for ${options.claudeAccount.email}.`;
     }
-    if (error && !limit && isClaudeLoginFailureText(error)) {
-      // Only the owner's store knows whether the login ended: ask it before
-      // telling anyone to sign in again.
-      console.warn(`[cloud-claude] Anthropic refused this turn's Claude token: ${error.slice(0, 400)}`);
-      const outcome = await login.settle();
-      markTurnStep(`claudeLoginSettled${outcome.kind[0]!.toUpperCase()}${outcome.kind.slice(1)}`);
-      const email = options.claudeAccount.email;
-      error =
-        outcome.kind === "ended"
-          ? cloudClaudeLoginEndedText(email)
-          : outcome.kind === "ok"
-            ? `Claude turned down this turn's sign-in for ${email}, and Stella renewed it too late for this turn. Try again.`
-            : `Stella couldn't renew the Claude sign-in for ${email} in your cloud right now (${outcome.message.slice(0, 300)}). Try again in a few minutes.`;
-    }
     if (kept && (error || !toolChannel.listed())) {
       await kept.discard().catch(() => undefined);
       kept = undefined;
@@ -1468,7 +1442,6 @@ export const runCloudClaude = async (options: {
       ...(options.handoff?.pending() && !error ? { handedOff: true as const } : {}),
     };
   } finally {
-    login.close();
     toolsWait?.interruptUnsafe();
     toolChannel.close();
     if (keeper && !handedOn) {
@@ -1609,7 +1582,6 @@ export const runNativeAgentTurn = async (options: {
   systemPrompt: string;
   execution: Extract<CloudExecutionSelection, { engine: "anthropic" }>;
   claudeAccount: CloudClaudeAccountInput;
-  renewClaudeToken: CloudClaudeRenew;
   threadId: string;
   turnId: string;
   authoritativeHistoryCursor: string;
@@ -1726,21 +1698,13 @@ export const runNativeAgentTurn = async (options: {
     record.observe(event);
     options.onStreamEvent?.(event);
   };
-  // A later process in this turn (after a handoff) starts with the newest token.
-  let latestToken = options.claudeAccount.token;
-  const renewClaudeToken: CloudClaudeRenew = async (request) => {
-    const answer = await options.renewClaudeToken(request);
-    if (answer.ok) latestToken = answer.token;
-    return answer;
-  };
   const run = () =>
     runCloudClaude({
       profile: options.profile,
       inputPrompt,
       systemPrompt: options.systemPrompt,
       execution: options.execution,
-      claudeAccount: { ...options.claudeAccount, token: latestToken },
-      renewClaudeToken,
+      claudeAccount: options.claudeAccount,
       stateRoot,
       toolHost,
       onStreamEvent,
@@ -1821,6 +1785,10 @@ export const runNativeAgentTurn = async (options: {
       },
       steered: [...before.steered, ...after.steered],
     };
+  }
+  if (result.error && isClaudeLoginFailureText(result.error)) {
+    console.warn(`[cloud-claude] Anthropic refused the Claude login: ${result.error.slice(0, 400)}`);
+    result = { ...result, error: cloudClaudeLoginEndedText(options.claudeAccount.email) };
   }
   const recorded =
     options.profile.role === "agent"

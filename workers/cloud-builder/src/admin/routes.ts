@@ -397,22 +397,20 @@ const testAccountSession = async (request: Request, env: AdminEnv): Promise<Resp
   });
 };
 
-/** Dev only: the owner store's cloud Claude logins without any token, and aging one to prove renewal. */
-const claudeCloudLoginsRoute = async (request: Request, env: AdminEnv): Promise<Response> => {
+const claudeLoginProbeRoute = async (request: Request, env: AdminEnv): Promise<Response> => {
   const { testAccountsEnabled } = await import("../auth/auth.js");
   if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
   const body = await readBody(request);
   const ownerId = ownerIdOf(body?.ownerId);
   const action = body?.action;
-  if (!ownerId || (action !== "inspect" && action !== "age")) {
-    return fail(400, "Need ownerId and action inspect|age (age: key, expiresInMs).");
+  if (
+    !ownerId ||
+    (action !== "plant" && action !== "inspect" && action !== "backup" && action !== "restore" && action !== "replace")
+  ) {
+    return fail(400, "Need ownerId and action plant|inspect|backup|restore|replace.");
   }
-  const response = await ownerInternal(env, ownerId, "engines.claudeCloudLoginsDebug", {
-    action,
-    ...(typeof body?.key === "string" ? { key: body.key } : {}),
-    ...(typeof body?.expiresInMs === "number" ? { expiresInMs: body.expiresInMs } : {}),
-  }).catch((error: unknown) => fail(500, message(error)));
-  return response instanceof Response ? response : json(response);
+  const { claudeLoginProbe } = await import("../claude-cloud-login.js");
+  return json(await claudeLoginProbe(env as unknown as Cloudflare.Env, ownerId, action));
 };
 
 const conversationRestart = async (request: Request, env: AdminEnv): Promise<Response> => {
@@ -555,9 +553,9 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
     run: async (_request, _url, env) =>
       (await import("./secret-rotation.js")).secretRotationReencrypt(env as unknown as Cloudflare.Env),
   },
-  "/api/admin/test-accounts/claude-cloud-logins": {
+  "/api/admin/test-accounts/claude-login-probe": {
     method: "POST",
-    run: (request, _url, env) => claudeCloudLoginsRoute(request, env),
+    run: (request, _url, env) => claudeLoginProbeRoute(request, env),
   },
 };
 

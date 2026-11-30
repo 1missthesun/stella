@@ -47,7 +47,6 @@ import {
 } from "./native-agent-turn.js";
 import { openAgentInbox, type AgentInbox } from "./agent-inbox.js";
 import { createNativeTurnCancellation } from "./turn-cancellation.js";
-import { brokerClaudeTokenRenew } from "./claude-cloud-login.js";
 import type { TurnCredentialBrokerClient } from "./turn-credential-broker.js";
 
 export type OrchestratorTurnInput = Extract<
@@ -766,11 +765,6 @@ export const runOrchestratorTurn = async (args: {
           : buildClaudeCodeNativeToolRuntimePrompt(spec.systemPrompt, nativeTools),
         execution,
         claudeAccount,
-        renewClaudeToken: brokerClaudeTokenRenew({
-          post: (route, body) => broker.postJson(route, body),
-          turnId: input.turnId,
-          key: claudeAccount.key,
-        }),
         threadId: input.threadId,
         turnId: input.turnId,
         authoritativeHistoryCursor: nativeHistoryCursorFromRows(

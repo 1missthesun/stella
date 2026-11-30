@@ -68,12 +68,13 @@ import {
 } from "../sandbox-code.js";
 import type { BuildSessionInternals } from "./host.js";
 import type { Env } from "./shared/env.js";
-import { salvageClaudeLogins } from "../claude-cloud-login.js";
-import { cloudClaudeLoginEndedText } from "@stella/contracts/claude-login";
 import {
-  parseCloudClaudeToken,
-  type CloudClaudeToken,
-} from "@stella/executor-cloud/claude-token-protocol";
+  backupClaudeCloudLogins,
+  restoreClaudeCloudLogins,
+  seedTestClaudeLogin,
+  type ClaudeCloudLoginHealth,
+} from "../claude-cloud-login.js";
+import { TEST_CLAUDE_EMAIL, testClaudeConfigured } from "../test-claude.js";
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
 import {
   parseAgentExecutorResult,
@@ -1413,14 +1414,17 @@ export const runAgentAttempt = async (
   const claudeLogins = (async () => {
     if (turn.execution?.engine !== "anthropic") return null;
     const started = performance.now();
-    // Logins an older version restored into this container go to the owner's
-    // store and leave the container: only the store renews a login.
-    const salvage = await salvageClaudeLogins(host.env, turn.ownerId, sandbox).catch(() => []);
-    const salvagedAt = performance.now();
-    const account = await claudeCloudAccountFor(host.env, turn, salvage);
+    const account = await claudeCloudAccountFor(host.env, turn);
+    const accountAt = performance.now();
+    await restoreClaudeCloudLogins(host.env, turn.ownerId, sandbox);
+    const restoredAt = performance.now();
+    if (account.email === TEST_CLAUDE_EMAIL && testClaudeConfigured(host.env)) {
+      await seedTestClaudeLogin(host.env, turn.ownerId, sandbox);
+    }
     claudeLoginsMs = {
-      salvage: Math.round(salvagedAt - started),
-      token: Math.round(performance.now() - salvagedAt),
+      account: Math.round(accountAt - started),
+      restore: Math.round(restoredAt - accountAt),
+      testSeed: Math.round(performance.now() - restoredAt),
     };
     return account;
   })();
@@ -1818,6 +1822,14 @@ export const runAgentAttempt = async (
     await session
       .exec(`rm -rf ${attemptPaths.directory}`)
       .catch(() => undefined);
+    if (turn.execution?.engine === "anthropic") {
+      const logins = await backupClaudeCloudLogins(host.env, turn.ownerId, sandbox, {
+        merge: true,
+      }).catch(() => null);
+      if (logins?.length) {
+        await noteClaudeCloudLogins(host.env, turn, logins).catch(() => undefined);
+      }
+    }
     await host.ctx.storage.transaction(async (txn) => {
       const current = await txn.get<TurnBrokerRecord>(brokerRecordKey);
       if (
@@ -1921,45 +1933,42 @@ export const runAgentAttempt = async (
   };
 };
 
-/** The cloud Claude account this turn runs as, with an access token from the owner's store. */
+const noteClaudeCloudLogins = async (
+  env: Env,
+  turn: TurnRequest,
+  logins: readonly ClaudeCloudLoginHealth[],
+): Promise<void> => {
+  await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
+    name: "engines.noteClaudeCloudLogins",
+    args: { logins },
+    ownerGeneration: turn.ownerGeneration,
+  });
+};
+
 const claudeCloudAccountFor = async (
   env: Env,
   turn: TurnRequest,
-  salvage: ReadonlyArray<{ key: string; credentials: string }>,
-): Promise<{ key: string; email: string; token: CloudClaudeToken }> => {
-  const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerCredential({
-    kind: "claude",
-    args: salvage.length > 0 ? { salvage } : {},
+): Promise<{ key: string; email: string }> => {
+  const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
+    name: "engines.claudeCloudAccount",
+    args: {},
     ownerGeneration: turn.ownerGeneration,
   })) as unknown as RpcResponse;
   if (!response.ok) {
     if (response.error.reason === "owner_generation_stale") {
       throw new AgentTurnAuthorityLostError();
     }
-    throw new Error("Your Claude sign-in couldn't be read. Try again.");
+    throw new Error("Your Claude account selection couldn't be read. Try again.");
   }
-  const value = (response.value ?? {}) as {
-    ok?: unknown;
-    reason?: unknown;
-    key?: unknown;
-    email?: unknown;
-    token?: unknown;
-  };
-  const email = typeof value.email === "string" ? value.email : undefined;
-  if (value.ok === true) {
-    const token = parseCloudClaudeToken(value.token);
-    if (token && typeof value.key === "string" && email) return { key: value.key, email, token };
-    throw new Error("Your Claude sign-in couldn't be read. Try again.");
-  }
-  if (value.reason === "ended") throw new AgentTurnError(cloudClaudeLoginEndedText(email));
-  if (value.reason === "unavailable") {
+  const value = response.value as
+    | { key: string; email: string }
+    | { missing: true; email?: string };
+  if ("missing" in value) {
     throw new AgentTurnError(
-      `Anthropic's sign-in service didn't answer when Stella renewed your Claude sign-in${email ? ` for ${email}` : ""}. Try again in a few minutes.`,
+      value.email
+        ? `Claude isn't signed in to ${value.email} in your cloud. Sign in under Settings › AI plans (on the phone: the chat settings), or pick another model.`
+        : "No Claude account is signed in in your cloud. Sign in under Settings › AI plans (on the phone: the chat settings), or pick another model.",
     );
   }
-  throw new AgentTurnError(
-    email
-      ? `Claude isn't signed in to ${email} in your cloud. Sign in under Settings › AI plans (on the phone: the chat settings), or pick another model.`
-      : "No Claude account is signed in in your cloud. Sign in under Settings › AI plans (on the phone: the chat settings), or pick another model.",
-  );
+  return value;
 };

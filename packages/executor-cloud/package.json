@@ -14,8 +14,7 @@
     "./cloud-view-protocol": "./src/cloud-view-protocol.ts",
     "./cloud-activity-protocol": "./src/cloud-activity-protocol.ts",
     "./cloud-code-connect-protocol": "./src/cloud-code-connect-protocol.ts",
-    "./cloud-browser-broker-protocol": "./src/cloud-browser-broker-protocol.ts",
-    "./claude-token-protocol": "./src/claude-token-protocol.ts"
+    "./cloud-browser-broker-protocol": "./src/cloud-browser-broker-protocol.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

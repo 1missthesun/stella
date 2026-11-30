@@ -48,6 +48,30 @@ const workspaceDirs = (root, manifest) => {
   return dirs.filter((dir) => fs.existsSync(path.join(root, dir, "package.json")));
 };
 
+/**
+ * Folders a workspace pattern covers that are no workspace any more (no package.json; the
+ * package went in an update, as packages/desktop-ui did) and hold nothing but the links an
+ * install put in their node_modules.
+ */
+const formerWorkspaces = (root, manifest) => {
+  const patterns = Array.isArray(manifest.workspaces) ? manifest.workspaces : (manifest.workspaces?.packages ?? []);
+  const found = [];
+  for (const pattern of patterns) {
+    if (!pattern.endsWith("/*")) continue;
+    const parent = path.join(root, pattern.slice(0, -2));
+    if (!lstat(parent)?.isDirectory()) continue;
+    for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dir = path.join(parent, entry.name);
+      if (lstat(path.join(dir, "package.json"))) continue;
+      const names = fs.readdirSync(dir);
+      if (names.length !== 1 || names[0] !== "node_modules") continue;
+      if (entriesOf(path.join(dir, "node_modules")).every((link) => link.link)) found.push(dir);
+    }
+  }
+  return found;
+};
+
 const installsDev = (root) => {
   let text = "";
   try {
@@ -185,7 +209,8 @@ export const tidyPackages = (appRoot, { dryRun = false, force = false, rendererC
   const dirs = workspaceDirs(root, manifest);
   const stamp = path.join(root, ".git", "stella-tidied-packages");
   const print = fingerprint(root, dirs);
-  if (!force && !dryRun) {
+  const former = formerWorkspaces(root, manifest);
+  if (!force && !dryRun && !former.length) {
     try {
       if (fs.readFileSync(stamp, "utf8").trim() === print) return { ...result, skipped: "already tidy" };
     } catch {}
@@ -206,6 +231,11 @@ export const tidyPackages = (appRoot, { dryRun = false, force = false, rendererC
         if (!dryRun) unlinkLink(entry.file);
       }
     }
+  }
+
+  for (const dir of former) {
+    result.links += entriesOf(path.join(dir, "node_modules")).length;
+    if (!dryRun) fs.rmSync(dir, { recursive: true, force: true });
   }
 
   const storeReal = fs.realpathSync(store);

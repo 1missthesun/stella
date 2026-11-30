@@ -863,20 +863,32 @@ what 629c44402 did on 2026-11-21. Recipe (about 15 minutes, Mac or omarchy):
    `bun run app-source:publish -- --namespace <ns> --backend <preview> --ref <sha>`.
 3. Clone the namespace's `upstream` (read token from
    `wrangler artifacts repos issue-token upstream --namespace <ns> --scope read`,
-   passed as `http.extraHeader`, never printed) into a sandbox, `bun install
-   --frozen-lockfile`, copy `workers/cloud-builder/.dev.vars` in and list it
-   in `.git/info/exclude`.
+   passed as `http.extraHeader`, never printed) into a sandbox outside
+   `~/.stella` and install it as a Rune launcher does:
+   `STELLA_LAUNCHER_ENGINE=rune bun packages/desktop/scripts/install-deps.mjs`
+   (only the Rune install set; a full `bun install` hides packages the update
+   check can't find). If the old source's `session.ts` needs
+   `.agents/skills/verify-stella`, copy it from that commit and list it in
+   `.git/info/exclude`.
 4. Launch it as an install, from the sandbox's `packages/desktop-rune`:
    `STELLA_BACKEND_URL=<preview> STELLA_RUNE_UI_MODE=production bun
    scripts/session.ts start --installed --account pro --name <name>` (PATH with
    `/usr/bin` first, without Stella's `shell-shims` and `runtimes/git-*`).
-5. Publish the release to the namespace, press **Update**, and read the run's
-   `process-*.txt` for `app-source.applied` / `app-source.prebuild` (not
-   `apply-build-failed`), then check a turn, the new feature and
-   `session.ts restart`.
+5. Publish the release to the namespace. An unfocused test copy takes it by
+   itself (`app-source.auto-update`); otherwise press **Update**. Read the run's
+   `process-*.txt` for `app-source.applied` (not `apply-build-failed`). A
+   version that relaunches quits the app: with no launcher behind the test
+   copy nothing starts it again, so do what the launcher would (run
+   `install-deps.mjs` as in step 3, then `session.ts stop` and
+   `session.ts start --installed --keep-data` with the same flags), and check
+   `startup.deferred-startup.trigger trigger=update-relaunch`, a turn, the new
+   feature and `session.ts restart`. Tidying the packages
+   (`packages/desktop/scripts/tidy-packages.mjs <sandbox>`) also runs only
+   under a launcher.
 
-Then `preview -- down`, stop the sandbox with `session.ts stop`, and delete it
-(it holds `.dev.vars`).
+Then `preview -- down`, `wrangler artifacts repos delete` each repo in the
+namespace (`upstream` and the `u-*` one the test account made), stop the
+sandbox with `session.ts stop`, and delete it.
 
 What users are actually on: each publish is one commit on that namespace's
 `upstream` repo carrying a `Stella-Source: <monorepo sha>` trailer, so reading

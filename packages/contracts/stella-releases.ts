@@ -57,6 +57,18 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "More of your computer on your other devices",
+    summary: "A paired phone or computer now opens this computer's files, memory and model, even with no account signed in.",
+    tags: ["Improvements"],
+    highlights: [
+      "Open the Drive files a computer's chat links to, right from your phone or another computer.",
+      "Read and switch a computer's memory, and pick the model it runs, from any paired device.",
+      "A message sent to a computer that's away says so, and sends when it's back.",
+      "On your phone, a computer's chat shows its history and running tasks even while it's away.",
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "Views work without an account",
     summary: "Signed out, your computer keeps your views, their data and their storage itself.",
     tags: ["Improvements"],

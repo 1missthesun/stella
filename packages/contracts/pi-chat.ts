@@ -1,3 +1,4 @@
+import type { InstallGuide } from "./install-source.js";
 import type { AgentStatus } from "./agent-status.js";
 import type { LocalAgentPause } from "./agent-pause.js";
 import type { ChatContext } from "./index.js";
@@ -217,7 +218,7 @@ export type PiChatRequest =
     }
   | { op: "move"; conversationId: string; target: PiChatMoveTarget }
   | { op: "importLocal"; conversationId: string; fromConversationId: string }
-  | { op: "welcome"; conversationId: string };
+  | { op: "welcome"; conversationId: string; guide?: InstallGuide };
 
 /** A chat kept on this computer, read as a journal (what the device link serves a paired device). */
 export type PiJournalRequest =

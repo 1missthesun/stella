@@ -399,12 +399,15 @@ const assistantRowEqual = (
   sourceDiffPayloadsEqual(a.sourceDiffPayloads, b.sourceDiffPayloads) &&
   mapArtifactsEqual(a.mapArtifacts, b.mapArtifacts) &&
   askRecordsEqual(a.askRecords, b.askRecords) &&
+  (a.connectPlan === undefined) === (b.connectPlan === undefined) &&
+  a.connectPlan?.recommended === b.connectPlan?.recommended &&
   backgroundWorkEqual(a.backgroundWork, b.backgroundWork) &&
   agentCompletionEqual(a.agentCompletion, b.agentCompletion) &&
   (a.voiceSession?.durationMs ?? null) ===
     (b.voiceSession?.durationMs ?? null) &&
   (a.reminder?.fireId ?? null) === (b.reminder?.fireId ?? null) &&
   (a.welcome?.version ?? null) === (b.welcome?.version ?? null) &&
+  (a.welcome?.guide?.id ?? null) === (b.welcome?.guide?.id ?? null) &&
   JSON.stringify(a.scheduleNotice ?? null) === JSON.stringify(b.scheduleNotice ?? null) &&
   JSON.stringify(a.scheduleNoticeRun ?? null) === JSON.stringify(b.scheduleNoticeRun ?? null);
 

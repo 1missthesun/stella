@@ -706,7 +706,8 @@
       "bubble": "השתמשת בשימוש החינמי שלך ב-Stella. אפשר לחבר את מנוי ה-ChatGPT, Claude או Gemini שלך כדי להמשיך בחינם, או לעבור ל-Stella Plus.",
       "pillLead": "יש לך Claude,‏ ChatGPT או Gemini?",
       "pillLeadChatGpt": "יש לך ChatGPT?",
-      "pillAction": "חבר את התוכנית שלך"
+      "pillAction": "חבר את התוכנית שלך",
+      "continue": "חיברתי את {plan}. אפשר להמשיך."
     }
   },
   "cloudBrowser": {

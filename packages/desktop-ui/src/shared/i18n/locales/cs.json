@@ -712,7 +712,8 @@
       "bubble": "Bezplatné využití Stelly je vyčerpané. Připojte své předplatné ChatGPT, Claude nebo Gemini a pokračujte zdarma, nebo si pořiďte Stella Plus.",
       "pillLead": "Máte Claude, ChatGPT nebo Gemini?",
       "pillLeadChatGpt": "Máte ChatGPT?",
-      "pillAction": "Připojte svůj tarif"
+      "pillAction": "Připojte svůj tarif",
+      "continue": "Připojil jsem {plan}. Pokračuj."
     }
   },
   "cloudBrowser": {

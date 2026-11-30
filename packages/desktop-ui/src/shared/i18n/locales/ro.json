@@ -706,7 +706,8 @@
       "bubble": "Ai folosit utilizarea gratuită Stella. Conectează abonamentul ChatGPT, Claude sau Gemini ca să continui gratuit, sau ia Stella Plus.",
       "pillLead": "Ai Claude, ChatGPT sau Gemini?",
       "pillLeadChatGpt": "Ai ChatGPT?",
-      "pillAction": "Conectează-ți planul"
+      "pillAction": "Conectează-ți planul",
+      "continue": "Am conectat {plan}. Continuă."
     }
   },
   "cloudBrowser": {

@@ -28,10 +28,12 @@ import { switchEngine } from "@/global/settings/lib/switch-engine";
 import { STELLA_SEND_MESSAGE_EVENT } from "@/shared/lib/stella-send-message";
 import { connectPlanChatGptOnly, openOtherModels } from "./connect-plan";
 import { geminiAssistantModel, routeAssistantToModel } from "./route-assistant";
+import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
+import type { ConnectPlanOptionId } from "./connect-plan-types";
 
 const K = "chat.connectPlan";
 
-export type ConnectPlanOptionId = "chatgpt" | "claude" | "gemini";
+export type { ConnectPlanOptionId } from "./connect-plan-types";
 
 export type ConnectPlanOption = {
   id: ConnectPlanOptionId;
@@ -98,6 +100,7 @@ export function useConnectPlan({
   const [checkoutOpened, setCheckoutOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const finished = useRef(false);
+  const chosen = useRef<ConnectPlanOptionId | null>(null);
 
   const kept = useRef<KeptMessage | null | undefined>(undefined);
   if (kept.current === undefined) {
@@ -109,6 +112,9 @@ export function useConnectPlan({
     (doneTitleKey: "connected" | "plusReady") => {
       if (finished.current) return;
       finished.current = true;
+      if (doneTitleKey === "connected" && chosen.current) {
+        recordAnonymousCount({ type: "plan_connected", plan: chosen.current });
+      }
       onDismiss();
       const message = kept.current;
       if (state.resend) state.resend();
@@ -187,6 +193,7 @@ export function useConnectPlan({
   const run = useCallback(
     async (option: ConnectPlanOptionId) => {
       if (busy) return;
+      chosen.current = option;
       setError(null);
       resetClaudeInstall();
       if (option === "gemini") {
@@ -258,6 +265,21 @@ export function useConnectPlan({
       t,
     ],
   );
+
+  // A plan picked from a button under a message starts signing in at once.
+  const autoRan = useRef(false);
+  const autoRun = state.autoRun;
+  const autoReady =
+    autoRun === "claude"
+      ? claudeLocal.loaded
+      : autoRun === "chatgpt"
+        ? !chatgpt.available || chatgpt.loaded
+        : antigravity.status !== null;
+  useEffect(() => {
+    if (!autoRun || autoRan.current || !autoReady) return;
+    autoRan.current = true;
+    void run(autoRun);
+  }, [autoReady, autoRun, run]);
 
   const cancel = useCallback(() => {
     claudeLogin.cancel();
@@ -334,7 +356,7 @@ export function useConnectPlan({
   }, [pending, t]);
 
   const plus =
-    state.reason !== "no-engine" && isAuthenticated && !isSelfHostedServer()
+    state.reason !== "no-engine" && state.reason !== "stronger-model" && isAuthenticated && !isSelfHostedServer()
       ? {
           lead: t(`${K}.noPlan`),
           label: t(`${K}.plus`, { price: plusPrice }),

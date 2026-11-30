@@ -694,7 +694,8 @@
       "bubble": "Penggunaan gratis Stella-mu sudah habis. Hubungkan paket ChatGPT, Claude, atau Gemini-mu untuk lanjut gratis, atau ambil Stella Plus.",
       "pillLead": "Punya Claude, ChatGPT, atau Gemini?",
       "pillLeadChatGpt": "Punya ChatGPT?",
-      "pillAction": "Hubungkan paket Anda"
+      "pillAction": "Hubungkan paket Anda",
+      "continue": "Aku sudah menghubungkan {plan}. Lanjutkan."
     }
   },
   "cloudBrowser": {

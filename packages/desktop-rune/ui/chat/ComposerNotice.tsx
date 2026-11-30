@@ -268,7 +268,7 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
   return (
     <NoticeFrame compact={compact} column label={plan.title} dismiss={{ label: t("common.close"), onPress: plan.close, inset: compact ? 6 : 8 }}>
       <row w="full" align="center" gap={compact ? 9 : 12} minW={0}>
-        <NoticeTile icon={plan.reason === "no-engine" ? Icons.stella.Plug : Icons.stella.Lock} compact={compact} />
+        <NoticeTile icon={plan.reason === "no-engine" || plan.reason === "stronger-model" ? Icons.stella.Plug : Icons.stella.Lock} compact={compact} />
         <col grow={1} minW={0}>
           <NoticeTitle compact={compact}>{plan.title}</NoticeTitle>
           {plan.description ? <NoticeSub compact={compact}>{plan.description}</NoticeSub> : null}

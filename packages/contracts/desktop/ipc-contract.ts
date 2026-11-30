@@ -16,6 +16,7 @@ import type {
 } from "../index.js";
 import type { ReasoningEffortLevel } from "../reasoning-effort.js";
 import type { AnonymousCountRequest } from "../telemetry/anonymous-counts.js";
+import type { InstallGuide } from "../install-source.js";
 import type {
   ShowStellaBuildResult,
   ShowStellaInk,
@@ -411,6 +412,7 @@ import {
   IPC_ANONYMOUS_COUNTS_SET,
   IPC_ANONYMOUS_COUNTS_RECORD,
   IPC_APP_RELEASE_INFO,
+  IPC_INSTALL_SOURCE_GUIDE,
   IPC_PREFERENCES_SET_WAKE_WORD,
   IPC_PREFERENCES_WAKE_WORD_CHANGED,
   IPC_PROMPT_PRESETS_DELETE,
@@ -1214,6 +1216,7 @@ export type IpcInvokeContract = {
   >;
   [IPC_ANONYMOUS_COUNTS_RECORD]: Invoke<[request: AnonymousCountRequest], void>;
   [IPC_APP_RELEASE_INFO]: Invoke<[], { appVersion: string; platform: string }>;
+  [IPC_INSTALL_SOURCE_GUIDE]: Invoke<[], InstallGuide | null>;
   [IPC_PREFERENCES_GET_READ_ALOUD]: Invoke<[], boolean>;
   [IPC_PREFERENCES_SET_READ_ALOUD]: Invoke<
     [enabled: boolean],

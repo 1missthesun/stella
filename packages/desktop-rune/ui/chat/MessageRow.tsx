@@ -44,6 +44,7 @@ import { VoiceSessionCard } from "./VoiceSessionCard";
 import { ScheduleNotices } from "./cards/ScheduleNotices";
 import { ReminderFireCard } from "./cards/ReminderFireCard";
 import { WelcomeMessage } from "../features/welcome/WelcomeMessage";
+import { ConnectPlanChoices } from "../features/connect-plan/ConnectPlanChoices";
 import { MessageAttachments } from "./evidence/MessageAttachments";
 import { FilePills } from "./FilePills";
 import { AppPreviewCard } from "./cards/AppPreviewCard";
@@ -530,7 +531,7 @@ export const AssistantMessageRow = memo(
             <row w="full" minW={0} align="start" gap={4} onSize={tableWidth.onSize}>
               <col w="fit" maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble}>
                 <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
-                  {row.welcome ? <WelcomeMessage /> : <Markdown text={bodyText} cacheKey={row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} joinSelection textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
+                  {row.welcome ? <WelcomeMessage mark={row.welcome} conversationId={conversationId ?? null} /> : <Markdown text={bodyText} cacheKey={row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} joinSelection textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
                   {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" /> : null}
                   {replyFiles.length > 0 ? <FilePills files={replyFiles} variant="bubble" /> : null}
                 </ChatTextColor.Provider>
@@ -558,6 +559,7 @@ export const AssistantMessageRow = memo(
           {hasText ? extractStellaAppLinkSlugs(text).map((slug) => <AppPreviewCard key={`app:${slug}`} slug={slug} />) : null}
           {row.agentCompletion?.sections.map((section) => <AgentUpdateCard key={`update:${section.agentId}`} agentId={section.agentId} />)}
           {hasMapArtifacts && row.mapArtifacts ? <MapRouteCards cards={row.mapArtifacts} /> : null}
+          {row.connectPlan ? <ConnectPlanChoices conversationId={conversationId ?? null} {...(row.connectPlan.recommended ? { recommended: row.connectPlan.recommended } : {})} continueAfter /> : null}
           {row.officePreviewRef ? <OfficePreviewCard previewRef={row.officePreviewRef} /> : null}
           {hasBody ? null : inlineImageStrip}
           {row.sourceDiffPayloads && row.sourceDiffPayloads.length > 0 ? <SourceDiffEndResource batchId={row.id} payloads={row.sourceDiffPayloads} /> : null}

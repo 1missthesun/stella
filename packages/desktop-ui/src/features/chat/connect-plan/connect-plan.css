@@ -138,3 +138,38 @@
   font: inherit;
   cursor: pointer;
 }
+
+/* Under a message (the guide welcome, a reply that called connect_plan). */
+.connect-plan__plans--message {
+  margin: 10px 0 4px;
+  max-width: 420px;
+}
+
+.welcome-guide-starter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  margin: 8px 0 4px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-strong, inherit);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.welcome-guide-starter:hover,
+.welcome-guide-starter:focus-visible {
+  background: color-mix(in oklch, var(--foreground) 5%, transparent);
+}
+
+.welcome-guide-starter__text {
+  flex: 1;
+  min-width: 0;
+}

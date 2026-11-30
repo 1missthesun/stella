@@ -694,7 +694,8 @@
       "bubble": "Stella の無料枠を使い切りました。ChatGPT、Claude、Gemini のプランを接続すると引き続き無料で使えます。または Stella Plus にアップグレードしてください。",
       "pillLead": "Claude、ChatGPT、Gemini をお持ちですか？",
       "pillLeadChatGpt": "ChatGPT をお持ちですか？",
-      "pillAction": "プランを接続"
+      "pillAction": "プランを接続",
+      "continue": "{plan}を接続しました。続けてください。"
     }
   },
   "cloudBrowser": {

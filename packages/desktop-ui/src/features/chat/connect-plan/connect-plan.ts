@@ -26,7 +26,7 @@ export const connectPlanCopy = (
       description: translateNow(chatGptOnly ? `${K}.nearBodyChatGpt` : `${K}.nearBody`),
     };
   }
-  if (reason === "no-engine") {
+  if (reason === "no-engine" || reason === "stronger-model") {
     return {
       title: translateNow(`${K}.chooseTitle`),
       description: translateNow(`${K}.chooseBodyNoResend`),
@@ -70,19 +70,20 @@ export const openConnectPlan = (input: OpenConnectPlanInput): void => {
     variant: input.reason === "allowance-near" ? "default" : "error",
     duration: 10000,
     action: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback },
-    ...(input.reason === "no-engine"
+    ...(input.reason === "no-engine" || input.reason === "stronger-model"
       ? {}
       : { secondaryAction: { label: translateNow(`${K}.plans`), onClick: openPlans } }),
   };
   presentComposerNotice(
     {
       conversationId: input.conversationId,
-      kind: input.reason === "no-engine" ? "provider" : "upgrade",
+      kind: input.reason === "no-engine" || input.reason === "stronger-model" ? "provider" : "upgrade",
       title,
       description,
       connectPlan: {
         reason: input.reason,
         ...(input.resend ? { resend: input.resend } : {}),
+        ...(input.autoRun ? { autoRun: input.autoRun } : {}),
       },
     },
     fallback,

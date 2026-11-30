@@ -694,7 +694,8 @@
       "bubble": "Bạn đã dùng hết lượt Stella miễn phí. Kết nối gói ChatGPT, Claude hoặc Gemini để tiếp tục miễn phí, hoặc dùng Stella Plus.",
       "pillLead": "Bạn có Claude, ChatGPT hoặc Gemini?",
       "pillLeadChatGpt": "Bạn có ChatGPT?",
-      "pillAction": "Kết nối gói của bạn"
+      "pillAction": "Kết nối gói của bạn",
+      "continue": "Mình đã kết nối {plan}. Tiếp tục nhé."
     }
   },
   "cloudBrowser": {

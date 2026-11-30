@@ -1,3 +1,9 @@
+import {
+  INSTALL_SOURCE_PLANS,
+  isInstallGuideId,
+  type InstallSourcePlan,
+} from "../install-source.js";
+
 export const ANONYMOUS_COUNTS_ENABLED: boolean = true;
 
 export const ANONYMOUS_COUNTS_SCHEMA_VERSION = 1 as const;
@@ -132,7 +138,17 @@ export type AnonymousCountEvent =
   | { type: "found_via"; answer: FoundViaChoice }
   | { type: "setup_step"; step: SetupStep }
   | { type: "day1_message"; n: number; engine: AnonymousCountEngine }
-  | { type: "turn_error"; kind: TurnErrorKind; engine: AnonymousCountEngine };
+  | { type: "turn_error"; kind: TurnErrorKind; engine: AnonymousCountEngine }
+  /** The stella.sh guide the download came from (`niche/slug`), once per install. */
+  | { type: "install_source"; guide: string }
+  /** A Claude, ChatGPT or Gemini plan connected inside Stella, once per plan. */
+  | { type: "plan_connected"; plan: InstallSourcePlan };
+
+/** Events an older telemetry worker refuses; a refused batch is resent without them. */
+export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type"]> = new Set([
+  "install_source",
+  "plan_connected",
+]);
 
 export type AnonymousCountRequest =
   | { type: "engine_chosen" }
@@ -140,7 +156,8 @@ export type AnonymousCountRequest =
   | { type: "found_via"; answer: FoundViaChoice }
   | { type: "setup_step"; step: SetupStep }
   | { type: "message_sent" }
-  | { type: "turn_error"; kind: TurnErrorKind };
+  | { type: "turn_error"; kind: TurnErrorKind }
+  | { type: "plan_connected"; plan: InstallSourcePlan };
 
 export type AnonymousCountItem = {
   eventId: string;
@@ -187,6 +204,9 @@ export const isSetupStep = (value: unknown): value is SetupStep =>
 export const isTurnErrorKind = (value: unknown): value is TurnErrorKind =>
   isOneOf(value, TURN_ERROR_KINDS);
 
+export const isInstallSourcePlan = (value: unknown): value is InstallSourcePlan =>
+  isOneOf(value, INSTALL_SOURCE_PLANS);
+
 const isEvent = (value: unknown): value is AnonymousCountEvent => {
   if (!isRecord(value)) return false;
   switch (value.type) {
@@ -229,6 +249,10 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
         isTurnErrorKind(value.kind) &&
         isOneOf(value.engine, ANONYMOUS_COUNT_ENGINES)
       );
+    case "install_source":
+      return hasOnlyKeys(value, ["type", "guide"]) && isInstallGuideId(value.guide);
+    case "plan_connected":
+      return hasOnlyKeys(value, ["type", "plan"]) && isInstallSourcePlan(value.plan);
     default:
       return false;
   }
@@ -283,6 +307,10 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
       return String(event.n);
     case "turn_error":
       return event.kind;
+    case "install_source":
+      return event.guide;
+    case "plan_connected":
+      return event.plan;
   }
 };
 

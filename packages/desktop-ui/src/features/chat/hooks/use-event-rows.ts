@@ -21,7 +21,7 @@ import type { MessageRecord } from "@stella/contracts/local-chat";
 import { isOrchestratorReservedBuiltinAgentId } from "@stella/contracts/agent-runtime";
 import { isOfficePreviewRef } from "@stella/contracts/office-preview";
 import { parseReminderMark } from "@stella/contracts/reminders";
-import { parseWelcomeMark, WELCOME_TEXT } from "@stella/contracts/welcome-message";
+import { parseWelcomeMark, welcomeText } from "@stella/contracts/welcome-message";
 import { parseScheduleNoticeCard } from "@stella/contracts/schedule-notice";
 import {
   collectTurnSourceDiffPayloads,
@@ -37,6 +37,7 @@ import {
 } from "@/features/chat/lib/background-task-lifecycle";
 import type { AgentCompletionSection } from "@/features/chat/lib/agent-completion";
 import { deriveTurnMapArtifacts } from "@/features/chat/lib/derive-turn-map-artifacts";
+import { deriveTurnConnectPlan } from "@/features/chat/lib/derive-turn-connect-plan";
 import { deriveTurnAskRecords } from "@/features/chat/lib/derive-turn-ask-records";
 import { filterMessagesForUiDisplay } from "@/features/chat/lib/message-display";
 import {
@@ -413,6 +414,31 @@ const coalesceInlineImageRows = (
   return out;
 };
 
+/**
+ * Connect buttons (`connect_plan`) follow the turn's last reply: the reply
+ * that called it often goes on in another bubble ("tap Claude below").
+ */
+const moveConnectPlanToTurnEnd = (rows: EventRowViewModel[]): EventRowViewModel[] => {
+  const lastOfTurn = new Map<string, number>();
+  rows.forEach((row, index) => {
+    if (row.kind === "assistant" && row.replyToUserMessageId && row.text.trim()) {
+      lastOfTurn.set(row.replyToUserMessageId, index);
+    }
+  });
+  let out: EventRowViewModel[] | null = null;
+  rows.forEach((row, index) => {
+    if (row.kind !== "assistant" || !row.connectPlan || !row.replyToUserMessageId) return;
+    const target = lastOfTurn.get(row.replyToUserMessageId);
+    if (target === undefined || target <= index) return;
+    out ??= [...rows];
+    const { connectPlan, ...rest } = row;
+    out[index] = rest;
+    const end = out[target] as AssistantRowViewModel;
+    out[target] = { ...end, connectPlan };
+  });
+  return out ?? rows;
+};
+
 const isVoiceOnlyRow = (row: AssistantRowViewModel): boolean =>
   !!row.voiceSession &&
   row.text.trim().length === 0 &&
@@ -753,6 +779,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
         const viewPayloads = deriveTurnViewPayloads(ownToolEvents);
         const mapArtifacts = deriveTurnMapArtifacts(toolEvents);
         const askRecords = deriveTurnAskRecords(toolEvents);
+        const connectPlan = deriveTurnConnectPlan(toolEvents);
         const sourceDiffPayloads = collectTurnSourceDiffPayloads(ownToolEvents, {
           developerResourcesEnabled: developerResourcePreviewsEnabled,
           assistantText: text,
@@ -775,7 +802,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
         const row: AssistantRowViewModel = {
           kind: "assistant",
           id: stableKey,
-          text: voiceSession ? "" : welcome ? WELCOME_TEXT : text,
+          text: voiceSession ? "" : welcome ? welcomeText(welcome) : text,
           timestampMs: message.timestamp,
           cacheKey: stableKey,
           sourceMessageId: message._id,
@@ -796,6 +823,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
           ...(inlineImagePayloads.length > 0 ? { inlineImagePayloads } : {}),
           ...(mapArtifacts.length > 0 ? { mapArtifacts } : {}),
           ...(askRecords.length > 0 ? { askRecords } : {}),
+          ...(connectPlan ? { connectPlan } : {}),
           ...(sourceDiffPayloads.length > 0 ? { sourceDiffPayloads } : {}),
           ...(voiceSession ? { voiceSession } : {}),
           ...(reminder ? { reminder } : {}),
@@ -989,7 +1017,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
 
     return withReplyContext(
       coalesceScheduleNoticeRows(
-        coalesceVoiceSessionRows(coalesceInlineImageRows(visible)),
+        coalesceVoiceSessionRows(coalesceInlineImageRows(moveConnectPlanToTurnEnd(visible))),
       ),
       { agentTitles, agentParents },
     );

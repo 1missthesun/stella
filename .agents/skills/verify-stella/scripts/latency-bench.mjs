@@ -6,6 +6,7 @@
 //
 //   bun .agents/skills/verify-stella/scripts/latency-bench.mjs [--runs 5] [--turns 3]
 //     [--engine stella|anthropic --model <id>] [--prompt "..."] [--out results.jsonl] [--label x]
+//     [--via dispatch [--email <account a desktop test copy is signed in to>]]
 //
 // Each run makes a new conversation (cold) and sends --turns messages in it
 // (later turns are warm). Prints one JSON line per turn with the marks in ms
@@ -31,6 +32,8 @@ const prompts = [
 ];
 const out = flag("--out");
 const via = flag("--via", "turns");
+// With --via dispatch, a send whose account has a computer online may be offered to it, as a web or phone
+// send to the desktop is: the marks then follow the offer (offering, computer_claimed/accepted/running, completed).
 const label = flag("--label", "");
 const email = flag("--email", `agent-latency-${randomUUID().slice(0, 8)}@test.stella.local`);
 
@@ -137,10 +140,13 @@ const sendTurn = async (socket, conversationId, prompt) => {
     for (let poll = 0; poll < 240 && !turnId; poll += 1) {
       const status = (await (await fetch(`${builderUrl}/owners/me/dispatches/${encodeURIComponent(dispatchId)}`, { headers: { authorization: `Bearer ${jwt}` } })).json().catch(() => null))?.dispatch;
       if (status?.cloudTurnId) { turnId = status.cloudTurnId; mark("dispatchStarted", performance.now()); break; }
+      if (status?.state && status.state !== "cloud_running") mark(status.state, performance.now());
+      if (status?.state === "completed") { turnId = "computer"; break; }
       if (["completed", "failed", "canceled", "blocked"].includes(status?.state)) throw new Error(`dispatch ended ${status.state}`);
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 50));
     }
     body = { turnId };
+    if (turnId === "computer") return { turnId, marks };
   } else {
     const response = await fetch(`${builderUrl}/conversations/${conversationId}/turns`, {
       method: "POST",

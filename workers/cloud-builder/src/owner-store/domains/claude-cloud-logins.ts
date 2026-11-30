@@ -525,12 +525,28 @@ export const purgeClaudeCloudLogins = async (ctx: OwnerContext): Promise<void> =
   await bucketOf(ctx.env)?.delete(await archiveKey(ctx.ownerId));
 };
 
+const FAIL_NEXT_KEY = "claude-cloud-login-fail-next";
+
+type FailNext = { count: number; as: "outdated" | "error" };
+
+/** Dev fixture (set through `claudeCloudLoginsDebug`): the next requests fail the way a store mid-deploy does. */
+const failIfAsked = async (ctx: OwnerContext): Promise<void> => {
+  const pending = await ctx.storage.get<FailNext>(FAIL_NEXT_KEY);
+  if (!pending) return;
+  if (pending.count <= 1) await ctx.storage.delete(FAIL_NEXT_KEY);
+  else await ctx.storage.put(FAIL_NEXT_KEY, { ...pending, count: pending.count - 1 });
+  log("fixture_failed", { as: pending.as, left: pending.count - 1 });
+  if (pending.as === "outdated") throw new RpcError("NOT_FOUND", "Unknown internal operation credential:claude.");
+  throw new Error("Fixture: the owner's store couldn't answer.");
+};
+
 /** The turn broker's requests, from the one container that holds the turn. */
 export const serveClaudeCloudLogin = async (ctx: OwnerContext, raw: unknown): Promise<CloudClaudeLoginAnswer> => {
   const args = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const key = args.key;
   const holder = typeof args.holder === "string" ? args.holder.slice(0, 128) : "unknown";
   if (!isCloudClaudeAccountKey(key)) throw new RpcError("BAD_REQUEST", "No Claude account named.");
+  await failIfAsked(ctx);
   if (args.action === "use") return await claudeCloudLoginUse(ctx, key);
   if (args.action === "lease" && typeof args.seen === "number" && Number.isSafeInteger(args.seen)) {
     return await claudeCloudLoginLease(ctx, key, args.seen, holder);
@@ -551,14 +567,91 @@ const fingerprint = async (value: unknown): Promise<string | null> => {
 
 const SNAPSHOT_PREFIX = "claude-cloud-login-snapshot:";
 
+const tarEntry = (name: string, text: string, mtime: number): Uint8Array => {
+  const body = new TextEncoder().encode(text);
+  const header = new Uint8Array(512);
+  const put = (at: number, value: string) => header.set(new TextEncoder().encode(value), at);
+  put(0, name);
+  put(100, "0000600\0");
+  put(108, "0000000\0");
+  put(116, "0000000\0");
+  put(124, `${body.length.toString(8).padStart(11, "0")}\0`);
+  put(136, `${Math.floor(mtime / 1000).toString(8).padStart(11, "0")}\0`);
+  put(148, "        ");
+  put(156, "0");
+  put(257, "ustar\0");
+  put(263, "00");
+  const sum = header.reduce((total, byte) => total + byte, 0);
+  put(148, `${sum.toString(8).padStart(6, "0")}\0 `);
+  const entry = new Uint8Array(512 + Math.ceil(body.length / 512) * 512);
+  entry.set(header, 0);
+  entry.set(body, 512);
+  return entry;
+};
+
+/**
+ * Puts the owner back where a deploy of this design finds them: every stored
+ * login moved into an old-style archive (the `key` one with its access token
+ * ending `expiresInMs` from now) and no row or archive marker left, so the
+ * next request imports the archive again.
+ */
+const resetToArchive = async (ctx: OwnerContext, key: string, expiresInMs: number) => {
+  const bucket = bucketOf(ctx.env);
+  if (!bucket) throw new RpcError("UNAVAILABLE", "No backup bucket.");
+  const rows = ctx.db.all<FileRow>(`SELECT ${FILE_COLUMNS} FROM engine_claude_cloud_files`);
+  if (rows.some((row) => row.lease_id && (row.lease_until ?? 0) > Date.now())) {
+    throw new RpcError("CONFLICT", "A login is leased.");
+  }
+  const now = Date.now();
+  const folder = CLOUD_CLAUDE_ACCOUNTS_ROOT.split("/").pop();
+  const parts: Uint8Array[] = [];
+  for (const row of rows) {
+    const parsed = claudeCredentialsOf(await unseal(ctx, row.key, row.sealed));
+    if (!parsed) throw new RpcError("UNAVAILABLE", "Unreadable login.");
+    const text =
+      row.key === key
+        ? JSON.stringify({ ...parsed.whole, claudeAiOauth: { ...parsed.oauth, expiresAt: now + expiresInMs } })
+        : JSON.stringify(parsed.whole);
+    parts.push(tarEntry(`${folder}/${row.key}/.credentials.json`, text, now));
+  }
+  parts.push(new Uint8Array(1024));
+  const tar = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    tar.set(part, at);
+    at += part.length;
+  }
+  const gzipped = await new Response(
+    new Response(tar).body?.pipeThrough(new CompressionStream("gzip")) ?? null,
+  ).arrayBuffer();
+  await bucket.put(await archiveKey(ctx.ownerId), gzipped);
+  ctx.db.run("DELETE FROM engine_claude_cloud_files");
+  ctx.db.run("DELETE FROM engine_claude_cloud_archive");
+  return { ok: true, archived: rows.length, expiresAt: now + expiresInMs };
+};
+
 /**
  * Dev test accounts only (the admin route checks): what the store holds, with
  * no token (only short fingerprints, to tell renewals apart), and fixtures to
  * prove renewal: `age` moves the stored access token's end, `snapshot` keeps
- * the current copy aside and `offerSnapshot` offers it back as a rival copy.
+ * the current copy aside and `offerSnapshot` offers it back as a rival copy;
+ * `failNext` and `resetToArchive` recreate what a deploy puts a turn through.
  */
 export const claudeCloudLoginsDebug = async (ctx: OwnerContext, raw: unknown): Promise<unknown> => {
   const args = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  if (args.action === "failNext") {
+    const count = typeof args.count === "number" && Number.isSafeInteger(args.count) ? args.count : 0;
+    if (count <= 0) await ctx.storage.delete(FAIL_NEXT_KEY);
+    else await ctx.storage.put(FAIL_NEXT_KEY, { count, as: args.as === "outdated" ? "outdated" : "error" });
+    return { ok: true, count };
+  }
+  if (args.action === "resetToArchive") {
+    const expiresInMs = typeof args.expiresInMs === "number" ? args.expiresInMs : NaN;
+    if (!isCloudClaudeAccountKey(args.key) || !Number.isSafeInteger(expiresInMs)) {
+      throw new RpcError("BAD_REQUEST", "Need key and expiresInMs.");
+    }
+    return await resetToArchive(ctx, args.key, expiresInMs);
+  }
   await takeArchive(ctx);
   const key = isCloudClaudeAccountKey(args.key) ? args.key : null;
   if (args.action === "inspect") {

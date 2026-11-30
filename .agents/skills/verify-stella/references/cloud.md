@@ -87,7 +87,13 @@ teardown) is faster to drive headless:
   On dev, `POST /api/admin/test-accounts/claude-cloud-logins` (test owners only)
   with `action` `inspect` (fingerprints, no tokens), `age` (`key`,
   `expiresInMs`: make the stored access token end soon), `snapshot` and
-  `offerSnapshot` (offer an older copy back; it must not win).
+  `offerSnapshot` (offer an older copy back; it must not win), `failNext`
+  (`count`, `as` `outdated` or `error`: the next login requests fail the way
+  a store still on pre-deploy code or restarting does; the turn must retry and
+  answer, with `claudeLoginUseRetry` and `claudeLoginUseRecovered` in its
+  steps) and `resetToArchive` (`key`, `expiresInMs`: move every stored login
+  into an old-style R2 archive and clear the store, so the next turn imports
+  it the way the first turn after the deploy did).
 - A test account's API JWT lasts 15 minutes. `cloud-turn.mjs` renews it from
   the session before then and on a 401, and `backend-call.mjs` mints one per
   call. A hand-rolled `curl` loop that starts failing with 401 "Your sign-in

@@ -404,8 +404,12 @@ const claudeCloudLoginsRoute = async (request: Request, env: AdminEnv): Promise<
   const body = await readBody(request);
   const ownerId = ownerIdOf(body?.ownerId);
   const action = body?.action;
-  if (!ownerId || !["inspect", "age", "snapshot", "offerSnapshot", "plant"].includes(String(action))) {
-    return fail(400, "Need ownerId and action inspect|age|snapshot|offerSnapshot|plant (key; age: expiresInMs; plant: email).");
+  const actions = ["inspect", "age", "snapshot", "offerSnapshot", "plant", "failNext", "resetToArchive"];
+  if (!ownerId || !actions.includes(String(action))) {
+    return fail(
+      400,
+      `Need ownerId and action ${actions.join("|")} (key; age, resetToArchive: expiresInMs; plant: email; failNext: count, as).`,
+    );
   }
   const row = await (env as unknown as Cloudflare.Env).DB?.prepare('SELECT "email" FROM "user" WHERE "id" = ?')
     .bind(ownerId)
@@ -416,6 +420,8 @@ const claudeCloudLoginsRoute = async (request: Request, env: AdminEnv): Promise<
     ...(typeof body?.key === "string" ? { key: body.key } : {}),
     ...(typeof body?.expiresInMs === "number" ? { expiresInMs: body.expiresInMs } : {}),
     ...(typeof body?.email === "string" ? { email: body.email } : {}),
+    ...(typeof body?.count === "number" ? { count: body.count } : {}),
+    ...(typeof body?.as === "string" ? { as: body.as } : {}),
   }).catch((error: unknown) => fail(500, message(error)));
   return response instanceof Response ? response : json(response);
 };

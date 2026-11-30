@@ -382,6 +382,8 @@ export type ChatThread = Omit<ChatComposerThread, "authorityIssue"> & {
   loadNewerMessages: () => Promise<void>;
   conversationArtifacts: ChatArtifact[];
   catchingUp: boolean;
+  /** A computer's chat: a message waits for that computer, which is away. */
+  heldForComputer?: boolean;
   destinationSwitch?: import("./cloud-journal-projection").DestinationSwitch | null;
 };
 

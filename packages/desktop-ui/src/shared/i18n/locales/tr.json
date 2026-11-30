@@ -4053,6 +4053,7 @@
     },
     "chat": {
       "offline": "{name} uykuda veya çevrimdışı. Otomatik olarak yeniden bağlanır.",
+      "held": "{name} uykuda veya çevrimdışı. Mesajın, geri geldiğinde gönderilir.",
       "connecting": "{name} cihazına bağlanıyor…",
       "unpaired": "{name} bu cihazın eşlemesini kaldırdı.",
       "back": "Bu bilgisayara dön"

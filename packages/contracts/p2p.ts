@@ -190,6 +190,8 @@ export type P2pConversations = {
   localCopy(conversationId: string, path: string): Promise<string | null>;
   /** The store of the computer a chat is on (its views' data and saved values), and the chat's id there. */
   owner(conversationId: string | null | undefined): { client: BackendClient; conversationId: string } | null;
+  /** The computer holding this chat can't be reached right now. */
+  away(conversationId: string): boolean;
 };
 
 /** What the engine's device link sends to TS (crate stella-p2p's events). */

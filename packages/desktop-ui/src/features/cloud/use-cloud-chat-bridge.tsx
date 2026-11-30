@@ -72,6 +72,7 @@ import {
 } from "./use-conversation";
 import "./cloud-chat-status.css";
 import { isRemoteConversation, type RemoteTurnFile } from "@stella/contracts/remote-conversations";
+import { useRemoteAway } from "./use-remote-away";
 import { withAttachmentPreamble } from "@stella/contracts/chat-attachments";
 import {
   browserAttachmentUploads,
@@ -341,6 +342,8 @@ export type CloudChatBridge = {
   /** Sends go through this conversation's outbox (the web shell, or a chat on another computer). */
   sendsThroughJournal: boolean;
   awaitingAdmission: boolean;
+  /** This chat is on another computer that can't be reached now: nothing runs until it's back. */
+  remoteAway: boolean;
   activeToolName: string | null;
   activeToolCallId: string | null;
   answerLanded: boolean;
@@ -545,8 +548,13 @@ export function useCloudChatBridge({
       dismiss: dismissSend,
     });
   }, [dismissSend, enabled, retrySend, sendsHere]);
+  const remoteAway = useRemoteAway(remote ? conversationId : null);
+  // A send held for a computer that's away isn't being worked on: the chat says it waits instead.
   const awaitingAdmission =
-    enabled && sendsHere && conversation.pending.some((entry) => sendStateInFlight(entry.send));
+    enabled &&
+    sendsHere &&
+    !remoteAway &&
+    conversation.pending.some((entry) => sendStateInFlight(entry.send));
 
   const sendMessage = useCallback(
     async (args: SendMessageArgs): Promise<boolean> => {
@@ -659,6 +667,7 @@ export function useCloudChatBridge({
     isWebShell: webShell,
     sendsThroughJournal: sendsHere,
     awaitingAdmission,
+    remoteAway,
     activeToolName,
     activeToolCallId,
     answerLanded: activity.answerLanded,

@@ -4053,6 +4053,7 @@
     },
     "chat": {
       "offline": "{name} er i dvale eller frakoblet. Kobler til igjen automatisk.",
+      "held": "{name} er i dvale eller frakoblet. Meldingen din sendes når den er tilbake.",
       "connecting": "Kobler til {name} …",
       "unpaired": "{name} fjernet paringen med denne enheten.",
       "back": "Tilbake til denne datamaskinen"

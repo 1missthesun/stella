@@ -4110,6 +4110,7 @@
     },
     "chat": {
       "offline": "{name} está em repouso ou offline. Reconecta automaticamente.",
+      "held": "{name} está em repouso ou offline. Sua mensagem será enviada quando ele voltar.",
       "connecting": "Conectando a {name}…",
       "unpaired": "{name} desemparelhou este dispositivo.",
       "back": "Voltar a este computador"

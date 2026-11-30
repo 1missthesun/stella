@@ -246,12 +246,13 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
     primeCloudConversationAuthority(cloudIdentity);
   }, [cloudIdentity, session.isPending]);
 
-  // Signed out, a phone that has paired a computer opens on its computers instead of sign-in.
-  const [directPaired, setDirectPaired] = useState<boolean | null>(
-    stellaP2pAvailable ? null : false,
-  );
+  // Signed out, a phone that has paired a computer opens on that computer's chat it had open last
+  // (or its computers) instead of sign-in. Undefined until known; null when it never paired.
+  const [directLanding, setDirectLanding] = useState<
+    { computerId: string | null } | null | undefined
+  >(stellaP2pAvailable ? undefined : null);
   useEffect(() => {
-    void resumeDeviceLinkIfPaired().then(setDirectPaired, () => setDirectPaired(false));
+    void resumeDeviceLinkIfPaired().then(setDirectLanding, () => setDirectLanding(null));
   }, []);
 
   useEffect(() => {
@@ -341,8 +342,13 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
     }
 
     if (onMain || onIndex || (mainChatRequested && !onLogin && !onWelcome)) {
-      if (directPaired === null) return;
-      router.replace(directPaired ? "/p2p" : selfHostServersAvailable ? "/welcome" : "/login");
+      if (directLanding === undefined) return;
+      if (directLanding?.computerId) {
+        router.replace("/p2p");
+        router.push({ pathname: "/p2p/[id]", params: { id: directLanding.computerId } });
+      } else {
+        router.replace(directLanding ? "/p2p" : selfHostServersAvailable ? "/welcome" : "/login");
+      }
     }
   }, [
     fontsReady,
@@ -354,7 +360,7 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
     session.isPending,
     guestReady,
     initialMainHref,
-    directPaired,
+    directLanding,
   ]);
 
   const authoritySettled =

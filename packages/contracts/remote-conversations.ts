@@ -27,6 +27,10 @@ export type RemoteConversations = {
   startTurn(conversationId: string, turn: RemoteTurn, signal?: AbortSignal): Promise<{ accepted: true; replayed: boolean }>;
   /** A copy on this device of a file the other computer's chat links to, or null. */
   localCopy?(conversationId: string, path: string): Promise<string | null>;
+  /** The computer holding this chat is away (asleep, offline or not yet reached): sends wait for it. */
+  away?(conversationId: string): boolean;
+  /** Fires when a computer comes or goes. */
+  subscribe?(listener: () => void): () => void;
 };
 
 let provided: RemoteConversations | null = null;
@@ -39,3 +43,10 @@ export const remoteConversations = (): RemoteConversations | null => provided;
 
 export const isRemoteConversation = (conversationId: string | null | undefined): boolean =>
   Boolean(conversationId && provided?.owns(conversationId));
+
+/** Whether a chat on another computer can't be reached right now; false for any other chat. */
+export const isRemoteConversationAway = (conversationId: string | null | undefined): boolean =>
+  Boolean(conversationId && provided?.owns(conversationId) && provided.away?.(conversationId));
+
+export const subscribeRemoteConversations = (listener: () => void): (() => void) =>
+  provided?.subscribe?.(listener) ?? (() => {});

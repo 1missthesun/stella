@@ -4110,6 +4110,7 @@
     },
     "chat": {
       "offline": "{name} está en reposo o sin conexión. Se reconecta automáticamente.",
+      "held": "{name} está en reposo o sin conexión. Tu mensaje se enviará cuando vuelva.",
       "connecting": "Conectando con {name}…",
       "unpaired": "{name} desvinculó este dispositivo.",
       "back": "Volver a este ordenador"

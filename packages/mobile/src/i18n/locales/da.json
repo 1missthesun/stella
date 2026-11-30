@@ -1356,6 +1356,7 @@
     },
     "chat": {
       "offline": "{name} er i dvale eller offline. Forbinder automatisk igen.",
+      "held": "{name} er i dvale eller offline. Din besked sendes, når den er tilbage.",
       "connecting": "Forbinder til {name}…",
       "unpaired": "{name} fjernede parringen med denne enhed."
     }

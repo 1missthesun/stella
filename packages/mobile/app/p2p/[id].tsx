@@ -16,6 +16,7 @@ import { tapLight } from "../../src/lib/haptics";
 import {
   bootDeviceLink,
   computerConversation,
+  rememberComputerChat,
   retryComputer,
   stellaP2pAvailable,
   useComputer,
@@ -55,6 +56,10 @@ function ComputerChatView({ computerId }: { computerId: string }) {
   }, []);
 
   useEffect(() => {
+    rememberComputerChat(computerId);
+  }, [computerId]);
+
+  useEffect(() => {
     let active = true;
     void computerConversation(computerId).then((found) => {
       if (!active) return;
@@ -67,26 +72,30 @@ function ComputerChatView({ computerId }: { computerId: string }) {
 
   const name = computer?.name ?? "";
   const cloudChats = Boolean(chat && !chat.conversationId && chat.signedIn);
-  const notice = !computer
-    ? null
-    : link === "offline"
-      ? t("devices.chat.offline", { name })
+  /** Above the composer: the computer's state, and that a message waits while it's away. */
+  const noticeFor = (held: boolean) => {
+    const notice = !computer
+      ? null
       : link === "revoked" || link === "not_paired"
         ? t("devices.chat.unpaired", { name })
-        : link !== "online"
-          ? t("devices.chat.connecting", { name })
-          : cloudChats
-            ? t("mobile.p2p.cloudChats", { name })
-            : null;
-
-  const intervention = notice ? (
-    <View style={styles.notice} accessibilityLiveRegion="polite" testID="p2p-chat-notice">
-      <View
-        style={[styles.noticeDot, { backgroundColor: online ? colors.ok : fadeHex(colors.textMuted, 0.5) }]}
-      />
-      <Text style={styles.noticeText}>{notice}</Text>
-    </View>
-  ) : null;
+        : held && !online
+          ? t("devices.chat.held", { name })
+          : link === "offline"
+            ? t("devices.chat.offline", { name })
+            : link !== "online"
+              ? t("devices.chat.connecting", { name })
+              : cloudChats
+                ? t("mobile.p2p.cloudChats", { name })
+                : null;
+    return notice ? (
+      <View style={styles.notice} accessibilityLiveRegion="polite" testID="p2p-chat-notice">
+        <View
+          style={[styles.noticeDot, { backgroundColor: online ? colors.ok : fadeHex(colors.textMuted, 0.5) }]}
+        />
+        <Text style={styles.noticeText}>{notice}</Text>
+      </View>
+    ) : null;
+  };
 
   const goBack = () => {
     tapLight();
@@ -107,7 +116,7 @@ function ComputerChatView({ computerId }: { computerId: string }) {
             conversationId={chat.conversationId}
             online={online}
             enabled={link !== "revoked" && link !== "not_paired"}
-            intervention={intervention}
+            noticeFor={noticeFor}
             onAway={() => retryComputer(computerId)}
           />
         ) : (
@@ -126,7 +135,7 @@ function ComputerChatView({ computerId }: { computerId: string }) {
               onSubmit: () => null,
               onStop: () => undefined,
               placeholder: t("mobile.chat.composerPlaceholder"),
-              intervention,
+              intervention: noticeFor(false),
             }}
           />
         )}
@@ -163,7 +172,7 @@ function ComputerChatPane(props: {
   conversationId: string;
   online: boolean;
   enabled: boolean;
-  intervention: React.ReactNode;
+  noticeFor: (held: boolean) => React.ReactNode;
   onAway: () => void;
 }) {
   const t = useT();
@@ -201,7 +210,7 @@ function ComputerChatPane(props: {
         onSubmit,
         onStop: thread.stop,
         placeholder: t("mobile.chat.composerPlaceholder"),
-        intervention: props.intervention,
+        intervention: props.noticeFor(thread.heldForComputer === true),
       }}
       attachments={{
         items: thread.attachments,

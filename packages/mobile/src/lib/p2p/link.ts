@@ -101,6 +101,8 @@ provideRemoteConversations({
   owns: computerLink.owns,
   channel: computerLink.channel,
   startTurn: computerLink.startTurn,
+  away: computerLink.away,
+  subscribe: store.subscribe,
 });
 
 export const refreshComputers = (): Promise<void> => store.refresh();
@@ -133,12 +135,26 @@ export const bootDeviceLink = (): Promise<void> => {
   return booting;
 };
 
-/** Starts the link when this phone has paired a computer before; says whether it has. */
-export const resumeDeviceLinkIfPaired = async (): Promise<boolean> => {
-  if (!stellaP2pAvailable) return false;
-  if ((await AsyncStorage.getItem(PAIRED_KEY).catch(() => null)) !== "1") return false;
+/** The computer whose chat this phone had open last, so a launch reopens it. */
+const LAST_CHAT_KEY = "stella-p2p-last-computer-v1";
+
+export const rememberComputerChat = (computerId: string): void => {
+  void AsyncStorage.setItem(LAST_CHAT_KEY, computerId).catch(() => undefined);
+};
+
+/**
+ * Starts the link when this phone has paired a computer before. Resolves with where a signed-out
+ * launch lands: the last computer chat it had open, the computers list, or null when it never paired.
+ */
+export const resumeDeviceLinkIfPaired = async (): Promise<{ computerId: string | null } | null> => {
+  if (!stellaP2pAvailable) return null;
+  const [paired, last] = await Promise.all([
+    AsyncStorage.getItem(PAIRED_KEY).catch(() => null),
+    AsyncStorage.getItem(LAST_CHAT_KEY).catch(() => null),
+  ]);
+  if (paired !== "1") return null;
   void bootDeviceLink().catch(() => undefined);
-  return true;
+  return { computerId: last || null };
 };
 
 const getComputers = () => store.get().computers;
@@ -244,6 +260,9 @@ export const pairWithComputer = async (input: PairInput): Promise<P2pComputer> =
 export const forgetComputer = async (id: string): Promise<void> => {
   await p2pTransport.command("computer.forget", { id });
   await computerLink.forget(id);
+  if ((await AsyncStorage.getItem(LAST_CHAT_KEY).catch(() => null)) === id) {
+    await AsyncStorage.removeItem(LAST_CHAT_KEY).catch(() => undefined);
+  }
   await refreshComputers();
 };
 

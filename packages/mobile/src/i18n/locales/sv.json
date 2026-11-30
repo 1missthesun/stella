@@ -1356,6 +1356,7 @@
     },
     "chat": {
       "offline": "{name} är i viloläge eller offline. Ansluter igen automatiskt.",
+      "held": "{name} är i viloläge eller offline. Ditt meddelande skickas när den är tillbaka.",
       "connecting": "Ansluter till {name}…",
       "unpaired": "{name} kopplade från den här enheten."
     }

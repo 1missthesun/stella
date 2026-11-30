@@ -3994,6 +3994,7 @@
     },
     "chat": {
       "offline": "{name} đang ngủ hoặc ngoại tuyến. Sẽ tự động kết nối lại.",
+      "held": "{name} đang ngủ hoặc ngoại tuyến. Tin nhắn của bạn sẽ được gửi khi nó trở lại.",
       "connecting": "Đang kết nối tới {name}…",
       "unpaired": "{name} đã hủy ghép đôi thiết bị này.",
       "back": "Quay lại máy tính này"

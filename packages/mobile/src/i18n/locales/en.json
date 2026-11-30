@@ -1356,6 +1356,7 @@
     },
     "chat": {
       "offline": "{name} is asleep or offline. Reconnects automatically.",
+      "held": "{name} is asleep or offline. Your message sends when it's back.",
       "connecting": "Connecting to {name}…",
       "unpaired": "{name} unpaired this device."
     }

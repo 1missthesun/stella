@@ -1,5 +1,6 @@
 import { useNavigate } from "../app/route-store";
 import { useT } from "@/shared/i18n";
+import { useHeldRemoteSend } from "@/features/cloud/use-remote-away";
 import { useChatComputer } from "../global/devices/use-devices";
 import { APP_TRACKING } from "../kit/compat";
 import { Icon, Icons } from "../kit";
@@ -11,6 +12,7 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
   const tokens = useTokens();
   const navigate = useNavigate();
   const computer = useChatComputer(conversationId);
+  const held = useHeldRemoteSend(conversationId);
   if (!computer) return null;
 
   const state = computer.link.state;
@@ -19,9 +21,11 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
   const text = gone
     ? t("devices.chat.unpaired", { name: computer.name })
     : away
-      ? state === "offline"
-        ? t("devices.chat.offline", { name: computer.name })
-        : t("devices.chat.connecting", { name: computer.name })
+      ? held
+        ? t("devices.chat.held", { name: computer.name })
+        : state === "offline"
+          ? t("devices.chat.offline", { name: computer.name })
+          : t("devices.chat.connecting", { name: computer.name })
       : t("devices.computerChat", { name: computer.name });
 
   return (

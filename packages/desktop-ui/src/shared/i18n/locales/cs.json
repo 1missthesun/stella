@@ -4167,6 +4167,7 @@
     },
     "chat": {
       "offline": "{name} je v režimu spánku nebo offline. Znovu se připojí automaticky.",
+      "held": "{name} je v režimu spánku nebo offline. Vaše zpráva se odešle, až bude zpět.",
       "connecting": "Připojování k {name}…",
       "unpaired": "{name} zrušil spárování s tímto zařízením.",
       "back": "Zpět na tento počítač"

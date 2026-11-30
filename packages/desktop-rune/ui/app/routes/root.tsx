@@ -55,6 +55,8 @@ provideRemoteConversations({
   channel: (conversationId) => pairedComputers()!.channel(conversationId),
   startTurn: (conversationId, turn) => pairedComputers()!.startTurn(conversationId, turn),
   localCopy: async (conversationId, path) => (await pairedComputers()?.localCopy(conversationId, path)) ?? null,
+  away: (conversationId) => pairedComputers()?.away(conversationId) ?? false,
+  subscribe: (listener) => globalThis.stella?.host?.p2p?.subscribe(listener) ?? (() => {}),
 });
 
 const glob = <T,>(modules: Record<string, Record<string, unknown>>, name: string) => mounted<T>(modules, name, Nothing as never);

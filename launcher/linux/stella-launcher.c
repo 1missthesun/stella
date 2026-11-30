@@ -1457,6 +1457,7 @@ typedef struct {
     StrList output;
     int has_known_good;
     int can_repair;
+    int offer_recovery; /* 0: the failure is this computer's, not the install's (Try again, no Repair) */
     OutsideChanges changes;
     Command command;
     int loaded;
@@ -1469,6 +1470,10 @@ typedef struct {
     int captured_starting;
 } Ui;
 static Ui U;
+
+/* The last start stopped because this computer can't run the source (rune_only_unmet), which
+ * no repair, undo or reinstall changes: the window offers Try again instead. */
+static int g_unmet;
 
 static int has_known_good(void);
 
@@ -1724,7 +1729,7 @@ static void ui_render_main(void) {
     st.version = U.version;
     st.progress = U.phase == PHASE_STARTING ? U.progress : 0;
     st.progress_to = U.phase == PHASE_STARTING ? U.progress_to : 0;
-    st.offer_recovery = 1;
+    st.offer_recovery = U.offer_recovery;
     st.can_repair = U.can_repair;
     st.has_known_good = U.has_known_good;
     st.output = (const char *const *)U.output.items;
@@ -2227,6 +2232,7 @@ static void ui_fail(const char *reason, const StrList *output, const char *title
     free(U.title);
     U.title = xstrdup(title ? title : "");
     U.can_repair = can_repair;
+    U.offer_recovery = !g_unmet;
     free(U.status);
     U.status = xstrdup("");
     free(U.reason);
@@ -2715,15 +2721,16 @@ static int library_installed(const char *soname) {
 /* The Rune engine links WebKitGTK 4.1 for the web pages it shows, which the
  * launcher no longer needs itself: a system without it keeps Electron until it
  * is installed. Electron carries its own. */
+static int g_libraries_known = -1;
 static int engine_libraries_present(void) {
-    static int known = -1;
+    int known = g_libraries_known;
     if (known >= 0) return known;
     if (!library_installed("libwebkit2gtk-4.1.so.0") || !library_installed("libjavascriptcoregtk-4.1.so.0")) {
         LOG("launcher: WebKitGTK 4.1 is not installed, and Stella's engine needs it "
             "(install webkit2gtk-4.1 or libwebkit2gtk-4.1-0)");
-        return known = 0;
+        return g_libraries_known = 0;
     }
-    return known = 1;
+    return g_libraries_known = 1;
 }
 
 /* The engine draws through Wayland only: an X11 session keeps Electron.
@@ -2762,25 +2769,33 @@ static int source_is_rune_only(void) {
  * when it can. Called before anything is started, so the person sees what to
  * install instead of a version that falls back to an Electron it doesn't have. */
 static int rune_only_unmet(void) {
+    g_unmet = 0;
     if (!source_is_rune_only()) return 0;
+    /* Try again looks again: the libraries may have been installed meanwhile. */
+    g_libraries_known = -1;
+    /* The window shows two short lines; what to do in detail goes under Details (the lines after
+     * the first). */
     if (O.engine && strcmp(O.engine, "rune")) {
-        set_error("This version of Stella runs only on its own engine (--engine %s is not available).", O.engine);
-        return 1;
+        set_error("This version of Stella runs only on its own engine.\n--engine %s is not available.", O.engine);
+        return g_unmet = 1;
     }
     if (O.engine_bin) return 0;
     if (!engine_available()) {
-        set_error("This version of Stella has no engine for this computer (%s).", engine_platform_key());
-        return 1;
+        set_error("This version of Stella has no engine for this computer.\nNo engine is published for %s.",
+                  engine_platform_key());
+        return g_unmet = 1;
     }
     if (!wayland_session()) {
-        set_error("Stella needs a Wayland session. Sign in to one (GNOME, KDE Plasma, Hyprland and Sway all "
-                  "are) and open Stella again.");
-        return 1;
+        set_error("Stella needs a Wayland session. Sign out and pick one, like GNOME or KDE Plasma.\n"
+                  "This session is X11 (WAYLAND_DISPLAY is not set), and Stella draws through Wayland.\n"
+                  "Most desktops offer a Wayland session on the sign-in screen: GNOME, KDE Plasma, Hyprland, Sway.");
+        return g_unmet = 1;
     }
     if (!engine_libraries_present()) {
-        set_error("Stella needs WebKitGTK 4.1. Install webkit2gtk-4.1 (Arch, Fedora) or libwebkit2gtk-4.1-0 "
-                  "(Debian, Ubuntu) and open Stella again.");
-        return 1;
+        set_error("Stella needs WebKitGTK 4.1. Install it, then try again.\n"
+                  "Arch, Fedora: webkit2gtk-4.1\n"
+                  "Debian, Ubuntu: libwebkit2gtk-4.1-0");
+        return g_unmet = 1;
     }
     return 0;
 }
@@ -4577,7 +4592,7 @@ static int g_repair_used, g_repaired;
 
 static Command recover(const char *reason, const StrList *output, const char *title) {
     size_t i;
-    int can_repair = !g_repair_used && g_git && file_exists(P.app);
+    int can_repair = !g_unmet && !g_repair_used && g_git && file_exists(P.app);
     char *head = can_repair ? GIT("rev-parse", "--verify", "--quiet", "HEAD") : NULL;
     can_repair = head != NULL;
     free(head);

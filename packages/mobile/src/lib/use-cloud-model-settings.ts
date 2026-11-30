@@ -116,6 +116,8 @@ type LoadedState = {
   providers: AccountProvider[];
   /** A computer's own Gemini models (its sign-in), or null when the account's devices say them. */
   computerAntigravity: string[] | null;
+  /** A computer from before computers served their providers and engine sign-ins. */
+  olderComputer: boolean;
 };
 
 const engineModelList = (
@@ -225,6 +227,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
               : ENGINE_MODEL_CATALOG,
             catalog,
             computerAntigravity: null,
+            olderComputer: false,
           };
         },
       });
@@ -280,14 +283,16 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
   useEffect(() => {
     if (!liveEngines || writePending.current) return;
     const liveExecution = liveEngines.selection ?? liveEngines.execution;
-    const liveConnected = connectedEngines(liveEngines, Boolean(computer));
-    setState((current) =>
-      current?.scope !== scope ||
-      (JSON.stringify(current.execution) === JSON.stringify(liveExecution) &&
-        JSON.stringify(current.connectedProviders) === JSON.stringify(liveConnected))
+    setState((current) => {
+      if (current?.scope !== scope) return current;
+      const liveConnected = computer
+        ? computerEngineSignIns(liveEngines, current.olderComputer)
+        : connectedEngines(liveEngines, false);
+      return JSON.stringify(current.execution) === JSON.stringify(liveExecution) &&
+        JSON.stringify(current.connectedProviders) === JSON.stringify(liveConnected)
         ? current
-        : { ...current, execution: liveExecution, connectedProviders: liveConnected },
-    );
+        : { ...current, execution: liveExecution, connectedProviders: liveConnected };
+    });
   }, [computer, liveEngines, scope]);
 
   const apply = useCallback((next: CloudExecutionSelection) => {
@@ -645,6 +650,17 @@ const connectedEngines = (settings: EngineSettings, computer: boolean): string[]
     .map((row) => row.provider);
 
 /**
+ * The engines a computer is signed in to. An older computer lists none: the engine it runs now is
+ * the one known to be signed in there.
+ */
+const computerEngineSignIns = (settings: EngineSettings, older: boolean): string[] => {
+  const connected = connectedEngines(settings, true);
+  const engine = (settings.selection ?? settings.execution).engine;
+  if (older && (engine === "anthropic" || engine === "chatgpt") && !connected.includes(engine)) connected.push(engine);
+  return connected;
+};
+
+/**
  * A computer's chat model and what it can run, from its own store: the engines it is signed in to
  * and their models, its providers, and its Gemini models. It holds no Stella catalog.
  */
@@ -653,13 +669,19 @@ const readComputerModels = async (client: BackendClient): Promise<Omit<LoadedSta
     client.read("engines.get", {}, { timeoutMs: 15_000 }),
     client.read("providers.get", {}, { timeoutMs: 15_000 }).catch(() => null),
   ]);
-  const connected = connectedEngines(settings, true);
+  // Serving no providers marks a computer from before it served them (or its engine sign-ins).
+  const olderComputer = !providerSettings;
+  const connected = computerEngineSignIns(settings, olderComputer);
   const signedInProviders = (providerSettings?.providers ?? []).filter(
     (provider) => provider.connection?.status === "ok",
   );
   const engineModels = (provider: "anthropic" | "chatgpt") =>
     connected.includes(provider)
-      ? client.call("engines.listModels", { provider }).then((result) => result?.models ?? [], () => [])
+      ? client.call("engines.listModels", { provider }).then(
+          (result) => result?.models ?? [],
+          // An older computer can't list its engines' models: the built-in catalog's are the ones it knows.
+          () => [...(provider === "anthropic" ? ENGINE_MODEL_CATALOG.claude : ENGINE_MODEL_CATALOG.chatgpt)],
+        )
       : Promise.resolve([]);
   const [claude, chatgpt, antigravity] = await Promise.all([
     engineModels("anthropic"),
@@ -679,5 +701,6 @@ const readComputerModels = async (client: BackendClient): Promise<Omit<LoadedSta
     engineModels: { claude, chatgpt },
     catalog: EMPTY_CATALOG,
     computerAntigravity: antigravity,
+    olderComputer,
   };
 };

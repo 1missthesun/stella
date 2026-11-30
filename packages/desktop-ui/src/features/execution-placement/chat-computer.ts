@@ -3,11 +3,12 @@
 // that computer's own store as the account's are read from the account's (`engines.get`,
 // `providers.get`, `engines.listModels`, `providers.listModels`). Pickers in that chat show and set
 // that computer's; everywhere else they stay this computer's own. Until the computer has said its
-// model (an older one never does), nothing here applies.
+// model (one too old to say it never does), nothing here applies.
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import type { BackendClient } from "@stella/contracts/backend/client";
 import type { EngineSettings } from "@stella/contracts/backend/engines";
 import type { ProviderSettings } from "@stella/contracts/backend/providers";
+import { CHATGPT_ENGINE_MODELS, CLAUDE_ENGINE_MODELS } from "@stella/contracts/engine-model-catalog";
 import type { DeviceEngine } from "@stella/contracts/execution-context";
 import type { P2pConversations } from "@stella/contracts/p2p";
 import { getProviderDisplayName } from "@stella/contracts/provider-display";
@@ -40,6 +41,8 @@ type ChatComputer = {
   selection: CloudExecutionSelection | null;
   engines: EngineSettings | null;
   providers: ProviderSettings | null;
+  /** It serves no `providers.*` (a computer from before they were served). */
+  older: boolean;
   models: ChatComputerModels | null;
   loads: number;
   stop: () => void;
@@ -62,16 +65,29 @@ const p2pConversations = () =>
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/**
+ * An older computer serves no `providers.*`: it has none to offer this device. It lists no engine
+ * sign-ins either, so the engine it runs now is the one known to be signed in there.
+ */
+const NO_PROVIDERS: ProviderSettings = { providers: [] };
+
+/** An older computer can't list an engine's models: the built-in catalog's are the ones it knows. */
+const BUILT_IN_ENGINE_MODELS = { anthropic: CLAUDE_ENGINE_MODELS, chatgpt: CHATGPT_ENGINE_MODELS } as const;
+
 /** Reads the computer's model lists for what it says it can run now. */
 const load = async (target: ChatComputer): Promise<void> => {
-  const { client, engines, providers } = target;
+  const { client, engines, providers, selection } = target;
   if (!client || !engines || !providers) return;
   const run = ++target.loads;
-  const signedIn = new Set(engines.connections.filter((connection) => connection.active).map((connection) => connection.provider));
+  const signedIn = new Set<string>(engines.connections.filter((connection) => connection.active).map((connection) => connection.provider));
+  if (target.older && (selection?.engine === "anthropic" || selection?.engine === "chatgpt")) signedIn.add(selection.engine);
   const connected = providers.providers.filter((provider) => provider.connection?.status === "ok").map((provider) => provider.id);
   const engineModels = (provider: "anthropic" | "chatgpt") =>
     signedIn.has(provider)
-      ? client.call("engines.listModels", { provider }).then((result) => result?.models ?? [], () => [])
+      ? client.call("engines.listModels", { provider }).then(
+          (result) => result?.models ?? [],
+          () => [...BUILT_IN_ENGINE_MODELS[provider]],
+        )
       : Promise.resolve([]);
   const [claude, chatGpt, lists] = await Promise.all([
     engineModels("anthropic"),
@@ -137,7 +153,7 @@ export function followChatComputer(conversationId: string | null, label = ""): v
   computer = null;
   if (owned) {
     const client = conversations?.owner(owned)?.client ?? null;
-    const next: ChatComputer = { conversationId: owned, label, client, selection: null, engines: null, providers: null, models: null, loads: 0, stop: () => {} };
+    const next: ChatComputer = { conversationId: owned, label, client, selection: null, engines: null, providers: null, older: false, models: null, loads: 0, stop: () => {} };
     computer = next;
     const stopEngines =
       client?.watch(
@@ -145,12 +161,13 @@ export function followChatComputer(conversationId: string | null, label = ""): v
         {},
         (settings) => {
           const selection = settings.selection ?? settings.execution;
+          const previousEngine = next.selection?.engine;
           const selectionChanged = !next.selection || !sameJson(next.selection, selection);
           const offerChanged = !next.engines || !sameJson(next.engines.connections, settings.connections);
           next.selection = selection;
           next.engines = settings;
           if (computer !== next) return;
-          if (offerChanged) void load(next);
+          if (offerChanged || (next.older && selection?.engine !== previousEngine)) void load(next);
           if (selectionChanged) {
             notify();
             preferencesChanged();
@@ -167,7 +184,12 @@ export function followChatComputer(conversationId: string | null, label = ""): v
           next.providers = settings;
           if (computer === next) void load(next);
         },
-        () => undefined,
+        () => {
+          if (next.providers) return;
+          next.older = true;
+          next.providers = NO_PROVIDERS;
+          if (computer === next) void load(next);
+        },
       ) ?? (() => {});
     next.stop = () => {
       stopEngines();
@@ -199,7 +221,7 @@ export function useChatComputerKnown(conversationId: string | null | undefined):
 
 /**
  * What the open chat's computer can run, once it has said its model and its lists have arrived;
- * null in this computer's own chats (or with an older computer, whose pickers stay this one's).
+ * null in this computer's own chats (or with a computer too old to say its model, whose pickers stay this one's).
  */
 export function useChatComputerModels(): ChatComputerModels | null {
   return useSyncExternalStore(subscribe, () => (computer?.selection ? computer.models : null));

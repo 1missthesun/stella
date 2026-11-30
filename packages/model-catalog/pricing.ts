@@ -142,6 +142,17 @@ export const STATIC_MANAGED_MODEL_PRICE_OVERRIDES: Record<
     modalitiesInput: ["text", "image", "video", "audio", "pdf"],
     modalitiesOutput: ["text"],
   },
+  "openai/gpt-6.1-terra": {
+    sourceProvider: "openrouter",
+    sourceModelId: "openai/gpt-6.1-terra",
+    inputPerMillionUsd: 1,
+    outputPerMillionUsd: 5,
+    cacheReadPerMillionUsd: 0.05,
+    cacheWritePerMillionUsd: 1.25,
+    reasoningPerMillionUsd: 5,
+    modalitiesInput: ["text", "image"],
+    modalitiesOutput: ["text"],
+  },
   "openai/gpt-6-luna": {
     sourceProvider: "openrouter",
     sourceModelId: "gpt-6-luna",

@@ -56,7 +56,7 @@ const parseOpenAIUsage = (usage: unknown): RelayUsage => {
   };
 };
 
-// OpenRouter reports what it billed as `usage.cost`. With our own provider
+// OpenRouter reports what it billed as `usage.cost`.
 const openRouterCost = (
   usage: Record<string, unknown> | null,
 ): Pick<RelayUsage, "costMicroCents"> => {
@@ -67,7 +67,16 @@ const openRouterCost = (
   const upstream =
     details && typeof details === "object" ? amount((details as Record<string, unknown>).upstream_inference_cost) : null;
   if (cost === null && upstream === null) return {};
-  return { costMicroCents: Math.round(((cost ?? 0) + (upstream ?? 0)) * 100_000_000) };
+  // Only with our own provider keys (BYOK) is `cost` just OpenRouter's fee on top of
+  // the provider's charge. Otherwise `upstream_inference_cost` repeats what `cost`
+  // already holds (Muse Ember on Vertex reports both), so adding them bills twice.
+  // Without `is_byok`, a fee is a small fraction of the upstream charge.
+  const byok =
+    typeof usage?.is_byok === "boolean"
+      ? usage.is_byok
+      : cost !== null && upstream !== null && cost < upstream / 2;
+  const billed = byok ? (cost ?? 0) + (upstream ?? 0) : (cost ?? upstream ?? 0);
+  return { costMicroCents: Math.round(billed * 100_000_000) };
 };
 
 const parseResponsesUsage = (usage: unknown): RelayUsage => {

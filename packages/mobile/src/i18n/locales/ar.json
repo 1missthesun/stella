@@ -1444,6 +1444,7 @@
       "connecting": "جارٍ الاتصال بـ {name}…",
       "unpaired": "ألغى {name} إقران هذا الجهاز.",
       "memoryTitle": "ذاكرة {name}",
+      "appsTitle": "تطبيقات {name}",
       "memoryEmpty": "لم يُحفظ شيء بعد."
     }
   }

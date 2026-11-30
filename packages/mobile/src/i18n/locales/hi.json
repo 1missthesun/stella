@@ -1360,6 +1360,7 @@
       "connecting": "{name} से कनेक्ट हो रहा है…",
       "unpaired": "{name} ने इस डिवाइस को अनपेयर कर दिया।",
       "memoryTitle": "{name} की मेमोरी",
+      "appsTitle": "{name} के ऐप्स",
       "memoryEmpty": "अभी तक कुछ सहेजा नहीं गया।"
     }
   }

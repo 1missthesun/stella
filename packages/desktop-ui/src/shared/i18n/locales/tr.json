@@ -4058,6 +4058,7 @@
       "unpaired": "{name} bu cihazın eşlemesini kaldırdı.",
       "back": "Bu bilgisayara dön",
       "memoryTitle": "{name} belleği",
+      "appsTitle": "{name} uygulamaları",
       "memoryEmpty": "Henüz kaydedilmiş bir şey yok."
     },
     "local": {

@@ -3999,6 +3999,7 @@
       "unpaired": "{name} đã hủy ghép đôi thiết bị này.",
       "back": "Quay lại máy tính này",
       "memoryTitle": "Bộ nhớ của {name}",
+      "appsTitle": "Ứng dụng của {name}",
       "memoryEmpty": "Chưa có gì được lưu."
     },
     "local": {

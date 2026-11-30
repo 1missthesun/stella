@@ -4115,6 +4115,7 @@
       "unpaired": "{name} a dissocié cet appareil.",
       "back": "Revenir à cet ordinateur",
       "memoryTitle": "Mémoire de {name}",
+      "appsTitle": "Apps de {name}",
       "memoryEmpty": "Rien d’enregistré pour l’instant."
     },
     "local": {

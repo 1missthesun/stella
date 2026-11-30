@@ -1381,6 +1381,7 @@
       "connecting": "Collegamento a {name}…",
       "unpaired": "{name} ha scollegato questo dispositivo.",
       "memoryTitle": "Memoria di {name}",
+      "appsTitle": "App di {name}",
       "memoryEmpty": "Non c’è ancora niente di salvato."
     }
   }

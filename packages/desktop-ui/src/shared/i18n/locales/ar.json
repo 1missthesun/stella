@@ -4286,6 +4286,7 @@
       "unpaired": "ألغى {name} إقران هذا الجهاز.",
       "back": "العودة إلى هذا الكمبيوتر",
       "memoryTitle": "ذاكرة {name}",
+      "appsTitle": "تطبيقات {name}",
       "memoryEmpty": "لم يُحفظ شيء بعد."
     },
     "local": {

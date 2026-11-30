@@ -4058,6 +4058,7 @@
       "unpaired": "{name} poisti pariliitoksen tähän laitteeseen.",
       "back": "Takaisin tähän tietokoneeseen",
       "memoryTitle": "Laitteen {name} muisti",
+      "appsTitle": "Laitteen {name} sovellukset",
       "memoryEmpty": "Mitään ei ole vielä tallennettu."
     },
     "local": {

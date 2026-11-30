@@ -1360,6 +1360,7 @@
       "connecting": "Ansluter till {name}…",
       "unpaired": "{name} kopplade från den här enheten.",
       "memoryTitle": "Minne på {name}",
+      "appsTitle": "Appar på {name}",
       "memoryEmpty": "Inget sparat ännu."
     }
   }

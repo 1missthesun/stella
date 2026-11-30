@@ -1402,6 +1402,7 @@
       "connecting": "Připojování k {name}…",
       "unpaired": "{name} zrušil spárování s tímto zařízením.",
       "memoryTitle": "Paměť {name}",
+      "appsTitle": "Aplikace – {name}",
       "memoryEmpty": "Zatím nic uloženo."
     }
   }

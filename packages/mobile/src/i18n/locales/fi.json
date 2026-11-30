@@ -1360,6 +1360,7 @@
       "connecting": "Yhdistetään: {name}…",
       "unpaired": "{name} poisti pariliitoksen tähän laitteeseen.",
       "memoryTitle": "Laitteen {name} muisti",
+      "appsTitle": "Laitteen {name} sovellukset",
       "memoryEmpty": "Mitään ei ole vielä tallennettu."
     }
   }

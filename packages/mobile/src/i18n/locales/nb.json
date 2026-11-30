@@ -1360,6 +1360,7 @@
       "connecting": "Kobler til {name} …",
       "unpaired": "{name} fjernet paringen med denne enheten.",
       "memoryTitle": "Minnet til {name}",
+      "appsTitle": "Apper på {name}",
       "memoryEmpty": "Ingenting er lagret ennå."
     }
   }

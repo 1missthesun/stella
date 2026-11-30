@@ -1339,6 +1339,7 @@
       "connecting": "Menghubungkan ke {name}…",
       "unpaired": "{name} memutuskan pasangan perangkat ini.",
       "memoryTitle": "Memori {name}",
+      "appsTitle": "Aplikasi {name}",
       "memoryEmpty": "Belum ada yang disimpan."
     }
   }

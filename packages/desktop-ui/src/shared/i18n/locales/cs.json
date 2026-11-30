@@ -4172,6 +4172,7 @@
       "unpaired": "{name} zrušil spárování s tímto zařízením.",
       "back": "Zpět na tento počítač",
       "memoryTitle": "Paměť {name}",
+      "appsTitle": "Aplikace – {name}",
       "memoryEmpty": "Zatím nic uloženo."
     },
     "local": {

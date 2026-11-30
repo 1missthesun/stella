@@ -53,6 +53,8 @@ export type ChatTurnRequest = {
   execution: CloudExecutionSelection;
   audience: ManagedModelAudience;
   budgetMicroCents: number;
+  /** Near a paid limit: new conversations use the lighter model until then (ms). */
+  lighterUntil?: number;
   lane: CloudTurnLane;
   source?: CloudTurnSource;
   title?: string;

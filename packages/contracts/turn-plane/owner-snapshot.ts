@@ -28,6 +28,8 @@ export type OwnerSnapshot = {
     audience: ManagedModelAudience;
     budgetMicroCents: number;
     maxRequests?: number;
+    /** Near a paid limit: new conversations use the lighter model until then (ms). */
+    lighterUntil?: number;
   };
   usageLimit?: StellaUsageLimit;
   billingUnavailable?: true;

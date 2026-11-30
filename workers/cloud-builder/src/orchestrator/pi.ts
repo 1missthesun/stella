@@ -928,6 +928,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           conversationId: input.conversationId,
           audience: input.audience,
           budgetMicroCents: input.budgetMicroCents,
+          ...(input.lighterUntil !== undefined ? { lighterUntil: input.lighterUntil } : {}),
           execution: input.execution,
         },
         ...(input.execution.engine === "stella"

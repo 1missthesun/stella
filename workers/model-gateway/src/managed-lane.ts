@@ -38,6 +38,7 @@ import {
   MANAGED_MODEL_FALLBACKS,
   type ManagedModelFallback,
 } from "@stella/model-catalog/model";
+import { STELLA_DEFAULT_MODEL } from "@stella/model-catalog/aliases";
 import {
   getManagedGatewayConfig,
   resolveManagedGatewayApiKeyFromEnv,
@@ -102,6 +103,7 @@ import {
 } from "./request-util.js";
 import {
   assertAgentTypeAllowed,
+  lighterManagedRoute,
   PROTOCOLS_BY_PROVIDER,
   resolveManagedRoute,
   type ManagedRoute,
@@ -464,6 +466,10 @@ export const shapeUpstreamRequest = (args: {
       upstreamModel: args.route.upstreamModel,
       serviceTier: args.route.config.serviceTier,
       managedReasoningEffort: getManagedReasoningEffort(args.route.config),
+      planEffort: args.route.requestedModel === STELLA_DEFAULT_MODEL,
+      ...(args.route.config.openRouterRouting
+        ? { openRouterRouting: args.route.config.openRouterRouting }
+        : {}),
       ...(maxOutputTokens !== null ? { maxOutputTokens } : {}),
     },
     args.route.provider,
@@ -674,6 +680,32 @@ const reserveTierBudget = async (args: {
       minute: reservation.minute,
     },
   };
+};
+
+/**
+ * Names a conversation from what never changes in it: the prompt cache key when
+ * the client sends one, otherwise the agent type, system prompt and opening
+ * messages. Compaction rewrites the opening, so it starts a new conversation.
+ */
+const conversationKeyFor = async (
+  requestJson: Record<string, unknown>,
+  agentType: string,
+  conversationId: string | undefined,
+): Promise<string> => {
+  const cacheKey = requestJson.prompt_cache_key;
+  const opening = (value: unknown): unknown =>
+    Array.isArray(value) ? value.slice(0, 2) : value;
+  const material =
+    typeof cacheKey === "string" && cacheKey.length > 0
+      ? JSON.stringify([agentType, cacheKey])
+      : JSON.stringify([
+          agentType,
+          conversationId ?? null,
+          requestJson.system ?? requestJson.instructions ?? requestJson.systemInstruction ?? null,
+          opening(requestJson.messages ?? requestJson.input ?? requestJson.contents),
+        ]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
 
 export const handleManagedRelay = async (args: {
@@ -896,7 +928,23 @@ export const handleManagedRelay = async (args: {
       );
     }
 
-    const route = resolveManagedRoute({ claims, agentType, requestedModel });
+    let route = resolveManagedRoute({ claims, agentType, requestedModel });
+    const lighter = probe ? null : lighterManagedRoute(route, claims.audience);
+    if (lighter) {
+      // One model per conversation: the client's descriptor stays the plan's
+      // model, and the swap to the lighter one happens only here.
+      const key = await conversationKeyFor(requestJson, agentType, claims.turn?.conversationId);
+      const gate = env.OWNER_RELAY_GATE.get(env.OWNER_RELAY_GATE.idFromName(claims.sub));
+      const now = deps.now();
+      if (claims.lighterUntil !== undefined && claims.lighterUntil > now) {
+        const model = await timing.measure("conversationModelMs", () =>
+          gate.conversationModel({ key, lighterUntil: claims.lighterUntil, now }),
+        );
+        if (model === "lighter") route = lighter;
+      } else {
+        deps.waitUntil(gate.conversationModel({ key, now }).then(() => undefined, () => undefined));
+      }
+    }
     if (!PROTOCOLS_BY_PROVIDER[route.provider].includes(protocol)) {
       throw new GatewayError(
         400,

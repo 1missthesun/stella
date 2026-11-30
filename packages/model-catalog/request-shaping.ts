@@ -4,7 +4,11 @@ import {
   type ManagedGatewayProvider,
   type ManagedProtocol,
 } from "./managed-gateway";
-import { MANAGED_MODEL_OPENROUTER_ROUTING, META_NATIVE_MODEL_IDS } from "./model";
+import {
+  MANAGED_MODEL_OPENROUTER_ROUTING,
+  META_NATIVE_MODEL_IDS,
+  type OpenRouterProviderRouting,
+} from "./model";
 import {
   REASONING_EFFORT_LEVELS,
   nearestReasoningEffortLevel,
@@ -23,6 +27,12 @@ export type RelayRequestShape = NativeRelayRequest & {
   resolvedModel: string;
   serviceTier?: string;
   managedReasoningEffort?: string;
+  /**
+   * The plan's own model (stella/default): its catalog effort wins over the one
+   * the client sends, since the plan sets the effort per role.
+   */
+  planEffort?: boolean;
+  openRouterRouting?: OpenRouterProviderRouting;
   maxOutputTokens?: number;
 };
 
@@ -483,9 +493,12 @@ const applyManagedReasoningEffort = (
   model: string,
   catalogEffort: string | undefined,
   maxOutputTokens: number | undefined,
+  planEffort = false,
 ): void => {
-  const asked =
-    requestedReasoningEffort(body) ?? parseReasoningEffortLevel(catalogEffort);
+  const catalog = parseReasoningEffortLevel(catalogEffort);
+  const asked = planEffort
+    ? (catalog ?? requestedReasoningEffort(body))
+    : (requestedReasoningEffort(body) ?? catalog);
   stripManagedReasoningControls(body);
   if (!asked) return;
   const requested =
@@ -649,7 +662,7 @@ export const bodyForUpstream = (
   };
   const openRouterRouting =
     provider === "openrouter"
-      ? MANAGED_MODEL_OPENROUTER_ROUTING[authorized.resolvedModel]
+      ? (authorized.openRouterRouting ?? MANAGED_MODEL_OPENROUTER_ROUTING[authorized.resolvedModel])
       : undefined;
   if (openRouterRouting) {
     body.provider = {
@@ -672,6 +685,7 @@ export const bodyForUpstream = (
     authorized.resolvedModel,
     authorized.managedReasoningEffort,
     authorized.maxOutputTokens,
+    authorized.planEffort,
   );
   if (isResponsesRequest(provider, request)) {
     normalizeResponsesBody(body);

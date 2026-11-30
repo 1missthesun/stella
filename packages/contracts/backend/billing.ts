@@ -39,6 +39,22 @@ export type BillingUsage = {
   monthlyResetsAt: number;
   reservedUsd: number;
   availableUsd: number | null;
+  /**
+   * What the tightest limit still allows, in replies or live-voice minutes (the
+   * two share it). Estimates from typical costs; absent without a limit.
+   */
+  left?: BillingUsageLeft;
+  /** Paid plans near a limit: new conversations use the lighter model until then. */
+  lighterModelUntil?: number | null;
+};
+
+export type BillingUsageLimitWindow = "rolling" | "weekly" | "monthly" | "lifetime";
+
+export type BillingUsageLeft = {
+  replies: number;
+  voiceMinutes: number;
+  limit: BillingUsageLimitWindow;
+  resetsAt: number | null;
 };
 
 export type BillingStatus = {

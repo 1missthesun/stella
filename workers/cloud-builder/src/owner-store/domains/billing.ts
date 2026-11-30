@@ -18,7 +18,14 @@ import {
   STELLA_USAGE_LIMIT_MESSAGES,
   type StellaUsageLimit,
 } from "@stella/contracts/stella-usage-limit";
-import { normalizeBillingPlan } from "@stella/contracts/billing-plans";
+import {
+  ESTIMATED_REPLY_COST_USD,
+  LIGHTER_MODEL_AT_USED_SHARE,
+  LIGHTER_REPLY_COST_USD,
+  normalizeBillingPlan,
+} from "@stella/contracts/billing-plans";
+import { REALTIME_VOICE_TARIFF } from "@stella/contracts/billing-tariffs";
+import type { BillingUsageLeft, BillingUsageLimitWindow } from "@stella/contracts/backend/billing";
 import {
   FIXED_INFRA_TARIFF,
   TARIFF_VERSION,
@@ -373,6 +380,61 @@ const includedHeadroom = (snapshot: UsageSnapshot): number =>
     ),
   );
 
+/**
+ * Paid plans past LIGHTER_MODEL_AT_USED_SHARE of a limit: new conversations use
+ * the lighter model until every limit past it resets. Credit and unlimited
+ * accounts never switch.
+ */
+const lighterModelUntil = (
+  current: BillingPlan,
+  snapshot: UsageSnapshot,
+  row: AccountRow,
+): number | null => {
+  if (current === "free" || row.usage_mode === "unlimited" || row.credit_balance > 0) return null;
+  const near = [snapshot.rolling, snapshot.weekly, snapshot.monthly].filter(
+    (window) => window.limit > 0 && window.used >= window.limit * LIGHTER_MODEL_AT_USED_SHARE,
+  );
+  return near.length > 0 ? Math.max(...near.map((window) => window.resetAt)) : null;
+};
+
+/**
+ * Replies and live-voice minutes the tightest limit still allows. Past the
+ * lighter-model share, the rest is priced at the lighter model's reply cost.
+ */
+const usageLeft = (
+  current: BillingPlan,
+  snapshot: UsageSnapshot,
+  creditMicroCents: number,
+): BillingUsageLeft | undefined => {
+  const windows: [BillingUsageLimitWindow, Window | null][] = [
+    ["rolling", snapshot.rolling],
+    ["weekly", snapshot.weekly],
+    ["monthly", snapshot.monthly],
+    ["lifetime", snapshot.lifetime],
+  ];
+  let tightest: { name: BillingUsageLimitWindow; window: Window } | null = null;
+  for (const [name, window] of windows) {
+    if (!window || window.limit <= 0) continue;
+    const left = window.limit - window.used;
+    if (!tightest || left < tightest.window.limit - tightest.window.used) tightest = { name, window };
+  }
+  if (!tightest) return undefined;
+  const { window } = tightest;
+  const leftUsd = Math.max(0, window.limit - window.used) / MICRO_CENTS_PER_USD;
+  const creditUsd = Math.max(0, creditMicroCents) / MICRO_CENTS_PER_USD;
+  const lighter = current === "free" ? 0 : (window.limit * (1 - LIGHTER_MODEL_AT_USED_SHARE)) / MICRO_CENTS_PER_USD;
+  const smartUsd = Math.max(0, leftUsd - lighter);
+  const lighterUsd = leftUsd - smartUsd;
+  const replies =
+    (smartUsd + creditUsd) / ESTIMATED_REPLY_COST_USD[current] + lighterUsd / LIGHTER_REPLY_COST_USD;
+  return {
+    replies: Math.floor(replies),
+    voiceMinutes: Math.floor((leftUsd + creditUsd) / REALTIME_VOICE_TARIFF.gptLiveUsdPerMinute),
+    limit: tightest.name,
+    resetsAt: tightest.name === "lifetime" ? null : window.resetAt,
+  };
+};
+
 export type BillingAccess = {
   plan: BillingPlan;
   identityLevel: IdentityLevel;
@@ -386,6 +448,7 @@ export type BillingAccess = {
   availableMicroCents: number | null;
   reservedMicroCents: number;
   usageLimit?: StellaUsageLimit;
+  lighterModelUntil: number | null;
 };
 
 const audienceFor = (current: BillingPlan): ManagedModelAudience => current;
@@ -409,6 +472,7 @@ const accessFor = (
     remainingMicroCents: unlimited ? null : remaining,
     availableMicroCents: unlimited ? null : Math.max(0, remaining - reserved),
     reservedMicroCents: reserved,
+    lighterModelUntil: unlimited ? null : lighterModelUntil(current, snapshot, row),
   };
   const blocks = (window: Window) => {
     const left = Math.max(0, window.limit - window.used) + credit;
@@ -543,6 +607,7 @@ export const turnAllowance = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now
     allowance: {
       audience: access.audience,
       budgetMicroCents: capabilityBudget(access, reservedGrants(ctx.db, ctx.now)),
+      ...(access.lighterModelUntil !== null ? { lighterUntil: access.lighterModelUntil } : {}),
     },
   };
 };
@@ -1417,6 +1482,11 @@ const status = (ctx: {
       monthlyResetsAt: snapshot.monthly.resetAt,
       reservedUsd: usd(access.reservedMicroCents),
       availableUsd: access.availableMicroCents === null ? null : usd(access.availableMicroCents),
+      ...(() => {
+        const left = access.unlimited ? undefined : usageLeft(access.plan, snapshot, row.credit_balance);
+        return left ? { left } : {};
+      })(),
+      lighterModelUntil: access.lighterModelUntil,
     },
     usagePolicy: { kind: "managed_cost" },
     plans: config.plans,

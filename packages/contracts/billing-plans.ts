@@ -17,6 +17,30 @@ export const normalizeBillingPlan = (value: unknown): BillingPlan => {
   return "free";
 };
 
+/**
+ * Once this share of any paid limit (5-hour, weekly or monthly) is used, new
+ * conversations start on the lighter model until that limit resets, so the rest
+ * goes further; conversations already running keep their model until 100%.
+ */
+export const LIGHTER_MODEL_AT_USED_SHARE = 0.85;
+
+/**
+ * What one reply typically costs, for "replies left". A reply averages 2.5
+ * main-chat calls and 5.8 task calls (Nov 2026 hosted mix, 30%/70% of calls) on
+ * ~63K and ~104K-token prompts, 93-96% cached, at list prices: GPT-6.1 Terra
+ * ~$0.0091 a main-chat call and ~$0.0115 a task call, Muse Ember ~$0.0009 and
+ * ~$0.0012.
+ */
+export const ESTIMATED_REPLY_COST_USD: Readonly<Record<BillingPlan, number>> = {
+  free: 0.009,
+  plus: 0.03,
+  pro: 0.09,
+  max: 0.09,
+};
+
+/** A reply on the lighter model (Muse Ember for both roles). */
+export const LIGHTER_REPLY_COST_USD = 0.009;
+
 export type PlanBudget = {
   rollingUsd: number;
   rollingWindowHours: number;

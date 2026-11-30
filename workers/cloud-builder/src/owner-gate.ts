@@ -731,6 +731,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         audience: grant.audience,
         budgetMicroCents: grant.budgetMicroCents,
         ...(grant.usageLimit ? { usageLimit: grant.usageLimit.reason } : {}),
+        ...(grant.lighterModelUntil !== null ? { lighterUntil: grant.lighterModelUntil } : {}),
       },
       await capabilitySigningKey(this.env),
       { ttlMs: GATEWAY_SESSION_CAPABILITY_TTL_MS, now },

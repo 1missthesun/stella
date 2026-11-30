@@ -69,10 +69,7 @@ import {
 import type { BuildSessionInternals } from "./host.js";
 import type { Env } from "./shared/env.js";
 import {
-  backupClaudeCloudLogins,
-  restoreClaudeCloudLogins,
   seedTestClaudeLogin,
-  type ClaudeCloudLoginHealth,
 } from "../claude-cloud-login.js";
 import { TEST_CLAUDE_EMAIL, testClaudeConfigured } from "../test-claude.js";
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
@@ -1416,17 +1413,17 @@ export const runAgentAttempt = async (
     const started = performance.now();
     const account = await claudeCloudAccountFor(host.env, turn);
     const accountAt = performance.now();
-    await restoreClaudeCloudLogins(host.env, turn.ownerId, sandbox);
-    const restoredAt = performance.now();
-    if (account.email === TEST_CLAUDE_EMAIL && testClaudeConfigured(host.env)) {
-      await seedTestClaudeLogin(host.env, turn.ownerId, sandbox);
-    }
+    // Every other login's copy reaches the container through its executor,
+    // from the owner's store; only the dev test login is written from here.
+    const seeded =
+      account.email === TEST_CLAUDE_EMAIL &&
+      testClaudeConfigured(host.env) &&
+      (await seedTestClaudeLogin(host.env, turn.ownerId, sandbox));
     claudeLoginsMs = {
       account: Math.round(accountAt - started),
-      restore: Math.round(restoredAt - accountAt),
-      testSeed: Math.round(performance.now() - restoredAt),
+      testSeed: Math.round(performance.now() - accountAt),
     };
-    return account;
+    return seeded ? { ...account, seeded: true as const } : account;
   })();
   claudeLogins.catch(() => undefined);
   let skillsMs: number | undefined;
@@ -1822,14 +1819,6 @@ export const runAgentAttempt = async (
     await session
       .exec(`rm -rf ${attemptPaths.directory}`)
       .catch(() => undefined);
-    if (turn.execution?.engine === "anthropic") {
-      const logins = await backupClaudeCloudLogins(host.env, turn.ownerId, sandbox, {
-        merge: true,
-      }).catch(() => null);
-      if (logins?.length) {
-        await noteClaudeCloudLogins(host.env, turn, logins).catch(() => undefined);
-      }
-    }
     await host.ctx.storage.transaction(async (txn) => {
       const current = await txn.get<TurnBrokerRecord>(brokerRecordKey);
       if (
@@ -1931,18 +1920,6 @@ export const runAgentAttempt = async (
     coldContainerStartMs,
     restoreMs,
   };
-};
-
-const noteClaudeCloudLogins = async (
-  env: Env,
-  turn: TurnRequest,
-  logins: readonly ClaudeCloudLoginHealth[],
-): Promise<void> => {
-  await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
-    name: "engines.noteClaudeCloudLogins",
-    args: { logins },
-    ownerGeneration: turn.ownerGeneration,
-  });
 };
 
 const claudeCloudAccountFor = async (

@@ -66,6 +66,7 @@ import {
 } from "@stella/runtime/kernel/integrations/claude-code-session-runtime.js";
 import { resolveExternalCliPath } from "@stella/node-shared/integrations/external-cli-resolution.js";
 import { prepareCloudClaudeCli } from "./claude-cli.js";
+import { openCloudClaudeLoginSync, type CloudClaudeLoginPost } from "./claude-login-sync.js";
 import {
   CLOUD_HOST_STATE,
   CLOUD_TOOL_PROCESS_IDENTITY,
@@ -526,7 +527,8 @@ export const cloudClaudeRoleProfile = (args: {
         autoCompactWindowTokens: CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW,
       };
 
-export type CloudClaudeAccountInput = { key: string; email: string };
+/** `seeded`: a dev test login the Worker writes into the container itself; the owner's store doesn't keep it. */
+export type CloudClaudeAccountInput = { key: string; email: string; seeded?: true };
 
 export const parseCloudClaudeAccountInput = (
   value: unknown,
@@ -537,7 +539,7 @@ export const parseCloudClaudeAccountInput = (
     typeof row.email === "string" &&
     row.email.length > 0 &&
     row.email.length <= 320
-    ? { key: row.key, email: row.email }
+    ? { key: row.key, email: row.email, ...(row.seeded === true ? { seeded: true as const } : {}) }
     : null;
 };
 
@@ -1576,7 +1578,30 @@ const writeHistorySession = async (args: {
   return sessionId;
 };
 
-export const runNativeAgentTurn = async (options: {
+type NativeAgentTurnOptions = Parameters<typeof runNativeAgentTurnSignedIn>[0] & {
+  /** The turn broker, through which this container keeps its copy of the Claude login current. */
+  claudeLogin?: CloudClaudeLoginPost;
+};
+
+export const runNativeAgentTurn = async (
+  options: NativeAgentTurnOptions,
+): Promise<NativeAgentTurnResult> => {
+  const login =
+    options.claudeLogin && !options.claudeAccount.seeded
+      ? await openCloudClaudeLoginSync({
+          key: options.claudeAccount.key,
+          turnId: options.turnId,
+          post: options.claudeLogin,
+        })
+      : undefined;
+  try {
+    return await runNativeAgentTurnSignedIn(options);
+  } finally {
+    await login?.close();
+  }
+};
+
+const runNativeAgentTurnSignedIn = async (options: {
   profile: CloudClaudeRoleProfile;
   prompt: string;
   systemPrompt: string;

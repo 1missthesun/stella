@@ -765,6 +765,7 @@ export const runOrchestratorTurn = async (args: {
           : buildClaudeCodeNativeToolRuntimePrompt(spec.systemPrompt, nativeTools),
         execution,
         claudeAccount,
+        claudeLogin: (route, body) => broker.postJson(route, body),
         threadId: input.threadId,
         turnId: input.turnId,
         authoritativeHistoryCursor: nativeHistoryCursorFromRows(

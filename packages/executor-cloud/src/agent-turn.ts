@@ -793,6 +793,7 @@ export const runAgentTurn = (
               ),
               execution: nativeExecution,
               claudeAccount,
+              claudeLogin: postJson,
               threadId: input.threadId,
               turnId: input.turnId,
               authoritativeHistoryCursor: nativeHistoryCursorFromRows(

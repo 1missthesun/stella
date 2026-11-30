@@ -4,6 +4,7 @@ import { CLOUD_VIEW_PATH } from "@stella/executor-cloud/cloud-view-protocol";
 import { CLOUD_ACTIVITY_PATH } from "@stella/executor-cloud/cloud-activity-protocol";
 import { CLOUD_CODE_CONNECT_PATH } from "@stella/executor-cloud/cloud-code-connect-protocol";
 import { CLOUD_BROWSER_BROKER_PATH } from "@stella/executor-cloud/cloud-browser-broker-protocol";
+import { CLOUD_CLAUDE_LOGIN_BROKER_PATH } from "@stella/executor-cloud/claude-login-protocol";
 import {
   TURN_BROKER_AUTH_SCHEME,
   TURN_BROKER_HEADERS,
@@ -58,6 +59,8 @@ export const TURN_BROKER_CODE_CONNECT_PATH = CLOUD_CODE_CONNECT_PATH;
 
 export const TURN_BROKER_CLOUD_BROWSER_PATH = CLOUD_BROWSER_BROKER_PATH;
 
+export const TURN_BROKER_CLAUDE_LOGIN_PATH = CLOUD_CLAUDE_LOGIN_BROKER_PATH;
+
 export type TurnBrokerRecord = TurnBrokerIdentity & {
   version: typeof TURN_BROKER_VERSION;
   capabilityHash: string;
@@ -98,7 +101,8 @@ export type TurnBrokerTarget = {
     | "code-connect"
     | "cloud-browser"
     | "orchestrator-tool"
-    | "orchestrator-events";
+    | "orchestrator-events"
+    | "claude-login";
   method: "POST";
   path: string;
   maxBodyBytes: number;
@@ -445,6 +449,14 @@ export const validateTurnBrokerTarget = (
       maxBodyBytes: MAX_CALLBACK_BODY_BYTES,
     };
   }
+  if (parsed.pathname === TURN_BROKER_CLAUDE_LOGIN_PATH) {
+    return {
+      kind: "claude-login",
+      method: "POST",
+      path: parsed.pathname,
+      maxBodyBytes: MAX_CONTROL_BODY_BYTES,
+    };
+  }
   if (parsed.pathname === TURN_BROKER_CODE_CONNECT_PATH) {
     return {
       kind: "code-connect",
@@ -486,7 +498,8 @@ export const turnBrokerTargetMatchesEngine = (
 ): boolean => {
   if (
     target.kind === "orchestrator-tool" ||
-    target.kind === "orchestrator-events"
+    target.kind === "orchestrator-events" ||
+    target.kind === "claude-login"
   ) {
     return engine === "anthropic";
   }

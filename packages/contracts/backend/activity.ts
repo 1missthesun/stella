@@ -121,8 +121,55 @@ export type ActivityViews = {
   "activity.get": { args: { conversationId: string }; result: ActivitySnapshot };
 };
 
+const FENCED_CODE_RE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\1[ \t]*(?=\n|$)|$)/gmu;
+const ESCAPED_RE = /\\([!-/:-@[-`{-~])/gu;
+const ESCAPE_BASE = 0xe000;
+
+/** One line of markdown without its markup: block markers at its start, a table row's outer pipes. */
+const plainMarkdownLine = (line: string): string =>
+  line
+    .replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/u, "")
+    .replace(/^[ \t]*(?:>[ \t]?)+/u, "")
+    .replace(/^[ \t]*#{1,6}(?:[ \t]+|$)/u, "")
+    .replace(/^[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+/u, "")
+    .replace(/^\[[ xX]\][ \t]+/u, "")
+    .replace(/[ \t]#+[ \t]*$/u, "")
+    .replace(/^[ \t]*\|(.*)\|[ \t]*$/u, "$1")
+    .replace(/[ \t]*\|[ \t]*/gu, (bar) => (bar.trim() === "|" ? " · " : bar));
+
+/**
+ * Markdown as the plain words a one-line row shows: "**Fixed** the `build`, see [notes](…)" reads
+ * "Fixed the build, see notes". Emphasis, code, links, images, headings, quotes, list markers, table
+ * pipes and HTML tags go, and so do the markers a clip or a cut-off reply left unmatched; escaped
+ * characters (`\*`) stay as written, and so does a lone `*` or `_` inside words (2*3, snake_case).
+ * Lines join with spaces.
+ */
+export const plainLine = (text: string): string => {
+  const protectedText = text.replace(ESCAPED_RE, (_, char: string) => String.fromCharCode(ESCAPE_BASE + char.charCodeAt(0)));
+  const lines = protectedText.replace(FENCED_CODE_RE, " ").replace(/^[ \t]*(?:`{3,}|~{3,}).*$/gmu, "").split(/\r?\n/u).map(plainMarkdownLine);
+  return lines
+    .join(" ")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/gu, "$1")
+    .replace(/\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)/gu, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/gu, "$1")
+    .replace(/<((?:https?|mailto):[^>\s]+)>/giu, "$1")
+    .replace(/<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/giu, "")
+    .replace(/(`+)([^`]*?[^`])\1(?!`)/gu, "$2")
+    .replace(/`+/gu, "")
+    .replace(/(\*{1,3}|_{1,3})(?=\S)([^*_]*?\S)\1(?![\p{L}\p{N}])/gu, (match, marks: string, inner: string, offset: number, all: string) =>
+      marks.startsWith("_") && /[\p{L}\p{N}]/u.test(all[offset - 1] ?? "") ? match : inner,
+    )
+    .replace(/~~(?=\S)(.*?\S)~~/gu, "$1")
+    .replace(/\*{2,}|_{2,}|~{2,}/gu, "")
+    .replace(/(^|\s)[*_]+(?=\S)/gu, "$1")
+    .replace(/(?<=\S)[*_]+(?=\s|$|[.,;:!?)])/gu, (marks, offset: number, all: string) => (marks.startsWith("_") && /[\p{L}\p{N}]/u.test(all[offset + marks.length] ?? "") ? marks : ""))
+    .replace(/[\ue000-\ue07f]/gu, (char) => String.fromCharCode(char.charCodeAt(0) - ESCAPE_BASE))
+    .replace(/\s+/gu, " ")
+    .trim();
+};
+
 const clip = (text: string, max: number): string => {
-  const flat = text.replace(/\s+/gu, " ").trim();
+  const flat = plainLine(text);
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 };
 
@@ -398,7 +445,8 @@ export const stepProgress = (steps: readonly TaskStep[]): { done: number; total:
 /** What a checklist is on now ("Running the tests"), undefined between steps or without one. */
 export const currentStepText = (steps: readonly TaskStep[] | undefined): string | undefined => {
   const current = steps?.find((step) => step.status === "in_progress");
-  return current ? (current.activeForm ?? current.subject) : undefined;
+  const text = current ? plainLine(current.activeForm ?? current.subject) : "";
+  return text || undefined;
 };
 
 /** Words that say a state or fill a sentence rather than carry what happened. */
@@ -421,7 +469,7 @@ const stem = (word: string): string =>
 /** Words an outcome can add without saying anything new. */
 const GENERIC_OUTCOME_STEMS = new Set(["completed", "done", "finished", "success", "successfully", "ok", "ran", "run", "worked", "sleep", "slept", "final", "first", "last", "then", "after"].map(stem));
 
-const STATE_PREFIX_RE = /^(?:done|finished|completed|parked|working|started|in progress|waiting|update)\s*[:—–-]\s*/iu;
+const STATE_PREFIX_RE = /^(?:done|finished|completed|parked|working|started|in progress|waiting|update|outcome|result|summary|status)\s*[:—–-]\s*/iu;
 
 /**
  * A note worth a line under its title: without a leading state ("Done: …"), and only when it says
@@ -439,15 +487,16 @@ export const informativeNote = (note: string | undefined, title: string): string
 
 /** A done step's outcome when it adds to the step's own words ("Count 1" → "Count 1 completed" adds nothing). */
 export const stepOutcomeShown = (step: TaskStep): string | undefined => {
-  if (!step.outcome) return undefined;
+  const outcome = step.outcome ? plainLine(step.outcome) : "";
+  if (!outcome) return undefined;
   const subjectStems = new Set(words(`${step.subject} ${step.activeForm ?? ""}`).map(stem));
-  const novel = words(step.outcome).filter((word) => {
+  const novel = words(outcome).filter((word) => {
     // Counts and timings ("3", "25s", "2m") say nothing a step's title doesn't.
     if (/^[\p{N}/.]+[a-z]{0,3}$/u.test(word) || word.length < 3 || FILLER_WORDS.has(word)) return false;
     const root = stem(word);
     return !subjectStems.has(root) && !GENERIC_OUTCOME_STEMS.has(root);
   });
-  return novel.length >= 2 ? step.outcome : undefined;
+  return novel.length >= 2 ? outcome : undefined;
 };
 
 /** One item as the board shows it right now (state after its tasks, aging and folds). */
@@ -481,6 +530,8 @@ export const mergeBoardTaskStatus = (account: BoardTaskStatus | undefined, local
   account && TERMINAL.has(account.status) && !TERMINAL.has(local.status) ? { ...local, ...account } : { ...account, ...local };
 
 const REPORT_LABEL_RE = /^(?:outcome|result|status|summary)\s*:\s*/iu;
+/** A report's heading line that only names what follows ("Summary", "## Outcome:"). */
+const LABEL_ONLY_RE = /^(?:outcome|result|results|status|summary|report|done|update)\s*:?$/iu;
 const SUBSTANTIAL_NOTE_CHARS = 16;
 
 /**
@@ -496,12 +547,17 @@ const finishedNote = (
   const report = firstLine(linked[0]?.result)?.replace(REPORT_LABEL_RE, "").trim();
   if (report && report.length >= SUBSTANTIAL_NOTE_CHARS) return report;
   const outcomes = (item.tasks ?? []).flatMap((id) => (steps?.[id]?.steps ?? []).filter((step) => step.status === "done" && step.outcome));
-  const lastOutcome = outcomes.at(-1)?.outcome;
-  return lastOutcome ?? (report || undefined);
+  const lastOutcome = outcomes.at(-1)?.outcome ? plainLine(outcomes.at(-1)!.outcome!) : undefined;
+  return lastOutcome || report || undefined;
 };
 
+/** A report's first line that says something, as plain text (its markdown and any heading-only lines gone). */
 const firstLine = (text: string | undefined): string | undefined => {
-  const line = text?.split(/\r?\n/u).map((l) => l.replace(/^[#>*\-\s]+/u, "").trim()).find((l) => l.length > 0);
+  const line = text
+    ?.replace(FENCED_CODE_RE, "\n")
+    .split(/\r?\n/u)
+    .map((l) => plainLine(l))
+    .find((l) => l.length > 0 && !LABEL_ONLY_RE.test(l));
   return line ? clip(line, BOARD_LIMITS.maxNoteChars) : undefined;
 };
 
@@ -538,9 +594,12 @@ export const presentBoard = (
         }
       }
     }
-    shownNote = informativeNote(shownNote, item.title);
+    // Stored text predates plain writes, and a report's line is the agent's markdown: rows show plain text.
+    const title = plainLine(item.title) || item.title;
+    shownNote = informativeNote(shownNote === undefined ? undefined : plainLine(shownNote), title);
     const presented: PresentedBoardItem = {
       ...item,
+      title,
       shownState,
       ...(shownNote ? { shownNote } : {}),
       ...(shownState === "needs_you" ? { waitingSinceMs: item.updatedAt } : {}),

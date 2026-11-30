@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   currentStepText,
   mergeBoardTaskStatus,
+  plainLine,
   presentBoard,
   stepOutcomeShown,
   type ActivitySnapshot,
@@ -158,7 +159,7 @@ export const StepChecklist = memo(function StepChecklist({ steps }: { steps: rea
             </box>
             <col grow={1} minW={0} gap={1}>
               <text {...rowText} weight={running ? 500 : 400} color={running ? t.c.textStrong : quiet ? t.c.textWeak : t.c.textBase} maxLines={2} truncate>
-                {running && step.activeForm ? step.activeForm : step.subject}
+                {plainLine(running && step.activeForm ? step.activeForm : step.subject)}
               </text>
               {outcome ? (
                 <text {...META_TEXT} color={t.c.textWeak} maxLines={2} truncate>
@@ -175,7 +176,7 @@ export const StepChecklist = memo(function StepChecklist({ steps }: { steps: rea
 
 /** Whether a line already shows in these checklists (a step, its running form or its outcome). */
 const inChecklists = (line: string, lists: readonly { steps: readonly TaskStep[] }[]): boolean =>
-  lists.some((list) => list.steps.some((step) => step.subject === line || step.activeForm === line || step.outcome === line));
+  lists.some((list) => list.steps.some((step) => [step.subject, step.activeForm, step.outcome].some((text) => text !== undefined && plainLine(text) === line)));
 
 /**
  * One topic on the board: its title and one line (the step it's on, its outcome or its open
@@ -217,7 +218,7 @@ export const BoardItemRow = memo(function BoardItemRow({
     ? // With a checklist, the step it's on; between steps, nothing (the checklist is the plan).
       expandable
       ? currentStepText(checklists[0]?.steps)
-      : (task?.statusText?.trim() ?? item.shownNote)
+      : (task?.statusText ? plainLine(task.statusText) || item.shownNote : item.shownNote)
     : item.shownNote;
   // Open, the checklist says what the line said.
   const lineShown = Boolean(line) && !(expanded && line && inChecklists(line, checklists));

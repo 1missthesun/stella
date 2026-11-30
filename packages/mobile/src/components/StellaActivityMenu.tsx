@@ -4,7 +4,7 @@ import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { activityIndicatorMenuEntries } from "@stella/contracts/activity-indicator";
 import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
-import { currentStepText, stepOutcomeShown, type PresentedBoardItem, type TaskStep } from "@stella/contracts/backend/activity";
+import { currentStepText, plainLine, stepOutcomeShown, type PresentedBoardItem, type TaskStep } from "@stella/contracts/backend/activity";
 import { AgentActivityRow } from "./AgentActivityRow";
 import { BoardStatusGlyph, type BoardGlyphKind } from "./BoardStatusGlyph";
 import { Icon } from "./Icon";
@@ -102,7 +102,7 @@ function StepList({ steps, styles, colors }: { steps: readonly TaskStep[]; style
             </View>
             <View style={styles.stepBody}>
               <Text style={[styles.stepText, running && styles.stepTextNow, quiet && styles.quiet]} numberOfLines={2}>
-                {running && step.activeForm ? step.activeForm : step.subject}
+                {plainLine(running && step.activeForm ? step.activeForm : step.subject)}
               </Text>
               {outcome ? (
                 <Text style={styles.meta} numberOfLines={2}>
@@ -119,7 +119,7 @@ function StepList({ steps, styles, colors }: { steps: readonly TaskStep[]; style
 
 /** Whether a line already shows in these checklists (a step, its running form or its outcome). */
 const inChecklists = (line: string, lists: readonly { steps: readonly TaskStep[] }[]): boolean =>
-  lists.some((list) => list.steps.some((step) => step.subject === line || step.activeForm === line || step.outcome === line));
+  lists.some((list) => list.steps.some((step) => [step.subject, step.activeForm, step.outcome].some((text) => text !== undefined && plainLine(text) === line)));
 
 /** A down chevron that turns up as what it unfolds opens. */
 function Chevron({ open, size = 13, colors }: { open: boolean; size?: number; colors: Colors }) {
@@ -244,7 +244,7 @@ function BoardRow({
   const line = working
     ? checklists.length > 0
       ? currentStepText(checklists[0]?.steps)
-      : (task?.statusText?.trim() ?? item.shownNote)
+      : (task?.statusText ? plainLine(task.statusText) || item.shownNote : item.shownNote)
     : item.shownNote;
   const canFocus = item.seq !== undefined || linked.length > 0;
   const active = working || Boolean(dot);

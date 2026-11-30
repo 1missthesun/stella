@@ -66,23 +66,23 @@ function StepList({ steps, styles, colors }: { steps: readonly TaskStep[]; style
 const inChecklists = (line: string, lists: readonly { steps: readonly TaskStep[] }[]): boolean =>
   lists.some((list) => list.steps.some((step) => step.subject === line || step.activeForm === line || step.outcome === line));
 
-/** A chevron that turns as its checklist unfolds. */
-function Chevron({ open, colors, styles }: { open: boolean; colors: Colors; styles: Styles }) {
+/** A down chevron that turns up as what it unfolds opens. */
+function Chevron({ open, size = 13, colors }: { open: boolean; size?: number; colors: Colors }) {
   const turn = useSharedValue(open ? 1 : 0);
   useEffect(() => {
     turn.value = withTiming(open ? 1 : 0, { duration: REVEAL_MS });
   }, [open, turn]);
-  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 90}deg` }] }));
+  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 180}deg` }] }));
   return (
-    <Animated.View style={[styles.trailing, style]}>
-      <Icon name="chevron-right" size={13} color={colors.textMuted} />
+    <Animated.View style={style}>
+      <Icon name="chevron-down" size={size} color={colors.textMuted} />
     </Animated.View>
   );
 }
 
 /**
  * One row of the sheet: its title and one line (the step it's on, its outcome or its question).
- * With a checklist, a tap unfolds it and its arrow opens it in focus; otherwise a tap opens it.
+ * A tap opens it in focus; a row with a checklist unfolds it from the chevron at its end.
  */
 function SheetRow({
   title,
@@ -107,14 +107,15 @@ function SheetRow({
 }) {
   const expandable = checklists.length > 0;
   const lineShown = Boolean(line) && !(open && line && inChecklists(line, checklists));
-  const press = expandable ? onToggle : onOpen;
+  // With nowhere to open, a tap on the row unfolds its checklist like the chevron does.
+  const press = onOpen ?? (expandable ? onToggle : undefined);
   return (
     <Animated.View layout={SLIDE}>
       <View style={styles.rowWrap}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={title}
-          accessibilityState={expandable ? { expanded: open } : undefined}
+          accessibilityState={expandable && !onOpen ? { expanded: open } : undefined}
           disabled={!press}
           onPress={press}
           style={({ pressed }) => [styles.row, pressed && styles.pressed]}
@@ -132,24 +133,19 @@ function SheetRow({
               </Animated.View>
             ) : null}
           </Animated.View>
-          {expandable ? (
-            open && onOpen ? (
-              <View style={styles.trailing} />
-            ) : (
-              <Chevron open={open} colors={colors} styles={styles} />
-            )
-          ) : onOpen ? (
-            <View style={styles.trailing}>
-              <Icon name="arrow-right" size={13} color={colors.textMuted} />
-            </View>
-          ) : null}
+          {expandable ? <View style={styles.trailing} /> : null}
         </Pressable>
-        {expandable && open && onOpen ? (
-          <Animated.View entering={REVEAL_IN} exiting={REVEAL_OUT} style={styles.openButton}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Open ${title}`} hitSlop={10} onPress={onOpen} style={({ pressed }) => [styles.openHit, pressed && styles.pressed]}>
-              <Icon name="arrow-right" size={14} color={colors.textMuted} />
-            </Pressable>
-          </Animated.View>
+        {expandable ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${title} — ${open ? "collapse" : "expand"}`}
+            accessibilityState={{ expanded: open }}
+            hitSlop={12}
+            onPress={onToggle}
+            style={({ pressed }) => [styles.chevronButton, pressed && styles.pressed]}
+          >
+            <Chevron open={open} colors={colors} />
+          </Pressable>
         ) : null}
       </View>
       {expandable && open ? (
@@ -318,7 +314,7 @@ export function StellaActivityMenu({
                     <Animated.View layout={SLIDE}>
                       <Pressable accessibilityRole="button" accessibilityState={{ expanded: showOlder }} onPress={() => setShowOlder((prev) => !prev)} style={({ pressed }) => [styles.fold, pressed && styles.pressed]}>
                         <Text style={styles.foldText}>{`Older · ${board.parkedOlder.length}`}</Text>
-                        <Chevron open={showOlder} colors={colors} styles={styles} />
+                        <Chevron open={showOlder} size={12} colors={colors} />
                       </Pressable>
                     </Animated.View>
                   ) : null}
@@ -416,22 +412,18 @@ const makeStyles = (colors: Colors) =>
       lineHeight: 18,
     },
     trailing: {
-      width: 16,
+      width: 20,
       height: 21,
-      alignItems: "center",
-      justifyContent: "center",
-      opacity: 0.7,
     },
-    openButton: {
+    chevronButton: {
       position: "absolute",
       right: 0,
       top: 5,
-    },
-    openHit: {
-      width: 16,
+      width: 20,
       height: 21,
       alignItems: "center",
       justifyContent: "center",
+      opacity: 0.8,
     },
     detail: {
       gap: 10,

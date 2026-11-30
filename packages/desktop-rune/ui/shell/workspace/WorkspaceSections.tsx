@@ -247,8 +247,8 @@ const TaskRow = memo(function TaskRow({
             motion={{ dur: 0.12 }}
             onPress={() => onToggle(task.id, !expanded)}
           >
-            <box rotate={expanded ? Math.PI / 2 : 0} motion={{ dur: 0.12 }}>
-              <Icon icon={Icons.stella.ChevronRight} size={14} strokeWidth={2} color={t.c.textWeak} />
+            <box rotate={expanded ? Math.PI : 0} motion={{ dur: 0.24 }}>
+              <Icon icon={Icons.stella.ChevronDown} size={14} strokeWidth={2} color={t.c.textWeak} />
             </box>
           </box>
         ) : null}

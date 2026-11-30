@@ -172,8 +172,8 @@ const inChecklists = (line: string, lists: readonly { steps: readonly TaskStep[]
 
 /**
  * One topic on the board: its title and one line (the step it's on, its outcome or its open
- * question). A topic with a checklist opens it in place on press, and its arrow opens the topic in
- * focus; any other opens in focus on press. Focus is the overlay over the chat, never a scroll.
+ * question). Pressing it opens the topic in focus (the overlay over the chat, never a scroll); a
+ * topic with a checklist unfolds it from the chevron at its end.
  */
 export const BoardItemRow = memo(function BoardItemRow({
   item,
@@ -221,7 +221,9 @@ export const BoardItemRow = memo(function BoardItemRow({
         onNavigate?.();
       }
     : undefined;
-  const primary = expandable ? () => onToggle(item.id, !expanded) : openFocus;
+  const toggle = () => onToggle(item.id, !expanded);
+  // With nowhere to open, pressing the row unfolds its checklist like the chevron does.
+  const primary = openFocus ?? (expandable ? toggle : undefined);
   const lit = hovered || focused;
   const icon: ReactNode = working ? (
     <Icon icon={Icons.stella.CircleDot} size={15} strokeWidth={2} color={t.c.textStrong} />
@@ -232,20 +234,20 @@ export const BoardItemRow = memo(function BoardItemRow({
   ) : null;
   const lineH = Math.round(fontSize.base * 1.35);
   return (
-    <col minW={0} enter={ROW_ENTER} exit={ROW_EXIT} title={item.title}>
+    <col minW={0} enter={ROW_ENTER} exit={ROW_EXIT}>
       <row align="start" minW={0} radius={6} mx={-6} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered} onFocusWithin={setFocused}>
         <row
           role={primary ? "button" : undefined}
           focusable={Boolean(primary)}
           label={item.title}
-          expanded={expandable ? expanded : undefined}
+          expanded={expandable && !openFocus ? expanded : undefined}
           align="start"
           gap={8}
           grow={1}
           minW={0}
           py={4}
           pl={6}
-          pr={expandable && target ? 30 : 6}
+          pr={expandable ? 32 : 6}
           radius={6}
           focusRing={{ width: 0, color: "transparent" }}
           onPress={primary}
@@ -263,37 +265,8 @@ export const BoardItemRow = memo(function BoardItemRow({
               </text>
             </Reveal>
           </col>
-          {expandable && !target ? (
-            <box w={15} h={lineH} center shrink={false} inert opacity={lit || expanded ? 1 : 0} motion={{ dur: 0.12 }}>
-              <box rotate={expanded ? Math.PI / 2 : 0} motion={{ dur: REVEAL_S }}>
-                <Icon icon={Icons.stella.ChevronRight} size={13} strokeWidth={2} color={t.c.textWeak} />
-              </box>
-            </box>
-          ) : !expandable && target ? (
-            <box w={15} h={lineH} center shrink={false} inert opacity={lit ? 1 : 0} motion={{ dur: 0.12 }}>
-              <Icon icon={Icons.stella.ArrowRight} size={13} strokeWidth={2} color={t.c.textWeak} />
-            </box>
-          ) : null}
         </row>
-        {expandable && target ? (
-          <box
-            role="button"
-            focusable
-            label={`Open ${item.title}`}
-            absolute={{ right: 3, top: 3 }}
-            w={24}
-            h={24}
-            radius={5}
-            center
-            opacity={lit || expanded ? 1 : 0}
-            hoverFill={l.hover}
-            motion={{ dur: 0.12 }}
-            onPress={openFocus}
-            hoverGroup
-          >
-            <Icon icon={Icons.stella.ArrowRight} size={13} strokeWidth={2} color={t.c.textWeak} />
-          </box>
-        ) : null}
+        {expandable ? <ExpandChevron label={item.title} open={expanded} shown={lit || expanded} onToggle={toggle} /> : null}
       </row>
       {expandable ? (
         <Reveal open={expanded}>
@@ -308,6 +281,33 @@ export const BoardItemRow = memo(function BoardItemRow({
   );
 });
 
+/** The control that unfolds a row's detail: a down chevron that turns up when open. */
+export function ExpandChevron({ label, open, shown, onToggle }: { label: string; open: boolean; /** Lit (hovered, focused or open) rather than resting. */ shown: boolean; onToggle: () => void }) {
+  const t = useTokens();
+  const l = stripLook(t);
+  return (
+    <box
+      role="button"
+      focusable
+      label={`${label} — ${open ? "collapse" : "expand"}`}
+      expanded={open}
+      absolute={{ right: 3, top: 3 }}
+      w={26}
+      h={24}
+      radius={5}
+      center
+      opacity={shown ? 1 : 0.6}
+      hoverFill={l.hover}
+      motion={{ dur: 0.12 }}
+      onPress={onToggle}
+    >
+      <box rotate={open ? Math.PI : 0} motion={{ dur: REVEAL_S }}>
+        <Icon icon={Icons.stella.ChevronDown} size={14} strokeWidth={2} color={t.c.textWeak} />
+      </box>
+    </box>
+  );
+}
+
 /** A fold that counts what it holds ("Older · 3"), sliding open in place. */
 export function BoardFold({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children?: ReactNode }) {
   const t = useTokens();
@@ -318,8 +318,8 @@ export function BoardFold({ label, open, onToggle, children }: { label: string; 
         <text {...look(fontSize.xs, 500, { lh: 1.35 })} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
           {label}
         </text>
-        <box rotate={open ? Math.PI / 2 : 0} motion={{ dur: REVEAL_S }}>
-          <Icon icon={Icons.stella.ChevronRight} size={12} strokeWidth={2} color={t.c.textWeak} />
+        <box rotate={open ? Math.PI : 0} motion={{ dur: REVEAL_S }}>
+          <Icon icon={Icons.stella.ChevronDown} size={12} strokeWidth={2} color={t.c.textWeak} />
         </box>
       </row>
       <Reveal open={open}>

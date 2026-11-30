@@ -57,6 +57,19 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "A task's whole story in focus view",
+    summary: "Focus view reads back to the very start of a task, and the activity board's notes read cleanly.",
+    tags: ["Fixes"],
+    highlights: [
+      "Focus view loads a task's earlier messages all the way back to its start.",
+      "Notes on the activity board read as plain text, without stray formatting marks.",
+    ],
+    more: [
+      "Older chat history kept in the cloud loads in full again instead of stopping early.",
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "See what Stella is working on",
     summary: "The activity menu now shows a board of everything Stella and her helpers are doing, step by step, on desktop, web and phone.",
     tags: ["New"],

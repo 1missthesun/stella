@@ -198,7 +198,7 @@ export type EngineEvent =
   | { t: "shortcut"; accelerator: string; accel: string }
   | { t: "notification"; id: string | null; action: string; reply?: string | null }
   | { t: "appearance"; dark: boolean; accentColor?: string }
-  | { t: "power"; kind: "suspend" | "resume" }
+  | { t: "power"; kind: "suspend" | "resume" | "lock-screen" | "unlock-screen"; user?: boolean }
   /** A link the system opened with the app (macOS Apple Event; Windows/Linux the launch's own `stella://` arguments). Later launches' links come through the host's single-instance lock. */
   | { t: "open-url"; url: string }
   | { t: "rec"; result: unknown }

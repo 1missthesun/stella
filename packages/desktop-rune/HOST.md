@@ -150,7 +150,7 @@ These live on rune/desktop only and go to master at ship time:
 | safeStorage | Chromium os_crypt compatible: libsecret v11 / Keychain v10 / DPAPI; dev-harness key file override |
 | clipboard, dialog, shell, Menu, Tray, Notification, globalShortcut, screen, nativeTheme | engine API (`electron/engine.ts`) with OS-command fallbacks; message boxes go to a UI-drawn queue (`hostDialogs`) |
 | nativeImage | PNG/JPEG/RGBA via photon |
-| powerMonitor, powerSaveBlocker | logind PrepareForSleep, /sys battery; systemd-inhibit / caffeinate |
+| powerMonitor, powerSaveBlocker | the engine's `App::on_power` (logind, NSWorkspace, WM_POWERBROADCAST), /sys battery; systemd-inhibit / caffeinate |
 | utilityProcess | Bun fork with `process.parentPort` |
 | crashReporter, contentTracing, netLog, autoUpdater, TouchBar, inAppPurchase, … | no-ops |
 | desktopCapturer | macOS: ScreenCaptureKit; Windows: monitors and top-level windows (GDI thumbnails, Windows.Graphics.Capture items); both through the engine (`capture.sources`) with Electron ids and PNG thumbnails. Linux: no sources, as master has no Linux caller (Show Stella is macOS/Windows only). |

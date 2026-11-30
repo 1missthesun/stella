@@ -2,18 +2,17 @@
 
 PsychoScript compiled to WebAssembly, the language Stella Views run in on the web (`../view-worker.ts`).
 
-- Source: [anomalyco/psychoscript](https://github.com/anomalyco/psychoscript) branch `web`, commit
-  `e16ce7e65168f94e47efd092a61eb8b46e40e530`.
-- `psychoscript_web_bg.wasm`: `web/dist/psychoscript_web_bg.wasm` at that commit, unchanged
-  (sha256 `f19513b74603601eb8b637e78e5bb64469a4f7c508abaf7beaafc92a6d603601`).
-- `psychoscript_web.js`: its wasm-bindgen 0.2.130 glue (`web/wasm/psychoscript_web.js`), unchanged
-  but for the header; dist bundles it into `worker.js`, so it is taken from `web/dist/worker.js.map`.
+- Source: [anomalyco/psychoscript](https://github.com/anomalyco/psychoscript) commit
+  `9952eede6a9b199629099d064aed600dc7123ad8` (the one the desktop engine pins, `psychoscript-mobile` in
+  `engine/Cargo.toml`, language crate 0.1.3), plus branch `web`'s `rust/crates/psychoscript-web` and `web/` at
+  `e16ce7e65168f94e47efd092a61eb8b46e40e530`, with `psychoscript-web.patch` on top: the crate joins the workspace and
+  drops `Runtime::typed_arrays(true)`, as typed arrays are always on at that commit. The language crate there already
+  has the browser's clocks (`src/time.rs`) and yielding, so a view runs the same on both.
+- `psychoscript_web_bg.wasm`: `web/scripts/build-wasm.sh` (release, thin LTO, wasm-bindgen 0.2.130, wasm-opt from
+  binaryen version_133), sha256 `c6dc5529f3f0fc0488eaebc119942ad536850c26dab1e2aeedb9e185653c8055`.
+- `psychoscript_web.js`: its wasm-bindgen 0.2.130 glue (`web/wasm/psychoscript_web.js`), unchanged but for the header.
 - `psychoscript_web.d.ts`: types for the parts the worker uses.
 
-The language crate there is the one the desktop engine pins (`psychoscript-mobile` at e289f8ba,
-`engine/Cargo.toml`) plus only the browser's clocks and yielding (`rust/crates/psychoscript-web/README.md`,
-"Changes in the language crate"), so a view runs the same on both.
-
-To update: check out the new commit of `web`, copy `web/dist/psychoscript_web_bg.wasm`, and take the
-glue from `web/dist/worker.js.map` (`sourcesContent` of `../wasm/psychoscript_web.js`), or build it
-with `web/scripts/build-wasm.sh`. Replace both together: the glue's imports are tied to the module.
+To update: check out the new commit, add `rust/crates/psychoscript-web` and `web/` from branch `web`, apply
+`psychoscript-web.patch` (or its equivalent), then run `web/scripts/build-wasm.sh` and copy `web/wasm/`'s
+`psychoscript_web_bg.wasm` and `psychoscript_web.js`. Replace both together: the glue's imports are tied to the module.

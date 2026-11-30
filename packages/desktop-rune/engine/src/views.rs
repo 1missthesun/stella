@@ -126,6 +126,7 @@ fn start(v: &Value) -> Result<Value, String> {
         https_hosts: None,
         allow_local_network: false,
         max_heap_bytes: Some(v.get("heapBytes").and_then(|x| x.as_u64()).unwrap_or(64 * 1024 * 1024)),
+        ..LiveOptions::default()
     };
     let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let handler = Handler { id: id.clone(), generation };

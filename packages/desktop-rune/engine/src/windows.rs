@@ -402,6 +402,9 @@ pub fn primary_work_area() -> Option<([f64; 4], f64)> {
     }
 }
 
+/// The main window's minimum content size when its props give none (Electron's full window).
+pub const MAIN_MIN_SIZE: (f32, f32) = (480.0, 600.0);
+
 /// The content size and limits the main window opened with, which the host's first `<window>`
 /// props for it then find already applied.
 static MAIN_OPENED: Mutex<Option<((f32, f32), crate::engine::SizeLimits)>> = Mutex::new(None);
@@ -806,7 +809,11 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
         crate::webview::forward_pointer(node, click_through && p.forward_mouse);
         let limits = Some((p.min_size, p.max_size));
         if limits != applied.size_limits && !is_background(&p) {
-            h.set_size_limits(p.min_size.map(|[w, ht]| (w, ht)), p.max_size.map(|[w, ht]| (w, ht)));
+            // `None` removes Rune's floor: the main window keeps the minimum it opened with
+            // instead, as its app's own minimum did before; other windows open with none.
+            let main = engine::read(|e| e.main_node == Some(node));
+            let min = p.min_size.map(|[w, ht]| (w, ht)).or_else(|| main.then_some(MAIN_MIN_SIZE));
+            h.set_size_limits(min, p.max_size.map(|[w, ht]| (w, ht)));
             next.size_limits = limits;
         }
         let protect = p.content_protection || is_background(&p);

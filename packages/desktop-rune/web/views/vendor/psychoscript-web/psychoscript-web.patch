@@ -1,0 +1,80 @@
+diff --git c/rust/Cargo.lock i/rust/Cargo.lock
+index f58b928..af7d60c 100644
+--- c/rust/Cargo.lock
++++ i/rust/Cargo.lock
+@@ -1560,6 +1560,20 @@ dependencies = [
+  "psychoscript",
+ ]
+ 
++[[package]]
++name = "psychoscript-web"
++version = "0.1.0"
++dependencies = [
++ "js-sys",
++ "psychoscript",
++ "ryu-js",
++ "serde",
++ "serde_json",
++ "url",
++ "wasm-bindgen",
++ "web-time",
++]
++
+ [[package]]
+ name = "quote"
+ version = "1.0.47"
+@@ -1648,6 +1662,12 @@ version = "1.0.23"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+ 
++[[package]]
++name = "ryu-js"
++version = "1.0.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
++
+ [[package]]
+ name = "scopeguard"
+ version = "1.2.0"
+diff --git c/rust/Cargo.toml i/rust/Cargo.toml
+index 65f938f..ee72615 100644
+--- c/rust/Cargo.toml
++++ i/rust/Cargo.toml
+@@ -1,6 +1,6 @@
+ [workspace]
+ resolver = "3"
+-members = ["crates/psychoscript", "crates/psychoscript-gpu", "crates/psychoscript-mobile", "bench", "test262"]
++members = ["crates/psychoscript", "crates/psychoscript-gpu", "crates/psychoscript-mobile", "crates/psychoscript-web", "bench", "test262"]
+ # wgpu-hal patched (below), not a member: not built, linted or formatted as ours.
+ exclude = ["vendor/wgpu-hal"]
+ 
+diff --git c/rust/crates/psychoscript-web/src/live.rs i/rust/crates/psychoscript-web/src/live.rs
+index 3b15a53..1d448d9 100644
+--- c/rust/crates/psychoscript-web/src/live.rs
++++ i/rust/crates/psychoscript-web/src/live.rs
+@@ -664,8 +664,8 @@ impl LiveRun {
+         let mut runtime = runtime(&shared, input_name);
+         if options.native {
+             // A native (widget) run posts views as built: handler functions cross as markers, 100 levels of view deep;
+-            // it has typed arrays (a GPU canvas's data, widgets-gpu.md).
+-            runtime = runtime.translate(MARK).typed_arrays(true).limits(Limits {
++            // typed arrays (a GPU canvas's data, widgets-gpu.md) are always on.
++            runtime = runtime.translate(MARK).limits(Limits {
+                 max_value_depth: Some(WIDGET_DEPTH),
+                 ..Limits::default()
+             });
+diff --git c/rust/crates/psychoscript-web/src/program.rs i/rust/crates/psychoscript-web/src/program.rs
+index 5c9e8b4..58fe4fd 100644
+--- c/rust/crates/psychoscript-web/src/program.rs
++++ i/rust/crates/psychoscript-web/src/program.rs
+@@ -152,8 +152,8 @@ impl Program {
+                 ..Limits::default()
+             });
+         if emitted.is_some() {
+-            // A widget step: typed arrays (a GPU canvas's data, widgets-gpu.md) are the widget runtime's.
+-            runtime = runtime.translate(MARK).typed_arrays(true);
++            // A widget step: view handlers cross as markers.
++            runtime = runtime.translate(MARK);
+         }
+         let outcome = runtime.execute(&self.compiled);
+         drop(runtime);

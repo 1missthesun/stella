@@ -76,7 +76,10 @@ fn syntax_kind(name: &str) -> Option<Syntax> {
 
 fn style(v: &Value) -> MarkdownStyle {
     let dark = v.get("dark").and_then(|d| d.as_bool()).unwrap_or(true);
-    let mut s = MarkdownStyle::neutral(dark);
+    // A wide table's sides cut hard, as the web chat's `overflow-x: auto` wrapper does (Rune
+    // fades them 24 pt by default); `tableFade` sets a fade in points.
+    let fade = v.get("tableFade").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+    let mut s = MarkdownStyle::neutral(dark).table_fade(fade);
     let body = rune::tok::type_::BODY;
     let colors: [(&str, Set<rune::Color>); 12] = [
         ("text", MarkdownStyle::text),

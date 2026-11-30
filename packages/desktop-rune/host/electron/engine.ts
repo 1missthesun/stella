@@ -45,7 +45,7 @@ export type EngineEventOf = {
   tray: { t: "tray"; id: string; kind: "click" | "menu" | "double-click" | "right-click"; item?: string };
   shortcut: { t: "shortcut"; accel: string };
   appearance: { t: "appearance"; dark: boolean; accentColor?: string; reducedMotion?: boolean };
-  power: { t: "power"; kind: "suspend" | "resume" };
+  power: { t: "power"; kind: "suspend" | "resume" | "lock-screen" | "unlock-screen"; user?: boolean };
   display: { t: "display"; kind?: string };
   inputhook: Extract<import("../bridge").EngineEvent, { t: "inputhook" }>;
   audio: Extract<import("../bridge").EngineEvent, { t: "audio" }>;

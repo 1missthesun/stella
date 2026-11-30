@@ -30,7 +30,6 @@ mod markdown;
 mod media;
 mod metrics;
 mod mic;
-mod power_watch;
 mod props;
 mod protocol;
 mod services;
@@ -364,7 +363,7 @@ fn main() {
         (Some(props::Size::Pt(w)), Some(props::Size::Pt(h))) => Some((*w, *h)),
         _ => None,
     };
-    let min = p.min_size.map_or((480.0, 600.0), |[w, h]| (w, h));
+    let min = p.min_size.map_or(windows::MAIN_MIN_SIZE, |[w, h]| (w, h));
     let open = windows::MainOpen {
         size: given.unwrap_or((env_w.unwrap_or(windows::FULL_WINDOW.0), env_h.unwrap_or(windows::FULL_WINDOW.1))),
         fit: given.is_none() && env_w.is_none() && env_h.is_none(),
@@ -436,6 +435,21 @@ fn main() {
         crate::views::on_frame(f);
     })
     .on_frame_presented(|p| METRICS.lock().unwrap_or_else(|e| e.into_inner()).on_presented(p))
+    .on_power(|_s: &mut Win, event, _| {
+        // As Electron's powerMonitor names them; `user` is false for a dark wake.
+        let (kind, user) = match event {
+            rune::PowerEvent::WillSleep => ("suspend", None),
+            rune::PowerEvent::DidWake { user } => ("resume", Some(user)),
+            rune::PowerEvent::ScreenLocked => ("lock-screen", None),
+            rune::PowerEvent::ScreenUnlocked => ("unlock-screen", None),
+            _ => return,
+        };
+        let mut msg = serde_json::json!({ "t": "power", "kind": kind });
+        if let Some(user) = user {
+            msg["user"] = user.into();
+        }
+        engine::send(msg);
+    })
     .on_quit(|_s: &mut Win, _| {
         to_host::flush(std::time::Duration::from_millis(200));
         if let Some(c) = engine::with(|e| e.child.take()) {

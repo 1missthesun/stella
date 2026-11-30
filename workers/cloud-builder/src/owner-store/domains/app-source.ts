@@ -125,24 +125,45 @@ const mintToken = async (repo: ArtifactsRepo, scope: "read" | "write") => {
 const readFork = (db: OwnerDbReader): ForkRow | null =>
   db.one<ForkRow>("SELECT name, remote, default_branch FROM app_source_fork WHERE id = 1");
 
-const ensureFork = async (ctx: OwnerContext): Promise<ForkRow> => {
+const preparing = () => unavailable("Your copy of Stella's source is still being prepared.");
+
+// The owner's fork row, making the fork first when there is none (`fresh`: made by this call).
+const ensureFork = async (ctx: OwnerContext): Promise<{ row: ForkRow; fresh: boolean }> => {
   const existing = readFork(ctx.db);
-  if (existing) return existing;
+  if (existing) return { row: existing, fresh: false };
   const artifacts = ctx.env.ARTIFACTS;
   const name = await forkName(ctx.ownerId);
   let fork: ForkRow;
+  let createdToken: string | null = null;
   try {
     const created = await withRepo(artifacts, UPSTREAM_REPO, (upstream) =>
       upstream.fork(name, { defaultBranchOnly: true, readOnly: false }),
     );
     fork = { name: created.name, remote: created.remote, default_branch: created.defaultBranch };
-    await withRepo(artifacts, name, (repo) => repo.revokeToken(created.token));
+    createdToken = created.token;
   } catch (error) {
     const code = artifactsCode(error);
-    if (code === "FORK_IN_PROGRESS") throw unavailable("Your copy of Stella's source is still being prepared.");
-    if (code !== "ALREADY_EXISTS") throw error;
-    const info = await withRepo(artifacts, name, (repo) => repo.info());
+    if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") throw preparing();
+    if (code !== "ALREADY_EXISTS") {
+      log("error", "app_source_fork_failed", { code, message: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+    // Made by an earlier call that didn't get to record it. Right after a delete of the same name it can answer
+    // not found for a moment; the device's retry finds it.
+    const info = await withRepo(artifacts, name, (repo) => repo.info()).catch(() => null);
+    if (!info) throw preparing();
     fork = { name: info.name, remote: info.remote, default_branch: info.defaultBranch };
+  }
+  if (createdToken) {
+    // The token a fork comes with is never handed out. Revoking it is tidiness, not something to fail the fork
+    // over: a fork made seconds after its name was deleted can answer not found here for a moment.
+    const token = createdToken;
+    await withRepo(artifacts, name, (repo) => repo.revokeToken(token)).catch((error: unknown) =>
+      log("info", "app_source_fork_token_revoke_failed", {
+        fork: name,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    );
   }
   ctx.db.run(
     "INSERT OR IGNORE INTO app_source_fork (id, name, remote, default_branch, created_at) VALUES (1, ?, ?, ?, ?)",
@@ -151,7 +172,7 @@ const ensureFork = async (ctx: OwnerContext): Promise<ForkRow> => {
     fork.default_branch,
     ctx.now,
   );
-  return readFork(ctx.db) ?? fork;
+  return { row: readFork(ctx.db) ?? fork, fresh: true };
 };
 
 const upstreamRemote = (artifacts: Artifacts): Promise<AppSourceRemote> =>
@@ -160,28 +181,35 @@ const upstreamRemote = (artifacts: Artifacts): Promise<AppSourceRemote> =>
     ...(await mintToken(repo, "read")),
   }));
 
-// A write token for the owner's fork, or null when its repo is gone (deleted by a cleanup, or out of band): the row
-// is dropped then, so the next device that needs a fork makes a fresh one instead of every call failing NOT_FOUND.
-const forkToken = async (ctx: OwnerContext, fork: ForkRow) => {
+// A write token for the owner's fork, or null when its repo is gone (deleted by a cleanup, or out of band). With
+// `dropMissing` the row goes too, so the next device that needs a fork makes a fresh one instead of every call
+// failing NOT_FOUND.
+const forkToken = async (ctx: OwnerContext, fork: ForkRow, dropMissing: boolean) => {
   try {
     return await withRepo(ctx.env.ARTIFACTS, fork.name, (repo) => mintToken(repo, "write"));
   } catch (error) {
     if (artifactsCode(error) !== "NOT_FOUND") throw error;
-    log("info", "app_source_fork_missing", { fork: fork.name });
-    ctx.db.run("DELETE FROM app_source_fork WHERE id = 1 AND name = ?", fork.name);
+    if (dropMissing) {
+      log("info", "app_source_fork_missing", { fork: fork.name });
+      ctx.db.run("DELETE FROM app_source_fork WHERE id = 1 AND name = ?", fork.name);
+    }
     return null;
   }
 };
 
 const forkRemote = async (ctx: OwnerContext, create: boolean): Promise<AppSourceForkRemote | null> => {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const fork = create ? await ensureFork(ctx) : readFork(ctx.db);
+    const existing = readFork(ctx.db);
+    const fork = create ? await ensureFork(ctx) : existing && { row: existing, fresh: false };
     if (!fork) return null;
-    const token = await forkToken(ctx, fork);
-    if (token) return { name: fork.name, remote: fork.remote, defaultBranch: fork.default_branch, ...token };
+    const { row } = fork;
+    // A fork made just now that can't be read yet is still settling, not gone: the device retries.
+    const token = fork.fresh ? await forkToken(ctx, row, false).catch(() => null) : await forkToken(ctx, row, true);
+    if (token) return { name: row.name, remote: row.remote, defaultBranch: row.default_branch, ...token };
     if (!create) return null;
+    if (fork.fresh) break;
   }
-  throw unavailable("Your copy of Stella's source is still being prepared.");
+  throw preparing();
 };
 
 const limitAccess = (ctx: OwnerContext) =>
@@ -192,7 +220,7 @@ const limitAccess = (ctx: OwnerContext) =>
 const access = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.access"]["result"]> => {
   limitAccess(ctx);
   const fork = await forkRemote(ctx, true);
-  if (!fork) throw unavailable("Your copy of Stella's source is still being prepared.");
+  if (!fork) throw preparing();
   return { fork, upstream: await upstreamRemote(ctx.env.ARTIFACTS) };
 };
 

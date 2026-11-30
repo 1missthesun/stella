@@ -12,7 +12,7 @@ import { editTool } from "./edit.js";
 import { createExecCommandTool } from "./exec-command.js";
 import { grepTool } from "./grep.js";
 import { createHtmlTool } from "./html.js";
-import { cloudSessionViewIndexer, cloudSessionViewKindSetter, cloudSessionViewLookup, cloudSessionViewPublisher, createViewTool, hostRendersViews } from "./view.js";
+import { cloudSessionViewDataSetter, cloudSessionViewIndexer, cloudSessionViewKindSetter, cloudSessionViewLookup, cloudSessionViewPublisher, createViewTool, hostRendersViews } from "./view.js";
 import { createDriveTool } from "./drive.js";
 import { createDriveTransferTools } from "./drive-transfer.js";
 import { createImageGenTool } from "./image-gen.js";
@@ -122,11 +122,15 @@ export const buildBuiltinTools = (
     const publish =
       options.publishView ??
       (options.getCloudBackendAuth ? cloudSessionViewPublisher(options.getCloudBackendAuth) : undefined);
+    const setData =
+      options.setViewData ??
+      (options.getCloudBackendAuth ? cloudSessionViewDataSetter(options.getCloudBackendAuth) : undefined);
     tools.push(
       createViewTool({
         stellaDataDir: options.stellaDataDir,
         rendersHere: hostRendersViews(),
         ...(publish ? { publish } : {}),
+        ...(setData ? { setData } : {}),
         ...(options.getCloudBackendAuth
           ? {
               index: cloudSessionViewIndexer(options.getCloudBackendAuth),

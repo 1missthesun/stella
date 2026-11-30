@@ -5,9 +5,9 @@ import type { ViewCanvasListener, ViewRelease, ViewSnapshot } from "@stella/view
 import type { ViewTheme } from "@stella/views/protocol";
 import { VIEW_TOOL, type ViewToolEvent } from "@stella/views/conversation";
 import { isViewPath } from "@stella/views/paths";
-import type { ViewStorageBackend } from "@stella/views/storage-sync";
-import type { ViewPublishBackend, ViewVersion } from "@stella/views/history";
-import type { WebViewsHost } from "./views-host";
+import type { ViewVersion } from "@stella/views/history";
+import type { WebViewsBackend, WebViewsHost } from "./views-host";
+import type { RelayFetch } from "./capabilities";
 
 type Message = { toolEvents?: readonly ViewToolEvent[] };
 
@@ -17,7 +17,7 @@ let loading: Promise<WebViewsHost> | null = null;
 const load = (): Promise<WebViewsHost> =>
   (loading ??= import("./views-host").then(
     (m) => {
-      host = m.createWebViewsHost();
+      host = m.createWebViewsHost({ relayFetch });
       if (account !== undefined) host.connectBackend(backend, account);
       return host;
     },
@@ -33,7 +33,18 @@ const carriesView = (messages: readonly Message[]) =>
 
 const pending = new Map<string | null, readonly Message[]>();
 let pendingFlush = false;
-let backend: (ViewStorageBackend & Partial<ViewPublishBackend>) | null = null;
+let backend: WebViewsBackend | null = null;
+
+/**
+ * A view's fetch that the browser couldn't read (the site sends no CORS headers), relayed through
+ * Stella's backend (owner-store `views.fetch`), which reaches public sites only, as the desktop's does.
+ */
+const relayFetch: RelayFetch = async (request) => {
+  if (!backend || !account) throw new Error("fetching a site that doesn't allow web pages needs you signed in to Stella");
+  const { backendClient } = await import("@/platform/backend/backend-client");
+  return await backendClient.call("views.fetch", request, { timeoutMs: 45_000 });
+};
+
 /** Not told yet: undefined. */
 let account: string | null | undefined;
 
@@ -122,7 +133,7 @@ export const webViews = {
     host ? host.subscribeCanvas(filePath, canvasId, listener) : whenLoaded((h) => h.subscribeCanvas(filePath, canvasId, listener)),
   syncState: (filePath: string) => host?.syncState(filePath) ?? null,
   /** The signed-in account (`account:<userId>`) and its backend, which views' storage syncs and restores publish through. */
-  connectBackend(client: (ViewStorageBackend & Partial<ViewPublishBackend>) | null, signedIn?: string | null) {
+  connectBackend(client: WebViewsBackend | null, signedIn?: string | null) {
     backend = client;
     account = signedIn ?? null;
     host?.connectBackend(client, account);

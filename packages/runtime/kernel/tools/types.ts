@@ -168,6 +168,8 @@ export type ToolHostOptions = {
   getCloudBackendAuth?: () => { baseUrl: string; authToken: string } | null;
   /** Where the host can't post a task's view through a Stella Cloud session (the cloud sandbox). */
   publishView?: import("./defs/view.js").ViewPublisher;
+  /** Where the host can't put a view's new data into the account through a Stella Cloud session (the cloud sandbox). */
+  setViewData?: import("./defs/view.js").ViewDataSetter;
   codeConnectClient?: import("../connectors/connect-service.js").ReplConnectClient;
   codeHistoryQuery?: (
     args: Record<string, unknown>,

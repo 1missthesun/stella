@@ -16,6 +16,8 @@ export type ConversationView = {
   source: string;
   /** The newest data any call gave; `undefined` when none did. */
   data?: unknown;
+  /** When the call that gave `data` was written (its version's `createdAt`), to weigh it against the account's live data. */
+  dataAt?: number;
   /** When the newest source was written (the tool's `createdAt`, else the event's time). */
   createdAt: number;
   /** Who wrote the newest source. */
@@ -125,11 +127,21 @@ export function latestConversationViews(events: Iterable<ViewToolEvent>, into = 
     const view = viewResultHasProblems(event.payload) ? { ...found, problems: true as const } : found;
     const previous = into.get(view.filePath);
     if (previous && !supersedesConversationView(view, previous)) {
-      if (!view.problems && view.hasData && previous.data === undefined) previous.data = view.data;
+      if (!view.problems && view.hasData && previous.data === undefined) {
+        previous.data = view.data;
+        previous.dataAt = view.createdAt;
+      }
       continue;
     }
     const { hasData, ...rest } = view;
-    into.set(view.filePath, { ...rest, ...(hasData ? { data: view.data } : previous && previous.data !== undefined ? { data: previous.data } : {}) });
+    into.set(view.filePath, {
+      ...rest,
+      ...(hasData
+        ? { data: view.data, dataAt: view.createdAt }
+        : previous && previous.data !== undefined
+          ? { data: previous.data, ...(previous.dataAt !== undefined ? { dataAt: previous.dataAt } : {}) }
+          : {}),
+    });
   }
   return into;
 }

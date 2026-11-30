@@ -17,6 +17,7 @@
     "./history": "./src/history.ts",
     "./icons": "./src/icons.ts",
     "./storage-sync": "./src/storage-sync.ts",
+    "./live-data": "./src/live-data.ts",
     "./chart": "./src/chart.ts",
     "./canvas": "./src/canvas.ts",
     "./format": "./src/format.ts",

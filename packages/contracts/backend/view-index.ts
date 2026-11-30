@@ -8,8 +8,10 @@
 
 export const VIEW_INDEX_LIMITS = {
   maxSourceBytes: 256 * 1024,
-  /** Bigger data isn't kept in the index; the view opens from Apps without it. */
-  maxDataBytes: 256 * 1024,
+  /** Bigger data isn't kept in the index (the view opens from Apps without it), and `viewIndex.setData` refuses it. */
+  maxDataBytes: 1024 * 1024,
+  /** Live data updates (`viewIndex.setData`) per account per minute. */
+  setDataPerMinute: 120,
   maxTitleChars: 200,
   maxFilePathChars: 1024,
   /** The list shows the newest this many. */
@@ -83,6 +85,36 @@ export type ViewIndexRecordArgs = {
   kind?: ViewKind;
 };
 
+/**
+ * A view's live data: what `useData()` gives it on every device. Any version's own data lands here
+ * (at the version's time), and `viewIndex.setData` replaces it on its own (`view({ slug, data })`
+ * with no source, from Stella, a task, a scheduled task or a watch) without a new version of the code.
+ * Devices watch `viewIndex.data` for each open view and run the newer of this and the data the
+ * conversation's version carries.
+ */
+export type ViewLiveData = {
+  data: unknown;
+  /** When this data was written (the writer's clock, bounded by the server's, as versions are). */
+  dataAt: number;
+};
+
+export type ViewIndexSetDataArgs = {
+  conversationId: string;
+  slug: string;
+  data: unknown;
+  /** When the caller wrote it; the server bounds it by its own clock. An older write than the newest is ignored. */
+  createdAt: number;
+};
+
+export type ViewIndexSetDataResult = {
+  /** False when newer data had already landed (this write is older, so it changed nothing). */
+  updated: boolean;
+  id: string;
+  filePath: string;
+  title: string;
+  dataAt: number;
+};
+
 export type ViewIndexCalls = {
   /** A version the orchestrator's `view` tool wrote on a computer. */
   "viewIndex.record": { args: ViewIndexRecordArgs; result: { recorded: boolean; version: number } };
@@ -90,11 +122,15 @@ export type ViewIndexCalls = {
   "viewIndex.remove": { args: { id: string }; result: { removed: true } };
   /** Moves a view between Apps and Views, for the user (or Stella at their request); a hidden view comes back. */
   "viewIndex.setKind": { args: { id: string; kind: ViewKind }; result: { kind: ViewKind } };
+  /** Replaces a view's live data, keeping its code (ViewLiveData). */
+  "viewIndex.setData": { args: ViewIndexSetDataArgs; result: ViewIndexSetDataResult };
 };
 
 export type ViewIndexViews = {
   "viewIndex.list": { args: Record<string, never>; result: IndexedView[] };
   "viewIndex.get": { args: { id: string }; result: IndexedViewSource | null };
+  /** One view's live data, or null when it has none (or the account has no such view). */
+  "viewIndex.data": { args: { id: string }; result: ViewLiveData | null };
 };
 
 const ICON_RE = /<Icon\b[^>]*?\bname\s*=\s*["']([a-z0-9-]{1,64})["']|\bicon\s*[=:]\s*["']([a-z0-9-]{1,64})["']/u;

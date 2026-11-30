@@ -19,9 +19,43 @@ export const viewSendSource = (metadata: unknown): string | null => {
   return typeof trigger.source === "string" && trigger.source.trim() ? trigger.source.trim().slice(0, 120) : "a view";
 };
 
+/**
+ * Stella Views' `fetch` on the web, relayed by Stella's backend (`views.fetch`): a browser can't
+ * read a site that doesn't send CORS headers, while the desktop and phone fetch with no CORS at all.
+ * The relay reaches the public internet only (every hop and redirect checked), never forwards Stella's
+ * own credentials or cookies, and answers with the same shape a view's `fetch` gets everywhere.
+ */
+export const VIEW_FETCH_LIMITS = {
+  maxRequestBodyBytes: 512 * 1024,
+  maxResponseBytes: 8 * 1024 * 1024,
+  timeoutMs: 30_000,
+  maxRedirects: 10,
+  maxHeaders: 64,
+  /** Per account. */
+  perMinute: 120,
+  perHour: 2_000,
+  /** Per view (as the asking device names it), within the account's limit. */
+  perViewPerMinute: 60,
+} as const;
+
+export type ViewFetchArgs = {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  /** The asking view (its session id on that device), for the per-view limit. */
+  viewId?: string;
+};
+
+export type ViewFetchResult = { status: number; statusText: string; headers: Record<string, string>; url: string; body: string };
+
 export type ViewCalls = {
   "views.ask": {
     args: { prompt: string; system?: string };
     result: { text: string; model: string };
   };
+  /** A web view's `fetch`, relayed (VIEW_FETCH_LIMITS). */
+  "views.fetch": { args: ViewFetchArgs; result: ViewFetchResult };
+  /** Counts one relayed fetch against the account's and the view's limits (the relay asks before each fetch). */
+  "views.reserveFetch": { args: { viewId?: string }; result: { ok: true } };
 };

@@ -4,7 +4,7 @@ import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { BackendClient } from "@stella/contracts/backend/client";
 import { compileView, lintView } from "@stella/views/compile";
 import { awaitViewStatus, liveViewHost, readViewRestoreMark, readViewStatus, tellViewRestore, viewDataPath, viewFilePathFor, viewSourceHash } from "@stella/views/files";
-import { isViewKind, viewIndexId, type IndexedViewSource, type ViewKind } from "@stella/contracts/backend/view-index";
+import { isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataResult, type ViewKind } from "@stella/contracts/backend/view-index";
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import type { ToolContext, ToolDefinition } from "../types.js";
 import { htmlCanvasSlug } from "./html-def.js";
@@ -34,6 +34,9 @@ export type ViewKindSetter = (conversationId: string, slug: string, kind: ViewKi
 /** The newest version of a view in the account's view index (wherever it was made), or null. */
 export type ViewLookup = (conversationId: string, slug: string) => Promise<IndexedViewSource | null>;
 
+/** Replaces a view's live data in the account's view index (every device showing it swaps to it); rejects when it can't. */
+export type ViewDataSetter = (args: { conversationId: string; slug: string; data: unknown; createdAt: number }) => Promise<ViewIndexSetDataResult>;
+
 export type ViewToolOptions = {
   stellaDataDir: string;
   /** Whether this host draws views itself (the Rune desktop); the cloud doesn't. */
@@ -46,6 +49,8 @@ export type ViewToolOptions = {
   lookup?: ViewLookup;
   /** How Stella moves a view she shows by its slug to Apps or Views. */
   setKind?: ViewKindSetter;
+  /** How new data alone (`view({ slug, data })`) reaches every device showing the view. */
+  setData?: ViewDataSetter;
   /** How long to wait for an open view to run the new source. */
   statusWaitMs?: number;
 };
@@ -168,6 +173,25 @@ async function withoutKindOnOldServers<T>(view: PublishedView, send: (view: Publ
   }
 }
 
+/** New data for a view, into the account's view index through the user's Stella Cloud session. */
+export const cloudSessionViewDataSetter =
+  (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewDataSetter =>
+  async (args) => {
+    const auth = getCloudBackendAuth();
+    if (!auth) throw new Error("this computer isn't signed in to Stella Cloud");
+    if (!args.conversationId) throw new Error("this work has no chat");
+    const client = new BackendClient({
+      baseUrl: auth.baseUrl,
+      getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken,
+      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(INDEX_TIMEOUT_MS) }),
+    });
+    try {
+      return await client.call("viewIndex.setData", args);
+    } finally {
+      client.dispose();
+    }
+  };
+
 /** Views made on another computer or in the cloud, from the account's view index through the user's Stella Cloud session. */
 export const cloudSessionViewLookup =
   (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewLookup =>
@@ -216,6 +240,60 @@ async function findView(filePath: string, conversationId: string, slug: string, 
   return local ? { title: "", ...local } : null;
 }
 
+const MAX_DATA_BYTES = 1024 * 1024;
+
+/**
+ * `view({ slug, data })` with no source: new data for a view that exists, with its code and saved
+ * state as they are. This computer's `<slug>.data.json` takes it (an open view here swaps to it at
+ * once), and the account's view index takes it as the view's live data, which every other device
+ * showing it (the web, the phone, other computers, a shared link) watches.
+ */
+async function updateViewData(options: ViewToolOptions, slugArg: string, data: unknown, context: ToolContext) {
+  const task = context.agentType !== AGENT_IDS.ORCHESTRATOR;
+  const slug = htmlCanvasSlug(slugArg, slugArg);
+  const text = JSON.stringify(data, null, 2);
+  if (text === undefined) return { error: "data must be JSON." };
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > MAX_DATA_BYTES) return { error: `The data is ${bytes} bytes; keep it under ${MAX_DATA_BYTES}.` };
+  const { stellaDataDir } = options;
+  const at = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
+  const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
+  const exists = async (file: string) => fs.access(file).then(() => true, () => false);
+  const local = (await exists(at)) ? at : at !== flat && (await exists(flat)) ? flat : null;
+  const createdAt = Date.now();
+  // The account's copy first: it is what every other device shows, and it knows whether this chat has the view.
+  let cloud: ViewIndexSetDataResult | null = null;
+  let cloudError: string | null = null;
+  // (The cloud sandbox's setter knows its chat from the turn; a computer's names it.)
+  if (options.setData) {
+    try {
+      cloud = await options.setData({ conversationId: context.conversationId ?? "", slug, data, createdAt });
+    } catch (error) {
+      cloudError = error instanceof Error ? error.message : String(error);
+    }
+  } else {
+    cloudError = "this computer isn't signed in to Stella Cloud";
+  }
+  if (!local && !cloud) {
+    return {
+      error:
+        cloudError && !/no view with slug/u.test(cloudError)
+          ? `The data for "${slug}" couldn't be saved: ${cloudError}.`
+          : `This chat has no view with slug "${slug}". Write the view with title and source first; data alone updates a view that exists.`,
+    };
+  }
+  if (local && (cloud?.updated ?? true)) await writeWhole(viewDataPath(local), text);
+  const filePath = local ?? cloud!.filePath;
+  const title = cloud?.title || slug;
+  const everywhere = cloud
+    ? cloud.updated
+      ? " Every device showing it (phone, web chat, other computers, a shared link on reload) swaps to it now."
+      : " The account already had newer data for it, so other devices keep that."
+    : ` It couldn't reach the user's other devices (${cloudError}).`;
+  const result = `View "${title}" has the new data${local ? ` (${slug}.data.json beside it here)` : ""}, with its code and saved values unchanged.${everywhere}${task ? ` Name it in your report by its slug "${slug}" when it matters.` : ""}`;
+  return { result, details: { filePath, slug, title, createdAt: cloud?.dataAt ?? createdAt, dataOnly: true } };
+}
+
 export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
   const { stellaDataDir } = options;
   return {
@@ -235,6 +313,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       // Stella shows a view that already exists (a task's, or one of her own) by its slug alone.
       let shown: FoundView | null = null;
       let moved = "";
+      // New data alone for a view that exists: its code and saved state stay.
+      if (!source.trim() && slugArg && args.data !== undefined) return await updateViewData(options, slugArg, args.data, context);
       if (!source.trim()) {
         if (task || !slugArg) return { error: "source is required." };
         const slug = htmlCanvasSlug(slugArg, title || slugArg);

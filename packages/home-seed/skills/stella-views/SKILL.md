@@ -13,6 +13,8 @@ Views run on the user's phone, in the web chat and in Stella's native desktop ap
 
 With the `view` tool, call it with a `slug`, a `title` and the whole file as `source` (and `data` for `useData()`). It checks the file (common mistakes, icon names and the compile devices do), saves it, says whether it rendered where Stella draws views, and keeps it in the user's Apps or Views on every device, by its `kind`. Leave `kind` out on later edits and it keeps its list; the user can move a view between Apps and Views themselves. A view that doesn't compile, or fails when it runs, isn't saved: the call fails with each problem and its line (`await tools.view(...)` throws in `code`), so fix the source and call it again. To change it, call `view` again with the same slug and the whole new file: open copies swap to it and keep their state.
 
+To change only what a view shows (fresh numbers, a new list), call `view({ slug, data })` with no `source`: every open copy on every device swaps to the new `useData()` at once, with its code and `useStorage` values unchanged. It works from Stella, a task, a scheduled task or a watch in the chat that has the view, so a schedule can keep a dashboard current without rewriting it.
+
 Stella's own views show live in her reply. A task's view stays out of the user's chat: name it in your report by its slug, and Stella shows it in the chat (her `view` call with just that slug) when it helps. The view is the deliverable: don't also make an HTML page or Markdown copy of it.
 
 Without the tool (`STELLA_VIEWS=1` only), the view reaches only this computer:
@@ -57,10 +59,10 @@ export default function App() {
 - **Hooks:**
   - React's: useState, useReducer, useEffect, useMemo, useCallback, useRef, useContext.
   - `useStorage(key, initial)` keeps a value across restarts and, for a view the tool made, syncs it across the user's devices.
-  - `useData()` reads `<slug>.data.json` beside the view, live (`null` until there is one). Pass `data` to the `view` tool, or rewrite that file, to update the view's data without touching its code.
+  - `useData()` gives the view's data, live (`null` until it has some). Update it with `view({ slug, data })` and no `source`; it reaches every device. Without the tool, rewrite `<slug>.data.json` beside the view (this computer only).
   - Also useViewport, useTheme, `useFrame((dt) => …)`, `useInterval(fn, ms)` and `useKey("mod+k", fn)`.
 - **`stella`:**
-  - `fetch(url, init)` reaches public https APIs.
+  - `fetch(url, init)` (or the global `fetch`) reaches any public http(s) URL on every device, including sites that send no CORS headers (the web chat relays those through Stella). Not on a shared link: visitors fetch from their own browser, so only CORS-enabled sites work there.
   - `clipboard.writeText` / `readText`.
   - `openUrl(url)`.
   - `notify(title, { body })`.

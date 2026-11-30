@@ -4,7 +4,8 @@
 // so an agent's edit swaps the running view in place, and keeps the view's storage on disk. A view
 // whose file isn't on this computer (made in the cloud, by another computer, or by a task) runs from
 // the newest source the conversation carries, as on the web and the phone.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { ViewLiveDataSync, newestViewData, sameViewData, type TimedViewData, type ViewDataBackend } from "@stella/views/live-data";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { ViewSession, type ViewCanvasListener, type ViewCapabilities, type ViewRelease, type ViewRun, type ViewSnapshot, type ViewStorage, type ViewVm } from "@stella/views/session";
@@ -443,7 +444,18 @@ type Entry = {
   preview?: string;
   /** A restored source on its way in from the file: it swaps in like an edit, fresh if the carried state breaks it. */
   restoring?: string;
+  /** The account's live data for this view, while it is watched (`@stella/views/live-data`). */
+  live: TimedViewData | null;
+  liveOff: (() => void) | null;
+  /** The data file's time when live data last went into it, so an edit here since then isn't overwritten by older data. */
+  liveWrittenAt: number;
 };
+
+/** The data a view with no file here runs with: the newer of its version's and the account's live data. */
+const remoteViewData = (view: ConversationView | undefined, live: TimedViewData | null): TimedViewData | null =>
+  newestViewData(view && view.data !== undefined ? { data: view.data, at: view.dataAt ?? view.createdAt } : null, live);
+
+export type DesktopViewsBackend = ViewStorageBackend & ViewDataBackend & Partial<ViewPublishBackend>;
 
 /** Whether a view's file is on this computer (a cloud view's path is a Drive path, not a local one). */
 const isLocalViewFile = (filePath: string): boolean => isAbsolute(filePath) && existsSync(filePath);
@@ -522,7 +534,55 @@ export function createViewsHost(engine: Engine, on: On) {
   /** Every version of each view the conversations carry, the restores made here, and what's being previewed. */
   const history = new ViewHistory();
   /** The signed-in account's backend: views' storage syncs through it, and restores reach the other devices through it. */
-  let backend: (ViewStorageBackend & Partial<ViewPublishBackend>) | null = null;
+  let backend: DesktopViewsBackend | null = null;
+  const liveData = new ViewLiveDataSync((message, detail) => console.error(`[views] ${message}:`, detail instanceof Error ? detail.message : (detail ?? "")));
+
+  /**
+   * New live data for a view whose file is here goes into its `<slug>.data.json` (the file watch
+   * then swaps the running view's data, and an agent reading the file sees it), unless the file was
+   * edited here after it and since live data last went in.
+   */
+  const landLiveData = (entry: Entry, live: TimedViewData) => {
+    const path = dataPathFor(entry.filePath);
+    let mtime = 0;
+    let current: unknown;
+    let readable = false;
+    try {
+      mtime = statSync(path).mtimeMs;
+      current = JSON.parse(readFileSync(path, "utf8"));
+      readable = true;
+    } catch {
+      // No data file yet, or a half-written one: live data fills it.
+    }
+    if (readable && sameViewData(current, live.data)) return;
+    const editedSince = mtime > entry.liveWrittenAt + 1;
+    if (editedSince && mtime > live.at) return;
+    try {
+      const tmp = `${path}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify(live.data, null, 2));
+      // The file carries the data's own time, so the next comparison weighs like against like.
+      const at = live.at > 0 ? live.at / 1000 : Date.now() / 1000;
+      utimesSync(tmp, at, at);
+      renameSync(tmp, path);
+      entry.liveWrittenAt = statSync(path).mtimeMs;
+    } catch (error) {
+      console.error(`[views] couldn't write live data for ${basename(entry.filePath)}:`, error);
+    }
+  };
+
+  /** Follows the account's live data for an entry's view (named by its synced id). */
+  const watchLive = (entry: Entry) => {
+    entry.liveOff?.();
+    entry.liveOff = null;
+    entry.live = null;
+    if (!entry.viewId || entry.preview !== undefined) return;
+    entry.live = liveData.current(entry.viewId);
+    entry.liveOff = liveData.watch(entry.viewId, (live) => {
+      entry.live = live;
+      if (entry.remote) readRemote(entry);
+      else if (live) landLiveData(entry, live);
+    });
+  };
   /** Restores from elsewhere already put into their files here. */
   const landed = new Set<string>();
 
@@ -532,6 +592,7 @@ export function createViewsHost(engine: Engine, on: On) {
     entry.viewId = viewId;
     const filePath = entry.filePath;
     void entry.storage.move(sync.storage(viewId, async () => readLegacy(filePath)));
+    watchLive(entry);
   };
   const vm = engineVm(engine, on);
   const noticeListeners = new Set<(notice: ViewNotice) => void>();
@@ -552,10 +613,11 @@ export function createViewsHost(engine: Engine, on: On) {
     // Not offered yet: the chat hands each conversation's views over as it renders.
     const view = known.get(entry.filePath);
     if (!view) return;
-    const data = view.data === undefined ? null : JSON.stringify(view.data);
+    const next = remoteViewData(view, entry.live);
+    const data = next === null ? null : JSON.stringify(next.data);
     if (data !== entry.lastData) {
       entry.lastData = data;
-      entry.session.setData(view.data ?? null);
+      entry.session.setData(next?.data ?? null);
     }
     if (view.source === entry.lastSource) return;
     entry.lastSource = view.source;
@@ -619,7 +681,9 @@ export function createViewsHost(engine: Engine, on: On) {
       return existing;
     }
     const remote = !isLocalViewFile(filePath);
-    let data: unknown = remote ? (known.get(filePath)?.data ?? null) : null;
+    const named = viewIdentityFromPath(filePath);
+    const liveNow = named ? liveData.current(`${named.conversationId}/${named.slug}`) : null;
+    let data: unknown = remote ? (remoteViewData(known.get(filePath), liveNow)?.data ?? null) : null;
     try {
       const path = dataPathFor(filePath);
       if (!remote && existsSync(path)) data = JSON.parse(readFileSync(path, "utf8"));
@@ -651,7 +715,7 @@ export function createViewsHost(engine: Engine, on: On) {
         if (process.env.STELLA_VIEWS_LOG === "1" || log.level === "error") console.error(`[view ${basename(filePath)}] ${log.level}: ${log.text}`);
       },
     });
-    const entry: Entry = { session, filePath, storage, viewId, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: data === null ? null : JSON.stringify(data), sourceHash: "", remote };
+    const entry: Entry = { session, filePath, storage, viewId, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: data === null ? null : JSON.stringify(data), sourceHash: "", remote, live: null, liveOff: null, liveWrittenAt: 0 };
     session.setVisible(false);
     session.subscribe(statusWriter(entry), { passive: true });
     if (process.env.STELLA_VIEWS_LOG === "1") {
@@ -665,6 +729,7 @@ export function createViewsHost(engine: Engine, on: On) {
     }
     entries.set(filePath, entry);
     if (!remote) watchFile(entry);
+    watchLive(entry);
     readSource(entry);
     return entry;
   };
@@ -696,6 +761,7 @@ export function createViewsHost(engine: Engine, on: On) {
     const entry = entries.get(filePath);
     if (!entry) return;
     for (const watcher of entry.watchers) watcher.close();
+    entry.liveOff?.();
     entry.session.dispose();
     entries.delete(filePath);
     if (entry.preview === undefined) rmSync(viewStatusPath(filePath), { force: true });
@@ -722,7 +788,7 @@ export function createViewsHost(engine: Engine, on: On) {
     }
     const storage = new MovableViewStorage(previewStorage(live?.storage ?? null));
     const session = new ViewSession({ id: hash(key), title: version.title, vm, features: FEATURES, storage, capabilities: caps, theme, data, requestFrame, now });
-    const entry: Entry = { session, filePath: key, storage, viewId: null, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: null, sourceHash: "", remote: true, preview: version.source };
+    const entry: Entry = { session, filePath: key, storage, viewId: null, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: null, sourceHash: "", remote: true, preview: version.source, live: null, liveOff: null, liveWrittenAt: 0 };
     session.setVisible(false);
     entries.set(key, entry);
     readSource(entry);
@@ -831,7 +897,7 @@ export function createViewsHost(engine: Engine, on: On) {
       await landRestore(version);
     } else {
       const prior = known.get(filePath);
-      known.set(filePath, { filePath, slug: args.slug, title: args.title, source: args.source, createdAt: args.createdAt, by: version.by, ...(prior?.data !== undefined ? { data: prior.data } : {}) });
+      known.set(filePath, { filePath, slug: args.slug, title: args.title, source: args.source, createdAt: args.createdAt, by: version.by, ...(prior?.data !== undefined ? { data: prior.data, ...(prior.dataAt !== undefined ? { dataAt: prior.dataAt } : {}) } : {}) });
       const entry = entries.get(filePath);
       if (entry) readSource(entry);
     }
@@ -929,8 +995,9 @@ export function createViewsHost(engine: Engine, on: On) {
      * storage syncs and restores publish through; a null client while signed out. Each account
      * keeps its own copy of every view's storage: after a switch, open views move onto the new account's.
      */
-    connectBackend(client: (ViewStorageBackend & Partial<ViewPublishBackend>) | null, account?: string | null) {
+    connectBackend(client: DesktopViewsBackend | null, account?: string | null) {
       backend = client;
+      liveData.connect(client && account !== null ? client : null);
       const remote = client ? remoteFor(client) : null;
       if (account === undefined) return sync.setRemote(remote);
       if (!sync.connect(client ? account : null, remote)) return;

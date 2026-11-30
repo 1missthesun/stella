@@ -1,11 +1,20 @@
 // What a view can ask the browser for (`stella.*` in a view), as the desktop's capabilities
 // (host/views/views-host.ts) do with the engine: the browser's fetch, clipboard, new tabs,
 // notifications, downloads and file picker, the Web Share sheet and geolocation, and the chat.
+// `fetch` reads a site directly when it allows web pages to (CORS); one that doesn't is fetched
+// through Stella's backend instead (`relayFetch`, owner-store `views.fetch`), so a view reaches the
+// same public sites here as on the desktop and phone.
 import type { ViewCapabilities } from "@stella/views/session";
 import { requireViewOpenableUrl } from "@stella/views/links";
 import { mayBePublicHost } from "@stella/views/network";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/shared/lib/stella-send-message";
-import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER } from "@stella/contracts/backend/views";
+import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER, type ViewFetchArgs, type ViewFetchResult } from "@stella/contracts/backend/views";
+
+/** Fetches through Stella's backend, for a site the browser can't read itself. */
+export type RelayFetch = (request: ViewFetchArgs) => Promise<ViewFetchResult>;
+
+/** Methods a browser may send before it learns the site won't let the page read the answer: never sent twice. */
+const SAFE_METHODS = new Set(["GET", "HEAD"]);
 
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_PICKED = 4 * 1024 * 1024;
@@ -35,8 +44,11 @@ function pick(accept: string[]): Promise<File | null> {
 /** How often one view may ask, on top of the backend's hourly limit per account. */
 const ASK_PER_VIEW_PER_MINUTE = 10;
 
-export function browserCapabilities(notice: (viewId: string, kind: "copied") => void): ViewCapabilities {
+export function browserCapabilities(notice: (viewId: string, kind: "copied") => void, options: { relayFetch?: RelayFetch } = {}): ViewCapabilities {
   const asked = new Map<string, number[]>();
+  /** Sites this page has seen refuse a direct read: their next fetches go straight through the relay. */
+  const relayed = new Set<string>();
+  const { relayFetch } = options;
   return {
     ask: async ([prompt, options], context) => {
       const text = string(prompt).trim();
@@ -53,18 +65,28 @@ export function browserCapabilities(notice: (viewId: string, kind: "copied") => 
       const reply = await backendClient.call("views.ask", { prompt: text, ...(system ? { system } : {}) }, { timeoutMs: VIEW_ASK_LIMITS.timeoutMs + 10_000 });
       return reply.text.trim();
     },
-    fetch: async ([url, init]) => {
+    fetch: async ([url, init], context) => {
       const target = new URL(string(url));
       if (target.protocol !== "https:" && target.protocol !== "http:") throw new Error(`fetch can reach only http(s) URLs, not ${target.protocol}`);
-      // A page can't see where a name resolves: the browser's own private-network rules and CORS cover the rest.
+      // A page can't see where a name resolves: the browser's own private-network rules cover the
+      // direct read, and the relay checks every address it connects to.
       if (!mayBePublicHost(target.hostname)) throw new Error(`fetch can't reach ${target.hostname}: views reach only the public internet`);
       const options = (init ?? {}) as { method?: string; headers?: Record<string, string>; body?: string };
+      const method = string(options.method ?? "GET").toUpperCase();
+      const headers: Record<string, string> = {};
+      for (const [key, value] of Object.entries(options.headers ?? {})) headers[key] = string(value);
+      const body = typeof options.body === "string" ? options.body : undefined;
+      const relay = () =>
+        relayFetch!({ url: target.toString(), method, ...(Object.keys(headers).length ? { headers } : {}), ...(body !== undefined ? { body } : {}), viewId: context.viewId });
+      // A site that refused this page before, or a request that changes something (a browser may send
+      // it before it learns the page can't read the answer, so it must not go twice): the relay.
+      if (relayFetch && (relayed.has(target.origin) || !SAFE_METHODS.has(method))) return await relay();
       let response: Response;
       try {
         response = await fetch(target, {
-          method: options.method ?? "GET",
-          ...(options.headers ? { headers: options.headers } : {}),
-          ...(typeof options.body === "string" ? { body: options.body } : {}),
+          method,
+          ...(Object.keys(headers).length ? { headers } : {}),
+          ...(body !== undefined ? { body } : {}),
           redirect: "follow",
           credentials: "omit",
           signal: AbortSignal.timeout(30_000),
@@ -72,15 +94,19 @@ export function browserCapabilities(notice: (viewId: string, kind: "copied") => 
       } catch (caught) {
         if (caught instanceof DOMException && caught.name === "TimeoutError") throw new Error(`${target.host} didn't answer within 30 s`);
         // The browser hides why; almost always the site doesn't allow other sites' pages to read it (CORS).
+        if (relayFetch) {
+          relayed.add(target.origin);
+          return await relay();
+        }
         throw new Error(`The browser couldn't reach ${target.host}, or ${target.host} doesn't let web pages read it (CORS)`);
       }
-      const body = await response.text();
-      if (body.length > MAX_BODY) throw new Error("The response is bigger than 8 MB");
-      const headers: Record<string, string> = {};
+      const text = await response.text();
+      if (text.length > MAX_BODY) throw new Error("The response is bigger than 8 MB");
+      const responseHeaders: Record<string, string> = {};
       response.headers.forEach((value, key) => {
-        headers[key] = value;
+        responseHeaders[key] = value;
       });
-      return { status: response.status, statusText: response.statusText, headers, url: response.url, body };
+      return { status: response.status, statusText: response.statusText, headers: responseHeaders, url: response.url, body: text };
     },
     "clipboard.writeText": async ([text]) => {
       await navigator.clipboard.writeText(string(text));

@@ -5,6 +5,11 @@
 // older than the row's newest is ignored, so versions arriving out of order settle on the newest.
 // A shared view's link follows each new version (`refreshViewShare`).
 //
+// Live data: `data_json` is the view's newest data and `data_at` when it was written. A version's own
+// data lands there at the version's time, and `viewIndex.setData` replaces it alone (no new version),
+// so Stella, a task, a scheduled task or a watch updates what `useData()` shows on every device
+// (devices watch `viewIndex.data`). Older data than the newest is ignored, as older versions are.
+//
 // Kind: `kind` is the list the view is in (null = a view, as every row from before kinds is), and
 // `agent_kind` what Stella last made it as. The user moves a view with `viewIndex.setKind`, which
 // writes `kind` alone; a version changes `kind` only when Stella gives a different kind than her
@@ -18,7 +23,10 @@ import {
   type IndexedView,
   type IndexedViewSource,
   type ViewIndexRecordArgs,
+  type ViewIndexSetDataArgs,
+  type ViewIndexSetDataResult,
   type ViewKind,
+  type ViewLiveData,
 } from "@stella/contracts/backend/view-index";
 import { VIEW_CLOCK_SKEW_MS } from "@stella/views/conversation";
 import { viewIdentityFromPath } from "@stella/views/paths";
@@ -58,6 +66,11 @@ export const VIEW_INDEX_KIND_MIGRATION = {
   ],
 };
 
+export const VIEW_INDEX_DATA_AT_MIGRATION = {
+  id: "viewIndex.3-data-at",
+  statements: ["ALTER TABLE view_index ADD COLUMN data_at INTEGER"],
+};
+
 /** Versions a burst of edits can produce, with room. */
 const RECORD_RATE = { count: 240, windowMs: 60_000 };
 const SLUG_PATTERN = /^[\w.-]{1,128}$/u;
@@ -78,6 +91,7 @@ type Row = {
   removed_at: number | null;
   kind: string | null;
   agent_kind: string | null;
+  data_at: number | null;
   conversation_title: string | null;
 };
 
@@ -163,15 +177,11 @@ export const recordViewVersion = async (ctx: OwnerContext, args: ViewIndexRecord
   }
   const title = args.title.trim().slice(0, VIEW_INDEX_LIMITS.maxTitleChars) || args.slug;
   // Data that doesn't fit stays with the version in the chat; opened from Apps, the view runs without it.
-  let dataJson: string | null = null;
-  if (args.data !== undefined) {
-    const text = JSON.stringify(args.data);
-    if (text !== undefined && encoder.encode(text).byteLength <= VIEW_INDEX_LIMITS.maxDataBytes) dataJson = text;
-  }
+  const dataJson = args.data !== undefined ? indexableData(args.data) : null;
   assertOwnViewPath(ctx.db, args.conversationId, args.slug, args.filePath);
   const createdAt = boundedViewTime(args.createdAt, ctx.now);
-  const existing = ctx.db.one<{ version: number; updated_at: number; source: string; data_json: string | null; title: string; removed_at: number | null; agent_kind: string | null }>(
-    "SELECT version, updated_at, source, data_json, title, removed_at, agent_kind FROM view_index WHERE id = ?",
+  const existing = ctx.db.one<{ version: number; updated_at: number; source: string; data_json: string | null; data_at: number | null; title: string; removed_at: number | null; agent_kind: string | null }>(
+    "SELECT version, updated_at, source, data_json, data_at, title, removed_at, agent_kind FROM view_index WHERE id = ?",
     id,
   );
   // Stella's kind counts only when it differs from the one she gave last (none given counts as a view).
@@ -190,25 +200,30 @@ export const recordViewVersion = async (ctx: OwnerContext, args: ViewIndexRecord
   }
   const icon = viewSourceIcon(args.source);
   if (existing) {
+    // A version's data replaces the live data unless newer data landed after it (`setData`).
+    const takesData = args.data !== undefined && createdAt >= (existing.data_at ?? 0) ? 1 : 0;
     ctx.db.run(
       `UPDATE view_index SET file_path = ?, title = ?, icon = ?, source = ?,
          data_json = CASE WHEN ? THEN ? ELSE data_json END,
+         data_at = CASE WHEN ? THEN ? ELSE data_at END,
          version = version + 1, updated_at = ?, removed_at = NULL
        WHERE id = ?`,
       args.filePath,
       title,
       icon,
       args.source,
-      args.data !== undefined ? 1 : 0,
+      takesData,
       dataJson,
+      takesData,
+      createdAt,
       createdAt,
       id,
     );
   } else {
     ctx.db.run(
       `INSERT INTO view_index
-         (id, conversation_id, slug, file_path, title, icon, source, data_json, version, created_at, updated_at, kind, agent_kind)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+         (id, conversation_id, slug, file_path, title, icon, source, data_json, data_at, version, created_at, updated_at, kind, agent_kind)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
       id,
       args.conversationId,
       args.slug,
@@ -217,6 +232,7 @@ export const recordViewVersion = async (ctx: OwnerContext, args: ViewIndexRecord
       icon,
       args.source,
       dataJson,
+      args.data !== undefined ? createdAt : null,
       createdAt,
       createdAt,
       args.kind ?? null,
@@ -251,6 +267,74 @@ const recordArgs = object({
   kind: optional(literal("view", "app")),
 });
 
+/** Data a version, or `setData`, may keep in the index; null when it doesn't fit. */
+const indexableData = (data: unknown): string | null => {
+  const text = JSON.stringify(data);
+  return text !== undefined && encoder.encode(text).byteLength <= VIEW_INDEX_LIMITS.maxDataBytes ? text : null;
+};
+
+/**
+ * Replaces a view's live data (no new version of its code): every device showing it swaps to it, and
+ * a shared link carries it from then on. The view must already be the account's; data older than
+ * what the view has is ignored.
+ */
+export const setViewData = async (ctx: OwnerContext, args: ViewIndexSetDataArgs): Promise<ViewIndexSetDataResult> => {
+  const id = viewIndexId(args.conversationId, args.slug);
+  if (!VIEW_INDEX_ID_PATTERN.test(id)) throw new RpcError("BAD_REQUEST", "That isn't a view's name.");
+  if (args.data === undefined) throw new RpcError("BAD_REQUEST", "data is required.");
+  const dataJson = indexableData(args.data);
+  if (dataJson === null) throw new RpcError("BAD_REQUEST", `A view's data is limited to ${VIEW_INDEX_LIMITS.maxDataBytes / 1024} KB of JSON.`);
+  const row = ctx.db.one<{ file_path: string; title: string; data_json: string | null; data_at: number | null }>(
+    `SELECT v.file_path, v.title, v.data_json, v.data_at FROM view_index v LEFT JOIN conversations c ON c.conversation_id = v.conversation_id
+     WHERE v.id = ? AND (c.conversation_id IS NULL OR c.deleted_at IS NULL)`,
+    id,
+  );
+  if (!row) throw new RpcError("NOT_FOUND", `This chat has no view with slug "${args.slug}".`);
+  const at = boundedViewTime(args.createdAt, ctx.now);
+  const result = { id, filePath: row.file_path, title: row.title };
+  if ((row.data_at ?? 0) > at) return { updated: false, ...result, dataAt: row.data_at ?? 0 };
+  if (row.data_json === dataJson && row.data_at !== null) return { updated: false, ...result, dataAt: row.data_at };
+  ctx.db.run("UPDATE view_index SET data_json = ?, data_at = ? WHERE id = ?", dataJson, at, id);
+  const view = readIndexedView(ctx.db, id);
+  if (view) {
+    try {
+      await refreshViewShare(ctx, view);
+    } catch (error) {
+      console.error(JSON.stringify({ event: "view_share_refresh_failed", message: error instanceof Error ? error.message : String(error) }));
+    }
+  }
+  return { updated: true, ...result, dataAt: at };
+};
+
+/** A view's live data, or null when it has none. Data from before `data_at` existed counts as older than anything. */
+const readViewData = (db: OwnerDbReader, id: string): ViewLiveData | null => {
+  const row = db.one<{ data_json: string | null; data_at: number | null }>(
+    `SELECT v.data_json, v.data_at FROM view_index v LEFT JOIN conversations c ON c.conversation_id = v.conversation_id
+     WHERE v.id = ? AND (c.conversation_id IS NULL OR c.deleted_at IS NULL)`,
+    id,
+  );
+  if (!row || row.data_json === null) return null;
+  try {
+    return { data: JSON.parse(row.data_json) as unknown, dataAt: row.data_at ?? 0 };
+  } catch {
+    return null;
+  }
+};
+
+const setDataArgs = object({
+  conversationId: string({ min: 1, max: 160, pattern: CONVERSATION_PATTERN }),
+  slug: string({ min: 1, max: 128, pattern: SLUG_PATTERN }),
+  // Sized loosely here; setViewData refuses what the index can't keep, with the limit in the message.
+  data: json({ maxBytes: 4 * 1024 * 1024 }),
+  createdAt: number({ min: 0 }),
+});
+
+const SET_DATA_RATE = { count: VIEW_INDEX_LIMITS.setDataPerMinute, windowMs: 60_000 };
+const setDataLimited = async (ctx: OwnerContext, args: ViewIndexSetDataArgs): Promise<ViewIndexSetDataResult> => {
+  enforceOwnerRateLimit(ctx.db, ctx.now, "viewIndex.setData", SET_DATA_RATE, "Views' data was updated too often. Please wait a moment.");
+  return await setViewData(ctx, args);
+};
+
 const record = async (ctx: OwnerContext, args: ViewIndexRecordArgs): Promise<RecordedVersion> => {
   enforceOwnerRateLimit(ctx.db, ctx.now, "viewIndex.record", RECORD_RATE, "Too many view versions. Please wait a moment.");
   return await recordViewVersion(ctx, args);
@@ -279,7 +363,7 @@ const setKindArgs = object({ id: idArg, kind: literal("view", "app") });
 
 export const viewIndexDomain = {
   name: "viewIndex",
-  migrations: [VIEW_INDEX_MIGRATION, VIEW_INDEX_KIND_MIGRATION],
+  migrations: [VIEW_INDEX_MIGRATION, VIEW_INDEX_KIND_MIGRATION, VIEW_INDEX_DATA_AT_MIGRATION],
   calls: {
     "viewIndex.record": {
       scope: "owner",
@@ -297,6 +381,12 @@ export const viewIndexDomain = {
       parse: setKindArgs,
       handler: (ctx: OwnerContext, args: { id: string; kind: ViewKind }) => setViewKind(ctx.db, args.id, args.kind),
     },
+    "viewIndex.setData": {
+      scope: "owner",
+      maxBodyBytes: 4 * 1024 * 1024 + 16 * 1024,
+      parse: setDataArgs as (value: unknown) => ViewIndexSetDataArgs,
+      handler: setDataLimited,
+    },
   },
   views: {
     "viewIndex.list": {
@@ -307,12 +397,18 @@ export const viewIndexDomain = {
       parse: object({ id: idArg }),
       read: (ctx, args) => readIndexedView(ctx.db, args.id),
     },
+    "viewIndex.data": {
+      parse: object({ id: idArg }),
+      read: (ctx, args) => readViewData(ctx.db, args.id),
+    },
   },
   internal: {
     // The cloud orchestrator's `view` tool (cloud-view-tool.ts).
     "viewIndex.record": (ctx: OwnerContext, args: unknown) => recordViewVersion(ctx, recordArgs(args) as ViewIndexRecordArgs),
     // The cloud orchestrator's `view` tool showing a view by its slug (a task's, or one of its own).
     "viewIndex.get": (ctx: OwnerContext, args: unknown) => readIndexedView(ctx.db, object({ id: idArg })(args).id),
+    // The cloud orchestrator's `view` tool, and a cloud task's (turn broker), updating a view's data alone.
+    "viewIndex.setData": (ctx: OwnerContext, args: unknown) => setDataLimited(ctx, setDataArgs(args) as ViewIndexSetDataArgs),
     // The cloud orchestrator's `view` tool moving a view by its slug, at the user's request.
     "viewIndex.setKind": (ctx: OwnerContext, args: unknown) => {
       const parsed = setKindArgs(args);

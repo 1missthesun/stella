@@ -4,7 +4,7 @@
 // (@stella/views/conversation). So the tool checks the source with the same compiler and lint the
 // devices use, keeps a copy in the user's Drive, and says honestly where it shows.
 import type { TSchema } from "@sinclair/typebox";
-import { isViewKind, viewIndexId, type IndexedViewSource } from "@stella/contracts/backend/view-index";
+import { isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataResult } from "@stella/contracts/backend/view-index";
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import { compileView, lintView } from "@stella/views/compile";
 import { iconProblems } from "@stella/views/icons";
@@ -68,6 +68,47 @@ export const viewSourceProblems = (source: string, fileName: string): string[] =
   return problems;
 };
 
+/**
+ * `view({ slug, data })`: replaces a view's live data in the account's view index, which every device
+ * showing it watches, so it swaps to the new data at once with its code and saved state as they were.
+ */
+async function updateCloudViewData(context: CloudViewToolContext, toolCallId: string, slugArg: string, data: unknown, signal: AbortSignal | undefined) {
+  const slug = htmlCanvasSlug(slugArg, slugArg);
+  const dataBytes = new TextEncoder().encode(JSON.stringify(data, null, 2));
+  if (dataBytes.byteLength > MAX_DATA_BYTES) return failure(`The data is ${dataBytes.byteLength} bytes; keep it under ${MAX_DATA_BYTES}.`);
+  const createdAt = Date.now();
+  let updated: ViewIndexSetDataResult;
+  try {
+    updated = (await context.ownerInternal("viewIndex.setData", { conversationId: context.conversationId, slug, data, createdAt })) as ViewIndexSetDataResult;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return failure(/no view with slug/u.test(message) ? `This chat has no view with slug "${slug}". Write the view with title and source first; data alone updates a view that exists.` : `The view's data couldn't be updated: ${message}`);
+  }
+  signal?.throwIfAborted();
+  // The Drive copy's data file follows, so a download has what the view shows.
+  const filePath = cloudViewDrivePath(context.conversationId, slug);
+  const dataPath = viewDataPath(filePath);
+  try {
+    await context.ownerInternal("drive.turnFiles", {
+      turnId: context.turnId,
+      hydratesDrive: false,
+      source: "view",
+      batchKey: `${toolCallId}:data`,
+      files: [{ path: dataPath, name: viewFileName(dataPath), sizeBytes: dataBytes.byteLength, contentType: DATA_CONTENT_TYPE, contentBase64: encodeBase64(dataBytes) }],
+    });
+  } catch {
+    // The live data is what the devices show; only the Drive copy lags.
+  }
+  const title = updated.title || slug;
+  const text = updated.updated
+    ? `View "${title}" has the new data: every open copy (phone, web chat, desktop, a shared link on reload) shows it now, with its code and saved values unchanged.`
+    : `View "${title}" already had newer data, so this older data changed nothing.`;
+  return {
+    content: [{ type: "text" as const, text }],
+    details: { filePath: updated.filePath || filePath, slug, title, createdAt: updated.dataAt, dataOnly: true },
+  };
+}
+
 export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSourceAgentTool => ({
   name: VIEW_TOOL_NAME,
   replay: "keyed",
@@ -83,6 +124,8 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     if (args.kind !== undefined && !isViewKind(args.kind)) return failure('kind is "app" or "view".');
     const kind = isViewKind(args.kind) ? args.kind : undefined;
     let moved = "";
+    // New data for a view that already exists, with no source: its code and saved state stay.
+    if (!source.trim() && slugArg && args.data !== undefined) return await updateCloudViewData(context, toolCallId, slugArg, args.data, signal);
     // A view that already exists (a task's, or an earlier one of Stella's) is shown by its slug alone.
     let shown: IndexedViewSource | null = null;
     if (!source.trim() && slugArg) {

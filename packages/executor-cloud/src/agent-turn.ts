@@ -48,7 +48,7 @@ import {
   type GeneralAgentPromptSkills,
 } from "./general-agent-prompt.js";
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
-import { CLOUD_VIEW_PATH, type CloudViewRequest, type CloudViewResponse } from "./cloud-view-protocol.js";
+import { CLOUD_VIEW_PATH, type CloudViewDataRequest, type CloudViewDataResponse, type CloudViewRequest, type CloudViewResponse } from "./cloud-view-protocol.js";
 import { createBrokerConnectClient } from "./cloud-code-services.js";
 import { createBrokerCloudBrowser } from "./cloud-browser-client.js";
 import { CODE_TOOL_CLOUD_AGENT_DESCRIPTION } from "@stella/runtime/kernel/tools/defs/code-def.js";
@@ -569,6 +569,15 @@ export const runAgentTurn = (
               const body = (await response.json().catch(() => null)) as CloudViewResponse | null;
               if (!body) return { error: `the chat didn't answer (${response.status})` };
               return body.ok ? { posted: body.posted } : { error: body.error };
+            },
+            // New data alone for a view: the turn broker puts it into the account's view index.
+            setViewData: async ({ slug, data, createdAt }) => {
+              const request: CloudViewDataRequest = { turnId: input.turnId, dataOnly: true, slug, data, createdAt };
+              const response = await postJson(CLOUD_VIEW_PATH, request);
+              const body = (await response.json().catch(() => null)) as CloudViewDataResponse | null;
+              if (!body) throw new Error(`the chat didn't answer (${response.status})`);
+              if (!body.ok) throw new Error(body.error);
+              return { updated: body.updated, id: "", filePath: body.filePath, title: body.title, dataAt: body.dataAt };
             },
             agentHistoryQuery: async (args) => {
               const response = await postJson("/api/cloud/history", { turnId: input.turnId, args });

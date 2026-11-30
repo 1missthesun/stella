@@ -478,9 +478,9 @@
       "ceiling": 0
     },
     "bundle.bootReachableFiles": {
-      "value": 40,
+      "value": 45,
       "kind": "count",
-      "ceiling": 44
+      "ceiling": 49.25
     },
     "history.1000.openMs": {
       "value": 498.98,

@@ -30,6 +30,7 @@ const prompts = [
   "Reply with just the word: done",
 ];
 const out = flag("--out");
+const via = flag("--via", "turns");
 const label = flag("--label", "");
 const email = flag("--email", `agent-latency-${randomUUID().slice(0, 8)}@test.stella.local`);
 
@@ -113,15 +114,44 @@ const sendTurn = async (socket, conversationId, prompt) => {
   };
   socket.listeners.add(listener);
   t0 = performance.now();
-  const response = await fetch(`${builderUrl}/conversations/${conversationId}/turns`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
-    body: JSON.stringify({ protocol: 1, clientMsgId, prompt, lane: "chat", ...(execution ? { execution } : {}) }),
-  });
-  mark("accepted", performance.now());
-  const body = await response.json().catch(() => null);
-  turnId = body?.turnId;
-  if (!response.ok) throw new Error(`turn refused ${response.status} ${JSON.stringify(body)}`);
+  let body;
+  if (via === "dispatch") {
+    // The web chat's path: placement dispatch, then the cloud turn it starts.
+    const response = await fetch(`${builderUrl}/owners/me/dispatches`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        protocol: 1, idempotencyKey: clientMsgId, kind: "chat", ingress: "browser", subject: "cloud",
+        conversationId, requiredCapabilities: ["chat"], targetMode: "automatic",
+        payload: { schemaVersion: 1, prompt, conversationId, clientMsgId, ...(execution ? { execution } : {}) },
+      }),
+    });
+    mark("accepted", performance.now());
+    const submitted = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(`dispatch refused ${response.status} ${JSON.stringify(submitted)}`);
+    const dispatchId = submitted.dispatch.dispatchId;
+    if (submitted.dispatch.cloudTurnId) {
+      turnId = submitted.dispatch.cloudTurnId;
+      mark("dispatchStarted", performance.now());
+    }
+    for (let poll = 0; poll < 240 && !turnId; poll += 1) {
+      const status = (await (await fetch(`${builderUrl}/owners/me/dispatches/${encodeURIComponent(dispatchId)}`, { headers: { authorization: `Bearer ${jwt}` } })).json().catch(() => null))?.dispatch;
+      if (status?.cloudTurnId) { turnId = status.cloudTurnId; mark("dispatchStarted", performance.now()); break; }
+      if (["completed", "failed", "canceled", "blocked"].includes(status?.state)) throw new Error(`dispatch ended ${status.state}`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    body = { turnId };
+  } else {
+    const response = await fetch(`${builderUrl}/conversations/${conversationId}/turns`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
+      body: JSON.stringify({ protocol: 1, clientMsgId, prompt, lane: "chat", ...(execution ? { execution } : {}) }),
+    });
+    mark("accepted", performance.now());
+    body = await response.json().catch(() => null);
+    turnId = body?.turnId;
+    if (!response.ok) throw new Error(`turn refused ${response.status} ${JSON.stringify(body)}`);
+  }
   await Promise.race([finished, new Promise((r) => setTimeout(r, 240_000))]);
   socket.listeners.delete(listener);
   return { turnId: body.turnId, marks };

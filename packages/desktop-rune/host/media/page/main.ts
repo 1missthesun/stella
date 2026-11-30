@@ -1,8 +1,8 @@
 // The media page: desktop-ui's browser-only audio modules, unchanged, driven by the host over the
 // WebView's message channel (host/media/protocol.ts).
 
-import { WebRTCMediaSession } from "@/features/voice/services/realtime/transports/webrtc-media-session";
-import { playVoiceCue, type VoiceCue } from "@/features/voice/services/voice-cues";
+import { WebRTCMediaSession } from "./dom/features/voice/services/realtime/transports/webrtc-media-session";
+import { playVoiceCue, type VoiceCue } from "./dom/features/voice/services/voice-cues";
 import {
   playReadAloud,
   playReadAloudStream,
@@ -10,14 +10,14 @@ import {
   subscribeReadAloudPlaying,
   isReadAloudPlaying,
   canStreamReadAloud,
-} from "@/features/voice/services/read-aloud/read-aloud-player";
-import { MicCapture } from "@/features/voice/services/realtime/audio-pipeline/mic-capture";
-import { PcmPlayer } from "@/features/voice/services/realtime/audio-pipeline/pcm-player";
+} from "./dom/features/voice/services/read-aloud/read-aloud-player";
+import { MicCapture } from "./dom/features/voice/services/realtime/audio-pipeline/mic-capture";
+import { PcmPlayer } from "./dom/features/voice/services/realtime/audio-pipeline/pcm-player";
 import {
   acquireSharedMicrophone,
   setSharedMicrophoneKeepWarm,
   type SharedMicrophoneLease,
-} from "@/features/voice/services/shared-microphone";
+} from "./dom/features/voice/services/shared-microphone";
 import type { AnalyserFrame, FromPage, HandleRef, MediaPageCaps, ToPage } from "../protocol";
 import { applyUiState } from "./ui-state";
 

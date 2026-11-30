@@ -109,11 +109,9 @@ export function SettingsCard({ children, ...style }: Style & { children?: ReactN
   let lastIndex = kinds.length - 1;
   while (lastIndex > 0 && kinds[lastIndex] === "absent") lastIndex--;
   let seenDiv = false;
-  let prevRow = false;
   const nextRowSlot = (last: boolean): RowSlot => {
     const slot = { first: !seenDiv, divided: false, last };
     seenDiv = true;
-    prevRow = true;
     return slot;
   };
   const laid = kids.map((child, i) => {
@@ -125,7 +123,6 @@ export function SettingsCard({ children, ...style }: Style & { children?: ReactN
     }
     if (kind === "row") return cloneElement(child as ReactElement<RowSlot>, nextRowSlot(i === lastIndex));
     if (kind === "div") seenDiv = true;
-    prevRow = false;
     if (!isValidElement(child) || child.type !== SettingsCardDesc) return child;
     const prev = kids[i - 1];
     const collapsed = isValidElement(prev) && (prev.type === SettingsCardHeader || prev.type === SettingsCardTitle) ? { mt: 0 } : null;

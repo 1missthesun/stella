@@ -7,9 +7,9 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { audioDevices, playAudioFile, type AudioPlayback } from "../electron/audio-player";
+import { audioDevices, playAudioFile, type AudioPlayback } from "../platform/audio-player";
 
-const PUBLIC_DIR = path.resolve(import.meta.dir, "../../../desktop-ui/public");
+const PUBLIC_DIR = path.resolve(import.meta.dir, "../../public");
 const FETCHED_DIR = path.join(os.tmpdir(), "stella-rune-audio");
 const EVENT_HANDLERS = ["play", "playing", "pause", "ended", "error", "loadstart", "loadeddata", "canplay", "canplaythrough", "volumechange", "timeupdate", "emptied"];
 

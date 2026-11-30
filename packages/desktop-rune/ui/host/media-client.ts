@@ -1,4 +1,4 @@
-// What the UI's audio modules (ui/replace/features/voice/**) use to reach the media page: the
+// What the UI's audio modules (ui/features/voice/**) use to reach the media page: the
 // page itself, the ui-state values its modules read, and stand-ins for the page's AnalyserNodes
 // and MediaStreams.
 
@@ -97,6 +97,7 @@ export class PageMediaStream {
   private readonly track: TrackStandIn;
 
   constructor(readonly ref: HandleRef, private readonly media: MediaPage) {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the track's getters read the stream
     const stream = this;
     this.track = {
       kind: "audio",

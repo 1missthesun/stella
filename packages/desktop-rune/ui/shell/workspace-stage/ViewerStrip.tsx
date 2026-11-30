@@ -8,7 +8,7 @@ import { showSibling, useViewerSiblings, type StripEntry, type StripSet } from "
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Icon, Icons } from "../../kit";
 import { mixOklch, derive, useTokens, type Tokens } from "../../theme";
-import { addContextMenu } from "../../replace/platform/context-menu/context-menu";
+import { addContextMenu } from "../../platform/context-menu/context-menu";
 import { registerSiblingNav } from "./sibling-nav";
 import { FLUSH_SET_GAP, FlushSheetEdge, FlushTileMarks, flushCorners, flushRadius, shortWhen, type Corners } from "./flush-cuts";
 import { deferStripThumbnails, pngAspect, useDriveStripThumbnail, useStripThumbnail } from "./strip-thumbnails";

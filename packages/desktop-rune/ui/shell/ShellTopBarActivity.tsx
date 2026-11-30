@@ -9,14 +9,13 @@ import { StellaCharacter } from "../kit/StellaCharacter";
 import { fontSize, look, useTokens } from "../theme";
 import { BODY_TEXT, TextScope } from "../kit/compat";
 import { useViewport } from "../kit/viewport";
-import { mounted, Nothing } from "../app/mount";
 import { Panel } from "./topbar/chrome";
 import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../chat/TextShimmer";
 import { useUiState } from "@/context/ui-state";
 import { useActivityBoard } from "./workspace/ActivityBoard";
 import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "./workspace/activity-rows";
+import { ActivityOverview } from "./sidebar-sections/HomeSection";
 
-const ActivityOverview = mounted<{ onNavigate: () => void }>(import.meta.glob("./sidebar-sections/HomeSection.tsx", { eager: true }), "ActivityOverview", Nothing);
 
 const MARK_SIZE_PX = 22;
 const LABEL = look(fontSize.sm, 500, { lh: 1.3 });

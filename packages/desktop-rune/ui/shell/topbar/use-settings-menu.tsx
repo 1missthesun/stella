@@ -8,7 +8,7 @@ import { lazyScreen, useLazyReady } from "../../kit/lazy";
 import { router } from "../../app/route-store";
 
 const ConnectorsPopover = lazyScreen(() => import("../sidebar-sections/ConnectorsPopover"), (module) => module.ConnectorsPopover);
-const ThemePicker = lazyScreen(() => import("../../replace/global/settings/ThemePicker"), (module) => module.ThemePicker);
+const ThemePicker = lazyScreen(() => import("../../global/settings/ThemePicker"), (module) => module.ThemePicker);
 
 const openPhoneDialog = () => {
   void router.navigate({ to: ".", search: (prev) => ({ ...prev, dialog: "connect" }) });

@@ -29,7 +29,7 @@ import { derive, mix, useTokens } from "../theme";
 import type { LegendContentStyle } from "./ChatTimeline";
 import { useFileDrop } from "./use-file-drop";
 import { COMPOSER_GAP, COMPOSER_NARROW_W, COMPOSER_PAD_TOP, composerShellMaxW } from "./Composer";
-import { reportComposerArea } from "../replace/shell/workspace-stage/viewer-geometry";
+import { reportComposerArea } from "../shell/workspace-stage/viewer-geometry";
 import type { Layout } from "../../host/rune-jsx/props";
 import type { HostElement } from "../../host/reconciler";
 import type { ChatScrollThumb, ChatScrollThumbHandle } from "./use-chat-scroll-management";

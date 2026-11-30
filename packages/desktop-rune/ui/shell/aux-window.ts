@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { WindowSnapshot } from "../../host/electron/browser-window";
+import type { WindowSnapshot } from "../../host/platform/browser-window";
 import type { ElectronApi } from "../../host/services/renderer-api";
 
 /** The window an aux tree (companion, overlay) draws into, and that window's own `electronAPI`. */

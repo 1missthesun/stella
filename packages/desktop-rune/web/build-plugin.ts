@@ -1,19 +1,18 @@
 // What every web bundle of the Rune UI shares: the resolver plugin that puts the UI on the DOM host
-// (web/dom), with desktop-ui's modules and web shims, the Stella Views worker bundle, and Stella's
+// (web/dom), with the web's replacements (web/replace) and shims, the Stella Views worker bundle, and Stella's
 // fonts as files. web/build.ts builds the chat app with it; web/share/build.ts the shared-view page.
 
 import type { BunPlugin } from "bun";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { replacementFor, resolveSpecifier, viteCompatPlugin } from "../host/vite-compat";
+import { resolveSpecifier, viteCompatPlugin } from "../host/vite-compat";
 
 /** A page module's own URL is its chunk's, beside the View worker and assets it loads. */
 export const viteCompat = viteCompatPlugin({ appPaths: false });
 
 export const RUNE = path.resolve(import.meta.dir, "..");
 export const REPO = path.resolve(RUNE, "../..");
-export const UI_ROOT = path.join(REPO, "packages", "desktop-ui");
 export const WEB = path.join(RUNE, "web");
 const REPLACE = path.join(WEB, "replace");
 const ASSET = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|mov|wasm|pdf|txt|md|html)$/i;
@@ -29,47 +28,26 @@ function replacementOf(file: string): string | undefined {
   return fs.existsSync(candidate) ? candidate : undefined;
 }
 
-function resolveRelative(spec: string, importer: string): string | undefined {
-  const base = path.resolve(path.dirname(importer), spec);
-  for (const ext of ["", ".ts", ".tsx", ".js", ".jsx"]) if (fs.existsSync(base + ext) && fs.statSync(base + ext).isFile()) return base + ext;
-  return undefined;
-}
-
-const DESKTOP_UI_SRC = path.join(UI_ROOT, "src");
-const REEXPORT = /^export \* from "([^"]+)";?\s*$/;
-
-/** A replacement that only re-exports another module, as that module, so the two never split into identical chunks. */
-function throughReexport(file: string): string {
-  const only = REEXPORT.exec(fs.readFileSync(file, "utf8"));
-  const target = only && resolveRelative(only[1]!, file);
-  return target ? (replacementOf(target) ?? target) : file;
-}
-
 export const webPlugin: BunPlugin = {
   name: "stella-rune-web",
   setup(build) {
-    build.onResolve({ filter: /^(@\/|\.\.?\/)/ }, (a) => {
-      if (!a.path.startsWith("@/") && !a.importer.startsWith(DESKTOP_UI_SRC + path.sep)) return undefined;
+    // A Rune module with a web twin (web/replace/<its path in the package>) resolves to the twin.
+    build.onResolve({ filter: /^(@\/|\.\.?\/)[^?]*$/ }, (a) => {
+      if (!a.importer.startsWith(RUNE + path.sep)) return undefined;
       const file = resolveSpecifier(a.path, a.importer);
-      const replacement = file && replacementFor(file, a.importer);
-      return replacement ? { path: throughReexport(replacement) } : undefined;
+      const replacement = file && replacementOf(file);
+      return replacement ? { path: replacement } : undefined;
     });
     const runeSource = (importer: string) => importer.startsWith(path.join(RUNE, "ui") + path.sep) || importer.startsWith(REPLACE + path.sep);
     build.onResolve({ filter: /^(rune-jsx|react)\/jsx-(dev-)?runtime$/ }, (a) =>
       a.path.startsWith("rune-jsx") || runeSource(a.importer) ? { path: path.join(WEB, "jsx-runtime.ts") } : undefined,
     );
     build.onResolve({ filter: /^(react|react-dom)(\/.*)?$/ }, (a) => {
-      return { path: a.path === "react" && runeSource(a.importer) ? path.join(WEB, "react-proxy.js") : resolveFrom(a.path, UI_ROOT) };
+      return { path: a.path === "react" && runeSource(a.importer) ? path.join(WEB, "react-proxy.js") : resolveFrom(a.path, RUNE) };
     });
     build.onResolve({ filter: /^(node:)?(fs|fs\/promises|child_process|os|url|path)$/ }, (a) => {
       if (a.importer.includes(`${path.sep}node_modules${path.sep}`) && !a.path.startsWith("node:")) return undefined;
       return { path: path.join(WEB, "shims", SHIMS[a.path.replace(/^node:/, "")]!) };
-    });
-    build.onResolve({ filter: /^\.\.?\// }, (a) => {
-      if (!a.importer.startsWith(RUNE + path.sep)) return undefined;
-      const file = resolveRelative(a.path, a.importer);
-      const replacement = file && replacementOf(file);
-      return replacement ? { path: replacement } : undefined;
     });
     build.onLoad({ filter: ASSET }, async (a) => {
       if (a.path.includes(`${path.sep}node_modules${path.sep}`) && !/\.(png|jpe?g|gif|webp|svg)$/i.test(a.path)) return undefined;
@@ -105,7 +83,7 @@ export async function buildViewWorker(dir: string, minify: boolean): Promise<str
  */
 export async function buildFonts(outDir: string, assets: string): Promise<{ css: string; emitFile: (file: string) => string }> {
   const fonts = await Bun.build({
-    entrypoints: [path.join(UI_ROOT, "src", "shared", "styles", "fonts.css")],
+    entrypoints: [path.join(RUNE, "ui", "shared", "styles", "fonts.css")],
     outdir: outDir,
     target: "browser",
     minify: true,
@@ -131,7 +109,7 @@ export async function buildFonts(outDir: string, assets: string): Promise<{ css:
     fs.writeFileSync(path.join(outDir, name), bytes);
     return name;
   };
-  const fontSource = path.join(UI_ROOT, "src", "shared", "styles", "fonts.css");
+  const fontSource = path.join(RUNE, "ui", "shared", "styles", "fonts.css");
   const fontFiles = [...fs.readFileSync(fontSource, "utf8").matchAll(/url\(\s*"?([^")]+)"?\s*\)/g)].map((m) => path.resolve(path.dirname(fontSource), m[1]!));
   const fileForDataUrl = (url: string) => {
     const bytes = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");

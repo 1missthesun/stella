@@ -145,7 +145,7 @@ export function AgentModelPicker(props: AgentModelPickerProps) {
     return isWebsiteHost() ? <WebsiteModelPicker {...props} /> : <DesktopAgentModelPicker {...props} />;
 }
 
-function DesktopAgentModelPicker({ active = true, onSelected, className, surface = "sidebar", focusSection = null, }: AgentModelPickerProps) {
+function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar", focusSection = null, }: AgentModelPickerProps) {
   const s = useAgentModelPicker();
   const sEnginePlace = useEnginePlace();
     const t = useT();

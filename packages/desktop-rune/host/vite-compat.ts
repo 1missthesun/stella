@@ -1,4 +1,4 @@
-// Lets the UI bundle import desktop-ui's modules as Vite builds them: the `@/` alias,
+// Builds the UI's modules with the conventions they were written for: the `@/` alias (ui/),
 // `import.meta.glob`, `import.meta.env`, CSS side-effect imports and asset imports.
 
 import type { BunPlugin } from "bun";
@@ -7,7 +7,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { atAppRoot, fromRoot, MODULE_PATHS, relocateModulePaths } from "../../../scripts/lib/module-paths.mjs";
 import { uiBuildMode } from "./services/ui-mode";
 
-const DESKTOP_UI_SRC = resolve(import.meta.dir, "../../desktop-ui/src");
+export const UI_SRC = resolve(import.meta.dir, "../ui");
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 // Files the UI names by path (assets, lazy JSON, a module's own location) are expressions on the
 // app folder it runs from, not this build's folder: the boot bundle a first install opens from
@@ -81,7 +81,6 @@ function lazyProseStub(filePath: string, src: string, eager: readonly string[]):
     `for (const _k of ${JSON.stringify(lazy)}) Object.defineProperty(exports, _k, { enumerable: true, get: () => _l()[_k] });`,
   ].join("\n");
 }
-const REPLACE_DIR = resolve(import.meta.dir, "../ui/replace");
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".json"];
 const ASSET = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|mov|wasm|pdf|txt|md|html)$/i;
 const SOURCE = /\.(m?[jt]sx?)$/;
@@ -97,18 +96,9 @@ function resolveFile(base: string): string | undefined {
 }
 
 export function resolveSpecifier(spec: string, importer: string): string | undefined {
-  if (spec.startsWith("@/")) return resolveFile(join(DESKTOP_UI_SRC, spec.slice(2)));
+  if (spec.startsWith("@/")) return resolveFile(join(UI_SRC, spec.slice(2)));
   if (spec.startsWith("./") || spec.startsWith("../")) return resolveFile(resolve(dirname(importer), spec));
   if (spec.startsWith("/")) return resolveFile(spec);
-  return undefined;
-}
-
-/** `ui/replace/<path>` stands in for desktop-ui's `src/<path>`, whatever either's extension, except to itself. */
-export function replacementFor(path: string, importer: string): string | undefined {
-  if (!path.startsWith(DESKTOP_UI_SRC + sep)) return undefined;
-  const base = join(REPLACE_DIR, relative(DESKTOP_UI_SRC, path)).replace(SOURCE, "");
-  if (importer.replace(SOURCE, "") === base) return undefined;
-  for (const ext of EXTENSIONS) if (existsSync(base + ext)) return base + ext;
   return undefined;
 }
 
@@ -151,7 +141,7 @@ function expandGlob(file: string, patterns: string[]): Map<string, string> {
   const include = patterns.filter((p) => !p.startsWith("!"));
   const exclude = patterns.filter((p) => p.startsWith("!")).map((p) => new Bun.Glob(p.slice(1)));
   for (const pattern of include) {
-    const absolute = slashed(pattern.startsWith("/") ? join(DESKTOP_UI_SRC, "..", pattern) : resolve(dir, pattern.startsWith("@/") ? join(DESKTOP_UI_SRC, pattern.slice(2)) : pattern));
+    const absolute = slashed(pattern.startsWith("/") ? join(UI_SRC, "..", pattern) : resolve(dir, pattern.startsWith("@/") ? join(UI_SRC, pattern.slice(2)) : pattern));
     const wildcard = absolute.search(/[*{[?]/);
     const root = (wildcard < 0 ? absolute : absolute.slice(0, wildcard)).replace(/[^/]*$/, "");
     if (!existsSync(root)) continue;
@@ -160,7 +150,7 @@ function expandGlob(file: string, patterns: string[]): Map<string, string> {
       const match = slashed(found);
       const path = root + match;
       const fromDir = slashed(relative(dir, path));
-      const key = pattern.startsWith("./") || pattern.startsWith("../") ? (fromDir.startsWith(".") ? fromDir : `./${fromDir}`) : pattern.startsWith("@/") ? `@/${slashed(relative(DESKTOP_UI_SRC, path))}` : `/${slashed(relative(join(DESKTOP_UI_SRC, ".."), path))}`;
+      const key = pattern.startsWith("./") || pattern.startsWith("../") ? (fromDir.startsWith(".") ? fromDir : `./${fromDir}`) : pattern.startsWith("@/") ? `@/${slashed(relative(UI_SRC, path))}` : `/${slashed(relative(join(UI_SRC, ".."), path))}`;
       if (exclude.some((g) => g.match(key) || g.match(match))) continue;
       out.set(key, path);
     }
@@ -255,14 +245,7 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
     setup(build) {
       build.onResolve({ filter: /^@\// }, (args) => {
         const path = resolveSpecifier(args.path, args.importer);
-        return path ? { path: replacementFor(path, args.importer) ?? path } : undefined;
-      });
-
-      build.onResolve({ filter: /^\.\.?\// }, (args) => {
-        if (!args.importer.startsWith(DESKTOP_UI_SRC + sep)) return undefined;
-        const path = resolveSpecifier(args.path, args.importer);
-        const replacement = path && replacementFor(path, args.importer);
-        return replacement ? { path: replacement } : undefined;
+        return path ? { path } : undefined;
       });
 
       build.onResolve({ filter: /\?(url|raw|inline|worker|worker&url)$/ }, (args) => {

@@ -142,7 +142,7 @@ function findCloseBracket(text: string, open: number, limit: number): number {
 }
 
 /**
- * desktop-ui's remark pass over chat Markdown (`remarkStellaFileLinks`, hidden files, hidden
+ * The chat's Markdown pass (file and app links, hidden files, hidden
  * rules) applied to the source itself, so the engine's Markdown draws the result: file and app
  * links become `stella-file:` / `stella-app:` links with their display labels, hidden file
  * images and (optionally) horizontal rules drop out.

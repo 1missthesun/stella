@@ -17,9 +17,7 @@
     "deploy:production": "bash scripts/deploy-stella.sh production",
     "lint": "eslint",
     "typecheck": "node node_modules/typescript-7/bin/tsc --noEmit",
-    "optimize-canvas-demos": "bun scripts/optimize-canvas-screenshots.mjs",
-    "demo:sync": "bun scripts/sync-stella-demo.ts",
-    "demo:check": "bun scripts/sync-stella-demo.ts --check"
+    "optimize-canvas-demos": "bun scripts/optimize-canvas-screenshots.mjs"
   },
   "dependencies": {
     "@stella/contracts": "workspace:*",

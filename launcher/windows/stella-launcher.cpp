@@ -4625,6 +4625,48 @@ static string pinnedEngine(const string &rev) {
     return version;
 }
 
+// A version from before Stella pinned a stella-engine (Electron only) moves on through its own
+// Electron-era update code, and on some computers that never applies a version that pins one:
+// those installs sat on the last Electron version for days while their launcher kept updating.
+// At start, when HEAD pins no engine and the published version does, move to it the way a failed
+// start does (pullForwardAfterFailure). If it can't start, the engine fallback brings this
+// version back, and the version Stella went back from isn't taken again (kReturnedFromRef).
+static void takePublishedEngineVersion() {
+    if (!gGit || !O.engine.empty() || !O.engineBin.empty() || !exists(P.app() + L"\\.git")) return;
+    try {
+        if (!pinnedEngine("HEAD").empty()) return;
+        if (!changedFiles().empty()) {
+            LOG("engine-version: this version pins no engine, but the checkout has uncommitted changes; not moving it");
+            return;
+        }
+        wstring app = P.app();
+        string head = gGit->run({"rev-parse", "HEAD"}, app);
+        string tip = fetchPublished();
+        if (isAncestor(tip, head)) return;
+        string tipEngine = pinnedEngine(tip);
+        if (tipEngine.empty()) return;
+        string fled = refCommit(kReturnedFromRef);
+        if (!fled.empty() && isAncestor(tip, fled)) {
+            LOG("engine-version: the published %s is the version Stella went back from; not taking it again",
+                short12(tip).c_str());
+            return;
+        }
+        string to = ontoPublished(head, tip);
+        if (to.empty()) {
+            LOG("engine-version: %s and the published %s don't merge cleanly; leaving it", short12(head).c_str(),
+                short12(tip).c_str());
+            return;
+        }
+        progress("Updating Stella…", 0.30, 0.40);
+        gGit->run({"merge", "--ff-only", "--quiet", to}, app);
+        signHead(to);
+        LOG("engine-version: this version pins no engine and the published %s pins %s; moved %s to %s",
+            short12(tip).c_str(), tipEngine.c_str(), short12(head).c_str(), short12(to).c_str());
+    } catch (const LauncherError &e) {
+        LOG("engine-version: couldn't move to the published version: %s", e.message.c_str());
+    }
+}
+
 // A new stella-engine that can't start (it stops before it is ready, or crashes twice right
 // after) goes back to the last working version, with its engine, without asking: the recovery
 // window would leave the person with no Stella until they find the button. Once per broken
@@ -5236,6 +5278,7 @@ static wstring prepareForLaunch() {
     } catch (const LauncherError &e) {
         LOG("heal: %s", e.message.c_str());
     }
+    takePublishedEngineVersion();
     refreshInstallInfo();
     startEnginePrefetch();
     ensureBun();

@@ -34,6 +34,10 @@ import {
   conversationBrainAvailable,
   useConversationBrain,
 } from "@/features/execution-placement/conversation-brain";
+import {
+  brainRecordTarget,
+  useCloudConversationBrain,
+} from "@/features/execution-placement/cloud-conversation-brain";
 
 const BLOCKER_LABELS: Record<DeviceExecutionBlocker, string> = {
   offline: "Offline",
@@ -68,15 +72,24 @@ export function GlobalExecutionTargetControl() {
   const { brain, moving, move } = useConversationBrain(brainConversationId);
   const brainTarget: DesktopExecutionTarget =
     !brain || brain.here ? AUTOMATIC_EXECUTION_TARGET : brain.target;
-  const running = !hasConnectedAccount
-    ? AUTOMATIC_EXECUTION_TARGET
-    : movesBrain
-      ? brainTarget
-      : storedTarget;
   const httpOrigin =
     isCloudConversationReady && hasConnectedAccount && backendUrl
       ? backendUrl
       : null;
+  // Without the desktop runtime (phone, web) the chat's place is read and moved in the cloud,
+  // so what was picked on any device shows and is used here too.
+  const cloudBrainConversationId =
+    !movesBrain && httpOrigin ? uiState.conversationId : null;
+  const cloudBrain = useCloudConversationBrain(cloudBrainConversationId, httpOrigin);
+  const cloudBrainTarget =
+    cloudBrainConversationId && cloudBrain.record !== undefined
+      ? brainRecordTarget(cloudBrain.record)
+      : storedTarget;
+  const running = !hasConnectedAccount
+    ? AUTOMATIC_EXECUTION_TARGET
+    : movesBrain
+      ? brainTarget
+      : cloudBrainTarget;
   const [destinations, setDestinations] = useState<
     DeviceDestination[] | undefined
   >(undefined);
@@ -126,7 +139,22 @@ export function GlobalExecutionTargetControl() {
   const choose = (next: DesktopExecutionTarget) => {
     setOpen(false);
     if (!movesBrain) {
-      executionTargetStore.set(next);
+      if (!cloudBrainConversationId) {
+        executionTargetStore.set(next);
+        return;
+      }
+      const label =
+        next.mode === "device"
+          ? destinations?.find((device) => device.deviceId === next.deviceId)
+              ?.label
+          : undefined;
+      void cloudBrain.move(next, label).catch((error: unknown) => {
+        showToast({
+          title: "Stella couldn't move",
+          description: moveErrorMessage(error),
+          variant: "error",
+        });
+      });
       return;
     }
     if (!brainConversationId) return;
@@ -148,7 +176,7 @@ export function GlobalExecutionTargetControl() {
           type="button"
           className="shell-topbar-icon-btn execution-target-button"
           data-active={open || undefined}
-          aria-busy={moving || undefined}
+          aria-busy={moving || cloudBrain.moving || undefined}
           aria-label={TRIGGER_LABEL}
           title={awayNote ?? TRIGGER_LABEL}
           aria-pressed={open}

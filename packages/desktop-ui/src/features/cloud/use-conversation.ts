@@ -547,6 +547,10 @@ export const useConversation = (
           isCurrentAccount: isCurrentAuthority,
         });
         if (settled.status === "stale") return;
+        if (settled.status === "computer") {
+          pendingPrompts.transition(sendAuthority, clientMsgId, { type: "settled" });
+          return;
+        }
         if (settled.dispatch.cloudTurnId) {
           dispatchByTurnRef.current.set(
             settled.dispatch.cloudTurnId,

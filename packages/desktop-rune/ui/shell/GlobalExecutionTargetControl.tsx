@@ -14,6 +14,7 @@ import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { useUiState } from "@/context/ui-state";
 import { showToast } from "@/ui/toast";
 import { chosenBrainPlace, conversationBrainAvailable, useConversationBrain } from "@/features/execution-placement/conversation-brain";
+import { brainRecordTarget, useCloudConversationBrain } from "@/features/execution-placement/cloud-conversation-brain";
 import { Icons, type IconData } from "../kit";
 import { fontSize, look, mix, radius, useTokens, derive } from "../theme";
 import { GroupIcon, Panel, TopbarButton } from "./topbar/chrome";
@@ -75,8 +76,13 @@ export function GlobalExecutionTargetControl() {
   const brainConversationId = movesBrain && isCloudConversationReady && hasConnectedAccount ? uiState.conversationId : null;
   const { brain, moving, move } = useConversationBrain(brainConversationId);
   const brainTarget: DesktopExecutionTarget = !brain || brain.here ? AUTOMATIC_EXECUTION_TARGET : brain.target;
-  const running = !hasConnectedAccount ? AUTOMATIC_EXECUTION_TARGET : movesBrain ? brainTarget : storedTarget;
   const httpOrigin = isCloudConversationReady && hasConnectedAccount && backendUrl ? backendUrl : null;
+  // Without the desktop runtime (phone, web) the chat's place is read and moved in the cloud,
+  // so what was picked on any device shows and is used here too.
+  const cloudBrainConversationId = !movesBrain && httpOrigin ? uiState.conversationId : null;
+  const cloudBrain = useCloudConversationBrain(cloudBrainConversationId, httpOrigin);
+  const cloudBrainTarget = cloudBrainConversationId && cloudBrain.record !== undefined ? brainRecordTarget(cloudBrain.record) : storedTarget;
+  const running = !hasConnectedAccount ? AUTOMATIC_EXECUTION_TARGET : movesBrain ? brainTarget : cloudBrainTarget;
   const [destinations, setDestinations] = useState<DeviceDestination[] | undefined>(undefined);
 
   useExecutionDeviceList({
@@ -104,7 +110,14 @@ export function GlobalExecutionTargetControl() {
   const choose = (next: DesktopExecutionTarget) => {
     setOpen(false);
     if (!movesBrain) {
-      executionTargetStore.set(next);
+      if (!cloudBrainConversationId) {
+        executionTargetStore.set(next);
+        return;
+      }
+      const label = next.mode === "device" ? destinations?.find((device) => device.deviceId === next.deviceId)?.label : undefined;
+      void cloudBrain.move(next, label).catch((error: unknown) => {
+        showToast({ title: "Stella couldn't move", description: moveErrorMessage(error), variant: "error" });
+      });
       return;
     }
     if (!brainConversationId) return;
@@ -118,7 +131,7 @@ export function GlobalExecutionTargetControl() {
   return (
     <>
       <TopbarButton id="execution-target-button" label={TRIGGER_LABEL} title={awayNote ?? TRIGGER_LABEL} active={open} onPress={() => setOpen(!open)}>
-        {(color) => <GroupIcon icon={running.mode === "cloud" ? Icons.stella.Globe : Icons.stella.Monitor} size={18} strokeWidth={1.5} color={color} hoverColor={strong} opacity={moving ? 0.6 : 1} />}
+        {(color) => <GroupIcon icon={running.mode === "cloud" ? Icons.stella.Globe : Icons.stella.Monitor} size={18} strokeWidth={1.5} color={color} hoverColor={strong} opacity={moving || cloudBrain.moving ? 0.6 : 1} />}
       </TopbarButton>
       <Panel id="execution-target-popover" anchor="execution-target-button" open={open} onClose={() => setOpen(false)} w={280} label={TRIGGER_LABEL}>
         <col w="full" gap={2} pad={12} focusGroup>

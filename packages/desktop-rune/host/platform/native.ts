@@ -109,13 +109,13 @@ export const dialog = {
     const paths = await viaEngine("dialog.openFile", (e) => e.dialog.openFile({
       title: opts.title, defaultPath: opts.defaultPath, filters: opts.filters,
       multi: props.includes("multiSelections"), directory: props.includes("openDirectory"),
-    }), () => { warnOnce("dialog-open", "dialog.showOpenDialog without an engine: cancelled"); return null; });
+    }), () => { warnOnce("dialog-open", "dialog.showOpenDialog cancelled: no engine, or the engine call failed"); return null; });
     return { canceled: !paths || paths.length === 0, filePaths: paths ?? [], bookmarks: [] };
   },
   showOpenDialogSync(): string[] | undefined { warnOnce("dialog-open-sync", "showOpenDialogSync is not available; use showOpenDialog"); return undefined; },
   async showSaveDialog(a: unknown, b?: { title?: string; defaultPath?: string; filters?: FileFilter[] }) {
     const [, opts] = splitWindowArg<{ title?: string; defaultPath?: string; filters?: FileFilter[] }>(a, b);
-    const filePath = await viaEngine("dialog.saveFile", (e) => e.dialog.saveFile(opts), () => { warnOnce("dialog-save", "dialog.showSaveDialog without an engine: cancelled"); return null; });
+    const filePath = await viaEngine("dialog.saveFile", (e) => e.dialog.saveFile(opts), () => { warnOnce("dialog-save", "dialog.showSaveDialog cancelled: no engine, or the engine call failed"); return null; });
     return { canceled: !filePath, filePath: filePath ?? "", bookmark: undefined };
   },
   showSaveDialogSync(): string | undefined { warnOnce("dialog-save-sync", "showSaveDialogSync is not available; use showSaveDialog"); return undefined; },
@@ -502,7 +502,7 @@ export class Menu extends EventEmitter {
     const win = options.window ?? null;
     this.emit("menu-will-show", {});
     void viaEngine("menu.popup", (e) => e.menu.popup(this.items.map((i) => i.toEngine()), { window: win?.hostId, x: options.x, y: options.y }), () => {
-      warnOnce("menu-popup", "Menu.popup without an engine: dismissed");
+      warnOnce("menu-popup", "Menu.popup dismissed: no engine, or the engine call failed");
       return null;
     }).then((picked) => {
       if (picked) this.getMenuItemById(picked)?.click({}, win);
@@ -529,7 +529,7 @@ export class Tray extends EventEmitter {
     super();
     const icon = typeof image === "string" ? image : new Uint8Array(image.toPNG());
     this.engineId = viaEngine("tray.create", (e) => e.tray.create({ icon }), () => {
-      warnOnce("tray", "Tray without an engine: not shown");
+      warnOnce("tray", "Tray not shown: no engine, or the engine call failed");
       return null as unknown as string;
     }).then((id) => {
       if (id) trays.set(id, this);

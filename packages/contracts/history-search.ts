@@ -1,4 +1,4 @@
-import { parseWelcomeCard, WELCOME_TEXT } from "./welcome-message.js";
+import { parseWelcomeCard, welcomeMarkOf, welcomeText } from "./welcome-message.js";
 
 export const HISTORY_SEARCH_KINDS = [
   "user",
@@ -382,7 +382,8 @@ const historyEntryOf = (input: unknown): ReadEntry | null => {
       : undefined;
   const base = { seq: record.seq, ...(at ? { at } : {}) };
   if (record.kind === "card") {
-    if (parseWelcomeCard(record.card)) return { entry: { ...base, role: "assistant", text: WELCOME_TEXT }, kind: "assistant" };
+    const welcome = parseWelcomeCard(record.card);
+    if (welcome) return { entry: { ...base, role: "assistant", text: welcomeText(welcomeMarkOf(welcome)) }, kind: "assistant" };
     const card = record.card as { type?: unknown } | undefined;
     return { entry: { ...base, role: "card", text: typeof card?.type === "string" ? card.type : "" }, kind: null };
   }

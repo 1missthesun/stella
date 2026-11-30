@@ -700,7 +700,8 @@
       "bubble": "Elhasználtad az ingyenes Stella-keretet. Kapcsold össze a ChatGPT-, Claude- vagy Gemini-előfizetésedet, hogy ingyen folytasd, vagy válts Stella Plusra.",
       "pillLead": "Van Claude, ChatGPT vagy Gemini előfizetésed?",
       "pillLeadChatGpt": "Van ChatGPT-d?",
-      "pillAction": "Csatlakoztasd az előfizetésed"
+      "pillAction": "Csatlakoztasd az előfizetésed",
+      "continue": "Csatlakoztattam: {plan}. Folytasd."
     }
   },
   "cloudBrowser": {

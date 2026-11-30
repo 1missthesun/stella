@@ -30,9 +30,11 @@ import { LocalChatHistoryService } from "../services/local-chat-history-service.
 import { SecurityPolicyService } from "../services/security-policy-service.js";
 import { UiStateService } from "../services/ui-state-service.js";
 import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
+import { getOnboardingCompleted } from "@stella/node-shared/preferences/local-preferences";
 import { startupAppPainted } from "../observability/app-paint.js";
 import { initMainProcessTelemetry } from "../observability/main-telemetry.js";
 import { AnonymousCounts } from "../observability/anonymous-counts.js";
+import { InstallSource } from "../services/install-source.js";
 import { getMainLogger } from "../observability/main-logger.js";
 export const createBootstrapServices = (options) => {
     const { config, lifecycle, state } = options;
@@ -141,6 +143,22 @@ export const createBootstrapServices = (options) => {
         getStellaAppDir: () => state.stellaAppDir ?? config.stellaAppDir,
     });
     anonymousCounts.start();
+    // The stella.sh guide a new install was downloaded from, read once at its
+    // first run (before setup finishes) for the welcome and the counts.
+    const installSource = new InstallSource({
+        stellaDataDirPath: config.stellaDataDirPath,
+        isNewInstall: () => !getOnboardingCompleted(config.stellaDataDirPath),
+        downloadsFolder: () => {
+            try {
+                return app.getPath("downloads");
+            }
+            catch {
+                return null;
+            }
+        },
+        onGuideFound: (guideId) => void anonymousCounts.recordInstallSource(guideId),
+    });
+    void installSource.guide();
     const userAskService = new UserAskService({
         getAllWindows: () => options.getAllWindows(),
         getStellaAppDir: () => lifecycle.getStellaDataDir(),
@@ -259,6 +277,7 @@ export const createBootstrapServices = (options) => {
         securityPolicyService,
         telemetry,
         anonymousCounts,
+        installSource,
         uiStateService,
     };
 };

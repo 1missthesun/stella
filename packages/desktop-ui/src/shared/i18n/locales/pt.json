@@ -706,7 +706,8 @@
       "bubble": "Você usou seu uso gratuito da Stella. Conecte seu plano do ChatGPT, Claude ou Gemini para continuar grátis, ou assine o Stella Plus.",
       "pillLead": "Tem Claude, ChatGPT ou Gemini?",
       "pillLeadChatGpt": "Tem ChatGPT?",
-      "pillAction": "Conecte seu plano"
+      "pillAction": "Conecte seu plano",
+      "continue": "Conectei o {plan}. Pode continuar."
     }
   },
   "cloudBrowser": {

@@ -299,7 +299,11 @@ export const importLocalPiChat = async (conversationId: string, fromConversation
 export const seedPiChatWelcome = async (conversationId: string): Promise<boolean | null> => {
   const chat = api();
   if (!chat) return null;
-  const result = (await chat.request({ op: "welcome", conversationId })) as { seeded?: boolean } | undefined;
+  // The stella.sh guide this install came from, when there is one, shapes the welcome.
+  const guide = await window.electronAPI?.system?.getInstallGuide?.().catch(() => null);
+  const result = (await chat.request({ op: "welcome", conversationId, ...(guide ? { guide } : {}) })) as
+    | { seeded?: boolean }
+    | undefined;
   return result?.seeded === true;
 };
 

@@ -700,7 +700,8 @@
       "bubble": "आपका मुफ़्त Stella इस्तेमाल पूरा हो गया। मुफ़्त में जारी रखने के लिए अपना ChatGPT, Claude या Gemini प्लान कनेक्ट करें, या Stella Plus लें।",
       "pillLead": "क्या आपके पास Claude, ChatGPT या Gemini है?",
       "pillLeadChatGpt": "क्या आपके पास ChatGPT है?",
-      "pillAction": "अपना प्लान जोड़ें"
+      "pillAction": "अपना प्लान जोड़ें",
+      "continue": "मैंने {plan} जोड़ दिया। आगे बढ़ो।"
     }
   },
   "cloudBrowser": {

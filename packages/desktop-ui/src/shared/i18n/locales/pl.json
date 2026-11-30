@@ -712,7 +712,8 @@
       "bubble": "Wykorzystano darmowy limit Stelli. Połącz swój plan ChatGPT, Claude lub Gemini, aby korzystać dalej za darmo, albo weź Stella Plus.",
       "pillLead": "Masz Claude, ChatGPT lub Gemini?",
       "pillLeadChatGpt": "Masz ChatGPT?",
-      "pillAction": "Połącz swój plan"
+      "pillAction": "Połącz swój plan",
+      "continue": "Połączyłem {plan}. Kontynuuj."
     }
   },
   "cloudBrowser": {

@@ -700,7 +700,8 @@
       "bubble": "Ilmainen Stella-käyttösi on käytetty. Yhdistä ChatGPT-, Claude- tai Gemini-tilauksesi jatkaaksesi ilmaiseksi, tai hanki Stella Plus.",
       "pillLead": "Onko sinulla Claude, ChatGPT tai Gemini?",
       "pillLeadChatGpt": "Onko sinulla ChatGPT?",
-      "pillAction": "Yhdistä tilauksesi"
+      "pillAction": "Yhdistä tilauksesi",
+      "continue": "Yhdistin {plan}. Jatka."
     }
   },
   "cloudBrowser": {

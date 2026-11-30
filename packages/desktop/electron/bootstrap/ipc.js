@@ -328,6 +328,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     registerAnonymousCountsHandlers({
         counts: services.anonymousCounts,
+        installSource: services.installSource,
         getStellaAppDir: lifecycle.getStellaAppDir,
         assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });

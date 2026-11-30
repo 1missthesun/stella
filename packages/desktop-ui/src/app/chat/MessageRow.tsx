@@ -60,6 +60,7 @@ import { AppPreviewCard } from "@/features/cloud/AppPreviewCard";
 import { extractStellaAppLinkSlugs } from "@stella/contracts/workspace-apps";
 import { VoiceSessionCard } from "@/app/chat/VoiceSessionCard";
 import { ReminderFireCard } from "@/features/reminders/ReminderFireCard";
+import { ConnectPlanChoices } from "@/features/chat/connect-plan/ConnectPlanChoices";
 import { WelcomeMessage } from "@/features/welcome/WelcomeMessage";
 import { ScheduleNotices } from "@/features/schedule/ScheduleNotices";
 import { ReplyPreview } from "@/app/chat/ReplyPreview";
@@ -827,7 +828,7 @@ export const AssistantMessageRow = memo(
             <div className="message-line message-line--assistant">
               <div className="assistant-message-text chat-bubble-text">
                 {row.welcome ? (
-                  <WelcomeMessage />
+                  <WelcomeMessage mark={row.welcome} conversationId={conversationId ?? null} />
                 ) : (
                   <Markdown text={bodyText} cacheKey={row.cacheKey} hideHorizontalRules
                     hiddenFilePaths={hiddenFileKeys}
@@ -895,6 +896,13 @@ export const AssistantMessageRow = memo(
           {hasMapArtifacts && row.mapArtifacts && (
             <MapRouteCards cards={row.mapArtifacts} />
           )}
+          {row.connectPlan ? (
+            <ConnectPlanChoices
+              conversationId={conversationId ?? null}
+              {...(row.connectPlan.recommended ? { recommended: row.connectPlan.recommended } : {})}
+              continueAfter
+            />
+          ) : null}
           {row.officePreviewRef && (
             <OfficePreviewCard previewRef={row.officePreviewRef} />
           )}

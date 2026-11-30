@@ -6,6 +6,7 @@ import {
   ANONYMOUS_COUNTS_ENDPOINTS,
   ANONYMOUS_COUNTS_MAX_EVENTS,
   ANONYMOUS_COUNTS_SCHEMA_VERSION,
+  ANONYMOUS_COUNT_LATER_EVENTS,
   ANONYMOUS_COUNT_PLATFORMS,
   DAY1_MESSAGE_CAP,
   LINUX_DESKTOPS,
@@ -13,6 +14,7 @@ import {
   TURN_ERRORS_PER_DAY,
   isAnonymousCountsInstallId,
   isFoundViaChoice,
+  isInstallSourcePlan,
   isSetupStep,
   isTurnErrorKind,
   type AnonymousCountEngine,
@@ -26,6 +28,7 @@ import {
   type LinuxDesktop,
   type LinuxSessionType,
 } from "@stella/contracts/telemetry/anonymous-counts";
+import { isInstallGuideId, type InstallSourcePlan } from "@stella/contracts/install-source";
 import {
   getAnonymousCountsEnabled,
   getOnboardingCompleted,
@@ -147,15 +150,25 @@ const withoutNewerFields = (
   return changed ? { ...batch, events } : null;
 };
 
+/** The batch without the events an older telemetry worker refuses. */
+const withoutLaterEvents = (batch: AnonymousCountsBatch): AnonymousCountsBatch | null => {
+  const events = batch.events.filter((item) => !ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type));
+  if (events.length === batch.events.length) return null;
+  return events.length > 0 ? { ...batch, events } : null;
+};
+
 const onceKey = (event: AnonymousCountEvent): string | null => {
   switch (event.type) {
     case "first_run":
     case "engine_chosen":
     case "first_reply":
     case "found_via":
+    case "install_source":
       return event.type;
     case "setup_step":
       return `setup_step:${event.step}`;
+    case "plan_connected":
+      return `plan_connected:${event.plan}`;
     default:
       return null;
   }
@@ -216,6 +229,17 @@ export const classifyAnonymousCountEngine = (
   if (provider === "chatgpt") return "chatgpt";
   if (provider && provider !== "stella") return "api_key";
   return signedIn ? "stella" : "none";
+};
+
+/** The Claude, ChatGPT or Gemini plan this computer's assistant runs on, if any. */
+const connectedPlan = (stellaDataDir: string): InstallSourcePlan | null => {
+  const prefs = loadLocalPreferences(stellaDataDir);
+  if (prefs.agentRuntimeEngine === "claude_code_local") return "claude";
+  if (prefs.agentRuntimeEngine === "codex_cli") return "chatgpt";
+  const provider = prefs.modelOverrides?.orchestrator?.split("/")[0]?.trim();
+  if (provider === "chatgpt") return "chatgpt";
+  if (provider === "antigravity") return "gemini";
+  return null;
 };
 
 export class AnonymousCounts {
@@ -281,9 +305,33 @@ export class AnonymousCounts {
   async record(request: AnonymousCountRequest): Promise<void> {
     if (!this.active()) return;
     await this.ensureFirstRun();
+    const planQueued = await this.notePlan();
     const queued = await this.resolve(request);
-    if (!queued) return;
+    if (!queued && !planQueued) return;
     void this.flush();
+  }
+
+  /** A new install's first Claude, ChatGPT or Gemini plan, however it was connected. */
+  private notePlan(): Promise<boolean> {
+    const plan = connectedPlan(this.options.stellaDataDirPath);
+    return plan ? this.planConnected(plan) : Promise.resolve(false);
+  }
+
+  /** Counted for installs whose first run was counted, so updating installs that already had a plan don't show up. */
+  private planConnected(plan: InstallSourcePlan): Promise<boolean> {
+    return this.enqueueWhen((state) => {
+      const key = `plan_connected:${plan}`;
+      if (state.firstRunAtMs === undefined || state.recorded[key]) return null;
+      state.recorded[key] = true;
+      return { type: "plan_connected", plan };
+    });
+  }
+
+  /** The stella.sh guide this install was downloaded from, once. */
+  async recordInstallSource(guide: string): Promise<void> {
+    if (!this.active() || !isInstallGuideId(guide)) return;
+    await this.ensureFirstRun();
+    if (await this.enqueueOnce({ type: "install_source", guide })) void this.flush();
   }
 
   private async engine(): Promise<AnonymousCountEngine> {
@@ -306,6 +354,8 @@ export class AnonymousCounts {
         return isSetupStep(request.step)
           ? await this.enqueueOnce({ type: "setup_step", step: request.step })
           : false;
+      case "plan_connected":
+        return isInstallSourcePlan(request.plan) ? await this.planConnected(request.plan) : false;
       case "message_sent": {
         const engine = await this.engine();
         return await this.enqueueWhen((state) => {
@@ -345,6 +395,7 @@ export class AnonymousCounts {
   private async tick(): Promise<void> {
     if (!this.active()) return;
     await this.ensureFirstRun();
+    await this.notePlan();
     const recorded = (await this.serial(() => this.load())).lastActiveDay === localDay();
     const engine = recorded ? {} : await appEngine(this.options.getStellaAppDir?.());
     await this.enqueueWhen((state) => {
@@ -402,17 +453,23 @@ export class AnonymousCounts {
           events,
         };
         let outcome = await this.send(batch);
+        // An older telemetry worker refuses the newer events: send the rest,
+        // and keep those for a later flush, once the worker knows them.
+        if (outcome === "drop" && batch.events.every((item) => ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type))) return;
+        const older = outcome === "drop" ? withoutLaterEvents(batch) : null;
+        if (older) outcome = await this.send(older);
         for (const keep of ["session", "none"] as const) {
-          const older = outcome === "drop" ? withoutNewerFields(batch, keep) : null;
-          if (older) outcome = await this.send(older);
+          const stripped = outcome === "drop" ? withoutNewerFields(older ?? batch, keep) : null;
+          if (stripped) outcome = await this.send(stripped);
         }
         if (outcome === "retry") return;
-        const done = new Set(events.map((item) => item.eventId));
+        const done = new Set((older && outcome === "sent" ? older : batch).events.map((item) => item.eventId));
         await this.serial(async () => {
           const latest = await this.load();
           latest.queue = latest.queue.filter((item) => !done.has(item.eventId));
           await this.save(latest);
         });
+        if (older && outcome === "sent") return;
       }
     } finally {
       this.sending = false;

@@ -147,10 +147,16 @@ export function SendToComputer({ className }: { className?: string }) {
   );
 }
 
+/** A download link that carries the stella.sh guide the visitor came from (`niche/slug`). */
+export const withGuide = (url: string, guide?: string): string =>
+  guide ? `${url}?from=${encodeURIComponent(guide)}` : url;
+
 export function LinuxInstallOptions({
   onSelectAsset,
+  guide,
 }: {
   onSelectAsset?: (url: string) => void;
+  guide?: string;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -181,10 +187,10 @@ export function LinuxInstallOptions({
 
       <a
         className="download-menu__option"
-        href={DOWNLOADS.linux}
+        href={withGuide(DOWNLOADS.linux, guide)}
         onClick={(event) => {
           event.preventDefault();
-          onSelectAsset?.(DOWNLOADS.linux);
+          onSelectAsset?.(withGuide(DOWNLOADS.linux, guide));
         }}
       >
         <strong>Launcher (x64)</strong>
@@ -192,10 +198,10 @@ export function LinuxInstallOptions({
       </a>
       <a
         className="download-menu__option"
-        href={DOWNLOADS.linuxArm64}
+        href={withGuide(DOWNLOADS.linuxArm64, guide)}
         onClick={(event) => {
           event.preventDefault();
-          onSelectAsset?.(DOWNLOADS.linuxArm64);
+          onSelectAsset?.(withGuide(DOWNLOADS.linuxArm64, guide));
         }}
       >
         <strong>Launcher (arm64)</strong>
@@ -205,7 +211,8 @@ export function LinuxInstallOptions({
   );
 }
 
-export function DownloadButton() {
+/** `guide`: the /how guide this button sits on, carried into the download (see /download/[platform]). */
+export function DownloadButton({ guide }: { guide?: string } = {}) {
   const platform = usePlatform();
 
   if (isPhonePlatform(platform)) {
@@ -250,13 +257,14 @@ export function DownloadButton() {
         <div className="download-menu__options">
           <LinuxInstallOptions
             onSelectAsset={(url) => reportGoogleAdsDownload(url)}
+            {...(guide ? { guide } : {})}
           />
         </div>
       </details>
     );
   }
 
-  const url = DOWNLOADS[platform];
+  const url = withGuide(DOWNLOADS[platform], guide);
   const PlatformIcon = platform === "windows" ? WindowsIcon : AppleIcon;
 
   return (

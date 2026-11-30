@@ -724,7 +724,8 @@
       "bubble": "لقد استخدمت استخدامك المجاني في Stella. اربط اشتراكك في ChatGPT أو Claude أو Gemini لتتابع مجانًا، أو احصل على Stella Plus.",
       "pillLead": "لديك Claude أو ChatGPT أو Gemini؟",
       "pillLeadChatGpt": "لديك ChatGPT؟",
-      "pillAction": "اربط خطتك"
+      "pillAction": "اربط خطتك",
+      "continue": "وصّلت {plan}. تابع."
     }
   },
   "cloudBrowser": {

@@ -694,7 +694,8 @@
       "bubble": "คุณใช้สิทธิ์ใช้งาน Stella ฟรีหมดแล้ว เชื่อมต่อแพ็กเกจ ChatGPT, Claude หรือ Gemini เพื่อใช้งานต่อฟรี หรือสมัคร Stella Plus",
       "pillLead": "มี Claude, ChatGPT หรือ Gemini ไหม",
       "pillLeadChatGpt": "มี ChatGPT ไหม",
-      "pillAction": "เชื่อมต่อแพ็กเกจของคุณ"
+      "pillAction": "เชื่อมต่อแพ็กเกจของคุณ",
+      "continue": "เชื่อมต่อ {plan} แล้ว ทำต่อได้เลย"
     }
   },
   "cloudBrowser": {

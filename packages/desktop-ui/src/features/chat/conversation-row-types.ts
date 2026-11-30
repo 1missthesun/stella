@@ -1,3 +1,4 @@
+import type { TurnConnectPlan } from "@/features/chat/lib/derive-turn-connect-plan";
 import type {
   Attachment,
   ChannelEnvelope,
@@ -75,6 +76,8 @@ export type AssistantRowViewModel = {
   inlineImagePayloads?: DisplayPayload[];
   mapArtifacts?: TurnMapArtifact[];
   askRecords?: UserAskRecord[];
+  /** Buttons to connect a Claude, ChatGPT or Gemini plan, from the reply's `connect_plan`. */
+  connectPlan?: TurnConnectPlan;
   sourceDiffPayloads?: DisplayPayload[];
   voiceSession?: VoiceSessionSummaryMetadata;
   reminder?: ReminderMark;

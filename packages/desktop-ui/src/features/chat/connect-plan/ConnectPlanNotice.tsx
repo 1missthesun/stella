@@ -21,7 +21,7 @@ export function ConnectPlanNotice({
 }) {
   const plan = useConnectPlan({ notice, onDismiss });
   const { t } = plan;
-  const Icon = plan.reason === "no-engine" ? Plug : Lock;
+  const Icon = plan.reason === "no-engine" || plan.reason === "stronger-model" ? Plug : Lock;
 
   return (
     <div

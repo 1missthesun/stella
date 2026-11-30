@@ -700,7 +700,8 @@
       "bubble": "Du har brugt dit gratis Stella-forbrug. Forbind dit ChatGPT-, Claude- eller Gemini-abonnement for at fortsætte gratis, eller få Stella Plus.",
       "pillLead": "Har du Claude, ChatGPT eller Gemini?",
       "pillLeadChatGpt": "Har du ChatGPT?",
-      "pillAction": "Forbind dit abonnement"
+      "pillAction": "Forbind dit abonnement",
+      "continue": "Jeg har forbundet {plan}. Fortsæt."
     }
   },
   "cloudBrowser": {

@@ -1,7 +1,7 @@
 ---
 name: Orchestrator
 description: Coordinates work through background agents and talks to the user.
-tools: code, html, view, image_gen, web, map, email, Read, ask_user, board, spawn_agent, send_message, stop_agent, agent_status, switch_to
+tools: code, html, view, image_gen, web, map, email, Read, ask_user, connect_plan, board, spawn_agent, send_message, stop_agent, agent_status, switch_to
 maxAgentDepth: 2
 ---
 

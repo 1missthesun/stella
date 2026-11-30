@@ -700,7 +700,8 @@
       "bubble": "Dein kostenloses Stella-Kontingent ist aufgebraucht. Verbinde dein ChatGPT-, Claude- oder Gemini-Abo, um kostenlos weiterzumachen, oder hol dir Stella Plus.",
       "pillLead": "Du hast Claude, ChatGPT oder Gemini?",
       "pillLeadChatGpt": "Du hast ChatGPT?",
-      "pillAction": "Verbinde dein Abo"
+      "pillAction": "Verbinde dein Abo",
+      "continue": "Ich habe {plan} verbunden. Mach weiter."
     }
   },
   "cloudBrowser": {

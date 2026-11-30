@@ -60,7 +60,8 @@ import {
   type PiUserMessage,
 } from "@stella/contracts/pi-chat";
 import type { AgentReportEnvelope } from "@stella/contracts/agent-wake-prompt";
-import { isWelcomeAssistantMessage, welcomeAssistantMessage } from "@stella/contracts/welcome-message";
+import { isWelcomeAssistantMessage, WELCOME_VERSION, welcomeAssistantMessage } from "@stella/contracts/welcome-message";
+import { parseInstallGuide } from "@stella/contracts/install-source";
 import type { DeviceSigner } from "@stella/node-shared/home/device";
 import {
   offersAgentTools,
@@ -2297,7 +2298,8 @@ export function desktopChats(options: DesktopChatsOptions) {
   // A chat kept on this computer opens with Stella's welcome. Only a chat with
   // nothing in it yet gets one; the account's chat gets its own from the cloud,
   // so importLocal leaves this one behind.
-  const welcome = async (conversationId: string): Promise<PiChatWelcomeResult> => {
+  const welcome = async (conversationId: string, rawGuide?: unknown): Promise<PiChatWelcomeResult> => {
+    const guide = parseInstallGuide(rawGuide);
     if (!conversationId.startsWith("local_")) return { seeded: false };
     const chat = await open(conversationId);
     await chat.localLog?.importNow().catch((error: unknown) => options.report(error));
@@ -2305,7 +2307,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       if ((await tx.scanEntries({ conversationId: chat.root.id, order: "descending" }, 1)).items.length > 0) return false;
       if ((await tx.doc(LiveDoc, chat.root.id)).run !== undefined) return false;
       if ((await tx.doc(InboxDoc, chat.root.id)).items.length > 0) return false;
-      await tx.appendEntry(chat.root.id, { kind: "pi.assistant", model: [welcomeAssistantMessage(Date.now()) as Message] });
+      await tx.appendEntry(chat.root.id, { kind: "pi.assistant", model: [welcomeAssistantMessage(Date.now(), { version: WELCOME_VERSION, ...(guide ? { guide } : {}) }) as Message] });
       return true;
     }, context);
     return { seeded };
@@ -3373,7 +3375,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         case "importLocal":
           return importLocal(request.conversationId, request.fromConversationId);
         case "welcome":
-          return welcome(request.conversationId);
+          return welcome(request.conversationId, request.guide);
       }
     },
     async terminateCommands(): Promise<void> {

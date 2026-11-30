@@ -706,7 +706,8 @@
       "bubble": "Hai esaurito l'uso gratuito di Stella. Collega il tuo piano ChatGPT, Claude o Gemini per continuare gratis, oppure passa a Stella Plus.",
       "pillLead": "Hai Claude, ChatGPT o Gemini?",
       "pillLeadChatGpt": "Hai ChatGPT?",
-      "pillAction": "Collega il tuo piano"
+      "pillAction": "Collega il tuo piano",
+      "continue": "Ho collegato {plan}. Vai avanti."
     }
   },
   "cloudBrowser": {

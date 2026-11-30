@@ -700,7 +700,8 @@
       "bubble": "Du har brukt opp gratisbruken din av Stella. Koble til ChatGPT-, Claude- eller Gemini-abonnementet ditt for å fortsette gratis, eller få Stella Plus.",
       "pillLead": "Har du Claude, ChatGPT eller Gemini?",
       "pillLeadChatGpt": "Har du ChatGPT?",
-      "pillAction": "Koble til abonnementet ditt"
+      "pillAction": "Koble til abonnementet ditt",
+      "continue": "Jeg har koblet til {plan}. Fortsett."
     }
   },
   "cloudBrowser": {

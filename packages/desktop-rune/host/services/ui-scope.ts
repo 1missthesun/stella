@@ -221,6 +221,36 @@ export function scopeDisposerMethod(proto: object, method: string) {
   target[method] = scoped;
 }
 
+const SUBSCRIBE = /^on[A-Z]/;
+const scopedSurfaces = new WeakSet<object>();
+
+/**
+ * Scopes every subscription on `surface` (an `on…` method returning its unsubscribe, as all of
+ * `window.electronAPI`'s are) and on its nested objects to the generation that calls it. The
+ * renderer IPC's own `on` is scoped too, but only when every frame between it and the UI is a
+ * transparent one; host code layered over the API (the device link's chat routing, which keeps
+ * listener sets of its own) is not, and what the UI subscribed through it would outlive its
+ * generation and pin all of that generation's code.
+ */
+export function scopeSubscriptions<T extends object>(surface: T): T {
+  const visit = (target: object, depth: number) => {
+    if (depth > 4 || scopedSurfaces.has(target)) return;
+    scopedSurfaces.add(target);
+    for (const key of Object.keys(target)) {
+      const descriptor = Object.getOwnPropertyDescriptor(target, key);
+      if (!descriptor || !("value" in descriptor) || !(descriptor.writable || descriptor.configurable)) continue;
+      const value = descriptor.value as unknown;
+      if (typeof value === "function") {
+        if (SUBSCRIBE.test(key)) scopeDisposerMethod(target, key);
+      } else if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+        visit(value, depth + 1);
+      }
+    }
+  };
+  visit(surface, 0);
+  return surface;
+}
+
 /**
  * Scopes a one-shot callback scheduler such as requestAnimationFrame: a replaced generation's
  * pending callbacks are cancelled and it can't schedule new ones.

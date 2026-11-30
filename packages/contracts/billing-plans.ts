@@ -83,6 +83,25 @@ export const limitingUsageLimit = (usage: UsageWindows, atShare: number): UsageL
   return found;
 };
 
+/**
+ * The one limit to show when there's room for a single bar: the most used, the
+ * later reset winning a tie, so someone near their 5-hour limit doesn't see a
+ * near-empty month. The monthly allowance (Free's one-time one) when none is used.
+ */
+export const mostUsedUsageLimit = (usage: UsageWindows): UsageLimitShare | null => {
+  let found: UsageLimitShare | null = null;
+  for (const limit of usageLimitShares(usage)) {
+    if (
+      !found ||
+      limit.share > found.share + 1e-9 ||
+      (Math.abs(limit.share - found.share) <= 1e-9 && limit.share > 0 && (limit.resetsAt ?? Infinity) > (found.resetsAt ?? Infinity))
+    ) {
+      found = limit;
+    }
+  }
+  return found;
+};
+
 export type PlanBudget = {
   rollingUsd: number;
   rollingWindowHours: number;

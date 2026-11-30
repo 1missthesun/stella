@@ -19,7 +19,7 @@ export const LEGAL_LAST_UPDATED = "November 22, 2026";
 export const PRIVACY_LAST_UPDATED = LEGAL_LAST_UPDATED;
 
 export const TERMS_OF_SERVICE = `Stella — FROMYOU, LLC
-Last updated: October 16, 2026
+Last updated: November 30, 2026
 
 1. Who we are and what these Terms cover
 
@@ -120,6 +120,8 @@ These restrictions apply to our Service, not to rights the MIT License grants in
 Stella code made available under the MIT License may be used under that license. Components with their own notices or licenses remain subject to those licenses. These Terms do not replace or amend open-source licenses or revoke rights they grant.
 
 The Stella name, logos, and FROMYOU branding are not licensed for use as your own branding or to imply our endorsement. Open-source code permissions do not authorize access to our hosted infrastructure, paid credits, third-party accounts, or provider subscriptions without the required authorization.
+
+Copyright complaints. If you believe material available through the Service infringes your copyright, send a notice to our designated Copyright Agent as described at https://stella.sh/copyright. We respond to notices under the Digital Millennium Copyright Act and terminate, in appropriate circumstances, the accounts of repeat infringers.
 
 Modifying an app or installing a third-party skill, extension, or MCP server can change its behavior and data access. You are responsible for choosing and reviewing modifications and third-party components you use.
 
@@ -464,6 +466,62 @@ FROMYOU, LLC
 131 Continental Drive, Suite 305  
 Newark, DE 19713, United States  
 contact@fromyou.ai`;
+
+export const COPYRIGHT_POLICY = `Stella — FROMYOU, LLC
+Last updated: November 30, 2026
+
+FROMYOU, LLC respects the rights of copyright owners and expects people who use Stella to do the same. This policy explains how to tell us about material on Stella or FROMYOU's other services that you believe infringes your copyright, and how we respond under the Digital Millennium Copyright Act (17 U.S.C. § 512).
+
+1. Our designated Copyright Agent
+
+Send copyright infringement notices to our designated agent:
+
+Copyright Agent  
+FROMYOU, LLC  
+131 Continental Drive, Suite 305  
+Newark, DE 19713, United States  
+Phone: +1 302-533-1330  
+Email: contact@fromyou.ai
+
+Email is the fastest way to reach us. Please put "DMCA notice" in the subject line. This address is for copyright notices and counter-notices; other messages sent to the Copyright Agent may not receive a response.
+
+2. What a notice must include
+
+To be effective, your written notice must include:
+
+• A physical or electronic signature of the copyright owner or a person authorized to act on their behalf.
+• Identification of the copyrighted work you claim is infringed, or a representative list if several works are covered by one notice.
+• Identification of the material you claim is infringing and that you want removed or disabled, with enough information for us to find it, such as the specific stella.sh URL, share link, published app address, or a description of where it appears in the app.
+• Your name, mailing address, telephone number, and email address.
+• A statement that you have a good-faith belief that the use of the material is not authorized by the copyright owner, its agent, or the law.
+• A statement that the information in the notice is accurate and, under penalty of perjury, that you are the copyright owner or authorized to act on the owner's behalf.
+
+Under 17 U.S.C. § 512(f), anyone who knowingly and materially misrepresents that material is infringing may be liable for damages. If you are unsure whether material infringes your rights, consider seeking legal advice before sending a notice.
+
+3. What we do when we receive a notice
+
+When we receive a notice that substantially complies with these requirements, we act expeditiously to remove or disable access to the material, and we make reasonable efforts to tell the person who posted it, including a copy of the notice where appropriate.
+
+Stella can also show material provided by third-party services, such as emote images from 7TV or BetterTTV. If a notice concerns that material, we stop showing it in Stella, and you may also wish to contact the service that hosts it.
+
+4. Counter-notices
+
+If material you posted was removed or disabled and you believe this was a mistake or misidentification, you may send our Copyright Agent a counter-notice that includes:
+
+• Your physical or electronic signature.
+• Identification of the material that was removed or disabled and where it appeared before it was removed.
+• A statement under penalty of perjury that you have a good-faith belief the material was removed or disabled as a result of mistake or misidentification.
+• Your name, address, and telephone number, and a statement that you consent to the jurisdiction of the federal district court for the judicial district in which your address is located (or, if your address is outside the United States, any judicial district in which FROMYOU may be found), and that you will accept service of process from the person who sent the original notice or their agent.
+
+When we receive a valid counter-notice, we send a copy to the person who sent the original notice. Unless they tell us within 10 business days that they have filed an action seeking a court order against you, we may restore the material 10 to 14 business days after we receive the counter-notice.
+
+5. Repeat infringers
+
+We terminate, in appropriate circumstances, the accounts of users who are repeat infringers, and we may restrict sharing or publishing for accounts that receive notices.
+
+6. Other concerns
+
+This policy covers copyright. For other questions about content or your account, email contact@fromyou.ai. Our Terms of Service are at https://stella.sh/terms.`;
 
 export const AI_DATA_SHARING = {
   "intro": "Stella uses third-party AI services to respond and carry out tasks. By choosing \"I Understand & Agree,\" you allow the AI data sharing described below for the features you use. You can choose \"Don't Agree\" and avoid AI use. This is not consent to advertising or model training on your conversation content.",

@@ -63,6 +63,7 @@ const nextConfig: NextConfig = {
       { source: "/agents.md", destination: "/one-chat.md", permanent: true },
       { source: "/go", destination: "/pricing", statusCode: 301 },
       { source: "/slack", destination: "/crew", permanent: true },
+      { source: "/dmca", destination: "/copyright", permanent: true },
       ...Object.entries(MOVED_ANSWER_SLUGS).flatMap(([from, to]) => [
         { source: `/ai/${from}`, destination: `/ai/${to}`, permanent: true },
         { source: `/ai/${from}.md`, destination: `/ai/${to}.md`, permanent: true },

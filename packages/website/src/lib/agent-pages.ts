@@ -10,6 +10,7 @@ import {
   LEGAL_TITLES,
   PRIVACY_POLICY,
   TERMS_OF_SERVICE,
+  COPYRIGHT_POLICY,
 } from "@/lib/legal-text";
 import { BUDGET_COVERS, INCLUDED_IN_EVERY_PLAN, PLAN_CATALOG, PLAN_ORDER, planPriceLabel } from "@/lib/plans";
 import { howLlmsFull, howLlmsSections } from "@/lib/problems/markdown";
@@ -439,6 +440,13 @@ export const AGENT_PAGES: AgentPage[] = [
     description: "Terms governing your use of Stella.",
     markdown: renderLegal(LEGAL_TITLES.terms, "/terms", TERMS_OF_SERVICE),
   },
+  {
+    route: "/copyright",
+    mdPath: "/copyright.md",
+    label: "Copyright and DMCA Policy",
+    description: "How to send FROMYOU's designated Copyright Agent a DMCA notice.",
+    markdown: renderLegal("Copyright and DMCA Policy", "/copyright", COPYRIGHT_POLICY),
+  },
 ];
 
 const SUMMARY = [
@@ -495,7 +503,7 @@ export function renderLlmsTxt(): string {
 }
 
 export function renderLlmsFull(): string {
-  const skip = new Set(["/learn-more/whats-new.md", "/privacy.md", "/terms.md", "/faq.md", "/ai.md"]);
+  const skip = new Set(["/learn-more/whats-new.md", "/privacy.md", "/terms.md", "/copyright.md", "/faq.md", "/ai.md"]);
   const parts = ["# Stella", "", ...SUMMARY, ""];
   for (const page of AGENT_PAGES) {
     if (skip.has(page.mdPath)) continue;

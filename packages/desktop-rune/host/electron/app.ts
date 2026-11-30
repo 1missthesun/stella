@@ -238,6 +238,8 @@ class App extends EventEmitter {
     if (process.platform !== "win32") return;
     void engine()?.app.setAppUserModelId(id).catch((error: Error) => warnOnce("app.setAppUserModelId", `engine app.setAppUserModelId failed: ${error.message}`));
   }
+  /** Electron registers its own COM toast activator under this class; the engine serves the class Stella.lnk names. */
+  setToastActivatorCLSID(_clsid: string) {}
   setActivationPolicy() {}
   setBadgeCount(count?: number) {
     this.badgeCount = Math.max(0, Math.floor(count ?? 0));

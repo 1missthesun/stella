@@ -4,6 +4,7 @@ import path from "node:path";
 import { bundledModels } from "./bundled-models.js";
 import { discoverLocalModels } from "./local-model-servers.js";
 import { LOCAL_MODEL_PROVIDER_ID } from "@stella/contracts/local-model";
+import { loadLocalPreferences } from "@stella/node-shared/preferences/local-preferences.js";
 import { STELLA_RELAY_PROVIDERS } from "@stella/contracts/stella-api";
 import { isRetiredAssistantProvider } from "@stella/contracts/provider-display";
 import {
@@ -428,7 +429,6 @@ export class ModelRuntime {
     this.readLiveCatalogs();
     await this.reloadConfig();
     await this.refresh({ allowNetwork: options.allowNetwork ?? true });
-    void this.refreshLocalServers();
     if (this.revision === revisionBeforeInitialization) {
       this.publishCatalogSnapshot();
     }
@@ -545,7 +545,10 @@ export class ModelRuntime {
 
   /**
    * Asks the model servers on this computer which models they have, so Models lists what is
-   * really installed. A server started or a model pulled later shows the next time Models lists.
+   * really installed. Asked only when Models opens or refreshes, or when an agent's model or
+   * models.json is a local one, never at start: most people have no local server, and a refused
+   * connection to a closed port is slow on Windows. A local turn doesn't need the answer; its
+   * model is built from its id.
    */
   private refreshLocalServers(): Promise<void> {
     this.localServerProbe ??= discoverLocalModels()
@@ -1007,6 +1010,8 @@ export class ModelRuntime {
   async getSnapshotForListing(
     options: {
       forceRefresh?: boolean;
+      /** Models is open: look for local model servers even when no agent uses one. */
+      discoverLocalModels?: boolean;
     } = {},
   ): Promise<ModelRuntimeSnapshot> {
     await this.reloadConfig();
@@ -1016,10 +1021,27 @@ export class ModelRuntime {
         this.refreshLocalServers(),
       ]);
     } else {
-      void this.refreshLocalServers();
+      if (options.discoverLocalModels || this.usesLocalModel()) {
+        void this.refreshLocalServers();
+      }
       void this.refresh({ allowNetwork: true }).catch(() => undefined);
     }
     return this.getSnapshot();
+  }
+
+  /** Whether an agent's chosen model is on a local server, or models.json sets one up. */
+  private usesLocalModel(): boolean {
+    if (this.config.getProvider(LOCAL_MODEL_PROVIDER_ID)) return true;
+    if (!this.stellaDataDir) return false;
+    try {
+      const preferences = loadLocalPreferences(this.stellaDataDir);
+      return [
+        ...Object.values(preferences.modelOverrides),
+        ...Object.values(preferences.defaultModels),
+      ].some((model) => model.startsWith(`${LOCAL_MODEL_PROVIDER_ID}/`));
+    } catch {
+      return false;
+    }
   }
 
   getModels(providerId: string): Model<Api>[] {

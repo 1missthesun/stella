@@ -1303,7 +1303,7 @@ export type IpcInvokeContract = {
     }
   >;
   [IPC_PREFERENCES_LIST_MODELS]: Invoke<
-    [options?: { forceRefresh?: boolean }],
+    [options?: { forceRefresh?: boolean; discoverLocalModels?: boolean }],
     RuntimeModelCatalogSnapshot
   >;
 

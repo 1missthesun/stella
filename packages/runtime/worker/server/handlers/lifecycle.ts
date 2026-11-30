@@ -61,12 +61,14 @@ export const lifecycleHandlers: WorkerRpcHandlers = {
 
   [METHOD_NAMES.INTERNAL_WORKER_LIST_MODELS]: async (params, ctx) => {
     const modelRuntime = await ctx.modelCatalog.ensureSubscription();
-    const forceRefresh =
-      Boolean(params) &&
-      typeof params === "object" &&
-      (params as { forceRefresh?: unknown }).forceRefresh === true;
+    const options = (
+      Boolean(params) && typeof params === "object" ? params : {}
+    ) as { forceRefresh?: unknown; discoverLocalModels?: unknown };
     return ModelCatalog.toCatalogWire(
-      await modelRuntime.getSnapshotForListing({ forceRefresh }),
+      await modelRuntime.getSnapshotForListing({
+        forceRefresh: options.forceRefresh === true,
+        discoverLocalModels: options.discoverLocalModels === true,
+      }),
     );
   },
 };

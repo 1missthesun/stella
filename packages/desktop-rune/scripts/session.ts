@@ -5,7 +5,7 @@
 //
 // Lifecycle
 //   bun scripts/session.ts start [--account signed-in|plus|pro|max|signed-out] [--email <test account>] [--engine pinned|build|<path>]
-//       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--default-size] [--name <run>]
+//       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--default-size] [--real-desktop] [--name <run>]
 //   bun scripts/session.ts restart          stop, then start again on the same data, home and account (a real app restart)
 //   bun scripts/session.ts info             the run record, health and open windows
 //   bun scripts/session.ts stop
@@ -20,6 +20,11 @@
 //   bun scripts/session.ts shot <file.png> [--window <id>] [--screen]   the window's pixels; --screen: the whole private display (Linux)
 //   bun scripts/session.ts record <dir> [--seconds <s>] [--fps <n>] [--window <id>]
 //   bun scripts/session.ts eval '<async function body using api, windows, electron, extra, main>'
+// The stand-in desktop (Linux): its own session bus, see privateDesktop below
+//   bun scripts/session.ts desktop [state]                       bound global shortcuts, notifications, tray items and menus, keyring items
+//   bun scripts/session.ts desktop shortcut <Ctrl+Shift+Y|id>      press a bound global shortcut (portal Activated, then Deactivated)
+//   bun scripts/session.ts desktop notification <id> [--action <key>]   click a notification (default action unless named)
+//   bun scripts/session.ts desktop tray [--click <menu label>]    activate the tray icon, or pick an item from its menu
 //
 // --engine: `pinned` (default) is the published engine packages/desktop/launcher.json pins, the one the
 // launchers start for this source; it is downloaded once into ~/.cache/stella-verify/rune-engine/<version>/.
@@ -40,6 +45,9 @@
 // invisible, click-through, never activated, still presenting for shot/record/input); --show puts a real
 // window on screen under a shared window slot (~/projects/rune-window-slot.sh), without focus.
 // Linux --show runs on the real display (Hyprland: floating, no initial focus, W×H at POS="x y").
+// Linux runs (--show included) get their own session bus and runtime folder with stand-ins for the
+// shortcut portal, notifications, tray and keyring (scripts/harness-desktop.ts): nothing reaches the user's
+// desktop services. --real-desktop uses the user's session bus instead (only to prove real portal behaviour).
 // --default-size opens the main window as the launcher does (no STELLA_RUNE_W/H: Electron's size and
 // place); SCREEN=WxH sizes the private display. The run name defaults to one per checkout.
 
@@ -299,6 +307,81 @@ const showOnHyprland = async (env: Record<string, string>, command: string[], w:
   return pid;
 };
 
+/**
+ * Linux: the run's own session bus and runtime folder, so a test copy never reaches the user's desktop
+ * services. Shortcuts it binds, tray icons, notifications and its keyring entry land on stand-ins
+ * (scripts/harness-desktop.ts) that `session.ts desktop` reads and drives, and the owned-process
+ * registry and browser-bridge sockets stay in the run folder. Only sound (PipeWire, Pulse), task
+ * containment (systemd --user) and, with --show, the real display are shared. --real-desktop skips it.
+ */
+const privateDesktop = async (env: Record<string, string>, show: boolean) => {
+  const real = process.env.XDG_RUNTIME_DIR;
+  const runtime = path.join(RUN_DIR, "xdg");
+  rmSync(runtime, { recursive: true, force: true });
+  mkdirSync(runtime, { recursive: true, mode: 0o700 });
+  const wayland = process.env.WAYLAND_DISPLAY ?? "";
+  const shared = ["pipewire-0", "pipewire-0-manager", "pulse", "systemd", ...(show ? ["hypr", ...(wayland && !wayland.includes("/") ? [wayland, `${wayland}.lock`] : [])] : [])];
+  if (real) for (const name of shared) if (existsSync(path.join(real, name))) symlinkSync(path.join(real, name), path.join(runtime, name));
+  const socket = path.join(runtime, "bus");
+  const conf = path.join(RUN_DIR, "dbus.conf");
+  // No <servicedir>: nothing is activated on demand, so a name with no stand-in is simply absent.
+  writeFileSync(conf, `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path=${socket}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
+`);
+  const log = openSync(path.join(RUN_DIR, "desktop.log"), "a");
+  const daemon = spawn("dbus-daemon", [`--config-file=${conf}`, "--nofork", "--nopidfile"], { stdio: ["ignore", log, log], detached: true });
+  let failed: string | undefined;
+  daemon.on("error", (error) => { failed = `dbus-daemon: ${error.message} (install dbus, or start with --real-desktop)`; });
+  daemon.unref();
+  for (let i = 0; i < 100 && !failed && !existsSync(socket); i++) await Bun.sleep(30);
+  if (failed || !existsSync(socket)) { closeSync(log); try { process.kill(daemon.pid!); } catch {} throw new Error(failed ?? `The run's session bus did not start; see ${path.join(RUN_DIR, "desktop.log")}.`); }
+  const address = `unix:path=${socket}`;
+  const stateDir = path.join(RUN_DIR, "desktop");
+  rmSync(stateDir, { recursive: true, force: true });
+  const desktop = spawn(process.execPath, [path.join(import.meta.dir, "harness-desktop.ts"), address, stateDir], { stdio: ["ignore", log, log], detached: true });
+  desktop.unref();
+  closeSync(log);
+  for (let i = 0; i < 200 && alive(desktop.pid!) && !existsSync(path.join(stateDir, "control.sock")); i++) await Bun.sleep(25);
+  if (!existsSync(path.join(stateDir, "control.sock"))) {
+    for (const pid of [desktop.pid, daemon.pid]) { try { process.kill(pid!); } catch {} }
+    throw new Error(`The run's stand-in desktop did not start; see ${path.join(RUN_DIR, "desktop.log")}.`);
+  }
+  Object.assign(env, {
+    XDG_RUNTIME_DIR: runtime,
+    DBUS_SESSION_BUS_ADDRESS: address,
+    ...(show && wayland && !wayland.includes("/") ? { WAYLAND_DISPLAY: path.join(runtime, wayland) } : {}),
+  });
+  return { bus: daemon.pid!, desktop: desktop.pid! };
+};
+
+/** `desktop`: what the app put on the run's stand-in desktop, or a press/click on it. */
+async function desktopCommand(action: string | undefined) {
+  const run = readRun();
+  const sock = path.join(run.runDir, "desktop", "control.sock");
+  if (!existsSync(sock)) fail("This run has no stand-in desktop (Linux only; not with --real-desktop).");
+  const query = (() => {
+    switch (action ?? "state") {
+      case "state": return "/state";
+      case "shortcut": {
+        const which = rest.find((a, i) => i > 0 && !a.startsWith("--") && rest[i - 1] !== "--name");
+        if (!which) fail("usage: session.ts desktop shortcut <trigger, e.g. Ctrl+Shift+Y, or shortcut id>");
+        return `/shortcut?which=${encodeURIComponent(which!)}`;
+      }
+      case "notification": {
+        const id = rest.find((a, i) => i > 0 && /^\d+$/.test(a));
+        if (!id) fail("usage: session.ts desktop notification <id> [--action <key>]");
+        return `/notification?id=${id}&action=${encodeURIComponent(flag("--action") ?? "default")}`;
+      }
+      case "tray": return `/tray${flag("--click") ? `?click=${encodeURIComponent(flag("--click")!)}` : ""}`;
+      default: return fail("usage: session.ts desktop [state|shortcut <which>|notification <id> [--action <key>]|tray [--click <label>]]");
+    }
+  })();
+  const response = await fetch(`http://desktop${query}`, { unix: sock } as RequestInit);
+  console.log(JSON.stringify(await response.json(), null, 1));
+  if (!response.ok) process.exit(1);
+}
+
 /** The last lines of the run's log that say something (sway's own chatter left out). */
 const logTail = (lines = 25) => {
   try {
@@ -410,6 +493,8 @@ async function start() {
     child.unref();
     return child.pid ?? 0;
   };
+  const privateBus = !MAC && !WIN && !has("--real-desktop");
+  if (privateBus) Object.assign(pids, await privateDesktop(env, has("--show") && !headless));
   if (headless) {
     const stdoutLog = openSync(path.join(RUN_DIR, "host.stdout"), "a");
     pids.host = launch([BUN, path.join(ROOT, "host/services/headless.ts")], ["ignore", stdoutLog, log, ...(launcherChannel ? [3] : [])]);
@@ -433,6 +518,7 @@ async function start() {
       else slot = acquireSlot();
     } else if (has("--show")) {
       for (const key of ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE", "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE", "GDK_SCALE", "XCURSOR_THEME", "XCURSOR_SIZE", "XCURSOR_PATH"]) {
+        if (privateBus && ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY"].includes(key)) continue;
         if (process.env[key]) env[key] = process.env[key]!;
       }
     } else {
@@ -440,8 +526,8 @@ async function start() {
       if (!sway.path) fail(`no sway for the run's private display (system sway, STELLA_VERIFY_SWAY=<path>, or .agents/skills/verify-stella/scripts/fetch-sway.sh): ${sway.output ?? ""}`);
       const [sw, sh] = process.env.SCREEN?.split("x").map(Number) ?? [w + 40, h + 40];
       const scale = Number(process.env.SCALE ?? 1) || 1;
-      // Its own runtime folder: the socket, and nothing of the user's session (the engine keeps the
-      // real one, for the session bus and PipeWire).
+      // The compositor's own runtime folder: the socket, and nothing of the user's session (the app
+      // gets the run's own one from privateDesktop, with PipeWire shared).
       const runtime = path.join(RUN_DIR, "wl");
       rmSync(runtime, { recursive: true, force: true });
       mkdirSync(runtime, { recursive: true, mode: 0o700 });
@@ -472,7 +558,7 @@ async function start() {
       for (let i = 0; i < 100 && alive(compositor.pid!) && !existsSync(display); i++) await Bun.sleep(50);
       if (!alive(compositor.pid!) || !existsSync(display)) throw new Error(`The run's private display (sway) could not start; see ${path.join(RUN_DIR, "host.log")}.`);
       Object.assign(env, {
-        // An absolute socket path: the engine keeps the real XDG_RUNTIME_DIR.
+        // An absolute socket path: the engine's XDG_RUNTIME_DIR is not the compositor's.
         WAYLAND_DISPLAY: display,
         XDG_SESSION_TYPE: "wayland",
         // Software Vulkan (lavapipe) unless the caller names a driver (e.g. NVIDIA's ICD, to measure real GPU memory).
@@ -732,7 +818,7 @@ async function stop(): Promise<Run | null> {
   if (!existsSync(POINTER)) { console.log("no run"); return null; }
   const run = readRun();
   const app = run.pids.host ?? run.pids.engine;
-  const marker: Record<string, string | undefined> = { host: "host/services/headless.ts", engine: run.engine?.path ?? process.env.BIN ?? "stella-engine", compositor: path.join(RUN_DIR, "sway.conf") };
+  const marker: Record<string, string | undefined> = { host: "host/services/headless.ts", engine: run.engine?.path ?? process.env.BIN ?? "stella-engine", compositor: path.join(RUN_DIR, "sway.conf"), bus: path.join(RUN_DIR, "dbus.conf"), desktop: "harness-desktop.ts" };
   const ours = (name: string, pid: number) => alive(pid) && !!marker[name] && cmdline(pid).join(" ").includes(marker[name]!);
   const tree = app && ours(run.pids.host ? "host" : "engine", app) ? descendants(app) : [];
   const quitAt = Date.now();
@@ -744,7 +830,7 @@ async function stop(): Promise<Run | null> {
   for (let i = 0; i < 30 && tree.some(alive); i++) await Bun.sleep(100);
   const lingering = tree.filter(alive).map((pid) => ({ pid, command: cmdline(pid).slice(0, 3).join(" ") }));
   const signal = (sig: NodeJS.Signals) => {
-    for (const name of ["host", "engine", "compositor"]) {
+    for (const name of ["host", "engine", "compositor", "bus", "desktop"]) {
       const pid = run.pids[name];
       if (!pid || !ours(name, pid)) continue;
       try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch {} }
@@ -782,10 +868,11 @@ const commands: Record<string, () => Promise<unknown>> = {
   start, restart, stop, info, elements, tap, wait, settle, record: () => record(positional ?? path.join(readRun().evidenceDir, `record-${Date.now()}`)),
   type: typeText, key: () => key(positional), input: () => input(positional), eval: () => evaluate(rest.filter((a, i) => a !== "--name" && rest[i - 1] !== "--name").join(" ")),
   shot: () => shot(positional ?? path.join(readRun().evidenceDir, `shot-${Date.now()}.png`)), dir: async () => console.log(RUN_DIR),
+  desktop: () => desktopCommand(positional),
 };
 const run = command ? commands[command] : undefined;
 if (!run) {
-  console.error("usage: session.ts start|restart|info|stop|elements|tap|type|key|wait|settle|input|shot|record|eval|dir (see the header of scripts/session.ts)");
+  console.error("usage: session.ts start|restart|info|stop|elements|tap|type|key|wait|settle|input|shot|record|eval|desktop|dir (see the header of scripts/session.ts)");
   process.exit(2);
 }
 await run();

@@ -14,11 +14,36 @@ type TurnStateArchiveSessionFactory<TSession> = {
   }) => Promise<TSession>;
 };
 
+// A finished checkpoint deletes its archive session after it has answered, so
+// the reply does not wait on that round trip. A replay of the same request
+// reuses the session id, so it first waits for that deletion to land; otherwise
+// the late delete could remove the replay's new session.
+const releasingArchiveSessions = new Map<string, Promise<void>>();
+
+export const releaseTurnStateArchiveSession = (args: {
+  sandbox: Pick<TurnStateArchiveSessionFactory<unknown>, "deleteSession">;
+  sessionId: string;
+}): Promise<void> => {
+  const previous = releasingArchiveSessions.get(args.sessionId);
+  const release = (async () => {
+    await previous;
+    await args.sandbox.deleteSession(args.sessionId).catch(() => undefined);
+  })();
+  releasingArchiveSessions.set(args.sessionId, release);
+  void release.finally(() => {
+    if (releasingArchiveSessions.get(args.sessionId) === release) {
+      releasingArchiveSessions.delete(args.sessionId);
+    }
+  });
+  return release;
+};
+
 export const replaceTurnStateArchiveSession = async <TSession>(args: {
   sandbox: TurnStateArchiveSessionFactory<TSession>;
   sessionId: string;
   commandTimeoutMs: number;
 }): Promise<TSession> => {
+  await releasingArchiveSessions.get(args.sessionId);
   await args.sandbox.deleteSession(args.sessionId).catch(() => undefined);
   return await args.sandbox.createSession({
     id: args.sessionId,

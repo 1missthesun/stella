@@ -32,6 +32,7 @@ import { uploadTurnStateArchive } from "../turn-state-archive.js";
 import {
   parseTurnStateCheckpointRequest,
   publicTurnStateCheckpointReceipt,
+  releaseTurnStateArchiveSession,
   replaceTurnStateArchiveSession,
 } from "../turn-state-checkpoint.js";
 import type {
@@ -610,8 +611,12 @@ export const executeTurnStateCheckpoint = async (
     step("recorded");
     return receipt;
   } finally {
-    await sandbox.deleteSession(session.id).catch(() => undefined);
-    step("sessionDeleted");
+    // Answered before the session is gone; the delete finishes in the
+    // background and a replay of this request waits for it.
+    void releaseTurnStateArchiveSession({
+      sandbox,
+      sessionId: archiveSessionId,
+    });
     log("info", "turn_state_checkpoint_timing", {
       turnId: turn.turnId,
       role: turn.agentRole ?? "agent",

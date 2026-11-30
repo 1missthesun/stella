@@ -794,18 +794,14 @@ export const uploadTurnStateArchive = async (args: {
             claimTargetScratchCommand(args.target, scratchId),
             prepareScratchCommand(args.target, scratchId),
             buildArchiveCommand(args.target, scratchId),
+            // Still under the creation lock: confirm the claim is ours and
+            // refresh it before the archive streams out, without another exec.
+            heartbeatTargetScratchCommand(args.target, scratchId),
           ].join("\n"),
           "Turn state archive creation",
         ),
       );
       step(`archiveBuilt:${digest.sizeBytes}`);
-      await runOwnedLockedCommand(
-        args.session,
-        args.target,
-        heartbeatTargetScratchCommand(args.target, scratchId),
-        "Turn state archive claim heartbeat",
-      );
-      step("claimHeartbeat");
       const expected = {
         kind: args.target.kind,
         key: args.key,
@@ -813,9 +809,9 @@ export const uploadTurnStateArchive = async (args: {
         sha256: digest.sha256,
         target: args.target,
       } as const;
-      const existing = await reusableStoredArchive(args.bucket, expected);
-      if (existing) return { archive: existing, replayed: true };
-      step("headChecked");
+      // No head first: the create-only put below returns null when this key
+      // already holds an object, and that object is then checked against the
+      // expectation exactly as a reusable replay would be.
 
       // Cloud Builder pins Sandbox to RPC. `encoding: "none"` is the raw-byte
       // RPC path; unlike readFileStream(), it is not an SSE/base64 envelope.
@@ -865,17 +861,19 @@ export const uploadTurnStateArchive = async (args: {
         throw error;
       }
 
+      if (putResult) {
+        // R2 answers a put only once the object is durable and readable. The
+        // owner checks the stored object again before it records the upload.
+        assertStoredObject(putResult, expected);
+        step("verified");
+        return { archive: asDescriptor(expected, putResult), replayed: false };
+      }
       const verified = await reusableStoredArchive(args.bucket, expected);
       if (!verified) {
-        throw new Error(
-          putResult
-            ? "Turn state archive upload was not durably visible."
-            : "Turn state archive upload lost its conditional race.",
-        );
+        throw new Error("Turn state archive upload lost its conditional race.");
       }
-      if (putResult) assertStoredObject(putResult, expected, verified.etag);
       step("verified");
-      return { archive: verified, replayed: putResult === null };
+      return { archive: verified, replayed: true };
     },
   );
 };

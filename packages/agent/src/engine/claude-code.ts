@@ -59,6 +59,7 @@ import { fitCodeDescriptionForClaudeCode } from "@stella/runtime/kernel/tools/co
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { residentContextAsOf, residentContextKind, withResidentContext } from "../stella/resident-context.ts";
 import { claudeCodeTranscript, type ClaudeCodeTranscriptMeta } from "@stella/runtime/kernel/integrations/claude-code-transcript";
+import { isImageRef } from "@stella/runtime/kernel/shared/image-ref";
 import { isPiCompactionBoundary } from "../stella/handover.ts";
 import { isSafeguardContextBoundary } from "../stella/safeguard.ts";
 import { ANTIGRAVITY_CLI_ENGINE_EXTENSION, ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_ENGINE_EXTENSION, CLAUDE_CODE_PROVIDER_ID } from "./selection.ts";
@@ -235,6 +236,12 @@ export type ClaudeCodeTransport = {
   preflight?(session: ClaudeCodeSessionRef): Promise<void>;
   resume?(session: ClaudeCodeSessionRef, args: { held?: string; lastReply?: string }): Promise<{ sessionId?: string; restored?: boolean }>;
   hydrate?(session: ClaudeCodeSessionRef, transcript: (meta: ClaudeCodeTranscriptMeta) => string): Promise<string>;
+  /**
+   * Turns the conversation's stored-image references (`stella-r2-image:`) back into bytes, for a transport that can
+   * reach that storage. A session `hydrate` writes carries only real image bytes; a reference left as it is goes in
+   * as a note that the image was left out.
+   */
+  inlineImages?<T extends { type: string }>(content: readonly T[]): Promise<readonly T[]>;
   close?(session: ClaudeCodeSessionRef): void;
   wakeUsageLimitHolds?(sessionKeys: ReadonlySet<string>): number;
 };
@@ -389,6 +396,9 @@ const cliResultText = (content: unknown): string =>
 
 const imagesOf = (content: Message["content"]): ImageContent[] =>
   typeof content === "string" ? [] : (content as { type: string }[]).filter((part): part is ImageContent => part.type === "image");
+
+const holdsImageRef = (message: Message): boolean =>
+  (message.role === "user" || message.role === "toolResult") && imagesOf(message.content).some((image) => isImageRef(image.data));
 
 const hash = (value: string): string => createHash("sha256").update(value).digest("hex").slice(0, 32);
 
@@ -643,6 +653,23 @@ export type ClaudeCodeEngine = ReturnType<typeof createClaudeCodeEngine>;
 export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
   const flavor = options.flavor ?? CLAUDE_CODE_FLAVOR;
   const report = options.report ?? ((error: unknown) => console.error(`[${flavor.extensionName}]`, error));
+
+  /** `messages` with their stored-image references turned back into bytes, where the transport can reach them. */
+  const withImageBytes = async (messages: readonly Message[]): Promise<readonly Message[]> => {
+    const inline = options.transport.inlineImages?.bind(options.transport);
+    if (!inline || !messages.some(holdsImageRef)) return messages;
+    return await Promise.all(
+      messages.map(async (message) => {
+        if (!holdsImageRef(message)) return message;
+        try {
+          return { ...message, content: [...(await inline(message.content as readonly (TextContent | ImageContent)[]))] } as Message;
+        } catch (error) {
+          report(error);
+          return message;
+        }
+      }),
+    );
+  };
   const sessions = new Map<string, Session>();
   const calls = new Map<string, CallRecord>();
   const nativeResults = new Map<string, NativeResult>();
@@ -772,7 +799,8 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       sessionKey: `${binding.session.sessionKey}:compact:${crypto.randomUUID()}`,
       ephemeral: true,
     };
-    const sessionId = await hydrate(ref, (meta) => claudeCodeTranscript(withResidentContext(messages), meta, sameToolName));
+    const written = await withImageBytes(withResidentContext(messages));
+    const sessionId = await hydrate(ref, (meta) => claudeCodeTranscript(written, meta, sameToolName));
     if (!sessionId) return undefined;
     const prompt = `/compact ${instructions ?? ""}`.trim();
     let summary: string | undefined;
@@ -835,9 +863,13 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
     const hydrate = options.transport.hydrate;
     const written = hydrate
       ? async () =>
-          await hydrate(ref, (meta) =>
-            claudeCodeTranscript(prior, meta, sameToolName, thinkingOn(prior, modelInfo.id, options.resolveModel?.(modelInfo.id))),
-          ).catch((error: unknown) => {
+          await withImageBytes(prior)
+            .then((ready) =>
+              hydrate(ref, (meta) =>
+                claudeCodeTranscript(ready, meta, sameToolName, thinkingOn(prior, modelInfo.id, options.resolveModel?.(modelInfo.id))),
+              ),
+            )
+            .catch((error: unknown) => {
             report(error);
             return undefined;
           })
@@ -1157,14 +1189,17 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
     });
     const promptAt = trailingUsers(conversation).start;
     const hydrate = async (): Promise<string | undefined> => {
-      if (promptAt === 0 || !options.transport.hydrate) return undefined;
-      const sessionId = await options.transport
-        .hydrate(binding.session, (meta) =>
-          claudeCodeTranscript(
-            conversation.slice(0, promptAt),
-            meta,
-            sameToolName,
-            thinkingOn(conversation, request.model.id, options.resolveModel?.(request.model.id)),
+      const transport = options.transport;
+      if (promptAt === 0 || !transport.hydrate) return undefined;
+      const sessionId = await withImageBytes(conversation.slice(0, promptAt))
+        .then((earlier) =>
+          transport.hydrate!(binding.session, (meta) =>
+            claudeCodeTranscript(
+              earlier,
+              meta,
+              sameToolName,
+              thinkingOn(conversation, request.model.id, options.resolveModel?.(request.model.id)),
+            ),
           ),
         )
         .catch((error: unknown) => {

@@ -40,6 +40,8 @@ type ChatTimelineProps = {
   isLoadingHistory?: boolean;
   emptyState?: ReactNode;
   extraTail?: ReactNode;
+  /** Why the history stops where it does (the conversation's start, or as far back as it can load), shown at its top. */
+  historyNotice?: string | null;
   indicator?: InlineWorkingIndicatorMountProps;
   list?: ChatListBinding;
   recycleItems?: boolean;
@@ -148,6 +150,17 @@ function HistoryStatus() {
           Loading earlier messages...
         </text>
       </box>
+    </row>
+  );
+}
+
+function HistoryEnd({ text: notice }: { text: string }) {
+  const tokens = useTokens();
+  return (
+    <row w="full" justify="center" px={12} pb={ROW_GAP}>
+      <text role="status" size={fontSize.sm} color={tokens.c.textWeaker} textAlign="center">
+        {notice}
+      </text>
     </row>
   );
 }
@@ -284,6 +297,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   isLoadingHistory,
   emptyState,
   extraTail,
+  historyNotice,
   indicator,
   list,
   alignItemsAtEnd = false,
@@ -426,7 +440,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     </FollowingScrollBox>
   );
 
-  if (isLoadingHistory && rows.length === 0) {
+  if ((isLoadingHistory || (isLoadingOlder && hasOlderEvents)) && rows.length === 0) {
     return fallback(
       <Icon icon={withStroke(Icons.stella.LoaderCircle, 2)} size={18} color={tokens.c.textWeak} spin={0.8} />,
       { role: "status", label: t("app.chat.timeline.loadingConversation") },
@@ -446,7 +460,7 @@ export const ChatTimeline = memo(function ChatTimeline({
             )
           : (emptyState ?? (
               <text py={40} px={20} size={fontSize.md} color={tokens.c.textWeaker} textAlign="center">
-                {t("app.chat.timeline.empty")}
+                {historyNotice ?? t("app.chat.timeline.empty")}
               </text>
             ))}
         {tail}
@@ -459,7 +473,15 @@ export const ChatTimeline = memo(function ChatTimeline({
       <ChatRowVisibilityContext.Provider value={rowVisibility}>
         {viewport(
           <>
-            {(isLoadingOlder && hasOlderEvents) || olderPending ? <col {...column}><HistoryStatus /></col> : null}
+            {(isLoadingOlder && hasOlderEvents) || olderPending ? (
+              <col {...column}>
+                <HistoryStatus />
+              </col>
+            ) : historyNotice ? (
+              <col {...column}>
+                <HistoryEnd text={historyNotice} />
+              </col>
+            ) : null}
             <list {...column} estimate={estimatedItemSize} growth={MESSAGE_GROWTH} onVisibleRows={onVisibleRows}>
               {listItems.map((item, index) => (
                 <TimelineRow

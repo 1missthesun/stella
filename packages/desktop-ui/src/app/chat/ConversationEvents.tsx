@@ -29,6 +29,8 @@ type Props = {
   contentContainerStyle?: LegendContentStyle;
   estimatedItemSize?: number;
   extraTail?: React.ReactNode;
+  /** Why the history stops where it does, shown at its top. */
+  historyNotice?: string | null;
   alignItemsAtEnd?: boolean;
 };
 
@@ -83,6 +85,7 @@ export const ConversationEvents = memo(function ConversationEvents({
   contentContainerStyle,
   estimatedItemSize,
   extraTail,
+  historyNotice,
   alignItemsAtEnd,
 }: Props) {
   const activity = useThreadActivity(conversationId);
@@ -153,6 +156,7 @@ export const ConversationEvents = memo(function ConversationEvents({
       contentContainerStyle={contentContainerStyle}
       estimatedItemSize={estimatedItemSize}
       extraTail={extraTail}
+      historyNotice={historyNotice}
       alignItemsAtEnd={alignItemsAtEnd}
     />
   );

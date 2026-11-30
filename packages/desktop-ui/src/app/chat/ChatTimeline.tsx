@@ -64,6 +64,8 @@ type ChatTimelineProps = {
   isLoadingHistory?: boolean;
   emptyState?: React.ReactNode;
   extraTail?: React.ReactNode;
+  /** Why the history stops where it does, shown at its top. */
+  historyNotice?: string | null;
   indicator?: InlineWorkingIndicatorMountProps;
   list?: ChatListBinding;
   recycleItems?: boolean;
@@ -215,6 +217,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   isLoadingHistory,
   emptyState,
   extraTail,
+  historyNotice,
   indicator,
   list,
   recycleItems = true,
@@ -332,13 +335,20 @@ export const ChatTimeline = memo(function ChatTimeline({
   );
 
   const ListHeader = useMemo(() => {
-    if (!isLoadingOlder || !hasOlderEvents) return null;
+    if (isLoadingOlder && hasOlderEvents) {
+      return (
+        <div className="event-history-status" role="status" aria-live="polite">
+          Loading earlier messages...
+        </div>
+      );
+    }
+    if (!historyNotice) return null;
     return (
-      <div className="event-history-status" role="status" aria-live="polite">
-        Loading earlier messages...
+      <div className="event-history-end" role="status">
+        {historyNotice}
       </div>
     );
-  }, [hasOlderEvents, isLoadingOlder]);
+  }, [hasOlderEvents, historyNotice, isLoadingOlder]);
 
   const ListFooter = useMemo(
     () =>

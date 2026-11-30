@@ -223,6 +223,17 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     [list.ref, noteManualScroll],
   );
 
+  // Back at the latest message, the chat lets go of what it read back past its usual window (the
+  // store keeps what an open focus view still holds). Read imperatively, so scrolling doesn't render
+  // this column.
+  const releaseOlder = conversation.history.releaseOlder;
+  useEffect(() => {
+    if (!releaseOlder) return;
+    return flags.subscribe(() => {
+      if (flags.get().isAtBottom) releaseOlder();
+    });
+  }, [flags, releaseOlder]);
+
   const liveMessages = useChatMessages();
   // The conversation names its views (their storage syncs as `<conversationId>/<slug>`), and where a
   // view's file isn't on this device (the web, a view made in the cloud or elsewhere) it carries its source.
@@ -328,6 +339,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                   hasOlderMessages={conversation.history.hasOlderMessages}
                   isLoadingOlder={conversation.history.isLoadingOlder}
                   isLoadingHistory={conversation.history.isInitialLoading}
+                  historyNotice={conversation.history.notice}
                   list={list}
                   className="session-content"
                   contentContainerStyle={FULL_CHAT_CONTENT_STYLE}

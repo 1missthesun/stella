@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   type ComponentProps,
@@ -175,6 +176,14 @@ export const ChatColumn = memo(function ChatColumn({
 
   // The scroll flags are read only where they draw something, so scrolling doesn't render this column.
   const { scrollToBottom, thumbRef, list, flags } = scroll;
+  // Back at the latest message, the chat lets go of what it read back past its usual window.
+  const releaseOlder = conversation.history.releaseOlder;
+  useEffect(() => {
+    if (!releaseOlder) return;
+    return flags.subscribe(() => {
+      if (flags.get().isAtBottom) releaseOlder();
+    });
+  }, [flags, releaseOlder]);
 
   const liveMessages = useChatMessages();
   const messages = useDeferredChatMessages(liveMessages, flags, conversationId);
@@ -322,6 +331,7 @@ export const ChatColumn = memo(function ChatColumn({
                   hasOlderMessages={conversation.history.hasOlderMessages}
                   isLoadingOlder={conversation.history.isLoadingOlder}
                   isLoadingHistory={conversation.history.isInitialLoading}
+                  historyNotice={conversation.history.notice}
                   list={list}
                   className="session-content"
                   contentContainerStyle={FULL_CHAT_CONTENT_STYLE}

@@ -127,6 +127,7 @@ function FocusPanel({
               hasOlderMessages={lineage.hasOlder}
               isLoadingOlder={lineage.isLoadingOlder}
               isLoadingHistory={!lineage.hasLoaded}
+              historyNotice={lineage.notice}
               list={scroll.list}
               className="conversation-focus__list"
               contentContainerStyle={FOCUS_CONTENT_STYLE}

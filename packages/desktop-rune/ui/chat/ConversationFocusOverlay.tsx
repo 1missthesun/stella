@@ -80,6 +80,7 @@ function FocusPanel({ conversationId, root, title }: { conversationId: string; r
               hasOlderMessages={lineage.hasOlder}
               isLoadingOlder={lineage.isLoadingOlder}
               isLoadingHistory={!lineage.hasLoaded}
+              historyNotice={lineage.notice}
               list={scroll.list}
               className="conversation-focus__list"
               contentContainerStyle={FOCUS_CONTENT_STYLE}

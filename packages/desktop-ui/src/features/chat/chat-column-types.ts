@@ -49,6 +49,10 @@ export type ChatColumnConversation = {
     isLoadingNewer: boolean;
     isInitialLoading: boolean;
     loadOlder?: () => boolean | void | Promise<boolean>;
+    /** Why the history stops where it does, shown at its top. */
+    notice?: string | null;
+    /** The chat is back at its latest message: drop what was read back past the usual window. */
+    releaseOlder?: () => void;
   };
 };
 

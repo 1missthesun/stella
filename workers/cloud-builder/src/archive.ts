@@ -489,7 +489,10 @@ export class ConversationArchive {
           cursor = row.seq + 1;
         }
       }
-      if (cursor <= coldEnd || cursor < this.journal.head().windowStartSeq) {
+      if (
+        cursor <= coldEnd ||
+        (cursor <= end && cursor < this.journal.head().windowStartSeq)
+      ) {
         return {
           records,
           complete: false,

@@ -543,6 +543,14 @@ button.event-context-chip--overflow:focus-visible {
   line-height: 1;
 }
 
+.event-history-end {
+  align-self: center;
+  padding: 4px 12px 12px;
+  color: var(--text-weaker);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
 .scroll-to-bottom {
   position: absolute;
   bottom: calc(28px + var(--chat-composer-overlap, 0px));

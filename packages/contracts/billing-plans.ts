@@ -182,7 +182,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Try Stella",
     includes: [
-      "~55 replies or ~10 min live voice (one-time)",
+      "~45 replies or ~10 min live voice (one-time)",
       "Dictation and read-aloud",
       "Bring your own models and keys",
       driveLine("free"),

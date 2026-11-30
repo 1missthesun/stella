@@ -361,6 +361,10 @@ final class Launcher {
                 switch supervise(electronApp: electronApp.app) {
                 case .quit:
                     return nil
+                case .quitBeforeReady:
+                    log("launcher: Stella quit before it finished starting.")
+                    guard pullForwardAfterFailure() else { return nil }
+                    crashTimes = []
                 case .relaunch:
                     log("launcher: relaunch requested")
                     restartHold = lastHold
@@ -881,6 +885,8 @@ final class Launcher {
 
     enum Outcome {
         case quit
+        /// Stella exited 0 before it was ready without being asked to quit.
+        case quitBeforeReady
         case relaunch
         case crashed(sinceReady: TimeInterval, detail: String, output: [String])
         case failed(String, [String])
@@ -1044,6 +1050,9 @@ final class Launcher {
                     if readyAt == nil && options.selfTest {
                         return .failed("Stella quit before it finished starting.", output)
                     }
+                    // Quitting before it was ready when nobody asked: a version that can't start
+                    // can look like this (launch() checks for a newer published version first).
+                    if readyAt == nil && !quitRequested { return .quitBeforeReady }
                     return .quit
                 }
                 guard let readyAt else {

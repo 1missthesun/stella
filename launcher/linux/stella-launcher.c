@@ -3614,6 +3614,10 @@ static Outcome supervise(const char *electron_bin) {
                 result.reason = xstrdup("Stella quit before it finished starting.");
             } else {
                 result.kind = OUT_QUIT;
+                /* Quitting before it was ready when nobody asked: a version that
+                 * can't start can look like this (launcher_run checks for a newer
+                 * published version first). */
+                if (ready_at == 0 && !quit_requested) result.reason = xstrdup("Stella quit before it finished starting.");
             }
             goto done;
         }
@@ -5147,6 +5151,18 @@ static int launcher_run(void) {
             free(electron);
             switch (outcome.kind) {
             case OUT_QUIT:
+                if (outcome.reason) {
+                    LOG("launcher: %s", outcome.reason);
+                    if (pull_forward_after_failure()) {
+                        free(outcome.reason);
+                        sl_free(&outcome.output);
+                        free(outcome.detail);
+                        crash_count = 0;
+                        command = CMD_START;
+                        continue;
+                    }
+                    free(outcome.reason);
+                }
                 LOG(outcome.teardown_forced ? "launcher: Stella quit after a forced teardown; exiting"
                                             : "launcher: Stella quit; exiting");
                 sl_free(&outcome.output);

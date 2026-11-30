@@ -4342,6 +4342,10 @@ static Outcome supervise(const wstring &electron) {
             if (code == 0) {
                 if (!ready && O.selfTest)
                     return {OutcomeKind::Failed, 0, detail, "Stella quit before it finished starting.", output};
+                // Quitting before it was ready when nobody asked: a version that can't start
+                // can look like this (run() checks for a newer published version first).
+                if (!ready && !quitRequested)
+                    return {OutcomeKind::Quit, 0, detail, "Stella quit before it finished starting.", output};
                 return {OutcomeKind::Quit, 0, detail, string(), output};
             }
             if (!ready)
@@ -5343,6 +5347,13 @@ static int run() {
             Outcome outcome = supervise(electron);
             switch (outcome.kind) {
             case OutcomeKind::Quit:
+                if (!outcome.reason.empty()) {
+                    LOG("launcher: %s", outcome.reason.c_str());
+                    if (pullForwardAfterFailure()) {
+                        crashTimes.clear();
+                        continue;
+                    }
+                }
                 LOG("launcher: Stella quit; exiting");
                 return 0;
             case OutcomeKind::Relaunch:

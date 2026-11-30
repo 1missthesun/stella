@@ -1,9 +1,13 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { P2pComputer, P2pPeers } from "@stella/contracts/p2p";
 import { currentDeviceDestinations, type DeviceDestination } from "@stella/contracts/turn-plane/placement";
 import { executionDeviceBlocker, isExecutionDeviceSelectable, type DeviceExecutionBlocker } from "@/features/execution-placement/device-remote-execution";
 import { AUTOMATIC_EXECUTION_TARGET, executionTargetStore, useExecutionTarget, type DesktopExecutionTarget } from "@/features/execution-placement/execution-target-store";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
+import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
+import { useOptionalUiState } from "@/context/ui-state";
+import { useCloudConversationBrain } from "@/features/execution-placement/cloud-conversation-brain";
+import { backendUrl } from "@/platform/backend/backend-url";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { phoneP2p } from "../../../js/p2p";
@@ -89,12 +93,36 @@ export function useAccountComputers(enabled: boolean): AccountComputer[] | undef
 /** Asks the computer to let this account's chats run there (it shows its own consent prompt). */
 export const enableAccountComputer = (deviceId: string) => backendClient.call("devices.setRemoteExecution", { deviceId, enabled: true });
 
+// Where the open chat runs is one record in the cloud that every device's picker shows and moves
+// (the desktop moves it from its own picker). The phone keeps its account target on that record,
+// so a choice made on the desktop is what the phone shows and sends to, and a choice made here
+// moves it for every device.
+let moveConversationPlace: ((target: AccountTarget, label?: string) => Promise<void>) | null = null;
+
+/** Mount once with the phone's chrome: follows the open account chat's place. */
+export function usePhoneConversationPlaceSync(): void {
+  const { hasConnectedAccount } = useAuthSessionState();
+  const { isCloudConversationReady } = useCloudConversationSession();
+  const paired = useComputerMode();
+  const openConversationId = useOptionalUiState()?.state.conversationId ?? null;
+  const conversationId = hasConnectedAccount && isCloudConversationReady && !paired ? openConversationId : null;
+  const { move } = useCloudConversationBrain(conversationId, conversationId && backendUrl ? backendUrl : null);
+  useEffect(() => {
+    if (!conversationId) return;
+    moveConversationPlace = move;
+    return () => {
+      if (moveConversationPlace === move) moveConversationPlace = null;
+    };
+  }, [conversationId, move]);
+}
+
 /** The actions behind the picker, each leaving the other mode as it should. */
 export function useDestinationActions() {
-  const chooseAccount = useCallback(async (target: AccountTarget) => {
+  const chooseAccount = useCallback(async (target: AccountTarget, label?: string) => {
     // An account target is the phone's own Stella: leave a paired computer first.
     if (computerMode.current()) await computerMode.leave();
-    executionTargetStore.set(target);
+    if (moveConversationPlace) await moveConversationPlace(target, label);
+    else executionTargetStore.set(target);
   }, []);
   const choosePaired = useCallback(async (computer: P2pComputer) => {
     // Only the link's own peer id goes to P2P, and the account target stays as it was for when

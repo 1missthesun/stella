@@ -16,6 +16,7 @@ import { PhoneVoiceScreen } from "./voice/VoiceScreen";
 import { DRAWER_RADIUS, DRAWER_SCALE, drawerTravel, held, PAGE_RADIUS, pageBlurTracks, pageTracks, PANEL_DIM, panelBlurTracks, revealTracks, sideOf, signOf, setStageBackground, blurMaterial, stageFollow, useDrawerHost, useStage, useWindowSize, veilTrack, type Stage, type StageTracks } from "./stage";
 import { AccountPanel } from "./AccountPanel";
 import { useSavedValuesSync } from "../saved-values/saved-values";
+import { usePhoneConversationPlaceSync } from "./chat-settings/destination";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
 import { SchedulePage } from "./pages/SchedulePage";
 import { AppsPage } from "./pages/AppsPage";
@@ -325,6 +326,12 @@ function SavedValuesSync() {
   return null;
 }
 
+/** Keeps the phone's "Where Stella works" on where the open chat runs, as picked on any device. */
+function ConversationPlaceSync() {
+  usePhoneConversationPlaceSync();
+  return null;
+}
+
 /** Both drawers and their chevrons, rendered into PhoneRoot's drawer host behind the page. */
 function Drawers({ insets }: { insets: PhoneInsets }) {
   const size = useWindowSize();
@@ -333,6 +340,7 @@ function Drawers({ insets }: { insets: PhoneInsets }) {
   return (
     <>
       <SavedValuesSync />
+      <ConversationPlaceSync />
       <DrawerPanel side="account" width={width} insets={insets}>
         <AccountPanel showing={shown === "account"} open={drawer === "account"} width={width} insets={insets} />
       </DrawerPanel>

@@ -101,8 +101,13 @@ const TERMINAL_STATES = new Set(["completed", "failed", "canceled", "blocked"]);
 
 export type BrowserExecutionWaitResult =
   | { status: "started"; dispatch: BrowserExecutionDispatch; turnId: string }
+  | { status: "computer"; dispatch: BrowserExecutionDispatch }
   | { status: "terminal"; dispatch: BrowserExecutionDispatch }
   | { status: "stale" };
+
+const COMPUTER_STATES = new Set(["computer_claimed", "computer_accepted", "computer_running"]);
+const COMPUTER_POLL_MS = 2_000;
+const COMPUTER_POLLS = 300;
 
 export const waitForBrowserExecutionTurn = async (args: {
   dispatchId: string;
@@ -133,7 +138,37 @@ export const waitForBrowserExecutionTurn = async (args: {
         turnId: dispatch.cloudTurnId,
       };
     }
+    if (dispatch.placement === "computer" && COMPUTER_STATES.has(dispatch.state)) {
+      return await waitForComputerExecution(args, dispatch, delay);
+    }
     if (attempt + 1 < attempts) await delay(250);
   }
   throw new BrowserExecutionStillStartingError();
+};
+
+// A computer runs the turn and journals it itself, so there is no cloud turn to wait for:
+// watch only for it ending badly, and hand back once it is plainly under way.
+const waitForComputerExecution = async (
+  args: {
+    dispatchId: string;
+    queryStatus: (dispatchId: string) => Promise<BrowserExecutionDispatch | null>;
+    isCurrentAccount: () => boolean;
+  },
+  accepted: BrowserExecutionDispatch,
+  delay: (milliseconds: number) => Promise<void>,
+): Promise<BrowserExecutionWaitResult> => {
+  let latest = accepted;
+  for (let poll = 0; poll < COMPUTER_POLLS; poll += 1) {
+    await delay(COMPUTER_POLL_MS);
+    if (!args.isCurrentAccount()) return { status: "stale" };
+    const dispatch = await args.queryStatus(args.dispatchId).catch(() => latest);
+    if (!args.isCurrentAccount()) return { status: "stale" };
+    if (!dispatch) return { status: "computer", dispatch: latest };
+    latest = dispatch;
+    if (TERMINAL_STATES.has(dispatch.state)) return { status: "terminal", dispatch };
+    if (dispatch.cloudTurnId) {
+      return { status: "started", dispatch, turnId: dispatch.cloudTurnId };
+    }
+  }
+  return { status: "computer", dispatch: latest };
 };

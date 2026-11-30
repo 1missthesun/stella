@@ -84,7 +84,7 @@ export function PlaceSwitcher() {
     const name = nameOf(computer.label, computer.deviceId);
     if (computer.selectable) {
       if (accountTarget?.mode === "device" && accountTarget.deviceId === computer.deviceId) return;
-      run(computer.deviceId, connectFailed, () => chooseAccount({ mode: "device", deviceId: computer.deviceId }));
+      run(computer.deviceId, connectFailed, () => chooseAccount({ mode: "device", deviceId: computer.deviceId }, computer.label));
       return;
     }
     if (!computer.canEnable) {

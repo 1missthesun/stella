@@ -15,8 +15,6 @@ import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../chat/TextShimmer";
 
 const ActivityOverview = mounted<{ onNavigate: () => void }>(import.meta.glob("./sidebar-sections/HomeSection.tsx", { eager: true }), "ActivityOverview", Nothing);
 
-const HOVER_OPEN_DELAY_MS = 80;
-const HOVER_CLOSE_DELAY_MS = 220;
 const MARK_SIZE_PX = 22;
 const LABEL = look(fontSize.sm, 500, { lh: 1.3 });
 const LABEL_SHIMMER_MS = 1900;
@@ -59,42 +57,14 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
   const markState = busy && phase === "working" ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella") : "idle";
 
   const [open, setOpen] = useState(false);
-  const [pinned, setPinned] = useState(false);
   const menuW = useViewport((w) => Math.min(352, w - 32), open);
   const menuMaxH = useViewport((_, h) => Math.min(h * 0.6, 512), open);
-  const hoverTimer = useRef<number | null>(null);
-  const clearHoverTimer = useCallback(() => {
-    if (hoverTimer.current !== null) {
-      window.clearTimeout(hoverTimer.current);
-      hoverTimer.current = null;
-    }
-  }, []);
-  useEffect(() => clearHoverTimer, [clearHoverTimer]);
   const closeMenu = useCallback(() => {
-    clearHoverTimer();
     setOpen(false);
-    setPinned(false);
-  }, [clearHoverTimer]);
+  }, []);
   useEffect(() => {
     if (!hasActivity && open) closeMenu();
   }, [hasActivity, open, closeMenu]);
-
-  const onHover = (inside: boolean) => {
-    clearHoverTimer();
-    if (inside) {
-      if (open || !hasActivity) return;
-      hoverTimer.current = window.setTimeout(() => {
-        hoverTimer.current = null;
-        setOpen(true);
-      }, HOVER_OPEN_DELAY_MS);
-      return;
-    }
-    if (pinned) return;
-    hoverTimer.current = window.setTimeout(() => {
-      hoverTimer.current = null;
-      setOpen(false);
-    }, HOVER_CLOSE_DELAY_MS);
-  };
 
   const ariaLabel =
     busy && label
@@ -124,17 +94,10 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
         hoverGroup
         layout={0.35}
         focusRing={{ width: 2, offset: -2, color: tk.c.ring, radius: 8 }}
-        onHover={hasActivity ? onHover : undefined}
         onPress={
           hasActivity
             ? () => {
-                clearHoverTimer();
-                if (open && pinned) {
-                  closeMenu();
-                  return;
-                }
-                setOpen(true);
-                setPinned(true);
+                setOpen((prev) => !prev);
               }
             : undefined
         }
@@ -148,7 +111,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
           </box>
         ) : null}
       </row>
-      <Panel id="shell-topbar-activity-menu" anchor="shell-topbar-activity-trigger" open={open} onClose={closeMenu} align="center" gap={6} w={menuW} maxH={menuMaxH} onHover={onHover} modal={pinned}>
+      <Panel id="shell-topbar-activity-menu" anchor="shell-topbar-activity-trigger" open={open} onClose={closeMenu} align="center" gap={6} w={menuW} maxH={menuMaxH} modal>
         <col w="full" maxH={menuMaxH} clip={0}>
           <TextScope base={BODY_TEXT}>
             <ActivityOverview onNavigate={closeMenu} />

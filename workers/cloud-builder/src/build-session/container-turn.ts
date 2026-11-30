@@ -649,7 +649,7 @@ export const runContainerAgentTurn = async (
         threadId: turn.threadId,
         message: errorMessage(error),
       });
-      await new Promise((resolve) => setTimeout(resolve, SANDBOX_RESET_RETRY_DELAY_MS));
+      await Effect.runPromise(Effect.sleep(SANDBOX_RESET_RETRY_DELAY_MS));
       execution.assertActive();
       await host.assertAgentExecutionActive(turn, execution);
       sandbox = host.sandbox(sandboxId, size, "world", ownerWorld, idleTimeoutMs, turn.ownerId);

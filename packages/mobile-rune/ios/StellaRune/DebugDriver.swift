@@ -20,6 +20,7 @@ import WebKit
 ///   dark?on=0|1                  the app's appearance
 ///   menu?pick=n                  the open menu's, sheet's or alert's nth item (an alert past its last: Cancel)
 ///   perf?start=label | stop=label  frame recording (Documents/perf-<label>.json)
+///   pick?file=name               the open Files picker answered with Documents/<name>, as if picked there
 enum DebugDriver {
   private static var timer: Timer?
   /// Where a held drag's finger rests (`drag?…&hold=1`), for `lift`.
@@ -184,6 +185,23 @@ enum DebugDriver {
         let v = App.shared.js.context.evaluateScript("(function(){ try { var v = (0, eval)(\(Self.literal(code))); return typeof v === 'string' ? v : JSON.stringify(v); } catch (e) { return 'error: ' + e; } })()")
         try? (v?.toString() ?? "").write(to: out, atomically: true, encoding: .utf8)
       }
+    case "/pick":
+      // The system pickers run outside the app, where the driver can't tap: this answers the
+      // open one the way Files does (a copy of the file, handed to the delegate).
+      let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      try? FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+      let name = q["file"] ?? ""
+      let dest = copy.appendingPathComponent(name)
+      guard (try? FileManager.default.copyItem(at: docs.appendingPathComponent(name), to: dest)) != nil else {
+        AppLog.shared.write("warn", "driver: no Documents/\(name) to pick")
+        break
+      }
+      var top = App.shared.window?.rootViewController
+      while let p = top?.presentedViewController { top = p }
+      let picker = (top as? UIDocumentPickerViewController) ?? UIDocumentPickerViewController(forOpeningContentTypes: [.item])
+      picker.dismiss(animated: true)
+      Pickers.shared.documentPicker(picker, didPickDocumentsAt: [dest])
     case "/frames":
       // Frames drawn so far (idle checks: two reads a few seconds apart, without perf recording).
       AppLog.shared.write("info", "frames: \(app.frames) ticks: \(app.ticks)")

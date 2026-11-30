@@ -94,9 +94,23 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
 
   func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
     picker.dismiss(animated: true)
-    guard let image = info[.originalImage] as? UIImage, let jpeg = image.jpegData(compressionQuality: 0.9) else { return finish([]) }
-    let dest = Pickers.inbox().appendingPathComponent("Photo.jpg")
-    finish((try? jpeg.write(to: dest)) != nil ? [dest] : [])
+    guard let image = info[.originalImage] as? UIImage else { return finish([]) }
+    // The full photo goes through a scratch JPEG (which keeps its orientation) to be made small
+    // enough to send, off the main thread.
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let dir = Pickers.inbox()
+      let full = dir.appendingPathComponent("full.jpg")
+      var out: [URL] = []
+      if let jpeg = image.jpegData(compressionQuality: 0.95), (try? jpeg.write(to: full)) != nil {
+        if let fitted = PickedImages.fit(full, into: dir, base: "Photo") {
+          try? FileManager.default.removeItem(at: full)
+          out = [fitted]
+        } else {
+          out = [full]
+        }
+      }
+      DispatchQueue.main.async { self?.finish(out) }
+    }
   }
 
   func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
@@ -126,21 +140,23 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
     let lock = NSLock()
     for r in results {
       let provider = r.itemProvider
-      // Photos as JPEG (HEIC isn't something every model reads), videos as they are.
-      let type = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) ? UTType.movie : UTType.jpeg
+      // Videos as they are; photos made small enough to send (`PickedImages`), which also turns
+      // HEIC (which not every model reads) into JPEG.
+      let movie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+      let type = movie ? UTType.movie : provider.hasItemConformingToTypeIdentifier(UTType.jpeg.identifier) ? UTType.jpeg : UTType.image
+      let base = provider.suggestedName ?? UUID().uuidString
       group.enter()
-      provider.loadFileRepresentation(forTypeIdentifier: type == .jpeg && !provider.hasItemConformingToTypeIdentifier(UTType.jpeg.identifier) ? UTType.image.identifier : type.identifier) { url, _ in
+      // The file is only there until this returns, so it's read here, on the provider's own queue.
+      provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
         defer { group.leave() }
         guard let url else { return }
-        var dest = dir.appendingPathComponent(provider.suggestedName ?? UUID().uuidString)
-        if type == .jpeg, url.pathExtension.lowercased() != "jpg", url.pathExtension.lowercased() != "jpeg",
-           let image = UIImage(contentsOfFile: url.path), let jpeg = image.jpegData(compressionQuality: 0.9) {
-          dest.appendPathExtension("jpg")
-          try? jpeg.write(to: dest)
-        } else {
-          if dest.pathExtension.isEmpty { dest.appendPathExtension(url.pathExtension) }
-          try? FileManager.default.copyItem(at: url, to: dest)
+        var dest: URL? = movie ? nil : PickedImages.fit(url, into: dir, base: base)
+        if dest == nil {
+          var copy = dir.appendingPathComponent(base)
+          if copy.pathExtension.isEmpty { copy.appendPathExtension(url.pathExtension) }
+          if (try? FileManager.default.copyItem(at: url, to: copy)) != nil { dest = copy }
         }
+        guard let dest else { return }
         lock.lock(); out.append(dest); lock.unlock()
       }
     }
@@ -148,15 +164,24 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    let dir = Pickers.inbox()
-    var out: [URL] = []
-    for url in urls {
-      let dest = dir.appendingPathComponent(url.lastPathComponent)
-      if (try? FileManager.default.moveItem(at: url, to: dest)) != nil || (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
-        out.append(dest)
+    // Picked as copies, so they're ours to move; images are made small enough to send
+    // (`PickedImages`), off the main thread.
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let dir = Pickers.inbox()
+      var out: [URL] = []
+      for url in urls {
+        if PickedImages.isImage(url),
+           let fitted = PickedImages.fit(url, into: dir, base: url.deletingPathExtension().lastPathComponent) {
+          out.append(fitted)
+          continue
+        }
+        let dest = dir.appendingPathComponent(url.lastPathComponent)
+        if (try? FileManager.default.moveItem(at: url, to: dest)) != nil || (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+          out.append(dest)
+        }
       }
+      DispatchQueue.main.async { self?.finish(out) }
     }
-    finish(out)
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish([]) }

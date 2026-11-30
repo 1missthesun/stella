@@ -1,6 +1,6 @@
 # Cloud verification reference
 
-The Electron verifier is only needed for what the desktop itself does: the
+A desktop test copy (`session.ts`) is only needed for what the desktop itself does: the
 execution-target picker, device presence, and the dispatch hand-off. Every
 cloud-side cell (cloud orchestrator tools, cloud background agents, follow-ups,
 teardown) is faster to drive headless:
@@ -17,7 +17,7 @@ teardown) is faster to drive headless:
 - Objective placement evidence is the owner's agent threads (the
   `agentThreads.forConversation`, `agentThreads.running` and
   `agentThreads.get` live views the desktop renders, see
-  `packages/desktop-ui/src/features/cloud/use-cloud-activity.ts`; each
+  `packages/desktop-rune/ui/features/cloud/use-cloud-activity.ts`; each
   thread says where it ran and `runsOnDeviceId`) and the
   worker tail: `bunx wrangler tail --format json` in
   `workers/cloud-builder` (`sandbox_ready` means a BuildSession container

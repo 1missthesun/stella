@@ -2,7 +2,7 @@
 //
 // The root package.json is only the developer workspace's (its devDependencies are
 // typecheckers, linters and type packages). Everything the UI host, its UI and the runtime load
-// is declared by the workspace that imports it (scripts/invariants/deps-electron-only.mjs keeps it
+// is declared by the workspace that imports it (scripts/invariants/deps-root-dev-only.mjs keeps it
 // so), and an installed Stella leaves the root package out (`bun install --filter '!./'`).
 //
 // Runs before node_modules exists (install-deps.mjs, tidy-packages.mjs), so node: builtins only.

@@ -5,7 +5,7 @@ Stella can run its chat and tasks on the user's own Claude Code (their claude.ai
 ## Entry points
 
 - **Models** › **Claude Code** group in the top bar (picking it switches the engine); onboarding's "Choose your AI"; Settings › Account for logins.
-- Install: one click everywhere (onboarding, Settings, the chat notice, the connect-plan card) runs Anthropic's installer into the home folder with progress (`desktop/electron/services/claude-cli-install.ts`, UI `features/claude/use-claude-cli-install.ts`). A send on Claude Code without the CLI shows a plain bubble and an install notice.
+- Install: one click everywhere (onboarding, Settings, the chat notice, the connect-plan card) runs Anthropic's installer into the home folder with progress (`desktop-rune/main/services/claude-cli-install.ts`, UI `features/claude/use-claude-cli-install.ts`). A send on Claude Code without the CLI shows a plain bubble and an install notice.
 
 ## Behavior worth knowing
 
@@ -27,4 +27,4 @@ Stella can run its chat and tasks on the user's own Claude Code (their claude.ai
 
 - On omarchy `~/.claude` may hold an ended login; `--claude-login host` then fails or hits a limit. Use `--claude-login token` with your own config dir's access token.
 - On macOS the CLI reads its login from the keychain item for the exact `CLAUDE_CONFIG_DIR` string; trust `claudeLogin.status.loggedIn`, not the file.
-- `session relaunch` resets a `--claude-login` run's model to Haiku.
+- `session.ts restart` resets a `--claude-login` run's model to Haiku.

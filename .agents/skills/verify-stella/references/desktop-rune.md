@@ -15,11 +15,10 @@ $S stop
 
 ## Where a change shows up
 
-The launcher starts Rune whenever the source has `packages/desktop-rune/host/main.tsx` and `packages/desktop/launcher.json` pins a `stellaEngine` build for the platform; the file `<launcher root>/electron-engine` (or `--engine electron`) forces Electron ([DISTRIBUTION.md](../../../../packages/desktop-rune/DISTRIBUTION.md)). So:
+The desktop app is all in `packages/desktop-rune` ([ARCHITECTURE.md](../../../../packages/desktop-rune/ARCHITECTURE.md)). So:
 
-- **UI components.** Rune renders its own components in `packages/desktop-rune/ui/**`, named after their desktop-ui sources (`ui/chat/Composer.tsx` ↔ `desktop-ui/src/app/chat/Composer.tsx`), plus whole-module stand-ins in `ui/replace/<path under desktop-ui/src>`. Editing only a desktop-ui component (JSX, CSS, Tailwind) changes the Electron fallback and nothing users see; make the Rune counterpart match ([PORTING.md](../../../../packages/desktop-rune/PORTING.md)).
-- **Logic.** Stores, hooks, services, contracts and i18n are imported from desktop-ui (`@/…`) and `@stella/*`, so an edit there reaches both apps: prove it on Rune.
-- **Electron main services.** `packages/desktop/electron/**` runs inside the Rune host under an `electron` shim ([HOST.md](../../../../packages/desktop-rune/HOST.md)); a main-process change reaches Rune too. What the shim implements differently (windows, web contents, media, Chromium) lives in `host/electron/**` and `host/services/**`.
+- **Interface.** Components, stores, hooks and i18n are in `packages/desktop-rune/ui/**`; an interface change swaps into a running copy.
+- **Main services.** `packages/desktop-rune/main/**` (auth, updates, capture, files, voice, ...) runs in the host and calls the platform layer (`host/platform/**`) directly ([HOST.md](../../../../packages/desktop-rune/HOST.md)); a change there needs `$S restart`.
 - **Runtime, agents, backend.** Unchanged by the switch; any test copy runs them. Prove the desktop side on Rune.
 - **The engine.** A change under `packages/desktop-rune/engine` reaches users only once a build is published and pinned in `launcher.json`. Prove it on your own build (`--engine build`).
 - **stella.sh/chat** is built from the same Rune `ui/` on a DOM host (`packages/desktop-rune/web`, [WEB.md](../../../../packages/desktop-rune/WEB.md)); a UI change there shows on the web too.
@@ -51,7 +50,7 @@ Test copies are muted: `STELLA_RUNE_MUTE_AUDIO=1` plays every sound at volume 0 
 - `$S elements [--role <role>] [--label <part>] [--text <part>] [--key <part>] [--all]`: what Rune drew, as `key`, `role`, `label`, `text`, `rect` (`[x, y, w, h]` in logical window points), `focused`, `focusable`, `inert` (behind a layer, not interactive). Without filters it lists elements with a role other than group, a label or text; `--all` adds the rest. Filters are case-insensitive substrings (`--role` is exact). Prefer role and label (`--role button --label Schedule`, `--role tab --label Chat`); app keys such as `topbar-tabs-new`, `composer-input:…` or `chat-row:assistant-…` are stable, `n123` keys are generated per node. The dump has no selected, checked or expanded state: read those from a screenshot, from layout (a tab's stage, a menu's items), or with `eval`.
 - `$S shot <file.png> [--window <id>]`: the window's own pixels at physical size, web views composited. On Linux `--screen` captures the whole private display instead (pop-up windows included). Run `$S settle` first: an element exists (and `wait` passes) as soon as it starts fading in. A tap leaves the pointer where it was, so hover tooltips can show; move it away with `$S input '[{"type":"move","x":5,"y":900}]'`.
 - `$S record <dir> [--seconds 3] [--fps 30]`: the window's presented frames as `frame-NNNNN.png` (a still proves no motion; a recording or `metrics.jsonl` does).
-- `$S eval '<async function body>'`: runs in the host with `api` (the main window's `electronAPI`), `windows`, `electron`, `extra` (scratch state kept between calls) and `main` (the main process's services) in scope; `require` is unavailable, use `await import(…)`. Read state with it; never use it to stand in for the user path being tested.
+- `$S eval '<async function body>'`: runs in the host with `api` (the main window's `electronAPI`), `windows`, `platform` (`host/platform`; `electron` names it too), `extra` (scratch state kept between calls) and `main` (the main services) in scope; `require` is unavailable, use `await import(…)`. Read state with it; never use it to stand in for the user path being tested.
 - Logs: the run folder's `host.log` (host, engine and services), `metrics.jsonl` (frame and commit timings), the run's `data/logs/`. `stop` copies them into the evidence folder's `run-logs/`.
 
 ## Driving

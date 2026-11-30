@@ -23,7 +23,7 @@ bun run website:lint
 ```
 
 The build falls back to the tracked public backend URLs from
-`packages/desktop-ui/.env`. Set `NEXT_PUBLIC_STELLA_BACKEND_URL` in
+`packages/desktop-rune/.env`. Set `NEXT_PUBLIC_STELLA_BACKEND_URL` in
 `packages/website/.env.local` to point at a different backend worker. It is a
 public client endpoint, not a secret.
 

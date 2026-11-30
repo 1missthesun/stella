@@ -5,7 +5,7 @@ The user records their screen while talking, clicking and drawing red marks, and
 ## Entry points
 
 - Composer **Add** (+) › **Record screen** (`app/chat/ComposerAddMenu.tsx`, label `app.chat.addMenu.showStella`). It appears only on a Mac whose native `stella_show` helper is installed (`recordScreen.available`); Linux and Windows show only **Attach files…** and **Screenshot**.
-- Global shortcut **⌥⇧S** (`Alt+Shift+S`, `packages/desktop/electron/services/show-stella/show-stella-controller.ts`).
+- Global shortcut **⌥⇧S** (`Alt+Shift+S`, `packages/desktop-rune/main/services/show-stella/show-stella-controller.ts`).
 - A finish card (native `show_panel` helper) offers send / discard and names the recording; Updates that need a restart wait for the recording ("After your recording").
 
 ## How it works

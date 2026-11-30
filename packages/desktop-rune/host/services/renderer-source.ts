@@ -1,6 +1,5 @@
-// Rune's `serveRendererSource`. Electron main builds desktop-ui for Chromium in a source worker;
-// in Rune the UI is the host's hot-swapped `ui/`, so only the protocols WebViews read from
-// (stella-media, canvas) are served, and interface changes go to the host's UI swap.
+// `serveRendererSource`: the UI is the host's hot-swapped `ui/`, so only the protocols WebViews
+// read from (stella-media, canvas) are served, and interface changes go to the host's UI swap.
 
 import { serveCanvasProtocol } from "../../main/source/canvas-protocol";
 import { serveMediaProtocol } from "../../main/source/media-protocol";

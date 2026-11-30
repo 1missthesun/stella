@@ -174,7 +174,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP"
           echo "BUN=$RUNNER_TEMP/bun-linux-x64/bun" >> "$GITHUB_ENV"
           ELECTRON_SKIP_BINARY_DOWNLOAD=1 "$RUNNER_TEMP/bun-linux-x64/bun" install --frozen-lockfile \
-            --filter ./ --filter @stella/desktop --filter @stella/desktop-ui --filter @stella/desktop-rune --filter @stella/runtime
+            --filter ./ --filter @stella/desktop --filter @stella/desktop-rune --filter @stella/runtime
 
       - name: Launch and screenshot
         env:
@@ -305,7 +305,7 @@ jobs:
           bun=$(find "$RUNNER_TEMP/bun" -name bun.exe | head -n1)
           echo "BUN=$bun" >> "$GITHUB_ENV"
           ELECTRON_SKIP_BINARY_DOWNLOAD=1 "$bun" install --frozen-lockfile \
-            --filter ./ --filter @stella/desktop --filter @stella/desktop-ui --filter @stella/desktop-rune --filter @stella/runtime
+            --filter ./ --filter @stella/desktop --filter @stella/desktop-rune --filter @stella/runtime
 
       - name: Native helpers (meeting_capture, stella_show)
         shell: pwsh

@@ -1,5 +1,5 @@
 // Messages between the host and the media page (host/media/page), a system WebView that runs
-// desktop-ui's own WebRTC, WebAudio and MediaSource modules. Objects living in the page are named
+// the DOM WebRTC, WebAudio and MediaSource modules (host/media/page/dom). Objects living in the page are named
 // by handles: positive ones the host chose (`new`), negative ones the page made (a microphone
 // lease). An argument or result `{ $h: handle }` stands for that page object.
 

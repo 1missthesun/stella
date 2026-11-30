@@ -50,14 +50,14 @@ A new signing key pair comes from `bun scripts/generate-capability-keys.mjs <kid
 
 ## 3. Cloudflare Turnstile (web and desktop)
 
-Turnstile protects magic-link sign-in for the website, the embedded `/chat` app, and the Electron desktop app. Mobile does NOT use it (see section 6).
+Turnstile protects magic-link sign-in for the website, the embedded `/chat` app, and the desktop app. Mobile does NOT use it (see section 6).
 
-1. Cloudflare dashboard → Turnstile → Add widget. Mode: **Managed**. Hostnames: the website host (e.g. `stella.sh`) and any preview hosts. The Electron app loads the hosted page `https://<website>/challenge`, so the website host covers desktop too.
+1. Cloudflare dashboard → Turnstile → Add widget. Mode: **Managed**. Hostnames: the website host (e.g. `stella.sh`) and any preview hosts. The desktop app loads the hosted page `https://<website>/challenge`, so the website host covers desktop too.
 2. Copy the **site key** (public) and **secret key**.
 3. Cloud builder (each env): `bunx wrangler secret put TURNSTILE_SECRET_KEY [--env production]`. When unset, Turnstile verification is OFF and a warning is logged once.
 4. Client builds (public site key):
    - Website: `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in the website build's env (`packages/website/scripts/deploy-stella.sh` for Stella). The website build also forwards it to the embedded chat app as `VITE_TURNSTILE_SITE_KEY`.
-   - Desktop: `VITE_TURNSTILE_SITE_KEY` in `packages/desktop-ui/.env` (or the CI env) for both the renderer bundle and the Electron main build (`packages/desktop/scripts/dev-electron-build.mjs` bakes it in). Optionally `STELLA_WEB_URL` / `VITE_STELLA_WEB_URL` if the hosted challenge page is not at the default `https://stella.sh`.
+   - Desktop: `VITE_TURNSTILE_SITE_KEY` in `packages/desktop-rune/.env` (or the environment); the interface and the main services read it at startup (`packages/desktop-rune/host/services/ui-env.ts`). Optionally `STELLA_WEB_URL` / `VITE_STELLA_WEB_URL` if the hosted challenge page is not at the default `https://stella.sh`.
    When a client has no site key it sends no token and the server refuses account creation in production (fail closed), so set the key everywhere Turnstile is on.
 
 ## 4. Cloud builder settings

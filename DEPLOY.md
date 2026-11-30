@@ -46,7 +46,7 @@ cd workers/cloud-builder
 env -u CLOUDFLARE_API_TOKEN bun run preview -- up --name <short-name>   # ~1 min; rerun to update
 export STELLA_BACKEND_URL=https://<short-name>-stella-v2-cloud-builder-preview.fromyou.workers.dev
 node ../../.agents/skills/verify-stella/cloud-turn.mjs --prompt "Reply with exactly: ok"
-node ../../.agents/skills/verify-stella/control-stella.mjs session launch --account pro
+(cd ../../packages/desktop-rune && bun scripts/session.ts start --account pro)
 env -u CLOUDFLARE_API_TOKEN bun run preview -- down --name <short-name>  # when finished
 ```
 
@@ -137,7 +137,7 @@ secrets only reach Previews created afterwards.
 
 | You changed | Ship it with | Users get it |
 |---|---|---|
-| Desktop UI, Electron shell, runtime (`packages/desktop*`, `packages/runtime`, …) | `app-source:publish` to `stella-app-dev` / `stella-app-prod` | Update pill; applies itself (restarts only while Stella is unfocused) or on Update |
+| Desktop app (interface, host, main services) and runtime (`packages/desktop*`, `packages/runtime`, …) | `app-source:publish` to `stella-app-dev` / `stella-app-prod` | Update pill; applies itself (restarts only while Stella is unfocused) or on Update |
 | Backend, including prompts (`workers/cloud-builder`) | cloud-builder deploy | Immediately (desktops refetch prompts on their next turn) |
 | Other workers | That worker's deploy | Immediately |
 | Mobile JS/TS | OTA (`publish-ota.sh`) | Downloaded on launch, applied on the next cold start |
@@ -146,7 +146,6 @@ secrets only reach Previews created afterwards.
 | `launcher/` | `build-launchers.yml` with `publish=true` | Installed launchers self-update; new downloads |
 | `packages/native/` | Push to master (workflow publishes to R2) | Next launcher prepare (see below) |
 | `packages/stella-browser/cli` | Push to master (dev channel), then `promote-stella-browser.yml` | Next launcher prepare after promotion |
-| Electron version (`package.json`) | Push (signed identity) + app-source publish | Update installs it and relaunches (see below) |
 | Website / web chat (`packages/website`) | `deploy-stella.sh` to the website Worker | Immediately |
 | Self-hosted servers | Prod backend deploy + its `server-*` tag (see "Release tags") | When the owner runs `bun scripts/selfhost.mjs update` |
 
@@ -788,13 +787,13 @@ after the app-source publish; stella.sh after the website deploy.
    `LINUX_LAUNCHER_SIGNING_KEY` secret (Ed25519; Linux launchers refuse an
    update without it), and uploads them with `VERSION` to `launcher/stable/`.
    Installed launchers update themselves from `VERSION`.
-   **Runtime mirror:** GitHub release downloads (Bun, PortableGit, Electron)
+   **Runtime mirror:** GitHub release downloads (Bun, PortableGit)
    answer 502/504 or time out for minutes at a time, which failed every
-   self-test on 2026-11-08. Launchers and `ensure-electron-binary.mjs` fetch
+   self-test on 2026-11-08. Launchers fetch
    each GitHub asset from `<releases>/runtimes/github/<github path>` first,
    then from GitHub, retrying for about a minute; the pinned sha256 checks
    either copy. After changing a pinned Bun or PortableGit URL in `launcher/`,
-   or the Electron version, run
+   run
    `env -u CLOUDFLARE_API_TOKEN node scripts/mirror-runtimes.mjs` (skips what
    is already mirrored). A missing mirror only costs the GitHub fallback.
    The Windows launcher installs PortableGit from Stella's repack of the
@@ -829,15 +828,10 @@ after the app-source publish; stella.sh after the website deploy.
    (`deps-seed/<lock>/deps-seed.json`,
    `electron-identity/<version>/Stella-darwin-<arch>.current.sha256`, 300 s),
    which the edge then keeps.
-3. **Electron version bump**: the push of `package.json` runs
-   `build-electron-identity.yml`, which publishes the Developer ID-signed
-   `Stella.app` for that Electron version. Let it finish before publishing app
-   source, or macOS launchers fall back to an ad-hoc copy and prompt for the
-   Keychain. Each build goes under its own checksum
-   (`electron-identity/<version>/<sha256>/`) with a 5-minute pointer to it, so
-   a forced rebuild (`force`, e.g. for a new icon) never rewrites a cached URL;
-   the first build's `Stella-darwin-<arch>.zip(.sha256)` pair stays for
-   launchers from before and is never overwritten.
+3. **Electron identity** (`electron-identity/` on R2): frozen. The desktop app
+   has no Electron any more, so nothing builds it; the published Developer
+   ID-signed `Stella.app` builds stay for installs still on an older source,
+   whose macOS launchers download them. Never delete the prefix.
 4. **Native helpers** (`packages/native/`): the push runs
    `build-native-helpers.yml`, which uploads to R2 and moves `current.json`
    only when the commit is still master's head. **stella-browser**
@@ -870,20 +864,18 @@ what 629c44402 did on 2026-11-21. Recipe (about 15 minutes, Mac or omarchy):
 3. Clone the namespace's `upstream` (read token from
    `wrangler artifacts repos issue-token upstream --namespace <ns> --scope read`,
    passed as `http.extraHeader`, never printed) into a sandbox, `bun install
-   --frozen-lockfile`, copy `.agents/skills/verify-stella` and
-   `workers/cloud-builder/.dev.vars` in and list both in `.git/info/exclude`.
-4. Launch it as an install: `STELLA_BACKEND_URL=<preview>
-   STELLA_APP_SOURCE_INSTALLED=1 STELLA_RENDERER_MODE=production
-   control-stella.mjs session launch --account pro` (PATH with `/usr/bin`
-   first, without Stella's `shell-shims` and `runtimes/git-*`).
+   --frozen-lockfile`, copy `workers/cloud-builder/.dev.vars` in and list it
+   in `.git/info/exclude`.
+4. Launch it as an install, from the sandbox's `packages/desktop-rune`:
+   `STELLA_BACKEND_URL=<preview> STELLA_RUNE_UI_MODE=production bun
+   scripts/session.ts start --installed --account pro --name <name>` (PATH with
+   `/usr/bin` first, without Stella's `shell-shims` and `runtimes/git-*`).
 5. Publish the release to the namespace, press **Update**, and read the run's
    `process-*.txt` for `app-source.applied` / `app-source.prebuild` (not
-   `apply-build-failed`). After the relaunch the harness still holds the old
-   pid: write the new main's pid, start time and CDP port into
-   `.run/current-<name>.json` and `run.json`, then check a turn, the new
-   feature and `session relaunch`.
+   `apply-build-failed`), then check a turn, the new feature and
+   `session.ts restart`.
 
-Then `preview -- down`, stop the sandbox with `cleanup apply`, and delete it
+Then `preview -- down`, stop the sandbox with `session.ts stop`, and delete it
 (it holds `.dev.vars`).
 
 What users are actually on: each publish is one commit on that namespace's
@@ -897,15 +889,14 @@ namespace can be many commits behind master.
 Applying an update fast-forwards the checkout, then
 (`app-source-service.ts`): runs `bun install` and relaunches through the
 launcher if `bun.lock` or a `package.json` changed, relaunches if
-`packages/desktop/electron/` changed, restarts the runtime if
-`packages/runtime/` or `packages/contracts/` changed, and otherwise hot-swaps
-the renderer.
+`packages/desktop-rune/main/` or `packages/desktop-rune/host/` changed, restarts
+the runtime if `packages/runtime/` or `packages/contracts/` changed, and
+otherwise hot-swaps the interface.
 
-Nothing runs `electron-rebuild`, and nothing needs to: the native addons
-Electron loads (`uiohook-napi`, `mac-screen-capture-permissions`) are N-API
-only, so one build loads in any Electron. Before adding a native dependency,
-check it is N-API (no `nan`, no `v8.h`); one that isn't would fail to load
-after an Electron bump until something rebuilds it.
+Nothing rebuilds native addons, and nothing needs to: the ones the host loads
+(`uiohook-napi`, `mac-screen-capture-permissions`) are N-API only, so one build
+loads in any Bun. Before adding a native dependency, check it is N-API (no
+`nan`, no `v8.h`); one that isn't would fail to load after a Bun bump.
 
 ## Website and web chat
 
@@ -1133,4 +1124,4 @@ The two engines take different paths through the deployed bundle, so one
 passing doesn't prove the other. If either fails, redeploy the previous
 release's tag (or fix forward) before shipping desktop or mobile.
 
-Desktop against a given backend: `STELLA_BACKEND_URL=<backend> TMPDIR=/tmp node .agents/skills/verify-stella/control-stella.mjs session launch`.
+Desktop against a given backend: `STELLA_BACKEND_URL=<backend> bun packages/desktop-rune/scripts/session.ts start`.

@@ -26,7 +26,7 @@ without asking.
   rebase before you push, and stage only your own files.
 - **Install only what your work needs:** `bun run deps <kind>` in the
   worktree. `runtime` (runtime, agent), `backend` (workers, executor,
-  Previews), `desktop` (Electron app, verify-stella desktop), `mobile`,
+  Previews), `desktop` (the Rune desktop app, verify-stella desktop), `mobile`,
   `website`, or `full` (CI-equivalent; `*:lint:promises`, releases). Kinds
   combine and add to what is installed; `check:generated` needs
   `desktop backend`. Bun hardlinks packages from its global cache, so a
@@ -48,7 +48,7 @@ without asking.
 - **Shared machine resources.** The user's Chrome extension pairs with one
   Stella at a time: verify with `--browser-extension`, never
   `--browser-bridge shared` without asking. Linux test windows go to a
-  private Xvfb (the harness default). The Mac runs one iOS simulator at a
+  private headless compositor (the harness default). The Mac runs one iOS simulator at a
   time. The verify harness keeps one run per checkout; `STELLA_VERIFY_RUN=<name>`
   gives you your own.
 - **Credentials.** A test instance borrows Claude Code only through
@@ -106,8 +106,8 @@ STELLA_BACKEND_URL=https://stella-v2-cloud-builder-dev.fromyou.workers.dev
 
 ### Test accounts
 
-Launch Electron with a signed-in Pro test account:
-`node .agents/skills/verify-stella/control-stella.mjs session launch --account pro`.
+Launch a Rune test copy with a signed-in Pro test account (from
+`packages/desktop-rune`): `bun scripts/session.ts start --account pro`.
 For other clients, use
 `curl -sS -X POST -H "Authorization: Bearer $STELLA_ADMIN_API_SECRET" -H "Content-Type: application/json" -d '{"email":"agent-manual@test.stella.local","plan":"pro","usageMode":"unlimited"}' "$STELLA_BACKEND_URL/api/admin/test-accounts/session"`.
 The dev backend has `STELLA_TEST_ACCOUNTS=1`; production never does. Test
@@ -119,20 +119,20 @@ the JWT, not a signed-out account. Renew it with `GET /api/auth/token` and the
 Build and setup steps are not scripted beyond CI; do them as needed. Desktop
 verification is documented in `TESTING.md` and driven through
 `.agents/skills/verify-stella/SKILL.md` (on Linux each test window runs on
-its own Xvfb, fetched without root when missing). iOS verification runs on the Mac: an agent elsewhere
+its own headless compositor). iOS verification runs on the Mac: an agent elsewhere
 moves itself to the Mac for iOS work. It is unavailable from cloud
 environments; treat that as a valid blocker. The iOS dev
 build signs into a test account with `control-stella-ios.sh sign-in`.
 
 ## Learned User Preferences
-- Keep heavy I/O and compute off the Electron renderer; 60fps / ~16ms per frame is the product bar for a smooth UI.
+- Keep heavy I/O and compute off the UI host's thread; 60fps / ~16ms per frame is the product bar for a smooth UI.
 - When given another product's process as an example, apply the intent (for example renderer/main isolation), not that product's CI or import-graph scaffolding, unless asked.
 - Uses `/poteto-mode` (pstack) for architecture and quality work.
 - Wants a one-click Linux/Omarchy install path comparable to Windows, not a terminal-only flow.
 
 ## Learned Workspace Facts
-- Stella (this repo: github.com/1missthesun/stella, formerly stella-v2) is the user's Electron desktop product; it also has a mobile package.
+- Stella (this repo: github.com/1missthesun/stella, formerly stella-v2) is the user's desktop product, drawn by its own native engine (Rune); it also has a mobile package.
 - Linux development targets Omarchy (Arch + Hyprland).
-- Desktop ships only through the native launchers (`launcher/{macos,windows,linux}`), which run the app from source; there is no electron-builder packaging or electron-updater.
-- Electron main vs renderer is not strictly bounded; heavy work pulled into the renderer is a known jank source.
+- Desktop ships only through the native launchers (`launcher/{macos,windows,linux}`), which run the app from source; there is no installer packaging or separate updater.
+- The UI host and the runtime worker are separate processes and stay so; heavy work pulled into the UI host is a known jank source.
 - File previews (including CSV from `display:readFile`) must be capped or parsed off the UI thread; unbounded parse on the renderer is a known jank source.

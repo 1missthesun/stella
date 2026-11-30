@@ -1,4 +1,4 @@
-// Browser globals for desktop-ui's logic modules running in the Bun host: window, document
+// Browser globals for the UI's logic modules running in the Bun host: window, document
 // (documentElement with classList/dataset/style), matchMedia, storage, animation frames,
 // navigator.clipboard, location/history, observers. Nothing here renders; the engine draws.
 

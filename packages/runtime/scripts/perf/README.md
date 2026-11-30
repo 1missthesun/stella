@@ -87,8 +87,8 @@ Spawn `bun <entry>` in stdio mode, write a probe request immediately, then
 | breakdown | `execToProcessStartMs` (spawn → worker `performance.timeOrigin`), `processStartToPreloadMs`, `preloadMs`, `entryGraphToTransportMs` |
 
 Configurations: `--entry source` (`packages/runtime/worker/entry.ts`) and
-`--entry bundle` (the bytecode build's loader `packages/desktop/dist-electron/runtime-bytecode/entry.js`, built by `bun packages/runtime/scripts/build-worker-bytecode.mjs`,
-run with `STELLA_APP_RESOURCES_PATH` pointed at `dist-electron` so assets
+`--entry bundle` (the bytecode build's loader `packages/desktop/dist/runtime-bytecode/entry.js`, built by `bun packages/runtime/scripts/build-worker-bytecode.mjs`,
+run with `STELLA_APP_RESOURCES_PATH` pointed at `packages/desktop/dist` so assets
 resolve as in a packaged app; the app builds it in the background and runs
 it when it matches the source tree; skipped when absent), each with
 `--cache warm` (shared transpiler cache, primed by a discarded run) and
@@ -179,7 +179,7 @@ GC. Reports growth per turn between the last two checkpoints.
 
 ### J7 bundle (`bundle`)
 
-Sizes of `dist-electron/runtime/**` by directory and largest files, and a
+Sizes of `packages/desktop/dist/runtime/**` by directory and largest files, and a
 fresh esbuild build (write:false) with the code-split worker options in
 `cmdBundle` to get a metafile: output
 bytes, bytes statically reachable from `entry.js` (parsed at boot), and the

@@ -207,9 +207,6 @@ export class UpdatePreparer {
     if (!record?.plan || !record.to) return null;
     const exists = await gitRaw(this.cwd, ["cat-file", "-e", `${record.to}^{commit}`]);
     if (exists.code !== 0) return null;
-    if (record.bundles && !(await fs.stat(path.join(record.dir, "dist-electron")).catch(() => null))) {
-      return { ...record, bundles: false };
-    }
     return record;
   }
 

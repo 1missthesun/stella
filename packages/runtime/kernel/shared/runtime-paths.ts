@@ -46,7 +46,7 @@ export function resolveRuntimeSourceAsset(...segments: string[]): string {
       ? [path.join(resourcesPath, "runtime", ...segments)]
       : []),
     path.join(root, "packages", "runtime", ...segments),
-    path.join(root, "packages", "desktop", "dist-electron", "runtime", ...segments),
+    path.join(root, "packages", "desktop", "dist", "runtime", ...segments),
   ];
   return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0]!;
 }
@@ -67,7 +67,7 @@ export function resolveBundledRuntimeFile(relativeToRuntimeRoot: string): string
     ...(resourcesPath
       ? [path.join(resourcesPath, "runtime", ...segments)]
       : []),
-    path.join(root, "packages", "desktop", "dist-electron", "runtime", ...segments),
+    path.join(root, "packages", "desktop", "dist", "runtime", ...segments),
   ];
   return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0]!;
 }

@@ -10,7 +10,7 @@
 // behind it. A folder's stamp is the names in it, not its mtime and size: those differ between
 // file systems and change with what is installed or built beside the sources, which is also why
 // the names leave out node_modules, .git, .cache and build output folders (out, dist,
-// dist-electron: the launcher's install builds some, such as packages/stella-browser/out). For the same reason the app folder itself is not stamped.
+// and dist-electron, dist's old name: the launcher's install builds some, such as packages/stella-browser/out). For the same reason the app folder itself is not stamped.
 
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";

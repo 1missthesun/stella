@@ -4,7 +4,7 @@ import {
   type ManagedGatewayProvider,
   type ManagedProtocol,
 } from "./managed-gateway";
-import { STELLA_DEEPSEEK_V4_FLASH_UPSTREAM_MODEL } from "@stella/contracts/stella-api";
+import { MANAGED_MODEL_OPENROUTER_ROUTING } from "./model";
 import {
   REASONING_EFFORT_LEVELS,
   nearestReasoningEffortLevel,
@@ -646,11 +646,16 @@ export const bodyForUpstream = (
     ...requestJson,
     model: toProviderNativeModel(authorized.resolvedModel, provider),
   };
-  if (
-    provider === "openrouter" &&
-    authorized.resolvedModel === STELLA_DEEPSEEK_V4_FLASH_UPSTREAM_MODEL
-  ) {
-    body.provider = { only: ["inference-net"], allow_fallbacks: false };
+  const openRouterRouting =
+    provider === "openrouter"
+      ? MANAGED_MODEL_OPENROUTER_ROUTING[authorized.resolvedModel]
+      : undefined;
+  if (openRouterRouting) {
+    body.provider = {
+      ...(openRouterRouting.order ? { order: [...openRouterRouting.order] } : {}),
+      ...(openRouterRouting.only ? { only: [...openRouterRouting.only] } : {}),
+      allow_fallbacks: openRouterRouting.allow_fallbacks,
+    };
   }
   delete (body as Record<string, unknown>).agentType;
   delete body.service_tier;

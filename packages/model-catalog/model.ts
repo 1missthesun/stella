@@ -123,11 +123,43 @@ const GPT_6_LUNA_MODEL_CONFIG: ModeConfig = {
   providerOptions: { openai: { reasoningEffort: "high" } },
 };
 
+export const MUSE_EMBER_MODEL = "meta/muse-ember";
+export const MUSE_EMBER_MAX_OUTPUT_TOKENS = 131_072;
+
+/**
+ * OpenRouter endpoints by tag, tried in order and never beyond: Google Vertex
+ * has no cache-write surcharge (Meta's own endpoint adds $0.125/M), with the
+ * same $0.10 input, $0.004 cached input and $0.50 output per million.
+ */
+export const MUSE_EMBER_OPENROUTER_PROVIDERS = ["google-vertex/global", "meta"] as const;
+
+const MUSE_EMBER_MODEL_CONFIG: ModeConfig = {
+  model: MUSE_EMBER_MODEL,
+  managedGatewayProvider: "openrouter",
+  api: "openai-completions",
+  maxOutputTokens: MUSE_EMBER_MAX_OUTPUT_TOKENS,
+  // High is Meta's top level for Muse Ember.
+  providerOptions: { openai: { reasoningEffort: "high" } },
+};
+
+export type OpenRouterProviderRouting = {
+  order?: readonly string[];
+  only?: readonly string[];
+  allow_fallbacks: boolean;
+};
+
+/** OpenRouter's `provider` routing object, sent with every managed request for these models. */
+export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRouterProviderRouting>> = {
+  [DEEPSEEK_V4_1_FLASH_MODEL]: { only: ["inference-net"], allow_fallbacks: false },
+  [MUSE_EMBER_MODEL]: { order: MUSE_EMBER_OPENROUTER_PROVIDERS, allow_fallbacks: false },
+};
+
 export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
   Record<string, ManagedGatewayProvider>
 > = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openrouter",
   [GPT_6_LUNA_MODEL]: "openrouter",
+  [MUSE_EMBER_MODEL]: "openrouter",
 };
 
 export const MANAGED_MODEL_API_OVERRIDES: Readonly<
@@ -135,6 +167,7 @@ export const MANAGED_MODEL_API_OVERRIDES: Readonly<
 > = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openai-completions",
   [GPT_6_LUNA_MODEL]: "openai-completions",
+  [MUSE_EMBER_MODEL]: "openai-completions",
 };
 
 export const GEMINI_3_1_FLASH_LITE_MODEL = "google/gemini-3.1-flash-lite";
@@ -163,11 +196,14 @@ const GEMINI_3_8_FLASH_OFFLINE_RESPONDER_CONFIG: ModelConfig = {
 /**
  * DeepSeek is pinned to OpenRouter's inference-net endpoint, which serves
  * 1,040,000 of the model's 1,048,576. GPT-6 Luna serves 1,050,000, but OpenAI
- * bills prompts above 272K at a higher tier, and pi compacts before any request
- * whose estimated input passes the window less its 16,384-token reserve.
- * Verified 2026-10-11 against OpenAI, Google and OpenRouter.
+ * bills prompts above 272K at a higher tier; Muse Ember serves 1,048,576 and
+ * bills above 200K at 3x. pi compacts before any request whose estimated input
+ * passes the window less its 16,384-token reserve, so orchestrators and tasks
+ * hand off before the higher tier. Verified 2026-10-11 against OpenAI, Google
+ * and OpenRouter; Muse Ember 2026-11-29.
  */
 export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
+  [MUSE_EMBER_MODEL]: effectiveContextWindow(MUSE_EMBER_MODEL, 1_048_576),
   [GPT_6_LUNA_MODEL]: effectiveContextWindow(GPT_6_LUNA_MODEL, 1_050_000),
   [DEEPSEEK_V4_1_FLASH_MODEL]: 1_040_000,
   [GEMINI_3_8_FLASH_OFFLINE_RESPONDER_MODEL]: 1_048_576,
@@ -175,6 +211,7 @@ export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
 };
 
 export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {
+  [MUSE_EMBER_MODEL]: MUSE_EMBER_MAX_OUTPUT_TOKENS,
   [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MAX_OUTPUT_TOKENS,
   [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS,
   [GEMINI_3_8_FLASH_OFFLINE_RESPONDER_MODEL]: 65_536,
@@ -189,13 +226,13 @@ type InternalModelConfigKey = keyof typeof INTERNAL_MODEL_CONFIGS;
 type TaskModelSelection = ModelMode | InternalModelConfigKey;
 
 const BASE_MODE_CONFIGS: Record<ModelMode, ModeConfig> = {
-  standard: GPT_6_LUNA_MODEL_CONFIG,
-  priority: GPT_6_LUNA_MODEL_CONFIG,
-  light: GPT_6_LUNA_MODEL_CONFIG,
-  builder: GPT_6_LUNA_MODEL_CONFIG,
-  designer: GPT_6_LUNA_MODEL_CONFIG,
-  vision: GPT_6_LUNA_MODEL_CONFIG,
-  max: GPT_6_LUNA_MODEL_CONFIG,
+  standard: MUSE_EMBER_MODEL_CONFIG,
+  priority: MUSE_EMBER_MODEL_CONFIG,
+  light: MUSE_EMBER_MODEL_CONFIG,
+  builder: MUSE_EMBER_MODEL_CONFIG,
+  designer: MUSE_EMBER_MODEL_CONFIG,
+  vision: MUSE_EMBER_MODEL_CONFIG,
+  max: MUSE_EMBER_MODEL_CONFIG,
 };
 
 const AUDIENCE_MODE_OVERRIDES: Record<
@@ -242,6 +279,7 @@ const PRO_ALLOWED_STELLA_MODEL_IDS: ReadonlySet<string> = new Set<string>([
   `stella/${DEEPSEEK_V4_FLASH_DIRECT_MODEL}`,
   `stella/${DEEPSEEK_V4_1_FLASH_MODEL}`,
   `stella/${GPT_6_LUNA_MODEL}`,
+  `stella/${MUSE_EMBER_MODEL}`,
 ]);
 
 export const resolveManagedModelRouteAlias = (model: string): string =>

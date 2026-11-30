@@ -144,7 +144,7 @@ const routed = (relay: RelayFetch, sessionId: string | undefined): typeof fetch 
 
 /**
  * The window a Stella model reports is what pi compacts against, which can be
- * below what the upstream serves (GPT-6 Luna's price tier). pi-ai would also
+ * below what the upstream serves (Muse Ember's 200K price tier). pi-ai would also
  * cap each request's output at that window less a characters/4 estimate of
  * its input, and a summary request carries nearly the whole window, so an
  * overestimate leaves it a single output token. The gateway caps output

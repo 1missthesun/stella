@@ -47,18 +47,17 @@ export default function App() {
 }
 ```
 
-- Write React-style TSX with `export default function`. Import everything only from `"@stella/view"`. There are no HTML elements, no CSS, no DOM and no npm packages.
-- The full API, with every component, prop and hook documented: `$STELLA_APP_DIR/packages/views/types/view.d.ts`. Read it before your first view. Worked examples: `$STELLA_APP_DIR/packages/desktop-rune/demo/view-samples/`.
-- **Layout:** Column, Row, Grid, Stack, Scroll, Spacer, Divider, Pressable. Spacing is in points; sizes take points, `"full"`, `"fit"` or `"50%"`.
-- **Content:** Text (variants display, title, heading, subheading, body, label, caption, mono), Markdown, Image, Icon, Code, Video, Audio, Progress.
-- **Inputs:** Button, TextField, Checkbox, Switch, Slider, Select, Segmented, Tabs, Disclosure, Modal.
-- **Data:** Table (sortable, formatted columns; `format: "currency"` with `currency: "EUR"` etc., defaulting to the user's locale), List (long lists stay fast), Chart (line, area, bar, pie, scatter; `currency` like Table), Canvas (drawing and pointer input; animate it with `useFrame`).
+- Write React-style TSX with `export default function`. Import everything only from `"@stella/view"`. There are no HTML elements, no CSS, no DOM, no `Intl` and no npm packages; `Date` and `Number` `toLocale…String` take the same options `Intl` does.
+- **Layout:** Column, Row, Grid (`columns`), Stack (layers, the first at the back), Scroll (`horizontal`, `stickToBottom`; give it a height or a bounded parent), Spacer, Divider, Pressable (`onPress`, `onLongPress`, `onHover`, `onDrag`, `hoverBackground`). Boxes take `gap`, `padding` (n, `[vertical, horizontal]` or `[top, right, bottom, left]`), `align` (start, center, end, stretch, baseline), `justify` (start, center, end, between, around, evenly), `wrap`, `grow`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight` (points, `"full"`, `"fit"` or `"50%"`), `background`, `radius` (sm, md, lg, xl, full or points), `border`, `shadow` (sm, md, lg) and `animate`.
+- **Content:** Text (`variant` display, title, heading, subheading, body, label, caption or mono; `color`, `weight` 400, 500, 600 or 700, `size`, `lines`, `align` start, center or end, `href`; nest Text in Text for bold, coloured or linked runs), Markdown (its children are one string), Image (`src` https or a data: URI, `fit`, `aspect`, `zoomable`), Icon (`name`), Code, Video, Audio, Progress (`value` 0–1).
+- **Inputs:** Button (`variant` primary, secondary, ghost or danger; `icon`, `onPress`), TextField (`value`, `onChange`, `onSubmit`, `placeholder`, `label`, `multiline`), Checkbox and Switch (`checked`, `onChange`, `label`), Slider (`value`, `onChange`, `min`, `max`, `step`), Select, Segmented and Tabs (`value`, `onChange`, and `options`, or `tabs` for Tabs, as strings or `{ value, label }`; Tabs draws only the bar, so render the selected panel below it), Disclosure (`title`), Modal (`open`, `onClose`, `title`).
+- **Data:** Table (`columns` of `{ key, title, align, format, currency, sortable, width }` with `format` number, currency, percent or date; `rows`, `renderCell`, `onRowPress`, `striped`), List (`items`, `renderItem`, `itemKey`, `dividers`; long lists stay fast), Chart (`type` line, area, bar, pie or scatter; `data`, `x`, `y` as one field or several, `stacked`, `format`, `currency`, `height`; with no rows it draws an empty plot, so say why), Canvas (`width`, `height`, `fit`, `draw(g)` with `g.rect`, `circle`, `ellipse`, `line`, `path`, `polyline`, `text`, `image`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`; `onPointer`; animate it with `useFrame`). `currency` is an ISO code such as `"EUR"`, the user's own currency when left out.
 - **Icons:** any Lucide name, such as `droplet`, `calendar`, `trash-2` or `circle-check`. The checker suggests close names for a wrong one.
 - **Colours:** `text`, `muted`, `accent`, `danger`, `success`, `warning`, `surface`, `subtle`, `border`, or hex. Prefer the names: they follow light and dark mode.
 - **Hooks:**
   - React's: useState, useReducer, useEffect, useMemo, useCallback, useRef, useContext.
   - `useStorage(key, initial)` keeps a value across restarts and, for a view the tool made, syncs it across the user's devices.
-  - `useData()` reads `<slug>.data.json` beside the view, live. Rewrite that file to update the view's data without touching its code.
+  - `useData()` reads `<slug>.data.json` beside the view, live (`null` until there is one). Pass `data` to the `view` tool, or rewrite that file, to update the view's data without touching its code.
   - Also useViewport, useTheme, `useFrame((dt) => …)`, `useInterval(fn, ms)` and `useKey("mod+k", fn)`.
 - **`stella`:**
   - `fetch(url, init)` reaches public https APIs.
@@ -66,7 +65,9 @@ export default function App() {
   - `openUrl(url)`.
   - `notify(title, { body })`.
   - `saveFile(name, text)` and `pickFile()`.
+  - `ask(prompt)` asks Stella's model and resolves with its reply.
   - `send(text)` posts to the chat, marked as from the view. Only from a press, submit or key handler (one message per press, within 10 s); never on mount or in an effect.
+- Every prop and type is in `$STELLA_APP_DIR/packages/views/types/view.d.ts` on a desktop, with worked examples in `$STELLA_APP_DIR/packages/desktop-rune/demo/view-samples/`. Open them only for something this list doesn't cover.
 
 State survives a swap by each hook's name and initial value. Renaming a `useState` variable, or changing its initial value, starts that one fresh; everything else carries over. `useStorage` values belong to the view: one the `view` tool made keeps them per chat and slug (each chat has its own folder of views), so calling it again with the same slug keeps them; a file-only view keeps them by its path, so renaming it starts them over.
 

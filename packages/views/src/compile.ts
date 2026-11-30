@@ -291,9 +291,38 @@ const IMPORT_RE = /import\s+(type\s+)?([\s\S]*?)\s+from\s+["']([^"']+)["']/gu;
 
 const INTL_RE = /(^|[^\w$.'"`])Intl\s*\./mu;
 
+const LITERALS_RE = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/gu;
+const escapeRe = (name: string) => name.replace(/[$]/gu, "\\$");
+
+/**
+ * Names "@stella/view" exports that the view calls or renders without importing them. Imports
+ * compile to `_view.Name`, so in the compiled module a bare call `name(` or element `__h(Name` is one
+ * the view never imported (or declared itself), and throws a ReferenceError on every device.
+ */
+function unimportedProblems(source: string): ViewCompileError[] {
+  const compiled = compileView(source);
+  if (!compiled.ok) return [];
+  const code = compiled.view.program.slice(head.length).replace(LITERALS_RE, '""');
+  const problems: ViewCompileError[] = [];
+  for (const name of KNOWN) {
+    if (name === "stella" || name === "h") continue;
+    const n = escapeRe(name);
+    const used = new RegExp(`(?<![\\w$.])${n}\\s*\\(|__h\\(\\s*${n}\\s*[,)]`, "u").test(code);
+    if (!used) continue;
+    if (new RegExp(`(?:function|class|const|let|var)\\s+${n}(?![\\w$])|[{,]\\s*${n}\\s*[,}]\\s*=`, "u").test(source)) continue;
+    const at = new RegExp(`<${n}(?![\\w$])|(?<![\\w$.])${n}\\s*\\(`, "u").exec(source);
+    problems.push({
+      message: `"${name}" is used but not imported: add it to the import from "@stella/view".`,
+      ...(at ? { line: source.slice(0, at.index).split("\n").length } : {}),
+    });
+  }
+  return problems;
+}
+
 /**
  * Problems a device would only find when it runs the view: imports from anywhere but
- * "@stella/view", names it doesn't export, a missing `export default`, and `Intl`. Cheap enough for an
+ * "@stella/view", names it doesn't export, names it uses without importing, a missing `export default`,
+ * and `Intl`. Cheap enough for an
  * agent tool to run on every write, where TypeScript isn't available.
  */
 export function lintView(source: string): ViewCompileError[] {
@@ -318,6 +347,7 @@ export function lintView(source: string): ViewCompileError[] {
       problems.push({ message: `"@stella/view" has no export named "${name}".`, line });
     }
   }
+  problems.push(...unimportedProblems(source));
   if (!/export\s+default\b/u.test(source)) problems.push({ message: "A view must `export default` its root component." });
   // The view VM has no `Intl` global (a view that uses it fails on every device), but its Date and Number
   // locale methods take the same options.

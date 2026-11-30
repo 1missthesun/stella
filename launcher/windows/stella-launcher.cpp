@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "../common/mini_json.h"
+#include "../common/setup_report.h"
 
 #ifndef STELLA_LAUNCHER_VERSION
 #define STELLA_LAUNCHER_VERSION 0
@@ -1393,6 +1394,8 @@ static void progress(const string &status, double from, double to) {
 
 static void requestShutdown();
 static bool requestFocus();
+// Set while a launcher whose Stella quit finishes hydrating; Stella opened again meanwhile starts it again.
+static std::atomic<bool> gFinishingSetup{false}, gReopened{false};
 
 class ProgressWindow {
 public:
@@ -2167,6 +2170,11 @@ private:
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 running = phase_ == "running";
+            }
+            if (gFinishingSetup) {
+                LOG("ui: Stella was opened again while its setup finishes");
+                gReopened = true;
+                return 0;
             }
             if (wParam == 1 && running && requestFocus()) {
                 LOG("ui: Stella was opened again; bringing it forward");
@@ -4288,6 +4296,10 @@ static bool requestFocus() {
 static void refreshInstallInfo();
 static void hydrateStart();
 static bool hydrationRunning();
+static bool setupActive(int stage);
+static void setupEnd(int stage, const char *outcome, const string &failure);
+static void setupCountsFlushLater();
+static bool quitDuringSetupTest();
 
 static Outcome supervise(const wstring &electron) {
     const char *child = isEngine(electron) ? "stella-engine" : "Electron";
@@ -4320,6 +4332,10 @@ static Outcome supervise(const wstring &electron) {
                     ready = true;
                     readyAt = GetTickCount64();
                     LOG("supervisor: ready");
+                    if (setupActive(0)) {
+                        setupEnd(0, "done", string());
+                        setupCountsFlushLater();
+                    }
                     if (gBundleStage) hydrateStart();
                     process->events.after(O.stableSeconds, "stable");
                     gUi->running();
@@ -4365,7 +4381,7 @@ static Outcome supervise(const wstring &electron) {
                 } catch (const LauncherError &e) {
                     LOG("supervisor: could not mark known-good: %s", e.message.c_str());
                 }
-            } else if (name == "self-test-quit" && !quitRequested && hydrationRunning()) {
+            } else if (name == "self-test-quit" && !quitRequested && hydrationRunning() && !quitDuringSetupTest()) {
                 // A self-test proves the whole install, hydration included.
                 process->events.after(0.5, "self-test-quit");
             } else if ((name == "self-test-quit" || name == "shutdown") && !quitRequested) {
@@ -4879,6 +4895,296 @@ static void ensureTools() {
 struct OutsideChangesFound {};
 static OutsideChanges gOutside;
 
+// ---- Setup outcomes ----
+//
+// How a new install's setup ended, counted by the launcher itself in Stella's
+// anonymous counts (`setup_outcome`): an install that fails or stops before
+// Stella's first window never runs the app that counts everything else.
+// `install` runs from a first install's start to Stella's ready, `hydrate` is
+// the background setup behind it. Each running stage keeps <root>\setup-
+// <stage>.json (its step and start); a launcher that finds one at start knows
+// the last one stopped mid-stage (killed, signed out, shut down) and counts it
+// abandoned. Events wait in <root>\setup-counts.jsonl until the telemetry
+// worker takes them. They go under the install id Stella's own counts use
+// (creating it on a first install), honour its opt-out, count as development
+// for test roots and unpublished launchers as Stella does, and are never sent
+// for a self-hosted server. Same as the Linux and macOS launchers.
+
+enum SetupStage { SetupInstall = 0, SetupHydrate = 1, SetupStages = 2 };
+static const char *const kSetupStageNames[SetupStages] = {"install", "hydrate"};
+static std::mutex gSetupLock, gSetupSendLock;
+struct SetupRun {
+    bool active = false;
+    string step;
+    long long startedMs = 0;
+};
+static SetupRun gSetup[SetupStages];
+static std::atomic<bool> gInstallFailed{false};
+
+static long long wallMs() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER t;
+    t.LowPart = ft.dwLowDateTime;
+    t.HighPart = ft.dwHighDateTime;
+    return (long long)(t.QuadPart / 10000ULL) - 11644473600000LL;
+}
+
+static string uuidV4() {
+    unsigned char b[16];
+    if (BCryptGenRandom(nullptr, b, sizeof b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return string();
+    b[6] = (unsigned char)((b[6] & 0x0f) | 0x40);
+    b[8] = (unsigned char)((b[8] & 0x3f) | 0x80);
+    return format("%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", b[0], b[1], b[2], b[3], b[4],
+                  b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+}
+
+static wstring setupStageFile(int stage) { return P.root + L"\\setup-" + wide(kSetupStageNames[stage]) + L".json"; }
+static wstring setupQueueFile() { return P.root + L"\\setup-counts.jsonl"; }
+
+// Stella's data folder, as the launcher hands it on (STELLA_DATA_DIR).
+static wstring setupDataDir() {
+    if (P.isolated) return P.isolatedHome();
+    wstring dir = envVar(L"STELLA_DATA_DIR");
+    return dir.empty() ? envVar(L"USERPROFILE") + L"\\.stella" : dir;
+}
+
+// Off when the user turned Stella's anonymous counts off, or for a self-hosted server.
+static bool setupCountsEnabled() {
+    if (gHasServer && !O.backendOverride) return false;
+    string text;
+    if (!readFile(setupDataDir() + L"\\preferences.json", text)) return true;
+    mj_value *prefs = mj_parse(text.data(), text.size());
+    const mj_value *v = mj_get(prefs, "anonymousCountsEnabled");
+    if (!v || v->type != MJ_BOOL) v = mj_get(prefs, "telemetryEnabled");
+    bool on = !(v && v->type == MJ_BOOL) || v->boolean;
+    mj_free(prefs);
+    return on;
+}
+
+// The install id of Stella's anonymous counts (<data>\telemetry\anonymous-counts.json);
+// a first install that has none yet gets one Stella then keeps. Empty if there is none.
+static string setupInstallId(bool create) {
+    wstring folder = setupDataDir() + L"\\telemetry", path = folder + L"\\anonymous-counts.json";
+    string text;
+    if (readFile(path, text)) {
+        mj_value *json = mj_parse(text.data(), text.size());
+        const char *id = mj_get_string(json, "installId");
+        string out = id && strlen(id) == 36 ? string(id) : string();
+        mj_free(json);
+        return out;
+    }
+    if (!create) return string();
+    string id = uuidV4();
+    if (id.empty()) return string();
+    mkdirs(folder);
+    if (!writeFileAtomic(path, "{\"installId\":\"" + id + "\",\"recorded\":{},\"lastActiveDay\":null,\"queue\":[]}"))
+        return string();
+    return id;
+}
+
+// One POST with short timeouts; 0 when the worker can't be reached.
+static DWORD setupPost(const wstring &url, const string &body) {
+    URL_COMPONENTS parts;
+    ZeroMemory(&parts, sizeof(parts));
+    parts.dwStructSize = sizeof(parts);
+    wchar_t host[512], path[2048];
+    parts.lpszHostName = host;
+    parts.dwHostNameLength = 512;
+    parts.lpszUrlPath = path;
+    parts.dwUrlPathLength = 2048;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts)) return 0;
+    HINTERNET session = WinHttpOpen(L"StellaLauncher/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                    WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session)
+        session = WinHttpOpen(L"StellaLauncher/1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                              WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) return 0;
+    WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
+    HINTERNET connect = WinHttpConnect(session, wstring(host, parts.dwHostNameLength).c_str(), parts.nPort, 0);
+    HINTERNET request =
+        connect ? WinHttpOpenRequest(connect, L"POST", wstring(path, parts.dwUrlPathLength).c_str(), nullptr,
+                                     WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                     parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
+                : nullptr;
+    DWORD status = 0, size = sizeof(status);
+    if (request &&
+        WinHttpSendRequest(request, L"Content-Type: application/json\r\n", (DWORD)-1L, (LPVOID)body.data(),
+                           (DWORD)body.size(), (DWORD)body.size(), 0) &&
+        WinHttpReceiveResponse(request, nullptr))
+        WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                            &status, &size, WINHTTP_NO_HEADER_INDEX);
+    if (request) WinHttpCloseHandle(request);
+    if (connect) WinHttpCloseHandle(connect);
+    WinHttpCloseHandle(session);
+    return status;
+}
+
+static vector<string> setupQueuedLines(const string &text) {
+    vector<string> lines;
+    for (auto &line : splitLines(text))
+        if (!trim(line).empty()) lines.push_back(trim(line));
+    return lines;
+}
+
+// Sends what waits in the queue; keeps it when the worker can't be reached.
+static void setupCountsFlush() {
+    std::lock_guard<std::mutex> lock(gSetupSendLock);
+    string text;
+    if (!readFile(setupQueueFile(), text) || trim(text).empty()) return;
+    if (!setupCountsEnabled()) {
+        DeleteFileW(setupQueueFile().c_str());
+        return;
+    }
+    string id = setupInstallId(false);
+    if (id.empty()) return;
+    vector<string> lines = setupQueuedLines(text);
+    if (lines.size() > 20) lines.resize(20);
+    string events;
+    for (size_t i = 0; i < lines.size(); i++) events += (i ? "," : "") + lines[i];
+    bool production = STELLA_LAUNCHER_PUBLISHED_BUILD && kLauncherVersion != 0 && !P.isolated;
+    string payload = format("{\"schemaVersion\":1,\"environment\":\"%s\",\"installId\":\"%s\",\"release\":\"0.0.0+l%llu\","
+                            "\"platform\":\"win32\",\"events\":[%s]}",
+                            production ? "production" : "development", id.c_str(), kLauncherVersion, events.c_str());
+    wstring endpoint = wide(trim(utf8(envVar(L"STELLA_ANONYMOUS_COUNTS_ENDPOINT"))));
+    if (endpoint.empty())
+        endpoint = production ? L"https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
+                              : L"https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts";
+    DWORD status = setupPost(endpoint, payload);
+    LOG("counts: %zu setup event(s) to %s: HTTP %lu", lines.size(), utf8(endpoint).c_str(), status);
+    // Sent, or refused for good (an older worker): either way not again.
+    if ((status >= 200 && status < 300) || (status >= 400 && status < 500 && status != 429)) {
+        string latest;
+        readFile(setupQueueFile(), latest);
+        vector<string> rest = setupQueuedLines(latest);
+        rest.erase(rest.begin(), rest.begin() + std::min(rest.size(), lines.size()));
+        string kept;
+        for (auto &line : rest) kept += line + "\n";
+        if (kept.empty()) DeleteFileW(setupQueueFile().c_str());
+        else writeFileAtomic(setupQueueFile(), kept);
+    }
+}
+
+// Flushes behind whatever comes next.
+static void setupCountsFlushLater() {
+    std::thread([] { setupCountsFlush(); }).detach();
+}
+
+static void setupCount(const char *stage, const char *outcome, const string &step, const char *cause, long long ms) {
+    if (!setupCountsEnabled()) return;
+    long long seconds = ms < 0 ? 0 : (ms + 500) / 1000;
+    if (seconds > 7LL * 24 * 3600) seconds = 7LL * 24 * 3600;
+    string line = format("{\"eventId\":\"%s\",\"occurredAtMs\":%lld,\"event\":{\"type\":\"setup_outcome\",\"stage\":\"%s\","
+                         "\"outcome\":\"%s\"",
+                         uuidV4().c_str(), wallMs(), stage, outcome);
+    if (!step.empty()) line += ",\"step\":\"" + step + "\"";
+    if (cause) line += string(",\"cause\":\"") + cause + "\"";
+    line += format(",\"seconds\":%lld}}", seconds);
+    LOG("counts: setup %s %s%s%s%s%s after %llds", stage, outcome, step.empty() ? "" : " at ", step.c_str(),
+        cause ? " " : "", cause ? cause : "", seconds);
+    std::lock_guard<std::mutex> lock(gSetupSendLock);
+    string text;
+    readFile(setupQueueFile(), text);
+    vector<string> lines = setupQueuedLines(text);
+    lines.push_back(line);
+    // A computer that is never online keeps at most a few.
+    if (lines.size() > 20) lines.erase(lines.begin(), lines.end() - 20);
+    string out;
+    for (auto &l : lines) out += l + "\n";
+    writeFileAtomic(setupQueueFile(), out);
+}
+
+static void setupStageSave(int stage) {
+    writeFileAtomic(setupStageFile(stage),
+                    format("{\"step\":\"%s\",\"startedAtMs\":%lld,\"atMs\":%lld,\"pid\":%lu}\n", gSetup[stage].step.c_str(),
+                           gSetup[stage].startedMs, wallMs(), GetCurrentProcessId()));
+}
+
+static void setupBegin(int stage, const char *step) {
+    std::lock_guard<std::mutex> lock(gSetupLock);
+    if (gSetup[stage].active) return;
+    gSetup[stage].active = true;
+    gSetup[stage].startedMs = wallMs();
+    gSetup[stage].step = setup_step_name(step);
+    setupStageSave(stage);
+    // The install id Stella will count under, from the start.
+    if (stage == SetupInstall && setupCountsEnabled()) setupInstallId(true);
+}
+
+// The step the running stage is on: hydration's own steps run in the install
+// stage for an Electron first install, which hydrates before the window.
+static void setupStep(const char *step) {
+    std::lock_guard<std::mutex> lock(gSetupLock);
+    int stage = gSetup[SetupHydrate].active ? SetupHydrate : gSetup[SetupInstall].active ? SetupInstall : -1;
+    if (stage < 0 || gSetup[stage].step == setup_step_name(step)) return;
+    gSetup[stage].step = setup_step_name(step);
+    setupStageSave(stage);
+}
+
+static bool setupActive(int stage) {
+    std::lock_guard<std::mutex> lock(gSetupLock);
+    return gSetup[stage].active;
+}
+
+// failure: the error's message for "failed", else empty.
+static void setupEnd(int stage, const char *outcome, const string &failure = string()) {
+    string step;
+    long long ms;
+    {
+        std::lock_guard<std::mutex> lock(gSetupLock);
+        if (!gSetup[stage].active) return;
+        gSetup[stage].active = false;
+        step = gSetup[stage].step;
+        ms = wallMs() - gSetup[stage].startedMs;
+        DeleteFileW(setupStageFile(stage).c_str());
+    }
+    bool failed = !strcmp(outcome, "failed");
+    if (stage == SetupInstall && failed) gInstallFailed = true;
+    setupCount(kSetupStageNames[stage], outcome, strcmp(outcome, "done") ? step : string(),
+               failed ? setup_failure_cause(failure.c_str()) : nullptr, ms);
+}
+
+// At start: a stage file left by an earlier launcher is a stage it never finished.
+static void setupNoteAbandoned() {
+    for (int stage = 0; stage < SetupStages; stage++) {
+        string text;
+        if (!readFile(setupStageFile(stage), text)) continue;
+        mj_value *json = mj_parse(text.data(), text.size());
+        double started = 0, at = 0;
+        if (json) {
+            mj_get_number(json, "startedAtMs", &started);
+            mj_get_number(json, "atMs", &at);
+            setupCount(kSetupStageNames[stage], "abandoned", setup_step_name(mj_get_string(json, "step")), nullptr,
+                       (long long)(at - started));
+        }
+        mj_free(json);
+        DeleteFileW(setupStageFile(stage).c_str());
+    }
+    setupCountsFlushLater();
+}
+
+// Self-tests: Stella quits as soon as it is ready, hydration or not
+// (STELLA_LAUNCHER_TEST_QUIT_DURING_SETUP=1), to prove the launcher finishes it.
+static bool quitDuringSetupTest() {
+    return O.selfTest && trim(utf8(envVar(L"STELLA_LAUNCHER_TEST_QUIT_DURING_SETUP"))) == "1";
+}
+
+// Stella quit while hydration still runs: finish it before exiting, so a short
+// first session doesn't leave the install half set up (and set up again from
+// the start next time). True when Stella was opened again meanwhile.
+static bool finishSetupBeforeExit() {
+    if (!hydrationRunning()) return false;
+    LOG("launcher: Stella quit during its first-install setup; finishing that before exiting");
+    gReopened = false;
+    gFinishingSetup = true;
+    while (hydrationRunning() && !gReopened) Sleep(200);
+    gFinishingSetup = false;
+    bool reopened = gReopened.exchange(false);
+    LOG(reopened ? "launcher: Stella was opened again while setup finished; starting it"
+                 : "launcher: first-install setup finished; exiting");
+    return reopened;
+}
+
 // ---- First install from an app bundle (Rune) ----
 //
 // Stage 1 (before the window): download the app bundle (scripts/
@@ -5036,6 +5342,7 @@ static void hydrationWrite(const string &status, const string *error = nullptr) 
 }
 
 static void hydrationStep(const char *step) {
+    setupStep(step);
     {
         std::lock_guard<std::mutex> lock(gHydrationLock);
         gHydrateStep = step;
@@ -5217,6 +5524,7 @@ static void hydrateMain() {
     // Behind the open window: never ahead of it for the CPU.
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     tChildPriority = BELOW_NORMAL_PRIORITY_CLASS;
+    setupBegin(SetupHydrate, "git");
     try {
         hydrate(true);
         {
@@ -5225,6 +5533,7 @@ static void hydrateMain() {
         }
         hydrationWrite("done");
         LOG("hydrate: done in %.1fs", (GetTickCount64() - started) / 1000.0);
+        setupEnd(SetupHydrate, "done");
     } catch (const LauncherError &e) {
         string step;
         {
@@ -5233,11 +5542,14 @@ static void hydrateMain() {
         }
         LOG("hydrate: failed at %s: %s", step.c_str(), e.message.c_str());
         hydrationWrite("failed", &e.message);
+        setupEnd(SetupHydrate, "failed", e.message);
     } catch (...) {
         string error = "unexpected error";
         LOG("hydrate: failed: %s", error.c_str());
         hydrationWrite("failed", &error);
+        setupEnd(SetupHydrate, "failed", error);
     }
+    setupCountsFlush();
     gHydrateFinished = true;
 }
 
@@ -5261,10 +5573,24 @@ static wstring prepareForLaunch() {
     for (auto &dir : {P.root, P.logs(), P.runtimes()}) mkdirs(dir);
     if (!exists(P.app() + L"\\.git")) startBunPrefetch();
     followServerFile();
+    {
+        // Hydration moves its checkout into place, then signs it and only then forgets the
+        // bundle's commit: a launcher stopped in between (killed, signed out, shut down)
+        // leaves a checkout it never signed, which would read as changed outside Stella.
+        // Hydration sets it up again instead.
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        if (!S.bundleCommit.empty() && exists(P.app() + L"\\.git") && !gHydrating) {
+            LOG("hydrate: an earlier hydration stopped before signing its checkout; hydrating again");
+            removeTree(P.app() + L"\\.git");
+        }
+    }
+    // A first install, or trying one again after it failed: counted until Stella is ready.
+    if (!exists(P.app() + L"\\.git") && (!exists(P.app()) || gInstallFailed)) setupBegin(SetupInstall, "bootstrap");
     if (!exists(P.app() + L"\\.git") && !exists(P.app()) && !electronForced()) {
         // A first install: from the app bundle when there is one.
         string manifest = trim(utf8(envVar(L"STELLA_LAUNCHER_BUNDLE_MANIFEST")));
         if (manifest.empty() && O.source.empty()) {
+            setupStep("bootstrap");
             try {
                 string remote, token;
                 bootstrapAccess(remote, token);
@@ -5274,6 +5600,7 @@ static wstring prepareForLaunch() {
             }
         }
         if (!manifest.empty()) {
+            setupStep("bundle");
             try {
                 bundleInstall(manifest);
             } catch (const LauncherError &e) {
@@ -5293,8 +5620,11 @@ static wstring prepareForLaunch() {
             // Rune opens from the bundle; hydration (PortableGit included)
             // follows once it is up. gGit already names where PortableGit
             // goes, so Stella's environment points there from the start.
+            setupStep("bun");
             ensureBun();
+            setupStep("engine");
             ensureEngine();
+            setupStep("start");
             useGitAt(gitRoot());
             gBundleStage = true;
             if (!gHydrating) {
@@ -5311,13 +5641,17 @@ static wstring prepareForLaunch() {
         // Electron needs the packages: hydrate before the window.
         LOG("install: Electron starts here; hydrating the app bundle first");
         progress("Setting things up…", 0.40, 0.90);
+        setupStep("bun");
         ensureBun();
         hydrate(false);
     }
     gBundleStage = false;
+    setupStep("git");
     ensureTools();
     if (!exists(P.app() + L"\\.git")) {
+        setupStep("source");
         cloneSource();
+        setupStep("sign");
         signHead("");
         resetInstallState();
     }
@@ -5340,11 +5674,18 @@ static wstring prepareForLaunch() {
     takePublishedEngineVersion();
     refreshInstallInfo();
     startEnginePrefetch();
+    setupStep("bun");
     ensureBun();
     bool rune = engineRequested();
+    setupStep("packages");
     wstring electron = prepare(rune);
-    if (!rune) return electron;
+    if (!rune) {
+        setupStep("start");
+        return electron;
+    }
+    setupStep("engine");
     ensureEngine();
+    setupStep("start");
     LOG("launcher: starting stella-engine %s (%s) instead of Electron", gEngineVersion.c_str(), utf8(gEngineBin).c_str());
     return gEngineBin;
 }
@@ -5503,12 +5844,20 @@ static int run() {
             case OutcomeKind::Quit:
                 if (!outcome.reason.empty()) {
                     LOG("launcher: %s", outcome.reason.c_str());
+                    if (setupActive(SetupInstall)) setupEnd(SetupInstall, "failed", outcome.reason);
                     if (fallBackFromEngine(ranEngine) || pullForwardAfterFailure()) {
                         crashTimes.clear();
                         continue;
                     }
                 }
+                if (finishSetupBeforeExit()) {
+                    next = Choice::Retry;
+                    checkUpdate = false;
+                    continue;
+                }
                 LOG("launcher: Stella quit; exiting");
+                if (setupActive(SetupInstall)) setupEnd(SetupInstall, "abandoned");
+                setupCountsFlush();
                 return 0;
             case OutcomeKind::Relaunch:
                 LOG("launcher: relaunch requested");
@@ -5567,11 +5916,18 @@ static int run() {
             checkUpdate = false;
             continue;
         }
+        if (setupActive(SetupInstall)) {
+            setupEnd(SetupInstall, "failed", reason);
+            setupCountsFlushLater();
+        }
         lastReason = reason;
         lastOutput = output;
         quietCheck = false;
         next = recover(reason, output, gRepaired ? "Stella still couldn't start" : "");
-        if (next == Choice::Quit || next == Choice::None) return 1;
+        if (next == Choice::Quit || next == Choice::None) {
+            setupCountsFlush();
+            return 1;
+        }
         checkUpdate = next == Choice::Retry;
     }
 }
@@ -5612,6 +5968,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     S = State::load();
     followServerFile();
+    setupNoteAbandoned();
     handOverDownloadSource();
     if (!P.isolated && !O.selfTest) installSelf();
     startUpdateChecks();

@@ -15,6 +15,7 @@ import { RPC_PATH_PREFIX, LIVE_PATH, LIVE_SUBPROTOCOL, LIVE_TOKEN_SUBPROTOCOL_PR
 import { LOCAL_OWNER_DIR, LOCAL_OWNER_ENDPOINT_FILE, type LocalOwnerEndpoint } from "@stella/contracts/local-owner";
 import { LocalOwnerStore, type LocalLiveFrame } from "@stella/owner-store/local";
 import { localOwnerDomains } from "@stella/owner-store/local-domains";
+import { localDriveBlobs, type LocalDriveServer } from "./local-drive-blobs";
 
 export type LocalOwnerApi = {
   /** One backend call, as `POST /api/rpc/<name>` answers it. */
@@ -28,16 +29,26 @@ export type LocalOwnerApi = {
 const dataDir = () => join(process.env.STELLA_DATA_DIR?.trim() || join(homedir(), ".stella"), LOCAL_OWNER_DIR);
 
 let store: LocalOwnerStore | null = null;
+let drive: LocalDriveServer | null = null;
+
+/** The Drive's bytes, at URLs on the loopback server (started on first use, so they always resolve). */
+const driveOf = (): LocalDriveServer =>
+  (drive ??= localDriveBlobs(join(dataDir(), "drive"), () => {
+    startLocalOwner();
+    return endpoint!.baseUrl;
+  }));
 
 const storeOf = (): LocalOwnerStore => {
   if (store) return store;
   mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
   const db = new Database(join(dataDir(), "owner.sqlite"), { create: true, strict: false });
-  store = new LocalOwnerStore({ db, domains: localOwnerDomains() });
+  store = new LocalOwnerStore({ db, domains: localOwnerDomains({ drive: driveOf() }) });
   return store;
 };
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
+/** A Drive upload's body; calls stay within MAX_BODY_BYTES. */
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024;
 
 const callNameOf = (pathname: string): string | null => {
   if (!pathname.startsWith(RPC_PATH_PREFIX)) return null;
@@ -103,9 +114,11 @@ export function startLocalOwner(): void {
   const server = Bun.serve<LiveSocket, never>({
     hostname: "127.0.0.1",
     port: 0,
-    maxRequestBodySize: MAX_BODY_BYTES,
+    maxRequestBodySize: MAX_UPLOAD_BYTES,
     async fetch(request, server) {
       const url = new URL(request.url);
+      const driveAnswer = driveOf().handle(request, url);
+      if (driveAnswer) return await driveAnswer;
       if (url.pathname === LIVE_PATH) {
         const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((part) => part.trim());
         const credential = offered.find((part) => part.startsWith(LIVE_TOKEN_SUBPROTOCOL_PREFIX));
@@ -123,6 +136,9 @@ export function startLocalOwner(): void {
       const bearer = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
       if (!sameToken(bearer, token)) {
         return rpcResponse({ ok: false, error: { code: "UNAUTHENTICATED", message: "This computer's store needs its token.", retryable: false } });
+      }
+      if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+        return rpcResponse({ ok: false, error: { code: "BAD_REQUEST", message: "The request is too large.", retryable: false } });
       }
       return await answerRpc(name, await request.text());
     },

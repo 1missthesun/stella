@@ -2,7 +2,7 @@ import { BackendClient } from "@stella/contracts/backend/client";
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { backendUrl } from "./backend-url";
 import { createMainLiveTransport } from "./main-live-transport";
-import { importLocalOwnerViews } from "./local-owner-import";
+import { importLocalOwnerDrive, importLocalOwnerViews } from "./local-owner-import";
 import {
   localOwnerHost,
   routeLiveTransport,
@@ -79,6 +79,9 @@ export const setBackendAccount = (
     leftLocalOwner = false;
     void importLocalOwnerViews(owner, backendClient, subject).catch((error: unknown) =>
       console.warn("[views] Views made while signed out didn't reach the account yet", error),
+    );
+    void importLocalOwnerDrive(owner, backendClient, subject).catch((error: unknown) =>
+      console.warn("[drive] Drive files kept while signed out didn't reach the account yet", error),
     );
   }
 };

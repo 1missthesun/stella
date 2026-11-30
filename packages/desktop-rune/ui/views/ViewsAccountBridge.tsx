@@ -22,7 +22,7 @@ export function ViewsAccountBridge() {
     if (isLoading) return;
     const owned = hasSession || local;
     globalThis.stella.views?.connectBackend?.(owned ? viewsBackend : null, hasSession ? cacheScope : local ? LOCAL_OWNER_SCOPE : null);
-    setViewDriveClient(hasSession ? backendClient : null);
+    setViewDriveClient(owned ? backendClient : null);
   }, [hasSession, isLoading, cacheScope, local]);
   return null;
 }

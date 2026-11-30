@@ -1,0 +1,298 @@
+// A computer's own Drive, for when no one is signed in: the same calls and views as the account's
+// Drive (`@stella/contracts/backend/drive`), with each file's bytes in a folder on this computer
+// instead of the cloud's storage. The host that runs the store keeps the bytes (`LocalDriveBlobs`):
+// an upload lands at the URL `drive.prepareUpload` hands out, `drive.finalizeUpload` makes it the
+// file's content, and `drive.fileUrl` signs a short-lived URL to read it. Paired devices reach the
+// same rows and bytes over the device link.
+import type { DriveFile, DriveFileRecord, DriveFileUrl, DriveFileVersions } from "@stella/contracts/backend/drive";
+import { DRIVE_VERSIONS_MAX_PATHS } from "@stella/contracts/backend/drive";
+import { array, boolean, number, object, optional, string } from "../args.js";
+import { RpcError } from "../errors.js";
+import { enforceOwnerRateLimit } from "../rate-limit.js";
+import type { CoreDomain, OwnerCoreContext, OwnerDbReader } from "../core.js";
+
+/** Where a local Drive's bytes live: the host's folder and the URLs it serves them at. */
+export type LocalDriveBlobs = {
+  /** Where an upload's bytes are sent (one HTTP PUT), until `expiresAt`. */
+  uploadUrl(uploadId: string, expiresAt: number): string;
+  /** How many bytes an upload received, or null when none arrived. */
+  staged(uploadId: string): number | null;
+  /** Makes an upload's bytes a file's content and names them; the name is the file's version. */
+  commit(uploadId: string): string;
+  /** Forgets an upload that won't be finalized. */
+  discard(uploadId: string): void;
+  /** Removes content no file names any more. */
+  remove(blob: string): void;
+  /** A URL that reads one file's content until `expiresAt`. */
+  readUrl(blob: string, file: { name: string; contentType: string }, expiresAt: number): string;
+};
+
+const MAX_PATH_LENGTH = 1_024;
+const MAX_SEGMENT_LENGTH = 255;
+const MAX_CONTENT_TYPE_LENGTH = 255;
+const DEFAULT_CONTENT_TYPE = "application/octet-stream";
+const DEFAULT_LIST_LIMIT = 1_000;
+const MAX_LIST_LIMIT = 100_000;
+/** No plan limits on a computer's own disk; one file still has to fit a transfer. */
+const MAX_FILE_BYTES = 5 * 1024 * 1024 * 1024;
+const UPLOAD_TTL_MS = 60 * 60_000;
+const READ_URL_TTL_MS = 60 * 60_000;
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+export const LOCAL_DRIVE_MIGRATION = {
+  id: "localDrive.1-init",
+  statements: [
+    `CREATE TABLE local_drive_files (
+       path TEXT PRIMARY KEY,
+       blob TEXT NOT NULL,
+       name TEXT NOT NULL,
+       size_bytes INTEGER NOT NULL,
+       content_type TEXT NOT NULL,
+       source TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL
+     )`,
+    `CREATE INDEX local_drive_files_updated_at ON local_drive_files (updated_at)`,
+    `CREATE TABLE local_drive_uploads (
+       upload_id TEXT PRIMARY KEY,
+       path TEXT NOT NULL,
+       content_type TEXT NOT NULL,
+       claimed_bytes INTEGER NOT NULL,
+       expires_at INTEGER NOT NULL
+     )`,
+  ],
+};
+
+type FileRow = {
+  path: string;
+  blob: string;
+  name: string;
+  size_bytes: number;
+  content_type: string;
+  source: string;
+  created_at: number;
+  updated_at: number;
+};
+
+type UploadRow = { upload_id: string; path: string; content_type: string; claimed_bytes: number; expires_at: number };
+
+const invalid = (message: string) => new RpcError("BAD_REQUEST", message);
+
+/** The account's Drive rules for a path (workers/cloud-builder drive.ts `normalizeDrivePath`). */
+export const normalizeLocalDrivePath = (raw: string): string => {
+  const value = (raw ?? "").trim().split("\\").join("/");
+  if (!value) throw invalid("A drive path is required.");
+  if (value.length > MAX_PATH_LENGTH) throw invalid(`Drive paths must be ${MAX_PATH_LENGTH} characters or fewer.`);
+  if (value.startsWith("/") || /^[a-zA-Z]:/.test(value)) throw invalid("Drive paths must be relative to the drive root.");
+  const segments = value.split("/").filter((segment) => segment.length > 0);
+  if (segments.length === 0) throw invalid("A drive path is required.");
+  for (const segment of segments) {
+    if (segment === "." || segment === "..") throw invalid("Drive paths may not contain '.' or '..' segments.");
+    if (segment.length > MAX_SEGMENT_LENGTH) throw invalid(`Each drive path segment must be ${MAX_SEGMENT_LENGTH} characters or fewer.`);
+    if (CONTROL.test(segment)) throw invalid("Drive paths may not contain control characters.");
+  }
+  return segments.join("/");
+};
+
+const normalizePrefix = (raw: string | undefined): string => {
+  const value = (raw ?? "").trim().split("\\").join("/");
+  if (!value || value === "/") return "";
+  const normalized = normalizeLocalDrivePath(value);
+  return value.endsWith("/") ? `${normalized}/` : normalized;
+};
+
+const normalizeContentType = (raw: string | undefined): string => {
+  const value = (raw ?? "").trim();
+  return !value || value.length > MAX_CONTENT_TYPE_LENGTH || CONTROL.test(value) ? DEFAULT_CONTENT_TYPE : value;
+};
+
+const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+
+const fileOf = (row: FileRow): DriveFile => ({
+  path: row.path,
+  name: row.name,
+  sizeBytes: row.size_bytes,
+  contentType: row.content_type,
+  source: row.source,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+const recordOf = (row: FileRow): DriveFileRecord => ({
+  path: row.path,
+  name: row.name,
+  sizeBytes: row.size_bytes,
+  contentType: row.content_type,
+  updatedAt: row.updated_at,
+});
+
+const listFiles = (db: OwnerDbReader, args: { prefix?: string; limit?: number }): DriveFile[] => {
+  const prefix = normalizePrefix(args.prefix);
+  const limit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
+  const rows = prefix
+    ? db.all<FileRow>(
+        "SELECT * FROM local_drive_files WHERE path >= ? AND path < ? ORDER BY path LIMIT ?",
+        prefix,
+        `${prefix}\uffff`,
+        limit,
+      )
+    : db.all<FileRow>("SELECT * FROM local_drive_files ORDER BY updated_at DESC, path LIMIT ?", limit);
+  return rows.map(fileOf);
+};
+
+const fileVersions = (db: OwnerDbReader, paths: string[]): DriveFileVersions => {
+  const versions: DriveFileVersions = {};
+  for (const requested of paths) {
+    let path: string;
+    try {
+      path = normalizeLocalDrivePath(requested);
+    } catch {
+      versions[requested] = null;
+      continue;
+    }
+    versions[requested] = db.one<{ blob: string }>("SELECT blob FROM local_drive_files WHERE path = ?", path)?.blob ?? null;
+  }
+  return versions;
+};
+
+/** Pending uploads past their time leave with their bytes. */
+const sweepUploads = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs): void => {
+  for (const row of ctx.db.all<UploadRow>("SELECT * FROM local_drive_uploads WHERE expires_at < ?", ctx.now)) {
+    ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", row.upload_id);
+    blobs.discard(row.upload_id);
+  }
+};
+
+const releaseBlob = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, blob: string): void => {
+  if (!ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE blob = ?", blob)) blobs.remove(blob);
+};
+
+const pathArg = string({ min: 1, max: MAX_PATH_LENGTH * 4 });
+
+export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
+  name: "localDrive",
+  migrations: [LOCAL_DRIVE_MIGRATION],
+  calls: {
+    "drive.prepareUpload": {
+      scope: "owner",
+      parse: object({
+        path: pathArg,
+        sizeBytes: number({ min: 0 }),
+        contentType: optional(string({ max: 1_000 })),
+        sendWithoutSavingIfFull: optional(boolean()),
+      }),
+      handler: (ctx, args) => {
+        enforceOwnerRateLimit(ctx.db, ctx.now, "drive.upload", { count: 120, windowMs: 60_000 }, "Too many drive uploads. Wait a moment and try again.");
+        sweepUploads(ctx, blobs);
+        const path = normalizeLocalDrivePath(args.path);
+        const sizeBytes = Math.floor(args.sizeBytes);
+        if (sizeBytes > MAX_FILE_BYTES) throw invalid("That file is too large for one drive upload.");
+        const contentType = normalizeContentType(args.contentType);
+        const uploadId = crypto.randomUUID();
+        const expiresAt = ctx.now + UPLOAD_TTL_MS;
+        ctx.db.run(
+          "INSERT INTO local_drive_uploads (upload_id, path, content_type, claimed_bytes, expires_at) VALUES (?, ?, ?, ?, ?)",
+          uploadId,
+          path,
+          contentType,
+          sizeBytes,
+          expiresAt,
+        );
+        return { path, uploadId, uploadUrl: blobs.uploadUrl(uploadId, expiresAt), contentType };
+      },
+    },
+    "drive.finalizeUpload": {
+      scope: "owner",
+      parse: object({
+        path: pathArg,
+        uploadId: string({ min: 1, max: 200 }),
+        contentType: optional(string({ max: 1_000 })),
+        source: optional(string({ max: 200 })),
+      }),
+      handler: (ctx, args) => {
+        const path = normalizeLocalDrivePath(args.path);
+        const pending = ctx.db.one<UploadRow>("SELECT * FROM local_drive_uploads WHERE upload_id = ?", args.uploadId.trim());
+        if (!pending) {
+          const installed = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+          if (installed) return recordOf(installed);
+          throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", { reason: "upload_not_found" });
+        }
+        if (pending.path !== path) throw invalid("Upload id does not belong to that drive path.");
+        const staged = blobs.staged(pending.upload_id);
+        if (staged === null) throw new RpcError("NOT_FOUND", "That upload did not reach storage. Try uploading again.", { reason: "upload_not_found" });
+        if (staged > pending.claimed_bytes) {
+          ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
+          blobs.discard(pending.upload_id);
+          throw invalid("The upload is larger than it said it would be.");
+        }
+        const blob = blobs.commit(pending.upload_id);
+        const previous = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+        const now = Date.now();
+        const contentType = args.contentType ? normalizeContentType(args.contentType) : pending.content_type;
+        ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
+        ctx.db.run(
+          `INSERT INTO local_drive_files (path, blob, name, size_bytes, content_type, source, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, name = excluded.name, size_bytes = excluded.size_bytes,
+             content_type = excluded.content_type, source = excluded.source, updated_at = excluded.updated_at`,
+          path,
+          blob,
+          nameOf(path),
+          staged,
+          contentType,
+          args.source?.trim() || "upload",
+          previous?.created_at ?? now,
+          now,
+        );
+        if (previous && previous.blob !== blob) releaseBlob(ctx, blobs, previous.blob);
+        return recordOf(ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path)!);
+      },
+    },
+    "drive.fileUrl": {
+      scope: "owner",
+      parse: object({ path: pathArg }),
+      handler: (ctx, args): DriveFileUrl => {
+        const path = normalizeLocalDrivePath(args.path);
+        const row = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+        if (!row) throw new RpcError("NOT_FOUND", "That file is not in your drive.");
+        const expiresAt = ctx.now + READ_URL_TTL_MS;
+        return {
+          path,
+          name: row.name,
+          sizeBytes: row.size_bytes,
+          contentType: row.content_type,
+          url: blobs.readUrl(row.blob, { name: row.name, contentType: row.content_type }, expiresAt),
+          expiresAt,
+          version: row.blob,
+        };
+      },
+    },
+    "drive.delete": {
+      scope: "owner",
+      parse: object({ path: pathArg }),
+      handler: (ctx, args) => {
+        const path = normalizeLocalDrivePath(args.path);
+        const row = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+        if (!row) return { deleted: false };
+        ctx.db.run("DELETE FROM local_drive_files WHERE path = ?", path);
+        releaseBlob(ctx, blobs, row.blob);
+        return { deleted: true };
+      },
+    },
+    "drive.list": {
+      scope: "owner",
+      parse: object({ prefix: optional(string({ max: 4_000 })), limit: optional(number({ min: 1, max: MAX_LIST_LIMIT })) }),
+      handler: (ctx, args) => ({ files: listFiles(ctx.db, args) }),
+    },
+  },
+  views: {
+    "drive.files": {
+      parse: object({ prefix: optional(string({ max: 4_000 })), limit: optional(number({ min: 1, max: MAX_LIST_LIMIT })) }),
+      read: (ctx, args) => listFiles(ctx.db, args),
+    },
+    "drive.versions": {
+      parse: object({ paths: array(string({ min: 1, max: 4_000 }), { max: DRIVE_VERSIONS_MAX_PATHS }) }),
+      read: (ctx, args) => fileVersions(ctx.db, args.paths),
+    },
+  },
+});

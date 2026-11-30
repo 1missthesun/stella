@@ -208,19 +208,17 @@ export const buildBuiltinTools = (
     }),
   );
 
+  // The Drive is the account's while signed in, else this computer's own (its local owner store).
+  const driveAuth = options.getOwnerBackendAuth ?? options.getCloudBackendAuth;
   tools.push(
     createDriveTool({
-      ...(options.getCloudBackendAuth
-        ? { getCloudBackendAuth: options.getCloudBackendAuth }
-        : {}),
+      ...(driveAuth ? { getCloudBackendAuth: driveAuth } : {}),
     }),
   );
 
   tools.push(
     ...createDriveTransferTools({
-      ...(options.getCloudBackendAuth
-        ? { getCloudBackendAuth: options.getCloudBackendAuth }
-        : {}),
+      ...(driveAuth ? { getCloudBackendAuth: driveAuth } : {}),
     }),
   );
 

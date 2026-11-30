@@ -1,4 +1,7 @@
-import type { BackendClient } from "@stella/contracts/backend/client";
+import { BackendClient } from "@stella/contracts/backend/client";
+import type { DriveFile, DriveFileUrl } from "@stella/contracts/backend/drive";
+import { DRIVE_VERSIONS_MAX_PATHS } from "@stella/contracts/backend/drive";
+import { putSignedUpload } from "@stella/contracts/request-deadline";
 import type { IndexedView, IndexedViewSource, ViewLiveData } from "@stella/contracts/backend/view-index";
 import type { ViewStorageState } from "@stella/contracts/backend/view-storage";
 import type { LocalOwnerHost } from "./local-owner-transport";
@@ -93,5 +96,46 @@ export const importLocalOwnerViews = async (owner: LocalOwnerHost, cloud: Backen
     }
   } finally {
     running.delete(subject);
+  }
+};
+
+const LOCAL_DRIVE_LIMIT = 100_000;
+
+/**
+ * The same sign-in takes the computer's own Drive: each file the account doesn't have at that path
+ * is copied up (a path the account already has keeps the account's file). Repeating it changes nothing.
+ */
+export const importLocalOwnerDrive = async (owner: LocalOwnerHost, cloud: BackendClient, subject: string): Promise<void> => {
+  const key = `drive\u0000${subject}`;
+  if (running.has(key)) return;
+  running.add(key);
+  const local = new BackendClient({ baseUrl: "http://local-owner", getToken: async () => null, fetch: (input, init) => owner.fetch(input, init) });
+  try {
+    const files = await readLocal<DriveFile[]>(owner, "drive.files", { limit: LOCAL_DRIVE_LIMIT });
+    if (files.length === 0) return;
+    const marks = readMarks();
+    const pending = files.filter((file) => marks[`${subject}\u0001${file.path}`] !== String(file.updatedAt));
+    for (let start = 0; start < pending.length; start += DRIVE_VERSIONS_MAX_PATHS) {
+      const batch = pending.slice(start, start + DRIVE_VERSIONS_MAX_PATHS);
+      const held = await cloud.read("drive.versions", { paths: batch.map((file) => file.path) }, { timeoutMs: 20_000 });
+      for (const file of batch) {
+        const markKey = `${subject}\u0001${file.path}`;
+        if (held[file.path] == null) {
+          const link: DriveFileUrl = await local.call("drive.fileUrl", { path: file.path });
+          const response = await fetch(link.url);
+          if (!response.ok) throw new Error(`${file.path} couldn't be read (${response.status}).`);
+          const body = await response.blob();
+          const prepared = await cloud.call("drive.prepareUpload", { path: file.path, sizeBytes: body.size, contentType: file.contentType });
+          const put = await putSignedUpload({ url: prepared.uploadUrl, body, contentType: prepared.contentType });
+          if (!put.ok) throw new Error(`${file.path} couldn't be uploaded (${put.status}).`);
+          await cloud.call("drive.finalizeUpload", { path: prepared.path, uploadId: prepared.uploadId, contentType: prepared.contentType, source: file.source });
+        }
+        marks[markKey] = String(file.updatedAt);
+        writeMarks(marks);
+      }
+    }
+  } finally {
+    local.dispose();
+    running.delete(key);
   }
 };

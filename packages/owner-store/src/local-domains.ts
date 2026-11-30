@@ -3,6 +3,7 @@
 import type { CoreDomain } from "./core.js";
 import { createViewIndex } from "./domains/view-index.js";
 import { viewStorageDomain } from "./domains/view-storage.js";
+import { createLocalDrive, type LocalDriveBlobs } from "./domains/local-drive.js";
 
 /**
  * The computer's chats as the domains join them (a view's chat title, a deleted chat's views leave
@@ -24,8 +25,10 @@ const localChatsDomain: CoreDomain = {
   ],
 };
 
-export const localOwnerDomains = (): CoreDomain[] => [
+/** `drive`: where the host keeps the local Drive's bytes; without it, Drive needs the account. */
+export const localOwnerDomains = (options: { drive?: LocalDriveBlobs } = {}): CoreDomain[] => [
   localChatsDomain,
   createViewIndex().domain,
   viewStorageDomain,
+  ...(options.drive ? [createLocalDrive(options.drive)] : []),
 ];

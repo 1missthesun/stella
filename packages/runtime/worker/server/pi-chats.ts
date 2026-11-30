@@ -6,7 +6,7 @@ import { AGENT_STOPPED_REASON, isAgentStopReason } from "@stella/contracts/agent
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { PiChatRequest, PiChatUsageRequest } from "@stella/contracts/pi-chat";
+import type { PiChatRequest, PiChatUsageRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
 import {
   METHOD_NAMES,
   NOTIFICATION_NAMES,
@@ -40,6 +40,7 @@ import { prepareChatInput } from "./chat-input.js";
 import { piUserContent } from "./pi-chat-input.js";
 import { brainFor } from "./pi-brain.js";
 import { cloudJournalFor } from "./pi-journal.js";
+import { localJournalRequest, localJournalsFor } from "./pi-local-journal.js";
 import {
   claudeCodeBackgroundOf,
   takeStoppedClaudeCodeBackground,
@@ -599,7 +600,10 @@ export const piChatsFor = (
       flushClaudeSessions: async () => {
         await session.runnerCell.get()?.flushClaudeSessionSync(15_000);
       },
-      journal: (conversationId) => cloudJournalFor(session, conversationId),
+      journal: (conversationId) =>
+        conversationId.startsWith("local_")
+          ? localJournalsFor(session, hostBus).journal(conversationId)
+          : cloudJournalFor(session, conversationId),
       cloudThreads: (conversationId) => cloudAgentThreadsFor(session, conversationId),
       deviceAgents: (conversationId) => deviceAgentThreadsFor(session, conversationId),
       devices: (conversationId) =>
@@ -998,23 +1002,20 @@ export const reconcileComputerAgents = (
   return run;
 };
 
-export const piPlacedChat = async (
+/** A turn sent from elsewhere (placed through the cloud, or from a paired device) as this computer's prompt. */
+const placedContent = async (
   session: OpenSession,
-  hostBus: HostBus.Interface,
   run: {
     conversationId: string;
     userPrompt: string;
-    placementRunId: string;
-    userMessageEventId?: string;
+    requestId: string;
     attachments?: RuntimeChatPayload["attachments"];
     context?: unknown;
     scheduled?: boolean;
     handoff?: boolean;
-    failover?: boolean;
   },
 ) => {
-  const chats = await piChatsFor(session, hostBus);
-  const requestId = run.userMessageEventId || `placement:${run.placementRunId}`;
+  const requestId = run.requestId;
   const payload: RuntimeChatPayload = {
     conversationId: run.conversationId,
     userPrompt: run.userPrompt,
@@ -1055,6 +1056,55 @@ export const piPlacedChat = async (
       } as typeof part;
     }
   }
+  return content;
+};
+
+/** A paired device's message into one of this computer's own chats: it runs here, as a cloud-placed one does. */
+export const piJournalTurn = async (
+  session: OpenSession,
+  hostBus: HostBus.Interface,
+  turn: Extract<PiJournalRequest, { op: "journal.turn" }>,
+) => {
+  if (!turn.conversationId.startsWith("local_")) throw new Error("Only a chat kept on this computer takes messages over the device link.");
+  if (!CLIENT_MSG_ID_PATTERN.test(turn.clientMsgId)) throw new Error("Bad message id.");
+  const chats = await piChatsFor(session, hostBus);
+  const journaled = (await chats.request({ op: "journaled", conversationId: turn.conversationId, requestId: turn.clientMsgId })) as {
+    journaled?: boolean;
+  };
+  if (journaled.journaled) return { accepted: true, replayed: true };
+  const content = await placedContent(session, {
+    conversationId: turn.conversationId,
+    userPrompt: turn.prompt,
+    requestId: turn.clientMsgId,
+    ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
+    ...(turn.context ? { context: turn.context } : {}),
+  });
+  await chats.submit(turn.conversationId, turn.clientMsgId, content, {
+    ...(turn.locale ? { locale: turn.locale } : {}),
+    ...(turn.timezone ? { timezone: turn.timezone } : {}),
+  });
+  return { accepted: true, replayed: false };
+};
+
+export const piPlacedChat = async (
+  session: OpenSession,
+  hostBus: HostBus.Interface,
+  run: {
+    conversationId: string;
+    userPrompt: string;
+    placementRunId: string;
+    userMessageEventId?: string;
+    attachments?: RuntimeChatPayload["attachments"];
+    context?: unknown;
+    scheduled?: boolean;
+    handoff?: boolean;
+    model?: string;
+    failover?: boolean;
+  },
+) => {
+  const chats = await piChatsFor(session, hostBus);
+  const requestId = run.userMessageEventId || `placement:${run.placementRunId}`;
+  const content = await placedContent(session, { ...run, requestId });
   const canceled = piPlacementCanceled(session, "chat", run.placementRunId);
   if (canceled) return { status: "error" as const, finalText: "" as const, error: canceled };
   return await chats.automation(run.conversationId, {
@@ -1129,10 +1179,14 @@ export const cancelPiPlacedAgent = async (
 export const piChatRequest = async (
   session: OpenSession,
   hostBus: HostBus.Interface,
-  request: PiChatRequest | PiChatUsageRequest,
+  request: PiChatRequest | PiChatUsageRequest | PiJournalRequest,
 ): Promise<unknown> => {
   if (request.op === "usage") return await piModelUsage(session.config.get().stellaDataDirPath, request);
   const chats = await piChatsFor(session, hostBus);
+  if (request.op === "journal.turn") return await piJournalTurn(session, hostBus, request);
+  if (request.op === "journal.head" || request.op === "journal.range" || request.op === "journal.cancel") {
+    return await localJournalRequest(session, hostBus, chats, request);
+  }
   if (request.op !== "submit" || !request.send) return await chats.request(request);
   const payload: RuntimeChatPayload = {
     ...(request.send as Omit<RuntimeChatPayload, "conversationId" | "userPrompt">),

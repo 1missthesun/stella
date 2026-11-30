@@ -2,6 +2,12 @@ import { REQUEST_BUDGET_MS, withDeadline } from "./request-deadline.js";
 import { noteServerTime, steadyNow } from "./server-clock.js";
 import { socketCredentialProtocol } from "./socket-ticket.js";
 import {
+  CHANNEL_CONNECTING,
+  CHANNEL_OPEN,
+  type ConversationChannel,
+  type ConversationChannelOpener,
+} from "./conversation-channel.js";
+import {
   BACKFILL_BATCH_RECORDS,
   CLOSE_BAD_REQUEST,
   CLOSE_DELETED,
@@ -80,6 +86,8 @@ export type ConversationSocketOptions = {
   baseUrl: string;
   socketBaseUrl?: () => string | null | undefined;
   getToken: (options?: { forceRefresh?: boolean }) => Promise<string | null>;
+  /** Opens the stream some other way than the cloud's WebSocket (a computer over the device link). */
+  channel?: ConversationChannelOpener;
   onEvent: (event: ConversationSocketEvent) => void;
   isActive?: () => boolean;
   initialCursor?: ConversationSocketCursor;
@@ -163,7 +171,7 @@ class BackfillBudget {
 
 export class ConversationSocket {
   private readonly options: ConversationSocketOptions;
-  private socket: WebSocket | null = null;
+  private socket: ConversationChannel | null = null;
   private stopped = true;
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -267,8 +275,8 @@ export class ConversationSocket {
     if (
       this.connecting ||
       (this.socket &&
-        (this.socket.readyState === WebSocket.OPEN ||
-          this.socket.readyState === WebSocket.CONNECTING))
+        (this.socket.readyState === CHANNEL_OPEN ||
+          this.socket.readyState === CHANNEL_CONNECTING))
     ) {
       return;
     }
@@ -323,8 +331,8 @@ export class ConversationSocket {
     if (this.stopped) return;
     this.catchUpUntilMs = steadyNow() + RESUME_CATCH_UP_MS;
     const socket = this.socket;
-    if (this.connecting || socket?.readyState === WebSocket.CONNECTING) return;
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
+    if (this.connecting || socket?.readyState === CHANNEL_CONNECTING) return;
+    if (!socket || socket.readyState !== CHANNEL_OPEN) {
       this.attempt = 0;
       this.clearTimers();
       void this.connect();
@@ -392,7 +400,7 @@ export class ConversationSocket {
       () => {
         this.reauthTimer = null;
         const socket = this.socket;
-        if (!socket || socket.readyState !== WebSocket.OPEN) return;
+        if (!socket || socket.readyState !== CHANNEL_OPEN) return;
         if (this.isActive()) void this.reauthenticate();
         this.scheduleReauth(this.reauthPeriodMs);
       },
@@ -409,7 +417,7 @@ export class ConversationSocket {
     if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
     this.keepaliveTimer = setInterval(() => {
       const socket = this.socket;
-      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      if (!socket || socket.readyState !== CHANNEL_OPEN) return;
       if (!this.isActive()) return;
       if (steadyNow() - this.lastFrameAtMs < KEEPALIVE_INTERVAL_MS) return;
       try {
@@ -426,6 +434,24 @@ export class ConversationSocket {
     if (this.stopped || this.connecting) return;
     this.connecting = true;
     this.setStatus("connecting", { retryable: true });
+    const channel = this.options.channel;
+    if (channel) {
+      let opened: ConversationChannel;
+      try {
+        opened = channel({
+          conversationId: this.options.conversationId,
+          since: this.lastSeq >= 0 ? this.lastSeq : null,
+          epoch: this.epoch,
+        });
+      } catch {
+        this.connecting = false;
+        this.scheduleReconnect();
+        return;
+      }
+      this.connecting = false;
+      this.attach(opened);
+      return;
+    }
     const tokenStartedAt = performanceNow();
     let token: string | null = null;
     try {
@@ -477,15 +503,19 @@ export class ConversationSocket {
     }
     this.options.onReadiness?.("socket-token", tokenStartedAt);
 
-    let socket: WebSocket;
+    let socket: ConversationChannel;
     try {
-      socket = new WebSocket(url.toString(), ["stella.v1", credential]);
+      socket = new WebSocket(url.toString(), ["stella.v1", credential]) as unknown as ConversationChannel;
     } catch {
       this.connecting = false;
       this.scheduleReconnect();
       return;
     }
     this.connecting = false;
+    this.attach(socket);
+  }
+
+  private attach(socket: ConversationChannel): void {
     this.socket = socket;
     this.options.onReadiness?.("socket-created");
     this.lastFrameAtMs = steadyNow();
@@ -528,7 +558,7 @@ export class ConversationSocket {
 
   private send(frame: object): boolean {
     const socket = this.socket;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    if (!socket || socket.readyState !== CHANNEL_OPEN) return false;
     try {
       socket.send(JSON.stringify(frame));
       return true;
@@ -662,7 +692,7 @@ export class ConversationSocket {
     this.floorSeq = ready.floorSeq;
 
     const window = ready.authExpiresAtMs - ready.serverTimeMs;
-    if (window > 0) {
+    if (window > 0 && !this.options.channel) {
       this.reauthPeriodMs = Math.max(30_000, window - RE_AUTH_LEAD_MS);
       this.scheduleReauth(this.reauthPeriodMs);
     }

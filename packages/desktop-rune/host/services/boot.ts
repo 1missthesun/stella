@@ -58,8 +58,8 @@ export async function bootRuneServices(options: ElectronMainOptions): Promise<Ru
   });
 
   const g = globalThis as Record<string, unknown>;
-  const routed = engine() ? (await import("./p2p")).startP2p(api) : api;
-  g.electronAPI = routed;
+  if (engine()) (await import("./p2p")).startP2p(api);
+  g.electronAPI = api;
   Object.defineProperty(g, "__stellaUiState", { configurable: true, get: () => uiStateSnapshot(contents) });
 
   nativeTheme.on("updated", () => dom.setAppearance({ dark: nativeTheme.shouldUseDarkColors }));
@@ -74,5 +74,5 @@ export async function bootRuneServices(options: ElectronMainOptions): Promise<Ru
   win.on("move", () => dom.setViewport(viewportOf(win)));
 
   bootMark("dom");
-  return { api: routed, window: win, dom };
+  return { api, window: win, dom };
 }

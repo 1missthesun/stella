@@ -72,6 +72,7 @@ import { noteChatHead } from "@stella/contracts/chat-head";
 import type { EventRecord } from "@stella/contracts/local-chat";
 import { isSilentAssistantChatEvent } from "@stella/contracts/chat-event-visibility";
 import { parseWelcomeMark } from "@stella/contracts/welcome-message";
+import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 
 const composerOwner = viewAtom("composer.owner", "");
 const NO_NEWER_CLOUD_MESSAGES = () => false;
@@ -105,7 +106,9 @@ export function useFullShellChat({
   isOnChatRoute: boolean;
 }) {
   const { cloudFeaturesEnabled, cloudChatPaused, storageMode } = useChatStore();
-  const cloudChatShown = cloudFeaturesEnabled || cloudChatPaused;
+  const remoteChat = isRemoteConversation(activeConversationId);
+  const cloudChatShown = remoteChat || cloudFeaturesEnabled || cloudChatPaused;
+  const ownConversationId = remoteChat ? null : activeConversationId;
   const tPlural = useTPlural();
   const {
     accountScope,
@@ -205,17 +208,17 @@ export function useFullShellChat({
     [],
   );
   const localMessageFeed = useConversationMessages(
-    activeConversationId ?? undefined,
+    ownConversationId ?? undefined,
   );
   const { messages: localPersistedMessages } = localMessageFeed;
   const localActivityFeed = useConversationActivity(
-    activeConversationId ?? undefined,
+    ownConversationId ?? undefined,
   );
   const { activities: localActivities } = localActivityFeed;
-  const localFileFeed = useConversationFiles(activeConversationId ?? undefined);
+  const localFileFeed = useConversationFiles(ownConversationId ?? undefined);
   const { files: localPersistedFiles } = localFileFeed;
   const { records: threadActivityRecords } = useThreadActivity(
-    activeConversationId ?? undefined,
+    ownConversationId ?? undefined,
   );
   const {
     optimisticEvents: localOptimisticEvents,
@@ -223,15 +226,15 @@ export function useFullShellChat({
     sendMessage: localSendMessage,
     pendingUserMessageId: localPendingUserMessageId,
   } = useStreamingChat({
-    conversationId: activeConversationId,
+    conversationId: ownConversationId,
     persistedMessages: localPersistedMessages,
   });
   const localTasks = useMemo(
     () => buildActivityTasks(threadActivityRecords),
     [threadActivityRecords],
   );
-  const piChat = usePiChat(activeConversationId);
-  useFirstRunWelcome(activeConversationId);
+  const piChat = usePiChat(ownConversationId);
+  useFirstRunWelcome(ownConversationId);
   const cloudChat = useCloudChatBridge({
     conversationId: activeConversationId,
     enabled: cloudChatShown,
@@ -240,7 +243,7 @@ export function useFullShellChat({
     localFiles: localPersistedFiles,
     localTasks,
   });
-  const isPrivateChat = storageMode === "local";
+  const isPrivateChat = storageMode === "local" && !remoteChat;
   const journalState = cloudChat.conversation.state;
   const ownDeviceId = useOwnDeviceId(cloudFeaturesEnabled);
   const journaledTurns = useMemo(
@@ -323,7 +326,7 @@ export function useFullShellChat({
       (event) => event.type === "user_message" && !persistedIds.has(event._id),
     );
   }, [localOptimisticEvents, persistedMessages]);
-  const awaitingMessageAdmission = cloudChat.isWebShell
+  const awaitingMessageAdmission = cloudChat.sendsThroughJournal
     ? cloudChat.awaitingAdmission
     : awaitingLocalAdmission;
   const piAgentEvents = useMemo(
@@ -353,11 +356,11 @@ export function useFullShellChat({
   const tasks = cloudChat.tasks;
   const desktopOptimisticEvents = useDesktopSendOutbox({
     conversationId: activeConversationId,
-    enabled: !cloudChat.isWebShell,
+    enabled: !cloudChat.sendsThroughJournal,
     optimistic: localOptimisticEvents,
     persisted: persistedMessages,
   });
-  const optimisticEvents = cloudChat.isWebShell
+  const optimisticEvents = cloudChat.sendsThroughJournal
     ? cloudChat.optimisticEvents
     : desktopOptimisticEvents;
   const runtimeStatusText = piChat.runtimeStatusText;
@@ -366,7 +369,9 @@ export function useFullShellChat({
   const runningElsewhere = useMemo(
     () =>
       remoteTurnRunning({
-        socketLive: cloudFeaturesEnabled && cloudChat.conversation.state.status === "live",
+        socketLive:
+          (cloudFeaturesEnabled || remoteChat) &&
+          cloudChat.conversation.state.status === "live",
         live: cloudChat.conversation.state.live,
         records: cloudChat.records,
         polled: piChat.remoteTurns,
@@ -381,6 +386,7 @@ export function useFullShellChat({
       cloudFeaturesEnabled,
       ownDeviceId,
       piChat.remoteTurns,
+      remoteChat,
     ],
   );
   const awaitingTurnHandoff = useTurnHandoff({
@@ -417,7 +423,7 @@ export function useFullShellChat({
   const activeToolCallId = run?.tool?.callId ?? null;
   const isToolActive = activeToolName !== null;
   const hasToolActivity = piChat.hasToolActivity || isToolActive;
-  const pendingUserMessageId = cloudChat.isWebShell
+  const pendingUserMessageId = cloudChat.sendsThroughJournal
     ? cloudChat.pendingUserMessageId
     : localPendingUserMessageId;
   const queueWhilePaused = useCallback(
@@ -430,13 +436,13 @@ export function useFullShellChat({
   );
   const sendMessage = cloudChatPaused
     ? queueWhilePaused
-    : cloudChat.isWebShell
+    : cloudChat.sendsThroughJournal
       ? cloudChat.sendMessage
       : localSendMessage;
   const waitingMessages = useWaitingMessages(accountScope);
   const flushingWaitingRef = useRef<string | null>(null);
   const flushedWaitingCountRef = useRef(0);
-  const sendWhenSignedIn = cloudChat.isWebShell
+  const sendWhenSignedIn = cloudChat.sendsThroughJournal
     ? cloudChat.sendMessage
     : localSendMessage;
   useEffect(() => {
@@ -481,7 +487,7 @@ export function useFullShellChat({
     tPlural,
     waitingMessages,
   ]);
-  const cancelCurrentStream = cloudChat.isWebShell
+  const cancelCurrentStream = cloudChat.sendsThroughJournal
     ? cloudChat.cancelCurrentStream
     : piChat.cancelCurrentStream;
   const hasOlderMessages = isPrivateChat

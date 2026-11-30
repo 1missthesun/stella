@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   statSync,
   writeFileSync,
@@ -257,9 +258,25 @@ const adoptPortableBuild = (
   }
 };
 
+/**
+ * Whether two paths name the same file, compared by file identity rather
+ * than spelling: macOS and Windows volumes are usually case-insensitive (the
+ * app spells its data folder `Stella` while the OS reports the Bun it ran as
+ * `stella`), and a path may run through a symlink. Two paths that stat to the
+ * same device and inode are one file; a filesystem that reports no inode
+ * (some Windows volumes give 0) falls back to the canonical real paths.
+ */
 const sameFile = (a: string, b: string): boolean => {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  if (left === right) return true;
   try {
-    return path.resolve(a) === path.resolve(b);
+    const leftStat = statSync(left, { bigint: true });
+    const rightStat = statSync(right, { bigint: true });
+    if (leftStat.ino !== 0n && rightStat.ino !== 0n) {
+      return leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino;
+    }
+    return realpathSync.native(left) === realpathSync.native(right);
   } catch {
     return false;
   }

@@ -412,6 +412,11 @@ export const executeTurnStateCheckpoint = async (
   },
 ): Promise<TurnBrokerTurnStateCheckpointReceipt> => {
   const { turn, operationKey, operation } = args;
+  const startedAt = performance.now();
+  const stepsMs: Record<string, number> = {};
+  const step = (name: string): void => {
+    stepsMs[name] = Math.round(performance.now() - startedAt);
+  };
   await host.assertTurnWritable(turn);
   host.assertAgentTurnIdentity(turn);
   const nativeOnly = turn.agentRole === "orchestrator";
@@ -462,6 +467,7 @@ export const executeTurnStateCheckpoint = async (
       new Error("Turn state preparation receipt was invalid."),
     );
   }
+  step("prepared");
   await host.ctx.storage.transaction(async (transaction) => {
     const current =
       await transaction.get<TurnStateCheckpointOperation>(operationKey);
@@ -498,6 +504,7 @@ export const executeTurnStateCheckpoint = async (
     sessionId: archiveSessionId,
     commandTimeoutMs: Number(host.env.TURN_TIMEOUT_MS),
   });
+  step("sessionReady");
   try {
     let nativeUpload:
       | Awaited<ReturnType<typeof uploadTurnStateArchive>>
@@ -512,6 +519,7 @@ export const executeTurnStateCheckpoint = async (
           threadHash: await nativeStateThreadHash(turn),
         },
       });
+      step("nativeUploaded");
       await host.assertTurnWritable(turn);
       host.assertAgentTurnIdentity(turn);
       const archive = nativeUpload.archive;
@@ -524,6 +532,7 @@ export const executeTurnStateCheckpoint = async (
             archive,
           }),
       );
+      step("uploadMarked");
     }
 
     await host.assertTurnWritable(turn);
@@ -538,6 +547,7 @@ export const executeTurnStateCheckpoint = async (
           replayed: boolean;
         }>(turn, "commit", { operationId: prepared.operationId }),
     );
+    step("committed");
     const candidate = committed?.candidate;
     const workspaceHead = committed?.workspaceHead;
     if (
@@ -590,6 +600,12 @@ export const executeTurnStateCheckpoint = async (
         operationId: prepared.operationId,
         receipt,
       } satisfies TurnStateCheckpointOperation);
+    });
+    step("recorded");
+    log("info", "turn_state_checkpoint_timing", {
+      turnId: turn.turnId,
+      role: turn.agentRole ?? "agent",
+      stepsMs,
     });
     return receipt;
   } finally {

@@ -284,6 +284,7 @@ export const commitTurnStateBeforeTranscript = async (args: {
       ? { nativeCheckpoint: args.nativeCheckpoint }
       : {}),
   });
+  markTurnStep("turnStateCommitted");
   await args.appendTranscript();
   return receipt;
 };

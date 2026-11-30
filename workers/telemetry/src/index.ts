@@ -1,5 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { bearerCredential } from "../../shared/bearer.js";
+import { bindingJwksSource } from "../../shared/user-jwks.js";
 import { verifyUserToken } from "./auth-jwt.js";
 import { handleCounts } from "./counts.js";
 import {
@@ -25,6 +26,7 @@ type TelemetryEnv = Pick<
   Env,
   | "ENVIRONMENT"
   | "STELLA_BACKEND_URL"
+  | "AUTH_KEYS"
   | "ENABLE_SERVER_BEARER"
   | "TELEMETRY_PSEUDONYM_KEY"
   | "TELEMETRY_SERVER_SECRET"
@@ -109,7 +111,10 @@ const authenticate = async (
 > => {
   const token = bearerCredential(request.headers.get("authorization"));
   if (token?.split(".").length === 3) {
-    const result = await verifyUserToken(token, env.STELLA_BACKEND_URL);
+    const result = await verifyUserToken(
+      token,
+      bindingJwksSource(env.STELLA_BACKEND_URL, env.AUTH_KEYS),
+    );
     if (result.ok)
       return {
         ok: true,

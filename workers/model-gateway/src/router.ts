@@ -25,6 +25,10 @@ import {
 } from "@stella/contracts/gateway/dpop";
 import { managedModelDescriptor } from "@stella/model-catalog/gateway-resolution";
 import { sessionIssuerFor, verifyUserToken } from "./auth-jwt.js";
+import {
+  bindingJwksSource,
+  publicUrlJwksSource,
+} from "../../shared/user-jwks.js";
 import { issuePreviewSessionCapability } from "./preview-session.js";
 import {
   authenticateCapability,
@@ -189,8 +193,9 @@ const handleSessionCapability = async (
   );
   const verified = await verifyUserToken(
     token,
-    sessionIssuer.issuer,
-    deps.fetch,
+    sessionIssuer.preview
+      ? publicUrlJwksSource(sessionIssuer.issuer, deps.fetch)
+      : bindingJwksSource(sessionIssuer.issuer, env.AUTH_KEYS),
   );
   if (!verified.ok) {
     if (verified.retryable) {

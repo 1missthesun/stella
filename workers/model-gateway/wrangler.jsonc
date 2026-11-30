@@ -68,6 +68,11 @@
       "service": "stella-v2-cloud-builder-dev",
       "entrypoint": "BillingControl",
     },
+    {
+      "binding": "AUTH_KEYS",
+      "service": "stella-v2-cloud-builder-dev",
+      "entrypoint": "AuthKeys",
+    },
   ],
   "kv_namespaces": [
     {
@@ -158,6 +163,11 @@
           "binding": "BILLING",
           "service": "stella-v2-cloud-builder-prod",
           "entrypoint": "BillingControl",
+        },
+        {
+          "binding": "AUTH_KEYS",
+          "service": "stella-v2-cloud-builder-prod",
+          "entrypoint": "AuthKeys",
         },
       ],
       "kv_namespaces": [

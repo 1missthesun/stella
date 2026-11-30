@@ -211,6 +211,13 @@ another shows "try again in a moment", and a new revision is retried up to
 five times (`workspace_app_compiler_failed` in cloud-builder's logs,
 `app_compile_unavailable` in its own).
 
+model-gateway and telemetry verify desktop sign-ins with keys from
+cloud-builder's `AuthKeys` entrypoint (service binding `AUTH_KEYS`), so
+cloud-builder deploys before them. Each keeps the last keys it loaded and
+serves with them for up to six hours while cloud-builder can't answer; past
+that, or in a fresh isolate, sign-in checks answer 503 `jwks_unavailable` and
+log `user_jwks_refresh_failed` with the cause.
+
 ```bash
 # dev
 cd workers/app-compiler && env -u CLOUDFLARE_API_TOKEN bun run deploy:dev

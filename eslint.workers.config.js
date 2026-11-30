@@ -10,6 +10,7 @@ export default tseslint.config({
     "workers/model-gateway/src/**/*.ts",
     "workers/canvas-share/src/**/*.ts",
     "workers/sites-host/src/**/*.ts",
+    "workers/telemetry/src/**/*.ts",
   ],
   languageOptions: {
     parser: tseslint.parser,

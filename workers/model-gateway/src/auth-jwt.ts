@@ -1,5 +1,5 @@
-export const JWKS_TTL_MS = 10 * 60_000;
-export const JWKS_MIN_REFETCH_MS = 60_000;
+import { userSigningKey, type UserJwksSource } from "../../shared/user-jwks.js";
+
 export const CLOCK_SKEW_S = 60;
 
 export type VerifiedToken = {
@@ -18,101 +18,6 @@ export type VerifyResult =
       reason: string;
       retryable: boolean;
     };
-
-const JWKS_PATH = "/api/auth/jwks";
-
-export const jwksUrlFor = (issuer: string): string =>
-  `${issuer.replace(/\/+$/, "")}${JWKS_PATH}`;
-
-type JwkEntry = { kid: string; jwk: JsonWebKey };
-
-type JwksCacheEntry = {
-  keys: JwkEntry[];
-  fetchedAtMs: number;
-  imported: Map<string, CryptoKey>;
-};
-
-const jwksCache = new Map<string, JwksCacheEntry>();
-const jwksInflight = new Map<string, Promise<JwksCacheEntry>>();
-
-const fetchJwks = async (
-  url: string,
-  fetchImpl: typeof fetch,
-): Promise<JwksCacheEntry> => {
-  const inflight = jwksInflight.get(url);
-  if (inflight) return inflight;
-  const pending = (async (): Promise<JwksCacheEntry> => {
-    const response = await fetchImpl(url, {
-      headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) {
-      throw new Error(`JWKS fetch failed with ${response.status}.`);
-    }
-    const body = (await response.json()) as { keys?: unknown };
-    const keys: JwkEntry[] = [];
-    if (Array.isArray(body.keys)) {
-      for (const raw of body.keys) {
-        if (typeof raw !== "object" || raw === null) continue;
-        const jwk = raw as JsonWebKey & { kid?: unknown; kty?: unknown };
-        if (typeof jwk.kid !== "string" || jwk.kty !== "RSA") continue;
-        keys.push({ kid: jwk.kid, jwk });
-      }
-    }
-    const entry: JwksCacheEntry = {
-      keys,
-      fetchedAtMs: Date.now(),
-      imported: new Map(),
-    };
-    jwksCache.set(url, entry);
-    return entry;
-  })().finally(() => {
-    jwksInflight.delete(url);
-  });
-  jwksInflight.set(url, pending);
-  return pending;
-};
-
-const resolveJwks = async (
-  url: string,
-  wantedKid: string,
-  fetchImpl: typeof fetch,
-): Promise<JwksCacheEntry> => {
-  const cached = jwksCache.get(url);
-  const now = Date.now();
-  if (!cached) return await fetchJwks(url, fetchImpl);
-  const stale = now - cached.fetchedAtMs >= JWKS_TTL_MS;
-  const missing = !cached.keys.some((key) => key.kid === wantedKid);
-  const mayRefetch = now - cached.fetchedAtMs >= JWKS_MIN_REFETCH_MS;
-  if (stale || (missing && mayRefetch)) {
-    try {
-      return await fetchJwks(url, fetchImpl);
-    } catch (error) {
-      if (!missing) return cached;
-      throw error;
-    }
-  }
-  return cached;
-};
-
-const importKey = async (
-  entry: JwksCacheEntry,
-  kid: string,
-): Promise<CryptoKey | null> => {
-  const existing = entry.imported.get(kid);
-  if (existing) return existing;
-  const found = entry.keys.find((key) => key.kid === kid);
-  if (!found) return null;
-  const key = await crypto.subtle.importKey(
-    "jwk",
-    found.jwk,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["verify"],
-  );
-  entry.imported.set(kid, key);
-  return key;
-};
 
 const base64UrlToBytes = (value: string): Uint8Array => {
   const padded = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -153,10 +58,9 @@ const fail = (reason: string, retryable = false): VerifyResult => ({
 
 export const verifyUserToken = async (
   token: string,
-  issuer: string,
-  fetchImpl: typeof fetch = fetch,
+  keys: UserJwksSource,
 ): Promise<VerifyResult> => {
-  const pinnedIssuer = issuer.replace(/\/+$/, "");
+  const pinnedIssuer = keys.issuer.replace(/\/+$/, "");
   if (!pinnedIssuer) return fail("no_issuer_configured", true);
   const parts = token.split(".");
   if (parts.length !== 3) return fail("malformed");
@@ -190,17 +94,9 @@ export const verifyUserToken = async (
   const subject = typeof payload.sub === "string" ? payload.sub.trim() : "";
   if (!subject) return fail("no_subject");
 
-  let key: CryptoKey | null;
-  try {
-    const jwks = await resolveJwks(jwksUrlFor(pinnedIssuer), kid, fetchImpl);
-    key = await importKey(jwks, kid);
-  } catch (error) {
-    return fail(
-      `jwks_unavailable:${error instanceof Error ? error.message : "unknown"}`,
-      true,
-    );
-  }
-  if (!key) return fail("unknown_kid", true);
+  const signingKey = await userSigningKey(keys, kid);
+  if (!signingKey.ok) return fail(signingKey.reason, true);
+  const key = signingKey.key;
 
   const signature = base64UrlToBytes(parts[2]!);
   const signed = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);

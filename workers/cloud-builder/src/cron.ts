@@ -30,6 +30,10 @@ export async function runScheduled(
     ["anonymous users", () => sweepAnonymousUsers(env)],
     ["slack previews", () => sweepSlackPreviews(env)],
     [
+      "anonymous trial usage",
+      async () => (await import("./billing/anon-trial.js")).pruneAnonTrialUsage(env as unknown as Cloudflare.Env),
+    ],
+    [
       "device pairings",
       async () => (await import("./selfhost/pairing.js")).sweepDevicePairings(env as unknown as Cloudflare.Env),
     ],

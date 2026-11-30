@@ -30,6 +30,7 @@ import {
 import { PROVIDER_OAUTH_CALLBACK_PATH } from "@stella/contracts/backend/providers";
 import { WEB_RENDERER_UPLOAD_PREFIX } from "@stella/contracts/backend/app-source";
 import { PREVIEW_SESSION_CAPABILITY_PATH } from "@stella/contracts/gateway/api";
+import { ANON_TRIAL_CAPABILITY_PATH } from "@stella/contracts/anon-trial";
 import { MAPS_RESOLVE_PATH } from "@stella/contracts/map-artifact";
 import {
   STELLA_MODELS_PATH,
@@ -1082,6 +1083,12 @@ app.use(
   mountLazy(
     (path) => path === PREVIEW_SESSION_CAPABILITY_PATH,
     async () => (await import("../billing/preview-session-capability.js")).handlePreviewSessionCapabilityRoute,
+  ),
+);
+app.use(
+  mountLazy(
+    (path) => path === ANON_TRIAL_CAPABILITY_PATH,
+    async () => (await import("../billing/anon-trial.js")).handleAnonTrialCapabilityRoute,
   ),
 );
 app.use(

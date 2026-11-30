@@ -1,0 +1,55 @@
+import type { GatewayDeviceKeyProof } from "./gateway/dpop.js";
+
+/**
+ * A signed-out desktop with no AI of its own chats on Stella's model straight
+ * away: the backend gives each install (its device key) one small allowance,
+ * then asks it to sign in. Turned off on a backend with `STELLA_ANON_TRIAL=off`.
+ */
+export const ANON_TRIAL_CAPABILITY_PATH = "/api/stella/trial/capability" as const;
+
+/** The owner id a desktop signs into its device proof for a trial exchange. */
+export const ANON_TRIAL_DEVICE_OWNER = "stella-anonymous-trial" as const;
+
+/** Gateway capability subjects of trial devices; real owner ids never start with it. */
+export const ANON_TRIAL_SUBJECT_PREFIX = "trial:" as const;
+
+export const ANON_TRIAL_BUDGET_USD = 0.08;
+
+/** About five turns with tools: a turn is one to five model requests. */
+export const ANON_TRIAL_MAX_REQUESTS = 24;
+
+/** One device's allowance lapses this long after its first exchange. */
+export const ANON_TRIAL_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Short, so turning trials off ends every trial within this time. */
+export const ANON_TRIAL_CAPABILITY_TTL_MS = 30 * 60 * 1000;
+
+/** New trials one network (hashed IP) may start in a day. */
+export const ANON_TRIAL_NEW_PER_IP_PER_DAY = 3;
+
+/** The team is emailed once when all trials together have cost this much. */
+export const ANON_TRIAL_SPEND_ALERT_USD = 100;
+
+export type AnonTrialCapabilityRequest = {
+  deviceKey: GatewayDeviceKeyProof;
+};
+
+/**
+ * Why a trial exchange was refused: `finished` (this device used its
+ * allowance), `unavailable` (network limits or a hosting network), `off`.
+ * Every refusal is HTTP 403 with code `sign_in_required`.
+ */
+export type AnonTrialRefusal = "finished" | "unavailable" | "off";
+
+export type AnonTrialRefusalBody = {
+  error: { code: "sign_in_required"; reason: AnonTrialRefusal; message: string };
+};
+
+export const ANON_TRIAL_SIGN_IN_MESSAGE =
+  "Sign in to keep going for free (sign_in_required).";
+
+export const isAnonTrialSubject = (subject: string): boolean =>
+  subject.startsWith(ANON_TRIAL_SUBJECT_PREFIX);
+
+export const anonTrialJti = (deviceKeyHash: string, startedAt: number): string =>
+  `trial-${deviceKeyHash}-${startedAt.toString(36)}`;

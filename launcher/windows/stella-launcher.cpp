@@ -80,6 +80,11 @@ static const wchar_t *kDefaultBackendURL = STELLA_WIDEN(STELLA_DEFAULT_BACKEND_U
 static const char *kUpstreamBranch = "main";
 static const char *kUpstreamRemoteName = "stella-upstream";
 static const char *kKnownGoodRef = "refs/stella/known-good";
+// What going back to the last working version left (the version that broke).
+static const char *kReturnedFromRef = "refs/stella/returned-from";
+// The newest "Return to the last working version" commit already brought back.
+static const char *kHealedReturnRef = "refs/stella/healed-return";
+static const char *kReturnSubject = "Return to the last working version";
 static const char *kNotesRef = "stella-signed";
 static const DWORD kRelaunchExitCode = 75;
 static const size_t kOutputLines = 40;
@@ -4372,6 +4377,10 @@ static void reinstall() {
     resetInstallState();
 }
 
+static bool isAncestor(const string &ancestor, const string &of) {
+    return gGit->raw({"merge-base", "--is-ancestor", ancestor, of}, P.app()).code == 0;
+}
+
 static void returnToKnownGood() {
     if (!hasKnownGood()) {
         reinstall();
@@ -4386,13 +4395,172 @@ static void returnToKnownGood() {
     string knownTree = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, app);
     string headTree = gGit->run({"rev-parse", "HEAD^{tree}"}, app);
     if (knownTree != headTree) {
-        string commit = gGit->run({"commit-tree", knownTree, "-p", head, "-m", "Return to the last working version"}, app,
-                                  kIdentityEnv);
-        gGit->run({"merge", "--ff-only", commit}, app);
-        LOG("recovery: returned to known-good tree %s as %s", short12(knownTree).c_str(), short12(commit).c_str());
+        string known = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{commit}"}, app);
+        if (isAncestor(known, head)) {
+            // Back to that commit itself, not a new one with its tree: later updates then
+            // arrive as they would have, with nothing of the version that broke reverted inside
+            // them. kReturnedFromRef keeps what was left, so a failed start doesn't take it again.
+            gGit->run({"update-ref", kReturnedFromRef, head}, app);
+            gGit->run({"reset", "--hard", "--quiet", known}, app);
+            LOG("recovery: went back from %s to the last working version %s", short12(head).c_str(),
+                short12(known).c_str());
+        } else {
+            string commit = gGit->run({"commit-tree", knownTree, "-p", head, "-m", kReturnSubject}, app, kIdentityEnv);
+            gGit->run({"merge", "--ff-only", commit}, app);
+            LOG("recovery: returned to known-good tree %s as %s", short12(knownTree).c_str(), short12(commit).c_str());
+        }
     }
     forgetDeps();
     signHead("");
+}
+
+// The version of Stella published now, fetched into the upstream branch's remote ref.
+static string fetchPublished() {
+    wstring app = P.app();
+    string upstream = string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch;
+    if (!O.source.empty()) {
+        gGit->run({"fetch", "--quiet", "--no-tags", O.source,
+                   "+" + (O.sourceRef.empty() ? string("HEAD") : O.sourceRef) + ":" + upstream},
+                  app);
+    } else {
+        string remote, token;
+        bootstrapAccess(remote, token);
+        vector<std::pair<wstring, wstring>> env = {{L"GIT_CONFIG_COUNT", L"2"},
+                                                  {L"GIT_CONFIG_KEY_0", L"http.extraHeader"},
+                                                  {L"GIT_CONFIG_VALUE_0", wide("Authorization: Bearer " + token)},
+                                                  {L"GIT_CONFIG_KEY_1", L"protocol.version"},
+                                                  {L"GIT_CONFIG_VALUE_1", L"1"}};
+        gGit->run({"fetch", "--quiet", "--no-tags", remote, string("+refs/heads/") + kUpstreamBranch + ":" + upstream},
+                  app, env);
+    }
+    return gGit->run({"rev-parse", "--verify", upstream + "^{commit}"}, app);
+}
+
+// The commit a ref names, or "" when there is none.
+static string refCommit(const string &ref) {
+    CmdResult r = gGit->raw({"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, P.app());
+    return r.code == 0 ? trim(r.out) : string();
+}
+
+// A merge of two commits as a tree when it is clean, else "". With a base, the changes
+// from base to theirs go onto ours.
+static string cleanMergeTree(const string &base, const string &ours, const string &theirs) {
+    vector<string> args = {"merge-tree", "--write-tree"};
+    if (!base.empty()) {
+        args.push_back("--merge-base");
+        args.push_back(base);
+    }
+    args.push_back(ours);
+    args.push_back(theirs);
+    CmdResult r = gGit->raw(args, P.app());
+    if (r.code != 0) return string();
+    vector<string> lines = splitLines(r.out);
+    return lines.empty() ? string() : trim(lines[0]);
+}
+
+// HEAD moved onto `onto`: a fast-forward when HEAD has nothing of its own, else a clean
+// merge commit. "" when they don't merge cleanly.
+static string ontoPublished(const string &head, const string &onto) {
+    if (isAncestor(head, onto)) return onto;
+    string tree = cleanMergeTree("", head, onto);
+    if (tree.empty()) return string();
+    return gGit->run({"commit-tree", tree, "-p", head, "-p", onto, "-m", "Merge the published Stella update " + short12(onto)},
+                     P.app(), kIdentityEnv);
+}
+
+// Stella didn't start. When a newer version of Stella has been published, move to it and
+// start that before asking anything: a version that can't start can't update itself. Not
+// the version Stella last went back from, and only once per published version (after the
+// move it is part of HEAD).
+static bool pullForwardAfterFailure() {
+    if (!gGit || !exists(P.app() + L"\\.git")) return false;
+    try {
+        if (!changedFiles().empty()) {
+            LOG("start-failure: the checkout has uncommitted changes; not moving it");
+            return false;
+        }
+        wstring app = P.app();
+        string head = gGit->run({"rev-parse", "HEAD"}, app);
+        string tip = fetchPublished();
+        if (isAncestor(tip, head)) {
+            LOG("start-failure: nothing newer is published (published %s, here %s)", short12(tip).c_str(),
+                short12(head).c_str());
+            return false;
+        }
+        string fled = refCommit(kReturnedFromRef);
+        if (!fled.empty() && isAncestor(tip, fled)) {
+            LOG("start-failure: the published %s is the version Stella went back from; not taking it again",
+                short12(tip).c_str());
+            return false;
+        }
+        string to = ontoPublished(head, tip);
+        if (to.empty()) {
+            LOG("start-failure: %s and the published %s don't merge cleanly; leaving it", short12(head).c_str(),
+                short12(tip).c_str());
+            return false;
+        }
+        progress("Updating Stella…", 0.30, 0.40);
+        gGit->run({"merge", "--ff-only", "--quiet", to}, app);
+        signHead(to);
+        LOG("start-failure: moved %s to %s (published %s); starting that", short12(head).c_str(), short12(to).c_str(),
+            short12(tip).c_str());
+        return true;
+    } catch (const LauncherError &e) {
+        LOG("start-failure: couldn't move to a newer version: %s", e.message.c_str());
+        return false;
+    }
+}
+
+// Undo in launchers before this one added a commit with the last working version's tree
+// ("Return to the last working version"), and every update merged since kept that version's
+// files. Once a newer version is published, bring back what that commit took out and take
+// the published version, so the install runs the published version again. Once per such
+// commit (kHealedReturnRef), whatever the outcome.
+static void healReturnedVersion() {
+    wstring app = P.app();
+    string ret, parent;
+    for (const string &line : splitLines(gGit->run({"log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD"}, app))) {
+        size_t tab = line.find('\t');
+        if (tab == string::npos) continue;
+        size_t tab2 = line.find('\t', tab + 1);
+        if (tab2 == string::npos) continue;
+        if (line.substr(tab + 1, tab2 - tab - 1) != "stella@localhost" || trim(line.substr(tab2 + 1)) != kReturnSubject)
+            continue;
+        string ids = line.substr(0, tab);
+        size_t space = ids.find(' ');
+        if (space == string::npos || space + 1 >= ids.size() || ids.find(' ', space + 1) != string::npos) continue;
+        ret = ids.substr(0, space);
+        parent = ids.substr(space + 1);
+        break;
+    }
+    if (ret.empty() || refCommit(kHealedReturnRef) == ret || !changedFiles().empty()) return;
+    string head = gGit->run({"rev-parse", "HEAD"}, app);
+    string tip = fetchPublished();
+    if (isAncestor(tip, parent)) {
+        LOG("heal: %s went back from %s; nothing newer is published yet", short12(ret).c_str(), short12(parent).c_str());
+        return;
+    }
+    gGit->run({"update-ref", kHealedReturnRef, ret}, app);
+    string tree = cleanMergeTree(ret, head, parent);
+    if (tree.empty()) {
+        LOG("heal: bringing back what %s took out doesn't apply cleanly to %s; leaving it", short12(ret).c_str(),
+            short12(head).c_str());
+        return;
+    }
+    string back = gGit->run({"commit-tree", tree, "-p", head, "-m",
+                             "Bring back the version the return to the last working version took out"},
+                            app, kIdentityEnv);
+    string to = isAncestor(tip, head) ? back : ontoPublished(back, tip);
+    if (to.empty()) {
+        LOG("heal: the published %s doesn't merge cleanly with %s; leaving it", short12(tip).c_str(),
+            short12(head).c_str());
+        return;
+    }
+    progress("Updating Stella…", 0.30, 0.40);
+    gGit->run({"merge", "--ff-only", "--quiet", to}, app);
+    signHead(to);
+    LOG("heal: brought back what %s took out and took the published %s: %s -> %s", short12(ret).c_str(),
+        short12(tip).c_str(), short12(head).c_str(), short12(to).c_str());
 }
 
 static const char *kBrokenUpdateCheck = "packages/desktop/electron/services/app-source/update-gate.ts";
@@ -4970,6 +5138,11 @@ static wstring prepareForLaunch() {
     } catch (const LauncherError &e) {
         LOG("catch-up: %s", e.message.c_str());
     }
+    try {
+        healReturnedVersion();
+    } catch (const LauncherError &e) {
+        LOG("heal: %s", e.message.c_str());
+    }
     refreshInstallInfo();
     startEnginePrefetch();
     ensureBun();
@@ -5180,6 +5353,12 @@ static int run() {
         }
         if (!failed) continue;
         LOG("launcher: failure: %s", reason.c_str());
+        if (pullForwardAfterFailure()) {
+            crashTimes.clear();
+            next = Choice::Retry;
+            checkUpdate = false;
+            continue;
+        }
         lastReason = reason;
         lastOutput = output;
         quietCheck = false;

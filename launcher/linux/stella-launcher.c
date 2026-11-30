@@ -59,6 +59,12 @@ extern char **environ;
 #define UPSTREAM_BRANCH "main"
 #define UPSTREAM_REMOTE_NAME "stella-upstream"
 #define KNOWN_GOOD_REF "refs/stella/known-good"
+/* What going back to the last working version left (the version that broke). */
+#define RETURNED_FROM_REF "refs/stella/returned-from"
+/* The newest "Return to the last working version" commit already brought back. */
+#define HEALED_RETURN_REF "refs/stella/healed-return"
+#define PUBLISHED_REF "refs/remotes/" UPSTREAM_REMOTE_NAME "/" UPSTREAM_BRANCH
+#define RETURN_SUBJECT "Return to the last working version"
 #define NOTES_REF "stella-signed"
 #define RELAUNCH_EXIT_CODE 75
 #define OUTPUT_LINES 40
@@ -3657,6 +3663,232 @@ static int reinstall(void) {
     return 0;
 }
 
+static int git_succeeds(const char *const *args) {
+    CmdResult r;
+    int ok;
+    if (git_raw(args, P.app, NULL, &r) != 0) return 0;
+    ok = r.code == 0;
+    cmd_free(&r);
+    return ok;
+}
+
+static int is_ancestor(const char *ancestor, const char *of) {
+    return git_succeeds((const char *const[]){"merge-base", "--is-ancestor", ancestor, of, NULL});
+}
+
+/* The commit a ref names, or NULL when there is none. */
+static char *ref_commit(const char *ref) {
+    CmdResult r;
+    char *spec = xasprintf("%s^{commit}", ref), *out = NULL;
+    if (git_raw((const char *const[]){"rev-parse", "--verify", "--quiet", spec, NULL}, P.app, NULL, &r) == 0) {
+        if (r.code == 0) out = trimmed(r.out);
+        cmd_free(&r);
+    }
+    free(spec);
+    if (out && !*out) { free(out); out = NULL; }
+    return out;
+}
+
+/* A merge of two commits as a tree when it is clean, else NULL. With base, the
+ * changes from base to theirs go onto ours. */
+static char *clean_merge_tree(const char *base, const char *ours, const char *theirs) {
+    CmdResult r;
+    char *tree = NULL, *nl;
+    int rc = base ? git_raw((const char *const[]){"merge-tree", "--write-tree", "--merge-base", base, ours, theirs, NULL},
+                            P.app, NULL, &r)
+                  : git_raw((const char *const[]){"merge-tree", "--write-tree", ours, theirs, NULL}, P.app, NULL, &r);
+    if (rc != 0) return NULL;
+    if (r.code == 0) {
+        tree = trimmed(r.out);
+        if ((nl = strchr(tree, '\n'))) *nl = 0;
+        if (!*tree) { free(tree); tree = NULL; }
+    }
+    cmd_free(&r);
+    return tree;
+}
+
+/* Fetches the version of Stella published now into PUBLISHED_REF and returns it. */
+static char *fetch_published(void) {
+    char *out;
+    if (O.source) {
+        char *spec = xasprintf("+%s:%s", O.source_ref ? O.source_ref : "HEAD", PUBLISHED_REF);
+        out = GIT("fetch", "--quiet", "--no-tags", O.source, spec);
+        free(spec);
+    } else {
+        char *remote = NULL, *token = NULL, *header;
+        StrList auth = {0};
+        if (bootstrap_access(&remote, &token) != 0) return NULL;
+        header = xasprintf("GIT_CONFIG_VALUE_0=Authorization: Bearer %s", token);
+        sl_push(&auth, "GIT_CONFIG_COUNT=2");
+        sl_push(&auth, "GIT_CONFIG_KEY_0=http.extraHeader");
+        sl_push(&auth, header);
+        sl_push(&auth, "GIT_CONFIG_KEY_1=protocol.version");
+        sl_push(&auth, "GIT_CONFIG_VALUE_1=1");
+        free(header);
+        out = git_run((const char *const[]){"fetch", "--quiet", "--no-tags", remote,
+                                            "+refs/heads/" UPSTREAM_BRANCH ":" PUBLISHED_REF, NULL},
+                      P.app, (const char *const *)auth.items);
+        sl_free(&auth);
+        free(remote);
+        free(token);
+    }
+    if (!out) return NULL;
+    free(out);
+    return GIT("rev-parse", "--verify", PUBLISHED_REF "^{commit}");
+}
+
+/* HEAD moved onto `onto`: a fast-forward when HEAD has nothing of its own, else
+ * a clean merge commit. NULL when they don't merge cleanly. */
+static char *onto_published(const char *head, const char *onto) {
+    char *tree, *subject, *commit;
+    if (is_ancestor(head, onto)) return xstrdup(onto);
+    if (!(tree = clean_merge_tree(NULL, head, onto))) return NULL;
+    subject = xasprintf("Merge the published Stella update %.12s", onto);
+    commit = git_run((const char *const[]){"commit-tree", tree, "-p", head, "-p", onto, "-m", subject, NULL}, P.app,
+                     IDENTITY_ENV);
+    free(subject);
+    free(tree);
+    return commit;
+}
+
+static int checkout_clean(void) {
+    StrList dirty = {0};
+    int clean;
+    if (changed_files(&dirty) != 0) return 0;
+    clean = dirty.count == 0;
+    sl_free(&dirty);
+    return clean;
+}
+
+/* Fast-forwards HEAD to `to` (a descendant) and signs it. */
+static int advance_head(const char *to) {
+    char *out = GIT("merge", "--ff-only", "--quiet", to), *signed_head;
+    if (!out) return -1;
+    free(out);
+    signed_head = sign_head(to);
+    if (!signed_head) return -1;
+    free(signed_head);
+    return 0;
+}
+
+/* Stella didn't start. When a newer version of Stella has been published, move
+ * to it and start that before asking anything: a version that can't start
+ * can't update itself. Not the version Stella last went back from, and only
+ * once per published version (after the move it is part of HEAD). */
+static int pull_forward_after_failure(void) {
+    char *head = NULL, *tip = NULL, *fled = NULL, *to = NULL, *git_dir;
+    int moved = 0, has_git;
+    if (!g_git || !g_signer) return 0;
+    git_dir = xasprintf("%s/.git", P.app);
+    has_git = file_exists(git_dir);
+    free(git_dir);
+    if (!has_git) return 0;
+    if (!checkout_clean()) {
+        LOG("start-failure: the checkout has uncommitted changes; not moving it");
+        return 0;
+    }
+    if (!(head = GIT("rev-parse", "HEAD"))) goto out;
+    if (!(tip = fetch_published())) {
+        LOG("start-failure: couldn't check for a newer version: %s", last_error());
+        goto out;
+    }
+    if (is_ancestor(tip, head)) {
+        LOG("start-failure: nothing newer is published (published %.12s, here %.12s)", tip, head);
+        goto out;
+    }
+    if ((fled = ref_commit(RETURNED_FROM_REF)) && is_ancestor(tip, fled)) {
+        LOG("start-failure: the published %.12s is the version Stella went back from; not taking it again", tip);
+        goto out;
+    }
+    if (!(to = onto_published(head, tip))) {
+        LOG("start-failure: %.12s and the published %.12s don't merge cleanly; leaving it", head, tip);
+        goto out;
+    }
+    progress_show("Updating Stella…", 0.30, 0.40);
+    if (advance_head(to) != 0) {
+        LOG("start-failure: moving to %.12s failed: %s", to, last_error());
+        goto out;
+    }
+    LOG("start-failure: moved %.12s to %.12s (published %.12s); starting that", head, to, tip);
+    moved = 1;
+out:
+    free(head);
+    free(tip);
+    free(fled);
+    free(to);
+    return moved;
+}
+
+/* Undo in launchers before this one added a commit with the last working
+ * version's tree ("Return to the last working version"), and every update
+ * merged since kept that version's files. Once a newer version is published,
+ * bring back what that commit took out and take the published version, so
+ * the install runs the published version again. Once per such commit
+ * (HEALED_RETURN_REF), whatever the outcome. */
+static void heal_returned_version(void) {
+    char *log_out, *line, *save = NULL;
+    char *ret = NULL, *parent = NULL, *healed = NULL, *head = NULL, *tip = NULL;
+    char *tree = NULL, *back = NULL, *to = NULL;
+    log_out = GIT("log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD");
+    if (!log_out) return;
+    for (line = strtok_r(log_out, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *tab = strchr(line, '\t'), *tab2, *space;
+        if (!tab) continue;
+        *tab = 0;
+        if (!(tab2 = strchr(tab + 1, '\t'))) continue;
+        *tab2 = 0;
+        if (strcmp(tab + 1, "stella@localhost") != 0 || strcmp(tab2 + 1, RETURN_SUBJECT) != 0) continue;
+        space = strchr(line, ' ');
+        if (!space || !space[1] || strchr(space + 1, ' ')) continue;
+        *space = 0;
+        ret = xstrdup(line);
+        parent = xstrdup(space + 1);
+        break;
+    }
+    free(log_out);
+    if (!ret) return;
+    healed = ref_commit(HEALED_RETURN_REF);
+    if (healed && !strcmp(healed, ret)) goto out;
+    if (!checkout_clean()) goto out;
+    if (!(head = GIT("rev-parse", "HEAD"))) goto out;
+    if (!(tip = fetch_published())) {
+        LOG("heal: couldn't check for a newer version: %s", last_error());
+        goto out;
+    }
+    if (is_ancestor(tip, parent)) {
+        LOG("heal: %.12s went back from %.12s; nothing newer is published yet", ret, parent);
+        goto out;
+    }
+    {
+        char *mark = GIT("update-ref", HEALED_RETURN_REF, ret);
+        if (!mark) goto out;
+        free(mark);
+    }
+    if (!(tree = clean_merge_tree(ret, head, parent))) {
+        LOG("heal: bringing back what %.12s took out doesn't apply cleanly to %.12s; leaving it", ret, head);
+        goto out;
+    }
+    back = git_run((const char *const[]){"commit-tree", tree, "-p", head, "-m",
+                                         "Bring back the version the return to the last working version took out", NULL},
+                   P.app, IDENTITY_ENV);
+    if (!back) goto out;
+    if (is_ancestor(tip, head)) {
+        to = xstrdup(back);
+    } else if (!(to = onto_published(back, tip))) {
+        LOG("heal: the published %.12s doesn't merge cleanly with %.12s; leaving it", tip, head);
+        goto out;
+    }
+    progress_show("Updating Stella…", 0.30, 0.40);
+    if (advance_head(to) != 0) {
+        LOG("heal: moving to %.12s failed: %s", to, last_error());
+        goto out;
+    }
+    LOG("heal: brought back what %.12s took out and took the published %.12s: %.12s -> %.12s", ret, tip, head, to);
+out:
+    free(ret); free(parent); free(healed); free(head); free(tip);
+    free(tree); free(back); free(to);
+}
+
 static int return_to_known_good(void) {
     StrList dirty = {0};
     char *head, *known_tree, *head_tree, *signed_head;
@@ -3678,14 +3910,29 @@ static int return_to_known_good(void) {
     head_tree = GIT("rev-parse", "HEAD^{tree}");
     if (!head || !known_tree || !head_tree) { free(head); free(known_tree); free(head_tree); return -1; }
     if (strcmp(known_tree, head_tree) != 0) {
-        char *commit = git_run((const char *const[]){"commit-tree", known_tree, "-p", head, "-m",
-                                                     "Return to the last working version", NULL},
-                               P.app, IDENTITY_ENV);
-        char *merged = commit ? GIT("merge", "--ff-only", commit) : NULL;
-        if (!merged) { free(commit); free(head); free(known_tree); free(head_tree); return -1; }
-        LOG("recovery: returned to known-good tree %.12s as %.12s", known_tree, commit);
-        free(merged);
-        free(commit);
+        char *known = GIT("rev-parse", KNOWN_GOOD_REF "^{commit}");
+        if (known && is_ancestor(known, head)) {
+            /* Back to that commit itself, not a new one with its tree: later
+             * updates then arrive as they would have, with nothing of the
+             * version that broke reverted inside them. RETURNED_FROM_REF keeps
+             * what was left, so a failed start doesn't take it again. */
+            char *saved = GIT("update-ref", RETURNED_FROM_REF, head);
+            char *moved = saved ? GIT("reset", "--hard", "--quiet", known) : NULL;
+            free(saved);
+            if (!moved) { free(known); free(head); free(known_tree); free(head_tree); return -1; }
+            LOG("recovery: went back from %.12s to the last working version %.12s", head, known);
+            free(moved);
+        } else {
+            char *commit = git_run((const char *const[]){"commit-tree", known_tree, "-p", head, "-m",
+                                                         RETURN_SUBJECT, NULL},
+                                   P.app, IDENTITY_ENV);
+            char *merged = commit ? GIT("merge", "--ff-only", commit) : NULL;
+            if (!merged) { free(commit); free(known); free(head); free(known_tree); free(head_tree); return -1; }
+            LOG("recovery: returned to known-good tree %.12s as %.12s", known_tree, commit);
+            free(merged);
+            free(commit);
+        }
+        free(known);
     }
     free(head); free(known_tree); free(head_tree);
     forget_deps();
@@ -4624,6 +4871,7 @@ static char *prepare_for_launch_steps(void) {
         return NULL;
     }
     LOG("verify: HEAD signed and clean");
+    heal_returned_version();
     start_engine_prefetch();
     if (ensure_bun() != 0) return NULL;
     {
@@ -4900,6 +5148,14 @@ static int launcher_run(void) {
         }
 
         LOG("launcher: failure: %s", reason);
+        if (pull_forward_after_failure()) {
+            free(reason);
+            reason = NULL;
+            sl_free(&output);
+            crash_count = 0;
+            command = CMD_START;
+            continue;
+        }
         free(title);
         title = xstrdup(g_repaired ? "Stella still couldn't start" : "");
         command = recover(reason, &output, title);

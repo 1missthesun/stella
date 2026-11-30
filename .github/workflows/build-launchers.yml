@@ -20,6 +20,10 @@ on:
         description: "Upload the launchers to R2 launcher/stable/"
         type: boolean
         default: false
+      recovery_check:
+        description: "Also run the Windows recovery check (installs stuck on a version that can't start)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -203,6 +207,46 @@ jobs:
           path: |
             ${{ runner.temp }}\capture
             ${{ runner.temp }}\stella-root\logs
+          if-no-files-found: ignore
+
+  windows-recovery:
+    needs: windows-build
+    if: github.event_name == 'workflow_dispatch' && inputs.recovery_check
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scenario: stuck, old: "146" }
+          - { scenario: stuck, old: "139" }
+          - { scenario: undo, old: "146" }
+          - { scenario: reset, old: "" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: launcher/windows/build/Stella.exe
+          key: launcher-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Recovery check (${{ matrix.scenario }} ${{ matrix.old }})
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\launcher-recovery-check.ps1" -Scenario "${{ matrix.scenario }}" `
+            -Old "${{ matrix.old }}" -NewExe "$env:GITHUB_WORKSPACE\launcher\windows\build\Stella.exe" `
+            -NewVersion "${{ github.run_number }}" -Out "$env:RUNNER_TEMP\recovery-evidence"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: launcher-windows-recovery-${{ matrix.scenario }}-${{ matrix.old || 'new' }}
+          path: ${{ runner.temp }}\recovery-evidence
           if-no-files-found: ignore
 
   # Each Authenticode signature is metered (DigiCert KeyLocker counts every one), so Stella.exe

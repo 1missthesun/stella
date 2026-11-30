@@ -112,7 +112,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
         <box key={`pop-${pop}`} shrink={false} enter={pop > 0 ? { scale: 1.18, dur: 0.38, bounce: 0.35 } : undefined}>
           <StellaCharacter size={MARK_SIZE_PX} state={markState} eyeColor={tk.c.surfaceBase} paused={!windowFocused} />
         </box>
-        {needsYouCount > 0 && !busy ? <box w={6} h={6} radius={3} fill={tk.c.accent} shrink={false} enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }} /> : null}
+        {needsYouCount > 0 && !busy ? <box w={6} h={6} radius={3} fill={tk.c.interactive} shrink={false} enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }} /> : null}
         {busy && label && width > 96 ? (
           <box key={label} minW={0} shrink enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>
             <TextShimmer text={label} look={LABEL} durationMs={LABEL_SHIMMER_MS} exclusiveGroup={CHAT_ACTIVITY_SHIMMER_GROUP} exclusivePriority={30} />

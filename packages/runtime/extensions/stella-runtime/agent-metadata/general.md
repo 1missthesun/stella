@@ -78,7 +78,9 @@ You run in the background in Stella's cloud, in a Linux sandbox.
 <!-- end -->
 <!-- end -->
 <!-- when tool:steps -->
+<!-- when !tool:TaskCreate -->
 - **Steps** — for work of 3 or more steps, call `steps` once with a plan of 3–6 short steps, then mark each `done` with a ≤12-word `outcome` as it ends, in the same turn as your next action. The user sees this checklist under your task. Skip it for one-shot work.
+<!-- end -->
 <!-- end -->
 <!-- when tool:TaskCreate -->
 - **Steps** — for work of 3 or more steps, create 3–6 short tasks with `TaskCreate` (each with an `activeForm`), then move each to `in_progress` and `completed` with `TaskUpdate` as you go. The user sees this checklist under your task. Skip it for one-shot work.

@@ -63,7 +63,7 @@ export function useActivityBoard(conversationId: string | null | undefined, task
   return useMemo(() => {
     const known: Record<string, BoardTaskStatus> = { ...snapshot.tasks };
     for (const task of tasks) known[task.id] = boardTaskStatus(task);
-    const board = presentBoard(snapshot.items, known, Math.max(now, Date.now()));
+    const board = presentBoard(snapshot.items, known, Math.max(now, Date.now()), snapshot.steps);
     const steps: Record<string, readonly TaskStep[]> = {};
     for (const [id, entry] of Object.entries(snapshot.steps)) if (entry.steps.length > 0) steps[id] = entry.steps;
     const linkedTaskIds = new Set<string>();
@@ -131,7 +131,7 @@ export const StepChecklist = memo(function StepChecklist({ steps }: { steps: rea
         return (
           <row key={step.key} gap={8} align="start" minW={0}>
             <box w={14} h={Math.round(fontSize.sm * 1.35)} center shrink={false} inert>
-              <Icon icon={STEP_ICON[step.status]} size={13} strokeWidth={2} color={running ? t.c.accent : t.c.textWeak} />
+              <Icon icon={STEP_ICON[step.status]} size={13} strokeWidth={2} color={running ? t.c.interactive : t.c.textWeak} />
             </box>
             <col grow={1} minW={0} gap={1}>
               <text {...rowText} weight={running ? 500 : 400} color={quiet ? t.c.textWeak : t.c.textBase} maxLines={2} truncate>
@@ -156,8 +156,8 @@ function ActionRow({ icon, label, onPress }: { icon: IconData; label: string; on
   const l = stripLook(t);
   return (
     <row role="button" focusable label={label} align="center" gap={6} py={3} px={6} mx={-6} radius={6} hoverFill={l.hover} focusFill={l.hover} motion={{ dur: 0.12 }} onPress={onPress} hoverGroup selfAlign="start">
-      <Icon icon={icon} size={13} strokeWidth={2} color={t.c.accent} />
-      <text {...look(fontSize.sm, 500, { lh: 1.35 })} color={t.c.accent} nowrap>
+      <Icon icon={icon} size={13} strokeWidth={2} color={t.c.interactive} />
+      <text {...look(fontSize.sm, 500, { lh: 1.35 })} color={t.c.interactive} nowrap>
         {label}
       </text>
     </row>
@@ -209,7 +209,7 @@ export const BoardItemRow = memo(function BoardItemRow({
   ) : item.shownState === "done" ? (
     <Icon icon={Icons.stella.CheckCircle2} size={15} strokeWidth={2} color={t.c.textBase} />
   ) : dot ? (
-    <box w={6} h={6} radius={3} fill={t.c.accent} />
+    <box w={6} h={6} radius={3} fill={t.c.interactive} />
   ) : null;
   return (
     <col minW={0} enter={ROW_ENTER} exit={ROW_EXIT} title={item.title}>

@@ -227,7 +227,7 @@ export function StellaActivityMenu({
     workingCount > 0 ? `${workingCount} working` : "",
     board.needsYou.length > 0 ? `${board.needsYou.length} need${board.needsYou.length === 1 ? "s" : ""} you` : "",
     workingCount + board.needsYou.length === 0 && parkedCount > 0 ? `${parkedCount} parked` : "",
-    workingCount + board.needsYou.length + parkedCount === 0 && board.done.length > 0 ? `${board.done.length} done` : "",
+    workingCount + board.needsYou.length === 0 && board.done.length > 0 ? `${board.done.length} done` : "",
   ].filter(Boolean);
   const row = (item: PresentedBoardItem, dot = false) => (
     <BoardRow key={item.id} item={item} data={data} open={openItems.has(item.id)} onToggle={toggle} onFocus={focus} dot={dot} styles={styles} colors={colors} />

@@ -683,7 +683,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
       workingCount > 0 ? `${workingCount} working` : "",
       needsCount > 0 ? `${needsCount} need${needsCount === 1 ? "s" : ""} you` : "",
       workingCount + needsCount === 0 && parkedCount > 0 ? `${parkedCount} parked` : "",
-      workingCount + needsCount + parkedCount === 0 && doneCount > 0 ? `${doneCount} done` : "",
+      workingCount + needsCount === 0 && doneCount > 0 ? `${doneCount} done` : "",
     ].filter(Boolean);
     // One thing in play reads on its own: no header, no section labels.
     const solo = total <= 1;

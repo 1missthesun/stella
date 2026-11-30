@@ -427,6 +427,26 @@ export type PresentedBoard = {
 
 const TERMINAL: ReadonlySet<BoardTaskStatus["status"]> = new Set(["completed", "failed", "canceled"]);
 
+const REPORT_LABEL_RE = /^(?:outcome|result|status|summary)\s*:\s*/iu;
+const SUBSTANTIAL_NOTE_CHARS = 16;
+
+/**
+ * What a topic whose tasks all finished says: the report's first line when it says something, else
+ * the last step's outcome, else the report's line. The note written while it ran ("started …") is
+ * stale by then and only the last resort.
+ */
+const finishedNote = (
+  item: BoardItem,
+  linked: readonly BoardTaskStatus[],
+  steps: ActivitySnapshot["steps"] | undefined,
+): string | undefined => {
+  const report = firstLine(linked[0]?.result)?.replace(REPORT_LABEL_RE, "").trim();
+  if (report && report.length >= SUBSTANTIAL_NOTE_CHARS) return report;
+  const outcomes = (item.tasks ?? []).flatMap((id) => (steps?.[id]?.steps ?? []).filter((step) => step.status === "done" && step.outcome));
+  const lastOutcome = outcomes.at(-1)?.outcome;
+  return lastOutcome ?? (report || undefined);
+};
+
 const firstLine = (text: string | undefined): string | undefined => {
   const line = text?.split(/\r?\n/u).map((l) => l.replace(/^[#>*\-\s]+/u, "").trim()).find((l) => l.length > 0);
   return line ? clip(line, BOARD_LIMITS.maxNoteChars) : undefined;
@@ -442,6 +462,7 @@ export const presentBoard = (
   items: readonly BoardItem[],
   tasks: Readonly<Record<string, BoardTaskStatus>>,
   now: number,
+  steps?: ActivitySnapshot["steps"],
 ): PresentedBoard => {
   const board: PresentedBoard = { needsYou: [], working: [], parked: [], parkedOlder: [], done: [], earlierDone: [] };
   const doneAll: PresentedBoardItem[] = [];
@@ -459,7 +480,7 @@ export const presentBoard = (
           shownNote = `${failed.title ?? "The task"} failed`;
         } else {
           shownState = "done";
-          shownNote = item.note ?? firstLine(linked[0]?.result);
+          shownNote = finishedNote(item, linked, steps) ?? item.note;
           finishedAt = Math.max(item.updatedAt, ...linked.map((task) => task.finishedAt ?? item.updatedAt));
         }
       }
@@ -508,7 +529,7 @@ const CONTEXT_MAX_ITEMS = 12;
  * enough to sit in every turn (~400 tokens at most). Undefined when the board is empty.
  */
 export const boardContextBlock = (snapshot: ActivitySnapshot, now: number): string | undefined => {
-  const board = presentBoard(snapshot.items, snapshot.tasks, now);
+  const board = presentBoard(snapshot.items, snapshot.tasks, now, snapshot.steps);
   const sections: Array<[string, PresentedBoardItem[]]> = [
     ["needs_you", board.needsYou],
     ["working", board.working],

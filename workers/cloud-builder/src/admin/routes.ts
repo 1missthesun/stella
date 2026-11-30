@@ -377,11 +377,13 @@ const testAccountSession = async (request: Request, env: AdminEnv): Promise<Resp
 
   const ownerId = userId;
   const spendAllowance = body.allowance === "spent";
-  if (plan || spendAllowance) {
+  const nearLimit = body.allowance === "near";
+  if (plan || spendAllowance || nearLimit) {
     await ownerGateStub(env.OWNER_GATES, ownerId).setBillingPlan({
       ...(plan ? { plan: plan as BillingPlan } : {}),
       ...(usageMode ? { usageMode: usageMode as "default" | "unlimited" } : {}),
       ...(spendAllowance ? { spendAllowance: true } : {}),
+      ...(nearLimit ? { nearLimit: true } : {}),
     });
   }
   console.log(JSON.stringify({ event: "admin_test_account_session", ownerId, plan: plan || "free" }));

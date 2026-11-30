@@ -959,6 +959,8 @@ export const setAdminPlan = (
     usageMode?: "default" | "unlimited";
     resetUsage?: boolean;
     spendAllowance?: boolean;
+    /** Dev test accounts: 90% of the 5-hour limit used, past the lighter-model share. */
+    nearLimit?: boolean;
     complimentary?: boolean;
   },
 ): void => {
@@ -984,6 +986,13 @@ export const setAdminPlan = (
           weekly_used: SPENT_ALLOWANCE_MICRO_CENTS,
           monthly_used: SPENT_ALLOWANCE_MICRO_CENTS,
           total_used: SPENT_ALLOWANCE_MICRO_CENTS,
+          credit_balance: 0,
+        }
+      : {}),
+    ...(input.nearLimit
+      ? {
+          ...resetWindows(ctx.now, anchor),
+          rolling_used: Math.round(billingConfig(ctx.env).plans[nextPlan].rollingLimitUsd * 0.9 * MICRO_CENTS_PER_USD),
           credit_balance: 0,
         }
       : {}),

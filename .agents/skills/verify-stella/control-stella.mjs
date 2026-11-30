@@ -671,7 +671,10 @@ const mintTestAccount = async (runId, mode) => {
     body.plan = mode;
     body.usageMode = process.env.STELLA_VERIFY_METERED === "1" ? "default" : "unlimited";
   }
-  if (process.env.STELLA_VERIFY_ALLOWANCE === "spent") body.allowance = "spent";
+  // "spent": the allowance is used up. "near": 90% of the 5-hour limit used (set STELLA_VERIFY_METERED=1).
+  if (process.env.STELLA_VERIFY_ALLOWANCE === "spent" || process.env.STELLA_VERIFY_ALLOWANCE === "near") {
+    body.allowance = process.env.STELLA_VERIFY_ALLOWANCE;
+  }
   let response;
   try {
     response = await fetch(`${siteUrl}/api/admin/test-accounts/session`, {

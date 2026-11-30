@@ -40,7 +40,7 @@ import {
   type AgentInputSender,
   type AgentStanding,
 } from "@stella/contracts/agent-rules";
-import { helperStoppedText, isUnlistedWaker, starterMessageSender, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
+import { helperStoppedText, helperWaker, isUnlistedWaker, starterMessageSender, teammateWaker, unansweredTeammates, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
 import { AGENT_REPORT_MAX_CHARS, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import {
   DONE_ACCEPTED_TEXT,
@@ -552,9 +552,6 @@ const wasStopped = (agent: AgentRecord): boolean => agent.stopped === true || ag
 const wasStoppedRecord = (agent: AgentRecord | undefined): boolean => agent !== undefined && wasStopped(agent);
 
 const runsElsewhere = (agent: AgentRecord): boolean => agent.remote === true || agent.away === true;
-
-/** The sender of each `<agent-message from="…" thread_id="…">` in an input. */
-const AGENT_MESSAGE_SENDER_RE = /<agent-message from="[^"\n]*" thread_id="([^"\n]+)"/gu;
 
 const messageText = (message: { content?: unknown } | undefined): string =>
   typeof message?.content === "string"
@@ -3897,37 +3894,24 @@ export function stellaAgents(host: StellaAgentsHost) {
     }, context);
 
   /** From the task's recent transcript: the agents it messaged (other than its starter) that have not sent it anything since. */
-  const unansweredTeammates = async (
+  const recentTeammates = async (
     store: { commit<T>(change: (tx: Tx) => Promise<T>, context: Context): Promise<T> },
     agentConversationId: ConversationId,
     role: StellaAgentRole,
     context: Context,
   ): Promise<string[]> =>
     store.commit(async (tx) => {
-      const heardFrom = new Set<string>();
-      const unanswered = new Set<string>();
+      const newestFirst: unknown[] = [];
       let cursor: Parameters<Tx["scanEntries"]>[2];
       for (let pages = 0; pages < 8; pages += 1) {
         const page = await tx.scanEntries({ conversationId: agentConversationId, order: "descending" }, 50, cursor);
         for (const entry of page.items) {
-          const message = entry.model?.[0] as { role?: string; content?: unknown } | undefined;
-          if (entry.kind === "pi.user") {
-            for (const match of messageText(message).matchAll(AGENT_MESSAGE_SENDER_RE)) heardFrom.add(match[1]!);
-            continue;
-          }
-          if (entry.kind !== "pi.assistant") continue;
-          for (const part of (message as AssistantMessage | undefined)?.content ?? []) {
-            if (part.type !== "toolCall" || part.name !== "send_message") continue;
-            const args = part.arguments as { thread_id?: unknown; done?: unknown } | undefined;
-            const to = typeof args?.thread_id === "string" ? args.thread_id.trim() : "";
-            if (!to || args?.done === true || to.toLowerCase() === STELLA_MESSAGE_TARGET || to === role.startedBy?.threadId) continue;
-            if (!heardFrom.has(to)) unanswered.add(to);
-          }
+          if (entry.kind === "pi.user" || entry.kind === "pi.assistant") newestFirst.push(entry.model?.[0]);
         }
         cursor = page.next;
         if (cursor === undefined) break;
       }
-      return [...unanswered];
+      return unansweredTeammates(newestFirst, role.startedBy?.threadId);
     }, context);
 
   type ElsewhereWaitingOnYou = HelperWaitingOnYou & { updatedAt: number };
@@ -3990,7 +3974,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     // work and can still answer.
     if (host.directory && found.length === 0) {
       const directory = host.directory;
-      const unanswered = await unansweredTeammates(store, agentConversationId, role, context).catch(() => [] as string[]);
+      const unanswered = await recentTeammates(store, agentConversationId, role, context).catch(() => [] as string[]);
       const helperIds = working.map(([threadId]) => threadId);
       const teammates = unanswered.filter((threadId) => !(threadId in (helpers?.agents ?? {})));
       const ids = [...new Set([...helperIds, ...teammates])].slice(0, DIRECTORY_THREAD_IDS_MAX);
@@ -4002,16 +3986,15 @@ export function stellaAgents(host: StellaAgentsHost) {
       for (const listed of lists) for (const row of listed && !listed.unavailable ? listed.agents : []) rows.set(row.threadId, row);
       for (const row of rows.values()) {
         if (row.threadId === role.threadId) continue;
-        const name = `"${row.description.replace(/\s+/g, " ").trim().slice(0, 80)}"`;
         const atWork = isLiveAgentStatus(row.status) && row.status !== "waiting";
         if (row.parentThreadId === role.threadId || helperIds.includes(row.threadId)) {
-          if (atWork) found.push(`your helper ${name} at work elsewhere`);
+          if (atWork) found.push(helperWaker(row.description));
           else if (row.status === "waiting" && row.waitingFor) {
             const wait = helperWait({ waitingFor: row.waitingFor, ...(row.wakers ? { wakers: row.wakers } : {}) });
-            if (wait.live) found.push(`your helper ${name}, itself waiting for ${row.waitingFor}`);
+            if (wait.live) found.push(helperWaker(row.description, row.waitingFor));
           }
         } else if (teammates.includes(row.threadId) && atWork) {
-          found.push(`a reply from ${name}, which you messaged and is still at work`);
+          found.push(teammateWaker(row.description));
         }
       }
     }

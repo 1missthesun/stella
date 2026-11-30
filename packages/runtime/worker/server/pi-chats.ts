@@ -33,7 +33,7 @@ import {
 import type { PiReportDelivery, RunnerPublicApi } from "../../kernel/runner/types.js";
 import type { LocalCronJobRecord } from "@stella/contracts/scheduling";
 import { forkDelayed, sleepMs } from "../effect-runtime.js";
-import { UNLISTED_SCHEDULES_WAKER } from "@stella/contracts/agent-waiting";
+import { scheduleWaker, UNLISTED_SCHEDULES_WAKER } from "@stella/contracts/agent-waiting";
 import { pidIsAlive, readProcessIdentity } from "@stella/node-shared/shared/process-identity.js";
 import { terminateProcessTree } from "@stella/node-shared/shared/process-tree.js";
 import { prepareStoredLocalChatPayload } from "../../kernel/storage/local-chat-payload.js";
@@ -903,7 +903,7 @@ const taskWakeSources = async (session: OpenSession, hostBus: HostBus.Interface,
     const payload = job.payload;
     if (!job.enabled || (payload.kind !== "task" && payload.kind !== "watch") || payload.threadId !== threadId) continue;
     aimed = true;
-    found.push(`the schedule "${clip(job.name)}" (next ${new Date(job.nextRunAtMs).toISOString()})`);
+    found.push(scheduleWaker(job.name, job.nextRunAtMs));
   }
   if (!aimed && !listed?.complete) {
     found.push(UNLISTED_SCHEDULES_WAKER);

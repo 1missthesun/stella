@@ -1,3 +1,5 @@
+import { STELLA_MESSAGE_TARGET } from "./agent-directory.js";
+
 export const WAITING_FOR_MAX_CHARS = 200;
 
 const SCHEDULE_GONE_MARK = "[wake: the schedule \"";
@@ -60,3 +62,58 @@ export const starterMessageSender = (texts: readonly string[]): { label: string;
   return found;
 };
 
+
+// What can wake a task, worded and found the same way wherever it runs (its computer's runtime and the cloud).
+
+const AGENT_MESSAGE_SENDER_RE = /<agent-message from="[^"\n]*" thread_id="([^"\n]+)"/gu;
+
+const waitingMessageText = (message: { content?: unknown } | undefined): string =>
+  typeof message?.content === "string"
+    ? message.content
+    : Array.isArray(message?.content)
+      ? (message.content as Array<{ type?: string; text?: string }>).map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("")
+      : "";
+
+/**
+ * From a task's transcript, newest message first: the agents it messaged without done (other than
+ * Stella and `starterThreadId`) that haven't sent it anything since.
+ */
+export const unansweredTeammates = (newestFirst: Iterable<unknown>, starterThreadId?: string): string[] => {
+  const heardFrom = new Set<string>();
+  const unanswered = new Set<string>();
+  for (const raw of newestFirst) {
+    const message = raw as { role?: string; content?: unknown } | undefined;
+    if (message?.role === "user") {
+      for (const match of waitingMessageText(message).matchAll(AGENT_MESSAGE_SENDER_RE)) heardFrom.add(match[1]!);
+      continue;
+    }
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const part of message.content as Array<{ type?: string; name?: string; arguments?: unknown }>) {
+      if (part.type !== "toolCall" || part.name !== "send_message") continue;
+      const args = part.arguments as { thread_id?: unknown; done?: unknown } | undefined;
+      const to = typeof args?.thread_id === "string" ? args.thread_id.trim() : "";
+      if (!to || args?.done === true || to.toLowerCase() === STELLA_MESSAGE_TARGET || to === starterThreadId) continue;
+      if (!heardFrom.has(to)) unanswered.add(to);
+    }
+  }
+  return [...unanswered];
+};
+
+const wakerClip = (text: string): string => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 100 ? `${line.slice(0, 100)}…` : line;
+};
+
+/** An enabled task or watch schedule aimed at the task, as one of its wakers. */
+export const scheduleWaker = (name: string, nextRunAtMs: number): string =>
+  `the schedule "${wakerClip(name)}" (next ${new Date(nextRunAtMs).toISOString()})`;
+
+/** A helper of the task's own, as one of its wakers: at work, or itself waiting on something live. */
+export const helperWaker = (description: string, waitingFor?: string): string => {
+  const name = `"${description.replace(/\s+/g, " ").trim().slice(0, 80)}"`;
+  return waitingFor === undefined ? `your helper ${name} at work` : `your helper ${name}, itself waiting for ${waitingFor}`;
+};
+
+/** A teammate the task messaged that hasn't answered and is still at work, as one of its wakers. */
+export const teammateWaker = (description: string): string =>
+  `a reply from "${description.replace(/\s+/g, " ").trim().slice(0, 80)}", which you messaged and is still at work`;

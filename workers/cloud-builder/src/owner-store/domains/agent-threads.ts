@@ -98,6 +98,9 @@ import { boundReportText, deriveAgentReport, endedWaiting, fileEarlierAttemptRep
 import {
   WAITING_FOR_MAX_CHARS,
   helperStoppedText,
+  helperWaker,
+  scheduleWaker,
+  teammateWaker,
   resultWaitingFor,
   resultWakers,
   WAKERS_MAX,
@@ -2134,14 +2137,15 @@ const taskMessage = async (ctx: OwnerContext, args: TaskMessageArgs): Promise<Ag
 type TaskWakersArgs = { ownerGeneration: string; threadId: string; teammates?: string[] | undefined };
 
 /**
- * What can still wake a task whose turn is ending with no report, the same things its computer counts there:
- * a helper of its own at work (or itself waiting on something live), and a teammate it messaged this turn that
- * hasn't answered and is still at work. Read-only.
+ * What can still wake a task whose turn is ending with no report, found and worded as its computer does
+ * (contracts/agent-waiting): a helper of its own at work or itself waiting on something live, a teammate it
+ * messaged that hasn't answered and is still at work, and an enabled task or watch schedule aimed at it.
+ * Read-only.
  */
 const taskWakers = (ctx: OwnerContext, args: TaskWakersArgs): AgentTaskWakersResult => {
   const thread = readThread(ctx.db, args.threadId);
   if (!thread || (thread.owner_generation !== null && thread.owner_generation !== args.ownerGeneration)) return { wakers: [] };
-  const name = (row: ThreadRow) => `"${(row.description || row.thread_id).replace(/\s+/g, " ").trim().slice(0, 80)}"`;
+  const label = (row: ThreadRow) => row.description || row.thread_id;
   const wakers: string[] = [];
   const working = new Set(liveDescendants(ctx.db, thread.thread_id));
   const children = ctx.db.all<ThreadRow>("SELECT * FROM agent_threads WHERE parent_thread_id = ? LIMIT 32", thread.thread_id);
@@ -2152,16 +2156,21 @@ const taskWakers = (ctx: OwnerContext, args: TaskWakersArgs): AgentTaskWakersRes
   for (const helper of children) {
     const wait = waitOf(helper);
     if (wait) {
-      if (helperWait(wait).live) wakers.push(`your helper ${name(helper)}, itself waiting for ${wait.waitingFor ?? "something of its own"}`);
-    } else if (working.has(helper.thread_id)) wakers.push(`your helper ${name(helper)} at work`);
+      if (helperWait(wait).live) wakers.push(helperWaker(label(helper), wait.waitingFor ?? "something of its own"));
+    } else if (working.has(helper.thread_id)) wakers.push(helperWaker(label(helper)));
   }
   for (const requested of new Set(args.teammates ?? [])) {
     const id = isPlacementThreadId(requested) ? (placementAliasThreadId(ctx.db, requested) ?? requested) : requested;
     if (id === thread.thread_id || id === thread.parent_thread_id) continue;
     const teammate = readThread(ctx.db, id);
-    if (teammate && teammate.status === "running" && !waitOf(teammate)) {
-      wakers.push(`a reply from ${name(teammate)}, which you messaged and is still at work`);
-    }
+    if (teammate && teammate.status === "running" && !waitOf(teammate)) wakers.push(teammateWaker(label(teammate)));
+  }
+  for (const schedule of ctx.db.all<{ description: string; next_run_at: number }>(
+    `SELECT description, next_run_at FROM schedules
+      WHERE target_thread_id = ? AND status = 'active' AND kind IN ('task', 'watch') ORDER BY next_run_at LIMIT 8`,
+    thread.thread_id,
+  )) {
+    wakers.push(scheduleWaker(schedule.description, schedule.next_run_at));
   }
   return { wakers: wakers.slice(0, WAKERS_MAX) };
 };

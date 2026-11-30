@@ -74,7 +74,7 @@ import {
   cloudAgentMessageTool,
   createCloudAgentMessenger,
 } from "./cloud-agent-message.js";
-import { starterMessageSender } from "@stella/contracts/agent-waiting";
+import { starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
 import {
   IDLE_STOP_NUDGE,
   idleWaitingFor,
@@ -669,7 +669,9 @@ export const runAgentTurn = (
         allowedToolNames: claudeToolSet.tools.map((tool) => tool.name),
       });
       const turnInputs: string[] = [input.prompt];
-      const messenger = createCloudAgentMessenger(postJson, input.turnId);
+      // This turn's inputs and messages to other agents, in order, for finding unanswered teammates.
+      const turnLog: unknown[] = [{ role: "user", content: input.prompt }];
+      const messenger = createCloudAgentMessenger(postJson, input.turnId, turnLog);
       let nudged = false;
       let wakers: string[] = [];
       const handoff = createCloudAgentHandoff({
@@ -824,11 +826,13 @@ export const runAgentTurn = (
                 take: async () => {
                   const taken = await inbox.take();
                   turnInputs.push(...taken);
+                  turnLog.push(...taken.map((text) => ({ role: "user", content: text })));
                   return taken;
                 },
                 close: async () => {
                   const late = await inbox.close();
                   turnInputs.push(...late);
+                  turnLog.push(...late.map((text) => ({ role: "user", content: text })));
                   return late;
                 },
                 reopen: () => inbox.reopen(),
@@ -840,7 +844,14 @@ export const runAgentTurn = (
                   if (live && !starterMessageSender(turnInputs)) return undefined;
                   // A helper of its own or a teammate it messaged that is still at work wakes it with their answer:
                   // that is waiting, not a silent end, so no reminder.
-                  wakers = await messenger.wakers(agentMessageSenders(turnInputs));
+                  const earlier = (input.history ?? []).toReversed().flatMap((row) => {
+                    try {
+                      return [JSON.parse(row.payloadJson) as unknown];
+                    } catch {
+                      return [];
+                    }
+                  });
+                  wakers = await messenger.wakers(unansweredTeammates([...turnLog].reverse().concat(earlier)));
                   if (wakers.length > 0) return undefined;
                   nudged = true;
                   return IDLE_STOP_NUDGE;
@@ -1168,14 +1179,6 @@ export const explicitEnding = (turn: {
   };
 };
 
-const AGENT_MESSAGE_SENDER_RE = /<agent-message from="[^"\n]*" thread_id="([^"\n]+)"/gu;
-
-/** The thread_ids of the agents whose messages reached this turn. */
-const agentMessageSenders = (texts: readonly string[]): Set<string> => {
-  const senders = new Set<string>();
-  for (const text of texts) for (const match of text.matchAll(AGENT_MESSAGE_SENDER_RE)) senders.add(match[1]!);
-  return senders;
-};
 
 const lastAssistantText = (messages: readonly AgentMessage[]): string => {
   for (let index = messages.length - 1; index >= 0; index -= 1) {

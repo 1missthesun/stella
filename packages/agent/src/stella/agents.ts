@@ -553,6 +553,9 @@ const wasStoppedRecord = (agent: AgentRecord | undefined): boolean => agent !== 
 
 const runsElsewhere = (agent: AgentRecord): boolean => agent.remote === true || agent.away === true;
 
+/** The sender of each `<agent-message from="…" thread_id="…">` in an input. */
+const AGENT_MESSAGE_SENDER_RE = /<agent-message from="[^"\n]*" thread_id="([^"\n]+)"/gu;
+
 const messageText = (message: { content?: unknown } | undefined): string =>
   typeof message?.content === "string"
     ? message.content
@@ -3893,6 +3896,46 @@ export function stellaAgents(host: StellaAgentsHost) {
       return false;
     }, context);
 
+  /**
+   * From the task's recent transcript: the agents it messaged (other than its starter) that have not
+   * sent it anything since, and whether it started any helpers at all.
+   */
+  const sentAndStarted = async (
+    store: { commit<T>(change: (tx: Tx) => Promise<T>, context: Context): Promise<T> },
+    agentConversationId: ConversationId,
+    role: StellaAgentRole,
+    context: Context,
+  ): Promise<{ unanswered: string[]; startedHelpers: boolean }> =>
+    store.commit(async (tx) => {
+      const heardFrom = new Set<string>();
+      const unanswered = new Set<string>();
+      let startedHelpers = false;
+      let cursor: Parameters<Tx["scanEntries"]>[2];
+      for (let pages = 0; pages < 8; pages += 1) {
+        const page = await tx.scanEntries({ conversationId: agentConversationId, order: "descending" }, 50, cursor);
+        for (const entry of page.items) {
+          const message = entry.model?.[0] as { role?: string; content?: unknown } | undefined;
+          if (entry.kind === "pi.user") {
+            for (const match of messageText(message).matchAll(AGENT_MESSAGE_SENDER_RE)) heardFrom.add(match[1]!);
+            continue;
+          }
+          if (entry.kind !== "pi.assistant") continue;
+          for (const part of (message as AssistantMessage | undefined)?.content ?? []) {
+            if (part.type !== "toolCall") continue;
+            if (part.name === "spawn_agent") startedHelpers = true;
+            if (part.name !== "send_message") continue;
+            const args = part.arguments as { thread_id?: unknown; done?: unknown } | undefined;
+            const to = typeof args?.thread_id === "string" ? args.thread_id.trim() : "";
+            if (!to || args?.done === true || to.toLowerCase() === STELLA_MESSAGE_TARGET || to === role.startedBy?.threadId) continue;
+            if (!heardFrom.has(to)) unanswered.add(to);
+          }
+        }
+        cursor = page.next;
+        if (cursor === undefined) break;
+      }
+      return { unanswered: [...unanswered], startedHelpers };
+    }, context);
+
   type ElsewhereWaitingOnYou = HelperWaitingOnYou & { updatedAt: number };
 
   /**
@@ -3947,6 +3990,30 @@ export function stellaAgents(host: StellaAgentsHost) {
       const asked = await askedStarter(store, agentConversationId, role, context).catch(() => false as const);
       if (asked === "messaged") found.push(STARTER_REPLY_WAKER);
       else if (asked === "asked") found.push(QUESTION_ASKED_WAKER);
+    }
+    // A teammate it messaged that is still at work can still answer, and the answer wakes it. Helpers it started
+    // before moving here have no record on this computer; the directory still knows them by their parent thread.
+    const recorded = new Set(Object.keys(helpers?.agents ?? {}));
+    const sent = await sentAndStarted(store, agentConversationId, role, context).catch(() => ({ unanswered: [], startedHelpers: false }));
+    const teammates = sent.unanswered.filter((threadId) => !recorded.has(threadId));
+    if (host.directory && (teammates.length > 0 || (sent.startedHelpers && recorded.size === 0))) {
+      const listed = await host.directory
+        .list(context, { threadIds: teammates.slice(0, DIRECTORY_THREAD_IDS_MAX) })
+        .catch(() => undefined);
+      for (const row of listed && !listed.unavailable ? listed.agents : []) {
+        if (recorded.has(row.threadId) || row.threadId === role.threadId) continue;
+        const name = `"${row.description.replace(/\s+/g, " ").trim().slice(0, 80)}"`;
+        const atWork = isLiveAgentStatus(row.status) && row.status !== "waiting";
+        if (row.parentThreadId === role.threadId) {
+          if (atWork) found.push(`your helper ${name} at work elsewhere`);
+          else if (row.status === "waiting" && row.waitingFor) {
+            const wait = helperWait({ waitingFor: row.waitingFor, ...(row.wakers ? { wakers: row.wakers } : {}) });
+            if (wait.live) found.push(`your helper ${name}, itself waiting for ${row.waitingFor}`);
+          }
+        } else if (teammates.includes(row.threadId) && atWork) {
+          found.push(`a reply from ${name}, which you messaged and is still at work`);
+        }
+      }
     }
     found.push(...(await host.wakeSources(role.threadId).catch(() => [UNLISTED_WORK_WAKER])));
     return { wakers: found, elsewhereWaitingOnYou };

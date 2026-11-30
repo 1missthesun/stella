@@ -19,7 +19,7 @@ export const idleWaitingFor = (wakers: readonly string[] | undefined): string =>
 
 export const IDLE_STOP_NUDGE_MARK = "[Not delivered]";
 
-export const IDLE_STOP_NUDGE = `${IDLE_STOP_NUDGE_MARK} Your plain text isn't delivered to Stella or whoever started you. If it holds a finished report or an answer they are waiting for, send that now with send_message (done: true for a finished report). If nothing needs sending (you only acknowledged, or there is nothing new), stop now without sending anything.`;
+export const IDLE_STOP_NUDGE = `${IDLE_STOP_NUDGE_MARK} Your plain text isn't delivered to anyone: not Stella, not whoever started you, not the user. If it holds results, a finished report or an answer someone is waiting for, send that now with send_message (done: true for a finished report). If nothing needs sending (you only acknowledged, or you are waiting on something that will wake you), stop now without sending anything.`;
 
 export const isIdleStopNudge = (text: string): boolean => text.trimStart().startsWith(IDLE_STOP_NUDGE_MARK);
 
@@ -105,7 +105,7 @@ export const agentIdentityText = (agent: {
   return [
     `Your thread_id is ${agent.threadId}.`,
     starter,
-    'Every message from Stella or another agent arrives as `<agent-message from="…" thread_id="…">`, marked `relation="started you"` when it is from whoever started you; answer it with send_message to that thread_id.',
+    'Your brief, the first message in this thread, is from whoever started you; every later message from Stella or another agent arrives as `<agent-message from="…" thread_id="…">`, marked `relation="started you"` when it is from whoever started you; answer it with send_message to that thread_id.',
   ].join(" ");
 };
 

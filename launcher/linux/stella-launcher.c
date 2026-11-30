@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -24,6 +25,7 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -460,6 +462,60 @@ typedef struct {
 static State S;
 /* The hydration thread saves the state while the supervisor may too. */
 static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Which stella.sh page this launcher was downloaded from, for Stella's first
+ * run: Chrome and Firefox record the download's address on the file
+ * (`user.xdg.origin.url`, `user.xdg.referrer.url`), and this passes the
+ * stella.sh ones on in <root>/download-source, one per line, which
+ * install-source.ts reads ahead of looking through Downloads (where the file
+ * may be gone by then). Nothing else is passed on, and nothing happens when
+ * the attributes aren't there. */
+static int is_stella_address(const char *url, size_t len) {
+    static const char suffix[] = ".stella.sh";
+    const size_t suffix_len = sizeof(suffix) - 1;
+    size_t start, end, host_len, i;
+    char host[256];
+    if (len == 0 || len > 2048) return 0;
+    for (i = 0; i < len; i++)
+        if ((unsigned char)url[i] <= 0x20 || url[i] == 0x7f) return 0;
+    if (len > 8 && !strncasecmp(url, "https://", 8)) start = 8;
+    else if (len > 7 && !strncasecmp(url, "http://", 7)) start = 7;
+    else return 0;
+    for (end = start; end < len && url[end] != '/' && url[end] != '?' && url[end] != '#'; end++)
+        if (url[end] == '@') return 0;
+    for (host_len = 0; start + host_len < end && url[start + host_len] != ':'; host_len++) {}
+    if (host_len == 0 || host_len >= sizeof host) return 0;
+    for (i = 0; i < host_len; i++) host[i] = (char)tolower((unsigned char)url[start + i]);
+    host[host_len] = 0;
+    if (!strcmp(host, "stella.sh")) return 1;
+    return host_len > suffix_len && !strcmp(host + host_len - suffix_len, suffix);
+}
+
+static void hand_over_download_source(void) {
+    static const char *const names[] = {"user.xdg.origin.url", "user.xdg.referrer.url"};
+    char urls[2 * 2050], value[2049], *path, *existing;
+    size_t used = 0, i;
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        ssize_t n = getxattr("/proc/self/exe", names[i], value, sizeof value - 1);
+        if (n <= 0) continue;
+        while (n > 0 && (value[n - 1] == '\n' || value[n - 1] == '\r' || value[n - 1] == ' ' || value[n - 1] == 0)) n--;
+        if (!is_stella_address(value, (size_t)n)) continue;
+        memcpy(urls + used, value, (size_t)n);
+        used += (size_t)n;
+        urls[used++] = '\n';
+    }
+    if (used == 0) return;
+    urls[used] = 0;
+    path = xasprintf("%s/download-source", P.root);
+    existing = read_file(path, NULL);
+    if (!existing || strcmp(existing, urls) != 0) {
+        mkdirs(P.root, 0755);
+        if (write_file_atomic(path, urls, used, 0600) == 0)
+            LOG("install: noted the stella.sh address this launcher was downloaded from");
+    }
+    free(existing);
+    free(path);
+}
 
 static void state_load(void) {
     char *data = read_file(P.state_file, NULL);
@@ -5694,6 +5750,7 @@ int main(int argc, char **argv) {
     if (rttime_prepare(argc, argv, &lock_fd)) return 0;
     state_load();
     follow_server_file();
+    hand_over_download_source();
     updater_start();
 
     memset(&sa, 0, sizeof(sa));

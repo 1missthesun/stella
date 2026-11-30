@@ -91,6 +91,8 @@ if !InstanceLock.acquire(paths.lockFile, wait: options.startNow ? 10 : 0) {
     exit(options.selfTest ? 1 : 0)
 }
 
+DownloadSource.handOver(root: paths.root)
+
 let launcher = Launcher(options: options, paths: paths)
 
 var signalSources: [DispatchSourceSignal] = []

@@ -40,6 +40,10 @@ env:
   STELLA_UPDATE_SIGNER: ${{ vars.STELLA_UPDATE_SIGNER || 'FromYou, LLC' }}
   STELLA_LINUX_UPDATE_PUBLIC_KEY: ${{ vars.STELLA_LINUX_UPDATE_PUBLIC_KEY }}
   STELLA_DEV_BACKEND_URL: ${{ vars.STELLA_DEV_BACKEND_URL || 'https://stella-v2-cloud-builder-dev.fromyou.workers.dev' }}
+  # The self-tests mark the built launcher as downloaded from this stella.sh guide (the address a
+  # browser records on the file) and check that the launcher hands it to Stella, which names the
+  # guide in <root>/stella-home/state/install-source.json (install-source.ts).
+  INSTALL_SOURCE_GUIDE: game-mods/gta-6-mods
 
 concurrency:
   group: build-launchers-${{ github.ref }}
@@ -66,8 +70,16 @@ jobs:
           STELLA_LAUNCHER_KEY_FILE: ${{ runner.temp }}/test-key/signing.pem
           STELLA_LAUNCHER_BACKEND_URL: ${{ env.STELLA_DEV_BACKEND_URL }}
         run: |
-          launcher/macos/build/Stella.app/Contents/MacOS/StellaLauncher \
+          app=launcher/macos/build/Stella.app
+          # Where From, as Safari or Archive Utility records it; taken off again so it never ships.
+          trap 'xattr -d com.apple.metadata:kMDItemWhereFroms "$app" 2>/dev/null || true' EXIT
+          host_url="https://dl.stella.sh/launcher/stable/Stella-macos.dmg?from=${INSTALL_SOURCE_GUIDE/\//%2F}"
+          referrer_url="https://stella.sh/how/$INSTALL_SOURCE_GUIDE"
+          xattr -wx com.apple.metadata:kMDItemWhereFroms "$(python3 -c 'import plistlib,sys; sys.stdout.write(plistlib.dumps(sys.argv[1:], fmt=plistlib.FMT_BINARY).hex())' "$host_url" "$referrer_url")" "$app"
+          "$app/Contents/MacOS/StellaLauncher" \
             --self-test --source "$GITHUB_WORKSPACE" --capture-dir "$RUNNER_TEMP/capture"
+          pwsh -NoProfile -File .github/scripts/install-source-check.ps1 -Root "$STELLA_LAUNCHER_ROOT" \
+            -Guide "$INSTALL_SOURCE_GUIDE" "$host_url" "$referrer_url"
 
       - name: Sign with Developer ID and notarize
         if: github.event_name == 'workflow_dispatch' && inputs.publish
@@ -184,14 +196,28 @@ jobs:
           $check = Start-Process pwsh -NoNewWindow -PassThru -ArgumentList @('-NoProfile', '-File',
             "`"$env:GITHUB_WORKSPACE\.github\scripts\launcher-window-check.ps1`"", '-Out', "`"$env:RUNNER_TEMP\capture`"")
           $null = $check.Handle
-          # Stella.exe is a GUI-subsystem program, so Windows doesn't wait for it unless told to.
-          $p = Start-Process -FilePath "$env:GITHUB_WORKSPACE\launcher\windows\build\Stella.exe" -Wait -PassThru -ArgumentList @(
-            '--self-test', '--source', "`"$env:GITHUB_WORKSPACE`"", '--capture-dir', "`"$env:RUNNER_TEMP\capture`"")
+          # Mark of the Web, as Chrome and Edge write it on a download: the launcher hands its HostUrl
+          # and ReferrerUrl to Stella. No ZoneId, so starting it never stops at an "Open File -
+          # Security Warning" (the launcher reads only the two addresses). Taken off again afterwards.
+          $exe = "$env:GITHUB_WORKSPACE\launcher\windows\build\Stella.exe"
+          $hostUrl = "https://dl.stella.sh/launcher/stable/Stella.exe?from=$($env:INSTALL_SOURCE_GUIDE -replace '/', '%2F')"
+          $referrerUrl = "https://stella.sh/how/$env:INSTALL_SOURCE_GUIDE"
+          Set-Content -LiteralPath $exe -Stream Zone.Identifier -Value @('[ZoneTransfer]', "ReferrerUrl=$referrerUrl", "HostUrl=$hostUrl")
+          try {
+            # Stella.exe is a GUI-subsystem program, so Windows doesn't wait for it unless told to.
+            $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @(
+              '--self-test', '--source', "`"$env:GITHUB_WORKSPACE`"", '--capture-dir', "`"$env:RUNNER_TEMP\capture`"", '--hold', '5')
+          } finally {
+            Remove-Item -LiteralPath $exe -Stream Zone.Identifier -ErrorAction SilentlyContinue
+          }
           Get-Content "$env:STELLA_LAUNCHER_ROOT\logs\launcher.log"
           Write-Host "self-test exit code: $($p.ExitCode)"
           $check.WaitForExit()
           if ($check.ExitCode -ne 0) { exit 1 }
-          exit $p.ExitCode
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          & "$env:GITHUB_WORKSPACE\.github\scripts\install-source-check.ps1" -Root $env:STELLA_LAUNCHER_ROOT `
+            -Guide $env:INSTALL_SOURCE_GUIDE $hostUrl $referrerUrl
+          exit $LASTEXITCODE
 
       - name: Update links check
         shell: pwsh
@@ -368,8 +394,17 @@ jobs:
           STELLA_LAUNCHER_KEY_FILE: ${{ runner.temp }}/test-key/signing.pem
           STELLA_LAUNCHER_BACKEND_URL: ${{ env.STELLA_DEV_BACKEND_URL }}
         run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" launcher/linux/build/stella-launcher \
+          bin=launcher/linux/build/stella-launcher
+          # The addresses Chrome and Firefox record on a download; taken off again before it's named and uploaded.
+          xattrs() { python3 -I -c 'import os,sys; f=sys.argv[1]; [os.setxattr(f, n, v.encode()) if v else os.removexattr(f, n) for n, v in zip(sys.argv[2::2], sys.argv[3::2])]' "$@"; }
+          trap 'xattrs "$bin" user.xdg.origin.url "" user.xdg.referrer.url "" 2>/dev/null || true' EXIT
+          host_url="https://dl.stella.sh/launcher/stable/stella-launcher-linux-${{ matrix.arch }}?from=${INSTALL_SOURCE_GUIDE/\//%2F}"
+          referrer_url="https://stella.sh/how/$INSTALL_SOURCE_GUIDE"
+          xattrs "$bin" user.xdg.origin.url "$host_url" user.xdg.referrer.url "$referrer_url"
+          xvfb-run -a -s "-screen 0 1280x800x24" "$bin" \
             --self-test --source "$GITHUB_WORKSPACE" --capture-dir "$RUNNER_TEMP/capture"
+          pwsh -NoProfile -File .github/scripts/install-source-check.ps1 -Root "$STELLA_LAUNCHER_ROOT" \
+            -Guide "$INSTALL_SOURCE_GUIDE" "$host_url" "$referrer_url"
 
       - name: Name the binary
         run: cp launcher/linux/build/stella-launcher "$RUNNER_TEMP/stella-launcher-linux-${{ matrix.arch }}"

@@ -3102,6 +3102,52 @@ static void installSelf() {
     shell->Release();
 }
 
+// Which stella.sh page this launcher was downloaded from, for Stella's first run: the
+// browser records the download's address on the file (Mark of the Web, the
+// :Zone.Identifier stream's HostUrl and ReferrerUrl), and this passes the stella.sh ones on
+// in <root>\download-source, one per line, which install-source.ts reads ahead of looking
+// through Downloads (where the file may be gone by then). Nothing else is passed on, and
+// nothing happens when the stream isn't there.
+static bool isStellaAddress(const string &url) {
+    if (url.size() > 2048) return false;
+    for (unsigned char c : url)
+        if (c <= 0x20 || c == 0x7f) return false;
+    size_t start;
+    if (_strnicmp(url.c_str(), "https://", 8) == 0) start = 8;
+    else if (_strnicmp(url.c_str(), "http://", 7) == 0) start = 7;
+    else return false;
+    size_t end = url.find_first_of("/?#", start);
+    string host = url.substr(start, end == string::npos ? string::npos : end - start);
+    if (host.find('@') != string::npos) return false;
+    size_t colon = host.find(':');
+    if (colon != string::npos) host.resize(colon);
+    for (auto &c : host) c = (char)tolower((unsigned char)c);
+    const string suffix = ".stella.sh";
+    return host == "stella.sh" ||
+           (host.size() > suffix.size() && host.compare(host.size() - suffix.size(), suffix.size(), suffix) == 0);
+}
+
+static void handOverDownloadSource() {
+    string zone;
+    if (!readFile(modulePath() + L":Zone.Identifier", zone)) return;
+    string urls;
+    for (auto &raw : splitLines(zone)) {
+        string line = trim(raw);
+        size_t eq = line.find('=');
+        if (eq == string::npos) continue;
+        string key = trim(line.substr(0, eq));
+        if (_stricmp(key.c_str(), "HostUrl") != 0 && _stricmp(key.c_str(), "ReferrerUrl") != 0) continue;
+        string url = trim(line.substr(eq + 1));
+        if (isStellaAddress(url)) urls += url + "\n";
+    }
+    if (urls.empty()) return;
+    wstring file = P.root + L"\\download-source";
+    string existing;
+    if (readFile(file, existing) && existing == urls) return;
+    mkdirs(P.root);
+    if (writeFileAtomic(file, urls)) LOG("install: noted the stella.sh address this launcher was downloaded from");
+}
+
 static std::mutex gUpdateLock;
 static unsigned long long gStagedVersion = 0;
 
@@ -5553,6 +5599,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     S = State::load();
     followServerFile();
+    handOverDownloadSource();
     if (!P.isolated && !O.selfTest) installSelf();
     startUpdateChecks();
 

@@ -13,10 +13,16 @@ import {
 // Which stella.sh guide this install was downloaded from. The site puts the
 // guide on the launcher's download URL (`?from=<niche>/<slug>`) and the
 // browser records that URL on the file it saved; this reads it back once, on
-// a new install's first run, and keeps the answer in the data dir. Only the
-// download URL of Stella's own launcher is read, nothing else on the computer.
+// a new install's first run, and keeps the answer in the data dir. The
+// launcher reads it off its own file as it starts and leaves the stella.sh
+// addresses in <launcher root>/download-source, which is read first; failing
+// that, the launcher's download in the Downloads folder. Only the download URL
+// of Stella's own launcher is read, nothing else on the computer.
 
 const STATE_FILE = "install-source.json";
+/** Written by the launchers (handOverDownloadSource): the stella.sh addresses on their own download, one per line. */
+const LAUNCHER_HANDOFF_FILE = "download-source";
+const MAX_HANDOFF_URLS = 8;
 const RECENT_MS = 14 * 24 * 60 * 60_000;
 const COMMAND_TIMEOUT_MS = 4_000;
 const FETCH_TIMEOUT_MS = 5_000;
@@ -155,8 +161,24 @@ const macAppBundles = (): string[] =>
     ? ["/Applications/Stella.app", path.join(os.homedir(), "Applications", "Stella.app")]
     : [];
 
+/** The addresses the launcher found on its own download, when it was started by one that hands them over. */
+const launcherHandoffUrls = async (): Promise<string[]> => {
+  const root = process.env.STELLA_LAUNCHER_DATA_DIR?.trim();
+  if (!root) return [];
+  const text = await readFile(path.join(root, LAUNCHER_HANDOFF_FILE), "utf8").catch(() => "");
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, MAX_HANDOFF_URLS);
+};
+
 /** The guide named by the launcher this install was downloaded as, if any. */
 export const findInstallGuideId = async (downloadsFolder: string | null): Promise<string | null> => {
+  for (const url of await launcherHandoffUrls()) {
+    const guide = installGuideFromUrl(url);
+    if (guide) return guide;
+  }
   const files = [
     ...(await recentLauncherDownloads(await downloadsFolders(downloadsFolder))),
     ...macAppBundles(),

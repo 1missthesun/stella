@@ -557,8 +557,8 @@ const runsElsewhere = (agent: AgentRecord): boolean => agent.remote === true || 
  * Said, unseen in its thread view, ahead of an agent's brief: a bare first message otherwise reads to the model as
  * the user talking to it, whose plain replies it then takes as delivered.
  */
-const briefNote = (role: { startedBy?: { threadId: string; label?: string } }): string => {
-  const by = role.startedBy;
+const briefNote = (role: { depth?: number; startedBy?: { threadId: string; label?: string } }): string => {
+  const by = (role.depth ?? 1) > 1 ? role.startedBy : undefined;
   return by
     ? `[Your brief, from ${by.label?.trim() || "the agent that started you"} (thread_id ${by.threadId}), which started you. It is not the user writing to you, and nobody reads your plain text: when you finish, send your result to ${by.threadId} with send_message and done: true.]`
     : `[Your brief, from Stella, who started you. It is not the user writing to you, and nobody reads your plain text: when you finish, send your result to "stella" with send_message and done: true.]`;

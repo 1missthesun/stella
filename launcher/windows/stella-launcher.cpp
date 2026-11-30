@@ -2654,6 +2654,9 @@ static bool unpackGitArchive(const wstring &staging) {
         wstring postInstall = staging + L"\\post-install.bat";
         if (exists(postInstall)) {
             Env env = baseEnvironment();
+            // Another git's (a launcher started from inside Stella inherits them) would answer
+            // `git --exec-path` for this one.
+            for (const wchar_t *key : {L"GIT_EXEC_PATH", L"GIT_TEMPLATE_DIR", L"MSYSTEM", L"EXEPATH"}) env.erase(key);
             env[L"Path"] = staging + L"\\mingw64\\bin;" + staging + L"\\cmd;" + staging + L"\\usr\\bin;" + env[L"Path"];
             CmdResult r = runCmd({staging + L"\\git-bash.exe", L"--needs-console", L"--hide", L"--no-cd",
                                   L"--command=" + postInstall},

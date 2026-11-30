@@ -2,6 +2,7 @@ import { BackendClient } from "@stella/contracts/backend/client";
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { backendUrl } from "./backend-url";
 import { createMainLiveTransport } from "./main-live-transport";
+import { importLocalOwnerViews } from "./local-owner-import";
 import {
   localOwnerHost,
   routeLiveTransport,
@@ -25,6 +26,8 @@ let accountKey: string | null = null;
 let accountSubject: string | null = null;
 
 let localOwnerMode = false;
+/** Signed out with this computer's own store, then on the way to an account: its views go along once it lands. */
+let leftLocalOwner = false;
 
 const getToken = (options?: { force?: boolean }) =>
   getAuthToken(options?.force ? { forceRefresh: true } : {});
@@ -63,12 +66,21 @@ export const setBackendAccount = (
 ): void => {
   const local = signedOut && key === null && localOwnerHost() !== null;
   if (key === accountKey && local === localOwnerMode) return;
+  if (local) leftLocalOwner = false;
+  else if (localOwnerMode) leftLocalOwner = true;
   accountKey = key;
   accountSubject = subject;
   localOwnerMode = local;
   accountEpoch += 1;
   backendClient.reconnect();
   for (const listener of epochListeners) listener();
+  const owner = localOwnerHost();
+  if (leftLocalOwner && key && subject && owner) {
+    leftLocalOwner = false;
+    void importLocalOwnerViews(owner, backendClient, subject).catch((error: unknown) =>
+      console.warn("[views] Views made while signed out didn't reach the account yet", error),
+    );
+  }
 };
 
 export const subscribeBackendAccount = (listener: () => void): (() => void) => {

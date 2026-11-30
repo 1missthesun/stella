@@ -12,6 +12,11 @@ import { Text } from "../../src/components/Text";
 import { ChatPane } from "../../src/components/ChatPane";
 import { AppBackdrop, TOP_BAR_BAR_HEIGHT } from "../../src/components/AppBackdrop";
 import { GlassIconButton } from "../../src/components/GlassIconButton";
+import { StellaActivityMenu } from "../../src/components/StellaActivityMenu";
+import { StellaStatusHeader } from "../../src/components/StellaStatusHeader";
+import { runningActivityIndicatorEntries } from "../../src/lib/activity-hub-model";
+import { publishActivityHub, useActivityHubSelector, type ActivityHubData } from "../../src/lib/main-shell-store";
+import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
 import { tapLight } from "../../src/lib/haptics";
 import {
   bootDeviceLink,
@@ -50,6 +55,9 @@ function ComputerChatView({ computerId }: { computerId: string }) {
   const link = computer?.link.state ?? "connecting";
   const online = link === "online";
   const [chat, setChat] = useState<{ conversationId: string | null; signedIn: boolean } | null>(null);
+  // The computer's running tasks take the title's place, as the account's chat shows its own.
+  const working = useActivityHubSelector(hasRunningTasks);
+  const [menuRunning, setMenuRunning] = useState<readonly ActivityIndicatorEntry[] | null>(null);
 
   useEffect(() => {
     void bootDeviceLink().catch(() => undefined);
@@ -141,17 +149,23 @@ function ComputerChatView({ computerId }: { computerId: string }) {
         )}
       </View>
       <View pointerEvents="box-none" style={[styles.topBar, { height: barHeight }]}>
-        <View pointerEvents="none" style={styles.titleLane}>
-          <Text
-            accessibilityRole="header"
-            style={styles.title}
-            numberOfLines={1}
-            maxFontSizeMultiplier={1.3}
-            testID="p2p-chat-title"
-          >
-            {name ? t("devices.computerChat", { name }) : ""}
-          </Text>
-        </View>
+        {working ? (
+          <View pointerEvents="box-none" style={styles.statusLane}>
+            <StellaStatusHeader onPress={setMenuRunning} />
+          </View>
+        ) : (
+          <View pointerEvents="none" style={styles.titleLane}>
+            <Text
+              accessibilityRole="header"
+              style={styles.title}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.3}
+              testID="p2p-chat-title"
+            >
+              {name ? t("devices.computerChat", { name }) : ""}
+            </Text>
+          </View>
+        )}
         <View style={styles.topBarSide}>
           <GlassIconButton
             icon="chevron-left"
@@ -162,9 +176,18 @@ function ComputerChatView({ computerId }: { computerId: string }) {
           />
         </View>
       </View>
+      <StellaActivityMenu
+        visible={menuRunning !== null}
+        running={menuRunning ?? NO_RUNNING}
+        onClose={() => setMenuRunning(null)}
+      />
     </View>
   );
 }
+
+const NO_RUNNING: readonly ActivityIndicatorEntry[] = [];
+const hasRunningTasks = (hub: ActivityHubData | null): boolean =>
+  Boolean(hub?.tasks && runningActivityIndicatorEntries(hub.tasks).length > 0);
 
 const emptyDraft = createChatDraftStore();
 
@@ -181,6 +204,13 @@ function ComputerChatPane(props: {
   const authority = useMemo(() => computerConversationAuthority(props.conversationId), [props.conversationId]);
   const thread = useCloudCanonicalChatThread(authority, { computerOnline: props.online });
   const { online, onAway } = props;
+  const { conversationTasks, conversationArtifacts } = thread;
+  // The computer's tasks and files feed the same activity pill and menu as the account's chat. No
+  // conversation is named: the activity board and replies to a task live in the account.
+  useEffect(() => {
+    publishActivityHub({ tasks: conversationTasks, artifacts: conversationArtifacts, access: null, conversationId: null });
+  }, [conversationTasks, conversationArtifacts]);
+  useEffect(() => () => publishActivityHub(null), []);
   const send = thread.send;
   const onSubmit = useMemo(
     () => () => {
@@ -240,6 +270,13 @@ const makeStyles = (colors: ReturnType<typeof useColors>) =>
       zIndex: 1,
     },
     topBarSide: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
+    statusLane: {
+      bottom: 0,
+      height: 44,
+      left: 0,
+      position: "absolute",
+      right: 0,
+    },
     titleLane: {
       alignItems: "center",
       bottom: 0,

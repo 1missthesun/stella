@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
+import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { activityIndicatorMenuEntries } from "@stella/contracts/activity-indicator";
 import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
@@ -21,10 +21,59 @@ import type { MobileTask } from "../types";
 type Styles = ReturnType<typeof makeStyles>;
 
 const REVEAL_MS = 240;
-/** Rows and sections slide to make room as a checklist unfolds or folds. */
-const SLIDE = LinearTransition.duration(REVEAL_MS);
-const REVEAL_IN = FadeIn.duration(REVEAL_MS);
-const REVEAL_OUT = FadeOut.duration(REVEAL_MS * 0.6);
+const REVEAL_TIMING = { duration: REVEAL_MS, easing: Easing.out(Easing.cubic) };
+
+/**
+ * Unfolds or folds what it holds by easing its own height (and fading it), so the rows below and the
+ * content-sized sheet move with it frame by frame: nothing draws over a neighbour while it opens, and
+ * nothing is cut off by the sheet while it closes. Open and at rest it lays out naturally (so it shows
+ * from the first frame and grows with its content); it stays mounted until it has folded away.
+ */
+function Reveal({ open, children, style }: { open: boolean; children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const [mounted, setMounted] = useState(open);
+  const [settled, setSettled] = useState(open);
+  const height = useSharedValue(0);
+  const shown = useSharedValue(open ? 1 : 0);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    setSettled(false);
+    if (open) setMounted(true);
+    shown.value = withTiming(open ? 1 : 0, REVEAL_TIMING, (finished) => {
+      if (!finished) return;
+      if (open) runOnJS(setSettled)(true);
+      else runOnJS(setMounted)(false);
+    });
+  }, [open, shown]);
+  const fold = useAnimatedStyle(() => ({ height: height.value * shown.value, opacity: shown.value }));
+  const measure = (e: LayoutChangeEvent) => {
+    height.value = e.nativeEvent.layout.height;
+  };
+  if (!mounted) return null;
+  if (settled && open) {
+    return (
+      <View style={style} onLayout={measure}>
+        {children}
+      </View>
+    );
+  }
+  return (
+    <Animated.View style={[revealStyles.fold, fold]} pointerEvents={open ? "auto" : "none"} accessibilityElementsHidden={!open} importantForAccessibility={open ? "auto" : "no-hide-descendants"}>
+      <View style={[revealStyles.measure, style]} onLayout={measure}>
+        {children}
+      </View>
+    </Animated.View>
+  );
+}
+
+const revealStyles = StyleSheet.create({
+  fold: { overflow: "hidden" },
+  // Laid out at its natural height whatever the fold's height is, so it can be measured.
+  measure: { position: "absolute", top: 0, left: 0, right: 0 },
+});
 
 const STEP_GLYPH: Record<TaskStep["status"], BoardGlyphKind> = {
   done: "done",
@@ -48,7 +97,7 @@ function StepList({ steps, styles, colors }: { steps: readonly TaskStep[]; style
                 kind={STEP_GLYPH[step.status]}
                 size={running ? 13 : step.status === "done" ? 12.5 : 12}
                 color={running ? colors.accent : colors.textMuted}
-                opacity={quiet ? 0.38 : step.status === "done" ? 0.78 : 1}
+                opacity={quiet ? 0.55 : step.status === "done" ? 0.9 : 1}
               />
             </View>
             <View style={styles.stepBody}>
@@ -76,7 +125,7 @@ const inChecklists = (line: string, lists: readonly { steps: readonly TaskStep[]
 function Chevron({ open, size = 13, colors }: { open: boolean; size?: number; colors: Colors }) {
   const turn = useSharedValue(open ? 1 : 0);
   useEffect(() => {
-    turn.value = withTiming(open ? 1 : 0, { duration: REVEAL_MS });
+    turn.value = withTiming(open ? 1 : 0, REVEAL_TIMING);
   }, [open, turn]);
   const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 180}deg` }] }));
   return (
@@ -118,7 +167,7 @@ function SheetRow({
   // With nowhere to open, a tap on the row unfolds its checklist like the chevron does.
   const press = onOpen ?? (expandable ? onToggle : undefined);
   return (
-    <Animated.View layout={SLIDE}>
+    <View>
       <View style={styles.rowWrap}>
         <Pressable
           accessibilityRole="button"
@@ -129,18 +178,18 @@ function SheetRow({
           style={({ pressed }) => [styles.row, pressed && styles.pressed]}
         >
           <View style={styles.rowIcon}>{icon}</View>
-          <Animated.View layout={SLIDE} style={styles.rowBody}>
+          <View style={styles.rowBody}>
             <Text style={[styles.title, !active && styles.titleQuiet]} numberOfLines={1}>
               {title}
             </Text>
-            {lineShown ? (
-              <Animated.View entering={REVEAL_IN} exiting={REVEAL_OUT}>
+            {line ? (
+              <Reveal open={lineShown}>
                 <Text style={styles.meta} numberOfLines={1}>
                   {line}
                 </Text>
-              </Animated.View>
+              </Reveal>
             ) : null}
-          </Animated.View>
+          </View>
           {expandable ? <View style={styles.trailing} /> : null}
         </Pressable>
         {expandable ? (
@@ -156,14 +205,14 @@ function SheetRow({
           </Pressable>
         ) : null}
       </View>
-      {expandable && open ? (
-        <Animated.View entering={REVEAL_IN} exiting={REVEAL_OUT} style={styles.detail}>
+      {expandable ? (
+        <Reveal open={open} style={styles.detail}>
           {checklists.map((entry) => (
             <StepList key={entry.id} steps={entry.steps} styles={styles} colors={colors} />
           ))}
-        </Animated.View>
+        </Reveal>
       ) : null}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -268,12 +317,13 @@ export function StellaActivityMenu({
     });
   }, []);
   const conversationId = data.conversationId;
-  // An item opens on its task, where the work and its report are, else on the message it came up in.
+  // An item opens on its task, where the work and its report are, else on the message it came up in
+  // (the chat picks: a task with nothing to show yet opens on the message).
   const focus = useCallback(
     (item: PresentedBoardItem) => {
       if (!conversationId) return;
       const task = item.tasks?.[0];
-      requestReplyFocus({ conversationId, title: item.title, ...(task ? { threadId: task } : item.seq !== undefined ? { seq: item.seq } : {}) });
+      requestReplyFocus({ conversationId, title: item.title, ...(task ? { threadId: task } : {}), ...(item.seq !== undefined ? { seq: item.seq } : {}) });
       onClose();
     },
     [conversationId, onClose],
@@ -305,46 +355,42 @@ export function StellaActivityMenu({
           {showBoard ? (
             <>
               {board.needsYou.length > 0 ? (
-                <Animated.View layout={SLIDE} style={styles.section}>
+                <View style={styles.section}>
                   {head("Needs you")}
                   {board.needsYou.map((item) => row(item, true))}
-                </Animated.View>
+                </View>
               ) : null}
               {workingCount > 0 ? (
-                <Animated.View layout={SLIDE} style={styles.section}>
+                <View style={styles.section}>
                   {head("Working")}
                   {board.working.map((item) => row(item))}
                   {data.unlinkedRunning.map((task) => (
                     <TaskLine key={task.id} task={task} steps={data.steps[task.id]} onPress={() => focusTask(task)} styles={styles} colors={colors} />
                   ))}
-                </Animated.View>
+                </View>
               ) : null}
               {parkedCount > 0 ? (
-                <Animated.View layout={SLIDE} style={styles.section}>
+                <View style={styles.section}>
                   {head("Parked")}
                   {board.parked.map((item) => row(item))}
                   {board.parkedOlder.length > 0 ? (
-                    <Animated.View layout={SLIDE}>
-                      <Pressable accessibilityRole="button" accessibilityState={{ expanded: showOlder }} onPress={() => setShowOlder((prev) => !prev)} style={({ pressed }) => [styles.fold, pressed && styles.pressed]}>
-                        <Text style={styles.foldText}>{`Older · ${board.parkedOlder.length}`}</Text>
-                        <Chevron open={showOlder} size={12} colors={colors} />
-                      </Pressable>
-                    </Animated.View>
+                    <Pressable accessibilityRole="button" accessibilityState={{ expanded: showOlder }} onPress={() => setShowOlder((prev) => !prev)} style={({ pressed }) => [styles.fold, pressed && styles.pressed]}>
+                      <Text style={styles.foldText}>{`Older · ${board.parkedOlder.length}`}</Text>
+                      <Chevron open={showOlder} size={12} colors={colors} />
+                    </Pressable>
                   ) : null}
-                  {showOlder
-                    ? board.parkedOlder.map((item) => (
-                        <Animated.View key={item.id} entering={REVEAL_IN} exiting={REVEAL_OUT} layout={SLIDE}>
-                          {row(item)}
-                        </Animated.View>
-                      ))
-                    : null}
-                </Animated.View>
+                  {board.parkedOlder.length > 0 ? (
+                    <Reveal open={showOlder} style={styles.section}>
+                      {board.parkedOlder.map((item) => row(item))}
+                    </Reveal>
+                  ) : null}
+                </View>
               ) : null}
               {board.done.length > 0 ? (
-                <Animated.View layout={SLIDE} style={styles.section}>
+                <View style={styles.section}>
                   {head("Done")}
                   {board.done.map((item) => row(item))}
-                </Animated.View>
+                </View>
               ) : null}
             </>
           ) : (

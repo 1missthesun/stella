@@ -1,7 +1,7 @@
 /**
  * Asks the open chat to show part of the conversation in its reply viewer (the focused overlay over
- * the chat), from outside the chat (the activity menu). The chat resolves `seq` to a loaded message,
- * else focuses the task `threadId`; it never scrolls the timeline.
+ * the chat), from outside the chat (the activity menu). The chat opens the task `threadId` when it has
+ * messages to show, else the loaded message at `seq`, else the task; it never scrolls the timeline.
  */
 export type ReplyFocusRequest = {
   conversationId: string;

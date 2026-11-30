@@ -14,6 +14,7 @@ import { publishConversationViews } from "../views/view-host";
 import { type ReplyAgentStatus } from "./ReplyPreview";
 import {
   createMobileReplyContexts,
+  mobileReplyLineage,
   type MobileReplyContexts,
 } from "../lib/mobile-reply-context";
 import { useAgentReplyTitles } from "../lib/use-agent-reply-titles";
@@ -773,20 +774,26 @@ export function ChatPane({
   useEffect(() => {
     setReplyFocus(null);
   }, [conversationId]);
-  // The activity menu opens a topic here, over the chat: its message, else its task.
+  // The activity menu opens a topic here, over the chat: its task once that has something to show
+  // (a running task with no messages yet would open empty), else its message, else the task.
   const visibleMessagesRef = useRef(visibleMessages);
   visibleMessagesRef.current = visibleMessages;
   useEffect(
     () =>
       subscribeReplyFocusRequests((request) => {
         if (!conversationId || request.conversationId !== conversationId) return;
-        const message =
-          request.seq === undefined ? undefined : visibleMessagesRef.current.find((entry) => entry.sequence === request.seq);
+        const loaded = visibleMessagesRef.current;
+        const agent = request.threadId ? { kind: "agent" as const, threadId: request.threadId, title: request.title } : undefined;
+        if (agent && mobileReplyLineage(loaded, agent).length > 0) {
+          setReplyFocus(agent);
+          return;
+        }
+        const message = request.seq === undefined ? undefined : loaded.find((entry) => entry.sequence === request.seq);
         if (message && message.sequence !== undefined) {
           setReplyFocus({ kind: "message", sequence: message.sequence, id: message.id, role: message.role, preview: toReplyPreview(message.text) });
           return;
         }
-        if (request.threadId) setReplyFocus({ kind: "agent", threadId: request.threadId, title: request.title });
+        if (agent) setReplyFocus(agent);
       }),
     [conversationId],
   );

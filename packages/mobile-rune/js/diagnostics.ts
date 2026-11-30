@@ -1,0 +1,131 @@
+/// <reference path="./natives.d.ts" />
+// Carries the phone's diagnostics off it, into the signed-in user's own Drive, so what went wrong on
+// a real phone reaches us without a cable or TestFlight's Share: the reports Diagnostics.swift
+// keeps in `Documents/diagnostics/` (crashes, runs that ended on screen or never showed their UI,
+// MetricKit's crash/hang reports and daily metrics) go to `Diagnostics/Stella Rune/reports/` and
+// are deleted here once saved. The lag recorder's log (lag-report.ts) goes up the same way.
+// Files stream from disk natively (`__fetchFile`), so the JS thread never reads them.
+import { backendClient } from "@/platform/backend/backend-client";
+import { putSignedUpload } from "@stella/contracts/request-deadline";
+
+const INSTALL_KEY = "stella.lag.install";
+const CHECK_MS = 120_000;
+const FIRST_CHECK_MS = 8_000;
+
+type FetchFile = (
+  url: string,
+  init: { method: string; headers?: Record<string, string> },
+  path: string,
+) => Promise<Response> | null;
+
+/** This install's id (the lag log's file name has it too). */
+export function installId(): string {
+  const N = __native;
+  let install = N.storageGet(INSTALL_KEY);
+  if (!install) {
+    install = [...N.random(4)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    N.storageSet(INSTALL_KEY, install);
+  }
+  return install;
+}
+
+/** A file on the phone to the user's Drive at `drivePath`; streams from disk where the natives can. */
+export async function uploadFileToDrive(
+  path: string,
+  drivePath: string,
+  contentType: string,
+  source: string,
+  label: string,
+): Promise<{ path: string; bytes: number }> {
+  const N = __native;
+  const fetchFile = (globalThis as { __fetchFile?: FetchFile }).__fetchFile;
+  const size = N.fileSize?.(path) ?? -1;
+  let body: Uint8Array | null = null;
+  if (size < 0 || !fetchFile) {
+    body = N.readFile(path);
+    if (!body) throw new Error(`${path} isn't there`);
+  }
+  const bytes = body ? body.byteLength : size;
+  const prepared = await backendClient.call("drive.prepareUpload", {
+    path: drivePath,
+    sizeBytes: bytes,
+    contentType,
+  });
+  const response = body
+    ? await putSignedUpload({
+        url: prepared.uploadUrl,
+        contentType: prepared.contentType,
+        body,
+        label,
+      })
+    : await fetchFile!(
+        prepared.uploadUrl,
+        { method: "PUT", headers: { "Content-Type": prepared.contentType } },
+        path,
+      )!;
+  if (!response.ok) throw new Error(`upload failed (${response.status})`);
+  await backendClient.call("drive.finalizeUpload", {
+    path: prepared.path,
+    uploadId: prepared.uploadId,
+    contentType: prepared.contentType,
+    source,
+  });
+  return { path: prepared.path, bytes };
+}
+
+const contentTypeOf = (name: string) =>
+  name.endsWith(".json") ? "application/json" : "text/plain";
+
+/** Starts moving reports off the phone: soon after launch, every two minutes, and on leaving. */
+export function installDiagnostics(): {
+  leaving(): void;
+  snapshot(reason: string): void;
+} {
+  const N = __native;
+  const dir = `${N.env.documents}/diagnostics`;
+  if (!N.listFiles) return { leaving() {}, snapshot() {} };
+  let busy = false;
+  const send = async () => {
+    if (busy) return;
+    const names = N.listFiles!(dir).filter((n) => !n.startsWith("."));
+    if (!names.length) return;
+    busy = true;
+    try {
+      const install = installId();
+      for (const name of names) {
+        const saved = await uploadFileToDrive(
+          `${dir}/${name}`,
+          `Diagnostics/Stella Rune/reports/${install}-${name}`,
+          contentTypeOf(name),
+          "stella-rune-diagnostics",
+          "Saving a diagnostics report",
+        );
+        N.removeFile(`${dir}/${name}`);
+        console.info(
+          `[diagnostics] report saved to Drive at ${saved.path} (${saved.bytes} bytes)`,
+        );
+      }
+    } catch (e) {
+      // Signed out, offline or a full Drive: the reports stay on the phone and go up next time.
+      console.info(
+        `[diagnostics] reports not saved to Drive: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    } finally {
+      busy = false;
+    }
+  };
+  setTimeout(() => void send(), FIRST_CHECK_MS);
+  setInterval(() => void send(), CHECK_MS);
+  return {
+    leaving() {
+      void send();
+    },
+    /** This run's log as a report (its UI failed), sent at once. */
+    snapshot(reason: string) {
+      N.post(JSON.stringify({ cmd: "diag.snapshot", reason }));
+      setTimeout(() => void send(), 1_500);
+    },
+  };
+}

@@ -302,6 +302,12 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       guard let d = FileManager.default.contents(atPath: path) else { return NSNull() }
       return self!.u8(d)
     } as @convention(block) (String) -> Any)
+    set("listFiles", { (path: String) -> [String] in
+      ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).sorted()
+    } as @convention(block) (String) -> [String])
+    set("fileSize", { (path: String) -> Double in
+      ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.doubleValue ?? -1
+    } as @convention(block) (String) -> Double)
     set("readText", { (path: String) -> Any in
       (try? String(contentsOfFile: path, encoding: .utf8)) ?? NSNull()
     } as @convention(block) (String) -> Any)
@@ -354,6 +360,15 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     var r = URLRequest(url: url)
     r.httpMethod = (req["method"] as? String) ?? "GET"
     for (k, v) in (req["headers"] as? [String: String]) ?? [:] { r.setValue(v, forHTTPHeaderField: k) }
+    // `bodyFile`: the request's body streams from a file, so the JS thread never holds it.
+    if let file = req["bodyFile"] as? String {
+      if (req["redirect"] as? String) == "manual" { r.setValue("manual", forHTTPHeaderField: "X-Stella-Redirect") }
+      r.httpShouldHandleCookies = (req["credentials"] as? String) == "include"
+      let task = session.uploadTask(with: r, fromFile: URL(fileURLWithPath: file))
+      fetchIds[task.taskIdentifier] = id
+      task.resume()
+      return
+    }
     if !body.isUndefined && !body.isNull { r.httpBody = bytes(of: body) }
     if (req["redirect"] as? String) == "manual" { r.setValue("manual", forHTTPHeaderField: "X-Stella-Redirect") }
     // Cookies as a browser page at stella-app:// has them: every backend is another origin, so only

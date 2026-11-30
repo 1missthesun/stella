@@ -12,15 +12,13 @@
 // every two minutes and when the app leaves the screen. Numbers only; nothing from the chat.
 import { stats } from "../../desktop-rune/host/bridge";
 import { liveInstances } from "../../desktop-rune/host/reconciler";
-import { backendClient } from "@/platform/backend/backend-client";
-import { putSignedUpload } from "@stella/contracts/request-deadline";
+import { installId, uploadFileToDrive } from "./diagnostics";
 
 const REPORT_MS = 2_000;
 const BEAT_MS = 250;
 const UPLOAD_CHECK_MS = 60_000;
 const UPLOAD_GAP_MS = 120_000;
 const UPLOADED_KEY = "stella.lag.uploadedRev";
-const INSTALL_KEY = "stella.lag.install";
 
 export function installLagReport(): { leaving(): void; setVisible(v: boolean): void } {
   const N = __native;
@@ -69,27 +67,14 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
     const rev = N.lagRev!();
     if (uploading || rev === 0 || String(rev) === N.storageGet(UPLOADED_KEY)) return;
     if (!leaving && N.now() - uploadedAt < UPLOAD_GAP_MS) return;
-    const text = N.readText(`${N.env.documents}/lag-log.jsonl`);
-    if (!text) return;
     uploading = true;
     try {
-      let install = N.storageGet(INSTALL_KEY);
-      if (!install) {
-        install = [...N.random(4)].map((b) => b.toString(16).padStart(2, "0")).join("");
-        N.storageSet(INSTALL_KEY, install);
-      }
-      const body = new TextEncoder().encode(text);
-      const prepared = await backendClient.call("drive.prepareUpload", {
-        path: `Diagnostics/Stella Rune/lag-log-${install}.jsonl`,
-        sizeBytes: body.byteLength,
-        contentType: "application/x-ndjson",
-      });
-      const response = await putSignedUpload({ url: prepared.uploadUrl, contentType: prepared.contentType, body, label: "Saving the lag log" });
-      if (!response.ok) throw new Error(`upload failed (${response.status})`);
-      await backendClient.call("drive.finalizeUpload", { path: prepared.path, uploadId: prepared.uploadId, contentType: prepared.contentType, source: "stella-rune-lag-log" });
+      // Streamed from disk natively: the JS thread never reads the file (it read and encoded half a
+      // megabyte here, a 70 ms stall, every time the log went up).
+      const saved = await uploadFileToDrive(`${N.env.documents}/lag-log.jsonl`, `Diagnostics/Stella Rune/lag-log-${installId()}.jsonl`, "application/x-ndjson", "stella-rune-lag-log", "Saving the lag log");
       N.storageSet(UPLOADED_KEY, String(rev));
       uploadedAt = N.now();
-      console.info(`[lag] log saved to Drive at ${prepared.path} (${body.byteLength} bytes, revision ${rev})`);
+      console.info(`[lag] log saved to Drive at ${saved.path} (${saved.bytes} bytes, revision ${rev})`);
     } catch (e) {
       // Signed out, offline or a full Drive: the file stays on the phone and goes up next time.
       console.info(`[lag] log not saved to Drive: ${e instanceof Error ? e.message : String(e)}`);

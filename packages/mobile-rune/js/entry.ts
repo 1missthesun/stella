@@ -22,14 +22,18 @@ import { installReplay } from "./replay";
 import { phoneConversationCache } from "./conversation-cache";
 import { installLagReport } from "./lag-report";
 import { phoneChatEvidence } from "./chat-evidence";
+import { installDiagnostics } from "./diagnostics";
+import { StartupError, StartupGuard } from "../ui/phone/StartupError";
 
 const t0 = __native.now();
+let diagnostics: ReturnType<typeof installDiagnostics> | null = null;
 
 try {
   void listen();
   const env = __native.env;
   // First, so its measure of each task wraps everything installed after it.
   const lag = installLagReport();
+  diagnostics = installDiagnostics();
   if (env.env.STELLA_JSPERF === "1") installJsPerf();
   if (env.env.STELLA_TRACE === "1") installTrace();
   if (env.env.STELLA_REPLAY === "1") installReplay();
@@ -59,6 +63,7 @@ try {
     if (!visible) conversationCache.flush();
     lag.setVisible(visible);
     if (!visible) lag.leaving();
+    if (!visible) diagnostics?.leaving();
     dom.setVisible(visible);
     dom.setFocused(visible);
   });
@@ -71,13 +76,22 @@ try {
     listenForPairingLinks();
     listenForServerPairingLinks();
   }
-  render(createElement(app.Root), { t0: performance.timeOrigin + (t0 - __native.now()) + performance.now() });
+  // A render error anywhere shows what failed and a reload, instead of React leaving an empty screen.
+  const guarded = createElement(StartupGuard, { onError: () => diagnostics?.snapshot("ui-error") }, createElement(app.Root));
+  render(guarded, { t0: performance.timeOrigin + (t0 - __native.now()) + performance.now() });
   __native.post(JSON.stringify({ cmd: "firstContent" }));
   (globalThis as { __stellaTrace?: { mark(name: string): void } }).__stellaTrace?.mark("js.first.render");
   console.info(`[phone] first render ${(__native.now() - t0).toFixed(1)} ms after app start`);
   // Dev launches can pass STELLA_PUSH=0 to leave notifications alone (no permission prompt).
   if (env.env.STELLA_PHONE_UI !== "probe" && env.env.STELLA_PUSH !== "0") startPush();
 } catch (e) {
-  console.error("[phone] boot failed", e);
+  console.error("[phone] boot failed", e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e));
+  // What failed, on screen, rather than nothing; and the run's log to the user's Drive.
+  try {
+    render(createElement(StartupError, { error: e }));
+  } catch (inner) {
+    console.error("[phone] the error screen failed too", String(inner));
+  }
+  __native.post(JSON.stringify({ cmd: "diag.snapshot", reason: "boot-failed" }));
   __native.post(JSON.stringify({ cmd: "firstContent" }));
 }

@@ -207,6 +207,17 @@ enum DebugDriver {
       AppLog.shared.write("info", "frames: \(app.frames) ticks: \(app.ticks)")
     case "/blur":
       app.endEditing(true)
+    case "/shot":
+      // The screen as shown (Rune's Metal layer included) to Documents/shot-<name>.png, for a
+      // real phone, where no screenshot tool reaches over Wi-Fi.
+      guard let window = App.shared.window else { break }
+      let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+        _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+      }
+      let name = q["name"] ?? "now"
+      let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      try? image.pngData()?.write(to: docs.appendingPathComponent("shot-\(name).png"))
+      AppLog.shared.write("info", "debug driver: shot-\(name).png")
     case "/perf":
       if let label = q["start"] { App.shared.command(["cmd": "perf.start", "label": label]) }
       if let label = q["stop"] { App.shared.command(["cmd": "perf.stop", "label": label]) }

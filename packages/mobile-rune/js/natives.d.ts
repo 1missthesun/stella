@@ -49,6 +49,10 @@ declare const __native: {
   /** `writeFile` whose bytes reach the disk on a background queue, in call order (and before any later `writeFile`). iOS. */
   writeFileLater?(path: string, data: Uint8Array | string): void;
   removeFile(path: string): boolean;
+  /** The names in a folder, sorted (iOS). */
+  listFiles?(path: string): string[];
+  /** A file's size in bytes, -1 when it isn't there (iOS). */
+  fileSize?(path: string): number;
   /**
    * The lag recorder (LagRecorder.swift), iOS. `lagBusy` is this thread's work since it was last
    * asked, timed around every call the app makes into JS: milliseconds busy, the longest call,
@@ -58,7 +62,8 @@ declare const __native: {
   lagBusy?(): [busyMs: number, longestMs: number, longest: string, socketMessages: number];
   lagJs?(json: string): void;
   lagRev?(): number;
-  fetch(id: number, req: { url: string; method: string; headers: Record<string, string>; redirect?: string; credentials?: string }, body: Uint8Array | string | undefined): void;
+  /** `req.bodyFile` (iOS): the body streams from that file instead of `body`. */
+  fetch(id: number, req: { url: string; method: string; headers: Record<string, string>; redirect?: string; credentials?: string; bodyFile?: string }, body: Uint8Array | string | undefined): void;
   fetchAbort(id: number): void;
   wsOpen(id: number, url: string, protocols: string[]): void;
   wsSend(id: number, data: string | Uint8Array): void;

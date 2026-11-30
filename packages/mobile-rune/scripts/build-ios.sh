@@ -39,7 +39,8 @@ fi
 rm -rf "$app"
 mkdir -p "$app/fonts"
 sdk_path="$(xcrun --sdk "$sdk" --show-sdk-path)"
-swift_defines=(); [[ $profile == dist ]] || swift_defines=(-D STELLA_DEV)
+# STELLA_SWIFT_DEV=1 keeps the debug driver in a --dist build (a release build checked on a real phone).
+swift_defines=(); [[ $profile == dist && -z "${STELLA_SWIFT_DEV:-}" ]] || swift_defines=(-D STELLA_DEV)
 # libresolv: the system's DNS servers, which the direct device link (Iroh, in stella-p2p) reads.
 # Push (aps-environment) and Sign in with Apple are entitlements. The simulator reads them from
 # the binary's __entitlements section, as Xcode builds it (an ad-hoc signature that carries them
@@ -64,7 +65,7 @@ xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "
   -Xlinker -dead_strip ${link_entitlements[@]+"${link_entitlements[@]}"} \
   -framework UIKit -framework Metal -framework QuartzCore -framework JavaScriptCore -framework CoreText \
   -framework CoreGraphics -framework CoreVideo -framework CoreMedia -framework AVFoundation -framework IOSurface \
-  -framework Security -framework SafariServices -framework PhotosUI -framework Photos -framework UniformTypeIdentifiers -framework UserNotifications -framework AudioToolbox -framework AuthenticationServices -framework StoreKit -framework QuickLookThumbnailing \
+  -framework Security -framework SafariServices -framework PhotosUI -framework Photos -framework UniformTypeIdentifiers -framework UserNotifications -framework AudioToolbox -framework AuthenticationServices -framework StoreKit -framework QuickLookThumbnailing -framework MetricKit \
   -framework CoreFoundation -framework Foundation -framework SystemConfiguration -lc++ -liconv -lresolv \
   -o "$app/StellaRune"
 cp "$here/ios/StellaRune/Info.plist" "$app/Info.plist"

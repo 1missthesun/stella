@@ -20,12 +20,7 @@ final class App {
 
   func boot(in window: UIWindow) {
     self.window = window
-    #if STELLA_DEV
-    // The engine reports to stderr (`stella-engine: …`); dev builds keep it in Documents/engine.log.
-    let engineLog = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("engine.log").path
-    freopen(engineLog, "w", stderr)
-    setvbuf(stderr, nil, _IOLBF, 0)
-    #endif
+    // The engine reports to stderr (`stella-engine: …`): Diagnostics keeps it in Documents/engine.log.
     AppFonts.registerBundled()
     #if STELLA_DEV
     Trace.mark("fonts.registered")
@@ -166,7 +161,10 @@ final class App {
       if #available(iOS 16.0, *) {
         UNUserNotificationCenter.current().setBadgeCount(Int(m["label"] as? String ?? "") ?? 0)
       }
+    case "diag.snapshot":
+      Diagnostics.shared.snapshot(reason: (m["reason"] as? String ?? "snapshot").filter { $0.isLetter || $0.isNumber || $0 == "-" })
     case "firstContent":
+      Diagnostics.shared.contentShown()
       rune?.contentRendered()
       if firstContentMs == 0 {
         firstContentMs = (CACurrentMediaTime() - processStart) * 1000
@@ -261,6 +259,8 @@ final class RootController: UIViewController {
 final class AppDelegate: UIResponder, UIApplicationDelegate {
   var window: UIWindow?
   func application(_ app: UIApplication, didFinishLaunchingWithOptions opts: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    // First: it keeps the last run's log and catches crashes from here on.
+    Diagnostics.shared.start()
     #if STELLA_DEV
     Trace.mark("app.didFinishLaunching")
     #endif

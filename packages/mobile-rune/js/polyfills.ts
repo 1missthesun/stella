@@ -835,6 +835,19 @@ g.fetch = async (input: string | URLPoly | RequestPoly, init: any = {}): Promise
   });
 };
 
+/**
+ * A request whose body is a file on the phone, streamed natively (iOS), so the JS thread never
+ * reads or holds it (`globalThis.__fetchFile`, js/diagnostics.ts). Null where the natives can't.
+ */
+g.__fetchFile = (url: string, init: { method: string; headers?: Record<string, string> }, path: string): Promise<ResponsePoly> | null => {
+  if (!N.fileSize) return null;
+  const id = nextFetch++;
+  return new Promise<ResponsePoly>((resolve, reject) => {
+    fetches.set(id, { resolve, reject });
+    N.fetch(id, { url, method: init.method, headers: init.headers ?? {}, bodyFile: path }, undefined);
+  });
+};
+
 class ProgressEventPoly extends EventPoly {
   readonly lengthComputable: boolean; readonly loaded: number; readonly total: number;
   constructor(type: string, init: { lengthComputable?: boolean; loaded?: number; total?: number } = {}) { super(type); this.lengthComputable = !!init.lengthComputable; this.loaded = init.loaded ?? 0; this.total = init.total ?? 0; }

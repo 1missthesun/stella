@@ -24,7 +24,7 @@ packages/mobile-rune/scripts/build-ios.sh [--skip-engine] [--skip-js] [--dist]
   - `STELLA_PHONE_UI=probe|desktop` picks the probe screen or the plain desktop layout.
   - `STELLA_OTT=<token>` signs in. Mint the token with `.agents/skills/verify-stella/scripts/mobile-test-session.mjs`.
 - Typecheck with `bun scripts/typecheck.ts`.
-- Dev builds poll `Documents/driver.txt`, one command per line: `tap?x=&y=`, `drag?…`, `type?text=`, `key?name=return`, `dark?on=0|1`, `perf?start=L` / `perf?stop=L`, `open`.
+- Dev builds poll `Documents/driver.txt`, one command per line: `tap?x=&y=`, `drag?…`, `type?text=`, `key?name=return`, `dark?on=0|1`, `perf?start=L` / `perf?stop=L`, `open`, `shot?name=` (the screen to `Documents/shot-<name>.png`).
 - Don't use `simctl openurl` on a running app. iOS shows an "Open in …?" prompt that blocks input until the sim reboots.
 
 ## TestFlight
@@ -56,6 +56,19 @@ A prod device build as `com.stella.rune` ("Stella Rune", App Store Connect app 6
 | Sign in with Google/Apple | Done (`SignIn.swift`, `replace/ui/global/auth/native-sign-in.ts`, seam `desktop-rune/ui/global/auth/native-sign-in.ts`). Google: better-auth social sign-in as a native client through the backend's expo-authorization-proxy in `ASWebAuthenticationSession`, OTT redeemed in TS. Apple: `ASAuthorizationController` with a hashed nonce, identity token to `signIn.social`; falls back to Apple's web sign-in where the device has no Apple Account. | Custom Tabs |
 | Stella Views (psychoscript) | Done. Views run in the engine like on the desktop: `engine/src/views.rs` (included by path) runs each program on a thread, `engine/src/mobile/view_frames.rs` makes the display link their frame clock. TS is the web views host (`desktop-rune/web/views/views-host.ts`, conversation-driven, no files) with the phone's VM, storage (JSON files in Documents) and capabilities in `js/replace/web/views/`; `js/views.ts` installs it as `stella.views`. Chat cards, Undo, History and Share links are the shared UI; an opened view (Apps tab, a card's open button) is the full-screen `ui/phone/ViewScreen.tsx`. `STELLA_VIEWS_LOG=1` logs first-tree and swap times. Location is IP-based and notifications aren't wired. | Same; file picks and clipboard reads aren't wired on Android. |
 | Widgets, CarPlay, share extension | Later. These are separate iOS targets that talk to the backend, not to Rune. | n/a |
+
+## On a real iPhone
+
+A paired iPhone is reachable over Wi-Fi with `xcrun devicectl` (no cable): install a dev build signed with an Apple Development identity and a development profile for `com.stella.rune.dev` that lists the phone (`rcodesign sign --p12-file … --entitlements-xml-file …`; `codesign` won't find an identity in a keychain outside the search list), `devicectl device process launch --environment-variables '{"STELLA_PUSH":"0","STELLA_OTT":"…"}'` (a one-time token lasts 3 minutes), and drive it by copying `driver.txt` into its Documents (`devicectl device copy to --domain-type appDataContainer --domain-identifier com.stella.rune.dev`), `shot?name=` for screenshots, the logs back with `copy from`. `STELLA_SWIFT_DEV=1 scripts/build-ios.sh --device --dist` is the TestFlight build with the driver kept, for checking a release build on the phone. Crash logs: `devicectl device info files --domain-type systemCrashLogs`.
+
+## Diagnostics
+
+On in every build (`ios/StellaRune/Diagnostics.swift`, `js/diagnostics.ts`). The process's stderr (engine reports and the app log) goes to `Documents/engine.log` (the previous launch's stays as `engine.prev.log`). Reports wait in `Documents/diagnostics/` and go to the signed-in user's Drive as `Diagnostics/Stella Rune/reports/<install>-<stamp>-<kind>`, then leave the phone:
+
+- `crash.txt`: a signal or uncaught exception, with the crashing thread's stack (dist binaries are stripped: frames are offsets into `StellaRune`).
+- `ended-launching.log` / `ended-foreground.log`: the previous run ended before its UI appeared, or while on screen (a crash, a hang the user gave up on, iOS ending it); its log.
+- `no-content.log` (no UI 12 s after launch), `ui-error.log` (a render error, caught by `StartupGuard`, which shows "Stella couldn't open" with Reload instead of an empty screen), `boot-failed.log` (the JS failed before its first render).
+- `metrickit-diagnostics.json` / `metrickit-metrics.json`: Apple's crash, hang and CPU-exception reports and daily metrics for the app.
 
 ## The lag recorder
 

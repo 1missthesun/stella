@@ -1,9 +1,8 @@
 // Files for Stella Views on the phone: `stella.pickFile` / `pickFiles` (the photo library for
-// images, Files otherwise; previews shrunk with expo-image-manipulator where the build has it),
+// images, Files otherwise),
 // `file.read`, `saveFile` (text through the native save sheet, anything else through the share
 // sheet), `keepFile` / `removeFile` in the user's Drive, and `stella.sound` (a small WAV played
 // with expo-audio, silent with the ringer switch).
-import { requireOptionalNativeModule } from "expo-modules-core";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
@@ -86,41 +85,13 @@ const pickerTypes = (spec: AcceptSpec): string[] => {
   return [...types];
 };
 
-type Manipulator = typeof import("expo-image-manipulator");
-/** expo-image-manipulator, in builds that carry it (older builds preview small images as they are). */
-const manipulator = (): Manipulator | null => {
-  if (!requireOptionalNativeModule("ExpoImageManipulator")) return null;
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- only once the native side is known to be there
-  return require("expo-image-manipulator") as Manipulator;
-};
-
-/** An image shrunk to `longEdge` (upright), saved in the cache; null when this build or the image can't. */
-async function shrinkOnPhone(uri: string, type: string, longEdge: number, quality: number, withBase64: boolean): Promise<{ uri: string; base64?: string; type: string; width: number; height: number; fullWidth: number; fullHeight: number } | null> {
-  const m = manipulator();
-  if (!m) return null;
-  try {
-    const full = await m.ImageManipulator.manipulate(uri).renderAsync();
-    const fullWidth = full.width;
-    const fullHeight = full.height;
-    let image = full;
-    if (Math.max(fullWidth, fullHeight) > longEdge) {
-      image = await m.ImageManipulator.manipulate(full)
-        .resize(fullWidth >= fullHeight ? { width: longEdge } : { height: longEdge })
-        .renderAsync();
-    }
-    const alpha = type === "image/png" || type === "image/gif" || type === "image/webp";
-    let saved = await image.saveAsync({ format: alpha ? m.SaveFormat.PNG : m.SaveFormat.JPEG, compress: quality, base64: withBase64 });
-    let savedType = alpha ? "image/png" : "image/jpeg";
-    if (alpha && (saved.base64 ? base64Size(saved.base64) : (new File(saved.uri).size ?? 0)) > 480 * 1024) {
-      saved = await image.saveAsync({ format: m.SaveFormat.JPEG, compress: quality, base64: withBase64 });
-      savedType = "image/jpeg";
-    }
-    if (image !== full) image.release();
-    full.release();
-    return { uri: saved.uri, ...(saved.base64 ? { base64: saved.base64 } : {}), type: savedType, width: saved.width, height: saved.height, fullWidth, fullHeight };
-  } catch {
-    return null;
-  }
+/**
+ * An image shrunk to `longEdge` (upright), saved in the cache; null when this build or the image can't.
+ * Release-only OTA for the 1.0.49 store builds: they don't carry expo-image-manipulator, so the phone
+ * previews images as they are (master shrinks them with it).
+ */
+async function shrinkOnPhone(_uri: string, _type: string, _longEdge: number, _quality: number, _withBase64: boolean): Promise<{ uri: string; base64?: string; type: string; width: number; height: number; fullWidth: number; fullHeight: number } | null> {
+  return null;
 }
 
 const removeQuietly = (uri: string) => {

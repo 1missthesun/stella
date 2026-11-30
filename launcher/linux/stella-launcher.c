@@ -2664,6 +2664,27 @@ static int engine_libraries_present(void) {
     return known = 1;
 }
 
+/* The engine draws through Wayland only: an X11 session keeps Electron.
+ * libwayland finds the compositor from WAYLAND_DISPLAY, a socket name in
+ * XDG_RUNTIME_DIR or an absolute path. */
+static int wayland_session(void) {
+    static int known = -1;
+    const char *name = getenv("WAYLAND_DISPLAY"), *runtime = getenv("XDG_RUNTIME_DIR");
+    char *path;
+    struct stat st;
+    if (known >= 0) return known;
+    if (!name || !*name) {
+        LOG("launcher: this is not a Wayland session (WAYLAND_DISPLAY is unset), and Stella's engine needs one; "
+            "starting Electron");
+        return known = 0;
+    }
+    path = name[0] == '/' ? xstrdup(name) : xasprintf("%s/%s", runtime && *runtime ? runtime : "", name);
+    known = stat(path, &st) == 0 && S_ISSOCK(st.st_mode);
+    if (!known) LOG("launcher: the Wayland display %s is not there, and Stella's engine needs it; starting Electron", path);
+    free(path);
+    return known;
+}
+
 /* Rune is the engine wherever the source supports it. --engine, the
  * environment and the files <root>/electron-engine and <root>/rune-engine
  * choose one by hand. */
@@ -2679,7 +2700,7 @@ static int engine_requested(void) {
     flag = xasprintf("%s/rune-engine", P.root);
     on = file_exists(flag);
     free(flag);
-    return on || (engine_available() && engine_libraries_present());
+    return on || (engine_available() && wayland_session() && engine_libraries_present());
 }
 
 static int install_engine_asset(const char *version, const char *url, const char *sha, const char *member, int show_progress);
@@ -5049,9 +5070,60 @@ out:
     return why;
 }
 
+/* The stella-engine version a commit's launcher.json pins, or NULL. */
+static char *pinned_engine(const char *rev) {
+    char *spec = xasprintf("%s:packages/desktop/launcher.json", rev), *text = GIT("show", spec), *version = NULL;
+    mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
+    const char *v = mj_get_string(mj_get(json, "stellaEngine"), "version");
+    if (v) version = xstrdup(v);
+    mj_free(json);
+    free(text);
+    free(spec);
+    return version;
+}
+
+/* A new stella-engine that can't start (it stops before it is ready, or
+ * crashes twice right after) goes back to the last working version, with
+ * its engine, without asking: the recovery window would leave the person
+ * with no Stella until they find the button. Once per broken version: the
+ * file engine-fallback lists the trees already left, so a version taken
+ * again and failing again shows the window. */
+static int fall_back_from_engine(const char *ran_engine) {
+    char *head_tree, *known_tree, *head_engine, *known_engine, *list_path, *list;
+    int go = 0;
+    if (!ran_engine || !strcmp(ran_engine, "local") || O.engine || O.engine_bin || !has_known_good()) return 0;
+    head_tree = GIT("rev-parse", "HEAD^{tree}");
+    known_tree = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}");
+    head_engine = pinned_engine("HEAD");
+    known_engine = pinned_engine(KNOWN_GOOD_REF);
+    list_path = xasprintf("%s/engine-fallback", P.root);
+    list = read_file(list_path, NULL);
+    if (head_tree && known_tree && strcmp(head_tree, known_tree) != 0 &&
+        !(head_engine && known_engine && !strcmp(head_engine, known_engine)) && !(list && strstr(list, head_tree))) {
+        FILE *f = fopen(list_path, "a");
+        if (f) {
+            fprintf(f, "%s %s\n", head_tree, ran_engine);
+            fclose(f);
+        }
+        LOG("recovery: stella-engine %s could not start; going back to the last working version (engine %s)",
+            ran_engine, known_engine ? known_engine : "Electron");
+        progress_show("Restoring the last working version…", 0, 0.30);
+        if (return_to_known_good() == 0) go = 1;
+        else LOG("recovery: going back failed: %s", last_error());
+    }
+    free(list);
+    free(list_path);
+    free(known_engine);
+    free(head_engine);
+    free(known_tree);
+    free(head_tree);
+    return go;
+}
+
 static int launcher_run(void) {
     double crash_times[8];
     int crash_count = 0;
+    char *ran_engine = NULL;
     /* Opening Stella starts it; the window shows only for real work (an install
      * or update step), a failure, or --recovery. */
     Command command = g_ui && O.recovery && !O.self_test ? CMD_NONE : CMD_START;
@@ -5087,6 +5159,7 @@ static int launcher_run(void) {
         }
         if (command == CMD_QUIT) {
             int code = reason ? 1 : 0;
+            free(ran_engine);
             free(title);
             free(reason);
             sl_free(&output);
@@ -5148,12 +5221,15 @@ static int launcher_run(void) {
             ui_refresh_version();
             ui_step("Starting Stella…", 0.94, 1);
             outcome = supervise(electron);
+            free(ran_engine);
+            ran_engine = g_engine_bin && !strcmp(electron, g_engine_bin) && g_engine_version ? xstrdup(g_engine_version)
+                                                                                           : NULL;
             free(electron);
             switch (outcome.kind) {
             case OUT_QUIT:
                 if (outcome.reason) {
                     LOG("launcher: %s", outcome.reason);
-                    if (pull_forward_after_failure()) {
+                    if (fall_back_from_engine(ran_engine) || pull_forward_after_failure()) {
                         free(outcome.reason);
                         sl_free(&outcome.output);
                         free(outcome.detail);
@@ -5167,6 +5243,9 @@ static int launcher_run(void) {
                                             : "launcher: Stella quit; exiting");
                 sl_free(&outcome.output);
                 free(outcome.detail);
+                free(ran_engine);
+                free(title);
+                free(reason);
                 return 0;
             case OUT_RELAUNCH:
                 LOG(outcome.teardown_forced ? "launcher: relaunch requested after a forced teardown"
@@ -5188,6 +5267,12 @@ static int launcher_run(void) {
                     outcome.detail, crash_count);
                 if (crash_count >= 2) {
                     crash_count = 0;
+                    if (fall_back_from_engine(ran_engine)) {
+                        sl_free(&outcome.output);
+                        free(outcome.detail);
+                        command = CMD_START;
+                        continue;
+                    }
                     reason = xasprintf("Stella crashed twice shortly after starting (%s).", outcome.detail);
                     output = outcome.output;
                     free(outcome.detail);
@@ -5200,6 +5285,14 @@ static int launcher_run(void) {
                 break;
             }
             case OUT_FAILED:
+                if (fall_back_from_engine(ran_engine)) {
+                    LOG("launcher: %s", outcome.reason);
+                    free(outcome.reason);
+                    sl_free(&outcome.output);
+                    free(outcome.detail);
+                    command = CMD_START;
+                    continue;
+                }
                 reason = outcome.reason;
                 output = outcome.output;
                 free(outcome.detail);

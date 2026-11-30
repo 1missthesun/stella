@@ -105,7 +105,7 @@ export const agentIdentityText = (agent: {
   return [
     `Your thread_id is ${agent.threadId}.`,
     starter,
-    'Your brief, the first message in this thread, is from whoever started you; every later message from Stella or another agent arrives as `<agent-message from="…" thread_id="…">`, marked `relation="started you"` when it is from whoever started you; answer it with send_message to that thread_id.',
+    'Every message from Stella or another agent arrives as `<agent-message from="…" thread_id="…">`, marked `relation="started you"` when it is from whoever started you; answer it with send_message to that thread_id.',
   ].join(" ");
 };
 

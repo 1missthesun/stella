@@ -553,6 +553,17 @@ const wasStoppedRecord = (agent: AgentRecord | undefined): boolean => agent !== 
 
 const runsElsewhere = (agent: AgentRecord): boolean => agent.remote === true || agent.away === true;
 
+/**
+ * Said, unseen in its thread view, ahead of an agent's brief: a bare first message otherwise reads to the model as
+ * the user talking to it, whose plain replies it then takes as delivered.
+ */
+const briefNote = (role: { startedBy?: { threadId: string; label?: string } }): string => {
+  const by = role.startedBy;
+  return by
+    ? `[Your brief, from ${by.label?.trim() || "the agent that started you"} (thread_id ${by.threadId}), which started you. It is not the user writing to you, and nobody reads your plain text: when you finish, send your result to ${by.threadId} with send_message and done: true.]`
+    : `[Your brief, from Stella, who started you. It is not the user writing to you, and nobody reads your plain text: when you finish, send your result to "stella" with send_message and done: true.]`;
+};
+
 /** The sender of each `<agent-message from="…" thread_id="…">` in an input. */
 const AGENT_MESSAGE_SENDER_RE = /<agent-message from="[^"\n]*" thread_id="([^"\n]+)"/gu;
 
@@ -660,6 +671,8 @@ type ReporterInput = {
   threadId: string;
   conversationId: number;
   message: string;
+  /** The agent's brief: it goes in with a note, seen only by the agent, saying who it is from and where its result goes. */
+  brief?: true;
   fromUser?: true;
   report?: true;
   note?: true;
@@ -1144,9 +1157,13 @@ export function stellaAgents(host: StellaAgentsHost) {
                 }
                 return { status: "running", checkpoint: { phase: "report", status: "canceled", stopped: true } };
               }
+              const text = [...carried, message].join("\n\n");
+              const note = reporter.input.brief ? briefNote(await tx.doc(StellaAgentDoc, agentConversationId)) : undefined;
               admitted = await agent.admit(tx, {
                 type: "input",
-                content: [...carried, message].join("\n\n"),
+                content: note
+                  ? [{ type: "text", text: note, stella: { hidden: true } } as TextContent, { type: "text", text } as TextContent]
+                  : text,
                 whenBusy: reporter.input.wake ? "followUp" : "steer",
                 requestId: `agent-msg:${reporter.id}`,
               });
@@ -1788,7 +1805,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     }
     const reporter = await tx.createTask(
       Reporter,
-      { threadId, conversationId: child.id, message: args.prompt, stops: 0 },
+      { threadId, conversationId: child.id, message: args.prompt, brief: true, stops: 0 },
       { ownership: { kind: "conversation" }, background: true, conversationId: parentConversationId },
     );
     state.calls[args.callKey] = { threadId, reporter };

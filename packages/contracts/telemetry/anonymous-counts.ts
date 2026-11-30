@@ -96,11 +96,39 @@ export const LINUX_DESKTOPS = [
 ] as const;
 export type LinuxDesktop = (typeof LINUX_DESKTOPS)[number];
 
+/** The desktop app engine that ran on an `active_day`: Rune or Electron. */
+export const APP_ENGINES = ["rune", "electron"] as const;
+export type AppEngine = (typeof APP_ENGINES)[number];
+
+/**
+ * Why that engine ran, when it isn't simply the default: `fallback` (the
+ * launcher went back to the last working version after a new stella-engine
+ * couldn't start), and for Electron `old_launcher` (a launcher from before
+ * Rune), `x11` (Linux without Wayland, which Rune needs), `chosen` (picked by
+ * hand), `no_launcher` (started without one) or `other` (the engine or its
+ * libraries are missing).
+ */
+export const APP_ENGINE_REASONS = [
+  "fallback",
+  "old_launcher",
+  "x11",
+  "chosen",
+  "no_launcher",
+  "other",
+] as const;
+export type AppEngineReason = (typeof APP_ENGINE_REASONS)[number];
+
 export type AnonymousCountEvent =
   | { type: "first_run"; existingInstall: boolean }
   | { type: "engine_chosen"; engine: AnonymousCountEngine }
   | { type: "first_reply"; engine: AnonymousCountEngine }
-  | { type: "active_day"; session?: LinuxSessionType; desktop?: LinuxDesktop }
+  | {
+      type: "active_day";
+      session?: LinuxSessionType;
+      desktop?: LinuxDesktop;
+      appEngine?: AppEngine;
+      appEngineReason?: AppEngineReason;
+    }
   | { type: "found_via"; answer: FoundViaChoice }
   | { type: "setup_step"; step: SetupStep }
   | { type: "day1_message"; n: number; engine: AnonymousCountEngine }
@@ -175,9 +203,12 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
       );
     case "active_day":
       return (
-        hasOnlyKeys(value, ["type", "session", "desktop"]) &&
+        hasOnlyKeys(value, ["type", "session", "desktop", "appEngine", "appEngineReason"]) &&
         (value.session === undefined || isOneOf(value.session, LINUX_SESSION_TYPES)) &&
-        (value.desktop === undefined || isOneOf(value.desktop, LINUX_DESKTOPS))
+        (value.desktop === undefined || isOneOf(value.desktop, LINUX_DESKTOPS)) &&
+        (value.appEngine === undefined || isOneOf(value.appEngine, APP_ENGINES)) &&
+        (value.appEngineReason === undefined ||
+          (value.appEngine !== undefined && isOneOf(value.appEngineReason, APP_ENGINE_REASONS)))
       );
     case "found_via":
       return hasOnlyKeys(value, ["type", "answer"]) && isFoundViaChoice(value.answer);
@@ -255,5 +286,14 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
   }
 };
 
-export const anonymousCountEngineDetail = (event: AnonymousCountEvent): string =>
-  event.type === "day1_message" || event.type === "turn_error" ? event.engine : "";
+/**
+ * The event's engine column: the model engine for `day1_message` and
+ * `turn_error`; for `active_day`, the app engine that ran ("rune",
+ * "electron", or with its reason, "electron:x11").
+ */
+export const anonymousCountEngineDetail = (event: AnonymousCountEvent): string => {
+  if (event.type === "day1_message" || event.type === "turn_error") return event.engine;
+  if (event.type === "active_day" && event.appEngine)
+    return event.appEngineReason ? `${event.appEngine}:${event.appEngineReason}` : event.appEngine;
+  return "";
+};

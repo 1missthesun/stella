@@ -174,6 +174,7 @@ const installCounts = async () => {
   const day1Messages = [];
   const turnErrors = [];
   const turnErrorEngines = [];
+  const appEngines = [];
   for (const [install, { events }] of byInstall) {
     const firstRun = firstOf(events, "first_run");
     if (firstRun && firstRun.at >= windowStart) {
@@ -186,6 +187,12 @@ const installCounts = async () => {
     const answer = firstOf(events, "found_via");
     if (answer && answer.at >= windowStart) foundVia.push(answer.detail);
     if (events.some((event) => event.type === "active_day" && event.at >= windowStart)) activeInWindow.add(install);
+    // The app engine of the install's latest active day ("rune", "electron:x11", ...);
+    // releases before the field leave it empty.
+    const lastActive = events
+      .filter((event) => event.type === "active_day" && event.at >= windowStart)
+      .reduce((latest, event) => (latest && latest.at > event.at ? latest : event), null);
+    if (lastActive) appEngines.push(lastActive.engine || "(not reported)");
     if (firstRun?.detail === "new" && firstRun.at >= windowStart && firstRun.at <= now - DAY_MS) {
       replyCohort.size += 1;
       if (events.some((event) => event.type === "first_reply" && event.at <= firstRun.at + DAY_MS)) replyCohort.replied += 1;
@@ -224,6 +231,7 @@ const installCounts = async () => {
       testInstallsLeftOut: testInstallsInWindow,
     },
     activeInstalls: activeInWindow.size,
+    activeByAppEngine: tally(appEngines),
     engineChosen: tally(engineChosen),
     firstReplies: { total: firstReplies.length, byEngine: tally(firstReplies) },
     activation: newInstalls.length

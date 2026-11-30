@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   ANONYMOUS_COUNTS_ENABLED,
@@ -16,6 +16,8 @@ import {
   isSetupStep,
   isTurnErrorKind,
   type AnonymousCountEngine,
+  type AppEngine,
+  type AppEngineReason,
   type AnonymousCountEvent,
   type AnonymousCountItem,
   type AnonymousCountPlatform,
@@ -30,6 +32,7 @@ import {
   loadLocalPreferences,
   setAnonymousCountsEnabled,
 } from "@stella/node-shared/preferences/local-preferences";
+import { gitRaw } from "@stella/node-shared/app-source/git.js";
 import { releaseLabel } from "./release-info.js";
 
 type CountsState = {
@@ -68,15 +71,80 @@ const linuxSession = (): { session: LinuxSessionType; desktop: LinuxDesktop } | 
   return { session, desktop };
 };
 
-/** The batch without the session fields an older telemetry worker refuses. */
-const withoutSession = (batch: AnonymousCountsBatch): AnonymousCountsBatch | null => {
-  if (!batch.events.some((item) => item.event.type === "active_day" && item.event.session)) return null;
-  return {
-    ...batch,
-    events: batch.events.map((item) =>
-      item.event.type === "active_day" ? { ...item, event: { type: "active_day" } } : item,
-    ),
+/** The first launcher that starts Rune when the source pins a stella-engine. */
+const FIRST_RUNE_LAUNCHER = 127;
+const RETURNED_FROM_REF = "refs/stella/returned-from";
+
+const exists = (file: string) => access(file).then(() => true, () => false);
+
+/**
+ * Whether the launcher went back from a version whose new stella-engine
+ * couldn't start, and Stella is still behind it: <root>/engine-fallback lists
+ * the trees it left ("<tree> <engine>"), refs/stella/returned-from is the
+ * version it left, and an update past that version ends the fallback.
+ */
+const onEngineFallback = async (appDir: string | null | undefined): Promise<boolean> => {
+  const root = process.env.STELLA_LAUNCHER_DATA_DIR?.trim();
+  if (!root || !appDir) return false;
+  const list = await readFile(path.join(root, "engine-fallback"), "utf8").catch(() => "");
+  if (!list.trim()) return false;
+  const git = (args: string[]) =>
+    gitRaw(appDir, args, { background: true, timeoutMs: 10_000 }).catch(() => null);
+  const left = await git(["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{tree}`]);
+  const tree = left?.code === 0 ? left.stdout.trim() : "";
+  if (!tree || !list.split("\n").some((line) => line.split(" ")[0] === tree)) return false;
+  const passed = await git(["merge-base", "--is-ancestor", RETURNED_FROM_REF, "HEAD"]);
+  return passed?.code === 1;
+};
+
+/** Which app engine is running this process, and why when it isn't the default. */
+const appEngine = async (
+  appDir: string | null | undefined,
+): Promise<{ appEngine: AppEngine; appEngineReason?: AppEngineReason }> => {
+  const fallback = await onEngineFallback(appDir);
+  if (!process.versions.electron)
+    return fallback ? { appEngine: "rune", appEngineReason: "fallback" } : { appEngine: "rune" };
+  const env = process.env;
+  const root = env.STELLA_LAUNCHER_DATA_DIR?.trim();
+  const launcher = Number(env.STELLA_LAUNCHER_VERSION?.trim() || NaN);
+  const reason: AppEngineReason =
+    env.STELLA_LAUNCHER !== "1"
+      ? "no_launcher"
+      : fallback
+        ? "fallback"
+        : env.STELLA_LAUNCHER_ENGINE?.trim() === "electron" ||
+            (root ? await exists(path.join(root, "electron-engine")) : false)
+          ? "chosen"
+          : !(launcher >= FIRST_RUNE_LAUNCHER)
+            ? "old_launcher"
+            : process.platform === "linux" && !env.WAYLAND_DISPLAY?.trim()
+              ? "x11"
+              : "other";
+  return { appEngine: "electron", appEngineReason: reason };
+};
+
+/**
+ * The batch with the `active_day` fields an older telemetry worker refuses
+ * left out: first the app engine, then the Linux session too.
+ */
+const withoutNewerFields = (
+  batch: AnonymousCountsBatch,
+  keep: "session" | "none",
+): AnonymousCountsBatch | null => {
+  const strip = (event: AnonymousCountEvent): AnonymousCountEvent => {
+    if (event.type !== "active_day") return event;
+    return keep === "session" && event.session
+      ? { type: "active_day", session: event.session, ...(event.desktop ? { desktop: event.desktop } : {}) }
+      : { type: "active_day" };
   };
+  let changed = false;
+  const events = batch.events.map((item) => {
+    const event = strip(item.event);
+    if (Object.keys(event).length === Object.keys(item.event).length) return item;
+    changed = true;
+    return { ...item, event };
+  });
+  return changed ? { ...batch, events } : null;
 };
 
 const onceKey = (event: AnonymousCountEvent): string | null => {
@@ -277,11 +345,13 @@ export class AnonymousCounts {
   private async tick(): Promise<void> {
     if (!this.active()) return;
     await this.ensureFirstRun();
+    const recorded = (await this.serial(() => this.load())).lastActiveDay === localDay();
+    const engine = recorded ? {} : await appEngine(this.options.getStellaAppDir?.());
     await this.enqueueWhen((state) => {
       const today = localDay();
       if (state.lastActiveDay === today) return null;
       state.lastActiveDay = today;
-      return { type: "active_day", ...linuxSession() };
+      return { type: "active_day", ...linuxSession(), ...engine };
     });
     await this.flush();
   }
@@ -332,8 +402,10 @@ export class AnonymousCounts {
           events,
         };
         let outcome = await this.send(batch);
-        const plain = outcome === "drop" ? withoutSession(batch) : null;
-        if (plain) outcome = await this.send(plain);
+        for (const keep of ["session", "none"] as const) {
+          const older = outcome === "drop" ? withoutNewerFields(batch, keep) : null;
+          if (older) outcome = await this.send(older);
+        }
         if (outcome === "retry") return;
         const done = new Set(events.map((item) => item.eventId));
         await this.serial(async () => {

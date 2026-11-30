@@ -81,6 +81,8 @@ class MediaPage {
   private sampleTimer: ReturnType<typeof setInterval> | null = null;
   private lastSampleWanted = 0;
   private chromium: ChromiumMediaHost | null = null;
+  /** Restarts the pending page's start window (a second Chromium launch). */
+  private armReadyTimer: (() => void) | null = null;
   caps: MediaPageCaps | null = null;
 
   readonly elementId = ELEMENT_ID;
@@ -123,6 +125,7 @@ class MediaPage {
       message: (data) => {
         if (this.chromium === chromium) this.message(data);
       },
+      relaunching: () => this.armReadyTimer?.(),
       failed: (error) => {
         if (this.chromium === chromium) this.failed(error);
       },
@@ -200,14 +203,27 @@ class MediaPage {
       this.readyWaiter = { resolve: resolve as (value: unknown) => void, reject };
     });
     this.readyPromise = promise;
-    const timer = setTimeout(() => {
+    // One start window per launch: where Chromium's sandbox is blocked, the first launch can spend
+    // most of a window crashing (its crash dump alone took 5 to 15 s on a 4-core Ubuntu 24.04
+    // machine) before the launch without the sandbox begins.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
       if (this.readyPromise !== promise || this.caps) return;
-      const chromium = this.chromium;
-      if (chromium) console.error(`[media] chromium page did not start (stage ${chromium.stats().stage}); stderr:\n${chromium.stderrTail()}`);
-      this.unmount(chromium ? `the page did not start: Chromium ${chromium.stats().stage}` : "the page did not start");
-    }, READY_TIMEOUT_MS);
-    timer.unref?.();
-    void promise.finally(() => clearTimeout(timer)).catch(() => {});
+      timer = setTimeout(() => {
+        if (this.readyPromise !== promise || this.caps) return;
+        const chromium = this.chromium;
+        if (chromium) console.error(`[media] chromium page did not start (stage ${chromium.stats().stage}); stderr:\n${chromium.stderrTail()}`);
+        this.unmount(chromium ? `the page did not start: Chromium ${chromium.stats().stage}` : "the page did not start");
+      }, READY_TIMEOUT_MS);
+      timer.unref?.();
+    };
+    this.armReadyTimer = arm;
+    arm();
+    void promise.finally(() => {
+      clearTimeout(timer);
+      if (this.armReadyTimer === arm) this.armReadyTimer = null;
+    }).catch(() => {});
     this.setMounted(true);
     return promise;
   }

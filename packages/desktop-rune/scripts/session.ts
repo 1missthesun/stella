@@ -521,7 +521,9 @@ const engineWindow = async (): Promise<string | undefined> => {
 };
 
 async function evaluate(body: string) {
-  console.log(JSON.stringify(await control("/eval", { method: "POST", body }), null, 1));
+  // EVAL_TIMEOUT_MS: for a body that waits on something slow (a browser starting on a small CI machine).
+  const timeoutMs = Number(process.env.EVAL_TIMEOUT_MS) || undefined;
+  console.log(JSON.stringify(await control("/eval", { method: "POST", body, timeoutMs }), null, 1));
 }
 
 async function info() {

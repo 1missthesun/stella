@@ -86,6 +86,21 @@ function compareCatalogModels(a: CatalogModel, b: CatalogModel): number {
   return a.name.localeCompare(b.name);
 }
 
+export function listLocalCatalogModels(): CatalogModel[] {
+  return [
+    {
+      id: "local/llama3.2",
+      modelId: "llama3.2",
+      name: "llama3.2",
+      provider: "local",
+      providerName: getProviderDisplayName("local"),
+      source: "local",
+      input: ["text"],
+      reasoning: false,
+    },
+  ];
+}
+
 export function normalizeStellaCatalogModels(
   models: readonly CatalogApiModel[],
 ): CatalogModel[] {

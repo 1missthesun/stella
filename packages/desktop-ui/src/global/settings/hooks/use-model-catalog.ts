@@ -9,6 +9,7 @@ import { fetchStellaModels } from "@/platform/backend/stella-models";
 import {
   getProviderDisplayName,
   groupCatalogModelsByProvider,
+  listLocalCatalogModels,
   mergeCatalogModels,
   normalizeRuntimeCatalogSnapshot,
   normalizeStellaCatalogModels,
@@ -113,20 +114,6 @@ const accountModelsStore = createResourceStore<string, CatalogModel[]>({
     return lists.flat();
   },
 });
-
-/**
- * Asks this computer's runtime to look again for local model servers (Ollama, LM Studio…), so a
- * server started or a model pulled since shows in Models; what it finds arrives as a catalog update.
- */
-export const rediscoverLocalModels = (): void => {
-  if (typeof window === "undefined" || isWebsiteHost()) return;
-  void window.electronAPI?.system
-    ?.listLlmModels?.({})
-    ?.then((snapshot) =>
-      managedGatewayStore.push("default", normalizeRuntimeCatalogSnapshot(snapshot)),
-    )
-    .catch(() => undefined);
-};
 
 const stopManagedCatalogUpdates =
   typeof window !== "undefined"
@@ -240,6 +227,7 @@ export function useModelCatalog() {
   const stellaPayload = onComputer ? EMPTY_STELLA : (stellaQuery.data ?? EMPTY_STELLA);
   const managedPayload = managedQuery.data ?? EMPTY_MANAGED;
 
+  const localModels = useMemo(() => isWebsiteHost() ? [] : listLocalCatalogModels(), []);
   const stellaModels = stellaPayload.models;
   const accountModels = accountQuery.data;
   const computerModels = computer?.directModels;
@@ -248,10 +236,10 @@ export function useModelCatalog() {
       onComputer
         ? mergeCatalogModels([], computerModels ?? [])
         : mergeCatalogModels(
-            managedPayload.directModels,
+            mergeCatalogModels(localModels, managedPayload.directModels),
             accountModels ?? [],
           ),
-    [accountModels, computerModels, managedPayload.directModels, onComputer],
+    [accountModels, computerModels, managedPayload.directModels, localModels, onComputer],
   );
   const mergedModels = useMemo(
     () => mergeCatalogModels(stellaModels, directModels),

@@ -2,8 +2,6 @@ import { savedAgeMs, steadyNow } from "@stella/contracts/server-clock";
 import fs from "node:fs";
 import path from "node:path";
 import { bundledModels } from "./bundled-models.js";
-import { discoverLocalModels } from "./local-model-servers.js";
-import { LOCAL_MODEL_PROVIDER_ID } from "@stella/contracts/local-model";
 import { STELLA_RELAY_PROVIDERS } from "@stella/contracts/stella-api";
 import { isRetiredAssistantProvider } from "@stella/contracts/provider-display";
 import {
@@ -385,9 +383,6 @@ export class ModelRuntime {
     { promise: Promise<boolean>; force: boolean }
   >();
   private refreshedAt: number | null = null;
-  /** The chat models installed in the model servers running on this computer, as last asked. */
-  private localServerModels: Model<Api>[] = [];
-  private localServerProbe?: Promise<void>;
   private compositionErrors: string[] = [];
   private compositionFailedProviders = new Set<string>();
   private catalogError?: string;
@@ -428,7 +423,6 @@ export class ModelRuntime {
     this.readLiveCatalogs();
     await this.reloadConfig();
     await this.refresh({ allowNetwork: options.allowNetwork ?? true });
-    void this.refreshLocalServers();
     if (this.revision === revisionBeforeInitialization) {
       this.publishCatalogSnapshot();
     }
@@ -543,24 +537,6 @@ export class ModelRuntime {
     if (changed) this.writeLiveCatalogs();
   }
 
-  /**
-   * Asks the model servers on this computer which models they have, so Models lists what is
-   * really installed. A server started or a model pulled later shows the next time Models lists.
-   */
-  private refreshLocalServers(): Promise<void> {
-    this.localServerProbe ??= discoverLocalModels()
-      .then((models) => {
-        if (jsonEqual(models, this.localServerModels)) return;
-        this.localServerModels = models.map(deepFreeze);
-        this.recompose();
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        this.localServerProbe = undefined;
-      });
-    return this.localServerProbe;
-  }
-
   private writeStoredCatalogs(): void {
     if (!this.storePath) return;
     const stored = Object.fromEntries(this.storedCatalogs) as StoredCatalogs;
@@ -587,7 +563,6 @@ export class ModelRuntime {
       ...this.extensionProviders.keys(),
       ...this.managedProviderModels.keys(),
       ...this.registeredModels.keys(),
-      ...(this.localServerModels.length > 0 ? [LOCAL_MODEL_PROVIDER_ID] : []),
     ]);
     const next = new Map<string, Map<string, Model<Api>>>();
     const compositionErrors: string[] = [];
@@ -618,11 +593,6 @@ export class ModelRuntime {
         for (const managed of this.managedProviderModels.get(providerId) ??
           []) {
           models.set(managed.id, managed);
-        }
-        if (providerId === LOCAL_MODEL_PROVIDER_ID) {
-          for (const installed of this.localServerModels) {
-            models.set(installed.id, installed);
-          }
         }
 
         if (providerConfig) {
@@ -1011,12 +981,8 @@ export class ModelRuntime {
   ): Promise<ModelRuntimeSnapshot> {
     await this.reloadConfig();
     if (options.forceRefresh) {
-      await Promise.all([
-        this.refresh({ allowNetwork: true, force: true }),
-        this.refreshLocalServers(),
-      ]);
+      await this.refresh({ allowNetwork: true, force: true });
     } else {
-      void this.refreshLocalServers();
       void this.refresh({ allowNetwork: true }).catch(() => undefined);
     }
     return this.getSnapshot();

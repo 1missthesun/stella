@@ -4,10 +4,6 @@ import {
   type Capability,
 } from '@stella/contracts/capabilities'
 import { stellaUsageLimitOf } from '@stella/contracts/stella-usage-limit'
-import {
-  LOCAL_MODEL_MISSING_MARK,
-  LOCAL_MODEL_UNREACHABLE_MARK,
-} from '@stella/contracts/local-model'
 
 export type StellaProviderErrorKind =
   | 'account-auth'
@@ -22,8 +18,6 @@ export type StellaProviderErrorKind =
   | 'content-blocked'
   | 'context-limit'
   | 'free-allowance-exhausted'
-  | 'local-model-missing'
-  | 'local-model-unreachable'
   | 'malformed-request'
   | 'model-restriction'
   | 'network'
@@ -339,12 +333,6 @@ export const classifyStellaProviderError = (
   ) {
     return { kind: 'claude-code-unusable', message }
   }
-  if (normalized.includes(LOCAL_MODEL_UNREACHABLE_MARK)) {
-    return { kind: 'local-model-unreachable', message }
-  }
-  if (normalized.includes(LOCAL_MODEL_MISSING_MARK)) {
-    return { kind: 'local-model-missing', message }
-  }
   const usageLimit = stellaUsageLimitOf(normalized)
   if (usageLimit === 'free_allowance') {
     return { kind: 'free-allowance-exhausted', message }
@@ -534,9 +522,7 @@ const causeToken = (value: string): string =>
  */
 export const turnErrorCause = (reason: string | null | undefined): string => {
   const normalized = (reason ?? '').trim().toLowerCase()
-  const source = normalized.includes('[local-model/')
-    ? 'local'
-    : normalized.includes('session capability exchange')
+  const source = normalized.includes('session capability exchange')
     ? 'mint'
     : normalized.includes('trial capability')
       ? 'trial'

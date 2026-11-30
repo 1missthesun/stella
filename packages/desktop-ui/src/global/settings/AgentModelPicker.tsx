@@ -9,7 +9,7 @@ import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility"
 import { coerceRealtimeVoiceProvider, resolveReadAloudProvider, type ReadAloudVoiceProvider, type RealtimeVoicePreferences, type RealtimeVoiceUnderlyingProvider, } from "@stella/contracts/local-preferences";
 import { useStellaModelsSignIn } from "@/global/auth/hooks/use-stella-models-sign-in";
 import { saveModelSelection } from "@/global/settings/lib/save-model-selection";
-import { rediscoverLocalModels, useModelCatalog } from "@/global/settings/hooks/use-model-catalog";
+import { useModelCatalog } from "@/global/settings/hooks/use-model-catalog";
 import { useClaudeCodeModelCatalog } from "@/global/settings/hooks/use-claude-code-model-catalog";
 import { getStellaResolvedModelName } from "@/global/settings/lib/model-catalog";
 import { buildModelDefaultsMap, buildResolvedModelDefaultsMap, getConfigurableAgents, getDefaultModelOptionLabel, getModelPickerDisplayLabel, getLocalModelDefaults, normalizeModelOverrides, } from "@/global/settings/lib/model-defaults";
@@ -152,7 +152,6 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
     const voiceProviderOptions = useByokProviderOptions(VOICE_PROVIDER_OPTIONS);
     const voiceVisible = useRealtimeVoiceVisible();
     const { allModels, defaults: stellaDefaultModels, groups, refresh, refreshing, audience, error: catalogError, } = useModelCatalog();
-    useEffect(() => rediscoverLocalModels(), []);
     const [preferences, setPreferencesRaw] = useState<LocalModelPreferences | null>(() => cachedLocalPreferences);
     const [pendingAgent, setPendingAgent] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);

@@ -35,7 +35,6 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { providerOnlyHere, type ModelDestination } from "@/features/execution-placement/use-model-destination";
 import { useT } from "@/shared/i18n";
 import { DEFAULT_REASONING_EFFORT, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel, } from "@stella/contracts/reasoning-effort";
-import { DEFAULT_LOCAL_MODEL_BASE_URL, localModelId as storedLocalModelId } from "@stella/contracts/local-model";
 export type ReasoningEffort = ReasoningEffortLevel;
 
 const REASONING_OPTIONS: ReadonlyArray<{
@@ -48,12 +47,7 @@ const REASONING_OPTIONS: ReadonlyArray<{
 const STELLA_PROVIDER_KEY = "stella";
 const LOCAL_PROVIDER_KEY = "local";
 const DEFAULT_TARGET = "__default__";
-const DEFAULT_LOCAL_BASE_URL = DEFAULT_LOCAL_MODEL_BASE_URL;
-/** The model's own name in a stored local model id (`<encoded server URL>/<name>` or just `<name>`). */
-const localModelName = (stored: string): string => {
-    const slash = stored.indexOf("/");
-    return slash > 0 && /^https?%3A/i.test(stored.slice(0, slash)) ? stored.slice(slash + 1) : stored;
-};
+const DEFAULT_LOCAL_BASE_URL = "http://127.0.0.1:11434/v1";
 export type ProviderTab = {
   key: string;
   label: string;
@@ -251,6 +245,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                 ? dedupeStellaModels(sorted, value)
                 : sorted;
             if (tab.key !== STELLA_PROVIDER_KEY &&
+                tab.key !== LOCAL_PROVIDER_KEY &&
                 value.startsWith(`${tab.key}/`) &&
                 !tab.models.some((model) => model.id === value) &&
                 (!trimmed ||
@@ -258,7 +253,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                 const customSlug = value.slice(tab.key.length + 1);
                 const customModel: CatalogModel = {
                     id: value,
-                    name: tab.key === LOCAL_PROVIDER_KEY ? localModelName(customSlug) : customSlug,
+                    name: customSlug,
                     provider: tab.key,
                     providerName: tab.label,
                     modelId: customSlug,
@@ -469,10 +464,10 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
         if (!modelId)
             return;
         const baseUrl = localBaseUrl.trim() || DEFAULT_LOCAL_BASE_URL;
-        const name = modelId.startsWith(`${LOCAL_PROVIDER_KEY}/`)
-            ? modelId.slice(LOCAL_PROVIDER_KEY.length + 1)
-            : modelId;
-        onSelect(`${LOCAL_PROVIDER_KEY}/${storedLocalModelId(baseUrl, name)}`);
+        const encodedBaseUrl = encodeURIComponent(baseUrl);
+        onSelect(modelId.startsWith(`${LOCAL_PROVIDER_KEY}/`)
+            ? modelId
+            : `${LOCAL_PROVIDER_KEY}/${encodedBaseUrl}/${modelId}`);
     }, [localBaseUrl, localModelId, onSelect]);
     const trimmedQuery = query.trim();
     const isDefaultSelected = !value;
@@ -750,11 +745,6 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
             {t("settings.modelPlace.onlyHere", { place: destination.placeStart })}
           </T>) : null}
         {!open ? null : <>
-          {isLocal && !expanded && models.length === 0 ? (<col {...s.modelPickerConnect}>
-              <T w="full" {...s.modelPickerConnectHint}>
-                {t("settings.modelPicker.local.none")}
-              </T>
-            </col>) : null}
           {isLocal && expanded ? (<col {...s.modelPickerConnect}>
               <T w="full" {...s.modelPickerConnectHint}>
                 {t("settings.modelPicker.local.hint")}
@@ -763,7 +753,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                 <Input placeholder={DEFAULT_LOCAL_BASE_URL} value={localBaseUrl} onChange={(e) => setLocalBaseUrl(e.target.value)} disabled={sectionDisabled} label={t("settings.modelPicker.local.serverUrlAriaLabel")} spellCheck={false} autoComplete="off" />
               </row>
               <row {...s.modelPickerConnectField}>
-                <Input placeholder="qwen3" value={localModelId} onChange={(e) => setLocalModelId(e.target.value)} onKeyDown={(e) => {
+                <Input placeholder="llama3.2" value={localModelId} onChange={(e) => setLocalModelId(e.target.value)} onKeyDown={(e) => {
                     if (e.key === "Enter")
                         handleSubmitLocal();
                 }} disabled={sectionDisabled} label={t("settings.modelPicker.local.modelNameAriaLabel")} spellCheck={false} autoComplete="off" />

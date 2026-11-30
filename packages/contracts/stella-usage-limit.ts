@@ -11,20 +11,20 @@ export type StellaUsageLimit = {
 };
 
 export const STELLA_USAGE_LIMIT_TITLES: Record<StellaUsageLimitReason, string> = {
-  free_allowance: "You've used your free allowance",
-  plan_limit: "You've reached your plan's limit",
+  free_allowance: "You've used your free usage",
+  plan_limit: "You've reached your limit for now",
 };
 
 export const STELLA_USAGE_LIMIT_DESCRIPTIONS: Record<StellaUsageLimitReason, string> = {
-  free_allowance: "Your free Stella usage is spent. Choose a plan or add credit to keep going.",
-  plan_limit: "Stella pauses until your plan's budget resets. Add credit or upgrade to keep going now.",
+  free_allowance: "Choose a Stella plan to keep going, or connect a ChatGPT, Claude or Gemini plan you already have.",
+  plan_limit: "Stella pauses until your limit resets. Add extra credit or upgrade to keep going now.",
 };
 
 export const STELLA_USAGE_LIMIT_MESSAGES: Record<StellaUsageLimitReason, string> = {
   free_allowance: CONNECT_PLAN_OFFER_ENABLED
     ? CONNECT_PLAN_FREE_ALLOWANCE_MESSAGE
-    : "You've used your free Stella allowance. Choose a plan or add credit to keep going.",
-  plan_limit: "You've reached your plan's usage limit. Add credit or upgrade to keep going, or wait until it resets.",
+    : "You've used your free Stella usage. Choose a plan or add credit to keep going.",
+  plan_limit: "You've reached your plan's limit for now. Add extra credit or upgrade to keep going, or wait until it resets.",
 };
 
 export const isStellaUsageLimitReason = (value: unknown): value is StellaUsageLimitReason =>
@@ -36,6 +36,8 @@ export const BILLING_UNAVAILABLE_MESSAGE =
 
 const FREE_ALLOWANCE_PATTERNS = [
   "free stella allowance",
+  "free stella usage",
+  "used your free usage",
   "free allowance",
   "free_allowance",
   "lifetime allowance",
@@ -43,6 +45,7 @@ const FREE_ALLOWANCE_PATTERNS = [
 
 const PLAN_LIMIT_PATTERNS = [
   "plan's usage limit",
+  "plan's limit for now",
   "plan usage limit reached",
   "plan limit reached",
   "paused for your plan",

@@ -151,17 +151,17 @@ Live conversation comes with every paid plan. Dictation, read-aloud and
 const PRICING_MD = `${header(
   "Pricing — one budget for everything",
   "/pricing",
-  "Same Stella on every plan. Bigger plans give you more usage.",
+  "Free on your own AI plan. Paid plans give you a smarter Stella and more usage.",
 )}
 ## Plans
-${PLAN_ORDER.map((id) => `- **${PLAN_CATALOG[id].label}** — ${planPriceLabel(id)}, ${id === "free" ? "free with the ChatGPT, Claude or Gemini plan you already have; new accounts get a small free trial of Stella's own models" : PLAN_CATALOG[id].tagline.toLowerCase()}. Includes: ${PLAN_CATALOG[id].includes.join("; ")}.`).join("\n")}
+${PLAN_ORDER.map((id) => `- **${PLAN_CATALOG[id].label}** — ${planPriceLabel(id)}, ${id === "free" ? "free with the ChatGPT, Claude or Gemini plan you already have; new accounts get a one-time free trial of Stella's models (~55 replies or ~10 min live voice)" : PLAN_CATALOG[id].tagline.toLowerCase()}. Includes: ${PLAN_CATALOG[id].includes.join("; ")}.`).join("\n")}
 
 ## What the usage budget pays for
 One budget pays for everything Stella runs for you:
 
 ${BUDGET_COVERS.map((item) => `- ${item}`).join("\n")}
 
-Shorter limits spread usage across the month so one busy day can't use it all up. When it runs out, Stella pauses until it resets; extra credit keeps it going. Runs on your own Claude, ChatGPT or Gemini plan, API keys or local models don't use the budget.
+Replies and live voice share the same budget. 5-hour and weekly limits pace usage across the month so one busy stretch can't use it all up. Near a limit, new chats and tasks start on a lighter model until it resets while conversations already running keep their model. If you hit 100%, Stella pauses until the reset; extra credit keeps it going. Runs on your own Claude, ChatGPT or Gemini plan, API keys or local models don't use the budget.
 
 ## Every plan includes
 ${INCLUDED_IN_EVERY_PLAN.map((item) => `- ${item}`).join("\n")}

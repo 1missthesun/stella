@@ -1,5 +1,5 @@
 import { MEDIA_MODELS } from "@stella/contracts/media-models";
-import { BUDGET_COVERS, INCLUDED_IN_EVERY_PLAN, PAID_BILLING_PLANS, PLAN_CATALOG, PLAN_ORDER, planPriceLabel } from "@/lib/plans";
+import { BUDGET_COVERS, INCLUDED_IN_EVERY_PLAN, PLAN_CATALOG, PLAN_ORDER, planPriceLabel } from "@/lib/plans";
 import { formatStorageSize } from "@stella/contracts/billing-plans";
 import { getSiteUrl } from "@/lib/site-url";
 
@@ -13,10 +13,6 @@ export type ProductDoc = {
 const abs = (path: string): string => new URL(path, getSiteUrl()).href;
 
 const docUrl = (slug: string): string => abs(`/docs/${slug}.md`);
-
-
-const paidPlanList = (): string =>
-  PAID_BILLING_PLANS.map((id) => `${PLAN_CATALOG[id].label} ${planPriceLabel(id)}`).join(", ");
 
 const planNames = (): string => {
   const labels = PLAN_ORDER.map((id) => PLAN_CATALOG[id].label);
@@ -37,7 +33,7 @@ Stella adds no charge and no limit of its own on these; use counts against that 
 When a plan hits its own usage limit, a card in the chat shows what paused, with a Resume button.
 
 ## Stella's own models
-With a Stella account, Stella's hosted models work with nothing to set up. New accounts get a small free trial; paid plans (${paidPlanList()}) include a monthly usage budget for them. See ${docUrl("plans-privacy-and-self-hosting")}.
+With a Stella account, Stella's hosted models work with nothing to set up. Free includes a one-time trial (~55 replies or ~10 min live voice) on Muse Ember. Plus (${planPriceLabel("plus")}) gives you a smarter Stella (GPT-6.1 Terra in main chat, Muse Ember in tasks; ~500 replies or ~300 min live voice a month). Pro (${planPriceLabel("pro")}) and Max (${planPriceLabel("max")}) run GPT-6.1 Terra everywhere — in chat and every task — with more usage (~450 smarter replies or ~800 min live voice on Pro; ~950 smarter replies or ~1,700 min live voice on Max). See ${docUrl("plans-privacy-and-self-hosting")}.
 
 ## Your own API keys
 Add a key from the model picker: Anthropic, OpenAI, Google, xAI, OpenRouter, Vercel AI Gateway, Cerebras, Hugging Face, Kimi (Moonshot), MiniMax, Z.AI, OpenCode, and GitHub Copilot by sign-in. A key added while signed in is saved to your Stella account, so it also works on your phone and in the cloud; signed out, it stays on that computer. Stella never bills use on your own key. New models from your providers appear in the picker as soon as they are released, and any unlisted model id can be typed in.
@@ -243,13 +239,12 @@ MIT licence: https://github.com/1missthesun/stella.
 const planLine = (id: (typeof PLAN_ORDER)[number]): string => {
   const plan = PLAN_CATALOG[id];
   const extras = [
+    ...plan.includes,
     plan.cloudContainers ? "tasks in the cloud" : "tasks on your own computers",
-    plan.mediaGeneration ? "image, video, music and 3D" : null,
-    `${formatStorageSize(plan.limits.driveBytes)} Drive`,
-  ].filter(Boolean);
+  ];
   const what = id === "free"
-    ? "the full app on your own ChatGPT, Claude or Gemini plan, API keys or local models, plus a small free trial of Stella's models"
-    : `${plan.tagline.toLowerCase()} of Stella's models`;
+    ? "the full app on your own ChatGPT, Claude or Gemini plan, API keys or local models, plus a one-time free trial of Stella's models"
+    : plan.tagline.toLowerCase();
   return `- **${plan.label}** — ${planPriceLabel(id)}: ${what}; ${extras.join(", ")}.`;
 };
 
@@ -262,7 +257,7 @@ Every plan includes: ${sentenceList(INCLUDED_IN_EVERY_PLAN)}.
 On your own ChatGPT, Claude or Gemini plan, Stella costs nothing on top and sets no limit of its own. Free needs no credit card. Live voice conversation comes with every paid plan; dictation, read-aloud and "Hey Stella" are on every plan.
 
 ## The usage budget
-One budget pays for everything Stella runs on her side: ${sentenceList(BUDGET_COVERS)}. It is spread over shorter windows so one busy day can't use the month. When it runs out, that use pauses until it resets; extra credit keeps it going. Work on your own plan, API keys or local models doesn't touch it. See usage and change plans in Plans & Usage.
+One budget pays for everything Stella runs on her side: ${sentenceList(BUDGET_COVERS)}. Replies and live voice share the same budget. 5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up. Near a limit, new chats and tasks start on a lighter model until it resets while conversations already running keep their model. If you hit 100%, that use pauses until it resets; extra credit keeps it going. Work on your own plan, API keys or local models doesn't touch it. See usage and change plans in Plan & usage.
 
 ## Without an account
 The desktop app works signed out, on your own ChatGPT, Claude or Gemini plan, API keys or local models. Conversations, memory and files stay on your computer and nothing about your conversations goes to Stella's servers. Sign in later and choose whether to add them to your account.

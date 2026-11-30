@@ -57,9 +57,8 @@ factor, as Electron's `setZoomFactor`), `dir`, `keys` +
 timers) with no Stella window on screen: a 1×1 (or `w`×`h`) transparent, borderless,
 click-through window that never takes focus, is left out of captures and stays off the Dock,
 task switchers and the accessibility tree. macOS: a non-activating NSPanel on every Space.
-Windows: `WS_EX_NOACTIVATE` + tool window. Linux: no window at all (Wayland has none that stays
-out of the compositor's way): its views run mapped without a surface role, which WebKit counts as
-visible, and `control.screenshot` answers "window not open".
+Windows: `WS_EX_NOACTIVATE` + tool window. Linux X11: override-redirect, so the window manager
+never sees it (native Wayland has no such window).
 
 `visible={false}` opens the native window hidden, as Electron's `show: false` does: its webviews
 load and run at the window's size (Turnstile solves before the window ever shows), and its
@@ -512,16 +511,15 @@ the engine's drawing, not the page: a translucent element over a webview shows w
 draws under the view rather than the page through it. Such elements that draw nothing (a row
 holding two pills, a resize edge) take the pointer from the page across their box, as CSS boxes
 do, while the page still shows through. macOS masks the WKWebView's layer and passes hits there to
-the engine; Linux clears the view's pixels outside the shape (in GTK's cairo pass and, since
-WebKit draws with GL, with a scissored GL clear) and sets its surface's input region; Windows sets the WebView2
+the engine; Linux sets the X11 container's bounding and input shapes; Windows sets the WebView2
 container's window region, which can't take the pointer without hiding the page, so on Windows the
 page keeps the pointer under elements that draw nothing. While an overlay (an anchored popover or menu, or a lifted layer holding a `modal`)
 overlaps a view, the view steps aside and its slot shows the page's last snapshot under the
 overlay, until the overlay goes (Windows: the slot is empty). `control.screenshot` and
 `control.record` draw each view's snapshot with the same clip and cuts.
 On Linux a `transparent` view's page background is the colour the engine draws under it (its own
-and its ancestors' fills down to the first opaque one), so a page with no background of its own
-shows what it would in Electron.
+and its ancestors' fills down to the first opaque one): wry's X11 container is an opaque child
+window, so a page with no background of its own shows what it would in Electron.
 On Linux WebKitGTK lays pages out at GTK's integer scale; the engine zooms each view so a CSS
 pixel is one point at the window's scale, as in Electron (`webview.zoom` multiplies that). A
 window's `zoom` zooms its views too, as Electron's page zoom does its iframes: the view keeps
@@ -530,35 +528,27 @@ size.
 WebKitGTK keeps one handler per scheme for the whole process; the engine routes each request to
 the view that asked, so any number of views can share a scheme.
 
-**Platform.** Linux is Wayland only. Each view is a GTK window whose `wl_surface` is a
-subsurface of the engine window's surface: GTK runs on winit's own `wl_display` connection
-(`engine/src/webview_wayland.rs` hands GDK that display and keeps wayland-rs and libwayland's
-listeners apart), so the page's surface belongs to the engine's client and moves, clips and
-stacks with the window in the same commit. The engine window keeps keyboard focus; while a view
-has focus the engine's keys (`rune::Window::redirect_keys`, with their modifiers) and focus
-changes are handed to GTK as its own events. A view in a window without a surface yet (one
-opened hidden, or a background window) is mapped with no role and attaches when the window
-shows. Just before each window frame is presented the engine moves its views' subsurfaces to
-where that frame draws their slots (`rune::set_before_present`), so a view rides a resize or
-scroll in step with the UI; its size and shape follow a frame later, when WebKit redraws. The
-clipboard and drags go through one shared `wl_data_device`: Hyprland and
-KWin only send selections and drags to a seat's first data device, so GDK is given Rune's
-(`rune::wayland_data`) instead of opening its own, and each offer goes to whichever surface it
-was made for. Primary selection isn't shared yet, so on those compositors a middle-click paste
-from another app into a page brings nothing. macOS uses WKWebView and Windows uses WebView2 as child views. WebView2's environment
-starts asynchronously on the first view, with wry's options, and is warmed by a hidden
-controller in that view's window (the cold browser and renderer start); views wait for it rather
-than blocking the UI thread for the seconds that takes, and share it.
+**Platform.** On Linux the engine runs on X11 (XWayland under Wayland) while the webview feature
+is built in, because WebKitGTK children need an X11 parent. Electron Stella runs the same way
+(Hyprland lists it as an XWayland client). `STELLA_RUNE_BACKEND=wayland` opts out, and then a
+`<webview>` fires `error` ("webviews need the X11 backend") and its rect stays empty; no window
+maps. A child is impossible there: a `wl_subsurface` must belong to the parent's own client, and
+WebKitGTK draws through GTK's own `wl_display` connection, so the only Wayland link between two
+clients' surfaces is xdg-foreign, which parents toplevels, not children. Electron's iframes have
+no such problem because Chromium composites them into its own surface. Native Wayland webviews
+would need WebKit drawn offscreen (WPE or a GTK offscreen window) into a Rune image, with input
+synthesized the way `/control/input` already synthesizes GDK events. macOS uses WKWebView and
+Windows uses WebView2 as child views. WebView2's environment starts asynchronously on the first
+view, with wry's options, and is warmed by a hidden controller in that view's window (the cold
+browser and renderer start); views wait for it rather than blocking the UI thread for the seconds
+that takes, and share it.
 
-WebKitGTK's own pop-ups can't open beside a subsurface (a popup needs an xdg parent the page's
-surface doesn't have), so on Linux the host draws them: the page's context menu and `<select>`
-lists arrive as `webviewMenu` events and open as the app's own menus (`ui/host/PopupMenus.tsx`),
-and the pick goes back with `webview.menuPicked`. WebKit still builds its context menu, which
-binds the page's actions, but never maps it (`engine/src/webview_popups.rs`). The menu keeps the
-page's own actions (edit, copy, copy link or image, spelling, Inspect Element with devtools) and
-drops navigation and downloads, as Electron's menu for an app iframe does; with nothing left, no
-menu opens. On NVIDIA the engine sets `WEBKIT_GST_DISABLE_GL_SINK=1`: the driver crashes the
-page's process when WebKit plays video through GStreamer's GL sink.
+WebKitGTK's own pop-ups (the context menu, `<select>` lists, tooltips) are GTK override-redirect
+windows. Some compositors' XWayland rules size and move them as new windows (Omarchy's floating
+workspaces open each at 1100×760 mid-screen), which GTK accepts; `engine/src/webview_popups.rs`
+puts a pop-up back where GTK showed it. The context menu keeps the page's own actions (edit, copy,
+copy link or image, spelling, Inspect Element with devtools) and drops navigation and downloads,
+as Electron's menu for an app iframe does; with nothing left, no menu opens.
 
 ## Engine API (`engine` in `host/bridge.ts`)
 

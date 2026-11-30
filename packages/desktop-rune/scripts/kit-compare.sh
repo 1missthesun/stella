@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kit parity proof: each gallery page × theme drawn by the Rune engine (private headless Wayland display) next to the
+# Kit parity proof: each gallery page × theme drawn by the Rune engine (private Xvfb) next to the
 # same page drawn by desktop-ui's components in headless Chromium (reference/, served by vite).
 # Usage: OUT=<dir> BIN=<stella-engine> scripts/kit-compare.sh [page...]
 set -euo pipefail
@@ -9,14 +9,14 @@ THEMES="${THEMES:-light dark gradient}"
 PAGES="${*:-buttons controls overlays dialog icons markdown empty}"
 WAIT="${WAIT:-5}"
 mkdir -p "$OUT/rune" "$OUT/ref" "$OUT/side"
-export RUN="${RUN:-$ROOT/.run/kit}"
+export RUN="${RUN:-$ROOT/.run/kit}" DISP="${DISP:-:117}"
 for theme in $THEMES; do
   for page in $PAGES; do
-    EXTRA_ENV="STELLA_RUNE_GALLERY=$page@$theme" "$ROOT/scripts/headless.sh" start >/dev/null
-    trap '"$ROOT/scripts/headless.sh" stop >/dev/null' EXIT
+    EXTRA_ENV="STELLA_RUNE_GALLERY=$page@$theme" "$ROOT/scripts/xvfb.sh" start >/dev/null
+    trap '"$ROOT/scripts/xvfb.sh" stop >/dev/null' EXIT
     sleep "$WAIT"
-    "$ROOT/scripts/headless.sh" shot "$OUT/rune/full.png"
-    "$ROOT/scripts/headless.sh" stop >/dev/null
+    "$ROOT/scripts/xvfb.sh" shot "$OUT/rune/full.png"
+    "$ROOT/scripts/xvfb.sh" stop >/dev/null
     trap - EXIT
     magick "$OUT/rune/full.png" -crop 1280x820+0+0 +repage "$OUT/rune/$page-$theme.png"
     [ -f "$OUT/ref/$page-$theme.png" ] || "$ROOT/scripts/ref-shot.sh" "$page" "$theme" "$OUT/ref/$page-$theme.png"

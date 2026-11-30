@@ -247,7 +247,7 @@ pub fn options(p: &Props) -> WindowOptions {
         borderless: p.frameless || overlay || background,
         click_through: p.click_through || background,
         always_on_top: p.always_on_top || overlay,
-        visible: opens(p),
+        visible: p.visible.unwrap_or(true),
         logical_position: placed(p).map(|[x, y]| (f64::from(x), f64::from(y))),
         min_size: if background { Some((0.0, 0.0)) } else { p.min_size.map(|[w, h]| (w, h)) },
         max_size: p.max_size.map(|[w, h]| (w, h)),
@@ -261,12 +261,6 @@ pub fn options(p: &Props) -> WindowOptions {
 /// screen captures and the accessibility tree.
 fn is_background(p: &Props) -> bool {
     p.kind.as_deref() == Some("background")
-}
-
-/// Whether the window is on screen. A Linux background window never is: Wayland has no window
-/// that stays out of the compositor's way, so its views run without one (`webview_wayland`).
-pub fn opens(p: &Props) -> bool {
-    p.visible.unwrap_or(true) && !(cfg!(target_os = "linux") && is_background(p))
 }
 
 /// An `isolated` background window draws an app nobody sees (the draft preview reads its frames).
@@ -496,7 +490,7 @@ fn applied_at_open(p: &Props) -> Applied {
     Applied {
         title: p.title.clone(),
         size: Some(size_of(p)),
-        visible: Some(opens(p)),
+        visible: Some(p.visible.unwrap_or(true)),
         on_top: Some(p.always_on_top),
         position: p.position,
         dark: Some(p.dark),
@@ -784,7 +778,7 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
         next.size = size;
     }
     if let Some(h) = &handle {
-        let visible = Some(opens(&p));
+        let visible = Some(p.visible.unwrap_or(true));
         if visible != applied.visible {
             h.set_visible(visible == Some(true));
             if visible == Some(true) && applied.visible.is_some() && !is_background(&p) {
@@ -859,23 +853,6 @@ pub fn font_smoothing(css: Option<&str>) -> rune::FontSmoothing {
     match css {
         Some("subpixel-antialiased" | "auto") => rune::FontSmoothing::On,
         _ => rune::FontSmoothing::Off,
-    }
-}
-
-/// Linux text as Chromium draws it at the window's scale (`desktop_fonts::smoothing`), chosen
-/// again when the window moves to an output with another scale.
-#[cfg(target_os = "linux")]
-fn smoothing_at_scale(node: u32, tx: &mut Tx) {
-    let Some(k) = engine::read(|e| e.windows.get(&node).and_then(|w| w.handle.as_ref()?.scale())) else { return };
-    let changed = engine::with(|e| match e.windows.get_mut(&node) {
-        Some(w) if w.smoothing_scale != Some(k) => {
-            w.smoothing_scale = Some(k);
-            true
-        }
-        _ => false,
-    });
-    if changed && let Some(mode) = crate::desktop_fonts::smoothing_at(k) {
-        tx.set_font_smoothing(mode);
     }
 }
 
@@ -970,8 +947,6 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
         s.node = engine::read(|e| e.window_now(s.node));
     }
     let node = s.node;
-    #[cfg(target_os = "linux")]
-    smoothing_at_scale(node, tx);
     let focus = crate::swap_view::seen(s, tx);
     crate::text_services::note(s, tx);
     engine::with(|e| {
@@ -1066,7 +1041,7 @@ fn sync_webviews(node: u32) {
     // A hidden window lays nothing out, yet its pages run as in Electron's `show: false` windows
     // (Turnstile solves there before the window ever shows): its views open at the window's size,
     // and its first shown frame places them.
-    let hidden = engine::read(|e| e.tree.get(node).filter(|n| !opens(&n.props)).map(|n| size_of(&n.props)));
+    let hidden = engine::read(|e| e.tree.get(node).filter(|n| n.props.visible == Some(false)).map(|n| size_of(&n.props)));
     if let Some((w, h)) = hidden {
         for (id, _) in &views {
             crate::webview::place_hidden(*id, node, [0.0, 0.0, w, h]);

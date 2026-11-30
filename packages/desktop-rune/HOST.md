@@ -22,8 +22,8 @@ main (`packages/desktop/electron`, unchanged) under an `electron` module served 
    `stella.chat` mirrors the runtime's default conversation (`services/chat-feed.ts`).
 
 `services/headless.ts` boots the same services without an engine. `scripts/session.ts` runs
-isolated sessions (own data dir, HOME, protected-storage key, dev test account; a private headless
-sway on Linux, `RUNE_UNSEEN` windows on macOS, `--show` for a slotted visible one) and drives
+isolated sessions (own data dir, HOME, protected-storage key, dev test account; a private Xvfb
+display on Linux, `RUNE_UNSEEN` windows on macOS, `--show` for a slotted visible one) and drives
 them over the control port (`/eval` runs with `api` = the window's electronAPI; `shot` uses the
 engine's `/control/screenshot`). `--installed` lets app-source updates move the run's checkout;
 prove those from a separate clone.

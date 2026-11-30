@@ -1,6 +1,7 @@
 //! `<webview>`: lazy OS WebViews (wry) placed on their slot's drawn rect. Nothing WebView-related
 //! exists until one mounts. macOS: WKWebView subview; Windows: WebView2 child HWND; Linux:
-//! WebKitGTK window drawn as a Wayland subsurface of the engine window's (`webview_wayland`).
+//! WebKitGTK child of the X11 window (the engine runs on X11/XWayland while webviews are built
+//! in; see `main::linux_backend`).
 //!
 //! Pages keep working as they did in an Electron `<iframe>`: `window.parent.postMessage` and
 //! `window.top.postMessage` reach TS as `message` events, and TS posts back with
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use rune::{El, el};
 use serde_json::json;
-use wry::dpi::{LogicalPosition, LogicalSize};
+use wry::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use wry::http::{Request, Response};
 use wry::{PageLoadEvent, Rect, RequestAsyncResponder, WebView, WebViewBuilder};
 
@@ -21,17 +22,8 @@ use crate::engine::{self, element_event};
 use crate::props::Props;
 use crate::windows::Win;
 
-/// What a view draws into besides its WebView: on Linux, the GTK window that is its subsurface.
-#[cfg(target_os = "linux")]
-type Native = std::rc::Rc<crate::webview_wayland::Child>;
-#[cfg(not(target_os = "linux"))]
-type Native = ();
-
 struct View {
     view: WebView,
-    /// Dropped after `view`, as fields drop in order.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    native: Native,
     window: u32,
     /// The node it was created for, which its page's events and scheme requests name.
     born: u32,
@@ -330,12 +322,12 @@ pub fn at(window: u32, x: f32, y: f32) -> Option<(u32, [f32; 4])> {
     })
 }
 
-/// Runs `f` on view `n`'s native webview and the GTK units per point of its window's view.
+/// Runs `f` on view `n`'s native webview and the device pixels per point of its window's view.
 #[cfg(target_os = "linux")]
 pub fn with_native<R>(n: u32, f: impl FnOnce(&WebView, f32) -> R) -> Option<R> {
     let window = VIEWS.with(|v| v.borrow().get(&n).map(|x| x.window))?;
-    let z = ui_zoom(window);
-    VIEWS.with(|v| v.borrow().get(&n).map(|x| f(&x.view, z)))
+    let k = handle_of(window).and_then(|h| h.scale()).unwrap_or(1.0) as f32 * ui_zoom(window);
+    VIEWS.with(|v| v.borrow().get(&n).map(|x| f(&x.view, k)))
 }
 
 /// What of view `n` at `r` in `window` shows; `None` when nothing does.
@@ -647,6 +639,11 @@ fn fits(n: u32, r: [f32; 4]) -> bool {
 
 fn rect(window: u32, r: [f32; 4]) -> Rect {
     let r = r.map(|v| v * ui_zoom(window));
+    if cfg!(target_os = "linux") {
+        let k = handle_of(window).and_then(|h| h.scale()).unwrap_or(1.0);
+        let p = |v: f32| (v as f64 * k).round();
+        return Rect { position: PhysicalPosition::new(p(r[0]), p(r[1])).into(), size: PhysicalSize::new(p(r[2]).max(1.0) as u32, p(r[3]).max(1.0) as u32).into() };
+    }
     Rect { position: LogicalPosition::new(r[0] as f64, r[1] as f64).into(), size: LogicalSize::new(r[2] as f64, r[3] as f64).into() }
 }
 
@@ -671,108 +668,19 @@ fn ui_zoom(window: u32) -> f32 {
     if z.is_finite() { z.clamp(0.1, 10.0) } else { 1.0 }
 }
 
-/// The engine window's Wayland display and surface.
 #[cfg(target_os = "linux")]
-fn wayland_of(window: u32) -> Result<(*mut std::ffi::c_void, *mut std::ffi::c_void), String> {
-    use rune::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-    let h = handle_of(window).ok_or("the webview's window isn't open")?;
-    let surface = h.with_raw_handle(|raw| match raw.as_raw() {
-        RawWindowHandle::Wayland(w) => Some(w.surface.as_ptr()),
-        _ => None,
-    })?;
-    let display = h.with_raw_display_handle(|raw| match raw.as_raw() {
-        RawDisplayHandle::Wayland(d) => Some(d.display.as_ptr()),
-        _ => None,
-    })?;
-    match (display, surface) {
-        (Some(d), Some(s)) => Ok((d, s)),
-        _ => Err("webviews need a Wayland session".to_string()),
-    }
-}
-
-/// The Wayland display and surface of the first engine window that has a surface.
-#[cfg(target_os = "linux")]
-fn any_wayland() -> Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)> {
-    let windows: Vec<u32> = engine::read(|e| e.windows.keys().copied().collect());
-    windows.into_iter().find_map(|w| wayland_of(w).ok())
-}
-
-/// Whether the window never opens while its views run (a hidden window, a Linux background
-/// one): its views run without a surface until it has one.
-#[cfg(target_os = "linux")]
-fn detached(window: u32) -> bool {
-    engine::read(|e| e.tree.get(window).is_some_and(|n| !crate::windows::opens(&n.props)))
-}
-
-/// Places the views that waited for GTK to have a display, in windows that never open.
-#[cfg(target_os = "linux")]
-fn place_detached() {
-    let waiting: Vec<(u32, (u32, [f32; 4]))> = WAITING.with(|w| {
-        let mut w = w.borrow_mut();
-        let ids: Vec<u32> = w.iter().filter(|(_, (window, _))| detached(*window)).map(|(n, _)| *n).collect();
-        ids.into_iter().filter_map(|n| w.remove(&n).map(|at| (n, at))).collect()
-    });
-    for (n, (window, r)) in waiting {
-        place(n, window, r);
-    }
-}
-
-/// Starts GTK on the engine's own Wayland connection (`webview_wayland`), once.
-#[cfg(target_os = "linux")]
-fn ensure_gtk(display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void) -> Result<(), String> {
-    if gtk::is_initialized() {
-        return Ok(());
-    }
-    gtk::glib::set_prgname(Some("electron"));
-    let backend = std::env::var_os("GDK_BACKEND");
-    // NVIDIA's GL driver crashes the page's process (SIGFPE in libnvidia-eglcore, under GStreamer's
-    // GL framebuffer) when WebKit plays a video through its GL sink, in any WebKitGTK app on X11 or
-    // Wayland; without the GL sink the video plays.
-    if std::path::Path::new("/proc/driver/nvidia/version").exists() && std::env::var_os("WEBKIT_GST_DISABLE_GL_SINK").is_none() {
-        // SAFETY: on the UI thread before GTK and any page's process start; they read it later.
-        unsafe { std::env::set_var("WEBKIT_GST_DISABLE_GL_SINK", "1") };
-    }
-    crate::webview_wayland::share_data_device(display);
-    crate::webview_wayland::adopt(display, surface);
-    // SAFETY: on the UI thread, around GTK's start; GDK reads it once there.
-    unsafe { std::env::set_var("GDK_BACKEND", "wayland") };
-    let started = gtk::init();
-    // SAFETY: as above.
-    unsafe {
-        match backend {
-            Some(b) => std::env::set_var("GDK_BACKEND", b),
-            None => std::env::remove_var("GDK_BACKEND"),
+fn ensure_gtk() {
+    if !gtk::is_initialized() {
+        // NVIDIA + WebKitGTK's DMA-BUF renderer paints black inside a foreign X11 parent.
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            // SAFETY: set once on the UI thread before GTK/WebKit start any threads.
+            unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
         }
+        gtk::glib::set_prgname(Some("electron"));
+        let _ = gtk::init();
+        atk_bridge::set(false);
+        crate::webview_popups::install();
     }
-    let adopted = crate::webview_wayland::adopted();
-    crate::webview_wayland::disarm();
-    started.map_err(|e| format!("GTK didn't start: {e}"))?;
-    if !adopted {
-        return Err("GTK didn't open the engine's Wayland display".to_string());
-    }
-    atk_bridge::set(false);
-    crate::webview_wayland::watch(display);
-    rune::set_before_present(Some(Box::new(follow_drawn)));
-    Ok(())
-}
-
-/// Before a window presents: each shown view's subsurface goes where this frame drew its slot,
-/// so it moves with the commit that moves the UI around it (a resize, a scroll, a spring), not a
-/// frame behind it, as the slot's drawn-layout report (`place`) would. Only its position: its
-/// size and shape still follow with `place`, as a page re-laid out at a new size draws a frame
-/// later anyway, and resizing it here shifts the page's last frame inside it meanwhile.
-#[cfg(target_os = "linux")]
-fn follow_drawn() {
-    VIEWS.with(|v| {
-        let Ok(v) = v.try_borrow() else { return };
-        for (n, view) in v.iter().filter(|(_, x)| x.visible && !x.covered) {
-            let Some(r) = DRAWN.with(|d| d.borrow().get(n).map(|l| l.get())) else { continue };
-            if r != view.rect && r[2] >= 1.0 && r[3] >= 1.0 {
-                let [x, y] = native_origin(r, ui_zoom(view.window));
-                view.native.move_to(x, y);
-            }
-        }
-    });
 }
 
 /// GTK's AT-SPI bridge registers the process as an accessibility application of its own beside
@@ -863,11 +771,10 @@ thread_local! {
 /// Linux views share one WebKit context, like Electron's default session: WebKitGTK answers a
 /// custom scheme with the first handler registered in the process, so a scheme registered by a
 /// view whose own context was freed would go unanswered for every later view.
-fn create(n: u32, window: u32, p: &Props, r: [f32; 4]) -> Result<(WebView, Native), String> {
+fn create(n: u32, window: u32, p: &Props, r: [f32; 4]) -> Result<WebView, String> {
     #[cfg(target_os = "linux")]
     {
-        let (display, surface) = wayland_of(window).ok().or_else(any_wayland).ok_or("the webview's window isn't open")?;
-        ensure_gtk(display, surface)?;
+        ensure_gtk();
         CONTEXT.with(|c| {
             let mut c = c.borrow_mut();
             let context = c.get_or_insert_with(wry::WebContext::default);
@@ -1134,7 +1041,7 @@ mod win_env {
     }
 }
 
-fn build(n: u32, window: u32, p: &Props, r: [f32; 4], b: WebViewBuilder<'_>, schemes: &[String]) -> Result<(WebView, Native), String> {
+fn build(n: u32, window: u32, p: &Props, r: [f32; 4], b: WebViewBuilder<'_>, schemes: &[String]) -> Result<WebView, String> {
     let id = format!("stella-{n}");
     let protocols: Arc<[String]> = p.protocols.clone().into();
     let load_protocols = protocols.clone();
@@ -1227,25 +1134,23 @@ fn build(n: u32, window: u32, p: &Props, r: [f32; 4], b: WebViewBuilder<'_>, sch
             (None, None) => b.with_url("about:blank"),
         };
     }
-    #[cfg(target_os = "linux")]
-    let (view, native) = {
-        use wry::WebViewBuilderExtUnix;
-        let (display, surface) = wayland_of(window).or_else(|e| any_wayland().map(|(d, _)| (d, std::ptr::null_mut())).ok_or(e))?;
-        let (child, vbox) = crate::webview_wayland::Child::new(display, surface, backdrop(n));
-        let view = b.build_gtk(&vbox).map_err(|e| e.to_string())?;
-        (view, std::rc::Rc::new(child))
-    };
-    #[cfg(not(target_os = "linux"))]
-    let (view, native) = {
-        let handle = handle_of(window).ok_or("the webview's window isn't open")?;
-        (handle.with_raw_handle(|raw| b.build_as_child(&raw).map_err(|e| e.to_string()))??, ())
-    };
+    let handle = handle_of(window).ok_or("the webview's window isn't open")?;
+    let view = handle.with_raw_handle(|raw| {
+        // A Wayland surface can only parent surfaces of its own client, and WebKitGTK draws through
+        // GTK's own connection, so wry builds children on X11 only (`main::linux_backend` keeps
+        // the engine on XWayland unless STELLA_RUNE_BACKEND=wayland, as Electron Stella runs).
+        #[cfg(target_os = "linux")]
+        if matches!(raw.as_raw(), rune::raw_window_handle::RawWindowHandle::Wayland(_)) {
+            return Err("webviews need the X11 backend (STELLA_RUNE_BACKEND=wayland has none)".to_string());
+        }
+        b.build_as_child(&raw).map_err(|e| e.to_string())
+    })??;
     #[cfg(target_os = "linux")]
     {
-        wayland_input(n, &view);
         main_frame_navigations(n, &view);
         forward_hover(n, &view);
         enable_webrtc(&view);
+        crate::webview_popups::trim_context_menu(&view);
         crate::webview_look::prepare(&view);
         match (&p.url, &p.html) {
             (Some(u), _) => view.load_url(u).map_err(|e| e.to_string())?,
@@ -1257,7 +1162,7 @@ fn build(n: u32, window: u32, p: &Props, r: [f32; 4], b: WebViewBuilder<'_>, sch
     mac::track_main_frame(&view);
     #[cfg(not(target_os = "linux"))]
     crate::webview_look::prepare(&view);
-    Ok((view, native))
+    Ok(view)
 }
 
 /// Runs `f` on every open view.
@@ -1327,11 +1232,11 @@ fn forward_hover(n: u32, view: &WebView) {
             return;
         }
         last.set(Some(Instant::now()));
-        let _ = w;
+        let scale = w.scale_factor() as f32;
         let n = live(n);
         let Some((window, rect)) = VIEWS.with(|v| v.borrow().get(&n).map(|x| (x.window, x.rect))) else { return };
-        let z = ui_zoom(window);
-        let at = [rect[0] + x as f32 / z, rect[1] + y as f32 / z];
+        let k = handle_of(window).and_then(|h| h.scale()).unwrap_or(1.0) as f32 * ui_zoom(window);
+        let at = [rect[0] + x as f32 * scale / k, rect[1] + y as f32 * scale / k];
         if let Some(h) = handle_of(window) {
             let _ = h.inject_script(json!([{ "type": "move", "x": at[0], "y": at[1] }]));
         }
@@ -1498,176 +1403,6 @@ mod win_hover {
 
 /// WebKitGTK ships WebRTC off (Chromium and WKWebView have it on) and reads the setting when a
 /// document is created, so it is set before the view's first load.
-/// A view's top-left corner in the engine window's logical units, at UI zoom `z`: where its
-/// subsurface sits.
-#[cfg(target_os = "linux")]
-fn native_origin(r: [f32; 4], z: f32) -> [i32; 2] { [(r[0] * z).round() as i32, (r[1] * z).round() as i32] }
-
-/// Places view `native` of `window` at `r`: its subsurface moves with the engine surface's next
-/// commit, which a redraw brings.
-#[cfg(target_os = "linux")]
-fn native_bounds(native: &crate::webview_wayland::Child, window: u32, r: [f32; 4]) {
-    let z = ui_zoom(window);
-    let [x, y] = native_origin(r, z);
-    let w = ((r[0] + r[2]) * z).round() as i32 - x;
-    let h = ((r[1] + r[3]) * z).round() as i32 - y;
-    if native.set_bounds(x, y, w, h) {
-        redraw(window);
-    }
-}
-
-thread_local! {
-    /// The view the engine window's keys go to, by window.
-    #[cfg(target_os = "linux")]
-    static KEYS: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
-    /// What picking from each open page menu does, by its token (`open_menu`).
-    #[cfg(target_os = "linux")]
-    static MENUS: RefCell<HashMap<u64, Box<dyn FnOnce(Option<&str>)>>> = RefCell::new(HashMap::new());
-}
-
-/// A page's own menu (its context menu, a `<select>` list), which the system can't show beside a
-/// subsurface, opens drawn in the engine window by the host (`webviewMenu`, at window points
-/// `(x, y)`, at least `width` wide); `picked` runs with the chosen item's id, or `None`.
-#[cfg(target_os = "linux")]
-fn open_menu(window: u32, (x, y, width): (f32, f32, f32), items: Vec<serde_json::Value>, picked: impl FnOnce(Option<&str>) + 'static) {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let token = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    MENUS.with(|m| m.borrow_mut().insert(token, Box::new(picked)));
-    engine::send(json!({ "t": "webviewMenu", "token": token, "window": window_name(window), "x": x, "y": y, "minWidth": (width > 0.0).then_some(width), "items": items }));
-}
-
-/// The host's name for engine window `window` (its `id` prop).
-#[cfg(target_os = "linux")]
-fn window_name(window: u32) -> Option<String> {
-    engine::read(|e| e.tree.get(window).and_then(|n| n.props.id.clone()))
-}
-
-/// The host's answer to `open_menu`.
-pub fn menu_picked(v: &serde_json::Value) -> Result<serde_json::Value, String> {
-    #[cfg(target_os = "linux")]
-    {
-        let token = v.get("token").and_then(|t| t.as_u64()).ok_or("webview.menuPicked: needs token")?;
-        if let Some(f) = MENUS.with(|m| m.borrow_mut().remove(&token)) {
-            f(v.get("id").and_then(|i| i.as_str()));
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = v;
-    Ok(serde_json::Value::Null)
-}
-
-/// View `n` takes the engine window's keys (a click in it, or `webview.focus`): Rune hands them
-/// over and GTK hears its window gain focus, as from the system.
-#[cfg(target_os = "linux")]
-fn keys_start(n: u32) {
-    use gtk::prelude::WidgetExt;
-    use wry::WebViewExtUnix;
-    let Some((window, native, web)) = VIEWS.with(|v| v.borrow().get(&n).map(|x| (x.window, x.native.clone(), x.view.webview()))) else { return };
-    let Some(h) = handle_of(window) else { return };
-    if let Some(old) = KEYS.with(|k| k.borrow_mut().insert(window, n))
-        && old != n
-        && let Some(other) = VIEWS.with(|v| v.borrow().get(&old).map(|x| x.native.clone()))
-    {
-        crate::webview_wayland::focus_change(other.window(), false);
-    }
-    crate::webview_wayland::focus_change(native.window(), true);
-    if !web.has_focus() {
-        web.grab_focus();
-    }
-    let gtk_window = native.window().clone();
-    h.redirect_keys(Some(Box::new(move |ev| match ev {
-        rune::Redirected::Key(k) => crate::webview_wayland::key(&gtk_window, &k),
-        rune::Redirected::WindowFocus(focused) => crate::webview_wayland::focus_change(&gtk_window, focused),
-        rune::Redirected::Ended => {
-            crate::webview_wayland::focus_change(&gtk_window, false);
-            KEYS.with(|k| k.borrow_mut().retain(|_, v| *v != n));
-        }
-    })));
-}
-
-/// View `n` gives the keys back (hidden, closed, `webview.blur`).
-#[cfg(target_os = "linux")]
-fn keys_end(n: u32) {
-    let Some(window) = KEYS.with(|k| k.borrow().iter().find(|(_, v)| **v == n).map(|(w, _)| *w)) else { return };
-    KEYS.with(|k| k.borrow_mut().remove(&window));
-    if let Some(native) = VIEWS.with(|v| v.borrow().get(&n).map(|x| x.native.clone())) {
-        crate::webview_wayland::focus_change(native.window(), false);
-    }
-    if let Some(h) = handle_of(window) {
-        h.redirect_keys(None);
-    }
-}
-
-/// What GTK would do through its own windows on Wayland, done through the engine's: a click
-/// gives the view the keys, `<select>` lists and the context menu open as the engine's native
-/// menus, and tooltips (which GTK can't place beside a subsurface) don't open.
-#[cfg(target_os = "linux")]
-fn wayland_input(n: u32, view: &WebView) {
-    use gtk::prelude::WidgetExt;
-    use webkit2gtk::{OptionMenuExt, WebViewExt};
-    use wry::WebViewExtUnix;
-    let web = view.webview();
-    web.connect_button_press_event(move |_, _| {
-        let n = live(n);
-        keys_start(n);
-        if let Some(window) = VIEWS.with(|v| v.borrow().get(&n).map(|x| x.window)) {
-            engine::send(json!({ "t": "webviewPressed", "window": window_name(window) }));
-        }
-        gtk::glib::Propagation::Proceed
-    });
-    web.connect_query_tooltip(|_, _, _, _, _| false);
-    web.connect_show_option_menu(move |_, menu, _, rect| {
-        let n = live(n);
-        let Some((window, at)) = VIEWS.with(|v| v.borrow().get(&n).map(|x| (x.window, x.rect))) else { return false };
-        let z = ui_zoom(window);
-        let mut items = Vec::new();
-        for i in 0..menu.n_items() {
-            let Some(mut item) = menu.item(i) else { continue };
-            let label = item.label().map(|l| l.to_string()).unwrap_or_default();
-            if item.is_group_label() {
-                items.push(json!({ "label": label, "enabled": false }));
-                continue;
-            }
-            let label = if item.is_group_child() { format!("  {label}") } else { label };
-            items.push(json!({ "id": i.to_string(), "label": label, "enabled": item.is_enabled(), "type": "radio", "checked": item.is_selected() }));
-        }
-        let place = (at[0] + rect.x() as f32 / z, at[1] + (rect.y() + rect.height()) as f32 / z, rect.width() as f32 / z);
-        let menu = menu.clone();
-        open_menu(window, place, items, move |picked| {
-            keys_start(n);
-            if let Some(i) = picked.and_then(|p| p.parse::<u32>().ok()) {
-                menu.activate_item(i);
-            }
-            menu.close();
-        });
-        true
-    });
-    crate::webview_popups::native_context_menu(view, move |entries, (x, y), close| {
-        let n = live(n);
-        let Some((window, at)) = VIEWS.with(|v| v.borrow().get(&n).map(|x| (x.window, x.rect))) else { return close() };
-        let z = ui_zoom(window);
-        let mut items = Vec::new();
-        let mut actions = Vec::new();
-        for (label, enabled, action) in entries {
-            match action {
-                None => items.push(json!({ "type": "separator" })),
-                Some(a) => {
-                    items.push(json!({ "id": actions.len().to_string(), "label": label, "enabled": enabled }));
-                    actions.push(a);
-                }
-            }
-        }
-        open_menu(window, (at[0] + x as f32 / z, at[1] + y as f32 / z, 0.0), items, move |picked| {
-            if let Some(a) = picked.and_then(|p| p.parse::<usize>().ok()).and_then(|i| actions.get(i)) {
-                a();
-            }
-            close();
-            keys_start(n);
-        });
-    });
-    let _ = web.has_focus();
-}
-
 #[cfg(target_os = "linux")]
 fn enable_webrtc(view: &WebView) {
     use webkit2gtk::{SettingsExt, WebViewExt};
@@ -1679,26 +1414,15 @@ fn enable_webrtc(view: &WebView) {
 
 /// Creates the WebView of node `n` in a hidden window, at `r` until the window shows and draws.
 pub fn place_hidden(n: u32, window: u32, r: [f32; 4]) {
-    if VIEWS.with(|v| v.borrow().contains_key(&n)) {
-        return;
+    if !VIEWS.with(|v| v.borrow().contains_key(&n)) && !WAITING.with(|w| w.borrow().contains_key(&n)) {
+        place(n, window, r);
     }
-    #[cfg(not(target_os = "linux"))]
-    if WAITING.with(|w| w.borrow().contains_key(&n)) {
-        return;
-    }
-    // Linux views start without the window (`webview_wayland::Child`), once GTK has a display.
-    #[cfg(target_os = "linux")]
-    WAITING.with(|w| w.borrow_mut().remove(&n));
-    place(n, window, r);
 }
 
 /// Places (creating on first use) the WebView for node `n` at its slot's drawn rect.
 pub fn place(n: u32, window: u32, r: [f32; 4]) {
     let exists = VIEWS.with(|v| v.borrow().contains_key(&n));
-    let open = handle_of(window).is_some_and(|h| h.with_raw_handle(|_| ()).is_ok());
-    #[cfg(target_os = "linux")]
-    let open = open || (detached(window) && (gtk::is_initialized() || any_wayland().is_some()));
-    if !exists && !open {
+    if !exists && !handle_of(window).is_some_and(|h| h.with_raw_handle(|_| ()).is_ok()) {
         WAITING.with(|w| w.borrow_mut().insert(n, (window, r)));
         return;
     }
@@ -1713,10 +1437,8 @@ pub fn place(n: u32, window: u32, r: [f32; 4]) {
         let Some(p) = props else { return };
         let t0 = std::time::Instant::now();
         match create(n, window, &p, r) {
-            Ok((view, native)) => {
+            Ok(view) => {
                 let _ = view.set_bounds(rect(window, r));
-                #[cfg(target_os = "linux")]
-                native_bounds(&native, window, r);
                 #[cfg(target_os = "macos")]
                 mac::round(&view, corners(&p));
                 #[cfg(target_os = "windows")]
@@ -1726,13 +1448,11 @@ pub fn place(n: u32, window: u32, r: [f32; 4]) {
                 }
                 eprintln!("stella-engine metric {{\"metric\":\"webview_created\",\"ms\":{:.1},\"node\":{n}}}", t0.elapsed().as_secs_f64() * 1000.0);
                 VIEWS.with(|v| {
-                    v.borrow_mut().insert(n, View { view, native, window, born: n, key: p.id.clone(), baked: baked(&p), protocols: p.protocols.clone().into(), url: p.url.clone(), html: p.html.clone(), rect: r, visible: true, corners: corners(&p), covered: false, backed: false, applied: None, zoom: 1.0, zoomed_at: (0.0, 0.0), #[cfg(target_os = "linux")] backdrop: backdrop(n) })
+                    v.borrow_mut().insert(n, View { view, window, born: n, key: p.id.clone(), baked: baked(&p), protocols: p.protocols.clone().into(), url: p.url.clone(), html: p.html.clone(), rect: r, visible: true, corners: corners(&p), covered: false, backed: false, applied: None, zoom: 1.0, zoomed_at: (0.0, 0.0), #[cfg(target_os = "linux")] backdrop: backdrop(n) })
                 });
                 #[cfg(target_os = "linux")]
                 bridge_views();
                 element_event(n, "ready", json!({}), None);
-                #[cfg(target_os = "linux")]
-                place_detached();
             }
             Err(e) => {
                 eprintln!("stella-engine: webview failed: {e}");
@@ -1743,44 +1463,18 @@ pub fn place(n: u32, window: u32, r: [f32; 4]) {
     }
     let shape = shape(n, window, r);
     let unseen = unseen(n);
-    #[cfg(target_os = "linux")]
-    let surface = wayland_of(window).ok();
+    // Closing a pop-up runs GTK handlers that read VIEWS, so it waits for the borrow to end.
     #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-    let (hid, showed) = VIEWS.with(|v| {
+    let hid = VIEWS.with(|v| {
         let mut v = v.borrow_mut();
-        let Some(view) = v.get_mut(&n) else { return (false, false) };
-        #[cfg(not(target_os = "linux"))]
+        let Some(view) = v.get_mut(&n) else { return false };
         let k = handle_of(window).and_then(|h| h.scale()).unwrap_or(1.0) as f32;
-        // GTK draws a view at its own integer scale, in logical units like the engine's surface.
-        #[cfg(target_os = "linux")]
-        let k = {
-            use gtk::prelude::WidgetExt;
-            view.native.window().scale_factor().max(1) as f32
-        };
         let z = ui_zoom(window);
         if view.rect != r || view.zoomed_at.1 != z {
             let _ = view.view.set_bounds(rect(window, r));
-            #[cfg(target_os = "linux")]
-            native_bounds(&view.native, window, r);
             view.rect = r;
         }
-        // A view takes its window's surface once it has one, and shows anew there.
-        #[cfg(target_os = "linux")]
-        if let Some((d, s)) = surface
-            && view.native.set_parent(d, s)
-        {
-            view.visible = false;
-            view.applied = None;
-        }
         let hidden = r[2] < 1.0 || r[3] < 1.0 || shape.is_none() || view.covered || unseen || EARLY.with(|e| e.borrow().contains_key(&n));
-        // Without a surface, nothing lays the view out or covers it: it runs, unseen.
-        #[cfg(target_os = "linux")]
-        let hidden = if surface.is_none() { r[2] < 1.0 || r[3] < 1.0 || unseen } else { hidden };
-        // A view starts marked visible; one without a surface maps here.
-        #[cfg(target_os = "linux")]
-        if surface.is_none() && !hidden {
-            view.native.set_visible(true);
-        }
         if view.zoomed_at != (k, z) {
             view.zoomed_at = (k, z);
             zoom(view, k, z);
@@ -1795,36 +1489,31 @@ pub fn place(n: u32, window: u32, r: [f32; 4]) {
             view.backdrop = Some(color);
             let [r, g, b, a] = color.map(|c| c as f64 / 255.0);
             webkit2gtk::WebViewExt::set_background_color(&view.view.webview(), &gtk::gdk::RGBA::new(r, g, b, a));
-            view.native.set_background(Some(color));
+            native_shape::background(&view.view, color);
         }
         if !hidden && let Some(s) = shape {
             let key = (s, r, view.corners, k * z);
             if view.applied.as_ref() != Some(&key) {
                 #[cfg(target_os = "macos")]
                 mac::mask(&view.view, r, Some(&key.0), z);
-                #[cfg(target_os = "windows")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 native_shape::apply(&view.view, r, &key.0, view.corners, k * z);
-                #[cfg(target_os = "linux")]
-                native_shape::apply(&view.native, r, &key.0, view.corners, z, k);
                 view.applied = Some(key);
             }
         }
         if view.visible == hidden {
             let _ = view.view.set_visible(!hidden);
-            #[cfg(target_os = "linux")]
-            view.native.set_visible(!hidden);
             view.visible = !hidden;
-            return (hidden, !hidden);
+            return hidden;
         }
-        (false, false)
+        false
     });
-    // A subsurface shows with the engine surface's next commit.
-    if showed && cfg!(target_os = "linux") {
-        redraw(window);
-    }
     #[cfg(target_os = "linux")]
-    if hid {
-        keys_end(n);
+    if hid
+        && let Some(web) = VIEWS.with(|v| v.borrow().get(&n).map(|x| wry::WebViewExtUnix::webview(&x.view)))
+        && crate::webview_popups::dismiss(&web)
+    {
+        eprintln!("stella-engine: webview {n} hid with a pop-up open; closed it and released its grab");
     }
 }
 
@@ -1847,13 +1536,11 @@ fn unseen(n: u32) -> bool {
 }
 
 /// What shows of a native view that can't be masked by layers: a region of device-pixel rects,
-/// set as the view's window shape (Windows) or drawn as its alpha and input region (Wayland), so
-/// it neither draws nor takes the pointer outside it.
+/// set as the view's window shape so it neither draws nor takes the pointer outside it.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod native_shape {
     /// Rows of the view's own rounded rect, of what its clips leave, of what is cut out, and of
     /// what only takes the pointer from it.
-    #[cfg(target_os = "windows")]
     type Region<'a> = (&'a [[i32; 4]], &'a [[i32; 4]], &'a [[i32; 4]], &'a [[i32; 4]]);
     /// Device-pixel rows `[x, y, w, h]` covering a rect with corner radii (top-left, top-right,
     /// bottom-right, bottom-left), relative to `origin`; rows with the same span are merged.
@@ -1882,7 +1569,6 @@ mod native_shape {
     }
 
     /// The view at `r` shows `shape` (window coordinates), rounded by its own `corners`.
-    #[cfg(target_os = "windows")]
     pub fn apply(view: &wry::WebView, r: [f32; 4], shape: &super::Shape, corners: [f32; 4], k: f32) {
         let origin = [(r[0] * k).round() as i32, (r[1] * k).round() as i32];
         let whole = shape.cuts.is_empty() && shape.hits.is_empty() && super::contains(shape.vis, r) && corners.iter().chain(&shape.round).all(|c| *c <= 0.0);
@@ -1897,39 +1583,96 @@ mod native_shape {
         platform::set(view, Some((&own, &vis, &cuts, &hits)));
     }
 
-    /// The view at `r` shows `shape` (window coordinates), rounded by its own `corners`: drawn
-    /// at GTK's scale `gs` (device pixels a logical unit), its input region in logical units, at
-    /// the window's UI zoom `z`.
     #[cfg(target_os = "linux")]
-    pub fn apply(native: &crate::webview_wayland::Child, r: [f32; 4], shape: &super::Shape, corners: [f32; 4], z: f32, gs: f32) {
-        let whole = shape.cuts.is_empty() && shape.hits.is_empty() && super::contains(shape.vis, r) && corners.iter().chain(&shape.round).all(|c| *c <= 0.0);
-        if whole {
-            native.set_mask(None, None);
-            return;
+    pub use platform::background;
+
+    #[cfg(target_os = "linux")]
+    mod platform {
+        use gtk::prelude::{Cast, WidgetExt};
+        use std::sync::OnceLock;
+        use wry::WebViewExtUnix;
+        use x11_dl::xfixes;
+        use x11_dl::xlib::XRectangle;
+
+        const SHAPE_BOUNDING: i32 = 0;
+        const SHAPE_INPUT: i32 = 2;
+
+        fn lib() -> Option<&'static xfixes::Xlib> {
+            static LIB: OnceLock<Option<xfixes::Xlib>> = OnceLock::new();
+            LIB.get_or_init(|| xfixes::Xlib::open().ok()).as_ref()
         }
-        let at = super::native_origin(r, z);
-        let region = |k: f32, pass: bool| {
-            let origin = [at[0] * k as i32, at[1] * k as i32];
-            let make = |rows: Vec<[i32; 4]>| {
-                let region = gtk::cairo::Region::create();
-                for q in rows {
-                    let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(q[0], q[1], q[2], q[3]));
-                }
-                region
+
+        /// wry's X11 container (the foreign window its GTK toplevel wraps) with GDK's display.
+        fn container(view: &wry::WebView) -> Option<(*mut x11_dl::xlib::Display, std::os::raw::c_ulong, gtk::gdk::Display)> {
+            let top = view.webview().toplevel().and_then(|t| t.downcast::<gtk::Window>().ok())?;
+            let xw = top.window()?.downcast::<gdkx11::X11Window>().ok()?;
+            let display = gtk::gdk::Display::default()?;
+            let xd = display.clone().downcast::<gdkx11::X11Display>().ok()?;
+            // SAFETY: GDK's Xlib display, alive as long as GDK is.
+            let dpy = unsafe { xd.xdisplay() } as *mut x11_dl::xlib::Display;
+            Some((dpy, xw.xid(), display))
+        }
+
+        /// What the X server fills the container and the view's own windows with where it exposes
+        /// them before WebKit draws.
+        pub fn background(view: &wry::WebView, [r, g, b, _]: [u8; 4]) {
+            fn paint(window: &gtk::gdk::Window, color: &gtk::cairo::SolidPattern) {
+                use gtk::gdk::prelude::WindowExtManual;
+                window.set_background_pattern(Some(color));
+                window.children().iter().for_each(|child| paint(child, color));
+            }
+            if let Some(window) = view.webview().window() {
+                paint(&window, &gtk::cairo::SolidPattern::from_rgb(f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0));
+            }
+            static XLIB: OnceLock<Option<x11_dl::xlib::Xlib>> = OnceLock::new();
+            let Some(x) = XLIB.get_or_init(|| x11_dl::xlib::Xlib::open().ok()).as_ref() else { return };
+            let Some((dpy, win, display)) = container(view) else { return };
+            let pixel = 0xff00_0000 | std::os::raw::c_ulong::from(r) << 16 | std::os::raw::c_ulong::from(g) << 8 | std::os::raw::c_ulong::from(b);
+            gtk::gdk::error_trap_push();
+            // SAFETY: `dpy` is GDK's live Xlib display and `win` wry's container.
+            unsafe { (x.XSetWindowBackground)(dpy, win, pixel) };
+            display.flush();
+            gtk::gdk::error_trap_pop_ignored();
+        }
+
+        /// Shapes wry's X11 container (the foreign window its GTK toplevel wraps): the X server
+        /// clips the page's drawing and pointer hits to the region, and the engine window under
+        /// it gets what falls outside.
+        pub fn set(view: &wry::WebView, region: Option<super::Region<'_>>) {
+            let Some(x) = lib() else { return };
+            let Some((dpy, win, display)) = container(view) else { return };
+            let make = |rects: &[[i32; 4]]| {
+                let mut xr: Vec<XRectangle> = rects.iter().map(|q| XRectangle { x: q[0] as i16, y: q[1] as i16, width: q[2].max(0) as u16, height: q[3].max(0) as u16 }).collect();
+                // SAFETY: `dpy` is GDK's live Xlib display; the rects outlive the call.
+                unsafe { (x.XFixesCreateRegion)(dpy, xr.as_mut_ptr(), xr.len() as i32) }
             };
-            let shows = make(rows(r, corners, k * z, origin));
-            let _ = shows.intersect(&make(rows(shape.vis, shape.round, k * z, origin)));
-            for (c, radii) in &shape.cuts {
-                let _ = shows.subtract(&make(rows(*c, *radii, k * z, origin)));
-            }
-            if pass {
-                for (c, radii) in &shape.hits {
-                    let _ = shows.subtract(&make(rows(*c, *radii, k * z, origin)));
+            gtk::gdk::error_trap_push();
+            match region {
+                None => {
+                    // SAFETY: as above; region 0 (None) removes the shape.
+                    unsafe {
+                        (x.XFixesSetWindowShapeRegion)(dpy, win, SHAPE_BOUNDING, 0, 0, 0);
+                        (x.XFixesSetWindowShapeRegion)(dpy, win, SHAPE_INPUT, 0, 0, 0);
+                    }
+                }
+                Some((own, vis, cuts, hits)) => {
+                    let (a, b, c, d) = (make(own), make(vis), make(cuts), make(hits));
+                    // SAFETY: as above; every region is created here and destroyed after use.
+                    unsafe {
+                        (x.XFixesIntersectRegion)(dpy, a, a, b);
+                        (x.XFixesSubtractRegion)(dpy, a, a, c);
+                        (x.XFixesSetWindowShapeRegion)(dpy, win, SHAPE_BOUNDING, 0, 0, a);
+                        (x.XFixesSubtractRegion)(dpy, a, a, d);
+                        (x.XFixesSetWindowShapeRegion)(dpy, win, SHAPE_INPUT, 0, 0, a);
+                        for r in [a, b, c, d] {
+                            (x.XFixesDestroyRegion)(dpy, r);
+                        }
+                    }
                 }
             }
-            (0..shows.num_rectangles()).map(|i| shows.rectangle(i)).map(|q| [q.x(), q.y(), q.width(), q.height()]).collect::<Vec<_>>()
-        };
-        native.set_mask(Some((region(gs, false), f64::from(gs))), Some(region(1.0, true)));
+            display.flush();
+            gtk::gdk::error_trap_pop_ignored();
+        }
     }
 
     #[cfg(target_os = "windows")]
@@ -1978,9 +1721,21 @@ mod native_shape {
 
 /// Applies the view's page zoom at window scale `k` and the window's UI zoom `z`: a CSS pixel is
 /// one engine point, which the UI zoom enlarges as Electron's page zoom does its iframes.
+/// WebKitGTK lays pages out at GTK's integer scale (GDK_SCALE), not the window's: its zoom
+/// makes up the difference.
 fn zoom(view: &View, k: f32, z: f32) {
-    let _ = k;
-    let _ = view.view.zoom(f64::from(z) * view.zoom);
+    #[cfg(target_os = "linux")]
+    let base = {
+        use gtk::prelude::WidgetExt;
+        use wry::WebViewExtUnix;
+        f64::from(k) / f64::from(view.view.webview().scale_factor().max(1))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let base = {
+        let _ = k;
+        1.0
+    };
+    let _ = view.view.zoom(base * f64::from(z) * view.zoom);
 }
 
 /// The webview's corner radii (top-left, top-right, bottom-right, bottom-left).
@@ -2474,8 +2229,9 @@ mod mac {
 }
 
 /// A transparent view's page background on Linux: what the engine draws under it (its own and its
-/// ancestors' fills down to the first opaque one, over Electron's default white): a WebKitGTK
-/// view made transparent redraws only its last damage on a full repaint, leaving the rest black.
+/// ancestors' fills down to the first opaque one, over Electron's default white). wry's X11
+/// container is an opaque child window, and a WebKitGTK view made transparent redraws only its
+/// last damage on a full repaint, leaving the rest black.
 #[cfg(target_os = "linux")]
 fn backdrop(n: u32) -> Option<[u8; 4]> {
     engine::read(|e| {
@@ -2614,18 +2370,6 @@ pub fn take_over(old: u32, window: u32) {
     for (n, mut view) in views {
         view.window = window;
         view.applied = None;
-        #[cfg(target_os = "linux")]
-        {
-            keys_end(n);
-            if view.visible {
-                let _ = view.view.set_visible(false);
-                view.native.set_visible(false);
-                view.visible = false;
-            }
-            if let Ok((d, s)) = wayland_of(window) {
-                view.native.set_parent(d, s);
-            }
-        }
         match fresh.iter().position(|(_, p)| same_page(&view, p)) {
             Some(i) => {
                 let to = fresh.remove(i).0;
@@ -2641,9 +2385,11 @@ pub fn take_over(old: u32, window: u32) {
                 #[cfg(target_os = "linux")]
                 crate::webview_input::forget(n);
                 if view.visible {
-                    let _ = view.view.set_visible(false);
                     #[cfg(target_os = "linux")]
-                    view.native.set_visible(false);
+                    if crate::webview_popups::dismiss(&wry::WebViewExtUnix::webview(&view.view)) {
+                        eprintln!("stella-engine: webview {n} parked with a pop-up open; closed it and released its grab");
+                    }
+                    let _ = view.view.set_visible(false);
                     view.visible = false;
                 }
                 PARKED.with(|p| p.borrow_mut().push((now, view)));
@@ -2696,8 +2442,6 @@ fn expire_parked() {
 pub fn close(n: u32) {
     EARLY.with(|e| e.borrow_mut().remove(&n));
     DRAWN.with(|d| d.borrow_mut().remove(&n));
-    #[cfg(target_os = "linux")]
-    keys_end(n);
     let gone = VIEWS.with(|v| v.borrow_mut().remove(&n));
     #[cfg(target_os = "linux")]
     crate::webview_input::forget(n);
@@ -2723,7 +2467,8 @@ pub fn close_window(window: u32) {
     destroy(gone.into_iter().chain(parked).collect());
 }
 
-/// Drops views and lets GTK finish their teardown.
+/// wry's X11 teardown destroys its container before GTK unmaps it, which GDK would treat as a
+/// fatal X error; ignore the errors of the teardown's requests.
 fn destroy(views: Vec<View>) {
     if views.is_empty() {
         return;
@@ -2731,16 +2476,18 @@ fn destroy(views: Vec<View>) {
     pages(|p| views.iter().for_each(|v| drop(p.remove(&v.born))));
     #[cfg(target_os = "linux")]
     {
-        drop(views);
-        // A window whose keys went to a view that is gone has them back.
-        let stale: Vec<u32> = KEYS.with(|k| k.borrow().iter().filter(|(_, n)| VIEWS.with(|x| !x.borrow().contains_key(*n))).map(|(w, _)| *w).collect());
-        for window in stale {
-            KEYS.with(|k| k.borrow_mut().remove(&window));
-            if let Some(h) = handle_of(window) {
-                h.redirect_keys(None);
+        for v in &views {
+            if crate::webview_popups::dismiss(&wry::WebViewExtUnix::webview(&v.view)) {
+                eprintln!("stella-engine: webview {} closed with a pop-up open; closed it and released its grab", v.born);
             }
         }
+        gtk::gdk::error_trap_push();
+        drop(views);
         pump();
+        if let Some(d) = gtk::gdk::Display::default() {
+            d.sync();
+        }
+        gtk::gdk::error_trap_pop_ignored();
         bridge_views();
         TEARDOWN.with(|t| t.set(Some(std::time::Instant::now() + TEARDOWN_FOR)));
     }
@@ -2781,20 +2528,8 @@ pub fn command(cmd: &str, n: u32, v: &serde_json::Value, blobs: &HashMap<u32, st
         "webview.reload" => with_view(n, |w| w.view.reload().map_err(|e| e.to_string()))??,
         "webview.back" => with_view(n, |w| w.view.evaluate_script("history.back()").map_err(|e| e.to_string()))??,
         "webview.forward" => with_view(n, |w| w.view.evaluate_script("history.forward()").map_err(|e| e.to_string()))??,
-        #[cfg(not(target_os = "linux"))]
         "webview.focus" => with_view(n, |w| w.view.focus().map_err(|e| e.to_string()))??,
-        #[cfg(not(target_os = "linux"))]
         "webview.blur" => with_view(n, |w| w.view.focus_parent().map_err(|e| e.to_string()))??,
-        #[cfg(target_os = "linux")]
-        "webview.focus" => {
-            with_view(n, |_| ())?;
-            keys_start(n);
-        }
-        #[cfg(target_os = "linux")]
-        "webview.blur" => {
-            with_view(n, |_| ())?;
-            keys_end(n);
-        }
         "webview.zoom" => {
             let factor = v.get("factor").and_then(|f| f.as_f64()).unwrap_or(1.0);
             VIEWS.with(|views| {

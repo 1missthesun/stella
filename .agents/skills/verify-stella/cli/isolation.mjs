@@ -113,29 +113,6 @@ export const ensureXvfb = () => {
   return fetched.ok && resolveXvfb() ? { path: resolveXvfb() } : { path: null, output: fetched.output };
 };
 
-const swayCacheDir = () =>
-  path.join(process.env.XDG_CACHE_HOME?.trim() || path.join(os.homedir(), ".cache"), "stella-verify", "sway");
-
-/**
- * A sway for a hidden Rune run's private headless Wayland display (wlroots' headless backend,
- * software rendering): the system's, or one unpacked into the cache by scripts/fetch-sway.sh.
- * `libDir` is set for the unpacked one, which runs with it on LD_LIBRARY_PATH; `grim` (with
- * `grimLibDir` likewise) takes shots of its screen.
- */
-export const ensureSway = () => {
-  const own = process.env.STELLA_VERIFY_SWAY?.trim();
-  if (own && existsSync(own)) return { path: own, libDir: null };
-  const cached = path.join(swayCacheDir(), "usr/bin/sway");
-  const result = spawnSync(path.join(skillRoot, "scripts/fetch-sway.sh"), [], { encoding: "utf8", env: { ...process.env, STELLA_VERIFY_SWAY_DIR: swayCacheDir() } });
-  const found = result.status === 0 ? result.stdout.trim().split("\n").pop() : "";
-  if (!found || !existsSync(found)) return { path: null, libDir: null, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim().slice(-600) };
-  // grim for shots of its screen: the system's, or the one fetch-sway.sh unpacked.
-  const systemGrim = spawnSync("sh", ["-c", "command -v grim"], { encoding: "utf8" }).stdout?.trim();
-  const cachedGrim = path.join(swayCacheDir(), "usr/bin/grim");
-  const grim = systemGrim || (existsSync(cachedGrim) ? cachedGrim : null);
-  return { path: found, libDir: found === cached ? path.join(swayCacheDir(), "usr/lib") : null, grim, grimLibDir: grim === cachedGrim ? path.join(swayCacheDir(), "usr/lib") : null };
-};
-
 const installedAppDirs = () =>
   [
     process.env.STELLA_APP_DIR,

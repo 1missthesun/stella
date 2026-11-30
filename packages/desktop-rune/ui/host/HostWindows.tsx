@@ -6,7 +6,6 @@
 import { memo, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { WindowSnapshot } from "../../host/electron/browser-window";
 import { MessageBoxes } from "./MessageBoxes";
-import { PopupMenus } from "./PopupMenus";
 import { MediaWindow } from "./MediaWebView";
 
 const noWindows: WindowSnapshot[] = [];
@@ -103,7 +102,6 @@ export function HostWindow({ window: w, chrome, children }: { window: WindowSnap
         />
       ))}
       <MessageBoxes windowId={w.id} isMain={w.engineId === "main"} />
-      <PopupMenus windowId={w.engineId} />
     </window>
   );
 }

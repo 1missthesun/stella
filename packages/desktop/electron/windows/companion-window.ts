@@ -51,7 +51,6 @@ import { loadWindow } from "./window-load.js";
 import {
   HyprlandIpc,
   isNativeWayland,
-  windowOwnerPid,
   type HyprlandDispatch,
   type HyprlandMonitor,
 } from "./hyprland-ipc.js";
@@ -675,7 +674,6 @@ export class CompanionWindowController {
     this.anchor = this.clampAnchor(this.resolveAnchor());
     this.applyBounds();
     const title = STELLA_CAPTURE_EXCLUDED_TITLE_PREFIXES[0];
-    const ownerPid = windowOwnerPid();
     const wanted: Record<CompanionWindowKind, { width: number; height: number }> =
       { mark: COMPANION_COMPACT_SIZE, panel: COMPANION_FULL_SIZE };
     const deadline = performance.now() + HYPRLAND_ATTACH_TIMEOUT_MS;
@@ -694,7 +692,7 @@ export class CompanionWindowController {
         const size = wanted[kind];
         const client = clients.find(
           (c) =>
-            c.pid === ownerPid &&
+            c.pid === process.pid &&
             c.title === title &&
             c.mapped !== false &&
             c.size[0] === size.width &&

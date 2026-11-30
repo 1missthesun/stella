@@ -2646,16 +2646,31 @@ static int library_installed(const char *soname) {
 
 /* The Rune engine links WebKitGTK 4.1 for the web pages it shows, which the
  * launcher no longer needs itself: a system without it keeps Electron until it
- * is installed. Electron carries its own. */
+ * is installed. The engine also draws through X11 whenever DISPLAY is set
+ * (XWayland under a Wayland session; packages/desktop-rune/engine/src/main.rs
+ * linux_backend), and winit loads libxkbcommon-x11 when it opens the first
+ * window: without it the engine panics before Stella is up. Electron carries
+ * its own. */
 static int engine_libraries_present(void) {
     static int known = -1;
+    const char *display = getenv("DISPLAY"), *backend = getenv("STELLA_RUNE_BACKEND");
+    void *lib;
     if (known >= 0) return known;
     if (!library_installed("libwebkit2gtk-4.1.so.0") || !library_installed("libjavascriptcoregtk-4.1.so.0")) {
         LOG("launcher: WebKitGTK 4.1 is not installed, and Stella's engine needs it; starting Electron "
             "(install webkit2gtk-4.1 or libwebkit2gtk-4.1-0)");
         return known = 0;
     }
-    return known = 1;
+    if (!display || !*display || (backend && !strcmp(backend, "wayland"))) return known = 1;
+    lib = dlopen("libxkbcommon-x11.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) lib = dlopen("libxkbcommon-x11.so", RTLD_LAZY | RTLD_LOCAL);
+    if (lib) {
+        dlclose(lib);
+        return known = 1;
+    }
+    LOG("launcher: libxkbcommon-x11 is not installed, and Stella's engine needs it on X11; starting Electron "
+        "(install libxkbcommon-x11-0 or libxkbcommon-x11)");
+    return known = 0;
 }
 
 /* Rune is the engine wherever the source supports it. --engine, the

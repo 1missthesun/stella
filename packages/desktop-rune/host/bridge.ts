@@ -3,7 +3,6 @@
 // STELLA_RUNE_BRIDGE_IN_FD. Protocol and element reference: host/ELEMENTS.md.
 
 import { writeSync } from "node:fs";
-import { drawnMenus, drawsMenus } from "./services/drawn-menus";
 import type { P2pNodeEvent } from "@stella/contracts/p2p";
 
 export const now = () => performance.timeOrigin + performance.now();
@@ -195,9 +194,6 @@ export type EngineEvent =
   | { t: "reply"; rid: number; ok: boolean; value?: unknown; error?: string }
   | { t: "window"; id: string | null; n: number; kind: WindowEventKind; w?: number; h?: number }
   | { t: "menu"; id: string }
-  /** A web view's own menu (its context menu or a `<select>` list) where the system has no native one: answered with `webview.menuPicked`. */
-  | { t: "webviewPressed"; window: string | null }
-  | { t: "webviewMenu"; token: number; window: string | null; x: number; y: number; minWidth?: number; items: MenuItem[] }
   | { t: "tray"; id: string; kind: "click" | "menu"; item?: string }
   | { t: "shortcut"; accelerator: string; accel: string }
   | { t: "notification"; id: string | null; action: string; reply?: string | null }
@@ -269,24 +265,6 @@ function dispatch(e: EngineEvent) {
   const set = listeners.get(e.t);
   if (set) for (const fn of set) { try { fn(e); } catch (err) { console.error("[bridge] listener failed", err); } }
 }
-
-/** `menu.popup` drawn in the window: the pick also comes as a `menu` event, as from the engine's native menu. */
-async function drawnPopup(items: MenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string }): Promise<string | null> {
-  const where = at.anchor ? { anchor: at.anchor } : { x: at.x ?? 0, y: at.y ?? 0 };
-  const picked = await drawnMenus.open({ window: at.window ?? null, items, at: where });
-  if (picked) dispatch({ t: "menu", id: picked });
-  return picked;
-}
-
-// A drawn menu closes as a native one does: when its window loses focus, or on a click into a
-// web view (a subsurface, whose clicks the window's UI never sees).
-onEngineEvent("window", (e) => {
-  if (drawsMenus && e.kind === "blur") drawnMenus.dismiss(e.id);
-});
-onEngineEvent("webviewPressed", (e) => drawnMenus.dismiss(e.window));
-onEngineEvent("webviewMenu", (e) => {
-  void drawnMenus.open({ window: e.window, items: e.items, at: { x: e.x, y: e.y }, minWidth: e.minWidth, page: true }).then((id) => request("webview.menuPicked", { token: e.token, id }).catch(() => {}));
-});
 
 /** Reads engine events until the engine closes the pipe, then exits. */
 export async function listen(extra?: (e: EngineEvent) => void) {
@@ -434,7 +412,7 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
     menu: {
       /** A native pop-up menu at a window point, or under an element (`anchor` = its `id`). Resolves with the picked id. */
       popup: (items: MenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string }) =>
-        drawsMenus ? drawnPopup(items, at) : request<string | null>("menu.popup", { items, window: at.window, x: at.x, y: at.y, target: at.anchor }),
+        request<string | null>("menu.popup", { items, window: at.window, x: at.x, y: at.y, target: at.anchor }),
       /** The macOS menu bar from an Electron-style template (top-level submenus; `role: "appMenu"` is the app menu). Picks arrive as `menu` events. A no-op off macOS. */
       setApplicationMenu: (items: MenuItem[] | null) => request("menu.setApplicationMenu", { items: items ?? [] }),
     },

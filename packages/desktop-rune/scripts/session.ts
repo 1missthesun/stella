@@ -31,21 +31,20 @@
 // --installed lets app-source updates move this checkout, as in an installed app (prove those from a clone).
 // --audible plays sound; test copies are muted otherwise (STELLA_RUNE_MUTE_AUDIO).
 // With STELLA_LAUNCHER=1 and a socket on fd 3, the app gets that launcher channel, as from a launcher.
-// Linux runs the engine on a private headless Wayland display (sway on wlroots' headless backend,
-// software rendering; SCALE=<n> sets its output scale), inside a mount namespace where the real ~/.stella is the
+// Linux runs the engine on a private Xvfb, inside a mount namespace where the real ~/.stella is the
 // run's data (bwrap; STELLA_VERIFY_HOME_JAIL=0 turns it off). macOS runs windows unseen (RUNE_UNSEEN:
 // invisible, click-through, never activated, still presenting for shot/record/input); --show puts a real
 // window on screen under a shared window slot (~/projects/rune-window-slot.sh), without focus.
 // Linux --show runs on the real display (Hyprland: floating, no initial focus, W×H at POS="x y").
 // --default-size opens the main window as the launcher does (no STELLA_RUNE_W/H: Electron's size and
-// place); SCREEN=WxH sizes the private display. The run name defaults to one per checkout.
+// place); SCREEN=WxH sizes the private Xvfb. The run name defaults to one per checkout.
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { borrowClaudeLogin, ensureSway, installedAppSharingGit, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
+import { borrowClaudeLogin, ensureXvfb, installedAppSharingGit, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -105,10 +104,18 @@ const cmdline = (pid: number): string[] => {
   try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"); } catch { return []; }
 };
 
-/** The run's private compositor, only while it is the process this script started: its Wayland socket. */
+/** A display no other X server (the verify harness's, another agent's) holds, outside the harness's range. */
+const freeDisplay = () => {
+  for (let n = 140; n < 200; n++) {
+    if (!existsSync(`/tmp/.X11-unix/X${n}`) && !existsSync(`/tmp/.X${n}-lock`)) return `:${n}`;
+  }
+  throw new Error("No free X display in :140-:199.");
+};
+
+/** The run's Xvfb, only while it is the process this script started and still serves the run's display. */
 const ownDisplay = (run: Run) => {
-  const pid = run.pids.compositor;
-  if (!run.display || !pid || !alive(pid) || !cmdline(pid).join(" ").includes(path.join(RUN_DIR, "sway.conf")) || !existsSync(run.display)) throw new Error(`Run ${runName} has no live display of its own.`);
+  const pid = run.pids.xvfb;
+  if (!run.display || !pid || !alive(pid) || !cmdline(pid).includes(run.display)) throw new Error(`Run ${runName} has no live display of its own.`);
   return run.display;
 };
 
@@ -283,11 +290,11 @@ const showOnHyprland = async (env: Record<string, string>, command: string[], w:
   return pid;
 };
 
-/** The last lines of the run's log that say something (sway's own chatter left out). */
+/** The last lines of the run's log that say something (Xvfb's keymap chatter left out). */
 const logTail = (lines = 25) => {
   try {
     return readFileSync(path.join(RUN_DIR, "host.log"), "utf8").split("\n")
-      .filter((line) => line.trim() && !/^\d\d:\d\d:\d\d\.\d{3} \[(INFO|DEBUG|ERROR)\] \[(sway|wlr|backend|render|types)\//.test(line)).slice(-lines).join("\n");
+      .filter((line) => line.trim() && !/xkbcomp|Symbol map for key|Using last definition|^>\s/.test(line)).slice(-lines).join("\n");
   } catch { return ""; }
 };
 
@@ -342,7 +349,7 @@ async function start() {
   // STELLA_RUNE_UI_MODE=production runs the UI as installed Stella does (perf.ts sets it).
   // PIPEWIRE_NODE points the engine's microphone (and other PipeWire/ALSA clients) at one source, e.g. a
   // virtual one a proof plays speech into.
-  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PIPEWIRE_NODE$|MIMALLOC_|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$)/.test(key) && value) env[key] = value;
+  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|PIPEWIRE_NODE$|MIMALLOC_|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$)/.test(key) && value) env[key] = value;
   const launcherChannel = (() => { try { return process.env.STELLA_LAUNCHER === "1" && fstatSync(3).isSocket(); } catch { return false; } })();
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";
@@ -418,46 +425,19 @@ async function start() {
       for (const key of ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE", "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE", "GDK_SCALE", "XCURSOR_THEME", "XCURSOR_SIZE", "XCURSOR_PATH"]) {
         if (process.env[key]) env[key] = process.env[key]!;
       }
+      if (process.env.STELLA_RUNE_BACKEND) env.STELLA_RUNE_BACKEND = process.env.STELLA_RUNE_BACKEND;
     } else {
-      const sway = ensureSway();
-      if (!sway.path) fail(`no sway for the run's private display (system sway, STELLA_VERIFY_SWAY=<path>, or .agents/skills/verify-stella/scripts/fetch-sway.sh): ${sway.output ?? ""}`);
+      const xvfbBin = process.env.XVFB ?? ensureXvfb().path;
+      if (!xvfbBin) fail("no Xvfb (system Xvfb, XVFB=<path>, or .agents/skills/verify-stella/scripts/fetch-xvfb.sh).");
+      display = flag("--display") ?? freeDisplay();
       const [sw, sh] = process.env.SCREEN?.split("x").map(Number) ?? [w + 40, h + 40];
-      const scale = Number(process.env.SCALE ?? 1) || 1;
-      // Its own runtime folder: the socket, and nothing of the user's session (the engine keeps the
-      // real one, for the session bus and PipeWire).
-      const runtime = path.join(RUN_DIR, "wl");
-      rmSync(runtime, { recursive: true, force: true });
-      mkdirSync(runtime, { recursive: true, mode: 0o700 });
-      const conf = path.join(RUN_DIR, "sway.conf");
-      writeFileSync(conf, [
-        "xwayland disable",
-        `output HEADLESS-1 mode --custom ${Math.round(sw * scale)}x${Math.round(sh * scale)}@60Hz scale ${scale} position 0 0`,
-        "default_border none",
-        "default_floating_border none",
-        "focus_on_window_activation none",
-        // Floating at its own size, as on the user's screen, from the top left (the main window
-        // fills the screen as Electron sizes it: SCREEN is W+40×H+40 unless set).
-        `for_window [app_id=".*"] floating enable, move position 0 0`,
-        "",
-      ].join("\n"));
-      const compositor = spawn(sway.path!, ["--unsupported-gpu", "-c", conf], {
-        stdio: ["ignore", log, log],
-        detached: true,
-        env: {
-          HOME: homeDir, PATH: process.env.PATH ?? "/usr/bin:/bin", USER: process.env.USER ?? "", XDG_RUNTIME_DIR: runtime,
-          WLR_BACKENDS: "headless", WLR_RENDERER: "pixman", WLR_HEADLESS_OUTPUTS: "1", WLR_LIBINPUT_NO_DEVICES: "1",
-          ...(sway.libDir ? { LD_LIBRARY_PATH: sway.libDir } : {}),
-        },
-      });
-      pids.compositor = compositor.pid!;
-      compositor.unref();
-      display = path.join(runtime, "wayland-1");
-      for (let i = 0; i < 100 && alive(compositor.pid!) && !existsSync(display); i++) await Bun.sleep(50);
-      if (!alive(compositor.pid!) || !existsSync(display)) throw new Error(`The run's private display (sway) could not start; see ${path.join(RUN_DIR, "host.log")}.`);
+      const xvfb = spawn(xvfbBin!, [display, "-screen", "0", `${sw}x${sh}x24`, "-nolisten", "tcp"], { stdio: ["ignore", log, log], detached: true });
+      pids.xvfb = xvfb.pid!;
+      xvfb.unref();
+      for (let i = 0; i < 100 && alive(xvfb.pid!) && !existsSync(`/tmp/.X11-unix/X${display.slice(1)}`); i++) await Bun.sleep(50);
+      if (!alive(xvfb.pid!)) throw new Error(`Xvfb could not start on ${display}; see ${path.join(RUN_DIR, "host.log")}.`);
       Object.assign(env, {
-        // An absolute socket path: the engine keeps the real XDG_RUNTIME_DIR.
-        WAYLAND_DISPLAY: display,
-        XDG_SESSION_TYPE: "wayland",
+        DISPLAY: display,
         // Software Vulkan (lavapipe) unless the caller names a driver (e.g. NVIDIA's ICD, to measure real GPU memory).
         VK_ICD_FILENAMES: process.env.STELLA_RUNE_VK_ICD || "/usr/share/vulkan/icd.d/lvp_icd.json",
         STELLA_RUNE_SCREEN_W: String(sw),
@@ -673,11 +653,8 @@ async function shot(file: string) {
     return;
   }
   // --screen: everything on the run's private display, separate pop-up windows included.
-  const tools = ensureSway();
-  const grimEnv: Record<string, string | undefined> = { ...process.env, WAYLAND_DISPLAY: ownDisplay(run) };
-  if (tools.grimLibDir) grimEnv.LD_LIBRARY_PATH = [tools.grimLibDir, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":");
-  const r = spawnSync(tools.grim ?? "grim", [target], { env: grimEnv, stdio: "inherit" });
-  if (r.status !== 0) fail("screenshot failed (`grim` on the run's display)");
+  const r = spawnSync("import", ["-window", "root", target], { env: { ...process.env, DISPLAY: ownDisplay(run) }, stdio: "inherit" });
+  if (r.status !== 0) fail("screenshot failed (ImageMagick `import` on the run's display)");
   console.log(target);
 }
 
@@ -713,7 +690,7 @@ async function stop(): Promise<Run | null> {
   if (!existsSync(POINTER)) { console.log("no run"); return null; }
   const run = readRun();
   const app = run.pids.host ?? run.pids.engine;
-  const marker: Record<string, string | undefined> = { host: "host/services/headless.ts", engine: run.engine?.path ?? process.env.BIN ?? "stella-engine", compositor: path.join(RUN_DIR, "sway.conf") };
+  const marker: Record<string, string | undefined> = { host: "host/services/headless.ts", engine: run.engine?.path ?? process.env.BIN ?? "stella-engine", xvfb: run.display };
   const ours = (name: string, pid: number) => alive(pid) && !!marker[name] && cmdline(pid).join(" ").includes(marker[name]!);
   const tree = app && ours(run.pids.host ? "host" : "engine", app) ? descendants(app) : [];
   const quitAt = Date.now();
@@ -725,7 +702,7 @@ async function stop(): Promise<Run | null> {
   for (let i = 0; i < 30 && tree.some(alive); i++) await Bun.sleep(100);
   const lingering = tree.filter(alive).map((pid) => ({ pid, command: cmdline(pid).slice(0, 3).join(" ") }));
   const signal = (sig: NodeJS.Signals) => {
-    for (const name of ["host", "engine", "compositor"]) {
+    for (const name of ["host", "engine", "xvfb"]) {
       const pid = run.pids[name];
       if (!pid || !ours(name, pid)) continue;
       try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch {} }

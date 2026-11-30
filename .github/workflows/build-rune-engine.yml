@@ -140,7 +140,7 @@ jobs:
         run: rm -f "${RUNNER_TEMP//\\//}/rune_deploy_key"
 
   linux-launch:
-    name: launch (linux-x64, headless sway + lavapipe)
+    name: launch (linux-x64, Xvfb + lavapipe)
     needs: engine
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -157,8 +157,8 @@ jobs:
       - name: Runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends sway grim imagemagick mesa-vulkan-drivers \
-            libvulkan1 libgtk-3-0t64 libwebkit2gtk-4.1-0 unzip \
+          sudo apt-get install -y --no-install-recommends xvfb xauth imagemagick mesa-vulkan-drivers \
+            libvulkan1 libgtk-3-0t64 libwebkit2gtk-4.1-0 libxkbcommon-x11-0 unzip \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-pulseaudio gstreamer1.0-nice gstreamer1.0-tools \
             libasound2t64 libasound2-plugins pulseaudio
           pulseaudio --start --exit-idle-time=-1
@@ -186,18 +186,12 @@ jobs:
           out="$RUNNER_TEMP/launch"
           mkdir -p "$out"
           engine_pid=""
-          # A private headless Wayland display: sway on wlroots' headless backend, software rendering.
-          wl="$RUNNER_TEMP/wl"
-          mkdir -p -m 700 "$wl"
-          printf '%s\n' 'xwayland disable' 'output HEADLESS-1 mode --custom 1320x860@60Hz position 0 0' \
-            'for_window [app_id=".*"] floating enable, move position 0 0' > "$wl/sway.conf"
-          XDG_RUNTIME_DIR="$wl" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
-            sway --unsupported-gpu -c "$wl/sway.conf" > "$out/sway.log" 2>&1 &
-          compositor=$!
-          trap 'kill $engine_pid $compositor 2>/dev/null || true' EXIT
-          for _ in $(seq 100); do [ -e "$wl/wayland-1" ] && break; sleep 0.05; done
+          Xvfb :93 -screen 0 1320x860x24 -nolisten tcp &
+          xvfb=$!
+          trap 'kill $engine_pid $xvfb 2>/dev/null || true' EXIT
+          for _ in $(seq 100); do [ -e /tmp/.X11-unix/X93 ] && break; sleep 0.05; done
           t0=$(date +%s%3N)
-          WAYLAND_DISPLAY="$wl/wayland-1" STELLA_RUNE_T0="$t0" STELLA_RUNE_ROOT="$GITHUB_WORKSPACE/packages/desktop-rune" STELLA_RUNE_BUN="$BUN" \
+          DISPLAY=:93 STELLA_RUNE_T0="$t0" STELLA_RUNE_ROOT="$GITHUB_WORKSPACE/packages/desktop-rune" STELLA_RUNE_BUN="$BUN" \
             STELLA_RUNE_METRICS="$out/metrics.jsonl" STELLA_RUNE_W=1280 STELLA_RUNE_H=820 \
             "$engine" > "$out/engine.log" 2>&1 &
           engine_pid=$!
@@ -209,7 +203,7 @@ jobs:
           grep -m1 '"first_content_frame"' "$out/metrics.jsonl" | tee -a "$GITHUB_STEP_SUMMARY" || { echo "no first_content_frame in 30 s"; tail -n 60 "$out/engine.log"; exit 1; }
           sleep 2
           kill -0 "$engine_pid" || { cat "$out/engine.log"; exit 1; }
-          WAYLAND_DISPLAY="$wl/wayland-1" grim "$out/screen.png"
+          DISPLAY=:93 import -window root "$out/screen.png"
           ps -o rss=,vsz= -p "$engine_pid" | awk '{print "engine RSS MiB:", $1/1024}' | tee -a "$GITHUB_STEP_SUMMARY"
           head -c 4000 "$out/metrics.jsonl" || true
           tail -n 40 "$out/engine.log"
@@ -217,6 +211,7 @@ jobs:
       - name: Services session (audio playback, voice media page)
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+          XVFB: /usr/bin/Xvfb
           STELLA_RUNE_RUN: ci
         working-directory: packages/desktop-rune
         run: |

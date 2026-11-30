@@ -44,9 +44,6 @@ pub struct WinSlot {
     /// What a `<window>` replacing this one (same `id`, same options fixed at open) must share
     /// to take over its native window instead of opening another.
     pub baked: Option<String>,
-    /// The scale the window's text mode was last chosen for (`windows::smoothing_at_scale`).
-    #[cfg(target_os = "linux")]
-    pub smoothing_scale: Option<f64>,
 }
 
 /// A window's (min, max) inner size, logical points; `None` = no limit on that side.

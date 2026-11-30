@@ -31,7 +31,7 @@ import { panelSurface } from "./surfaces";
 import { attachPathsToContext } from "./attach-paths";
 import { rune } from "./engine";
 import { useViewport } from "../kit/viewport";
-import { useChatComputer } from "../global/devices/use-devices";
+import { useComputerModelKnown } from "../settings/model-preferences";
 
 const MemoComposerMicButton = memo(ComposerMicButton);
 const MemoComposerSubmitButton = memo(ComposerSubmitButton);
@@ -195,8 +195,8 @@ function ComposerImpl({
   const dictationBelow = dictation.isRecordingVisible;
   const dictationOwnsControls = dictationBelow && dictation.showControls;
   const modelPinned = useComposerModelPinned() && !sidebar;
-  // Another computer's chat always shows the model that computer runs.
-  const computerChat = useChatComputer(conversationId) !== null && !sidebar;
+  // Another computer's chat shows the model that computer runs, once it has said which.
+  const computerChat = useComputerModelKnown(conversationId) && !sidebar;
   const isExpanded = pill.expanded || dictation.isRecordingVisible || modelPinned;
 
   useEffect(() => {

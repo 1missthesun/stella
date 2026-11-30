@@ -479,8 +479,10 @@ Call prod admin only through `auth.stella.sh`, never the workers.dev host.
 ### Reading costs
 
 Every paid attempt (model call, media job, container time, search, …) writes a
-row to its owner's cost ledger: what Stella paid (`provider_cost`) and what the
-owner's budget was charged (`charged`), which differ for subsidies, absorbed
+row to its owner's cost ledger: what Stella paid (`provider_cost`), what the
+owner's budget was charged (`charged`), and how much of that charge their
+prepaid usage credit paid (`from_credit`, the part past the plan's included
+allowance). `provider_cost` and `charged` differ for subsidies, absorbed
 failures and fixed infrastructure. Money is micro-cents (1 USD = 100,000,000);
 the reports add `…Usd` fields. Days are UTC `YYYY-MM-DD`, inclusive; both
 default to the last 30 days. Prod needs the Access headers above.
@@ -494,9 +496,11 @@ curl -s -H "Authorization: Bearer $STELLA_ADMIN_API_SECRET" \
   "$BACKEND/api/admin/owners/costs?ownerId=<id>&from=2026-10-01&to=2026-10-31&limit=100"
 ```
 
-Across owners, from D1 `owner_cost_daily` (migration 0023). Each owner DO
-copies its changed daily rollups there about an hour after its first new cost,
-so it lags by up to an hour; `POST /api/admin/owners/costs/export` with
+Across owners, from D1 `owner_cost_daily` (migration 0023; `from_credit` from
+0029) and `owner_billing_state` (0029: plan, usage mode and lifetime credit per
+owner). Each owner DO copies its changed daily rollups and its billing state
+there about an hour after its first new cost or credit purchase, so it lags by
+up to an hour; `POST /api/admin/owners/costs/export` with
 `{"ownerId":"<id>"}` copies one owner now. `groupBy` is `plan` (default),
 `category` or `owner`; `plan=` filters, `limit=` caps the owner list:
 
@@ -518,8 +522,15 @@ curl -s -H "Authorization: Bearer $STELLA_ADMIN_API_SECRET" \
   show it as `fixedInfraCostUsd`.
 - Revenue in `/api/admin/costs` is an estimate: each owner with cost rows in
   the range pays their plan's monthly price prorated to the range, split by
-  active days per plan. Owners without any cost row aren't counted, and
-  Stripe fees, taxes, refunds and credit purchases aren't in it.
+  active days per plan, plus the credit-funded spend in the range
+  (`creditRevenueUsd`), scaled by the share of that owner's credit that was
+  bought rather than granted by an admin. Owners without any cost row aren't
+  counted, and Stripe fees, taxes and refunds aren't in it.
+  `creditFundedUsd` is all spend paid from credit, granted or bought; a Free
+  plan group with a large `creditFundedUsd` is credit buyers, not leaks past
+  the Free allowance. `lifetimeCredit` (totals and `groupBy=owner`) splits
+  bought, admin-granted, consumed and remaining credit; owners also carry
+  `usageMode`.
   `marginAllInUsd` = revenue − variable cost − fixed infra;
   `perOwnerAllInCost` gives p50/p95/max per owner.
 - The owner ledger keeps raw rows 120 days; daily rollups and D1 rows stay.

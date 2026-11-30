@@ -166,6 +166,14 @@ export const BILLING_CREDIT_NOTE_MIGRATION = {
   statements: ["ALTER TABLE billing_credit_purchases ADD COLUMN note TEXT"],
 };
 
+export const BILLING_COST_CREDIT_MIGRATION = {
+  id: "billing.4-cost-credit",
+  statements: [
+    "ALTER TABLE billing_cost_ledger ADD COLUMN from_credit INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE billing_cost_daily ADD COLUMN from_credit INTEGER NOT NULL DEFAULT 0",
+  ],
+};
+
 type AccountRow = {
   plan: string;
   usage_mode: string;
@@ -625,7 +633,8 @@ export const releaseSpend = (ctx: OwnerContext, id: string): void => {
   ctx.db.run("DELETE FROM billing_grants WHERE jti = ?", id);
 };
 
-const charge = (ctx: OwnerContext, costMicroCents: number): void => {
+/** Charges the account and returns the part of it paid from prepaid credit. */
+const charge = (ctx: OwnerContext, costMicroCents: number): number => {
   const cost = Math.max(0, Math.floor(costMicroCents));
   const row = ensureAccount(ctx.db, ctx.now);
   const snapshot = usageSnapshot(billingConfig(ctx.env), row, ctx.now);
@@ -644,6 +653,7 @@ const charge = (ctx: OwnerContext, costMicroCents: number): void => {
     credit_consumed: row.credit_consumed + fromCredit,
     updated_at: ctx.now,
   });
+  return fromCredit;
 };
 
 const utcDay = (at: number): string => new Date(at).toISOString().slice(0, 10);
@@ -660,17 +670,20 @@ const rollUp = (
     failed: boolean;
     providerCost: number;
     charged: number;
+    fromCredit: number;
   },
 ): void => {
   ctx.db.run(
     `INSERT INTO billing_cost_daily
-       (day, category, provider, sku, basis, plan, tariff_version, attempts, failures, provider_cost, charged, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+       (day, category, provider, sku, basis, plan, tariff_version, attempts, failures, provider_cost, charged,
+        from_credit, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
      ON CONFLICT(day, category, provider, sku, basis, plan, tariff_version) DO UPDATE SET
        attempts = attempts + 1,
        failures = failures + excluded.failures,
        provider_cost = provider_cost + excluded.provider_cost,
        charged = charged + excluded.charged,
+       from_credit = from_credit + excluded.from_credit,
        updated_at = MAX(excluded.updated_at, updated_at + 1)`,
     utcDay(ctx.now),
     entry.category,
@@ -682,6 +695,7 @@ const rollUp = (
     entry.failed ? 1 : 0,
     entry.providerCost,
     entry.charged,
+    entry.fromCredit,
     ctx.now,
   );
 };
@@ -713,22 +727,29 @@ const allocateFixedInfra = (ctx: OwnerContext, currentPlan: string, level: numbe
     failed: false,
     providerCost: cost,
     charged: 0,
+    fromCredit: 0,
   });
 };
 
-export const recordCost = (ctx: OwnerContext, entry: CostEntry, chargedMicroCents: number): boolean => {
+export const recordCost = (
+  ctx: OwnerContext,
+  entry: CostEntry,
+  chargedMicroCents: number,
+  fromCreditMicroCents = 0,
+): boolean => {
   const row = ensureAccount(ctx.db, ctx.now);
   const currentPlan = plan(row);
   const level = identityLevel(row);
   const providerCost = Math.max(0, Math.round(entry.providerCostMicroCents));
   const charged = Math.max(0, Math.floor(chargedMicroCents));
+  const fromCredit = Math.min(charged, Math.max(0, Math.floor(fromCreditMicroCents)));
   const tariffVersion = entry.tariffVersion ?? TARIFF_VERSION;
   if (ctx.db.one("SELECT 1 AS seen FROM billing_cost_ledger WHERE id = ?", entry.id)) return false;
   ctx.db.run(
     `INSERT INTO billing_cost_ledger
        (id, at, category, provider, sku, quantity_json, provider_cost, basis, outcome, attempt, request_id,
-        charged, tariff_version, plan, identity_level)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        charged, from_credit, tariff_version, plan, identity_level)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     entry.id,
     ctx.now,
     entry.category,
@@ -741,6 +762,7 @@ export const recordCost = (ctx: OwnerContext, entry: CostEntry, chargedMicroCent
     entry.attempt ?? 1,
     entry.requestId ?? null,
     charged,
+    fromCredit,
     tariffVersion,
     currentPlan,
     level,
@@ -755,6 +777,7 @@ export const recordCost = (ctx: OwnerContext, entry: CostEntry, chargedMicroCent
     failed: entry.outcome !== "succeeded",
     providerCost,
     charged,
+    fromCredit,
   });
   allocateFixedInfra(ctx, currentPlan, level);
   scheduleCostExport(ctx);
@@ -778,11 +801,11 @@ export const settleSpend = (
   const amount = Math.max(0, Math.floor(input.chargeMicroCents));
   const fresh = claimReceipt(ctx, input.receiptId, amount);
   if (fresh) {
-    if (amount > 0) charge(ctx, amount);
+    const fromCredit = amount > 0 ? charge(ctx, amount) : 0;
     if (input.reservationId && amount > 0) {
       ctx.db.run("UPDATE billing_grants SET settled = settled + ? WHERE jti = ?", amount, input.reservationId);
     }
-    if (input.cost) recordCost(ctx, input.cost, amount);
+    if (input.cost) recordCost(ctx, input.cost, amount, fromCredit);
   }
   if (input.reservationId && input.release) releaseSpend(ctx, input.reservationId);
   return { charged: fresh };
@@ -830,7 +853,7 @@ export const applyGatewayUsage = (ctx: OwnerContext, events: GatewayUsageEvent[]
     if (event.kind === "turn" && event.turnId) {
       ctx.db.run("UPDATE billing_grants SET settled = settled + ? WHERE jti = ?", charged, `turn:${event.turnId}`);
     }
-    if (charged > 0) charge(ctx, charged);
+    const fromCredit = charged > 0 ? charge(ctx, charged) : 0;
     const providerCost = event.providerCostMicroCents ?? event.usage.costMicroCents ?? event.chargedMicroCents;
     if (event.billable || providerCost > 0) {
       recordCost(
@@ -856,6 +879,7 @@ export const applyGatewayUsage = (ctx: OwnerContext, events: GatewayUsageEvent[]
           ...(event.tariffVersion ? { tariffVersion: event.tariffVersion } : {}),
         },
         charged,
+        fromCredit,
       );
     }
     result.accepted.push(event.requestId);
@@ -927,6 +951,7 @@ export const grantAdminCredit = (
     credit_purchased: row.credit_purchased + amount,
     updated_at: ctx.now,
   });
+  scheduleCostExport(ctx);
   return { granted: true };
 };
 
@@ -1285,6 +1310,7 @@ const applyStripeEventInOrder = async (ctx: OwnerContext, event: StripeEvent): P
           credit_purchased: row.credit_purchased + amount,
           updated_at: ctx.now,
         });
+        scheduleCostExport(ctx);
         break;
       }
       const subscriptionId = subscriptionIdOf(object);
@@ -1413,7 +1439,12 @@ const returnUrlArg = string({ min: 1, max: 2_048 });
 
 export const billingDomain = {
   name: "billing",
-  migrations: [BILLING_MIGRATION, BILLING_COST_LEDGER_MIGRATION, BILLING_CREDIT_NOTE_MIGRATION],
+  migrations: [
+    BILLING_MIGRATION,
+    BILLING_COST_LEDGER_MIGRATION,
+    BILLING_CREDIT_NOTE_MIGRATION,
+    BILLING_COST_CREDIT_MIGRATION,
+  ],
   calls: {
     "billing.checkout": {
       scope: "owner",

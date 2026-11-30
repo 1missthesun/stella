@@ -22,6 +22,7 @@ type DailyRow = {
   failures: number;
   provider_cost: number;
   charged: number;
+  from_credit: number;
   updated_at: number;
   exported_at: number;
 };
@@ -39,6 +40,7 @@ type LedgerRow = {
   attempt: number;
   request_id: string | null;
   charged: number;
+  from_credit: number;
   tariff_version: string;
   plan: string;
   identity_level: number;
@@ -60,9 +62,54 @@ export const scheduleCostExport = (ctx: OwnerContext): void => {
   memory?.set(COST_EXPORT_MEMORY_KEY, runAt);
 };
 
+const exportBillingState = async (ctx: OwnerContext, database: D1Database): Promise<void> => {
+  const account = ctx.db.one<{
+    plan: string;
+    usage_mode: string;
+    subscription_status: string;
+    credit_balance: number;
+    credit_purchased: number;
+    credit_consumed: number;
+    updated_at: number;
+  }>(
+    `SELECT plan, usage_mode, subscription_status, credit_balance, credit_purchased, credit_consumed, updated_at
+     FROM billing_account WHERE id = 1`,
+  );
+  if (!account) return;
+  const granted = ctx.db.one<{ amount: number | null }>(
+    "SELECT SUM(amount) AS amount FROM billing_credit_purchases WHERE checkout_session_id LIKE 'admin:%'",
+  );
+  await database
+    .prepare(
+      `INSERT INTO owner_billing_state
+         (owner_id, plan, usage_mode, subscription_status, credit_balance, credit_purchased, credit_granted,
+          credit_consumed, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (owner_id) DO UPDATE SET
+         plan = excluded.plan, usage_mode = excluded.usage_mode, subscription_status = excluded.subscription_status,
+         credit_balance = excluded.credit_balance, credit_purchased = excluded.credit_purchased,
+         credit_granted = excluded.credit_granted, credit_consumed = excluded.credit_consumed,
+         updated_at = excluded.updated_at
+       WHERE excluded.updated_at >= owner_billing_state.updated_at`,
+    )
+    .bind(
+      ctx.ownerId,
+      normalizeBillingPlan(account.plan),
+      account.usage_mode,
+      account.subscription_status,
+      account.credit_balance,
+      account.credit_purchased,
+      granted?.amount ?? 0,
+      account.credit_consumed,
+      account.updated_at,
+    )
+    .run();
+};
+
 export const exportCostDaily = async (ctx: OwnerContext): Promise<{ exported: number; remaining: boolean }> => {
   const database = ctx.env.DB;
   if (!database) throw new Error("The DB binding is missing.");
+  await exportBillingState(ctx, database);
   let exported = 0;
   let remaining = false;
   for (let batch = 0; batch < COST_EXPORT_MAX_BATCHES; batch += 1) {
@@ -77,12 +124,12 @@ export const exportCostDaily = async (ctx: OwnerContext): Promise<{ exported: nu
           .prepare(
             `INSERT INTO owner_cost_daily
                (owner_id, day, category, provider, sku, basis, plan, tariff_version,
-                attempts, failures, provider_cost, charged, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                attempts, failures, provider_cost, charged, from_credit, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (owner_id, day, category, provider, sku, basis, plan, tariff_version) DO UPDATE SET
                attempts = excluded.attempts, failures = excluded.failures,
                provider_cost = excluded.provider_cost, charged = excluded.charged,
-               updated_at = excluded.updated_at
+               from_credit = excluded.from_credit, updated_at = excluded.updated_at
              WHERE excluded.updated_at >= owner_cost_daily.updated_at`,
           )
           .bind(
@@ -98,6 +145,7 @@ export const exportCostDaily = async (ctx: OwnerContext): Promise<{ exported: nu
             row.failures,
             row.provider_cost,
             row.charged,
+            row.from_credit,
             row.updated_at,
           ),
       ),
@@ -145,7 +193,11 @@ export const purgeCostExport = async (ctx: OwnerContext, mode: OwnerPurgeMode): 
   if (mode !== "delete") return { pending: false };
   ctx.jobs.cancel(COST_EXPORT_JOB);
   ctx.db.memory?.delete(COST_EXPORT_MEMORY_KEY);
-  await ctx.env.DB?.prepare("DELETE FROM owner_cost_daily WHERE owner_id = ?").bind(ctx.ownerId).run();
+  const database = ctx.env.DB;
+  await database?.batch([
+    database.prepare("DELETE FROM owner_cost_daily WHERE owner_id = ?").bind(ctx.ownerId),
+    database.prepare("DELETE FROM owner_billing_state WHERE owner_id = ?").bind(ctx.ownerId),
+  ]);
   return { pending: false };
 };
 
@@ -201,10 +253,11 @@ export const ownerCostReport = (ctx: { db: OwnerDbReader; now: number }, query: 
     failures: number;
     provider_cost: number;
     charged: number;
+    from_credit: number;
   }>(
     `SELECT category, provider, sku, basis, plan, tariff_version, COUNT(DISTINCT day) AS days,
             SUM(attempts) AS attempts, SUM(failures) AS failures,
-            SUM(provider_cost) AS provider_cost, SUM(charged) AS charged
+            SUM(provider_cost) AS provider_cost, SUM(charged) AS charged, SUM(from_credit) AS from_credit
      FROM billing_cost_daily WHERE day >= ? AND day <= ?
      GROUP BY category, provider, sku, basis, plan, tariff_version
      ORDER BY provider_cost DESC`,
@@ -213,7 +266,7 @@ export const ownerCostReport = (ctx: { db: OwnerDbReader; now: number }, query: 
   );
   const variable = rollup.filter((row) => row.category !== "infra_fixed");
   const infra = rollup.filter((row) => row.category === "infra_fixed");
-  const sum = (rows: typeof rollup, key: "provider_cost" | "charged") => rows.reduce((total, row) => total + row[key], 0);
+  const sum = (rows: typeof rollup, key: "provider_cost" | "charged" | "from_credit") => rows.reduce((total, row) => total + row[key], 0);
   const exportState = ctx.db.one<{ dirty: number; exported_at: number | null }>(
     "SELECT SUM(updated_at > exported_at) AS dirty, MAX(exported_at) AS exported_at FROM billing_cost_daily",
   );
@@ -231,6 +284,9 @@ export const ownerCostReport = (ctx: { db: OwnerDbReader; now: number }, query: 
             credit_balance, credit_purchased, credit_consumed
      FROM billing_account WHERE id = 1`,
   );
+  const granted = ctx.db.one<{ amount: number | null }>(
+    "SELECT SUM(amount) AS amount FROM billing_credit_purchases WHERE checkout_session_id LIKE 'admin:%'",
+  );
   const plan = normalizeBillingPlan(account?.plan ?? "free");
   const catalog = PLAN_CATALOG[plan];
   return {
@@ -247,12 +303,14 @@ export const ownerCostReport = (ctx: { db: OwnerDbReader; now: number }, query: 
       lifetimeChargedUsd: usd(account?.total_used ?? 0),
       creditBalanceUsd: usd(Math.max(0, account?.credit_balance ?? 0)),
       creditPurchasedUsd: usd(account?.credit_purchased ?? 0),
+      creditGrantedUsd: usd(granted?.amount ?? 0),
       creditConsumedUsd: usd(account?.credit_consumed ?? 0),
     },
     totals: {
       variableProviderCostUsd: usd(sum(variable, "provider_cost")),
       fixedInfraCostUsd: usd(sum(infra, "provider_cost")),
       chargedUsd: usd(sum(rollup, "charged")),
+      creditFundedUsd: usd(sum(rollup, "from_credit")),
       attempts: variable.reduce((total, row) => total + row.attempts, 0),
       failures: variable.reduce((total, row) => total + row.failures, 0),
     },
@@ -268,8 +326,10 @@ export const ownerCostReport = (ctx: { db: OwnerDbReader; now: number }, query: 
       failures: row.failures,
       providerCostMicroCents: row.provider_cost,
       chargedMicroCents: row.charged,
+      fromCreditMicroCents: row.from_credit,
       providerCostUsd: usd(row.provider_cost),
       chargedUsd: usd(row.charged),
+      creditFundedUsd: usd(row.from_credit),
     })),
     ledger: page.map((row) => ({
       id: row.id,
@@ -280,6 +340,7 @@ export const ownerCostReport = (ctx: { db: OwnerDbReader; now: number }, query: 
       quantity: row.quantity_json ? (JSON.parse(row.quantity_json) as Record<string, number>) : null,
       providerCostMicroCents: row.provider_cost,
       chargedMicroCents: row.charged,
+      fromCreditMicroCents: row.from_credit,
       basis: row.basis,
       outcome: row.outcome,
       attempt: row.attempt,

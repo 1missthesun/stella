@@ -9,6 +9,9 @@ import { fontSize, look, useTokens } from "../theme";
 import { lazyScreen, useLazyReady } from "../kit/lazy";
 import { GroupIcon, Panel, TopbarButton } from "./topbar/chrome";
 import { useViewport } from "../kit/viewport";
+import { useUiState } from "@/context/ui-state";
+import { useChatComputer } from "../global/devices/use-devices";
+import { followModelChat } from "../settings/model-preferences";
 
 const AgentModelPicker = lazyScreen(() => import("../replace/global/settings/AgentModelPicker"), (module) => module.AgentModelPicker);
 
@@ -22,6 +25,12 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
   const narrow = useViewport((w) => w <= 820);
   const panelW = useViewport((w) => Math.min(380, w * 0.92), open);
   const panelH = useViewport((_, h) => Math.min(560, h * 0.72), open);
+  const conversationId = useUiState().state.conversationId;
+  const computerId = useChatComputer(conversationId)?.id ?? null;
+
+  useEffect(() => {
+    followModelChat(computerId ? conversationId : null);
+  }, [conversationId, computerId]);
 
   useEffect(() => {
     if (visible && open) preloadModelsPicker();

@@ -30,6 +30,7 @@ import { buildEngineReasoningPatch, buildEngineRoutingPatch, buildEngineTransiti
 import { isWebsiteHost } from "@/platform/capabilities";
 import { WebsiteModelPicker } from "./WebsiteModelPicker";
 import { settingsPlace } from "@/global/settings/settings-place";
+import { modelPreferences } from "./model-preferences";
 
 type ImageGenerationProvider = "stella" | "openai" | "openrouter" | "fal";
 type ImageGenerationPreferences = {
@@ -120,8 +121,8 @@ let cachedLocalPreferences: LocalModelPreferences | null = null;
 export function warmAgentModelPickerCache() {
     if (cachedLocalPreferences)
         return;
-    void window.electronAPI?.system
-        ?.getLocalModelPreferences?.()
+    void modelPreferences
+        .get()
         .then((next) => {
         if (next)
             cachedLocalPreferences = next;
@@ -196,8 +197,8 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
         let cancelled = false;
         const load = async () => {
             try {
-                const next = await window.electronAPI?.system?.getLocalModelPreferences?.();
-                if (!cancelled && next) {
+                const next = await modelPreferences.get();
+                if (!cancelled && (next || modelPreferences.remote())) {
                     cachedLocalPreferences = next;
                     setPreferences(next);
                     setError(null);
@@ -296,7 +297,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
         };
         void (async () => {
             try {
-                const saved = await window.electronAPI?.system?.setLocalModelPreferences?.(patch);
+                const saved = await modelPreferences.set(patch);
                 if (saved)
                     setPreferences(saved);
                 window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
@@ -395,7 +396,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
                 configurableAgentKeys: configurableAgents.map((agent) => agent.key),
             }
             : { agentKey: activeAgent };
-        if (isStellaModelId(value) && askToSignInForStella(() => void saveModelSelection(value, selectionTarget)))
+        if (!modelPreferences.remote() && isStellaModelId(value) && askToSignInForStella(() => void saveModelSelection(value, selectionTarget)))
             return;
         if (preferences.agentRuntimeEngine !== "default")
             migrationAttemptedRef.current = null;
@@ -403,7 +404,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
         setPendingAgent(activeAgent);
         setPreferences({ ...preferences, ...patch });
         try {
-            const saved = await window.electronAPI?.system?.setLocalModelPreferences?.(patch);
+            const saved = await modelPreferences.set(patch);
             if (saved)
                 setPreferences(saved);
             window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
@@ -477,7 +478,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
             };
             const optimistic = { ...preferences, ...patch };
             setPreferences(optimistic);
-            const saved = await window.electronAPI?.system?.setLocalModelPreferences?.(patch);
+            const saved = await modelPreferences.set(patch);
             if (saved)
                 setPreferences(saved);
             window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
@@ -535,7 +536,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
                     ? { provider: "fal" }
                     : { provider: "stella" };
         if (nextImageGeneration.provider === "stella" &&
-            askToSignInForStella(() => void window.electronAPI?.system?.setLocalModelPreferences?.({ imageGeneration: nextImageGeneration })))
+            askToSignInForStella(() => void modelPreferences.set({ imageGeneration: nextImageGeneration })))
             return;
         setPendingAgent(IMAGE_TARGET);
         setPreferences({
@@ -543,7 +544,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
             imageGeneration: nextImageGeneration,
         });
         try {
-            const saved = await window.electronAPI?.system?.setLocalModelPreferences?.({
+            const saved = await modelPreferences.set({
                 imageGeneration: nextImageGeneration,
             });
             if (saved)
@@ -569,7 +570,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
         const previous = preferences.realtimeVoice ?? DEFAULT_REALTIME_VOICE;
         setPreferences({ ...preferences, realtimeVoice: next });
         try {
-            await window.electronAPI?.system?.setLocalModelPreferences?.({
+            await modelPreferences.set({
                 realtimeVoice: next,
             });
             setError(null);
@@ -616,12 +617,12 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
                 : {}),
         };
         if (next.provider === "stella" &&
-            askToSignInForStella(() => void window.electronAPI?.system?.setLocalModelPreferences?.({ realtimeVoice: next })))
+            askToSignInForStella(() => void modelPreferences.set({ realtimeVoice: next })))
             return;
         setPendingAgent(VOICE_TARGET);
         setPreferences({ ...preferences, realtimeVoice: next });
         try {
-            const saved = await window.electronAPI?.system?.setLocalModelPreferences?.({
+            const saved = await modelPreferences.set({
                 realtimeVoice: next,
             });
             if (saved)
@@ -655,7 +656,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
             ...patch,
         });
         try {
-            const saved = await window.electronAPI?.system?.setLocalModelPreferences?.(patch);
+            const saved = await modelPreferences.set(patch);
             if (saved)
                 setPreferences(saved);
             window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
@@ -697,7 +698,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
         const patch = { useNativeClaudeCodeRuntime: enabled };
         setPreferences({ ...preferences, ...patch });
         try {
-            const saved = await window.electronAPI?.system?.setLocalModelPreferences?.(patch);
+            const saved = await modelPreferences.set(patch);
             if (saved)
                 setPreferences(saved);
             window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));

@@ -18,6 +18,7 @@ import { APP_TRACKING, BODY_TEXT, BrandIcon, Popover, PopoverContent, PopoverTri
 import { Icon, Icons } from "../kit";
 import { derive, fontSize, look, mixOklch, radius, useTokens } from "../theme";
 import { panelSurface } from "./surfaces";
+import { modelPreferences } from "../settings/model-preferences";
 
 type LocalModelPreferences = NonNullable<Awaited<ReturnType<NonNullable<NonNullable<NonNullable<typeof window.electronAPI>["system"]>["getLocalModelPreferences"]>>>>;
 type RecentRow = ReturnType<typeof buildRecentModelRows>[number];
@@ -65,9 +66,9 @@ export function MiniModelPicker() {
   useEffect(() => {
     let cancelled = false;
     const loadPreferences = async () => {
-      const next = await window.electronAPI?.system?.getLocalModelPreferences?.();
-      if (cancelled || !next) return;
-      cachedMiniPickerPreferences = next;
+      const next = await modelPreferences.get();
+      if (cancelled || (!next && !modelPreferences.remote())) return;
+      if (next) cachedMiniPickerPreferences = next;
       setPreferencesRaw(next);
     };
     void loadPreferences().catch(() => undefined);
@@ -121,7 +122,7 @@ export function MiniModelPicker() {
       setPending(true);
       setPreferences({ ...preferences, ...patch });
       try {
-        const saved = await window.electronAPI?.system?.setLocalModelPreferences?.(patch);
+        const saved = await modelPreferences.set(patch);
         if (saved) setPreferences(saved);
         window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
       } catch (caught) {
@@ -149,7 +150,7 @@ export function MiniModelPicker() {
       setOpen(false);
       if (row.id === currentId || row.unavailable || modelBlockedAt(destination, row.id)) return;
       const target = { assistant: true as const, configurableAgentKeys };
-      if (isStellaModelId(row.id) && askToSignInForStella(() => void saveModelSelection(row.id, target))) return;
+      if (!modelPreferences.remote() && isStellaModelId(row.id) && askToSignInForStella(() => void saveModelSelection(row.id, target))) return;
       const patch = buildRecentModelSelectionPatch(preferences, row.id, target);
       setRecentIds(recordRecentModel(row.id));
       void applyPreferencesPatch(patch, t("app.chat.miniModelPicker.modelUpdateFailed"));

@@ -3,16 +3,15 @@
 // preferences. Read-only for the files: only this computer's Stella writes its memory.
 
 import { createHash } from "node:crypto";
-import { promises as fs, watch } from "node:fs";
+import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import type { MemorySyncFile } from "@stella/contracts/backend/home";
 import { MEMORY_LIST_MAX_FILES, isMemoryPath, isSyncedMemoryPath } from "@stella/node-shared/memory/memory-client";
 import { MEMORIES_DIR, PERSONALITY_FILE } from "@stella/node-shared/memory/memory-layout";
-import { loadLocalPreferences, updateLocalModelPreferences } from "@stella/node-shared/preferences/local-preferences";
+import { updateLocalModelPreferences } from "@stella/node-shared/preferences/local-preferences";
 import type { LocalMemorySource } from "@stella/owner-store/domains/local-memory";
 
 const MAX_WALK_ENTRIES = 5_000;
-const PREFERENCES_FILE = "preferences.json";
 
 const fileOf = async (root: string, relative: string): Promise<MemorySyncFile | null> => {
   const absolute = join(root, ...relative.split("/"));
@@ -48,22 +47,3 @@ export const localMemorySource = (root: string): LocalMemorySource => ({
     return bytes ? { content: bytes.toString("utf8"), sha: createHash("sha256").update(bytes).digest("hex") } : null;
   },
 });
-
-/** Calls `changed` with the memory switch now and whenever this computer's preferences change. */
-export const watchMemorySwitch = (root: string, changed: (memoryEnabled: boolean) => void): void => {
-  const report = () => {
-    try {
-      changed(loadLocalPreferences(root).memoryEnabled);
-    } catch (error) {
-      console.error("[local-owner] couldn't read this computer's memory switch:", error);
-    }
-  };
-  report();
-  try {
-    watch(root, { persistent: false }, (_event, name) => {
-      if (name === PREFERENCES_FILE) report();
-    });
-  } catch (error) {
-    console.error("[local-owner] couldn't watch this computer's preferences:", error);
-  }
-};

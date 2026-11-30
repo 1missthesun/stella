@@ -83,7 +83,6 @@ type ComposerProps = {
   onStop: () => void;
   isDragOver?: boolean;
   replyPeek?: AssistantReplyPeekProps | null;
-  catchUp?: boolean;
   suggestionsActive?: boolean;
   /** `.chat-sidebar-composer` / `.chat-sidebar-form` (chat-sidebar.css); `sidebar-wide` is `.chat-panel-tab--wide`. */
   variant?: ComposerVariant;
@@ -145,7 +144,6 @@ function ComposerImpl({
   onStop,
   isDragOver = false,
   replyPeek,
-  catchUp = false,
   suggestionsActive: suggestionsRequested = true,
   variant = "full",
 }: ComposerProps) {
@@ -325,7 +323,7 @@ function ComposerImpl({
 
   return (
     <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
-      <ComposerLeadRow replyPeek={replyPeek} catchUpConversationId={catchUp && !sidebar ? conversationId : null} maxW={shellMaxW} />
+      <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
       <col
         w="full"
         maxW={shellMaxW}

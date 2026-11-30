@@ -324,20 +324,6 @@
       "voiceSession": {
         "label": "Rozmowa ze Stellą"
       },
-      "catchUp": {
-        "pill": "Podsumowanie",
-        "pillLabel": "Podsumuj {count} nowych wiadomości",
-        "title": "Podsumowanie",
-        "done": "Zrobione",
-        "ongoing": "W toku",
-        "waiting": "Czeka na Ciebie",
-        "loading": "Podsumowuję…",
-        "failed": "Nie udało się napisać podsumowania.",
-        "retry": "Spróbuj ponownie",
-        "empty": "Nic nowego wartego uwagi.",
-        "close": "Zamknij",
-        "notLoaded": "Tej wiadomości nie ma już w czacie."
-      },
       "attach": {
         "failedTitle": "Nie udało się dołączyć pliku",
         "failedDescription": "Nie udało się dołączyć {names}. Zapisz go w folderze na tym komputerze i spróbuj ponownie."

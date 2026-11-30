@@ -26,20 +26,6 @@
         "reasoningEffortLabel": "Resonneringsnivå",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Kunne ikke oppdatere modellinnstillingene"
-      },
-      "catchUp": {
-        "pill": "Oppsummering",
-        "pillLabel": "Oppsummer {count} nye meldinger",
-        "title": "Oppsummering",
-        "done": "Ferdig",
-        "ongoing": "Pågår",
-        "waiting": "Venter på deg",
-        "loading": "Oppsummerer…",
-        "failed": "Kunne ikke skrive oppsummeringen.",
-        "retry": "Prøv igjen",
-        "empty": "Ikke noe nytt verdt å nevne.",
-        "close": "Lukk",
-        "notLoaded": "Den meldingen er ikke lenger i chatten."
       }
     }
   },
@@ -189,8 +175,6 @@
     "continue": "Fortsett",
     "gotIt": "Skjønner",
     "loading": "Laster…",
-    "next": "Neste",
-    "previous": "Forrige",
     "tryAgain": "Prøv igjen"
   },
   "errors": {

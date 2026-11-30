@@ -35,7 +35,6 @@ import {
   useComposerMessage,
   type ComposerMessageStore,
 } from "@/features/chat/hooks/use-composer-message-state";
-import { CATCH_UP_ENABLED } from "@stella/contracts/catch-up";
 import { useT } from "@/shared/i18n";
 import { SessionPausedBanner } from "@/global/local-mode/SessionPausedBanner";
 import { WaitingMessages } from "@/global/local-mode/WaitingMessages";
@@ -245,7 +244,6 @@ export const ChatColumn = memo(function ChatColumn({
         onStop={composer.onStop}
         isDragOver={isDragOver}
         replyPeek={replyPeek}
-        catchUp={CATCH_UP_ENABLED}
       />
     );
   };
@@ -329,8 +327,6 @@ export const ChatColumn = memo(function ChatColumn({
                   contentContainerStyle={FULL_CHAT_CONTENT_STYLE}
                   estimatedItemSize={140}
                   extraTail={chatTail}
-                  takesMessageJumps
-                  onLoadOlder={conversation.history.loadOlder}
                 />
               </MessageReplyContext.Provider>
 

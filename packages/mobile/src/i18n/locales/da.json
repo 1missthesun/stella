@@ -26,20 +26,6 @@
         "reasoningEffortLabel": "Ræsonneringsindsats",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Kunne ikke opdatere modelindstillinger"
-      },
-      "catchUp": {
-        "pill": "Opsummering",
-        "pillLabel": "Opsummer {count} nye beskeder",
-        "title": "Opsummering",
-        "done": "Færdigt",
-        "ongoing": "I gang",
-        "waiting": "Venter på dig",
-        "loading": "Opsummerer…",
-        "failed": "Kunne ikke skrive opsummeringen.",
-        "retry": "Prøv igen",
-        "empty": "Intet nyt værd at nævne.",
-        "close": "Luk",
-        "notLoaded": "Den besked er ikke længere i chatten."
       }
     }
   },
@@ -189,8 +175,6 @@
     "continue": "Fortsæt",
     "gotIt": "Forstået",
     "loading": "Indlæser…",
-    "next": "Næste",
-    "previous": "Forrige",
     "tryAgain": "Prøv igen"
   },
   "errors": {

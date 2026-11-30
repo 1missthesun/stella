@@ -26,20 +26,6 @@
         "reasoningEffortLabel": "Resonemangsnivå",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Det gick inte att uppdatera modellinställningarna"
-      },
-      "catchUp": {
-        "pill": "Sammanfattning",
-        "pillLabel": "Sammanfatta {count} nya meddelanden",
-        "title": "Sammanfattning",
-        "done": "Klart",
-        "ongoing": "Pågår",
-        "waiting": "Väntar på dig",
-        "loading": "Sammanfattar…",
-        "failed": "Det gick inte att skriva sammanfattningen.",
-        "retry": "Försök igen",
-        "empty": "Inget nytt värt att nämna.",
-        "close": "Stäng",
-        "notLoaded": "Meddelandet finns inte längre i chatten."
       }
     }
   },
@@ -189,8 +175,6 @@
     "continue": "Fortsätt",
     "gotIt": "Uppfattat",
     "loading": "Laddar…",
-    "next": "Nästa",
-    "previous": "Föregående",
     "tryAgain": "Försök igen"
   },
   "errors": {

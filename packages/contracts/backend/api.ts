@@ -25,7 +25,6 @@ import type { AgentLogCalls } from "./agent-logs.js";
 import type { EmailCalls, EmailViews } from "./email.js";
 import type { EmailDigestCalls, EmailDigestViews } from "./email-digest-legacy.js";
 import type { McpServerCalls } from "./mcp-servers.js";
-import type { CatchUpCalls, CatchUpViews } from "./catch-ups.js";
 import type { SavedValueCalls, SavedValueViews } from "./saved-values.js";
 import type { ViewStorageCalls, ViewStorageViews } from "./view-storage.js";
 import type { ViewCalls } from "./views.js";
@@ -62,7 +61,6 @@ export type BackendCalls = SystemCalls &
   EmailCalls &
   EmailDigestCalls &
   McpServerCalls &
-  CatchUpCalls &
   SavedValueCalls &
   ViewStorageCalls &
   ViewCalls &
@@ -88,7 +86,6 @@ export type BackendViews = ConversationViews &
   UserAskViews &
   EmailViews &
   EmailDigestViews &
-  CatchUpViews &
   SavedValueViews &
   ViewStorageViews &
   ViewIndexViews;

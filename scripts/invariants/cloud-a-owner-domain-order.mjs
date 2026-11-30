@@ -34,7 +34,6 @@ const MIGRATION_ORDER = [
   "emailDigestLegacyDomain",
   "agentLogsDomain",
   "mcpServersDomain",
-  "catchUpsDomain",
   "deviceOfflineDomain",
   "savedValuesDomain",
 ];

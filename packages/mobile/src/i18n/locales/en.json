@@ -26,20 +26,6 @@
         "reasoningEffortLabel": "Reasoning effort",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Couldn't update model settings"
-      },
-      "catchUp": {
-        "pill": "Summary",
-        "pillLabel": "Summary of {count} new messages",
-        "title": "Summary",
-        "done": "Done",
-        "ongoing": "In progress",
-        "waiting": "Waiting on you",
-        "loading": "Summarizing…",
-        "failed": "Couldn't write this summary.",
-        "retry": "Try again",
-        "empty": "Nothing new worth noting.",
-        "close": "Close",
-        "notLoaded": "That message is no longer in the chat."
       }
     }
   },
@@ -189,8 +175,6 @@
     "continue": "Continue",
     "gotIt": "Got it",
     "loading": "Loading…",
-    "next": "Next",
-    "previous": "Previous",
     "tryAgain": "Try again"
   },
   "errors": {

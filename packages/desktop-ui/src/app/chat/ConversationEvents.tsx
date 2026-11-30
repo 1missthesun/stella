@@ -30,8 +30,6 @@ type Props = {
   estimatedItemSize?: number;
   extraTail?: React.ReactNode;
   alignItemsAtEnd?: boolean;
-  takesMessageJumps?: boolean;
-  onLoadOlder?: () => boolean | void | Promise<boolean>;
 };
 
 function useMessageArrivals(
@@ -86,8 +84,6 @@ export const ConversationEvents = memo(function ConversationEvents({
   estimatedItemSize,
   extraTail,
   alignItemsAtEnd,
-  takesMessageJumps,
-  onLoadOlder,
 }: Props) {
   const activity = useThreadActivity(conversationId);
   const agentTitlesKey = activity.records
@@ -158,8 +154,6 @@ export const ConversationEvents = memo(function ConversationEvents({
       estimatedItemSize={estimatedItemSize}
       extraTail={extraTail}
       alignItemsAtEnd={alignItemsAtEnd}
-      takesMessageJumps={takesMessageJumps}
-      onLoadOlder={onLoadOlder}
     />
   );
 });

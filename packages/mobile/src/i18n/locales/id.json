@@ -25,20 +25,6 @@
         "reasoningEffortLabel": "Upaya penalaran",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Tidak dapat memperbarui pengaturan model"
-      },
-      "catchUp": {
-        "pill": "Ringkasan",
-        "pillLabel": "Ringkas {count} pesan baru",
-        "title": "Ringkasan",
-        "done": "Selesai",
-        "ongoing": "Sedang berjalan",
-        "waiting": "Menunggu Anda",
-        "loading": "Meringkas…",
-        "failed": "Ringkasan ini gagal ditulis.",
-        "retry": "Coba lagi",
-        "empty": "Tidak ada hal baru yang penting.",
-        "close": "Tutup",
-        "notLoaded": "Pesan itu sudah tidak ada di chat."
       }
     }
   },
@@ -188,8 +174,6 @@
     "continue": "Lanjutkan",
     "gotIt": "Mengerti",
     "loading": "Memuat…",
-    "next": "Berikutnya",
-    "previous": "Sebelumnya",
     "tryAgain": "Coba lagi"
   },
   "errors": {

@@ -28,20 +28,6 @@
         "reasoningEffortLabel": "Míra uvažování",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Nepodařilo se aktualizovat nastavení modelů"
-      },
-      "catchUp": {
-        "pill": "Shrnutí",
-        "pillLabel": "Shrnutí {count} nových zpráv",
-        "title": "Shrnutí",
-        "done": "Hotovo",
-        "ongoing": "Probíhá",
-        "waiting": "Čeká na vás",
-        "loading": "Shrnuji…",
-        "failed": "Shrnutí se nepodařilo napsat.",
-        "retry": "Zkusit znovu",
-        "empty": "Nic nového k zmínění.",
-        "close": "Zavřít",
-        "notLoaded": "Tato zpráva už v chatu není."
       }
     }
   },
@@ -191,8 +177,6 @@
     "continue": "Pokračovat",
     "gotIt": "Rozumím",
     "loading": "Načítání…",
-    "next": "Další",
-    "previous": "Předchozí",
     "tryAgain": "Zkusit znovu"
   },
   "errors": {

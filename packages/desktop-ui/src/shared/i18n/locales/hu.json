@@ -312,20 +312,6 @@
       "voiceSession": {
         "label": "Beszélgetés a Stellával"
       },
-      "catchUp": {
-        "pill": "Összefoglaló",
-        "pillLabel": "{count} új üzenet összefoglalása",
-        "title": "Összefoglaló",
-        "done": "Kész",
-        "ongoing": "Folyamatban",
-        "waiting": "Rád vár",
-        "loading": "Összefoglalás…",
-        "failed": "Nem sikerült megírni az összefoglalót.",
-        "retry": "Újra",
-        "empty": "Semmi új, amit érdemes megemlíteni.",
-        "close": "Bezárás",
-        "notLoaded": "Ez az üzenet már nincs a csevegésben."
-      },
       "attach": {
         "failedTitle": "Nem sikerült csatolni a fájlt",
         "failedDescription": "A(z) {names} csatolása nem sikerült. Mentsd egy mappába ezen a számítógépen, és próbáld újra."

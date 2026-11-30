@@ -318,20 +318,6 @@
       "voiceSession": {
         "label": "Has hablado con Stella"
       },
-      "catchUp": {
-        "pill": "Resumen",
-        "pillLabel": "Resumen de {count} mensajes nuevos",
-        "title": "Resumen",
-        "done": "Hecho",
-        "ongoing": "En curso",
-        "waiting": "Esperando tu respuesta",
-        "loading": "Resumiendo…",
-        "failed": "No se pudo escribir este resumen.",
-        "retry": "Reintentar",
-        "empty": "Nada nuevo que destacar.",
-        "close": "Cerrar",
-        "notLoaded": "Ese mensaje ya no está en el chat."
-      },
       "attach": {
         "failedTitle": "No se pudo adjuntar un archivo",
         "failedDescription": "No se pudo adjuntar {names}. Guárdalo en una carpeta de este ordenador e inténtalo de nuevo."

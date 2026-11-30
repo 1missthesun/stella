@@ -27,20 +27,6 @@
         "reasoningEffortLabel": "Efort de raționare",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Nu s-au putut actualiza setările de model"
-      },
-      "catchUp": {
-        "pill": "Rezumat",
-        "pillLabel": "Rezumă {count} mesaje noi",
-        "title": "Rezumat",
-        "done": "Gata",
-        "ongoing": "În desfășurare",
-        "waiting": "Așteaptă răspunsul tău",
-        "loading": "Se rezumă…",
-        "failed": "Rezumatul nu a putut fi scris.",
-        "retry": "Încearcă din nou",
-        "empty": "Nimic nou de menționat.",
-        "close": "Închide",
-        "notLoaded": "Mesajul nu mai este în conversație."
       }
     }
   },
@@ -190,8 +176,6 @@
     "continue": "Continuă",
     "gotIt": "Am înțeles",
     "loading": "Se încarcă…",
-    "next": "Următor",
-    "previous": "Anterior",
     "tryAgain": "Încearcă din nou"
   },
   "errors": {

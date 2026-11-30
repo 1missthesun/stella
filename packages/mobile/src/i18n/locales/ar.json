@@ -30,20 +30,6 @@
         "reasoningEffortLabel": "مستوى التفكير",
         "triggerLabel": "النموذج: {model}",
         "updateFailedTitle": "تعذّر تحديث إعدادات النموذج"
-      },
-      "catchUp": {
-        "pill": "ملخص",
-        "pillLabel": "ملخص لـ {count} رسائل جديدة",
-        "title": "ملخص",
-        "done": "تم",
-        "ongoing": "قيد التنفيذ",
-        "waiting": "بانتظارك",
-        "loading": "جارٍ التلخيص…",
-        "failed": "تعذّرت كتابة هذا الملخص.",
-        "retry": "حاول مجددًا",
-        "empty": "لا جديد يستحق الذكر.",
-        "close": "إغلاق",
-        "notLoaded": "لم تعد هذه الرسالة في المحادثة."
       }
     }
   },
@@ -193,8 +179,6 @@
     "continue": "متابعة",
     "gotIt": "حسنًا",
     "loading": "جارٍ التحميل…",
-    "next": "التالي",
-    "previous": "السابق",
     "tryAgain": "حاول مرة أخرى"
   },
   "errors": {

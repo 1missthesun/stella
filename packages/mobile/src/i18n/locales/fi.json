@@ -26,20 +26,6 @@
         "reasoningEffortLabel": "Päättelyn taso",
         "triggerLabel": "Malli: {model}",
         "updateFailedTitle": "Malliasetuksia ei voitu päivittää"
-      },
-      "catchUp": {
-        "pill": "Kooste",
-        "pillLabel": "Kooste {count} uudesta viestistä",
-        "title": "Kooste",
-        "done": "Valmis",
-        "ongoing": "Käynnissä",
-        "waiting": "Odottaa sinua",
-        "loading": "Koostetaan…",
-        "failed": "Koostetta ei voitu kirjoittaa.",
-        "retry": "Yritä uudelleen",
-        "empty": "Ei mitään uutta mainittavaa.",
-        "close": "Sulje",
-        "notLoaded": "Viesti ei ole enää keskustelussa."
       }
     }
   },
@@ -189,8 +175,6 @@
     "continue": "Jatka",
     "gotIt": "Selvä",
     "loading": "Ladataan…",
-    "next": "Seuraava",
-    "previous": "Edellinen",
     "tryAgain": "Yritä uudelleen"
   },
   "errors": {

@@ -312,20 +312,6 @@
       "voiceSession": {
         "label": "Mit Stella gesprochen"
       },
-      "catchUp": {
-        "pill": "Zusammenfassung",
-        "pillLabel": "Zusammenfassung von {count} neuen Nachrichten",
-        "title": "Zusammenfassung",
-        "done": "Erledigt",
-        "ongoing": "In Arbeit",
-        "waiting": "Wartet auf dich",
-        "loading": "Fasse zusammen…",
-        "failed": "Diese Zusammenfassung konnte nicht erstellt werden.",
-        "retry": "Erneut versuchen",
-        "empty": "Nichts Neues von Bedeutung.",
-        "close": "Schließen",
-        "notLoaded": "Diese Nachricht ist nicht mehr im Chat."
-      },
       "attach": {
         "failedTitle": "Datei konnte nicht angehängt werden",
         "failedDescription": "{names} konnte nicht angehängt werden. Speichere sie in einem Ordner auf diesem Computer und versuche es erneut."

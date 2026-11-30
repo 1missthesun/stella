@@ -27,20 +27,6 @@
         "reasoningEffortLabel": "Impegno di ragionamento",
         "triggerLabel": "Modello: {model}",
         "updateFailedTitle": "Impossibile aggiornare le impostazioni dei modelli"
-      },
-      "catchUp": {
-        "pill": "Riepilogo",
-        "pillLabel": "Riepiloga {count} nuovi messaggi",
-        "title": "Riepilogo",
-        "done": "Fatto",
-        "ongoing": "In corso",
-        "waiting": "In attesa di te",
-        "loading": "Riepilogo in corso…",
-        "failed": "Impossibile scrivere questo riepilogo.",
-        "retry": "Riprova",
-        "empty": "Niente di nuovo da segnalare.",
-        "close": "Chiudi",
-        "notLoaded": "Quel messaggio non è più nella chat."
       }
     }
   },
@@ -190,8 +176,6 @@
     "continue": "Continua",
     "gotIt": "Ho capito",
     "loading": "Caricamento…",
-    "next": "Avanti",
-    "previous": "Precedente",
     "tryAgain": "Riprova"
   },
   "errors": {

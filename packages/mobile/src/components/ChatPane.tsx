@@ -105,13 +105,6 @@ import {
 } from "./chat/Composer";
 import type { AskRoom } from "./chat/ask-slot";
 import { CatchUpPill, ScrollToBottomFab } from "./chat/FloatingControls";
-import {
-  SummaryPill,
-  SummaryPopover,
-  useConversationSummaries,
-} from "./chat/ConversationSummary";
-import type { CatchUpLink } from "@stella/contracts/backend/catch-ups";
-import { CATCH_UP_ENABLED, CATCH_UP_MIN_NEW_MESSAGES } from "@stella/contracts/catch-up";
 import { selectableMarkdownText } from "../lib/selectable-message-text";
 import {
   type AnchorRect,
@@ -1728,56 +1721,6 @@ export function ChatPane({
     searchQuery,
   );
 
-  const summaries = useConversationSummaries(
-    conversationId,
-    visibleMessages,
-    CATCH_UP_ENABLED && Boolean(conversationId),
-  );
-  const [summaryOpen, setSummaryOpen] = useState<{ requestNew: boolean } | null>(null);
-  const [summaryJump, setSummaryJump] = useState<{ link: CatchUpLink; pages: number } | null>(null);
-  const summaryJumpAfterCloseRef = useRef<CatchUpLink | null>(null);
-  useEffect(() => {
-    if (!summaryJump) return;
-    const { link } = summaryJump;
-    const index = listMessages.findIndex(
-      (message) =>
-        message.sequence === link.seq ||
-        link.messageIds.includes(message.id) ||
-        (message.canonicalId !== undefined && link.messageIds.includes(message.canonicalId)),
-    );
-    if (index >= 0) {
-      setSummaryJump(null);
-      scroll.releaseFollow();
-      scroll.listRef.current?.scrollToIndex({ index, animated: true, viewOffset: topInset + 24 });
-      return;
-    }
-    if (historyPageLoading) return;
-    if (!hasOlderHistory || !onLoadOlderHistory || summaryJump.pages >= 8) {
-      setSummaryJump(null);
-      Alert.alert(t("app.chat.catchUp.notLoaded"));
-      return;
-    }
-    setSummaryJump({ link, pages: summaryJump.pages + 1 });
-    void onLoadOlderHistory();
-  }, [
-    hasOlderHistory,
-    historyPageLoading,
-    listMessages,
-    onLoadOlderHistory,
-    scroll,
-    summaryJump,
-    t,
-    topInset,
-  ]);
-  const openSummary = useCallback(() => {
-    inputRef.current?.blur();
-    setSummaryOpen({
-      requestNew:
-        summaries.offer.count >= CATCH_UP_MIN_NEW_MESSAGES && !summaries.pending,
-    });
-  }, [summaries.offer.count, summaries.pending]);
-  const showSummaryPill = summaries.visible && !searchOpen;
-
   const jumpToMessage = useCallback(
     (index: number) => {
       search.close();
@@ -2048,13 +1991,6 @@ export function ChatPane({
               </Text>
             </View>
           ) : null}
-          {showSummaryPill ? (
-            <SummaryPill
-              count={summaries.offer.count}
-              onPress={openSummary}
-              colors={colors}
-            />
-          ) : null}
           <Composer
             colors={colors}
             inputRef={inputRef}
@@ -2119,23 +2055,6 @@ export function ChatPane({
               : undefined
           }
         />
-        {summaryOpen && conversationId ? (
-          <SummaryPopover
-            conversationId={conversationId}
-            catchUps={summaries.catchUps}
-            requestNew={summaryOpen.requestNew}
-            onJump={(link) => {
-              summaryJumpAfterCloseRef.current = link;
-            }}
-            onClose={() => {
-              setSummaryOpen(null);
-              const link = summaryJumpAfterCloseRef.current;
-              summaryJumpAfterCloseRef.current = null;
-              if (link) setTimeout(() => setSummaryJump({ link, pages: 0 }), 60);
-            }}
-            colors={colors}
-          />
-        ) : null}
         {messageMenu && messageMenuActions.length > 0 ? (
           <MessageContextMenu
             key={messageMenu.message.id}

@@ -5,9 +5,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
 } from "react";
 import {
@@ -38,12 +36,6 @@ import { replyAttachmentPlacement } from "@stella/contracts/reply-attachments";
 import { UserAskRecordCard } from "@/features/user-ask/UserAskRecordCard";
 import { useConversationUserAskRecords } from "@/features/user-ask/user-ask-store";
 import { useT } from "@/shared/i18n";
-import { showToast } from "@/ui/toast";
-import {
-  finishMessageJump,
-  readMessageJump,
-  subscribeMessageJump,
-} from "@/features/catch-up/message-jump";
 
 type LegendSummedPadding =
   | "padding"
@@ -79,12 +71,8 @@ type ChatTimelineProps = {
   estimatedItemSize?: number;
   className?: string;
   contentContainerStyle?: LegendContentStyle;
-  takesMessageJumps?: boolean;
-  onLoadOlder?: () => boolean | void | Promise<boolean>;
 };
 
-const MESSAGE_JUMP_MAX_PAGES = 8;
-const MESSAGE_JUMP_FLASH_MS = 1_800;
 
 const ROW_GAP = 20;
 const ASSISTANT_RUN_GAP = 6;
@@ -234,8 +222,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   estimatedItemSize = 120,
   className,
   contentContainerStyle,
-  takesMessageJumps = false,
-  onLoadOlder,
 }: ChatTimelineProps) {
   const t = useT();
   const [replyHandoffController] = useState(createReplyHandoffController);
@@ -294,62 +280,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   useEffect(() => {
     if (tailUserRowId) replyHandoffController.userMessageSent();
   }, [replyHandoffController, tailUserRowId]);
-  const messageJump = useSyncExternalStore(subscribeMessageJump, readMessageJump);
-  const [flashItemId, setFlashItemId] = useState<string | null>(null);
-  const jumpPagesRef = useRef<{ requestId: number; pages: number } | null>(null);
-  useEffect(() => {
-    if (!takesMessageJumps || !messageJump || !conversationId) return;
-    if (messageJump.conversationId !== conversationId) return;
-    const ids = new Set(messageJump.messageIds);
-    const index = listItems.findIndex(
-      (item) =>
-        item.type === "message" &&
-        (ids.has(item.id) ||
-          (item.row.kind === "assistant" &&
-            item.row.sourceMessageId !== undefined &&
-            ids.has(item.row.sourceMessageId))),
-    );
-    if (index >= 0) {
-      finishMessageJump(messageJump.requestId);
-      jumpPagesRef.current = null;
-      void list?.ref.current?.scrollToIndex({
-        index,
-        animated: true,
-        viewPosition: 0.2,
-      });
-      setFlashItemId(listItems[index]!.id);
-      return;
-    }
-    if (isLoadingOlder) return;
-    const progress =
-      jumpPagesRef.current?.requestId === messageJump.requestId
-        ? jumpPagesRef.current
-        : { requestId: messageJump.requestId, pages: 0 };
-    jumpPagesRef.current = progress;
-    if (!hasOlderEvents || !onLoadOlder || progress.pages >= MESSAGE_JUMP_MAX_PAGES) {
-      finishMessageJump(messageJump.requestId);
-      jumpPagesRef.current = null;
-      showToast({ title: t("app.chat.catchUp.notLoaded") });
-      return;
-    }
-    progress.pages += 1;
-    void onLoadOlder();
-  }, [
-    conversationId,
-    hasOlderEvents,
-    isLoadingOlder,
-    list,
-    listItems,
-    messageJump,
-    onLoadOlder,
-    t,
-    takesMessageJumps,
-  ]);
-  useEffect(() => {
-    if (!flashItemId) return;
-    const timer = window.setTimeout(() => setFlashItemId(null), MESSAGE_JUMP_FLASH_MS);
-    return () => window.clearTimeout(timer);
-  }, [flashItemId]);
 
   const renderedMessageRowCount = listItems.reduce(
     (count, item) => count + (item.type === "message" ? 1 : 0),
@@ -390,13 +320,10 @@ export const ChatTimeline = memo(function ChatTimeline({
             <ChatTimeDivider timestampMs={item.timeHeaderMs} />
           )}
           {row}
-          {flashItemId === item.id ? (
-            <div className="chat-jump-flash" aria-hidden="true" />
-          ) : null}
         </>
       );
     },
-    [conversationId, flashItemId, indicator, latestMediaRowId],
+    [conversationId, indicator, latestMediaRowId],
   );
 
   const keyExtractor = useCallback((item: TimelineListItem) => item.id, []);
@@ -484,7 +411,6 @@ export const ChatTimeline = memo(function ChatTimeline({
         data={listItems}
         keyExtractor={keyExtractor}
         renderItem={renderItem}
-        extraData={flashItemId}
         estimatedItemSize={estimatedItemSize}
         drawDistance={drawDistance}
         recycleItems={recycleItems}

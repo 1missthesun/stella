@@ -26,20 +26,6 @@
         "reasoningEffortLabel": "Akıl yürütme düzeyi",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Model ayarları güncellenemedi"
-      },
-      "catchUp": {
-        "pill": "Özet",
-        "pillLabel": "{count} yeni mesajı özetle",
-        "title": "Özet",
-        "done": "Tamamlandı",
-        "ongoing": "Sürüyor",
-        "waiting": "Seni bekliyor",
-        "loading": "Özetleniyor…",
-        "failed": "Bu özet yazılamadı.",
-        "retry": "Tekrar dene",
-        "empty": "Kayda değer yeni bir şey yok.",
-        "close": "Kapat",
-        "notLoaded": "Bu mesaj artık sohbette değil."
       }
     }
   },
@@ -189,8 +175,6 @@
     "continue": "Devam et",
     "gotIt": "Anladım",
     "loading": "Yükleniyor…",
-    "next": "İleri",
-    "previous": "Önceki",
     "tryAgain": "Tekrar dene"
   },
   "errors": {

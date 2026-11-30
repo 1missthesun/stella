@@ -26,20 +26,6 @@
         "reasoningEffortLabel": "तर्क प्रयास",
         "triggerLabel": "मॉडल: {model}",
         "updateFailedTitle": "मॉडल सेटिंग्स अपडेट नहीं हो सकीं"
-      },
-      "catchUp": {
-        "pill": "सारांश",
-        "pillLabel": "{count} नए संदेशों का सारांश",
-        "title": "सारांश",
-        "done": "पूरा हुआ",
-        "ongoing": "जारी है",
-        "waiting": "आपका इंतज़ार",
-        "loading": "सारांश बन रहा है…",
-        "failed": "यह सारांश नहीं लिखा जा सका।",
-        "retry": "फिर कोशिश करें",
-        "empty": "कुछ नया उल्लेखनीय नहीं।",
-        "close": "बंद करें",
-        "notLoaded": "वह संदेश अब चैट में नहीं है।"
       }
     }
   },
@@ -189,8 +175,6 @@
     "continue": "जारी रखें",
     "gotIt": "ठीक है",
     "loading": "लोड हो रहा है…",
-    "next": "आगे",
-    "previous": "पिछला",
     "tryAgain": "फिर से कोशिश करें"
   },
   "errors": {

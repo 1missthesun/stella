@@ -25,20 +25,6 @@
         "reasoningEffortLabel": "추론 강도",
         "triggerLabel": "모델: {model}",
         "updateFailedTitle": "모델 설정을 업데이트하지 못했습니다"
-      },
-      "catchUp": {
-        "pill": "요약",
-        "pillLabel": "새 메시지 {count}개 요약",
-        "title": "요약",
-        "done": "완료",
-        "ongoing": "진행 중",
-        "waiting": "답변 대기",
-        "loading": "요약하는 중…",
-        "failed": "요약을 작성하지 못했습니다.",
-        "retry": "다시 시도",
-        "empty": "새로 알릴 내용이 없습니다.",
-        "close": "닫기",
-        "notLoaded": "그 메시지는 더 이상 채팅에 없습니다."
       }
     }
   },
@@ -188,8 +174,6 @@
     "continue": "계속",
     "gotIt": "확인",
     "loading": "로딩 중…",
-    "next": "다음",
-    "previous": "이전",
     "tryAgain": "다시 시도"
   },
   "errors": {

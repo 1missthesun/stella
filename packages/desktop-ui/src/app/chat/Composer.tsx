@@ -68,7 +68,6 @@ type ComposerProps = {
   onStop: () => void;
   isDragOver?: boolean;
   replyPeek?: AssistantReplyPeekProps | null;
-  catchUp?: boolean;
   suggestionsActive?: boolean;
 };
 
@@ -87,7 +86,6 @@ function ComposerImpl({
   onStop,
   isDragOver = false,
   replyPeek,
-  catchUp = false,
   suggestionsActive = true,
 }: ComposerProps) {
   const t = useT();
@@ -238,10 +236,7 @@ function ComposerImpl({
 
   return (
     <div className="composer">
-      <ComposerLeadRow
-        replyPeek={replyPeek}
-        catchUpConversationId={catchUp ? conversationId : null}
-      />
+      <ComposerLeadRow replyPeek={replyPeek} />
       <div
         ref={shellRef}
         className={`composer-shell${isDragOver ? " composer-shell--drag-over" : ""}`}

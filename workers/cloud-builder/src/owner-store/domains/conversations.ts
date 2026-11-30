@@ -99,6 +99,12 @@ export const CONVERSATIONS_MAIN_MIGRATION = {
   ],
 };
 
+// Catch-up summaries, retired: their domain created catch_ups as catchUps.1-init.
+export const CONVERSATIONS_DROP_CATCH_UPS_MIGRATION = {
+  id: "conversations.4-drop-catch-ups",
+  statements: [`DROP TABLE IF EXISTS catch_ups`],
+};
+
 export const CONVERSATION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -533,6 +539,7 @@ export const conversationsDomain = {
     CONVERSATIONS_MIGRATION,
     CONVERSATIONS_DROP_EDITS_MIGRATION,
     CONVERSATIONS_MAIN_MIGRATION,
+    CONVERSATIONS_DROP_CATCH_UPS_MIGRATION,
   ],
   purge: purgeConversationData,
   internal: {

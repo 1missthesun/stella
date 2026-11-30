@@ -27,20 +27,6 @@
         "reasoningEffortLabel": "Effort de raisonnement",
         "triggerLabel": "Modèle : {model}",
         "updateFailedTitle": "Impossible de mettre à jour les réglages de modèle"
-      },
-      "catchUp": {
-        "pill": "Résumé",
-        "pillLabel": "Résumer {count} nouveaux messages",
-        "title": "Résumé",
-        "done": "Terminé",
-        "ongoing": "En cours",
-        "waiting": "En attente de vous",
-        "loading": "Résumé en cours…",
-        "failed": "Impossible d’écrire ce résumé.",
-        "retry": "Réessayer",
-        "empty": "Rien de nouveau à signaler.",
-        "close": "Fermer",
-        "notLoaded": "Ce message n’est plus dans la conversation."
       }
     }
   },
@@ -190,8 +176,6 @@
     "continue": "Continuer",
     "gotIt": "Compris",
     "loading": "Chargement…",
-    "next": "Suivant",
-    "previous": "Précédent",
     "tryAgain": "Réessayer"
   },
   "errors": {

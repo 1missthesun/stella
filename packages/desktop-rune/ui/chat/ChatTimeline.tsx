@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import type { ChatListBinding } from "./use-chat-scroll-management";
 import { useChatScrollFlag, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
@@ -11,12 +11,10 @@ import { shownAgentLabelIds } from "@/features/chat/lib/assistant-row-content";
 import { extractFileLinkTargets } from "@stella/contracts/local-file-links";
 import { replyAttachmentPlacement } from "@stella/contracts/reply-attachments";
 import { useConversationUserAskRecords } from "@/features/user-ask/user-ask-store";
-import { finishMessageJump, readMessageJump, subscribeMessageJump } from "@/features/catch-up/message-jump";
 import { createReplyHandoffController, ReplyHandoffContext } from "@/app/chat/reply-handoff";
-import { showToast } from "@/ui/toast";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons, withStroke } from "../kit";
-import { derive, fontSize, mixOklch, radius, useTokens } from "../theme";
+import { fontSize, radius, useTokens } from "../theme";
 import { ChatTimeDivider } from "./ChatTimeDivider";
 import { InlineWorkingIndicator, type InlineIndicatorPhase, type InlineWorkingIndicatorMountProps } from "./InlineWorkingIndicator";
 import { ASSISTANT_RUN_GAP, AssistantMessageRow, UserMessageRow, rowViewPayloads } from "./MessageRow";
@@ -49,8 +47,6 @@ type ChatTimelineProps = {
   estimatedItemSize?: number;
   className?: string;
   contentContainerStyle?: LegendContentStyle;
-  takesMessageJumps?: boolean;
-  onLoadOlder?: () => boolean | void | Promise<boolean>;
   /** The sidebar look (`.chat-conversation-surface--sidebar`); unset inherits ChatVariantContext. */
   variant?: ChatVariant;
 };
@@ -77,9 +73,6 @@ const TAIL_ROW_KEY = "chat-row:chat-timeline:tail";
 export const CHAT_DRAW_DISTANCE_COLD_PX = 300;
 export const CHAT_DRAW_DISTANCE_WARM_PX = 1_200;
 
-const MESSAGE_JUMP_MAX_PAGES = 8;
-const MESSAGE_JUMP_FLASH_MS = 1_800;
-const MESSAGE_JUMP_VIEW_POSITION = 0.2;
 const ROW_GAP = 20;
 const USER_RUN_GAP = 8;
 const CARD_RUN_GAP = 8;
@@ -145,20 +138,6 @@ const contentMaxWidth = (style: LegendContentStyle | undefined): number | undefi
   return undefined;
 };
 
-function JumpFlash() {
-  const tokens = useTokens();
-  const fill = derive(tokens, "chat-jump-flash", (k) => mixOklch(k.c.primary, 12, "transparent"));
-  return (
-    <box
-      absolute={{ left: -10, top: -4, right: -10, bottom: -4 }}
-      radius={radius.xl}
-      fill={fill}
-      inert
-      loop={{ kind: "sequence", period: MESSAGE_JUMP_FLASH_MS / 1000, times: 1, frames: [{ at: 0, opacity: 1 }, { at: 0.35, opacity: 1 }, { at: 1, opacity: 0 }] }}
-    />
-  );
-}
-
 function HistoryStatus() {
   const tokens = useTokens();
   const surface = panelSurface(tokens);
@@ -190,7 +169,6 @@ type TimelineRowProps = {
   conversationId: string | null | undefined;
   latestMedia: boolean;
   liveViews: string;
-  flash: boolean;
   indicator: InlineWorkingIndicatorMountProps | undefined;
   onVacated: (vacated: boolean) => void;
 };
@@ -206,7 +184,7 @@ const sameItem = (a: TimelineListItem, b: TimelineListItem) => {
 /** One timeline entry. The list rebuilds its items whenever any row changes (every streamed
  *  chunk), so each entry compares its own row and renders only when that row changed. */
 const TimelineRow = memo(
-  function TimelineRow({ item, index, conversationId, latestMedia, liveViews, flash, indicator, onVacated }: TimelineRowProps) {
+  function TimelineRow({ item, index, conversationId, latestMedia, liveViews, indicator, onVacated }: TimelineRowProps) {
     const body = (
       <col id={`chat-row:${item.id}`} w="full" arrivesWhole={item.type === "message"}>
         {item.type === "ask-record" ? (
@@ -222,7 +200,6 @@ const TimelineRow = memo(
               ) : (
                 <AssistantMessageRow row={item.row} conversationId={conversationId} latestMedia={latestMedia} liveViews={liveViews} />
               )}
-              {flash ? <JumpFlash /> : null}
             </box>
           </>
         )}
@@ -236,7 +213,6 @@ const TimelineRow = memo(
     a.latestMedia === b.latestMedia &&
     a.liveViews === b.liveViews &&
     (!a.liveViews || a.index === b.index) &&
-    a.flash === b.flash &&
     a.indicator === b.indicator &&
     a.onVacated === b.onVacated &&
     sameItem(a.item, b.item),
@@ -313,8 +289,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   alignItemsAtEnd = false,
   estimatedItemSize = 120,
   contentContainerStyle,
-  takesMessageJumps = false,
-  onLoadOlder,
   variant,
 }: ChatTimelineProps) {
   const t = useT();
@@ -377,41 +351,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   useEffect(() => {
     if (tailUserRowId) replyHandoffController.userMessageSent();
   }, [replyHandoffController, tailUserRowId]);
-
-  const messageJump = useSyncExternalStore(subscribeMessageJump, readMessageJump);
-  const [flashItemId, setFlashItemId] = useState<string | null>(null);
-  const jumpPagesRef = useRef<{ requestId: number; pages: number } | null>(null);
-  useEffect(() => {
-    if (!takesMessageJumps || !messageJump || !conversationId) return;
-    if (messageJump.conversationId !== conversationId) return;
-    const ids = new Set(messageJump.messageIds);
-    const index = listItems.findIndex(
-      (item) => item.type === "message" && (ids.has(item.id) || (item.row.kind === "assistant" && item.row.sourceMessageId !== undefined && ids.has(item.row.sourceMessageId))),
-    );
-    if (index >= 0) {
-      finishMessageJump(messageJump.requestId);
-      jumpPagesRef.current = null;
-      list?.ref.current?.scrollToKey(`chat-row:${listItems[index]!.id}`, MESSAGE_JUMP_VIEW_POSITION);
-      setFlashItemId(listItems[index]!.id);
-      return;
-    }
-    if (isLoadingOlder || pending) return;
-    const progress = jumpPagesRef.current?.requestId === messageJump.requestId ? jumpPagesRef.current : { requestId: messageJump.requestId, pages: 0 };
-    jumpPagesRef.current = progress;
-    if (!hasOlderEvents || !onLoadOlder || progress.pages >= MESSAGE_JUMP_MAX_PAGES) {
-      finishMessageJump(messageJump.requestId);
-      jumpPagesRef.current = null;
-      showToast({ title: t("app.chat.catchUp.notLoaded") });
-      return;
-    }
-    progress.pages += 1;
-    void onLoadOlder();
-  }, [conversationId, hasOlderEvents, isLoadingOlder, list, listItems, messageJump, onLoadOlder, pending, t, takesMessageJumps]);
-  useEffect(() => {
-    if (!flashItemId) return;
-    const timer = setTimeout(() => setFlashItemId(null), MESSAGE_JUMP_FLASH_MS);
-    return () => clearTimeout(timer);
-  }, [flashItemId]);
 
   const laidOutRef = useRef(false);
   const reportedRef = useRef<{ dataKey: string | undefined; onReady: (() => void) | undefined } | null>(null);
@@ -530,7 +469,6 @@ export const ChatTimeline = memo(function ChatTimeline({
                   conversationId={conversationId}
                   latestMedia={item.type === "message" && item.row.id === latestMediaRowId}
                   liveViews={item.type === "message" ? (liveViewsByRow.get(item.row.id) ?? "") : ""}
-                  flash={flashItemId === item.id}
                   indicator={item.type === "working-indicator" ? indicator : undefined}
                   onVacated={setIndicatorVacated}
                 />

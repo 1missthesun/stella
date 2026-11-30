@@ -28,20 +28,6 @@
         "reasoningEffortLabel": "Poziom rozumowania",
         "triggerLabel": "Model: {model}",
         "updateFailedTitle": "Nie udało się zaktualizować ustawień modeli"
-      },
-      "catchUp": {
-        "pill": "Podsumowanie",
-        "pillLabel": "Podsumuj {count} nowych wiadomości",
-        "title": "Podsumowanie",
-        "done": "Zrobione",
-        "ongoing": "W toku",
-        "waiting": "Czeka na Ciebie",
-        "loading": "Podsumowuję…",
-        "failed": "Nie udało się napisać podsumowania.",
-        "retry": "Spróbuj ponownie",
-        "empty": "Nic nowego wartego uwagi.",
-        "close": "Zamknij",
-        "notLoaded": "Tej wiadomości nie ma już w czacie."
       }
     }
   },
@@ -191,8 +177,6 @@
     "continue": "Dalej",
     "gotIt": "Rozumiem",
     "loading": "Ładowanie…",
-    "next": "Dalej",
-    "previous": "Poprzedni",
     "tryAgain": "Spróbuj ponownie"
   },
   "errors": {

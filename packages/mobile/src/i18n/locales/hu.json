@@ -26,20 +26,6 @@
         "reasoningEffortLabel": "Gondolkodási erőfeszítés",
         "triggerLabel": "Modell: {model}",
         "updateFailedTitle": "Nem sikerült frissíteni a modellbeállításokat"
-      },
-      "catchUp": {
-        "pill": "Összefoglaló",
-        "pillLabel": "{count} új üzenet összefoglalása",
-        "title": "Összefoglaló",
-        "done": "Kész",
-        "ongoing": "Folyamatban",
-        "waiting": "Rád vár",
-        "loading": "Összefoglalás…",
-        "failed": "Nem sikerült megírni az összefoglalót.",
-        "retry": "Újra",
-        "empty": "Semmi új, amit érdemes megemlíteni.",
-        "close": "Bezárás",
-        "notLoaded": "Ez az üzenet már nincs a csevegésben."
       }
     }
   },
@@ -189,8 +175,6 @@
     "continue": "Tovább",
     "gotIt": "Értem",
     "loading": "Betöltés…",
-    "next": "Következő",
-    "previous": "Előző",
     "tryAgain": "Újra"
   },
   "errors": {

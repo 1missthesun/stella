@@ -27,20 +27,6 @@
         "reasoningEffortLabel": "Esfuerzo de razonamiento",
         "triggerLabel": "Modelo: {model}",
         "updateFailedTitle": "No se pudo actualizar la configuración de modelos"
-      },
-      "catchUp": {
-        "pill": "Resumen",
-        "pillLabel": "Resumen de {count} mensajes nuevos",
-        "title": "Resumen",
-        "done": "Hecho",
-        "ongoing": "En curso",
-        "waiting": "Esperando tu respuesta",
-        "loading": "Resumiendo…",
-        "failed": "No se pudo escribir este resumen.",
-        "retry": "Reintentar",
-        "empty": "Nada nuevo que destacar.",
-        "close": "Cerrar",
-        "notLoaded": "Ese mensaje ya no está en el chat."
       }
     }
   },
@@ -190,8 +176,6 @@
     "continue": "Continuar",
     "gotIt": "Entendido",
     "loading": "Cargando…",
-    "next": "Siguiente",
-    "previous": "Anterior",
     "tryAgain": "Intentar de nuevo"
   },
   "errors": {

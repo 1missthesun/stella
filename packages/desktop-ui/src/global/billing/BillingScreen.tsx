@@ -39,11 +39,14 @@ const useFormatters = (locale: string) =>
     const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", hour: "numeric", minute: "2-digit" });
     const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
     const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+    const count = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
     return {
       percent: (used: number, limit: number) => percent.format(usedShare(used, limit) / 100),
+      count: (value: number) => count.format(Math.max(0, Math.round(value))),
       usd: (value: number) => usd.format(value),
       amount: (value: number) => (Number.isInteger(value) ? whole.format(value) : usd.format(value)),
       day: (ms: number) => day.format(ms),
+      time: (ms: number) => time.format(ms),
       when: (ms: number, now: number) =>
         ms - now < 24 * HOUR ? time.format(ms) : ms - now < 7 * 24 * HOUR ? weekday.format(ms) : day.format(ms),
     };
@@ -79,8 +82,22 @@ export const planTagline = (plan: BillingPlan, t: Translate): string => t(`billi
 export const planIncludesLines = (plan: BillingPlan, t: Translate): string[] => {
   const def = PLAN_CATALOG[plan];
   const drive = t("billing.v3.includes.drive", { size: formatStorageSize(def.limits.driveBytes) });
-  if (!def.interval) return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok"), drive];
-  return [...(def.mediaGeneration ? [t("billing.v3.includes.media")] : []), drive];
+  if (plan === "free") {
+    return [t("billing.v3.includes.freeReach"), t("billing.v3.includes.voice"), t("billing.v3.includes.byok"), drive];
+  }
+  if (plan === "plus") {
+    return [t("billing.v3.includes.plusReach"), t("billing.v3.includes.smarterChat"), t("billing.v3.includes.media"), drive];
+  }
+  if (plan === "pro") {
+    return [
+      t("billing.v3.includes.proReach"),
+      t("billing.v3.includes.smarterEverywhere"),
+      t("billing.v3.includes.manyTasks"),
+      t("billing.v3.includes.media"),
+      drive,
+    ];
+  }
+  return [t("billing.v3.includes.maxReach"), t("billing.v3.includes.smarterEverywhere"), t("billing.v3.includes.media"), drive];
 };
 
 function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
@@ -294,7 +311,17 @@ function UsageSection({
   const next = nextPlanUp(plan);
   const resets = (at: number | undefined) =>
     typeof at === "number" && at > 0 ? t("billing.v3.usage.resets", { date: f.when(at, now) }) : "";
-  const resetText = oneTime ? t("billing.v3.usage.oneTimeNote") : resets(usage.monthlyResetsAt);
+  const left = usage.left;
+  const leftSummary = left
+    ? left.replies <= 0 && left.voiceMinutes <= 0
+      ? t("billing.v3.usage.leftNone")
+      : left.voiceMinutes > 0
+        ? t("billing.v3.usage.leftSummary", { replies: f.count(left.replies), voice: f.count(left.voiceMinutes) })
+        : t("billing.v3.usage.leftRepliesOnly", { replies: f.count(left.replies) })
+    : null;
+  const activeResetAt = left && left.limit !== "lifetime" && left.resetsAt ? left.resetsAt : usage.monthlyResetsAt;
+  const resetText = oneTime ? t("billing.v3.usage.oneTimeNote") : resets(activeResetAt);
+  const lighterUntil = typeof usage.lighterModelUntil === "number" && usage.lighterModelUntil > now ? usage.lighterModelUntil : null;
 
   return (
     <section className="billing-section billing-section--usage">
@@ -302,10 +329,16 @@ function UsageSection({
         <div className="billing-usage-identity">
           <h2 className="billing-usage-title">Stella {def.label}</h2>
           <span className="billing-usage-summary">
-            <strong className="billing-usage-pct">{f.percent(mainUsed, mainLimit)}</strong>
-            <span className="billing-muted">
-              {oneTime ? t("billing.v3.usage.usedOneTime") : t("billing.v3.usage.usedMonth")}
-            </span>
+            {leftSummary ? (
+              <strong className="billing-usage-pct">{leftSummary}</strong>
+            ) : (
+              <>
+                <strong className="billing-usage-pct">{f.percent(mainUsed, mainLimit)}</strong>
+                <span className="billing-muted">
+                  {oneTime ? t("billing.v3.usage.usedOneTime") : t("billing.v3.usage.usedMonth")}
+                </span>
+              </>
+            )}
           </span>
         </div>
         {resetText ? <span className="billing-usage-reset">{resetText}</span> : null}
@@ -329,8 +362,16 @@ function UsageSection({
         </div>
       ) : null}
 
+      {lighterUntil && !blocked ? (
+        <div className="billing-callout" role="status">
+          <div>
+            <span>{t("billing.v3.usage.lighterModelNote", { time: f.time(lighterUntil) })}</span>
+          </div>
+        </div>
+      ) : null}
+
       {blocked ? (
-        <div className="billing-callout" data-tone="warning" role="status">
+        <div className="billing-callout" role="status">
           <div>
             <strong>{oneTime ? t("billing.v3.usage.freeOutTitle") : t("billing.v3.usage.outTitle")}</strong>
             <span>
@@ -344,28 +385,26 @@ function UsageSection({
             </span>
           </div>
           <div className="billing-callout-actions">
-            {oneTime && connectPlanOfferEnabled() ? (
-              <button
-                type="button"
-                className="billing-btn billing-btn--primary"
-                onClick={() => {
-                  planUsageDialog.close();
-                  openConnectPlan({ conversationId: null, reason: "allowance" });
-                }}
-              >
-                {connectPlanActionLabel()}
-              </button>
-            ) : null}
             {next ? (
               <button
                 type="button"
-                className={
-                  oneTime && connectPlanOfferEnabled() ? "billing-btn" : "billing-btn billing-btn--primary"
-                }
+                className="billing-btn billing-btn--primary"
                 disabled={busy !== null}
                 onClick={() => (plan === "free" ? onCheckout(next) : onPortal())}
               >
                 {t("billing.v3.usage.upgradeTo", { plan: PLAN_CATALOG[next].label })}
+              </button>
+            ) : null}
+            {oneTime && connectPlanOfferEnabled() ? (
+              <button
+                type="button"
+                className="billing-btn"
+                onClick={() => {
+                  planUsageDialog.close();
+                  openConnectPlan({ conversationId: null, reason: "no-engine" });
+                }}
+              >
+                {connectPlanActionLabel()}
               </button>
             ) : null}
           </div>
@@ -380,44 +419,47 @@ function UsageSection({
       ) : null}
 
       {oneTime ? null : (
-        <div className="billing-windows">
-          <div className="billing-window">
-            <div className="billing-window-head">
-              <span className="billing-window-label">
-                {t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours })}
-              </span>
-              <span className="billing-window-meta">
-                <span>{t("billing.v3.usage.percentUsed", { percent: f.percent(usage.rollingUsedUsd, usage.rollingLimitUsd) })}</span>
-                <span className="billing-muted">
-                  {usage.rollingUsedUsd > 0 ? resets(usage.rollingResetsAt) : t("billing.v3.usage.startsNext")}
+        <>
+          <div className="billing-windows">
+            <div className="billing-window">
+              <div className="billing-window-head">
+                <span className="billing-window-label">
+                  {t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours })}
                 </span>
-              </span>
-            </div>
-            <MeterTrack
-              compact
-              label={t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours })}
-              used={usage.rollingUsedUsd}
-              limit={usage.rollingLimitUsd}
-            />
-          </div>
-          <div className="billing-window">
-            <div className="billing-window-head">
-              <span className="billing-window-label">{t("billing.v3.usage.weekly")}</span>
-              <span className="billing-window-meta">
-                <span>{t("billing.v3.usage.percentUsed", { percent: f.percent(usage.weeklyUsedUsd, usage.weeklyLimitUsd) })}</span>
-                <span className="billing-muted">
-                  {usage.weeklyUsedUsd > 0 ? resets(usage.weeklyResetsAt) : t("billing.v3.usage.startsNext")}
+                <span className="billing-window-meta">
+                  <span>{t("billing.v3.usage.percentUsed", { percent: f.percent(usage.rollingUsedUsd, usage.rollingLimitUsd) })}</span>
+                  <span className="billing-muted">
+                    {usage.rollingUsedUsd > 0 ? resets(usage.rollingResetsAt) : t("billing.v3.usage.startsNext")}
+                  </span>
                 </span>
-              </span>
+              </div>
+              <MeterTrack
+                compact
+                label={t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours })}
+                used={usage.rollingUsedUsd}
+                limit={usage.rollingLimitUsd}
+              />
             </div>
-            <MeterTrack
-              compact
-              label={t("billing.v3.usage.weekly")}
-              used={usage.weeklyUsedUsd}
-              limit={usage.weeklyLimitUsd}
-            />
+            <div className="billing-window">
+              <div className="billing-window-head">
+                <span className="billing-window-label">{t("billing.v3.usage.weekly")}</span>
+                <span className="billing-window-meta">
+                  <span>{t("billing.v3.usage.percentUsed", { percent: f.percent(usage.weeklyUsedUsd, usage.weeklyLimitUsd) })}</span>
+                  <span className="billing-muted">
+                    {usage.weeklyUsedUsd > 0 ? resets(usage.weeklyResetsAt) : t("billing.v3.usage.startsNext")}
+                  </span>
+                </span>
+              </div>
+              <MeterTrack
+                compact
+                label={t("billing.v3.usage.weekly")}
+                used={usage.weeklyUsedUsd}
+                limit={usage.weeklyLimitUsd}
+              />
+            </div>
           </div>
-        </div>
+          <p className="billing-plans-note">{t("billing.v3.usage.pacingNote")}</p>
+        </>
       )}
     </section>
   );

@@ -14,7 +14,7 @@ import {
   ThinkingRow,
   accountsEngine,
 } from "./chat-settings/BrainSection";
-import { Hairline, KIT, SectionLabel } from "./chat-settings/kit";
+import { Hairline, KIT, Note, SectionLabel } from "./chat-settings/kit";
 import { PlaceSwitcher } from "./chat-settings/PlaceSwitcher";
 import { BrainPage, ProvidersPage } from "./chat-settings/ProviderPages";
 import { DrawerScrollView } from "./sidebar/DrawerStage";
@@ -26,12 +26,14 @@ import {
   SidebarTopFade,
 } from "./sidebar/SidebarPanel";
 import { authClient } from "../lib/auth-client";
+import { useBackendView } from "../lib/backend";
 import { useDrawerOpen, useDrawerSide } from "../lib/drawer";
 import { tapLight } from "../lib/haptics";
 import { useComputerControl } from "../lib/main-shell-store";
 import type { ModelSettings } from "../lib/use-cloud-model-settings";
 import { takeChatSettingsBrainRequest } from "../lib/connect-plan";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
+import { normalizeBillingPlan, planLabel } from "@stella/contracts/billing-plans";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { useColors } from "../theme/theme-context";
@@ -56,6 +58,7 @@ export function ChatSettingsPanel({
 }) {
   const colors = useColors();
   const t = useT();
+  const locale = useLocale();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const session = authClient.useSession();
@@ -63,6 +66,7 @@ export function ChatSettingsPanel({
   const open = useDrawerOpen();
   const active = useDrawerSide() === "end" && open;
   const signedIn = Boolean(session.data?.user);
+  const billingStatus = useBackendView("billing.status", signedIn ? {} : "skip").value;
   const showDestinations = !computerChat && (computer !== null || signedIn);
   const contentWidth = width - KIT.gutter * 2;
   const [route, setRoute] = useState<Route>({ name: "home" });
@@ -98,6 +102,70 @@ export function ChatSettingsPanel({
 
   const settings = computerChat ? computerChat.settings : computer?.model?.settings;
   const accountsFor = settings && !computerChat ? accountsEngine(settings) : null;
+  const stellaUsage = useMemo(() => {
+    if (!signedIn || settings?.engine !== "stella") return null;
+    const usage = billingStatus?.usage;
+    if (!usage || billingStatus?.usagePolicy.kind !== "managed_cost") return null;
+    const left = usage.left;
+    if (!left) return null;
+    const plan = normalizeBillingPlan(billingStatus.plan);
+    const fmtCount = (n: number) => {
+      try {
+        return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(n)));
+      } catch {
+        return String(Math.max(0, Math.round(n)));
+      }
+    };
+    const summary =
+      left.replies <= 0 && left.voiceMinutes <= 0
+        ? t("billing.v3.usage.leftNone")
+        : left.voiceMinutes > 0
+          ? t("billing.v3.usage.leftSummary", {
+              replies: fmtCount(left.replies),
+              voice: fmtCount(left.voiceMinutes),
+            })
+          : t("billing.v3.usage.leftRepliesOnly", {
+              replies: fmtCount(left.replies),
+            });
+    const now = Date.now();
+    const formatWhen = (ms: number) => {
+      const delta = ms - now;
+      try {
+        return new Date(ms).toLocaleString(
+          locale,
+          delta < 24 * 60 * 60 * 1000
+            ? { hour: "numeric", minute: "2-digit" }
+            : delta < 7 * 24 * 60 * 60 * 1000
+              ? { weekday: "long", hour: "numeric", minute: "2-digit" }
+              : { month: "short", day: "numeric" },
+        );
+      } catch {
+        return "";
+      }
+    };
+    const resetText =
+      left.limit === "lifetime"
+        ? t("billing.v3.usage.oneTimeNote")
+        : left.resetsAt
+          ? t("billing.v3.usage.resets", { date: formatWhen(left.resetsAt) })
+          : "";
+    const lighterText =
+      typeof usage.lighterModelUntil === "number" && usage.lighterModelUntil > now
+        ? t("billing.v3.usage.lighterModelNote", {
+            time: new Date(usage.lighterModelUntil).toLocaleTimeString(locale, {
+              hour: "numeric",
+              minute: "2-digit",
+            }),
+          })
+        : null;
+    return {
+      plan: planLabel(plan),
+      summary,
+      resetText,
+      pacingText: left.limit === "lifetime" ? null : t("billing.v3.usage.pacingNote"),
+      lighterText,
+    };
+  }, [billingStatus, locale, settings?.engine, signedIn, t]);
   const title = t("mobile.nav.chatSettingsLabel");
   let i = 0;
 
@@ -146,6 +214,26 @@ export function ChatSettingsPanel({
                 onOpenBrain={(id) => go({ name: "brain", id, from: "home" })}
               />
             </Rise>
+
+            {stellaUsage ? (
+              <Rise i={i++}>
+                <Hairline space={14} />
+                <SectionLabel>{t("billing.v3.usage.title")}</SectionLabel>
+                <View style={styles.usageBlock}>
+                  <Text style={styles.usageSummary}>{stellaUsage.summary}</Text>
+                  {stellaUsage.resetText ? (
+                    <Text style={styles.usageMeta}>
+                      {stellaUsage.plan} · {stellaUsage.resetText}
+                    </Text>
+                  ) : null}
+                  {stellaUsage.lighterText ? (
+                    <Note>{stellaUsage.lighterText}</Note>
+                  ) : stellaUsage.pacingText ? (
+                    <Note>{stellaUsage.pacingText}</Note>
+                  ) : null}
+                </View>
+              </Rise>
+            ) : null}
 
             {settings.supportsEffortSelection ? (
               <Rise i={i++}>
@@ -278,5 +366,20 @@ const makeStyles = (colors: Colors) =>
       fontFamily: fonts.display.semiBold,
       fontSize: 27,
       letterSpacing: -0.6,
+    },
+    usageBlock: {
+      gap: 4,
+    },
+    usageSummary: {
+      color: colors.text,
+      fontFamily: fonts.sans.medium,
+      fontSize: 14,
+      lineHeight: 19,
+    },
+    usageMeta: {
+      color: colors.textMuted,
+      fontFamily: fonts.sans.regular,
+      fontSize: 12.5,
+      lineHeight: 17,
     },
   });

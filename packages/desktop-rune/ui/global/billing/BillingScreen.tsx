@@ -6,6 +6,7 @@ import type { BillingStatus } from "@stella/contracts/backend/billing";
 import {
   PLAN_CATALOG,
   PLAN_ORDER,
+  formatStorageSize,
   isPaidBillingPlan,
   nextPlanUp,
   normalizeBillingPlan,
@@ -40,11 +41,14 @@ const useFormatters = (locale: string) =>
     const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", hour: "numeric", minute: "2-digit" });
     const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
     const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+    const count = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
     return {
       percent: (used: number, limit: number) => percent.format(usedShare(used, limit) / 100),
+      count: (value: number) => count.format(Math.max(0, Math.round(value))),
       usd: (value: number) => usd.format(value),
       amount: (value: number) => (Number.isInteger(value) ? whole.format(value) : usd.format(value)),
       day: (ms: number) => day.format(ms),
+      time: (ms: number) => time.format(ms),
       when: (ms: number, now: number) =>
         ms - now < 24 * HOUR ? time.format(ms) : ms - now < 7 * 24 * HOUR ? weekday.format(ms) : day.format(ms),
     };
@@ -83,11 +87,23 @@ export const planTagline = (plan: BillingPlan, t: Translate): string => t(`billi
 
 export const planIncludesLines = (plan: BillingPlan, t: Translate): string[] => {
   const def = PLAN_CATALOG[plan];
-  if (!def.interval) return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
-  return [
-    ...(def.mediaGeneration ? [t("billing.v3.includes.media")] : []),
-    t("billing.v3.includes.drive", { size: `${Math.round(def.limits.driveBytes / 1024 ** 3)} GB` }),
-  ];
+  const drive = t("billing.v3.includes.drive", { size: formatStorageSize(def.limits.driveBytes) });
+  if (plan === "free") {
+    return [t("billing.v3.includes.freeReach"), t("billing.v3.includes.voice"), t("billing.v3.includes.byok"), drive];
+  }
+  if (plan === "plus") {
+    return [t("billing.v3.includes.plusReach"), t("billing.v3.includes.smarterChat"), t("billing.v3.includes.media"), drive];
+  }
+  if (plan === "pro") {
+    return [
+      t("billing.v3.includes.proReach"),
+      t("billing.v3.includes.smarterEverywhere"),
+      t("billing.v3.includes.manyTasks"),
+      t("billing.v3.includes.media"),
+      drive,
+    ];
+  }
+  return [t("billing.v3.includes.maxReach"), t("billing.v3.includes.smarterEverywhere"), t("billing.v3.includes.media"), drive];
 };
 
 type Layout = { narrow: boolean };
@@ -364,7 +380,17 @@ function UsageSection({
   const next = nextPlanUp(plan);
   const resets = (at: number | undefined) =>
     typeof at === "number" && at > 0 ? t("billing.v3.usage.resets", { date: f.when(at, now) }) : "";
-  const resetText = oneTime ? t("billing.v3.usage.oneTimeNote") : resets(usage.monthlyResetsAt);
+  const left = usage.left;
+  const leftSummary = left
+    ? left.replies <= 0 && left.voiceMinutes <= 0
+      ? t("billing.v3.usage.leftNone")
+      : left.voiceMinutes > 0
+        ? t("billing.v3.usage.leftSummary", { replies: f.count(left.replies), voice: f.count(left.voiceMinutes) })
+        : t("billing.v3.usage.leftRepliesOnly", { replies: f.count(left.replies) })
+    : null;
+  const activeResetAt = left && left.limit !== "lifetime" && left.resetsAt ? left.resetsAt : usage.monthlyResetsAt;
+  const resetText = oneTime ? t("billing.v3.usage.oneTimeNote") : resets(activeResetAt);
+  const lighterUntil = typeof usage.lighterModelUntil === "number" && usage.lighterModelUntil > now ? usage.lighterModelUntil : null;
   const offerConnect = oneTime && connectPlanOfferEnabled();
   const rollingLabel = t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours });
 
@@ -374,10 +400,16 @@ function UsageSection({
         <row {...s.billingUsageIdentity}>
           <T role="heading" {...s.billingUsageTitle}>Stella {def.label}</T>
           <row {...s.billingUsageSummary}>
-            <T {...s.billingUsagePct}>{f.percent(mainUsed, mainLimit)}</T>
-            <T {...s.billingUsageSummaryText} {...s.billingMuted}>
-              {oneTime ? t("billing.v3.usage.usedOneTime") : t("billing.v3.usage.usedMonth")}
-            </T>
+            {leftSummary ? (
+              <T {...s.billingUsagePct}>{leftSummary}</T>
+            ) : (
+              <>
+                <T {...s.billingUsagePct}>{f.percent(mainUsed, mainLimit)}</T>
+                <T {...s.billingUsageSummaryText} {...s.billingMuted}>
+                  {oneTime ? t("billing.v3.usage.usedOneTime") : t("billing.v3.usage.usedMonth")}
+                </T>
+              </>
+            )}
           </row>
         </row>
         {resetText ? <T {...s.billingUsageReset}>{resetText}</T> : null}
@@ -398,10 +430,18 @@ function UsageSection({
         </row>
       ) : null}
 
+      {lighterUntil && !blocked ? (
+        <row {...s.billingCallout} role="status">
+          <col {...s.billingCalloutText}>
+            <T {...s.billingCalloutBody}>{t("billing.v3.usage.lighterModelNote", { time: f.time(lighterUntil) })}</T>
+          </col>
+        </row>
+      ) : null}
+
       {blocked ? (
         <row {...s.billingCallout} role="status">
           <col {...s.billingCalloutText}>
-            <T {...s.billingCalloutTitle} {...s.billingCalloutTitleWarning}>{oneTime ? t("billing.v3.usage.freeOutTitle") : t("billing.v3.usage.outTitle")}</T>
+            <T {...s.billingCalloutTitle}>{oneTime ? t("billing.v3.usage.freeOutTitle") : t("billing.v3.usage.outTitle")}</T>
             <T {...s.billingCalloutBody}>
               {oneTime
                 ? connectPlanOfferEnabled()
@@ -413,20 +453,19 @@ function UsageSection({
             </T>
           </col>
           <row {...s.billingCalloutActions}>
+            {next ? (
+              <BillingButton primary disabled={busy !== null} onPress={() => (plan === "free" ? onCheckout(next) : onPortal())}>
+                {t("billing.v3.usage.upgradeTo", { plan: PLAN_CATALOG[next].label })}
+              </BillingButton>
+            ) : null}
             {offerConnect ? (
               <BillingButton
-                primary
                 onPress={() => {
                   planUsageDialog.close();
-                  openConnectPlan({ conversationId: null, reason: "allowance" });
+                  openConnectPlan({ conversationId: null, reason: "no-engine" });
                 }}
               >
                 {connectPlanActionLabel()}
-              </BillingButton>
-            ) : null}
-            {next ? (
-              <BillingButton primary={!offerConnect} disabled={busy !== null} onPress={() => (plan === "free" ? onCheckout(next) : onPortal())}>
-                {t("billing.v3.usage.upgradeTo", { plan: PLAN_CATALOG[next].label })}
               </BillingButton>
             ) : null}
           </row>
@@ -441,10 +480,13 @@ function UsageSection({
       ) : null}
 
       {oneTime ? null : (
-        <row {...s.billingWindows} {...(layout.narrow ? s.billingWindowsNarrow : null)} columns={layout.narrow ? 1 : 2}>
-          <UsageWindow label={rollingLabel} used={usage.rollingUsedUsd} limit={usage.rollingLimitUsd} resetsAt={usage.rollingResetsAt} f={f} t={t} resets={resets} />
-          <UsageWindow label={t("billing.v3.usage.weekly")} used={usage.weeklyUsedUsd} limit={usage.weeklyLimitUsd} resetsAt={usage.weeklyResetsAt} f={f} t={t} resets={resets} />
-        </row>
+        <>
+          <row {...s.billingWindows} {...(layout.narrow ? s.billingWindowsNarrow : null)} columns={layout.narrow ? 1 : 2}>
+            <UsageWindow label={rollingLabel} used={usage.rollingUsedUsd} limit={usage.rollingLimitUsd} resetsAt={usage.rollingResetsAt} f={f} t={t} resets={resets} />
+            <UsageWindow label={t("billing.v3.usage.weekly")} used={usage.weeklyUsedUsd} limit={usage.weeklyLimitUsd} resetsAt={usage.weeklyResetsAt} f={f} t={t} resets={resets} />
+          </row>
+          <T {...s.billingPlansNote}>{t("billing.v3.usage.pacingNote")}</T>
+        </>
       )}
     </col>
   );

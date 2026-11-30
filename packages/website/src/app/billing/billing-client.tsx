@@ -404,12 +404,29 @@ function UsageSection({
     </>
   );
 
+  const left = usage.left;
+  const leftSummary = left
+    ? left.replies <= 0 && left.voiceMinutes <= 0
+      ? "0 replies left"
+      : left.voiceMinutes > 0
+        ? `~${left.replies.toLocaleString("en-US")} replies or ~${left.voiceMinutes.toLocaleString("en-US")} min live voice left`
+        : `~${left.replies.toLocaleString("en-US")} replies left`
+    : null;
+  const activeResetAt = left && left.limit !== "lifetime" && left.resetsAt ? left.resetsAt : usage.monthlyResetsAt;
+  const lighterUntil = typeof usage.lighterModelUntil === "number" && usage.lighterModelUntil > now ? usage.lighterModelUntil : null;
+
   return (
     <Section id="usage" title="Usage" lede={lede}>
       <div className="billing-total">
         <div className="billing-total-head">
-          <span className="billing-total-amount">{usedPercent(mainUsed, mainLimit)}</span>
-          <span className="billing-muted">{oneTime ? "of your free usage used" : "used this month"}</span>
+          {leftSummary ? (
+            <span className="billing-total-amount">{leftSummary}</span>
+          ) : (
+            <>
+              <span className="billing-total-amount">{usedPercent(mainUsed, mainLimit)}</span>
+              <span className="billing-muted">{oneTime ? "of your free usage used" : "used this month"}</span>
+            </>
+          )}
         </div>
         <Meter
           large
@@ -428,11 +445,19 @@ function UsageSection({
                   </>
                 ) : null}
               </span>
-              <span className="billing-muted">{oneTime ? "One-time, doesn't reset" : resetLabel(usage.monthlyResetsAt, now)}</span>
+              <span className="billing-muted">{oneTime ? "One-time, doesn't reset" : resetLabel(activeResetAt, now)}</span>
             </>
           }
         />
       </div>
+
+      {lighterUntil && !blocked ? (
+        <div className="billing-callout billing-callout--info" role="status">
+          <div>
+            <span>You&apos;re near your limit, so new chats use the lighter model until it resets at {timeFormat.format(lighterUntil)}.</span>
+          </div>
+        </div>
+      ) : null}
 
       {blocked ? (
         <div className="billing-callout" role="status">

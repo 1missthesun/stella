@@ -64,10 +64,54 @@ function formatReset(ms, locale) {
   }
 }
 
+function formatCount(value, locale) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "0";
+  try {
+    return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(value)));
+  } catch {
+    return String(Math.max(0, Math.round(value)));
+  }
+}
+
+function formatLeftSummary(left, locale, t) {
+  if (!left) return "";
+  if (left.replies <= 0 && left.voiceMinutes <= 0) return t("billing.v3.usage.leftNone");
+  if (left.voiceMinutes > 0) {
+    return t("billing.v3.usage.leftSummary", {
+      replies: formatCount(left.replies, locale),
+      voice: formatCount(left.voiceMinutes, locale),
+    });
+  }
+  return t("billing.v3.usage.leftRepliesOnly", {
+    replies: formatCount(left.replies, locale),
+  });
+}
+
+function formatTime(ms, locale) {
+  if (typeof ms !== "number" || ms <= 0) return "";
+  try {
+    return new Date(ms).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 function planIncludes(plan, t) {
-  const def = PLAN_CATALOG[plan];
-  if (!def.interval) return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
-  return def.mediaGeneration ? [t("billing.v3.includes.media")] : [];
+  if (plan === "free") {
+    return [t("billing.v3.includes.freeReach"), t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
+  }
+  if (plan === "plus") {
+    return [t("billing.v3.includes.plusReach"), t("billing.v3.includes.smarterChat"), t("billing.v3.includes.media")];
+  }
+  if (plan === "pro") {
+    return [
+      t("billing.v3.includes.proReach"),
+      t("billing.v3.includes.smarterEverywhere"),
+      t("billing.v3.includes.manyTasks"),
+      t("billing.v3.includes.media"),
+    ];
+  }
+  return [t("billing.v3.includes.maxReach"), t("billing.v3.includes.smarterEverywhere"), t("billing.v3.includes.media")];
 }
 
 function formatDate(ms) {
@@ -131,11 +175,17 @@ export function SubscriptionSummaryCard({ onPress }) {
   const isPaid = isPaidBillingPlan(plan);
   const metrics = deriveUsageMetrics(status, plan);
   const renewalDate = isPaid && status.currentPeriodEnd ? formatDate(status.currentPeriodEnd) : "";
+  const activeResetAt =
+    metrics && metrics.usage.left && metrics.usage.left.limit !== "lifetime" && metrics.usage.left.resetsAt
+      ? metrics.usage.left.resetsAt
+      : metrics
+        ? metrics.usage.monthlyResetsAt
+        : null;
   const resetText = metrics
     ? metrics.oneTime
       ? t("billing.v3.usage.oneTimeNote")
       : t("billing.v3.usage.resets", {
-          date: formatReset(metrics.usage.monthlyResetsAt, locale),
+          date: formatReset(activeResetAt, locale),
         })
     : renewalDate
       ? status.cancelAtPeriodEnd
@@ -144,11 +194,14 @@ export function SubscriptionSummaryCard({ onPress }) {
       : "";
 
   const planTitle = t("billing.mobile.planValue", { plan: catalogPlanLabel(plan) });
-  const percentText = metrics
-    ? t("billing.v3.usage.percentUsed", {
-        percent: `${usedPercent(metrics.used, metrics.limit)}%`,
-      })
-    : "";
+  const leftText = metrics ? formatLeftSummary(metrics.usage.left, locale, t) : "";
+  const percentText = leftText
+    ? leftText
+    : metrics
+      ? t("billing.v3.usage.percentUsed", {
+          percent: `${usedPercent(metrics.used, metrics.limit)}%`,
+        })
+      : "";
   const metaLine = [
     percentText,
     resetText,
@@ -324,9 +377,10 @@ export function SubscriptionSection({ embedded = false } = {}) {
                   : t("billing.v3.mobile.usageRow")}
               </Text>
               <Text style={styles.usageValue}>
-                {t("billing.v3.usage.percentUsed", {
-                  percent: `${usedPercent(metrics.used, metrics.limit)}%`,
-                })}
+                {formatLeftSummary(metrics.usage.left, locale, t) ||
+                  t("billing.v3.usage.percentUsed", {
+                    percent: `${usedPercent(metrics.used, metrics.limit)}%`,
+                  })}
               </Text>
             </View>
             <View
@@ -350,7 +404,14 @@ export function SubscriptionSection({ embedded = false } = {}) {
                 {metrics.oneTime
                   ? t("billing.v3.usage.oneTimeNote")
                   : t("billing.v3.usage.resets", {
-                      date: formatReset(metrics.usage.monthlyResetsAt, locale),
+                      date: formatReset(
+                        metrics.usage.left &&
+                          metrics.usage.left.limit !== "lifetime" &&
+                          metrics.usage.left.resetsAt
+                          ? metrics.usage.left.resetsAt
+                          : metrics.usage.monthlyResetsAt,
+                        locale,
+                      ),
                     })}
               </Text>
               {metrics.credit > 0 ? (
@@ -359,6 +420,22 @@ export function SubscriptionSection({ embedded = false } = {}) {
                 </Text>
               ) : null}
             </View>
+            {!metrics.oneTime ? (
+              <Text style={styles.usageMuted}>{t("billing.v3.usage.pacingNote")}</Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        {metrics &&
+        !metrics.blocked &&
+        typeof metrics.usage.lighterModelUntil === "number" &&
+        metrics.usage.lighterModelUntil > Date.now() ? (
+          <View style={styles.notice}>
+            <Text style={styles.noticeBody}>
+              {t("billing.v3.usage.lighterModelNote", {
+                time: formatTime(metrics.usage.lighterModelUntil, locale),
+              })}
+            </Text>
           </View>
         ) : null}
 

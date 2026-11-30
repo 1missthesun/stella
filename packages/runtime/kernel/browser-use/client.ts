@@ -53,6 +53,7 @@ export {
   type BrowserProtocolAction,
   type BrowserSessionAction,
 } from "./protocol.js";
+import { bunExecutable } from "../shared/bun-executable.js";
 
 const DEFAULT_BROWSER_CHAIN_WAIT_TIMEOUT_MS = 10_000;
 const BROWSER_CHAIN_STEP_BUDGET_MS = 1_000;
@@ -2448,7 +2449,7 @@ export class BrowserSession implements BrowserSessionClient {
       );
     }
     await this.runner({
-      command: shim ? process.execPath : config.binaryPath,
+      command: shim ? bunExecutable() : config.binaryPath,
       args: [
         ...(shim ? [config.binaryPath] : []),
         "service",

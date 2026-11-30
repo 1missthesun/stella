@@ -68,6 +68,7 @@ import {
   interfaceOnly,
   relaunches,
   restartsRuntime,
+  runtimeChange,
   type UpdatePlan,
 } from "./update-plan.js";
 import {
@@ -107,6 +108,10 @@ type AppSourceServiceOptions = {
   broadcast: (state: AppSourceState) => void;
   isAnyWindowVisible: () => boolean;
   requestRuntimeRestart: () => void;
+  /** Swaps edited built-in tools into the running runtime, or restarts it for anything else. */
+  applyRuntimeChanges?: (
+    paths: string[],
+  ) => Promise<{ mode: "swap" | "restart"; reason?: string } | undefined> | undefined;
   applyRendererChanges: (
     paths: string[],
     options?: { reload?: boolean },
@@ -1220,7 +1225,23 @@ export class AppSourceService {
         ...(outcome.mode === "reload" && outcome.reason ? { reason: outcome.reason } : {}),
       });
       if (restartsRuntime(paths)) {
-        this.options.requestRuntimeRestart();
+        const runtimePaths = paths.filter((file) => runtimeChange(file));
+        const applying = this.options.applyRuntimeChanges?.(runtimePaths);
+        if (applying) {
+          void Promise.resolve(applying)
+            .then((result) =>
+              this.options.log("app-source.runtime-applied", {
+                mode: result?.mode ?? "restart",
+                ...(result?.reason ? { reason: result.reason } : {}),
+              }),
+            )
+            .catch((error: unknown) => {
+              this.options.log("app-source.runtime-apply-failed", { message: errorMessage(error) });
+              this.options.requestRuntimeRestart();
+            });
+        } else {
+          this.options.requestRuntimeRestart();
+        }
       }
       if (outcome.mode === "swap" && outcome.swaps >= SWAPS_BEFORE_RELOAD) this.reloadWhenAway();
       await settled();

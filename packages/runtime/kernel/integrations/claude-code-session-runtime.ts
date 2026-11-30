@@ -73,6 +73,7 @@ import type {
   ToolResult,
   ToolUpdateCallback,
 } from "../tools/types.js";
+import { bunExecutable } from "../shared/bun-executable.js";
 
 export type ClaudeStreamEvent = Record<string, any>;
 type ClaudeToolArgs = Record<string, any>;
@@ -895,7 +896,7 @@ const startsBackgroundShell = (line: unknown): boolean => {
   });
 };
 const buildClaudeCodeHookSettingsObject = () => {
-  const command = `"${process.execPath}" -e ""`;
+  const command = `"${bunExecutable()}" -e ""`;
   return {
     workflowKeywordTriggerEnabled: false,
     disableWorkflows: true,
@@ -913,7 +914,7 @@ export const claudeCodeNativeToolMatcher = (stellaToolNames: readonly string[]) 
   stellaToolNames.length > 0
     ? `^(?!mcp__|(?:${stellaToolNames.map(escapeRegExp).join("|")})$).*`
     : "^(?!mcp__).*";
-const DENY_TOOLS_HOOK_COMMAND = `"${process.execPath}" -e "process.stderr.write('No tools run in this side request; answer with text only.');process.exit(2)"`;
+const DENY_TOOLS_HOOK_COMMAND = `"${bunExecutable()}" -e "process.stderr.write('No tools run in this side request; answer with text only.');process.exit(2)"`;
 const buildClaudeCodeRedactingSettings = (
   hook: ClaudeCodeToolMcpHost["postToolUseHook"],
   stellaToolNames: readonly string[],

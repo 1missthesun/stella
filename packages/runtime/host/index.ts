@@ -21,6 +21,11 @@ import {
   type BackendClientLease,
 } from "@stella/contracts/backend/shared-client";
 import { resolveRuntimeWorkerEntry } from "../kernel/shared/runtime-paths.js";
+import {
+  computeRuntimeBuildStamp,
+  RUNTIME_BUILD_STAMP_UNAVAILABLE,
+} from "../worker/runtime-build-stamp.js";
+import { requestRuntimeBytecodeBuild } from "./runtime-bytecode-build.js";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger.js";
 import { LocalSchedulerService } from "../kernel/local-scheduler-service.js";
 import {
@@ -382,6 +387,60 @@ export class StellaRuntimeHost {
     this.transitionWorker({ type: "requested" });
     void this.flushWorkerRestart();
     return { ok: true };
+  }
+  /**
+   * Applies changed runtime files (paths relative to the app root): edits to
+   * built-in tools swap into the running worker in place, keeping its
+   * database, runtimes, shells, `code` state and running tasks; anything else
+   * restarts the worker as `requestRuntimeRestart` does.
+   */
+  async applyRuntimeChanges(paths: unknown) {
+    const changed = Array.isArray(paths)
+      ? paths.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    const startedAt = Date.now();
+    let result: { swapped: true; tools: number; reloaded: number; ms: number } | { swapped: false; reason: string };
+    try {
+      result = changed.length === 0
+        ? { swapped: false, reason: "no changed paths" }
+        : await this.requestWorker(
+            METHOD_NAMES.INTERNAL_WORKER_HOT_SWAP_TOOLS,
+            { paths: changed },
+            { ensureWorker: false, recordActivity: false },
+          );
+    } catch (error) {
+      result = { swapped: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+    if (result.swapped) {
+      // The worker now runs the tree on disk: a host that attaches later must
+      // not take it for stale and restart it.
+      const entry = resolveDefaultWorkerEntryPath(this.options);
+      const stamp = computeRuntimeBuildStamp(entry);
+      if (stamp !== RUNTIME_BUILD_STAMP_UNAVAILABLE) {
+        await fs
+          .writeFile(this.getRuntimeControlPaths().buildStampFile, `${stamp}\n`, "utf-8")
+          .catch(() => undefined);
+      }
+      // A new AOT (or bytecode) build of this tree, for the next start.
+      const bunBinaryPath = process.env.STELLA_BUN_PATH?.trim();
+      if (bunBinaryPath) {
+        requestRuntimeBytecodeBuild({
+          stellaRoot: this.options.initializeParams.stellaAppDir,
+          bunBinaryPath,
+          reason: "hot-swap",
+        });
+      }
+      getFileLogger()?.process("host.runtime-hot-swapped", {
+        files: changed.length,
+        reloaded: result.reloaded,
+        tools: result.tools,
+        ms: Date.now() - startedAt,
+      });
+      return { mode: "swap" as const, reloaded: result.reloaded, ms: Date.now() - startedAt };
+    }
+    getFileLogger()?.process("host.runtime-hot-swap-declined", { reason: result.reason });
+    await this.requestRuntimeRestart();
+    return { mode: "restart" as const, reason: result.reason };
   }
   getRuntimeControlPaths() {
     return resolveRuntimePaths(this.options.initializeParams.stellaAppDir);

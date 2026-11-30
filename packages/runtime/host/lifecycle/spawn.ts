@@ -10,6 +10,10 @@ import { rotateLogIfOversized } from "../../observability/rotate-file.js";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger.js";
 import { killWorkerProcess } from "./kill.js";
 import { readProcessIdentity } from "@stella/node-shared/shared/process-identity.js";
+import { markRuntimeAotFailed, RUNTIME_AOT_STAMP_ENV } from "../../kernel/shared/runtime-aot.js";
+
+/** How long after its spawn an AOT worker's exit counts as failing to start. */
+const AOT_START_GRACE_MS = 30_000;
 
 const spawnedIdentity = new WeakMap<ChildProcess, string | null>();
 import type { LifecycleStartOptions } from "./options.js";
@@ -77,9 +81,9 @@ const spawnDetachedWorkerProcess = (
   options: LifecycleStartOptions,
   paths: RuntimePaths,
 ): { child: ChildProcess; bunBinaryPath: string } => {
+  const aot = options.workerExecutable;
   const args = [
-    "run",
-    options.workerEntryPath,
+    ...(aot ? [] : ["run", options.workerEntryPath]),
     "--listen",
     runtimeIpcListenUrl(paths.socketPath),
     "--stella-root",
@@ -106,16 +110,18 @@ const spawnDetachedWorkerProcess = (
     if (options.env?.NODE_ENV === "development") {
       console.warn(`[runtime-host] Detached worker logs: ${paths.logFile}`);
     }
-    const found = process.platform !== "win32" && existsSync(BASH) ? onPath(bunBinaryPath) : null;
+    const program = aot?.path ?? bunBinaryPath;
+    const found = process.platform !== "win32" && existsSync(BASH) ? onPath(program) : null;
     const [command, commandArgs] = found
       ? [BASH, ["-c", CLOSE_INHERITED_THEN_EXEC, "stella-runtime", found, ...args]]
-      : [bunBinaryPath, args];
+      : [program, args];
     child = spawn(command, commandArgs, {
       detached: process.platform !== "win32",
       stdio: ["ignore", logFd, logFd],
       env: {
         ...process.env,
         STELLA_BUN_PATH: bunBinaryPath,
+        ...(aot ? { [RUNTIME_AOT_STAMP_ENV]: aot.stamp } : {}),
         ...(transpilerCachePath
           ? { BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpilerCachePath }
           : {}),
@@ -131,10 +137,17 @@ const spawnDetachedWorkerProcess = (
   }
   child.unref();
   const pid = child.pid;
+  const spawnedAt = Date.now();
   child.once("exit", (code, signal) => {
-    getFileLogger()?.process("worker.exited", { pid, code, signal });
+    getFileLogger()?.process("worker.exited", { pid, code, signal, ...(aot ? { aot: true } : {}) });
+    // An AOT worker that dies on its own while starting is not tried again
+    // for this tree: the next spawn runs the bytecode build or the source.
+    // Exit 3 is another worker holding this root's lock, not a broken build.
+    if (aot && code !== 0 && code !== 3 && signal === null && Date.now() - spawnedAt < AOT_START_GRACE_MS) {
+      markRuntimeAotFailed(options.stellaAppDir, aot.stamp, `exit ${String(code)}`);
+    }
   });
-  return { child, bunBinaryPath };
+  return { child, bunBinaryPath: aot?.path ?? bunBinaryPath };
 };
 
 const waitForWorkerSpawn = ({

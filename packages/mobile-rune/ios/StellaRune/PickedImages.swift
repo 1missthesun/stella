@@ -79,6 +79,33 @@ enum PickedImages {
     return (try? best.write(to: dest)) != nil ? dest : nil
   }
 
+  /// A smaller copy of the image at `src` for a view (`media.imagePreview`, a picked file's
+  /// `dataUrl`): upright, at most `longEdge` on its long side, a PNG when it has see-through parts
+  /// and stays small, a JPEG at `quality` otherwise. Returns the bytes, their type, the preview's
+  /// size and the full image's, or nil when ImageIO can't read it.
+  static func preview(_ src: URL, longEdge: Int, quality: Double) -> (data: Data, type: String, width: Int, height: Int, fullWidth: Int, fullHeight: Int)? {
+    guard let source = CGImageSourceCreateWithURL(src as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+          let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0
+    else { return nil }
+    // EXIF orientations 5–8 turn the picture a quarter: its upright size swaps.
+    let turned = ((props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) >= 5
+    let (fullWidth, fullHeight) = turned ? (h, w) : (w, h)
+    let opts: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: max(1, min(longEdge, max(w, h))),
+      kCGImageSourceShouldCacheImmediately: true,
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
+    if hasAlpha(image), let png = encode(image, as: .png, quality: nil), png.count <= 480 * 1024 {
+      return (png, "image/png", image.width, image.height, fullWidth, fullHeight)
+    }
+    guard let jpeg = encode(opaque(image) ?? image, as: .jpeg, quality: quality) else { return nil }
+    return (jpeg, "image/jpeg", image.width, image.height, fullWidth, fullHeight)
+  }
+
   private static func hasAlpha(_ image: CGImage) -> Bool {
     switch image.alphaInfo {
     case .none, .noneSkipFirst, .noneSkipLast: return false

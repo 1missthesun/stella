@@ -126,6 +126,9 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
 
   /// The dev driver's `menu?pick=N`: picks the open menu's Nth item (in reading order), as a tap would.
   func debugPick(_ n: Int) {
+    #if STELLA_DEV
+    if Pickers.shared.debugChoose(n) { return }
+    #endif
     // A sheet or alert answers its nth item (past the last: Cancel), as tapping it would.
     if let shown = shownSheet, shown.alert.presentingViewController != nil {
       shownSheet = nil

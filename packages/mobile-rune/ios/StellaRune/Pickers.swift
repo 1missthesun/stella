@@ -2,9 +2,10 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The phone's answers to the engine's `dialog.openFile` (the composer's add button) and
-/// `clipboard.readText`: an action sheet offering the photo library or Files, the picks copied
-/// into the app's tmp folder, and their paths sent back to TS as the command's reply.
+/// The phone's answers to the engine's `dialog.openFile` (the composer's add button, a view's
+/// `stella.pickFile`) and `clipboard.readText`: an action sheet offering the camera, the photo
+/// library or Files, the picks copied into the app's tmp folder, and their paths sent back to TS as
+/// the command's reply.
 final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
   static let shared = Pickers()
   private var pending: UInt64?
@@ -36,7 +37,7 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
       Pickers.reply(rid, ["text": text, "html": html ?? NSNull(), "files": [String](), "image": NSNull(), "formats": formats] as [String: Any])
       return true
     case "dialog.openFile":
-      openFile(rid: rid, multi: (m["multi"] as? Bool) ?? false, source: m["source"] as? String)
+      openFile(rid: rid, multi: (m["multi"] as? Bool) ?? false, source: m["source"] as? String, types: Pickers.types(m["filters"]))
       return true
     default:
       return false
@@ -55,29 +56,72 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
     Pickers.reply(rid, urls.isEmpty ? NSNull() : urls.map(\.path))
   }
 
+  /// The content types a dialog's `filters` (`[{name, extensions}]`, desktop-style) stand for; nil
+  /// for any file.
+  private static func types(_ raw: Any?) -> [UTType]? {
+    guard let filters = raw as? [[String: Any]] else { return nil }
+    let exts = filters.flatMap { ($0["extensions"] as? [String]) ?? [] }.filter { $0 != "*" }
+    let found = exts.compactMap { UTType(filenameExtension: $0) }
+    return found.isEmpty ? nil : found
+  }
+
   /// `source` opens one picker at once (the composer's add panel picks its row first): `camera`,
-  /// `photos` or `files`. Without one, a sheet asks which.
-  private func openFile(rid: UInt64?, multi: Bool, source: String? = nil) {
+  /// `photos` or `files`. Without one, a sheet asks which, offering the camera and the photo
+  /// library only when `types` (a view's `accept`) lets pictures through.
+  private func openFile(rid: UInt64?, multi: Bool, source: String? = nil, types: [UTType]? = nil) {
     if pending != nil { finish([]) }
     pending = rid
+    let images = types?.contains { $0.conforms(to: .image) } ?? true
+    let movies = types?.contains { $0.conforms(to: .movie) } ?? true
     switch source {
     case "camera": return camera()
-    case "photos": return photos(multi: multi)
-    case "files": return files(multi: multi)
+    case "photos": return photos(multi: multi, movies: movies)
+    case "files": return files(multi: multi, types: types)
     default: break
     }
+    if !images && !movies { return files(multi: multi, types: types) }
+    var choices: [(String, () -> Void)] = []
+    if images && UIImagePickerController.isSourceTypeAvailable(.camera) {
+      choices.append(("Take Photo", { [weak self] in self?.camera() }))
+    }
+    choices.append(("Photo Library", { [weak self] in self?.photos(multi: multi, movies: movies) }))
+    choices.append(("Choose Files", { [weak self] in self?.files(multi: multi, types: types) }))
     let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-    sheet.addAction(UIAlertAction(title: "Photo Library", style: .default) { [weak self] _ in self?.photos(multi: multi) })
-    sheet.addAction(UIAlertAction(title: "Choose Files", style: .default) { [weak self] _ in self?.files(multi: multi) })
-    sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.finish([]) })
+    for (title, run) in choices {
+      sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+        self?.sourceSheet = nil
+        run()
+      })
+    }
+    sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+      self?.sourceSheet = nil
+      self?.finish([])
+    })
     sheet.popoverPresentationController?.sourceView = root?.view
+    sourceSheet = (sheet, choices.map(\.1))
     root?.present(sheet, animated: true)
   }
 
-  private func photos(multi: Bool) {
+  /// The source sheet while it's up, with what each row does (the dev driver's `menu?pick=n`).
+  private var sourceSheet: (alert: UIAlertController, choices: [() -> Void])?
+
+  #if STELLA_DEV
+  /// The dev driver's `menu?pick=n` on the source sheet: its nth row (past the last: Cancel), as
+  /// tapping it would. False when no source sheet is up.
+  func debugChoose(_ n: Int) -> Bool {
+    guard let shown = sourceSheet, shown.alert.presentingViewController != nil else { return false }
+    sourceSheet = nil
+    shown.alert.dismiss(animated: true) { [weak self] in
+      if n >= 0 && n < shown.choices.count { shown.choices[n]() } else { self?.finish([]) }
+    }
+    return true
+  }
+  #endif
+
+  private func photos(multi: Bool, movies: Bool = true) {
     var config = PHPickerConfiguration()
     config.selectionLimit = multi ? 10 : 1
-    config.filter = .any(of: [.images, .videos])
+    config.filter = movies ? .any(of: [.images, .videos]) : .images
     let picker = PHPickerViewController(configuration: config)
     picker.delegate = self
     root?.present(picker, animated: true)
@@ -118,8 +162,8 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
     finish([])
   }
 
-  private func files(multi: Bool) {
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+  private func files(multi: Bool, types: [UTType]? = nil) {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types ?? [.item], asCopy: true)
     picker.allowsMultipleSelection = multi
     picker.delegate = self
     root?.present(picker, animated: true)

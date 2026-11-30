@@ -1,15 +1,21 @@
 // What a view can ask the phone for (`stella.*` in a view), in place of the browser's
 // (web/views/capabilities.ts), whose name the shared web views host imports: the app's own fetch
 // (no CORS here), clipboard, links, share sheet and haptics through the engine's app commands, the
-// photo/file picker where the app has one, Stella's backend for `ask`, and the chat for `send`.
+// camera, photos and Files for picked files (view-files.ts), Stella's backend for `ask` (pictures
+// included), and the chat for `send`.
 import type { ViewCapabilities } from "@stella/views/session";
+import type { ViewDriveClient } from "@stella/views/picked-files";
+import { ViewAskRouteMissing, askStellaBackend, backendAskImages, runViewAsk, viewAskPlan } from "@stella/views/ask";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/shared/lib/stella-send-message";
-import { VIEW_ASK_LIMITS } from "@stella/contracts/backend/views";
+import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER, type ViewFetchArgs, type ViewFetchResult } from "@stella/contracts/backend/views";
 import { command, engine } from "../../../../../desktop-rune/host/bridge";
+import { browserFileCapabilities } from "./view-files";
+
+/** The web's relay for sites a browser can't read (CORS); the phone's own fetch has no such limit, so it goes unused here. */
+export type RelayFetch = (request: ViewFetchArgs) => Promise<ViewFetchResult>;
 
 const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1\]?$|\[?f[cd][0-9a-f]{2}:|0\.0\.0\.0)/iu;
 const MAX_BODY = 8 * 1024 * 1024;
-const MAX_PICKED = 4 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 30_000;
 /** How often one view may ask, on top of the backend's hourly limit per account. */
 const ASK_PER_VIEW_PER_MINUTE = 10;
@@ -61,23 +67,42 @@ async function ipLocation(): Promise<{ latitude: number; longitude: number; accu
   return null;
 }
 
-export function browserCapabilities(_notice: (viewId: string, kind: "copied") => void): ViewCapabilities {
+export function browserCapabilities(
+  _notice: (viewId: string, kind: "copied") => void,
+  options: { relayFetch?: RelayFetch; drive?: () => ViewDriveClient | null } = {},
+): ViewCapabilities {
   const asked = new Map<string, number[]>();
   return {
-    ask: async ([prompt, options], context) => {
-      const text = string(prompt).trim();
-      const system = string((options as { system?: unknown } | undefined)?.system ?? "").trim();
-      if (!text) throw new Error("ask needs a prompt");
-      if (text.length > VIEW_ASK_LIMITS.maxPromptChars) throw new Error(`ask takes up to ${VIEW_ASK_LIMITS.maxPromptChars / 1000}k characters of prompt`);
-      if (system.length > VIEW_ASK_LIMITS.maxSystemChars) throw new Error(`ask takes up to ${VIEW_ASK_LIMITS.maxSystemChars / 1000}k characters of system prompt`);
+    ask: async (args, context) => {
+      const plan = viewAskPlan(args);
       const at = performance.now();
       const recent = (asked.get(context.viewId) ?? []).filter((t) => at - t < 60_000);
       if (recent.length >= ASK_PER_VIEW_PER_MINUTE) throw new Error(`ask is limited to ${ASK_PER_VIEW_PER_MINUTE} calls a minute per view`);
       asked.set(context.viewId, [...recent, at]);
-      // The phone has no model of its own: Stella's backend answers (owner-store `views.ask`).
-      const { backendClient } = await import("@/platform/backend/backend-client");
-      const reply = await backendClient.call("views.ask", { prompt: text, ...(system ? { system } : {}) }, { timeoutMs: VIEW_ASK_LIMITS.timeoutMs + 10_000 });
-      return reply.text.trim();
+      // The phone has no model of its own: Stella's backend answers (`VIEW_ASK_PATH`, streamed).
+      const [{ backendUrl }, { getAuthToken }] = await Promise.all([import("@/platform/backend/backend-url"), import("@/global/auth/services/auth-token")]);
+      return await runViewAsk(
+        plan,
+        async ({ prompt, system, images, onDelta }) => {
+          try {
+            const reply = await askStellaBackend({
+              baseUrl: backendUrl,
+              token: await getAuthToken().catch(() => null),
+              request: { prompt, ...(system ? { system } : {}), ...(images.length ? { images: backendAskImages(images) } : {}) },
+              ...(onDelta ? { onDelta } : {}),
+              fetch: (url, init) => fetch(url, init),
+            });
+            return reply.text;
+          } catch (error) {
+            // A server from before the ask route: its RPC answers text-only asks.
+            if (!(error instanceof ViewAskRouteMissing) || images.length) throw error;
+            const { backendClient } = await import("@/platform/backend/backend-client");
+            const reply = await backendClient.call("views.ask", { prompt, ...(system ? { system } : {}) }, { timeoutMs: VIEW_ASK_LIMITS.timeoutMs + 10_000 });
+            return reply.text;
+          }
+        },
+        context.progress,
+      );
     },
     fetch: async ([url, init]) => {
       const target = new URL(string(url));
@@ -123,7 +148,7 @@ export function browserCapabilities(_notice: (viewId: string, kind: "copied") =>
       if (!text && !c.url) throw new Error("share needs text, a url or a title");
       command({ cmd: "share", ...(text ? { text } : {}), ...(c.url ? { url: string(c.url) } : {}) });
     },
-    send: async ([text]) => {
+    send: async ([text], context) => {
       const message = string(text).trim();
       if (!message) return;
       const accepted = await new Promise<boolean>((resolve) => {
@@ -132,6 +157,8 @@ export function browserCapabilities(_notice: (viewId: string, kind: "copied") =>
           new CustomEvent<StellaSendMessageDetail>(STELLA_SEND_MESSAGE_EVENT, {
             detail: {
               text: message,
+              triggerKind: VIEW_SEND_TRIGGER,
+              triggerSource: context.title,
               onResult: (ok) => {
                 clearTimeout(timer);
                 resolve(ok);
@@ -142,25 +169,7 @@ export function browserCapabilities(_notice: (viewId: string, kind: "copied") =>
       });
       if (!accepted) throw new Error("The chat didn't take the message");
     },
-    saveFile: async ([name, content]) => {
-      const fileName = string(name).split(/[\\/]/u).pop() || "file.txt";
-      const text = typeof content === "string" ? content : JSON.stringify(content, null, 2);
-      const path = `${__native.env.documents}/${fileName}`;
-      if (!__native.writeFile(path, text)) throw new Error(`Couldn't save ${fileName}`);
-      // The share sheet is how a phone puts a file somewhere: Files, Drive, a message.
-      if (platform() === "ios") command({ cmd: "share", path });
-      return fileName;
-    },
-    pickFile: async () => {
-      if (platform() !== "ios") throw new Error("Picking a file isn't on Android yet");
-      const picked = await engine.dialog.openFile({});
-      const path = picked?.[0];
-      if (!path) return null;
-      const bytes = __native.readFile(path);
-      if (!bytes) return null;
-      const text = new TextDecoder().decode(bytes.subarray(0, MAX_PICKED));
-      return { name: path.split("/").pop() ?? "file", text };
-    },
+    ...browserFileCapabilities(options.drive ?? (() => null)),
     location: async () => ipLocation(),
   };
 }

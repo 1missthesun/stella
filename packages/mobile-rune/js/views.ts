@@ -8,6 +8,7 @@ import { createWebViewsHost } from "../../desktop-rune/web/views/views-host";
 import { engine, onEngineEvent } from "../../desktop-rune/host/bridge";
 import type { ViewSnapshot } from "@stella/views/session";
 import type { ViewTheme } from "@stella/views/protocol";
+import type { ViewDriveClient } from "@stella/views/picked-files";
 
 /** A frame the engine doesn't answer in time comes from a timer. */
 const FRAME_FALLBACK_MS = 50;
@@ -62,8 +63,18 @@ function logged(filePath: string, listener: (snapshot: ViewSnapshot) => void): (
   };
 }
 
+/** Drive calls for `stella.keepFile` / `removeFile`, through the app's backend client (loaded on first use). */
+const drive = {
+  call: async (name: string, args: unknown) => {
+    const { backendClient } = await import("@/platform/backend/backend-client");
+    return await (backendClient.call as (name: string, args: unknown) => Promise<unknown>)(name, args);
+  },
+} as unknown as ViewDriveClient;
+
 export function createPhoneViews() {
-  const host = createWebViewsHost({ platform: __native.env.platform, requestFrame: displayFrameClock() });
+  /** Who is signed in (the Drive is theirs); null while no one is. */
+  let account: string | null = null;
+  const host = createWebViewsHost({ platform: __native.env.platform, requestFrame: displayFrameClock(), drive: () => (account ? drive : null) });
   return {
     ...host,
     subscribe: (filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void) => host.subscribe(filePath, theme, logged(filePath, listener)),
@@ -73,6 +84,9 @@ export function createPhoneViews() {
       listener("*");
       return off;
     },
-    connectBackend: (client: Parameters<typeof host.connectBackend>[0], account?: string | null) => host.connectBackend(client, account ?? null),
+    connectBackend: (client: Parameters<typeof host.connectBackend>[0], signedIn?: string | null) => {
+      account = client ? (signedIn ?? null) : null;
+      host.connectBackend(client, signedIn ?? null);
+    },
   };
 }

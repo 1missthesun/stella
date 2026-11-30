@@ -8,6 +8,9 @@ import UIKit
 ///   disk (a PDF's or Office document's first page, a slide, a HEIC photo), at most `width`×`height`
 ///   points at the screen's scale, written as a JPEG to `out`. Replies `{path, width, height}`
 ///   (pixels); fails when Quick Look has no picture for the file.
+/// - `media.imagePreview {path, longEdge, quality}`: a view's picture of a picked image
+///   (`PickedImages.preview`). Replies `{base64, type, width, height, fullWidth, fullHeight}`; fails
+///   when the file isn't an image ImageIO reads.
 /// - `media.audioPeaks {path, count}`: a recording's loudness in `count` bars (0…1, the loudest
 ///   bar 1), as RN's audio-studio `extractPreviewBars` gives its waveform tiles. Replies
 ///   `{peaks, durationMs}`.
@@ -21,6 +24,9 @@ final class FileThumbs {
       return true
     case "media.audioPeaks":
       peaks(m)
+      return true
+    case "media.imagePreview":
+      imagePreview(m)
       return true
     default:
       return false
@@ -62,6 +68,23 @@ final class FileThumbs {
       } catch {
         DispatchQueue.main.async { PhoneRequests.fail(m, "The picture couldn't be saved.") }
       }
+    }
+  }
+
+  private func imagePreview(_ m: [String: Any]) {
+    guard let path = m["path"] as? String else {
+      PhoneRequests.fail(m, "No picture to read.")
+      return
+    }
+    let longEdge = max(16, min(4096, (m["longEdge"] as? NSNumber)?.intValue ?? 1024))
+    let quality = max(0.3, min(1, (m["quality"] as? NSNumber)?.doubleValue ?? 0.82))
+    DispatchQueue.global(qos: .userInitiated).async {
+      guard let p = PickedImages.preview(URL(fileURLWithPath: path), longEdge: longEdge, quality: quality) else {
+        DispatchQueue.main.async { PhoneRequests.fail(m, "This picture couldn't be read.", code: "none") }
+        return
+      }
+      let reply: [String: Any] = ["base64": p.data.base64EncodedString(), "type": p.type, "width": p.width, "height": p.height, "fullWidth": p.fullWidth, "fullHeight": p.fullHeight]
+      DispatchQueue.main.async { PhoneRequests.reply(m, reply) }
     }
   }
 

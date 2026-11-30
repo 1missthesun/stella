@@ -21,9 +21,15 @@ export async function runScheduled(
     async () =>
       (await import("./owner-store/domains/feedback.js")).retryFeedbackEmails(env as unknown as Cloudflare.Env),
   ];
-  const sweeps: Array<[string, () => Promise<unknown>]> = controller.cron === HOURLY_CRON ? [deletions, feedback] : [
+  const providerUsage: [string, () => Promise<unknown>] = [
+    "provider usage",
+    async () =>
+      (await import("./billing/provider-usage.js")).recordProviderUsage(env as unknown as Cloudflare.Env),
+  ];
+  const sweeps: Array<[string, () => Promise<unknown>]> = controller.cron === HOURLY_CRON ? [deletions, feedback, providerUsage] : [
     deletions,
     feedback,
+    providerUsage,
     ["model prices", () => syncModelPrices(env)],
     ["abuse tables", () => sweepAbuseTables(env)],
     ["auth tables", () => sweepAuthTables(env)],

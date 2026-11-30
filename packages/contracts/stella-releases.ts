@@ -57,6 +57,16 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "Stella on Wayland",
+    summary: "On Linux, Stella now draws straight to your Wayland desktop.",
+    tags: ["New"],
+    highlights: [
+      "Sharper text, smooth resizing, and middle-click paste on Wayland desktops like Hyprland, GNOME and KDE.",
+      "If an update can't start on your computer, Stella moves to a fixed version or goes back to the last one that worked, by itself.",
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "More of your computer on your other devices",
     summary: "A paired phone or computer now opens this computer's files, memory and model, even with no account signed in.",
     tags: ["Improvements"],

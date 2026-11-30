@@ -15,8 +15,8 @@ import {
 import { InlineWorkingIndicator } from "@/app/chat/InlineWorkingIndicator";
 import { Markdown } from "@/app/chat/Markdown";
 import { LegalDialog } from "../../legal/LegalDialog";
-import { StellaCharacter, type StellaCharacterState } from "@/ui/stella-character/StellaCharacter";
-import type { StellaMarkHandle } from "@/ui/stella-character/rig";
+import type { StellaCharacterState } from "@/ui/stella-character/StellaCharacter";
+import { StellaCharacter, type StellaMarkHandle } from "../../../kit/StellaCharacter";
 import { LOCALE_NATIVE_LABELS, useI18n, useT } from "@/shared/i18n";
 import { useWindowFocus } from "@/shared/hooks/use-window-focus";
 import { OnboardingComposer } from "./OnboardingComposer";

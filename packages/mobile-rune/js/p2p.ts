@@ -1,9 +1,10 @@
 /// <reference path="./natives.d.ts" />
 // The phone's direct device link (crate stella-p2p in the engine, `p2p.*` commands): a phone is a
 // *device*. It pairs to a computer's Stella with the code that computer shows and then uses that
-// computer's chat, with no account and no Stella server. The transport, the peer store and the
-// chat routing are the desktop host's own (desktop-rune/host/services/p2p/{link,peer-chats}.ts);
-// the host role (computer.ts) stays on computers.
+// computer's chat, with no account and no Stella server. The peer store and the computer link are
+// the shared ones (contracts/p2p-device.ts): the chat layer reads a computer's chat through the
+// cloud's conversation client over the link and sends through the same outbox, under the "p2p"
+// authority (contracts/remote-conversations.ts). The host role (computer.ts) stays on computers.
 
 import {
   P2P_URL_PREFIX,
@@ -11,31 +12,15 @@ import {
   peerTag,
   type P2pApi,
   type P2pComputer,
+  type P2pConversations,
   type P2pNodeEvent,
   type P2pPeers,
   type P2pStatus,
   type P2pTransport,
 } from "@stella/contracts/p2p";
+import { createComputerLink, createPeerStore, type ComputerLink, type LocalFileReader, type PeerStore } from "@stella/contracts/p2p-device";
+import { provideRemoteConversations } from "@stella/contracts/remote-conversations";
 import { onEngineEvent, request } from "../../desktop-rune/host/bridge";
-import { createPeerStore, type PeerStore } from "../../desktop-rune/host/services/p2p/link";
-import { createPeerChats, type PeerChats } from "../../desktop-rune/host/services/p2p/peer-chats";
-
-/**
- * What peer-chats.ts uses of Node's Buffer to send an attachment in base64 chunks (`alloc`,
- * `subarray`, `toString("base64")`); the phone's JS has no Node.
- */
-class ChunkBuffer extends Uint8Array {
-  static alloc(size: number) {
-    return new ChunkBuffer(size);
-  }
-  override toString(encoding?: string): string {
-    if (encoding !== "base64") return new TextDecoder().decode(this);
-    let binary = "";
-    for (let i = 0; i < this.length; i += 0x8000) binary += String.fromCharCode(...this.subarray(i, i + 0x8000));
-    return btoa(binary);
-  }
-}
-(globalThis as { Buffer?: unknown }).Buffer ??= ChunkBuffer;
 
 const env = __native.env;
 
@@ -96,8 +81,87 @@ const waitFor = <T>(promise: Promise<T>, ms: number) => Promise.race([promise, n
 
 const NO_PEERS: P2pPeers = { devices: [], computers: [] };
 
+const base64 = (bytes: Uint8Array): string => {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+};
+
+/** The file a send is moving, held while its chunks go out (the native side reads whole files). */
+let reading: { path: string; bytes: Uint8Array } | null = null;
+const readFile: LocalFileReader = async (path, offset, length) => {
+  if (reading?.path !== path) {
+    const bytes = __native.readFile(path.replace(/^file:\/\//, ""));
+    if (!bytes) throw new Error("That file isn't on this phone anymore.");
+    reading = { path, bytes };
+  }
+  const { bytes } = reading;
+  const end = Math.min(bytes.length, offset + length);
+  if (end >= bytes.length) reading = null;
+  return { data: base64(bytes.subarray(offset, end)), size: bytes.length };
+};
+
+/** Which chat is each computer's own, by computer id. */
+const CHATS_KEY = "stella-p2p-chats-v1";
+const remembered = {
+  load(): Record<string, string> {
+    const saved = __native.storageGet(CHATS_KEY);
+    if (saved) {
+      try {
+        return JSON.parse(saved) as Record<string, string>;
+      } catch {}
+    }
+    // Before the shared link, the phone kept them in its link folder.
+    const before = __native.readFile(`${dataDir}/chats.json`);
+    if (!before) return {};
+    try {
+      return JSON.parse(new TextDecoder().decode(before)) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  },
+  save(chats: Record<string, string>) {
+    __native.storageSet(CHATS_KEY, JSON.stringify(chats));
+  },
+};
+
+const fromBase64 = (data: string): Uint8Array => Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+
+/** Copies on this phone of files a computer's chat links to, by computer and path. */
+const copies = new Map<string, Promise<string | null>>();
+const localCopy = (link: ComputerLink, conversationId: string, path: string): Promise<string | null> => {
+  const target = link.resolve(conversationId);
+  if (!target) return Promise.resolve(null);
+  const key = `${target.computer.id}\0${path}`;
+  const known = copies.get(key);
+  if (known) return known;
+  if (!link.online(target.computer.id)) return Promise.resolve(null);
+  const name = `${Date.now().toString(36)}-${(path.split("/").pop() ?? "file").replace(/[^\w.-]+/g, "_").slice(-80)}`;
+  const copy = `${dataDir}/cache/${peerTag(target.computer.id)}/${name}`;
+  const work = (async () => {
+    const parts: Uint8Array[] = [];
+    await link.download(conversationId, path, async (_offset, data) => {
+      parts.push(fromBase64(data));
+    });
+    const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let at = 0;
+    for (const part of parts) {
+      bytes.set(part, at);
+      at += part.length;
+    }
+    if (!__native.writeFile(copy, bytes)) throw new Error("The copy didn't save.");
+    return copy;
+  })().catch(() => {
+    copies.delete(key);
+    return null;
+  });
+  copies.set(key, work);
+  return work;
+};
+
 let store: PeerStore | null = null;
-let chats: PeerChats | null = null;
+let chats: ComputerLink | null = null;
+let conversations: P2pConversations | null = null;
 let markLoaded: () => void = () => {};
 /** Settles once the paired computers have loaded (or the link failed to start). */
 const loaded = new Promise<void>((done) => (markLoaded = done));
@@ -113,8 +177,21 @@ const markPaired = (paired: boolean) => (paired ? __native.storageSet(PAIRED_KEY
 function live() {
   if (store && chats) return { store, chats };
   store = createPeerStore(transport);
-  chats = createPeerChats(transport, store, dataDir);
+  chats = createComputerLink(transport, store, { remembered, readFile });
   const s = store;
+  const link = chats;
+  // Every `local_p2p-…` chat on the phone is a computer's (the phone keeps none of its own), so
+  // the chat layer routes it over the link even before the paired computers have loaded.
+  conversations = {
+    owns: (conversationId) => parseRemoteConversationId(conversationId) !== null,
+    channel: (conversationId) => link.channel(conversationId),
+    async startTurn(conversationId, turn, signal?: AbortSignal) {
+      await loaded;
+      return await link.startTurn(conversationId, turn, signal);
+    },
+    localCopy: (conversationId, path) => localCopy(link, conversationId, path),
+  };
+  provideRemoteConversations(conversations);
   s.subscribe(() => {
     for (const watcher of watchers) watcher();
   });
@@ -129,9 +206,13 @@ function live() {
 }
 
 /** The phone's `P2pApi`: a device's half (pairing to computers and using them). */
-export const phoneP2p: P2pApi & { chats(): PeerChats; start(): void; resume(): void; loaded(): Promise<void> } = {
+export const phoneP2p: P2pApi & { start(): void; resume(): void; loaded(): Promise<void> } = {
   start: () => void live(),
   /** Boot: the link comes back only on a phone that has paired to a computer. */
+  get conversations() {
+    live();
+    return conversations!;
+  },
   resume: () => {
     if (__native.storageGet(PAIRED_KEY)) live();
   },
@@ -139,7 +220,6 @@ export const phoneP2p: P2pApi & { chats(): PeerChats; start(): void; resume(): v
     live();
     return loaded;
   },
-  chats: () => live().chats,
   status: () => transport.command<P2pStatus>("status"),
   peers: () => store?.get() ?? NO_PEERS,
   subscribe: (listener) => {
@@ -168,7 +248,7 @@ export const phoneP2p: P2pApi & { chats(): PeerChats; start(): void; resume(): v
   async forgetComputer(id) {
     const { store, chats } = live();
     await transport.command("computer.forget", { id });
-    chats.forget(id);
+    await chats.forget(id);
     await store.refresh();
     if (!store.get().computers.length) markPaired(false);
   },

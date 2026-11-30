@@ -1,9 +1,10 @@
 /// <reference path="../../js/natives.d.ts" />
 // Using a computer's Stella from the phone (the direct device link, js/p2p.ts). While the phone
-// uses a computer, the chat layer runs the desktop's private-chat path (chat storage "local"),
-// exactly as a paired computer does, through chats whose ids are that computer's (`local_p2p-…`)
-// and go over the link (desktop-rune/host/services/p2p/peer-chats.ts). Only the chat layer sees
-// them (js/build.ts, computerChats); the rest of the app stays the phone's.
+// uses a computer, its chat is that computer's own (`local_p2p-…`), which the chat layer reads and
+// sends to through the cloud's conversation client over the link (contracts/remote-conversations.ts).
+// The chat layer's private-chat path (chat storage "local") is how a signed-out phone gets a chat
+// at all, so computer mode turns it on with a stand-in for the desktop API that only names the
+// computer's chat (js/build.ts, computerChats); the rest of the app stays the phone's.
 // It works signed out. Leaving takes the phone back to its own account, or the sign-in screen.
 
 import { useSyncExternalStore } from "react";
@@ -22,43 +23,30 @@ const changed = () => {
 
 const notHere = () => Promise.reject(new Error("This chat isn't on this phone."));
 
-/** The phone's chats while it uses a computer: only that computer's, through the link. */
+/**
+ * The desktop API the chat layer's private-chat path reads, while the phone uses a computer. It
+ * names the computer's chat; the chat itself goes over the link, never through this.
+ */
 function computerApi() {
-  const chats = phoneP2p.chats();
-  type Call = (args: { conversationId?: string }) => Promise<unknown>;
-  // The wrapped API, once built: what a chat asked for early goes through once it can.
-  let api: { piChat: { request: Call }; localChat: Record<string, Call> } | null = null;
-  /**
-   * A computer's chat asked for before the paired computers have loaded (the chat opens at once
-   * on launch) waits for them, then goes to that computer; any other chat isn't here.
-   */
-  const later =
-    (call: (wrapped: NonNullable<typeof api>) => Call): Call =>
-    async (args) => {
-      if (!isRemoteConversationId(args?.conversationId)) return notHere();
-      await phoneP2p.loaded();
-      if (!api || !chats.resolve(args.conversationId)) return notHere();
-      return call(api)(args);
-    };
   const defaultConversation = async () => {
     const id = computerId && (await phoneP2p.conversationFor(computerId));
     if (!id) throw new Error("Your computer hasn't said which chat is its own yet. Try again once it's awake.");
     return id;
   };
-  const own = {
+  return {
     piChat: {
-      request: later((wrapped) => wrapped.piChat.request),
+      request: notHere,
       onEvents: () => () => {},
     },
     localChat: {
       getOrCreateDefaultConversationId: defaultConversation,
       setActiveConversationId: async () => ({ ok: true as const }),
-      listMessages: later((wrapped) => wrapped.localChat.listMessages!),
-      listMessagesBefore: later((wrapped) => wrapped.localChat.listMessagesBefore!),
-      listMessagesAfter: later((wrapped) => wrapped.localChat.listMessagesAfter!),
-      listActivity: later((wrapped) => wrapped.localChat.listActivity!),
-      listLineageMessages: later((wrapped) => wrapped.localChat.listLineageMessages!),
-      listFiles: later((wrapped) => wrapped.localChat.listFiles!),
+      listMessages: notHere,
+      listMessagesBefore: notHere,
+      listMessagesAfter: notHere,
+      listActivity: notHere,
+      listLineageMessages: notHere,
+      listFiles: notHere,
       onUpdated: () => () => {},
     },
     system: {
@@ -67,9 +55,6 @@ function computerApi() {
       openExternal: (url: string) => __native.post(JSON.stringify({ cmd: "openURL", url })),
     },
   };
-  const wrapped = chats.wrap(own);
-  api = wrapped as unknown as NonNullable<typeof api>;
-  return wrapped;
 }
 
 /** What the chat layer reads in place of `window.electronAPI` (js/build.ts, computerChats). */

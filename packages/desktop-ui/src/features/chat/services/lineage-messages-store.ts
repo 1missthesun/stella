@@ -16,7 +16,7 @@ import {
 export const LINEAGE_PAGE_SIZE = 80;
 const REFRESH_DEBOUNCE_MS = 250;
 /** How long a read-back waits for the history budget before asking again. */
-const OLDER_RETRY_MS = 3_500;
+const OLDER_RETRY_MS = 1_000;
 /** A view opening with fewer of its messages than this reads back on its own, so it isn't left blank or unscrollable. */
 const OPENING_FILL_MESSAGES = 6;
 

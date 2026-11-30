@@ -1,4 +1,11 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text } from "./Text";
 import type { ReplyRef } from "@stella/contracts/reply-refs";
@@ -16,6 +23,28 @@ import { replyTitle } from "./ReplyPreview";
 export type AgentReplyRef = Extract<ReplyRef, { kind: "agent" }>;
 
 const FOOTER_FALLBACK_HEIGHT = 56;
+/** How long a read-back waits for the history budget before asking again. */
+const OLDER_RETRY_MS = 1_000;
+/** A view opening with fewer of its messages than this reads back on its own, so it isn't left blank. */
+const OPENING_FILL_MESSAGES = 6;
+/** The rows keep their place while older ones arrive above them (index 0 is the header). */
+const KEEP_ROWS_IN_PLACE = { minIndexForVisible: 1 } as const;
+
+/** The message this view starts from is loaded: nothing of it lies further back. */
+function lineageStartLoaded(lineage: readonly ChatMessage[], root: ReplyRef): boolean {
+  if (root.kind === "agent") {
+    return lineage.some((message) =>
+      message.artifacts?.some(
+        (artifact) =>
+          artifact.payload.kind === "agent-work" &&
+          artifact.payload.agentIds?.includes(root.threadId),
+      ),
+    );
+  }
+  return lineage.some(
+    (message) => message.id === root.id || message.canonicalId === root.id,
+  );
+}
 
 export function ReplyViewer({
   root,
@@ -24,8 +53,11 @@ export function ReplyViewer({
   colors,
   onClose,
   renderMessage,
-  onLoadOlder,
   hasOlder,
+  loadingOlder,
+  readOlderPage,
+  holdHistory,
+  historyNotice,
 }: {
   root: ReplyRef;
   bottomReserve: number;
@@ -36,8 +68,13 @@ export function ReplyViewer({
     message: ChatMessage,
     contexts: MobileReplyContexts,
   ) => ReactNode;
-  onLoadOlder?: () => unknown;
   hasOlder?: boolean;
+  loadingOlder?: boolean;
+  /** Asks for the next older page; false when none was asked for. */
+  readOlderPage?: () => boolean;
+  /** Keeps what this view reads back until the returned release runs. */
+  holdHistory?: () => () => void;
+  historyNotice?: string | null;
 }) {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const lineage = useMemo(
@@ -45,6 +82,44 @@ export function ReplyViewer({
     [messages, root],
   );
   const contexts = useMemo(() => mobileReplyContexts(lineage), [lineage]);
+  const startLoaded = useMemo(
+    () => lineageStartLoaded(lineage, root),
+    [lineage, root],
+  );
+  const canReadBack = Boolean(hasOlder && readOlderPage) && !startLoaded;
+
+  useEffect(() => holdHistory?.(), [holdHistory]);
+
+  // Reading back: the lineage's size when it began, or null. A page can hold nothing of this
+  // view (a task's messages are a few among many), so it goes on page after page until something
+  // of it arrives or its start is reached.
+  const [readingFrom, setReadingFrom] = useState<number | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+  const filledOnOpenRef = useRef(false);
+  useEffect(() => {
+    if (filledOnOpenRef.current || !canReadBack) return;
+    filledOnOpenRef.current = true;
+    if (lineage.length < OPENING_FILL_MESSAGES) {
+      setReadingFrom(OPENING_FILL_MESSAGES - 1);
+    }
+  }, [canReadBack, lineage.length]);
+  const reading = readingFrom !== null && canReadBack && lineage.length <= readingFrom;
+  useEffect(() => {
+    if (readingFrom === null) return;
+    if (!reading) {
+      setReadingFrom(null);
+      return;
+    }
+    if (loadingOlder) return;
+    if (readOlderPage?.()) return;
+    const timer = setTimeout(() => setRetryTick((tick) => tick + 1), OLDER_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [readingFrom, reading, loadingOlder, readOlderPage, retryTick]);
+  const readEarlier = useCallback(() => {
+    if (reading) return;
+    setReadingFrom(lineage.length);
+  }, [lineage.length, reading]);
+
   const scrollRef = useRef<ScrollView>(null);
   const [contentHeight, setContentHeight] = useState<number | null>(null);
   const [footerHeight, setFooterHeight] = useState(FOOTER_FALLBACK_HEIGHT);
@@ -73,16 +148,27 @@ export function ReplyViewer({
           style={styles.body}
           contentContainerStyle={styles.content}
           onContentSizeChange={onContentSizeChange}
+          maintainVisibleContentPosition={KEEP_ROWS_IN_PLACE}
         >
-          {hasOlder ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => onLoadOlder?.()}
-              style={styles.loadOlder}
-            >
-              <Text style={styles.loadOlderText}>Load earlier messages</Text>
-            </Pressable>
-          ) : null}
+          <View>
+            {reading ? (
+              <View style={styles.loadOlder}>
+                <Text style={styles.loadOlderText}>Loading earlier messages…</Text>
+              </View>
+            ) : canReadBack ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={readEarlier}
+                style={styles.loadOlder}
+              >
+                <Text style={styles.loadOlderText}>Load earlier messages</Text>
+              </Pressable>
+            ) : !startLoaded && historyNotice ? (
+              <View style={styles.loadOlder}>
+                <Text style={styles.loadOlderText}>{historyNotice}</Text>
+              </View>
+            ) : null}
+          </View>
           {lineage.map((message) => (
             <View key={message.id} style={styles.row}>
               {renderMessage(message, contexts)}

@@ -8,6 +8,7 @@ import {
   resolveAgentModelRoute,
 } from "./runner/context.js";
 import type { WebSearchResult } from "@stella/contracts/backend/search";
+import { trialWebSearch } from "./trial-web-search.js";
 import { forkDelayedCall, raceWithTimeoutError } from "./runner/cloud-effect-runtime.js";
 import { scheduleRemotePromptRevalidation } from "./prompts/remote-prompts.js";
 import { createRunnerPiTools } from "./runner/pi-tools.js";
@@ -163,6 +164,15 @@ export const createStellaHostRunner = (
     searchOptions?: { category?: string },
   ): Promise<WebSearchResult> => {
     try {
+      const trialBackendUrl = context.state.authToken?.trim() ? null : context.state.backendUrl?.trim();
+      if (trialBackendUrl && context.getDeviceSigner) {
+        return await trialWebSearch({
+          backendUrl: trialBackendUrl,
+          signer: await context.getDeviceSigner(),
+          query,
+          ...(searchOptions?.category ? { category: searchOptions.category } : {}),
+        });
+      }
       const result = await context.backend.require().call("search.web", {
         query,
         ...(searchOptions?.category ? { category: searchOptions.category } : {}),

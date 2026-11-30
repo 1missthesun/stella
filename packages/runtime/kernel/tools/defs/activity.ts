@@ -20,13 +20,13 @@ export type ActivityWriter = {
   board(args: { conversationId: string; ops: unknown[] }): Promise<{ results: BoardOpResult[]; items: BoardItem[] }>;
 };
 
-/** A computer's activity writer: the user's Stella Cloud session. */
+/** A computer's activity writer: the account's store while signed in, else the computer's own. */
 export const cloudSessionActivityWriter = (
   getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null,
 ): ActivityWriter => {
   const withClient = async <T>(run: (client: BackendClient) => Promise<T>): Promise<T> => {
     const auth = getCloudBackendAuth();
-    if (!auth) throw new Error("This computer isn't signed in to Stella Cloud.");
+    if (!auth) throw new Error("The board isn't available yet: Stella is still starting.");
     const client = new BackendClient({ baseUrl: auth.baseUrl, getToken: async () => getCloudBackendAuth()?.authToken ?? auth.authToken });
     try {
       return await run(client);

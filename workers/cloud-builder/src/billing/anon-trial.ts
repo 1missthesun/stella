@@ -5,6 +5,9 @@ import {
   ANON_TRIAL_DEVICE_OWNER,
   ANON_TRIAL_LIFETIME_MS,
   ANON_TRIAL_NEW_PER_IP_PER_DAY,
+  ANON_TRIAL_SEARCH_OWNER,
+  ANON_TRIAL_SEARCH_PATH,
+  ANON_TRIAL_SEARCHES_PER_MINUTE,
   ANON_TRIAL_SIGN_IN_MESSAGE,
   ANON_TRIAL_SPEND_ALERT_USD,
   ANON_TRIAL_SUBJECT_PREFIX,
@@ -14,7 +17,7 @@ import {
 } from "@stella/contracts/anon-trial";
 import type { GatewaySessionCapabilityResponse } from "@stella/contracts/gateway/api";
 import { GATEWAY_CAPABILITY_ISSUERS } from "@stella/contracts/gateway/capability";
-import { isDpopAlgorithm, verifyDeviceKeyProof } from "@stella/contracts/gateway/dpop";
+import { isDpopAlgorithm, verifyDeviceKeyProof, type GatewayDeviceKeyProof } from "@stella/contracts/gateway/dpop";
 import { signCapability } from "@stella/contracts/gateway/jwt";
 import type { GatewayUsageBatchResult, GatewayUsageEvent } from "@stella/contracts/gateway/usage";
 import { dollarsToMicroCents } from "@stella/model-catalog/pricing";
@@ -23,8 +26,11 @@ import { sendEmail } from "../auth/config.js";
 import { capabilitySigningKey } from "../capability-signer.js";
 import { clientIp, rateKeyForIp } from "../http/client-ip.js";
 import { ownerModeEnabled } from "../selfhost/owner-mode.js";
+import { searchWeb, webSearchMaxCostMicroCents } from "../web-search.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const SEARCH_TIMEOUT_MS = 90_000;
+const SEARCH_MODEL = "websearch";
 const BUDGET_MICRO_CENTS = dollarsToMicroCents(ANON_TRIAL_BUDGET_USD);
 const ALERT_MICRO_CENTS = dollarsToMicroCents(ANON_TRIAL_SPEND_ALERT_USD);
 /** Less than this left can't pay for another request, so the trial is over. */
@@ -132,6 +138,33 @@ const startTrial = async (
   return (await readTrial(db, args.deviceKeyHash)) ?? "unavailable";
 };
 
+const readBody = async (request: Request): Promise<Record<string, unknown> | null> => {
+  try {
+    const parsed = (await request.json()) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+
+const parseProof = (value: unknown): GatewayDeviceKeyProof | null => {
+  const proof = value as Record<string, unknown> | undefined;
+  if (
+    !proof ||
+    typeof proof !== "object" ||
+    typeof proof.alg !== "string" ||
+    !isDpopAlgorithm(proof.alg) ||
+    typeof proof.publicKey !== "string" ||
+    proof.publicKey.length > 128 ||
+    typeof proof.signature !== "string" ||
+    proof.signature.length > 256 ||
+    typeof proof.timestamp !== "number"
+  ) {
+    return null;
+  }
+  return { alg: proof.alg, publicKey: proof.publicKey, signature: proof.signature, timestamp: proof.timestamp };
+};
+
 /**
  * `POST /api/stella/trial/capability`: a gateway session capability for a
  * signed-out device. Every exchange for one trial names the same jti, so the
@@ -146,31 +179,13 @@ export async function handleAnonTrialCapabilityRoute(
   if (request.method !== "POST") return json(405, { error: { code: "bad_request", message: "Method not allowed." } });
   if (!anonTrialEnabled(env) || !env.DB) return refuse("off");
 
-  let body: Record<string, unknown>;
-  try {
-    const parsed = (await request.json()) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return badRequest("bad_request");
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return badRequest("bad_request");
-  }
-  const proof = body.deviceKey as Record<string, unknown> | undefined;
-  if (
-    !proof ||
-    typeof proof !== "object" ||
-    typeof proof.alg !== "string" ||
-    !isDpopAlgorithm(proof.alg) ||
-    typeof proof.publicKey !== "string" ||
-    proof.publicKey.length > 128 ||
-    typeof proof.signature !== "string" ||
-    proof.signature.length > 256 ||
-    typeof proof.timestamp !== "number"
-  ) {
-    return badRequest("dpop_invalid");
-  }
+  const body = await readBody(request);
+  if (!body) return badRequest("bad_request");
+  const proof = parseProof(body.deviceKey);
+  if (!proof) return badRequest("dpop_invalid");
   const now = Date.now();
   const verified = await verifyDeviceKeyProof({
-    proof: { alg: proof.alg, publicKey: proof.publicKey, signature: proof.signature, timestamp: proof.timestamp },
+    proof,
     ownerId: ANON_TRIAL_DEVICE_OWNER,
     gatewayOrigin: new URL(env.MODEL_GATEWAY_URL).origin,
     now,
@@ -215,6 +230,85 @@ export async function handleAnonTrialCapabilityRoute(
       }),
     );
     return json(503, { error: { code: "internal", message: "Trials are temporarily unavailable." } });
+  }
+}
+
+/**
+ * `POST /api/stella/trial/search`: web search for a signed-out device, paid
+ * from its trial allowance like its chats. The search is charged here, while
+ * the gateway's ledger for the trial only learns of it on its next ledger, so
+ * a trial can spend up to its searches over the allowance on models; searches
+ * themselves stop at the allowance.
+ */
+export async function handleAnonTrialSearchRoute(
+  request: Request,
+  env: Cloudflare.Env,
+): Promise<Response | null> {
+  if (new URL(request.url).pathname !== ANON_TRIAL_SEARCH_PATH) return null;
+  if (request.method !== "POST") return json(405, { error: { code: "bad_request", message: "Method not allowed." } });
+  if (!anonTrialEnabled(env) || !env.DB) return refuse("off");
+
+  const body = await readBody(request);
+  const query = typeof body?.query === "string" ? body.query.trim() : "";
+  const category = typeof body?.category === "string" ? body.category.trim() : "";
+  if (!body || !query || query.length > 2_000 || category.length > 200) return badRequest("bad_request");
+  const proof = parseProof(body.deviceKey);
+  if (!proof) return badRequest("dpop_invalid");
+  const now = Date.now();
+  const verified = await verifyDeviceKeyProof({
+    proof,
+    ownerId: ANON_TRIAL_SEARCH_OWNER,
+    gatewayOrigin: new URL(request.url).origin,
+    now,
+  });
+  if (!verified.ok) return badRequest("dpop_invalid");
+
+  const db = env.DB;
+  try {
+    const existing = await readTrial(db, verified.deviceKeyHash);
+    const trial = existing ?? (await startTrial(env, db, { deviceKeyHash: verified.deviceKeyHash, request, now }));
+    if (typeof trial === "string") return refuse(trial);
+    if (finished(trial, now) || BUDGET_MICRO_CENTS - trial.spent_micro_cents < webSearchMaxCostMicroCents(env)) {
+      return refuse("finished");
+    }
+    const recent = await db
+      .prepare("SELECT COUNT(*) AS n FROM anon_trial_usage WHERE device_key_hash = ? AND model = ? AND created_at > ?")
+      .bind(verified.deviceKeyHash, SEARCH_MODEL, now - 60_000)
+      .first<{ n: number }>();
+    if ((recent?.n ?? 0) >= ANON_TRIAL_SEARCHES_PER_MINUTE) {
+      return json(429, { error: { code: "rate_limited", message: "Too many web searches. Wait a moment and try again." } });
+    }
+    const outcome = await searchWeb(env, {
+      query,
+      ...(category ? { category } : {}),
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+    });
+    const charged = microCents(outcome.costMicroCents);
+    const at = Date.now();
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO anon_trial_usage (id, device_key_hash, charged_micro_cents, provider_cost_micro_cents, model, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(`search:${crypto.randomUUID()}`, verified.deviceKeyHash, charged, charged, SEARCH_MODEL, at),
+      db
+        .prepare("UPDATE anon_trials SET spent_micro_cents = spent_micro_cents + ?, last_used_at = ? WHERE device_key_hash = ?")
+        .bind(charged, at, verified.deviceKeyHash),
+      db
+        .prepare("UPDATE anon_trial_totals SET provider_cost_micro_cents = provider_cost_micro_cents + ? WHERE id = 1")
+        .bind(charged),
+    ]);
+    if (charged > 0) await alertIfCrossed(env, db, at);
+    return json(200, outcome.result);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "anon_trial_search_failed",
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return json(503, { error: { code: "internal", message: "Web search is temporarily unavailable." } });
   }
 }
 

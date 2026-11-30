@@ -122,9 +122,8 @@ export function useFullShellChat({
   useShowStellaRecordings();
   const activeConversationIdRef = useRef(activeConversationId);
   activeConversationIdRef.current = activeConversationId;
-  const previousComposerConversationIdRef = useRef<string | null>(
-    activeConversationId,
-  );
+  // Null at first, so the open chat's kept draft comes back when Stella starts.
+  const previousComposerConversationIdRef = useRef<string | null>(null);
   const pendingAutoSendTextRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (sessionIsLoading) return;
@@ -182,6 +181,7 @@ export function useFullShellChat({
         setChatContext(remembered?.chatContext ?? null);
         setSelectedText(remembered?.selectedText ?? null);
       }
+      composerTabMemory.keepText(activeConversationId, composerMessageStore.getSnapshot());
     }
     previousComposerConversationIdRef.current = activeConversationId;
   }, [
@@ -193,6 +193,13 @@ export function useFullShellChat({
     setMessage,
     setSelectedText,
   ]);
+  useEffect(() => {
+    if (!activeConversationId) return;
+    return composerMessageStore.subscribe(() => {
+      if (previousComposerConversationIdRef.current !== activeConversationId) return;
+      composerTabMemory.keepText(activeConversationId, composerMessageStore.getSnapshot());
+    });
+  }, [activeConversationId, composerMessageStore]);
   useEffect(
     () =>
       conversationTabs.subscribe(() => {

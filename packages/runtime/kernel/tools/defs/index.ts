@@ -157,10 +157,11 @@ export const buildBuiltinTools = (
       }),
     );
   }
-  // A task's step checklist and the orchestrator's board live in the account, so every device shows them.
+  // A task's step checklist and the orchestrator's board live in the account, so every device shows
+  // them; with no one signed in, in this computer's own store, which its UI reads.
+  const activityAuth = options.getOwnerBackendAuth ?? options.getCloudBackendAuth;
   const activityWriter =
-    options.activityWriter ??
-    (options.getCloudBackendAuth ? cloudSessionActivityWriter(options.getCloudBackendAuth) : undefined);
+    options.activityWriter ?? (activityAuth ? cloudSessionActivityWriter(activityAuth) : undefined);
   if (activityWriter) {
     tools.push(createStepsTool(activityWriter));
     tools.push(createBoardTool(activityWriter));

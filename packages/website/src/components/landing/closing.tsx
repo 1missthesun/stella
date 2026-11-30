@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
-import { APP_STORE_URL, DownloadButton, PLAY_STORE_URL } from "@/components/download-button";
+import { APP_STORE_URL, DownloadButton, PLAY_STORE_URL, useDownloadHref } from "@/components/download-button";
 import { FooterLegalLinks } from "@/components/footer-legal-links";
 import { homeFooterGroups } from "@/components/site-footer-groups";
 import { StellaMark } from "@/components/stella-mark";
@@ -110,6 +110,7 @@ export function Finale({
   actions?: ReactNode;
   note?: ReactNode;
 }) {
+  const allDownloads = useDownloadHref("/download");
   return (
     <section id="get" className={`${o.finale} ${l.invert}`} data-tone="dark" data-bg="#060609" aria-labelledby="get-title">
       <div className={o.finaleAurora}>
@@ -139,10 +140,15 @@ export function Finale({
           Android
         </a>
         <Link href="/chat">Web</Link>
-        <Link href="/download">All downloads</Link>
+        <Link href={allDownloads}>All downloads</Link>
       </div>
     </section>
   );
+}
+
+function FooterLink({ href, label }: { href: string; label: string }) {
+  const guided = useDownloadHref(href);
+  return <a href={href.startsWith("/download") ? guided : href}>{label}</a>;
 }
 
 export function LandingFooter() {
@@ -164,7 +170,7 @@ export function LandingFooter() {
                       {item.label}
                     </a>
                   ) : (
-                    <a href={item.href}>{item.label}</a>
+                    <FooterLink href={item.href} label={item.label} />
                   )}
                 </li>
               ))}

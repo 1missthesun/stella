@@ -195,7 +195,7 @@ export const sessionCapabilityJti = (capability: string): string | null => {
   return jwtStringClaim(payload, "jti") || null;
 };
 
-const deviceKeyProofForSigner = async (args: {
+export const deviceKeyProofForSigner = async (args: {
   signer: DeviceSigner;
   ownerId: string;
   gatewayOrigin: string;

@@ -28,6 +28,25 @@ export const ANON_TRIAL_NEW_PER_IP_PER_DAY = 3;
 /** The team is emailed once when all trials together have cost this much. */
 export const ANON_TRIAL_SPEND_ALERT_USD = 100;
 
+/**
+ * Web search for a signed-out device, paid from the same trial allowance as
+ * its chats. The device proves its key bound to this owner id and the
+ * backend's own origin (not the gateway's), so a search proof can't be used
+ * for a capability exchange or the other way round.
+ */
+export const ANON_TRIAL_SEARCH_PATH = "/api/stella/trial/search" as const;
+
+export const ANON_TRIAL_SEARCH_OWNER = "stella-anonymous-trial-search" as const;
+
+/** Searches one trial device may run in a minute. */
+export const ANON_TRIAL_SEARCHES_PER_MINUTE = 10;
+
+export type AnonTrialSearchRequest = {
+  deviceKey: GatewayDeviceKeyProof;
+  query: string;
+  category?: string;
+};
+
 export type AnonTrialCapabilityRequest = {
   deviceKey: GatewayDeviceKeyProof;
 };

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { reportGoogleAdsDownload } from "@/components/google-ads-tag";
 import { INSTALL_COMMAND } from "@/lib/downloads";
@@ -109,11 +110,37 @@ export function isPhonePlatform(platform: Platform): platform is "ios" | "androi
   return platform === "ios" || platform === "android";
 }
 
-export function SendToComputer({ className }: { className?: string }) {
+const GUIDE_PATTERN = /^[a-z0-9-]{1,80}\/[a-z0-9-]{1,120}$/;
+const GUIDE_PATH = /^\/how\/([a-z0-9-]{1,80})\/([a-z0-9-]{1,120})\/?$/;
+
+const readGuideParam = (): string | null => {
+  const from = new URLSearchParams(window.location.search).get("from");
+  return from && GUIDE_PATTERN.test(from) ? from : null;
+};
+
+/**
+ * The stella.sh guide (`niche/slug`) this page belongs to: the /how guide it is, or the guide a
+ * visitor arrived from (`?from=`, carried to /download), so every download link on it carries it.
+ */
+export function usePageGuide(explicit?: string): string | undefined {
+  const pathname = usePathname();
+  const fromParam = useSyncExternalStore(subscribeNoop, readGuideParam, () => null);
+  if (explicit) return explicit;
+  const match = pathname ? GUIDE_PATH.exec(pathname) : null;
+  return match ? `${match[1]}/${match[2]}` : (fromParam ?? undefined);
+}
+
+/** A download link (`/download…`) that carries the page's guide. */
+export function useDownloadHref(href: string, explicitGuide?: string): string {
+  return withGuide(href, usePageGuide(explicitGuide));
+}
+
+export function SendToComputer({ className, guide }: { className?: string; guide?: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const downloadPath = useDownloadHref(DOWNLOAD_PAGE_PATH, guide);
 
   async function send() {
-    const url = `${window.location.origin}${DOWNLOAD_PAGE_PATH}`;
+    const url = `${window.location.origin}${downloadPath}`;
     if (typeof navigator.share === "function") {
       try {
         await navigator.share({
@@ -148,8 +175,12 @@ export function SendToComputer({ className }: { className?: string }) {
 }
 
 /** A download link that carries the stella.sh guide the visitor came from (`niche/slug`). */
-export const withGuide = (url: string, guide?: string): string =>
-  guide ? `${url}?from=${encodeURIComponent(guide)}` : url;
+export const withGuide = (url: string, guide?: string): string => {
+  if (!guide) return url;
+  const hash = url.indexOf("#");
+  const [path, fragment] = hash === -1 ? [url, ""] : [url.slice(0, hash), url.slice(hash)];
+  return `${path}${path.includes("?") ? "&" : "?"}from=${encodeURIComponent(guide)}${fragment}`;
+};
 
 export function LinuxInstallOptions({
   onSelectAsset,
@@ -212,8 +243,9 @@ export function LinuxInstallOptions({
 }
 
 /** `guide`: the /how guide this button sits on, carried into the download (see /download/[platform]). */
-export function DownloadButton({ guide }: { guide?: string } = {}) {
+export function DownloadButton({ guide: explicitGuide }: { guide?: string } = {}) {
   const platform = usePlatform();
+  const guide = usePageGuide(explicitGuide);
 
   if (isPhonePlatform(platform)) {
     const ios = platform === "ios";
@@ -229,14 +261,14 @@ export function DownloadButton({ guide }: { guide?: string } = {}) {
           Get the app
           {ios ? <AppleIcon size={18} /> : <PlayIcon size={18} />}
         </a>
-        <SendToComputer />
+        <SendToComputer {...(guide ? { guide } : {})} />
       </>
     );
   }
 
   if (platform === "unknown") {
     return (
-      <a className="button button--primary button--download" href={DOWNLOAD_PAGE_PATH}>
+      <a className="button button--primary button--download" href={withGuide(DOWNLOAD_PAGE_PATH, guide)}>
         Download Stella
       </a>
     );

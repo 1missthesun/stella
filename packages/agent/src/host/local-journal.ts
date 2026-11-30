@@ -130,6 +130,7 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
     };
     return {
       deviceId: options.deviceId,
+      soleWriter: true,
       start: async () => ({ contextStartSeq: (book(conversationId).records.at(-1)?.seq ?? 0) + 1 }),
       publishCheckpoint: async () => undefined,
       read: async (afterSeq) => {

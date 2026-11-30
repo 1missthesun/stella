@@ -68,8 +68,11 @@ export const agentActivityMessageText = (
     .join("\n");
 };
 
-export const bareToolName = (name: string): string =>
-  name.includes("__") ? (name.split("__").at(-1) ?? name) : name;
+export const bareToolName = (name: string): string => {
+  if (!name.includes("__")) return name;
+  const parts = name.split("__");
+  return parts[parts.length - 1] ?? name;
+};
 
 export const agentToolResultThreadId = (
   payload: Record<string, unknown> | undefined,

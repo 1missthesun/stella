@@ -57,6 +57,9 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
 
   const closeChannel = (channel: Channel, code?: number) => {
     channel.session.close();
+    void deps
+      .piChat({ op: "journal.watch", conversationId: channel.conversationId, watcher: key(channel.device, channel.ch), on: false })
+      .catch(() => undefined);
     channels.delete(key(channel.device, channel.ch));
     if (code !== undefined) emit(channel.device, { t: "conv.closed", ch: channel.ch, code });
   };
@@ -84,9 +87,15 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     if (known) closeChannel(known);
     if (channelsOf(device).length >= MAX_CHANNELS_PER_DEVICE) throw new Error("Too many open chats.");
     const conversationId = body.conversationId;
+    const watcher = key(device, body.ch);
+    // The chat's journal changes reach this computer's host only while a device has it open.
+    const watching = deps.piChat({ op: "journal.watch", conversationId, watcher, on: true });
     const session = serveJournalChannel(
       {
-        head: async () => (await deps.piChat({ op: "journal.head", conversationId })) as JournalHubHead,
+        head: async () => {
+          await watching;
+          return (await deps.piChat({ op: "journal.head", conversationId })) as JournalHubHead;
+        },
         range: async (fromSeq, toSeq, limit) =>
           (await deps.piChat({ op: "journal.range", conversationId, fromSeq, toSeq, limit })) as JournalRecord[],
         cancel: async (turnId) => void (await deps.piChat({ op: "journal.cancel", conversationId, turnId })),

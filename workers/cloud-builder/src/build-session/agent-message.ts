@@ -1,5 +1,5 @@
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
-import type { AgentTaskMessageResult } from "@stella/contracts/backend/agent-threads";
+import type { AgentTaskMessageResult, AgentTaskWakersResult } from "@stella/contracts/backend/agent-threads";
 import type { CloudAgentMessageResponse } from "@stella/executor-cloud/cloud-agent-message-protocol";
 import { sha256Hex } from "../hash.js";
 import { ownerGateStub } from "../rpc-release.js";
@@ -13,6 +13,19 @@ export const serveAgentMessageRequest = async (
   body: Record<string, unknown>,
 ): Promise<Response> => {
   if (turn.agentRole === "orchestrator" || !turn.threadId) return reply({ ok: false, error: "Only an agent sends messages this way." });
+  if (body.wakers === true) {
+    // Read-only: what can still wake this task as its turn ends with no report.
+    const teammates = Array.isArray(body.teammates)
+      ? body.teammates.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 256).slice(0, 16)
+      : [];
+    const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
+      name: "agentThreads.taskWakers",
+      args: { ownerGeneration: turn.ownerGeneration, threadId: turn.threadId, teammates },
+      ownerGeneration: turn.ownerGeneration,
+    })) as RpcResponse<AgentTaskWakersResult>;
+    if (!response.ok) return reply({ ok: false, error: response.error.message });
+    return reply({ ok: true, text: "", starter: false, wakers: response.value.wakers });
+  }
   const to = typeof body.to === "string" ? body.to.trim() : "";
   const callId = typeof body.callId === "string" ? body.callId : "";
   const done = body.done === true;

@@ -166,7 +166,7 @@ export type CloudClaudeToolHost = Pick<
 
 export type CloudClaudeQuietEnd = {
   done: () => boolean;
-  nudge: (live: boolean) => string | undefined;
+  nudge: (live: boolean) => Promise<string | undefined> | string | undefined;
 };
 
 const CLOUD_CLAUDE_BACKGROUND_HOLD_LIMIT_MS = 11 * 60_000;
@@ -985,7 +985,7 @@ export const runCloudClaude = async (options: {
       if (inputEnded || !inbox) return;
       const late = await inbox.close();
       if (late.length === 0 && injected.size === 0) {
-        const nudge = options.quietEnd?.nudge(false);
+        const nudge = await options.quietEnd?.nudge(false);
         if (!nudge) {
           endInput();
           return;
@@ -1008,7 +1008,7 @@ export const runCloudClaude = async (options: {
             writeMessages(pending);
             return;
           }
-          const nudge = options.quietEnd?.nudge(true);
+          const nudge = await options.quietEnd?.nudge(true);
           if (nudge) {
             markTurnStep("claudeQuietNudged");
             writeMessages([nudge]);

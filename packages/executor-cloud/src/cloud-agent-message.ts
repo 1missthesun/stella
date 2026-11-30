@@ -34,6 +34,8 @@ export type CloudAgentMessenger = {
   report: () => string | undefined;
   sentToStarter: () => boolean;
   sent: () => readonly string[];
+  /** What can still wake this task: its helpers at work, and teammates it messaged that haven't answered (`heardFrom`) and are still at work. */
+  wakers: (heardFrom: ReadonlySet<string>) => Promise<string[]>;
 };
 
 export const createCloudAgentMessenger = (
@@ -43,6 +45,7 @@ export const createCloudAgentMessenger = (
   let report: string | undefined;
   let toStarter = false;
   const sent: string[] = [];
+  const teammates = new Set<string>();
   return {
     run: async (callId, params) => {
       const to = typeof params.thread_id === "string" ? params.thread_id.trim() : "";
@@ -65,6 +68,7 @@ export const createCloudAgentMessenger = (
         return { error: body?.error ?? `Your message could not be sent (${response.status}). Try again.` };
       }
       if (body.starter) toStarter = true;
+      else if (!done) teammates.add(to);
       sent.push(message);
       if (done) {
         report = report === undefined || report === message ? message : `${report}\n\n${message}`;
@@ -75,5 +79,15 @@ export const createCloudAgentMessenger = (
     report: () => report,
     sentToStarter: () => toStarter,
     sent: () => sent,
+    wakers: async (heardFrom) => {
+      const request: CloudAgentMessageRequest = {
+        turnId,
+        wakers: true,
+        teammates: [...teammates].filter((id) => !heardFrom.has(id)),
+      };
+      const response = await post(CLOUD_AGENT_MESSAGE_PATH, request).catch(() => undefined);
+      const body = (await response?.json().catch(() => null)) as CloudAgentMessageResponse | null | undefined;
+      return body?.ok && Array.isArray(body.wakers) ? body.wakers.filter((waker) => typeof waker === "string") : [];
+    },
   };
 };

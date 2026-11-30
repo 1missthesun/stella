@@ -62,8 +62,9 @@ import {
   RUNNING_AGENT_THREADS_LIMIT,
   CONVERSATION_AGENT_THREADS_MAX,
   type AgentTaskMessageResult,
+  type AgentTaskWakersResult,
 } from "@stella/contracts/backend/agent-threads";
-import { completedResultJson, DONE_ACCEPTED_TEXT, doneNotToStarterText, doneWhileHelpersWorkText, finishedAgainResultJson } from "@stella/contracts/agent-messaging";
+import { completedResultJson, DONE_ACCEPTED_TEXT, doneNotToStarterText, doneWhileHelpersWorkText, finishedAgainResultJson, helperWait } from "@stella/contracts/agent-messaging";
 import { CONVERSATION_TITLE_MAX } from "@stella/contracts/backend/conversations";
 import { readMainConversationId } from "./conversations.js";
 import { selectCloudModel } from "./engines.js";
@@ -93,7 +94,7 @@ import { parseCloudExecutionSelection } from "../../turn-start-request.js";
 import { normalizeDrivePath } from "./drive.js";
 import { appendAgentEvent, endedKind, recordAgentChange, startedKind } from "./agent-events.js";
 import { agentInvariants } from "./agent-invariants.js";
-import { boundReportText, deriveAgentReport, endedWaiting, fileEarlierAttemptReport, HELD_WHILE_STOPPED, liveDescendants, queueAgentNote, queueStellaNote, resultTextOf } from "./agent-reports.js";
+import { boundReportText, deriveAgentReport, endedWaiting, fileEarlierAttemptReport, HELD_WHILE_STOPPED, liveDescendants, queueAgentNote, queueStellaNote, resultTextOf, waitOf } from "./agent-reports.js";
 import {
   WAITING_FOR_MAX_CHARS,
   helperStoppedText,
@@ -2128,6 +2129,41 @@ const taskMessage = async (ctx: OwnerContext, args: TaskMessageArgs): Promise<Ag
           ? "It was idle, so this started its next run."
           : "It is held until it can take it.";
   return { text: [`Delivered to ${toStella ? "Stella" : delivery.threadId}. ${how}`, delivery.note].filter(Boolean).join(" "), starter };
+};
+
+type TaskWakersArgs = { ownerGeneration: string; threadId: string; teammates?: string[] | undefined };
+
+/**
+ * What can still wake a task whose turn is ending with no report, the same things its computer counts there:
+ * a helper of its own at work (or itself waiting on something live), and a teammate it messaged this turn that
+ * hasn't answered and is still at work. Read-only.
+ */
+const taskWakers = (ctx: OwnerContext, args: TaskWakersArgs): AgentTaskWakersResult => {
+  const thread = readThread(ctx.db, args.threadId);
+  if (!thread || (thread.owner_generation !== null && thread.owner_generation !== args.ownerGeneration)) return { wakers: [] };
+  const name = (row: ThreadRow) => `"${(row.description || row.thread_id).replace(/\s+/g, " ").trim().slice(0, 80)}"`;
+  const wakers: string[] = [];
+  const working = new Set(liveDescendants(ctx.db, thread.thread_id));
+  const children = ctx.db.all<ThreadRow>("SELECT * FROM agent_threads WHERE parent_thread_id = ? LIMIT 32", thread.thread_id);
+  for (const id of working) if (!children.some((child) => child.thread_id === id)) {
+    const row = readThread(ctx.db, id);
+    if (row) children.push(row);
+  }
+  for (const helper of children) {
+    const wait = waitOf(helper);
+    if (wait) {
+      if (helperWait(wait).live) wakers.push(`your helper ${name(helper)}, itself waiting for ${wait.waitingFor ?? "something of its own"}`);
+    } else if (working.has(helper.thread_id)) wakers.push(`your helper ${name(helper)} at work`);
+  }
+  for (const requested of new Set(args.teammates ?? [])) {
+    const id = isPlacementThreadId(requested) ? (placementAliasThreadId(ctx.db, requested) ?? requested) : requested;
+    if (id === thread.thread_id || id === thread.parent_thread_id) continue;
+    const teammate = readThread(ctx.db, id);
+    if (teammate && teammate.status === "running" && !waitOf(teammate)) {
+      wakers.push(`a reply from ${name(teammate)}, which you messaged and is still at work`);
+    }
+  }
+  return { wakers: wakers.slice(0, WAKERS_MAX) };
 };
 
 const notSwitchable = (what: string): RpcError =>
@@ -6056,6 +6092,15 @@ export const agentThreadsDomain = {
           to: id(256),
           text: optional(string({ max: AGENT_MESSAGE_MAX_CHARS * 2 })),
           done: optional(boolean()),
+        })(raw),
+      ),
+    "agentThreads.taskWakers": async (ctx, raw) =>
+      taskWakers(
+        ctx,
+        object({
+          ownerGeneration: generation,
+          threadId: id(256),
+          teammates: optional(array(id(256), { max: 16 })),
         })(raw),
       ),
     "agentThreads.move": async (ctx, raw) => await moveFromOutside(ctx, moveParser(raw)),

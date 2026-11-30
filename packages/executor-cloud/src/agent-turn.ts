@@ -671,6 +671,7 @@ export const runAgentTurn = (
       const turnInputs: string[] = [input.prompt];
       const messenger = createCloudAgentMessenger(postJson, input.turnId);
       let nudged = false;
+      let wakers: string[] = [];
       const handoff = createCloudAgentHandoff({
         model: nativeExecution.model,
         atTokens: input.handoffAtTokens ?? process.env.STELLA_HANDOFF_AT_TOKENS,
@@ -834,9 +835,13 @@ export const runAgentTurn = (
               },
               quietEnd: {
                 done: () => messenger.report() !== undefined,
-                nudge: (live) => {
+                nudge: async (live) => {
                   if (nudged || messenger.report() !== undefined || messenger.sentToStarter()) return undefined;
                   if (live && !starterMessageSender(turnInputs)) return undefined;
+                  // A helper of its own or a teammate it messaged that is still at work wakes it with their answer:
+                  // that is waiting, not a silent end, so no reminder.
+                  wakers = await messenger.wakers(agentMessageSenders(turnInputs));
+                  if (wakers.length > 0) return undefined;
                   nudged = true;
                   return IDLE_STOP_NUDGE;
                 },
@@ -1057,6 +1062,7 @@ export const runAgentTurn = (
               report: messenger.report(),
               nudged,
               sentToStarter: messenger.sentToStarter(),
+              wakers,
               lastWords: lastAssistantText(produced) || execution.finalText,
             });
       if (forceBuilderFallback || shutdownFailures.length > 0) {
@@ -1151,11 +1157,24 @@ export const explicitEnding = (turn: {
   report: string | undefined;
   nudged: boolean;
   sentToStarter: boolean;
+  wakers?: readonly string[];
   lastWords: string;
 }): { finalText: string; waitingFor?: string } => {
   if (turn.report !== undefined) return { finalText: turn.report };
   if (turn.nudged && !turn.sentToStarter) return { finalText: silentEndReport(turn.lastWords) };
-  return { finalText: turn.lastWords, waitingFor: idleWaitingFor(turn.sentToStarter ? [STARTER_REPLY_WAKER] : []) };
+  return {
+    finalText: turn.lastWords,
+    waitingFor: idleWaitingFor([...(turn.sentToStarter ? [STARTER_REPLY_WAKER] : []), ...(turn.wakers ?? [])]),
+  };
+};
+
+const AGENT_MESSAGE_SENDER_RE = /<agent-message from="[^"\n]*" thread_id="([^"\n]+)"/gu;
+
+/** The thread_ids of the agents whose messages reached this turn. */
+const agentMessageSenders = (texts: readonly string[]): Set<string> => {
+  const senders = new Set<string>();
+  for (const text of texts) for (const match of text.matchAll(AGENT_MESSAGE_SENDER_RE)) senders.add(match[1]!);
+  return senders;
 };
 
 const lastAssistantText = (messages: readonly AgentMessage[]): string => {

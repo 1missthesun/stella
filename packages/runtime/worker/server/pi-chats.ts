@@ -41,7 +41,7 @@ import { prepareChatInput } from "./chat-input.js";
 import { piUserContent } from "./pi-chat-input.js";
 import { brainFor } from "./pi-brain.js";
 import { cloudJournalFor } from "./pi-journal.js";
-import { localJournalRequest, localJournalsFor } from "./pi-local-journal.js";
+import { localJournalRequest, localJournalsFor, noteLocalChatEvents } from "./pi-local-journal.js";
 import {
   claudeCodeBackgroundOf,
   claudeCodeBackgroundStartedSince,
@@ -767,7 +767,10 @@ export const piChatsFor = (
       },
       localLog: (conversationId) =>
         conversationId.startsWith("local_") ? piLocalLog(session, conversationId) : undefined,
-      emit: (payload) => hostBus.notify(NOTIFICATION_NAMES.PI_CHAT_EVENTS, payload),
+      emit: (payload) => {
+        hostBus.notify(NOTIFICATION_NAMES.PI_CHAT_EVENTS, payload);
+        noteLocalChatEvents(session, hostBus, chatsBySession.get(session), payload.conversationId);
+      },
       report: (error) => console.error("[pi-chat]", error),
     }),
   );

@@ -3,8 +3,7 @@
 stella.sh/chat iframes `/chat-app/index.html`, which the website's `build:chat` builds from the
 Rune `ui/` with `web/build.ts`: the host elements are implemented with react-dom and CSS (the DOM
 host, `web/dom/`), and everything around the UI (index.html, `public/`, fonts, theme bootstrap,
-env) is desktop-ui's. desktop-ui's own web build (`packages/desktop/scripts/build-web-renderer.ts`)
-is what stella.sh served before; it stays for per-user renderers of checkouts from before Rune.
+env) is desktop-ui's.
 
 ```
 VITE_STELLA_BACKEND_URL=<backend> bun packages/desktop-rune/web/build.ts [--out DIR] [--script-src SRC]... [--no-minify] [--metafile FILE]
@@ -106,8 +105,8 @@ everyone else's with their changes in it, whichever engine their desktop runs:
   `packages/desktop-ui/`, `contracts/`, `theme/`, `bun.lock` and `packages/desktop-rune/` (not
   `engine/`), ref `refs/stella/web-renderer-rune`, id = `sha1("stella-rune-web\0" + treeSha)`.
   The backend serves ids as immutable, so a tree built both ways needs two ids.
-- A checkout from before Rune: desktop-ui, `build-web-renderer.ts`, the same inputs without
-  `packages/desktop-rune/`, ref `refs/stella/web-renderer`, id = the tree SHA.
+- A checkout from before Rune built desktop-ui with its own copy of the uploader (ref
+  `refs/stella/web-renderer`, id = the tree SHA); this uploader still reads that ref to notice the switch.
 
 Migration:
 

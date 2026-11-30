@@ -16,32 +16,15 @@ const UPSTREAM_REF = "refs/remotes/stella-upstream/main";
 /** The renderer kind (its uploaded ref) the backend last recorded for this checkout, so a desktop that changes engine uploads its own build even when HEAD hasn't moved. */
 const LAST_KIND_KEY = "stella.webRendererKind";
 
-type RendererKind = {
-  inputs: string[];
-  uploadedRef: string;
-  buildScript: string;
-  rendererId: (treeSha: string) => string;
-};
-
-const DESKTOP_UI_RENDERER: RendererKind = {
-  inputs: SHARED_INPUTS,
-  uploadedRef: "refs/stella/web-renderer",
-  buildScript: "packages/desktop/scripts/build-web-renderer.ts",
-  rendererId: (treeSha) => treeSha,
-};
-
-// The backend serves a renderer id as immutable, so the Rune UI's build of a tree needs an id of its own.
-const RUNE_RENDERER: RendererKind = {
+// The Rune UI's web build of a tree, served under an id of its own (the backend treats renderer ids as immutable).
+const RENDERER = {
   inputs: [...SHARED_INPUTS, "packages/desktop-rune/", ":(exclude)packages/desktop-rune/engine/"],
   uploadedRef: "refs/stella/web-renderer-rune",
   buildScript: "packages/desktop-rune/web/build.ts",
-  rendererId: (treeSha) => createHash("sha1").update(`stella-rune-web\0${treeSha}`).digest("hex"),
+  rendererId: (treeSha: string) => createHash("sha1").update(`stella-rune-web\0${treeSha}`).digest("hex"),
 };
-
-// stella.sh's shared /chat-app is the Rune UI's web build, so a user's own renderer is too, whichever
-// engine their desktop runs. Only a checkout from before Rune (no Rune web build) builds desktop-ui's.
-const rendererKind = (cwd: string): RendererKind =>
-  fs.existsSync(path.join(cwd, RUNE_RENDERER.buildScript)) ? RUNE_RENDERER : DESKTOP_UI_RENDERER;
+// Where a checkout recorded its last desktop-ui web build, before the web renderer was the Rune UI's.
+const DESKTOP_UI_UPLOADED_REF = "refs/stella/web-renderer";
 
 const verifiedRef = async (cwd: string, ref: string) => {
   const result = await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
@@ -83,9 +66,9 @@ export const tarDirectory = (root: string): Buffer => {
 };
 
 const uploadOnce = async (cwd: string, deps: WebRendererDeps) => {
-  const kind = rendererKind(cwd);
+  const kind = RENDERER;
   const head = await git(cwd, ["rev-parse", "HEAD"]);
-  const otherRef = kind === RUNE_RENDERER ? DESKTOP_UI_RENDERER.uploadedRef : RUNE_RENDERER.uploadedRef;
+  const otherRef = DESKTOP_UI_UPLOADED_REF;
   const lastKind =
     (await gitRaw(cwd, ["config", "--get", LAST_KIND_KEY])).stdout.trim() || ((await verifiedRef(cwd, otherRef)) ? otherRef : null);
   const switched = lastKind !== null && lastKind !== kind.uploadedRef;

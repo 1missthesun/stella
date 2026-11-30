@@ -179,7 +179,7 @@ const fingerprint = (root, dirs, rune) => {
 };
 
 // What Electron leaves behind that a Rune install never uses or rebuilds:
-// the desktop-ui web build's cache (scripts/build-web-renderer.ts), the
+// the old desktop-ui web build's cache, the
 // Electron renderer's module cache in userData (source/renderer-protocol.ts
 // rendererCacheDir) and, on a Mac, the launcher's signed Electron copies
 // (<launcher root>/bundles/electron-<version>).

@@ -263,4 +263,18 @@ if (!result.success) {
   throw new Error("The phone bundle failed.");
 }
 const entry = result.outputs.find((o) => o.kind === "entry-point")!;
+// The phone's Bun is js/bun-shim.ts: shared code reaching for a Bun built-in it lacks (master's
+// `Bun.markdown` did) throws mid-render on a real chat, so the bundle may only use what the shim
+// has, or reach for the rest optionally (`Bun.X?.…`).
+{
+  const shim = fs.readFileSync(path.join(MOBILE, "js", "bun-shim.ts"), "utf8");
+  const body = shim.slice(shim.indexOf("g.Bun = {"));
+  const has = new Set([...body.slice(0, body.indexOf("\n};")).matchAll(/^ {2}(?:async )?([A-Za-z_$][\w$]*)\s*[(:,]/gm)].map((m) => m[1]!));
+  if (has.size < 5) throw new Error("bun-shim.ts: couldn't read the shim's members");
+  const missing = new Set<string>();
+  for (const m of fs.readFileSync(entry.path, "utf8").matchAll(/\bBun\)?\.([A-Za-z_$][\w$]*)(\?\.)?/g)) {
+    if (!m[2] && !has.has(m[1]!)) missing.add(m[1]!);
+  }
+  if (missing.size) throw new Error(`The phone bundle uses Bun.${[...missing].join(", Bun.")}, which js/bun-shim.ts doesn't have: give the phone a stand-in (js/replace) or add it to the shim.`);
+}
 console.log(`app.js ${(fs.statSync(entry.path).size / 1024).toFixed(0)} KB in ${Date.now() - startedAt} ms → ${outDir}`);

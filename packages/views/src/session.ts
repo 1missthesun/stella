@@ -49,7 +49,12 @@ export interface ViewStorage {
   onProblem?(listener: (message: string) => void): () => void;
 }
 
-export type ViewCallContext = { viewId: string; title: string };
+export type ViewCallContext = {
+  viewId: string;
+  title: string;
+  /** Sends partial progress of this call to the program (a streaming `ask`) while it runs. */
+  progress?: (value: unknown) => void;
+};
 
 /**
  * Calls that act as the user (a chat turn): each needs a press, submit or key the user made in the
@@ -690,7 +695,15 @@ export class ViewSession {
   }
 
   private async answer(id: number, method: ViewCallMethod, args: unknown[]) {
-    const context = { viewId: this.id, title: this.options.title };
+    // Progress reaches only the run that made the call: a swapped-in run has calls of its own.
+    const run = this.run;
+    const context: ViewCallContext = {
+      viewId: this.id,
+      title: this.options.title,
+      progress: (v) => {
+        if (this.run === run) this.deliver({ t: "progress", id, v: v === undefined ? null : v });
+      },
+    };
     try {
       let value: unknown;
       const storage = this.options.storage;

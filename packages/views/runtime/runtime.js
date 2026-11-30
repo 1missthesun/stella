@@ -1322,11 +1322,11 @@ const __sv_main = (() => {
   let callSeq = 0;
   const calls = new Map();
 
-  function call(method, args) {
+  function call(method, args, progress) {
     const id = ++callSeq;
     post({ t: "call", id, m: method, a: args || [] });
     return new Promise((resolve, reject) => {
-      calls.set(id, { resolve, reject });
+      calls.set(id, { resolve, reject, progress });
     });
   }
 
@@ -1398,6 +1398,60 @@ const __sv_main = (() => {
   const sound = (s, options) => playSound(s, options);
   sound.play = playSound;
 
+  /** An image `ask` can look at, in a shape the host takes: a data: URI, an https or `stella://drive` URL, or bytes. */
+  function askImage(image) {
+    if (image instanceof Uint8Array) return { $bytes: toBase64(image) };
+    if (image && typeof image === "object") {
+      if (typeof image.dataUrl === "string") return image.dataUrl;
+      if (typeof image.src === "string") return image.src;
+      if (typeof image.url === "string") return image.url;
+      if (typeof image.uri === "string") return image.uri;
+    }
+    return image;
+  }
+
+  /**
+   * `stella.ask(prompt, options)`: the host answers with text, or with parsed JSON when the options
+   * carry a schema. `onStream(text, delta, partial)` (or `onDelta(delta, text)`) gets the reply as it
+   * is written; hosts that can't stream call it once with the whole reply.
+   */
+  function ask(prompt, options) {
+    const o = options && typeof options === "object" && !Array.isArray(options) ? options : typeof options === "string" ? { system: options } : {};
+    const onStream = typeof o.onStream === "function" ? o.onStream : typeof o.onText === "function" ? o.onText : typeof o.onPartial === "function" ? o.onPartial : null;
+    const onDelta = typeof o.onDelta === "function" ? o.onDelta : typeof o.onChunk === "function" ? o.onChunk : typeof o.onToken === "function" ? o.onToken : null;
+    const send = {};
+    for (const key in o) if (typeof o[key] !== "function" && key !== "signal") send[key] = o[key];
+    if (o.images !== undefined || o.image !== undefined) {
+      const given = o.images !== undefined ? o.images : o.image;
+      send.images = (Array.isArray(given) ? given : [given]).map(askImage);
+      delete send.image;
+    }
+    const streaming = Boolean(onStream || onDelta);
+    if (streaming) send.stream = true;
+    let text = "";
+    let streamed = false;
+    const tell = (all, delta, partial) => {
+      if (onStream) guard("event", () => onStream(all, delta, partial));
+      if (onDelta && delta) guard("event", () => onDelta(delta, all));
+    };
+    const progress = streaming
+      ? (v) => {
+          if (!v || typeof v !== "object") return;
+          streamed = true;
+          const delta = typeof v.delta === "string" ? v.delta : "";
+          text = typeof v.text === "string" ? v.text : text + delta;
+          tell(text, delta, v.partial);
+        }
+      : undefined;
+    return call("ask", [String(prompt === undefined || prompt === null ? "" : prompt), send], progress).then((value) => {
+      if (streaming && !streamed) {
+        const all = typeof value === "string" ? value : JSON.stringify(value);
+        tell(all, all, typeof value === "string" ? undefined : value);
+      }
+      return value;
+    });
+  }
+
   const stella = {
     storage: {
       get: (key) => storage[String(key)],
@@ -1440,7 +1494,7 @@ const __sv_main = (() => {
     },
     removeFile: (src) => call("removeFile", [src && typeof src === "object" ? src.src : src]),
     sound,
-    ask: (prompt, options) => call("ask", [String(prompt), options || {}]),
+    ask,
     send: (message) => call("send", [message]),
     location: () => call("location", []),
     get platform() {
@@ -1519,6 +1573,11 @@ const __sv_main = (() => {
         const run = frameCallbacks;
         frameCallbacks = [];
         for (let i = 0; i < run.length; i++) guard("timer", () => run[i].fn(message.time));
+        return;
+      }
+      case "progress": {
+        const pending = calls.get(message.id);
+        if (pending && pending.progress) pending.progress(message.v);
         return;
       }
       case "reply": {

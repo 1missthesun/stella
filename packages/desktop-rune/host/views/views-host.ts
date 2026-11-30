@@ -41,13 +41,14 @@ import {
   type ViewStorageRemote,
 } from "@stella/views/storage-sync";
 import { requireViewOpenableUrl } from "@stella/views/links";
-import { publicFetch } from "./public-fetch";
+import { publicFetch, publicFetchBytes } from "./public-fetch";
+import { VIEW_ASK_SYSTEM, askImageFromBytes, runViewAsk, viewAskPlan, type AskImage } from "@stella/views/ask";
 import { viewFileCapabilities } from "./view-files";
-import type { ViewDriveClient } from "@stella/views/picked-files";
+import { driveImagePath, type ViewDriveClient } from "@stella/views/picked-files";
 import type { engine as BridgeEngine, onEngineEvent as BridgeOn } from "../bridge";
 import { mainContext } from "../services/main-context";
 import { scheduleHostShrink } from "../services/memory-trim";
-import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER } from "@stella/contracts/backend/views";
+import { VIEW_ASK_IMAGE_LIMITS, VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER } from "@stella/contracts/backend/views";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "../../../desktop-ui/src/shared/lib/stella-send-message";
 import { LLM_ROUTE_FAILURE_MARKERS } from "@stella/contracts/llm-route-failure";
 
@@ -286,14 +287,49 @@ function identityIndex() {
 
 /** Caps on `stella.ask`: the backend's (`views.ask`, which the web and phones call), and a per-view rate. */
 const ASK = { ...VIEW_ASK_LIMITS, perViewPerMinute: 10 } as const;
-const ASK_SYSTEM = "You answer a request from a small app the user is using inside Stella. Reply with only what the app asked for: no preamble, no follow-up questions.";
 /** IP location is city-level at best. */
 const IP_ACCURACY_M = 25_000;
 const LOCATION_TTL_MS = 5 * 60_000;
 /** Views reopen as Stella starts, before the sign-in gives the model a route: an ask waits this long for one. */
 const ASK_ROUTE_WAIT_MS = 15_000;
 
-type Runner = { runOneShotCompletion(request: { agentType: string; systemPrompt?: string; userText: string; maxOutputTokens?: number; reasoningEffort?: "low" }): Promise<{ text: string }> };
+type Runner = {
+  runOneShotCompletion(request: {
+    agentType: string;
+    systemPrompt?: string;
+    userText: string;
+    maxOutputTokens?: number;
+    reasoningEffort?: "low";
+    images?: Array<{ data: string; mimeType: string }>;
+    streamId?: string;
+  }): Promise<{ text: string }>;
+  /** Absent on a runtime from before streaming one-shot replies. */
+  onOneShotDelta?(listener: (event: { streamId?: string; delta?: unknown }) => void): () => void;
+};
+
+/** The bytes of an image a view's `ask` looks at: inline, from the public internet, or from the user's Drive. */
+async function desktopAskImage(image: AskImage, drive: ViewDriveClient | null): Promise<{ data: string; mimeType: string }> {
+  if (image.kind === "data") return { data: image.base64, mimeType: image.mimeType };
+  let bytes: Uint8Array;
+  let declared: string | undefined;
+  if (image.kind === "drive") {
+    const path = driveImagePath(image.src);
+    if (!path) throw new Error("ask can't read that Drive image");
+    if (!drive) throw new Error("ask reads kept images only while you're signed in to Stella");
+    const { url, contentType } = await drive.call("drive.fileUrl", { path });
+    const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`ask couldn't read ${path} from your Drive (${response.status})`);
+    bytes = new Uint8Array(await response.arrayBuffer());
+    declared = contentType;
+  } else {
+    const response = await publicFetchBytes(new URL(image.url), {}, { allowPrivate: process.env.STELLA_VIEWS_LOCAL_NETWORK === "1", timeoutMs: 30_000, maxBytes: VIEW_ASK_IMAGE_LIMITS.maxImageBytes });
+    if (response.status < 200 || response.status >= 300) throw new Error(`ask couldn't read the image at ${new URL(image.url).host} (${response.status})`);
+    bytes = response.bytes;
+    declared = response.headers["content-type"]?.split(";")[0]?.trim();
+  }
+  const { base64, mimeType } = askImageFromBytes(bytes, declared);
+  return { data: base64, mimeType };
+}
 
 /** Calls per key within a sliding window. */
 function rateLimiter() {
@@ -333,39 +369,55 @@ function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice[
     return null;
   };
   return {
-    ask: async ([prompt, options], context) => {
-      const text = string(prompt).trim();
-      const system = string((options as { system?: unknown } | undefined)?.system ?? "").trim();
-      if (!text) throw new Error("ask needs a prompt");
-      if (text.length > ASK.maxPromptChars) throw new Error(`ask takes up to ${ASK.maxPromptChars / 1000}k characters of prompt`);
-      if (system.length > ASK.maxSystemChars) throw new Error(`ask takes up to ${ASK.maxSystemChars / 1000}k characters of system prompt`);
+    ask: async (args, context) => {
+      const plan = viewAskPlan(args);
       if (!allowed(`view:${context.viewId}`, ASK.perViewPerMinute, 60_000)) throw new Error(`ask is limited to ${ASK.perViewPerMinute} calls a minute per view`);
       if (!allowed("all", ASK.perHour, 3_600_000)) throw new Error(`ask is limited to ${ASK.perHour} calls an hour`);
       const runner = mainContext()?.state.stellaHostRunner as Runner | null | undefined;
       if (!runner) throw new Error("Stella's model isn't ready yet");
-      const once = () =>
-        Promise.race([
-          runner.runOneShotCompletion({
-            agentType: "general",
-            systemPrompt: system ? `${ASK_SYSTEM}\n\n${system}` : ASK_SYSTEM,
-            userText: text,
-            maxOutputTokens: ASK.maxOutputTokens,
-            reasoningEffort: "low",
-          }),
-          new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Stella's model didn't answer within ${ASK.timeoutMs / 1000} s`)), ASK.timeoutMs).unref?.()),
-        ]);
-      // Until the sign-in settles there is no route to Stella's model; a view asking as it opens
-      // waits for it (someone signed out still gets the error, after the wait).
-      const until = performance.now() + ASK_ROUTE_WAIT_MS;
-      for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
-        try {
-          return (await once()).text.trim();
-        } catch (error) {
-          const noRoute = error instanceof Error && error.message.includes(LLM_ROUTE_FAILURE_MARKERS["no-stella-route"]);
-          if (!noRoute || performance.now() + delay > until) throw error;
-          await new Promise((resolve) => setTimeout(resolve, delay));
-        }
-      }
+      const imagesOf = (images: AskImage[]) => Promise.all(images.map((image) => desktopAskImage(image, drive())));
+      return await runViewAsk(
+        plan,
+        async ({ prompt, system, images, onDelta }) => {
+          const resolved = await imagesOf(images);
+          const streamId = onDelta && runner.onOneShotDelta ? `view-ask-${crypto.randomUUID()}` : undefined;
+          const stop = streamId
+            ? runner.onOneShotDelta!((event) => {
+                if (event?.streamId === streamId && typeof event.delta === "string") onDelta!(event.delta);
+              })
+            : null;
+          const once = () =>
+            Promise.race([
+              runner.runOneShotCompletion({
+                agentType: "general",
+                systemPrompt: system ? `${VIEW_ASK_SYSTEM}\n\n${system}` : VIEW_ASK_SYSTEM,
+                userText: prompt,
+                maxOutputTokens: ASK.maxOutputTokens,
+                reasoningEffort: "low",
+                ...(resolved.length ? { images: resolved } : {}),
+                ...(streamId ? { streamId } : {}),
+              }),
+              new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Stella's model didn't answer within ${ASK.timeoutMs / 1000} s`)), ASK.timeoutMs).unref?.()),
+            ]);
+          try {
+            // Until the sign-in settles there is no route to Stella's model; a view asking as it opens
+            // waits for it (someone signed out still gets the error, after the wait).
+            const until = performance.now() + ASK_ROUTE_WAIT_MS;
+            for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
+              try {
+                return (await once()).text;
+              } catch (error) {
+                const noRoute = error instanceof Error && error.message.includes(LLM_ROUTE_FAILURE_MARKERS["no-stella-route"]);
+                if (!noRoute || performance.now() + delay > until) throw error;
+                await new Promise((resolve) => setTimeout(resolve, delay));
+              }
+            }
+          } finally {
+            stop?.();
+          }
+        },
+        context.progress,
+      );
     },
     share: async ([content], context) => {
       // No desktop here has a share sheet a view can open, so what would be shared is copied.

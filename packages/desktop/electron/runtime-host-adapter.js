@@ -368,6 +368,9 @@ export class RuntimeHostAdapter {
     runOneShotCompletion(payload) {
         return this.host.runOneShotCompletion(payload);
     }
+    onOneShotDelta(listener) {
+        return this.host.on("one-shot-delta", listener);
+    }
     listCronJobs() {
         return this.host.listCronJobs();
     }

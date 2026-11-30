@@ -41,7 +41,7 @@ const decoded = (response: http.IncomingMessage): NodeJS.ReadableStream => {
   return response;
 };
 
-type Hop = { response: http.IncomingMessage; body: Promise<string> | null };
+type Hop = { response: http.IncomingMessage; body: Promise<Buffer> | null };
 
 const request = (url: URL, method: string, headers: Record<string, string>, body: string | undefined, allowPrivate: boolean, maxBytes: number, signal: AbortSignal): Promise<Hop> =>
   new Promise((resolve, reject) => {
@@ -61,7 +61,7 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
         response.resume();
         return resolve({ response, body: null });
       }
-      const text = new Promise<string>((done, fail) => {
+      const text = new Promise<Buffer>((done, fail) => {
         const chunks: Buffer[] = [];
         let size = 0;
         const stream = decoded(response);
@@ -73,7 +73,7 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
           }
           chunks.push(chunk);
         });
-        stream.on("end", () => done(new TextDecoder().decode(Buffer.concat(chunks))));
+        stream.on("end", () => done(Buffer.concat(chunks)));
         stream.on("error", fail);
       });
       resolve({ response, body: text });
@@ -82,8 +82,16 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
     req.end();
   });
 
+type PublicFetchOptions = { allowPrivate: boolean; timeoutMs: number; maxBytes: number };
+
 /** `fetch` for a view: http(s) to public addresses only (unless `allowPrivate`), following up to 10 redirects itself. */
-export async function publicFetch(target: URL, init: PublicFetchInit, options: { allowPrivate: boolean; timeoutMs: number; maxBytes: number }): Promise<PublicFetchResponse> {
+export async function publicFetch(target: URL, init: PublicFetchInit, options: PublicFetchOptions): Promise<PublicFetchResponse> {
+  const { bytes, ...response } = await publicFetchBytes(target, init, options);
+  return { ...response, body: new TextDecoder().decode(bytes) };
+}
+
+/** `publicFetch`, with the body as it came (an image a view's `ask` looks at). */
+export async function publicFetchBytes(target: URL, init: PublicFetchInit, options: PublicFetchOptions): Promise<Omit<PublicFetchResponse, "body"> & { bytes: Uint8Array }> {
   const signal = AbortSignal.timeout(options.timeoutMs);
   let url = target;
   let method = (init.method ?? "GET").toUpperCase();
@@ -110,7 +118,7 @@ export async function publicFetch(target: URL, init: PublicFetchInit, options: {
       }
       const out: Record<string, string> = {};
       for (const [key, value] of Object.entries(response.headers)) if (value !== undefined) out[key] = Array.isArray(value) ? value.join(", ") : value;
-      return { status, statusText: response.statusMessage ?? "", headers: out, url: url.toString(), body: await text };
+      return { status, statusText: response.statusMessage ?? "", headers: out, url: url.toString(), bytes: new Uint8Array(await text) };
     }
   } catch (error) {
     if (error instanceof BlockedAddress) throw new Error(error.message);

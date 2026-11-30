@@ -1,6 +1,7 @@
 import { REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import {
   METHOD_NAMES,
+  NOTIFICATION_NAMES,
   type RuntimeAttachmentRef,
   type RuntimeOneShotCompletionRequest,
   type RuntimeOneShotCompletionResult,
@@ -72,6 +73,12 @@ export const make = (args: {
       await loadOneShotCompletion()
     ).runOneShotCompletion({
       request,
+      ...(request.streamId
+        ? {
+            onDelta: (delta: string) =>
+              hostBus.notify(NOTIFICATION_NAMES.ONE_SHOT_DELTA, { streamId: request.streamId!, delta }),
+          }
+        : {}),
       runtime: {
         stellaAppDir: init.stellaAppDir,
         stellaDataDir: init.stellaDataDirPath,

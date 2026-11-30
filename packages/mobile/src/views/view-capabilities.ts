@@ -9,6 +9,10 @@ import * as Notifications from "expo-notifications";
 import type { ViewCapabilities } from "@stella/views/session";
 import { requireViewOpenableUrl } from "@stella/views/links";
 import { mayBePublicHost } from "@stella/views/network";
+import { fetch as expoFetch } from "expo/fetch";
+import { ViewAskRouteMissing, askStellaBackend, backendAskImages, runViewAsk, viewAskPlan } from "@stella/views/ask";
+import { env } from "../config/env";
+import { getAuthToken } from "../lib/auth-token";
 import { getBackendClient } from "../lib/backend";
 import { sendToChat } from "../lib/chat-send-queue";
 import { openWebLink } from "../lib/open-web-link";
@@ -83,16 +87,34 @@ export const viewCapabilities: ViewCapabilities = {
     await Share.share({ message: [text, url].filter(Boolean).join("\n"), ...(url ? { url } : {}), ...(typeof c.title === "string" ? { title: c.title } : {}) });
   },
   ...phoneFileCapabilities(),
-  ask: async ([prompt, options]) => {
-    const text = string(prompt);
-    if (text.length > VIEW_ASK_LIMITS.maxPromptChars) throw new Error(`ask takes at most ${VIEW_ASK_LIMITS.maxPromptChars} characters`);
-    const system = (options as { system?: unknown } | undefined)?.system;
-    const answer = await getBackendClient().call(
-      "views.ask",
-      { prompt: text, ...(typeof system === "string" && system ? { system } : {}) },
-      { timeoutMs: VIEW_ASK_LIMITS.timeoutMs + 10_000 },
+  ask: async (args, context) => {
+    const plan = viewAskPlan(args);
+    return await runViewAsk(
+      plan,
+      async ({ prompt, system, images, onDelta }) => {
+        try {
+          const reply = await askStellaBackend({
+            baseUrl: env.backendUrl ?? "",
+            token: await getAuthToken().catch(() => null),
+            request: { prompt, ...(system ? { system } : {}), ...(images.length ? { images: backendAskImages(images) } : {}) },
+            ...(onDelta ? { onDelta } : {}),
+            // expo/fetch reads the reply as it streams in; React Native's own fetch can't.
+            fetch: (url, init) => expoFetch(url, init),
+          });
+          return reply.text;
+        } catch (error) {
+          // A server from before the ask route: its RPC answers text-only asks.
+          if (!(error instanceof ViewAskRouteMissing) || images.length) throw error;
+          const answer = await getBackendClient().call(
+            "views.ask",
+            { prompt, ...(system ? { system } : {}) },
+            { timeoutMs: VIEW_ASK_LIMITS.timeoutMs + 10_000 },
+          );
+          return answer.text;
+        }
+      },
+      context.progress,
     );
-    return answer.text;
   },
   location: async () => {
     const current = await Location.getForegroundPermissionsAsync();

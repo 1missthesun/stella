@@ -435,6 +435,24 @@ declare module "@stella/view" {
   export type KeptFile = { src: string; name: string; type: string; size: number; width?: number; height?: number };
   /** What `saveFile` and `keepFile` take: text, a data: URI, bytes, a picked file, or any value (saved as JSON). */
   export type FileContent = string | Uint8Array | PickedFile | object;
+  /**
+   * The JSON `ask` replies with: a shape (`{ total: "number", items: [{ name: "string", price: "number" }],
+   * note: "string?" }`; a list of strings is a choice of one, "a|b" either type, a trailing "?" may be
+   * missing, any other string describes a string field) or a JSON Schema.
+   */
+  export type AskSchema = Record<string, unknown>;
+  /** An image `ask` looks at: a picked file, a kept file's `src`, a data: URI, an https URL or bytes. */
+  export type AskImage = PickedFile | KeptFile | string | Uint8Array;
+  export type AskOptions = {
+    /** Instructions that frame the request (role, tone, format). */
+    system?: string;
+    /** Up to 6 images (5 MB each) for the model to look at. */
+    images?: AskImage | AskImage[];
+    /** Called as the reply grows: all of it so far, the new piece, and with a schema the JSON parsed so far. */
+    onStream?: (text: string, delta: string, partial?: any) => void;
+    /** Called with each new piece of the reply. */
+    onDelta?: (delta: string, text: string) => void;
+  };
   /** Built-in sounds, all made on the device (no files). */
   export type SoundName = "chime" | "bell" | "click" | "tap" | "tick" | "pop" | "success" | "complete" | "notify" | "error" | "warning" | "alarm" | "start" | "stop";
   /** A note: `{ note: "C5" }` or `{ frequency: 440 }`, `duration` and `at` in seconds. */
@@ -493,8 +511,12 @@ declare module "@stella/view" {
      * silent switch and never throws; `stella.sound("chime")` works too.
      */
     sound: ((sound?: Sound, options?: { volume?: number }) => Promise<void>) & { play(sound?: Sound, options?: { volume?: number }): Promise<void> };
-    /** Asks Stella's language model; resolves with its reply text. */
-    ask(prompt: string, options?: { system?: string }): Promise<string>;
+    /**
+     * Asks Stella's language model; resolves with its reply text, or with parsed, checked JSON when
+     * given a `schema`. `images` lets it see photos. `onStream` gets the reply as it is written.
+     */
+    ask<T = any>(prompt: string, options: AskOptions & { schema: AskSchema }): Promise<T>;
+    ask(prompt: string, options?: AskOptions | string): Promise<string>;
     /** Sends a message to the conversation the view belongs to, marked as from the view. Call it from a press, submit or key handler: one message per press, within 10 s of it (it rejects otherwise, and past 6 a minute). */
     send(message: string): Promise<void>;
     location(): Promise<{ latitude: number; longitude: number; accuracy: number } | null>;

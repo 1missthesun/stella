@@ -66,6 +66,8 @@ export type ViewMessage =
   | { t: "event"; h: number; v?: unknown }
   | { t: "frame"; time: number; dt: number }
   | { t: "reply"; id: number; ok: boolean; v?: unknown; e?: string }
+  /** Partial progress of a call still running (a streaming `ask`), before its `reply`. */
+  | { t: "progress"; id: number; v: unknown }
   | { t: "viewport"; width: number; height: number }
   | { t: "theme"; theme: ViewTheme }
   | { t: "data"; data: unknown }

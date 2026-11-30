@@ -58,8 +58,10 @@ const resolveModelName = (
 export const runOneShotCompletion = async (args: {
   request: RuntimeOneShotCompletionRequest;
   runtime: OneShotCompletionRuntimeContext;
+  /** Each piece of the reply as the model writes it (when the route streams). */
+  onDelta?: (delta: string) => void;
 }): Promise<RuntimeOneShotCompletionResult> => {
-  const { request, runtime } = args;
+  const { request, runtime, onDelta } = args;
   const sessionKey = request.sessionKey?.trim() || undefined;
   if (request.closeSession) {
     if (sessionKey) closeClaudeCodeSessionWhenIdle(sessionKey);
@@ -168,10 +170,16 @@ export const runOneShotCompletion = async (args: {
     );
   }
 
+  const images = (request.images ?? []).filter(
+    (image) => typeof image?.data === "string" && image.data && typeof image.mimeType === "string",
+  );
   const messages: Message[] = [
     {
       role: "user",
-      content: [{ type: "text", text: userText }],
+      content: [
+        { type: "text", text: userText },
+        ...images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType })),
+      ],
       timestamp: Date.now(),
     },
   ];
@@ -197,6 +205,8 @@ export const runOneShotCompletion = async (args: {
           ? { stellaModel: (modelName ?? route?.model.id) as string }
           : {}),
         context,
+        ...(images.length ? { images } : {}),
+        ...(onDelta ? { onStream: onDelta } : {}),
       });
       if (sessionKey) {
         scheduleClaudeCodeSessionCloseWhenIdle(
@@ -223,6 +233,7 @@ export const runOneShotCompletion = async (args: {
       ...(request.temperature != null
         ? { temperature: request.temperature }
         : {}),
+      ...(onDelta ? { onDelta } : {}),
     });
     return { text: readAssistantText(response) };
   } catch (error) {

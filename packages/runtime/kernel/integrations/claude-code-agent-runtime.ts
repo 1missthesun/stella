@@ -120,6 +120,10 @@ export const runClaudeCodeAgentTextCompletion = async (args: {
     signal?: AbortSignal,
   ) => Promise<ToolResult>;
   onModelRound?: (args: { messageId?: string; toolCallCount: number }) => void;
+  /** Images sent with the prompt, as image blocks. */
+  images?: readonly { data: string; mimeType: string }[];
+  /** Each piece of the reply as it is written. */
+  onStream?: (chunk: string) => void;
 }): Promise<string> => {
   const runId =
     args.runId ?? `claude-code:${args.agentType}:${crypto.randomUUID()}`;
@@ -148,6 +152,8 @@ export const runClaudeCodeAgentTextCompletion = async (args: {
       tools: toolsToMetadata(args.context.tools),
       abortSignal: args.abortSignal,
       ...(args.onModelRound ? { onModelRound: args.onModelRound } : {}),
+      ...(args.images?.length ? { images: args.images } : {}),
+      ...(args.onStream ? { onStream: args.onStream } : {}),
       executeTool: async (
         toolCallId: any,
         toolName: any,

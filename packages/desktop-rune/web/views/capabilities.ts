@@ -11,6 +11,7 @@ import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/share
 import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER, type ViewFetchArgs, type ViewFetchResult } from "@stella/contracts/backend/views";
 import type { ViewDriveClient } from "@stella/views/picked-files";
 import { browserFileCapabilities } from "./view-files";
+import { ViewAskRouteMissing, askStellaBackend, backendAskImages, runViewAsk, viewAskPlan } from "@stella/views/ask";
 
 /** Fetches through Stella's backend, for a site the browser can't read itself. */
 export type RelayFetch = (request: ViewFetchArgs) => Promise<ViewFetchResult>;
@@ -31,20 +32,36 @@ export function browserCapabilities(notice: (viewId: string, kind: "copied") => 
   const relayed = new Set<string>();
   const { relayFetch } = options;
   return {
-    ask: async ([prompt, options], context) => {
-      const text = string(prompt).trim();
-      const system = string((options as { system?: unknown } | undefined)?.system ?? "").trim();
-      if (!text) throw new Error("ask needs a prompt");
-      if (text.length > VIEW_ASK_LIMITS.maxPromptChars) throw new Error(`ask takes up to ${VIEW_ASK_LIMITS.maxPromptChars / 1000}k characters of prompt`);
-      if (system.length > VIEW_ASK_LIMITS.maxSystemChars) throw new Error(`ask takes up to ${VIEW_ASK_LIMITS.maxSystemChars / 1000}k characters of system prompt`);
+    ask: async (args, context) => {
+      const plan = viewAskPlan(args);
       const at = performance.now();
       const recent = (asked.get(context.viewId) ?? []).filter((t) => at - t < 60_000);
       if (recent.length >= ASK_PER_VIEW_PER_MINUTE) throw new Error(`ask is limited to ${ASK_PER_VIEW_PER_MINUTE} calls a minute per view`);
       asked.set(context.viewId, [...recent, at]);
-      // The web has no model of its own: Stella's backend answers (owner-store `views.ask`).
-      const { backendClient } = await import("@/platform/backend/backend-client");
-      const reply = await backendClient.call("views.ask", { prompt: text, ...(system ? { system } : {}) }, { timeoutMs: VIEW_ASK_LIMITS.timeoutMs + 10_000 });
-      return reply.text.trim();
+      // The web has no model of its own: Stella's backend answers (`VIEW_ASK_PATH`, streamed).
+      const [{ backendUrl }, { getAuthToken }] = await Promise.all([import("@/platform/backend/backend-url"), import("@/global/auth/services/auth-token")]);
+      return await runViewAsk(
+        plan,
+        async ({ prompt, system, images, onDelta }) => {
+          try {
+            const reply = await askStellaBackend({
+              baseUrl: backendUrl,
+              token: await getAuthToken().catch(() => null),
+              request: { prompt, ...(system ? { system } : {}), ...(images.length ? { images: backendAskImages(images) } : {}) },
+              ...(onDelta ? { onDelta } : {}),
+              fetch: (url, init) => fetch(url, init),
+            });
+            return reply.text;
+          } catch (error) {
+            // A server from before the ask route: its RPC answers text-only asks.
+            if (!(error instanceof ViewAskRouteMissing) || images.length) throw error;
+            const { backendClient } = await import("@/platform/backend/backend-client");
+            const reply = await backendClient.call("views.ask", { prompt, ...(system ? { system } : {}) }, { timeoutMs: VIEW_ASK_LIMITS.timeoutMs + 10_000 });
+            return reply.text;
+          }
+        },
+        context.progress,
+      );
     },
     fetch: async ([url, init], context) => {
       const target = new URL(string(url));

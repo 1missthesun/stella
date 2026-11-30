@@ -146,6 +146,8 @@ export type ClaudeCodeTurnRequest = {
   cwd?: string;
   settingSources?: readonly ("user" | "project" | "local")[];
   attachments?: readonly { url: string; mimeType?: string }[];
+  /** Images sent with the prompt itself, as image blocks the model sees. */
+  images?: readonly ClaudeCodeImage[];
   tools: readonly ToolMetadata[];
   nativeTools?: readonly string[];
   nativeToolCallIds?: boolean;
@@ -2342,7 +2344,7 @@ class ClaudeCodeSessionRuntime {
         request,
         effectiveSystemPrompt,
         prompt,
-        [],
+        [...(request.images ?? [])],
         { remaining: MAX_STEP_RECOVERIES_PER_TURN },
       );
       let current = request;

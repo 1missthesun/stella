@@ -2742,6 +2742,12 @@ export class StellaRuntimeHost {
         this.events.emit("model-catalog-updated", params);
       },
     );
+    peer.registerNotificationHandler(
+      NOTIFICATION_NAMES.ONE_SHOT_DELTA,
+      (params) => {
+        this.events.emit("one-shot-delta", params);
+      },
+    );
   }
 }
 const resolveDefaultWorkerEntryPath = (

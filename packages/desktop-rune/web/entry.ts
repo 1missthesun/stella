@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { createStore, makeUseStore } from "../host/store";
 import { installSheet } from "./dom/sheet";
 import { pressedByKeys } from "./dom/host";
+import { modalOpen } from "./dom/overlay";
 import { onEngineEvent, startSelectionEvents, webEngine } from "./engine";
 import { webViews } from "./views";
 import { removeLaunchSplash } from "../ui/shell/launch-splash";
@@ -20,6 +21,7 @@ const store = createStore({ dark: true, sidebarOpen: true, draft: "", activeChat
   on: onEngineEvent,
   windowPortal: () => null,
   pressedByKeys,
+  modalOpen,
   views: webViews,
 };
 startSelectionEvents();

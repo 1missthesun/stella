@@ -100,6 +100,14 @@ const requests: Record<string, (a: Record<string, any>) => unknown> = {
   "selection.lookUp": () => false,
 };
 
+/** When the page last took a key, pointer, wheel or touch (`performance.now()`), as the engine's `input.last`. */
+let lastInput: number | null = null;
+if (typeof window !== "undefined") {
+  for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
+    window.addEventListener(type, () => { lastInput = performance.now(); }, { capture: true, passive: true });
+  }
+}
+
 export const webEngine: Engine = {
   request: (<T>(cmd: string, args: Record<string, unknown> = {}) => {
     const fn = requests[cmd];
@@ -179,6 +187,7 @@ export const webEngine: Engine = {
     cursorPoint: () => unsupported("screen.cursorPoint"),
   },
   appearance: { get: async () => ({ dark: dark() }) },
+  sinceInput: async () => (lastInput === null ? null : Math.round(performance.now() - lastInput)),
   capture: { sources: async () => [], start: () => unsupported("capture"), stop: () => unsupported("capture") },
   audio: { play: () => unsupported("audio"), control: () => unsupported("audio"), devices: async () => [] },
   mic: { start: () => {}, stop: () => {} },

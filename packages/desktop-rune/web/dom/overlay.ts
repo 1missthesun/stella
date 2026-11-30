@@ -89,6 +89,8 @@ type ModalEntry = { el: HTMLElement; get: () => { modal: NonNullable<BoxProps["m
 const modals: ModalEntry[] = [];
 
 const topModal = () => modals[modals.length - 1];
+/** Whether a modal layer is open, as the native host's `stella.modalOpen`. */
+export const modalOpen = () => modals.length > 0;
 
 function onKeyDown(e: KeyboardEvent) {
   const top = topModal();

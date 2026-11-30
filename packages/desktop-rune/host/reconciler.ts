@@ -374,6 +374,7 @@ function place(inst: Instance) {
     instances.set(inst.id, inst);
     const props = inst.react;
     if (TRACE) traceCreated(props.id);
+    noteModal(inst, props);
     inst.json = serialize(inst, props);
     ops.props(inst.id, inst.json);
     if (typeof props.id === "string" && inst.handlers.layout) {
@@ -387,7 +388,14 @@ function place(inst: Instance) {
   }
 }
 
+/** Mounted elements that hold a modal layer (dialogs, menus, popovers, lightboxes). */
+const modals = new Set<number>();
+/** Whether a modal layer is open in any window: something that asks the user mustn't open over it. */
+export const modalOpen = () => modals.size > 0;
+const noteModal = (inst: Instance, props: any) => { if (props.modal) modals.add(inst.id); else modals.delete(inst.id); };
+
 function release(inst: Instance) {
+  modals.delete(inst.id);
   const id = layoutKey(inst);
   if (id !== undefined && layoutById.get(id)?.owner === inst.id) gone.add(id);
   if (id !== undefined && inst.handlers.layout) {
@@ -499,6 +507,7 @@ const config: any = {
       if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, false);
       return;
     }
+    noteModal(inst, next);
     const json = serialize(inst, next);
     if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, json !== inst.json);
     if (json !== inst.json) { inst.json = json; ops.props(inst.id, json); }

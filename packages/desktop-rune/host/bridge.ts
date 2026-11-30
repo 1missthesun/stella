@@ -472,6 +472,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       cursorPoint: () => request<{ x: number; y: number }>("screen.cursorPoint"),
     },
     appearance: { get: () => request<{ dark: boolean; accentColor?: string }>("appearance.get") },
+    /** Milliseconds since Stella's windows last took a key, pointer, wheel or touch (null before any). Engines before it reject. */
+    sinceInput: () => request<number | null>("input.last"),
     /** Screen capture (ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows). */
     capture: {
       sources: (o: { types: string[]; thumbnailSize?: { width: number; height: number } }) => request<CaptureSource[]>("capture.sources", o),

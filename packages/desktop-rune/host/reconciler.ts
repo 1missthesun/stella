@@ -188,7 +188,9 @@ function bytesOf(src: string): Uint8Array {
   const comma = src.indexOf(",");
   const meta = src.slice(5, comma);
   const body = src.slice(comma + 1);
-  return meta.endsWith(";base64") ? Buffer.from(body, "base64") : new TextEncoder().encode(decodeURIComponent(body));
+  if (!meta.endsWith(";base64")) return new TextEncoder().encode(decodeURIComponent(body));
+  // Bun's Buffer on the desktop; the phone's JS has no Buffer global.
+  return typeof Buffer === "function" ? Buffer.from(body, "base64") : Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
 }
 
 /** `<markdown images>` targets the engine can't read itself load as blobs, as `<image src>` does: one per source,

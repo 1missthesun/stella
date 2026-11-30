@@ -609,8 +609,8 @@ export function useFullShellChat({
   useEffect(() => {
     if (welcomeOnly || !releasedForWelcomeRef.current) return;
     releasedForWelcomeRef.current = false;
-    if (!isUserScrolling) scrollToBottom("instant");
-  }, [isUserScrolling, scrollToBottom, welcomeOnly]);
+    if (!scrollFlags.get().isUserScrolling) scrollToBottom("instant");
+  }, [scrollFlags, scrollToBottom, welcomeOnly]);
   useEffect(() => {
     if (!welcomeOnly || isPlacingInitialScroll) return;
     releasedForWelcomeRef.current = true;

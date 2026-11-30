@@ -49,6 +49,8 @@ mod swap_view;
 mod swapfx;
 #[path = "../../../desktop-rune/engine/src/text.rs"]
 mod text;
+#[path = "../../../desktop-rune/engine/src/to_host.rs"]
+mod to_host;
 #[path = "../../../desktop-rune/engine/src/tree.rs"]
 mod tree;
 #[path = "../../../desktop-rune/engine/src/trim.rs"]

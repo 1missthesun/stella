@@ -84,7 +84,7 @@ export function CloudSyncCard() {
       setIsConfirmingCloudHome(true);
       try {
         const confirmed =
-          await window.electronAPI?.cloudHome.confirmImportOwnership(
+          await window.desktop?.cloudHome.confirmImportOwnership(
             accountScope,
           );
         if (!confirmed) return;

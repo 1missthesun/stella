@@ -20,7 +20,7 @@ import { derive, fontSize, look, mixOklch, radius, useTokens } from "../theme";
 import { panelSurface } from "./surfaces";
 import { modelPreferences } from "../settings/model-preferences";
 
-type LocalModelPreferences = NonNullable<Awaited<ReturnType<NonNullable<NonNullable<NonNullable<typeof window.electronAPI>["system"]>["getLocalModelPreferences"]>>>>;
+type LocalModelPreferences = NonNullable<Awaited<ReturnType<NonNullable<NonNullable<NonNullable<typeof window.desktop>["system"]>["getLocalModelPreferences"]>>>>;
 type RecentRow = ReturnType<typeof buildRecentModelRows>[number];
 
 const ASSISTANT_AGENT_KEYS = ["orchestrator", "general"];

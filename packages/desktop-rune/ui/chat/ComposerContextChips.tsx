@@ -1,11 +1,11 @@
 import { createContext, useContext, useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { fileDisplayName } from "@stella/contracts/file-display-name";
 import type { ShowCaptureAttachment } from "@stella/contracts";
-import type { ChatContext, ChatContextFile } from "@/shared/types/electron";
+import type { ChatContext, ChatContextFile } from "@/shared/types/desktop";
 import { translateNow, useT } from "@/shared/i18n";
 import { showInViewer } from "@/features/workspace-display/open-payload";
 import { EMAIL_CHIP_REMOVED_EVENT, EMAIL_SELECTION_SURFACE, VIEWER_SELECTION_SURFACE } from "@/features/workspace-display/file-viewer-store";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDesktopApi } from "@/platform/desktop/api";
 import { viewAtom } from "@/platform/view-state/view-state";
 import { describePastedText, PASTED_TEXT_PREVIEW_MAX_CHARS, toPastedTextDescriptor } from "@/features/chat/lib/paste-context";
 import {
@@ -367,13 +367,13 @@ export function FileAttachmentChip({ name, mimeType, path, removeLabel, onRemove
   const tokens = useTokens();
   const look = tileLook(tokens);
   const category = resolveFileCategory(mimeType ?? "", name);
-  const open = path ? () => void getElectronApi()?.system?.openPath?.(path) : undefined;
+  const open = path ? () => void getDesktopApi()?.system?.openPath?.(path) : undefined;
   return (
     <ChipShell
       removeLabel={removeLabel}
       onRemove={onRemove}
       onContextMenu={contextMenu(async () => [
-        ...(path ? await fileMenu(path, { open: () => void getElectronApi()?.system?.openPath?.(path), addToChat: null })() : []),
+        ...(path ? await fileMenu(path, { open: () => void getDesktopApi()?.system?.openPath?.(path), addToChat: null })() : []),
         ...(onRemove ? [[{ label: translateNow("contextMenu.remove"), run: onRemove }]] : []),
       ])}
     >

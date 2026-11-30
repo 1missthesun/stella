@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import type {
   LocalLlmCredentialSummary,
   LocalLlmOAuthProviderSummary,
-} from "@/shared/types/electron";
+} from "@/shared/types/desktop";
 import {
   createResourceStore,
   useResourceStore,
@@ -67,7 +67,7 @@ const credentialStore = createResourceStore<
   CredentialSnapshot
 >({
   fetcher: async () => {
-    const systemApi = window.electronAPI?.system;
+    const systemApi = window.desktop?.system;
     if (!systemApi?.listLlmCredentials) {
       return EMPTY_SNAPSHOT;
     }
@@ -140,11 +140,11 @@ export function useLlmCredentials(): LlmCredentials {
 
   const saveApiKey = useCallback(
     async (provider: string, label: string, plaintext: string) => {
-      if (!window.electronAPI?.system?.saveLlmCredential) {
+      if (!window.desktop?.system?.saveLlmCredential) {
         throw new Error("Local API key storage is unavailable in this window.");
       }
       const wasConnected = knownConnected.has(provider);
-      const saved = await window.electronAPI.system.saveLlmCredential({
+      const saved = await window.desktop.system.saveLlmCredential({
         provider,
         label,
         plaintext,
@@ -160,10 +160,10 @@ export function useLlmCredentials(): LlmCredentials {
   );
 
   const removeApiKey = useCallback(async (provider: string) => {
-    if (!window.electronAPI?.system?.deleteLlmCredential) {
+    if (!window.desktop?.system?.deleteLlmCredential) {
       throw new Error("Local API key storage is unavailable in this window.");
     }
-    await window.electronAPI.system.deleteLlmCredential(provider);
+    await window.desktop.system.deleteLlmCredential(provider);
     const current = credentialStore.get(SINGLETON_KEY).data ?? EMPTY_SNAPSHOT;
     credentialStore.set(SINGLETON_KEY, {
       ...current,
@@ -174,12 +174,12 @@ export function useLlmCredentials(): LlmCredentials {
 
   const loginOAuth = useCallback(
     async (provider: string, options?: { announceConnection?: boolean }) => {
-      if (!window.electronAPI?.system?.loginLlmOAuthCredential) {
+      if (!window.desktop?.system?.loginLlmOAuthCredential) {
         throw new Error("OAuth login is unavailable in this window.");
       }
       const wasConnected = knownConnected.has(provider);
       const saved =
-        await window.electronAPI.system.loginLlmOAuthCredential(provider);
+        await window.desktop.system.loginLlmOAuthCredential(provider);
       const current = credentialStore.get(SINGLETON_KEY).data ?? EMPTY_SNAPSHOT;
       credentialStore.set(SINGLETON_KEY, {
         ...current,
@@ -197,10 +197,10 @@ export function useLlmCredentials(): LlmCredentials {
   );
 
   const logoutOAuth = useCallback(async (provider: string) => {
-    if (!window.electronAPI?.system?.deleteLlmOAuthCredential) {
+    if (!window.desktop?.system?.deleteLlmOAuthCredential) {
       throw new Error("OAuth login is unavailable in this window.");
     }
-    await window.electronAPI.system.deleteLlmOAuthCredential(provider);
+    await window.desktop.system.deleteLlmOAuthCredential(provider);
     const current = credentialStore.get(SINGLETON_KEY).data ?? EMPTY_SNAPSHOT;
     credentialStore.set(SINGLETON_KEY, {
       ...current,
@@ -210,12 +210,12 @@ export function useLlmCredentials(): LlmCredentials {
   }, []);
 
   const cancelOAuth = useCallback(async (provider: string) => {
-    await window.electronAPI?.system?.cancelLlmOAuthCredential?.(provider);
+    await window.desktop?.system?.cancelLlmOAuthCredential?.(provider);
   }, []);
 
   const validateOAuth = useCallback(async (provider: string) => {
     const result =
-      await window.electronAPI?.system?.validateLlmOAuthCredential?.(provider);
+      await window.desktop?.system?.validateLlmOAuthCredential?.(provider);
     const next = result ?? { connected: false, needsReauth: false };
     if (!next.connected) {
       const current = credentialStore.get(SINGLETON_KEY).data ?? EMPTY_SNAPSHOT;

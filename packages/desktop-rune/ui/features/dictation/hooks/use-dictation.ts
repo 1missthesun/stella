@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { DictationToggle } from "@stella/contracts/desktop/ipc-contract";
+import type { DictationToggle } from "@stella/contracts/desktop/desktop-types";
 import {
   armBrowserMicrophone,
   disarmBrowserMicrophone,
@@ -40,7 +40,7 @@ type DictationSurface = {
   toggle: (startId: string) => void;
 };
 
-type DictationApi = NonNullable<Window["electronAPI"]>["dictation"];
+type DictationApi = NonNullable<Window["desktop"]>["dictation"];
 
 /** The window a composer draws into. Electron runs each window in its own renderer, so this is
  * always the one; Rune draws every window from one UI host, so a composer in another window (the
@@ -48,7 +48,7 @@ type DictationApi = NonNullable<Window["electronAPI"]>["dictation"];
 export const DEFAULT_DICTATION_SCOPE = "window";
 
 const dictationApiOf = (ref: RefObject<DictationApi | undefined>) =>
-  ref.current ?? window.electronAPI?.dictation;
+  ref.current ?? window.desktop?.dictation;
 
 export type DictationToggleEventDetail = DictationToggle & { scope?: string };
 
@@ -97,7 +97,7 @@ interface UseDictationOptions {
   surfaceRef?: RefObject<HTMLElement | null>;
   /** The composer's window (`DEFAULT_DICTATION_SCOPE` unless it draws into another window). */
   scope?: string;
-  /** That window's own `electronAPI.dictation`, so the host knows which window is recording. */
+  /** That window's own `desktop.dictation`, so the host knows which window is recording. */
   api?: DictationApi;
 }
 

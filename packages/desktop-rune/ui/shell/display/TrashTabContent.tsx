@@ -64,7 +64,7 @@ export const TrashTabContent = () => {
   const [now, setNow] = useState(() => Date.now());
 
   const refresh = useCallback(async () => {
-    const api = window.electronAPI?.display?.listTrash;
+    const api = window.desktop?.display?.listTrash;
     if (!api) {
       setLoading(false);
       setErrors(["Trash is unavailable in this build."]);
@@ -93,7 +93,7 @@ export const TrashTabContent = () => {
 
   const handleForceDelete = useCallback(
     async (id: string) => {
-      const api = window.electronAPI?.display?.forceDeleteTrash;
+      const api = window.desktop?.display?.forceDeleteTrash;
       if (!api) return;
       setBusyId(id);
       try {
@@ -107,7 +107,7 @@ export const TrashTabContent = () => {
   );
 
   const handleEmptyAll = useCallback(async () => {
-    const api = window.electronAPI?.display?.forceDeleteTrash;
+    const api = window.desktop?.display?.forceDeleteTrash;
     if (!api || items.length === 0) return;
     setEmptying(true);
     try {

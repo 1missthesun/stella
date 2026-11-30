@@ -2,8 +2,6 @@ import {
   BrowserWindow,
   shell,
   type WindowOpenDetails,
-  type IpcMainEvent,
-  type IpcMainInvokeEvent,
   type WindowOpenResponse,
 } from '../../host/platform/index.ts'
 
@@ -132,16 +130,6 @@ export class ExternalLinkService {
 
   clearSenderRateLimits() {
     this.externalOpenRateBySender.clear()
-  }
-
-  assertPrivilegedSender(event: IpcMainEvent | IpcMainInvokeEvent, channel: string) {
-    const senderUrl = event.senderFrame?.url ?? ''
-    if (this.isTrustedRendererUrl(senderUrl)) {
-      return true
-    }
-    const shownUrl = senderUrl.length > 120 ? `${senderUrl.slice(0, 120)}…` : senderUrl
-    console.warn(`[security] Blocked untrusted IPC call to ${channel} from ${shownUrl}`)
-    return false
   }
 
   openUrlFromPage(url: string) {

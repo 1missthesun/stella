@@ -25,8 +25,11 @@ stella-engine (Rust, Rune)                 bun host/main.tsx (UI host, one proce
   (→ UI host or Chromium pages), shell, dialog, clipboard, nativeTheme, nativeImage, screen,
   powerMonitor, globalShortcut, Menu, Tray, Notification, safeStorage, session/protocol
   (→ WebViews), net. It is a typed module, so a call it lacks is a type error, not a crash.
-- `window.electronAPI` in the UI is `createElectronApi` from `@stella/contracts` over the
-  in-process call table (`host/platform/ipc.ts`) the main services register handlers on.
+- `window.desktop` in the UI is the desktop services' API (`main/api/*`, composed in
+  `main/api/index.ts`), bound to the calling window by `host/services/desktop-api.ts`: typed
+  methods that run in this process, with arguments and results structured-cloned. Services
+  reach the UI through typed events (`main/api/events.ts`), which the UI subscribes to with the
+  API's `on…` methods. A call the API lacks fails the typecheck.
 - Browser-only APIs (WebRTC voice, getUserMedia, pdf.js, office previews) run in an on-demand
   hidden WebView; agent browsing (CDP) runs in a Chromium started only when an agent browses.
 - HTML deliverables, canvases and Cloud Apps render in lazy OS WebViews (`<webview>`):

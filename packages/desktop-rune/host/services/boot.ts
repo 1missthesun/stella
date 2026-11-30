@@ -1,5 +1,5 @@
 // Host services for the windowed app: main's services on the platform (host/platform), then the
-// browser globals and `window.electronAPI` of its main window, kept in step with that window
+// browser globals and `window.desktop` (the desktop services' API) of its main window, kept in step with that window
 // (focus, visibility, size, OS appearance).
 
 import { installDom, type DomHost } from "../dom";
@@ -8,14 +8,14 @@ import { engine } from "../platform/engine";
 import { clipboard, nativeTheme, shell } from "../platform/native";
 import { nativeImage } from "../platform/native-image";
 import { primaryDisplaySync } from "../platform/screen";
-import { RendererIpc } from "../platform/ipc";
+import { UiEventListeners } from "../platform/ui-events";
 import { installQuitHandling } from "./quit";
 import { bootMain, type MainBootOptions } from "./main-boot";
 import { scopeDisposerMethod, scopeSubscriptions } from "./ui-scope";
 import { bootMark } from "./boot-trace";
-import { firstAppWindow, rendererApiFor, uiStateSnapshot, type ElectronApi } from "./renderer-api";
+import { desktopApiFor, firstAppWindow, uiStateSnapshot, type DesktopApi } from "./desktop-api";
 
-export type RuneServices = { api: ElectronApi; window: BrowserWindow; dom: DomHost };
+export type RuneServices = { api: DesktopApi; window: BrowserWindow; dom: DomHost };
 
 const viewportOf = (win: BrowserWindow) => {
   const bounds = win.getBounds();
@@ -23,7 +23,7 @@ const viewportOf = (win: BrowserWindow) => {
 };
 
 export async function bootRuneServices(options: MainBootOptions): Promise<RuneServices> {
-  scopeDisposerMethod(RendererIpc.prototype, "on");
+  scopeDisposerMethod(UiEventListeners.prototype, "on");
   await bootMain(options);
   installQuitHandling();
   bootMark("main-ready");
@@ -31,7 +31,7 @@ export async function bootRuneServices(options: MainBootOptions): Promise<RuneSe
   bootMark("first-window");
   if (engine()) hostWindows.bindMain(win);
   const contents = win.webContents;
-  const api = rendererApiFor(contents);
+  const api = desktopApiFor(contents);
 
   const dom = installDom({
     url: contents.getURL(),
@@ -61,7 +61,7 @@ export async function bootRuneServices(options: MainBootOptions): Promise<RuneSe
   (await import("./local-owner")).startLocalOwner();
   if (engine()) (await import("./p2p")).startP2p(api);
   // What the UI subscribes to belongs to its generation, whatever host code routes the call (ui-scope.ts).
-  g.electronAPI = scopeSubscriptions(api);
+  g.desktop = scopeSubscriptions(api);
   Object.defineProperty(g, "__stellaUiState", { configurable: true, get: () => uiStateSnapshot(contents) });
 
   nativeTheme.on("updated", () => dom.setAppearance({ dark: nativeTheme.shouldUseDarkColors }));

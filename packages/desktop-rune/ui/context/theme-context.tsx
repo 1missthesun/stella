@@ -67,7 +67,7 @@ const GRADIENT_MODE_STORAGE_KEY = "stella-gradient-mode";
 const GRADIENT_COLOR_STORAGE_KEY = "stella-gradient-color";
 
 function defaultColorMode(): ColorMode {
-  if (!window.electronAPI) return "dark";
+  if (!window.desktop) return "dark";
   return uiState.getItem("stella-onboarding-complete") === "true" ? "dark" : "system";
 }
 
@@ -152,9 +152,9 @@ function useThemePersistence(clearPreviews: () => void): PersistedThemeState {
   );
 
   useEffect(() => {
-    if (!window.electronAPI) return;
-    if (!window.electronAPI.theme.listInstalled) return;
-    window.electronAPI.theme
+    if (!window.desktop) return;
+    if (!window.desktop.theme.listInstalled) return;
+    window.desktop.theme
       .listInstalled()
       .then((installed) => {
         for (const file of installed) {

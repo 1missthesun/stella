@@ -10,7 +10,7 @@ export const isPrivateConversationId = (id: string | null | undefined) =>
   Boolean(id?.startsWith("local_"));
 export const getChatStorageMode = (): "cloud" | "local" =>
   typeof window !== "undefined" &&
-  window.electronAPI?.localChat &&
+  window.desktop?.localChat &&
   uiState.getItem(KEY) === "local"
     ? "local"
     : "cloud";
@@ -25,7 +25,7 @@ const subscribe = (listener: () => void) => {
 export const useChatStorageMode = () =>
   useSyncExternalStore(subscribe, getChatStorageMode, () => "cloud" as const);
 export const setChatStorageMode = async (mode: "cloud" | "local") => {
-  await window.electronAPI?.system.setCloudSyncEnabled({
+  await window.desktop?.system.setCloudSyncEnabled({
     enabled: mode === "cloud",
   });
   uiState.setItem(KEY, mode);
@@ -34,7 +34,7 @@ export const setChatStorageMode = async (mode: "cloud" | "local") => {
 };
 export const createPrivateConversation = async () => {
   const id = `local_${crypto.randomUUID()}`;
-  await window.electronAPI!.localChat.setActiveConversationId({
+  await window.desktop!.localChat.setActiveConversationId({
     conversationId: id,
   });
   return id;
@@ -44,7 +44,7 @@ const isRemoteConversation = (id: string | null | undefined): boolean => parseRe
 
 export const selectPrivateConversation = async (requested: string | null) => {
   const cached =
-    await window.electronAPI!.localChat.getOrCreateDefaultConversationId();
+    await window.desktop!.localChat.getOrCreateDefaultConversationId();
   const id = isPrivateConversationId(requested)
     ? requested
     : isPrivateConversationId(cached) && !isRemoteConversation(cached)
@@ -53,14 +53,14 @@ export const selectPrivateConversation = async (requested: string | null) => {
   if (!id) return createPrivateConversation();
   // Another computer's chat stays its own: opening one leaves this device's chat as it is.
   if (isRemoteConversation(id)) return id;
-  await window.electronAPI!.localChat.setActiveConversationId({
+  await window.desktop!.localChat.setActiveConversationId({
     conversationId: id,
   });
   return id;
 };
 
 const hasLocalChat = () =>
-  typeof window !== "undefined" && Boolean(window.electronAPI?.localChat);
+  typeof window !== "undefined" && Boolean(window.desktop?.localChat);
 
 export const enterSignedOutLocalMode = () => {
   if (!hasLocalChat() || uiState.getItem(KEY) === "local") return;

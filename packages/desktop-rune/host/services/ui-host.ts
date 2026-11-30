@@ -1,5 +1,5 @@
 // `globalThis.stella.host`: what the UI's root needs to render Electron main's windows. The window
-// registry, each window's electronAPI, the message-box queue main raises, and the plumbing of web
+// registry, each window's desktop API, the message-box queue main raises, and the plumbing of web
 // windows' `<webview>`s (custom schemes, navigation, executeJavaScript).
 
 import { blob, freeBlob } from "../bridge";
@@ -9,7 +9,7 @@ import { hostDialogs, type HostDialogRequest } from "../platform/native";
 import { defaultSession, fetchProtocolIn, frameOf } from "../platform/session";
 import { WebContents } from "../platform/web-contents";
 import type { PageKey, PagePointer, PageWheel } from "../platform/chromium-page";
-import { rendererApiFor, type ElectronApi } from "./renderer-api";
+import { desktopApiFor, type DesktopApi } from "./desktop-api";
 import { mediaPage, voicePage, type MediaPage } from "../media/media-page";
 import type { P2pApi } from "@stella/contracts/p2p";
 import { p2pApi } from "./p2p";
@@ -30,7 +30,7 @@ export type UiHost = {
   /** An image file decoded off the UI thread and scaled to fit `maxEdge`: a WebP data URL and the full image's size, or null when it isn't an image. */
   imagePreview(file: string, maxEdge: number): Promise<ImagePreview | null>;
   windows: { subscribe(listener: () => void): () => void; snapshot(): WindowSnapshot[] };
-  apiFor(windowId: string): ElectronApi | null;
+  apiFor(windowId: string): DesktopApi | null;
   /** Pairing with phones and other computers directly, without an account (services/p2p). */
   p2p: P2pApi;
   /** This computer's own owner store, which the UI reads and writes while no one is signed in (services/local-owner). */
@@ -225,7 +225,7 @@ export function createUiHost(): UiHost {
     windows: { subscribe: hostWindows.subscribe, snapshot: hostWindows.snapshot },
     apiFor(windowId) {
       const win = hostWindows.get(windowId);
-      return win ? rendererApiFor(win.webContents) : null;
+      return win ? desktopApiFor(win.webContents) : null;
     },
     p2p: p2pApi(),
     localOwner: localOwnerApi(),

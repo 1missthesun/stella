@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { LocalModelPreferences } from "@stella/contracts/desktop/ipc-contract";
+import type { LocalModelPreferences } from "@stella/contracts/desktop/desktop-types";
 import { useClaudeLocalAccounts } from "@/features/claude/use-claude-local-accounts";
 import { useChatGptProfiles } from "@/features/chatgpt/use-chatgpt-profiles";
 import { initializeAccountModel } from "@/features/cloud/CloudModelSelectionBridge";
@@ -45,7 +45,7 @@ export function ManagedModelsFallback() {
           )
         : "unavailable";
       if (outcome === "seeded" || outcome === "kept") return;
-      const preferences = await window.electronAPI?.system?.getLocalModelPreferences?.();
+      const preferences = await window.desktop?.system?.getLocalModelPreferences?.();
       if (preferences && onStellaDefault(preferences)) await switchEngine(target);
     })().catch(() => {
       done.current = false;

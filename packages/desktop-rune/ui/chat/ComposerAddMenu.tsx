@@ -1,7 +1,7 @@
 import { memo, useCallback, useId, useState, type Dispatch, type SetStateAction } from "react";
 import { toggleShowStella, useShowStellaStatus } from "@/features/show-stella/use-show-stella";
-import { getElectronApi } from "@/platform/electron/electron";
-import type { ChatContext } from "@/shared/types/electron";
+import { getDesktopApi } from "@/platform/desktop/api";
+import type { ChatContext } from "@/shared/types/desktop";
 import { useT } from "@/shared/i18n";
 import { DropdownMenu, Icons, MenuItem, withStroke } from "../kit";
 import { useTokens } from "../theme";
@@ -18,7 +18,7 @@ type ComposerAddMenuProps = {
 };
 
 const formatShortcut = (accelerator: string): string => {
-  const mac = getElectronApi()?.platform === "darwin";
+  const mac = getDesktopApi()?.platform === "darwin";
   if (!mac) return accelerator.replace(/Control/g, "Ctrl");
   const symbols: Record<string, string> = { Control: "⌃", Alt: "⌥", Shift: "⇧", Command: "⌘", CommandOrControl: "⌘" };
   const parts = accelerator.split("+");
@@ -50,7 +50,7 @@ export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, t
   }, [setChatContext]);
 
   const capture = useCallback(async () => {
-    const api = getElectronApi();
+    const api = getDesktopApi();
     if (!api) return;
     try {
       await api.capture.beginRegionCapture();

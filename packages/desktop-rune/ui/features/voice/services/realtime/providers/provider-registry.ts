@@ -17,7 +17,7 @@ const PROVIDERS: Record<RealtimeProviderKey, ProviderModule> = {
 };
 
 export async function resolveActiveProvider(): Promise<RealtimeProviderKey> {
-  const prefs = await window.electronAPI?.system
+  const prefs = await window.desktop?.system
     ?.getLocalModelPreferences?.()
     .catch(() => null);
   return coerceRealtimeVoiceProvider(prefs?.realtimeVoice?.provider ?? "");

@@ -59,7 +59,7 @@ export function UsagePanel() {
   const range = filters.range;
   const load = useCallback(
     async (force = false) => {
-      const api = window.electronAPI?.localChat;
+      const api = window.desktop?.localChat;
       if (!api?.listModelUsage) {
         setError(t("app.usage.desktopOnly"));
         setPhase("error");
@@ -106,7 +106,7 @@ export function UsagePanel() {
       setScoped(null);
       return;
     }
-    const api = window.electronAPI?.localChat;
+    const api = window.desktop?.localChat;
     if (!api?.listModelUsage) return;
     let cancelled = false;
     void api
@@ -159,7 +159,7 @@ export function UsagePanel() {
       window.clearTimeout(timeout);
       timeout = window.setTimeout(refresh, 2000);
     };
-    const removeChat = window.electronAPI?.localChat?.onUpdated?.(queueRefresh);
+    const removeChat = window.desktop?.localChat?.onUpdated?.(queueRefresh);
     return () => {
       window.clearTimeout(timeout);
       removeChat?.();

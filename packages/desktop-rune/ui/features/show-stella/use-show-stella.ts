@@ -5,10 +5,10 @@ import type {
   ShowStellaStatus,
   ShowStellaTranscript,
 } from "@stella/contracts/desktop/show-stella";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { transcribeCapture } from "./capture-transcript";
 
-const api = () => window.electronAPI?.showStella;
+const api = () => window.desktop?.showStella;
 
 const taken: Set<string> = ((globalThis as { __stellaShowStellaTaken?: Set<string> })
   .__stellaShowStellaTaken ??= new Set<string>());

@@ -178,7 +178,7 @@ const readCanvasHtmlHistory = async (
 };
 
 const loadCanvasHtmlHistory = (): Promise<void> => {
-  const listCanvasHtml = window.electronAPI?.display?.listCanvasHtml;
+  const listCanvasHtml = window.desktop?.display?.listCanvasHtml;
   if (typeof listCanvasHtml !== "function") return Promise.resolve();
   if (historyLoad) {
     historyStale = true;
@@ -203,7 +203,7 @@ for (const item of readPersistedItems()) {
   seedItem(item);
 }
 refreshSnapshot();
-window.electronAPI?.display?.onCanvasHtmlChanged?.(() => {
+window.desktop?.display?.onCanvasHtmlChanged?.(() => {
   void loadCanvasHtmlHistory();
 });
 void loadCanvasHtmlHistory();

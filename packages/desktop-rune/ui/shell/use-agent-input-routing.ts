@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 import type { MessageMetadata } from '@/features/chat/lib/event-transforms'
-import type { ChatContext } from '@/shared/types/electron'
+import type { ChatContext } from '@/shared/types/desktop'
 import type { SendMessageArgs } from '@/features/chat/streaming/chat-types'
 import type { StellaSendMessageDetail } from '@/shared/lib/stella-send-message'
 
@@ -57,12 +57,12 @@ export function useAgentInputRouting({
       if (
         !threadId ||
         !activeConversationId ||
-        !window.electronAPI?.agent?.sendInput
+        !window.desktop?.agent?.sendInput
       ) {
         void sendContextlessMessage(detail.text, metadata)
         return
       }
-      void window.electronAPI.agent
+      void window.desktop.agent
         .sendInput({
           conversationId: activeConversationId,
           threadId,

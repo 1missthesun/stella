@@ -57,7 +57,7 @@ export function useTierRestrictedModelToast() {
     let preferences: LocalModelPreferences | null | undefined;
     try {
       preferences =
-        await window.electronAPI?.system?.getLocalModelPreferences?.();
+        await window.desktop?.system?.getLocalModelPreferences?.();
     } catch {
       return;
     }

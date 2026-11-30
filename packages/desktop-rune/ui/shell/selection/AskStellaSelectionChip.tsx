@@ -164,7 +164,7 @@ export function AskStellaSelectionChip() {
     if (current.n === null) current.clearCanvas?.();
     else void stella.engine.blur(MAIN_WINDOW).catch(() => {});
     const chatContext = { window: null, browserUrl: null, selectedText: text, regionScreenshots: [] };
-    window.electronAPI?.capture?.setContext?.(chatContext);
+    window.desktop?.capture?.setContext?.(chatContext);
     dispatchComposeText({ text: "", chatContext, selectedText: text });
   }, []);
 

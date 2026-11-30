@@ -12,7 +12,7 @@ import { getBillingReturnUrl } from "@/global/billing/billing-return-url";
 import { backendClient } from "@/platform/backend/backend-client";
 import { isSelfHostedServer } from "@/platform/backend/server-discovery";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import type { ComposerNotice } from "@/features/chat/composer-notice-store";
 import { useAntigravity } from "@/features/antigravity/use-antigravity";
 import { announceChatGptPlanUse } from "@/features/chatgpt/ChatGptBrand";

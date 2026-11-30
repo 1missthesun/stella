@@ -40,7 +40,7 @@ let operationTail: Promise<void> = Promise.resolve();
 
 const api = (): CloudConversationCacheRendererApi | null => {
   if (typeof window === "undefined") return null;
-  return window.electronAPI?.cloudConversationCache ?? null;
+  return window.desktop?.cloudConversationCache ?? null;
 };
 
 const serialized = <T>(work: () => Promise<T>): Promise<T> => {

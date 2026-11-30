@@ -6,7 +6,7 @@ import type {
 import { onConversationBrainChanged } from "./conversation-brain-signal";
 
 const api = () =>
-  typeof window === "undefined" ? undefined : window.electronAPI?.piChat;
+  typeof window === "undefined" ? undefined : window.desktop?.piChat;
 
 export const conversationBrainAvailable = (): boolean => api() !== undefined;
 

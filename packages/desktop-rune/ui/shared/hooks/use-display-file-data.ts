@@ -46,7 +46,7 @@ type CacheEntry = {
 };
 const isDisplayFileApiAvailable = () =>
   typeof window !== "undefined" &&
-  typeof window.electronAPI?.display?.readFile === "function";
+  typeof window.desktop?.display?.readFile === "function";
 const readDisplayFileRaw = async (
   filePath: string,
   unavailableMessage: string | undefined,
@@ -61,7 +61,7 @@ const readDisplayFileRaw = async (
     );
   }
   try {
-    return await window.electronAPI!.display.readFile(filePath, {
+    return await window.desktop!.display.readFile(filePath, {
       conversationId,
       maxBytes,
     });
@@ -149,7 +149,7 @@ const statFile = (
   filePath: string,
   conversationId: string | null,
 ): Promise<FileStamp | null> => {
-  const stat = window.electronAPI?.display?.statPath;
+  const stat = window.desktop?.display?.statPath;
   if (!stat) return Promise.resolve(null);
   return stat(filePath, { conversationId }).then(
     (result) =>

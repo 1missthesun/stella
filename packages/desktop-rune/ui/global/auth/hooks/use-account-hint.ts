@@ -5,7 +5,7 @@ const CHANGED_EVENT = "stella:account-hint-changed";
 
 export const readAccountHint = async (): Promise<AccountHint | null> => {
   try {
-    return (await window.electronAPI?.system.getAccountHint?.()) ?? null;
+    return (await window.desktop?.system.getAccountHint?.()) ?? null;
   } catch {
     return null;
   }

@@ -24,7 +24,7 @@ const publish = (enabled: boolean) => {
 const readFromDisk = (): Promise<boolean> => {
   if (inFlight) return inFlight;
   const request = Promise.resolve(
-    window.electronAPI?.system?.getLocalModelPreferences?.(),
+    window.desktop?.system?.getLocalModelPreferences?.(),
   )
     .then((preferences) => {
       const enabled = isRealtimeVoiceEnabled(preferences?.realtimeVoice);
@@ -61,12 +61,12 @@ export const realtimeVoiceVisible = (): boolean =>
 export const setRealtimeVoiceVisible = async (
   enabled: boolean,
 ): Promise<void> => {
-  const current = await window.electronAPI?.system?.getLocalModelPreferences?.();
+  const current = await window.desktop?.system?.getLocalModelPreferences?.();
   const next: RealtimeVoicePreferences = {
     ...(current?.realtimeVoice ?? { provider: "stella" }),
     enabled,
   };
-  await window.electronAPI?.system?.setLocalModelPreferences?.({
+  await window.desktop?.system?.setLocalModelPreferences?.({
     realtimeVoice: next,
   });
   publish(enabled);

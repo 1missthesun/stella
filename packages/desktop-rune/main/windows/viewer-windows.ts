@@ -3,19 +3,17 @@ import {
   BrowserWindow,
   screen,
   type WindowOpenDetails,
-  type IpcMainEvent,
-  type IpcMainInvokeEvent,
   type Rectangle,
   type WebContents,
   type WindowOpenResponse,
 } from "../../host/platform/index.ts";
-import {
-  IPC_VIEWER_WINDOW_ACT,
-  IPC_VIEWER_WINDOW_CLOSED,
-  IPC_VIEWER_WINDOW_MOVE,
-  IPC_VIEWER_WINDOW_PREPARE,
-} from "@stella/contracts/desktop/ipc-channels";
-import { handleIpc, onIpc } from "../ipc/typed-ipc.js";
+import type {
+  ViewerWindowAct,
+  ViewerWindowMove,
+  ViewerWindowTicket,
+} from "@stella/contracts/desktop/viewer-window";
+import type { Caller } from "../api/define.js";
+import { viewerWindowClosed } from "../api/events.js";
 import { HyprlandIpc, isNativeWayland } from "./hyprland-ipc.js";
 
 const MIN_SIZE = { width: 320, height: 220 };
@@ -26,10 +24,6 @@ const BLANK_URL = "about:blank";
 
 type ViewerWindowOptions = {
   getFullWindow: () => BrowserWindow | null;
-  assertPrivilegedSender: (
-    event: IpcMainEvent | IpcMainInvokeEvent,
-    channel: string,
-  ) => boolean;
   openExternalUrl: (url: string) => void;
 };
 
@@ -74,38 +68,38 @@ export class ViewerWindowController {
   private readonly wayland = isNativeWayland();
   private hideMainUntilLastCloses = false;
 
-  constructor(private readonly options: ViewerWindowOptions) {
-    handleIpc(IPC_VIEWER_WINDOW_PREPARE, (event, request) => {
-      if (!options.assertPrivilegedSender(event, IPC_VIEWER_WINDOW_PREPARE)) {
-        return null;
-      }
-      const full = options.getFullWindow();
-      if (!full || full.isDestroyed() || full.webContents !== event.sender) {
-        return null;
-      }
-      this.adopt(full);
-      const ticket: Ticket = {
-        name: `stella-viewer-${randomUUID()}`,
-        background: COLOR.test(request?.background ?? "")
-          ? request.background
-          : "#101016",
-      };
-      this.tickets.set(event.sender.id, ticket);
-      return { name: ticket.name, follows: !this.wayland };
-    });
-    onIpc(IPC_VIEWER_WINDOW_MOVE, (event, move) => {
-      const viewer = this.owned(event, move?.name);
-      if (!viewer || !Number.isFinite(move.x) || !Number.isFinite(move.y)) return;
-      this.lift(viewer, true);
-      viewer.window.setPosition(Math.round(move.x), Math.round(move.y));
-    });
-    onIpc(IPC_VIEWER_WINDOW_ACT, (event, act) => {
-      const viewer = this.owned(event, act?.name);
-      if (!viewer) return;
-      if (act.action === "show") this.show(viewer);
-      else if (act.action === "focus") this.focus(viewer);
-      else if (act.action === "close") viewer.window.destroy();
-    });
+  constructor(private readonly options: ViewerWindowOptions) {}
+
+  /** The full window asks to open a viewer: it gets a ticket naming the popup it may open. */
+  prepare(caller: Caller, request: { background: string }): ViewerWindowTicket | null {
+    const full = this.options.getFullWindow();
+    if (!full || full.isDestroyed() || full.webContents !== caller.sender) {
+      return null;
+    }
+    this.adopt(full);
+    const ticket: Ticket = {
+      name: `stella-viewer-${randomUUID()}`,
+      background: COLOR.test(request?.background ?? "")
+        ? request.background
+        : "#101016",
+    };
+    this.tickets.set(caller.sender.id, ticket);
+    return { name: ticket.name, follows: !this.wayland };
+  }
+
+  move(caller: Caller, move: ViewerWindowMove): void {
+    const viewer = this.owned(caller, move?.name);
+    if (!viewer || !Number.isFinite(move.x) || !Number.isFinite(move.y)) return;
+    this.lift(viewer, true);
+    viewer.window.setPosition(Math.round(move.x), Math.round(move.y));
+  }
+
+  act(caller: Caller, act: ViewerWindowAct): void {
+    const viewer = this.owned(caller, act?.name);
+    if (!viewer) return;
+    if (act.action === "show") this.show(viewer);
+    else if (act.action === "focus") this.focus(viewer);
+    else if (act.action === "close") viewer.window.destroy();
   }
 
   handleOpen(
@@ -186,7 +180,7 @@ export class ViewerWindowController {
     window.on("closed", () => {
       this.windows.delete(name);
       if (!opener.isDestroyed()) {
-        opener.send(IPC_VIEWER_WINDOW_CLOSED, { name });
+        viewerWindowClosed.send(opener, { name });
       }
       if (this.windows.size === 0 && this.hideMainUntilLastCloses) {
         this.hideMainUntilLastCloses = false;
@@ -252,11 +246,11 @@ export class ViewerWindowController {
     }
   }
 
-  private owned(event: IpcMainEvent, name: unknown): ViewerWindow | null {
+  private owned(caller: Caller, name: unknown): ViewerWindow | null {
     if (typeof name !== "string") return null;
     const viewer = this.windows.get(name);
     return viewer &&
-      viewer.opener === event.sender &&
+      viewer.opener === caller.sender &&
       !viewer.window.isDestroyed()
       ? viewer
       : null;

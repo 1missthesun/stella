@@ -12,7 +12,7 @@ import {
   type ClaudeLocalConfig,
 } from "@stella/contracts/claude-local-accounts";
 import { useLocale, useT } from "@/shared/i18n";
-import { getDeviceIdOrNull } from "@/platform/electron/device-id";
+import { getDeviceIdOrNull } from "@/platform/desktop/device-id";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { cloudEnginesApi } from "@/features/cloud/cloud-engines-api";
 import { formatPlan } from "../cloud/EngineAccountRow";
@@ -27,7 +27,7 @@ import {
   AiRow,
   type AiMenuItem,
 } from "../cloud/AiProviderSection";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { ClaudeLoginPrompt } from "./ClaudeLoginPrompt";
 import {
   ClaudeSyncNoticeDialog,

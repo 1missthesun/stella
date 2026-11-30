@@ -9,7 +9,7 @@ import {
   type CompanionLayout,
 } from "@stella/contracts/desktop/companion";
 import { useUiState } from "@/context/ui-state";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { useComposerMessage, useComposerMessageStore } from "@/features/chat/hooks/use-composer-message-state";
 import { useDictation } from "@/features/dictation/hooks/use-dictation";
 import { setReadAloudEnabled } from "@/features/voice/services/read-aloud/read-aloud-pref";

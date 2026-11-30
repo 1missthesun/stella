@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDesktopApi } from "@/platform/desktop/api";
 import { isConnectRequestVisibleToSurface } from "@/features/chat/connector-connect-scope";
 
 export type ConnectorConnectCardPhase =
@@ -44,19 +44,19 @@ const removeRequest = (requestId: string) => {
 const initialize = () => {
   if (initialized) return;
   initialized = true;
-  const systemApi = getElectronApi()?.system;
+  const systemApi = getDesktopApi()?.system;
   if (
     !systemApi?.onConnectorConnectRequest ||
     !systemApi.onConnectorConnectUpdate
   ) {
     return;
   }
-  systemApi.onConnectorConnectRequest((_event, data) => {
+  systemApi.onConnectorConnectRequest((data) => {
     if (queue.some((entry) => entry.requestId === data.requestId)) return;
     queue = [...queue, { ...data, phase: "offer" }];
     emitChange();
   });
-  systemApi.onConnectorConnectUpdate((_event, data) => {
+  systemApi.onConnectorConnectUpdate((data) => {
     const entry = queue.find((item) => item.requestId === data.requestId);
     if (!entry) return;
     if (
@@ -113,5 +113,5 @@ export const respondToConnectorConnect = (
   requestId: string,
   action: "accept" | "decline" | "cancel",
 ) => {
-  void getElectronApi()?.system.respondConnectorConnect({ requestId, action });
+  void getDesktopApi()?.system.respondConnectorConnect({ requestId, action });
 };

@@ -2,8 +2,6 @@ import { promises as fs } from "fs";
 import {
   type BrowserWindow,
   dialog,
-  type IpcMainEvent,
-  type IpcMainInvokeEvent,
   type MessageBoxOptions,
 } from "../../host/platform/index.ts";
 import path from "path";
@@ -14,6 +12,7 @@ import {
 import type { WindowManagerTarget } from "@stella/node-shared/lifecycle-targets";
 import { t } from "./i18n-service.js";
 import { visibleDialogParent } from "../windows/dialog-parent.js";
+import type { Caller } from "../api/define.js";
 
 const SECURITY_POLICY_VERSION = 2;
 const SECURITY_APPROVAL_PREFIX = "v1:";
@@ -92,7 +91,7 @@ export class SecurityPolicyService {
     action: string,
     message: string,
     detail: string,
-    event?: IpcMainEvent | IpcMainInvokeEvent,
+    caller?: Caller,
   ) {
     const key = `${SECURITY_APPROVAL_PREFIX}${action}`;
     if (this.trustedPrivilegedActions.has(key)) {
@@ -101,7 +100,7 @@ export class SecurityPolicyService {
 
     const windowManager = this.options.windowManagerTarget.getWindowManager();
     const ownerWindow = visibleDialogParent(
-      event?.sender,
+      caller?.sender,
       windowManager?.getFullWindow(),
     );
 

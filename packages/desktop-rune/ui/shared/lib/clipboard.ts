@@ -82,7 +82,7 @@ const writePendingInBrowser = (
 };
 
 export function copyTextToClipboard(source: ClipboardText): Promise<boolean> {
-  const appWrite = window.electronAPI?.clipboard?.writeText;
+  const appWrite = window.desktop?.clipboard?.writeText;
   if (!appWrite && typeof source !== "string") {
     const started = writePendingInBrowser(source);
     if (started) return started;

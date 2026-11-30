@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { useComposerModelPinned } from "@/features/chat/composer-model-pin-store";
 import { useOptimisticStop } from "@/features/chat/hooks/use-optimistic-stop";
 import { deriveComposerState, hasAttachedComposerChips } from "@/features/chat/composer-context";
@@ -227,7 +227,7 @@ function ComposerImpl({
   const hasAttachedChips = hasAttachedComposerChips(chatContext, selectedText);
   const showRealtimeVoice = voiceVisible && Boolean(conversationId) && !hasText && !hasAttachedChips && !dictationInFlight;
   const toggleRealtimeVoice = useCallback(() => {
-    window.electronAPI?.voice?.toggleRtc?.();
+    window.desktop?.voice?.toggleRtc?.();
   }, []);
 
   const onKey = (event: InputKeyEvent) => {

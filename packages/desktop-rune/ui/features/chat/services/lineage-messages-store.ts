@@ -268,7 +268,7 @@ export const provideLineageSource = (
 };
 
 const getApi = () =>
-  typeof window === "undefined" ? undefined : window.electronAPI?.localChat;
+  typeof window === "undefined" ? undefined : window.desktop?.localChat;
 
 const entryKey = (conversationId: string, root: ConversationFocusRoot) =>
   `${conversationId}\0${focusRootKey(root)}`;

@@ -162,13 +162,13 @@ export const resourceFileSource = (readRepoFile: (repoPath: string) => Promise<U
 
 /** Stands in for the main-process events the connector and office preview stores read. */
 export function installResourceStubs() {
-  const target = window as unknown as { electronAPI?: Record<string, unknown> };
-  const api = (target.electronAPI ??= {});
+  const target = window as unknown as { desktop?: Record<string, unknown> };
+  const api = (target.desktop ??= {});
   api.theme ??= {};
   const system = (api.system ??= {}) as Record<string, unknown>;
-  system.onConnectorConnectRequest = (listener: (event: unknown, data: Omit<ConnectorConnectCardRequest, "phase">) => void) => {
+  system.onConnectorConnectRequest = (listener: (data: Omit<ConnectorConnectCardRequest, "phase">) => void) => {
     const { phase: _phase, ...request } = RESOURCE_CONNECT_REQUEST;
-    listener(null, request);
+    listener(request);
     return () => {};
   };
   system.onConnectorConnectUpdate = () => () => {};

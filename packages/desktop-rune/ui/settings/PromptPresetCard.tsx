@@ -35,7 +35,7 @@ export function PromptPresetCard() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
 
-  const api = () => window.electronAPI?.system;
+  const api = () => window.desktop?.system;
 
   const refresh = useCallback(
     async (nextAgentId: PromptAgentId) => {

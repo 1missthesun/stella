@@ -13,7 +13,7 @@ export function AnonymousCountsSettingsCard() {
   useEffect(() => {
     if (!ANONYMOUS_COUNTS_ENABLED) return;
     let cancelled = false;
-    void window.electronAPI?.system
+    void window.desktop?.system
       ?.getAnonymousCounts?.()
       .then((state) => {
         if (cancelled) return;
@@ -34,7 +34,7 @@ export function AnonymousCountsSettingsCard() {
       setError(null);
       void (async () => {
         try {
-          const state = await window.electronAPI?.system?.setAnonymousCountsEnabled?.(next);
+          const state = await window.desktop?.system?.setAnonymousCountsEnabled?.(next);
           if (state) setEnabled(state.enabled);
         } catch {
           setEnabled(previous);

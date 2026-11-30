@@ -6,7 +6,7 @@ import type { ProviderModule, VoiceSessionToken } from "./types";
 export const xaiProvider: ProviderModule = {
   billsConnectedTime: true,
   async fetchToken(ctx): Promise<VoiceSessionToken> {
-    const voiceApi = window.electronAPI?.voice;
+    const voiceApi = window.desktop?.voice;
     if (!voiceApi?.createXaiSession) {
       throw new Error("Voice API does not support xAI in this build.");
     }

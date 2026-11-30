@@ -2,12 +2,9 @@ import { desktopCapturer, screen, } from '../../host/platform/index.ts';
 import { globalShortcut } from '../../host/platform/index.ts';
 import { toChatContextWindow } from '../types.js';
 import { STELLA_CAPTURE_EXCLUDED_TITLE_PREFIXES, captureRegionScreenshotNative, captureWindowScreenshot, } from '../window-capture.js';
-import {
-  IPC_CAPTURE_REGION_FAILED,
-  IPC_CHAT_CONTEXT_UPDATED,
-} from "@stella/contracts/desktop/ipc-channels";
 import { hasMacPermission } from '../utils/macos-permissions.js';
 import { computeTargetDims } from '../vision-coordinate-space.js';
+import { captureRegionFailed, chatContextUpdated } from "../api/events.js";
 const CAPTURE_OVERLAY_HIDE_DELAY_MS = 80;
 export class CaptureService {
     options;
@@ -43,12 +40,10 @@ export class CaptureService {
         this.broadcastChatContext();
     }
     broadcastChatContext() {
-        for (const window of this.options.window.getAllWindows()) {
-            window.webContents.send(IPC_CHAT_CONTEXT_UPDATED, {
-                context: this.pendingChatContext,
-                version: this.chatContextVersion,
-            });
-        }
+        chatContextUpdated.broadcast(this.options.window.getAllWindows(), {
+            context: this.pendingChatContext,
+            version: this.chatContextVersion,
+        });
         this.lastBroadcastChatContextVersion = this.chatContextVersion;
     }
     upsertShowCapture(capture, { add = false } = {}) {
@@ -99,9 +94,7 @@ export class CaptureService {
         }
         const merged = this.mergeRegionCaptureResult(result);
         if (!merged) {
-            for (const window of this.options.window.getAllWindows()) {
-                window.webContents.send(IPC_CAPTURE_REGION_FAILED);
-            }
+            captureRegionFailed.broadcast(this.options.window.getAllWindows());
         }
         return merged;
     }

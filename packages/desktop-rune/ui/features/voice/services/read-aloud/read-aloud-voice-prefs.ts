@@ -10,7 +10,7 @@ export const resolveReadAloudVoicePrefs =
   async (): Promise<ReadAloudVoicePrefs> => {
     try {
       const prefs =
-        await window.electronAPI?.system?.getLocalModelPreferences?.();
+        await window.desktop?.system?.getLocalModelPreferences?.();
       const rt = prefs?.realtimeVoice;
       const family: ReadAloudVoiceFamily = resolveReadAloudProvider({
         readAloudProvider: rt?.readAloudProvider,

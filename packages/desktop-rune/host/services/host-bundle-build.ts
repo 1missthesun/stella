@@ -11,7 +11,7 @@ const VLQ = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const VLQ_DIGIT = new Map([...VLQ].map((c, i) => [c, i]));
 
 /** Must stay in sync with `TRANSPARENT_FRAME` in ui-scope.ts (excluding native frames). */
-const TRANSPARENT_SOURCE = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|renderer-api)\.|platform[/\\]ipc\.)|[/\\]contracts[/\\]desktop[/\\]electron-api\./;
+const TRANSPARENT_SOURCE = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|desktop-api)\.|platform[/\\]ui-events\.)|[/\\]main[/\\]api[/\\]define\./;
 
 /**
  * Extracts exact 1-based `[startCol, endCol]` column intervals per 1-based generated line for all

@@ -20,7 +20,7 @@ export function useCompanionWindow(): {
   const [activity, setActivity] = useState<CompanionActivity>(IDLE_ACTIVITY);
 
   useEffect(() => {
-    const api = window.electronAPI?.companion;
+    const api = window.desktop?.companion;
     if (!api) return;
     const unsubscribeLayout = api.onLayout(setLayout);
     const unsubscribeActivity = api.onActivity((next) =>
@@ -68,7 +68,7 @@ export const useDocumentVisible = (): boolean => {
 export const useCompanionVisible = (initial = true): boolean => {
   const [visible, setVisible] = useState(initial);
   useEffect(() => {
-    const api = window.electronAPI?.companion;
+    const api = window.desktop?.companion;
     if (!api) return;
     let cancelled = false;
     void api

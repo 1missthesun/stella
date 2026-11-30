@@ -11,7 +11,7 @@ export type LocalMemoryPreferenceView = {
 };
 
 export function useLocalMemoryPreference(active: boolean): LocalMemoryPreferenceView {
-  const system = window.electronAPI?.system;
+  const system = window.desktop?.system;
   const available = Boolean(
     system?.getLocalModelPreferences && system.setLocalModelPreferences,
   );
@@ -25,7 +25,7 @@ export function useLocalMemoryPreference(active: boolean): LocalMemoryPreference
   useEffect(() => {
     if (!active || !available) return;
     let cancelled = false;
-    void window.electronAPI?.system
+    void window.desktop?.system
       ?.getLocalModelPreferences?.()
       .then((preferences) => {
         if (cancelled) return;

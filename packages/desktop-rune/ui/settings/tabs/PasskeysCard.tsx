@@ -76,7 +76,7 @@ export function PasskeysCard() {
     [load, t],
   );
 
-  if (window.electronAPI) return null;
+  if (window.desktop) return null;
 
   return (
     <SettingsCard>

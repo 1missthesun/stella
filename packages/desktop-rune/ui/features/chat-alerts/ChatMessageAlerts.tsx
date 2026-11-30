@@ -95,7 +95,7 @@ const subscribeWindowAttention = (listener: () => void) => {
 };
 
 const overlayIconFor = (count: number): string | undefined => {
-  if (window.electronAPI?.platform !== "win32" || count <= 0) return undefined;
+  if (window.desktop?.platform !== "win32" || count <= 0) return undefined;
   const size = 32;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -116,7 +116,7 @@ const overlayIconFor = (count: number): string | undefined => {
 };
 
 const publishBadge = (count: number) => {
-  window.electronAPI?.system?.setUnreadBadge?.({
+  window.desktop?.system?.setUnreadBadge?.({
     count,
     ...(count > 0 ? { overlayIconDataUrl: overlayIconFor(count) } : {}),
   });
@@ -229,7 +229,7 @@ export function ChatMessageAlerts({
     if (!preferences.enabled || now - session.lastSoundAt < MIN_SOUND_GAP_MS) return;
     session.lastSoundAt = now;
     void (async () => {
-      const quiet = await window.electronAPI?.system?.isQuiet?.().catch(() => false);
+      const quiet = await window.desktop?.system?.isQuiet?.().catch(() => false);
       if (quiet || attentiveRef.current) return;
       await playMessageSound(preferences.sound);
     })();

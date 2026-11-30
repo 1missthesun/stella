@@ -12,7 +12,7 @@ let reportCount = 0
 const recent = new Map<string, number>()
 
 export const reportRendererError = (payload: RendererErrorPayload): void => {
-  const api = window.electronAPI?.system
+  const api = window.desktop?.system
   if (!api?.reportError) return
   if (reportCount >= MAX_REPORTS_PER_SESSION) return
 

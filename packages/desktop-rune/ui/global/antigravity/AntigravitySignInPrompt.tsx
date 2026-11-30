@@ -1,7 +1,7 @@
 import { Button, Input, Press, T, tx } from "../../kit/compat";
 import { useEngineConnectPrompt } from "../cloud/EngineConnectPrompt.styles";
 import { useEffect, useState } from "react";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useT } from "@/shared/i18n";
 import type { Antigravity } from "@/features/antigravity/use-antigravity";
 

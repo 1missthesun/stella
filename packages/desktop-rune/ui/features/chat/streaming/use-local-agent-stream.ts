@@ -17,7 +17,7 @@ import {
   presentHeldSendNotice,
 } from "@/features/chat/held-send";
 import { chatSendContext } from "@stella/contracts/pi-chat";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import type { AttachmentRef } from "./chat-types";
 
 type StartChatAttachment = {
@@ -91,7 +91,7 @@ export function useLocalAgentStream({
   }, [activeConversationId]);
   const startStream = useCallback(
     async (args: LocalAgentStartArgs): Promise<boolean> => {
-      if (!activeConversationId || !window.electronAPI) {
+      if (!activeConversationId || !window.desktop) {
         args.onStartFailed?.();
         return false;
       }

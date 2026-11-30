@@ -6,11 +6,7 @@ import { BootstrapLifecycleBindings } from "./lifecycle-bindings.js";
 import { ProcessRuntime } from "../process-runtime.js";
 import { createBootstrapServices } from "./bootstrap-services.js";
 import { registerBootstrapProcessCleanups } from "./cleanup.js";
-import {
-  IPC_LOCAL_CHAT_UPDATED,
-  IPC_SCHEDULE_UPDATED,
-  IPC_BROWSER_BRIDGE_STATUS,
-} from "@stella/contracts/desktop/ipc-channels";
+import { browserBridgeStatus, localChatUpdated, scheduleUpdated } from "../api/events.js";
 export const getAllWindows = (context) => {
     return context.state.windowManager
         ? context.state.windowManager.getAllWindows()
@@ -22,11 +18,6 @@ export const forEachWindow = (context, callback) => {
             callback(window);
         }
     }
-};
-export const broadcastToWindows = (context, channel, payload) => {
-    forEachWindow(context, (window) => {
-        window.webContents.send(channel, payload);
-    });
 };
 const PENDING_REMOTE_EXECUTION_REQUEST_TTL_MS = 2 * 60_000;
 export const pendingRemoteExecutionRequest = (context) => {
@@ -43,13 +34,13 @@ export const clearPendingRemoteExecutionRequest = (context) => {
     context.state.pendingRemoteExecutionRequest = null;
 };
 export const broadcastLocalChatUpdated = (context, payload) => {
-    broadcastToWindows(context, IPC_LOCAL_CHAT_UPDATED, payload ?? null);
+    localChatUpdated.broadcast(getAllWindows(context), payload ?? null);
 };
 export const broadcastScheduleUpdated = (context) => {
-    broadcastToWindows(context, IPC_SCHEDULE_UPDATED);
+    scheduleUpdated.broadcast(getAllWindows(context));
 };
 export const broadcastStellaBrowserBridgeStatus = (context, status) => {
-    broadcastToWindows(context, IPC_BROWSER_BRIDGE_STATUS, status);
+    browserBridgeStatus.broadcast(getAllWindows(context), status);
 };
 export const createBaseBootstrapContext = (config) => {
     const processRuntime = new ProcessRuntime();
@@ -71,6 +62,7 @@ export const createBaseBootstrapContext = (config) => {
         piChatEventsUnsubscribe: null,
         overlayController: null,
         companionController: null,
+        viewerWindows: null,
         meetingCaptureController: null,
         showStella: null,
         processRuntime,

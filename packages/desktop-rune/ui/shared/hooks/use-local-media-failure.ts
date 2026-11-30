@@ -25,7 +25,7 @@ const explainLocalMediaFailure = async (
   filePath: string,
   noun: LocalMediaNoun,
 ): Promise<string> => {
-  const describe = window.electronAPI?.display?.mediaSource;
+  const describe = window.desktop?.display?.mediaSource;
   const source = describe ? await describe(filePath).catch(() => null) : null;
   return localMediaFailureMessage(source, filePath, noun);
 };

@@ -1,5 +1,5 @@
 import type { MessageMetadata } from '@/features/chat/lib/event-transforms'
-import type { ChatContext } from '@/shared/types/electron'
+import type { ChatContext } from '@/shared/types/desktop'
 
 export type AttachmentRef = {
   id?: string

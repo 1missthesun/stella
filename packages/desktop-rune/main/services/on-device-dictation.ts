@@ -9,7 +9,7 @@ import type {
   OnDeviceDictationUnavailableReason,
   OnDeviceTranscript,
   TranscriptWord,
-} from "@stella/contracts/desktop/ipc-contract";
+} from "@stella/contracts/desktop/desktop-types";
 import { resolveNativeHelperPath } from "../native-helper-path.js";
 
 const HELPER = "speech_transcriber";

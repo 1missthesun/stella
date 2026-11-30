@@ -14,24 +14,25 @@ main services (`main/`) on the platform layer (`host/platform`), then loads the 
    - imports `main/main.ts` (the Windows hidden-spawn patch, the fetch proxy, then
      `main-process.ts`) and fires `ready`.
    The main services then start: data dirs, logging, auth, the runtime worker, app-source,
-   schedules, the `electronAPI` handlers, their windows.
+   schedules, the desktop API modules (`main/api`), their windows.
 5. `boot.ts` waits for the first app window, then sets up its DOM globals (`dom/`),
-   `window.electronAPI` (`createElectronApi` from `@stella/contracts` over the in-process call
-   table, `platform/ipc.ts`) and `__stellaUiState`. Focus, visibility, size and OS appearance
+   `window.desktop` (the services' API bound to that window, `services/desktop-api.ts`) and
+   `__stellaUiState`. Focus, visibility, size and OS appearance
    stay in step with that window.
 6. The UI generation loads. app-source interface changes go to the UI swap (`setUiSwapTarget`).
    `stella.chat` mirrors the runtime's default conversation (`services/chat-feed.ts`).
 
 The main services import what they use from `host/platform` directly (`app`, `BrowserWindow`,
 `session`, `clipboard`, `Tray`, ...): it is a plain module, typed and typechecked with them, so a
-call it doesn't have fails the typecheck instead of the app. The `electronAPI` contract
-(`@stella/contracts`) stays the interface's one way into main; the web chat supplies its own.
+call it doesn't have fails the typecheck instead of the app. The same holds for the interface:
+`window.desktop` is typed from the API modules themselves (`main/api`), and is its one way into
+main; the web chat has none.
 
 `services/headless.ts` boots the same services without an engine. `scripts/session.ts` runs
 isolated sessions (own data dir, HOME, protected-storage key, dev test account; a private headless
 sway on Linux, `RUNE_UNSEEN` windows on macOS, `--show` for a slotted visible one) and drives
-them over the control port (`/eval` runs with `api` = the window's electronAPI and `platform` =
-`host/platform`; `shot` uses the engine's `/control/screenshot`). `--installed` lets app-source
+them over the control port (`/eval` runs with `api` = the window's desktop API, `platform` =
+`host/platform` and `events` = `main/api/events.ts`; `shot` uses the engine's `/control/screenshot`). `--installed` lets app-source
 updates move the run's checkout; prove those from a separate clone.
 
 - On macOS an isolated `HOME` makes Chrome's keychain access hang every https load, so with
@@ -90,9 +91,8 @@ The Electron-shaped API the main services call, implemented on the engine and th
 | Module | How |
 |---|---|
 | app | paths (XDG/macOS/Windows), ready/quit/exit/relaunch, switches, metrics. Single-instance lock: Electron's own (see below) |
-| ipcMain, webContents IPC | in-process: structured-cloned args, handle/invoke, send, sendSync, `senderFrame.url` = window URL so `assertPrivilegedSender` holds |
 | BrowserWindow, BaseWindow, WebContentsView | registry the UI renders as engine `<window>`s; `stella-app:` contents are React trees in the host, other URLs are WebViews; engine window events → Electron events |
-| webContents | navigation events, `ready-to-show`, `executeJavaScript` (app: host eval; web: the page's IPC, which wry drops for a URL `http::Uri` can't parse, so `engine/vendor/wry` lets data: and about:blank pages through), send, zoom and audio. Browser contents (WebContentsView, offscreen, popups of those) are Chromium pages: see "In-app browser" |
+| webContents | navigation events, `ready-to-show`, `executeJavaScript` (app: host eval; web: the page's IPC, which wry drops for a URL `http::Uri` can't parse, so `engine/vendor/wry` lets data: and about:blank pages through), zoom and audio. Browser contents (WebContentsView, offscreen, popups of those) are Chromium pages: see "In-app browser" |
 | session, protocol, net | custom scheme handlers (served to WebViews via `fetchProtocol`), cookies, webRequest, storage clearing over CDP, spellcheck list; `net.fetch` |
 | safeStorage | Chromium os_crypt compatible: libsecret v11 / Keychain v10 / DPAPI; dev-harness key file override |
 | clipboard, dialog, shell, Menu, Tray, Notification, globalShortcut, screen, nativeTheme | engine API (`platform/engine.ts`) with OS-command fallbacks; message boxes go to a UI-drawn queue (`hostDialogs`) |

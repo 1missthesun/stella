@@ -5,7 +5,7 @@ import { createResourceStore, useResourceStore } from "@/shared/lib/resource-cac
 const KEY = "default" as const;
 
 const statusStore = createResourceStore<typeof KEY, AntigravityStatus | null>({
-  fetcher: async () => (await window.electronAPI?.system?.antigravityStatus?.()) ?? null,
+  fetcher: async () => (await window.desktop?.system?.antigravityStatus?.()) ?? null,
   staleMs: 30_000,
 });
 
@@ -43,7 +43,7 @@ export function useAntigravity() {
   }, [refresh]);
 
   const start = useCallback(async (): Promise<boolean> => {
-    const system = window.electronAPI?.system;
+    const system = window.desktop?.system;
     if (!system?.signInAntigravity) return false;
     set({ state: "running", progress: { phase: "preparing" }, submitting: false });
     const stop = system.onAntigravitySignInProgress((progress) =>
@@ -67,7 +67,7 @@ export function useAntigravity() {
     const { progress } = current;
     set({ state: "running", progress, submitting: true });
     try {
-      await window.electronAPI?.system?.answerAntigravitySignIn(progress.loginId, code);
+      await window.desktop?.system?.answerAntigravitySignIn(progress.loginId, code);
     } catch (error) {
       set({ state: "running", progress, submitting: false });
       throw new Error(messageOf(error));
@@ -76,11 +76,11 @@ export function useAntigravity() {
 
   const cancel = useCallback(() => {
     set(IDLE);
-    void window.electronAPI?.system?.cancelAntigravitySignIn();
+    void window.desktop?.system?.cancelAntigravitySignIn();
   }, []);
 
   const signOut = useCallback(async () => {
-    const next = await window.electronAPI?.system?.signOutAntigravity();
+    const next = await window.desktop?.system?.signOutAntigravity();
     if (next) statusStore.set(KEY, next);
   }, []);
 

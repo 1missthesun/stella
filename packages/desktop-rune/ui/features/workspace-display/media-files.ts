@@ -50,7 +50,7 @@ const assetForImportedFile = (
 };
 
 export const importLocalMedia = async (file: File): Promise<void> => {
-  const saveApi = window.electronAPI?.media?.saveOutput;
+  const saveApi = window.desktop?.media?.saveOutput;
   if (!saveApi) throw new Error("Media import is not available");
   const dataUri = await fileToDataUri(file);
   const safeBase = file.name.replace(/[^A-Za-z0-9._-]/g, "_") || "import";

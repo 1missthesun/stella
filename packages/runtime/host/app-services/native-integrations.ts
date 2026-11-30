@@ -44,7 +44,7 @@ import {
 } from "./backend-integration-status.js";
 import { loadConfig } from "../../kernel/google-workspace/config.js";
 import { SCOPES as GOOGLE_WORKSPACE_SCOPES } from "../../kernel/google-workspace/scopes.js";
-import type { NativeIntegrationAccount } from "@stella/contracts/desktop/ipc-contract";
+import type { NativeIntegrationAccount } from "@stella/contracts/desktop/desktop-types";
 
 type SignInOutcome =
   | { ok: true }

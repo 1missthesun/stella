@@ -96,7 +96,7 @@ export function OnboardingChat({ isAuthenticated, onComplete }: OnboardingChatPr
   const markRef = useRef<StellaMarkHandle | null>(null);
 
   const canConnectGmail =
-    isAuthenticated && Boolean(window.electronAPI?.nativeIntegrations?.enable);
+    isAuthenticated && Boolean(window.desktop?.nativeIntegrations?.enable);
   const {
     entries,
     steps,

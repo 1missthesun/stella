@@ -26,14 +26,11 @@ import type {
   ShowStellaTranscript,
   ShowStellaBuildResult,
 } from "@stella/contracts/desktop/show-stella";
-import {
-  IPC_SHOW_STELLA_RECORDED,
-  IPC_SHOW_STELLA_SEND,
-} from "@stella/contracts/desktop/ipc-channels";
+import { showStellaRecorded, showStellaSend } from "../../api/events.js";
 import { resolveNativeHelperPath } from "../../native-helper-path.js";
 import { hasMacPermission, requestMacPermission } from "../../utils/macos-permissions.js";
 import { openMacPermissionSettings } from "../../utils/macos-permission-settings.js";
-import { applyShortcutRegistration } from "../../ipc/shortcut-registration.js";
+import { applyShortcutRegistration } from "../../api/shortcut-registration.js";
 import { ShowStellaInput, type CaptureTimeline, type HookEvent } from "./show-stella-input.js";
 import { ShowPanel, type PanelEvent } from "./show-panel.js";
 
@@ -519,7 +516,7 @@ export class ShowStellaController {
       return;
     }
     if (!full.webContents.isLoading()) {
-      full.webContents.send(IPC_SHOW_STELLA_RECORDED, {
+      showStellaRecorded.send(full.webContents, {
         captureId: pending.id,
         durationMs: pending.durationMs,
         hasAudio: pending.hasAudio,
@@ -689,7 +686,7 @@ export class ShowStellaController {
     const full = this.options.getFullWindow() ?? this.options.ensureFullWindow();
     if (full && !full.isDestroyed() && !full.webContents.isLoading()) {
       entry.handedOver = true;
-      full.webContents.send(IPC_SHOW_STELLA_SEND, request);
+      showStellaSend.send(full.webContents, request);
     }
   }
 

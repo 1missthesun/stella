@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowserViewBounds, BrowserViewLayout, BrowserViewState } from "@stella/contracts/desktop/browser-view";
 import { useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
 import { uiState } from "@/platform/ui-state";
-import type { ElectronBrowserViewApi } from "@/shared/types/electron";
+import type { DesktopBrowserViewApi } from "@/shared/types/desktop";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { translateNow, useT } from "@/shared/i18n";
 import { useActiveSidebarSection } from "@/features/workspace-display/sidebar-sections";
@@ -27,7 +27,7 @@ const EMPTY_STATE: BrowserViewState = {
 
 type Rect = { x: number; y: number; w: number; h: number };
 
-const browserViewApi = (): ElectronBrowserViewApi | null => window.electronAPI?.browserView ?? null;
+const browserViewApi = (): DesktopBrowserViewApi | null => window.desktop?.browserView ?? null;
 
 const toBounds = (rect: Rect): BrowserViewBounds => ({ x: Math.round(rect.x), y: Math.round(rect.y), width: Math.max(0, Math.round(rect.w)), height: Math.max(0, Math.round(rect.h)) });
 
@@ -216,7 +216,7 @@ function BrowserTabShell({ tab, active, frozenWidth, others, onLayout, onClose }
           ...(url
             ? [
                 [
-                  { label: translateNow("contextMenu.openInYourBrowser"), run: () => window.electronAPI?.system?.openExternal?.(url) },
+                  { label: translateNow("contextMenu.openInYourBrowser"), run: () => window.desktop?.system?.openExternal?.(url) },
                   { label: translateNow("contextMenu.copyLink"), run: () => copyText(url) },
                 ],
               ]
@@ -405,7 +405,7 @@ export function BrowserSection() {
   }, [connect, connectingExtension]);
 
   const runTabAction = useCallback(
-    (action: (api: ElectronBrowserViewApi, tabId: string, ownerId: string) => Promise<unknown>) => {
+    (action: (api: DesktopBrowserViewApi, tabId: string, ownerId: string) => Promise<unknown>) => {
       if (!activeTab) return;
       const api = browserViewApi();
       if (!api) return;

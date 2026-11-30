@@ -18,14 +18,6 @@ import { ANTIGRAVITY_CLI_UPDATER, CLAUDE_CLI_UPDATER, CliUpdater } from "../serv
 import { ExternalLinkService } from "../services/external-link-service.js";
 import { readConfiguredCanvasShareBaseUrl } from "../services/canvas-share-service.js";
 import { isCanvasShareUrl } from "@stella/contracts/canvas-share";
-import {
-  IPC_AUTH_SESSION_INVALIDATED,
-  IPC_MEMORY_SYNC_STATUS,
-  IPC_LOCAL_CHAT_UPDATED,
-  IPC_DISPLAY_OPEN_SHARE_LINK,
-  IPC_CLAUDE_ACCOUNTS_CHANGED,
-  IPC_SELF_HOST_PAIR_LINK,
-} from "@stella/contracts/desktop/ipc-channels";
 import { LocalChatHistoryService } from "../services/local-chat-history-service.js";
 import { SecurityPolicyService } from "../services/security-policy-service.js";
 import { UiStateService } from "../services/ui-state-service.js";
@@ -36,6 +28,7 @@ import { initMainProcessTelemetry } from "../observability/main-telemetry.js";
 import { AnonymousCounts } from "../observability/anonymous-counts.js";
 import { InstallSource } from "../services/install-source.js";
 import { getMainLogger } from "../observability/main-logger.js";
+import { authSessionInvalidated, claudeAccountsChanged, displayOpenShareLink, localChatUpdated, memorySyncStatus, selfHostPairLink, } from "../api/events.js";
 export const createBootstrapServices = (options) => {
     const { config, lifecycle, state } = options;
     const uiStateService = new UiStateService();
@@ -43,11 +36,7 @@ export const createBootstrapServices = (options) => {
     const localChatHistoryService = new LocalChatHistoryService({
         stellaAppDir: config.stellaDataDirPath,
         onUpdated: (payload) => {
-            for (const window of options.getAllWindows()) {
-                if (!window.isDestroyed()) {
-                    window.webContents.send(IPC_LOCAL_CHAT_UPDATED, payload ?? null);
-                }
-            }
+            localChatUpdated.broadcast(options.getAllWindows(), payload ?? null);
         },
     });
     externalLinkService.trustRendererOrigin(RENDERER_ORIGIN);
@@ -58,9 +47,7 @@ export const createBootstrapServices = (options) => {
         const windows = options.getAllWindows().filter((window) => !window.isDestroyed());
         if (windows.length === 0)
             return false;
-        for (const window of windows) {
-            window.webContents.send(IPC_DISPLAY_OPEN_SHARE_LINK, { url });
-        }
+        displayOpenShareLink.broadcast(windows, { url });
         return true;
     });
     const securityPolicyService = new SecurityPolicyService({
@@ -103,11 +90,7 @@ export const createBootstrapServices = (options) => {
             state.windowManager?.showWindow();
         },
         onSessionInvalidated: () => {
-            for (const window of options.getAllWindows()) {
-                if (!window.isDestroyed()) {
-                    window.webContents.send(IPC_AUTH_SESSION_INVALIDATED, null);
-                }
-            }
+            authSessionInvalidated.broadcast(options.getAllWindows());
         },
     });
     selfHostService = new SelfHostService({
@@ -123,11 +106,7 @@ export const createBootstrapServices = (options) => {
                 full.show();
                 full.focus();
             }
-            for (const window of options.getAllWindows()) {
-                if (!window.isDestroyed()) {
-                    window.webContents.send(IPC_SELF_HOST_PAIR_LINK, { link });
-                }
-            }
+            selfHostPairLink.broadcast(options.getAllWindows(), { link });
         },
     });
     const telemetry = initMainProcessTelemetry({
@@ -182,11 +161,7 @@ export const createBootstrapServices = (options) => {
         engineAccounts: engineAccountAccess,
         loadDeviceId: async () => (await options.loadDeviceId?.()) ?? null,
         onChanged: () => {
-            for (const window of options.getAllWindows()) {
-                if (!window.isDestroyed()) {
-                    window.webContents.send(IPC_CLAUDE_ACCOUNTS_CHANGED, {});
-                }
-            }
+            claudeAccountsChanged.broadcast(options.getAllWindows());
         },
         onCliFound: () => claudeCliUpdater.noteCliFound(),
     });
@@ -211,11 +186,7 @@ export const createBootstrapServices = (options) => {
             });
         },
         broadcast: (status) => {
-            for (const window of options.getAllWindows()) {
-                if (!window.isDestroyed()) {
-                    window.webContents.send(IPC_MEMORY_SYNC_STATUS, status);
-                }
-            }
+            memorySyncStatus.broadcast(options.getAllWindows(), status);
         },
         log: (event, data) => getMainLogger()?.process(event, data),
     });

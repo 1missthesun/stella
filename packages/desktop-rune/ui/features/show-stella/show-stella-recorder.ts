@@ -19,7 +19,7 @@ type Host = {
   on: (t: "capture", fn: (event: CaptureFrame) => void) => () => void;
 };
 
-type ShowStellaApi = NonNullable<NonNullable<typeof window.electronAPI>["showStella"]>;
+type ShowStellaApi = NonNullable<NonNullable<typeof window.desktop>["showStella"]>;
 
 const host = () => (globalThis as { stella?: Host }).stella;
 
@@ -45,7 +45,7 @@ export class ShowStellaRecorder {
   /** `api` is the overlay window's own `showStella` API: the main process takes recorder calls only from the overlay. */
   constructor(
     private readonly start: ShowStellaRecorderStart,
-    private readonly api: ShowStellaApi | undefined = window.electronAPI?.showStella,
+    private readonly api: ShowStellaApi | undefined = window.desktop?.showStella,
   ) {
     this.dir = path.join(tmpdir(), "stella-rune-capture", start.captureId);
   }

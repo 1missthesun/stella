@@ -10,7 +10,7 @@ export function CompanionSettingsCard() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const api = window.electronAPI?.companion;
+    const api = window.desktop?.companion;
     if (!api) return;
     let cancelled = false;
     void api
@@ -34,7 +34,7 @@ export function CompanionSettingsCard() {
 
   const onChange = useCallback(
     async (next: boolean) => {
-      const api = window.electronAPI?.companion;
+      const api = window.desktop?.companion;
       if (!api) return;
       setBusy(true);
       setError(null);
@@ -51,7 +51,7 @@ export function CompanionSettingsCard() {
     [t],
   );
 
-  if (!window.electronAPI?.companion) return null;
+  if (!window.desktop?.companion) return null;
 
   return (
     <SettingsToggleCard

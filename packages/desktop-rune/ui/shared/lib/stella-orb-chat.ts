@@ -1,4 +1,4 @@
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 
 export const STELLA_COMPOSE_TEXT_EVENT = "stella:compose-text";
 

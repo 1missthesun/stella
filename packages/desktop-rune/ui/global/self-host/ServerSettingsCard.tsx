@@ -29,7 +29,7 @@ export function ServerSettingsCard() {
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
-    const api = window.electronAPI?.selfHost;
+    const api = window.desktop?.selfHost;
     if (!api?.listServers) return;
     try {
       setServers(await api.listServers());
@@ -61,7 +61,7 @@ export function ServerSettingsCard() {
 
   const confirm = async () => {
     if (!pending) return;
-    const api = window.electronAPI?.selfHost;
+    const api = window.desktop?.selfHost;
     if (!api) return;
     const { kind, entry } = pending;
     setBusy(true);

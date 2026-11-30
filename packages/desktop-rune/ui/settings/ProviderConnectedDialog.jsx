@@ -44,7 +44,7 @@ export function ProviderConnectedDialog() {
                     if (surfaces.voice) {
                         patch.realtimeVoice = { provider: surfaces.voice };
                     }
-                    void window.electronAPI?.system
+                    void window.desktop?.system
                         ?.setLocalModelPreferences?.(patch)
                         .then(() => {
                         window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
@@ -76,7 +76,7 @@ export function ProviderConnectedDialog() {
         const { detail, surfaces } = stage;
         const patch = {};
         if (surfaces.assistant && assistant) {
-            const existing = (await window.electronAPI?.system?.getLocalModelPreferences?.())
+            const existing = (await window.desktop?.system?.getLocalModelPreferences?.())
                 ?.modelOverrides ?? {};
             const next = { ...existing };
             const model = DEFAULT_MODEL_BY_PROVIDER[detail.provider];
@@ -100,7 +100,7 @@ export function ProviderConnectedDialog() {
         setBusy(true);
         setError(null);
         try {
-            await window.electronAPI?.system?.setLocalModelPreferences?.(patch);
+            await window.desktop?.system?.setLocalModelPreferences?.(patch);
             window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
             onClose();
         }

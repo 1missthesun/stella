@@ -87,7 +87,7 @@ export function VoiceRuntimeRoot() {
       return;
     }
     publishedStateRef.current = next;
-    window.electronAPI?.voice.pushRuntimeState(next);
+    window.desktop?.voice.pushRuntimeState(next);
   };
 
   useEffect(() => {
@@ -110,7 +110,7 @@ export function VoiceRuntimeRoot() {
     }
 
     const getDefaultConversationId =
-      window.electronAPI?.localChat.getOrCreateDefaultConversationId;
+      window.desktop?.localChat.getOrCreateDefaultConversationId;
     if (!getDefaultConversationId) {
       const timer = window.setTimeout(() => {
         setBootConversationId("voice-rtc");
@@ -178,7 +178,7 @@ export function VoiceRuntimeRoot() {
 
   useEffect(() => {
     let cancelled = false;
-    void window.electronAPI?.system
+    void window.desktop?.system
       ?.getWakeWordEnabled?.()
       .then((enabled) => {
         if (!cancelled) setWakeWordEnabled(enabled);
@@ -194,7 +194,7 @@ export function VoiceRuntimeRoot() {
     void resolveActiveProvider().then((provider) => {
       if (!cancelled) setVoiceProvider(provider);
     });
-    const unsubscribe = window.electronAPI?.voice.onPreferencesChanged?.(
+    const unsubscribe = window.desktop?.voice.onPreferencesChanged?.(
       (preferences) => {
         setVoiceRouteRevision((revision) => revision + 1);
         setVoiceProvider(preferences.provider);
@@ -207,7 +207,7 @@ export function VoiceRuntimeRoot() {
   }, []);
 
   useEffect(
-    () => window.electronAPI?.system?.onWakeWordEnabledChanged?.(setWakeWordEnabled),
+    () => window.desktop?.system?.onWakeWordEnabledChanged?.(setWakeWordEnabled),
     [],
   );
 
@@ -224,7 +224,7 @@ export function VoiceRuntimeRoot() {
     analyserRef.current = null;
     outputAnalyserRef.current = null;
     publishedStateRef.current = DEFAULT_RUNTIME_STATE;
-    window.electronAPI?.voice.pushRuntimeState(DEFAULT_RUNTIME_STATE);
+    window.desktop?.voice.pushRuntimeState(DEFAULT_RUNTIME_STATE);
   };
 
   useEffect(() => {
@@ -249,7 +249,7 @@ export function VoiceRuntimeRoot() {
         sessionStateRef.current = sessionState;
         if (sessionState === "error") {
           const message = failure?.message ?? "";
-          window.electronAPI?.voice.reportSessionErrorState?.(message);
+          window.desktop?.voice.reportSessionErrorState?.(message);
           if (
             failure &&
             (failure.action || inputActiveRef.current) &&
@@ -257,12 +257,12 @@ export function VoiceRuntimeRoot() {
             lastVoiceErrorToastRef.current !== message
           ) {
             lastVoiceErrorToastRef.current = message;
-            window.electronAPI?.voice.reportSessionError(failure);
+            window.desktop?.voice.reportSessionError(failure);
           }
         } else {
           lastVoiceErrorToastRef.current = null;
           if (sessionState === "connected") {
-            window.electronAPI?.voice.reportSessionErrorState?.("");
+            window.desktop?.voice.reportSessionErrorState?.("");
           }
         }
         publishRuntimeState({
@@ -287,7 +287,7 @@ export function VoiceRuntimeRoot() {
         publishRuntimeState({ isUserSpeaking });
       },
       onActiveVoiceEnded: () => {
-        void window.electronAPI?.ui
+        void window.desktop?.ui
           .setState({ isVoiceRtcActive: false })
           .catch(() => undefined);
       },

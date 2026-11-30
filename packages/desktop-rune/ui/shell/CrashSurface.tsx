@@ -45,8 +45,8 @@ export function CrashSurface({ error, componentStack, inApp = false }: Props) {
           </box>
         </col>
         <row mt={14}>
-          {link("error-boundary-open-logs", "Open logs folder", () => void window.electronAPI?.system?.openLogs?.())}
-          {link("error-boundary-export-logs", "Export debug logs", () => void window.electronAPI?.system?.exportLogs?.())}
+          {link("error-boundary-open-logs", "Open logs folder", () => void window.desktop?.system?.openLogs?.())}
+          {link("error-boundary-export-logs", "Export debug logs", () => void window.desktop?.system?.exportLogs?.())}
         </row>
         {import.meta.env.DEV && error ? (
           <col w="full" align="center">

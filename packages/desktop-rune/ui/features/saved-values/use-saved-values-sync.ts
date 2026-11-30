@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SavedValuesSyncAction, SavedValuesSyncStatus } from "@stella/contracts/saved-values";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDesktopApi } from "@/platform/desktop/api";
 
 export const useSavedValuesSync = () => {
   const [status, setStatus] = useState<SavedValuesSyncStatus | null>(null);
 
   useEffect(() => {
-    const bridge = getElectronApi()?.userAsk;
+    const bridge = getDesktopApi()?.userAsk;
     if (!bridge?.secureValuesSyncGet) return;
     let live = true;
     void bridge.secureValuesSyncGet().then(
@@ -23,7 +23,7 @@ export const useSavedValuesSync = () => {
   }, []);
 
   const act = useCallback(async (action: SavedValuesSyncAction) => {
-    const bridge = getElectronApi()?.userAsk;
+    const bridge = getDesktopApi()?.userAsk;
     if (!bridge?.secureValuesSyncAction) return { ok: false };
     try {
       return await bridge.secureValuesSyncAction(action);
@@ -33,7 +33,7 @@ export const useSavedValuesSync = () => {
   }, []);
 
   const setEnabled = useCallback(async (enabled: boolean) => {
-    const bridge = getElectronApi()?.userAsk;
+    const bridge = getDesktopApi()?.userAsk;
     if (!bridge?.secureValuesSyncSet) return;
     setStatus(await bridge.secureValuesSyncSet({ enabled }));
   }, []);

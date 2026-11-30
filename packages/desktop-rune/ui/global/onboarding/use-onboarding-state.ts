@@ -77,7 +77,7 @@ const hydrateOnboardingCompleted = async () => {
   hydrationPromise = (async () => {
     const revisionAtStart = durableRevision;
     const localCompleted = readLocalOnboardingCompleted();
-    const preferencesApi = window.electronAPI?.system;
+    const preferencesApi = window.desktop?.system;
 
     if (!preferencesApi?.getOnboardingCompleted) {
       durableCompleted = localCompleted;
@@ -146,7 +146,7 @@ export function useOnboardingState() {
     writeLocalOnboardingCompleted(true);
     window.dispatchEvent(new Event(ONBOARDING_COMPLETE_EVENT));
     notifyAll();
-    void window.electronAPI?.system
+    void window.desktop?.system
       .setOnboardingCompleted?.(true)
       .catch((error) => {
         console.warn("Failed to persist onboarding completion", error);
@@ -161,7 +161,7 @@ export function useOnboardingState() {
     clearPostOnboardingHints();
     window.dispatchEvent(new Event(ONBOARDING_COMPLETE_EVENT));
     notifyAll();
-    void window.electronAPI?.system
+    void window.desktop?.system
       .setOnboardingCompleted?.(false)
       .catch((error) => {
         console.warn("Failed to reset onboarding completion", error);

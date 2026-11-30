@@ -70,7 +70,7 @@ import {
   mergeEvents,
   replyFileEvents,
 } from "@/features/chat/lib/reply-file-events";
-import { getDeviceIdOrNull } from "@/platform/electron/device";
+import { getDeviceIdOrNull } from "@/platform/desktop/device";
 import { cloudAttachmentsStore } from "@/features/cloud/cloud-composer-store";
 import { discardViewState, viewAtom } from "@/platform/view-state/view-state";
 import { useShowStellaRecordings, useShowStellaSends } from "@/features/show-stella/use-show-stella";

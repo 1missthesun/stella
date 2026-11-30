@@ -4,7 +4,7 @@ import type { DisplayPayload } from "@stella/contracts/desktop/display-payload";
 import { DisplayFileSourceContext } from "@/shared/hooks/display-file-source";
 import { useDisplayFileBytes } from "@/shared/hooks/use-display-file-data";
 import { useT } from "@/shared/i18n";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useFilePreviewActions } from "@/features/chat/hooks/use-file-preview-actions";
 import { DELIMITED_PREVIEW_MAX_BYTES } from "@/shell/display/parse-delimited-rows";
 import { DIFF_PREVIEW_MAX_BYTES, MARKDOWN_PREVIEW_MAX_BYTES, type PreviewResult } from "@/shell/display/preview-parser";
@@ -161,7 +161,7 @@ export const OfficeFileTabContent = ({ filePath, title }: { filePath: string; ti
       setError("Office previews for Drive files are not available yet.");
       return;
     }
-    const api = window.electronAPI?.officePreview;
+    const api = window.desktop?.officePreview;
     if (typeof api?.start !== "function") {
       setError("Office previews require the Stella desktop app.");
       return;

@@ -13,7 +13,7 @@ const DISMISSED_KEY = "stella.connectPlan.pillDismissed";
 const PREFERENCES_CHANGED_EVENT = "stella:local-model-preferences-changed";
 
 const hasLocalPreferences = (): boolean =>
-  typeof window !== "undefined" && Boolean(window.electronAPI?.system?.getLocalModelPreferences);
+  typeof window !== "undefined" && Boolean(window.desktop?.system?.getLocalModelPreferences);
 
 /** Whether this computer's assistant runs on Stella's own models (null until known). */
 function useLocalOnStella(enabled: boolean): boolean | null {
@@ -22,7 +22,7 @@ function useLocalOnStella(enabled: boolean): boolean | null {
     if (!enabled) return;
     let live = true;
     const read = () =>
-      void window.electronAPI?.system
+      void window.desktop?.system
         ?.getLocalModelPreferences?.()
         .then((preferences) => {
           if (!live) return;

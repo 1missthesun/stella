@@ -11,9 +11,9 @@ import { STATUS_GLYPHS } from "./status-glyphs";
 
 
 /**
- * The activity menu's sizes. Desktop's menu (`desktop`) and the phone's (`phone`, finger-sized
- * rows like the phone's drawers) each provide theirs around the menu; anything else showing these
- * rows (the Files section's helper cells) keeps `compact`, the original desk-sized set.
+ * The activity menu's sizes. Desktop's menu (`desktop`) and the phone's (`phone`, the React Native
+ * app's activity sheet sizes) each provide theirs around the list; anything else showing these rows
+ * (the Files section's helper cells) keeps `compact`, the original desk-sized set.
  */
 export type ActivityScale = {
   /** The menu's widest, its gap to the window's sides (both together), its tallest and its share of the window's height. */
@@ -95,29 +95,32 @@ export const ACTIVITY_SCALE = {
     sectionMb: 4,
     pad: { top: 12, x: 14, bottom: 14 },
   },
-  // Rows a finger hits: one-line rows 44 pt tall, text near the phone drawers' list sizes, an unfold target of 40 pt.
+  // The phone's menu (mobile-rune StatusPill), still a floating glass menu: the screen's width less
+  // 8 pt a side, 10% taller than before at most, with the React Native activity sheet's row and text
+  // sizes (packages/mobile StellaActivityMenu), a little more room per row and a bigger target for the
+  // unfold chevron, for a finger.
   phone: {
-    menu: { w: 424, margin: 16, maxH: 564, vh: 0.66 },
-    title: 16,
-    meta: 13.5,
-    label: 13.5,
-    step: 14.5,
-    icon: 17,
-    iconBox: 20,
-    dot: 8,
-    rowPy: 11,
-    rowPx: 10,
-    rowGap: 12,
-    radius: 12,
-    chevron: 40,
-    chevronIcon: 16,
-    stepIcon: 15,
-    stepIconBox: 18,
-    stepGapX: 11,
-    stepGap: 9,
-    sectionMt: 18,
-    sectionMb: 6,
-    pad: { top: 14, x: 14, bottom: 16 },
+    menu: { w: Number.POSITIVE_INFINITY, margin: 16, maxH: 564, vh: 0.66 },
+    title: 15.5,
+    meta: 13,
+    label: 12.5,
+    step: 14,
+    icon: 14,
+    iconBox: 16,
+    dot: 6,
+    rowPy: 8,
+    rowPx: 8,
+    rowGap: 11,
+    radius: 10,
+    chevron: 30,
+    chevronIcon: 13,
+    stepIcon: 12,
+    stepIconBox: 14,
+    stepGapX: 9,
+    stepGap: 6,
+    sectionMt: 12,
+    sectionMb: 1,
+    pad: { top: 12, x: 10, bottom: 12 },
   },
 } as const satisfies Record<string, ActivityScale>;
 

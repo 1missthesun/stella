@@ -6,8 +6,12 @@ import { pickWorkingIndicatorToolPose } from "@/features/chat/working-indicator-
 import { useT, useTPlural } from "@/shared/i18n";
 import { StellaCharacter } from "../../../desktop-rune/ui/kit/StellaCharacter";
 import { useTokens } from "../../../desktop-rune/ui/theme";
-import { BODY_TEXT, TextScope } from "../../../desktop-rune/ui/kit/compat";
+import { APP_TEXT, TextScope } from "../../../desktop-rune/ui/kit/compat";
 import { ActivityOverview } from "../../../desktop-rune/ui/shell/sidebar-sections/HomeSection";
+import { useActivityBoard } from "../../../desktop-rune/ui/shell/workspace/ActivityBoard";
+import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "../../../desktop-rune/ui/shell/workspace/activity-rows";
+import { useViewport } from "../../../desktop-rune/ui/kit/viewport";
+import { useUiState } from "@/context/ui-state";
 import { Panel } from "../../../desktop-rune/ui/shell/topbar/chrome";
 import { GlassSheen } from "../../../desktop-rune/ui/shell/glass";
 import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../../../desktop-rune/ui/chat/TextShimmer";
@@ -16,7 +20,8 @@ import { phoneGlass, rt } from "./rn";
 // packages/mobile's StellaStatusHeader: Stella's mark in a round glass pill in the middle of the
 // top bar, which widens into a capsule with what she's doing while she works (StatusPill: 44 pt
 // tall, the mark inset 7 pt; at rest the soft StellaMarkHero, while working the star). Pressed while
-// she works, it shows the activity.
+// she works, or while the board has topics, it opens the activity menu out of itself: the screen's
+// width but 8 pt from each side, at the React Native activity sheet's row and text sizes.
 
 const HEIGHT = 44;
 const INSET = 7;
@@ -33,6 +38,7 @@ export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: num
   const count = running.length;
   const label = selectActivityIndicatorLabel(running, (total) => tPlural("app.chat.activityPill.tasksInProgress", total));
   const pausedCount = useMemo(() => countPausedActivityRows(tasks), [tasks]);
+  const board = useActivityBoard(useUiState().state.conversationId, tasks);
   const [phase, setPhase] = useState<ActivityIndicatorPhase>(count > 0 ? "working" : "idle");
   const [pop, setPop] = useState(0);
   const previous = useRef(count);
@@ -55,14 +61,23 @@ export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: num
   }, [count]);
 
   const busy = phase !== "idle" && label !== null;
-  const hasActivity = busy || pausedCount > 0;
+  // Like the desktop's mark: the board alone (a topic that needs him, with nothing running) opens it too.
+  const hasActivity = busy || pausedCount > 0 || board.itemCount > 0;
   useEffect(() => {
     if (!hasActivity) setOpen(false);
   }, [hasActivity]);
+  const menuW = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.phone, w, h).w, open);
+  const menuMaxH = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.phone, w, h).maxH, open);
   const markState = busy && phase === "working" ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella") : "idle";
   const m = phoneGlass(tk);
   const showLabel = busy && label !== null && maxWidth > HEIGHT * 2;
-  const ariaLabel = busy && label ? t("app.chat.activityPill.openActivity", { label }) : t("app.chat.activityPill.idle");
+  const needsYouCount = board.board.needsYou.length;
+  const ariaLabel =
+    busy && label
+      ? t("app.chat.activityPill.openActivity", { label })
+      : board.itemCount > 0
+        ? t("app.chat.activityPill.openActivity", { label: needsYouCount > 0 ? `${needsYouCount} need${needsYouCount === 1 ? "s" : ""} you` : `${board.itemCount} in play` })
+        : t("app.chat.activityPill.idle");
 
   return (
     <>
@@ -96,10 +111,12 @@ export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: num
           </box>
         ) : null}
       </row>
-      <Panel id="phone-status-pill-menu" anchor="phone-status-pill" open={open} onClose={() => setOpen(false)} align="center" gap={-HEIGHT} w={Math.min(352, window.innerWidth - 32)} maxH={Math.min(window.innerHeight * 0.6, 512)}>
-        <col w="full" maxH={Math.min(window.innerHeight * 0.6, 512)} clip={0}>
-          <TextScope base={BODY_TEXT}>
-            <ActivityOverview onNavigate={() => setOpen(false)} />
+      <Panel id="phone-status-pill-menu" anchor="phone-status-pill" open={open} onClose={() => setOpen(false)} align="center" gap={-HEIGHT} w={menuW} maxH={menuMaxH}>
+        <col w="full" maxH={menuMaxH} shrink minH={0} clip={0}>
+          <TextScope base={APP_TEXT}>
+            <ActivityScaleScope scale={ACTIVITY_SCALE.phone}>
+              <ActivityOverview onNavigate={() => setOpen(false)} />
+            </ActivityScaleScope>
           </TextScope>
         </col>
       </Panel>

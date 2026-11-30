@@ -121,7 +121,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
         ) : null}
       </row>
       <Panel id="shell-topbar-activity-menu" anchor="shell-topbar-activity-trigger" open={open} onClose={closeMenu} align="center" gap={6} w={menuW} maxH={menuMaxH} modal>
-        <col w="full" maxH={menuMaxH} clip={0}>
+        <col w="full" maxH={menuMaxH} shrink minH={0} clip={0}>
           <TextScope base={BODY_TEXT}>
             <ActivityScaleScope scale={ACTIVITY_SCALE.desktop}>
               <ActivityOverview onNavigate={closeMenu} />

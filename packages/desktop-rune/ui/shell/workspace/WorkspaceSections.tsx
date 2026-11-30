@@ -704,7 +704,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     };
     return (
       <>
-        <col id="workspace-sections" maxH="100%" minH={0} scrollY>
+        <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY>
           <col shrink={false} pt={s.pad.top} px={s.pad.x} pb={s.pad.bottom} layout={0.18} gap={2}>
             {needsCount > 0 ? (
               <col role="list" label="Needs you" gap={2}>
@@ -782,7 +782,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
 
   return (
     <>
-      <col id="workspace-sections" maxH="100%" minH={0} scrollY>
+      <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY>
         {hasNeedsYou ? (
           <WorkspaceSection title={t("cloudBrowser.needsYou.title")} sectionId="needs-you">
             <CloudBrowserNeedsYouList interactions={visibleBrowserInteractions} onNavigate={onNavigate} />

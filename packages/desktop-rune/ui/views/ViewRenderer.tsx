@@ -7,6 +7,7 @@ import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Select, Switch, Tabs, TextField, type IconData } from "../kit";
+import { parseColor } from "@stella/theme";
 import { font, fontSize, hex, look, mix, radius as radii, useTokens, type Tokens } from "../theme";
 import type { Cursor } from "../rune";
 import { ViewCanvas, type SubscribeCanvas } from "./ViewCanvas";
@@ -58,11 +59,9 @@ export function paintFor(t: Tokens): Paint {
     if (typeof value !== "string" || !value) return undefined;
     const token = named[value];
     if (token) return token;
-    try {
-      return hex(value);
-    } catch {
-      return value;
-    }
+    // Any CSS colour (`red`, `#f00`, `hsl()`, `oklch()`, …); something that isn't one paints
+    // nothing rather than the parser's grey.
+    return parseColor(value) ? hex(value) : undefined;
   };
   paintCache.set(t, fn);
   return fn;

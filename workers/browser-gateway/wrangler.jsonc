@@ -18,7 +18,7 @@
     "required": ["BROWSER_PROFILE_KEK_V1"],
   },
   "vars": {
-    "BROWSER_KEEP_ALIVE_MS": "600000",
+    "BROWSER_KEEP_ALIVE_MS": "120000",
     "BROWSER_LIVE_VIEW_TTL_MS": "300000",
     "BROWSER_HANDOFF_TIMEOUT_MS": "600000",
   },

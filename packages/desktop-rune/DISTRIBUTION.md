@@ -1,8 +1,8 @@
 # Distributing the Rune engine
 
 How `stella-engine` is built, published and started by the launchers. Rune is the desktop engine:
-a launcher starts it for every source that pins an engine build, and Electron only for sources
-from before Rune or platforms without a published build.
+a launcher starts it for every source that pins an engine build. Sources from before this one
+still carry the Electron app, and a launcher starts that for them where the engine can't run.
 
 ## Builds
 
@@ -69,6 +69,12 @@ Ship order: publish the engine, pin it and commit, publish the launchers
 Linux `stella-launcher.c`, Windows `stella-launcher.cpp`, macOS `Launcher.swift` + `Install.swift`,
 in this order:
 
+0. A source without the Electron app (no `packages/desktop/electron/start.mjs`, the Rune host
+   present) runs only on Rune: the rest of this list doesn't apply. Where the engine can't run
+   (no pinned build for the platform; on Linux no Wayland session or no WebKitGTK 4.1), the
+   launcher stops with a message naming what to install or sign in to, instead of falling back
+   to an Electron the source doesn't have. Launchers from before this rule fall back anyway and
+   fail to start that Electron.
 1. `--engine rune|electron` or `STELLA_LAUNCHER_ENGINE=rune|electron`.
 2. `--engine-bin <path>` / `STELLA_LAUNCHER_ENGINE_BIN=<path>`: a local engine binary (a CI
    artifact or `engine/target/dist/stella-engine`); implies rune.
@@ -89,9 +95,12 @@ same chats, settings and sign-in open.
 
 - New launcher, new source: Rune. The first start downloads the engine (about 15 MB) next to Bun
   and builds the host and UI bundles once.
-- Old launcher (Electron only), new source: Electron. The source keeps the `electron` dependency
-  and the Electron main process, so a launcher that hasn't updated itself yet still starts Stella.
-- New launcher, old source (or a source without a pin for the platform): Electron.
+- Old launcher (Electron only), new source: it can't start Stella, since the source has no
+  Electron. Such a launcher updates itself to a Rune-capable one at its next start, before it
+  starts the source, so this holds only for one that has never been able to reach
+  `launcher/stable`.
+- New launcher, old source (or a source without a pin for the platform): Electron, until an
+  Update brings the new source.
 - Launchers update themselves from R2 `launcher/stable` (checked at start and every 6 hours while
   Stella runs, an hour after a failed check), so installs move to Rune at the first start of
   Stella after the new launcher is published and staged. A launcher hands over to a newer one
@@ -99,24 +108,22 @@ same chats, settings and sign-in open.
   self-update is the one-time step; nothing else is asked of the user.
 - Launchers from before that (they hand over only at their own cold start, which a Stella left
   open never has) are moved on by Stella: on an Update's relaunch, and at startup when the
-  resident launcher is older than the one staged, `electron/launcher-handover.ts` starts the
+  resident launcher is older than the one staged, `main/launcher-handover.ts` starts the
   staged launcher (`--start`, waiting for the old launcher to exit and free its lock) and exits
   0, so the old launcher exits instead of starting Stella again. Launchers that hand over
   themselves set `STELLA_LAUNCHER_HANDOVER=1` and Stella leaves it to them.
 - `launcher.json` may set `"minimumLauncher": <version>` when a source needs a newer launcher:
   before starting it, a launcher older than that checks for an update at once and hands over to
   what it stages (it starts the source itself when nothing newer is published).
-- Under Rune nothing Electron-side is fetched or started: `install-deps.mjs` skips Electron's
-  binary download (`STELLA_SKIP_ELECTRON_BINARY`) when `STELLA_LAUNCHER_ENGINE=rune`, and the Mac
-  launcher skips the Electron identity bundle.
-- Deleting Electron's main process and dependency can follow once published launchers are all
-  Rune-capable; the Rune host still runs its services through the `electron` shim, and the web
-  chat and Rune UI import `packages/desktop-ui`.
+- The source has no Electron: no `electron` dependency, no Electron main process, no
+  `packages/desktop-ui`. The main services live in `main/` and call the platform layer
+  (`host/platform`) directly. An install still on an Electron source moves across with an
+  ordinary Update (the launcher re-reads the source and starts Rune), provided its launcher can
+  run Rune here; the Mac launcher's Electron identity bundle is no longer fetched.
 
 ## How a launcher runs the engine
 
-1. Install, verification, Bun, `bun install` and `prepare-install.mjs` run as for Electron
-   (the host runs master's Electron-main services, so it needs the same `node_modules`).
+1. Install, verification, Bun, `bun install` and `prepare-install.mjs` run first.
 2. The engine is a versioned runtime like Bun: `packages/desktop/launcher.json` has
    ```json
    "stellaEngine": { "version": "<v>", "assets": { "<platform>": { "url": "…", "sha256": "…", "member": "<path in zip>" } } }
@@ -193,7 +200,7 @@ current status and never prompts), and capture works only where some other app i
 (a run from Terminal or Stella).
 
 The engine ships as `Stella.app/Contents/MacOS/stella-engine`, the same identity Electron Stella
-has (`ElectronIdentity` in `Prepare.swift`, `build-electron-identity.yml`), so access already
+had (`ElectronIdentity` in `Prepare.swift`), so access already
 granted to Stella carries over:
 
 | Info.plist key | Value |

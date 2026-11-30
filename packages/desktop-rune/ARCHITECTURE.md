@@ -1,35 +1,35 @@
 # Stella on Rune
 
-Stella's desktop app without Electron: a compiled Rune engine draws every window, and Stella's whole
-app (services and UI) is TypeScript running in one Bun process. Branch `rune/desktop`; nothing here
-ships until Rahul says so.
+Stella's desktop app: a compiled Rune engine draws every window, the UI host (one Bun process)
+runs the main services and the interface, and the runtime worker (another Bun process) runs the
+agents. The host and the worker stay separate processes: a crash in one doesn't take the other,
+and the worker restarts in place.
 
 ## Processes
 
 ```
-stella-engine (Rust, Rune)                 bun host/main.tsx (one process)
+stella-engine (Rust, Rune)                 bun host/main.tsx (UI host, one process)
   windows, GPU, Taffy layout, Parley text    host/bridge      protocol client
   input, IME, spellcheck, AccessKit           host/reconciler  React 19 → engine tree
-  scrolling, springs, selection               host/electron    `electron` module for Bun
+  scrolling, springs, selection               host/platform    app, windows, tray, shortcuts, ... on the engine
   menus, tray, global shortcuts               host/dom         window/localStorage/... for UI logic
-  clipboard, dialogs, notifications           host/services    Electron-main services, unchanged
+  clipboard, dialogs, notifications           main/**          main services (auth, updates, capture, files, ...)
   drag and drop, file drops                   ui/**            the app (hot-swapped, self-modified)
-  lazy OS WebViews (wry)          ◄─binary─   
-                                  ─JSON────►  runtime worker (unchanged Bun process)
+  lazy OS WebViews (wry)          ◄─binary─
+                                  ─JSON────►  runtime worker (separate Bun process)
                                               on demand: Chromium for agent browsing
 ```
 
 - The engine spawns the host and owns nothing app-specific. It never runs app logic.
-- `packages/desktop/electron/**` (Electron main) runs inside the host under Bun with `electron`
-  resolved to `host/electron` (a Bun plugin). Service code stays on master's files so the branch
-  rebases cleanly; the shim covers app, ipcMain, BrowserWindow (→ engine windows), webContents.send
-  (→ UI host), shell, dialog, clipboard, nativeTheme, nativeImage, screen, powerMonitor,
-  globalShortcut, Menu, Tray, Notification, safeStorage, session/protocol (→ WebViews), net.
-- `window.electronAPI` in the UI is master's `createElectronApi(ipc)` over an in-process ipc that
-  calls the handlers `ipcMain.handle` registered. Same contract, no Chromium IPC.
+- `main/**` calls `host/platform` directly: app, BrowserWindow (→ engine windows), webContents
+  (→ UI host or Chromium pages), shell, dialog, clipboard, nativeTheme, nativeImage, screen,
+  powerMonitor, globalShortcut, Menu, Tray, Notification, safeStorage, session/protocol
+  (→ WebViews), net. It is a typed module, so a call it lacks is a type error, not a crash.
+- `window.electronAPI` in the UI is `createElectronApi` from `@stella/contracts` over the
+  in-process call table (`host/platform/ipc.ts`) the main services register handlers on.
 - Browser-only APIs (WebRTC voice, getUserMedia, pdf.js, office previews) run in an on-demand
   hidden WebView; agent browsing (CDP) runs in a Chromium started only when an agent browses.
-- HTML deliverables, canvases and Cloud Apps render unchanged in lazy OS WebViews (`<webview>`):
+- HTML deliverables, canvases and Cloud Apps render in lazy OS WebViews (`<webview>`):
   WKWebView (macOS), WebView2 (Windows), a WebKitGTK subsurface (Linux, which is Wayland only;
   see host/ELEMENTS.md).
 
@@ -48,18 +48,16 @@ stella-engine (Rust, Rune)                 bun host/main.tsx (one process)
 
 - `ui/kit` Stella's design system on the host elements (buttons, menus, popovers, dialogs,
   tooltips, switches, fields, tabs, toasts, Markdown, code, icons), themed from `@stella/theme`.
-- `ui/shell`, `ui/chat`, `ui/settings`, ... mirror `packages/desktop-ui/src` surface by surface.
-  Non-visual logic (stores, hooks, contracts, i18n catalogs) is imported from desktop-ui and
-  `@stella/contracts`, not copied, whenever it runs without the DOM.
+- `ui/shell`, `ui/chat`, `ui/settings`, ... are the surfaces; stores, hooks, i18n catalogs and
+  platform helpers sit beside them (`ui/features`, `ui/shared`, `ui/platform`).
 - State lives in stores outside hot-swapped modules: a live edit keeps everything.
 - The same `ui/` builds for the web (stella.sh/chat) through a DOM host that implements the host
-  elements with react-dom.
+  elements with react-dom (WEB.md).
 
 ## Ground rules
 
 - Unit tests are banned: never write, update or run them. Prove in the real running app
-  (`scripts/headless.sh` private headless compositor for screenshots; real-display runs only floating and
-  unfocused), plus typecheck, lint and builds.
-- Keep master's files unchanged unless a change is needed; new code lives in this package.
+  (`scripts/session.ts`, a private headless compositor for screenshots; real-display runs only
+  floating and unfocused), plus typecheck, lint and builds.
 - Rune is pinned at `github.com/1missthesun/rune` (private mirror, branch `stella`). Engine-side
   Rune fixes go there as commits on `stella`; bump the `rev` in `engine/Cargo.toml`.

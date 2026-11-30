@@ -21,8 +21,7 @@ that we publish, plus a private fork per user.
 - A change the user asks for is made by an agent in a draft (a git worktree
   under the drafts dir), checked in a preview window inside the running app,
   and applied when the user clicks Update. A finished draft that changes only
-  the interface (`packages/desktop-rune/ui`, and the `packages/desktop-ui/src`
-  it shares; on Electron only the latter) is added without the click, once the user's hands
+  the interface (`packages/desktop-rune/ui`) is added without the click, once the user's hands
   are off the app. Applying fast-forwards the checkout and pushes it to the
   user's fork; Undo reverts. The agent workflow is the seeded skill
   `packages/home-seed/skills/modify-stella/SKILL.md`.
@@ -32,12 +31,11 @@ that we publish, plus a private fork per user.
   that clashes with the user's changes is merged first, as Update would.
   Release notes live in `packages/contracts/stella-releases.ts`,
   shared by stella.sh's What's New page and the desktop's What's new window.
-- An interface change is taken in place when every module that must load
-  again only declares things (`electron/source/module-state.ts`; the app root
-  is rendered again, the page and its stores stay). Anything else reloads the
-  window or relaunches behind a still frame, and the window comes back where
-  the user was (`desktop-ui/src/platform/view-state`). A change the window
-  cannot show is taken back by itself.
+- An interface change swaps into the running window in place (the host's UI
+  swap; changed components keep their state, stores stay). Anything else
+  remounts the window or relaunches behind a still frame, and the window comes
+  back where the user was (`packages/desktop-rune/ui/platform/view-state`). A
+  change the window cannot show is taken back by itself.
 - The user's other computers fetch the fork and offer what it would actually
   change there; a fork whose files this computer already has (duplicate merge
   history) is joined silently and never offered. Neither is a fork that holds
@@ -54,8 +52,8 @@ that we publish, plus a private fork per user.
 - The checkout only ever moves forward. When histories diverge, the app takes
   a clean three-way merge (`git merge-tree`) itself once it builds; real
   conflicts, or a merge that does not build, go to a background agent.
-- Code lives in `packages/desktop/electron/services/app-source/` and
-  `packages/desktop-ui/src/features/app-source/`; publishing upstream is
+- Code lives in `packages/desktop-rune/main/services/app-source/` and
+  `packages/desktop-rune/ui/features/app-source/`; publishing upstream is
   `bun run app-source:publish -- --namespace <ns>`. Fetch from Artifacts over
   git protocol v2 (its v1 fetch is broken); push over v1.
 - Desktops never poll for updates. The publish step notifies its environment's
@@ -87,7 +85,7 @@ without asking.
   rebase before you push, and stage only your own files.
 - **Install only what your work needs:** `bun run deps <kind>` in the
   worktree. `runtime` (runtime, agent), `backend` (workers, executor,
-  Previews), `desktop` (Electron app, verify-stella desktop), `mobile`,
+  Previews), `desktop` (the Rune desktop app, verify-stella desktop), `mobile`,
   `website`, or `full` (CI-equivalent; `*:lint:promises`, releases). Kinds
   combine and add to what is installed; `check:generated` needs
   `desktop backend`. Bun hardlinks packages from its global cache, so a
@@ -109,7 +107,7 @@ without asking.
 - **Shared machine resources.** The user's Chrome extension pairs with one
   Stella at a time: verify with `--browser-extension`, never
   `--browser-bridge shared` without asking. Linux test windows go to a
-  private Xvfb (the harness default). The Mac runs one iOS simulator at a
+  private headless compositor (the harness default). The Mac runs one iOS simulator at a
   time. The verify harness keeps one run per checkout; `STELLA_VERIFY_RUN=<name>`
   gives you your own.
 - **Credentials.** A test instance borrows Claude Code only through
@@ -162,8 +160,8 @@ prints). DEPLOY.md, "Previews", covers it.
 
 ### Test accounts
 
-Launch Electron with a signed-in Pro test account:
-`node .agents/skills/verify-stella/control-stella.mjs session launch --account pro`.
+Launch a Rune test copy with a signed-in Pro test account (from
+`packages/desktop-rune`): `bun scripts/session.ts start --account pro`.
 For other clients, use
 `curl -sS -X POST -H "Authorization: Bearer $STELLA_ADMIN_API_SECRET" -H "Content-Type: application/json" -d '{"email":"agent-manual@test.stella.local","plan":"pro","usageMode":"unlimited"}' "$STELLA_BACKEND_URL/api/admin/test-accounts/session"`.
 The dev backend has `STELLA_TEST_ACCOUNTS=1`; production never does. Test
@@ -175,20 +173,20 @@ the JWT, not a signed-out account. Renew it with `GET /api/auth/token` and the
 Build and setup steps are not scripted beyond CI; do them as needed. Desktop
 verification is documented in `TESTING.md` and driven through
 `.agents/skills/verify-stella/SKILL.md` (on Linux each test window runs on
-its own Xvfb, fetched without root when missing). iOS verification runs on the Mac: an agent elsewhere
+its own headless compositor). iOS verification runs on the Mac: an agent elsewhere
 moves itself to the Mac for iOS work. It is unavailable from cloud
 environments; treat that as a valid blocker. The iOS dev
 build signs into a test account with `control-stella-ios.sh sign-in`.
 
 ## Learned User Preferences
-- Keep heavy I/O and compute off the Electron renderer; 60fps / ~16ms per frame is the product bar for a smooth UI.
+- Keep heavy I/O and compute off the UI host's thread; 60fps / ~16ms per frame is the product bar for a smooth UI.
 - When given another product's process as an example, apply the intent (for example renderer/main isolation), not that product's CI or import-graph scaffolding, unless asked.
 - Uses `/poteto-mode` (pstack) for architecture and quality work.
 - Wants a one-click Linux/Omarchy install path comparable to Windows, not a terminal-only flow.
 
 ## Learned Workspace Facts
-- Stella (this repo: github.com/1missthesun/stella, formerly stella-v2) is the user's Electron desktop product; it also has a mobile package.
+- Stella (this repo: github.com/1missthesun/stella, formerly stella-v2) is the user's desktop product, drawn by its own native engine (Rune); it also has a mobile package.
 - Linux development targets Omarchy (Arch + Hyprland).
-- Desktop ships only through the native launchers (`launcher/{macos,windows,linux}`), which run the app from source; there is no electron-builder packaging or electron-updater.
-- Electron main vs renderer is not strictly bounded; heavy work pulled into the renderer is a known jank source.
+- Desktop ships only through the native launchers (`launcher/{macos,windows,linux}`), which run the app from source; there is no installer packaging or separate updater.
+- The UI host and the runtime worker are separate processes and stay so; heavy work pulled into the UI host is a known jank source.
 - File previews (including CSV from `display:readFile`) must be capped or parsed off the UI thread; unbounded parse on the renderer is a known jank source.

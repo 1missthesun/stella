@@ -159,7 +159,7 @@ const fingerprint = (root, dirs) => {
 };
 
 // What Electron left behind, which nothing uses or rebuilds any more:
-// the old desktop-ui web build's cache, the
+// the old web build's cache, the
 // Electron renderer's module cache in userData (source/renderer-protocol.ts
 // rendererCacheDir) and, on a Mac, the launcher's signed Electron copies
 // (<launcher root>/bundles/electron-<version>).

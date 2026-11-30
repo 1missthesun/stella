@@ -20,7 +20,7 @@ Behavior: a task's ask goes to Stella (the orchestrator) first: saved values are
 
 ## Driving it
 
-- An ask from a task: `chat send` a request whose task must ask (the orchestrator itself has no `request_secure_input`; a task does). Answer through the card's real controls; read the outcome in the task's report.
+- An ask from a task: `$S type … --enter` a request whose task must ask (the orchestrator itself has no `request_secure_input`; a task does). Answer through the card's real controls; read the outcome in the task's report.
 - Answer headlessly (another device's answer): `backend-call.mjs view userAsks.open` for `askId`/`revision`, then `POST /api/user-asks/<askId>/answer` with `{askId, revision, kind: "questions", responses: [...]}`.
 - Safety stop: send `stella-test-safeguard-block` (or `stella-test-safeguard-block:haiku` to stop only models whose id contains that) in a test copy (`STELLA_DEV_HARNESS=1`) or on a backend with `STELLA_TEST_ACCOUNTS=1` (dev, Previews). Anthropic's own refusal test string does not trip Claude models through Claude Code.
 - Tall ask cards put options below the fold: `scrollIntoView` before a `click-xy`.
@@ -28,6 +28,6 @@ Behavior: a task's ask goes to Stella (the orchestrator) first: saved values are
 ## Gotchas
 
 - Saved values on a test copy go to its protected-file store, never the login keychain (`STELLA_SAVED_VALUES_STORE=protected_file`).
-- `use_secure_value` into a browser field fills through the agent's own browser session and tab ids, not Electron's in-app tab ids.
+- `use_secure_value` into a browser field fills through the agent's own browser session and tab ids, not the in-app browser's tab ids.
 - A browser fill's receipt names the field the value is in now (found by a salted hash of the value, never the value) and how many elements the selector matched; `into.mode: "move"` clears it from every field first, `"clear"` only clears, and a landing in a visible field other than the selector's target is cleared by itself. Repro page: two text inputs, a decoy first; ask the task to fill with selector `input`, then recover.
 - The orchestrator never shows its consult turns: they are hidden in desktop `journal-message-records.ts` and mobile `cloud-journal-projection.ts`.

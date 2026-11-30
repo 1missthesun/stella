@@ -16,7 +16,7 @@ A signed-out desktop always opens a local chat (`local_…`) with Sign in at the
 - Arrival at a size: `inspect eval --js 'window.resizeTo(w, h)'`, then `location.reload()`; progress survives and the step lands like a first open.
 - Reduced motion: CDP `Emulation.setEmulatedMedia` on the run's `cdpPort`, on the same connection as your checks.
 - Missing Claude Code: launch with a `PATH` without mise and `~/.local/bin`, or `STELLA_CLAUDE_CLI_PATH=/nonexistent/claude`.
-- A `--claude-login` run seeds the Claude Code engine and hides first-run engine defaults; to see them, stop the run's Electron tree, write `{}` to the run's `data/preferences.json`, and `session relaunch`.
+- A `--claude-login` run seeds the Claude Code engine and hides first-run engine defaults; to see them, write `{}` to the run's `data/preferences.json` and `session.ts restart`.
 - "Connect Gmail" and "Continue with Google" open tabs in the user's real Chrome: close them yourself and never sign in with the user's accounts.
 
 ## Gotchas

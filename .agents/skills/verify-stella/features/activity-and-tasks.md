@@ -22,12 +22,12 @@ Stella's background work is "tasks" in every user-facing string (code says agent
 - Start a task with `chat send --text "<request that needs a background task>"`; the mark enables and the list shows the row. On a `--claude-login` run the task uses Haiku.
 - Hold a task deterministically with a command that waits for a release file you create later (Haiku refuses a bare long `sleep`).
 - Long-call row: hold one tool call past 12 minutes and check the meta line and `agent_status`.
-- Paused by computer off: test copy A starts a task; take A away by stopping its recorded Electron tree by PID (not `cleanup apply`, which interrupts its tasks cleanly so they report instead of pausing); then launch copy B with `STELLA_VERIFY_ACCOUNT_EMAIL=<A's email>` and open B's activity list. Clean up A's run afterwards.
+- Paused by computer off: test copy A starts a task; take A away by stopping its recorded engine process by PID (not `session.ts stop`, a clean quit that interrupts its tasks so they report instead of pausing); then launch copy B with `STELLA_VERIFY_ACCOUNT_EMAIL=<A's email>` and open B's activity list. Clean up A's run afterwards.
 - Sign-in hold: a second copy without `--claude-login host` on the Claude Code engine shows "Waiting for you to sign in to Claude".
 - Read the ledger with `backend-call.mjs view agentEvents.forThread '{"threadId":"…"}'` and a task's history with `call agentLogs.read`.
 
 ## Gotchas
 
 - Activity rows on a cloud-synced chat come from the cloud ledger (`cloudThreadToTask` in `features/cloud/use-cloud-activity.ts`), not only local records.
-- `cleanup apply` interrupts a copy's tasks cleanly, which is not the same as a computer going away.
+- `session.ts stop` interrupts a copy's tasks cleanly, which is not the same as a computer going away.
 - A finished lead whose helpers still work stays working; a helper waiting on the user no longer holds its lead's report.

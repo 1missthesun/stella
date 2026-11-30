@@ -1,5 +1,4 @@
-// Lint for the desktop app's TypeScript (carried over from the old desktop-ui config, which covered
-// the interface code now in ui/). Run with `bun run lint` from the repo root.
+// Lint for the desktop app's interface code (ui/). Run with `bun run lint` from the repo root.
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(

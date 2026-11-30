@@ -9,8 +9,8 @@ on:
       - ".github/scripts/update-links-check.ps1"
       - "packages/desktop/scripts/check-update-links.mjs"
       - "packages/desktop/electron/services/app-source/dir-links.ts"
-      - "packages/desktop/electron/services/app-source/update-gate.ts"
-      - "packages/desktop/electron/services/app-source/update-merge.ts"
+      - "packages/desktop-rune/main/services/app-source/update-gate.ts"
+      - "packages/desktop-rune/main/services/app-source/update-merge.ts"
       - "packages/node-shared/app-source/dir-links.ts"
       - "packages/node-shared/app-source/draft-deps.ts"
       - "packages/node-shared/app-source/git.ts"
@@ -376,11 +376,11 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Install build and Electron runtime dependencies
+      - name: Install build and engine runtime dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libssl-dev libsecret-1-dev \
-            xvfb xauth unzip libnss3 libgbm1 libasound2t64 libxss1 libxshmfence1 libsecret-1-0 libxkbcommon-x11-0
+            sway mesa-vulkan-drivers libvulkan1 libwebkit2gtk-4.1-0 libasound2t64 libsecret-1-0 unzip
 
       - name: Build stella-launcher
         env:
@@ -393,15 +393,25 @@ jobs:
           STELLA_LAUNCHER_ROOT: ${{ runner.temp }}/stella-root
           STELLA_LAUNCHER_KEY_FILE: ${{ runner.temp }}/test-key/signing.pem
           STELLA_LAUNCHER_BACKEND_URL: ${{ env.STELLA_DEV_BACKEND_URL }}
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+        # Stella's engine draws through Wayland only: a headless sway stands in for the desktop.
         run: |
+          set -euo pipefail
           bin=launcher/linux/build/stella-launcher
           # The addresses Chrome and Firefox record on a download; taken off again before it's named and uploaded.
           xattrs() { python3 -I -c 'import os,sys; f=sys.argv[1]; [os.setxattr(f, n, v.encode()) if v else os.removexattr(f, n) for n, v in zip(sys.argv[2::2], sys.argv[3::2])]' "$@"; }
-          trap 'xattrs "$bin" user.xdg.origin.url "" user.xdg.referrer.url "" 2>/dev/null || true' EXIT
+          wl="$RUNNER_TEMP/wl"
+          mkdir -p -m 700 "$wl"
+          printf '%s\n' 'xwayland disable' 'output HEADLESS-1 mode --custom 1320x860@60Hz position 0 0' > "$wl/sway.conf"
+          XDG_RUNTIME_DIR="$wl" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+            sway --unsupported-gpu -c "$wl/sway.conf" > "$RUNNER_TEMP/sway.log" 2>&1 &
+          compositor=$!
+          trap 'kill $compositor 2>/dev/null || true; xattrs "$bin" user.xdg.origin.url "" user.xdg.referrer.url "" 2>/dev/null || true' EXIT
+          for _ in $(seq 100); do [ -e "$wl/wayland-1" ] && break; sleep 0.05; done
           host_url="https://dl.stella.sh/launcher/stable/stella-launcher-linux-${{ matrix.arch }}?from=${INSTALL_SOURCE_GUIDE/\//%2F}"
           referrer_url="https://stella.sh/how/$INSTALL_SOURCE_GUIDE"
           xattrs "$bin" user.xdg.origin.url "$host_url" user.xdg.referrer.url "$referrer_url"
-          xvfb-run -a -s "-screen 0 1280x800x24" "$bin" \
+          WAYLAND_DISPLAY="$wl/wayland-1" XDG_RUNTIME_DIR="$wl" "$bin" \
             --self-test --source "$GITHUB_WORKSPACE" --capture-dir "$RUNNER_TEMP/capture"
           pwsh -NoProfile -File .github/scripts/install-source-check.ps1 -Root "$STELLA_LAUNCHER_ROOT" \
             -Guide "$INSTALL_SOURCE_GUIDE" "$host_url" "$referrer_url"

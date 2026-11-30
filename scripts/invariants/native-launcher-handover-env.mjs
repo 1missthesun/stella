@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const SWIFT = "launcher/macos/Sources/StellaLauncher/Updater.swift";
-const TS = "packages/desktop/electron/launcher-handover.ts";
+const TS = "packages/desktop-rune/main/launcher-handover.ts";
 
 const namesIn = (source, start) => {
   const at = source.indexOf(start);

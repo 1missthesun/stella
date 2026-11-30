@@ -233,7 +233,7 @@ function readyImports(src: string): string {
 }
 
 /**
- * The Bun plugin for building desktop-ui's modules as Vite would. `readyImports` (the desktop
+ * The Bun plugin for building the UI's modules as Vite would. `readyImports` (the desktop
  * UI bundle, which holds every module) settles `import()` of the UI's own modules at once.
  * `appPaths: false` (the web page) leaves a module's own location (`import.meta.url`,
  * `__dirname`) to the browser, where it is the chunk's URL, instead of the app folder's files.

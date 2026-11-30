@@ -1,8 +1,9 @@
 # Parity checklist: Rune Stella vs Electron Stella
 
-Every line is proven in the running Rune app (screenshot or recording on the private display,
-real-display numbers for performance) before it is ticked. Source of truth is master's
-`packages/desktop-ui/src` and `packages/desktop/electron`.
+The record of how the Rune app was matched to the Electron app it replaced: every line was proven
+in the running Rune app (screenshot or recording on the private display, real-display numbers for
+performance) against `packages/desktop-ui/src` and `packages/desktop/electron`, which are gone now
+(git history has them). Paths below are as they were then.
 
 ## Platform (engine + host)
 - [ ] Windows: main shell, detached viewer windows (tear-off), companion, overlay, Show Stella panel, dialogs' parent

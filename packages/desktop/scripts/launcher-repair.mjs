@@ -193,7 +193,7 @@ const prompt = `Stella, the desktop app whose source checkout is ${app}, fails t
 
 The person using Stella changed it on purpose (their own customizations live in this checkout), so keep what the change is for: fix the mistake that stops Stella from starting, don't revert or drop the change. Only if the change can't work at all, take out the part that breaks the start and keep the rest.
 
-Work only inside ${app}. Don't run git commands that change history or the index (commit, reset, checkout, stash, rebase): the launcher commits your fix and starts Stella once you finish. Don't start Stella yourself. Check what you changed compiles: \`bun build --no-bundle <file> > /dev/null\` for a single file, and \`bun packages/desktop/scripts/dev-electron-build.mjs\` (run in ${app}) when anything under packages/desktop/electron changed. You have about ${Math.round(timeoutSeconds / 60)} minutes. When you are done, reply with one short sentence saying what you fixed.
+Work only inside ${app}. Don't run git commands that change history or the index (commit, reset, checkout, stash, rebase): the launcher commits your fix and starts Stella once you finish. Don't start Stella yourself. Check what you changed compiles: \`bun build --no-bundle <file> > /dev/null\` for a single file, and \`bun packages/desktop-rune/host/services/host-bundle-build.ts\` (run in ${app}) when anything under packages/desktop-rune/main or packages/desktop-rune/host changed. You have about ${Math.round(timeoutSeconds / 60)} minutes. When you are done, reply with one short sentence saying what you fixed.
 
 ## Why Stella didn't start
 ${capped(failure || "(no message)", 12_000)}

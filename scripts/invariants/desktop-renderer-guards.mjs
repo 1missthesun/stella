@@ -1,13 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-const APP = "packages/desktop-ui/src/App.tsx";
+const APP = "packages/desktop-rune/ui/app/FullWindow.tsx";
 const EAGER_LAYERS = [
-  ["UserAskEventsLayer", "./features/user-ask/UserAskEventsLayer"],
-  ["RemoteExecutionConsentLayer", "./global/execution/RemoteExecutionConsentLayer"],
+  ["UserAskEventsLayer", "@/features/user-ask/UserAskEventsLayer"],
+  ["RemoteExecutionConsentLayer", "../global/execution/RemoteExecutionConsentLayer"],
 ];
-const BOOTSTRAP_DIR = "packages/desktop-ui/src/bootstrap";
-const CLOUD_BIND = "packages/desktop-ui/src/features/cloud/CloudProjectsCard.tsx";
+const BOOTSTRAP_DIR = "packages/desktop-rune/ui/bootstrap";
+const CLOUD_BIND = "packages/desktop-rune/ui/global/cloud/CloudProjectsCard.tsx";
 
 export async function check(root) {
   const read = (file) => readFileSync(path.join(root, file), "utf8");

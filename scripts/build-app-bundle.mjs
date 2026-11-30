@@ -61,13 +61,12 @@ if (launcher.bun.version !== Bun.version) {
 if (!fs.existsSync(path.join(tree, "packages", "desktop-rune", "host", "main.tsx"))) {
   fail("This tree has no Rune host (packages/desktop-rune/host/main.tsx).");
 }
-// A launcher opens a bundle on Rune only where launcher.json pins a stella-engine build for the
-// platform (engine_available in the launchers); elsewhere it starts Electron, which needs the
-// packages first, so a bundle would not open faster. --unpinned is for local checks with
-// --engine-bin.
+// A launcher opens a bundle only where launcher.json pins a stella-engine build for the platform
+// (engine_available in the launchers); this source runs nowhere else. --unpinned is for local
+// checks with --engine-bin.
 const engineAsset = launcher.stellaEngine?.assets?.[platform];
 if (!(launcher.stellaEngine?.version && engineAsset?.url && engineAsset?.sha256) && !args.includes("--unpinned")) {
-  fail(`launcher.json pins no stella-engine build for ${platform}, so launchers start Electron there.`);
+  fail(`launcher.json pins no stella-engine build for ${platform}, so this source can't run there.`);
 }
 
 // The environment Stella runs with under a launcher: production UI, the launcher's backend, and
@@ -123,8 +122,8 @@ try {
       fs.cpSync(from, to, { verbatimSymlinks: true });
     }
   }
-  // The Rune install set (packages/desktop/scripts/lib/install-set.mjs): every boot bundle builds
-  // from what a Rune install has, nothing Electron's renderer or main process alone uses.
+  // The install set (packages/desktop/scripts/lib/install-set.mjs): every boot bundle builds from
+  // what an install has, nothing only the developer workspace has.
   const installArgs = ["install", "--frozen-lockfile", "--ignore-scripts", ...RUNE_INSTALL_FILTER];
   log(`installed packages in ${run(process.execPath, installArgs, app, { STELLA_SKIP_DESKTOP_POSTINSTALL: "1" })}s`);
   // Output folders made before any build.

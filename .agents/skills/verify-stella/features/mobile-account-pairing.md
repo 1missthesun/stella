@@ -21,7 +21,7 @@ The phone's sidebar (`components/sidebar/SidebarNav.tsx`) lists the places **Cha
 Preconditions:
 
 - The app is authenticated on a booted simulator.
-- An online computer needs a separate desktop session signed in to the same test account (for example `control-stella.mjs session launch --account pro`, then `sign-in --email` with that run's account); never reuse a production one.
+- An online computer needs a separate desktop session signed in to the same test account (for example `session.ts start --account pro`, then `sign-in --email` with that run's account); never reuse a production one.
 
 - **Settings.** Capture the Settings frame and require identity plus the sections above.
 - **Appearance.** Select a mode or theme, navigate away, return, and require the selected value and visual theme to persist.

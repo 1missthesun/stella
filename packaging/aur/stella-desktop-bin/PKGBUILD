@@ -14,8 +14,8 @@ provides=('stella-desktop')
 conflicts=('stella-desktop')
 # The launcher draws its window with GTK, cairo and pango; it uses git, curl
 # and unzip to fetch the app and libsecret for its signing key. Stella's engine
-# shows web pages with WebKitGTK, and the rest is what the Electron app it
-# downloads links against.
+# shows web pages with WebKitGTK, and the rest is what the Chromium it
+# downloads for the in-app browser and calls links against.
 depends=('webkit2gtk-4.1' 'gtk3' 'glib2' 'cairo' 'openssl' 'glibc'
          'git' 'curl' 'unzip' 'libsecret'
          'nss' 'alsa-lib' 'libcups' 'mesa' 'at-spi2-core' 'libxkbcommon'

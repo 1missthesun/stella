@@ -17,8 +17,8 @@ The composer keeps only what holds the typed message: a held send, a Claude sign
 
 ## Driving it
 
-- Open with `drive click --role button --name Notifications` (or the `Notifications, N new` name); the panel is the dialog `notification-panel` with **Clear all**, per-item actions, **Dismiss** and **Keep for later**. Empty reads "Nothing new".
-- To produce an item without waiting for a real event, use a real source: a second test copy on the same account making a desktop-ui change gives the other computer a **Get** item (see [updates](./updates.md)); `STELLA_VERIFY_ALLOWANCE=spent` gives the plan items.
+- Open with `$S tap --role button --label Notifications` (or the `Notifications, N new` name); the panel is the dialog `notification-panel` with **Clear all**, per-item actions, **Dismiss** and **Keep for later**. Empty reads "Nothing new".
+- To produce an item without waiting for a real event, use a real source: a second test copy on the same account making an interface change gives the other computer a **Get** item (see [updates](./updates.md)); `STELLA_VERIFY_ALLOWANCE=spent` gives the plan items.
 - Seen, toasted and dismissed ids persist in ui-state `stella.notifications`; a relaunch must not toast an item again.
 
 ## Gotchas

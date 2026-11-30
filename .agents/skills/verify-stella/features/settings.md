@@ -20,12 +20,12 @@ Notable contents: General has language, message sound, **Desktop companion**, "S
 
 Preconditions: the verifier is healthy, no other modal dialog is open, English UI.
 
-- **Open.** `node .agents/skills/verify-stella/control-stella.mjs settings open`; require `settingsOpen: true` and a selected tab.
-- **Catalog.** `inspect components` and compare the visible tabs with `SETTINGS_TABS` after platform filtering; don't hard-code the list.
-- **Select.** `node .agents/skills/verify-stella/control-stella.mjs settings tab --name "Privacy"`; require it in `selectedTabs`.
-- **Toggle.** `drive click --role switch --name "<switch name>"`, then read the effect back where it lands (for **Work from your other devices**, `backend-call.mjs view devices.list` shows `remoteExecution: "enabled"` for this device).
-- **Search.** `node .agents/skills/verify-stella/control-stella.mjs settings search --query language`; require a result naming its tab. Click it when testing the jump.
-- **Close.** `node .agents/skills/verify-stella/control-stella.mjs settings close`; require `settingsOpen: false`.
+- **Open.** open Settings from the top bar's Account menu (`$S tap --role button --label Account`, then **Settings**); require the dialog and a selected tab.
+- **Catalog.** `$S elements` and compare the visible tabs with `SETTINGS_TABS` after platform filtering; don't hard-code the list.
+- **Select.** `$S tap --role tab --label Privacy`; require it selected.
+- **Toggle.** `$S tap --role switch --label "<switch name>"`, then read the effect back where it lands (for **Work from your other devices**, `backend-call.mjs view devices.list` shows `remoteExecution: "enabled"` for this device).
+- **Search.** type into the Settings search field (`$S type --text language`); require a result naming its tab. Click it when testing the jump.
+- **Close.** close the dialog (`$S tap --role button --label Close`); require it gone.
 
 ## Gotchas
 

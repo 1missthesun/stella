@@ -21,9 +21,9 @@ With Email on, Stella reads the user's Gmail herself, in batches, and keeps one 
   - `import` `{raw, account}` puts a raw RFC 822 email into a fake inbox as if it had just arrived (Gmail push included); it refuses any other inbox. Use senders at `*.example`.
   - `fakeList` `{email}` lists the inbox (labels, from, to, subject) to check what Stella sent, drafted or archived.
   - `readNow` runs a read; `tool` runs an `email` tool call (`args` = tool args) as the owner.
-- The dev account `email-e2e2@test.stella.local` has `qa-inbox@fake-gmail.test`: `STELLA_VERIFY_ACCOUNT_EMAIL=email-e2e2@test.stella.local`, then `nav open --name Email`. Read the page with `backend-call.mjs view email.page '{}'`.
-- Keep the account on Pro (`STELLA_VERIFY_PLAN=pro`): a session relaunch re-mints the launch plan, and Free's gate budget ($0.01 a month) runs out fast, after which nothing wakes Stella early.
-- The page lives in an iframe: click its buttons with `drive click-xy`; type into it via CDP `Input.insertText`.
+- The dev account `email-e2e2@test.stella.local` has `qa-inbox@fake-gmail.test`: `$S start --email email-e2e2@test.stella.local`, then open **Email** from the top bar's + menu. Read the page with `backend-call.mjs view email.page '{}'`.
+- Keep the account on Pro (`--account pro`): a restart re-mints the launch plan, and Free's gate budget ($0.01 a month) runs out fast, after which nothing wakes Stella early.
+- The page lives in an iframe: click its buttons with `$S tap --x <x> --y <y>`; type into it via CDP `Input.insertText`.
 - To see a wake, add a wake rule (`email.tool` `{"action":"rules","op":"add","kind":"wake",...}`) and import matching mail; outside quiet hours an urgent-sounding email wakes her too.
 
 ## Gotchas

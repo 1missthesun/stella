@@ -14,7 +14,7 @@ Tasks browse either in Stella's own in-app browser or, when the **Stella Browser
 
 Preconditions: the harness runs an isolated bridge, so by default the Browser tab offers **Use my browser's logins** and the user's extension can't reach the run; that is expected. For an extension claim launch with `--browser-extension` (private muted Chromium on the run's display with its own extension copy; Chromium required, not Google Chrome). `--browser-bridge shared` takes the user's real extension: only for a claim about their own Chrome, after asking.
 
-- **Open.** `node .agents/skills/verify-stella/control-stella.mjs nav browser`.
+- **Open.** `$S tap --role button --label Open`, then the **Browser** item.
 - **Navigate.** **Open a new tab**, enter a safe URL, require its origin in the visible state.
 - **Extension.** With `--browser-extension`, the test Chromium listens for CDP (port in `DevToolsActivePort` in its profile): inspect its tabs, the "Stella" group and the service worker there. Relaunch copies the extension again, so edits load.
 - **Tab cleanup.** Prompts must say nothing about tabs ("don't close the tabs" makes the task keep them; "leave no tab" makes it close them itself; asking for page titles trips the report-names-the-page keep). Wait past 5 minutes after the run ends and read the group over CDP.

@@ -2203,6 +2203,14 @@ export const driveDomain = {
       parse: object({ path: pathArg }),
       handler: fileUrl,
     },
+    // One file the owner deletes (a view's `stella.removeFile`); false when it wasn't there.
+    "drive.delete": {
+      scope: "owner",
+      parse: object({ path: pathArg }),
+      handler: (ctx: OwnerContext, args: { path: string }) => ({
+        deleted: deleteFileRow(ctx, normalizeDrivePath(args.path), Date.now()),
+      }),
+    },
     "drive.pagePreview": {
       scope: "owner",
       parse: object({ path: pathArg, shape: optional(literal(...PAGE_PREVIEW_SHAPES)) }),

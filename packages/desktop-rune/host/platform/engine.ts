@@ -80,7 +80,7 @@ const warned = new Set<string>();
 export function warnOnce(key: string, message: string) {
   if (warned.has(key)) return;
   warned.add(key);
-  console.error(`[electron-shim] ${message}`);
+  console.error(`[platform] ${message}`);
 }
 
 /** Runs an engine call; logs and returns the fallback when there is no engine or it fails. */

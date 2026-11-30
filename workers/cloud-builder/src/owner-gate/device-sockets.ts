@@ -251,6 +251,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         type: "connected",
         presenceSessionId: attachment.presenceSessionId,
         serverTimeMs: now,
+        dispatchUpdates: true,
       });
       if (attachment.availability?.ready) {
         await this.offerAgainTo(attachment, now);

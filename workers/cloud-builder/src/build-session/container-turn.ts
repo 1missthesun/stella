@@ -1495,6 +1495,7 @@ export const runAgentAttempt = async (
   let execution: Execution | undefined;
   let capturedExecutionError: unknown;
   let recordedExecutorResultText: string | undefined;
+  const endPhase: { first?: string; firstAt?: number; quiescedAt?: number } = {};
   let recordedResultProcessQuiesced = false;
   try {
     const createdAttemptDirectory = await session.exec(
@@ -1761,6 +1762,8 @@ export const runAgentAttempt = async (
       captureOutcome,
       resultFileOutcome,
     ]);
+    endPhase.first = firstOutcome.kind;
+    endPhase.firstAt = Date.now();
     resultPollCancellation.abort(
       new Error("Agent process observation already settled."),
     );
@@ -1805,6 +1808,7 @@ export const runAgentAttempt = async (
   } catch (error) {
     capturedExecutionError = error;
   } finally {
+    endPhase.quiescedAt = Date.now();
     recordedExecutorResultText ??= await readCloudAgentTurnResultText(
       session,
       attemptPaths.result,
@@ -1850,6 +1854,7 @@ export const runAgentAttempt = async (
     log("info", "agent_executor_result_file_recovered", {
       turnId: turn.turnId,
       threadId: turn.threadId,
+      endPhase: { ...endPhase, cleanedAt: Date.now() },
     });
     return {
       result: recordedExecutorResult,

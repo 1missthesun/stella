@@ -142,6 +142,17 @@ const MUSE_EMBER_MODEL_CONFIG: ModeConfig = {
   providerOptions: { openai: { reasoningEffort: "high" } },
 };
 
+export const GPT_6_1_TERRA_MODEL = "openai/gpt-6.1-terra";
+export const GPT_6_1_TERRA_MAX_OUTPUT_TOKENS = 128_000;
+
+/**
+ * OpenAI's own endpoint, then Azure; never Vertex or the flex/fast tiers.
+ * Prompt caching is per endpoint, so one conversation stays on one of them.
+ */
+export const GPT_6_1_TERRA_OPENROUTER_PROVIDERS = ["openai", "azure"] as const;
+
+export const GPT_6_1_TERRA_PROVIDER_OPTIONS = { openai: { reasoningEffort: "medium" } };
+
 export type OpenRouterProviderRouting = {
   order?: readonly string[];
   only?: readonly string[];
@@ -152,6 +163,7 @@ export type OpenRouterProviderRouting = {
 export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRouterProviderRouting>> = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: { only: ["inference-net"], allow_fallbacks: false },
   [MUSE_EMBER_MODEL]: { order: MUSE_EMBER_OPENROUTER_PROVIDERS, allow_fallbacks: false },
+  [GPT_6_1_TERRA_MODEL]: { order: GPT_6_1_TERRA_OPENROUTER_PROVIDERS, allow_fallbacks: false },
 };
 
 /**
@@ -184,6 +196,7 @@ export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openrouter",
   [GPT_6_LUNA_MODEL]: "openrouter",
   [MUSE_EMBER_MODEL]: "openrouter",
+  [GPT_6_1_TERRA_MODEL]: "openrouter",
 };
 
 export const MANAGED_MODEL_API_OVERRIDES: Readonly<
@@ -192,6 +205,7 @@ export const MANAGED_MODEL_API_OVERRIDES: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openai-completions",
   [GPT_6_LUNA_MODEL]: "openai-completions",
   [MUSE_EMBER_MODEL]: "openai-completions",
+  [GPT_6_1_TERRA_MODEL]: "openai-completions",
 };
 
 export const GEMINI_3_1_FLASH_LITE_MODEL = "google/gemini-3.1-flash-lite";
@@ -229,6 +243,7 @@ const GEMINI_3_8_FLASH_OFFLINE_RESPONDER_CONFIG: ModelConfig = {
 export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   [MUSE_EMBER_MODEL]: effectiveContextWindow(MUSE_EMBER_MODEL, 1_048_576),
   [GPT_6_LUNA_MODEL]: effectiveContextWindow(GPT_6_LUNA_MODEL, 1_050_000),
+  [GPT_6_1_TERRA_MODEL]: effectiveContextWindow(GPT_6_1_TERRA_MODEL, 1_050_000),
   [DEEPSEEK_V4_1_FLASH_MODEL]: 1_040_000,
   [GEMINI_3_8_FLASH_OFFLINE_RESPONDER_MODEL]: 1_048_576,
   [GEMINI_3_1_FLASH_LITE_MODEL]: 1_048_576,
@@ -237,6 +252,7 @@ export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
 export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {
   [MUSE_EMBER_MODEL]: MUSE_EMBER_MAX_OUTPUT_TOKENS,
   [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MAX_OUTPUT_TOKENS,
+  [GPT_6_1_TERRA_MODEL]: GPT_6_1_TERRA_MAX_OUTPUT_TOKENS,
   [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS,
   [GEMINI_3_8_FLASH_OFFLINE_RESPONDER_MODEL]: 65_536,
 };
@@ -304,6 +320,7 @@ const PRO_ALLOWED_STELLA_MODEL_IDS: ReadonlySet<string> = new Set<string>([
   `stella/${DEEPSEEK_V4_1_FLASH_MODEL}`,
   `stella/${GPT_6_LUNA_MODEL}`,
   `stella/${MUSE_EMBER_MODEL}`,
+  `stella/${GPT_6_1_TERRA_MODEL}`,
 ]);
 
 export const resolveManagedModelRouteAlias = (model: string): string =>
@@ -472,7 +489,7 @@ export function isModelMode(value: string): value is ModelMode {
   return Object.prototype.hasOwnProperty.call(BASE_MODE_CONFIGS, value);
 }
 
-export const ADDITIONAL_MANAGED_MODEL_IDS = [] as const;
+export const ADDITIONAL_MANAGED_MODEL_IDS = [GPT_6_1_TERRA_MODEL] as const;
 
 export function listManagedModelIds(): string[] {
   const modelIds = new Set<string>();

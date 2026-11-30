@@ -3,6 +3,8 @@ import {
   DEEPSEEK_V4_1_FLASH_MODEL,
   DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS,
   getModeConfig,
+  GPT_6_1_TERRA_MODEL,
+  GPT_6_1_TERRA_PROVIDER_OPTIONS,
   getModelConfig,
   isModelMode,
   isStellaModelAllowedForAudience,
@@ -46,6 +48,7 @@ export type StellaDefaultEntry = {
 const DISPLAY_NAMES: Record<string, string> = {
   "meta/muse-ember": "Muse Ember",
   "openai/gpt-6-luna": "GPT-6 Luna",
+  "openai/gpt-6.1-terra": "GPT-6.1 Terra",
   "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
   "accounts/fireworks/models/deepseek-v4-flash-0731": "DeepSeek V4 Flash 0731",
   "deepseek/deepseek-v4-flash": "DeepSeek V4 Flash",
@@ -176,7 +179,9 @@ export const resolveStellaModelConfigForSelection = (
           ? {
               providerOptions: structuredClone(DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS),
             }
-          : {}),
+          : model === GPT_6_1_TERRA_MODEL
+            ? { providerOptions: structuredClone(GPT_6_1_TERRA_PROVIDER_OPTIONS) }
+            : {}),
         managedGatewayProvider:
           MANAGED_MODEL_GATEWAY_OVERRIDES[model] ??
           inferManagedGatewayProviderFromModel(model),

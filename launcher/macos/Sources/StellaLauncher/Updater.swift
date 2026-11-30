@@ -376,7 +376,7 @@ final class LauncherUpdater {
     /// override, a data folder, a test root's harness and browser bridge). Nothing else named
     /// STELLA_* goes along: what a launcher sets for Stella is set again by the next one, and
     /// whatever started this launcher (Stella, an agent's shell) may have left its own behind.
-    /// packages/desktop/electron/launcher-handover.ts keeps the same list
+    /// packages/desktop-rune/main/launcher-handover.ts keeps the same list
     /// (scripts/invariants/native-launcher-handover-env.mjs).
     static let handoverEnvironment: Set<String> = [
         "STELLA_LAUNCHER_ROOT", "STELLA_LAUNCHER_KEY_FILE", "STELLA_LAUNCHER_BACKEND_URL",
@@ -389,7 +389,7 @@ final class LauncherUpdater {
         "STELLA_LAUNCHER_UNSIGNED_ELECTRON",
         "STELLA_RELEASES_URL", "STELLA_DATA_DIR", "STELLA_DEV_HARNESS", "STELLA_DEV_HARNESS_STORAGE_KEY",
         "STELLA_DEV_HARNESS_STORAGE_KEY_FILE", "STELLA_DEV_HARNESS_SESSION_TOKEN",
-        "STELLA_V2_DEV_USER_DATA_DIR", "STELLA_REMOTE_DEBUG_PORT", "STELLA_BROWSER_BRIDGE",
+        "STELLA_V2_DEV_USER_DATA_DIR", "STELLA_BROWSER_BRIDGE",
         "STELLA_BROWSER_SOCKET_DIR", "STELLA_BROWSER_EXT_PORT",
     ]
 

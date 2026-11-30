@@ -14,6 +14,7 @@ import { Panel } from "./topbar/chrome";
 import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../chat/TextShimmer";
 import { useUiState } from "@/context/ui-state";
 import { useActivityBoard } from "./workspace/ActivityBoard";
+import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "./workspace/activity-rows";
 
 const ActivityOverview = mounted<{ onNavigate: () => void }>(import.meta.glob("./sidebar-sections/HomeSection.tsx", { eager: true }), "ActivityOverview", Nothing);
 
@@ -62,8 +63,8 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
   const markState = busy && phase === "working" ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella") : "idle";
 
   const [open, setOpen] = useState(false);
-  const menuW = useViewport((w) => Math.min(352, w - 32), open);
-  const menuMaxH = useViewport((_, h) => Math.min(h * 0.6, 512), open);
+  const menuW = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).w, open);
+  const menuMaxH = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).maxH, open);
   const closeMenu = useCallback(() => {
     setOpen(false);
   }, []);
@@ -122,7 +123,9 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
       <Panel id="shell-topbar-activity-menu" anchor="shell-topbar-activity-trigger" open={open} onClose={closeMenu} align="center" gap={6} w={menuW} maxH={menuMaxH} modal>
         <col w="full" maxH={menuMaxH} clip={0}>
           <TextScope base={BODY_TEXT}>
-            <ActivityOverview onNavigate={closeMenu} />
+            <ActivityScaleScope scale={ACTIVITY_SCALE.desktop}>
+              <ActivityOverview onNavigate={closeMenu} />
+            </ActivityScaleScope>
           </TextScope>
         </col>
       </Panel>

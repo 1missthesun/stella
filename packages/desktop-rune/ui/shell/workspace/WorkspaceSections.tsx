@@ -40,8 +40,8 @@ import { ACTIVITY_INDICATOR_MENU_MAX_ROWS } from "@stella/contracts/activity-ind
 import { agentPauseKey, agentPauseLabel, type AgentPause } from "@stella/contracts/agent-pause";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Icon, Icons } from "../../kit";
-import { fontSize, look, mixOklch, useTokens } from "../../theme";
-import { ActivityTaskLabel, AgentAssistantUpdates, CompactChildState, META_TEXT, ROW_TEXT, TaskStatusIcon, stripLook, useInheritedLook } from "./activity-rows";
+import { look, mixOklch, useTokens } from "../../theme";
+import { ActivityTaskLabel, AgentAssistantUpdates, CompactChildState, TaskStatusIcon, stripLook, useActivityScale, useActivityText } from "./activity-rows";
 import { currentStepText, type TaskStep } from "@stella/contracts/backend/activity";
 import { useChatMessages } from "@/context/use-chat-messages";
 import { BoardFold, BoardItemRow, BoardSectionHead, Reveal, StepChecklist, useActivityBoard } from "./ActivityBoard";
@@ -63,14 +63,15 @@ const ROW_EXIT = { opacity: 0, dur: 0.14 } as const;
 function WorkspaceSection({ title, sectionId, hideHeader = false, children }: { title: string; sectionId: string; hideHeader?: boolean; children?: ReactNode }) {
   const t = useTokens();
   const l = stripLook(t);
+  const s = useActivityScale();
   const collapsed = useSectionCollapsed(sectionId);
   const sectionCollapsed = hideHeader ? false : collapsed;
   return (
-    <col shrink={false} pt={10} px={12} pb={12} layout={0.18}>
+    <col shrink={false} pt={s.pad.top - 2} px={s.pad.x - 2} pb={s.pad.bottom - 2} layout={0.18}>
       {!hideHeader ? (
         <row minH={18} mb={6} align="center">
-          <box role="button" focusable label={title} expanded={!sectionCollapsed} grow={1} minW={0} py={3} px={6} mx={-6} radius={6} hoverFill={l.hover} motion={{ dur: 0.12 }} onPress={() => sectionCollapseStore.toggle(sectionId)}>
-            <text {...look(fontSize.base, 500, { em: 0 })} color={t.c.textStrong}>
+          <box role="button" focusable label={title} expanded={!sectionCollapsed} grow={1} minW={0} py={s.rowPy - 3} px={s.rowPx} mx={-s.rowPx} radius={s.radius - 2} hoverFill={l.hover} motion={{ dur: 0.12 }} onPress={() => sectionCollapseStore.toggle(sectionId)}>
+            <text {...look(s.title, 500, { em: 0 })} color={t.c.textStrong}>
               {title}
             </text>
           </box>
@@ -90,10 +91,11 @@ const taskSourceLabel = (task: TaskItem): string | undefined => (task.source ===
 function FileRow({ file, onOpen }: { file: ConversationFileEntry; onOpen: (file: ConversationFileEntry) => void }) {
   const t = useTokens();
   const l = stripLook(t);
-  const rowText = useInheritedLook(ROW_TEXT);
+  const s = useActivityScale();
+  const rowText = useActivityText().row;
   return (
-    <row role="button" focusable label={basenameOf(file.path)} title={file.path} align="center" gap={8} minW={0} py={4} px={6} mx={-6} my={-1} radius={6} hoverFill={l.hover} focusFill={l.hover} motion={{ dur: 0.12 }} onPress={() => onOpen(file)} hoverGroup>
-      <DisplayTabIcon kind={displayTabKindForPayload(file.payload)} size={15} />
+    <row role="button" focusable label={basenameOf(file.path)} title={file.path} align="center" gap={s.rowGap - 2} minW={0} py={s.rowPy - 2} px={s.rowPx} mx={-s.rowPx} my={-1} radius={s.radius - 2} hoverFill={l.hover} focusFill={l.hover} motion={{ dur: 0.12 }} onPress={() => onOpen(file)} hoverGroup>
+      <DisplayTabIcon kind={displayTabKindForPayload(file.payload)} size={s.icon + 1} />
       <text {...rowText} features="'tnum' 1" color={t.c.textBase} hoverColor={t.c.textStrong} grow={1} minW={0} nowrap truncate>
         {basenameOf(file.path)}
       </text>
@@ -132,6 +134,10 @@ const TaskRow = memo(function TaskRow({
   const tPlural = useTPlural();
   const t = useTokens();
   const l = stripLook(t);
+  const s = useActivityScale();
+  const text = useActivityText();
+  // The detail under a row starts where its title does.
+  const indent = s.iconBox + s.rowGap - 3;
   const windowFocused = useWindowFocus();
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
@@ -162,7 +168,7 @@ const TaskRow = memo(function TaskRow({
   const hasDetail = Boolean(childContent) || Boolean(parentDetail) || hasAgentUpdates || hasFiles || hasSteps;
   const detailOpen = expanded && hasDetail;
   const showCaret = hasDetail && (hovered || focusWithin || expanded);
-  const toggleText = useInheritedLook(look(fontSize.xs, 500, { lh: 1.35 }), true);
+  const toggleText = text.label;
   const title =
     paused && task.paused ? `${label} — ${agentPauseLabel(task.paused)}` : waiting && task.statusText ? `${label} — ${task.statusText}` : task.longCall && metaText ? `${label} — ${metaText}` : label;
   const dimCompact = task.status === "completed" || task.status === "canceled";
@@ -171,7 +177,7 @@ const TaskRow = memo(function TaskRow({
       <TaskStatusIcon status={task.status} waiting={waiting} paused={paused} />
       <ActivityTaskLabel task={task} text={label} isTopLevel={isTopLevel} color={hovered ? t.c.textStrong : t.c.textBase} />
       {sourceLabel ? (
-        <text {...look(fontSize.xs, 500, { em: 0 })} color={t.c.textWeak} shrink={false} nowrap>
+        <text {...look(s.meta, 500, { em: 0 })} color={t.c.textWeak} shrink={false} nowrap>
           {sourceLabel}
         </text>
       ) : null}
@@ -185,11 +191,11 @@ const TaskRow = memo(function TaskRow({
           label={task.source === "claude-native" ? "View Claude conversation" : "View activity"}
           grow={1}
           minW={0}
-          py={5}
-          pl={6}
-          pr={showCaret ? 32 : 6}
-          mx={-6}
-          radius={6}
+          py={s.rowPy - 1}
+          pl={s.rowPx}
+          pr={showCaret ? s.chevron + 8 : s.rowPx}
+          mx={-s.rowPx}
+          radius={s.radius - 2}
           fill={hovered ? l.hover : undefined}
           motion={{ dur: 0.12 }}
           focusRing={{ width: 0, color: "transparent" }}
@@ -198,7 +204,7 @@ const TaskRow = memo(function TaskRow({
         >
           {compactSummary ? (
             <col gap={5} minW={0}>
-              <row align="center" gap={8} minW={0}>
+              <row align="center" gap={s.rowGap - 2} minW={0}>
                 {head}
               </row>
               <CompactChildState
@@ -212,17 +218,17 @@ const TaskRow = memo(function TaskRow({
             </col>
           ) : (
             <col gap={1} minW={0}>
-              <row align="center" gap={8} minW={0}>
+              <row align="center" gap={s.rowGap - 2} minW={0}>
                 {head}
                 {metaText ? (
-                  <text {...META_TEXT} color={t.c.textWeak} shrink maxW="45%" nowrap truncate>
+                  <text {...text.meta} color={t.c.textWeak} shrink maxW="45%" nowrap truncate>
                     {metaText}
                   </text>
                 ) : null}
               </row>
               {stepLine ? (
                 <Reveal open={!detailOpen}>
-                  <text {...META_TEXT} color={t.c.textWeak} pl={23} nowrap truncate>
+                  <text {...text.meta} color={t.c.textWeak} pl={indent} nowrap truncate>
                     {stepLine}
                   </text>
                 </Reveal>
@@ -237,9 +243,9 @@ const TaskRow = memo(function TaskRow({
             expanded={expanded}
             absolute={{ right: 2 }}
             selfAlign="center"
-            w={26}
-            h={26}
-            radius={6}
+            w={s.chevron + 2}
+            h={s.chevron + 2}
+            radius={s.radius - 2}
             center
             opacity={showCaret ? 1 : 0}
             inert={!showCaret}
@@ -248,15 +254,15 @@ const TaskRow = memo(function TaskRow({
             onPress={() => onToggle(task.id, !expanded)}
           >
             <box rotate={expanded ? Math.PI : 0} motion={{ dur: 0.24 }}>
-              <Icon icon={Icons.stella.ChevronDown} size={14} strokeWidth={2} color={t.c.textWeak} />
+              <Icon icon={Icons.stella.ChevronDown} size={s.chevronIcon + 1} strokeWidth={2} color={t.c.textWeak} />
             </box>
           </box>
         ) : null}
       </row>
       <Reveal open={detailOpen}>
-        <col gap={4} pt={4} pl={23} minW={0}>
+        <col gap={4} pt={4} pl={indent} minW={0}>
           {parentDetail ? (
-            <text {...META_TEXT} color={t.c.textWeak} maxLines={2} truncate>
+            <text {...text.meta} color={t.c.textWeak} maxLines={2} truncate>
               {parentDetail}
             </text>
           ) : null}
@@ -272,7 +278,7 @@ const TaskRow = memo(function TaskRow({
                 </col>
               ) : null}
               {extraFiles.length > 0 ? (
-                <row role="button" focusable expanded={filesExpanded} py={4} px={6} mx={-6} my={-4} radius={6} hoverFill={l.hover} motion={{ dur: 0.12 }} onPress={() => setFilesExpanded((value) => !value)} hoverGroup>
+                <row role="button" focusable expanded={filesExpanded} py={s.rowPy - 2} px={s.rowPx} mx={-s.rowPx} my={-4} radius={s.radius - 2} hoverFill={l.hover} motion={{ dur: 0.12 }} onPress={() => setFilesExpanded((value) => !value)} hoverGroup>
                   <text {...toggleText} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap truncate>
                     {tPlural("shell.workspace.moreFiles", extraFiles.length)}
                   </text>
@@ -289,7 +295,7 @@ const TaskRow = memo(function TaskRow({
               ) : null}
             </col>
           ) : null}
-          {childContent ? <col ml={-23}>{childContent}</col> : null}
+          {childContent ? <col ml={-indent}>{childContent}</col> : null}
         </col>
       </Reveal>
     </col>
@@ -318,8 +324,9 @@ const TasksList = memo(function TasksList({
   steps?: Readonly<Record<string, readonly TaskStep[]>>;
 }) {
   const t = useT();
+  const s = useActivityScale();
   return (
-    <col role="list" gap={2} mt={nested ? 6 : 0} pl={nested ? 23 : 0} layout={0.32}>
+    <col role="list" gap={2} mt={nested ? 6 : 0} pl={nested ? s.iconBox + s.rowGap - 3 : 0} layout={0.32}>
       {rows.map((row) =>
         row.kind === "task" ? (
           <TaskRow
@@ -376,6 +383,7 @@ const TasksList = memo(function TasksList({
 function CloudBrowserNeedsYouList({ interactions, onNavigate }: { interactions: readonly CloudBrowserInteractionSummary[]; onNavigate?: () => void }) {
   const t = useT();
   const tk = useTokens();
+  const s = useActivityScale();
   const accent = (pct: number) => mixOklch(tk.c.accent, pct, "transparent");
   return (
     <col role="list" label={t("cloudBrowser.needsYou.title")} gap={5}>
@@ -387,11 +395,11 @@ function CloudBrowserNeedsYouList({ interactions, onNavigate }: { interactions: 
             role="button" focusable
             label={origin}
             align="center"
-            gap={9}
+            gap={s.rowGap - 1}
             minW={0}
-            py={7}
-            px={8}
-            radius={10}
+            py={s.rowPy + 1}
+            px={s.rowPx + 2}
+            radius={s.radius + 2}
             border={mixOklch(tk.c.accent, 12, tk.c.borderWeak)}
             hoverBorder={mixOklch(tk.c.accent, 24, tk.c.borderWeak)}
             fill={accent(5)}
@@ -402,18 +410,18 @@ function CloudBrowserNeedsYouList({ interactions, onNavigate }: { interactions: 
               onNavigate?.();
             }}
           >
-            <box w={26} h={26} radius={8} center fill={accent(10)} shrink={false}>
-              <Icon icon={Icons.stella.Lock} size={14} color={tk.c.textBase} />
+            <box w={s.iconBox + 10} h={s.iconBox + 10} radius={s.radius} center fill={accent(10)} shrink={false}>
+              <Icon icon={Icons.stella.Lock} size={s.icon} color={tk.c.textBase} />
             </box>
             <col grow={1} minW={0}>
-              <text {...look(fontSize.sm, 500)} color={tk.c.textStrong} nowrap truncate>
+              <text {...look(s.title - 1, 500)} color={tk.c.textStrong} nowrap truncate>
                 {origin}
               </text>
-              <text {...look(fontSize.xs, 400)} color={tk.c.textWeak} nowrap truncate>
+              <text {...look(s.meta, 400)} color={tk.c.textWeak} nowrap truncate>
                 {interaction.kind === "device_code" ? t("cloudBrowser.needsYou.deviceCode", { origin }) : t("cloudBrowser.needsYou.signIn", { origin })}
               </text>
             </col>
-            <text {...look(fontSize.xs, 500)} color={tk.c.textWeak} shrink={false}>
+            <text {...look(s.meta, 500)} color={tk.c.textWeak} shrink={false}>
               {t("cloudBrowser.needsYou.open")}
             </text>
           </row>
@@ -448,7 +456,9 @@ export const WorkspaceSections = memo(function WorkspaceSections({
 } = {}) {
   const t = useT();
   const tk = useTokens();
-  const scheduleRowText = useInheritedLook(ROW_TEXT);
+  const s = useActivityScale();
+  const text = useActivityText();
+  const scheduleRowText = text.row;
   const chat = useChatRuntime();
   const { state } = useUiState();
 
@@ -695,7 +705,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     return (
       <>
         <col id="workspace-sections" maxH="100%" minH={0} scrollY>
-          <col shrink={false} pt={12} px={14} pb={14} layout={0.18} gap={2}>
+          <col shrink={false} pt={s.pad.top} px={s.pad.x} pb={s.pad.bottom} layout={0.18} gap={2}>
             {needsCount > 0 ? (
               <col role="list" label="Needs you" gap={2}>
                 {head("Needs you")}
@@ -710,7 +720,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 {visibleActivity.active.length > 0 ? list(visibleActivity.active) : null}
                 {visibleActivity.paused.map((group) => (
                   <col key={group.key} mt={6}>
-                    <text {...look(fontSize.xs, 500, { lh: 1.35 })} color={tk.c.textWeak} mb={2} nowrap truncate>
+                    <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
                       {agentPauseLabel(group.pause)}
                     </text>
                     {list(group.rows)}
@@ -746,11 +756,11 @@ export const WorkspaceSections = memo(function WorkspaceSections({
             <WorkspaceSection title="Schedule" sectionId="schedule">
               <col gap={2}>
                 {upNext.map((entry) => (
-                  <row key={`${entry.kind}:${entry.id}`} role="button" focusable label={entry.name.trim()} align="center" gap={8} minW={0} py={4} px={6} mx={-6} my={-1} radius={6} hoverFill={stripLook(tk).hover} motion={{ dur: 0.12 }} onPress={() => setOpenScheduleEntry(entry)} hoverGroup>
+                  <row key={`${entry.kind}:${entry.id}`} role="button" focusable label={entry.name.trim()} align="center" gap={s.rowGap - 2} minW={0} py={s.rowPy - 2} px={s.rowPx} mx={-s.rowPx} my={-1} radius={s.radius - 2} hoverFill={stripLook(tk).hover} motion={{ dur: 0.12 }} onPress={() => setOpenScheduleEntry(entry)} hoverGroup>
                     <text {...scheduleRowText} color={tk.c.textBase} hoverColor={tk.c.textStrong} grow={1} minW={0} nowrap truncate>
                       {entry.name.trim()}
                     </text>
-                    <text {...look(fontSize.xs, 500, { em: 0 })} color={tk.c.textWeak} shrink={false} nowrap>
+                    <text {...look(s.meta, 500, { em: 0 })} color={tk.c.textWeak} shrink={false} nowrap>
                       {formatNextRun(entry.nextRunAtMs, nowMs)}
                     </text>
                   </row>
@@ -783,7 +793,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
             {visibleActivity.active.length > 0 ? list(visibleActivity.active) : null}
             {visibleActivity.paused.map((group, index) => (
               <col key={group.key} mt={index > 0 || visibleActivity.active.length > 0 ? 12 : 0}>
-                <text {...look(fontSize.xs, 500, { lh: 1.35 })} color={tk.c.textWeak} mb={2} nowrap truncate>
+                <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
                   {agentPauseLabel(group.pause)}
                 </text>
                 {list(group.rows)}
@@ -807,11 +817,11 @@ export const WorkspaceSections = memo(function WorkspaceSections({
           <WorkspaceSection title="Schedule" sectionId="schedule">
             <col gap={2}>
               {upNext.map((entry) => (
-                <row key={`${entry.kind}:${entry.id}`} role="button" focusable label={entry.name.trim()} align="center" gap={8} minW={0} py={4} px={6} mx={-6} my={-1} radius={6} hoverFill={stripLook(tk).hover} motion={{ dur: 0.12 }} onPress={() => setOpenScheduleEntry(entry)} hoverGroup>
+                <row key={`${entry.kind}:${entry.id}`} role="button" focusable label={entry.name.trim()} align="center" gap={s.rowGap - 2} minW={0} py={s.rowPy - 2} px={s.rowPx} mx={-s.rowPx} my={-1} radius={s.radius - 2} hoverFill={stripLook(tk).hover} motion={{ dur: 0.12 }} onPress={() => setOpenScheduleEntry(entry)} hoverGroup>
                   <text {...scheduleRowText} color={tk.c.textBase} hoverColor={tk.c.textStrong} grow={1} minW={0} nowrap truncate>
                     {entry.name.trim()}
                   </text>
-                  <text {...look(fontSize.xs, 500, { em: 0 })} color={tk.c.textWeak} shrink={false} nowrap>
+                  <text {...look(s.meta, 500, { em: 0 })} color={tk.c.textWeak} shrink={false} nowrap>
                     {formatNextRun(entry.nextRunAtMs, nowMs)}
                   </text>
                 </row>

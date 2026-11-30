@@ -3,8 +3,6 @@ export const IPC_WINDOW_MAXIMIZE = "window:maximize" as const;
 export const IPC_WINDOW_CLOSE = "window:close" as const;
 export const IPC_WINDOW_IS_MAXIMIZED = "window:isMaximized" as const;
 export const IPC_WINDOW_SHOW = "window:show" as const;
-export const IPC_WINDOW_SET_NATIVE_BUTTONS_VISIBLE =
-  "window:setNativeButtonsVisible" as const;
 
 export const IPC_DISPLAY_UPDATE = "display:update" as const;
 export const IPC_DISPLAY_READ_FILE = "display:readFile" as const;
@@ -228,9 +226,6 @@ export const IPC_SHELL_SAVE_FILE_AS = "shell:saveFileAs" as const;
 export const IPC_SHELL_LIST_OPENERS = "shell:listExternalOpeners" as const;
 export const IPC_SHELL_OPEN_WITH = "shell:openWithExternal" as const;
 export const IPC_SHELL_OPEN_PATH = "shell:openPath" as const;
-export const IPC_CONTEXT_MENU_COLLECT = "contextMenu:collect" as const;
-export const IPC_CONTEXT_MENU_ITEMS = "contextMenu:items" as const;
-export const IPC_CONTEXT_MENU_SELECT = "contextMenu:select" as const;
 export const IPC_PREFERENCES_GET_MODELS =
   "preferences:getLocalModelPreferences" as const;
 export const IPC_PREFERENCES_SET_MODELS =
@@ -276,8 +271,6 @@ export const IPC_PREFERENCES_SET_ONBOARDING_COMPLETED =
   "preferences:setOnboardingCompleted" as const;
 export const IPC_GLOBAL_SHORTCUTS_SET_SUSPENDED =
   "globalShortcuts:setSuspended" as const;
-export const IPC_DIAGNOSTICS_RECORD_HEAP_TRACE =
-  "diagnostics:recordHeapTrace" as const;
 export const IPC_DIAGNOSTICS_REPORT_ERROR = "diagnostics:reportError" as const;
 export const IPC_DIAGNOSTICS_REPORT_TIMING =
   "diagnostics:reportTiming" as const;

@@ -1,15 +1,14 @@
-// desktop-ui's VITE_* configuration (backend URL, Turnstile key, apps hosts) in process.env, read
-// the way master's renderer build reads it, so the UI bundle's `import.meta.env` and Electron
-// main's build-time defines both see it.
+// The UI's VITE_* configuration (backend URL, Turnstile key, apps hosts; packages/desktop-rune/.env)
+// in process.env, so the UI bundle's `import.meta.env` and main both see it.
 
 import path from "node:path";
 import { loadRendererEnv } from "@stella/node-shared/renderer/env";
 import { uiBuildMode } from "./ui-mode";
 
-const DESKTOP_UI = path.resolve(import.meta.dir, "../../../desktop-ui");
+const ENV_DIR = path.resolve(import.meta.dir, "../..");
 
 export function applyUiEnv() {
-  const env = loadRendererEnv(DESKTOP_UI, uiBuildMode());
+  const env = loadRendererEnv(ENV_DIR, uiBuildMode());
   for (const [key, value] of Object.entries(env)) {
     if (key.startsWith("VITE_") && process.env[key] === undefined) process.env[key] = String(value);
   }

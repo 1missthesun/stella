@@ -4,7 +4,6 @@ import type {} from "react";
 export type * from "../host/rune-jsx/props";
 
 declare global {
-  // eslint-disable-next-line no-var
   var stella: {
     store: import("../host/store").Store;
     useStore: <T>(sel: (s: import("../host/store").AppState) => T) => T;

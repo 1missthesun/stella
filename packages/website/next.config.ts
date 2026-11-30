@@ -1,14 +1,27 @@
 import type { NextConfig } from "next";
 import path from "path";
-import { loadEnv } from "vite";
+import { readFileSync } from "fs";
 import { MOVED_ANSWER_SLUGS } from "./src/lib/moved-answers";
 import { MOVED_FIX_PAGES } from "./src/lib/problems/moved-fix";
 
-const desktopPublicEnv = loadEnv(
-  process.env.NODE_ENV || "production",
-  path.resolve(__dirname, "../desktop-ui"),
-  "VITE_",
-);
+// The desktop app's public VITE_* settings (packages/desktop-rune/.env and its mode/local files).
+const desktopPublicEnv = ((dir: string, mode: string) => {
+  const env: Record<string, string> = {};
+  for (const name of [".env", ".env.local", `.env.${mode}`, `.env.${mode}.local`]) {
+    let text = "";
+    try {
+      text = readFileSync(path.join(dir, name), "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split(/\r?\n/)) {
+      const match = /^\s*(?:export\s+)?(VITE_[\w.]*)\s*=\s*(.*?)\s*$/.exec(line);
+      if (match) env[match[1]!] = match[2]!.replace(/^(["'`])(.*)\1$/, "$2");
+    }
+  }
+  for (const [key, value] of Object.entries(process.env)) if (key.startsWith("VITE_") && value !== undefined) env[key] = value;
+  return env;
+})(path.resolve(__dirname, "../desktop-rune"), process.env.NODE_ENV || "production");
 const stellaBackendUrl = (
   process.env.NEXT_PUBLIC_STELLA_BACKEND_URL ||
   desktopPublicEnv.VITE_STELLA_BACKEND_URL ||

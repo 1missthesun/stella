@@ -14,7 +14,7 @@ import { useUiState } from "@/context/ui-state";
 import { useChatComputer } from "../global/devices/use-devices";
 import { followModelChat } from "../settings/model-preferences";
 
-const AgentModelPicker = lazyScreen(() => import("../replace/global/settings/AgentModelPicker"), (module) => module.AgentModelPicker);
+const AgentModelPicker = lazyScreen(() => import("../global/settings/AgentModelPicker"), (module) => module.AgentModelPicker);
 
 /** desktop-ui's `GlobalModelsControl` in the top bar: "Models" and its picker popover. */
 export function GlobalModelsControl({ visible = true }: { visible?: boolean; placement?: "footer" | "topbar" }) {

@@ -2,8 +2,8 @@
 // in Rune the UI is the host's hot-swapped `ui/`, so only the protocols WebViews read from
 // (stella-media, canvas) are served, and interface changes go to the host's UI swap.
 
-import { serveCanvasProtocol } from "../../../desktop/electron/source/canvas-protocol";
-import { serveMediaProtocol } from "../../../desktop/electron/source/media-protocol";
+import { serveCanvasProtocol } from "../../main/source/canvas-protocol";
+import { serveMediaProtocol } from "../../main/source/media-protocol";
 import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin";
 
 export type RendererApplyOutcome =

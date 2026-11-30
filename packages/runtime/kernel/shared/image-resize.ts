@@ -7,7 +7,7 @@ import {
   SAFE_FALLBACK_MAX_BYTES,
   SAFE_FALLBACK_MAX_EDGE,
 } from "./image-caps.js";
-import { applyExifOrientation } from "./exif-orientation.js";
+import { applyExifOrientation } from "@stella/node-shared/shared/exif-orientation.js";
 import { loadPhoton } from "./photon.js";
 import { encodePng } from "./png-encode.js";
 

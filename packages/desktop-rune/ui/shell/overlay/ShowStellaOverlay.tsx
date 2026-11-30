@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ShowStellaInk, ShowStellaOverlayState } from "@stella/contracts/desktop/show-stella";
-import { ShowStellaRecorder } from "../../replace/features/show-stella/show-stella-recorder";
+import { ShowStellaRecorder } from "../../features/show-stella/show-stella-recorder";
 import { viewAtom } from "@/platform/view-state/view-state";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../kit";

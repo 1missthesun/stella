@@ -24,22 +24,24 @@ import { installRendererErrorReporting } from "@/platform/diagnostics/report-err
 import { ThemeProvider, useTokens } from "../theme";
 import { ToastRegion } from "../kit";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { mounted, Nothing } from "./mount";
 import { FullShell } from "../shell/FullShell";
 import { LaunchSplash } from "../shell/LaunchSplash";
 import { useNotificationToastSpace } from "../features/notifications/NotificationBell";
 import { UpdateTransitionLayer, useUpdateTransitionAppLook } from "../shell/update-transition/UpdateTransitionLayer";
 import { ViewsAccountBridge } from "../views/ViewsAccountBridge";
+import { RemoteExecutionConsentLayer } from "../global/execution/RemoteExecutionConsentLayer";
+import { DeviceWorkOfferLayer } from "../global/execution/DeviceWorkOfferLayer";
+import { SavedValuesDeviceLayer } from "../features/saved-values/SavedValuesDeviceLayer";
 
-const RemoteExecutionConsentLayer = mounted(import.meta.glob("../replace/global/execution/RemoteExecutionConsentLayer.tsx", { eager: true }), "RemoteExecutionConsentLayer", Nothing);
-const DeviceWorkOfferLayer = mounted(import.meta.glob("../replace/global/execution/DeviceWorkOfferLayer.tsx", { eager: true }), "DeviceWorkOfferLayer", Nothing);
-const SavedValuesDeviceLayer = mounted(import.meta.glob("../replace/features/saved-values/SavedValuesDeviceLayer.tsx", { eager: true }), "SavedValuesDeviceLayer", Nothing);
-const ToastProvider = mounted<{ children: ReactNode }>(import.meta.glob("../replace/ui/toast.tsx", { eager: true }), "ToastProvider", ({ children }) => (
-  <>
-    {children}
-    <AppToastRegion />
-  </>
-));
+/** The window's toasts, starting below the notification toast. */
+function ToastProvider({ children }: { children: ReactNode }) {
+  return (
+    <>
+      {children}
+      <AppToastRegion />
+    </>
+  );
+}
 
 function AppToastRegion() {
   return <ToastRegion top={48 + useNotificationToastSpace()} />;

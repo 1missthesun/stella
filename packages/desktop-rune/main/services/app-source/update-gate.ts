@@ -1,0 +1,275 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { DirectoryLinkError, linkDirectory, removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
+import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
+
+export type GateResult = { ok: true } | { ok: false; output: string };
+
+type Log = (event: string, data: Record<string, unknown>) => void;
+
+const BUILD_TIMEOUT_MS = 5 * 60_000;
+const OUTPUT_LIMIT = 4_000;
+// The check builds the host bundle of the version being checked, with Bun, the way the host
+// builds itself at start (packages/desktop-rune/host/services/host-bundle.ts).
+const RUNE_HOST_BUILDER = path.join("packages", "desktop-rune", "host", "services", "host-bundle-build.ts");
+const RUNE_HOST_BUILD = path.join("packages", "desktop-rune", ".cache", "host", "current.json");
+
+type ScratchOptions = { background?: boolean; signal?: AbortSignal };
+
+/** The commit's whole tree: the host reads most of it. */
+const writeTree = async (cwd: string, commit: string, scratch: string, options: ScratchOptions) => {
+  await removeScratchDir(scratch);
+  await fs.mkdir(scratch, { recursive: true });
+  const index = `${scratch}.index`;
+  const env = { GIT_INDEX_FILE: index };
+  const gitOptions = { env, ...options };
+  try {
+    await git(cwd, ["read-tree", commit], gitOptions);
+    await git(cwd, ["checkout-index", "-a", "-f", `--prefix=${scratch}${path.sep}`], gitOptions);
+  } finally {
+    await fs.rm(index, { force: true });
+  }
+};
+
+/** What `bun install` reads of a commit: root files, patches and every package.json. */
+const writeManifests = async (cwd: string, commit: string, scratch: string, signal?: AbortSignal) => {
+  await removeScratchDir(scratch);
+  await fs.mkdir(scratch, { recursive: true });
+  const index = `${scratch}.index`;
+  const gitOptions = { env: { GIT_INDEX_FILE: index }, background: true, signal };
+  try {
+    await git(cwd, ["read-tree", commit], gitOptions);
+    const files = (await git(cwd, ["ls-files", "-z"], gitOptions))
+      .split("\0")
+      .filter(
+        (file) =>
+          file &&
+          (!file.includes("/") || file.startsWith("patches/") || path.posix.basename(file) === "package.json"),
+      );
+    await git(cwd, ["checkout-index", "-f", "-z", "--stdin", `--prefix=${scratch}${path.sep}`], {
+      ...gitOptions,
+      input: `${files.join("\0")}\0`,
+    });
+  } finally {
+    await fs.rm(index, { force: true });
+  }
+};
+
+export const linkNodeModules = async (cwd: string, scratch: string) => {
+  await linkDirectory(path.join(cwd, "node_modules"), path.join(scratch, "node_modules"));
+  const packages = await fs
+    .readdir(path.join(scratch, "packages"), { withFileTypes: true })
+    .catch(() => []);
+  for (const entry of packages) {
+    if (!entry.isDirectory()) continue;
+    const from = path.join(cwd, "packages", entry.name, "node_modules");
+    if (!(await fs.stat(from).catch(() => null))) continue;
+    await linkDirectory(from, path.join(scratch, "packages", entry.name, "node_modules"));
+  }
+};
+
+export const linkFailureOutput = (error: DirectoryLinkError) =>
+  [
+    "The build check couldn't run on this computer, because the app's packages could not be linked into the check's scratch folder:",
+    error.message,
+    "Nothing is known to be wrong with the change itself. Make it in a draft, link the draft's packages there (packages/desktop/scripts/draft-deps.ts), and check that the host bundle builds (packages/desktop-rune/host/services/host-bundle-build.ts).",
+  ].join("\n");
+
+export const copyEnvFiles = async (cwd: string, scratch: string) => {
+  const dir = path.join("packages", "desktop-rune");
+  const names = await fs.readdir(path.join(cwd, dir)).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!name.startsWith(".env")) continue;
+    const target = path.join(scratch, dir, name);
+    if (await fs.stat(target).catch(() => null)) continue;
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.copyFile(path.join(cwd, dir, name), target).catch(() => undefined);
+  }
+};
+
+/**
+ * The files the Rune host's last bundle read: source-stamps.ts keys them by their path in the repo
+ * (absolute only outside it, and bun.lock for anything in node_modules).
+ */
+const recordedHostInputs = async (cwd: string) => {
+  try {
+    const parsed = JSON.parse(await fs.readFile(path.join(cwd, RUNE_HOST_BUILD), "utf8")) as {
+      stamps?: Record<string, unknown>;
+    };
+    const inputs = new Set<string>();
+    for (const key of Object.keys(parsed.stamps ?? {})) {
+      const relative = path.isAbsolute(key) ? path.relative(cwd, key) : key;
+      if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+        inputs.add(relative.split(path.sep).join("/"));
+      }
+    }
+    return inputs;
+  } catch {
+    return new Set<string>();
+  }
+};
+
+const recordedBundleInputs = recordedHostInputs;
+
+export const changesMainBundle = async (cwd: string, files: string[]) => {
+  const recorded = await recordedBundleInputs(cwd);
+  return files.some((file) => recorded.has(file));
+};
+
+export const touchesBundleInputs = async (cwd: string, files: string[]) => {
+  const recorded = await recordedBundleInputs(cwd);
+  return files.some(
+    (file) =>
+      recorded.has(file) ||
+      !file.includes("/") ||
+      file.startsWith("packages/contracts/") ||
+      file.startsWith("packages/desktop/") ||
+      file.startsWith("packages/node-shared/") ||
+      file.startsWith("packages/runtime/") ||
+      file.startsWith("packages/desktop-rune/ui/shared/i18n/") ||
+      file.startsWith("packages/desktop-rune/.env") ||
+      file.startsWith("packages/desktop-rune/host/") ||
+      file.startsWith("packages/desktop-rune/main/") ||
+      path.posix.basename(file) === "package.json" ||
+      path.posix.basename(file).startsWith("tsconfig") ||
+      path.posix.basename(file) === "bun.lock",
+  );
+};
+
+const changedFiles = async (cwd: string, from: string, to: string) => {
+  const changed = await gitRaw(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to]);
+  return changed.code === 0 ? changed.stdout.split("\0").filter(Boolean) : null;
+};
+
+export type ScratchBuild =
+  | { ok: true; ms: number }
+  | { ok: false; ms: number; output: string };
+
+export const buildOnScratch = async (args: {
+  cwd: string;
+  commit: string;
+  scratch: string;
+  background?: boolean;
+  signal?: AbortSignal;
+}): Promise<ScratchBuild> => {
+  const { cwd, commit, scratch } = args;
+  const options = { background: args.background, signal: args.signal };
+  const startedAt = Date.now();
+  try {
+    let result;
+    try {
+      await writeTree(cwd, commit, scratch, options);
+      await linkNodeModules(cwd, scratch);
+      await copyEnvFiles(cwd, scratch);
+      const builder = path.join(scratch, RUNE_HOST_BUILDER);
+      result = await run(process.execPath, [builder], {
+        cwd: path.dirname(builder),
+        timeoutMs: BUILD_TIMEOUT_MS,
+        ...options,
+      });
+    } catch (error) {
+      if (!(error instanceof DirectoryLinkError)) throw error;
+      return { ok: false, ms: Date.now() - startedAt, output: linkFailureOutput(error) };
+    }
+    if (result.code !== 0) {
+      const output = `${result.stdout}\n${result.stderr}`.trim();
+      return { ok: false, ms: Date.now() - startedAt, output: output.slice(-OUTPUT_LIMIT) };
+    }
+    return { ok: true, ms: Date.now() - startedAt };
+  } finally {
+    await removeScratchDir(scratch);
+  }
+};
+
+export const checkMergedUpdate = async (
+  cwd: string,
+  commit: string,
+  scratch: string,
+  log: Log,
+  options: { background?: boolean; signal?: AbortSignal } = {},
+): Promise<GateResult> => {
+  const files = await changedFiles(cwd, "HEAD", commit);
+  if (files && !(await touchesBundleInputs(cwd, files))) {
+    log("app-source.update-gate", { code: 0, ms: 0, skipped: "no build inputs changed" });
+    return { ok: true };
+  }
+  const result = await buildOnScratch({ cwd, commit, scratch, ...options });
+  log("app-source.update-gate", { code: result.ok ? 0 : 1, ms: result.ms });
+  return result.ok ? { ok: true } : { ok: false, output: result.output };
+};
+
+export const prepareInstallAhead = async (cwd: string, log: Log): Promise<boolean> => {
+  const startedAt = Date.now();
+  const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
+  try {
+    const result = await run(
+      bun,
+      [path.join(cwd, "packages", "desktop", "scripts", "prepare-install.mjs")],
+      { cwd, timeoutMs: 10 * 60_000 },
+    );
+    log("app-source.prepare-install", { code: result.code, ms: Date.now() - startedAt });
+    return result.code === 0;
+  } catch (error) {
+    log("app-source.prepare-install", {
+      code: -1,
+      ms: Date.now() - startedAt,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+};
+
+const lockedPackages = (text: string) => {
+  const found = new Set<string>();
+  try {
+    const parsed = JSON.parse(text.replace(/,(\s*[}\]])/g, "$1")) as {
+      packages?: Record<string, unknown>;
+    };
+    for (const entry of Object.values(parsed.packages ?? {})) {
+      if (!Array.isArray(entry)) continue;
+      const [spec, registry] = entry as unknown[];
+      if (typeof spec !== "string" || registry !== "") continue;
+      const at = spec.lastIndexOf("@");
+      if (at <= 0 || !/^\d/.test(spec.slice(at + 1))) continue;
+      found.add(spec);
+    }
+  } catch {}
+  return found;
+};
+
+export const warmDependencies = async (args: {
+  cwd: string;
+  from: string;
+  to: string;
+  scratch: string;
+  log: Log;
+  signal?: AbortSignal;
+}): Promise<void> => {
+  const { cwd, from, to, scratch, log, signal } = args;
+  const startedAt = Date.now();
+  const lock = async (commit: string) =>
+    (await gitRaw(cwd, ["show", `${commit}:bun.lock`], { signal })).stdout;
+  try {
+    const before = lockedPackages(await lock(from));
+    const added = [...lockedPackages(await lock(to))].filter((spec) => !before.has(spec));
+    if (added.length === 0) return;
+    const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
+    // Only what the install will fetch (packages/desktop/scripts/lib/install-set.mjs): the
+    // new commit's manifests installed the same way, into a throwaway folder.
+    await writeManifests(cwd, to, scratch, signal);
+    const install = await run(
+      bun,
+      ["install", "--frozen-lockfile", "--ignore-scripts", "--no-summary", "--filter", "!./"],
+      { cwd: scratch, timeoutMs: 10 * 60_000, background: true, signal },
+    );
+    log("app-source.prepare-deps", { packages: added.length, code: install.code, ms: Date.now() - startedAt });
+  } catch (error) {
+    log("app-source.prepare-deps", {
+      code: -1,
+      ms: Date.now() - startedAt,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  } finally {
+    await fs.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+  }
+};

@@ -23,7 +23,7 @@ import {
   type ViewDriveClient,
 } from "@stella/views/picked-files";
 import { soundGate, soundKey, soundLength, soundSamples, soundVoices, soundWav } from "@stella/views/sound";
-import { playAudioFile } from "../electron/audio-player";
+import { playAudioFile } from "../platform/audio-player";
 import type { engine as BridgeEngine } from "../bridge";
 import type { ImageJob, ImageResult } from "./view-image-worker";
 

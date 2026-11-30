@@ -9,7 +9,7 @@ import { useActiveSidebarSection } from "@/features/workspace-display/sidebar-se
 import { useDisplayPanelOpen } from "@/features/workspace-display/tab-store";
 import { copyText } from "@/platform/context-menu";
 import { normalizedHttpUrl } from "@/features/chat/lib/stella-web-links";
-import agentCursor from "../../../../desktop-ui/public/stella-agent-cursor.png";
+import agentCursor from "../../../public/stella-agent-cursor.png";
 import { contextMenu } from "../../chat/context-menu";
 import { Icon, Icons, MANROPE_CH, type IconData } from "../../kit";
 import { Button } from "../../kit/compat";
@@ -264,7 +264,6 @@ const LOADING_BAR = 0.38;
 
 /** desktop-ui's `BrowserSection`: Stella's browser tabs for this chat, with the page drawn by the host's browser view. */
 export function BrowserSection() {
-  const t = useT();
   const tk = useTokens();
   const chat = useChatRuntime();
   const activeSection = useActiveSidebarSection();

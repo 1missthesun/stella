@@ -23,7 +23,6 @@ import {
 export function WebsiteModelPicker({
   active = true,
   onSelected,
-  className,
 }: {
   active?: boolean;
   onSelected?: () => void;

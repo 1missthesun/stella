@@ -1,6 +1,6 @@
 import { HostWindows } from "../host/HostWindows";
 import { PopupMenus } from "../host/PopupMenus";
-import type { WindowSnapshot } from "../../host/electron/browser-window";
+import type { WindowSnapshot } from "../../host/platform/browser-window";
 import { SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
 import { useScopedWindowKeyProps, useWindowKeyProps } from "../shell/window-keys";
 import { useNativeFontSmoothingEnabled } from "@/shared/lib/native-font-smoothing";

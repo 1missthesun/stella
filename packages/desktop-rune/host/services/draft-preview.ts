@@ -26,8 +26,8 @@ import { command, engine, engineApi, now, onEngineEvent, request, type ElementIn
 import { createScopedRoot, pressedByKeys, type ScopedRoot } from "../reconciler";
 import { createStore, makeUseStore, type AppState, type Store } from "../store";
 import { MemoryStorage } from "../dom/storage";
-import { WebContentsView, type WindowSnapshot } from "../electron/browser-window";
-import { serveInBrowser, WebContents } from "../electron/web-contents";
+import { WebContentsView, type WindowSnapshot } from "../platform/browser-window";
+import { serveInBrowser, WebContents } from "../platform/web-contents";
 import { createUiLoader } from "./ui-loader";
 import { scopeUiFacing } from "./ui-scope";
 import { rendererApiFor } from "./renderer-api";
@@ -181,7 +181,7 @@ class Preview {
     this.loader.warm();
     this.idleTimer = setInterval(() => this.closeIfIdle(), IDLE_CHECK_MS);
     this.idleTimer.unref?.();
-    for (const dir of [path.join(ui, "ui"), path.join(worktree, "packages/desktop-ui/src")]) {
+    for (const dir of [path.join(ui, "ui")]) {
       if (!existsSync(dir)) continue;
       try {
         this.watchers.push(watch(dir, { recursive: true }, (_event, file) => {
@@ -625,8 +625,7 @@ const previewUrl = (name: string) => `${SCHEME}://${name}/`;
 export const openDraftPreview = async (options: {
   name: string;
   stellaAppDir: string;
-  preloadPath: string;
-  offscreen?: { deviceScaleFactor: number };
+  offscreen?: boolean;
 }): Promise<DraftPreview> => {
   const preview = await previewFor(options.name, options.stellaAppDir);
   preview.hold();

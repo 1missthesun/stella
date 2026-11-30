@@ -6,7 +6,7 @@
 
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { engine } from "../electron/engine";
+import { engine } from "../platform/engine";
 import { ChromiumMediaHost } from "./chromium-media";
 import type { AnalyserFrame, FromPage, HandleRef, MediaPageCaps, ToPage } from "./protocol";
 

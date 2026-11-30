@@ -3,12 +3,12 @@
 // windows' `<webview>`s (custom schemes, navigation, executeJavaScript).
 
 import { blob, freeBlob } from "../bridge";
-import { BrowserWindow, hostWindows, openWindowFrom, type WindowSnapshot } from "../electron/browser-window";
-import { engine } from "../electron/engine";
-import { hostDialogs, type HostDialogRequest } from "../electron/native";
-import { defaultSession, fetchProtocolIn, frameOf } from "../electron/session";
-import { WebContents } from "../electron/web-contents";
-import type { PageKey, PagePointer, PageWheel } from "../electron/chromium-page";
+import { BrowserWindow, hostWindows, openWindowFrom, type WindowSnapshot } from "../platform/browser-window";
+import { engine } from "../platform/engine";
+import { hostDialogs, type HostDialogRequest } from "../platform/native";
+import { defaultSession, fetchProtocolIn, frameOf } from "../platform/session";
+import { WebContents } from "../platform/web-contents";
+import type { PageKey, PagePointer, PageWheel } from "../platform/chromium-page";
 import { rendererApiFor, type ElectronApi } from "./renderer-api";
 import { mediaPage, voicePage, type MediaPage } from "../media/media-page";
 import type { P2pApi } from "@stella/contracts/p2p";

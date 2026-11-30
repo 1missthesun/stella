@@ -4,7 +4,7 @@ import {
   EVIDENCE_THUMBNAIL_SOURCE_MAX_BYTES,
   evidenceThumbnailSize,
 } from "@stella/contracts/chat-evidence-thumbnails";
-import { applyExifOrientation } from "./exif-orientation.js";
+import { applyExifOrientation } from "@stella/node-shared/shared/exif-orientation.js";
 import { loadPhoton } from "./photon.js";
 
 const flattenOntoWhite = (pixels: Uint8Array): boolean => {

@@ -183,12 +183,16 @@ const fingerprint = (root, dirs) => {
 };
 
 // What Electron left behind, which nothing uses or rebuilds any more:
-// the old web build's cache, the
+// the old web build's cache, the build output folder under its old name
+// (packages/desktop/dist-electron, now packages/desktop/dist), the
 // Electron renderer's module cache in userData (source/renderer-protocol.ts
 // rendererCacheDir) and, on a Mac, the launcher's signed Electron copies
 // (<launcher root>/bundles/electron-<version>).
 const electronLeftovers = (root, rendererCache) => {
-  const found = [path.join(root, "node_modules", ".cache", "stella-web-build")];
+  const found = [
+    path.join(root, "node_modules", ".cache", "stella-web-build"),
+    path.join(root, "packages", "desktop", "dist-electron"),
+  ];
   if (rendererCache) found.push(path.resolve(rendererCache));
   const launcher = launcherRootOf(root);
   const bundles = launcher && path.join(launcher, "bundles");

@@ -40,7 +40,7 @@ import path from "node:path";
 export const RUNTIME_BYTECODE_DIR_PARTS = [
   "packages",
   "desktop",
-  "dist-electron",
+  "dist",
   "runtime-bytecode",
 ] as const;
 
@@ -68,7 +68,6 @@ const SKIPPED_DIR_NAMES = new Set([
   "tests",
   "scripts",
   "dist",
-  "dist-electron",
   "browser-data",
   "bun-transpiler-cache",
 ]);

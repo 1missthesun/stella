@@ -11,7 +11,6 @@ const bannedPatterns = [
 const ignoredDirectories = new Set([
   "node_modules",
   "dist",
-  "dist-electron",
   "coverage",
   "release",
   ".image",

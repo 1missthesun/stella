@@ -91,7 +91,6 @@ export const isIgnoredDir = (name: string) =>
   name === "node_modules" ||
   name === ".git" ||
   name === "dist" ||
-  name === "dist-electron" ||
   name === "release";
 
 export const globToRegExp = (pattern: string) => {

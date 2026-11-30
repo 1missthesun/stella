@@ -43,7 +43,7 @@ export function ComposerNotice({
   const notice = useComposerNotice(conversationId);
   const features = useServerFeatures();
   const session = authClient.useSession();
-  const signedIn = Boolean(session.data?.user && !session.data.user.isAnonymous);
+  const signedIn = Boolean(session.data?.user);
   const billingStatus = useBackendView("billing.status", signedIn && !isSelfHostedLaunch ? {} : "skip").value;
   const lighterUntil = billingStatus?.usage?.lighterModelUntil ?? null;
   const [now, setNow] = useState(() => Date.now());

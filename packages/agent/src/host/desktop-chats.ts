@@ -60,6 +60,7 @@ import {
   piJournalUserMessage,
   piUserHidden,
   piUserView,
+  withSentAfterEntry,
   type PiChatEvent,
   type PiChatEventsPayload,
   type PiChatAgentsResult,
@@ -2427,7 +2428,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       return { submissionId: null, alreadyAnswered: true };
     }
     await afterStop(chat.harness, chat.root, context);
-    const input = await withReminders(conversationId, chat, content, sent);
+    const input = await withQueuedPlace(chat, await withReminders(conversationId, chat, content, sent));
     const submission = await chat.root.submit(
       { type: "input", content: input, requestId, whenBusy: "steer" },
       context,
@@ -2474,6 +2475,12 @@ export function desktopChats(options: DesktopChatsOptions) {
     noteUserMessages(view.messages, fresh);
     chat.reminderContext = fresh;
     return fresh;
+  };
+
+  const withQueuedPlace = async (chat: Chat, input: UserInput): Promise<UserInput> => {
+    if ((await chat.harness.snapshot(LiveDoc, chat.root.id, context))?.run === undefined) return input;
+    const latest = (await chat.root.entries({}, 1, undefined, context)).items[0];
+    return latest ? (withSentAfterEntry(input as Parameters<typeof withSentAfterEntry>[0], latest.id) as UserInput) : input;
   };
 
   const withReminders = async (

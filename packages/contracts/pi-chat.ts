@@ -15,6 +15,7 @@ export type PiPartMarks = {
   seq?: number;
   source?: "schedule";
   agentReport?: AgentReportEnvelope;
+  sentAfterEntry?: number;
 };
 
 export type PiUserDisplay = {
@@ -56,7 +57,7 @@ export type PiAssistantMessage = {
   errorMessage?: string;
   rawStopReason?: string;
   timestamp: number;
-  stella?: { hidden?: true };
+  stella?: { hidden?: true; entry?: number };
 } & PiVoiceMarks;
 export type PiToolResultMessage = {
   role: "toolResult";
@@ -562,6 +563,7 @@ export const piJournalUserMessage = (
         )[0];
   const hidden = piUserHidden(message);
   const agentReport = hidden ? piAgentReport(message) : null;
+  const sentAfterEntry = hidden ? undefined : piSentAfterEntry(message);
   const images: PiContentBlock[] = [];
   const files: Array<Record<string, unknown>> = [];
   const drivePaths: string[] = [];
@@ -595,8 +597,43 @@ export const piJournalUserMessage = (
       ...(providerAttachments.length > 0 ? { providerContext: { attachments: providerAttachments } } : {}),
       ...(display?.context ? { metadata: { context: display.context } } : {}),
       ...(agentReport ? { agentReport } : {}),
+      ...(sentAfterEntry !== undefined ? { sentAfterEntry } : {}),
     },
   };
+};
+
+/**
+ * A message sent while Stella was still working waits for the next step, so replies the
+ * model finishes meanwhile are recorded before it. They were shown below it, though: the
+ * newest entry at sending is kept on the message so those replies can stay below it.
+ */
+export const withSentAfterEntry = (content: string | PiUserPart[], entryId: number): PiUserPart[] => {
+  const parts: PiUserPart[] = typeof content === "string" ? [{ type: "text", text: content }] : [...content];
+  const at = parts.findIndex((part) => !part.stella?.hidden);
+  if (at < 0) return parts;
+  const part = parts[at]!;
+  parts[at] = { ...part, stella: { ...part.stella, sentAfterEntry: entryId } };
+  return parts;
+};
+
+export const piSentAfterEntry = (message: PiUserMessage): number | undefined => {
+  if (typeof message.content === "string") return undefined;
+  for (const part of message.content) {
+    if ((part.type === "text" || part.type === "image") && typeof part.stella?.sentAfterEntry === "number") {
+      return part.stella.sentAfterEntry;
+    }
+  }
+  return undefined;
+};
+
+export const withPiEntry = <T extends object>(message: T, entryId: number): T => {
+  const stella = (message as { stella?: Record<string, unknown> }).stella;
+  return { ...message, stella: { ...stella, entry: entryId } };
+};
+
+export const piEntryOf = (payload: unknown): number | undefined => {
+  const entry = (payload as { stella?: { entry?: unknown } } | null | undefined)?.stella?.entry;
+  return typeof entry === "number" && Number.isSafeInteger(entry) ? entry : undefined;
 };
 
 export const piProviderAttachmentPaths = (message: PiUserMessage): string[] => {

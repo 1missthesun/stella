@@ -34,6 +34,7 @@ import {
   piJournalUserMessage,
   piTerminalNotice,
   piUserView,
+  withPiEntry,
   type PiRemoteTurn,
   type PiUserMessage,
 } from "@stella/contracts/pi-chat";
@@ -621,7 +622,10 @@ export async function journalMirror(args: {
         if (entry?.model?.[0]) entries.push(entry);
       }
       if (known.get(localTurnId)?.s !== "held") return;
-      const messages = entries.map((entry) => entry.model![0]!);
+      const messages = entries.map((entry) => {
+        const message = entry.model![0]!;
+        return message.role === "assistant" ? withPiEntry(message, entry.id) : message;
+      });
       const last = [...messages].reverse().find((message) => message.role === "assistant");
       const safeguard =
         last?.role === "assistant" && isSafeguardBlock(last) ? ((await args.safeguardInfo?.(last)) ?? {}) : undefined;

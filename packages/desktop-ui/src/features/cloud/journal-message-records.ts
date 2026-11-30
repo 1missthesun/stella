@@ -5,7 +5,7 @@ import type {
   EventRecord,
   MessageRecord,
 } from "@stella/contracts/local-chat";
-import { isPiAgentText, isPiAskFirstText } from "@stella/contracts/pi-chat";
+import { isPiAgentText, isPiAskFirstText, piEntryOf } from "@stella/contracts/pi-chat";
 import { parseReminderCard, reminderMarkOf } from "@stella/contracts/reminders";
 import { parseWelcomeCard, WELCOME_TEXT, welcomeMarkOf } from "@stella/contracts/welcome-message";
 import { parseScheduleNoticeCard } from "@stella/contracts/schedule-notice";
@@ -239,6 +239,12 @@ const textPayload = (
       ? { source: record.payload.source }
       : {}),
     ...(asRecord(record.payload.usage) ? { usage: record.payload.usage } : {}),
+    ...(record.role === "assistant" && piEntryOf(record.payload) !== undefined
+      ? { piEntry: piEntryOf(record.payload) }
+      : {}),
+    ...(record.role === "user" && typeof record.payload.sentAfterEntry === "number"
+      ? { sentAfterEntry: record.payload.sentAfterEntry }
+      : {}),
   };
 };
 

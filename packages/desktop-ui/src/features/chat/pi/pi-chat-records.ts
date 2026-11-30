@@ -5,6 +5,7 @@ import {
   isPiScheduledInput,
   piJournalUserMessage,
   piMessageText,
+  withPiEntry,
   type PiChatState,
   type PiEntry,
 } from "@stella/contracts/pi-chat";
@@ -104,7 +105,7 @@ export const projectPiChat = (state: Pick<PiChatState, "entries" | "requestIds" 
     } else if (message.role === "assistant" && ("reminder" in message || "welcome" in message || "viewRestore" in message)) {
       continue;
     } else if (entry.kind === "pi.assistant" && message.role === "assistant") {
-      records.push({ ...base, role: "assistant", hidden: false, payload: message as unknown as Record<string, unknown> });
+      records.push({ ...base, role: "assistant", hidden: false, payload: withPiEntry(message, entry.id) as unknown as Record<string, unknown> });
       if (piMessageText(message).trim()) turn.assistantMessages += 1;
       const terminal = piTerminalNotice(message);
       ending = terminal

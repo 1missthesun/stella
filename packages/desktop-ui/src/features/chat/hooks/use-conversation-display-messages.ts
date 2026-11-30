@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useScheduledEvents } from "@/features/chat/hooks/use-scheduled-events";
 import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import { groupEventsIntoMessages } from "@/features/chat/lib/group-events-into-messages";
-import { assistantOwnerId, placeInConversation } from "@/features/chat/lib/message-order";
+import { assistantOwnerId, keepRepliesBelowQueuedMessages, placeInConversation } from "@/features/chat/lib/message-order";
 import { scheduledEventAnchors } from "@/features/chat/lib/scheduled-event-anchors";
 import {
   createLifecycleRoutingState,
@@ -134,10 +134,12 @@ export const useConversationDisplayMessages = ({
 
   const merged = useMemo(() => {
     const overlays = unrecordedOverlays(persistedMessages, overlayMessages);
-    return keepAssistantTurnsContiguous(
-      overlays.length > 0
-        ? placeInConversation(persistedMessages, overlays)
-        : persistedMessages,
+    return keepRepliesBelowQueuedMessages(
+      keepAssistantTurnsContiguous(
+        overlays.length > 0
+          ? placeInConversation(persistedMessages, overlays)
+          : persistedMessages,
+      ),
     );
   }, [overlayMessages, persistedMessages]);
 

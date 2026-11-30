@@ -9,7 +9,7 @@ import { useTokens } from "../../../desktop-rune/ui/theme";
 import { BODY_TEXT, TextScope } from "../../../desktop-rune/ui/kit/compat";
 import { ActivityOverview } from "../../../desktop-rune/ui/shell/sidebar-sections/HomeSection";
 import { Panel } from "../../../desktop-rune/ui/shell/topbar/chrome";
-import { AdaptiveGlass, GlassSheen, useGlassBackdrop } from "../../../desktop-rune/ui/shell/glass";
+import { GlassSheen } from "../../../desktop-rune/ui/shell/glass";
 import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../../../desktop-rune/ui/chat/TextShimmer";
 import { phoneGlass, rt } from "./rn";
 
@@ -61,45 +61,41 @@ export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: num
   }, [hasActivity]);
   const markState = busy && phase === "working" ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella") : "idle";
   const m = phoneGlass(tk);
-  const backdrop = useGlassBackdrop();
   const showLabel = busy && label !== null && maxWidth > HEIGHT * 2;
   const ariaLabel = busy && label ? t("app.chat.activityPill.openActivity", { label }) : t("app.chat.activityPill.idle");
 
   return (
     <>
-      <AdaptiveGlass>
-        <row
-          id="phone-status-pill"
-          role="button"
-          label={ariaLabel}
-          focusable={hasActivity}
-          h={HEIGHT}
-          minW={HEIGHT}
-          maxW={maxWidth}
-          pl={INSET}
-          pr={showLabel ? 16 : INSET}
-          gap={8}
-          align="center"
-          radius={HEIGHT / 2}
-          fx={m.fx}
-          fill={m.fill}
-          border={m.border}
-          onBackdrop={backdrop}
-          layout={0.4}
-          pressScale={hasActivity ? 0.95 : undefined}
-          onPress={hasActivity ? () => setOpen((o) => !o) : undefined}
-        >
-          <GlassSheen radius={HEIGHT / 2} />
-          <box key={`pop-${pop}`} w={MARK} h={MARK} center shrink={false} enter={pop > 0 ? { scale: 1.18, dur: 0.38, bounce: 0.35 } : undefined}>
-            <StellaCharacter size={MARK} state={markState} shape={busy ? "star" : "pebble"} eyeColor={tk.c.background} />
+      <row
+        id="phone-status-pill"
+        role="button"
+        label={ariaLabel}
+        focusable={hasActivity}
+        h={HEIGHT}
+        minW={HEIGHT}
+        maxW={maxWidth}
+        pl={INSET}
+        pr={showLabel ? 16 : INSET}
+        gap={8}
+        align="center"
+        radius={HEIGHT / 2}
+        fx={m.fx}
+        fill={m.fill}
+        border={m.border}
+        layout={0.4}
+        pressScale={hasActivity ? 0.95 : undefined}
+        onPress={hasActivity ? () => setOpen((o) => !o) : undefined}
+      >
+        <GlassSheen radius={HEIGHT / 2} />
+        <box key={`pop-${pop}`} w={MARK} h={MARK} center shrink={false} enter={pop > 0 ? { scale: 1.18, dur: 0.38, bounce: 0.35 } : undefined}>
+          <StellaCharacter size={MARK} state={markState} shape={busy ? "star" : "pebble"} eyeColor={tk.c.background} />
+        </box>
+        {showLabel ? (
+          <box key={label} minW={0} shrink enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>
+            <TextShimmer text={label!} look={LABEL} durationMs={1900} exclusiveGroup={CHAT_ACTIVITY_SHIMMER_GROUP} exclusivePriority={30} />
           </box>
-          {showLabel ? (
-            <box key={label} minW={0} shrink enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>
-              <TextShimmer text={label!} look={LABEL} durationMs={1900} exclusiveGroup={CHAT_ACTIVITY_SHIMMER_GROUP} exclusivePriority={30} />
-            </box>
-          ) : null}
-        </row>
-      </AdaptiveGlass>
+        ) : null}
+      </row>
       <Panel id="phone-status-pill-menu" anchor="phone-status-pill" open={open} onClose={() => setOpen(false)} align="center" gap={-HEIGHT} w={Math.min(352, window.innerWidth - 32)} maxH={Math.min(window.innerHeight * 0.6, 512)}>
         <col w="full" maxH={Math.min(window.innerHeight * 0.6, 512)} clip={0}>
           <TextScope base={BODY_TEXT}>

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useT } from "@/shared/i18n";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { alpha, useTokens } from "../../../../../desktop-rune/ui/theme";
-import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../../../../../desktop-rune/ui/shell/glass";
+import { chromeGlass, GlassSheen } from "../../../../../desktop-rune/ui/shell/glass";
 import { phoneMenu, type PhoneMenuItem } from "../../ask";
 import { glyph } from "../../icons";
 import { rt, useRn } from "../../rn";
@@ -25,7 +25,7 @@ function FilterButton({ open, narrowed, onPress }: { open: boolean; narrowed: bo
   const tr = useT();
   const m = chromeGlass(t).controls;
   return (
-    <box id={BUTTON_ID} role="button" label={tr("mobile.activityHub.files.filterLabel")} expanded={open} focusable w={SEARCH_HEIGHT} h={SEARCH_HEIGHT} radius={SEARCH_HEIGHT / 2} center fx={m.fx} fill={m.fill} border={m.border} onBackdrop={useGlassBackdrop()} pressScale={0.92} onPress={onPress}>
+    <box id={BUTTON_ID} role="button" label={tr("mobile.activityHub.files.filterLabel")} expanded={open} focusable w={SEARCH_HEIGHT} h={SEARCH_HEIGHT} radius={SEARCH_HEIGHT / 2} center fx={m.fx} fill={m.fill} border={m.border} pressScale={0.92} onPress={onPress}>
       <GlassSheen radius={SEARCH_HEIGHT / 2} />
       <Icon icon={glyph("filter")} size={18} color={narrowed ? t.c.primary : t.c.textStrong} />
     </box>
@@ -92,9 +92,7 @@ export function SearchStack({
           </box>
         ) : null}
       </row>
-      <AdaptiveGlass>
-        <FilterButton open={menuOpen} narrowed={narrowed} onPress={openFilter} />
-      </AdaptiveGlass>
+      <FilterButton open={menuOpen} narrowed={narrowed} onPress={openFilter} />
     </row>
   );
 }

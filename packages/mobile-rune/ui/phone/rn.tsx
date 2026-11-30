@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Icon, type IconData } from "../../../desktop-rune/ui/kit";
 import { alpha, derive, font, look, useTokens, type TextLook, type Tokens } from "../../../desktop-rune/ui/theme";
-import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../../../desktop-rune/ui/shell/glass";
+import { chromeGlass, GlassSheen } from "../../../desktop-rune/ui/shell/glass";
 import { glyph } from "./icons";
 
 // packages/mobile's design kit in Rune's terms: its colours (theme/colors.ts makeColors), its
@@ -353,12 +353,10 @@ export function GlassCircle({ id, icon, label, onPress, iconSize = 19, opacity, 
   const t = useTokens();
   const m = phoneGlass(t);
   return (
-    <AdaptiveGlass>
-      <box id={id} role="button" label={label} focusable w={44} h={44} radius={22} center fx={m.fx} fill={m.fill} border={m.border} onBackdrop={useGlassBackdrop()} pressScale={0.92} opacity={opacity} onPress={onPress}>
-        <GlassSheen radius={22} />
-        {icon ? <Icon icon={icon} size={iconSize} color={t.c.textStrong} /> : null}
-        {children}
-      </box>
-    </AdaptiveGlass>
+    <box id={id} role="button" label={label} focusable w={44} h={44} radius={22} center fx={m.fx} fill={m.fill} border={m.border} pressScale={0.92} opacity={opacity} onPress={onPress}>
+      <GlassSheen radius={22} />
+      {icon ? <Icon icon={icon} size={iconSize} color={t.c.textStrong} /> : null}
+      {children}
+    </box>
   );
 }

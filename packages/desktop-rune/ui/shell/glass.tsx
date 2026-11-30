@@ -1,7 +1,6 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
-import type { Backdrop, FxLayer, Glass } from "../../host/rune-jsx/props";
+import type { FxLayer, Glass } from "../../host/rune-jsx/props";
 import { solidEdge, type Material } from "../kit/legible-glass";
-import { alpha, derive, mix, ModeScope, useTokens, type Gradient, type Tokens } from "../theme";
+import { alpha, derive, mix, useTokens, type Gradient, type Tokens } from "../theme";
 
 /**
  * Liquid Glass for the chrome that floats over the chat (the top bar's capsules, the scroll button
@@ -85,37 +84,3 @@ export function GlassSheen({ radius }: { radius: number }) {
   if (!sheen) return null;
   return <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={radius} gradient={sheen} inert />;
 }
-
-const BackdropReport = createContext<((b: Backdrop) => void) | undefined>(undefined);
-
-/** Hysteresis on the backdrop's luminance: dark glass turns light over bright backdrops, light glass turns dark only over genuinely dark backdrops (preserving translucent light glass over vibrant blues/purples/corals). */
-function flips(dark: boolean, flipped: boolean, lum: number) {
-  return dark ? lum > (flipped ? 0.58 : 0.70) : lum < (flipped ? 0.30 : 0.22);
-}
-
-/**
- * Its glass and glyphs take the theme's other mode while what is behind the glass calls for it,
- * as Apple's small glass controls flip between light and dark. The glass element inside passes
- * `onBackdrop={useGlassBackdrop()}`.
- */
-export function AdaptiveGlass({ children }: { children: ReactNode }) {
-  const t = useTokens();
-  const [flip, setFlip] = useState({ dark: t.dark, on: false });
-  const on = !t.material.solid && flip.dark === t.dark && flip.on;
-  const report = useCallback(
-    (b: Backdrop) =>
-      setFlip((f) => {
-        const was = f.dark === t.dark && f.on;
-        const next = flips(t.dark, was, b.lum);
-        return f.dark === t.dark && was === next ? f : { dark: t.dark, on: next };
-      }),
-    [t.dark],
-  );
-  return (
-    <BackdropReport.Provider value={report}>
-      <ModeScope mode={t.dark !== on ? "dark" : "light"}>{children}</ModeScope>
-    </BackdropReport.Provider>
-  );
-}
-
-export const useGlassBackdrop = () => useContext(BackdropReport);

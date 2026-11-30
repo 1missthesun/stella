@@ -9,7 +9,7 @@ import { InlineWorkingIndicator } from "../../../../desktop-rune/ui/chat/InlineW
 import { rune } from "../../../../desktop-rune/ui/chat/engine";
 import { StellaCharacter } from "../../../../desktop-rune/ui/kit/StellaCharacter";
 import { font, useTokens } from "../../../../desktop-rune/ui/theme";
-import { AdaptiveGlass, GlassSheen, useGlassBackdrop } from "../../../../desktop-rune/ui/shell/glass";
+import { GlassSheen } from "../../../../desktop-rune/ui/shell/glass";
 import type { Layout, Loop, ScrollPos } from "../../../../desktop-rune/host/rune-jsx/props";
 import { useComputerMode } from "../../computer/computer-mode";
 import { useAccountComputers, usePairedComputers } from "../chat-settings/destination";
@@ -314,13 +314,11 @@ function SkipPill({ label, text, disabled, onPress }: { label: string; text: str
   const tokens = useTokens();
   const m = phoneGlass(tokens);
   return (
-    <AdaptiveGlass>
-      <box id="phone-onboarding-skip" role="button" label={label} focusable={!disabled} px={16} py={8} radius={999} fx={m.fx} fill={m.fill} border={m.border} onBackdrop={useGlassBackdrop()} pressScale={0.92} onPress={disabled ? undefined : onPress}>
-        <GlassSheen radius={18} />
-        <text {...rt(15, 500, -0.2)} color={tokens.c.textStrong}>
-          {text}
-        </text>
-      </box>
-    </AdaptiveGlass>
+    <box id="phone-onboarding-skip" role="button" label={label} focusable={!disabled} px={16} py={8} radius={999} fx={m.fx} fill={m.fill} border={m.border} pressScale={0.92} onPress={disabled ? undefined : onPress}>
+      <GlassSheen radius={18} />
+      <text {...rt(15, 500, -0.2)} color={tokens.c.textStrong}>
+        {text}
+      </text>
+    </box>
   );
 }

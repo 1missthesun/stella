@@ -21,7 +21,7 @@ import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../k
 import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
-import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../glass";
+import { chromeGlass, GlassSheen } from "../glass";
 import { notePhoneMoment, phoneBottomBarBase, setPhoneViewerChromeHidden, setPhoneViewerCovers, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { SharedLinksPanel, useViewId, ViewLinkPanel } from "../display/canvas-tab/CanvasShareBar";
@@ -273,9 +273,7 @@ function FloatingFilmstrip({ item, items, index, sets, set, viewportWidth }: { i
   }, [current]);
 
   return (
-    <AdaptiveGlass>
-      <FloatingFilmstripShell item={item} items={items} index={index} sets={sets} set={set} maxWidth={viewportWidth - STRIP_SIDE_MARGIN * 2} />
-    </AdaptiveGlass>
+    <FloatingFilmstripShell item={item} items={items} index={index} sets={sets} set={set} maxWidth={viewportWidth - STRIP_SIDE_MARGIN * 2} />
   );
 }
 
@@ -287,7 +285,6 @@ function FloatingFilmstripShell({ item, items, index, sets, set, maxWidth }: { i
   const locale = useLocale();
   const caption = sets.length > 1 && set ? shortWhen(set.at, locale) : null;
   const material = viewerGlass(t);
-  const backdrop = useGlassBackdrop();
   return (
     <row
       id="phone-viewer-filmstrip"
@@ -303,7 +300,6 @@ function FloatingFilmstripShell({ item, items, index, sets, set, maxWidth }: { i
       // Transparent fill marks the glass pill as painting over WKWebView so webCuts cuts its rounded shape cleanly.
       fill={material.fill ?? "transparent"}
       border={material.border}
-      onBackdrop={backdrop}
       enter={{ opacity: 0, y: 12, scale: 0.96, dur: 0.24, bounce: 0.08 }}
       exit={{ opacity: 0, y: 10, scale: 0.97, dur: 0.16 }}
     >
@@ -361,9 +357,7 @@ function GlassCircleButton({
   onPress: () => void;
 }) {
   return (
-    <AdaptiveGlass>
-      <GlassCircleButtonInner id={id} label={label} icon={icon} iconSize={iconSize} strokeWidth={strokeWidth} active={active} disabled={disabled} onPress={onPress} />
-    </AdaptiveGlass>
+    <GlassCircleButtonInner id={id} label={label} icon={icon} iconSize={iconSize} strokeWidth={strokeWidth} active={active} disabled={disabled} onPress={onPress} />
   );
 }
 
@@ -388,7 +382,6 @@ function GlassCircleButtonInner({
 }) {
   const t = useTokens();
   const m = viewerGlass(t);
-  const backdrop = useGlassBackdrop();
   const color = active ? t.c.primary : disabled ? alpha(t.c.textStrong, 0.32) : t.c.textStrong;
   const r = BAR_CONTROL_H / 2;
   return (
@@ -407,7 +400,6 @@ function GlassCircleButtonInner({
       fx={m.fx}
       fill={m.fill ?? "transparent"}
       border={m.border}
-      onBackdrop={backdrop}
       pressScale={disabled ? undefined : 0.92}
       onPress={disabled ? undefined : onPress}
     >
@@ -645,17 +637,15 @@ function FloatingThumbBar({
       <row id="phone-viewer-thumb-bar" w="full" px={8} mb={8} gap={8} h={BAR_CONTROL_H} align="center">
         <GlassCircleButton id="phone-viewer-close" label="Close" icon={Icons.stella.X} iconSize={18} strokeWidth={2.1} onPress={onClose} />
 
-        <AdaptiveGlass>
-          <FilenameMenuTrigger
-            item={item}
-            status={status}
-            meta={meta}
-            attached={Boolean(attachment?.added)}
-            menuOpen={menuOpen}
-            onPress={() => onSetMenuOpen(!menuOpen)}
-            onPull={onPull}
-          />
-        </AdaptiveGlass>
+        <FilenameMenuTrigger
+          item={item}
+          status={status}
+          meta={meta}
+          attached={Boolean(attachment?.added)}
+          menuOpen={menuOpen}
+          onPress={() => onSetMenuOpen(!menuOpen)}
+          onPull={onPull}
+        />
 
         {/* Always there, so files and views keep one three-piece row; with nothing else to page to it rests dimmed. */}
         <GlassCircleButton
@@ -730,7 +720,6 @@ function FilenameMenuTrigger({
 }) {
   const t = useTokens();
   const m = viewerGlass(t);
-  const backdrop = useGlassBackdrop();
   const subtitle = status ?? (attached ? "In chat" : meta);
   return (
     <row
@@ -750,7 +739,6 @@ function FilenameMenuTrigger({
       fx={m.fx}
       fill={m.fill ?? "transparent"}
       border={m.border}
-      onBackdrop={backdrop}
       pressScale={0.97}
       onPress={onPress}
       onDrag={onPull}

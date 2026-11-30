@@ -31,7 +31,7 @@ import { UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
 import { CHAT_TOP_PAD, PHONE_TOPBAR_H, SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
 import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, phoneBottomBarBase, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, usePhoneSafeBottom, usePhoneSafeTop, usePhoneViewerChromeHidden, usePhoneViewerCovers } from "../shell/phone";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
-import { AdaptiveGlass, chromeGlass, composerGroupGlass, GlassSheen, useGlassBackdrop } from "../shell/glass";
+import { chromeGlass, composerGroupGlass, GlassSheen } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
 import { COMPOSER_GAP, COMPOSER_NARROW_W, COMPOSER_PAD_TOP, composerShellMaxW } from "./Composer";
 import { reportComposerArea } from "../replace/shell/workspace-stage/viewer-geometry";
@@ -77,9 +77,7 @@ type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message" 
 const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, submittable, ...props }: StoreBackedComposerProps) {
   const message = useComposerMessage(messageStore);
   return (
-    <AdaptiveGlass>
-      <Composer {...props} message={message} canSubmit={canSubmitDraft(submittable, message)} />
-    </AdaptiveGlass>
+    <Composer {...props} message={message} canSubmit={canSubmitDraft(submittable, message)} />
   );
 });
 
@@ -125,11 +123,7 @@ function useComposerAreaReport() {
 /** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
 function ScrollToBottomSlot({ flags, hidden, bottom, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; bottom: number; onPress: () => void }) {
   const show = useChatScrollFlag(flags, "showScrollButton");
-  return (
-    <AdaptiveGlass>
-      <ScrollToBottomButton shown={show && !hidden} bottom={bottom} onPress={onPress} />
-    </AdaptiveGlass>
-  );
+  return <ScrollToBottomButton shown={show && !hidden} bottom={bottom} onPress={onPress} />;
 }
 
 /**
@@ -140,7 +134,6 @@ function ScrollToBottomSlot({ flags, hidden, bottom, onPress }: { flags: ChatScr
 function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPress: () => void; bottom: number }) {
   const t = useT();
   const tokens = useTokens();
-  const backdrop = useGlassBackdrop();
   const glass = composerGroupGlass(tokens, true);
   const chrome = chromeGlass(tokens);
   const solid = chrome.controls;
@@ -161,7 +154,6 @@ function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPr
           fill={glass ? undefined : solid.fill}
           border={glass ? (phone ? chrome.hairline : undefined) : solid.border}
           shadow={phone ? [2, 6, tokens.dark ? "#00000059" : "#0000001f"] : undefined}
-          onBackdrop={backdrop}
           pressScale={0.95}
           hoverGroup
           focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}

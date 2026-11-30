@@ -3,7 +3,7 @@ import { useT } from "@/shared/i18n";
 import type { ChatContext } from "@/shared/types/electron";
 import { Icon, Icons, withStroke, type IconData } from "../../../desktop-rune/ui/kit";
 import { alpha, layer, useTokens } from "../../../desktop-rune/ui/theme";
-import { AdaptiveGlass, GlassSheen, useGlassBackdrop } from "../../../desktop-rune/ui/shell/glass";
+import { GlassSheen } from "../../../desktop-rune/ui/shell/glass";
 import { Panel } from "../../../desktop-rune/ui/shell/topbar/chrome";
 import { attachPathsToContext } from "../../../desktop-rune/ui/chat/attach-paths";
 import { rune } from "../../../desktop-rune/ui/chat/engine";
@@ -40,7 +40,6 @@ export const PhoneAddMenu = memo(function PhoneAddMenu({
   const tk = useTokens();
   const c = useRn();
   const m = phoneGlass(tk);
-  const backdrop = useGlassBackdrop();
   const id = `composer-add:${useId()}`;
   const [open, setOpen] = useState(false);
 
@@ -65,28 +64,25 @@ export const PhoneAddMenu = memo(function PhoneAddMenu({
 
   return (
     <>
-      <AdaptiveGlass>
-        <box
-          id={id}
-          role="button"
-          label={title}
-          focusable
-          shrink={false}
-          w={BUTTON}
-          h={BUTTON}
-          radius={BUTTON / 2}
-          center
-          fx={m.fx}
-          fill={m.fill}
-          border={m.border}
-          onBackdrop={backdrop}
-          pressScale={0.92}
-          onPress={() => setOpen((o) => !o)}
-        >
-          <GlassSheen radius={BUTTON / 2} />
-          <Icon icon={glyph("plus")} size={17} color={c.text} />
-        </box>
-      </AdaptiveGlass>
+      <box
+        id={id}
+        role="button"
+        label={title}
+        focusable
+        shrink={false}
+        w={BUTTON}
+        h={BUTTON}
+        radius={BUTTON / 2}
+        center
+        fx={m.fx}
+        fill={m.fill}
+        border={m.border}
+        pressScale={0.92}
+        onPress={() => setOpen((o) => !o)}
+      >
+        <GlassSheen radius={BUTTON / 2} />
+        <Icon icon={glyph("plus")} size={17} color={c.text} />
+      </box>
       {open ? (
         <box
           id="phone-add-veil"

@@ -11,7 +11,7 @@ import { ShellTopBarAccount } from "./sidebar/ShellTopBarAccount";
 import { SettingsMenuButton } from "./SettingsMenuButton";
 import { WindowControls } from "./WindowControls";
 import { useChatColumnEdges } from "./chat-column-edges";
-import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "./glass";
+import { chromeGlass, GlassSheen } from "./glass";
 import { useTokens } from "../theme";
 import { ShellTopBarTabs } from "./topbar/ShellTopBarTabs";
 import type { BoxProps } from "../../host/rune-jsx/props";
@@ -27,7 +27,7 @@ const MIN_MIDDLE = 200;
 function CapsuleGlass({ children, ...props }: BoxProps & { children: ReactNode }) {
   const m = chromeGlass(useTokens()).controls;
   return (
-    <row h={CAPSULE_H} radius={CAPSULE_H / 2} align="center" windowDrag {...props} fx={m.fx} fill={m.fill} border={m.border} onBackdrop={useGlassBackdrop()}>
+    <row h={CAPSULE_H} radius={CAPSULE_H / 2} align="center" windowDrag {...props} fx={m.fx} fill={m.fill} border={m.border}>
       <GlassSheen radius={CAPSULE_H / 2} />
       {children}
     </row>
@@ -36,9 +36,7 @@ function CapsuleGlass({ children, ...props }: BoxProps & { children: ReactNode }
 
 function Capsule(props: BoxProps & { children: ReactNode }) {
   return (
-    <AdaptiveGlass>
-      <CapsuleGlass {...props} />
-    </AdaptiveGlass>
+    <CapsuleGlass {...props} />
   );
 }
 

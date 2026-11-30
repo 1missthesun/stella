@@ -2,7 +2,7 @@ import type { Frame, Loop } from "../../../../desktop-rune/host/rune-jsx/props";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { StellaCharacter } from "../../../../desktop-rune/ui/kit/StellaCharacter";
 import { alpha, hex, useTokens } from "../../../../desktop-rune/ui/theme";
-import { AdaptiveGlass, GlassSheen, useGlassBackdrop } from "../../../../desktop-rune/ui/shell/glass";
+import { GlassSheen } from "../../../../desktop-rune/ui/shell/glass";
 import { glyph } from "../icons";
 import { TEXT, useRn, type RnColors } from "../rn";
 import { phoneGlass } from "../rn";
@@ -179,7 +179,6 @@ export function EmptyState({ id, motif, message, action, live = true }: { id: st
   const themeKey = `${t.themeId}:${t.dark ? "d" : "l"}`;
   const low = motif === "files" || motif === "mail";
   const m = phoneGlass(t);
-  const backdrop = useGlassBackdrop();
   return (
     <col id={id} role="status" grow={1} minH={0} align="center" justify="center" px={32} pb={56}>
       <box w={ART} h={ART} shrink={false} inert enter={{ opacity: 0, dur: 0.52 }}>
@@ -197,15 +196,13 @@ export function EmptyState({ id, motif, message, action, live = true }: { id: st
           {message}
         </text>
         {action ? (
-          <AdaptiveGlass>
-            <row id={`${id}-action`} role="button" label={action.label} focusable h={40} px={18} gap={7} align="center" radius={20} fx={m.fx} fill={m.fill} border={m.border} onBackdrop={backdrop} pressScale={0.97} onPress={action.onPress}>
-              <GlassSheen radius={20} />
-              <Icon icon={glyph("chat")} size={14} color={c.accent} />
-              <text {...TEXT.emptyAction} color={c.text}>
-                {action.label}
-              </text>
-            </row>
-          </AdaptiveGlass>
+          <row id={`${id}-action`} role="button" label={action.label} focusable h={40} px={18} gap={7} align="center" radius={20} fx={m.fx} fill={m.fill} border={m.border} pressScale={0.97} onPress={action.onPress}>
+            <GlassSheen radius={20} />
+            <Icon icon={glyph("chat")} size={14} color={c.accent} />
+            <text {...TEXT.emptyAction} color={c.text}>
+              {action.label}
+            </text>
+          </row>
         ) : (
           <box h={40} />
         )}

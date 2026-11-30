@@ -23,7 +23,6 @@ import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import { useCapturedChatContext } from "@/shell/use-captured-chat-context";
 import { UnderGlassContext, type LegendContentStyle } from "../../chat/ChatTimeline";
-import { AdaptiveGlass } from "../../shell/glass";
 import { useFileDrop } from "../../chat/use-file-drop";
 import { useViewport } from "../../kit/viewport";
 
@@ -91,9 +90,7 @@ const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, ..
   const message = useComposerMessage(messageStore);
   const { canSubmit } = deriveComposerState({ message, chatContext: props.chatContext, selectedText: props.selectedText });
   return (
-    <AdaptiveGlass>
-      <Composer {...props} message={message} canSubmit={canSubmit} />
-    </AdaptiveGlass>
+    <Composer {...props} message={message} canSubmit={canSubmit} />
   );
 });
 

@@ -1,4 +1,4 @@
-import { chromeGlass, COMPOSER_GLASS_ID, composerGroupGlass, useGlassBackdrop } from "../shell/glass";
+import { chromeGlass, COMPOSER_GLASS_ID, composerGroupGlass } from "../shell/glass";
 import { memo, useCallback, useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { ChatContext } from "@/shared/types/electron";
 import { useComposerModelPinned } from "@/features/chat/composer-model-pin-store";
@@ -185,7 +185,6 @@ function ComposerImpl({
   const suggestionsActive = suggestionsRequested && !sidebar && !viewer;
   const t = useT();
   const tokens = useTokens();
-  const glassBackdrop = useGlassBackdrop();
   const voiceVisible = useRealtimeVoiceVisible() && !sidebar;
   const inputId = `composer-input:${useId()}`;
   const modelMentionMenuRef = useRef<ComposerModelMentionMenuHandle | null>(null);
@@ -385,7 +384,6 @@ function ComposerImpl({
         radius={radius}
         fx={loneGlass ? chromeGlass(tokens).composer.fx : composerGroupGlass(tokens)}
         fill={chromeGlass(tokens).composer.fill ?? (viewer || overViewer ? "transparent" : undefined)}
-        onBackdrop={glassBackdrop}
         border={isDragOver ? look.dragBorder : chromeGlass(tokens).composer.border}
         shadows={isDragOver ? look.dragRing : undefined}
         // On the phone the field is a native text view placed over this box each frame; a box that

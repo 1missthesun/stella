@@ -89,6 +89,28 @@ export class AudioSessionCoordinator {
     });
   }
 
+  /**
+   * Readies the session for a short sound effect that follows the silent
+   * switch and mixes with whatever else is playing. False while recording (an
+   * effect never interrupts the microphone). While other playback holds the
+   * session its mode stays as it is and the effect plays within it.
+   */
+  prepareEffect(mode: MobileAudioMode): Promise<boolean> {
+    if (this.activeRecordingLease !== null) return Promise.resolve(false);
+    if (this.playbackHolders.size > 0) return Promise.resolve(true);
+
+    return this.enqueue(async () => {
+      if (this.activeRecordingLease !== null) return false;
+      if (this.playbackHolders.size > 0) return true;
+      await this.applyAudioMode({
+        ...mode,
+        allowsRecording: false,
+        playsInSilentMode: false,
+      });
+      return this.activeRecordingLease === null;
+    });
+  }
+
   holdPlayback(holder: PlaybackHolder): boolean {
     if (this.activeRecordingLease !== null) return false;
     this.playbackHolders.add(holder);

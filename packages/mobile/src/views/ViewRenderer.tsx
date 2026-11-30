@@ -41,6 +41,7 @@ import Svg, { Path } from "react-native-svg";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
+import { driveImagePath } from "@stella/views/picked-files";
 import { AssistantMarkdown } from "../components/AssistantMarkdown";
 import { AudioPlayerView } from "../components/AudioPlayerView";
 import { SegmentedControl } from "../components/SegmentedControl";
@@ -49,6 +50,7 @@ import { Text } from "../components/Text";
 import { VideoPlayerView } from "../components/VideoPlayerView";
 import { ZoomableImageView } from "../components/ZoomableImageView";
 import { openWebLink } from "../lib/open-web-link";
+import { useCloudDriveFileUri } from "../lib/use-cloud-drive-file-uri";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { ViewCanvas } from "./ViewCanvas";
@@ -459,7 +461,11 @@ function ViewImage({ p }: { p: Record<string, unknown> }) {
   const { colors } = useRender();
   const [open, setOpen] = useState(false);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
-  const src = String(p.src ?? "");
+  const given = String(p.src ?? "");
+  // Photos a view kept in Drive (`stella://drive/…`) load through a signed URL.
+  const drivePath = driveImagePath(given);
+  const drive = useCloudDriveFileUri(drivePath);
+  const src = drivePath ? (drive.uri ?? "") : given;
   const r = radiusOf(p.radius);
   const width = sizeOf(p.width);
   const height = sizeOf(p.height);

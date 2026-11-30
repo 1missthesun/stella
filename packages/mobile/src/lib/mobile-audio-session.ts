@@ -91,4 +91,16 @@ export const createPlaybackSessionHold = (): PlaybackSessionHold => {
   };
 };
 
+/**
+ * A short sound effect (a view's `stella.sound`): silent with the ringer
+ * switch, mixed with other audio, and skipped while recording. Like other
+ * playback it lets go of a warm dictation recorder first, which a mode change
+ * would otherwise stop under it.
+ */
+export const prepareSoundEffectAudioSession = async (): Promise<boolean> => {
+  if (recordingLeases > 0) return false;
+  if (playbackHolders.size === 0) await releaseDictationRecorderPrewarm();
+  return await coordinator.prepareEffect({ interruptionMode: "mixWithOthers" });
+};
+
 export type { RecordingAudioLease } from "./audio-session-coordinator";

@@ -2436,6 +2436,7 @@
       "local": {
         "hint": "Jakýkoli místní server kompatibilní s OpenAI, např. Ollama.",
         "modelNameAriaLabel": "Název místního modelu",
+        "none": "Na tomto počítači neběží žádný server modelů. Otevřete Ollama nebo LM Studio se staženým modelem, nebo přidejte svůj server v části Vlastní.",
         "serverUrlAriaLabel": "URL místního serveru"
       },
       "openRouter": {

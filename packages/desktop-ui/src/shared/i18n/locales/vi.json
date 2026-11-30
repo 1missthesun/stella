@@ -2406,6 +2406,7 @@
       "local": {
         "hint": "Bất kỳ máy chủ cục bộ tương thích OpenAI nào, như Ollama.",
         "modelNameAriaLabel": "Tên mô hình cục bộ",
+        "none": "Không có máy chủ mô hình nào đang chạy trên máy tính này. Hãy mở Ollama hoặc LM Studio với một mô hình đã tải xuống, hoặc thêm máy chủ của bạn trong mục Tùy chỉnh.",
         "serverUrlAriaLabel": "URL máy chủ cục bộ"
       },
       "openRouter": {

@@ -2406,6 +2406,7 @@
       "local": {
         "hint": "任何相容 OpenAI 的本機伺服器，例如 Ollama。",
         "modelNameAriaLabel": "本機模型名稱",
+        "none": "這台電腦上沒有正在執行的模型伺服器。請開啟已下載模型的 Ollama 或 LM Studio，或在「自訂」中新增你的伺服器。",
         "serverUrlAriaLabel": "本機伺服器網址"
       },
       "openRouter": {

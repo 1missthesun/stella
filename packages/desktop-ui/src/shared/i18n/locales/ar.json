@@ -2456,6 +2456,7 @@
       "local": {
         "hint": "أي خادم محلي متوافق مع OpenAI، مثل Ollama.",
         "modelNameAriaLabel": "اسم النموذج المحلي",
+        "none": "لا يعمل أي خادم نماذج على هذا الكمبيوتر. افتح Ollama أو LM Studio مع نموذج تم تنزيله، أو أضف خادمك ضمن مخصص.",
         "serverUrlAriaLabel": "عنوان الخادم المحلي"
       },
       "openRouter": {

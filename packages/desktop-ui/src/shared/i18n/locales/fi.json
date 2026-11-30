@@ -2416,6 +2416,7 @@
       "local": {
         "hint": "Mikä tahansa paikallinen OpenAI-yhteensopiva palvelin, kuten Ollama.",
         "modelNameAriaLabel": "Paikallisen mallin nimi",
+        "none": "Tällä tietokoneella ei ole käynnissä mallipalvelinta. Avaa Ollama tai LM Studio, jossa on ladattu malli, tai lisää palvelimesi kohdassa Mukautettu.",
         "serverUrlAriaLabel": "Paikallisen palvelimen osoite"
       },
       "openRouter": {

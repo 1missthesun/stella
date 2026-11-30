@@ -1,0 +1,96 @@
+name: Test Azure Signing
+
+# Manual only. Builds the Windows launcher and signs it with Azure Artifact Signing so the result
+# can be installed and updated on a real Windows machine before the release workflows move off
+# DigiCert. Never uploads to R2; the signed Stella.exe is only kept as a run artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      launcher_version:
+        description: "Launcher version baked into the test build (pick one above the current stable so it is offered as an update)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  STELLA_BACKEND_URL: ${{ vars.STELLA_BACKEND_URL }}
+  STELLA_RELEASES_URL: ${{ vars.STELLA_RELEASES_URL }}
+  STELLA_UPDATE_SIGNER: ${{ vars.STELLA_UPDATE_SIGNER || 'FromYou, LLC' }}
+  STELLA_DEV_BACKEND_URL: ${{ vars.STELLA_DEV_BACKEND_URL || 'https://stella-v2-cloud-builder-dev.fromyou.workers.dev' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            launcher
+            packages/desktop/build
+
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 curl unzip
+
+      - name: Build Stella.exe
+        env:
+          STELLA_LAUNCHER_VERSION: ${{ inputs.launcher_version || github.run_number }}
+          STELLA_LAUNCHER_PUBLISHED: "0"
+        run: launcher/windows/build.sh
+
+      - uses: actions/cache/save@v4
+        with:
+          path: launcher/windows/build/Stella.exe
+          key: azure-signing-test-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+
+  sign:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: launcher/windows/build/Stella.exe
+          key: azure-signing-test-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Sign Stella.exe with Azure Artifact Signing
+        uses: azure/artifact-signing-action@v2.0.0
+        with:
+          azure-tenant-id: ${{ vars.AZURE_SIGNING_TENANT_ID }}
+          azure-client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\launcher\windows\build\Stella.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: Stella
+          description-url: https://stella.sh
+
+      - name: Check the signature and publisher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "$env:GITHUB_WORKSPACE\launcher\windows\build\Stella.exe"
+          $signature = Get-AuthenticodeSignature $exe
+          if ($signature.Status -ne "Valid") { throw "Stella.exe signature is $($signature.Status)" }
+          $publisher = $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+          $normalize = { param($v) (($v -replace "[,.]", "") -replace "\s+", " ").Trim().ToUpperInvariant() }
+          if ((& $normalize $publisher) -ne (& $normalize $env:STELLA_UPDATE_SIGNER)) { throw "Unexpected publisher '$publisher'" }
+          Write-Output "Signed by $($signature.SignerCertificate.Subject)"
+          Write-Output "Timestamped: $([bool]$signature.TimeStamperCertificate)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-windows-azure-test
+          path: launcher/windows/build/Stella.exe
+          if-no-files-found: error

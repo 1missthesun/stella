@@ -57,6 +57,19 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "Your computer's chats on your other devices",
+    summary: "A phone or computer paired to this one opens its chats the same way it opens your account's chats.",
+    tags: ["Improvements"],
+    highlights: [
+      "Chats kept on a paired computer load their full history and stream replies live on your phone and other computers.",
+      "Messages and files you send to a paired computer go out the same way as in your account's chats.",
+    ],
+    more: [
+      "Chats kept on this computer start replying right away.",
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "A task's whole story in focus view",
     summary: "Focus view reads back to the very start of a task, and the activity board's notes read cleanly.",
     tags: ["Fixes"],

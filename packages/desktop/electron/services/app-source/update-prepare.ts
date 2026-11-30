@@ -8,6 +8,7 @@ import {
   checkMergedUpdate,
   warmDependencies,
   type GateResult,
+  runsOnRune,
 } from "./update-gate.js";
 import { classifyUpdate, installs, relaunches, type UpdatePlan } from "./update-plan.js";
 import { mergeInBackground, type ModelResolve } from "./update-merge.js";
@@ -207,7 +208,9 @@ export class UpdatePreparer {
     if (!record?.plan || !record.to) return null;
     const exists = await gitRaw(this.cwd, ["cat-file", "-e", `${record.to}^{commit}`]);
     if (exists.code !== 0) return null;
-    if (record.bundles && !(await fs.stat(path.join(record.dir, "dist-electron")).catch(() => null))) {
+    // Electron adopts the bundles kept beside the record, so they must still be there; the Rune
+    // host keeps none (its build on a scratch copy only proves this version starts).
+    if (record.bundles && !runsOnRune() && !(await fs.stat(path.join(record.dir, "dist-electron")).catch(() => null))) {
       return { ...record, bundles: false };
     }
     return record;

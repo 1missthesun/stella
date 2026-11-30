@@ -3070,6 +3070,24 @@ static string checksumFor(const string &sums, const string &name) {
     return string();
 }
 
+// A publisher name as the signing certificate spells it, reduced to what identifies the company:
+// no case, commas, periods or repeated spaces. "FromYou, LLC" (the DigiCert certificate) and
+// "FROMYOU, LLC" or "FromYou LLC" (the same validated company as another CA writes it) all match,
+// so a launcher installed today still takes updates signed through a different signing service.
+static wstring publisherKey(const wstring &name) {
+    wstring key;
+    for (wchar_t c : name) {
+        if (c == L',' || c == L'.') continue;
+        if (iswspace(c)) {
+            if (!key.empty() && key.back() != L' ') key.push_back(L' ');
+            continue;
+        }
+        key.push_back((wchar_t)towlower(c));
+    }
+    while (!key.empty() && key.back() == L' ') key.pop_back();
+    return key;
+}
+
 static void verifySigner(const wstring &path) {
     WINTRUST_FILE_INFO file;
     ZeroMemory(&file, sizeof(file));
@@ -3098,7 +3116,7 @@ static void verifySigner(const wstring &path) {
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &data);
     if (status != ERROR_SUCCESS) fail(format("its signature does not verify (0x%08lx)", (unsigned long)status));
-    if (signer != kUpdateSigner) fail("it is signed by \"" + utf8(signer) + "\", not " + utf8(kUpdateSigner));
+    if (signer.empty() || publisherKey(signer) != publisherKey(kUpdateSigner)) fail("it is signed by \"" + utf8(signer) + "\", not " + utf8(kUpdateSigner));
 }
 
 static void stageUpdate(const wstring &update, unsigned long long version) {

@@ -188,9 +188,41 @@ jobs:
         run: |
           & "$env:GITHUB_WORKSPACE\.github\scripts\update-links-check.ps1" -Root "$env:RUNNER_TEMP\stella-root" -Out "$env:RUNNER_TEMP\capture\update-links"
 
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        with:
+          name: launcher-windows
+          path: launcher/windows/build/Stella.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: launcher-windows-evidence
+          path: |
+            ${{ runner.temp }}\capture
+            ${{ runner.temp }}\stella-root\logs
+          if-no-files-found: ignore
+
+  # Each Authenticode signature is metered (DigiCert KeyLocker counts every one), so Stella.exe
+  # is signed only after every platform has built and passed its self-test: a run that would not
+  # publish never spends one.
+  windows-sign:
+    needs: [macos, windows-self-test, linux]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: launcher/windows/build/Stella.exe
+          key: launcher-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
       # DigiCert's certsync can return more than one certificate.
       - name: Reconstruct DigiCert client authentication certificate
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
           SM_CLIENT_CERT_FILE_B64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
         shell: pwsh
@@ -201,7 +233,6 @@ jobs:
           "SM_CLIENT_CERT_FILE=$certificatePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install DigiCert Software Trust Manager tools
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: digicert/code-signing-software-trust-action@fae23a455ba4bde62b64fd7cb2f81ade788f5a95
         env:
           SM_HOST: ${{ vars.SM_HOST }}
@@ -210,7 +241,6 @@ jobs:
           SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
 
       - name: Sign Stella.exe
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
           SM_HOST: ${{ vars.SM_HOST }}
           SM_API_KEY: ${{ secrets.SM_API_KEY }}
@@ -246,21 +276,10 @@ jobs:
           Write-Output "Signed by $($signature.SignerCertificate.Subject)"
 
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
         with:
           name: launcher-windows
           path: launcher/windows/build/Stella.exe
           if-no-files-found: error
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        continue-on-error: true
-        with:
-          name: launcher-windows-evidence
-          path: |
-            ${{ runner.temp }}\capture
-            ${{ runner.temp }}\stella-root\logs
-          if-no-files-found: ignore
 
   linux:
     strategy:
@@ -319,7 +338,7 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    needs: [macos, windows-self-test, linux]
+    needs: [macos, windows-sign, linux]
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 15

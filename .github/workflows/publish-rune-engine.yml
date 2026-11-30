@@ -223,8 +223,10 @@ jobs:
           path: out/
           if-no-files-found: error
 
+  # Signed last: DigiCert KeyLocker meters every signature, so the two stella-engine.exe signatures
+  # are spent only once the macOS bundle has signed and notarized too.
   windows:
-    needs: [version, build]
+    needs: [version, build, macos]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

@@ -4170,7 +4170,9 @@
       "held": "{name} jest uśpiony lub offline. Wiadomość zostanie wysłana, gdy wróci.",
       "connecting": "Łączenie z {name}…",
       "unpaired": "{name} rozłączył parowanie z tym urządzeniem.",
-      "back": "Wróć do tego komputera"
+      "back": "Wróć do tego komputera",
+      "memoryTitle": "Pamięć: {name}",
+      "memoryEmpty": "Nic jeszcze nie zapisano."
     },
     "local": {
       "label": "Szukaj urządzeń w tej sieci",

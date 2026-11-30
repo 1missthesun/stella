@@ -3997,7 +3997,9 @@
       "held": "{name} sedang tidur atau offline. Pesan Anda terkirim saat ia kembali.",
       "connecting": "Menghubungkan ke {name}…",
       "unpaired": "{name} memutuskan pasangan perangkat ini.",
-      "back": "Kembali ke komputer ini"
+      "back": "Kembali ke komputer ini",
+      "memoryTitle": "Memori {name}",
+      "memoryEmpty": "Belum ada yang disimpan."
     },
     "local": {
       "label": "Cari perangkat di jaringan ini",

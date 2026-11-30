@@ -16,6 +16,7 @@ import { LOCAL_OWNER_DIR, LOCAL_OWNER_ENDPOINT_FILE, type LocalOwnerEndpoint } f
 import { LocalOwnerStore, type LocalLiveFrame } from "@stella/owner-store/local";
 import { localOwnerDomains } from "@stella/owner-store/local-domains";
 import { localDriveBlobs, type LocalDriveServer } from "./local-drive-blobs";
+import { localMemorySource, watchMemorySwitch } from "./local-memory-source";
 
 export type LocalOwnerApi = {
   /** One backend call, as `POST /api/rpc/<name>` answers it. */
@@ -26,7 +27,8 @@ export type LocalOwnerApi = {
   fetch(url: string, init: RequestInit): Promise<Response>;
 };
 
-const dataDir = () => join(process.env.STELLA_DATA_DIR?.trim() || join(homedir(), ".stella"), LOCAL_OWNER_DIR);
+const stellaDataDir = () => process.env.STELLA_DATA_DIR?.trim() || join(homedir(), ".stella");
+const dataDir = () => join(stellaDataDir(), LOCAL_OWNER_DIR);
 
 let store: LocalOwnerStore | null = null;
 let drive: LocalDriveServer | null = null;
@@ -38,7 +40,9 @@ const storeOf = (): LocalOwnerStore => {
   if (store) return store;
   mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
   const db = new Database(join(dataDir(), "owner.sqlite"), { create: true, strict: false });
-  store = new LocalOwnerStore({ db, domains: localOwnerDomains({ drive: driveOf() }) });
+  store = new LocalOwnerStore({ db, domains: localOwnerDomains({ drive: driveOf(), memory: localMemorySource(stellaDataDir()) }) });
+  const owned = store;
+  watchMemorySwitch(stellaDataDir(), (memoryEnabled) => void owned.internal("memory.observe", { memoryEnabled }));
   return store;
 };
 

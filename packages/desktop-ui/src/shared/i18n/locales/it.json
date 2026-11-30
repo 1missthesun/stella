@@ -4113,7 +4113,9 @@
       "held": "{name} è in stop o offline. Il tuo messaggio partirà appena torna.",
       "connecting": "Collegamento a {name}…",
       "unpaired": "{name} ha scollegato questo dispositivo.",
-      "back": "Torna a questo computer"
+      "back": "Torna a questo computer",
+      "memoryTitle": "Memoria di {name}",
+      "memoryEmpty": "Non c’è ancora niente di salvato."
     },
     "local": {
       "label": "Trova dispositivi su questa rete",

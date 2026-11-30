@@ -4056,7 +4056,9 @@
       "held": "{name} er i dvale eller offline. Din besked sendes, når den er tilbage.",
       "connecting": "Forbinder til {name}…",
       "unpaired": "{name} fjernede parringen med denne enhed.",
-      "back": "Tilbage til denne computer"
+      "back": "Tilbage til denne computer",
+      "memoryTitle": "Hukommelse på {name}",
+      "memoryEmpty": "Intet gemt endnu."
     },
     "local": {
       "label": "Find enheder på dette netværk",

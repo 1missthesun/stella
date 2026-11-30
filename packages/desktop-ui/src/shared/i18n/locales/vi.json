@@ -3997,7 +3997,9 @@
       "held": "{name} đang ngủ hoặc ngoại tuyến. Tin nhắn của bạn sẽ được gửi khi nó trở lại.",
       "connecting": "Đang kết nối tới {name}…",
       "unpaired": "{name} đã hủy ghép đôi thiết bị này.",
-      "back": "Quay lại máy tính này"
+      "back": "Quay lại máy tính này",
+      "memoryTitle": "Bộ nhớ của {name}",
+      "memoryEmpty": "Chưa có gì được lưu."
     },
     "local": {
       "label": "Tìm thiết bị trên mạng này",

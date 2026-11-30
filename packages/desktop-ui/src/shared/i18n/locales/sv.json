@@ -4056,7 +4056,9 @@
       "held": "{name} är i viloläge eller offline. Ditt meddelande skickas när den är tillbaka.",
       "connecting": "Ansluter till {name}…",
       "unpaired": "{name} kopplade från den här enheten.",
-      "back": "Tillbaka till den här datorn"
+      "back": "Tillbaka till den här datorn",
+      "memoryTitle": "Minne på {name}",
+      "memoryEmpty": "Inget sparat ännu."
     },
     "local": {
       "label": "Hitta enheter i det här nätverket",

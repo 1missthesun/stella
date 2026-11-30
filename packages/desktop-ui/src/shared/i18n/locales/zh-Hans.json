@@ -3997,7 +3997,9 @@
       "held": "{name} 处于睡眠或离线状态，恢复后会发送你的消息。",
       "connecting": "正在连接到 {name}…",
       "unpaired": "{name} 已取消与此设备的配对。",
-      "back": "返回这台电脑"
+      "back": "返回这台电脑",
+      "memoryTitle": "{name} 的记忆",
+      "memoryEmpty": "尚未保存任何内容。"
     },
     "local": {
       "label": "查找此网络上的设备",

@@ -5,6 +5,8 @@ import { useChatComputer } from "../global/devices/use-devices";
 import { APP_TRACKING } from "../kit/compat";
 import { Icon, Icons } from "../kit";
 import { radius, useTokens } from "../theme";
+import { useState } from "react";
+import { ComputerMemoryDialog } from "./ComputerMemoryDialog";
 
 /** Above the composer of another computer's chat: whose chat this is, and that it waits while that computer is away. */
 export function ComputerLinkNotice({ conversationId }: { conversationId: string | null }) {
@@ -13,6 +15,7 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
   const navigate = useNavigate();
   const computer = useChatComputer(conversationId);
   const held = useHeldRemoteSend(conversationId);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   if (!computer) return null;
 
   const state = computer.link.state;
@@ -47,6 +50,24 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
         <text grow={1} shrink minW={0} size={12.5} lineHeight={18} tracking={APP_TRACKING} color={away ? tokens.c.textStrong : tokens.c.textWeak} maxLines={2} truncate>
           {text}
         </text>
+        {!away && conversationId ? (
+          <box
+            role="button"
+            focusable
+            cursor="pointer"
+            px={10}
+            h={26}
+            center
+            radius={radius.full}
+            hoverFill={tokens.c.surfaceInset}
+            label={t("settings.memory.title")}
+            onPress={() => setMemoryOpen(true)}
+          >
+            <text size={12} weight={500} tracking={APP_TRACKING} color={tokens.c.textBase} nowrap>
+              {t("settings.memory.title")}
+            </text>
+          </box>
+        ) : null}
         <box
           role="button"
           focusable
@@ -64,6 +85,7 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
           </text>
         </box>
       </row>
+      {memoryOpen && conversationId ? <ComputerMemoryDialog conversationId={conversationId} name={computer.name} onClose={() => setMemoryOpen(false)} /> : null}
     </row>
   );
 }

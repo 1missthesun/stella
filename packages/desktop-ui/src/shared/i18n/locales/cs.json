@@ -4170,7 +4170,9 @@
       "held": "{name} je v režimu spánku nebo offline. Vaše zpráva se odešle, až bude zpět.",
       "connecting": "Připojování k {name}…",
       "unpaired": "{name} zrušil spárování s tímto zařízením.",
-      "back": "Zpět na tento počítač"
+      "back": "Zpět na tento počítač",
+      "memoryTitle": "Paměť {name}",
+      "memoryEmpty": "Zatím nic uloženo."
     },
     "local": {
       "label": "Hledat zařízení v této síti",

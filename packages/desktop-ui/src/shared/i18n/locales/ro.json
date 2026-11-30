@@ -4113,7 +4113,9 @@
       "held": "{name} este în repaus sau offline. Mesajul tău se trimite când revine.",
       "connecting": "Se conectează la {name}…",
       "unpaired": "{name} a anulat asocierea cu acest dispozitiv.",
-      "back": "Înapoi la acest computer"
+      "back": "Înapoi la acest computer",
+      "memoryTitle": "Memoria lui {name}",
+      "memoryEmpty": "Nimic salvat încă."
     },
     "local": {
       "label": "Găsește dispozitive în această rețea",

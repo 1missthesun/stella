@@ -4056,7 +4056,9 @@
       "held": "{name} ist im Ruhezustand oder offline. Deine Nachricht wird gesendet, sobald er wieder da ist.",
       "connecting": "Verbindung mit {name}…",
       "unpaired": "{name} hat dieses Gerät entkoppelt.",
-      "back": "Zurück zu diesem Computer"
+      "back": "Zurück zu diesem Computer",
+      "memoryTitle": "Erinnerungen von {name}",
+      "memoryEmpty": "Noch nichts gespeichert."
     },
     "local": {
       "label": "Geräte in diesem Netzwerk finden",

@@ -4113,7 +4113,9 @@
       "held": "{name} est en veille ou hors ligne. Votre message partira dès son retour.",
       "connecting": "Connexion à {name}…",
       "unpaired": "{name} a dissocié cet appareil.",
-      "back": "Revenir à cet ordinateur"
+      "back": "Revenir à cet ordinateur",
+      "memoryTitle": "Mémoire de {name}",
+      "memoryEmpty": "Rien d’enregistré pour l’instant."
     },
     "local": {
       "label": "Trouver des appareils sur ce réseau",

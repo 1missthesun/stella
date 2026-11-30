@@ -4056,7 +4056,9 @@
       "held": "{name} is in slaapstand of offline. Je bericht wordt verstuurd zodra hij terug is.",
       "connecting": "Verbinden met {name}…",
       "unpaired": "{name} heeft dit apparaat ontkoppeld.",
-      "back": "Terug naar deze computer"
+      "back": "Terug naar deze computer",
+      "memoryTitle": "Geheugen van {name}",
+      "memoryEmpty": "Nog niets opgeslagen."
     },
     "local": {
       "label": "Apparaten op dit netwerk zoeken",

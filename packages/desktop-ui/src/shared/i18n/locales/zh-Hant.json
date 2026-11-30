@@ -3997,7 +3997,9 @@
       "held": "{name} 處於睡眠或離線狀態，恢復後會傳送你的訊息。",
       "connecting": "正在連線到 {name}…",
       "unpaired": "{name} 已取消與此裝置的配對。",
-      "back": "返回這台電腦"
+      "back": "返回這台電腦",
+      "memoryTitle": "{name} 的記憶",
+      "memoryEmpty": "尚未儲存任何內容。"
     },
     "local": {
       "label": "尋找此網路上的裝置",

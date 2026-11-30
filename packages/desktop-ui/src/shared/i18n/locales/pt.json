@@ -4113,7 +4113,9 @@
       "held": "{name} está em repouso ou offline. Sua mensagem será enviada quando ele voltar.",
       "connecting": "Conectando a {name}…",
       "unpaired": "{name} desemparelhou este dispositivo.",
-      "back": "Voltar a este computador"
+      "back": "Voltar a este computador",
+      "memoryTitle": "Memória de {name}",
+      "memoryEmpty": "Nada salvo ainda."
     },
     "local": {
       "label": "Encontrar dispositivos nesta rede",

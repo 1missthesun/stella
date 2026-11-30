@@ -4056,7 +4056,9 @@
       "held": "{name} is asleep or offline. Your message sends when it's back.",
       "connecting": "Connecting to {name}…",
       "unpaired": "{name} unpaired this device.",
-      "back": "Back to this computer"
+      "back": "Back to this computer",
+      "memoryTitle": "{name}'s memory",
+      "memoryEmpty": "Nothing saved yet."
     },
     "local": {
       "label": "Find devices on this network",

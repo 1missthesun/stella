@@ -4056,7 +4056,9 @@
       "held": "{name} on lepotilassa tai offline-tilassa. Viestisi lähtee, kun se palaa.",
       "connecting": "Yhdistetään: {name}…",
       "unpaired": "{name} poisti pariliitoksen tähän laitteeseen.",
-      "back": "Takaisin tähän tietokoneeseen"
+      "back": "Takaisin tähän tietokoneeseen",
+      "memoryTitle": "Laitteen {name} muisti",
+      "memoryEmpty": "Mitään ei ole vielä tallennettu."
     },
     "local": {
       "label": "Etsi laitteita tästä verkosta",

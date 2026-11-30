@@ -4056,7 +4056,9 @@
       "held": "{name} er i dvale eller frakoblet. Meldingen din sendes når den er tilbake.",
       "connecting": "Kobler til {name} …",
       "unpaired": "{name} fjernet paringen med denne enheten.",
-      "back": "Tilbake til denne datamaskinen"
+      "back": "Tilbake til denne datamaskinen",
+      "memoryTitle": "Minnet til {name}",
+      "memoryEmpty": "Ingenting er lagret ennå."
     },
     "local": {
       "label": "Finn enheter på dette nettverket",

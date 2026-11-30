@@ -699,6 +699,9 @@ after the app-source publish; stella.sh after the website deploy.
    lists it as the manifest's `history`: launchers from 140 index it instead
    of fetching the history from Artifacts, which serves a fresh fetch at
    ~1.5 MB/s (~50 s of a ~52 s hydration). Without it they fetch as before.
+   Windows bundles also carry the commit's git index
+   (`packages/desktop-rune/.cache/hydrate-git-index`, from `build`'s checkout),
+   so hydration's first reset reads no file instead of hashing all of them.
    Local check: `build --source file://<bare
    repo of a published tree> --out <dir> --base-url <server>`, `assemble`
    with the same flags, then a launcher with
@@ -721,6 +724,13 @@ after the app-source publish; stella.sh after the website deploy.
    or the Electron version, run
    `env -u CLOUDFLARE_API_TOKEN node scripts/mirror-runtimes.mjs` (skips what
    is already mirrored). A missing mirror only costs the GitHub fallback.
+   The Windows launcher installs PortableGit from Stella's repack of the
+   pinned one (`kGitArchives`: a `.tar.zst` unpacked by Windows' tar.exe,
+   whose files Defender scans on first read rather than as they are written:
+   ~1-10 s against 35-185 s for the self-extractor), falling back to the
+   official self-extractor. After changing the PortableGit pin, run
+   `env -u CLOUDFLARE_API_TOKEN node scripts/publish-portable-git.mjs --upload`
+   (needs 7-Zip, `7zz`, off Windows) and paste the `kGitArchives` it prints.
    Two steps now do this on their own: the launcher workflow's `publish` job
    runs `mirror-runtimes.mjs --launcher-only` (the launchers' pins and
    `launcher.json`'s Bun, through the R2 S3 secrets) before it uploads, and

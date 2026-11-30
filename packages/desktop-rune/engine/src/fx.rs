@@ -804,8 +804,10 @@ pub struct ContentLive {
     home: Cell<Option<[f32; 2]>>,
 }
 
-/// Blur (pt) of a unified morph's content while its blob is small and moving.
-const RIDE_BLUR: f32 = 6.0;
+/// No discrete blur layer on riding menu rows: Rune's live_blur switches between full-res and
+/// blurred offscreen passes at ~0.5 pt, causing a 1-frame snap on open and close. Smooth scale +
+/// opacity inside the continuous-corner ride_clip settles cleanly with zero step discontinuity.
+const RIDE_BLUR: f32 = 0.0;
 
 impl ContentLive {
     fn new(hidden: bool) -> ContentLive {
@@ -850,9 +852,10 @@ pub fn ride(e: El, node: u32) -> El {
     e.live_scale(&l.scale).live_offset(&l.offset).live_blur(&l.blur).live_opacity(&l.opacity)
 }
 
-/// Moves each unified morph's content with its blob for the coming frame: scaled to the blob
-/// (as a whole, about the menu's centre) and a little magnified, carried by its lift, blurred
-/// until it's nearly grown and faded in over its first 60 ms, as UIKit's menus are.
+/// Moves each unified morph's content with its blob for the coming frame: anchored to the
+/// morph's origin edge (so leading text stays pinned inside the clip), subtly scaled up to 1.0
+/// with the bubble (never inflated > 1.0 by spring overshoot), and eased cleanly in blur and
+/// opacity on both open and close with zero end-of-animation snap.
 fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[Ride]) {
     let mut live: HashSet<u32> = HashSet::new();
     let mut clips: HashSet<u32> = HashSet::new();
@@ -876,7 +879,24 @@ fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[R
                 [0.0; 2]
             }
         };
-        let (tc, [tw, th]) = (centre(r.to), [r.to.rect.w.max(1.0), r.to.rect.h.max(1.0)]);
+        let [tw, th] = [r.to.rect.w.max(1.0), r.to.rect.h.max(1.0)];
+        let (ax, ay) = match &n.props.anchor {
+            Some(a) => {
+                let along = match a.align.as_deref() {
+                    Some("center") => 0.5,
+                    Some("end") => 1.0,
+                    _ => 0.0,
+                };
+                match a.side.as_deref() {
+                    Some("top") => (along, 1.0),
+                    Some("left") => (1.0, along),
+                    Some("right") => (0.0, along),
+                    _ => (along, 0.0),
+                }
+            }
+            None => (0.5, 0.5),
+        };
+        let p_ref = [r.to.rect.x + ax * tw, r.to.rect.y + ay * th];
         for &c in &n.children {
             let Some(child) = eng.tree.get(c) else { continue };
             live.insert(c);
@@ -897,21 +917,18 @@ fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[R
                     h
                 }
             };
-            let bc = centre(pose.shape);
-            // The rows fit the blob, going back as they came, centred in it; the glass over them
-            // (`CONTENT_LENS`) magnifies them optically while it grows.
-            let k = (pose.shape.rect.w / tw).min(pose.shape.rect.h / th).clamp(0.05, 1.4);
+            let b_ref = [pose.shape.rect.x + ax * pose.shape.rect.w, pose.shape.rect.y + ay * pose.shape.rect.h];
+            let fit = (pose.shape.rect.w / tw).min(pose.shape.rect.h / th).clamp(0.0, 1.0);
+            let k = if r.closing { 0.84 + 0.16 * fit } else { 0.86 + 0.14 * fit };
             let offset = [
-                bc[0] - tc[0] + (k - 1.0) * (home[0] - tc[0]) - shift[0],
-                bc[1] - tc[1] + (k - 1.0) * (home[1] - tc[1]) - shift[1],
+                b_ref[0] - p_ref[0] + (k - 1.0) * (home[0] - p_ref[0]) - shift[0],
+                b_ref[1] - p_ref[1] + (k - 1.0) * (home[1] - p_ref[1]) - shift[1],
             ];
             let (blur, opacity) = if r.closing {
-                // As UIKit's, they dim at once and linger faint and blurred inside the shrinking
-                // glass for about 70 ms more.
                 let t = pose.tau;
-                (RIDE_BLUR * smoothstep(0.02, 0.07, t), 0.5 * (1.0 - smoothstep(0.0, 0.017, t)) + 0.5 * (1.0 - smoothstep(0.03, 0.1, t)))
+                (RIDE_BLUR, 1.0 - smoothstep(0.0, 0.13, t))
             } else {
-                (RIDE_BLUR * (1.0 - smoothstep(0.09, 0.17, pose.tau)), smoothstep(0.0, 0.06, pose.tau))
+                (RIDE_BLUR, smoothstep(0.04, 0.20, pose.tau))
             };
             l.set(k, offset, blur, opacity);
         }
@@ -934,12 +951,10 @@ pub fn take_lens_sync() -> Vec<u32> {
     LENS_SYNC.with(|l| std::mem::take(&mut *l.borrow_mut()))
 }
 
-/// How strongly the opening menu's glass magnifies its rows (`LensParams::bulge`): as UIKit's,
-/// the rows swim up big through the drop (about 1.6x in the middle, curling at the rim) while it
-/// grows, and ease down to their own size with it as it lands (`MORPH_SPRING` lands at about
-/// 300 ms), never dropping to it in a few frames.
-fn content_bulge(tau: f32) -> f32 {
-    0.38 * (1.0 - smoothstep(0.05, 0.3, tau))
+/// Optical bulge over opening menu rows is disabled: holding a 1.6x fisheye lens until 185 ms
+/// distorted text aspect ratios on wide panels and snapped visibly back to 1.0x at 230 ms.
+fn content_bulge(_tau: f32) -> f32 {
+    0.0
 }
 
 /// A pass-through lens that only magnifies what is under it, by `bulge`.

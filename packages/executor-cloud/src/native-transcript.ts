@@ -1,4 +1,5 @@
 import { stellaToolNameFromClaudeCode } from "@stella/contracts/claude-code-tool-names";
+import { isClaudeCodeApiErrorMessage } from "@stella/runtime/kernel/integrations/claude-code-session-runtime.js";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import type { AgentMessage } from "@stella/runtime/kernel/agent-core/types.js";
 
@@ -160,6 +161,7 @@ export const createNativeTranscript = (args: {
 
   return {
     observe(event: Record<string, unknown>): void {
+      if (isClaudeCodeApiErrorMessage(event)) return;
       if (event.type === "assistant" && event.parent_tool_use_id == null) assistant(event);
       else if (event.type === "user" && event.parent_tool_use_id == null) user(event);
     },

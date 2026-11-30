@@ -396,6 +396,18 @@ const OVERLOAD_FABLE_ATTEMPTS = 3;
 /** CLI error text for an exhausted-overload failure. Wording verified against CLI 2.1.32. */
 export const isClaudeCodeOverloadError = (message: string) =>
   /overloaded/i.test(message);
+/**
+ * Claude Code's own report of a failed API request ("API Error: …"), which it writes as an assistant message of its
+ * own (`is_api_error_message`, model `<synthetic>`, an `error` kind; verified against CLI 2.1.332). It is never the
+ * model's reply: when the failure ends the turn the result repeats it as the turn's error, and otherwise the CLI has
+ * already retried without what failed (`media_removed`: an image or document the API refused).
+ */
+export const isClaudeCodeApiErrorMessage = (event: { type?: unknown; [key: string]: unknown }): boolean => {
+  if (event.type !== "assistant") return false;
+  if (event.is_api_error_message === true) return true;
+  const message = event.message && typeof event.message === "object" ? (event.message as { model?: unknown }) : undefined;
+  return message?.model === "<synthetic>" && typeof event.error === "string" && event.error.length > 0;
+};
 export type ClaudeCodeSafeguardBlock = { model?: string };
 /**
  * What a stream event says about a safety block on the step's last model
@@ -3083,6 +3095,13 @@ class ClaudeCodeSessionRuntime {
         typeof parsedLine.uuid === "string"
       ) {
         processState.lastEntryUuid = parsedLine.uuid;
+      }
+      if (isClaudeCodeApiErrorMessage(parsedLine)) {
+        console.warn("[claude-code] Claude Code reported an API error", {
+          sessionKey: request.sessionKey,
+          kind: parsedLine.api_error ?? parsedLine.error,
+          media: parsedLine.api_error_params,
+        });
       }
       if (parsedLine.type === "user" && parsedLine.isReplay === true) {
         for (const pending of processState.pending) {

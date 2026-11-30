@@ -18,6 +18,7 @@ import {
   buildClaudeCodeNativeToolRuntimePrompt,
   createClaudeNativeToolUseCorrelator,
   getClaudeCodeStatusChangeFromStreamEvent,
+  isClaudeCodeApiErrorMessage,
   stellaToolPredicate,
 } from "@stella/runtime/kernel/integrations/claude-code-session-runtime.js";
 import { stellaToolNameFromClaudeCode } from "@stella/contracts/claude-code-tool-names";
@@ -345,6 +346,7 @@ export class CliAssistantAssembler {
       }
       return;
     }
+    if (isClaudeCodeApiErrorMessage(event)) return;
     if (event.type === "assistant") {
       const message = asRecord(event.message);
       const id = typeof message?.id === "string" ? message.id : "";

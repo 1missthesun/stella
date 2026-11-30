@@ -141,14 +141,14 @@ export const relayRequestHeaders = (given: Record<string, string> | undefined): 
   return headers;
 };
 
-/** Reads a body up to `max` bytes, as text. */
-const readCapped = async (response: Response, max: number): Promise<string> => {
+/** Reads a body up to `max` bytes. */
+const readCapped = async (response: Response, max: number): Promise<Uint8Array> => {
   const declared = Number(response.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > max) {
     await response.body?.cancel().catch(() => undefined);
     throw new RpcError("BAD_REQUEST", `The response is bigger than ${max / (1024 * 1024)} MB`);
   }
-  if (!response.body) return "";
+  if (!response.body) return new Uint8Array();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -168,11 +168,17 @@ const readCapped = async (response: Response, max: number): Promise<string> => {
     all.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(all);
+  return all;
 };
 
 /** Fetches a public URL for a view, following redirects itself and checking every hop. */
 export async function relayViewFetch(args: ViewFetchArgs, env: ViewFetchEnv): Promise<ViewFetchResult> {
+  const { bytes, ...result } = await relayViewFetchBytes(args, env, VIEW_FETCH_LIMITS.maxResponseBytes);
+  return { ...result, body: new TextDecoder().decode(bytes) };
+}
+
+/** `relayViewFetch` with the body as it came, up to `maxBytes` (an image a view's `ask` looks at). */
+export async function relayViewFetchBytes(args: ViewFetchArgs, env: ViewFetchEnv, maxBytes: number): Promise<Omit<ViewFetchResult, "body"> & { bytes: Uint8Array }> {
   let url: URL;
   try {
     url = new URL(args.url);
@@ -220,13 +226,13 @@ export async function relayViewFetch(args: ViewFetchArgs, env: ViewFetchEnv): Pr
         url = next;
         continue;
       }
-      const text = method === "HEAD" ? "" : await readCapped(response, VIEW_FETCH_LIMITS.maxResponseBytes);
+      const bytes = method === "HEAD" ? new Uint8Array() : await readCapped(response, maxBytes);
       const out: Record<string, string> = {};
       response.headers.forEach((value, key) => {
         const name = key.toLowerCase();
         if (!dropped(name, DROPPED_RESPONSE, DROPPED_RESPONSE_PREFIXES)) out[name] = value;
       });
-      return { status: response.status, statusText: response.statusText, headers: out, url: url.toString(), body: text };
+      return { status: response.status, statusText: response.statusText, headers: out, url: url.toString(), bytes };
     }
   } catch (error) {
     if (error instanceof RpcError) throw error;

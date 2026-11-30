@@ -29,6 +29,7 @@ import {
 } from "@stella/contracts/backend/integrations";
 import { PROVIDER_OAUTH_CALLBACK_PATH } from "@stella/contracts/backend/providers";
 import { WEB_RENDERER_UPLOAD_PREFIX } from "@stella/contracts/backend/app-source";
+import { VIEW_ASK_PATH } from "@stella/contracts/backend/views";
 import { PREVIEW_SESSION_CAPABILITY_PATH } from "@stella/contracts/gateway/api";
 import { ANON_TRIAL_CAPABILITY_PATH } from "@stella/contracts/anon-trial";
 import { MAPS_RESOLVE_PATH } from "@stella/contracts/map-artifact";
@@ -1112,6 +1113,12 @@ app.use(
   mountLazy(
     (path) => path === "/api/dictation/transcribe",
     async () => (await import("../dictation/transcribe-route.js")).handleDictationTranscribeRoute,
+  ),
+);
+app.use(
+  mountLazy(
+    (path) => path === VIEW_ASK_PATH,
+    async () => (await import("../http/view-ask-route.js")).handleViewAskRoute,
   ),
 );
 app.use(

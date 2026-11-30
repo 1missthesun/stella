@@ -1358,7 +1358,9 @@
       "offline": "{name} alvó módban vagy offline. Automatikusan újracsatlakozik.",
       "held": "{name} alvó módban vagy offline. Az üzeneted elmegy, amint újra elérhető.",
       "connecting": "Csatlakozás ehhez: {name}…",
-      "unpaired": "{name} megszüntette a párosítást ezzel az eszközzel."
+      "unpaired": "{name} megszüntette a párosítást ezzel az eszközzel.",
+      "memoryTitle": "{name} memóriája",
+      "memoryEmpty": "Még nincs semmi mentve."
     }
   }
 }

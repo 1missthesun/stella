@@ -7,7 +7,9 @@ import { AppState, Platform } from "react-native";
 import { useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Device from "expo-device";
-import { File } from "expo-file-system";
+import { Directory, File, Paths } from "expo-file-system";
+import type { BackendClient } from "@stella/contracts/backend/client";
+import type { DriveFileUrl } from "@stella/contracts/backend/drive";
 import { P2P_CODE_PREFIX, type P2pComputer, type P2pComputerPreview, type P2pNodeEvent, type P2pTransport } from "@stella/contracts/p2p";
 import { createComputerLink, createPeerStore } from "@stella/contracts/p2p-device";
 import { provideRemoteConversations } from "@stella/contracts/remote-conversations";
@@ -103,7 +105,68 @@ provideRemoteConversations({
   startTurn: computerLink.startTurn,
   away: computerLink.away,
   subscribe: store.subscribe,
+  drive: (conversationId) => computerLink.ownerFor(conversationId)?.client ?? null,
 });
+
+/** The store of the computer one of its chats is on (its Drive, memory and model), over the link. */
+export const computerStore = (conversationId: string | null | undefined): BackendClient | null =>
+  computerLink.ownerFor(conversationId)?.client ?? null;
+
+const fromBase64 = (data: string): Uint8Array => {
+  const binary = globalThis.atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at);
+  return bytes;
+};
+
+const tagOf = (text: string): string => {
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < text.length; at += 1) hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193) >>> 0;
+  return hash.toString(36);
+};
+
+const fetching = new Map<string, Promise<DriveFileUrl>>();
+
+/**
+ * A file of a computer's own Drive, kept in this phone's cache: the computer's `drive.fileUrl` names
+ * its own loopback, so the file comes over the link once per version and opens from here.
+ */
+export const computerDriveFile = (conversationId: string, path: string): Promise<DriveFileUrl> => {
+  const owner = computerLink.ownerFor(conversationId);
+  if (!owner) return Promise.reject(new Error("That computer isn't paired."));
+  const key = `${owner.computerId}\n${path}`;
+  const pending = fetching.get(key);
+  if (pending) return pending;
+  const request = (async (): Promise<DriveFileUrl> => {
+    const file = await owner.client.call("drive.fileUrl", { path });
+    const folder = new Directory(Paths.cache, "computer-drive", tagOf(`${key}\n${file.version}`));
+    const name = file.name.replace(/[/\\:]/g, "_") || "file";
+    const target = new File(folder, name);
+    if (!target.exists || target.size !== file.sizeBytes) {
+      folder.create({ intermediates: true, idempotent: true });
+      const part = new File(folder, `${name}.part`);
+      part.create({ overwrite: true });
+      const handle = part.open();
+      try {
+        for (let offset = 0; offset < file.sizeBytes; ) {
+          const chunk = await computerLink.readDrive(owner.computerId, path, offset);
+          const bytes = fromBase64(chunk.data);
+          handle.writeBytes(bytes);
+          offset += bytes.length;
+          if (chunk.done) break;
+          if (bytes.length === 0) throw new Error("The file stopped coming.");
+        }
+      } finally {
+        handle.close();
+      }
+      if (target.exists) target.delete();
+      part.moveSync(target);
+    }
+    return { ...file, url: target.uri, expiresAt: Number.MAX_SAFE_INTEGER };
+  })().finally(() => fetching.delete(key));
+  fetching.set(key, request);
+  return request;
+};
 
 export const refreshComputers = (): Promise<void> => store.refresh();
 

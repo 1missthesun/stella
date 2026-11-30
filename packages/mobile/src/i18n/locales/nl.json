@@ -1358,7 +1358,9 @@
       "offline": "{name} is in slaapstand of offline. Maakt automatisch opnieuw verbinding.",
       "held": "{name} is in slaapstand of offline. Je bericht wordt verstuurd zodra hij terug is.",
       "connecting": "Verbinden met {name}…",
-      "unpaired": "{name} heeft dit apparaat ontkoppeld."
+      "unpaired": "{name} heeft dit apparaat ontkoppeld.",
+      "memoryTitle": "Geheugen van {name}",
+      "memoryEmpty": "Nog niets opgeslagen."
     }
   }
 }

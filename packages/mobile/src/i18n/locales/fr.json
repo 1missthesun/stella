@@ -1379,7 +1379,9 @@
       "offline": "{name} est en veille ou hors ligne. Reconnexion automatique.",
       "held": "{name} est en veille ou hors ligne. Votre message partira dès son retour.",
       "connecting": "Connexion à {name}…",
-      "unpaired": "{name} a dissocié cet appareil."
+      "unpaired": "{name} a dissocié cet appareil.",
+      "memoryTitle": "Mémoire de {name}",
+      "memoryEmpty": "Rien d’enregistré pour l’instant."
     }
   }
 }

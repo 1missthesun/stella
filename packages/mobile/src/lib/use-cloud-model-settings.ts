@@ -10,7 +10,8 @@ import {
   type EngineModelCatalog,
   type EngineModelOption,
 } from "@stella/contracts/engine-model-catalog";
-import { isEngineConnectionUsable } from "@stella/contracts/backend/engines";
+import { isEngineConnectionUsable, type EngineSettings } from "@stella/contracts/backend/engines";
+import type { BackendClient } from "@stella/contracts/backend/client";
 import { normalizeReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
 import {
   isComputerOnlyProviderId,
@@ -133,7 +134,22 @@ const defaultModelFor = (
     : (engineModelList(engineModels, engine)[0]?.id ??
       (engine === "anthropic" ? "default" : DEFAULT_CODEX_MODEL));
 
-export function useCloudModelSettings(active: boolean) {
+/** A paired computer whose own chat model this picker shows and sets, through its store over the device link. */
+export type ModelComputer = { key: string; client: BackendClient };
+
+/** The computer's `engines.get`, live; null until it arrives. */
+const useComputerEngines = (computer: ModelComputer | null, active: boolean): EngineSettings | null => {
+  const [value, setValue] = useState<{ key: string; settings: EngineSettings } | null>(null);
+  const client = computer?.client;
+  const key = computer?.key;
+  useEffect(() => {
+    if (!client || !key || !active) return;
+    return client.watch("engines.get", {}, (settings) => setValue({ key, settings }), () => undefined);
+  }, [client, key, active]);
+  return value && value.key === key ? value.settings : null;
+};
+
+export function useCloudModelSettings(active: boolean, computer: ModelComputer | null = null) {
   const t = useT();
   const session = authClient.useSession();
   const identity = useMemo(
@@ -141,7 +157,11 @@ export function useCloudModelSettings(active: boolean) {
     [session.data?.user?.id, session.data?.session?.id],
   );
   const owner = useTokenOwner(identity).identity;
-  const scope = owner ? `${owner.identityKey}:${owner.identityRevision}` : null;
+  const scope = computer
+    ? `computer:${computer.key}`
+    : owner
+      ? `${owner.identityKey}:${owner.identityRevision}`
+      : null;
   const currentScope = useRef<string | null>(scope);
   const writePending = useRef(false);
   const desired = useRef<CloudExecutionSelection | null>(null);
@@ -169,12 +189,14 @@ export function useCloudModelSettings(active: boolean) {
   const providers = loaded?.providers;
 
   const refresh = useCallback(async () => {
-    if (!owner || !scope || !active || writePending.current) return;
+    if (!scope || !active || writePending.current || (!computer && !owner)) return;
     const revision = ++readRevision.current;
     setLoading(true);
     try {
-      const next = await runOwnerBoundModelRequest({
-        getToken: () => getAuthTokenForSubject(owner.expectedSubject),
+      const next = computer
+        ? await readComputerModels(computer.client)
+        : await runOwnerBoundModelRequest({
+        getToken: () => getAuthTokenForSubject(owner!.expectedSubject),
         isCurrent: () => currentScope.current === scope && readRevision.current === revision,
         request: async (token) => {
           const [settings, catalog, chatgptModels, providerSettings] = await Promise.all([
@@ -200,7 +222,7 @@ export function useCloudModelSettings(active: boolean) {
           };
         },
       });
-      if (next) setState({ scope, ...next });
+      if (next && currentScope.current === scope && readRevision.current === revision) setState({ scope, ...next });
     } catch (error) {
       if (currentScope.current === scope) {
         Alert.alert(t("settings.compactModelList.loadFailed"), userFacingError(error));
@@ -208,15 +230,17 @@ export function useCloudModelSettings(active: boolean) {
     } finally {
       if (currentScope.current === scope && readRevision.current === revision) setLoading(false);
     }
-  }, [owner, scope, active, t]);
+  }, [computer, owner, scope, active, t]);
   useEffect(() => { void refresh(); }, [refresh]);
-  const { value: liveEngines } = useBackendView(
+  const { value: accountEngines } = useBackendView(
     "engines.get",
-    active && scope ? {} : "skip",
+    active && scope && !computer ? {} : "skip",
   );
+  const computerEngines = useComputerEngines(computer, active);
+  const liveEngines = computer ? computerEngines : accountEngines;
   const { value: devices } = useBackendView(
     "devices.list",
-    active && scope ? {} : "skip",
+    active && scope && !computer ? {} : "skip",
   );
   const computerSignIns = useMemo(() => {
     const signedIn: Record<string, string[]> = {};
@@ -254,7 +278,7 @@ export function useCloudModelSettings(active: boolean) {
   }, [liveEngines, scope]);
 
   const apply = useCallback((next: CloudExecutionSelection) => {
-    if (!active || !owner || !scope || !loaded) return;
+    if (!active || !scope || !loaded || (!computer && !owner)) return;
     ++readRevision.current;
     setLoading(false);
     setState((current) => (current?.scope === scope ? { ...current, execution: next } : current));
@@ -267,13 +291,17 @@ export function useCloudModelSettings(active: boolean) {
         while (desired.current && currentScope.current === scope) {
           const target = desired.current;
           desired.current = null;
-          await runOwnerBoundModelRequest({
-            getToken: () => getAuthTokenForSubject(owner.expectedSubject),
-            isCurrent: () => currentScope.current === scope,
-            request: async () => {
-              await getBackendClient().call("engines.setExecution", { execution: target });
-            },
-          });
+          if (computer) {
+            await computer.client.call("engines.setExecution", { execution: target });
+          } else {
+            await runOwnerBoundModelRequest({
+              getToken: () => getAuthTokenForSubject(owner!.expectedSubject),
+              isCurrent: () => currentScope.current === scope,
+              request: async () => {
+                await getBackendClient().call("engines.setExecution", { execution: target });
+              },
+            });
+          }
           saved = target;
         }
       } catch (error) {
@@ -287,7 +315,7 @@ export function useCloudModelSettings(active: boolean) {
         if (currentScope.current === scope) writePending.current = false;
       }
     })();
-  }, [active, owner, scope, loaded, t]);
+  }, [active, computer, owner, scope, loaded, t]);
 
   const brainId = execution ? brainIdOf(execution) : "stella";
   const engine: CloudExecutionSelection["engine"] = execution?.engine ?? "stella";
@@ -302,7 +330,7 @@ export function useCloudModelSettings(active: boolean) {
       const requestScope = scope;
       setProviderModels((current) => ({ ...current, [provider]: { status: "loading" } }));
       try {
-        const result = await getBackendClient().call("providers.listModels", { provider });
+        const result = await (computer?.client ?? getBackendClient()).call("providers.listModels", { provider });
         if (currentScope.current !== requestScope) return null;
         setProviderModels((current) => ({
           ...current,
@@ -315,7 +343,7 @@ export function useCloudModelSettings(active: boolean) {
         return null;
       }
     },
-    [scope],
+    [computer, scope],
   );
 
   useEffect(() => {
@@ -369,7 +397,8 @@ export function useCloudModelSettings(active: boolean) {
   );
 
   useEffect(() => {
-    if (!loaded || loaded.execution.engine !== "stella") return;
+    // A computer's own model is that computer's choice: only the account's picker moves off Stella here.
+    if (computer || !loaded || loaded.execution.engine !== "stella") return;
     if (currentServerFeatures().managedModels) return;
     const target: ModelEngine | null = loaded.connectedProviders.includes("anthropic")
       ? "anthropic"
@@ -377,7 +406,7 @@ export function useCloudModelSettings(active: boolean) {
         ? "chatgpt"
         : null;
     if (target) selectEngine(target);
-  }, [loaded, selectEngine]);
+  }, [computer, loaded, selectEngine]);
 
   const selectEffort = useCallback(
     (next: CloudExecutionSelection["reasoningEffort"]) => {
@@ -575,3 +604,20 @@ export function useCloudModelSettings(active: boolean) {
 }
 
 export type ModelSettings = ReturnType<typeof useCloudModelSettings>;
+
+/** A computer's chat model, from its own store; it holds no Stella catalog or account providers. */
+const readComputerModels = async (client: BackendClient): Promise<Omit<LoadedState, "scope">> => {
+  const [settings, chatgptModels] = await Promise.all([
+    client.read("engines.get", {}, { timeoutMs: 15_000 }),
+    client.call("engines.listModels", { provider: "chatgpt" }).catch(() => null),
+  ]);
+  return {
+    execution: settings.selection ?? settings.execution,
+    providers: [],
+    connectedProviders: settings.connections.filter(isEngineConnectionUsable).map((row) => row.provider),
+    engineModels: chatgptModels?.models.length
+      ? { ...ENGINE_MODEL_CATALOG, chatgpt: chatgptModels.models }
+      : ENGINE_MODEL_CATALOG,
+    catalog: EMPTY_CATALOG,
+  };
+};

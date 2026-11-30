@@ -1379,7 +1379,9 @@
       "offline": "{name} è in stop o offline. Si ricollega automaticamente.",
       "held": "{name} è in stop o offline. Il tuo messaggio partirà appena torna.",
       "connecting": "Collegamento a {name}…",
-      "unpaired": "{name} ha scollegato questo dispositivo."
+      "unpaired": "{name} ha scollegato questo dispositivo.",
+      "memoryTitle": "Memoria di {name}",
+      "memoryEmpty": "Non c’è ancora niente di salvato."
     }
   }
 }

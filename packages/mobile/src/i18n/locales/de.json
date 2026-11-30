@@ -1358,7 +1358,9 @@
       "offline": "{name} ist im Ruhezustand oder offline. Verbindet sich automatisch wieder.",
       "held": "{name} ist im Ruhezustand oder offline. Deine Nachricht wird gesendet, sobald er wieder da ist.",
       "connecting": "Verbindung mit {name}…",
-      "unpaired": "{name} hat dieses Gerät entkoppelt."
+      "unpaired": "{name} hat dieses Gerät entkoppelt.",
+      "memoryTitle": "Erinnerungen von {name}",
+      "memoryEmpty": "Noch nichts gespeichert."
     }
   }
 }

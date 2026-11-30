@@ -1379,7 +1379,9 @@
       "offline": "{name} este în repaus sau offline. Se reconectează automat.",
       "held": "{name} este în repaus sau offline. Mesajul tău se trimite când revine.",
       "connecting": "Se conectează la {name}…",
-      "unpaired": "{name} a anulat asocierea cu acest dispozitiv."
+      "unpaired": "{name} a anulat asocierea cu acest dispozitiv.",
+      "memoryTitle": "Memoria lui {name}",
+      "memoryEmpty": "Nimic salvat încă."
     }
   }
 }

@@ -30,6 +30,12 @@ export const downloadFileWithinIdle = async (
   target: File,
   options: { label: string; signal?: AbortSignal },
 ): Promise<File> => {
+  // A paired computer's Drive file is already on this phone (fetched over the device link).
+  if (url.startsWith("file:")) {
+    if (target.exists) target.delete();
+    new File(url).copy(target);
+    return target;
+  }
   const idle = inactivitySignal({
     label: options.label,
     idleMs: REQUEST_BUDGET_MS.transferIdle,

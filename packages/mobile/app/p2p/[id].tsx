@@ -13,6 +13,7 @@ import { ChatPane } from "../../src/components/ChatPane";
 import { AppBackdrop, TOP_BAR_BAR_HEIGHT } from "../../src/components/AppBackdrop";
 import { GlassIconButton } from "../../src/components/GlassIconButton";
 import { StellaActivityMenu } from "../../src/components/StellaActivityMenu";
+import { ComputerMemorySheet } from "../../src/components/ComputerMemorySheet";
 import { StellaStatusHeader } from "../../src/components/StellaStatusHeader";
 import { runningActivityIndicatorEntries } from "../../src/lib/activity-hub-model";
 import { publishActivityHub, useActivityHubSelector, type ActivityHubData } from "../../src/lib/main-shell-store";
@@ -21,6 +22,8 @@ import { tapLight } from "../../src/lib/haptics";
 import {
   bootDeviceLink,
   computerConversation,
+  computerDriveFile,
+  computerStore,
   rememberComputerChat,
   retryComputer,
   stellaP2pAvailable,
@@ -30,6 +33,9 @@ import {
   computerConversationAuthority,
   useCloudCanonicalChatThread,
 } from "../../src/lib/use-cloud-canonical-chat-thread";
+import { openComputerDrive } from "../../src/lib/computer-drive-scope";
+import { composerModelPicker } from "../../src/lib/composer-model-picker";
+import { useCloudModelSettings } from "../../src/lib/use-cloud-model-settings";
 import { fonts } from "../../src/theme/fonts";
 import { fadeHex } from "../../src/theme/oklch";
 import { useColors, useTheme } from "../../src/theme/theme-context";
@@ -58,6 +64,7 @@ function ComputerChatView({ computerId }: { computerId: string }) {
   // The computer's running tasks take the title's place, as the account's chat shows its own.
   const working = useActivityHubSelector(hasRunningTasks);
   const [menuRunning, setMenuRunning] = useState<readonly ActivityIndicatorEntry[] | null>(null);
+  const [memoryOpen, setMemoryOpen] = useState(false);
 
   useEffect(() => {
     void bootDeviceLink().catch(() => undefined);
@@ -175,7 +182,29 @@ function ComputerChatView({ computerId }: { computerId: string }) {
             onPress={goBack}
           />
         </View>
+        {online && chat?.conversationId ? (
+          <View style={[styles.topBarSide, styles.topBarEnd]}>
+            <GlassIconButton
+              icon="brain"
+              size={TOP_BAR_BUTTON}
+              iconSize={19}
+              accessibilityLabel={t("settings.memory.title")}
+              onPress={() => {
+                tapLight();
+                setMemoryOpen(true);
+              }}
+            />
+          </View>
+        ) : null}
       </View>
+      {chat?.conversationId ? (
+        <ComputerMemorySheet
+          conversationId={chat.conversationId}
+          name={name}
+          visible={memoryOpen}
+          onClose={() => setMemoryOpen(false)}
+        />
+      ) : null}
       <StellaActivityMenu
         visible={menuRunning !== null}
         running={menuRunning ?? NO_RUNNING}
@@ -203,7 +232,20 @@ function ComputerChatPane(props: {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const authority = useMemo(() => computerConversationAuthority(props.conversationId), [props.conversationId]);
   const thread = useCloudCanonicalChatThread(authority, { computerOnline: props.online });
-  const { online, onAway } = props;
+  const { online, onAway, conversationId } = props;
+  // While this chat is open, the Drive files it links to open from the computer's own Drive.
+  useEffect(
+    () => openComputerDrive({ conversationId, resolve: (path) => computerDriveFile(conversationId, path) }),
+    [conversationId],
+  );
+  // The composer's model is the computer's own: a pick here sets the model that computer runs.
+  const store = useMemo(() => computerStore(conversationId), [conversationId]);
+  const computer = useMemo(() => (store ? { key: conversationId, client: store } : null), [conversationId, store]);
+  const modelSettings = useCloudModelSettings(online && computer !== null, computer);
+  const modelPicker = useMemo(
+    () => (computer ? composerModelPicker(modelSettings, true, t) : undefined),
+    [computer, modelSettings, t],
+  );
   const { conversationTasks, conversationArtifacts } = thread;
   // The computer's tasks and files feed the same activity pill and menu as the account's chat. No
   // conversation is named: the activity board and replies to a task live in the account.
@@ -241,6 +283,7 @@ function ComputerChatPane(props: {
         onStop: thread.stop,
         placeholder: t("mobile.chat.composerPlaceholder"),
         intervention: props.noticeFor(thread.heldForComputer === true),
+        modelPicker,
       }}
       attachments={{
         items: thread.attachments,
@@ -270,6 +313,7 @@ const makeStyles = (colors: ReturnType<typeof useColors>) =>
       zIndex: 1,
     },
     topBarSide: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
+    topBarEnd: { marginLeft: "auto" },
     statusLane: {
       bottom: 0,
       height: 44,

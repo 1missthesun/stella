@@ -1358,7 +1358,9 @@
       "offline": "{name} uykuda veya çevrimdışı. Otomatik olarak yeniden bağlanır.",
       "held": "{name} uykuda veya çevrimdışı. Mesajın, geri geldiğinde gönderilir.",
       "connecting": "{name} cihazına bağlanıyor…",
-      "unpaired": "{name} bu cihazın eşlemesini kaldırdı."
+      "unpaired": "{name} bu cihazın eşlemesini kaldırdı.",
+      "memoryTitle": "{name} belleği",
+      "memoryEmpty": "Henüz kaydedilmiş bir şey yok."
     }
   }
 }

@@ -105,6 +105,46 @@ import { logUnreconciled } from "./usage-outbox.js";
 
 export const GATEWAY_REPLAY_HEADER = "x-stella-gateway-replay" as const;
 
+/**
+ * Waits before re-sending a provider call that was refused before any of it
+ * reached the caller (a 429 or a passing 5xx). Providers' own rate limits on
+ * a single-host model clear within seconds, so a short retry keeps the turn.
+ */
+const UPSTREAM_RETRY_DELAYS_MS = [500, 1_500] as const;
+const UPSTREAM_RETRY_AFTER_CAP_MS = 4_000;
+
+const upstreamRetryable = (status: number): boolean =>
+  status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+
+/** How long to wait before the next try: the provider's Retry-After when it is short, else the default. */
+export const upstreamRetryDelayMs = (response: Response, fallbackMs: number): number => {
+  const header = response.headers.get("retry-after")?.trim();
+  if (!header) return fallbackMs;
+  const seconds = Number(header);
+  const ms = Number.isFinite(seconds)
+    ? seconds * 1000
+    : Date.parse(header) - Date.now();
+  if (!Number.isFinite(ms) || ms < 0) return fallbackMs;
+  return Math.min(Math.max(ms, fallbackMs), UPSTREAM_RETRY_AFTER_CAP_MS);
+};
+
+const waitUnlessAborted = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+
 const MAX_UPSTREAM_STREAM_BYTES = 64 * 1024 * 1024;
 
 const ASSUMED_MAX_OUTPUT_TOKENS = 64_000;
@@ -1136,12 +1176,25 @@ export const handleManagedRelay = async (args: {
       }
       controller.signal.throwIfAborted();
       timing.mark("providerDispatchReady");
-      upstream = await deps.fetch(target, {
-        method: "POST",
-        headers,
-        body: upstreamBody,
-        signal: controller.signal,
-      });
+      const sendUpstream = () =>
+        deps.fetch(target, {
+          method: "POST",
+          headers,
+          body: upstreamBody,
+          signal: controller.signal,
+        });
+      upstream = await sendUpstream();
+      for (const [index, fallbackMs] of UPSTREAM_RETRY_DELAYS_MS.entries()) {
+        if (upstream.ok || !upstreamRetryable(upstream.status)) break;
+        const delayMs = upstreamRetryDelayMs(upstream, fallbackMs);
+        console.warn(
+          `[model-gateway] trace=${traceId} provider=${route.provider} model=${route.resolvedModel} upstream status=${upstream.status} retry=${index + 1} wait_ms=${delayMs}`,
+        );
+        await upstream.body?.cancel().catch(() => undefined);
+        await waitUnlessAborted(delayMs, controller.signal);
+        controller.touch();
+        upstream = await sendUpstream();
+      }
     } catch (error) {
       controller.dispose();
       const failure = abortedError();

@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Modal,
   Platform,
@@ -28,10 +28,12 @@ import Animated, {
   ZoomIn,
   ZoomOut,
   cancelAnimation,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
   withTiming,
+  type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
@@ -50,7 +52,10 @@ import { openWebLink } from "../lib/open-web-link";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { ViewCanvas } from "./ViewCanvas";
-import { ViewChart } from "./ViewChart";
+import { ViewChart, ViewSparkline } from "./ViewChart";
+import { ViewDatePicker } from "./ViewDatePicker";
+import { ViewMap } from "./ViewMap";
+import { tapMedium } from "../lib/haptics";
 import { ViewIcon } from "./ViewIcon";
 import { ViewTable } from "./ViewTable";
 import { ViewScrollArea, useViewScrollPort } from "./view-scroll";
@@ -139,7 +144,7 @@ function Kids({ node, row = false }: { node: ViewNode; row?: boolean }) {
 // ------------------------------------------------------------------ nodes
 
 export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChild }) {
-  const { dispatch, colors, paint, modals } = useRender();
+  const { dispatch, colors, paint, modals, dark } = useRender();
   const inRow = useContext(InRow);
   if (typeof node === "string") {
     return <Text style={[variantStyle("body").style, { color: colors.text }]}>{node}</Text>;
@@ -252,6 +257,12 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
       return <ViewList node={node} />;
     case "Chart":
       return <ViewChart p={p} colors={colors} paint={paint} />;
+    case "Sparkline":
+      return <ViewSparkline p={p} colors={colors} paint={paint} />;
+    case "Map":
+      return <ViewMap p={p} colors={colors} paint={paint} dark={dark} fire={fire} />;
+    case "DatePicker":
+      return <ViewDatePicker p={p} colors={colors} onChange={fire("onChange")} fill={fillMain(p.width, inRow)} />;
     case "Canvas":
       return <ViewCanvas p={p} colors={colors} paint={paint} onPointer={fire("onPointer")} />;
     default:
@@ -555,7 +566,7 @@ function ViewButton({ node, press }: { node: ViewNode; press?: (value?: unknown)
   );
 }
 
-function FieldLabel({ text }: { text: unknown }) {
+export function FieldLabel({ text }: { text: unknown }) {
   const { colors } = useRender();
   if (typeof text !== "string" || !text) return null;
   return <Text style={{ fontFamily: fonts.sans.semiBold, fontSize: 13, lineHeight: 18, color: colors.textMuted }}>{text}</Text>;
@@ -764,7 +775,7 @@ function ViewSlider({ p, inRow, onChange }: { p: Record<string, unknown>; inRow:
   );
 }
 
-function BottomSheet({ open, onClose, title, children, scroll = true }: { open: boolean; onClose: () => void; title?: string; children: ReactNode; scroll?: boolean }) {
+export function BottomSheet({ open, onClose, title, children, scroll = true }: { open: boolean; onClose: () => void; title?: string; children: ReactNode; scroll?: boolean }) {
   const { colors, dark } = useRender();
   const insets = useSafeAreaInsets();
   const body = scroll ? (
@@ -913,11 +924,16 @@ function ViewDisclosure({ p, onToggle, children }: { p: Record<string, unknown>;
 function ViewList({ node }: { node: ViewNode }) {
   const visibleHandler = node.h?.onVisibleRows;
   if (visibleHandler !== undefined) return <WindowedList node={node} onVisibleRows={visibleHandler} />;
+  return <WholeList node={node} />;
+}
+
+function WholeList({ node }: { node: ViewNode }) {
   const p = node.p ?? {};
   const rows = (Array.isArray(p.rows) ? p.rows : []) as ViewChild[][];
   const keys = (Array.isArray(p.rowKeys) ? p.rowKeys : []) as (string | number)[];
   const gap = typeof p.gap === "number" ? p.gap : 0;
-  const body = rows.map((row, i) => <ListRow key={String(keys[i] ?? i)} row={row} index={i} last={i === rows.length - 1} gap={gap} dividers={Boolean(p.dividers)} />);
+  const reorder = useListReorder(node, 0);
+  const body = rows.map((row, i) => <ListRow key={String(keys[i] ?? i)} row={row} index={i} last={i === rows.length - 1} gap={gap} dividers={Boolean(p.dividers)} reorder={reorder} slot={i} slots={rows.length} />);
   const height = sizeOf(p.height);
   if (height === undefined && viewGrow(p.grow) === undefined) return <View style={{ alignSelf: "stretch" }}>{body}</View>;
   return (
@@ -934,13 +950,152 @@ const listScrollStyle = (height: number | `${number}%` | undefined, grow: unknow
   ...(viewGrow(grow) !== undefined ? { flexGrow: viewGrow(grow) } : {}),
 });
 
-function ListRow({ row, index, last, gap, dividers, onHeight }: { row: ViewChild[]; index: number; last: boolean; gap: number; dividers: boolean; onHeight?: (index: number, height: number) => void }) {
+function ListRow({ row, index, last, gap, dividers, onHeight, reorder, slot = 0, slots = 0 }: { row: ViewChild[]; index: number; last: boolean; gap: number; dividers: boolean; onHeight?: (index: number, height: number) => void; reorder?: ListReorder | null; slot?: number; slots?: number }) {
   const { colors } = useRender();
-  return (
-    <View style={{ paddingBottom: last ? 0 : gap }} onLayout={onHeight ? (e) => onHeight(index, e.nativeEvent.layout.height) : undefined}>
+  const body = (
+    <>
       {dividers && index > 0 ? <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginBottom: gap }} /> : null}
       <ViewChildren nodes={row} />
+    </>
+  );
+  if (reorder) {
+    return (
+      <ReorderRow reorder={reorder} slot={slot} slots={slots} style={{ paddingBottom: last ? 0 : gap }} onHeight={(h) => onHeight?.(index, h)}>
+        {body}
+      </ReorderRow>
+    );
+  }
+  return (
+    <View style={{ paddingBottom: last ? 0 : gap }} onLayout={onHeight ? (e) => onHeight(index, e.nativeEvent.layout.height) : undefined}>
+      {body}
     </View>
+  );
+}
+
+// ------------------------------------------------------------------ reorder
+
+/**
+ * A List with `onReorder`: a long press lifts a row, dragging moves it, and the rows it passes slide
+ * out of its way. On release it glides into its slot and the move goes to the view; the rows hold
+ * where they slid until the view's new order arrives (or a moment passes, if it never does).
+ */
+type ListReorder = {
+  lift: SharedValue<number>;
+  target: SharedValue<number>;
+  y: SharedValue<number>;
+  heights: SharedValue<number[]>;
+  noteHeight: (slot: number, h: number) => void;
+  drop: (from: number, to: number) => void;
+  lifted: string;
+};
+const REORDER_WAIT_MS = 1200;
+
+function useListReorder(node: ViewNode, first: number): ListReorder | null {
+  const { dispatch, colors } = useRender();
+  const handler = node.h?.onReorder;
+  const lift = useSharedValue(-1);
+  const target = useSharedValue(-1);
+  const y = useSharedValue(0);
+  const heights = useSharedValue<number[]>([]);
+  const wait = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reset = () => {
+    if (wait.current) clearTimeout(wait.current);
+    wait.current = null;
+    lift.value = -1;
+    target.value = -1;
+    y.value = 0;
+  };
+  // The new order is drawn: every row back to where it lays out, before that frame shows.
+  const order = JSON.stringify(node.p?.rowKeys ?? []);
+  useLayoutEffect(reset, [order]);
+  useEffect(() => () => void (wait.current && clearTimeout(wait.current)), []);
+  const noteHeight = useCallback((slot: number, h: number) => {
+    const next = heights.value.slice();
+    next[slot] = h;
+    heights.value = next;
+  }, []);
+  const dropNow = useRef((_from: number, _to: number) => {});
+  dropNow.current = (from, to) => {
+    if (from === to || handler === undefined) return reset();
+    dispatch(handler, { from: first + from, to: first + to });
+    wait.current = setTimeout(reset, REORDER_WAIT_MS);
+  };
+  const drop = useCallback((from: number, to: number) => dropNow.current(from, to), []);
+  if (handler === undefined) return null;
+  return { lift, target, y, heights, noteHeight, drop, lifted: colors.background };
+}
+
+function ReorderRow({ reorder, slot, slots, style, onHeight, children }: { reorder: ListReorder; slot: number; slots: number; style: ViewStyle; onHeight: (h: number) => void; children: ReactNode }) {
+  const { lift, target, y, heights } = reorder;
+  const drop = reorder.drop;
+  const gesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activateAfterLongPress(250)
+        .onStart(() => {
+          lift.value = slot;
+          target.value = slot;
+          y.value = 0;
+          runOnJS(tapMedium)();
+        })
+        .onUpdate((e) => {
+          y.value = e.translationY;
+          // The slot under the lifted row's middle.
+          const hs = heights.value;
+          let top = 0;
+          for (let i = 0; i < slot; i++) top += hs[i] ?? 0;
+          const mid = top + (hs[slot] ?? 0) / 2 + e.translationY;
+          let at = 0;
+          let acc = 0;
+          for (let i = 0; i < slots; i++) {
+            acc += hs[i] ?? 0;
+            at = i;
+            if (mid < acc) break;
+          }
+          target.value = at;
+        })
+        .onEnd(() => {
+          const hs = heights.value;
+          const to = target.value;
+          let offset = 0;
+          if (to > slot) for (let i = slot + 1; i <= to; i++) offset += hs[i] ?? 0;
+          else for (let i = to; i < slot; i++) offset -= hs[i] ?? 0;
+          y.value = withTiming(offset, { duration: 160 }, () => runOnJS(drop)(slot, to));
+        })
+        .onFinalize((_e, ok) => {
+          // Cancelled (the list scrolled away, a call came in): back into place.
+          if (!ok && lift.value === slot) y.value = withTiming(0, { duration: 160 }, () => runOnJS(drop)(slot, slot));
+        }),
+    [slot, slots, drop],
+  );
+  const lifted = reorder.lifted;
+  const animated = useAnimatedStyle(() => {
+    const L = lift.value;
+    if (L < 0) return { transform: [{ translateY: 0 }, { scale: 1 }], zIndex: 0, shadowOpacity: 0, elevation: 0, backgroundColor: "transparent" };
+    if (L === slot) return { transform: [{ translateY: y.value }, { scale: withTiming(1.02, { duration: 140 }) }], zIndex: 10, shadowOpacity: withTiming(0.18), elevation: 6, backgroundColor: lifted };
+    const T = target.value;
+    const lh = heights.value[L] ?? 0;
+    const shift = L < slot && slot <= T ? -lh : T <= slot && slot < L ? lh : 0;
+    return { transform: [{ translateY: withTiming(shift, { duration: 180 }) }, { scale: 1 }], zIndex: 0, shadowOpacity: 0, elevation: 0, backgroundColor: "transparent" };
+  });
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        style={[style, { shadowColor: "#000", shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, borderRadius: 10 }, animated]}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          reorder.noteHeight(slot, h);
+          onHeight(h);
+        }}
+        accessibilityActions={[
+          ...(slot > 0 ? [{ name: "moveUp", label: "Move up" }] : []),
+          ...(slot < slots - 1 ? [{ name: "moveDown", label: "Move down" }] : []),
+        ]}
+        onAccessibilityAction={(e) => drop(slot, e.nativeEvent.actionName === "moveUp" ? slot - 1 : slot + 1)}
+      >
+        {children}
+      </Animated.View>
+    </GestureDetector>
   );
 }
 
@@ -1071,11 +1226,12 @@ function WindowedRows({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: 
     [count],
   );
   const dividers = Boolean(p.dividers);
+  const reorder = useListReorder(node, start);
   return (
     <View ref={box} style={{ alignSelf: "stretch" }} onLayout={() => measureRef.current()}>
       {start > 0 ? <View style={{ height: span(0, start) }} /> : null}
       {rows.map((row, r) => (
-        <ListRow key={`k${String(keys[r] ?? start + r)}`} row={row} index={start + r} last={start + r === count - 1} gap={gap} dividers={dividers} onHeight={noteHeight} />
+        <ListRow key={`k${String(keys[r] ?? start + r)}`} row={row} index={start + r} last={start + r === count - 1} gap={gap} dividers={dividers} onHeight={noteHeight} reorder={reorder} slot={r} slots={rows.length} />
       ))}
       {end < count ? <View style={{ height: span(end, count) }} /> : null}
     </View>

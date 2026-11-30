@@ -34,6 +34,9 @@ thread_local! {
 
 const MAX_IMAGES: usize = 64;
 const EVICT_IMAGES: usize = 16;
+/// Decoded pixels `IMAGES` keeps at most (estimated from each decoded image's size): 64 chat
+/// screenshots at 2880×1800 would otherwise hold well over a gigabyte.
+const MAX_IMAGE_BYTES: u64 = 192 << 20;
 /// How long a removed node's player waits for its remounted element.
 const PARK_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -61,7 +64,26 @@ impl ImageStore {
             }
         }
         self.tick = self.tick.wrapping_add(1);
-        self.map.insert(key, (self.tick, img));
+        self.map.insert(key.clone(), (self.tick, img));
+        self.bound_bytes(&key);
+    }
+
+    /// Drops the least recently used decoded images, other than `keep`, while the decoded pixels
+    /// held add up to more than `MAX_IMAGE_BYTES`. An element still drawing one keeps its pixels.
+    fn bound_bytes(&mut self, keep: &str) {
+        let mut total: u64 = self.map.values().map(|(_, img)| decoded_bytes(img)).sum();
+        if total <= MAX_IMAGE_BYTES {
+            return;
+        }
+        let mut order: Vec<(u64, String, u64)> = self.map.iter().filter(|(k, _)| k.as_str() != keep).map(|(k, (t, img))| (*t, k.clone(), decoded_bytes(img))).collect();
+        order.sort_unstable_by_key(|(t, _, _)| *t);
+        for (_, k, bytes) in order {
+            if total <= MAX_IMAGE_BYTES {
+                break;
+            }
+            self.map.remove(&k);
+            total -= bytes;
+        }
     }
 
     fn forget_blob(&mut self, id: u32) -> bool {
@@ -71,6 +93,11 @@ impl ImageStore {
         self.map.retain(|k, _| k != &exact && !k.starts_with(&svg_prefix));
         self.map.len() != before
     }
+}
+
+/// About how many bytes `img`'s decoded pixels take: RGBA8 and its mip chain (a third more).
+fn decoded_bytes(img: &rune::image::Image) -> u64 {
+    img.size().map_or(0, |[w, h]| u64::from(w) * u64::from(h) * 16 / 3)
 }
 
 struct Parked {

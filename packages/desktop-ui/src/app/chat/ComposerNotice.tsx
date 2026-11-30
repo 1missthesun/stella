@@ -12,6 +12,7 @@ import { useT } from "@/shared/i18n";
 import { ClaudeSignInNotice } from "@/features/claude/ClaudeSignInNotice";
 import { ConnectPlanNotice } from "@/features/chat/connect-plan/ConnectPlanNotice";
 import { ConnectPlanPill } from "@/features/chat/connect-plan/ConnectPlanPill";
+import { useLighterModelNotice } from "@/features/chat/connect-plan/use-lighter-model-notice";
 import { FoundViaNotice } from "@/features/nudges/FoundViaNotice";
 import { useConnectPlanHeadsUp } from "@/features/chat/connect-plan/use-connect-plan-heads-up";
 import { useClaudeLoginHeadsUp } from "@/features/claude/use-claude-login-heads-up";
@@ -33,13 +34,24 @@ export const ComposerNotice = ({
 }) => {
   const t = useT();
   const notice = useComposerNotice(conversationId);
+  const lighterText = useLighterModelNotice();
 
   useEffect(() => registerComposerNoticeSurface(), []);
 
   useConnectPlanHeadsUp(conversationId ?? null);
   useClaudeLoginHeadsUp();
 
-  if (!notice) return compact ? null : <ConnectPlanPill conversationId={conversationId ?? null} />;
+  if (!notice) {
+    if (compact) return null;
+    if (lighterText) {
+      return (
+        <div className="connect-plan-pill" role="status" data-testid="lighter-model-notice">
+          <span className="connect-plan-pill__lead">{lighterText}</span>
+        </div>
+      );
+    }
+    return <ConnectPlanPill conversationId={conversationId ?? null} />;
+  }
 
   if (notice.connectPlan) {
     return (

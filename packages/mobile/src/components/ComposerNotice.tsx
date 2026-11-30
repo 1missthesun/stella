@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Text } from "./Text";
 import { useRouter } from "expo-router";
@@ -7,12 +7,14 @@ import {
   useComposerNotice,
   type ComposerNoticeKind,
 } from "../lib/composer-notice";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import { CONNECT_PLAN_COPY } from "@stella/contracts/connect-plan-offer";
 import { startConnectPlan } from "../lib/connect-plan";
 import { useOpenAccount } from "../lib/use-open-account";
 import { useServerFeatures } from "../lib/server-features";
 import { isSelfHostedLaunch } from "../lib/server-registry";
+import { useBackendView } from "../lib/backend";
+import { authClient } from "../lib/auth-client";
 import { useColors } from "../theme/theme-context";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
@@ -34,13 +36,47 @@ export function ComposerNotice({
 }) {
   const colors = useColors();
   const t = useT();
+  const locale = useLocale();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const openAccount = useOpenAccount();
   const notice = useComposerNotice(conversationId);
   const features = useServerFeatures();
+  const session = authClient.useSession();
+  const signedIn = Boolean(session.data?.user && !session.data.user.isAnonymous);
+  const billingStatus = useBackendView("billing.status", signedIn && !isSelfHostedLaunch ? {} : "skip").value;
+  const lighterUntil = billingStatus?.usage?.lighterModelUntil ?? null;
+  const [now, setNow] = useState(() => Date.now());
 
-  if (!notice) return null;
+  useEffect(() => {
+    if (typeof lighterUntil !== "number" || lighterUntil <= Date.now()) return;
+    setNow(Date.now());
+    const delay = Math.min(60 * 60 * 1000, Math.max(1000, lighterUntil - Date.now() + 500));
+    const timer = setTimeout(() => setNow(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [lighterUntil]);
+
+  const lighterText = useMemo(() => {
+    if (typeof lighterUntil !== "number" || lighterUntil <= now) return null;
+    try {
+      const time = new Date(lighterUntil).toLocaleTimeString(locale, {
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      return t("billing.v3.usage.lighterModelNote", { time });
+    } catch {
+      return null;
+    }
+  }, [lighterUntil, locale, now, t]);
+
+  if (!notice) {
+    if (!lighterText) return null;
+    return (
+      <View style={styles.lighterLine} accessibilityRole="summary" testID="lighter-model-notice">
+        <Text style={styles.lighterText}>{lighterText}</Text>
+      </View>
+    );
+  }
 
   const dismiss = () => dismissComposerNotice(notice.id);
   const title =
@@ -258,5 +294,17 @@ const makeStyles = (colors: Colors) =>
       color: colors.accentForeground,
       fontFamily: fonts.sans.semiBold,
       fontSize: 13,
+    },
+    lighterLine: {
+      alignSelf: "stretch",
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+    },
+    lighterText: {
+      color: colors.textMuted,
+      fontFamily: fonts.sans.regular,
+      fontSize: 12,
+      lineHeight: 16,
+      textAlign: "center",
     },
   });

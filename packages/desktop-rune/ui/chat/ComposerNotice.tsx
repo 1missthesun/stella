@@ -13,6 +13,7 @@ import { ClaudeSignInNotice } from "@/features/claude/ClaudeSignInNotice";
 import { useConnectPlanHeadsUp } from "@/features/chat/connect-plan/use-connect-plan-heads-up";
 import { useConnectPlan } from "@/features/chat/connect-plan/use-connect-plan";
 import { useConnectPlanPill } from "@/features/chat/connect-plan/use-connect-plan-pill";
+import { useLighterModelNotice } from "@/features/chat/connect-plan/use-lighter-model-notice";
 import { useClaudeLoginHeadsUp } from "@/features/claude/use-claude-login-heads-up";
 import { AntigravitySignInPrompt } from "@/features/antigravity/AntigravitySignInPrompt";
 import { ClaudeLoginPrompt } from "@/features/claude/ClaudeLoginPrompt";
@@ -158,7 +159,9 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
   useConnectPlanHeadsUp(conversationId ?? null);
   useClaudeLoginHeadsUp();
 
-  if (!notice) return compact ? null : <ConnectPlanPill conversationId={conversationId ?? null} />;
+  if (!notice) {
+    return compact ? null : <ComposerQuietLine conversationId={conversationId ?? null} />;
+  }
   if (notice.connectPlan) return <ConnectPlanNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
   if (notice.foundVia) return <FoundViaNotice key={notice.id} compact={compact} onClose={() => dismissComposerNotice(notice.id)} />;
   if (notice.claudeSignIn) return <ClaudeSignInNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
@@ -470,6 +473,22 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
       ) : null}
     </NoticeFrame>
   );
+}
+
+function ComposerQuietLine({ conversationId }: { conversationId: string | null }) {
+  const tokens = useTokens();
+  const lighterText = useLighterModelNotice();
+  const [narrow, setNarrow] = useState(false);
+  if (lighterText) {
+    return (
+      <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} onSize={(r) => setNarrow(r.w < NARROW_W)}>
+        <text role="status" maxW={800} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeak} align="center">
+          {lighterText}
+        </text>
+      </row>
+    );
+  }
+  return <ConnectPlanPill conversationId={conversationId} />;
 }
 
 /** `.connect-plan-pill`: one quiet line over the composer while the chat runs on Stella's own AI. */

@@ -208,6 +208,7 @@ export async function handleAnonTrialCapabilityRoute(
         gen: "trial",
         dpk: verified.deviceKeyHash,
         kind: "session",
+        ledgerScope: "owner-relay-v2",
         audience: "free",
         budgetMicroCents,
       },

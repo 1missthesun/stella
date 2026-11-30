@@ -17,6 +17,7 @@ import { useLocale, useT } from "@/shared/i18n";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { openExternalUrl } from "@/platform/electron/open-external";
 import { planUsageDialog } from "./plan-usage-dialog-store";
+import { lighterModelLine, outLimitCopy } from "@stella/contracts/billing-usage-copy";
 import { getBillingReturnUrl } from "./billing-return-url";
 import {
   connectPlanActionLabel,
@@ -39,14 +40,11 @@ const useFormatters = (locale: string) =>
     const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", hour: "numeric", minute: "2-digit" });
     const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
     const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
-    const count = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
     return {
       percent: (used: number, limit: number) => percent.format(usedShare(used, limit) / 100),
-      count: (value: number) => count.format(Math.max(0, Math.round(value))),
       usd: (value: number) => usd.format(value),
       amount: (value: number) => (Number.isInteger(value) ? whole.format(value) : usd.format(value)),
       day: (ms: number) => day.format(ms),
-      time: (ms: number) => time.format(ms),
       when: (ms: number, now: number) =>
         ms - now < 24 * HOUR ? time.format(ms) : ms - now < 7 * 24 * HOUR ? weekday.format(ms) : day.format(ms),
     };
@@ -289,6 +287,7 @@ function UsageSection({
   onCheckout: (plan: PaidBillingPlan) => void;
   onPortal: () => void;
 }) {
+  const locale = useLocale();
   const usage = status.usage;
   if (!usage || status.usagePolicy.kind !== "managed_cost") return null;
 
@@ -300,28 +299,13 @@ function UsageSection({
   const reserved = Number.isFinite(usage.reservedUsd) ? usage.reservedUsd : 0;
   const available: number | null | undefined = usage.availableUsd;
   const blocked = typeof available === "number" && available <= 0.0001;
-  const exceeded = oneTime
-    ? []
-    : [
-        { used: usage.rollingUsedUsd, limit: usage.rollingLimitUsd, at: usage.rollingResetsAt },
-        { used: usage.weeklyUsedUsd, limit: usage.weeklyLimitUsd, at: usage.weeklyResetsAt },
-        { used: usage.monthlyUsedUsd, limit: usage.monthlyLimitUsd, at: usage.monthlyResetsAt },
-      ].filter((w) => w.limit > 0 && w.used >= w.limit && typeof w.at === "number");
-  const resumesAt = exceeded.length ? Math.max(...exceeded.map((w) => w.at)) : null;
   const next = nextPlanUp(plan);
   const resets = (at: number | undefined) =>
     typeof at === "number" && at > 0 ? t("billing.v3.usage.resets", { date: f.when(at, now) }) : "";
-  const left = usage.left;
-  const leftSummary = left
-    ? left.replies <= 0 && left.voiceMinutes <= 0
-      ? t("billing.v3.usage.leftNone")
-      : left.voiceMinutes > 0
-        ? t("billing.v3.usage.leftSummary", { replies: f.count(left.replies), voice: f.count(left.voiceMinutes) })
-        : t("billing.v3.usage.leftRepliesOnly", { replies: f.count(left.replies) })
-    : null;
-  const activeResetAt = left && left.limit !== "lifetime" && left.resetsAt ? left.resetsAt : usage.monthlyResetsAt;
-  const resetText = oneTime ? t("billing.v3.usage.oneTimeNote") : resets(activeResetAt);
-  const lighterUntil = typeof usage.lighterModelUntil === "number" && usage.lighterModelUntil > now ? usage.lighterModelUntil : null;
+  const resetText = oneTime ? t("billing.v3.usage.oneTimeNote") : resets(usage.monthlyResetsAt);
+  const lighterText = blocked ? null : lighterModelLine(status, now, locale, t);
+  const out = oneTime ? null : outLimitCopy(status, t);
+  const resumesAt = out?.resetsAt ?? null;
 
   return (
     <section className="billing-section billing-section--usage">
@@ -329,16 +313,10 @@ function UsageSection({
         <div className="billing-usage-identity">
           <h2 className="billing-usage-title">Stella {def.label}</h2>
           <span className="billing-usage-summary">
-            {leftSummary ? (
-              <strong className="billing-usage-pct">{leftSummary}</strong>
-            ) : (
-              <>
-                <strong className="billing-usage-pct">{f.percent(mainUsed, mainLimit)}</strong>
-                <span className="billing-muted">
-                  {oneTime ? t("billing.v3.usage.usedOneTime") : t("billing.v3.usage.usedMonth")}
-                </span>
-              </>
-            )}
+            <strong className="billing-usage-pct">{f.percent(mainUsed, mainLimit)}</strong>
+            <span className="billing-muted">
+              {oneTime ? t("billing.v3.usage.usedOneTime") : t("billing.v3.usage.usedMonth")}
+            </span>
           </span>
         </div>
         {resetText ? <span className="billing-usage-reset">{resetText}</span> : null}
@@ -362,10 +340,10 @@ function UsageSection({
         </div>
       ) : null}
 
-      {lighterUntil && !blocked ? (
+      {lighterText ? (
         <div className="billing-callout" role="status">
           <div>
-            <span>{t("billing.v3.usage.lighterModelNote", { time: f.time(lighterUntil) })}</span>
+            <span>{lighterText}</span>
           </div>
         </div>
       ) : null}
@@ -373,7 +351,7 @@ function UsageSection({
       {blocked ? (
         <div className="billing-callout" role="status">
           <div>
-            <strong>{oneTime ? t("billing.v3.usage.freeOutTitle") : t("billing.v3.usage.outTitle")}</strong>
+            <strong>{oneTime ? t("billing.v3.usage.freeOutTitle") : (out?.title ?? t("billing.v3.usage.outTitle"))}</strong>
             <span>
               {oneTime
                 ? connectPlanOfferEnabled()

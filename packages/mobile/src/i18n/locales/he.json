@@ -53,10 +53,13 @@
       "usage": {
         "title": "שימוש",
         "oneTimeNote": "חד-פעמי, לא מתאפס",
+        "rolling": "מגבלת {hours} שעות",
+        "weekly": "מגבלה שבועית",
         "resets": "מתאפס {date}",
+        "startsNext": "מתחיל בשימוש הבא שלך",
         "credit": "קרדיט נוסף",
         "outTitle": "השימוש שלך נגמר לעת עתה",
-        "outBody": "התקציב שלך מתאפס {date}. הוסף קרדיט או שדרג כדי להמשיך עכשיו.",
+        "outBody": "היא מתאפסת {date}. הוסף קרדיט או שדרג כדי להמשיך עכשיו.",
         "outBodyNoDate": "הוסף קרדיט או שדרג כדי להמשיך עכשיו.",
         "freeOutTitle": "ניצלת את השימוש החינמי שלך",
         "freeOutBody": "בחר תוכנית או הוסף קרדיט כדי להמשיך.",
@@ -64,11 +67,17 @@
         "creditBody": "מגבלת התוכנית שלך מוצתה עד {date}. הקרדיט מכסה את מה ש-Stella עושה עד אז.",
         "upgradeTo": "שדרוג ל-{plan}",
         "percentUsed": "{percent} בשימוש",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "השתמשת ב-{percent} ממגבלת {hours} השעות, לכן צ'אטים חדשים משתמשים במודל הקל יותר עד {date}.",
+          "weekly": "השתמשת ב-{percent} מהמגבלה השבועית, לכן צ'אטים חדשים משתמשים במודל הקל יותר עד {date}.",
+          "monthly": "השתמשת ב-{percent} מההקצבה של החודש, לכן צ'אטים חדשים משתמשים במודל הקל יותר עד {date}."
+        },
+        "outLimit": {
+          "rolling": "השתמשת בכל מגבלת {hours} השעות",
+          "weekly": "השתמשת בכל המגבלה השבועית",
+          "monthly": "השתמשת בכל ההקצבה של החודש"
+        }
       },
       "plan": {
         "lede": "אותה Stella בכל תוכנית. תוכניות גדולות יותר נותנות יותר שימוש.",

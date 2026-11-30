@@ -575,14 +575,14 @@
         "oneTimeNote": "एक बार, रीसेट नहीं होता",
         "used": "इस्तेमाल हुआ",
         "held": "चल रहे काम के लिए रोका गया",
-        "rolling": "अगले {hours} घंटे",
-        "weekly": "इस हफ़्ते",
+        "rolling": "{hours} घंटे की सीमा",
+        "weekly": "साप्ताहिक सीमा",
         "resets": "{date} को रीसेट होगा",
         "startsNext": "आपके अगले उपयोग से शुरू होगा",
         "credit": "अतिरिक्त क्रेडिट",
         "creditHint": "आपके प्लान का बजट खत्म होने पर इस्तेमाल होता है।",
         "outTitle": "फ़िलहाल आपका उपयोग खत्म हो गया है",
-        "outBody": "आपका बजट {date} को रीसेट होगा। अभी जारी रखने के लिए क्रेडिट जोड़ें या अपग्रेड करें।",
+        "outBody": "यह {date} को रीसेट होगी। अभी जारी रखने के लिए क्रेडिट जोड़ें या अपग्रेड करें।",
         "outBodyNoDate": "अभी जारी रखने के लिए क्रेडिट जोड़ें या अपग्रेड करें।",
         "freeOutTitle": "आपने अपना मुफ़्त उपयोग इस्तेमाल कर लिया है",
         "freeOutBody": "जारी रखने के लिए कोई प्लान चुनें या क्रेडिट जोड़ें।",
@@ -594,11 +594,17 @@
         "usedOneTime": "आपके मुफ़्त उपयोग का उपयोग हुआ",
         "rollingNote": "आपका उपयोग बाँटता है ताकि एक व्यस्त समय पूरा हफ़्ता खत्म न कर दे।",
         "weeklyNote": "आपका उपयोग बाँटता है ताकि एक हफ़्ता पूरा महीना खत्म न कर दे।",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "आपने अपनी {hours} घंटे की सीमा का {percent} इस्तेमाल कर लिया है, इसलिए नई चैट {date} तक हल्के मॉडल का उपयोग करेंगी।",
+          "weekly": "आपने अपनी साप्ताहिक सीमा का {percent} इस्तेमाल कर लिया है, इसलिए नई चैट {date} तक हल्के मॉडल का उपयोग करेंगी।",
+          "monthly": "आपने इस महीने के भत्ते का {percent} इस्तेमाल कर लिया है, इसलिए नई चैट {date} तक हल्के मॉडल का उपयोग करेंगी।"
+        },
+        "outLimit": {
+          "rolling": "आपने अपनी पूरी {hours} घंटे की सीमा इस्तेमाल कर ली है",
+          "weekly": "आपने अपनी पूरी साप्ताहिक सीमा इस्तेमाल कर ली है",
+          "monthly": "आपने इस महीने का पूरा भत्ता इस्तेमाल कर लिया है"
+        }
       },
       "plan": {
         "title": "प्लान",

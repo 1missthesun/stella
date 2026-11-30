@@ -587,14 +587,14 @@
         "oneTimeNote": "Jednorázové, neobnovuje se",
         "used": "Využito",
         "held": "Rezervováno probíhající prací",
-        "rolling": "Příštích {hours} hodin",
-        "weekly": "Tento týden",
+        "rolling": "Limit na {hours} hodin",
+        "weekly": "Týdenní limit",
         "resets": "Obnoví se {date}",
         "startsNext": "Začne při dalším použití",
         "credit": "Kredit navíc",
         "creditHint": "Použije se, až dojde rozpočet tvého plánu.",
         "outTitle": "Využití ti zatím došlo",
-        "outBody": "Rozpočet se obnoví {date}. Přidej kredit nebo přejdi na vyšší plán a pokračuj hned.",
+        "outBody": "Obnoví se {date}. Chcete-li pokračovat hned, přidejte kredit nebo přejděte na vyšší tarif.",
         "outBodyNoDate": "Přidej kredit nebo přejdi na vyšší plán a pokračuj hned.",
         "freeOutTitle": "Vyčerpal(a) jsi bezplatné využití",
         "freeOutBody": "Vyber plán nebo přidej kredit a pokračuj.",
@@ -606,11 +606,17 @@
         "usedOneTime": "bezplatného využití využito",
         "rollingNote": "Rozkládá využití, aby jedno rušné období nevyčerpalo celý týden.",
         "weeklyNote": "Rozkládá využití, aby jeden týden nevyčerpal celý měsíc.",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "Využili jste {percent} limitu na {hours} hodin, takže nové chaty používají lehčí model až do {date}.",
+          "weekly": "Využili jste {percent} týdenního limitu, takže nové chaty používají lehčí model až do {date}.",
+          "monthly": "Využili jste {percent} příspěvku na tento měsíc, takže nové chaty používají lehčí model až do {date}."
+        },
+        "outLimit": {
+          "rolling": "Vyčerpali jste celý limit na {hours} hodin",
+          "weekly": "Vyčerpali jste celý týdenní limit",
+          "monthly": "Vyčerpali jste celý příspěvek na tento měsíc"
+        }
       },
       "plan": {
         "title": "Plán",

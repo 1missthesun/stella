@@ -575,14 +575,14 @@
         "oneTimeNote": "One-time, doesn't reset",
         "used": "Used",
         "held": "Held by running work",
-        "rolling": "Next {hours} hours",
-        "weekly": "This week",
+        "rolling": "{hours}-hour limit",
+        "weekly": "Weekly limit",
         "resets": "Resets {date}",
         "startsNext": "Starts with your next use",
         "credit": "Extra credit",
         "creditHint": "Used once your plan's budget runs out.",
         "outTitle": "You've reached your limit for now",
-        "outBody": "Your budget resets {date}. Add credit or upgrade to keep going now.",
+        "outBody": "It resets {date}. Add credit or upgrade to keep going now.",
         "outBodyNoDate": "Add credit or upgrade to keep going now.",
         "freeOutTitle": "You've used your free usage",
         "freeOutBody": "Choose a plan or add credit to keep going.",
@@ -594,11 +594,17 @@
         "usedOneTime": "of your free usage used",
         "rollingNote": "Spreads your usage so one busy stretch can't use up the week.",
         "weeklyNote": "Spreads your usage so one week can't use up the month.",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "You've used {percent} of your {hours}-hour limit, so new chats use the lighter model until {date}.",
+          "weekly": "You've used {percent} of your weekly limit, so new chats use the lighter model until {date}.",
+          "monthly": "You've used {percent} of this month's allowance, so new chats use the lighter model until {date}."
+        },
+        "outLimit": {
+          "rolling": "You've used all of your {hours}-hour limit",
+          "weekly": "You've used all of your weekly limit",
+          "monthly": "You've used all of this month's allowance"
+        }
       },
       "plan": {
         "title": "Plan",

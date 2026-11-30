@@ -51,10 +51,13 @@
       "usage": {
         "title": "Mức sử dụng",
         "oneTimeNote": "Một lần, không đặt lại",
+        "rolling": "Giới hạn {hours} giờ",
+        "weekly": "Giới hạn hằng tuần",
         "resets": "Đặt lại {date}",
+        "startsNext": "Bắt đầu khi bạn dùng lần tới",
         "credit": "Tín dụng bổ sung",
         "outTitle": "Tạm thời bạn đã hết mức sử dụng",
-        "outBody": "Ngân sách của bạn đặt lại {date}. Thêm tín dụng hoặc nâng cấp để tiếp tục ngay.",
+        "outBody": "Giới hạn sẽ đặt lại {date}. Thêm tín dụng hoặc nâng cấp để tiếp tục ngay.",
         "outBodyNoDate": "Thêm tín dụng hoặc nâng cấp để tiếp tục ngay.",
         "freeOutTitle": "Bạn đã dùng hết mức miễn phí",
         "freeOutBody": "Chọn một gói hoặc thêm tín dụng để tiếp tục.",
@@ -62,11 +65,17 @@
         "creditBody": "Giới hạn của gói đã hết đến {date}. Tín dụng sẽ chi trả việc Stella làm đến lúc đó.",
         "upgradeTo": "Nâng cấp lên {plan}",
         "percentUsed": "Đã dùng {percent}",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "Bạn đã dùng {percent} giới hạn {hours} giờ, nên các cuộc trò chuyện mới dùng mô hình nhẹ hơn đến {date}.",
+          "weekly": "Bạn đã dùng {percent} giới hạn hằng tuần, nên các cuộc trò chuyện mới dùng mô hình nhẹ hơn đến {date}.",
+          "monthly": "Bạn đã dùng {percent} hạn mức tháng này, nên các cuộc trò chuyện mới dùng mô hình nhẹ hơn đến {date}."
+        },
+        "outLimit": {
+          "rolling": "Bạn đã dùng hết giới hạn {hours} giờ",
+          "weekly": "Bạn đã dùng hết giới hạn hằng tuần",
+          "monthly": "Bạn đã dùng hết hạn mức tháng này"
+        }
       },
       "plan": {
         "lede": "Cùng một Stella trong mọi gói. Gói lớn hơn cho bạn dùng nhiều hơn.",

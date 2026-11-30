@@ -52,10 +52,13 @@
       "usage": {
         "title": "Kullanım",
         "oneTimeNote": "Tek seferlik, sıfırlanmaz",
+        "rolling": "{hours} saatlik limit",
+        "weekly": "Haftalık limit",
         "resets": "Sıfırlanma: {date}",
+        "startsNext": "Bir sonraki kullanımınla başlar",
         "credit": "Ek kredi",
         "outTitle": "Şimdilik kullanımın bitti",
-        "outBody": "Bütçen sıfırlanma tarihi: {date}. Hemen devam etmek için kredi ekle veya yükselt.",
+        "outBody": "{date} sıfırlanır. Hemen devam etmek için kredi ekleyin veya planınızı yükseltin.",
         "outBodyNoDate": "Hemen devam etmek için kredi ekle veya yükselt.",
         "freeOutTitle": "Ücretsiz kullanımını bitirdin",
         "freeOutBody": "Devam etmek için bir plan seç veya kredi ekle.",
@@ -63,11 +66,17 @@
         "creditBody": "Planının sınırı {date} tarihine kadar doldu. O zamana kadar Stella'nın yaptıklarını kredi karşılar.",
         "upgradeTo": "{plan} planına yükselt",
         "percentUsed": "{percent} kullanıldı",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "{hours} saatlik limitinizin {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır.",
+          "weekly": "Haftalık limitinizin {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır.",
+          "monthly": "Bu ayki kullanım hakkınızın {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır."
+        },
+        "outLimit": {
+          "rolling": "{hours} saatlik limitinizin tamamını kullandınız",
+          "weekly": "Haftalık limitinizin tamamını kullandınız",
+          "monthly": "Bu ayki kullanım hakkınızın tamamını kullandınız"
+        }
       },
       "plan": {
         "lede": "Her planda aynı Stella. Büyük planlar daha fazla kullanım sunar.",

@@ -587,14 +587,14 @@
         "oneTimeNote": "Разово, не обновляется",
         "used": "Израсходовано",
         "held": "Зарезервировано текущей работой",
-        "rolling": "Следующие {hours} ч",
-        "weekly": "Эта неделя",
+        "rolling": "Лимит на {hours} ч",
+        "weekly": "Недельный лимит",
         "resets": "Обновится {date}",
         "startsNext": "Начнётся при следующем использовании",
         "credit": "Дополнительный баланс",
         "creditHint": "Используется, когда бюджет тарифа закончился.",
         "outTitle": "Лимит пока исчерпан",
-        "outBody": "Бюджет обновится {date}. Пополните баланс или перейдите на тариф выше, чтобы продолжить сейчас.",
+        "outBody": "Он обновится {date}. Пополните баланс или перейдите на другой тариф, чтобы продолжить сейчас.",
         "outBodyNoDate": "Пополните баланс или перейдите на тариф выше, чтобы продолжить сейчас.",
         "freeOutTitle": "Бесплатный лимит израсходован",
         "freeOutBody": "Выберите тариф или пополните баланс, чтобы продолжить.",
@@ -606,11 +606,17 @@
         "usedOneTime": "бесплатного объёма использовано",
         "rollingNote": "Распределяет использование, чтобы один загруженный период не исчерпал всю неделю.",
         "weeklyNote": "Распределяет использование, чтобы одна неделя не исчерпала весь месяц.",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "Вы использовали {percent} лимита на {hours} ч, поэтому новые чаты используют более лёгкую модель до {date}.",
+          "weekly": "Вы использовали {percent} недельного лимита, поэтому новые чаты используют более лёгкую модель до {date}.",
+          "monthly": "Вы использовали {percent} месячного объёма, поэтому новые чаты используют более лёгкую модель до {date}."
+        },
+        "outLimit": {
+          "rolling": "Вы использовали весь лимит на {hours} ч",
+          "weekly": "Вы использовали весь недельный лимит",
+          "monthly": "Вы использовали весь объём на этот месяц"
+        }
       },
       "plan": {
         "title": "Тариф",

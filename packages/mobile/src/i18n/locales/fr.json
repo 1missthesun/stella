@@ -53,10 +53,13 @@
       "usage": {
         "title": "Utilisation",
         "oneTimeNote": "Unique, ne se renouvelle pas",
+        "rolling": "Limite de {hours} heures",
+        "weekly": "Limite hebdomadaire",
         "resets": "Réinitialisation : {date}",
+        "startsNext": "Commence à ta prochaine utilisation",
         "credit": "Crédit supplémentaire",
         "outTitle": "Tu n'as plus d'utilisation pour l'instant",
-        "outBody": "Ton budget se réinitialise : {date}. Ajoute du crédit ou passe à un forfait supérieur pour continuer maintenant.",
+        "outBody": "Elle se réinitialise {date}. Ajoutez du crédit ou passez à une offre supérieure pour continuer maintenant.",
         "outBodyNoDate": "Ajoute du crédit ou passe à un forfait supérieur pour continuer maintenant.",
         "freeOutTitle": "Tu as utilisé ton utilisation gratuite",
         "freeOutBody": "Choisis un forfait ou ajoute du crédit pour continuer.",
@@ -64,11 +67,17 @@
         "creditBody": "La limite de ton forfait est atteinte jusqu'à {date}. Ton crédit couvre ce que fait Stella d'ici là.",
         "upgradeTo": "Passer à {plan}",
         "percentUsed": "{percent} utilisé",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "Vous avez utilisé {percent} de votre limite de {hours} heures, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}.",
+          "weekly": "Vous avez utilisé {percent} de votre limite hebdomadaire, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}.",
+          "monthly": "Vous avez utilisé {percent} de l'allocation de ce mois, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}."
+        },
+        "outLimit": {
+          "rolling": "Vous avez utilisé toute votre limite de {hours} heures",
+          "weekly": "Vous avez utilisé toute votre limite hebdomadaire",
+          "monthly": "Vous avez utilisé toute l'allocation de ce mois"
+        }
       },
       "plan": {
         "lede": "Le même Stella dans chaque forfait. Les forfaits supérieurs offrent plus d'utilisation.",

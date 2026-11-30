@@ -569,14 +569,14 @@
         "oneTimeNote": "Sekali saja, tidak direset",
         "used": "Terpakai",
         "held": "Ditahan oleh pekerjaan berjalan",
-        "rolling": "{hours} jam ke depan",
-        "weekly": "Minggu ini",
+        "rolling": "Batas {hours} jam",
+        "weekly": "Batas mingguan",
         "resets": "Direset {date}",
         "startsNext": "Dimulai saat kamu menggunakan lagi",
         "credit": "Kredit tambahan",
         "creditHint": "Dipakai saat anggaran paketmu habis.",
         "outTitle": "Penggunaanmu habis untuk sementara",
-        "outBody": "Anggaranmu direset {date}. Tambahkan kredit atau upgrade untuk lanjut sekarang.",
+        "outBody": "Batas direset {date}. Tambah kredit atau tingkatkan paket untuk lanjut sekarang.",
         "outBodyNoDate": "Tambahkan kredit atau upgrade untuk lanjut sekarang.",
         "freeOutTitle": "Penggunaan gratismu sudah habis",
         "freeOutBody": "Pilih paket atau tambahkan kredit untuk melanjutkan.",
@@ -588,11 +588,17 @@
         "usedOneTime": "dari penggunaan gratis Anda terpakai",
         "rollingNote": "Membagi penggunaan Anda agar satu periode sibuk tidak menghabiskan seminggu.",
         "weeklyNote": "Membagi penggunaan Anda agar satu minggu tidak menghabiskan sebulan.",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "Kamu sudah memakai {percent} dari batas {hours} jam, jadi chat baru memakai model yang lebih ringan sampai {date}.",
+          "weekly": "Kamu sudah memakai {percent} dari batas mingguan, jadi chat baru memakai model yang lebih ringan sampai {date}.",
+          "monthly": "Kamu sudah memakai {percent} dari jatah bulan ini, jadi chat baru memakai model yang lebih ringan sampai {date}."
+        },
+        "outLimit": {
+          "rolling": "Kamu sudah memakai seluruh batas {hours} jam",
+          "weekly": "Kamu sudah memakai seluruh batas mingguan",
+          "monthly": "Kamu sudah memakai seluruh jatah bulan ini"
+        }
       },
       "plan": {
         "title": "Paket",

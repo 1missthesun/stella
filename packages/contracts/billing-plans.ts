@@ -24,22 +24,64 @@ export const normalizeBillingPlan = (value: unknown): BillingPlan => {
  */
 export const LIGHTER_MODEL_AT_USED_SHARE = 0.85;
 
-/**
- * What one reply typically costs, for "replies left". A reply averages 2.5
- * main-chat calls and 5.8 task calls (Nov 2026 hosted mix, 30%/70% of calls) on
- * ~63K and ~104K-token prompts, 93-96% cached, at list prices: GPT-6.1 Terra
- * ~$0.0091 a main-chat call and ~$0.0115 a task call, Muse Ember ~$0.0009 and
- * ~$0.0012.
- */
-export const ESTIMATED_REPLY_COST_USD: Readonly<Record<BillingPlan, number>> = {
-  free: 0.009,
-  plus: 0.03,
-  pro: 0.09,
-  max: 0.09,
+/** One of a plan's spending limits, as the usage screens and notices name it. */
+export type UsageLimitKind = "rolling" | "weekly" | "monthly" | "lifetime";
+
+export type UsageLimitShare = {
+  kind: UsageLimitKind;
+  /** Exact share of the limit used, 0 to 1, from real cost. */
+  share: number;
+  /** When it resets; null for Free's one-time allowance. */
+  resetsAt: number | null;
 };
 
-/** A reply on the lighter model (Muse Ember for both roles). */
-export const LIGHTER_REPLY_COST_USD = 0.009;
+type UsageWindows = {
+  rollingUsedUsd: number;
+  rollingLimitUsd: number;
+  rollingResetsAt: number;
+  weeklyUsedUsd: number;
+  weeklyLimitUsd: number;
+  weeklyResetsAt: number;
+  monthlyUsedUsd: number;
+  monthlyLimitUsd: number;
+  monthlyResetsAt: number;
+  lifetimeUsedUsd: number;
+  lifetimeLimitUsd: number | null;
+};
+
+const shareOf = (used: number, limit: number): number =>
+  limit > 0 && Number.isFinite(used) ? Math.min(1, Math.max(0, used / limit)) : 0;
+
+/** The monthly allowance (or Free's one-time one), then the 5-hour and weekly limits. */
+export const usageLimitShares = (usage: UsageWindows): UsageLimitShare[] => {
+  if (usage.lifetimeLimitUsd !== null) {
+    return [{ kind: "lifetime", share: shareOf(usage.lifetimeUsedUsd, usage.lifetimeLimitUsd), resetsAt: null }];
+  }
+  return [
+    { kind: "monthly", share: shareOf(usage.monthlyUsedUsd, usage.monthlyLimitUsd), resetsAt: usage.monthlyResetsAt },
+    { kind: "rolling", share: shareOf(usage.rollingUsedUsd, usage.rollingLimitUsd), resetsAt: usage.rollingResetsAt },
+    { kind: "weekly", share: shareOf(usage.weeklyUsedUsd, usage.weeklyLimitUsd), resetsAt: usage.weeklyResetsAt },
+  ].filter((limit) => {
+    const limitUsd =
+      limit.kind === "monthly" ? usage.monthlyLimitUsd : limit.kind === "rolling" ? usage.rollingLimitUsd : usage.weeklyLimitUsd;
+    return limitUsd > 0;
+  }) as UsageLimitShare[];
+};
+
+/**
+ * The limit that holds Stella back: of the limits at or past `atShare`, the one
+ * that resets last (it decides when things are back to normal), else null.
+ * `atShare` 1 gives the limit that has run out, LIGHTER_MODEL_AT_USED_SHARE the
+ * one that put new chats on the lighter model.
+ */
+export const limitingUsageLimit = (usage: UsageWindows, atShare: number): UsageLimitShare | null => {
+  let found: UsageLimitShare | null = null;
+  for (const limit of usageLimitShares(usage)) {
+    if (limit.share < atShare - 1e-9) continue;
+    if (!found || (limit.resetsAt ?? Infinity) > (found.resetsAt ?? Infinity)) found = limit;
+  }
+  return found;
+};
 
 export type PlanBudget = {
   rollingUsd: number;

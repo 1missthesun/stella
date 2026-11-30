@@ -575,14 +575,14 @@
         "oneTimeNote": "Engangs, tilbakestilles ikke",
         "used": "Brukt",
         "held": "Reservert av pågående arbeid",
-        "rolling": "Neste {hours} timer",
-        "weekly": "Denne uken",
+        "rolling": "{hours}-timersgrense",
+        "weekly": "Ukentlig grense",
         "resets": "Tilbakestilles {date}",
         "startsNext": "Starter ved neste bruk",
         "credit": "Ekstra kreditt",
         "creditHint": "Brukes når budsjettet i abonnementet ditt er brukt opp.",
         "outTitle": "Bruken din er oppbrukt for nå",
-        "outBody": "Budsjettet ditt tilbakestilles {date}. Legg til kreditt eller oppgrader for å fortsette nå.",
+        "outBody": "Den nullstilles {date}. Legg til kreditt eller oppgrader for å fortsette nå.",
         "outBodyNoDate": "Legg til kreditt eller oppgrader for å fortsette nå.",
         "freeOutTitle": "Du har brukt opp gratisbruken din",
         "freeOutBody": "Velg et abonnement eller legg til kreditt for å fortsette.",
@@ -594,11 +594,17 @@
         "usedOneTime": "av gratisbruken din brukt",
         "rollingNote": "Fordeler bruken din så én travel periode ikke bruker opp uken.",
         "weeklyNote": "Fordeler bruken din så én uke ikke bruker opp måneden.",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "Du har brukt {percent} av {hours}-timersgrensen din, så nye chatter bruker den lettere modellen til {date}.",
+          "weekly": "Du har brukt {percent} av den ukentlige grensen din, så nye chatter bruker den lettere modellen til {date}.",
+          "monthly": "Du har brukt {percent} av denne månedens kvote, så nye chatter bruker den lettere modellen til {date}."
+        },
+        "outLimit": {
+          "rolling": "Du har brukt hele {hours}-timersgrensen din",
+          "weekly": "Du har brukt hele den ukentlige grensen din",
+          "monthly": "Du har brukt hele denne månedens kvote"
+        }
       },
       "plan": {
         "title": "Abonnement",

@@ -575,14 +575,14 @@
         "oneTimeNote": "Engangs, nulstilles ikke",
         "used": "Brugt",
         "held": "Reserveret af igangværende arbejde",
-        "rolling": "Næste {hours} timer",
-        "weekly": "Denne uge",
+        "rolling": "{hours}-timersgrænse",
+        "weekly": "Ugentlig grænse",
         "resets": "Nulstilles {date}",
         "startsNext": "Starter ved din næste brug",
         "credit": "Ekstra kredit",
         "creditHint": "Bruges, når dit abonnements budget er opbrugt.",
         "outTitle": "Dit forbrug er opbrugt for nu",
-        "outBody": "Dit budget nulstilles {date}. Tilføj kredit eller opgrader for at fortsætte nu.",
+        "outBody": "Den nulstilles {date}. Tilføj kredit eller opgrader for at fortsætte nu.",
         "outBodyNoDate": "Tilføj kredit eller opgrader for at fortsætte nu.",
         "freeOutTitle": "Du har brugt dit gratis forbrug",
         "freeOutBody": "Vælg et abonnement eller tilføj kredit for at fortsætte.",
@@ -594,11 +594,17 @@
         "usedOneTime": "af dit gratis forbrug brugt",
         "rollingNote": "Fordeler dit forbrug, så én travl periode ikke bruger hele ugen.",
         "weeklyNote": "Fordeler dit forbrug, så én uge ikke bruger hele måneden.",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "Du har brugt {percent} af din {hours}-timersgrænse, så nye chats bruger den lettere model indtil {date}.",
+          "weekly": "Du har brugt {percent} af din ugentlige grænse, så nye chats bruger den lettere model indtil {date}.",
+          "monthly": "Du har brugt {percent} af denne måneds forbrug, så nye chats bruger den lettere model indtil {date}."
+        },
+        "outLimit": {
+          "rolling": "Du har brugt hele din {hours}-timersgrænse",
+          "weekly": "Du har brugt hele din ugentlige grænse",
+          "monthly": "Du har brugt hele denne måneds forbrug"
+        }
       },
       "plan": {
         "title": "Abonnement",

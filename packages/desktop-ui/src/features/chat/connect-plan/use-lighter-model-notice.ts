@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
+import { lighterModelLine } from "@stella/contracts/billing-usage-copy";
 import { isSelfHostedServer } from "@/platform/backend/server-discovery";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useLocale, useT } from "@/shared/i18n";
@@ -29,12 +30,8 @@ export function useLighterModelNotice(): string | null {
     return () => window.clearTimeout(timer);
   }, [until]);
 
-  return useMemo(() => {
-    if (!eligible || !onStella || typeof until !== "number" || until <= now) return null;
-    const time = new Intl.DateTimeFormat(locale, {
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(until);
-    return t("billing.v3.usage.lighterModelNote", { time });
-  }, [eligible, locale, now, onStella, t, until]);
+  return useMemo(
+    () => (eligible && onStella ? lighterModelLine(status, now, locale, t) : null),
+    [eligible, locale, now, onStella, status, t],
+  );
 }

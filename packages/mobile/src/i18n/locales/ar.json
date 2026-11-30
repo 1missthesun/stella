@@ -56,10 +56,13 @@
       "usage": {
         "title": "الاستخدام",
         "oneTimeNote": "لمرة واحدة، لا تتجدد",
+        "rolling": "حد {hours} ساعات",
+        "weekly": "الحد الأسبوعي",
         "resets": "تتجدد {date}",
+        "startsNext": "تبدأ مع استخدامك التالي",
         "credit": "رصيد إضافي",
         "outTitle": "نفد استخدامك حاليًا",
-        "outBody": "تتجدد ميزانيتك {date}. أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
+        "outBody": "يُعاد ضبطه {date}. أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
         "outBodyNoDate": "أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
         "freeOutTitle": "لقد استخدمت استخدامك المجاني",
         "freeOutBody": "اختر خطة أو أضف رصيدًا للمتابعة.",
@@ -67,11 +70,17 @@
         "creditBody": "استُنفد حدّ خطتك حتى {date}. يغطي الرصيد ما تفعله Stella حتى ذلك الحين.",
         "upgradeTo": "الترقية إلى {plan}",
         "percentUsed": "{percent} مستخدم",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "استخدمت {percent} من حد {hours} ساعات، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}.",
+          "weekly": "استخدمت {percent} من حدك الأسبوعي، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}.",
+          "monthly": "استخدمت {percent} من رصيد هذا الشهر، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}."
+        },
+        "outLimit": {
+          "rolling": "استخدمت حد {hours} ساعات بالكامل",
+          "weekly": "استخدمت حدك الأسبوعي بالكامل",
+          "monthly": "استخدمت رصيد هذا الشهر بالكامل"
+        }
       },
       "plan": {
         "lede": "Stella نفسه في كل خطة. الخطط الأكبر تمنحك استخدامًا أكثر.",

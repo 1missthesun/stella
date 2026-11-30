@@ -581,14 +581,14 @@
         "oneTimeNote": "Único, não é renovado",
         "used": "Usado",
         "held": "Reservado por trabalho em andamento",
-        "rolling": "Próximas {hours} horas",
-        "weekly": "Esta semana",
+        "rolling": "Limite de {hours} horas",
+        "weekly": "Limite semanal",
         "resets": "Renova: {date}",
         "startsNext": "Começa no seu próximo uso",
         "credit": "Crédito extra",
         "creditHint": "Usado quando o orçamento do seu plano acaba.",
         "outTitle": "Seu uso acabou por enquanto",
-        "outBody": "Seu orçamento renova: {date}. Adicione crédito ou faça upgrade para continuar agora.",
+        "outBody": "Ele é redefinido {date}. Adicione crédito ou faça upgrade para continuar agora.",
         "outBodyNoDate": "Adicione crédito ou faça upgrade para continuar agora.",
         "freeOutTitle": "Você usou seu uso gratuito",
         "freeOutBody": "Escolha um plano ou adicione crédito para continuar.",
@@ -600,11 +600,17 @@
         "usedOneTime": "do seu uso gratuito usado",
         "rollingNote": "Distribui seu uso para que um período intenso não esgote a semana.",
         "weeklyNote": "Distribui seu uso para que uma semana não esgote o mês.",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "Você usou {percent} do seu limite de {hours} horas, então novos chats usam o modelo mais leve até {date}.",
+          "weekly": "Você usou {percent} do seu limite semanal, então novos chats usam o modelo mais leve até {date}.",
+          "monthly": "Você usou {percent} da franquia deste mês, então novos chats usam o modelo mais leve até {date}."
+        },
+        "outLimit": {
+          "rolling": "Você usou todo o seu limite de {hours} horas",
+          "weekly": "Você usou todo o seu limite semanal",
+          "monthly": "Você usou toda a franquia deste mês"
+        }
       },
       "plan": {
         "title": "Plano",

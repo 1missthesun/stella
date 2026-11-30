@@ -581,14 +581,14 @@
         "oneTimeNote": "Unique, ne se renouvelle pas",
         "used": "Utilisé",
         "held": "Réservé par le travail en cours",
-        "rolling": "{hours} prochaines heures",
-        "weekly": "Cette semaine",
+        "rolling": "Limite de {hours} heures",
+        "weekly": "Limite hebdomadaire",
         "resets": "Réinitialisation : {date}",
         "startsNext": "Commence à ta prochaine utilisation",
         "credit": "Crédit supplémentaire",
         "creditHint": "Utilisé une fois le budget de ton forfait épuisé.",
         "outTitle": "Tu n'as plus d'utilisation pour l'instant",
-        "outBody": "Ton budget se réinitialise : {date}. Ajoute du crédit ou passe à un forfait supérieur pour continuer maintenant.",
+        "outBody": "Elle se réinitialise {date}. Ajoutez du crédit ou passez à une offre supérieure pour continuer maintenant.",
         "outBodyNoDate": "Ajoute du crédit ou passe à un forfait supérieur pour continuer maintenant.",
         "freeOutTitle": "Tu as utilisé ton utilisation gratuite",
         "freeOutBody": "Choisis un forfait ou ajoute du crédit pour continuer.",
@@ -600,11 +600,17 @@
         "usedOneTime": "de votre utilisation gratuite utilisé",
         "rollingNote": "Répartit votre utilisation pour qu'une période chargée n'épuise pas la semaine.",
         "weeklyNote": "Répartit votre utilisation pour qu'une semaine n'épuise pas le mois.",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "lighterModel": {
+          "rolling": "Vous avez utilisé {percent} de votre limite de {hours} heures, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}.",
+          "weekly": "Vous avez utilisé {percent} de votre limite hebdomadaire, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}.",
+          "monthly": "Vous avez utilisé {percent} de l'allocation de ce mois, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}."
+        },
+        "outLimit": {
+          "rolling": "Vous avez utilisé toute votre limite de {hours} heures",
+          "weekly": "Vous avez utilisé toute votre limite hebdomadaire",
+          "monthly": "Vous avez utilisé toute l'allocation de ce mois"
+        }
       },
       "plan": {
         "title": "Forfait",

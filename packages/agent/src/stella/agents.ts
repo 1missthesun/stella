@@ -671,8 +671,6 @@ type ReporterInput = {
   threadId: string;
   conversationId: number;
   message: string;
-  /** The agent's brief: it goes in with a note, seen only by the agent, saying who it is from and where its result goes. */
-  brief?: true;
   fromUser?: true;
   report?: true;
   note?: true;
@@ -1157,13 +1155,10 @@ export function stellaAgents(host: StellaAgentsHost) {
                 }
                 return { status: "running", checkpoint: { phase: "report", status: "canceled", stopped: true } };
               }
-              const text = [...carried, message].join("\n\n");
-              const note = reporter.input.brief ? briefNote(await tx.doc(StellaAgentDoc, agentConversationId)) : undefined;
+              const content = await briefed(tx, agentConversationId, [...carried, message].join("\n\n"));
               admitted = await agent.admit(tx, {
                 type: "input",
-                content: note
-                  ? [{ type: "text", text: note, stella: { hidden: true } } as TextContent, { type: "text", text } as TextContent]
-                  : text,
+                content,
                 whenBusy: reporter.input.wake ? "followUp" : "steer",
                 requestId: `agent-msg:${reporter.id}`,
               });
@@ -1805,7 +1800,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     }
     const reporter = await tx.createTask(
       Reporter,
-      { threadId, conversationId: child.id, message: args.prompt, brief: true, stops: 0 },
+      { threadId, conversationId: child.id, message: args.prompt, stops: 0 },
       { ownership: { kind: "conversation" }, background: true, conversationId: parentConversationId },
     );
     state.calls[args.callKey] = { threadId, reporter };
@@ -3520,7 +3515,10 @@ export function stellaAgents(host: StellaAgentsHost) {
         } else if (current) delete current.finished;
         return undefined;
       }, context);
-    let content = [...carried, args.prompt].join("\n\n");
+    let content: string | TextContent[] = await harness.commit(
+      (tx) => briefed(tx, agent.id, [...carried, args.prompt].join("\n\n")),
+      context,
+    );
     let requestId = `placed:${args.runKey}`;
     for (let retry = 1; ; retry += 1) {
       await harness.commit(async (tx) => {
@@ -3912,6 +3910,13 @@ export function stellaAgents(host: StellaAgentsHost) {
       }
       return false;
     }, context);
+
+  /** An agent's first input, into an empty transcript, is its brief: it goes in with the note saying who it is from. */
+  const briefed = async (tx: Tx, agentConversationId: ConversationId, text: string): Promise<string | TextContent[]> => {
+    if ((await tx.scanEntries({ conversationId: agentConversationId, order: "descending" }, 1)).items.length > 0) return text;
+    const note = briefNote(await tx.doc(StellaAgentDoc, agentConversationId));
+    return [{ type: "text", text: note, stella: { hidden: true } } as TextContent, { type: "text", text } as TextContent];
+  };
 
   /** From the task's recent transcript: the agents it messaged (other than its starter) that have not sent it anything since. */
   const unansweredTeammates = async (

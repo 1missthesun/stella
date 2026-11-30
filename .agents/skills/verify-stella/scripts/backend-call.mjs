@@ -29,8 +29,10 @@ const accountEmail = () => {
 };
 
 // Re-minting the session sets the account's plan, so keep the run's own plan
-// (a Free run stays Free); STELLA_VERIFY_PLAN overrides, default pro.
+// (a Free run stays Free); STELLA_VERIFY_PLAN overrides, default pro, and
+// STELLA_VERIFY_PLAN=keep leaves the account's plan and usage as they are.
 const accountPlan = () => {
+  if (process.env.STELLA_VERIFY_PLAN?.trim() === "keep") return {};
   const plan = process.env.STELLA_VERIFY_PLAN?.trim() || (process.env.STELLA_VERIFY_ACCOUNT_EMAIL ? "" : runAccount().plan) || "pro";
   return plan === "free" ? { plan } : { plan, usageMode: "unlimited" };
 };

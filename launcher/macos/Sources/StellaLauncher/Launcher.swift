@@ -535,6 +535,7 @@ final class Launcher {
         }
         log("verify: HEAD signed and clean")
         do { try healReturnedVersion(git: git, signer: signer) } catch { log("heal: \(error)") }
+        takePublishedEngineVersion(git: git, signer: signer)
         let rune = engineRequested
         if rune && options.engineBin == nil { Install.prefetchEngine(paths: paths) }
 
@@ -1253,6 +1254,43 @@ final class Launcher {
     }
 
     /// The stella-engine version a commit's launcher.json pins, or nil.
+    /// A version from before Stella pinned a stella-engine (Electron only) moves on through its
+    /// own Electron-era update code, and on some computers that never applies a version that pins
+    /// one: those installs sat on the last Electron version for days while their launcher kept
+    /// updating. At start, when HEAD pins no engine and the published version does, move to it the
+    /// way a failed start does (pullForwardAfterFailure). If it can't start, the engine fallback
+    /// brings this version back, and the version Stella went back from isn't taken again.
+    private func takePublishedEngineVersion(git: GitTool, signer: TreeSigner) {
+        let app = paths.app
+        guard options.engine == nil, options.engineBin == nil,
+              FileManager.default.fileExists(atPath: app.appendingPathComponent(".git").path),
+              pinnedEngine(git, "HEAD") == nil else { return }
+        do {
+            guard try signer.changedFiles(git: git, app: app).isEmpty else {
+                log("engine-version: this version pins no engine, but the checkout has uncommitted changes; not moving it")
+                return
+            }
+            let head = try git.run(["rev-parse", "HEAD"], cwd: app)
+            let tip = try fetchPublished(git)
+            if isAncestor(git, tip, of: head) { return }
+            guard let tipEngine = pinnedEngine(git, tip) else { return }
+            if let fled = refCommit(git, Launcher.returnedFromRef), isAncestor(git, tip, of: fled) {
+                log("engine-version: the published \(tip.prefix(12)) is the version Stella went back from; not taking it again")
+                return
+            }
+            guard let to = try ontoPublished(git, head: head, onto: tip) else {
+                log("engine-version: \(head.prefix(12)) and the published \(tip.prefix(12)) don't merge cleanly; leaving it")
+                return
+            }
+            status("Updating Stella…")
+            try git.run(["merge", "--ff-only", "--quiet", to], cwd: app)
+            try signer.signHead(git: git, app: app, expected: to)
+            log("engine-version: this version pins no engine and the published \(tip.prefix(12)) pins \(tipEngine); moved \(head.prefix(12)) to \(to.prefix(12))")
+        } catch {
+            log("engine-version: couldn't move to the published version: \(error)")
+        }
+    }
+
     private func pinnedEngine(_ git: GitTool, _ rev: String) -> String? {
         guard let text = try? git.run(["show", "\(rev):packages/desktop/launcher.json"], cwd: paths.app),
               let json = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],

@@ -14,8 +14,14 @@
 #          are #56's.
 #   reset  The new launcher on #55 with nothing newer published shows "couldn't start";
 #          Undo goes back to #50 itself (no new commit) and #50 starts.
+#   electron
+#          An install on #35, the last version before Stella pinned an engine (Electron), with
+#          a published launcher (-Old). #57 (pins a stella-engine) is published. First the
+#          install's own Electron-era update code gets its chance (Stella minimized, so the
+#          update may apply); what it did is recorded, not judged. Then, back on #35, the new
+#          launcher moves to #57 at start by itself and starts it on the engine.
 param(
-    [Parameter(Mandatory)][ValidateSet('stuck', 'undo', 'reset')][string]$Scenario,
+    [Parameter(Mandatory)][ValidateSet('stuck', 'undo', 'reset', 'electron')][string]$Scenario,
     [Parameter(Mandatory)][string]$NewExe,
     [Parameter(Mandatory)][string]$NewVersion,
     [string]$Old = '',
@@ -50,13 +56,17 @@ function Git([string[]]$GitArgs) {
 Git @('-C', $ws, 'fetch', '--quiet', '--no-tags', '--depth', '1', 'origin',
     '+refs/heads/release-only/stella-50:refs/recovery/50',
     '+refs/heads/release-only/stella-55:refs/recovery/55',
-    '+refs/heads/release-only/stella-56:refs/recovery/56') | Out-Null
+    '+refs/heads/release-only/stella-56:refs/recovery/56',
+    '+refs/heads/release-only/electron-launchers-0b3e62061:refs/recovery/35',
+    '+refs/heads/release-only/stella-57:refs/recovery/57') | Out-Null
 $env:GIT_AUTHOR_NAME = 'Stella'; $env:GIT_AUTHOR_EMAIL = 'publish@stella.sh'
 $env:GIT_COMMITTER_NAME = 'Stella'; $env:GIT_COMMITTER_EMAIL = 'publish@stella.sh'
 $env:GIT_AUTHOR_DATE = '2026-11-30T10:00:00Z'; $env:GIT_COMMITTER_DATE = '2026-11-30T10:00:00Z'
 $c50 = Git @('-C', $ws, 'commit-tree', 'refs/recovery/50^{tree}', '-m', 'Stella #50')
 $c55 = Git @('-C', $ws, 'commit-tree', 'refs/recovery/55^{tree}', '-p', $c50, '-m', 'Stella #55')
 $c56 = Git @('-C', $ws, 'commit-tree', 'refs/recovery/56^{tree}', '-p', $c55, '-m', 'Stella #56')
+$c35 = Git @('-C', $ws, 'commit-tree', 'refs/recovery/35^{tree}', '-m', 'Stella #35')
+$c57 = Git @('-C', $ws, 'commit-tree', 'refs/recovery/57^{tree}', '-p', $c35, '-m', 'Stella #57')
 foreach ($name in 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_DATE') {
     Remove-Item "env:$name"
 }
@@ -66,7 +76,7 @@ function Publish([string]$commit, [string]$name) {
     Git @('-C', $ws, 'push', '--quiet', '--force', $published, "${commit}:refs/heads/main") | Out-Null
     Note "published $name as $commit"
 }
-Note "history: #50 $c50, #55 $c55, #56 $c56 (tree $t56)"
+Note "history: #50 $c50, #55 $c55, #56 $c56 (tree $t56); #35 $c35, #57 $c57"
 
 # The update channel holds the launcher just built.
 Copy-Item $NewExe "$channel\Stella.exe"
@@ -119,6 +129,34 @@ function Screenshot([string]$path) {
         $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
         $graphics.Dispose(); $bitmap.Dispose()
     } catch { Note "screenshot failed: $_" }
+}
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class RecoveryWindows {
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+}
+"@
+# Minimizes every window of this install's processes (Stella and the launcher): the person
+# stepped away, which is when Stella's own update code applies an update that restarts it.
+function MinimizeInstall {
+    Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($work, 'OrdinalIgnoreCase') -and $_.MainWindowHandle -ne 0 } |
+        ForEach-Object { [RecoveryWindows]::ShowWindowAsync($_.MainWindowHandle, 6) | Out-Null }
+}
+function AppLogs {
+    $dir = Join-Path $env:USERPROFILE '.stella\logs'
+    if (Test-Path $dir) { @(Get-ChildItem $dir -Recurse -Filter 'process-*.txt' | Sort-Object LastWriteTime) } else { @() }
+}
+function AppSourceEvents {
+    AppLogs | ForEach-Object { Get-Content $_.FullName } | Select-String -Pattern 'app-source\.' | ForEach-Object { $_.Line }
+}
+function WaitFor([int]$from, [string]$pattern, [int]$minutes) {
+    $deadline = (Get-Date).AddMinutes($minutes)
+    while ((Get-Date) -lt $deadline) {
+        if (Since $from | Select-String -Pattern $pattern) { return $true }
+        Start-Sleep 3
+    }
+    return $false
 }
 function StopInstall {
     Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($work, 'OrdinalIgnoreCase') } |
@@ -221,6 +259,70 @@ try {
         if (-not ($lines | Select-String -SimpleMatch 'start-failure: the published')) { Note 'note: no second check line (expected after Undo only if it fails again)' }
         if (-not ($lines | Select-String -SimpleMatch 'supervisor: ready')) { Fail 'Stella was not ready on #50' }
         Note 'PASS: Undo went back to #50 itself, no new commit'
+        EndStep
+    }
+    if ($Scenario -eq 'electron') {
+        Step "install #35 (Electron) with launcher $Old"
+        Invoke-WebRequest "https://dl.stella.sh/launcher/releases/$Old/Stella.exe" -OutFile "$install\Stella.exe"
+        Publish $c35 '#35'
+        $from = Launcher "$install\Stella.exe" @()
+        $stable = WaitFor $from 'stable; refs/stella/known-good' 30
+        Screenshot "$Out\on-35.png"
+        StopInstall
+        Show $from
+        if (-not $stable) { Fail "launcher $Old did not get #35 running and stable" }
+        if (-not (Since $from | Select-String -SimpleMatch 'spawned Electron')) { Fail '#35 did not run on Electron' }
+        if ((Head) -ne $c35) { Fail "install is at $(Head), not #35" }
+        EndStep
+
+        Step "publish #57; #35's own update code gets its chance (Stella minimized)"
+        Publish $c57 '#57'
+        $before = @(AppSourceEvents).Count
+        $from = Launcher "$install\Stella.exe" @()
+        $deadline = (Get-Date).AddMinutes(20)
+        $outcome = 'not applied within 20 minutes'
+        while ((Get-Date) -lt $deadline) {
+            MinimizeInstall
+            $lines = Since $from
+            $relaunch = $lines | Select-String -SimpleMatch 'relaunch requested'
+            if ($relaunch) {
+                $after = $lines | Select-Object -Skip ($relaunch[0].LineNumber)
+                if ($after | Select-String -SimpleMatch 'supervisor: ready') { $outcome = 'applied; Stella started again'; break }
+                if ($after | Select-String -Pattern 'recovery: shown|launcher: failure') { $outcome = 'applied; the new version did not start'; break }
+            }
+            Start-Sleep 5
+        }
+        Start-Sleep 5
+        Screenshot "$Out\old-updater.png"
+        StopInstall
+        Show $from
+        $events = @(AppSourceEvents | Select-Object -Skip $before)
+        $events | Set-Content "$Out\old-updater-app-source.txt"
+        $events | Select-Object -Last 40 | ForEach-Object { Note "  $_" }
+        AppLogs | ForEach-Object { Copy-Item $_.FullName "$Out\$($_.Directory.Name)-$($_.Name)" }
+        Note "#35's own update code: $outcome; HEAD $(Head)"
+        EndStep
+
+        Step "back on #35; the new launcher starts"
+        $app = AppDir
+        Git @('-C', $app, 'reset', '--hard', '--quiet', $c35) | Out-Null
+        Git @('-C', $app, 'update-ref', 'refs/stella/known-good', $c35) | Out-Null
+        & git.exe -C $app update-ref -d refs/stella/returned-from 2>$null
+        Copy-Item -Force $NewExe "$install\Stella.exe"
+        $from = Launcher "$install\Stella.exe" @()
+        $ready = WaitFor $from 'stella-engine [0-9a-f]+ .*instead of Electron' 30
+        if ($ready) { $ready = WaitFor $from 'stable; refs/stella/known-good' 10 }
+        Screenshot "$Out\running-57.png"
+        StopInstall
+        Show $from
+        $lines = Since $from
+        $head = Head
+        Note "HEAD $head"
+        if (-not ($lines | Select-String -SimpleMatch 'engine-version: this version pins no engine')) { Fail 'the new launcher did not move #35 to the published version' }
+        if ($head -ne $c57) { Fail "HEAD is $head, not #57 $c57" }
+        if (-not $ready) { Fail 'Stella was not running and stable on the engine' }
+        if ($lines | Select-String -SimpleMatch 'recovery: shown') { Fail 'the couldn''t start window showed' }
+        Note "PASS: an install on #35 (Electron) moved to #57 at start with launcher $NewVersion and runs it on the engine, no choice"
         EndStep
     }
 } finally {

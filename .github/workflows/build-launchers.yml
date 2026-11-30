@@ -224,6 +224,8 @@ jobs:
           - { scenario: stuck, old: "139" }
           - { scenario: undo, old: "146" }
           - { scenario: reset, old: "" }
+          - { scenario: electron, old: "146" }
+          - { scenario: electron, old: "131" }
     steps:
       - uses: actions/checkout@v4
         with:

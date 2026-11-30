@@ -3904,6 +3904,9 @@ static char *replay_after_return(const char *ret, const char *parent, const char
  * bring back what that commit took out and take the published version, so
  * the install runs the published version again. Once per such commit
  * (HEALED_RETURN_REF), whatever the outcome. */
+static char *pinned_engine(const char *rev);
+static void take_published_engine_version(void);
+
 static void heal_returned_version(void) {
     char *log_out, *line, *save = NULL;
     char *ret = NULL, *parent = NULL, *healed = NULL, *head = NULL, *tip = NULL;
@@ -4961,6 +4964,7 @@ static char *prepare_for_launch_steps(void) {
     }
     LOG("verify: HEAD signed and clean");
     heal_returned_version();
+    take_published_engine_version();
     start_engine_prefetch();
     if (ensure_bun() != 0) return NULL;
     {
@@ -5086,6 +5090,56 @@ static char *pinned_engine(const char *rev) {
     free(text);
     free(spec);
     return version;
+}
+
+/* A version from before Stella pinned a stella-engine (Electron only) moves on
+ * through its own Electron-era update code, and on some computers that never
+ * applies a version that pins one: those installs sat on the last Electron
+ * version for days while their launcher kept updating. At start, when HEAD pins
+ * no engine and the published version does, move to it the way a failed start
+ * does (pull_forward_after_failure). If it can't start, the engine fallback
+ * brings this version back, and the version Stella went back from isn't taken
+ * again (RETURNED_FROM_REF). */
+static void take_published_engine_version(void) {
+    char *head_engine = NULL, *head = NULL, *tip = NULL, *tip_engine = NULL, *fled = NULL, *to = NULL, *git_dir;
+    int has_git;
+    if (!g_git || !g_signer || O.engine || O.engine_bin) return;
+    git_dir = xasprintf("%s/.git", P.app);
+    has_git = file_exists(git_dir);
+    free(git_dir);
+    if (!has_git || (head_engine = pinned_engine("HEAD"))) goto out;
+    if (!checkout_clean()) {
+        LOG("engine-version: this version pins no engine, but the checkout has uncommitted changes; not moving it");
+        goto out;
+    }
+    if (!(head = GIT("rev-parse", "HEAD"))) goto out;
+    if (!(tip = fetch_published())) {
+        LOG("engine-version: couldn't check the published version: %s", last_error());
+        goto out;
+    }
+    if (is_ancestor(tip, head) || !(tip_engine = pinned_engine(tip))) goto out;
+    if ((fled = ref_commit(RETURNED_FROM_REF)) && is_ancestor(tip, fled)) {
+        LOG("engine-version: the published %.12s is the version Stella went back from; not taking it again", tip);
+        goto out;
+    }
+    if (!(to = onto_published(head, tip))) {
+        LOG("engine-version: %.12s and the published %.12s don't merge cleanly; leaving it", head, tip);
+        goto out;
+    }
+    progress_show("Updating Stella…", 0.30, 0.40);
+    if (advance_head(to) != 0) {
+        LOG("engine-version: moving to %.12s failed: %s", to, last_error());
+        goto out;
+    }
+    LOG("engine-version: this version pins no engine and the published %.12s pins %s; moved %.12s to %.12s", tip,
+        tip_engine, head, to);
+out:
+    free(head_engine);
+    free(head);
+    free(tip);
+    free(tip_engine);
+    free(fled);
+    free(to);
 }
 
 /* A new stella-engine that can't start (it stops before it is ready, or

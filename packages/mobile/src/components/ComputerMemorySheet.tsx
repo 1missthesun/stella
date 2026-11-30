@@ -52,6 +52,7 @@ export function ComputerMemorySheet({
       return;
     }
     setFailed(null);
+    setOpen(null);
     setContents({});
     const stop = client.watch("memory.preference", {}, setPreference, () => setFailed("load"));
     let live = true;

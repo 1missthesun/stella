@@ -4,6 +4,15 @@ import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 /** Whether this UI runs as the phone app (packages/mobile-rune sets `stella.phone` before the UI loads). */
 export const onPhone = (): boolean => Boolean((globalThis as { stella?: { phone?: unknown } }).stella?.phone);
 
+/**
+ * Tells the phone's lag recorder (`LagRecorder.swift`) that the next `seconds` are a send, a
+ * fullscreen viewer opening or closing, or a sheet, so their frames are measured apart. A no-op
+ * anywhere without it.
+ */
+export const notePhoneMoment = (kind: "send" | "viewer" | "sheet", seconds: number) => {
+  (globalThis as { __native?: { lagMark?: (kind: string, seconds: number) => void } }).__native?.lagMark?.(kind, seconds);
+};
+
 // Whether a phone page covers the chat whole (the Schedule, Apps and Files tabs are opaque over
 // it): the chat then isn't drawn, glass and all, though it stays mounted and keeps its place.
 let chatCovered = false;

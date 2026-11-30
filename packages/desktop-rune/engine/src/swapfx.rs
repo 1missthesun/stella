@@ -1307,6 +1307,8 @@ impl Swap {
                 pass.set_bind_group(0, self.bound.as_ref().map_or(&res.comp, |b| &b.comp), &[]);
                 pass.draw(0..3, 0..1);
             }
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            EffectPhase::BackdropsDone(_) => {}
         }
     }
 }

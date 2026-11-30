@@ -158,6 +158,7 @@ final class RuneView: UIView {
     link?.isPaused = true
     downAt.removeAll()
     fingers.removeAll()
+    dragFrom.removeAll()
     #if STELLA_DEV
     Trace.mark("app.background")
     #endif
@@ -169,6 +170,7 @@ final class RuneView: UIView {
     backgrounded = false
     downAt.removeAll()
     fingers.removeAll()
+    dragFrom.removeAll()
     #if STELLA_DEV
     Trace.mark("app.foreground")
     #endif
@@ -231,6 +233,11 @@ final class RuneView: UIView {
       }
     }
     let rests = !f.animating && !KeyboardWatch.shared.moving && fingers.isEmpty
+    LagRecorder.shared.hold(.keyboard, KeyboardWatch.shared.moving)
+    if fingers.isEmpty && !f.animating {
+      LagRecorder.shared.hold(.scroll, false)
+      LagRecorder.shared.hold(.drag, false)
+    }
     LagRecorder.shared.tick(l, began: began, frame: f, touching: !fingers.isEmpty, keyboard: KeyboardWatch.shared.moving || KeyboardWatch.shared.liveValue > 0, continues: !rests)
     if rests {
       l.isPaused = true
@@ -312,7 +319,7 @@ final class RuneView: UIView {
     for t in touches {
       let p = t.location(in: self)
       let id = UInt64(UInt(bitPattern: ObjectIdentifier(t).hashValue))
-      track(id, phase)
+      track(id, phase, p)
       dismissKeyboardOnCross(id, phase, p)
       sme_touch(host, id, phase, Float(p.x), Float(p.y), t.timestamp)
     }
@@ -344,16 +351,29 @@ final class RuneView: UIView {
     }
   }
 
-  private func track(_ id: UInt64, _ phase: UInt32) {
+  private func track(_ id: UInt64, _ phase: UInt32, _ p: CGPoint) {
     if phase <= 1 { fingers.insert(id) } else { fingers.remove(id) }
+    // A finger that travels is a scroll (or a drawer's drag) for the lag recorder, which counts
+    // it from here until the glide after it comes to rest.
+    switch phase {
+    case 0: dragFrom[id] = p
+    case 1:
+      if let a = dragFrom[id], hypot(p.x - a.x, p.y - a.y) >= 10 {
+        dragFrom[id] = nil
+        LagRecorder.shared.hold(abs(p.y - a.y) >= abs(p.x - a.x) ? .scroll : .drag, true)
+      }
+    default: dragFrom[id] = nil
+    }
   }
+
+  private var dragFrom: [UInt64: CGPoint] = [:]
 
   /// A synthetic finger (the dev debug driver): phase 0 began, 1 moved, 2 ended, 3 cancelled.
   /// `time`: when the finger was there (a scripted gesture's own timeline), else now.
   func inject(id: UInt64, phase: UInt32, at p: CGPoint, time: Double? = nil) {
     guard let host else { return }
     if phase == 2 { NativeFields.shared.lastTouchEnd = CACurrentMediaTime() }
-    track(id, phase)
+    track(id, phase, p)
     dismissKeyboardOnCross(id, phase, p)
     sme_touch(host, id, phase, Float(p.x), Float(p.y), time ?? CACurrentMediaTime())
     wake()

@@ -18,7 +18,10 @@ import UIKit
 /// - `worst`: the slowest ticks, phase by phase.
 ///
 /// A `baseline` line every 15 minutes of use records what normal looks like, and a `state` line
-/// marks each change of Low Power Mode or thermal state. Numbers only: nothing from the chat.
+/// marks each change of Low Power Mode or thermal state. A `moments` line (with each baseline and
+/// on leaving the app) measures each thing the user did on its own: sending, scrolling, a drawer
+/// drag, the keyboard moving, a viewer or a sheet opening (`Moment`); episodes name the moments
+/// they overlapped. Numbers only: nothing from the chat.
 /// The JS side (`js/lag-report.ts`) uploads the file to the user's own Drive when it changes.
 final class LagRecorder {
   static let shared = LagRecorder()
@@ -28,9 +31,35 @@ final class LagRecorder {
     var ticks = 0, drew = 0, lateTicks = 0, lateInside = 0, missed = 0, ops = 0
     var periodMs = 0.0, gapMs = 0.0, startLateMs = 0.0, tickMs = 0.0, tickMaxMs = 0.0
     var acquireMs = 0.0, updateMs = 0.0, drainMs = 0.0, viewMs = 0.0, encodeMs = 0.0, submitMs = 0.0, syncMs = 0.0, submitMaxMs = 0.0, updateMaxMs = 0.0
+    /// GPU time of the command buffers that completed in this second (`sme_gpu_busy_us`).
+    var gpuMs = 0.0
     var effects = 0, instances = 0, nodes = 0
     var touching = false, keyboard = false, fxMoving = false
+    /// The moments any of its ticks fell in (`Moment` bits).
+    var moments = 0
   }
+
+  /// Something the user did whose frames are worth measuring apart. `send`, `viewer` and `sheet`
+  /// come from JS (`lagMark`) for a set time; `scroll`, `drag` and `keyboard` from the native
+  /// side while they last (`hold`).
+  enum Moment: String, CaseIterable {
+    case send, scroll, drag, keyboard, viewer, sheet
+    var bit: Int { 1 << (Self.allCases.firstIndex(of: self) ?? 0) }
+  }
+
+  /// One moment's frames since the last `moments` line.
+  private struct MomentStats {
+    var count = 0, ticks = 0, drew = 0, late = 0, missed = 0
+    var tickMs = 0.0, tickMaxMs = 0.0, submitMs = 0.0, submitMaxMs = 0.0, updateMs = 0.0, encodeMs = 0.0, gpuMs = 0.0, seconds = 0.0
+    /// Ticks by whole milliseconds of tick time (the last slot is 40 ms and over), for percentiles.
+    var tickHist = [Int](repeating: 0, count: 41)
+  }
+
+  private var gpuSeen: UInt64 = 0
+  private var lastTickAt = 0.0
+  private var momentUntil: [Moment: Double] = [:]
+  private var held: Set<Moment> = []
+  private var momentStats: [Moment: MomentStats] = [:]
 
   private struct Worst {
     var gapMs, startLateMs, tickMs: Double
@@ -75,7 +104,36 @@ final class LagRecorder {
     nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
       self?.close(now: CACurrentMediaTime())
       self?.closeJsStall(now: CACurrentMediaTime())
+      self?.writeMoments()
     }
+  }
+
+  // MARK: - moments
+
+  /// A moment from JS lasting `seconds` from now (a send, a viewer or sheet opening). Main thread.
+  func mark(_ m: Moment, seconds: Double) {
+    let now = CACurrentMediaTime()
+    if (momentUntil[m] ?? 0) < now, !held.contains(m) { momentStats[m, default: MomentStats()].count += 1 }
+    momentUntil[m] = max(momentUntil[m] ?? 0, now + min(max(seconds, 0.1), 5))
+  }
+
+  /// A moment that lasts while the native side says so (a finger scrolling and its glide, the
+  /// keyboard moving). Main thread; cheap to call every tick.
+  func hold(_ m: Moment, _ on: Bool) {
+    if on {
+      if held.insert(m).inserted, (momentUntil[m] ?? 0) < CACurrentMediaTime() { momentStats[m, default: MomentStats()].count += 1 }
+    } else if !held.isEmpty {
+      held.remove(m)
+    }
+  }
+
+  private func activeMoments(_ now: Double) -> [Moment] {
+    guard !held.isEmpty || !momentUntil.isEmpty else { return [] }
+    var out = Array(held)
+    for (m, until) in momentUntil {
+      if until >= now { if !held.contains(m) { out.append(m) } } else { momentUntil[m] = nil }
+    }
+    return out
   }
 
   // MARK: - per tick
@@ -104,6 +162,12 @@ final class LagRecorder {
     let tickMs = (now - began) * 1000
     var t = SmeTick()
     if f.drew { sme_last_tick(&t) }
+    let gpuNow = sme_gpu_busy_us()
+    let gpuMs = gpuSeen == 0 || gpuNow < gpuSeen ? 0 : Double(gpuNow - gpuSeen) / 1000
+    gpuSeen = gpuNow
+    let sinceLast = lastTickAt > 0 ? min(0.1, now - lastTickAt) : 0
+    lastTickAt = now
+    bucket.gpuMs += gpuMs
     let ms = { (us: UInt32) in Double(us) / 1000 }
     bucket.ticks += 1
     bucket.drew += f.drew ? 1 : 0
@@ -135,6 +199,26 @@ final class LagRecorder {
       bucket.instances = max(bucket.instances, Int(t.instances))
       bucket.nodes = Int(t.nodes)
       bucket.fxMoving = bucket.fxMoving || (t.flags & 4) != 0
+    }
+    for m in activeMoments(now) {
+      bucket.moments |= m.bit
+      var ms = momentStats[m, default: MomentStats()]
+      ms.ticks += 1
+      ms.late += missed > 0 ? 1 : 0
+      ms.missed += missed
+      ms.tickMs += tickMs
+      ms.tickMaxMs = max(ms.tickMaxMs, tickMs)
+      ms.tickHist[min(40, Int(tickMs))] += 1
+      ms.gpuMs += gpuMs
+      ms.seconds += sinceLast
+      if f.drew {
+        ms.drew += 1
+        ms.submitMs += Double(t.submit_us) / 1000
+        ms.submitMaxMs = max(ms.submitMaxMs, Double(t.submit_us) / 1000)
+        ms.updateMs += Double(t.update_us) / 1000
+        ms.encodeMs += Double(t.encode_us + t.prepare_us) / 1000
+      }
+      momentStats[m] = ms
     }
     if episode != nil, missed > 0 || tickMs > period * 1000 {
       var worst = episode!.worst
@@ -207,6 +291,7 @@ final class LagRecorder {
     } else if now - lastBaseline > 900, history.count >= 20 {
       lastBaseline = now
       write(["kind": "baseline", "over": stats(Array(history.suffix(60))), "state": state(cpuSince: nil), "js": jsOver(since: now - 60)])
+      writeMoments()
     }
   }
 
@@ -265,6 +350,33 @@ final class LagRecorder {
     return out
   }
 
+  /// Each moment's frames since the last such line, then starts over. Ticks count while the
+  /// moment lasts: `latePct` is the share that came after a missed display refresh, `tickP50`/
+  /// `tickP95` the main thread's work per tick, `submitMs` the wait handing a frame to the GPU.
+  private func writeMoments() {
+    let seen = momentStats.filter { $0.value.ticks > 0 }
+    guard !seen.isEmpty else { return }
+    momentStats.removeAll()
+    var out: [String: Any] = [:]
+    for (m, v) in seen {
+      let pct = { (q: Double) -> Int in
+        let goal = Int((Double(v.ticks) * q).rounded(.up))
+        var run = 0
+        for (i, n) in v.tickHist.enumerated() { run += n; if run >= goal { return i } }
+        return 40
+      }
+      let drew = Double(max(1, v.drew))
+      out[m.rawValue] = [
+        "count": v.count, "ticks": v.ticks, "drew": v.drew,
+        "latePct": r(100 * Double(v.late) / Double(v.ticks)), "missed": v.missed,
+        "tickMs": r(v.tickMs / Double(v.ticks)), "tickP50": pct(0.5), "tickP95": pct(0.95), "tickMaxMs": r(v.tickMaxMs),
+        "submitMs": r(v.submitMs / drew), "submitMaxMs": r(v.submitMaxMs), "updateMs": r(v.updateMs / drew), "encodeMs": r(v.encodeMs / drew),
+        "gpuMs": r(v.gpuMs / drew), "gpuBusyPct": Int(v.seconds > 0 ? v.gpuMs / (v.seconds * 10) : 0),
+      ] as [String: Any]
+    }
+    write(["kind": "moments", "moments": out, "state": state(cpuSince: nil)])
+  }
+
   // MARK: - numbers
 
   private func r(_ v: Double) -> Double { (v * 10).rounded() / 10 }
@@ -287,9 +399,14 @@ final class LagRecorder {
       "acquireMs": r(sum(\.acquireMs) / Double(drew)), "updateMs": r(sum(\.updateMs) / Double(drew)), "updateMaxMs": r(top(\.updateMaxMs)), "drainMs": r(sum(\.drainMs) / Double(drew)),
       "viewMs": r(sum(\.viewMs) / Double(drew)), "encodeMs": r(sum(\.encodeMs) / Double(drew)),
       "submitMs": r(sum(\.submitMs) / Double(drew)), "submitMaxMs": r(top(\.submitMaxMs)), "syncMs": r(sum(\.syncMs) / Double(drew)),
+      "gpuMs": r(sum(\.gpuMs) / Double(drew)), "gpuBusyPct": Int(sum(\.gpuMs) / (Double(bs.count) * 10)),
       "opsPerS": bs.reduce(0) { $0 + $1.ops } / max(1, bs.count),
       "effects": bs.map(\.effects).max() ?? 0, "instances": bs.map(\.instances).max() ?? 0, "nodes": bs.last?.nodes ?? 0,
       "touchingS": bs.filter(\.touching).count, "keyboardS": bs.filter(\.keyboard).count, "fxMovingS": bs.filter(\.fxMoving).count,
+      "momentS": Dictionary(uniqueKeysWithValues: Moment.allCases.compactMap { m in
+        let n = bs.filter { $0.moments & m.bit != 0 }.count
+        return n > 0 ? (m.rawValue, n) : nil
+      }),
     ]
   }
 

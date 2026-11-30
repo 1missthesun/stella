@@ -267,6 +267,10 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       DispatchQueue.main.async { LagRecorder.shared.jsReport(json) }
     } as @convention(block) (String) -> Void)
     set("lagRev", { () -> Int in LagRecorder.shared.revision } as @convention(block) () -> Int)
+    set("lagMark", { (kind: String, seconds: Double) in
+      guard let m = LagRecorder.Moment(rawValue: kind) else { return }
+      DispatchQueue.main.async { LagRecorder.shared.mark(m, seconds: seconds) }
+    } as @convention(block) (String, Double) -> Void)
     set("storageKeys", { [weak self] () -> [String] in
       guard let self else { return [] }
       return Array(self.storage.dictionaryRepresentation().keys).filter { self.storage.string(forKey: $0) != nil }

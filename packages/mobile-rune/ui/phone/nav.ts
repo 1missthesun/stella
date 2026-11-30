@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { command, onEngineEvent } from "../../../desktop-rune/host/bridge";
+import { notePhoneMoment } from "../../../desktop-rune/ui/shell/phone";
 
 /** The phone's places: the bottom bar's tabs, and the drawer beside the page (account at the start, chat settings at the end). */
 export type PhoneTab = "chat" | "schedule" | "apps" | "files";
@@ -43,6 +44,7 @@ function settleLater() {
 
 function close(extra: Partial<Nav> = {}) {
   if (!nav.drawer && !nav.shown) return set(extra);
+  notePhoneMoment("sheet", 0.7);
   set({ ...extra, drawer: null, swiping: false });
   command({ cmd: "stage", to: 0 });
   settleLater();
@@ -51,6 +53,7 @@ function close(extra: Partial<Nav> = {}) {
 function open(drawer: Exclude<PhoneDrawer, null>) {
   if (settleTimer) clearTimeout(settleTimer);
   settleTimer = null;
+  notePhoneMoment("sheet", 0.7);
   set({ drawer, shown: drawer, swiping: false });
   command({ cmd: "stage", sign: signOfDrawer(drawer), to: 1 });
 }

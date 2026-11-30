@@ -30,7 +30,7 @@ import { BrowserAttachmentTray } from "./BrowserAttachmentTray";
 import { panelSurface } from "./surfaces";
 import { attachPathsToContext } from "./attach-paths";
 import { rune } from "./engine";
-import { notePhoneComposerPill, onPhone } from "../shell/phone";
+import { notePhoneComposerPill, notePhoneMoment, onPhone } from "../shell/phone";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useRealtimeVoiceToggle } from "./realtime-voice-toggle";
 import { useViewport } from "../kit/viewport";
@@ -212,7 +212,10 @@ function ComposerImpl({
 
   const submitComposer = () => {
     if (!canSubmit && !dictation.isRecording && !dictation.isTranscribing) return;
-    if (onPhone()) void rune().blur();
+    if (onPhone()) {
+      notePhoneMoment("send", 1.5);
+      void rune().blur();
+    }
     if (dictation.isRecording || dictation.isTranscribing) {
       dictation.commitAndSend();
       return;

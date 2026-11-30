@@ -436,6 +436,21 @@ pub unsafe extern "C" fn sme_last_tick(out: *mut crate::trace::SmeTick) {
     }
 }
 
+/// GPU time of every command buffer completed so far, in microseconds (Metal's own
+/// GPUStartTime..GPUEndTime per command buffer); the lag recorder reads it each tick and
+/// subtracts. 0 where the backend doesn't count it. Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_gpu_busy_us() -> u64 {
+    #[cfg(target_vendor = "apple")]
+    {
+        wgpu_hal::metal::gpu_busy_us()
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        0
+    }
+}
+
 /// Starts recording the frame trace (`mobile/trace.rs`).
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_trace_start() {

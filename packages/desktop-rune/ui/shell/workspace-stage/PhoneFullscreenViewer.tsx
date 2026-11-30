@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import type { ChatContext } from "@/shared/types/electron";
@@ -22,7 +22,7 @@ import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { AdaptiveGlass, chromeGlass, GlassSheen, useGlassBackdrop } from "../glass";
-import { phoneBottomBarBase, setPhoneViewerChromeHidden, setPhoneViewerCovers, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
+import { notePhoneMoment, phoneBottomBarBase, setPhoneViewerChromeHidden, setPhoneViewerCovers, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { SharedLinksPanel, useViewId, ViewLinkPanel } from "../display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
@@ -1082,6 +1082,11 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const [landedId, setLandedId] = useState<string | null>(null);
   const shownId = shown?.id ?? null;
   const justOpened = shownId !== null && landedId !== shownId;
+  const wasOpen = useRef(open);
+  useLayoutEffect(() => {
+    if (wasOpen.current !== open) notePhoneMoment("viewer", 0.8);
+    wasOpen.current = open;
+  }, [open]);
   useEffect(() => {
     if (!shownId) {
       setLandedId(null);

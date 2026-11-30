@@ -172,6 +172,7 @@ final class App {
       }
     case "perf.start":
       perfFrom = (CACurrentMediaTime(), Memory.cpuMs())
+      perfGpuFrom = sme_gpu_busy_us()
       rune?.resetRecording()
       rune?.recording = true
       #if STELLA_DEV
@@ -226,6 +227,7 @@ final class App {
 
   /// When the recording started and the process's CPU time then (ms); a launch recording runs from process start.
   private lazy var perfFrom: (at: CFTimeInterval, cpuMs: Double) = (processStart, 0)
+  private var perfGpuFrom: UInt64 = 0
 
   private func writePerf(label: String) {
     guard let r = rune else { return }
@@ -234,7 +236,7 @@ final class App {
     var gaps: [Double] = []
     for i in 1..<max(1, times.count) { gaps.append((times[i] - times[i - 1]) * 1000) }
     let cpu = r.frameCpuUs.map { Double($0) / 1000 }
-    var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "periodMs": r.framePeriods.map { $0 * 1000 }, "kb": r.frameKb, "rssMB": Memory.residentMB(), "wallMs": wallMs, "processCpuMs": Memory.cpuMs() - perfFrom.cpuMs]
+    var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "periodMs": r.framePeriods.map { $0 * 1000 }, "kb": r.frameKb, "rssMB": Memory.residentMB(), "wallMs": wallMs, "processCpuMs": Memory.cpuMs() - perfFrom.cpuMs, "gpuMs": Double(sme_gpu_busy_us() &- perfGpuFrom) / 1000]
     #if STELLA_DEV
     obj["engine"] = Trace.stopEngine()
     obj["frameAt"] = times.map { ($0 - processStart) * 1000 }

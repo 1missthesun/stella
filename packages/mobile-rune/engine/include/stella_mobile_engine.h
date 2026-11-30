@@ -58,6 +58,8 @@ typedef struct {
   uint32_t flags;         // 1 drew, 2 animating, 4 an effect is moving
 } SmeTick;
 void sme_last_tick(SmeTick *out);
+/** GPU time of all completed command buffers, microseconds (0 where not counted). */
+uint64_t sme_gpu_busy_us(void);
 
 /** Frame trace for measurements: start, then stop hands its JSON to `out` before returning. */
 void sme_trace_start(void);

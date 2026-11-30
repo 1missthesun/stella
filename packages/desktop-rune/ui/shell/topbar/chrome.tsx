@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import { AppModeScope, layer, mixOklch, radius, derive, type Tokens, useTokens } from "../../theme";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../../kit/menu-glass";
 import { MenuCloseProvider } from "./menu-close";
+import { notePhoneMoment } from "../phone";
 import { DismissLayer } from "../../kit/dismiss-layer";
 import { withStroke, type IconData } from "../../kit";
 
@@ -94,6 +95,11 @@ export function Panel(props: PanelProps) {
 
 function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, radius: r = POPOVER_GLASS_RADIUS, children }: PanelProps) {
   const g = menuGlass(useTokens());
+  // Mounted while open: its opening and its closing are sheet moments on the phone's lag recorder.
+  useLayoutEffect(() => {
+    notePhoneMoment("sheet", 0.6);
+    return () => notePhoneMoment("sheet", 0.6);
+  }, []);
   return (
     <MenuCloseProvider value={onClose}>
       <col

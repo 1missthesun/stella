@@ -62,6 +62,8 @@ declare const __native: {
   lagBusy?(): [busyMs: number, longestMs: number, longest: string, socketMessages: number];
   lagJs?(json: string): void;
   lagRev?(): number;
+  /** Something the user did, for the lag recorder to measure apart for `seconds` from now. */
+  lagMark?(kind: "send" | "viewer" | "sheet", seconds: number): void;
   /** `req.bodyFile` (iOS): the body streams from that file instead of `body`. */
   fetch(id: number, req: { url: string; method: string; headers: Record<string, string>; redirect?: string; credentials?: string; bodyFile?: string }, body: Uint8Array | string | undefined): void;
   fetchAbort(id: number): void;

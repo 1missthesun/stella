@@ -1842,6 +1842,17 @@ impl Compositor<Win> for Comp {
         }
         let Gpu { fx, lights: lits, blit, clear: clear_tex, .. } = gpu;
         f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |phase, s: &EffectSite<'_>| {
+            // On the phone each frosted layer only stages its lane at `Backdrop`; the layers that
+            // share one backdrop copy are blurred together here, one pass per pyramid level
+            // rather than one per level per layer (most of a frame's passes with several glasses).
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let phase = match phase {
+                EffectPhase::BackdropsDone(enc) => {
+                    fx.blur_staged(enc);
+                    return;
+                }
+                other => other,
+            };
             if s.mark == crate::swapfx::MARK {
                 if swapping {
                     swap.hook(device, phase, s);
@@ -1852,10 +1863,15 @@ impl Compositor<Win> for Comp {
                 match phase {
                     EffectPhase::Backdrop(enc) => {
                         if let Some(bd) = s.backdrop {
+                            #[cfg(any(target_os = "ios", target_os = "android"))]
+                            fx.stage_blur(device, queue, enc, bd, on.layer);
+                            #[cfg(not(any(target_os = "ios", target_os = "android")))]
                             fx.blur_backdrop(device, queue, enc, bd, on.layer);
                         }
                     }
                     EffectPhase::Draw(pass) => fx.draw_layer_in(pass, s.format, s.origin, on.layer),
+                    #[cfg(any(target_os = "ios", target_os = "android"))]
+                    EffectPhase::BackdropsDone(_) => {}
                 }
                 return;
             }
@@ -1887,6 +1903,8 @@ impl Compositor<Win> for Comp {
                         blit.draw(device, pass, s.format, bind);
                     }
                 }
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                EffectPhase::BackdropsDone(_) => {}
             }
         });
         gpu.lights.retain(|_, l| l.seen);

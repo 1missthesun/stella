@@ -307,8 +307,11 @@ export function useHost(p: BoxProps, base: string): Host {
     let sized: { w: number; h: number } | undefined;
     const w = watchLayout(node, (r) => {
       latest.current.onLayout?.(r);
-      if (!latest.current.onSize || (sized && sized.w === r.w && sized.h === r.h)) return;
-      sized = { w: r.w, h: r.h };
+      if (!latest.current.onSize) return;
+      // The engine reports the size layout gives the element, before its own x/y/scale; the client rect includes them.
+      const size = node.style.transform ? { w: node.offsetWidth, h: node.offsetHeight } : { w: r.w, h: r.h };
+      if (sized && sized.w === size.w && sized.h === size.h) return;
+      sized = size;
       latest.current.onSize(sized);
     });
     return () => w.stop();

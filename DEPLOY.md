@@ -653,7 +653,9 @@ after the app-source publish; stella.sh after the website deploy.
 
 1. **App source** (any desktop/runtime change):
    `env -u CLOUDFLARE_API_TOKEN bun run app-source:publish -- --namespace stella-app-dev`
-   (and `stella-app-prod` for prod). It publishes `HEAD` by default
+   (and `stella-app-prod` for prod, with `--release <n>`: the release number
+   goes into the published commit as `Stella-Release: <n>`, which is how
+   install counts name a release). It publishes `HEAD` by default
    (`--ref` to choose). An unchanged tree publishes nothing. It then tells
    that namespace's backend, which pushes the version to connected desktops
    (pill within seconds); desktops don't poll, so if the notice fails, rerun

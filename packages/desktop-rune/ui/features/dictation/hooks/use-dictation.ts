@@ -42,9 +42,9 @@ type DictationSurface = {
 
 type DictationApi = NonNullable<Window["desktop"]>["dictation"];
 
-/** The window a composer draws into. Electron runs each window in its own renderer, so this is
- * always the one; Rune draws every window from one UI host, so a composer in another window (the
- * companion panel) names its window and the shortcut toggle for that window reaches only it. */
+/** The window a composer draws into: the full window unless named. Every window draws from one UI
+ * host, so a composer in another window (the companion panel) names its window and the shortcut
+ * toggle for that window reaches only it. */
 export const DEFAULT_DICTATION_SCOPE = "window";
 
 const dictationApiOf = (ref: RefObject<DictationApi | undefined>) =>

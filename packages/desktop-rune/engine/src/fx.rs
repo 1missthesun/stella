@@ -1721,17 +1721,44 @@ impl Compositor<Win> for Comp {
             TRIGGER_SYNC.with(|sync| sync.borrow_mut().insert(win, want_hidden_triggers));
             moving = true;
         }
-        // A glass group draws as one surface at its first member: the others' shapes join its union.
+        // A glass group draws as one surface at its first member, so every member's content stays
+        // over it: the others' shapes join its union. It is drawn as the member the others grow out
+        // of (`morphFrom` within the group, as the chat's jump button out of the composer), with that
+        // one's look and its backdrop measured where it is: else a light backdrop under the small
+        // droplet turned the whole composer light, and the merged composer was never measured again.
         grouped.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let node_at = |l: usize| glass_layer_nodes.iter().find(|g| g.0 == l).map(|g| g.1);
         for run in grouped.chunk_by(|a, b| a.0 == b.0) {
             let Some(lead) = run.iter().find(|m| layers[m.1].opacity > 0.0).map(|m| m.1) else { continue };
+            let grown_from = |l: usize| {
+                let Some(n) = node_at(l) else { return false };
+                run.iter().any(|o| o.1 != l && node_at(o.1).and_then(|on| morphs.get(&on)).is_some_and(|m| m.trigger_node == Some(n)))
+            };
+            let body = run.iter().map(|m| m.1).find(|&l| l != lead && layers[l].opacity > 0.0 && grown_from(l));
+            let mut members: Vec<(usize, Shape)> = run.iter().map(|m| (m.1, m.2)).collect();
+            if let Some(body) = body {
+                // The body's layer moves to the lead's place and the lead's to the body's, which
+                // joins the union below; what each measures is reported for the node it shows.
+                layers.swap(lead, body);
+                slots.swap(lead, body);
+                reaches.swap(lead, body);
+                for w in watched.iter_mut() {
+                    w.0 = if w.0 == lead { body } else if w.0 == body { lead } else { w.0 };
+                }
+                let (a, b) = (members.iter().position(|m| m.0 == lead), members.iter().position(|m| m.0 == body));
+                if let (Some(a), Some(b)) = (a, b) {
+                    let (sa, sb) = (members[a].1, members[b].1);
+                    members[a].1 = sb;
+                    members[b].1 = sa;
+                }
+            }
             let mut union = GlassUnion::EMPTY;
-            for m in run {
-                if m.1 != lead && layers[m.1].opacity > 0.0 {
-                    union.push(m.2);
-                    layers[m.1].opacity = 0.0;
+            for &(l, shape) in &members {
+                if l != lead && layers[l].opacity > 0.0 {
+                    union.push(shape);
+                    layers[l].opacity = 0.0;
                     if let Some(r) = reaches[lead].as_mut() {
-                        r.cover(m.2.rect, UNION_BRIDGE);
+                        r.cover(shape.rect, UNION_BRIDGE);
                     }
                 }
             }

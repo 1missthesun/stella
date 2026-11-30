@@ -57,6 +57,17 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "Views work without an account",
+    summary: "Signed out, your computer keeps your views, their data and their storage itself.",
+    tags: ["Improvements"],
+    highlights: [
+      "Apps lists the views you made on this computer and opens them, with no account needed.",
+      "Views update live and keep what you save in them, right on your computer.",
+      "A phone or computer paired to this one shows the same views, and changes on either side show on both.",
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "Your computer's chats on your other devices",
     summary: "A phone or computer paired to this one opens its chats the same way it opens your account's chats.",
     tags: ["Improvements"],

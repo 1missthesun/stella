@@ -70,7 +70,6 @@ try {
     cpSync(path.join(extensionDir, file), path.join(stagingDir, file));
   }
   copyRuntimeDirectory("commands", ".js");
-  copyRuntimeDirectory("legacy", ".js");
   copyRuntimeDirectory("lib", ".js");
   copyRuntimeDirectory("icons", ".png");
 

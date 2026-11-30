@@ -119,9 +119,6 @@ impl PipeOwners {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|owner| !owner.is_empty());
-        if !bridge.has_debugger_pipe(generation).await {
-            return PipeOutcome::UseExtension;
-        }
         let Some(owner_id) = owner_id else {
             if !is_piped_action(action) {
                 return PipeOutcome::UseExtension;

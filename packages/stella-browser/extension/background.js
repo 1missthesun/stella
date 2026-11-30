@@ -42,7 +42,6 @@ import {
   handleProfileMark,
   handleProfileUnmark,
 } from "./commands/profile-mark.js";
-import { hideOwnerAgentCursors, legacyHandlers } from "./legacy/index.js";
 
 const HANDLERS = {
   healthcheck: async (cmd) => ({ id: cmd.id, success: true, data: {} }),
@@ -59,19 +58,16 @@ const HANDLERS = {
   tab_close: handleTabClose,
   mark_tab: handleMarkTab,
   finalize_tabs: async (cmd) => {
-    await hideOwnerAgentCursors(cmd);
     const data = await finalizeOwnerTabs(cmd);
     await releaseOwnerLease(cmd);
     return { id: cmd.id, success: true, data };
   },
   close_owner: async (cmd) => {
-    await hideOwnerAgentCursors(cmd);
     const data = await finalizeOwnerTabs(cmd, []);
     await releaseOwnerLease(cmd);
     return { id: cmd.id, success: true, data };
   },
   release_owner_lease: async (cmd) => {
-    await hideOwnerAgentCursors(cmd);
     await releaseOwnerLease(cmd);
     return { id: cmd.id, success: true, data: { released: true } };
   },
@@ -84,8 +80,6 @@ const HANDLERS = {
   profile_mark: handleProfileMark,
   profile_unmark: handleProfileUnmark,
 };
-
-const LEGACY_HANDLERS = legacyHandlers(HANDLERS);
 
 async function handleCommand(message) {
   const { action, id } = message;
@@ -125,7 +119,7 @@ async function handleCommand(message) {
     };
   }
 
-  const handler = HANDLERS[action] ?? LEGACY_HANDLERS[action];
+  const handler = HANDLERS[action];
   if (handler) {
     try {
       if (

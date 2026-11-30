@@ -465,6 +465,25 @@ if (import.meta.main) {
     );
     process.exit(verdict.usable ? 0 : 1);
   }
+  // The AOT executable first, where this computer has an AOT compiler; the
+  // bytecode bundle when it has none or the AOT build fails. A worker runs
+  // whichever is fresh, AOT first (kernel/shared/runtime-paths.ts).
+  if (!process.argv.includes("--no-aot")) {
+    try {
+      const { buildRuntimeWorkerAot } = await import("./build-worker-aot.mjs");
+      const aot = await buildRuntimeWorkerAot({
+        force: process.argv.includes("--force"),
+        log: (message) => console.log(`[runtime-aot] ${message}`),
+      });
+      if (aot.built || aot.reason === "fresh" || aot.reason === "busy") {
+        if (!aot.built) console.log(`[runtime-aot] not built: ${aot.reason}`);
+        process.exit(0);
+      }
+      console.log(`[runtime-aot] not built: ${aot.reason}; building bytecode instead`);
+    } catch (error) {
+      console.error("[runtime-aot] build failed; building bytecode instead:", error);
+    }
+  }
   try {
     const result = await buildRuntimeWorkerBytecode({
       force: process.argv.includes("--force"),

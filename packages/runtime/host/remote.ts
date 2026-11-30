@@ -212,7 +212,7 @@ export class RemoteRuntimeHost {
     const stellaAppDir = this.options.initializeParams.stellaAppDir;
     const attached = await startOrAttachWorker({
       stellaAppDir,
-      workerEntryPath: this.options.workerEntryPath ?? this.resolveWorkerEntry(),
+      ...this.resolveWorkerEntry(),
       ...(this.bunBinaryPath() ? { bunBinaryPath: this.bunBinaryPath() } : {}),
       expectedProtocolVersion: STELLA_RUNTIME_CLIENT_PROTOCOL_VERSION,
       ...(process.versions.electron ? { hostExecutablePath: process.execPath } : {}),
@@ -340,18 +340,33 @@ export class RemoteRuntimeHost {
     );
   }
 
-  /** Bytecode build of the worker when it matches the tree, else source. */
-  private resolveWorkerEntry(): string {
+  /**
+   * AOT build of the worker when it matches the tree, else its bytecode
+   * build, else source; a spawn that could not use the AOT build asks for
+   * one (or for a bytecode build where AOT cannot be built).
+   */
+  private resolveWorkerEntry(): { workerEntryPath: string; workerExecutable?: { path: string; stamp: string } } {
+    if (this.options.workerEntryPath) return { workerEntryPath: this.options.workerEntryPath };
     const bunBinaryPath = this.bunBinaryPath() ?? resolveBunBinaryPath();
     const entry = resolveRuntimeWorkerEntry({ bunBinaryPath });
-    if (entry.bytecode && !entry.bytecode.usable) {
+    // An AOT build that is turned off or failed to start leaves the bytecode build to judge.
+    const aotReason =
+      entry.aot && !entry.aot.usable && !["disabled", "failed"].includes(entry.aot.reason)
+        ? entry.aot.reason
+        : null;
+    const bytecodeReason = entry.bytecode && !entry.bytecode.usable ? entry.bytecode.reason : null;
+    const notUsable = aotReason ?? bytecodeReason;
+    if (notUsable && !entry.executable) {
       requestRuntimeBytecodeBuild({
         stellaRoot: getStellaAppDir(),
         bunBinaryPath,
-        reason: entry.bytecode.reason,
+        reason: notUsable,
       });
     }
-    return entry.path;
+    return {
+      workerEntryPath: entry.path,
+      ...(entry.executable ? { workerExecutable: entry.executable } : {}),
+    };
   }
 
   private bunBinaryPath(): string | undefined {

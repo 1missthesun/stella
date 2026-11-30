@@ -57,6 +57,7 @@ const STAMP_EXTRA_FILES = [
   "bun.lock",
   "package.json",
   "packages/runtime/scripts/build-worker-bytecode.mjs",
+  "packages/runtime/scripts/build-worker-aot.mjs",
   "scripts/lib/module-paths.mjs",
 ];
 
@@ -92,7 +93,11 @@ export const runtimeBytecodeLoaderPath = (stellaRoot: string): string =>
 export const runtimeSourceEntryPath = (stellaRoot: string): string =>
   path.join(stellaRoot, "packages", "runtime", "worker", "entry.ts");
 
-/** Both command lines a worker of this Stella root can have. */
+/**
+ * Every command line a worker of this Stella root can have: the source, the
+ * bytecode loader, or an executable of its AOT build (named by stamp, so
+ * matched by the folder and name prefix; see runtime-aot.ts).
+ */
 export const runtimeWorkerEntryVariants = (workerEntryPath: string): string[] => {
   const root = stellaRootOfWorkerEntry(workerEntryPath);
   if (!root) return [workerEntryPath];
@@ -100,6 +105,7 @@ export const runtimeWorkerEntryVariants = (workerEntryPath: string): string[] =>
     workerEntryPath,
     runtimeSourceEntryPath(root),
     runtimeBytecodeLoaderPath(root),
+    path.join(root, "packages", "desktop", "dist-electron", "runtime-aot", "worker-"),
   ];
   return variants.filter((entry, index) => variants.indexOf(entry) === index);
 };

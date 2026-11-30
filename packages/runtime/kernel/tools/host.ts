@@ -472,7 +472,7 @@ export const createToolHost = ({
 
   const handlers: Record<string, ToolHandler> = {};
 
-  const builtinTools: BuiltinToolDefinition[] = buildBuiltinTools({
+  const builtinToolOptions: Parameters<typeof buildBuiltinTools>[0] = {
     stellaAppDir,
     stellaDataDir: stateRoot,
     stellaBrowserBinPath: _stellaBrowserBinPath,
@@ -502,19 +502,28 @@ export const createToolHost = ({
     shellState,
     nodeReplRegistry,
     executeTool: executeNestedToolCall,
-  });
+  };
   const builtinToolNames = new Set<string>();
-  for (const tool of builtinTools) {
-    if (isReservedToolName(tool.name)) {
-      throw new Error(
-        `Built-in tool "${tool.name}" uses a reserved name; ${reservedToolNameReason(tool.name)}`,
-      );
+  const checkBuiltinNames = (tools: readonly BuiltinToolDefinition[]) => {
+    for (const tool of tools) {
+      if (isReservedToolName(tool.name)) {
+        throw new Error(
+          `Built-in tool "${tool.name}" uses a reserved name; ${reservedToolNameReason(tool.name)}`,
+        );
+      }
     }
-    toolCatalog.set(tool.name, copyCallableMetadata(tool));
-    handlers[tool.name] = (args, context, extras) =>
-      tool.execute(args, context, extras);
-    builtinToolNames.add(tool.name);
-  }
+  };
+  const registerBuiltinTools = (tools: readonly BuiltinToolDefinition[]) => {
+    for (const tool of tools) {
+      toolCatalog.set(tool.name, copyCallableMetadata(tool));
+      handlers[tool.name] = (args, context, extras) =>
+        tool.execute(args, context, extras);
+      builtinToolNames.add(tool.name);
+    }
+  };
+  const startupBuiltinTools = buildBuiltinTools(builtinToolOptions);
+  checkBuiltinNames(startupBuiltinTools);
+  registerBuiltinTools(startupBuiltinTools);
 
   const acceptedStartupExtensionTools = (extensionTools ?? []).filter(
     (tool) => {
@@ -775,6 +784,32 @@ export const createToolHost = ({
         toolCatalog.set(tool.name, copyCallableMetadata(tool));
         extensionToolNames.add(tool.name);
       }
+    },
+    /**
+     * Rebuilds the built-in tools from a newly loaded tool catalog (a live
+     * edit). Calls already running keep the tool they started with; the next
+     * call and the next turn's tool list use the new one. Extension tools stay.
+     */
+    replaceBuiltinTools: (build: typeof buildBuiltinTools) => {
+      const next = build(builtinToolOptions);
+      checkBuiltinNames(next);
+      const extensionEntries = Array.from(toolCatalog.entries()).filter(
+        ([name]) => !builtinToolNames.has(name),
+      );
+      const nextNames = new Set(next.map((tool) => tool.name));
+      for (const [name] of extensionEntries) {
+        if (nextNames.has(name)) {
+          throw new Error(
+            `Built-in tool "${name}" collides with a loaded extension tool.`,
+          );
+        }
+      }
+      for (const name of builtinToolNames) delete handlers[name];
+      builtinToolNames.clear();
+      toolCatalog.clear();
+      registerBuiltinTools(next);
+      for (const [name, entry] of extensionEntries) toolCatalog.set(name, entry);
+      return { tools: next.length };
     },
     unregisterExtensionTools: () => {
       for (const name of extensionToolNames) {

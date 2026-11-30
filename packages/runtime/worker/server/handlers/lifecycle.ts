@@ -59,6 +59,16 @@ export const lifecycleHandlers: WorkerRpcHandlers = {
     };
   },
 
+  [METHOD_NAMES.INTERNAL_WORKER_HOT_SWAP_TOOLS]: async (params, ctx) => {
+    const paths = (params as { paths?: unknown } | null)?.paths;
+    if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) {
+      return { swapped: false, reason: "no changed paths" };
+    }
+    const runner = ctx.sessions.current()?.runnerCell.get() ?? null;
+    if (!runner) return { swapped: false, reason: "the runtime is still starting" };
+    return await runner.hotSwapTools(paths as string[]);
+  },
+
   [METHOD_NAMES.INTERNAL_WORKER_LIST_MODELS]: async (params, ctx) => {
     const modelRuntime = await ctx.modelCatalog.ensureSubscription();
     const options = (

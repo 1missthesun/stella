@@ -11,10 +11,10 @@ const RUNTIME_PREFIXES = [
   "packages/node-shared/",
 ];
 const LAUNCHER_MANIFEST = "packages/desktop/launcher.json";
+export const runtimeChange = (file: string) =>
+  RUNTIME_PREFIXES.some((prefix) => file.startsWith(prefix));
 export const restartsRuntime = (paths: string[]) =>
-  paths.some(
-    (file) => file === LAUNCHER_MANIFEST || RUNTIME_PREFIXES.some((prefix) => file.startsWith(prefix)),
-  );
+  paths.some((file) => file === LAUNCHER_MANIFEST || runtimeChange(file));
 export const relaunches = (paths: string[]) =>
   installs(paths) ||
   paths.some((file) => file === LAUNCHER_MANIFEST || RESTART_PREFIXES.some((prefix) => file.startsWith(prefix)));

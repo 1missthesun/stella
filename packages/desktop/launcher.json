@@ -79,5 +79,40 @@
         "member": "stella-engine.exe"
       }
     }
+  },
+  "bunAot": {
+    "version": "1.4.5-canary.20261129.1",
+    "assets": {
+      "linux-x64": {
+        "url": "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5-canary.20261129.1.tgz",
+        "integrity": "sha512-rnY2iOAMfgNcG+eMXKwUrAjwfcZtIpTOkJCUoYhEjJMXvWNIvyko07Gfy6iwFOdfgdgS4DeLJGLleU6Jhcpqgg==",
+        "member": "package/bin/bun"
+      },
+      "linux-arm64": {
+        "url": "https://registry.npmjs.org/@oven/bun-linux-aarch64/-/bun-linux-aarch64-1.4.5-canary.20261129.1.tgz",
+        "integrity": "sha512-e/DOdbvaNu6BID04h28EK9a5UCSr+wvusIBRr1uRf4vUzs4MHzYAgJG+Y2Ukn/f46CeSBDm4gCnIclLaX0NxWQ==",
+        "member": "package/bin/bun"
+      },
+      "darwin-arm64": {
+        "url": "https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.5-canary.20261129.1.tgz",
+        "integrity": "sha512-wZHZVCOdR23CR7IX/t29TgfWJyf+LPHXO9aQevQZVRwbVZePS8ZiFVrBL4p++r1evG712gTA3HgedNlIr8Qxow==",
+        "member": "package/bin/bun"
+      },
+      "darwin-x64": {
+        "url": "https://registry.npmjs.org/@oven/bun-darwin-x64/-/bun-darwin-x64-1.4.5-canary.20261129.1.tgz",
+        "integrity": "sha512-Bnts4GP+J31JbwW164Ud65DcwSRrIzJCXYVFsUXi7s+IVnpCLMBdxerLJkpDAvy5aVecJX2xTr//St5zb7129Q==",
+        "member": "package/bin/bun"
+      },
+      "win-x64": {
+        "url": "https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-1.4.5-canary.20261129.1.tgz",
+        "integrity": "sha512-aZuTif8530pqsC90VJWAnuytOT/1ELcm/34uw8xRyblgIZJQwZAsjl9CJzIzg7tS0BG0fA/UR4z+6zvS/RPTgw==",
+        "member": "package/bin/bun.exe"
+      },
+      "win-arm64": {
+        "url": "https://registry.npmjs.org/@oven/bun-windows-aarch64/-/bun-windows-aarch64-1.4.5-canary.20261129.1.tgz",
+        "integrity": "sha512-65aYG3nAc4HQ5m87q9qmrDej9Tul5xwVDmJHe1VBt7HtHQ8ohABSxZ8iY/HIACzUranC6z3ObqAEYtEY5jmE7g==",
+        "member": "package/bin/bun.exe"
+      }
+    }
   }
 }

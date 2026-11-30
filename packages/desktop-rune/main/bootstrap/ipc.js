@@ -432,6 +432,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             },
             isAnyWindowVisible: () => BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
             requestRuntimeRestart: () => state.stellaHostRunner?.requestRuntimeRestart(),
+            applyRuntimeChanges: (paths) => state.stellaHostRunner?.applyRuntimeChanges(paths),
             applyRendererChanges: (paths, options) => state.rendererSource?.applyChanges(paths, options),
             userQuietFor: async () => {
                 if (state.showStella?.isActive()) return 0;

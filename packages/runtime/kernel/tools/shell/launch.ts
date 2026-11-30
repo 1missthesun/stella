@@ -9,6 +9,7 @@ import { getStellaComputerSessionId } from "../stella-computer-session.js";
 import { stellaAgentShellEnvironment } from "../stella-agent-env.js";
 import type { ShellState } from "./sessions.js";
 import { isStellaShellShim, isStellaShellShimDir } from "./shims.js";
+import { bunExecutable } from "../../shared/bun-executable.js";
 
 const DEFERRED_DELETE_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -53,7 +54,7 @@ export const resolveShellNodeBinary = (
   const hostExecutable = env.STELLA_HOST_EXECUTABLE_PATH?.trim();
   if (hostExecutable && existsSync(hostExecutable)) return hostExecutable;
 
-  return process.execPath;
+  return bunExecutable();
 };
 
 export const buildShellEnv = (
@@ -95,7 +96,7 @@ export const buildShellEnv = (
     ),
     STELLA_BUN_PATH:
       process.env.STELLA_BUN_PATH?.trim() ||
-      (process.versions.bun ? process.execPath : "bun"),
+      (process.versions.bun ? bunExecutable() : "bun"),
     STELLA_RUNTIME_WORKER_PID: String(process.pid),
     ...(options?.secretStateRoot
       ? { STELLA_DATA_DIR: options.secretStateRoot }

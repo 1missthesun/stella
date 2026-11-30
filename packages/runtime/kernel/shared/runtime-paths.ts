@@ -4,8 +4,10 @@ import {
   checkRuntimeBytecode,
   runtimeBytecodeLoaderPath,
   runtimeSourceEntryPath,
+  computeRuntimeSourceStamp,
   type RuntimeBytecodeVerdict,
 } from "./runtime-bytecode.js";
+import { checkRuntimeAot, type RuntimeAotVerdict } from "./runtime-aot.js";
 
 const moduleDir = import.meta.dirname;
 
@@ -73,22 +75,34 @@ export function resolveBundledRuntimeFile(relativeToRuntimeRoot: string): string
 }
 
 /**
- * The entry to spawn a runtime worker with. A source checkout runs the
- * bytecode build of its worker when one matches the tree exactly (see
- * `runtime-bytecode.ts`), else the TypeScript source; `bytecode` says which
- * and why, so the caller can ask for a build. Other layouts resolve as
- * `resolveBundledRuntimeFile("worker/entry.js")`.
+ * The entry to spawn a runtime worker with. A source checkout runs the AOT
+ * build of its worker when one matches the tree exactly (see
+ * `runtime-aot.ts`): `executable` is then the program to start, and `path`
+ * stays the source entry the worker runs as. Else it runs the bytecode build
+ * when one matches (`runtime-bytecode.ts`), else the TypeScript source.
+ * `aot` and `bytecode` say which and why, so the caller can ask for a build.
+ * Other layouts resolve as `resolveBundledRuntimeFile("worker/entry.js")`.
  */
 export function resolveRuntimeWorkerEntry(options?: {
   bunBinaryPath?: string;
-}): { path: string; bytecode: RuntimeBytecodeVerdict | null } {
+}): {
+  path: string;
+  executable?: { path: string; stamp: string };
+  aot: RuntimeAotVerdict | null;
+  bytecode: RuntimeBytecodeVerdict | null;
+} {
   const root = getStellaAppDir();
   const source = runtimeSourceEntryPath(root);
   if (!existsSync(source)) {
-    return { path: resolveBundledRuntimeFile("worker/entry.js"), bytecode: null };
+    return { path: resolveBundledRuntimeFile("worker/entry.js"), aot: null, bytecode: null };
+  }
+  const stamp = computeRuntimeSourceStamp(root);
+  const aot = checkRuntimeAot(root, stamp);
+  if (aot.usable) {
+    return { path: source, executable: { path: aot.exePath, stamp: aot.stamp }, aot, bytecode: null };
   }
   const bytecode = checkRuntimeBytecode(root, options?.bunBinaryPath);
-  if (bytecode.usable) return { path: bytecode.loaderPath, bytecode };
+  if (bytecode.usable) return { path: bytecode.loaderPath, aot, bytecode };
   // A first install opens from an app bundle, without the packages the
   // source needs: its build of the worker is complete JavaScript, which any
   // Bun runs (re-parsing it when the bytecode is not its own).
@@ -96,7 +110,7 @@ export function resolveRuntimeWorkerEntry(options?: {
     !["disabled", "missing", "files"].includes(bytecode.reason) &&
     !existsSync(path.join(root, "node_modules"))
   ) {
-    return { path: runtimeBytecodeLoaderPath(root), bytecode };
+    return { path: runtimeBytecodeLoaderPath(root), aot, bytecode };
   }
-  return { path: source, bytecode };
+  return { path: source, aot, bytecode };
 }

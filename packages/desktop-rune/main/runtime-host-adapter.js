@@ -137,6 +137,10 @@ export class RuntimeHostAdapter {
     requestRuntimeRestart() {
         return this.host.requestRuntimeRestart();
     }
+    /** Edited runtime files: built-in tools swap in place, anything else restarts the runtime. */
+    applyRuntimeChanges(paths) {
+        return this.host.applyRuntimeChanges(paths);
+    }
     async replying() {
         if (!this.started) {
             return false;

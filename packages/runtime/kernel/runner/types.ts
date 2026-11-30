@@ -188,6 +188,9 @@ export type RunnerContext = {
     browserTaskEnded: (agentId: string, keepTabs: boolean, report?: string) => void;
     registerExtensionTools: (tools: ToolDefinition[]) => void;
     unregisterExtensionTools: () => void;
+    replaceBuiltinTools: (
+      build: typeof import("../tools/defs/index.js").buildBuiltinTools,
+    ) => { tools: number };
     listUntoldTaskShells: (agentId: string) => import("../tools/shell.js").UntoldTaskShell[];
     claimShellExit: (
       sessionId: string,
@@ -302,6 +305,13 @@ export type RunnerPublicApi = {
   onTaskShellsChanged: (listener: (() => void) | undefined) => void;
   piTools: import("./pi-tools.js").RunnerPiTools;
   agentHealthCheck: () => AgentHealth;
+  /** Applies a live edit to built-in tools in place, or says why the worker must restart. */
+  hotSwapTools: (
+    changedPaths: readonly string[],
+  ) => Promise<
+    | { swapped: true; tools: number; reloaded: number; ms: number }
+    | { swapped: false; reason: string }
+  >;
   warmModelCatalog: () => Promise<void>;
   resolveImageTarget: (
     agentType?: string,

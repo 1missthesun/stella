@@ -203,7 +203,12 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
         .map((provider) => provider.id)), [accountProviders]);
     const savesToAccount = isAuthenticated && accountCatalog.size > 0;
     const cancelOAuth = credentials.cancelOAuth;
-    const tabs = useMemo(() => buildProviderTabs(groups, visibleProviders, hiddenProviders), [groups, hiddenProviders, visibleProviders]);
+    // Another computer's chat lists only the providers that computer is signed in to.
+    const linkedProviders = destination?.kind === "device" && destination.linked ? (destination.accountProviders ?? new Set<string>()) : null;
+    const shownProviders = useMemo(() => (linkedProviders
+        ? [...linkedProviders].filter((provider) => !visibleProviders || visibleProviders.includes(provider))
+        : visibleProviders), [linkedProviders, visibleProviders]);
+    const tabs = useMemo(() => buildProviderTabs(groups, shownProviders, hiddenProviders), [groups, hiddenProviders, shownProviders]);
     const [favorites, setFavorites] = useState<string[]>(() => favoriteScope ? readEngineModelFavorites(favoriteScope) : []);
     const disabledProviderSet = useMemo(() => new Set(disableNonStellaProviders
         ? tabs
@@ -497,9 +502,12 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                     placeholder: t("settings.modelPicker.apiKeyPlaceholder"),
                 }
                 : undefined);
-        const localCredential = Boolean(apiKey) || Boolean(oauthCred);
-        const onAccount = !isStella && !localCredential && accountConnected.has(tab.key);
-        const connected = isStella || localCredential || onAccount;
+        // Another computer's providers (its chat, over the device link) are signed in there: each
+        // listed one is connected, and keys and sign-ins are added or removed on that computer.
+        const linked = destination?.kind === "device" && destination.linked === true;
+        const localCredential = !linked && (Boolean(apiKey) || Boolean(oauthCred));
+        const onAccount = !isStella && !linked && !localCredential && accountConnected.has(tab.key);
+        const connected = isStella || linked || localCredential || onAccount;
         const usesRuntimeManagedAuth = providerUsesRuntimeManagedAuth(tab);
         const requiresAuth = !isStella &&
             !isLocal &&
@@ -511,12 +519,12 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
         const supportsOAuth = Boolean(oauthEntry);
         const onlyHere = Boolean(destination) && !requiresAuth && providerOnlyHere(destination!, tab.key);
         const sectionDisabled = disabled || onlyHere || disabledProviderSet.has(tab.key);
-        const removable = Boolean(apiKey) || Boolean(oauthCred) || (isAuthenticated && accountHolds.has(tab.key));
+        const removable = !linked && (Boolean(apiKey) || Boolean(oauthCred) || (isAuthenticated && accountHolds.has(tab.key)));
         const armed = signOutArmed === tab.key;
         const isSigningOut = signingOut === tab.key;
         const expanded = expandedProvider === tab.key;
-        const acceptsModelId = !isStella && !isLocal;
-        const hasCustomInputs = isLocal || acceptsModelId;
+        const acceptsModelId = !isStella && !isLocal && !linked;
+        const hasCustomInputs = !linked && (isLocal || acceptsModelId);
         const keyToAccount = savesToAccount && accountCatalog.has(tab.key);
         const authDescription = supportsOAuth && supportsApiKey
             ? t(keyToAccount ? "settings.modelPicker.authHint.bothAccount" : "settings.modelPicker.authHint.both")

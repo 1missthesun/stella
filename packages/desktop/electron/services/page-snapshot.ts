@@ -1,11 +1,12 @@
-import { BrowserWindow, session, type WebContents } from "electron";
+import { BrowserWindow, nativeImage, session, type NativeImage, type WebContents } from "electron";
 import { isAssetDocumentPath } from "@stella/contracts/html-relative-assets";
 import {
-  PAGE_PREVIEW_IMAGE,
   PAGE_PREVIEW_JPEG_QUALITY,
+  PAGE_PREVIEW_LAYOUTS,
   PAGE_PREVIEW_SETTLE_MS,
   PAGE_PREVIEW_TIMEOUT_MS,
   PAGE_PREVIEW_VIEWPORT,
+  type PagePreviewShape,
 } from "@stella/contracts/page-preview";
 import {
   canvasUrlForLocalFile,
@@ -53,7 +54,8 @@ const withTimeout = <T>(work: Promise<T>, ms: number): Promise<T | null> =>
     );
   });
 
-const emulateStillPage = async (contents: WebContents) => {
+const emulateStillPage = async (contents: WebContents, shape: PagePreviewShape) => {
+  const { viewport, scale } = PAGE_PREVIEW_LAYOUTS[shape];
   try {
     if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
     await contents.debugger.sendCommand("Emulation.setEmulatedMedia", {
@@ -61,6 +63,13 @@ const emulateStillPage = async (contents: WebContents) => {
         { name: "prefers-reduced-motion", value: "reduce" },
         { name: "prefers-color-scheme", value: "light" },
       ],
+    });
+    // The shape's screen: a card is a desktop window's first screen, a page a phone's, drawn sharp.
+    await contents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
+      width: viewport.width,
+      height: viewport.height,
+      deviceScaleFactor: scale,
+      mobile: false,
     });
   } catch {}
 };
@@ -123,13 +132,23 @@ const urlFor = async (source: PageSnapshotSource): Promise<string | null> => {
   return registerCanvasHtml(source.html, source.devicePath ?? null);
 };
 
-const capture = async (url: string): Promise<Buffer | null> => {
+/** The emulated screen as the page draws it (at the shape's scale), or the window's pixels without DevTools. */
+const screenshot = async (contents: WebContents): Promise<NativeImage> => {
+  try {
+    const shot = (await contents.debugger.sendCommand("Page.captureScreenshot", { format: "png" })) as { data?: unknown };
+    if (typeof shot?.data === "string" && shot.data) return nativeImage.createFromBuffer(Buffer.from(shot.data, "base64"));
+  } catch {}
+  return await contents.capturePage();
+};
+
+const capture = async (url: string, shape: PagePreviewShape): Promise<Buffer | null> => {
   const window = ensureHost();
   const contents = window.webContents;
+  const layout = PAGE_PREVIEW_LAYOUTS[shape];
   if (!contents.getURL()) {
     await withTimeout(contents.loadURL("about:blank"), EMULATION_WAIT_MS);
   }
-  await withTimeout(emulateStillPage(contents), EMULATION_WAIT_MS);
+  await withTimeout(emulateStillPage(contents, shape), EMULATION_WAIT_MS);
   try {
     const loaded = await withTimeout(
       contents.loadURL(url).then(
@@ -147,10 +166,10 @@ const capture = async (url: string): Promise<Buffer | null> => {
       FONTS_WAIT_MS,
     );
     await new Promise((resolve) => setTimeout(resolve, PAGE_PREVIEW_SETTLE_MS));
-    const image = await withTimeout(contents.capturePage(), PAGE_PREVIEW_TIMEOUT_MS);
+    const image = await withTimeout(screenshot(contents), PAGE_PREVIEW_TIMEOUT_MS);
     if (!image || image.isEmpty()) return null;
     const jpeg = image
-      .resize({ ...PAGE_PREVIEW_IMAGE, quality: "best" })
+      .resize({ ...layout.image, quality: "best" })
       .toJPEG(PAGE_PREVIEW_JPEG_QUALITY);
     return jpeg.byteLength > 0 ? jpeg : null;
   } finally {
@@ -164,7 +183,10 @@ const discardHost = () => {
   if (stuck && !stuck.isDestroyed()) stuck.destroy();
 };
 
-export const snapshotPage = (source: PageSnapshotSource): Promise<Buffer | null> => {
+export const snapshotPage = (
+  source: PageSnapshotSource,
+  shape: PagePreviewShape = "card",
+): Promise<Buffer | null> => {
   const work = queue.then(async () => {
     if (idleTimer) clearTimeout(idleTimer);
     let stuck = false;
@@ -172,7 +194,7 @@ export const snapshotPage = (source: PageSnapshotSource): Promise<Buffer | null>
       const url = await urlFor(source);
       if (!url) return null;
       const outcome = await withTimeout(
-        capture(url).then((jpeg) => ({ jpeg })),
+        capture(url, shape).then((jpeg) => ({ jpeg })),
         JOB_DEADLINE_MS,
       );
       stuck = outcome === null;

@@ -2,6 +2,7 @@ import {
   createResourceStore,
   useResourceStore,
 } from "@/shared/lib/resource-cache";
+import { useChatComputerLabel, useChatComputerModels } from "@/features/execution-placement/chat-computer";
 
 export type ClaudeCodeCatalogModel = {
   id: string;
@@ -25,11 +26,22 @@ const claudeCodeCatalogStore = createResourceStore<
   },
 });
 
+/** Claude Code's models: this computer's, or in another computer's chat, that computer's. */
 export function useClaudeCodeModelCatalog(enabled = true) {
+  const onComputer = useChatComputerLabel() !== null;
+  const computer = useChatComputerModels();
   const { data, error, isLoading, isFetching, refresh } = useResourceStore(
     claudeCodeCatalogStore,
-    enabled ? CLAUDE_CODE_CATALOG_KEY : null,
+    enabled && !onComputer ? CLAUDE_CODE_CATALOG_KEY : null,
   );
+  if (onComputer) {
+    return {
+      models: computer ? computer.claudeCode.map((model): ClaudeCodeCatalogModel => ({ ...model, source: "anthropic" })) : null,
+      loading: enabled && computer === null,
+      error: null,
+      refresh: async (): Promise<ClaudeCodeCatalogModel[] | undefined> => undefined,
+    };
+  }
 
   return {
     models: data ?? null,

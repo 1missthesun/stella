@@ -4,9 +4,16 @@
 // an upload lands at the URL `drive.prepareUpload` hands out, `drive.finalizeUpload` makes it the
 // file's content, and `drive.fileUrl` signs a short-lived URL to read it. Paired devices reach the
 // same rows and bytes over the device link.
-import type { DriveFile, DriveFileRecord, DriveFileUrl, DriveFileVersions } from "@stella/contracts/backend/drive";
+import type { DriveFile, DriveFileRecord, DriveFileUrl, DriveFileVersions, DrivePagePreview } from "@stella/contracts/backend/drive";
 import { DRIVE_VERSIONS_MAX_PATHS } from "@stella/contracts/backend/drive";
-import { array, boolean, number, object, optional, string } from "../args.js";
+import {
+  isHtmlPagePath,
+  PAGE_PREVIEW_CONTENT_TYPE,
+  PAGE_PREVIEW_SHAPES,
+  PAGE_PREVIEW_SOURCE_MAX_BYTES,
+  type PagePreviewShape,
+} from "@stella/contracts/page-preview";
+import { array, boolean, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { CoreDomain, OwnerCoreContext, OwnerDbReader } from "../core.js";
@@ -25,6 +32,11 @@ export type LocalDriveBlobs = {
   remove(blob: string): void;
   /** A URL that reads one file's content until `expiresAt`. */
   readUrl(blob: string, file: { name: string; contentType: string }, expiresAt: number): string;
+  /**
+   * A picture of a web page's first screen in `shape`, drawn once per version of its content and
+   * kept with it: the name `readUrl` reads it by, or null when this computer can't draw it now.
+   */
+  pagePreview?(blob: string, page: { path: string }, shape: PagePreviewShape): Promise<string | null>;
 };
 
 const MAX_PATH_LENGTH = 1_024;
@@ -264,6 +276,27 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
           url: blobs.readUrl(row.blob, { name: row.name, contentType: row.content_type }, expiresAt),
           expiresAt,
           version: row.blob,
+        };
+      },
+    },
+    "drive.pagePreview": {
+      scope: "owner",
+      parse: object({ path: pathArg, shape: optional(literal(...PAGE_PREVIEW_SHAPES)) }),
+      handler: async (ctx, args): Promise<DrivePagePreview> => {
+        const path = normalizeLocalDrivePath(args.path);
+        if (!isHtmlPagePath(path)) throw invalid("Only web pages have a page preview.");
+        const row = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+        if (!row) throw new RpcError("NOT_FOUND", "That file is not in your drive.");
+        if (row.size_bytes > PAGE_PREVIEW_SOURCE_MAX_BYTES) throw invalid("This page is too large to preview.");
+        enforceOwnerRateLimit(ctx.db, ctx.now, "drive.pagePreview", { count: 120, windowMs: 60_000 }, "Too many page previews at once. Wait a moment and try again.");
+        const preview = await blobs.pagePreview?.(row.blob, { path }, args.shape ?? "card");
+        if (!preview) throw new RpcError("UNAVAILABLE", "Page previews are unavailable right now.", { retryAfterMs: 60_000 });
+        const expiresAt = Date.now() + READ_URL_TTL_MS;
+        return {
+          path,
+          version: row.blob,
+          url: blobs.readUrl(preview, { name: `${row.name}.jpg`, contentType: PAGE_PREVIEW_CONTENT_TYPE }, expiresAt),
+          expiresAt,
         };
       },
     },

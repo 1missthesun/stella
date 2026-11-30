@@ -542,7 +542,7 @@ function PlanSection({
   };
 
   return (
-    <Section id="plan" title="Choose your plan" lede="Same Stella on every plan. Bigger plans give you more usage.">
+    <Section id="plan" title="Choose your plan" lede="Plus gives you a smarter Stella in chat. Pro and Max are smarter everywhere, with more use.">
       <div className="billing-plans" role="list">
         {PLAN_ORDER.map((id) => {
           const def = PLAN_CATALOG[id];

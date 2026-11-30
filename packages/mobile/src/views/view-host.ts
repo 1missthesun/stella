@@ -17,6 +17,9 @@ import { ViewHistory, previewStorage, restoreCardArgs, restoredVersion, viewPrev
 import { ViewStorageSync, backendViewStorageRemote, normalizeViewStorageRecord, syncedViewId, viewSlugFromPath, type ViewStorageDisk } from "@stella/views/storage-sync";
 import { ViewLiveDataSync, newestViewData, sameViewData, type TimedViewData, type ViewDataBackend } from "@stella/views/live-data";
 import { getBackendClient } from "../lib/backend";
+import { computerLink } from "../lib/p2p/link";
+import { isRemoteConversationId } from "@stella/contracts/p2p";
+import { routeViewOwners } from "@stella/views/owner-route";
 import type { ChatMessage, ChatViewRef } from "../types";
 import { nativeViewVm } from "./native-vm";
 import { viewCapabilities } from "./view-capabilities";
@@ -167,6 +170,7 @@ export function useNewestView(file: string | null): ChatViewRef | null {
 /** The synced identity (`<conversationId>/<slug>`) of a view in the open conversation, which its link shares. */
 export function conversationViewId(ref: ChatViewRef | null): string | null {
   if (!ref) return null;
+  if (isRemoteConversationId(scope)) return syncedViewId(scope, ref.slug || viewSlugFromPath(ref.filePath));
   const named = viewIdentityFromPath(ref.filePath);
   if (named) return syncedViewId(named.conversationId, named.slug);
   return scope ? syncedViewId(scope, ref.slug || viewSlugFromPath(ref.filePath)) : null;
@@ -244,22 +248,27 @@ const liveData = new ViewLiveDataSync((message, detail) => console.warn(`[views]
 let remote: ReturnType<typeof backendViewStorageRemote> | null | undefined;
 let dataBackend: ViewDataBackend | null = null;
 let listening = false;
+/** Views of a paired computer's chat keep their values there, signed in on the phone or not (`@stella/views/owner-route`). */
+const DEVICE_LINK_SCOPE = "device-link";
+const computerStore = (conversationId: string) => computerLink.ownerFor(conversationId);
 
 /** Points views' storage at the signed-in account; on a switch, the running views restart on the new account's values. */
 const connectSync = () => {
-  const account = viewsAccount();
-  if (account === undefined) return;
+  const signedIn = viewsAccount();
+  if (signedIn === undefined) return;
+  const account = signedIn ?? DEVICE_LINK_SCOPE;
   if (remote === undefined) {
+    let client: ReturnType<typeof getBackendClient> | null = null;
     try {
-      const client = getBackendClient();
-      remote = backendViewStorageRemote(client);
-      dataBackend = client;
+      client = getBackendClient();
     } catch {
-      // No backend configured (a build without one): views keep their storage on the phone.
-      remote = null;
+      // No backend configured (a build without one): only paired computers' views sync.
     }
+    const routed = routeViewOwners(client, computerStore);
+    remote = backendViewStorageRemote(routed);
+    dataBackend = routed;
   }
-  liveData.connect(account ? dataBackend : null);
+  liveData.connect(dataBackend);
   if (!listening) {
     listening = true;
     // Back in front (often back online too): replay what's queued instead of waiting out a retry.
@@ -267,7 +276,7 @@ const connectSync = () => {
       if (state === "active") sync.retryNow();
     });
   }
-  if (sync.connect(account, account ? remote : null) && entries.size + appEntries.size > 0) {
+  if (sync.connect(account, remote) && entries.size + appEntries.size > 0) {
     for (const entry of entries.values()) entry.dispose();
     entries.clear();
     for (const entry of appEntries.values()) entry.dispose();
@@ -280,6 +289,8 @@ onViewsAccount(connectSync);
 
 /** The synced identity of a view in the open conversation, or null. */
 const chatViewId = (file: string, ref: ChatViewRef): string | null => {
+  // A paired computer's chat names its views by its id here; their folder there has its id there.
+  if (isRemoteConversationId(scope)) return syncedViewId(scope, ref.slug || viewSlugFromPath(file));
   const named = viewIdentityFromPath(file);
   return named ? syncedViewId(named.conversationId, named.slug) : scope ? syncedViewId(scope, ref.slug || viewSlugFromPath(file)) : null;
 };

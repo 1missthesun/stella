@@ -57,6 +57,19 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "Chat before you sign in",
+    summary: "A new Stella answers your first few messages before you sign in, and Stella's own model is now Muse Ember.",
+    tags: ["New", "Fixes"],
+    highlights: [
+      "On a new computer, Stella answers your first few messages before you sign in or choose an AI, then asks you to sign in to keep going for free.",
+      { text: "Stella's own model is now Muse Ember, for chats and tasks alike.", product: "Backend" },
+    ],
+    more: [
+      "Pasted text's preview stays inside its card and scrolls there, with no tooltip on top of it.",
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "Faster first start on Windows",
     summary: "A new install on Windows finishes setting up in about half a minute instead of four, and Stella starts its work faster on a Mac.",
     tags: ["Polish", "Fixes"],

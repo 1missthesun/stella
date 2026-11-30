@@ -1716,6 +1716,12 @@ export function ChatPane({
     messageId: sentMessageId,
     stop: onStop,
   });
+  // While a reply viewer is open the chat under it holds still: what the viewer reads back
+  // (thousands of records for an old task) reaches the list once, when it closes, instead of
+  // re-laying it out page by page.
+  const heldListMessagesRef = useRef(listMessages);
+  if (!replyFocus) heldListMessagesRef.current = listMessages;
+  const shownListMessages = replyFocus ? heldListMessagesRef.current : listMessages;
   const listHeader = useMemo(
     () =>
       historyNotice ? (
@@ -1917,7 +1923,7 @@ export function ChatPane({
                   }
                   style={styles.messageList}
                   contentContainerStyle={listContentContainerStyle}
-                  data={listMessages}
+                  data={shownListMessages}
                   estimatedItemSize={64}
                   renderItem={renderItem}
                   keyExtractor={keyExtractor}

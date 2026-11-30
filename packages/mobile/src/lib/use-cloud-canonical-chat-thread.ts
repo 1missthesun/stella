@@ -44,6 +44,7 @@ import {
 import { cancelCanonicalCloudExecution } from "./cloud-canonical-execution";
 import {
   conversationStore,
+  holdsReadBack,
   retireCloudConversationClientAuthority,
   setCloudConversationAppActive,
   type ConversationState,
@@ -891,6 +892,8 @@ export const useCloudCanonicalChatThread = (
   const records = state.records;
   useEffect(() => {
     if (!authorityReady || state.epoch === null) return;
+    // What is read back past the usual window isn't kept: the cache catches up once it's let go.
+    if (holdsReadBack(records)) return;
     const generation = ++cacheWriteGenerationRef.current;
     const metadata = {
       version: 1 as const,

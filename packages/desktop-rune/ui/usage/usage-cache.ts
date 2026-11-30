@@ -30,7 +30,7 @@ export const fetchUsagePage = async (
   range: UsageRange,
   options?: { force?: boolean },
 ): Promise<LocalModelUsagePage> => {
-  const api = window.electronAPI?.localChat;
+  const api = window.desktop?.localChat;
   if (!api?.listModelUsage) {
     throw new Error("desktop-only");
   }
@@ -65,7 +65,7 @@ export const preloadUsageSurface = (range: UsageRange = "7d"): void => {
       usagePanelPreloaded = false;
     });
   }
-  if (window.electronAPI?.localChat?.listModelUsage && !isUsageCacheFresh(range)) {
+  if (window.desktop?.localChat?.listModelUsage && !isUsageCacheFresh(range)) {
     void fetchUsagePage(range).catch(() => undefined);
   }
 };

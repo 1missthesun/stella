@@ -1,4 +1,4 @@
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { viewAtom } from "@/platform/view-state/view-state";
 
 export type TabComposerMemory = {

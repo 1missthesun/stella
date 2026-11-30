@@ -11,7 +11,7 @@ import { useT } from "@/shared/i18n";
 export function VoiceErrorToastListener() {
   const t = useT();
   useEffect(() => {
-    const off = window.electronAPI?.voice?.onSessionError?.((failure) => {
+    const off = window.desktop?.voice?.onSessionError?.((failure) => {
       const toast = voiceFailureToast(failure, t);
       if (toast) {
         presentComposerNotice(
@@ -29,7 +29,7 @@ export function VoiceErrorToastListener() {
         );
       }
     });
-    const offState = window.electronAPI?.voice?.onSessionErrorState?.(
+    const offState = window.desktop?.voice?.onSessionErrorState?.(
       (message) => {
         if (!message) dismissComposerNotice(VOICE_FAILURE_NOTICE_ID);
       },

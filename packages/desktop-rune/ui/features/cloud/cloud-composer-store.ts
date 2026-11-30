@@ -1,6 +1,6 @@
 export const isWebShell = (): boolean =>
   typeof window !== "undefined" &&
-  !(window as { electronAPI?: unknown }).electronAPI;
+  !(window as { desktop?: unknown }).desktop;
 
 export type CloudAttachment = {
   path: string;

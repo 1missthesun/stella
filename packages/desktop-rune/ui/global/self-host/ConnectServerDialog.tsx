@@ -44,7 +44,7 @@ export function ConnectServerDialog({
 
   const inspect = useCallback(
     async (value: string) => {
-      const api = window.electronAPI?.selfHost;
+      const api = window.desktop?.selfHost;
       if (!api) {
         setError(t("selfHost.connect.unavailable"));
         return;
@@ -68,7 +68,7 @@ export function ConnectServerDialog({
 
   const connect = useCallback(async () => {
     if (step.kind !== "confirm") return;
-    const api = window.electronAPI?.selfHost;
+    const api = window.desktop?.selfHost;
     if (!api) return;
     setError(null);
     setStep({ kind: "connecting", server: step.server, discovery: step.discovery });

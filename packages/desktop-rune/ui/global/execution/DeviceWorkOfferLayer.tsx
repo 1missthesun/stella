@@ -7,8 +7,8 @@ import { useExecutionDeviceList } from "@/features/cloud/use-execution-device-li
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { useOnboardingState } from "@/global/onboarding/use-onboarding-state";
 import { backendUrl } from "@/platform/backend/backend-client";
-import { getDeviceIdOrNull } from "@/platform/electron/device";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDeviceIdOrNull } from "@/platform/desktop/device";
+import { getDesktopApi } from "@/platform/desktop/api";
 import { uiState } from "@/platform/ui-state";
 import { useT } from "@/shared/i18n";
 
@@ -120,7 +120,7 @@ export const DeviceWorkOfferLayer = () => {
   }, [deviceId]);
 
   const allow = useCallback(async () => {
-    const remoteExecution = getElectronApi()?.remoteExecution;
+    const remoteExecution = getDesktopApi()?.remoteExecution;
     if (!remoteExecution?.answer) return;
     setAnswering(true);
     setFailed(false);

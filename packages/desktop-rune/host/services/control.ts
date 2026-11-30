@@ -1,13 +1,15 @@
 // A loopback control port for scripted checks of a running host (the Rune counterpart of the
 // verify harness's CDP Runtime.evaluate): POST /eval runs an async function body with `api`
-// (the main window's electronAPI), `windows` and `electron` in scope and returns its JSON result.
+// (the main window's desktop API), `windows`, `platform` (also as `electron`), `main` and `events`
+// (the service→UI events, main/api/events.ts) in scope and returns its JSON result.
 
 import { mainContext } from "./main-context";
 import { hostWindows } from "../platform/browser-window";
 import * as platform from "../platform/index.ts";
-import type { ElectronApi } from "./renderer-api";
+import type { DesktopApi } from "./desktop-api";
+import * as events from "../../main/api/events.ts";
 
-export type ControlContext = { api: ElectronApi; port?: number; extra?: Record<string, unknown> };
+export type ControlContext = { api: DesktopApi; port?: number; extra?: Record<string, unknown> };
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...args: string[]) => (...values: unknown[]) => Promise<unknown>;
 
@@ -25,8 +27,8 @@ export async function handleControl(req: Request, context: ControlContext): Prom
     try {
       // `electron` names the platform too: scripts that drive builds from before the platform was
       // renamed (session.ts, perf.ts, CI probes) use that name, and it works on every version.
-      const fn = new AsyncFunction("api", "windows", "platform", "extra", "main", "electron", body);
-      const value = await fn(context.api, hostWindows, platform, (context.extra ??= {}), mainContext(), platform);
+      const fn = new AsyncFunction("api", "windows", "platform", "extra", "main", "electron", "events", body);
+      const value = await fn(context.api, hostWindows, platform, (context.extra ??= {}), mainContext(), platform, events);
       return Response.json({ ok: true, value: value ?? null });
     } catch (error) {
       return Response.json({ ok: false, error: error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error) }, { status: 500 });

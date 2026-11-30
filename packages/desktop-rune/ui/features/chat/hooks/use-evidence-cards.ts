@@ -10,7 +10,7 @@ const pending = new Map<string, Promise<EvidenceCardSet>>();
 const requestCards = (key: string, filePaths: string[], conversationId: string | null): Promise<EvidenceCardSet> => {
   const existing = pending.get(key);
   if (existing) return existing;
-  const bridge = window.electronAPI?.chatEvidence;
+  const bridge = window.desktop?.chatEvidence;
   if (!bridge) return Promise.resolve(EMPTY);
   const remote = conversationId ? remoteConversations() : null;
   const local =

@@ -140,8 +140,8 @@ export const applyAndVerifyAccountSessionToken = async (
     throw new Error("Missing account session token.");
   }
 
-  if (window.electronAPI) {
-    const applySessionToken = window.electronAPI.system.applyAuthSessionToken;
+  if (window.desktop) {
+    const applySessionToken = window.desktop.system.applyAuthSessionToken;
     if (!applySessionToken) {
       throw new Error("Desktop account session storage is unavailable.");
     }

@@ -12,7 +12,7 @@ import type {
 const readGptLiveVoice = async (): Promise<string | undefined> => {
   try {
     const prefs =
-      await window.electronAPI?.system?.getLocalModelPreferences?.();
+      await window.desktop?.system?.getLocalModelPreferences?.();
     const voice = prefs?.realtimeVoice?.voices?.gptlive;
     const trimmed = typeof voice === "string" ? voice.trim() : "";
     return trimmed || undefined;

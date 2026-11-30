@@ -139,7 +139,7 @@ function DesktopAuthRuntimeEffects({
 
   const chatStorageMode = useChatStorageMode();
   useEffect(() => {
-    const systemApi = window.electronAPI?.system;
+    const systemApi = window.desktop?.system;
     if (!systemApi?.setCloudSyncEnabled) {
       return;
     }
@@ -149,13 +149,13 @@ function DesktopAuthRuntimeEffects({
 
   const memorySyncHeld = useMemorySyncHeld();
   useEffect(() => {
-    void window.electronAPI?.memorySync
+    void window.desktop?.memorySync
       ?.setHeld({ held: memorySyncHeld })
       .catch(() => undefined);
   }, [memorySyncHeld]);
 
   useEffect(() => {
-    const systemApi = window.electronAPI?.system;
+    const systemApi = window.desktop?.system;
     if (!systemApi?.onAuthSessionInvalidated) {
       return;
     }

@@ -32,7 +32,7 @@ export function SignedOutLocalSync({
 
   useEffect(() => {
     if (!signedIn || !signedOutLocal || settling.current) return;
-    const localChat = window.electronAPI?.localChat;
+    const localChat = window.desktop?.localChat;
     if (!localChat) return;
     settling.current = true;
     void (async () => {

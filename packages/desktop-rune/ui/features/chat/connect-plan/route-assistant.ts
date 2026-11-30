@@ -13,7 +13,7 @@ export const geminiAssistantModel = (status: AntigravityStatus | null | undefine
 
 /** Routes the assistant to `model`, or back to Stella's own models when `model` is null. */
 export const routeAssistantToModel = async (model: string | null): Promise<boolean> => {
-  const system = window.electronAPI?.system;
+  const system = window.desktop?.system;
   const preferences = await system?.getLocalModelPreferences?.();
   if (!system?.setLocalModelPreferences || !preferences) return false;
   const enginePatch =

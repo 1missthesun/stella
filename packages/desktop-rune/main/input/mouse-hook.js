@@ -1,5 +1,5 @@
 import { uIOhook } from '../../host/platform/uiohook.ts';
-import { areGlobalShortcutsSuspended } from '../ipc/global-shortcuts.js';
+import { areGlobalShortcutsSuspended } from '../api/global-shortcuts.js';
 const getUiohook = () => uIOhook;
 const LEFT_ALT = 56;
 const RIGHT_ALT = 3640;

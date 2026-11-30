@@ -54,7 +54,7 @@ export function CloudHomeSyncBridge() {
       cloudHomeSyncStatusStore.reset(null);
       return;
     }
-    const cloudHome = window.electronAPI?.cloudHome;
+    const cloudHome = window.desktop?.cloudHome;
     if (!cloudHome) {
       unavailable(
         accountScope,

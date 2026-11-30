@@ -265,7 +265,7 @@ const ensureSubscription = () => {
     handleThreadActivityUpdated,
   );
   const unsubscribeAvailability =
-    window.electronAPI?.agent?.onAvailability?.(handleRuntimeAvailability);
+    window.desktop?.agent?.onAvailability?.(handleRuntimeAvailability);
   unsubscribeUpdates = () => {
     unsubscribeActivity();
     unsubscribeAvailability?.();

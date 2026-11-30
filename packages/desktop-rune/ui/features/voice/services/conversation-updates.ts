@@ -42,7 +42,7 @@ const createPiFeed = (args: {
   conversationId: string;
   onUpdate: (update: ConversationUpdate) => void;
 }): ConversationUpdateFeed => {
-  const api = () => window.electronAPI?.piChat;
+  const api = () => window.desktop?.piChat;
   const seen = new Set<number>();
   let hiddenTurn = false;
   let emitting = false;

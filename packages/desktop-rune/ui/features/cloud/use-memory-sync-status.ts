@@ -4,7 +4,7 @@ import type { MemorySyncStatus } from "@stella/contracts/desktop/memory-sync";
 export function useMemorySyncStatus(): MemorySyncStatus | null {
   const [status, setStatus] = useState<MemorySyncStatus | null>(null);
   useEffect(() => {
-    const api = window.electronAPI?.memorySync;
+    const api = window.desktop?.memorySync;
     if (!api) return;
     let live = true;
     const stop = api.onStatus((next) => {
@@ -25,6 +25,6 @@ export function useMemorySyncStatus(): MemorySyncStatus | null {
 }
 
 export const requestMemorySync = (): Promise<void> =>
-  (window.electronAPI?.memorySync?.syncNow() ?? Promise.resolve())
+  (window.desktop?.memorySync?.syncNow() ?? Promise.resolve())
     .then(() => undefined)
     .catch(() => undefined);

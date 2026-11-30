@@ -16,7 +16,7 @@ import {
   normalizeUserAskEscalationPolicy,
 } from "@stella/contracts/user-ask";
 import { useT } from "@/shared/i18n";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDesktopApi } from "@/platform/desktop/api";
 import { getSettingsErrorMessage } from "@/global/settings/tabs/shared";
 
 const minuteToTimeValue = (minute: number): string => {
@@ -62,7 +62,7 @@ export function NativeAskEscalationSettings() {
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      const bridge = getElectronApi()?.userAsk;
+      const bridge = getDesktopApi()?.userAsk;
       if (!bridge?.policyGet) {
         if (!cancelled) setLoaded(true);
         return;
@@ -94,7 +94,7 @@ export function NativeAskEscalationSettings() {
 
   const commit = useCallback(
     async (patch: Partial<UserAskEscalationPolicy>) => {
-      const bridge = getElectronApi()?.userAsk;
+      const bridge = getDesktopApi()?.userAsk;
       const previous = policy;
       const next = normalizeUserAskEscalationPolicy({ ...policy, ...patch });
       setPolicy(next);

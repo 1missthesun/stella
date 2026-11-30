@@ -48,7 +48,7 @@ const EMPTY: PiChatState = emptyPiChat();
 const watched = new Map<string, Watched>();
 let unsubscribeEvents: (() => void) | undefined;
 
-const api = () => (typeof window === "undefined" ? undefined : window.electronAPI?.piChat);
+const api = () => (typeof window === "undefined" ? undefined : window.desktop?.piChat);
 
 export const piChatAvailable = (): boolean => api() !== undefined;
 
@@ -198,7 +198,7 @@ const listen = () => {
     entry.state = reducePiChat(entry.state, events);
     if (events.some(changesWhatShows)) publish(entry);
   });
-  window.electronAPI?.agent?.onAvailability?.((snapshot) => {
+  window.desktop?.agent?.onAvailability?.((snapshot) => {
     const ready = snapshot.connected && snapshot.ready;
     if (ready && !runtimeReady) {
       for (const [conversationId, entry] of watched) {
@@ -309,7 +309,7 @@ export const seedPiChatWelcome = async (conversationId: string): Promise<boolean
   const chat = api();
   if (!chat) return null;
   // The stella.sh guide this install came from, when there is one, shapes the welcome.
-  const guide = await window.electronAPI?.system?.getInstallGuide?.().catch(() => null);
+  const guide = await window.desktop?.system?.getInstallGuide?.().catch(() => null);
   const result = (await chat.request({ op: "welcome", conversationId, ...(guide ? { guide } : {}) })) as
     | { seeded?: boolean }
     | undefined;

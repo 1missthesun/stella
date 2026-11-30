@@ -36,12 +36,12 @@ interface MarkdownProps {
 
 const openWeb = (url: string) => {
   if (maybeHandleCanvasShareUrl(url)) return;
-  const api = window.electronAPI?.browserView;
+  const api = window.desktop?.browserView;
   if (!api) {
-    void window.electronAPI?.system?.openExternal(url);
+    void window.desktop?.system?.openExternal(url);
     return;
   }
-  void openUrlInStellaBrowser(url, api).catch(() => window.electronAPI?.system?.openExternal(url));
+  void openUrlInStellaBrowser(url, api).catch(() => window.desktop?.system?.openExternal(url));
 };
 
 const openLocal = (filePath: string) => {

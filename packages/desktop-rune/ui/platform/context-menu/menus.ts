@@ -3,7 +3,7 @@ import {
   isCloudWorkspacePath,
 } from "@stella/contracts/cloud-world-paths";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { translateNow as t } from "@/shared/i18n";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { copyImageBlob } from "@/shell/media-clipboard";
@@ -21,7 +21,7 @@ import {
 } from "./context-menu";
 
 const platform = (): string =>
-  window.electronAPI?.platform ??
+  window.desktop?.platform ??
   (/Mac/i.test(navigator.platform) ? "darwin" : "linux");
 
 export const revealLabel = (): string => {
@@ -54,7 +54,7 @@ export const canAddToChat = (): boolean => composer !== null;
 
 export const attachPathToChat = async (path: string): Promise<void> => {
   if (!composer) return;
-  const stat = await window.electronAPI?.display
+  const stat = await window.desktop?.display
     ?.statPath(path)
     .catch(() => null);
   const name = nameOf(path);
@@ -98,7 +98,7 @@ export const copyText = async (text: string): Promise<void> => {
 };
 
 const readBlob = async (path: string): Promise<Blob | null> => {
-  const read = await window.electronAPI?.display?.readFile?.(path, {
+  const read = await window.desktop?.display?.readFile?.(path, {
     conversationId: null,
   });
   if (!read || read.missing) return null;
@@ -128,12 +128,12 @@ export const copyImage = async (source: {
 };
 
 const openWithDefaultApp = async (path: string): Promise<void> => {
-  const result = await window.electronAPI?.system?.openPath?.(path);
+  const result = await window.desktop?.system?.openPath?.(path);
   if (result && !result.ok) failed(result.error);
 };
 
 const saveAs = async (path: string): Promise<void> => {
-  const result = await window.electronAPI?.system?.saveFileAs?.(
+  const result = await window.desktop?.system?.saveFileAs?.(
     path,
     nameOf(path),
   );
@@ -141,15 +141,15 @@ const saveAs = async (path: string): Promise<void> => {
 };
 
 const reveal = (path: string): void => {
-  window.electronAPI?.system?.showItemInFolder?.(path);
+  window.desktop?.system?.showItemInFolder?.(path);
 };
 
 export const openInStellaBrowser = async (url: string): Promise<void> => {
-  const api = window.electronAPI?.browserView;
+  const api = window.desktop?.browserView;
   const opened = api
     ? await openUrlInStellaBrowser(url, api).catch(() => false)
     : false;
-  if (!opened) window.electronAPI?.system?.openExternal?.(url);
+  if (!opened) window.desktop?.system?.openExternal?.(url);
 };
 
 export type FileMenuOptions = {
@@ -164,7 +164,7 @@ const PRESENCE_TIMEOUT_MS = 200;
 
 const presenceOf = async (path: string): Promise<Presence> => {
   if (driveLinkPath(path) || isCloudWorkspacePath(path)) return "elsewhere";
-  const statPath = window.electronAPI?.display?.statPath;
+  const statPath = window.desktop?.display?.statPath;
   if (!statPath) return "elsewhere";
   const check = statPath(path).then(
     (stat): Presence => (stat.deviceId || stat.deviceName ? "elsewhere" : "here"),
@@ -229,7 +229,7 @@ export const linkMenu = (url: string): MenuSection => [
   { label: t("contextMenu.open"), run: () => openInStellaBrowser(url) },
   {
     label: t("contextMenu.openInYourBrowser"),
-    run: () => window.electronAPI?.system?.openExternal?.(url),
+    run: () => window.desktop?.system?.openExternal?.(url),
   },
   { label: t("contextMenu.copyLink"), run: () => copyText(url) },
 ];

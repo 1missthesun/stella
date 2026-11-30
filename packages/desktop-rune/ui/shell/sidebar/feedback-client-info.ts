@@ -31,7 +31,7 @@ const webInfo = (): FeedbackClientInfo => {
 };
 
 export const readFeedbackClientInfo = async (): Promise<FeedbackClientInfo> => {
-  const api = window.electronAPI;
+  const api = window.desktop;
   if (isWebsiteHost() || !api) return webInfo();
   try {
     const info = await api.system.getReleaseInfo();

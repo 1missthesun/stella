@@ -24,7 +24,7 @@ const ACCESSIBILITY_RESET_CONFIRM_TIMEOUT_MS = 8_000;
 type PermissionKind = "accessibility" | "screen" | "microphone";
 
 export function NativePermissionSettings() {
-  if (window.electronAPI?.platform !== "darwin") return null;
+  if (window.desktop?.platform !== "darwin") return null;
   return <MacPermissionSettings />;
 }
 
@@ -136,7 +136,7 @@ function MacPermissionSettings() {
       if (latestStatus.microphone) return;
 
       if (latestStatus.microphoneStatus === "denied") {
-        await window.electronAPI?.system.openPermissionSettings?.("microphone");
+        await window.desktop?.system.openPermissionSettings?.("microphone");
         throw new Error(t("settings.errors.microphoneDeniedReopen"));
       }
 
@@ -221,7 +221,7 @@ function MacPermissionSettings() {
         return;
       }
 
-      const reset = window.electronAPI?.system.resetPermission;
+      const reset = window.desktop?.system.resetPermission;
       if (!reset) return;
       setPermissionsError(null);
       setConfirmingAccessibilityReset(false);

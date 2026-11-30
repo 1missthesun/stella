@@ -6,7 +6,7 @@ import {
 import {
   configurePiRuntime,
   getOrCreateDeviceId,
-} from "@/platform/electron/device";
+} from "@/platform/desktop/device";
 import { useBootstrapState } from "./bootstrap-state";
 
 const CONVERSATION_BOOTSTRAP_TIMEOUT_MS = 45_000;

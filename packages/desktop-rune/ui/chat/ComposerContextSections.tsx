@@ -1,5 +1,5 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
 import { ActivityContextChip, AppSelectionChips, CompactContextPills, FileContextChip, PastedTextChip, PendingCaptureTile, ScreenshotContextChip, SelectedTextChip, ShowCaptureChip, WindowContextChip } from "./ComposerContextChips";
 import { AttachmentTileRow, type AttachmentTileItem } from "./AttachmentTiles";

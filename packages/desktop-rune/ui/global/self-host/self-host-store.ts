@@ -40,7 +40,7 @@ let serverStateLoading: Promise<void> | null = null;
 
 const loadServerState = () => {
   serverStateLoading ??= (async () => {
-    const api = window.electronAPI?.selfHost;
+    const api = window.desktop?.selfHost;
     if (!api) return;
     try {
       serverState = await api.getState();

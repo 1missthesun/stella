@@ -37,8 +37,8 @@ type ScheduleApi = {
 };
 
 const desktopScheduleApi: ScheduleApi = {
-  update: async (jobId, patch) => window.electronAPI?.schedule.updateCronJob({ jobId, patch }),
-  remove: async (jobId) => window.electronAPI?.schedule.removeCronJob({ jobId }),
+  update: async (jobId, patch) => window.desktop?.schedule.updateCronJob({ jobId, patch }),
+  remove: async (jobId) => window.desktop?.schedule.removeCronJob({ jobId }),
 };
 
 const webRequestId = (action: string): string => `web-${action}-${crypto.randomUUID()}`;
@@ -56,7 +56,7 @@ const ScrollFrameContext = createContext<{ current: ScrollFrame }>({ current: { 
 const useDesktopSchedules = (enabled: boolean): LocalCronJobRecord[] | undefined => {
   const [jobs, setJobs] = useState<LocalCronJobRecord[] | undefined>(undefined);
   useEffect(() => {
-    const api = window.electronAPI?.schedule;
+    const api = window.desktop?.schedule;
     if (!enabled || !api) {
       setJobs(undefined);
       return;
@@ -91,7 +91,7 @@ const useCloudSchedules = (enabled: boolean): LocalCronJobRecord[] | undefined =
 };
 
 const useAllSchedules = (enabled: boolean): { jobs: LocalCronJobRecord[] | undefined; api: ScheduleApi } => {
-  const desktop = Boolean(window.electronAPI?.schedule);
+  const desktop = Boolean(window.desktop?.schedule);
   const desktopJobs = useDesktopSchedules(enabled && desktop);
   const cloudJobs = useCloudSchedules(enabled && !desktop);
   return desktop ? { jobs: desktopJobs, api: desktopScheduleApi } : { jobs: cloudJobs, api: cloudScheduleApi };
@@ -481,7 +481,7 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
 export function ScheduleSection({ active }: { active: boolean }) {
   const t = useT();
   const { hasConnectedAccount } = useAuthSessionState();
-  const desktop = Boolean(window.electronAPI?.schedule);
+  const desktop = Boolean(window.desktop?.schedule);
   const { jobs, api } = useAllSchedules(hasConnectedAccount || desktop);
   const [editing, setEditing] = useState<string | null>(null);
   const focus = useScheduleFocus();

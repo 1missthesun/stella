@@ -1,7 +1,7 @@
 import type {
   OnDeviceDictationStatus,
   OnDeviceTranscript,
-} from "@stella/contracts/desktop/ipc-contract";
+} from "@stella/contracts/desktop/desktop-types";
 
 const languageOf = (tag: string): string => tag.split(/[-_]/)[0]?.toLowerCase() ?? "";
 
@@ -21,7 +21,7 @@ export const dictationLocales = (): string[] => {
   return out.slice(0, 4);
 };
 
-const api = () => window.electronAPI?.dictation;
+const api = () => window.desktop?.dictation;
 
 let cached: { key: string; value: Promise<OnDeviceDictationStatus | null> } | null = null;
 

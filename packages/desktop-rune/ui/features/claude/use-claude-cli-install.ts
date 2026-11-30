@@ -13,7 +13,7 @@ export type ClaudeCliInstallState =
 export function useClaudeCliInstall() {
   const available =
     typeof window !== "undefined" &&
-    Boolean(window.electronAPI?.system?.installClaudeCli);
+    Boolean(window.desktop?.system?.installClaudeCli);
   const [state, setState] = useState<ClaudeCliInstallState>({ status: "idle" });
   const mounted = useRef(true);
 
@@ -25,7 +25,7 @@ export function useClaudeCliInstall() {
   }, []);
 
   const install = useCallback(async (): Promise<boolean> => {
-    const system = window.electronAPI?.system;
+    const system = window.desktop?.system;
     if (!system?.installClaudeCli) return false;
     setState({ status: "installing", progress: { phase: "checking" } });
     const unsubscribe = system.onClaudeCliInstallProgress?.((progress) => {

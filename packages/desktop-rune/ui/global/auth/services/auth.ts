@@ -8,7 +8,7 @@ import type {
 type SignOutScope = "current_device" | "all_devices";
 
 const revokeAllSessions = async () => {
-  const revoke = window.electronAPI?.system?.revokeAuthSessions;
+  const revoke = window.desktop?.system?.revokeAuthSessions;
   if (revoke) {
     await revoke();
     return;
@@ -40,7 +40,7 @@ type DeviceRow = {
 // one under a day old) and never returns other sessions' tokens.
 export const listAccountSessions =
   async (): Promise<AccountSessionSummary[]> => {
-    const list = window.electronAPI?.system?.listAuthSessions;
+    const list = window.desktop?.system?.listAuthSessions;
     if (list) return list();
     const result = await authClient.$fetch<DeviceRow[]>("/devices", {
       method: "GET",
@@ -63,7 +63,7 @@ export const listAccountSessions =
   };
 
 export const revokeAccountSession = async (sessionId: string) => {
-  const revoke = window.electronAPI?.system?.revokeAuthSession;
+  const revoke = window.desktop?.system?.revokeAuthSession;
   if (revoke) {
     await revoke(sessionId);
     return;

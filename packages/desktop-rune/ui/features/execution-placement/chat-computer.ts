@@ -58,7 +58,7 @@ const preferencesChanged = () => window.dispatchEvent(new CustomEvent(MODEL_PREF
 
 // This computer's own model choices changed outside this window (another window, a paired device
 // through this computer's store, or the runtime): open pickers reload as for a change made here.
-window.electronAPI?.system?.onLocalModelPreferencesChanged?.(preferencesChanged);
+window.desktop?.system?.onLocalModelPreferencesChanged?.(preferencesChanged);
 
 const p2pConversations = () =>
   (globalThis as { stella?: { host?: { p2p?: { conversations: P2pConversations } } } }).stella?.host?.p2p?.conversations;

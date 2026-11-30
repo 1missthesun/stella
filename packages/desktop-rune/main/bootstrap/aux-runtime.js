@@ -1,6 +1,6 @@
 import { createStellaBrowserBridgeResource } from "../process-resources/browser-bridge-resource.js";
-import { broadcastStellaBrowserBridgeStatus, broadcastToWindows, } from "./context.js";
-import { IPC_BROWSER_EXTENSION_CLIENTS_CHANGED } from "@stella/contracts/desktop/ipc-channels";
+import { broadcastStellaBrowserBridgeStatus, getAllWindows, } from "./context.js";
+import { browserExtensionClientsChanged } from "../api/events.js";
 export const startStellaBrowserBridge = (context) => {
     if (context.state.stellaBrowserBridgeService) {
         context.state.stellaBrowserBridgeService.start();
@@ -15,7 +15,7 @@ export const startStellaBrowserBridge = (context) => {
         },
         onExtensionLinkChanged: (link) => {
             context.state.inAppBrowserService?.noteExtensionLink(link.connected);
-            broadcastToWindows(context, IPC_BROWSER_EXTENSION_CLIENTS_CHANGED, link.clients);
+            browserExtensionClientsChanged.broadcast(getAllWindows(context), link.clients);
         },
     });
     context.state.stellaBrowserBridgeService = service;

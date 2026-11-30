@@ -231,7 +231,7 @@ export function CanvasFrame({
           publishCanvasSelection(null);
         }
         dispatchComposeText({ text: data.text.trim(), selectedText: null });
-        if (!isMain) window.electronAPI?.window?.show?.();
+        if (!isMain) window.desktop?.window?.show?.();
       } else if (data.type === "stella:canvas-selection" && isMain) {
         const selection = canvasSelection(data, frameRect.current, host);
         if (selection || showsChip.current) publishCanvasSelection(selection);
@@ -266,7 +266,7 @@ export function CanvasFrame({
 
 /** desktop-ui's `useHtmlCanvasSource`: HTML registered with main's canvas protocol, or bridged inline when there is none. */
 export function useHtmlCanvasSource(html: string): { source: CanvasFrameSource | null; error: string | null } {
-  const display = window.electronAPI?.display;
+  const display = window.desktop?.display;
   const register = typeof display?.canvasHtmlUrl === "function" ? display.canvasHtmlUrl : null;
   const hosted = useMemo(() => (register ? null : injectCanvasBridge(injectCanvasActionBridge(html))), [html, register]);
   const [registered, setRegistered] = useState<{ html: string; src: string | null; error: string | null } | null>(null);

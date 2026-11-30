@@ -17,7 +17,7 @@ export const OpenWithMenu = ({ filePath }: { filePath: string }) => {
   useEffect(() => {
     if (!open || openers) return;
     let cancelled = false;
-    const api = window.electronAPI?.system;
+    const api = window.desktop?.system;
     if (!api?.listExternalOpeners) {
       setOpenerResult({ filePath, openers: [] });
       return;
@@ -36,7 +36,7 @@ export const OpenWithMenu = ({ filePath }: { filePath: string }) => {
   }, [open, openers, filePath]);
 
   const select = (openerId: string) => {
-    const api = window.electronAPI?.system;
+    const api = window.desktop?.system;
     if (!api?.openWithExternal) return;
     void api
       .openWithExternal(filePath, openerId)

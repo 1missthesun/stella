@@ -1,4 +1,4 @@
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 
 interface EmailProvider {
   name: string;

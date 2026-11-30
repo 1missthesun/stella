@@ -27,8 +27,8 @@ const GENERATION_FRAME = /\?swap=(\d+)/;
 /** A file of many modules (the UI's boot file, ui-registry.ts): which generation a line's code belongs to. */
 const FILE_FRAME = /([^\s(]+\?swapfile):(\d+):\d+/;
 const fileLines = new Map<string, (line: number) => number | undefined>();
-/** Host files the UI reaches a registration through (DOM stand-ins, its electronAPI and renderer IPC, this file); the frame past them decides. */
-const TRANSPARENT_FRAME = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|renderer-api)\.|platform[/\\]ipc\.)|[/\\]contracts[/\\]desktop[/\\]electron-api\.|\(native|at native|\[native code\]/;
+/** Host files the UI reaches a registration through (DOM stand-ins, its desktop API and UI event listeners, this file); the frame past them decides. */
+const TRANSPARENT_FRAME = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|desktop-api)\.|platform[/\\]ui-events\.)|[/\\]main[/\\]api[/\\]define\.|\(native|at native|\[native code\]/;
 const NATIVE_FRAME = /\(native|at native|\[native code\]/;
 const BUNDLE_POS = /:(\d+):(\d+)\)?$/;
 type HostBundleTransparent = { file: string; transparent: Record<string, Array<[number, number]>> };
@@ -226,8 +226,8 @@ const scopedSurfaces = new WeakSet<object>();
 
 /**
  * Scopes every subscription on `surface` (an `on…` method returning its unsubscribe, as all of
- * `window.electronAPI`'s are) and on its nested objects to the generation that calls it. The
- * renderer IPC's own `on` is scoped too, but only when every frame between it and the UI is a
+ * `window.desktop`'s are) and on its nested objects to the generation that calls it. The
+ * UI event listeners' own `on` is scoped too, but only when every frame between it and the UI is a
  * transparent one; host code layered over the API (the device link's chat routing, which keeps
  * listener sets of its own) is not, and what the UI subscribed through it would outlive its
  * generation and pin all of that generation's code.

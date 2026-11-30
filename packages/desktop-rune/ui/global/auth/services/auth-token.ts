@@ -1,6 +1,6 @@
 import { noteFreshTokenTime } from "@stella/contracts/backend/client";
 import { serverNow } from "@stella/contracts/server-clock";
-import { configurePiRuntime } from "@/platform/electron/device";
+import { configurePiRuntime } from "@/platform/desktop/device";
 import { getStellaInteriorBridge } from "@/platform/interior/interior-bridge";
 import { getJwtExpMs, parseJwtPayload } from "@/shared/lib/jwt";
 import { authClient } from "@/global/auth/lib/auth-client";
@@ -52,7 +52,7 @@ export async function getAuthToken(
         async () => {
           if (typeof window === "undefined") return null;
           const interiorBridge = getStellaInteriorBridge();
-          const systemApi = window.electronAPI?.system;
+          const systemApi = window.desktop?.system;
           let token: string | null | undefined;
           let scopedTokenExpiresAt: number | null = null;
           if (interiorBridge) {

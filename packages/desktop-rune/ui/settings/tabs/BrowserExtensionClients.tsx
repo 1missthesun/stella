@@ -41,7 +41,7 @@ export function BrowserExtensionClients() {
   const savingRef = useRef(false);
 
   const refresh = useCallback(async () => {
-    const api = window.electronAPI?.browserView;
+    const api = window.desktop?.browserView;
     if (!api?.getExtensionClients || savingRef.current) return;
     try {
       const next = await api.getExtensionClients();
@@ -53,14 +53,14 @@ export function BrowserExtensionClients() {
 
   useEffect(() => {
     void refresh();
-    return window.electronAPI?.browserView?.onExtensionClients?.((next) => {
+    return window.desktop?.browserView?.onExtensionClients?.((next) => {
       if (!savingRef.current) setState(next);
     });
   }, [refresh]);
 
   const apply = useCallback(
     async (routing: BrowserExtensionRouting) => {
-      const api = window.electronAPI?.browserView;
+      const api = window.desktop?.browserView;
       if (!api?.setExtensionRouting || !state) return;
       const previous = state;
       savingRef.current = true;

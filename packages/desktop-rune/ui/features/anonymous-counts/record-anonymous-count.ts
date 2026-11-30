@@ -5,7 +5,7 @@ import {
 
 export const recordAnonymousCount = (request: AnonymousCountRequest): void => {
   if (!ANONYMOUS_COUNTS_ENABLED) return;
-  void window.electronAPI?.system
+  void window.desktop?.system
     ?.recordAnonymousCount?.(request)
     .catch(() => undefined);
 };

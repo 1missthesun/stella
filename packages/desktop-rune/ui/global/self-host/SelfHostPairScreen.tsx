@@ -23,7 +23,7 @@ export function SelfHostPairScreen() {
           {state?.canSwitch ? (
             <Button variant="ghost" className="pill-btn" disabled={switching} onClick={() => {
                 setSwitching(true);
-                void window.electronAPI?.selfHost?.useDefault().then((result) => {
+                void window.desktop?.selfHost?.useDefault().then((result) => {
                   if (!result.ok) setSwitching(false);
                 });
               }}>

@@ -17,7 +17,7 @@ export const reportCloudReadiness = (
       ? Math.max(0, elapsedMs - startedAt)
       : undefined;
   if (typeof window === "undefined") return;
-  const api = window.electronAPI?.system;
+  const api = window.desktop?.system;
   if (typeof api?.reportTiming !== "function") return;
   reported.add(phase);
   api.reportTiming({

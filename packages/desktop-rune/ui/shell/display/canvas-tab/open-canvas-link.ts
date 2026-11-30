@@ -12,8 +12,8 @@ export const openCanvasLink = (link: CanvasLink): void => {
       openWebLink(link.url);
       return;
     case "external":
-      if (window.electronAPI?.system?.openExternal) {
-        window.electronAPI.system.openExternal(link.url);
+      if (window.desktop?.system?.openExternal) {
+        window.desktop.system.openExternal(link.url);
       } else {
         window.open(link.url, "_blank", "noopener,noreferrer");
       }

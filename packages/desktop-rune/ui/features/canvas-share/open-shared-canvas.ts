@@ -24,8 +24,8 @@ const ownerViewUrl = async (url: string): Promise<string> => {
 };
 
 const openInSystemBrowser = (url: string): void => {
-  if (window.electronAPI?.system.openExternal) {
-    window.electronAPI.system.openExternal(url);
+  if (window.desktop?.system.openExternal) {
+    window.desktop.system.openExternal(url);
     return;
   }
   window.open(url, "_blank", "noopener,noreferrer");
@@ -45,7 +45,7 @@ const renderShared = async (
 ): Promise<{ handled: boolean; viewUrl: string }> => {
   if (!isRendererCanvasShareUrl(url)) return { handled: false, viewUrl: url };
   const viewUrl = await ownerViewUrl(url);
-  const openSharedCanvas = window.electronAPI?.display?.openSharedCanvas;
+  const openSharedCanvas = window.desktop?.display?.openSharedCanvas;
   if (typeof openSharedCanvas !== "function") return { handled: false, viewUrl };
   let raw: unknown;
   try {
@@ -61,7 +61,7 @@ const renderShared = async (
 
 export const maybeHandleCanvasShareUrl = (url: string): boolean => {
   if (!isRendererCanvasShareUrl(url)) return false;
-  const openFallback = window.electronAPI
+  const openFallback = window.desktop
     ? openInSystemBrowser
     : openPendingBrowserTab();
   void renderShared(url).then(({ handled, viewUrl }) => {

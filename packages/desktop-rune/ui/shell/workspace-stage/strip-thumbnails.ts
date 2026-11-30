@@ -27,7 +27,7 @@ const driveKeyOf = (kind: StripThumbKind, drivePath: string, version: string) =>
 
 /** A video's poster frame, rasterized by main's evidence cards (ffmpeg / Quick Look) off the UI thread. */
 const videoThumb = async (filePath: string): Promise<string | null> => {
-  const set = await window.electronAPI?.chatEvidence?.cards([filePath]);
+  const set = await window.desktop?.chatEvidence?.cards([filePath]);
   return set?.cards[0]?.thumbnail ?? null;
 };
 
@@ -57,7 +57,7 @@ const pdfThumb = async (filePath: string): Promise<string | null> => {
 };
 
 const driveThumb = async (drivePath: string): Promise<string | null> => {
-  const host = window.electronAPI?.chatEvidence;
+  const host = window.desktop?.chatEvidence;
   if (!host?.driveCards) return null;
   const link = await driveFileLink(drivePath);
   const [card] = await host.driveCards([{ drivePath: link.path, url: link.url, sizeBytes: link.sizeBytes, contentType: link.contentType, version: link.version }]);

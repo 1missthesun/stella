@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { serverNow } from "@stella/contracts/server-clock";
-import { getPlatform } from "@/platform/electron/platform";
+import { getPlatform } from "@/platform/desktop/platform";
 import { useChatStore } from "@/context/chat-store-context";
-import { getOrCreateDeviceId } from "@/platform/electron/device-id";
+import { getOrCreateDeviceId } from "@/platform/desktop/device-id";
 import type { SendMessageArgs } from "../streaming/chat-types";
 import type { MessageMetadata } from "@/features/chat/lib/event-transforms";
 import type { EventRecord } from "@/features/chat/lib/event-transforms";

@@ -63,7 +63,7 @@ let updateUnsubscribe: (() => void) | null = null;
 let useCounter = 0;
 function getApi() {
   if (typeof window === "undefined") return undefined;
-  return window.electronAPI?.localChat;
+  return window.desktop?.localChat;
 }
 
 function normalizeError(error: unknown): Error {

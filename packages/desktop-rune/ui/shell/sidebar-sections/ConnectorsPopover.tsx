@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { ElectronNativeIntegration } from "@/shared/types/electron";
+import type { NativeIntegration } from "@/shared/types/desktop";
 import { useT } from "@/shared/i18n";
 import { EmptyState, Icon, Icons } from "../../kit";
 import { Popover, PopoverBody, PopoverContent } from "../../kit/compat";
 import { fontSize, look, mix, mixOklch, radius, useTokens, weight } from "../../theme";
 
 type Phase = "idle" | "loading" | "ready" | "error";
-type NativeIntegrationsApi = NonNullable<typeof window.electronAPI>["nativeIntegrations"];
+type NativeIntegrationsApi = NonNullable<typeof window.desktop>["nativeIntegrations"];
 
 const SM = look(fontSize.sm, weight.regular);
 const META = look(11, weight.regular);
@@ -31,14 +31,14 @@ export function ConnectorsPopover({
   const t = useT();
   const tk = useTokens();
   const [phase, setPhase] = useState<Phase>("idle");
-  const [connectors, setConnectors] = useState<ElectronNativeIntegration[]>([]);
+  const [connectors, setConnectors] = useState<NativeIntegration[]>([]);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [accountErrors, setAccountErrors] = useState<Readonly<Record<string, string>>>({});
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
 
   const load = useCallback(async () => {
-    const api = window.electronAPI?.nativeIntegrations;
+    const api = window.desktop?.nativeIntegrations;
     if (!api?.list) {
       setPhase("error");
       return;
@@ -72,8 +72,8 @@ export function ConnectorsPopover({
       return next;
     });
 
-  const toggle = useCallback(async (connector: ElectronNativeIntegration) => {
-    const api = window.electronAPI?.nativeIntegrations;
+  const toggle = useCallback(async (connector: NativeIntegration) => {
+    const api = window.desktop?.nativeIntegrations;
     if (!api) return;
     markBusy(connector.id, true);
     try {
@@ -85,8 +85,8 @@ export function ConnectorsPopover({
     }
   }, []);
 
-  const changeAccounts = useCallback(async (connector: ElectronNativeIntegration, busyKey: string, run: (api: NativeIntegrationsApi) => Promise<ElectronNativeIntegration>) => {
-    const api = window.electronAPI?.nativeIntegrations;
+  const changeAccounts = useCallback(async (connector: NativeIntegration, busyKey: string, run: (api: NativeIntegrationsApi) => Promise<NativeIntegration>) => {
+    const api = window.desktop?.nativeIntegrations;
     if (!api) return;
     markBusy(busyKey, true);
     setAccountErrors((current) => {

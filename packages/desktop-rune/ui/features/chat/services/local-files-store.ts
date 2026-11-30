@@ -3,7 +3,7 @@ import type {
   LocalChatUpdatedPayload,
 } from "@stella/contracts/local-chat";
 
-const getLocalChatApi = () => window.electronAPI?.localChat ?? null;
+const getLocalChatApi = () => window.desktop?.localChat ?? null;
 
 export type LocalFilesWindow = {
   files: EventRecord[];

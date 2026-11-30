@@ -3,8 +3,8 @@ import type { EmailPageState, EmailRuleKind } from "@stella/contracts/backend/em
 import type { CanvasActionEvent } from "@stella/contracts/canvas-actions";
 import { EMAIL_PAGE_CANVAS, EMAIL_PAGE_CHECK_ACTION, gmailThreadUrl, type EmailPageIgnored, type EmailPageItem, type EmailPageSection } from "@stella/contracts/email-page";
 import { backendClient } from "@/platform/backend/backend-client";
-import { getPlatform } from "@/platform/electron/platform";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { getPlatform } from "@/platform/desktop/platform";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useI18n } from "@/shared/i18n";
 import { sendCanvasActionToChat } from "@/shell/display/canvas-tab/use-canvas-actions";
 import { Icon, Icons, type IconData } from "../../kit";

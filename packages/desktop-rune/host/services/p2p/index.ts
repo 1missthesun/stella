@@ -12,7 +12,7 @@ import { parseRemoteConversationId, peerTag, type P2pApi, type P2pDevice, type P
 import { createComputerLink, createPeerStore, type ComputerLink, type PeerStore } from "@stella/contracts/p2p-device";
 import { mainContext } from "../main-context";
 import { connectedRunner } from "../stella-runner";
-import type { ElectronApi } from "../renderer-api";
+import type { DesktopApi } from "../desktop-api";
 import { serveDevices } from "./computer";
 import { addLocalOwnerRoute, localDriveFile, localOwnerApi, localOwnerBaseUrl } from "../local-owner";
 import { linkDrive } from "./link-drive";
@@ -97,7 +97,7 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
 };
 
 /** Starts the link: this computer serves the devices paired to it and reaches the computers it paired to. */
-export function startP2p(api: ElectronApi): void {
+export function startP2p(api: DesktopApi): void {
   if (store) return;
   const transport = engineTransport;
   store = createPeerStore(transport);

@@ -5,7 +5,7 @@ export const saveModelSelection = async (
   value: string,
   target: Parameters<typeof buildModelSelectionPatch>[2],
 ): Promise<void> => {
-  const system = window.electronAPI?.system;
+  const system = window.desktop?.system;
   const preferences = await system?.getLocalModelPreferences?.();
   if (!system?.setLocalModelPreferences || !preferences) return;
   await system.setLocalModelPreferences(buildModelSelectionPatch(preferences, value, target));

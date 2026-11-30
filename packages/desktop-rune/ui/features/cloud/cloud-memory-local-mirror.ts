@@ -9,7 +9,7 @@ const writeLocal = async (patch: {
   memoryEnabled: boolean;
   memoryChoice?: boolean;
 }): Promise<boolean> => {
-  const api = window.electronAPI?.system?.setLocalModelPreferences;
+  const api = window.desktop?.system?.setLocalModelPreferences;
   if (!api) return true;
   const result = await api(patch);
   return result?.memoryEnabled === patch.memoryEnabled;
@@ -29,7 +29,7 @@ export const restoreLocalMemoryChoice = (
   options: { whenUnknown?: "on" | "keep" } = {},
 ): Promise<boolean> =>
   enqueue(async () => {
-    const system = window.electronAPI?.system;
+    const system = window.desktop?.system;
     if (!system?.getLocalModelPreferences) return true;
     const preferences = await system.getLocalModelPreferences();
     if (!preferences) return false;

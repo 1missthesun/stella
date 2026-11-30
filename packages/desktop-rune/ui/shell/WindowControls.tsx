@@ -14,7 +14,7 @@ export function WindowControls({ useWindowsIcons }: { useWindowsIcons: boolean }
   const look = derive(tk, "wc", (tk) => ({ hover: mixOklch(tk.c.foreground, 8, "transparent") }));
 
   const updateMaximizedState = useCallback(() => {
-    const promise = window.electronAPI?.window.isMaximized?.();
+    const promise = window.desktop?.window.isMaximized?.();
     if (!promise) return;
     void promise.then((maximized) => setIsMaximized(Boolean(maximized)));
   }, []);
@@ -49,17 +49,17 @@ export function WindowControls({ useWindowsIcons }: { useWindowsIcons: boolean }
 
   return (
     <row id="shell-topbar-window-controls" h="full" align="center" gap={2} px={8} noWindowDrag>
-      {button("wc-minimize", t("shell.windowControls.minimize"), () => window.electronAPI?.window.minimize?.(), <GroupIcon icon={Icons.stella.Minus} size={13} strokeWidth={1.8} color={color} hoverColor={strong} />)}
+      {button("wc-minimize", t("shell.windowControls.minimize"), () => window.desktop?.window.minimize?.(), <GroupIcon icon={Icons.stella.Minus} size={13} strokeWidth={1.8} color={color} hoverColor={strong} />)}
       {button(
         "wc-maximize",
         isMaximized ? t("shell.windowControls.restore") : t("shell.windowControls.maximize"),
         () => {
-          window.electronAPI?.window.maximize?.();
+          window.desktop?.window.maximize?.();
           window.setTimeout(updateMaximizedState, MAXIMIZE_STATE_SYNC_DELAY_MS);
         },
         <GroupIcon icon={maxIcon} size={useWindowsIcons ? 11 : isMaximized ? 11 : 12} strokeWidth={useWindowsIcons ? undefined : 1.8} color={color} hoverColor={strong} />,
       )}
-      {button("wc-close", t("common.close"), () => window.electronAPI?.window.close?.(), <GroupIcon icon={Icons.stella.X} size={13} strokeWidth={1.8} color={color} hoverColor={tk.c.primaryForeground} />, true)}
+      {button("wc-close", t("common.close"), () => window.desktop?.window.close?.(), <GroupIcon icon={Icons.stella.X} size={13} strokeWidth={1.8} color={color} hoverColor={tk.c.primaryForeground} />, true)}
     </row>
   );
 }

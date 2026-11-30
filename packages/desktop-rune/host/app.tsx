@@ -16,7 +16,7 @@ import { scopeUiFacing } from "./services/ui-scope";
 import { installRendererErrorRouting } from "./services/renderer-errors";
 import { scheduleHostShrink } from "./services/memory-trim";
 import { launchFrame } from "./services/launch-frame";
-import { holdDeliveries, releaseDeliveries } from "./platform/ipc";
+import { holdDeliveries, releaseDeliveries } from "./platform/ui-events";
 import type { RuneServices } from "./services/boot";
 import type { ControlContext } from "./services/control";
 

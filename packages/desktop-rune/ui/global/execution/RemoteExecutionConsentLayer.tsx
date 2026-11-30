@@ -1,7 +1,7 @@
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
 import { useRemoteExecutionConsent } from "./remote-execution-consent.styles";
 import { useCallback, useEffect, useState } from "react";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDesktopApi } from "@/platform/desktop/api";
 import { useT } from "@/shared/i18n";
 
 type PendingRemoteExecutionRequest = {
@@ -19,7 +19,7 @@ export const RemoteExecutionConsentLayer = () => {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    const remoteExecution = getElectronApi()?.remoteExecution;
+    const remoteExecution = getDesktopApi()?.remoteExecution;
     if (!remoteExecution?.onRequest) return;
     let received = false;
     const unsubscribe = remoteExecution.onRequest((request) => {
@@ -38,7 +38,7 @@ export const RemoteExecutionConsentLayer = () => {
   }, []);
 
   const answer = useCallback(async (allow: boolean) => {
-    const remoteExecution = getElectronApi()?.remoteExecution;
+    const remoteExecution = getDesktopApi()?.remoteExecution;
     if (!remoteExecution?.answer) return;
     setAnswering(true);
     setFailed(false);

@@ -7,7 +7,7 @@
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import { isUnsupportedEngineCall } from "@stella/contracts/backend/engines";
 import type { BackendClient } from "@stella/contracts/backend/client";
-import type { LocalModelPreferences } from "@stella/contracts/desktop/ipc-contract";
+import type { LocalModelPreferences } from "@stella/contracts/desktop/desktop-types";
 import { cloudExecutionFromLocal, localPatchForCloudExecution, sameCloudExecution } from "@/features/cloud/cloud-model-selection-mirror";
 import { chatComputer, followChatComputer, noteChatComputerSelection, useChatComputerKnown } from "@/features/execution-placement/chat-computer";
 
@@ -29,7 +29,7 @@ const CHAT_MODEL_KEYS = new Set<keyof LocalModelPreferences>([
 /** Every provider a computer routes to is its own. */
 const EVERY_PROVIDER: ReadonlySet<string> = { has: () => true } as unknown as ReadonlySet<string>;
 
-const system = () => window.electronAPI?.system;
+const system = () => window.desktop?.system;
 
 const sameModel = (left: CloudExecutionSelection, right: CloudExecutionSelection): boolean =>
   left.engine === right.engine && left.provider === right.provider && left.model === right.model;

@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useDesktopAuthSession } from "@/global/auth/services/auth-session";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import { isUnsupportedEngineCall } from "@stella/contracts/backend/engines";
-import type { LocalModelPreferences } from "@stella/contracts/desktop/ipc-contract";
+import type { LocalModelPreferences } from "@stella/contracts/desktop/desktop-types";
 import {
   cloudEnginesApi,
   useAccountProviders,
@@ -20,7 +20,7 @@ import {
 
 const LOCAL_PREFERENCES_CHANGED_EVENT = "stella:local-model-preferences-changed";
 
-const system = () => window.electronAPI?.system;
+const system = () => window.desktop?.system;
 
 const readLocal = async (): Promise<LocalModelPreferences | null> =>
   (await system()?.getLocalModelPreferences?.()) ?? null;
@@ -360,7 +360,7 @@ export function CloudModelSelectionBridge() {
     (session.data as { user?: { id?: string } } | null | undefined)?.user?.id?.trim() ||
     null;
   const hasLocalRuntime = Boolean(
-    window.electronAPI?.system?.setLocalModelPreferencesAt,
+    window.desktop?.system?.setLocalModelPreferencesAt,
   );
   const enabled = accountId !== null && hasLocalRuntime;
   const connections = useCloudEngines(enabled);

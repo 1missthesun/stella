@@ -20,7 +20,7 @@ export const ChatStoreProvider = ({ children }: { children: ReactNode }) => {
   const cloudFeaturesEnabled = storageMode === "cloud" && isCloudConversationReady;
   const cloudChatPaused =
     storageMode === "cloud" && !isCloudConversationReady && isCloudConversationPaused;
-  const isLocalStorage = Boolean(window.electronAPI?.localChat);
+  const isLocalStorage = Boolean(window.desktop?.localChat);
 
   const value = useMemo<ChatStoreContextValue>(
     () => ({

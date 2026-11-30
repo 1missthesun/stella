@@ -15,7 +15,7 @@ export const useFilePreviewActions = ({
   const [actionStatus, setActionStatus] = useState<string | null>(null);
 
   const handleSave = useCallback(async () => {
-    const result = await window.electronAPI?.system?.saveFileAs?.(
+    const result = await window.desktop?.system?.saveFileAs?.(
       sourcePath,
       suggestedName,
     );

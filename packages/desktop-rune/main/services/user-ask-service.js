@@ -3,12 +3,6 @@ import { randomInt, randomUUID } from "crypto";
 import fs from "fs";
 import path from "path";
 import { spawn } from "node:child_process";
-import {
-  IPC_USER_ASK_CLOSED,
-  IPC_USER_ASK_OPENED,
-  IPC_USER_ASK_SECURE_VALUES_SYNC_CHANGED,
-  IPC_USER_ASK_UPDATED,
-} from "@stella/contracts/desktop/ipc-channels";
 import { leaseBackendClient } from "@stella/contracts/backend/shared-client";
 import { redactSensitiveText } from "@stella/contracts/sensitive-data";
 import {
@@ -69,6 +63,7 @@ import {
   openUserAskSealedValue,
   sealUserAskValue,
 } from "./user-ask-seal.js";
+import { userAskClosed, userAskOpened, userAskSecureValuesSyncChanged, userAskUpdated } from "../api/events.js";
 const KEYCHAIN_FALLBACK_FILE = "user-ask-keychain.json";
 const SAVED_SUMMARY_LIMIT = 60;
 const RELEASES_PER_HOUR = 20;
@@ -348,7 +343,7 @@ export class UserAskService {
             onSyncedChange: () => {
                 this.fingerprintCache = null;
             },
-            onStatus: (status) => this.broadcast(IPC_USER_ASK_SECURE_VALUES_SYNC_CHANGED, status),
+            onStatus: (status) => userAskSecureValuesSyncChanged.broadcast(this.options.getAllWindows(), status),
             getReleaseLog: () => this.releaseLog(),
         });
         this.escalation = new UserAskEscalationEngine({
@@ -446,7 +441,7 @@ export class UserAskService {
                 continue;
             }
             this.mirrored.set(ask.askId, ask);
-            this.broadcast(current ? IPC_USER_ASK_UPDATED : IPC_USER_ASK_OPENED, ask);
+            (current ? userAskUpdated : userAskOpened).broadcast(this.options.getAllWindows(), ask);
             if (!current) {
                 this.notifyMirrored(ask);
             }
@@ -463,7 +458,7 @@ export class UserAskService {
         }
         clearTimeout(this.mirroredNotified.get(askId));
         this.mirroredNotified.delete(askId);
-        this.broadcast(IPC_USER_ASK_CLOSED, { askId, state });
+        userAskClosed.broadcast(this.options.getAllWindows(), { askId, state });
     }
     notifyMirrored(ask) {
         if (ask.urgency < 2 || this.mirroredNotified.has(ask.askId)) {
@@ -989,7 +984,7 @@ export class UserAskService {
         const askId = randomUUID();
         const createdAt = serverNow();
         const seal = kind === "secure_input" ? createUserAskRecipientKey() : null;
-        const ask = {
+        const ask = /** @type {import("@stella/contracts/user-ask").UserAsk} */ ({
             schemaVersion: USER_ASK_SCHEMA_VERSION,
             askId,
             kind,
@@ -1009,7 +1004,7 @@ export class UserAskService {
             nextEscalationAt: createdAt + USER_ASK_ESCALATION_STEP_MS,
             detail,
             ...(seal ? { recipientKey: seal.recipientKey } : {}),
-        };
+        });
         const record = {
             ask,
             seal,
@@ -1018,7 +1013,7 @@ export class UserAskService {
             ttlTimer: null,
         };
         this.asks.set(askId, record);
-        this.broadcast(IPC_USER_ASK_OPENED, ask);
+        userAskOpened.broadcast(this.options.getAllWindows(), ask);
         this.escalation.start(askId);
         void this.publishAsk(ask);
         this.startRemoteAnswerSync();
@@ -1992,14 +1987,14 @@ export class UserAskService {
         if (!record) {
             return null;
         }
-        const ask = {
+        const ask = /** @type {import("@stella/contracts/user-ask").UserAsk} */ ({
             ...record.ask,
             ...patch,
             revision: record.ask.revision + 1,
             updatedAt: serverNow(),
-        };
+        });
         record.ask = ask;
-        this.broadcast(IPC_USER_ASK_UPDATED, ask);
+        userAskUpdated.broadcast(this.options.getAllWindows(), ask);
         return ask;
     }
     closeRecord(askId, state, reason) {
@@ -2016,17 +2011,10 @@ export class UserAskService {
         }
         record.ask = { ...record.ask, state, updatedAt: serverNow() };
         this.asks.delete(askId);
-        this.broadcast(IPC_USER_ASK_CLOSED, { askId, state });
+        userAskClosed.broadcast(this.options.getAllWindows(), { askId, state });
         void this.publishAskResolved(askId, state, reason);
         if (this.asks.size === 0 && !this.mirrorStarted) {
             this.stopRemoteAnswerSync();
-        }
-    }
-    broadcast(channel, payload) {
-        for (const window of this.options.getAllWindows()) {
-            if (!window.isDestroyed()) {
-                window.webContents.send(channel, payload);
-            }
         }
     }
 }

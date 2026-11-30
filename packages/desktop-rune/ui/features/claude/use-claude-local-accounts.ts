@@ -4,12 +4,12 @@ import type { ClaudeLocalAccountsState } from "@stella/contracts/claude-local-ac
 export function useClaudeLocalAccounts() {
   const available =
     typeof window !== "undefined" &&
-    Boolean(window.electronAPI?.system?.listClaudeLocalAccounts);
+    Boolean(window.desktop?.system?.listClaudeLocalAccounts);
   const [state, setState] = useState<ClaudeLocalAccountsState | null>(null);
   const mounted = useRef(true);
 
   const reload = useCallback(async () => {
-    const list = window.electronAPI?.system?.listClaudeLocalAccounts;
+    const list = window.desktop?.system?.listClaudeLocalAccounts;
     if (!list) return;
     try {
       const next = await list();
@@ -20,7 +20,7 @@ export function useClaudeLocalAccounts() {
   useEffect(() => {
     mounted.current = true;
     void reload();
-    const unsubscribe = window.electronAPI?.system?.onClaudeLocalAccountsChanged?.(() => {
+    const unsubscribe = window.desktop?.system?.onClaudeLocalAccountsChanged?.(() => {
       void reload();
     });
     return () => {
@@ -43,7 +43,7 @@ export function useClaudeLocalAccounts() {
     defaultSignedOut: configs.some((config) => config.isDefault && !config.loggedIn),
     signOut: async (configId: string) => {
       try {
-        await window.electronAPI?.system?.signOutClaudeLocalConfig?.(configId);
+        await window.desktop?.system?.signOutClaudeLocalConfig?.(configId);
       } finally {
         void reload();
       }

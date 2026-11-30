@@ -24,7 +24,7 @@ export function TelemetrySettingsCard() {
     void (async () => {
       try {
         const local =
-          await window.electronAPI?.system?.getTelemetryEnabled?.();
+          await window.desktop?.system?.getTelemetryEnabled?.();
         if (!cancelled && local) setEnabled(local.enabled);
       } catch {} finally {
         if (!cancelled) setLoaded(true);
@@ -45,7 +45,7 @@ export function TelemetrySettingsCard() {
       return;
     }
     reconciledAccount.current = accountEnabled;
-    void window.electronAPI?.system
+    void window.desktop?.system
       ?.setTelemetryEnabled?.(accountEnabled, { mirrorAccount: true })
       .then((state) => setEnabled(state.enabled))
       .catch(() => undefined);
@@ -58,7 +58,7 @@ export function TelemetrySettingsCard() {
       setSaving(true);
       setError(null);
       const setLocal = async (value: boolean, accountOffPending = false) => {
-        await window.electronAPI?.system?.setTelemetryEnabled?.(value, {
+        await window.desktop?.system?.setTelemetryEnabled?.(value, {
           accountOffPending,
         });
       };

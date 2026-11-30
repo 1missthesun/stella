@@ -51,7 +51,7 @@ const storeTarget = (target: DesktopExecutionTarget): void => {
 
 const shareSelectedDevice = (target: DesktopExecutionTarget): void => {
   if (typeof window === "undefined") return;
-  window.electronAPI?.display?.setSelectedDevice?.(
+  window.desktop?.display?.setSelectedDevice?.(
     target.mode === "device" ? target.deviceId : null,
   );
 };
@@ -76,7 +76,7 @@ export const executionTargetStore = {
 };
 
 if (typeof window !== "undefined") {
-  window.electronAPI?.executionTarget?.onSet((payload) => {
+  window.desktop?.executionTarget?.onSet((payload) => {
     if (payload && typeof payload === "object" && payload.target) {
       executionTargetStore.set(payload.target);
     }

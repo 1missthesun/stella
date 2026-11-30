@@ -2,7 +2,7 @@ import { Press, T, tx } from "../../kit/compat";
 import { useClaudeCliInstall } from "./claude-cli-install.styles";
 import { useState } from "react";
 import { useT } from "@/shared/i18n";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { claudeInstallPercent, type ClaudeCliInstallState } from "@/features/claude/use-claude-cli-install";
 
 const CLAUDE_CODE_SETUP_URL = "https://code.claude.com/docs/en/setup";

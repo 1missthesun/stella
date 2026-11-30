@@ -1,4 +1,4 @@
-import { waitForConnectedRunner } from "../ipc/runtime-availability.js";
+import { waitForConnectedRunner } from "../api/runtime-availability.js";
 
 type Runner = {
   callRuntime: (method: string, ...args: unknown[]) => Promise<unknown>;

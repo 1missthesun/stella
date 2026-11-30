@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import {
   EMAIL_SELECTION_SURFACE,
   VIEWER_SELECTION_SURFACE,
@@ -241,7 +241,7 @@ export const removeComposerScreenshotContext = (
   index: number,
   setChatContext: SetChatContext,
 ) => {
-  window.electronAPI?.capture.removeScreenshot?.(index);
+  window.desktop?.capture.removeScreenshot?.(index);
   setChatContext((prev) => {
     if (!prev) return prev;
     const next = [...(prev.regionScreenshots ?? [])];

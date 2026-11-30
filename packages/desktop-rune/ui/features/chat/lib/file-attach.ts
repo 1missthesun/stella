@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import type { ChatContext, ChatContextFile } from "@/shared/types/electron";
+import type { ChatContext, ChatContextFile } from "@/shared/types/desktop";
 import { platformCapabilities } from "@/platform/capabilities";
 import { browserAttachmentUploads } from "@/features/cloud/browser-chat-attachments";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
@@ -35,7 +35,7 @@ const IN_MEMORY_ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 type SetChatContext = Dispatch<SetStateAction<ChatContext | null>>;
 
 const pathForFile = (file: File): string | undefined =>
-  window.electronAPI?.files?.getPathForFile?.(file) || undefined;
+  window.desktop?.files?.getPathForFile?.(file) || undefined;
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

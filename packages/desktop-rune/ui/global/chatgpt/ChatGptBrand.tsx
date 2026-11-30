@@ -1,7 +1,7 @@
 import { ExternalLink, Press, T, showToast, tx, useInk, type DomEvent } from "../../kit/compat";
 import { useChatgptBrand } from "./chatgpt-brand.styles";
 import { CHATGPT_SIWC } from "@stella/contracts/chatgpt-siwc";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 
 /**
  * Sign in with ChatGPT's approved presentation: the ChatGPT mark, the black

@@ -17,13 +17,13 @@ export function useScheduledEvents({
   const [events, setEvents] = useState<EventRecord[]>(EMPTY_EVENTS);
 
   useEffect(() => {
-    if (!enabled || !conversationId || !window.electronAPI?.schedule) {
+    if (!enabled || !conversationId || !window.desktop?.schedule) {
       setEvents(EMPTY_EVENTS);
       return;
     }
 
     let cancelled = false;
-    const scheduleApi = window.electronAPI.schedule;
+    const scheduleApi = window.desktop.schedule;
 
     const load = async () => {
       try {

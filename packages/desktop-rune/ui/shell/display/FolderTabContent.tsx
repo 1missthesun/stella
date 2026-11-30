@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { DisplayFolderListing } from "@stella/contracts/desktop/ipc-contract";
+import type { DisplayFolderListing } from "@stella/contracts/desktop/desktop-types";
 import { useT } from "@/shared/i18n";
 import { kindForPath } from "@/features/workspace-display/path-to-viewer";
 import { openLocalPathOrExplain } from "@/features/chat/lib/open-local-path";
@@ -68,7 +68,7 @@ export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
-    const list = window.electronAPI?.display?.listFolder;
+    const list = window.desktop?.display?.listFolder;
     if (!list) {
       setState({ status: "failed", error: t("shell.display.folder.failedBody") });
       return;

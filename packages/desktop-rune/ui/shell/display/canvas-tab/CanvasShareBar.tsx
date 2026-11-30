@@ -15,7 +15,7 @@ const decoder = new TextDecoder("utf-8");
 
 const readCanvasHtml = async (filePath: string, source: DisplayFileSource | null): Promise<string> => {
   if (source) return decoder.decode((await source.read(filePath)).bytes);
-  const readFile = window.electronAPI?.display?.readFile;
+  const readFile = window.desktop?.display?.readFile;
   if (typeof readFile !== "function") throw new Error("Canvas file access requires the Stella desktop app.");
   const result = await readFile(filePath);
   if (result.missing) throw new Error(deviceFileMissingMessage(result.reason, filePath));
@@ -48,7 +48,7 @@ const drivePathOf = (item: CanvasHtmlItem, source: DisplayFileSource | null): st
 };
 
 const openInSystemBrowser = (url: string): void => {
-  window.electronAPI?.system.openExternal?.(url);
+  window.desktop?.system.openExternal?.(url);
 };
 
 const formatDate = (ms: number): string => {
@@ -510,7 +510,7 @@ function ViewLinkPanel({ viewId }: { viewId: string | null }) {
     setPending("open");
     try {
       const url = await share.viewLink({ slug: link.slug });
-      if (window.electronAPI?.system.openExternal) openInSystemBrowser(url);
+      if (window.desktop?.system.openExternal) openInSystemBrowser(url);
       else window.open(url, "_blank", "noopener,noreferrer");
     } catch {
       showToast(t("shell.display.canvasShare.toasts.openFailed"));

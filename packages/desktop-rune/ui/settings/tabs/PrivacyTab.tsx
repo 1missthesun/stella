@@ -86,8 +86,8 @@ export function PrivacyTab() {
           } retryLabel={t("common.tryAgain")} />
       )}
       {platformCapabilities.nativeBridges && session.hasConnectedAccount ? <ThisComputerWorkCard /> : null}
-      {window.electronAPI?.cloudHome ? <CloudSyncCard /> : null}
-      {window.electronAPI?.cloudHome && isCloudConversationReady ? (
+      {window.desktop?.cloudHome ? <CloudSyncCard /> : null}
+      {window.desktop?.cloudHome && isCloudConversationReady ? (
         <CloudMemoryReimportSettings key={`memory-reimport:${accountScope}:${identityRevision}`} />
       ) : null}
       {isCloudConversationReady ? (

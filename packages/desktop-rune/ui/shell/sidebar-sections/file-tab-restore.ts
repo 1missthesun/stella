@@ -69,7 +69,7 @@ export const payloadFileUnavailableMessage = async (
   payload: DisplayTabPayload,
 ): Promise<string | null> => {
   const filePath = localPathFor(payload);
-  const describe = window.electronAPI?.display?.mediaSource;
+  const describe = window.desktop?.display?.mediaSource;
   if (!filePath || typeof describe !== "function") return null;
   const source = await describe(filePath).catch(() => null);
   if (

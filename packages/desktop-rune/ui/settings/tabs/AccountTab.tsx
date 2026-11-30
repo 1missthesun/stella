@@ -75,7 +75,7 @@ async function clearLocalAccountState() {
     } catch {}
   }
 
-  await window.electronAPI?.ui.hardReset?.();
+  await window.desktop?.ui.hardReset?.();
 }
 
 async function deleteCurrentBetterAuthUser() {

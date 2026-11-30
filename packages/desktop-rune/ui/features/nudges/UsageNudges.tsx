@@ -39,7 +39,7 @@ const useCountsOn = (): boolean | null => {
   useEffect(() => {
     if (!ANONYMOUS_COUNTS_ENABLED) return;
     let live = true;
-    const getStatus = window.electronAPI?.system?.getAnonymousCounts;
+    const getStatus = window.desktop?.system?.getAnonymousCounts;
     if (!getStatus) {
       setOn(false);
       return;

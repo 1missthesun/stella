@@ -77,7 +77,7 @@ import type { ToolDefinition } from "../extensions/types.js";
 import type { HookEmitter } from "../extensions/hook-emitter.js";
 import { runToolCallPipeline } from "./tool-call-pipeline.js";
 import { getToolArgumentPreparer } from "./argument-preparers.js";
-import { historyReadView } from "@stella/contracts/history-search";
+import { historyReadOptions, historyReadView } from "@stella/contracts/history-search";
 
 export type { ToolContext, ToolHandlerExtras, ToolResult };
 
@@ -382,10 +382,12 @@ export const createToolHost = ({
         }
       : {}),
     queryHistory: async (args, context) => {
+      const view =
+        args.op === "read" && args.raw !== true
+          ? historyReadOptions(args)
+          : undefined;
       const result = await queryCodeHistory(args, context);
-      return args.op === "read" && args.raw !== true
-        ? historyReadView(result)
-        : result;
+      return view ? historyReadView(result, view) : result;
     },
     describeTool: async (name, context, cursor) => {
       const tool =

@@ -51,6 +51,8 @@ import {
 } from "./journal-crypto.js";
 import {
   historySearchKinds,
+  historySnippetChars,
+  historySnippetWindow,
   historySearchLimit,
   historySearchMatch,
   historySearchTerms,
@@ -1032,12 +1034,12 @@ export class Journal {
       kind: row.kind,
       at: new Date(Number(row.created_at)).toISOString(),
       turnId: row.turn_id,
-      snippet: this.searchSnippet(row.seq, text),
+      snippet: this.searchSnippet(row.seq, text, historySnippetChars(options)),
       archived: row.seq < floor,
     }));
   }
 
-  private searchSnippet(seq: number, queryText: string): string {
+  private searchSnippet(seq: number, queryText: string, chars?: number): string {
     const crypto = this.ensureCrypto();
     let text: string | null = null;
     const side = this.sql
@@ -1075,11 +1077,14 @@ export class Journal {
     for (const token of historyTokens(queryText)) {
       const at = lower.indexOf(token);
       if (at < 0) continue;
-      const start = Math.max(0, at - 80);
-      const end = Math.min(text.length, at + token.length + 80);
+      const { start, end } =
+        chars !== undefined
+          ? historySnippetWindow(text, at, chars)
+          : { start: Math.max(0, at - 80), end: Math.min(text.length, at + token.length + 80) };
       return `${start > 0 ? "…" : ""}${text.slice(start, at)}[${text.slice(at, at + token.length)}]${text.slice(at + token.length, end)}${end < text.length ? "…" : ""}`;
     }
-    return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+    const head = chars ?? 160;
+    return text.length > head ? `${text.slice(0, head)}…` : text;
   }
 
   meta(): MetaRow {

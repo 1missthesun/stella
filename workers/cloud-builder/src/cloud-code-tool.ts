@@ -60,7 +60,7 @@ import type {
   CloudBrowserScreenshot,
 } from "./cloud-browser.js";
 import type { ToolReplayPolicy } from "./tool-replay.js";
-import { historyReadView } from "@stella/contracts/history-search";
+import { historyReadOptions, historyReadView } from "@stella/contracts/history-search";
 import { CHAT_SHOWN_TOOLS, shownCallParts, type CodeShownCall } from "@stella/contracts/code-nested-tools";
 import { cloudBrowserCodeSentence } from "@stella/contracts/cloud-browser";
 
@@ -481,8 +481,10 @@ const historyIntrinsic =
           throw new Error("history.read requires integer fromSeq and toSeq.");
         }
         {
+          const options = asRecord(args[2]);
+          const view = options.raw === true ? undefined : historyReadOptions(options);
           const rows = await client.read(args[0] as number, args[1] as number);
-          return asRecord(args[2]).raw === true ? rows : historyReadView(rows);
+          return view ? historyReadView(rows, view) : rows;
         }
       default:
         throw new Error(

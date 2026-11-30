@@ -99,6 +99,26 @@ export type HistorySearchOptions = {
   kinds?: readonly string[];
   order?: "relevance" | "newest";
   beforeSeq?: number;
+  snippetChars?: number;
+};
+
+export const HISTORY_SNIPPET_CHARS_MIN = 40;
+export const HISTORY_SNIPPET_CHARS_MAX = 4_000;
+
+/** The asked snippet length, kept to what a search result can reasonably carry. */
+export const historySnippetChars = (options: HistorySearchOptions): number | undefined =>
+  typeof options.snippetChars === "number" && Number.isFinite(options.snippetChars)
+    ? Math.min(HISTORY_SNIPPET_CHARS_MAX, Math.max(HISTORY_SNIPPET_CHARS_MIN, Math.floor(options.snippetChars)))
+    : undefined;
+
+/** A window of `text` around `at` (where a match starts) about `chars` long: a quarter before it, the rest after. */
+export const historySnippetWindow = (
+  text: string,
+  at: number,
+  chars: number,
+): { start: number; end: number } => {
+  const start = Math.max(0, Math.min(at - Math.floor(chars / 4), text.length - chars));
+  return { start, end: Math.min(text.length, start + chars) };
 };
 
 export type HistorySearchHit = {
@@ -124,6 +144,7 @@ export const historySearchOptions = (value: unknown): HistorySearchOptions => {
         : {}),
     ...(raw.order === "newest" || raw.order === "relevance" ? { order: raw.order } : {}),
     ...(typeof raw.beforeSeq === "number" ? { beforeSeq: raw.beforeSeq } : {}),
+    ...(typeof raw.snippetChars === "number" ? { snippetChars: raw.snippetChars } : {}),
   };
 };
 
@@ -156,6 +177,7 @@ export type HistorySearchPlan = {
   limit: number;
   order?: "relevance" | "newest";
   beforeSeq?: number;
+  snippetChars?: number;
 };
 
 export const historySearchPlan = (text: string, options: HistorySearchOptions = {}): HistorySearchPlan => {
@@ -163,10 +185,12 @@ export const historySearchPlan = (text: string, options: HistorySearchOptions = 
   if (!terms.length) throw new Error("history.search needs at least one word to look for.");
   const kinds = new Set(historySearchKinds(options));
   const limit = historySearchLimit(options);
+  const snippetChars = historySnippetChars(options);
   return {
     terms,
     kinds,
     limit,
+    ...(snippetChars !== undefined ? { snippetChars } : {}),
     ...(options.order ? { order: options.order } : {}),
     ...(Number.isSafeInteger(options.beforeSeq) ? { beforeSeq: options.beforeSeq as number } : {}),
   };
@@ -239,8 +263,19 @@ export const rankHistoryMatches = (
       for (const start of found) for (let offset = 0; offset < terms[index]!.length; offset += 1) marked.add(start + offset);
     });
     const first = Math.min(...marked);
-    const from = Math.max(0, first - Math.floor(SNIPPET_TOKENS / 3));
-    const to = Math.min(entry.raw.length, from + SNIPPET_TOKENS);
+    const window =
+      plan.snippetChars !== undefined
+        ? historySnippetWindow(entry.record.text, entry.raw[first]?.index ?? 0, plan.snippetChars)
+        : undefined;
+    const from = window
+      ? Math.max(0, entry.raw.findIndex((token) => (token.index ?? 0) >= window.start))
+      : Math.max(0, first - Math.floor(SNIPPET_TOKENS / 3));
+    let to = Math.min(entry.raw.length, from + SNIPPET_TOKENS);
+    if (window) {
+      to = from;
+      while (to < entry.raw.length && (entry.raw[to]!.index ?? 0) + entry.raw[to]![0].length <= window.end) to += 1;
+      to = Math.max(to, Math.min(entry.raw.length, first + 1));
+    }
     const startChar = entry.raw[from]?.index ?? 0;
     const lastToken = entry.raw[to - 1];
     const endChar = lastToken ? (lastToken.index ?? 0) + lastToken[0].length : entry.record.text.length;
@@ -335,7 +370,9 @@ export type HistoryReadEntry = {
   text: string;
 };
 
-const historyEntryOf = (input: unknown): HistoryReadEntry | null => {
+type ReadEntry = { entry: HistoryReadEntry; kind: HistorySearchKind | null };
+
+const historyEntryOf = (input: unknown): ReadEntry | null => {
   if (!input || typeof input !== "object") return null;
   const record = input as Record<string, unknown>;
   if (typeof record.seq !== "number") return null;
@@ -345,9 +382,9 @@ const historyEntryOf = (input: unknown): HistoryReadEntry | null => {
       : undefined;
   const base = { seq: record.seq, ...(at ? { at } : {}) };
   if (record.kind === "card") {
-    if (parseWelcomeCard(record.card)) return { ...base, role: "assistant", text: WELCOME_TEXT };
+    if (parseWelcomeCard(record.card)) return { entry: { ...base, role: "assistant", text: WELCOME_TEXT }, kind: "assistant" };
     const card = record.card as { type?: unknown } | undefined;
-    return { ...base, role: "card", text: typeof card?.type === "string" ? card.type : "" };
+    return { entry: { ...base, role: "card", text: typeof card?.type === "string" ? card.type : "" }, kind: null };
   }
   if (record.kind !== undefined && record.kind !== "message") return null;
   const payload =
@@ -366,22 +403,76 @@ const historyEntryOf = (input: unknown): HistoryReadEntry | null => {
     return part?.type === "toolCall" && typeof part.name === "string" ? [`[tool call: ${part.name}]`] : [];
   });
   const name = typeof payload.toolName === "string" ? `[${payload.toolName} result] ` : "";
-  const text = [`${name}${historyMessageText(payload)}`.trim(), ...calls].filter(Boolean).join("\n");
-  return { ...base, role, text };
+  const prose = historyMessageText(payload).trim();
+  const text = [`${name}${prose}`.trim(), ...calls].filter(Boolean).join("\n");
+  // What history.search would call it; a turn's tool-call-only step and tool results are none of its kinds.
+  const kind = !prose
+    ? null
+    : typeof record.hidden === "boolean"
+      ? historySearchKind(role, record.hidden, prose)
+      : agentHistoryKind(role, prose);
+  return { entry: { ...base, role, text }, kind };
 };
 
-export const historyReadView = (result: unknown): unknown => {
+export type HistoryReadOptions = {
+  kinds?: HistorySearchKind[];
+  roles?: string[];
+  maxChars?: number;
+};
+
+export const HISTORY_READ_MAX_CHARS_MIN = 40;
+
+/** history.read's optional filters, from `{ kinds, roles, maxChars }`; unknown kinds are refused like search's. */
+export const historyReadOptions = (value: unknown): HistoryReadOptions => {
+  const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const list = (field: unknown): string[] | undefined =>
+    Array.isArray(field)
+      ? field.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim())
+      : typeof field === "string" && field.trim()
+        ? [field.trim()]
+        : undefined;
+  const asked = list(raw.kinds);
+  const kinds = asked ? historySearchKinds({ kinds: asked }) : undefined;
+  if (asked && asked.length > 0 && kinds && kinds.length < asked.length) {
+    throw new Error(`history.read kinds are ${HISTORY_SEARCH_KINDS.join(", ")}.`);
+  }
+  const roles = list(raw.roles);
+  const maxChars =
+    typeof raw.maxChars === "number" && Number.isFinite(raw.maxChars)
+      ? Math.max(HISTORY_READ_MAX_CHARS_MIN, Math.floor(raw.maxChars))
+      : undefined;
+  return {
+    ...(kinds && kinds.length > 0 ? { kinds } : {}),
+    ...(roles && roles.length > 0 ? { roles } : {}),
+    ...(maxChars !== undefined ? { maxChars } : {}),
+  };
+};
+
+const clipped = (text: string, maxChars: number | undefined): string =>
+  maxChars === undefined || text.length <= maxChars
+    ? text
+    : `${text.slice(0, maxChars)}… [${text.length - maxChars} more chars]`;
+
+export const historyReadView = (result: unknown, options: HistoryReadOptions = {}): unknown => {
   const rows = Array.isArray(result)
     ? result
     : result && typeof result === "object" && Array.isArray((result as { records?: unknown }).records)
       ? ((result as { records: unknown[] }).records)
       : null;
   if (!rows) return result;
-  const records = rows.map(historyEntryOf).filter((entry): entry is HistoryReadEntry => entry !== null);
+  const read = rows.map(historyEntryOf).filter((entry): entry is ReadEntry => entry !== null);
+  const kinds = options.kinds?.length ? new Set<string>(options.kinds) : undefined;
+  const roles = options.roles?.length ? new Set(options.roles) : undefined;
+  const kept = read.filter(
+    ({ entry, kind }) => (!kinds || (kind !== null && kinds.has(kind))) && (!roles || roles.has(entry.role)),
+  );
+  const records = kept.map(({ entry }) => ({ ...entry, text: clipped(entry.text, options.maxChars) }));
   if (Array.isArray(result)) return records;
   const rest = result as { complete?: unknown; missingBelowSeq?: unknown };
+  const omitted = read.length - kept.length;
   return {
     records,
+    ...(omitted > 0 ? { omitted } : {}),
     ...(rest.complete === false ? { complete: false } : {}),
     ...(typeof rest.missingBelowSeq === "number" ? { missingBelowSeq: rest.missingBelowSeq } : {}),
   };

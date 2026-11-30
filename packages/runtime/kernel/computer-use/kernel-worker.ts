@@ -541,12 +541,19 @@ const nodeReplWorkerMain = async (
       callTool("$history", { op: "search", text, options }),
     sql: (query: string, params: unknown[] = []) =>
       callTool("$history", { op: "sql", query, params }),
-    read: (fromSeq: number, toSeq: number, options: { raw?: boolean } = {}) =>
+    read: (
+      fromSeq: number,
+      toSeq: number,
+      options: { raw?: boolean; kinds?: unknown; roles?: unknown; maxChars?: unknown } = {},
+    ) =>
       callTool("$history", {
         op: "read",
         fromSeq,
         toSeq,
         ...(options?.raw === true ? { raw: true } : {}),
+        ...(options?.kinds !== undefined ? { kinds: options.kinds } : {}),
+        ...(options?.roles !== undefined ? { roles: options.roles } : {}),
+        ...(options?.maxChars !== undefined ? { maxChars: options.maxChars } : {}),
       }),
   });
   const memory = Object.freeze({

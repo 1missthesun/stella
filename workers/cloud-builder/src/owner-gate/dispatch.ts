@@ -897,6 +897,13 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
         },
         now,
       );
+      if (row.started_at === null) {
+        log("info", "dispatch_computer_started", {
+          dispatchId: row.dispatch_id,
+          ingress: row.ingress,
+          sinceSubmitMs: now - row.created_at,
+        });
+      }
       return;
     }
     if (frame.type === "renew") {
@@ -1093,6 +1100,11 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       attachment.deviceId,
     );
     this.withdrawOffers(row.dispatch_id, attachment.deviceId, "claimed", now);
+    log("info", "dispatch_computer_claimed", {
+      dispatchId: row.dispatch_id,
+      ingress: row.ingress,
+      sinceSubmitMs: now - row.created_at,
+    });
     this.send(socket, {
       type: "claimed",
       dispatchId: row.dispatch_id,

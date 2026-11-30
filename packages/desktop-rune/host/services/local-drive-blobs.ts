@@ -23,6 +23,8 @@ const CORS = {
 const safeHeaderName = (name: string) => name.replace(/[^\w .()-]/g, "_").slice(0, 200) || "file";
 
 export type LocalDriveServer = LocalDriveBlobs & {
+  /** The file a read URL signed here names, while it is valid. */
+  fileOf(url: string): { path: string; contentType: string } | null;
   /** Answers an upload or a read, or null when the request is neither. */
   handle(request: Request, url: URL): Promise<Response> | null;
 };
@@ -109,6 +111,21 @@ export function localDriveBlobs(dir: string, baseUrl: () => string): LocalDriveS
       const exp = String(expiresAt);
       const query = new URLSearchParams({ n: file.name, t: file.contentType, e: exp, s: sign("get", blob, file.name, file.contentType, exp) });
       return `${baseUrl()}${READ_PATH}${blob}?${query}`;
+    },
+    fileOf(raw) {
+      let url: URL;
+      try {
+        url = new URL(raw);
+      } catch {
+        return null;
+      }
+      const blob = url.pathname.startsWith(READ_PATH) ? url.pathname.slice(READ_PATH.length) : "";
+      const params = url.searchParams;
+      const name = params.get("n") ?? "";
+      const type = params.get("t") ?? "";
+      if (!ID.test(blob) || !live(params.get("e")) || !signed(params.get("s"), "get", blob, name, type, params.get("e") ?? "")) return null;
+      const path = join(files, blob);
+      return existsSync(path) ? { path, contentType: type } : null;
     },
     handle(request, url) {
       const params = url.searchParams;

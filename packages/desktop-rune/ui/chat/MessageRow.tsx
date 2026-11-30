@@ -12,7 +12,8 @@ import type { ReplyRef } from "@stella/contracts/reply-refs";
 import { pastedTextPreview, type PastedTextDescriptor } from "@/features/chat/lib/paste-context";
 import type { Attachment, ChannelEnvelope } from "@/features/chat/lib/event-transforms";
 import { localFilePathForPayload } from "@/features/workspace-display/path-to-viewer";
-import type { ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { withDriveOwner, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 import { evidenceCardDrivePath, useDriveEvidenceCards } from "@/features/chat/hooks/use-drive-evidence-cards";
 import { sanitizeAttachmentImageUrl } from "@/shared/lib/url-safety";
 import { useMessageReply } from "@/app/chat/message-reply-context";
@@ -436,7 +437,8 @@ export const AssistantMessageRow = memo(
           }),
         ),
     ];
-    const linkedFiles = row.linkedFiles ?? [];
+    const driveOwner = isRemoteConversation(conversationId) ? conversationId! : null;
+    const linkedFiles = withDriveOwner(row.linkedFiles ?? [], driveOwner);
     const linkTargets = hasText ? extractFileLinkTargets(text) : [];
     const resourcePayload = row.resourcePayload;
     const canvasPage = resourcePayload?.kind === "canvas-html" && isHtmlPagePath(resourcePayload.filePath) ? resourcePayload : null;
@@ -463,7 +465,7 @@ export const AssistantMessageRow = memo(
         ...(canvasDrivePath ? [canvasDrivePath] : []),
       ]),
     ];
-    const driveCards = useDriveEvidenceCards(linkedDrivePaths.filter((drivePath) => replyAttachmentPlacement(drivePath) === "media"));
+    const driveCards = useDriveEvidenceCards(linkedDrivePaths.filter((drivePath) => replyAttachmentPlacement(drivePath) === "media"), driveOwner);
     const previewedDrivePaths = new Set(
       driveCards.flatMap((card) => {
         const drivePath = evidenceCardDrivePath(card);
@@ -528,7 +530,7 @@ export const AssistantMessageRow = memo(
             <row w="full" minW={0} align="start" gap={4} onSize={tableWidth.onSize}>
               <col w="fit" maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble}>
                 <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
-                  {row.welcome ? <WelcomeMessage /> : <Markdown text={bodyText} cacheKey={row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} joinSelection textWidth={tableWidth.textWidth} />}
+                  {row.welcome ? <WelcomeMessage /> : <Markdown text={bodyText} cacheKey={row.cacheKey} hideHorizontalRules hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} joinSelection textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
                   {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" /> : null}
                   {replyFiles.length > 0 ? <FilePills files={replyFiles} variant="bubble" /> : null}
                 </ChatTextColor.Provider>

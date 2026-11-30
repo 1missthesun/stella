@@ -28,6 +28,8 @@ interface MarkdownProps {
   plainTextFrom?: number;
   /** The most width the Markdown may take, when its tables need it: they wrap their prose to it, and scroll sideways only when their longest words don't fit (`tableWidthStyle`). */
   textWidth?: number;
+  /** In a paired computer's chat (that chat): its Drive links open from that computer's own Drive. */
+  driveOwner?: string | null;
 }
 
 const openWeb = (url: string) => {
@@ -51,7 +53,7 @@ const openLocal = (filePath: string) => {
 };
 
 /** desktop-ui's chat `Markdown` (Streamdown, static) on the engine's Markdown, with Stella's file and app links. */
-export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalRules = false, hiddenFilePaths, chat: chatOverride, onContextMenu, joinSelection = false, plainTextFrom, textWidth }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalRules = false, hiddenFilePaths, chat: chatOverride, onContextMenu, joinSelection = false, plainTextFrom, textWidth, driveOwner }: MarkdownProps) {
   const t = useTokens();
   const surface = useChatSurfaceLook();
   const chat = chatOverride ?? surface.markdown;
@@ -87,7 +89,7 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
       if (filePath !== null) {
         const drivePath = driveLinkPath(filePath);
         if (drivePath) {
-          void openFile(cloudDriveEntry({ path: drivePath, name: cloudWorldDriveName(drivePath), sizeBytes: 0, contentType: "application/octet-stream" }, Date.now()));
+          void openFile(cloudDriveEntry({ path: drivePath, name: cloudWorldDriveName(drivePath), sizeBytes: 0, contentType: "application/octet-stream" }, Date.now(), driveOwner));
           return;
         }
         return openLocal(filePath);
@@ -96,7 +98,7 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
       if (url) return openWeb(url);
       void rune().shell.openExternal(href);
     },
-    [openFile],
+    [driveOwner, openFile],
   );
   if (plainTextFrom === undefined ? shouldUseBoundedMarkdownPlaintext(text.length) : text.length >= plainTextFrom) {
     return (

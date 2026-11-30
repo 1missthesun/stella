@@ -78,26 +78,35 @@ export const responseTextForFileLinks = (event: EventRecord): string => {
   return "";
 };
 
+/** `owner`: the paired computer's chat a file of that computer's own Drive came from. */
 export const cloudDriveEntry = (
   file: CloudDriveConversationFile,
   timestamp: number,
+  owner?: string | null,
 ): ConversationFileEntry => {
   const iconPath = file.path.startsWith("/") ? file.path : `/${file.path}`;
   const typed = displayPayloadForStellaFile(iconPath, timestamp);
+  const payload: DisplayTabPayload =
+    typed && isDisplayTabPayload(typed) && typed.kind !== "source-diff"
+      ? typed
+      : {
+          kind: "media",
+          asset: { kind: "download", filePath: iconPath, label: file.name },
+          createdAt: timestamp,
+        };
   return {
     path: file.path,
     timestamp,
-    payload:
-      typed && isDisplayTabPayload(typed) && typed.kind !== "source-diff"
-        ? typed
-        : {
-            kind: "media",
-            asset: { kind: "download", filePath: iconPath, label: file.name },
-            createdAt: timestamp,
-          },
+    payload: owner ? { ...payload, cloudDriveOwner: owner } : payload,
     cloudDriveFile: file,
   };
 };
+
+/** A paired computer's chat (`owner`) links to that computer's own Drive: its Drive files open from there. */
+export const withDriveOwner = (entries: readonly ConversationFileEntry[], owner: string | null | undefined): readonly ConversationFileEntry[] =>
+  owner
+    ? entries.map((entry) => (entry.cloudDriveFile ? { ...entry, payload: { ...entry.payload, cloudDriveOwner: owner } } : entry))
+    : entries;
 
 export function deriveConversationFiles(
   events: ReadonlyArray<EventRecord>,

@@ -448,17 +448,19 @@ export const payloadToTabSpec = (payload: DisplayTabPayload): DisplayTabSpec => 
   const spec = { ...localPayloadToTabSpec(payload), payload };
   if (!payload.cloudDrivePath) return spec;
   const path = payload.cloudDrivePath;
+  const owner = payload.cloudDriveOwner;
   const nativeDriveCanvas =
+    !owner &&
     payload.kind === "canvas-html" &&
     /\.html?$/iu.test(path) &&
     typeof window !== "undefined" &&
     typeof window.electronAPI?.display?.canvasDriveUrl === "function";
   const cloudSpec = {
     ...spec,
-    id: `drive:${spec.id}`,
+    id: owner ? `drive:${owner}:${spec.id}` : `drive:${spec.id}`,
     render: nativeDriveCanvas
       ? spec.render
-      : () => createElement(CloudFileSource, { path, children: spec.render() }),
+      : () => createElement(CloudFileSource, { path, owner, children: spec.render() }),
   };
   recordArtifactFileEntry({ id: cloudSpec.id, kind: cloudSpec.kind, title: cloudSpec.title,
     filePath: path, createdAt: ("createdAt" in payload ? payload.createdAt : null) ?? Date.now(), payload });
@@ -479,38 +481,41 @@ const DRIVE_PREFETCH_MAX_BYTES = 32 * 1024 * 1024;
 
 const prefetchPayload = (payload: DisplayTabPayload): void => {
   const drivePath = payload.cloudDrivePath;
+  const owner = payload.cloudDriveOwner;
   switch (payload.kind) {
     case "canvas-html":
-      if (drivePath) prefetchDriveCanvasUrl(drivePath);
-      else if (payload.driveBacked) prefetchDriveCanvasUrl(payload.filePath);
+      if (drivePath) {
+        // A paired computer's Drive file renders from its bytes, not the account's canvas URL.
+        if (!owner) prefetchDriveCanvasUrl(drivePath);
+      } else if (payload.driveBacked) prefetchDriveCanvasUrl(payload.filePath);
       else prefetchLocalCanvasUrl(payload.filePath);
       return;
     case "pdf":
       preloadPdfViewer();
-      if (drivePath) prefetchDriveFile(drivePath, { readMaxBytes: DRIVE_PREFETCH_MAX_BYTES });
+      if (drivePath) prefetchDriveFile(drivePath, { readMaxBytes: DRIVE_PREFETCH_MAX_BYTES, owner });
       else prefetchDisplayFileBytes(payload.filePath);
       return;
     case "markdown":
       preloadMarkdownViewer();
-      if (drivePath) prefetchDriveFile(drivePath, { readMaxBytes: MARKDOWN_PREVIEW_MAX_BYTES });
+      if (drivePath) prefetchDriveFile(drivePath, { readMaxBytes: MARKDOWN_PREVIEW_MAX_BYTES, owner });
       else prefetchDisplayFileBytes(payload.filePath, undefined, MARKDOWN_PREVIEW_MAX_BYTES);
       return;
     case "file-artifact":
       if (payload.artifactKind === "delimited-table") {
-        if (drivePath) prefetchDriveFile(drivePath, { readMaxBytes: DELIMITED_PREVIEW_MAX_BYTES });
+        if (drivePath) prefetchDriveFile(drivePath, { readMaxBytes: DELIMITED_PREVIEW_MAX_BYTES, owner });
         else prefetchDisplayFileBytes(payload.filePath, undefined, DELIMITED_PREVIEW_MAX_BYTES);
       }
       return;
     case "media":
       if (payload.asset.kind === "image") {
         const first = payload.asset.filePaths[0];
-        if (drivePath) prefetchDriveFile(drivePath, { readMaxBytes: DRIVE_PREFETCH_MAX_BYTES });
+        if (drivePath) prefetchDriveFile(drivePath, { readMaxBytes: DRIVE_PREFETCH_MAX_BYTES, owner });
         else if (first) prefetchDisplayFileBytes(first);
       } else if (
         drivePath &&
         (payload.asset.kind === "video" || payload.asset.kind === "audio")
       ) {
-        prefetchDriveFile(drivePath);
+        prefetchDriveFile(drivePath, { owner });
       }
       return;
     default:

@@ -40,6 +40,8 @@ export type ComputerDeps = {
   owner?: {
     call(name: string, args: unknown): Promise<RpcResponse>;
     watch(view: string, args: unknown, send: (frame: P2pLiveFrame) => void): () => void;
+    /** Where a file of this computer's own Drive is on disk, by its Drive path. */
+    driveFile(path: string): Promise<{ path: string; contentType: string } | null>;
   };
 };
 
@@ -228,7 +230,17 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       case "turn.start":
         return await startTurn(device, body);
       case "file.read": {
-        const path = typeof body.path === "string" ? await readable(device, body.path) : null;
+        let path: string | null = null;
+        let mimeType: string | null = null;
+        if ("drive" in body) {
+          if (typeof body.drive !== "string" || !(await ownerOpen())) throw new Error("That file isn't in this computer's Drive.");
+          const file = await deps.owner!.driveFile(body.drive);
+          if (!file) throw new Error("That file isn't in this computer's Drive.");
+          path = file.path;
+          mimeType = file.contentType;
+        } else if (typeof body.path === "string") {
+          path = await readable(device, body.path);
+        }
         if (!path) throw new Error("That file isn't shared with this device.");
         const length = Math.max(0, Math.min(P2P_FILE_CHUNK, Math.floor(body.length) || P2P_FILE_CHUNK));
         const offset = Math.max(0, Math.floor(body.offset) || 0);
@@ -242,7 +254,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
             size,
             offset,
             done: offset + bytesRead >= size,
-            mimeType: attachmentContentType({ name: path }),
+            mimeType: mimeType ?? attachmentContentType({ name: path }),
           };
         } finally {
           await file.close();

@@ -32,11 +32,7 @@ let store: LocalOwnerStore | null = null;
 let drive: LocalDriveServer | null = null;
 
 /** The Drive's bytes, at URLs on the loopback server (started on first use, so they always resolve). */
-const driveOf = (): LocalDriveServer =>
-  (drive ??= localDriveBlobs(join(dataDir(), "drive"), () => {
-    startLocalOwner();
-    return endpoint!.baseUrl;
-  }));
+const driveOf = (): LocalDriveServer => (drive ??= localDriveBlobs(join(dataDir(), "drive"), () => localOwnerBaseUrl()));
 
 const storeOf = (): LocalOwnerStore => {
   if (store) return store;
@@ -90,6 +86,26 @@ type LiveSocket = { watches: Map<string, () => void> };
 
 let endpoint: LocalOwnerEndpoint | null = null;
 
+/** Other requests the loopback server answers (no bearer token: each carries its own signature). */
+type Route = (request: Request, url: URL) => Promise<Response> | null;
+const routes: Route[] = [];
+
+export const addLocalOwnerRoute = (route: Route): void => {
+  routes.push(route);
+};
+
+/** Where the loopback server listens, starting it if it isn't yet. */
+export const localOwnerBaseUrl = (): string => {
+  startLocalOwner();
+  return endpoint!.baseUrl;
+};
+
+/** Where a file of this computer's own Drive is on disk, by its Drive path. */
+export const localDriveFile = async (path: string): Promise<{ path: string; contentType: string } | null> => {
+  const answer = await storeOf().call("drive.fileUrl", { path });
+  return answer.ok ? driveOf().fileOf((answer.value as { url: string }).url) : null;
+};
+
 const sameToken = (given: string | null | undefined, token: string) => {
   if (!given) return false;
   const a = Buffer.from(given);
@@ -119,6 +135,10 @@ export function startLocalOwner(): void {
       const url = new URL(request.url);
       const driveAnswer = driveOf().handle(request, url);
       if (driveAnswer) return await driveAnswer;
+      for (const route of routes) {
+        const answer = route(request, url);
+        if (answer) return await answer;
+      }
       if (url.pathname === LIVE_PATH) {
         const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((part) => part.trim());
         const credential = offered.find((part) => part.startsWith(LIVE_TOKEN_SUBPROTOCOL_PREFIX));

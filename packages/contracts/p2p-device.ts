@@ -5,6 +5,7 @@
 
 import { BackendClient, type BackendLiveTransport } from "./backend/client.js";
 import { RPC_PATH_PREFIX, rpcErrorStatus, type RpcResponse } from "./backend/protocol.js";
+import type { DriveFileUrl } from "./backend/drive.js";
 import {
   CHANNEL_CLOSED,
   CHANNEL_CONNECTING,
@@ -111,6 +112,11 @@ export type ComputerLinkOptions = {
   /** Which chat is each computer's own (by computer id), kept across launches. */
   remembered: { load(): Record<string, string> | Promise<Record<string, string>>; save(chats: Record<string, string>): void };
   readFile?: LocalFileReader;
+  /**
+   * Where this device reads a file of a computer's own Drive (the computer's `drive.fileUrl` names
+   * its own loopback). Without it, Drive files of a computer don't open on this device.
+   */
+  driveUrl?: (computerId: string, file: DriveFileUrl) => string;
 };
 
 /** The computer's stream ended under the device: ConversationSocket opens it again. */
@@ -324,8 +330,20 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     }
   };
 
+  /** One chunk of a file of a computer's own Drive, by its Drive path. */
+  const readDrive = async (computerId: string, path: string, offset: number, length = P2P_FILE_CHUNK): Promise<P2pFileChunk> => {
+    if (!online(computerId)) throw new Error("That computer is away.");
+    return await request<P2pFileChunk>(computerId, { m: "file.read", drive: path, offset, length: Math.min(length, P2P_FILE_CHUNK) });
+  };
+
   const subscribeLive = (live: { computerId: string; id: string; view: string; args: unknown }) =>
     void request(live.computerId, { m: "live.sub", id: live.id, view: live.view, args: live.args }, 15_000).catch(() => undefined);
+
+  const readableDriveUrl = (computerId: string, body: RpcResponse): RpcResponse => {
+    if (!body.ok || !options.driveUrl) return body;
+    const file = body.value as DriveFileUrl;
+    return { ok: true, value: { ...file, url: options.driveUrl(computerId, file) } };
+  };
 
   /** A computer's own store, as a backend for this device: the account backend's calls and live views, over the link. */
   const ownerBackend = (computerId: string): BackendClient => {
@@ -361,7 +379,9 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
         const args = typeof init.body === "string" ? ((JSON.parse(init.body) as { args?: unknown }).args ?? {}) : {};
         const signal = init.signal;
         if (signal?.aborted) throw signal.reason ?? new Error("The call was stopped.");
-        const answer = request<RpcResponse>(computerId, { m: "rpc", name, args }, 60_000).then(rpcAnswer, away);
+        const answer = request<RpcResponse>(computerId, { m: "rpc", name, args }, 60_000)
+          .then((body) => (name === "drive.fileUrl" ? readableDriveUrl(computerId, body) : body))
+          .then(rpcAnswer, away);
         if (!signal) return await answer;
         return await new Promise<Response>((done, fail) => {
           const stop = () => fail(signal.reason ?? new Error("The call was stopped."));
@@ -426,6 +446,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     channel,
     startTurn,
     download,
+    readDrive,
     ownerBackend,
     /** The store of the computer one of its chats (as this device names it) is on, and that chat's own id there. */
     ownerFor(conversationId: string | null | undefined): { client: BackendClient; computerId: string; conversationId: string } | null {

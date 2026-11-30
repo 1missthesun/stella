@@ -15,10 +15,11 @@ export const MEDIA_TILE_HEIGHT = 132;
 
 const VISUAL_KINDS: ReadonlySet<EvidenceCard["kind"]> = new Set(["image", "stack", "video"]);
 
-export const openEvidenceSource = (filePath: string) => {
+/** `driveOwner`: the paired computer's chat the source is in, whose own Drive has its Drive files. */
+export const openEvidenceSource = (filePath: string, driveOwner?: string | null) => {
   const drivePath = driveLinkPath(filePath);
   if (drivePath) {
-    const entry = cloudDriveEntry({ path: drivePath, name: cloudWorldDriveName(drivePath), sizeBytes: 0, contentType: "application/octet-stream" }, Date.now());
+    const entry = cloudDriveEntry({ path: drivePath, name: cloudWorldDriveName(drivePath), sizeBytes: 0, contentType: "application/octet-stream" }, Date.now(), driveOwner);
     openDisplayPayloadTab({ ...entry.payload, cloudDrivePath: drivePath });
     return;
   }
@@ -26,12 +27,12 @@ export const openEvidenceSource = (filePath: string) => {
   if (payload) openDisplayPayloadTab(payload);
 };
 
-const openCardSource = (card: EvidenceCard) => {
+const openCardSource = (card: EvidenceCard, driveOwner?: string | null) => {
   const target = card.sourcePaths[card.sourcePaths.length - 1];
-  if (target) openEvidenceSource(target);
+  if (target) openEvidenceSource(target, driveOwner);
 };
 
-export const MediaTile = ({ card }: { card: EvidenceCard }) => {
+export const MediaTile = ({ card, driveOwner }: { card: EvidenceCard; driveOwner?: string | null }) => {
   const tokens = useTokens();
   const look = derive(tokens, "media-tile", (k) => ({ hover: mixOklch(k.c.foreground, 6, "transparent") }));
   const peaks = card.kind === "audio" ? card.peaks : undefined;
@@ -45,7 +46,7 @@ export const MediaTile = ({ card }: { card: EvidenceCard }) => {
         async () => {
           const target = card.sourcePaths[card.sourcePaths.length - 1];
           if (!target) return null;
-          const open = () => openCardSource(card);
+          const open = () => openCardSource(card, driveOwner);
           if (driveLinkPath(target)) return [[{ label: translateNow("contextMenu.open"), run: open }]];
           return await fileMenu(target, { open, image: card.kind === "image" || card.kind === "stack" })();
         },
@@ -61,7 +62,7 @@ export const MediaTile = ({ card }: { card: EvidenceCard }) => {
           cursor="pointer"
           hoverFill={look.hover}
           focusRing={{ color: tokens.c.ring, width: 2, offset: -2 }}
-          onPress={() => openCardSource(card)}
+          onPress={() => openCardSource(card, driveOwner)}
         >
           {!peaks && card.thumbnail ? (
             <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hoverOpacity={[1, 0.9]} fill="#000000">

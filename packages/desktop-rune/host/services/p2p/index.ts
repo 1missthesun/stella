@@ -13,7 +13,8 @@ import { createComputerLink, createPeerStore, type ComputerLink, type PeerStore 
 import { mainContext } from "../main-context";
 import type { ElectronApi } from "../renderer-api";
 import { serveDevices } from "./computer";
-import { localOwnerApi } from "../local-owner";
+import { addLocalOwnerRoute, localDriveFile, localOwnerApi, localOwnerBaseUrl } from "../local-owner";
+import { linkDrive } from "./link-drive";
 import { computerName, engineTransport, hasPairedPeers, linkStarted, localNetworkSetting, p2pDataDir, saveLocalNetworkSetting, startLink } from "./link";
 import { createConfirmStore, createNearbyStore } from "./nearby";
 
@@ -128,6 +129,8 @@ export function startP2p(api: ElectronApi): void {
   const transport = engineTransport;
   store = createPeerStore(transport);
   const chatsFile = join(p2pDataDir(), "chats.json");
+  const drives = linkDrive(localOwnerBaseUrl, (computerId, path, offset, length) => chats!.readDrive(computerId, path, offset, length));
+  addLocalOwnerRoute(drives.handle);
   chats = createComputerLink(transport, store, {
     remembered: {
       load: () => readJson(chatsFile),
@@ -139,6 +142,7 @@ export function startP2p(api: ElectronApi): void {
       },
     },
     readFile: readLocalChunk,
+    driveUrl: drives.url,
   });
   nearby = createNearbyStore(transport);
   confirms = createConfirmStore(transport);
@@ -165,7 +169,7 @@ export function startP2p(api: ElectronApi): void {
       return Boolean(await auth?.getAuthToken().catch(() => null));
     },
     inboxDir: join(p2pDataDir(), "inbox"),
-    owner: localOwnerApi(),
+    owner: { ...localOwnerApi(), driveFile: localDriveFile },
   });
 
   transport.on((event) => {

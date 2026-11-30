@@ -775,8 +775,10 @@ export const uploadTurnStateArchive = async (args: {
   bucket: Pick<R2Bucket, "head" | "put">;
   key: string;
   target: TurnStateArchiveTarget;
+  onStep?: (step: string) => void;
 }): Promise<UploadTurnStateArchiveResult> => {
   assertArchiveKey(args.key, args.target.kind);
+  const step = args.onStep ?? (() => undefined);
   const scratchId = newScratchId();
   const { archivePath } = scratchPaths(args.target, scratchId);
   return await withScratchCleanup(
@@ -796,12 +798,14 @@ export const uploadTurnStateArchive = async (args: {
           "Turn state archive creation",
         ),
       );
+      step(`archiveBuilt:${digest.sizeBytes}`);
       await runOwnedLockedCommand(
         args.session,
         args.target,
         heartbeatTargetScratchCommand(args.target, scratchId),
         "Turn state archive claim heartbeat",
       );
+      step("claimHeartbeat");
       const expected = {
         kind: args.target.kind,
         key: args.key,
@@ -811,6 +815,7 @@ export const uploadTurnStateArchive = async (args: {
       } as const;
       const existing = await reusableStoredArchive(args.bucket, expected);
       if (existing) return { archive: existing, replayed: true };
+      step("headChecked");
 
       // Cloud Builder pins Sandbox to RPC. `encoding: "none"` is the raw-byte
       // RPC path; unlike readFileStream(), it is not an SSE/base64 envelope.
@@ -852,6 +857,7 @@ export const uploadTurnStateArchive = async (args: {
           await Promise.race([transfer.completed, transfer.deadline]);
           transfer.finish();
         }
+        step("put");
       } catch (error) {
         await cancelBoundedArchivePipe(fixed, transfer);
         const recovered = await reusableStoredArchive(args.bucket, expected);
@@ -868,6 +874,7 @@ export const uploadTurnStateArchive = async (args: {
         );
       }
       if (putResult) assertStoredObject(putResult, expected, verified.etag);
+      step("verified");
       return { archive: verified, replayed: putResult === null };
     },
   );

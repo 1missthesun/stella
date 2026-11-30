@@ -499,6 +499,7 @@ export const executeTurnStateCheckpoint = async (
   const archiveSessionId = sessionName(
     `turn-state-${turn.turnId}-${operation.requestId}`,
   );
+  step("writableChecked");
   const session = await replaceTurnStateArchiveSession({
     sandbox,
     sessionId: archiveSessionId,
@@ -517,6 +518,11 @@ export const executeTurnStateCheckpoint = async (
         target: {
           kind: "native",
           threadHash: await nativeStateThreadHash(turn),
+        },
+        onStep: (name) => {
+          const [label, detail] = name.split(":");
+          step(`upload.${label}`);
+          if (detail) stepsMs.archiveBytes = Number(detail);
         },
       });
       step("nativeUploaded");
@@ -602,14 +608,15 @@ export const executeTurnStateCheckpoint = async (
       } satisfies TurnStateCheckpointOperation);
     });
     step("recorded");
+    return receipt;
+  } finally {
+    await sandbox.deleteSession(session.id).catch(() => undefined);
+    step("sessionDeleted");
     log("info", "turn_state_checkpoint_timing", {
       turnId: turn.turnId,
       role: turn.agentRole ?? "agent",
       stepsMs,
     });
-    return receipt;
-  } finally {
-    await sandbox.deleteSession(session.id).catch(() => undefined);
   }
 };
 

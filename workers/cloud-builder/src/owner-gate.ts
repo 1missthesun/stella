@@ -705,7 +705,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         gen: ownerGeneration,
         dpk: request.deviceKeyHash,
         kind: "session",
-        ledgerScope: "owner-relay-v2",
         audience: grant.audience,
         budgetMicroCents: grant.budgetMicroCents,
         ...(grant.usageLimit ? { usageLimit: grant.usageLimit.reason } : {}),

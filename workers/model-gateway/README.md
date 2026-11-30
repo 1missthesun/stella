@@ -29,10 +29,8 @@ object with no enforcement yet seeds it from `BillingControl.ownerEnforcement`.
 ## Capability accounting
 
 Capabilities without a signed `ledgerScope` keep their budget, request count
-and replayable results in a `CapabilityLedger` object named by `jti`; only ones
-minted before session and trial capabilities gained a scope still do. Every
-cloud-builder capability (turn, session, trial) now carries
-`ledgerScope: "owner-relay-v2"`: their
+and replayable results in a `CapabilityLedger` object named by `jti`.
+Cloud-builder capabilities carry `ledgerScope: "owner-relay-v2"`: their
 requests execute inside the owner's `OwnerRelayGate`, where owner admission and
 the capability reservation commit in one SQLite transaction. Ledger keys there
 are the JSON tuple of generation and JTI; admission keys also include the

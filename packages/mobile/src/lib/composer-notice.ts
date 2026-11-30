@@ -239,6 +239,11 @@ export function classifyComposerNotice(
       connectPlan: true,
     };
   }
+  if (usageLimit === "free_allowance") {
+    // The phone has no connect button, so the card doesn't offer connecting; its title and
+    // "Choose a plan" button say the rest.
+    return { kind: "upgrade", title: STELLA_USAGE_LIMIT_TITLES.free_allowance, description: "" };
+  }
   if (usageLimit) {
     return {
       kind: "upgrade",

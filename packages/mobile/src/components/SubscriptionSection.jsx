@@ -281,7 +281,7 @@ export function SubscriptionSummaryCard({ onPress }) {
 
         {metrics && metrics.blocked ? (
           <View style={styles.statusInline}>
-            <View style={[styles.statusDot, { backgroundColor: colors.danger }]} />
+            <View style={[styles.statusDot, { backgroundColor: colors.textMuted }]} />
             <Text style={styles.heroMetaDanger} numberOfLines={1}>
               {metrics.oneTime
                 ? t("billing.v3.usage.freeOutTitle")
@@ -459,7 +459,7 @@ export function SubscriptionSection({ embedded = false } = {}) {
         {metrics && metrics.blocked ? (
           <View style={styles.notice}>
             <View style={styles.noticeHead}>
-              <View style={[styles.statusDot, { backgroundColor: colors.danger }]} />
+              <View style={[styles.statusDot, { backgroundColor: colors.textMuted }]} />
               <Text style={styles.noticeTitle}>
                 {metrics.oneTime
                   ? t("billing.v3.usage.freeOutTitle")
@@ -725,7 +725,7 @@ const makeStyles = (colors, isDark) => {
       lineHeight: 19,
     },
     heroMetaDanger: {
-      color: colors.danger,
+      color: colors.text,
       fontFamily: fonts.sans.semiBold,
       fontSize: 14,
     },
@@ -807,7 +807,7 @@ const makeStyles = (colors, isDark) => {
       height: "100%",
     },
     fillFull: {
-      backgroundColor: colors.danger,
+      backgroundColor: colors.text,
     },
     held: {
       backgroundColor: colors.textMuted,

@@ -16,7 +16,7 @@ const isUserAsksRoute = (path: string): boolean =>
   path === "/api/user-asks" || path.startsWith("/api/user-asks/");
 
 const isBrowserRoute = (path: string): boolean =>
-  /^\/conversations\/[^/]+\/(turns|history|socket|journal|local-turns\/(begin|finish|tool))$/u.test(
+  /^\/conversations\/[^/]+\/(turns|history|socket|journal|prewarm|pi-brain|local-turns\/(begin|finish|tool))$/u.test(
     path,
   ) ||
   /^\/owners\/me\/(devices|dispatches|apps)(\/|$)/u.test(path) ||

@@ -899,7 +899,7 @@ export const useConversation = (
  * "Not sent" before it reached the network. The turn goes without it, as packages/mobile's
  * `parseCloudModelSelection` does, and runs on the account's cloud selection.
  */
-const isComputerOnlyExecution = (execution: { engine: string; provider: string }): boolean =>
+export const isComputerOnlyExecution = (execution: { engine: string; provider: string }): boolean =>
   execution.engine === "provider" && isComputerOnlyProviderId(execution.provider);
 
 class SendFailure extends Error {

@@ -20,6 +20,7 @@ import {
 } from "@/features/chat/hooks/use-composer-message-state";
 import { takePendingComposerDraft } from "@/global/onboarding/chat/pending-handoff";
 import { useFirstRunWelcome } from "@/features/welcome/first-run";
+import { useComposerPrewarm } from "@/features/cloud/use-composer-prewarm";
 import { useStreamingChat } from "@/features/chat/hooks/use-streaming-chat";
 import { useThreadActivity } from "@/features/chat/hooks/use-thread-activity";
 import { buildActivityTasks } from "@/features/chat/lib/event-transforms";
@@ -116,6 +117,10 @@ export function useFullShellChat({
   } = useCloudConversationSession();
   const { store: composerMessageStore, setMessage } =
     useComposerMessageStore();
+  const composing = useComposerMessageSelector(
+    composerMessageStore,
+    (message) => message.trim().length > 0,
+  );
   const [composerFocusRequestId, setComposerFocusRequestId] = useState(0);
   const { chatContext, setChatContext, selectedText, setSelectedText } =
     useCapturedChatContext();
@@ -245,6 +250,11 @@ export function useFullShellChat({
     localActivities,
     localFiles: localPersistedFiles,
     localTasks,
+  });
+  useComposerPrewarm({
+    conversationId: activeConversationId,
+    composing,
+    enabled: cloudChatShown,
   });
   const isPrivateChat = storageMode === "local" && !remoteChat;
   const journalState = cloudChat.conversation.state;

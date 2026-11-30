@@ -48,7 +48,15 @@ import {
   type GeneralAgentPromptSkills,
 } from "./general-agent-prompt.js";
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
-import { CLOUD_VIEW_PATH, type CloudViewDataRequest, type CloudViewDataResponse, type CloudViewRequest, type CloudViewResponse } from "./cloud-view-protocol.js";
+import {
+  CLOUD_VIEW_PATH,
+  type CloudViewDataRequest,
+  type CloudViewDataResponse,
+  type CloudViewLookupRequest,
+  type CloudViewLookupResponse,
+  type CloudViewRequest,
+  type CloudViewResponse,
+} from "./cloud-view-protocol.js";
 import { createBrokerConnectClient } from "./cloud-code-services.js";
 import { createBrokerCloudBrowser } from "./cloud-browser-client.js";
 import { CODE_TOOL_CLOUD_AGENT_DESCRIPTION } from "@stella/runtime/kernel/tools/defs/code-def.js";
@@ -578,6 +586,15 @@ export const runAgentTurn = (
               if (!body) throw new Error(`the chat didn't answer (${response.status})`);
               if (!body.ok) throw new Error(body.error);
               return { updated: body.updated, id: "", filePath: body.filePath, title: body.title, dataAt: body.dataAt };
+            },
+            // A view's newest version (its edits apply to it): the turn broker reads the account's view index.
+            lookupView: async (_conversationId, slug) => {
+              const request: CloudViewLookupRequest = { turnId: input.turnId, lookup: true, slug };
+              const response = await postJson(CLOUD_VIEW_PATH, request);
+              const body = (await response.json().catch(() => null)) as CloudViewLookupResponse | null;
+              if (!body) throw new Error(`the chat didn't answer (${response.status})`);
+              if (!body.ok) throw new Error(body.error);
+              return body.view;
             },
             agentHistoryQuery: async (args) => {
               const response = await postJson("/api/cloud/history", { turnId: input.turnId, args });

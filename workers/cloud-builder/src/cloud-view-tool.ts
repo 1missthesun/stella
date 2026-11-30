@@ -4,9 +4,10 @@
 // (@stella/views/conversation). So the tool checks the source with the same compiler and lint the
 // devices use, keeps a copy in the user's Drive, and says honestly where it shows.
 import type { TSchema } from "@sinclair/typebox";
-import { isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataResult } from "@stella/contracts/backend/view-index";
+import { indexedViewKind, isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataResult } from "@stella/contracts/backend/view-index";
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import { compileView, lintView } from "@stella/views/compile";
+import { ViewEditError, applyViewEdits, viewEditsOf, viewEditsSummary, viewSourceReadout } from "@stella/views/edits";
 import { iconProblems } from "@stella/views/icons";
 import { conversationViewRelPath, viewDataPath, viewFileName } from "@stella/views/paths";
 import { htmlCanvasSlug } from "@stella/runtime/kernel/tools/defs/html-def.js";
@@ -124,6 +125,47 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     if (args.kind !== undefined && !isViewKind(args.kind)) return failure('kind is "app" or "view".');
     const kind = isViewKind(args.kind) ? args.kind : undefined;
     let moved = "";
+    // Surgical edits to a view that exists: its newest source (the account's view index has it,
+    // whichever device wrote it) with each edit applied, then checked and saved as a whole file is.
+    // The newest source of a view, wherever it was made, to edit it from; nothing changes.
+    if (args.read === true) {
+      if (!slugArg) return failure("slug is required with read.");
+      const wanted = htmlCanvasSlug(slugArg, slugArg);
+      let found: IndexedViewSource | null;
+      try {
+        found = (await context.ownerInternal("viewIndex.get", { id: viewIndexId(context.conversationId, wanted) })) as IndexedViewSource | null;
+      } catch (error) {
+        return failure(`The view's source couldn't be read: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (!found) return failure(`This chat has no view with slug "${wanted}".`);
+      const text = viewSourceReadout({ slug: wanted, title: found.title, source: found.source, kind: indexedViewKind(found), hasData: found.data !== undefined });
+      return { content: [{ type: "text" as const, text }], details: { slug: wanted, read: true } };
+    }
+    const editsArg = args.edits ?? args.patch;
+    let edited: { counts: number[]; snippets: string[] } | null = null;
+    if (editsArg !== undefined) {
+      if (source.trim()) return failure("Give either source (the whole file) or edits, not both.");
+      if (!slugArg) return failure("slug is required with edits: it names the view to change.");
+      const wanted = htmlCanvasSlug(slugArg, title || slugArg);
+      let current: IndexedViewSource | null;
+      try {
+        current = (await context.ownerInternal("viewIndex.get", { id: viewIndexId(context.conversationId, wanted) })) as IndexedViewSource | null;
+      } catch (error) {
+        return failure(`The view's current source couldn't be read: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (!current) return failure(`This chat has no view with slug "${wanted}" to edit. Write it with title and source first.`);
+      try {
+        const patched = applyViewEdits(current.source, viewEditsOf(editsArg));
+        source = patched.source;
+        edited = { counts: patched.counts, snippets: patched.snippets };
+      } catch (error) {
+        if (error instanceof ViewEditError) return failure(`View "${current.title || wanted}" wasn't changed: ${error.message}`);
+        throw error;
+      }
+      title ||= current.title || wanted;
+      const { edits: _edits, patch: _patch, ...rest } = args;
+      args = { ...rest, slug: wanted, title, source };
+    }
     // New data for a view that already exists, with no source: its code and saved state stay.
     if (!source.trim() && slugArg && args.data !== undefined) return await updateCloudViewData(context, toolCallId, slugArg, args.data, signal);
     // A view that already exists (a task's, or an earlier one of Stella's) is shown by its slug alone.
@@ -170,7 +212,9 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     const problems = viewSourceProblems(source, `${slug}.view.tsx`);
     if (problems.length > 0) {
       return failure(
-        `View "${title}" wasn't saved: it has problems.\n${problems.join("\n")}\nFix the source and call view again with the whole file; the user's devices keep its last good version until then.`,
+        edited
+          ? `View "${title}" wasn't saved: with these edits it has problems.\n${problems.join("\n")}\nNone of the edits were applied; the view is as it was. Fix them and call view again (the line numbers are of the source with the edits).`
+          : `View "${title}" wasn't saved: it has problems.\n${problems.join("\n")}\nFix the source and call view again with the whole file; the user's devices keep its last good version until then.`,
       );
     }
 
@@ -231,7 +275,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
       }
     }
     const where = saved ? ` A copy is in their Drive at ${filePath}${hasData ? ` (data in ${slug}.data.json)` : ""}.` : "";
-    const text = `View "${title}" compiled cleanly and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where} Nothing renders in the cloud, so there is no on-screen check here; a runtime error shows on the card. To change it, call view again with slug "${slug}" and the whole new file: open copies swap to it and keep their state.${moved}`;
+    const text = `View "${title}" compiled cleanly and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where} Nothing renders in the cloud, so there is no on-screen check here; a runtime error shows on the card. To change it, call view again with slug "${slug}" and edits, or the whole new file: open copies swap to it and keep their state.${moved}${edited ? viewEditsSummary(edited) : ""}`;
     return {
       content: [{ type: "text", text }],
       details: {
@@ -242,7 +286,8 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
         bytes: sourceBytes.byteLength,
         ...(saved ? { drivePath: filePath } : {}),
         // The chat records the call with the source it showed, so every device runs it from this reply.
-        ...(shown ? { [SHOWN_ARGS_KEY]: args } : {}),
+        // Edits likewise record the whole new source in place of the edits.
+        ...(shown || edited ? { [SHOWN_ARGS_KEY]: args } : {}),
       },
     };
   },

@@ -125,16 +125,19 @@ export const buildBuiltinTools = (
     const setData =
       options.setViewData ??
       (options.getCloudBackendAuth ? cloudSessionViewDataSetter(options.getCloudBackendAuth) : undefined);
+    const lookup =
+      options.lookupView ??
+      (options.getCloudBackendAuth ? cloudSessionViewLookup(options.getCloudBackendAuth) : undefined);
     tools.push(
       createViewTool({
         stellaDataDir: options.stellaDataDir,
         rendersHere: hostRendersViews(),
         ...(publish ? { publish } : {}),
         ...(setData ? { setData } : {}),
+        ...(lookup ? { lookup } : {}),
         ...(options.getCloudBackendAuth
           ? {
               index: cloudSessionViewIndexer(options.getCloudBackendAuth),
-              lookup: cloudSessionViewLookup(options.getCloudBackendAuth),
               setKind: cloudSessionViewKindSetter(options.getCloudBackendAuth),
             }
           : {}),

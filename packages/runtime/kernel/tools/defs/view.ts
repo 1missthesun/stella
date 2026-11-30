@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { BackendClient } from "@stella/contracts/backend/client";
 import { compileView, lintView } from "@stella/views/compile";
+import { ViewEditError, applyViewEdits, viewEditsOf, viewEditsSummary, viewSourceReadout } from "@stella/views/edits";
 import { awaitViewStatus, liveViewHost, readViewRestoreMark, readViewStatus, tellViewRestore, viewDataPath, viewFilePathFor, viewSourceHash } from "@stella/views/files";
 import { isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataResult, type ViewKind } from "@stella/contracts/backend/view-index";
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
@@ -68,8 +69,11 @@ const withLine = (text: string, line: number | undefined, source: string): strin
 export { hostRendersViews } from "../views-env.js";
 
 /** The error a broken view fails the call with: what's wrong, line by line, and what to do. */
-const brokenView = (title: string, problems: string[], why: string): string =>
-  `View "${title}" wasn't saved: ${why}.\n${problems.join("\n")}\nFix the source and call view again with the whole file; an open view keeps its last good version until then.`;
+const brokenView = (title: string, problems: string[], why: string, edits = false): string =>
+  `View "${title}" wasn't saved: ${why}.\n${problems.join("\n")}\n` +
+  (edits
+    ? "None of the edits were applied; the view is as it was. Fix them and call view again (the line numbers are of the source with the edits)."
+    : "Fix the source and call view again with the whole file; an open view keeps its last good version until then.");
 
 const writeWhole = async (file: string, text: string) => {
   await fs.writeFile(`${file}.tmp`, text, "utf8");
@@ -313,6 +317,49 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       // Stella shows a view that already exists (a task's, or one of her own) by its slug alone.
       let shown: FoundView | null = null;
       let moved = "";
+      // The newest source of a view, wherever it was made, to edit it from; nothing changes.
+      if (args.read === true) {
+        if (!slugArg) return { error: "slug is required with read." };
+        const slug = htmlCanvasSlug(slugArg, slugArg);
+        const at = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
+        const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
+        const found = (await findView(at, context.conversationId ?? "", slug, options.lookup)) ?? (at === flat ? null : await findView(flat, "", slug, undefined));
+        if (!found) return { error: `This chat has no view with slug "${slug}".` };
+        return { result: viewSourceReadout({ slug, title: found.title || slug, source: found.source, hasData: found.data !== undefined }), details: { slug, read: true } };
+      }
+      const editsArg = args.edits ?? args.patch;
+      // Surgical edits to a view that exists: its current source with each edit applied, then
+      // checked, run and saved as a whole-file write is.
+      let edited: { counts: number[]; snippets: string[] } | null = null;
+      if (editsArg !== undefined) {
+        if (source.trim()) return { error: "Give either source (the whole file) or edits, not both." };
+        if (!slugArg) return { error: "slug is required with edits: it names the view to change." };
+        const slug = htmlCanvasSlug(slugArg, title || slugArg);
+        const at = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
+        const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
+        const current = (await findView(at, context.conversationId ?? "", slug, options.lookup)) ?? (at === flat ? null : await findView(flat, "", slug, undefined));
+        if (!current) return { error: `This chat has no view with slug "${slug}" to edit. Write it with title and source first.` };
+        let patched: ReturnType<typeof applyViewEdits>;
+        try {
+          patched = applyViewEdits(current.source, viewEditsOf(editsArg));
+        } catch (error) {
+          if (error instanceof ViewEditError) return { error: `View "${current.title || slug}" wasn't changed: ${error.message}` };
+          throw error;
+        }
+        edited = { counts: patched.counts, snippets: patched.snippets };
+        title ||= current.title || slug;
+        source = patched.source;
+        // A view this computer hasn't got (made on another device) takes its data along with it.
+        const here = await fs.access(at).then(() => true, () => false);
+        const { edits: _edits, patch: _patch, ...rest } = args;
+        args = {
+          ...rest,
+          slug,
+          title,
+          source,
+          ...(args.data === undefined && !here && current.data !== undefined ? { data: current.data } : {}),
+        };
+      }
       // New data alone for a view that exists: its code and saved state stay.
       if (!source.trim() && slugArg && args.data !== undefined) return await updateViewData(options, slugArg, args.data, context);
       if (!source.trim()) {
@@ -340,7 +387,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       const slug = htmlCanvasSlug(slugArg, title);
       // Each chat keeps its views in a folder of its own, so the same slug in two chats is two views.
       const filePath = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
-      const restored = shown ? null : await restoredSinceLastCall(stellaDataDir, filePath, source, context);
+      // Edits apply to the file as it is now, a restore included.
+      const restored = shown || edited ? null : await restoredSinceLastCall(stellaDataDir, filePath, source, context);
       if (restored) return restored;
 
       // A view that wouldn't compile or run fails the call (it throws in `code`), so the caller fixes
@@ -349,7 +397,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       const problems = [...lintView(source), ...iconProblems(source)].map((p) => withLine(`line ${p.line ?? "?"}: ${p.message}`, p.line, source));
       const compiled = compileView(source, `${slug}.view.tsx`);
       if (!compiled.ok) problems.unshift(withLine(`line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`, compiled.error.line, source));
-      if (problems.length > 0) return { error: brokenView(title, problems, "it has problems") };
+      if (problems.length > 0) return { error: brokenView(title, problems, edited ? "with these edits it has problems" : "it has problems", edited !== null) };
 
       await fs.mkdir(path.dirname(filePath), { recursive: true });
       const dataPath = viewDataPath(filePath);
@@ -366,7 +414,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         // The version that failed comes out again, so the file stays the last good version every device has.
         await putBack(filePath, before.source);
         if (args.data !== undefined) await putBack(dataPath, before.data);
-        return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source)], "it failed when it ran") };
+        return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source)], edited ? "with these edits it failed when it ran" : "it failed when it ran", edited !== null) };
       }
       let notRendered: string | null = null;
       if (host && !run) {
@@ -413,7 +461,9 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
               : `View "${title}" is on screen (rendered in ${ms} ms); saved at ${where}.${chat}${link}`
             : options.rendersHere
               ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`
-              : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`) + moved;
+              : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`) +
+        moved +
+        (edited ? viewEditsSummary(edited) : "");
       // Other devices (the phone, the web chat) run the newest version of each slug from this
       // call's arguments, which sync as written; tool results are redacted on the way to the cloud.
       return {
@@ -428,7 +478,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
           ...(run ? { rendered: true } : {}),
           // A view shown by its slug: the chat records the call with the source it showed, so every
           // device runs it from this reply as it runs a view Stella wrote.
-          ...(shown ? { [SHOWN_ARGS_KEY]: args } : {}),
+          // Edits likewise record the whole new source in place of the edits.
+          ...(shown || edited ? { [SHOWN_ARGS_KEY]: args } : {}),
         },
       };
     },

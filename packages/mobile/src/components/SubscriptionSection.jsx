@@ -131,8 +131,23 @@ function deriveUsageMetrics(status, plan) {
   const usage = status ? status.usage : null;
   if (!usage || !status || status.usagePolicy.kind !== "managed_cost") return null;
   const oneTime = plan === "free" && usage.lifetimeLimitUsd !== null;
-  const limit = oneTime ? usage.lifetimeLimitUsd : usage.monthlyLimitUsd;
-  const used = Math.min(limit, oneTime ? usage.lifetimeUsedUsd : usage.monthlyUsedUsd);
+  // The meter follows the window the "left" figure and reset time describe
+  // (the one closest to its limit), so a near-full 5-hour window never shows
+  // beside an almost empty monthly bar.
+  const windows = {
+    rolling: [usage.rollingUsedUsd, usage.rollingLimitUsd],
+    weekly: [usage.weeklyUsedUsd, usage.weeklyLimitUsd],
+    monthly: [usage.monthlyUsedUsd, usage.monthlyLimitUsd],
+  };
+  const active = !oneTime && usage.left ? windows[usage.left.limit] : undefined;
+  const [windowUsed, windowLimit] =
+    active && active[1] > 0
+      ? active
+      : oneTime
+        ? [usage.lifetimeUsedUsd, usage.lifetimeLimitUsd]
+        : [usage.monthlyUsedUsd, usage.monthlyLimitUsd];
+  const limit = windowLimit;
+  const used = Math.min(limit, windowUsed);
   const percent = limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : 0;
   const reserved = Number.isFinite(usage.reservedUsd) ? usage.reservedUsd : 0;
   const heldPercent = limit > 0 ? Math.min(100 - percent, (reserved / limit) * 100) : 0;
@@ -374,7 +389,9 @@ export function SubscriptionSection({ embedded = false } = {}) {
               <Text style={styles.usageLabel}>
                 {metrics.oneTime
                   ? t("billing.v3.mobile.usageOneTime")
-                  : t("billing.v3.mobile.usageRow")}
+                  : metrics.usage.left
+                    ? t("billing.v3.usage.title")
+                    : t("billing.v3.mobile.usageRow")}
               </Text>
               <Text style={styles.usageValue}>
                 {formatLeftSummary(metrics.usage.left, locale, t) ||
@@ -751,6 +768,7 @@ const makeStyles = (colors, isDark) => {
     usageHead: {
       alignItems: "baseline",
       flexDirection: "row",
+      gap: 12,
       justifyContent: "space-between",
     },
     usageLabel: {
@@ -759,6 +777,8 @@ const makeStyles = (colors, isDark) => {
       fontSize: 15,
     },
     usageValue: {
+      flexShrink: 1,
+      textAlign: "right",
       color: colors.text,
       fontFamily: fonts.sans.semiBold,
       fontSize: 16,

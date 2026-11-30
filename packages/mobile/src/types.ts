@@ -166,6 +166,8 @@ export type ChatMessage = {
   reactionAt?: number;
   agentStates?: Record<string, "running" | "completed" | "error" | "canceled">;
   spawnedThreadIds?: string[];
+  /** Agents this message started (spawned, not messaged again). */
+  startedThreadIds?: string[];
   spawnedDescriptions?: string[];
   id: string;
   canonicalId?: string;

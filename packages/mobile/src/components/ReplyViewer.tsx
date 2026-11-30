@@ -30,19 +30,18 @@ const OPENING_FILL_MESSAGES = 6;
 /** The rows keep their place while older ones arrive above them (index 0 is the header). */
 const KEEP_ROWS_IN_PLACE = { minIndexForVisible: 1 } as const;
 
-/** The message this view starts from is loaded: nothing of it lies further back. */
-function lineageStartLoaded(lineage: readonly ChatMessage[], root: ReplyRef): boolean {
-  if (root.kind === "agent") {
-    return lineage.some((message) =>
-      message.artifacts?.some(
-        (artifact) =>
-          artifact.payload.kind === "agent-work" &&
-          artifact.payload.agentIds?.includes(root.threadId),
-      ),
-    );
-  }
-  return lineage.some(
-    (message) => message.id === root.id || message.canonicalId === root.id,
+/**
+ * The message this view starts from is loaded, so nothing of it lies further back: the root
+ * message, or for a task the message that started it together with the request it answered.
+ */
+function lineageStartLoaded(messages: readonly ChatMessage[], root: ReplyRef): boolean {
+  const loaded = (id: string) =>
+    messages.some((message) => message.id === id || message.canonicalId === id);
+  if (root.kind === "message") return loaded(root.id);
+  return messages.some(
+    (message) =>
+      message.startedThreadIds?.includes(root.threadId) &&
+      (!message.requestId || loaded(message.requestId)),
   );
 }
 
@@ -83,8 +82,8 @@ export function ReplyViewer({
   );
   const contexts = useMemo(() => mobileReplyContexts(lineage), [lineage]);
   const startLoaded = useMemo(
-    () => lineageStartLoaded(lineage, root),
-    [lineage, root],
+    () => lineageStartLoaded(messages, root),
+    [messages, root],
   );
   const canReadBack = Boolean(hasOlder && readOlderPage) && !startLoaded;
 

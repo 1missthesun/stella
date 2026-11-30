@@ -478,6 +478,7 @@ const projectTurn = (
     }
     if (record.role !== "assistant" || record.hidden || quiet) continue;
     const spawnedThreadIds: string[] = [];
+    const startedThreadIds: string[] = [];
     const spawnedDescriptions: string[] = [];
     const tools: ToolStep[] = toolCalls(record).flatMap((call) => {
       const result = toolResults.get(call.id);
@@ -488,6 +489,9 @@ const projectTurn = (
         const argThreadId = call.args && "thread_id" in call.args ? call.args.thread_id : undefined;
         for (const candidate of [threadId, argThreadId]) {
           if (typeof candidate === "string" && candidate && !spawnedThreadIds.includes(candidate)) spawnedThreadIds.push(candidate);
+        }
+        if (call.name === "spawn_agent" && typeof threadId === "string" && threadId && !startedThreadIds.includes(threadId)) {
+          startedThreadIds.push(threadId);
         }
         const description = call.name === "spawn_agent" && call.args && "description" in call.args ? call.args.description : undefined;
         if (typeof description === "string" && description.trim() && !spawnedDescriptions.includes(description.trim())) spawnedDescriptions.push(description.trim());
@@ -560,6 +564,7 @@ const projectTurn = (
       ...(piEntryOf(record.payload) !== undefined ? { piEntry: piEntryOf(record.payload) } : {}),
       ...(tools.length ? { toolSteps: tools } : {}),
       ...(spawnedThreadIds.length ? { spawnedThreadIds } : {}),
+      ...(startedThreadIds.length ? { startedThreadIds } : {}),
       ...(spawnedDescriptions.length ? { spawnedDescriptions } : {}),
       ...(artifacts.length ? { artifacts } : {}),
       ...viewed,

@@ -138,7 +138,7 @@ export function PastedTextTile({ text, preview, label, removeLabel, onRemove }: 
         role="button"
         focusable
         label={label}
-        title={label}
+        title={preview ? undefined : label}
         w={TILE_SIZE}
         h={TILE_SIZE}
         pt={6 + 1}
@@ -157,8 +157,8 @@ export function PastedTextTile({ text, preview, label, removeLabel, onRemove }: 
         </text>
       </col>
       {preview ? (
-        <ChipPreview anchor={`pasted:${id}`} open={hover.open} interactive onHover={hover.onHover} w={460} maxW="100%" maxH={220} py={12 + 1} px={14 + 1} radius={12} {...previewCard(tokens)}>
-          <col scrollY minH={0}>
+        <ChipPreview anchor={`pasted:${id}`} open={hover.open} interactive onHover={hover.onHover} w={460} maxW="100%" maxH={220} py={12 + 1} px={14 + 1} radius={12} clip={12} {...previewCard(tokens)}>
+          <col scrollY grow={1} shrink minW={0} minH={0}>
             <text size={fontSize.sm} lineHeight={18} tracking={fontSize.sm * 0.01} color={tokens.c.textStrong} selectable>
               {preview}
             </text>

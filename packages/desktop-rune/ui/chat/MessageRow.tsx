@@ -139,7 +139,7 @@ function HoverChip({ kind, label, title, children, previewW, previewMaxH, previe
   const hover = useHoverPreview();
   return (
     <box id={`hover-chip:${id}`} maxW={340} minW={0} onHover={children ? hover.onHover : undefined} onFocus={children ? hover.onFocus : undefined} focusable={Boolean(children)}>
-      <ContextPill kind={kind} label={label} title={title} hovered={hover.open} />
+      <ContextPill kind={kind} label={label} title={children ? undefined : title} hovered={hover.open} />
       {children ? (
         <ChipPreview anchor={`hover-chip:${id}`} open={hover.open} interactive={kind === "selected-text"} onHover={hover.onHover} w={previewW} maxH={previewMaxH} py={previewPad?.[0]} px={previewPad?.[1]} radius={12} clip={12} {...previewCard(tokens)}>
           {children}

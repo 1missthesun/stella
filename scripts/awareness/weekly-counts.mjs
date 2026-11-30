@@ -85,10 +85,13 @@ const tally = (values) => {
 
 // Every published launcher keeps its files under launcher/releases/<run number>/
 // (build-launchers.yml), so one that isn't there was only ever a test build.
-// A lookup that fails leaves the version counted (undefined, not false).
+// Launchers before 94 predate dl.stella.sh and only some were copied there, so
+// they count as published. A lookup that fails leaves the version counted
+// (undefined, not false).
+const FIRST_LAUNCHER_ON_DL = 94;
 const RELEASES_URL = "https://dl.stella.sh/launcher/releases";
 const publishedLauncherVersions = async (versions) => {
-  const unique = [...new Set(versions.filter((version) => Number.isFinite(version) && version >= 10))];
+  const unique = [...new Set(versions.filter((version) => Number.isFinite(version) && version >= FIRST_LAUNCHER_ON_DL))];
   const entries = await Promise.all(
     unique.map(async (version) => {
       try {

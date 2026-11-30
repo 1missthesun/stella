@@ -496,6 +496,10 @@ const __sv_main = (() => {
           (p || (p = {}))[name] = { $slot: slot };
           continue;
         }
+        if (type === "DatePicker" && (name === "value" || name === "min" || name === "max")) {
+          (p || (p = {}))[name] = calendarValue(value, !!props.time && name === "value");
+          continue;
+        }
         (p || (p = {}))[name] = value;
       }
       if (type === "Canvas" && typeof props.draw === "function") {
@@ -576,6 +580,23 @@ const __sv_main = (() => {
     return node;
   }
 
+  // ------------------------------------------------------------------ dates
+
+  const pad2 = (n) => (n < 10 ? "0" : "") + n;
+  /** A Date (or a range of them) as the calendar strings `<DatePicker>` works in, in local time. */
+  function calendarValue(value, time) {
+    if (value instanceof Date) {
+      if (isNaN(value.getTime())) return null;
+      const day = value.getFullYear() + "-" + pad2(value.getMonth() + 1) + "-" + pad2(value.getDate());
+      return time ? day + "T" + pad2(value.getHours()) + ":" + pad2(value.getMinutes()) : day;
+    }
+    if (Array.isArray(value)) return { start: calendarValue(value[0], false), end: calendarValue(value[1], false) };
+    if (value && typeof value === "object" && ("start" in value || "end" in value || "from" in value || "to" in value)) {
+      return { start: calendarValue(value.start !== undefined ? value.start : value.from, false), end: calendarValue(value.end !== undefined ? value.end : value.to, false) };
+    }
+    return value === undefined ? null : value;
+  }
+
   // ------------------------------------------------------------------ list windows
 
   /** Rows rendered past each edge of what the host shows, and how close the edge may come before it moves. */
@@ -621,6 +642,11 @@ const __sv_main = (() => {
       const rows = props.rows || [];
       return (index) => fn(rows[index], index);
     }
+    if (type === "Map" && name === "onMarkerPress") {
+      const markers = Array.isArray(props.markers) ? props.markers : [];
+      return (index) => fn(markers[index], index);
+    }
+    if (type === "List" && name === "onReorder") return (v) => fn(v && v.from, v && v.to);
     if (type === "Table" && name === "onSort") return (v) => fn(v && v.key, v && v.direction);
     return fn;
   }
@@ -1587,9 +1613,28 @@ const __sv_main = (() => {
   for (const name of [
     "Column", "Row", "Stack", "Grid", "Scroll", "Spacer", "Divider", "Pressable",
     "Text", "Markdown", "Image", "Icon", "Code", "Video", "Audio",
-    "Button", "TextField", "Checkbox", "Switch", "Slider", "Select", "Segmented",
-    "Tabs", "Disclosure", "Modal", "Table", "List", "Chart", "Canvas", "Progress",
+    "Button", "TextField", "Checkbox", "Switch", "Slider", "Select", "Segmented", "DatePicker",
+    "Tabs", "Disclosure", "Modal", "Table", "List", "Chart", "Sparkline", "Canvas", "Progress",
   ]) api[name] = host(name);
+  // `<Map>` is the kit's map, and `new Map()` in a file that imports it still makes the language's
+  // Map (PsychoScript constructs only classes and can't extend Map; `instanceof` reads false).
+  const LanguageMap = Map;
+  class MapHost {
+    constructor(entries) {
+      return new LanguageMap(entries);
+    }
+  }
+  if (typeof LanguageMap.groupBy === "function") MapHost.groupBy = LanguageMap.groupBy;
+  MapHost.$$host = "Map";
+  api.Map = MapHost;
+  api.MapView = MapHost;
+  api.moveItem = (list, from, to) => {
+    const out = Array.isArray(list) ? list.slice() : [];
+    if (!(from >= 0 && from < out.length)) return out;
+    const [item] = out.splice(from, 1);
+    out.splice(Math.max(0, Math.min(out.length, to)), 0, item);
+    return out;
+  };
 
   let lucideNames = {};
   let lucide = null;

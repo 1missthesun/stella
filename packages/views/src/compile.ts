@@ -118,6 +118,8 @@ export function compileView(source: string, fileName = "view.tsx"): { ok: true; 
   return { ok: true, view };
 }
 
+/** Kit names that are also the language's own globals. */
+const LANGUAGE_NAMES = new Set(["Map"]);
 const AUTO_IMPORTABLE = [...VIEW_MODULE_EXPORTS, ...VIEW_REACT_EXTRAS].filter((name) => name !== "stella" && name !== "h");
 const LITERALS_RE = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/gu;
 const escapeRe = (name: string) => name.replace(/[$]/gu, "\\$");
@@ -143,7 +145,9 @@ function unimportedNames(code: string, source: string): { names: string[]; react
   const names: string[] = [];
   for (const name of AUTO_IMPORTABLE) {
     const n = escapeRe(name);
-    if (!new RegExp(`(?:^|[^\\w$.])${n}\\s*\\(|__h\\(\\s*${n}\\s*[,)]`, "u").test(plain)) continue;
+    // `Map(` alone is the language's Map (`new Map()`): only `<Map>` is the kit's.
+    const used = LANGUAGE_NAMES.has(name) ? new RegExp(`__h\\(\\s*${n}\\s*[,)]`, "u") : new RegExp(`(?:^|[^\\w$.])${n}\\s*\\(|__h\\(\\s*${n}\\s*[,)]`, "u");
+    if (!used.test(plain)) continue;
     if (!declared(name)) names.push(name);
   }
   const react = new RegExp(`(?:^|[^\\w$.])React\\s*\\.`, "u").test(plain) && !declared("React");
@@ -362,7 +366,7 @@ export function describeError(message: string, stack: string | undefined, view: 
 const KNOWN = new Set<string>([...VIEW_MODULE_EXPORTS, ...VIEW_REACT_EXTRAS]);
 /** Type-only names, fine to import: TypeScript erases them. */
 const TYPE_NAMES_RE =
-  /^(Key|Child|Element|Component|HostComponent|Color|Size|Padding|IconName|BoxProps|DragEvent|TextStyle|Option|TableColumn|ChartType|Paint|TextPaint|Graphics|PointerEvent|Context|FetchInit|FetchResponse|PickedFile|ReactNode|ReactElement|FC|FunctionComponent|ComponentType|ComponentProps|PropsWithChildren|CSSProperties|Dispatch|SetStateAction|MutableRefObject|RefObject|Ref|ChangeEvent|MouseEvent|FormEvent|KeyboardEvent|SyntheticEvent|HTMLAttributes|ButtonHTMLAttributes|InputHTMLAttributes|JSX)$/u;
+  /^(Key|Child|Element|Component|HostComponent|Color|Size|Padding|IconName|BoxProps|DragEvent|TextStyle|Option|TableColumn|ChartType|DateString|DateRange|LatLng|MapMarker|MapRegion|MapProps|Paint|TextPaint|Graphics|PointerEvent|Context|FetchInit|FetchResponse|PickedFile|ReactNode|ReactElement|FC|FunctionComponent|ComponentType|ComponentProps|PropsWithChildren|CSSProperties|Dispatch|SetStateAction|MutableRefObject|RefObject|Ref|ChangeEvent|MouseEvent|FormEvent|KeyboardEvent|SyntheticEvent|HTMLAttributes|ButtonHTMLAttributes|InputHTMLAttributes|JSX)$/u;
 
 /**
  * Problems a device would only find when it runs the view: imports from modules a view can't have,

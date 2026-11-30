@@ -759,6 +759,11 @@ function themeColor(kind, color) {
     const change = props.onChange;
     return h(api.TextField, { ...props.field, value, onChange: (v) => { setValue(v); if (change) change(v); } });
   }
+  function UncontrolledDate(props) {
+    const [value, setValue] = useState(props.defaultValue === undefined || props.defaultValue === "" ? null : props.defaultValue);
+    const change = props.onChange;
+    return h(api.DatePicker, { ...props.field, value, onChange: (v) => { setValue(v); if (change) change(v); } });
+  }
   function UncontrolledCheck(props) {
     const [checked, setChecked] = useState(!!props.defaultChecked);
     const change = props.onChange;
@@ -995,6 +1000,18 @@ function themeColor(kind, color) {
       if (change) out.onChange = (v) => change(domEvent("change", inputTarget(props, v, false)));
       if (look && look.box.width !== undefined) out.width = look.box.width;
       return h(api.Slider, withKey(out, key));
+    }
+    if (type === "date" || type === "datetime-local") {
+      const field = { disabled };
+      if (type === "datetime-local") field.time = true;
+      if (typeof props.min === "string" && props.min) field.min = props.min;
+      if (typeof props.max === "string" && props.max) field.max = props.max;
+      if (typeof props.placeholder === "string") field.placeholder = props.placeholder;
+      if (typeof props["aria-label"] === "string") field.label = props["aria-label"];
+      if (look && look.box.width !== undefined) field.width = look.box.width;
+      const onChange = change ? (v) => change(domEvent("change", inputTarget(props, v, false))) : undefined;
+      if (props.value === undefined) return h(UncontrolledDate, withKey({ field, defaultValue: props.defaultValue, onChange }, key));
+      return h(api.DatePicker, withKey({ ...field, value: props.value === "" ? null : props.value, ...(onChange ? { onChange } : {}) }, key));
     }
     if (type === "submit" || type === "button" || type === "reset") {
       const label = props.value !== undefined ? String(props.value) : type === "submit" ? "Submit" : "";

@@ -163,6 +163,30 @@ declare module "@stella/view" {
   export const Switch: HostComponent<{ key?: Key; checked: boolean; onChange?: (checked: boolean) => void; label?: string; description?: string; disabled?: boolean }>;
   export const Slider: HostComponent<{ key?: Key; value: number; onChange?: (value: number) => void; min?: number; max?: number; step?: number; label?: string; disabled?: boolean; width?: Size }>;
   export type Option = string | { value: string; label: string };
+  /** A calendar day "2026-11-29", or with `time` "2026-11-29T09:30" (local wall time, no zone). */
+  export type DateString = string;
+  export type DateRange = { start: DateString | null; end: DateString | null };
+  /** A date field that opens a calendar. Values are calendar strings, so they mean the same day on every device and store as they are (`new Date(value)` reads them back). */
+  export const DatePicker: HostComponent<
+    {
+      key?: Key;
+      label?: string;
+      placeholder?: string;
+      /** Earliest and latest day that can be picked ("2026-01-01"). */
+      min?: DateString | Date;
+      max?: DateString | Date;
+      disabled?: boolean;
+      width?: Size;
+      /** Show the calendar itself instead of a field (planners, habit trackers). */
+      inline?: boolean;
+    } & (
+      | { range?: false; time?: false; value: DateString | Date | null; onChange?: (value: DateString) => void }
+      /** Pick a day and a time: values read "2026-11-29T09:30". `minuteStep` spaces the times (15). */
+      | { range?: false; time: true; minuteStep?: number; value: DateString | Date | null; onChange?: (value: DateString) => void }
+      /** Pick a first and last day: `end` is null until the second press. */
+      | { range: true; time?: false; value: DateRange | null; onChange?: (value: DateRange) => void }
+    )
+  >;
   export const Select: HostComponent<{ key?: Key; value: string; options: Option[]; onChange?: (value: string) => void; placeholder?: string; label?: string; disabled?: boolean; width?: Size }>;
   /** A row of mutually exclusive choices. */
   export const Segmented: HostComponent<{ key?: Key; value: string; options: Option[]; onChange?: (value: string) => void }>;
@@ -204,6 +228,12 @@ declare module "@stella/view" {
     items: Item[];
     renderItem: (item: Item, index: number) => Child;
     itemKey?: (item: Item, index: number) => Key;
+    /**
+     * Lets the user drag rows into a new order (a press and drag with a mouse, a long press then
+     * drag on touch); called once on drop with where the row was and where it goes. Reorder
+     * `items` yourself: `setItems((list) => moveItem(list, from, to))`. Give rows a stable `itemKey`.
+     */
+    onReorder?: (from: number, to: number) => void;
     /** Typical row height, for scrolling before rows are measured. */
     estimatedItemHeight?: number;
     gap?: number;
@@ -212,13 +242,20 @@ declare module "@stella/view" {
     grow?: number | boolean;
   }): Element;
   export type ChartType = "line" | "area" | "bar" | "pie" | "scatter";
-  /** A chart of `data` rows: `x` names the category or x field, `y` one or more series fields. With no rows it draws an empty plot: say why yourself. */
+  /**
+   * A chart of `data` rows: `x` names the category or x field, `y` one or more series fields. With
+   * no rows it draws an empty plot: say why yourself. Pointing at (or dragging a finger across) a
+   * line, area, bar or scatter chart shows the exact values at that point.
+   */
   export function Chart<Row extends Record<string, unknown>>(props: {
     key?: Key;
     type: ChartType;
     data: Row[];
     x: keyof Row & string;
     y: (keyof Row & string) | (keyof Row & string)[];
+    /** Bars run left to right, one row per category (long labels, rankings). Bar charts only. */
+    horizontal?: boolean;
+    /** Height in points; a horizontal bar chart is as tall as its rows when left out. */
     height?: number;
     stacked?: boolean;
     colors?: Color[];
@@ -229,6 +266,69 @@ declare module "@stella/view" {
     currency?: string;
     title?: string;
   }): Element;
+
+  /** A small inline trend line (or bars) with no axes, for stat cards, list rows and table cells. */
+  export const Sparkline: HostComponent<{
+    key?: Key;
+    /** The values, or rows read at `y`. */
+    data: number[] | Record<string, unknown>[];
+    y?: string;
+    type?: "line" | "area" | "bar";
+    color?: Color;
+    /** Points; 80 × 24 when left out ("full" fills the width). */
+    width?: Size;
+    height?: number;
+    /** Fixed ends for the value scale (so several sparklines compare). */
+    min?: number;
+    max?: number;
+  }>;
+
+  // ---------------------------------------------------------------- map
+  export type LatLng = { lat: number; lng: number };
+  export type MapMarker = {
+    id?: Key;
+    lat: number;
+    lng: number;
+    /** Shown beside the pin. */
+    label?: string;
+    color?: Color;
+    /** A Lucide icon drawn in the pin. */
+    icon?: IconName;
+  };
+  export type MapRegion = { center: LatLng; zoom: number };
+  export type MapProps<M extends MapMarker = MapMarker> = {
+    key?: Key;
+    markers?: M[];
+    /** A line through these points (a route, a run, a trip), or an encoded polyline string. */
+    route?: LatLng[] | readonly (readonly number[])[] | string;
+    routeColor?: Color;
+    /** Where the map opens; by default it fits every marker and the route. */
+    center?: LatLng;
+    /** 1 (the world) to 18 (a street); 14 is a neighbourhood. */
+    zoom?: number;
+    /** A blue dot for where the user is: pass what `stella.location()` resolved, as it came. */
+    userLocation?: LatLng | { latitude: number; longitude: number } | null;
+    /** The marker drawn as chosen. */
+    selected?: Key;
+    /** "auto" follows light and dark mode; "streets" is the colourful street map. */
+    basemap?: "auto" | "light" | "dark" | "streets";
+    /** Points (280 when left out). */
+    height?: Size;
+    width?: Size;
+    radius?: BoxProps["radius"];
+    onMarkerPress?: (marker: M, index: number) => void;
+    /** A press on the map itself, with the place pressed. */
+    onPress?: (point: LatLng) => void;
+    /** After the user pans or zooms. */
+    onRegionChange?: (region: MapRegion) => void;
+  };
+  /**
+   * An interactive street map: drag to pan, scroll, pinch or the buttons to zoom. It needs no key and
+   * follows light and dark mode. Importing it hides the language's `Map` in that file: import
+   * `MapView` (the same component) instead when the file also uses `new Map()`.
+   */
+  export const Map: HostComponent<MapProps>;
+  export const MapView: HostComponent<MapProps>;
 
   // ---------------------------------------------------------------- canvas
   export type Paint = { fill?: Color; stroke?: Color; width?: number; opacity?: number; cap?: "butt" | "round" | "square" };
@@ -265,6 +365,9 @@ declare module "@stella/view" {
     /** Scale to the parent's width, keeping the ratio. */
     fit?: boolean;
   }>;
+
+  /** `list` with the item at `from` moved to `to` (a new array), for `List`'s `onReorder`. */
+  export function moveItem<T>(list: readonly T[], from: number, to: number): T[];
 
   // ---------------------------------------------------------------- React
   export const Fragment: unknown;

@@ -25,9 +25,9 @@ export const VIEW_NODE_TYPES = [
   // content
   "Text", "Markdown", "Image", "Icon", "Code", "Video", "Audio",
   // inputs
-  "Button", "TextField", "Checkbox", "Switch", "Slider", "Select", "Segmented",
+  "Button", "TextField", "Checkbox", "Switch", "Slider", "Select", "Segmented", "DatePicker",
   // structure
-  "Tabs", "Disclosure", "Modal", "Table", "List", "Chart", "Canvas", "Progress",
+  "Tabs", "Disclosure", "Modal", "Table", "List", "Chart", "Sparkline", "Map", "Canvas", "Progress",
 ] as const;
 export type ViewNodeType = (typeof VIEW_NODE_TYPES)[number];
 
@@ -37,7 +37,7 @@ export const VIEW_MODULE_EXPORTS = [
   "h", "createElement", "Fragment", "createContext", "memo",
   "useState", "useReducer", "useEffect", "useLayoutEffect", "useMemo", "useCallback", "useRef", "useContext",
   "useStorage", "useData", "useViewport", "useTheme", "useFrame", "useInterval", "useKey",
-  "stella",
+  "stella", "MapView", "moveItem",
 ] as const;
 
 /** The rest of React's API, which the runtime gives views too ("@stella/view" and "react" export them). */

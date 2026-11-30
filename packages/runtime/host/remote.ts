@@ -17,6 +17,7 @@ import {
   getStellaAppDir,
   resolveRuntimeWorkerEntry,
 } from "../kernel/shared/runtime-paths.js";
+import { pruneRuntimeAotExecutables } from "../kernel/shared/runtime-aot.js";
 import { requestRuntimeBytecodeBuild } from "./runtime-bytecode-build.js";
 import { resolveBunBinaryPath } from "./lifecycle/spawn.js";
 import {
@@ -363,6 +364,7 @@ export class RemoteRuntimeHost {
         reason: notUsable,
       });
     }
+    if (entry.executable) pruneRuntimeAotExecutables(getStellaAppDir(), entry.executable.path);
     return {
       workerEntryPath: entry.path,
       ...(entry.executable ? { workerExecutable: entry.executable } : {}),

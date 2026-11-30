@@ -137,6 +137,8 @@ export type P2pConversations = {
   startTurn(conversationId: string, turn: ComputerTurn): Promise<P2pTurnStarted>;
   /** A copy on this device of a file the computer's chat links to (an image it made), or null. */
   localCopy(conversationId: string, path: string): Promise<string | null>;
+  /** The computer holding this chat can't be reached right now. */
+  away(conversationId: string): boolean;
 };
 
 /** What the engine's device link sends to TS (crate stella-p2p's events). */

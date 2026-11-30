@@ -4074,6 +4074,7 @@
     },
     "chat": {
       "offline": "{name} est en veille ou hors ligne. Reconnexion automatique.",
+      "held": "{name} est en veille ou hors ligne. Votre message partira dès son retour.",
       "connecting": "Connexion à {name}…",
       "unpaired": "{name} a dissocié cet appareil.",
       "back": "Revenir à cet ordinateur"

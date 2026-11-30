@@ -204,6 +204,7 @@ export function p2pApi(): P2pApi {
       channel: (conversationId) => live().chats.channel(conversationId),
       startTurn: (conversationId, turn) => live().chats.startTurn(conversationId, turn),
       localCopy: (conversationId, path) => (chats ? localCopy(chats, conversationId, path) : Promise.resolve(null)),
+      away: (conversationId) => chats?.away(conversationId) ?? false,
     },
     retry(computerId) {
       void engineTransport.command("computer.retry", computerId ? { id: computerId } : {}).catch(() => undefined);

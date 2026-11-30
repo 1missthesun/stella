@@ -4131,6 +4131,7 @@
     },
     "chat": {
       "offline": "{name} jest uśpiony lub offline. Połączy się ponownie automatycznie.",
+      "held": "{name} jest uśpiony lub offline. Wiadomość zostanie wysłana, gdy wróci.",
       "connecting": "Łączenie z {name}…",
       "unpaired": "{name} rozłączył parowanie z tym urządzeniem.",
       "back": "Wróć do tego komputera"

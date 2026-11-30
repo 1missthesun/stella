@@ -351,6 +351,11 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     hello,
     resolve,
     owns: (conversationId: string | null | undefined) => resolve(conversationId) !== null,
+    /** The computer holding this chat can't be reached right now. */
+    away: (conversationId: string) => {
+      const target = resolve(conversationId);
+      return target !== null && !online(target.computer.id);
+    },
     channel,
     startTurn,
     download,

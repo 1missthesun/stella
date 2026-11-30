@@ -84,6 +84,7 @@ import {
   canonicalWorkingState,
   localSendTurn,
 } from "./canonical-working-state";
+import type { WorkingIndicatorState } from "../components/working-indicator-state";
 import {
   applyAgentLedger,
   collectJournalTasks,
@@ -402,6 +403,8 @@ const computerTurnEnd = (
   }
   return null;
 };
+
+const AWAY_INDICATOR: WorkingIndicatorState = { active: false, exitImmediately: true };
 
 export const useCloudCanonicalChatThread = (
   authority: CloudConversationAuthority,
@@ -1061,7 +1064,7 @@ export const useCloudCanonicalChatThread = (
     records: state.records,
   });
   const sendMessageId = local.activeSendMessageId ?? handoffMessageId;
-  const { sending, workingIndicator } = useMemo(
+  const { sending, workingIndicator: canonicalIndicator } = useMemo(
     () => canonicalWorkingState({
       index: journalWindow,
       live: state.live,
@@ -1079,6 +1082,19 @@ export const useCloudCanonicalChatThread = (
       local.workingIndicator, local.hasQueuedSend, state.activity, state.live,
       journalWindow],
   );
+  // A computer that's away runs nothing: a send made meanwhile waits for it (the chat's notice
+  // says so), and no working indicator stands in for a turn that hasn't started.
+  const computerAway = remote && !computerOnline;
+  const workingIndicator = computerAway ? AWAY_INDICATOR : canonicalIndicator;
+  const heldForComputer =
+    computerAway &&
+    (local.hasQueuedSend === true ||
+      (local.sending &&
+        localSendTurn(
+          journalWindow,
+          sendMessageId ? dispatchBindings.get(sendMessageId) ?? null : null,
+          sendMessageId,
+        ).turnId === null));
   const localActiveSendId = local.sending ? local.activeSendMessageId ?? null : null;
   const localSendSettled = useMemo(
     () =>
@@ -1287,7 +1303,8 @@ export const useCloudCanonicalChatThread = (
     send,
     sendPrompt,
     stop,
-    catchingUp: state.status === "connecting",
+    catchingUp: state.status === "connecting" && !computerAway,
+    heldForComputer,
     destinationSwitch,
   };
 };

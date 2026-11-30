@@ -19,7 +19,7 @@ import {
   type P2pTransport,
 } from "@stella/contracts/p2p";
 import { createComputerLink, createPeerStore, type ComputerLink, type LocalFileReader, type PeerStore } from "@stella/contracts/p2p-device";
-import { provideRemoteConversations } from "@stella/contracts/remote-conversations";
+import { provideRemoteConversations, type RemoteConversations } from "@stella/contracts/remote-conversations";
 import { onEngineEvent, request } from "../../desktop-rune/host/bridge";
 
 const env = __native.env;
@@ -161,7 +161,7 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
 
 let store: PeerStore | null = null;
 let chats: ComputerLink | null = null;
-let conversations: P2pConversations | null = null;
+let conversations: (P2pConversations & Pick<RemoteConversations, "subscribe">) | null = null;
 let markLoaded: () => void = () => {};
 /** Settles once the paired computers have loaded (or the link failed to start). */
 const loaded = new Promise<void>((done) => (markLoaded = done));
@@ -190,6 +190,9 @@ function live() {
       return await link.startTurn(conversationId, turn, signal);
     },
     localCopy: (conversationId, path) => localCopy(link, conversationId, path),
+    // Until the paired computers have loaded, the chat's computer hasn't been reached either.
+    away: (conversationId) => link.resolve(conversationId) === null || link.away(conversationId),
+    subscribe: (listener) => s.subscribe(listener),
   };
   provideRemoteConversations(conversations);
   s.subscribe(() => {

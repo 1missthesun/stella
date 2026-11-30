@@ -369,8 +369,9 @@ export function useFullShellChat({
   const runningElsewhere = useMemo(
     () =>
       remoteTurnRunning({
+        // A computer that's away runs nothing anyone can see: its chat says so instead.
         socketLive:
-          (cloudFeaturesEnabled || remoteChat) &&
+          (cloudFeaturesEnabled || (remoteChat && !cloudChat.remoteAway)) &&
           cloudChat.conversation.state.status === "live",
         live: cloudChat.conversation.state.live,
         records: cloudChat.records,
@@ -381,6 +382,7 @@ export function useFullShellChat({
     [
       cloudChat.conversation.state.live,
       cloudChat.conversation.state.status,
+      cloudChat.remoteAway,
       cloudChat.isWebShell,
       cloudChat.records,
       cloudFeaturesEnabled,

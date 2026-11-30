@@ -630,7 +630,7 @@
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter Stella in chat",
+        "smarterChat": "Smarter model in chat",
         "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },

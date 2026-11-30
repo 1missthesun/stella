@@ -210,7 +210,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     tagline: "Smarter Stella",
     includes: [
       "~500 replies or ~300 min live voice a month",
-      "Smarter Stella in chat",
+      "Smarter model in chat",
       "Image, video, music and 3D generation",
       driveLine("plus"),
     ],

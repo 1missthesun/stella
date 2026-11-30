@@ -13,10 +13,8 @@ export const ANON_TRIAL_DEVICE_OWNER = "stella-anonymous-trial" as const;
 /** Gateway capability subjects of trial devices; real owner ids never start with it. */
 export const ANON_TRIAL_SUBJECT_PREFIX = "trial:" as const;
 
-export const ANON_TRIAL_BUDGET_USD = 0.08;
-
-/** About five turns with tools: a turn is one to five model requests. */
-export const ANON_TRIAL_MAX_REQUESTS = 24;
+/** A trial is metered on cost alone, with no request limit. */
+export const ANON_TRIAL_BUDGET_USD = 0.2;
 
 /** One device's allowance lapses this long after its first exchange. */
 export const ANON_TRIAL_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
@@ -51,5 +49,10 @@ export const ANON_TRIAL_SIGN_IN_MESSAGE =
 export const isAnonTrialSubject = (subject: string): boolean =>
   subject.startsWith(ANON_TRIAL_SUBJECT_PREFIX);
 
+/**
+ * One id per trial and allowance. The gateway fixes a ledger's limits on its
+ * first request, so a changed allowance moves running trials to a fresh
+ * ledger (opened with what the backend says is left) instead of the old one.
+ */
 export const anonTrialJti = (deviceKeyHash: string, startedAt: number): string =>
-  `trial-${deviceKeyHash}-${startedAt.toString(36)}`;
+  `trial-${deviceKeyHash}-${startedAt.toString(36)}-${Math.round(ANON_TRIAL_BUDGET_USD * 100).toString(36)}`;

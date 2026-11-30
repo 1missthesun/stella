@@ -4,7 +4,6 @@ import {
   ANON_TRIAL_CAPABILITY_TTL_MS,
   ANON_TRIAL_DEVICE_OWNER,
   ANON_TRIAL_LIFETIME_MS,
-  ANON_TRIAL_MAX_REQUESTS,
   ANON_TRIAL_NEW_PER_IP_PER_DAY,
   ANON_TRIAL_SIGN_IN_MESSAGE,
   ANON_TRIAL_SPEND_ALERT_USD,
@@ -104,7 +103,6 @@ const readTrial = async (db: D1Database, deviceKeyHash: string): Promise<TrialRo
 
 const finished = (row: TrialRow, now: number): boolean =>
   row.expires_at <= now ||
-  row.requests >= ANON_TRIAL_MAX_REQUESTS ||
   BUDGET_MICRO_CENTS - row.spent_micro_cents < FINISHED_BELOW_MICRO_CENTS;
 
 const startTrial = async (
@@ -187,7 +185,6 @@ export async function handleAnonTrialCapabilityRoute(
     if (finished(trial, now)) return refuse("finished");
 
     const budgetMicroCents = Math.max(0, BUDGET_MICRO_CENTS - trial.spent_micro_cents);
-    const maxRequests = Math.max(1, ANON_TRIAL_MAX_REQUESTS - trial.requests);
     const signed = await signCapability(
       {
         iss: GATEWAY_CAPABILITY_ISSUERS.cloudBuilder,
@@ -198,7 +195,6 @@ export async function handleAnonTrialCapabilityRoute(
         kind: "session",
         audience: "free",
         budgetMicroCents,
-        maxRequests,
       },
       await capabilitySigningKey(env),
       { ttlMs: ANON_TRIAL_CAPABILITY_TTL_MS, now },
@@ -208,7 +204,6 @@ export async function handleAnonTrialCapabilityRoute(
       expiresAt: Math.min(signed.claims.exp * 1000, trial.expires_at),
       audience: "free",
       budgetMicroCents,
-      maxRequests,
       identityLevel: 0,
     };
     return json(200, response);
@@ -349,9 +344,9 @@ export const anonTrialStatus = async (
     db.prepare("SELECT COUNT(*) AS n FROM anon_trials WHERE started_at > ?").bind(now - DAY_MS).first<{ n: number }>(),
     db
       .prepare(
-        "SELECT COUNT(*) AS n FROM anon_trials WHERE last_used_at > ? AND (requests >= ? OR spent_micro_cents > ?)",
+        "SELECT COUNT(*) AS n FROM anon_trials WHERE last_used_at > ? AND spent_micro_cents > ?",
       )
-      .bind(now - DAY_MS, ANON_TRIAL_MAX_REQUESTS, BUDGET_MICRO_CENTS - FINISHED_BELOW_MICRO_CENTS)
+      .bind(now - DAY_MS, BUDGET_MICRO_CENTS - FINISHED_BELOW_MICRO_CENTS)
       .first<{ n: number }>(),
   ]);
   return {

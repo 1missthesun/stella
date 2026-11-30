@@ -1,6 +1,7 @@
 import { steadyNow } from "@stella/contracts/server-clock";
 import { ChatRowAnchors } from "@stella/contracts/chat-placement";
-import type { ReplyRef } from "@stella/contracts/reply-refs";
+import { toReplyPreview, type ReplyRef } from "@stella/contracts/reply-refs";
+import { subscribeReplyFocusRequests } from "../lib/reply-focus-request";
 import { isAgentScheduleNotice } from "@stella/contracts/schedule-notice-group";
 import { agentIdsOf, type AgentLabelRow } from "@stella/contracts/agent-labels";
 import { presentAssistantText } from "@stella/contracts/assistant-internal-text";
@@ -772,6 +773,23 @@ export function ChatPane({
   useEffect(() => {
     setReplyFocus(null);
   }, [conversationId]);
+  // The activity menu opens a topic here, over the chat: its message, else its task.
+  const visibleMessagesRef = useRef(visibleMessages);
+  visibleMessagesRef.current = visibleMessages;
+  useEffect(
+    () =>
+      subscribeReplyFocusRequests((request) => {
+        if (!conversationId || request.conversationId !== conversationId) return;
+        const message =
+          request.seq === undefined ? undefined : visibleMessagesRef.current.find((entry) => entry.sequence === request.seq);
+        if (message && message.sequence !== undefined) {
+          setReplyFocus({ kind: "message", sequence: message.sequence, id: message.id, role: message.role, preview: toReplyPreview(message.text) });
+          return;
+        }
+        if (request.threadId) setReplyFocus({ kind: "agent", threadId: request.threadId, title: request.title });
+      }),
+    [conversationId],
+  );
   const contextStatusFor = useCallback(
     (
       contexts: MobileReplyContexts,

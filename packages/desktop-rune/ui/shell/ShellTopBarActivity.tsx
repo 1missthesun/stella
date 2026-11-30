@@ -12,6 +12,8 @@ import { useViewport } from "../kit/viewport";
 import { mounted, Nothing } from "../app/mount";
 import { Panel } from "./topbar/chrome";
 import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../chat/TextShimmer";
+import { useUiState } from "@/context/ui-state";
+import { useActivityBoard } from "./workspace/ActivityBoard";
 
 const ActivityOverview = mounted<{ onNavigate: () => void }>(import.meta.glob("./sidebar-sections/HomeSection.tsx", { eager: true }), "ActivityOverview", Nothing);
 
@@ -32,6 +34,9 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
   const count = running.length;
   const label = selectActivityIndicatorLabel(running, (total) => tPlural("app.chat.activityPill.tasksInProgress", total));
   const pausedCount = useMemo(() => countPausedActivityRows(tasks), [tasks]);
+  const conversationId = useUiState().state.conversationId;
+  const board = useActivityBoard(conversationId, tasks);
+  const needsYouCount = board.board.needsYou.length;
   const [phase, setPhase] = useState<ActivityIndicatorPhase>(count > 0 ? "working" : "idle");
   const [pop, setPop] = useState(0);
   const previousCount = useRef(count);
@@ -53,7 +58,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
   }, [count]);
 
   const busy = phase !== "idle" && label !== null;
-  const hasActivity = busy || pausedCount > 0;
+  const hasActivity = busy || pausedCount > 0 || board.itemCount > 0;
   const markState = busy && phase === "working" ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella") : "idle";
 
   const [open, setOpen] = useState(false);
@@ -71,7 +76,9 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
       ? t("app.chat.activityPill.openActivity", { label })
       : pausedCount > 0
         ? t("app.chat.activityPill.openActivity", { label: tPlural("app.chat.activityPill.tasksPaused", pausedCount) })
-        : t("app.chat.activityPill.idle");
+        : board.itemCount > 0
+          ? t("app.chat.activityPill.openActivity", { label: needsYouCount > 0 ? `${needsYouCount} need${needsYouCount === 1 ? "s" : ""} you` : `${board.itemCount} in play` })
+          : t("app.chat.activityPill.idle");
 
   return (
     <row id="shell-topbar-activity" w={width} h="full" minW={0} center windowDrag>
@@ -105,6 +112,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
         <box key={`pop-${pop}`} shrink={false} enter={pop > 0 ? { scale: 1.18, dur: 0.38, bounce: 0.35 } : undefined}>
           <StellaCharacter size={MARK_SIZE_PX} state={markState} eyeColor={tk.c.surfaceBase} paused={!windowFocused} />
         </box>
+        {needsYouCount > 0 && !busy ? <box w={6} h={6} radius={3} fill={tk.c.accent} shrink={false} enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }} /> : null}
         {busy && label && width > 96 ? (
           <box key={label} minW={0} shrink enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>
             <TextShimmer text={label} look={LABEL} durationMs={LABEL_SHIMMER_MS} exclusiveGroup={CHAT_ACTIVITY_SHIMMER_GROUP} exclusivePriority={30} />

@@ -395,6 +395,15 @@ export const stepProgress = (steps: readonly TaskStep[]): { done: number; total:
   return { done, total, ...(current ? { current } : {}) };
 };
 
+/** "2 of 4 · Running the tests": a checklist in one line (undefined without steps). */
+export const stepsSummary = (steps: readonly TaskStep[] | undefined): string | undefined => {
+  if (!steps || steps.length === 0) return undefined;
+  const { done, total, current } = stepProgress(steps);
+  if (total === 0) return undefined;
+  const now = current ? (current.activeForm ?? current.subject) : undefined;
+  return now ? `${Math.min(total, done + 1)} of ${total} · ${now}` : `${done} of ${total}`;
+};
+
 /** One item as the board shows it right now (state after its tasks, aging and folds). */
 export type PresentedBoardItem = BoardItem & {
   /** What the board shows, which can differ from what's stored (a finished task makes a working item done). */
@@ -412,8 +421,8 @@ export type PresentedBoard = {
   parked: PresentedBoardItem[];
   parkedOlder: PresentedBoardItem[];
   done: PresentedBoardItem[];
-  /** Done items past the visible ones. */
-  earlierDone: number;
+  /** Done items past the visible ones, newest first. */
+  earlierDone: PresentedBoardItem[];
 };
 
 const TERMINAL: ReadonlySet<BoardTaskStatus["status"]> = new Set(["completed", "failed", "canceled"]);
@@ -434,7 +443,7 @@ export const presentBoard = (
   tasks: Readonly<Record<string, BoardTaskStatus>>,
   now: number,
 ): PresentedBoard => {
-  const board: PresentedBoard = { needsYou: [], working: [], parked: [], parkedOlder: [], done: [], earlierDone: 0 };
+  const board: PresentedBoard = { needsYou: [], working: [], parked: [], parkedOlder: [], done: [], earlierDone: [] };
   const doneAll: PresentedBoardItem[] = [];
   for (const item of items) {
     if (boardItemArchived(item, now)) continue;
@@ -485,7 +494,7 @@ export const presentBoard = (
   doneAll.sort((a, b) => b.updatedAt - a.updatedAt);
   const visibleDone = doneAll.filter((item) => now - item.updatedAt <= BOARD_AGING.doneVisibleMs).slice(0, BOARD_AGING.doneVisibleCount);
   board.done = visibleDone;
-  board.earlierDone = doneAll.length - visibleDone.length;
+  board.earlierDone = doneAll.slice(visibleDone.length);
   return board;
 };
 
@@ -534,6 +543,6 @@ export const boardContextBlock = (snapshot: ActivitySnapshot, now: number): stri
   }
   if (lines.length === 0) return undefined;
   if (hidden > 0) lines.push(`- …${hidden} more`);
-  if (board.earlierDone > 0) lines.push(`- ${board.earlierDone} done earlier (off the board)`);
+  if (board.earlierDone.length > 0) lines.push(`- ${board.earlierDone.length} done earlier (off the board)`);
   return lines.join("\n");
 };

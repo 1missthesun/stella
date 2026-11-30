@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isCompiledWorkerExecutable } from "./bun-executable.js";
@@ -150,6 +150,32 @@ export const checkRuntimeAot = (
 export const isRuntimeAotExe = (stellaRoot: string, file: string): boolean =>
   path.dirname(path.resolve(file)) === runtimeAotDir(stellaRoot) &&
   EXE_NAME.test(path.basename(file));
+
+/**
+ * Deletes worker executables other than `keep` and the published build. A
+ * build replaces the executable while the old one runs, and Windows can't
+ * delete a running file, so the next worker start finishes the job. Skipped
+ * while a build runs, since it renames its executable in before publishing it.
+ */
+export const pruneRuntimeAotExecutables = (stellaRoot: string, keep: string): void => {
+  const dir = runtimeAotDir(stellaRoot);
+  if (existsSync(path.join(dir, ".build.lock"))) return;
+  const keepNames = new Set([path.basename(keep), readRuntimeAotBuild(stellaRoot)?.file]);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!EXE_NAME.test(name) || keepNames.has(name)) continue;
+    try {
+      rmSync(path.join(dir, name), { force: true });
+    } catch {
+      // Still running (Windows): the next start tries again.
+    }
+  }
+};
 
 /** The stamp of the AOT build this worker runs, when it runs one. */
 export const runningRuntimeAotStamp = (): string | null => {

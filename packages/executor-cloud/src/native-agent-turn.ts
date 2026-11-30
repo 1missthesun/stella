@@ -976,6 +976,7 @@ export const runCloudClaude = async (options: {
     const endInput = (): void => {
       if (inputEnded) return;
       inputEnded = true;
+      markTurnStep("claudeInputEnded");
       endBackgroundHold();
       inboxPoll?.interruptUnsafe();
       stdin?.end();
@@ -1382,6 +1383,7 @@ export const runCloudClaude = async (options: {
           cancellation,
           onJson,
         }).finally(endInput);
+    markTurnStep("claudeExited");
     toolsWait?.interruptUnsafe();
     if (keeper && "parked" in result && result.parked) {
       const client = keeper;
@@ -1835,6 +1837,7 @@ const runNativeAgentTurnSignedIn = async (options: {
     });
   const kept = result.kept;
   await restoreNativeStateOwner(stateRoot);
+  markTurnStep("nativeStateOwnerRestored");
   let checkpoint: Awaited<ReturnType<typeof sealNativeState>>;
   try {
     if (!result.sessionId) {
@@ -1852,6 +1855,7 @@ const runNativeAgentTurnSignedIn = async (options: {
       cursor: nativeHistoryCursorFromMessages(options.turnId, messages),
       integrityKey: options.stateIntegrityKey,
     });
+    markTurnStep("nativeStateSealed");
   } catch (error) {
     await kept?.discard().catch(() => undefined);
     throw error;

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { markTurnStep } from "./turn-timing.js";
 import {
   CLOUD_CLI_NATIVE_RESULT_MAX_CHARS,
   CLOUD_CLI_SESSION_LOST_MARK,
@@ -824,6 +825,7 @@ export const runOrchestratorTurn = async (args: {
       } catch (readyError) {
         error = asError(readyError).message;
       }
+      markTurnStep("orchestratorToolsSettled");
     }
     finalText = native.finalText.trim();
     error = native.error ?? error;
@@ -851,9 +853,11 @@ export const runOrchestratorTurn = async (args: {
     });
   }
 
+  markTurnStep("orchestratorToolsClosed");
   assembler.close();
   lane.emit({ type: "usage", ...usage });
   await lane.flush();
+  markTurnStep("orchestratorLaneFlushed");
   if (lane.failure && !error) error = lane.failure.message;
 
   let checkpointMs = 0;
@@ -881,6 +885,7 @@ export const runOrchestratorTurn = async (args: {
       },
     });
     checkpointMs = Math.round(performance.now() - started);
+    markTurnStep("orchestratorCheckpointed");
     return {
       ok: !error,
       finalText,

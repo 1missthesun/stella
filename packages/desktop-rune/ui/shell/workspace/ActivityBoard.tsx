@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   currentStepText,
+  mergeBoardTaskStatus,
   presentBoard,
   stepOutcomeShown,
   type ActivitySnapshot,
@@ -63,7 +64,7 @@ export function useActivityBoard(conversationId: string | null | undefined, task
   }, []);
   return useMemo(() => {
     const known: Record<string, BoardTaskStatus> = { ...snapshot.tasks };
-    for (const task of tasks) known[task.id] = { ...snapshot.tasks[task.id], ...boardTaskStatus(task) };
+    for (const task of tasks) known[task.id] = mergeBoardTaskStatus(snapshot.tasks[task.id], boardTaskStatus(task));
     const board = presentBoard(snapshot.items, known, Math.max(now, Date.now()), snapshot.steps);
     const steps: Record<string, readonly TaskStep[]> = {};
     for (const [id, entry] of Object.entries(snapshot.steps)) if (entry.steps.length > 0) steps[id] = entry.steps;
@@ -206,7 +207,10 @@ export const BoardItemRow = memo(function BoardItemRow({
   const expandable = checklists.length > 0;
   const task = linked.length > 0 ? tasks.find((entry) => entry.id === linked[0]) : undefined;
   const line = working
-    ? (currentStepText(checklists[0]?.steps) ?? (expandable ? undefined : task?.statusText?.trim()) ?? item.shownNote)
+    ? // With a checklist, the step it's on; between steps, nothing (the checklist is the plan).
+      expandable
+      ? currentStepText(checklists[0]?.steps)
+      : (task?.statusText?.trim() ?? item.shownNote)
     : item.shownNote;
   // Open, the checklist says what the line said.
   const lineShown = Boolean(line) && !(expanded && line && inChecklists(line, checklists));

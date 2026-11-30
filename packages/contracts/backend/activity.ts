@@ -405,10 +405,10 @@ export const currentStepText = (steps: readonly TaskStep[] | undefined): string 
 const FILLER_WORDS = new Set(
   (
     "a an and the to of in on for with at by from as is it its this that be now so " +
-    "no not yet later before after until you your yes answer reply ask asked asking " +
+    "no not yet later before after until you your yes answer reply ask asked asking await awaiting decision " +
     "done finish finished complete completed parked park working work started start starting begin began " +
     "background task tasks running run ran wait waiting step steps checklist all keep keeps kept " +
-    "one two three four five six seven eight nine ten"
+    "one two three four five six seven eight nine ten each every total"
   ).split(" "),
 );
 
@@ -419,7 +419,7 @@ const stem = (word: string): string =>
     .replace(/([b-df-hj-np-tv-z])\1$/u, "$1")
     .slice(0, 5);
 /** Words an outcome can add without saying anything new. */
-const GENERIC_OUTCOME_STEMS = new Set(["completed", "done", "finished", "success", "successfully", "ok", "ran", "run", "worked", "sleep", "slept"].map(stem));
+const GENERIC_OUTCOME_STEMS = new Set(["completed", "done", "finished", "success", "successfully", "ok", "ran", "run", "worked", "sleep", "slept", "final", "first", "last", "then", "after"].map(stem));
 
 const STATE_PREFIX_RE = /^(?:done|finished|completed|parked|working|started|in progress|waiting|update)\s*[:—–-]\s*/iu;
 
@@ -431,7 +431,9 @@ export const informativeNote = (note: string | undefined, title: string): string
   const trimmed = note?.trim().replace(STATE_PREFIX_RE, "").trim();
   if (!trimmed) return undefined;
   const titleStems = new Set(words(title).map(stem));
-  const meaningful = words(trimmed).filter((word) => !FILLER_WORDS.has(word) && !titleStems.has(stem(word)));
+  const meaningful = words(trimmed).filter(
+    (word) => !FILLER_WORDS.has(word) && !titleStems.has(stem(word)) && !/^[\p{N}/.]+[a-z]{0,3}$/u.test(word) && !GENERIC_OUTCOME_STEMS.has(stem(word)),
+  );
   return meaningful.length > 0 ? trimmed : undefined;
 };
 
@@ -440,7 +442,8 @@ export const stepOutcomeShown = (step: TaskStep): string | undefined => {
   if (!step.outcome) return undefined;
   const subjectStems = new Set(words(`${step.subject} ${step.activeForm ?? ""}`).map(stem));
   const novel = words(step.outcome).filter((word) => {
-    if (/^\p{N}+$/u.test(word) || word.length < 3 || FILLER_WORDS.has(word)) return false;
+    // Counts and timings ("3", "25s", "2m") say nothing a step's title doesn't.
+    if (/^[\p{N}/.]+[a-z]{0,3}$/u.test(word) || word.length < 3 || FILLER_WORDS.has(word)) return false;
     const root = stem(word);
     return !subjectStems.has(root) && !GENERIC_OUTCOME_STEMS.has(root);
   });
@@ -469,6 +472,13 @@ export type PresentedBoard = {
 };
 
 const TERMINAL: ReadonlySet<BoardTaskStatus["status"]> = new Set(["completed", "failed", "canceled"]);
+
+/**
+ * A task as the account knows it, overlaid with this device's own view. A finish heard from either
+ * side stands: a device that missed the end still holds the task as running.
+ */
+export const mergeBoardTaskStatus = (account: BoardTaskStatus | undefined, local: BoardTaskStatus): BoardTaskStatus =>
+  account && TERMINAL.has(account.status) && !TERMINAL.has(local.status) ? { ...local, ...account } : { ...account, ...local };
 
 const REPORT_LABEL_RE = /^(?:outcome|result|status|summary)\s*:\s*/iu;
 const SUBSTANTIAL_NOTE_CHARS = 16;

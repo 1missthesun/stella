@@ -189,7 +189,9 @@ function BoardRow({
     .filter((entry): entry is { id: string; steps: readonly TaskStep[] } => Boolean(entry.steps?.length));
   const task = linked.length > 0 ? data.tasks.find((entry) => entry.id === linked[0]) : undefined;
   const line = working
-    ? (currentStepText(checklists[0]?.steps) ?? (checklists.length > 0 ? undefined : task?.statusText?.trim()) ?? item.shownNote)
+    ? checklists.length > 0
+      ? currentStepText(checklists[0]?.steps)
+      : (task?.statusText?.trim() ?? item.shownNote)
     : item.shownNote;
   const canFocus = item.seq !== undefined || linked.length > 0;
   const icon = working ? (

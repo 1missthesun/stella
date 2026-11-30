@@ -302,6 +302,22 @@ const prune = (currentFile) => {
   }
 };
 
+/** Runs an executable as plain Bun (`BUN_BE_BUN=1`) and reports whether it exited 0. */
+const runOnce = (file, args, timeoutMs) =>
+  new Promise((resolve) => {
+    const startedAt = Date.now();
+    const child = spawn(file, args, { env: { ...process.env, BUN_BE_BUN: "1" }, stdio: "ignore", windowsHide: true });
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      resolve({ ok: false, detail: error.message, ms: Date.now() - startedAt });
+    });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ ok: code === 0, detail: signal ?? `exit ${code}`, ms: Date.now() - startedAt });
+    });
+  });
+
 /**
  * Builds the AOT worker when it is stale. Returns `{ built }`, or
  * `{ built: false, reason }`; `reason: "unsupported"` means this computer has
@@ -350,6 +366,17 @@ export const buildRuntimeWorkerAot = async ({ force = false, log = () => {}, bun
       // The same build already in place (and running, on Windows) stays.
       if (!existsSync(target)) throw error;
     }
+    // Run the new executable once before publishing it. That proves it starts
+    // here, and it pays the first-launch malware scan (about 1 s for a fresh
+    // ad-hoc-signed file on macOS, also scanned by Defender on Windows) in
+    // this background build instead of at the next worker start; the verdict
+    // is cached for the file.
+    const warmup = await runOnce(target, ["--version"], 120_000);
+    if (!warmup.ok) {
+      markRuntimeAotFailed(repoRoot, stamp, `executable did not start (${warmup.detail})`);
+      return { built: false, reason: "failed" };
+    }
+    log(`first launch ${warmup.ms}ms`);
     const compilerVersion = await new Promise((resolve) => {
       const child = spawn(compiler, ["--revision"], { env: { ...process.env, BUN_BE_BUN: "1" }, windowsHide: true });
       let out = "";

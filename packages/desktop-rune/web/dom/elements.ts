@@ -210,19 +210,28 @@ export function Surface(raw: SurfaceProps) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
+  if (p.onPointer) s.touchAction = p.touch ?? "none";
   const pointer = (kind: "move" | "down" | "up" | "leave") => (e: React.PointerEvent) => {
-    if (kind === "down") (e.currentTarget as HTMLElement).focus({ preventScroll: true });
+    if (kind === "down") {
+      const target = e.currentTarget as HTMLElement;
+      target.focus({ preventScroll: true });
+      // Moves keep coming while the button is held outside it, as the engine's surfaces do.
+      target.setPointerCapture?.(e.pointerId);
+    }
+    if (kind === "leave" && e.buttons) return;
     p.onPointer?.({ kind, ...point(e), button: kind === "move" || kind === "leave" ? null : button(e.button), buttons: e.buttons, clicks: e.detail, mods: modsOf(e) });
   };
-  return h.wrap(createElement("img", {
+  // Without an image it's a plain box: an <img> with no source doesn't stretch between absolute
+  // edges (a replaced element keeps its own size), so an input layer over a chart or map would have none.
+  const src = p.src ? webSrc(p.src) || undefined : undefined;
+  return h.wrap(createElement(src ? "img" : "div", {
     ...h.props,
-    src: p.src ? webSrc(p.src) || undefined : undefined,
-    alt: "",
-    draggable: false,
+    ...(src ? { src, alt: "", draggable: false } : {}),
     tabIndex: 0,
     onPointerMove: p.onPointer ? pointer("move") : undefined,
     onPointerDown: p.onPointer ? pointer("down") : undefined,
     onPointerUp: p.onPointer ? pointer("up") : undefined,
+    onPointerCancel: p.onPointer ? pointer("up") : undefined,
     onPointerLeave: p.onPointer ? pointer("leave") : undefined,
     onWheel: p.onWheel ? (e: React.WheelEvent) => p.onWheel?.({ ...point(e), dx: -e.deltaX, dy: -e.deltaY, mode: e.deltaMode === 1 ? "line" : "pixel", mods: modsOf(e) }) : undefined,
     onKeyDown: p.onKeyRaw ? (e: React.KeyboardEvent) => { e.preventDefault(); p.onKeyRaw?.({ type: "down", key: e.key, text: e.key.length === 1 ? e.key : null, mods: modsOf(e) }); } : undefined,

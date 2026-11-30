@@ -337,6 +337,7 @@ export function useHost(p: BoxProps, base: string): Host {
 
   const typed = useRef({ text: "", at: 0 });
   const dropDepth = useRef(0);
+  /** A drag in progress, from where it started (viewport points). `onDrag`'s x/y are in the element's own points from its top left as drawn, as the engine reports them. */
   const drag = useRef<{ x: number; y: number; started: boolean; id: number } | null>(null);
   const suppressClick = useRef(false);
 
@@ -466,6 +467,10 @@ export function useHost(p: BoxProps, base: string): Host {
     };
   }
   if (p.onDrag) {
+    const local = (e: React.PointerEvent, x: number, y: number) => {
+      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      return { x: x - r.left, y: y - r.top };
+    };
     d.onPointerDown = (e: React.PointerEvent) => {
       if (e.button !== 0) return;
       drag.current = { x: e.clientX, y: e.clientY, started: false, id: e.pointerId };
@@ -479,10 +484,10 @@ export function useHost(p: BoxProps, base: string): Host {
         if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
         s.started = true;
         (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-        latest.current.onDrag?.({ phase: "start", dx: 0, dy: 0, x: s.x, y: s.y });
+        latest.current.onDrag?.({ phase: "start", dx: 0, dy: 0, ...local(e, s.x, s.y) });
       }
       e.stopPropagation();
-      latest.current.onDrag?.({ phase: "move", dx, dy, x: e.clientX, y: e.clientY });
+      latest.current.onDrag?.({ phase: "move", dx, dy, ...local(e, e.clientX, e.clientY) });
     };
     const end = (e: React.PointerEvent) => {
       const s = drag.current;
@@ -490,7 +495,7 @@ export function useHost(p: BoxProps, base: string): Host {
       if (!s || !s.started) return;
       suppressClick.current = true;
       setTimeout(() => { suppressClick.current = false; }, 0);
-      latest.current.onDrag?.({ phase: "end", dx: e.clientX - s.x, dy: e.clientY - s.y, x: e.clientX, y: e.clientY });
+      latest.current.onDrag?.({ phase: "end", dx: e.clientX - s.x, dy: e.clientY - s.y, ...local(e, e.clientX, e.clientY) });
     };
     d.onPointerUp = end;
     d.onPointerCancel = end;

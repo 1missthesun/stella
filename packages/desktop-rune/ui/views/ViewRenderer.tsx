@@ -10,7 +10,9 @@ import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitl
 import { font, fontSize, hex, look, mix, radius as radii, useTokens, type Tokens } from "../theme";
 import type { Cursor } from "../rune";
 import { ViewCanvas, type SubscribeCanvas } from "./ViewCanvas";
-import { ViewChart } from "./ViewChart";
+import { ViewChart, ViewSparkline } from "./ViewChart";
+import { ViewDatePicker } from "./ViewDatePicker";
+import { ViewMap } from "./ViewMap";
 import { ViewTable } from "./ViewTable";
 import { PreviewProblem } from "../shell/display/preview-states";
 import { reportRendererError } from "@/platform/diagnostics/report-error";
@@ -424,6 +426,12 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
       return <ViewList id={id} node={node} path={path} t={t} />;
     case "Chart":
       return <ViewChart p={p} paint={paint} />;
+    case "Sparkline":
+      return <ViewSparkline p={p} paint={paint} />;
+    case "Map":
+      return <ViewMap id={id} p={p} paint={paint} fire={fire} />;
+    case "DatePicker":
+      return <ViewDatePicker id={id} p={p} onChange={fire("onChange")} fill={fillMain(p.width, inRow)} />;
     case "Canvas":
       return <ViewCanvas p={p} paint={paint} onPointer={fire("onPointer")} subscribeCanvas={subscribeCanvas} />;
     default:
@@ -676,8 +684,9 @@ function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: str
   const kept = useRef<{ start: number; rows: ViewChild[][]; keys: (string | number)[]; count: number } | null>(null);
   const seen = shown.current;
   if (!windowed || !seen || (seen.first >= start && seen.last < end) || kept.current?.count !== count) kept.current = { start, rows, keys, count };
+  const reorder = useReorder(node, start, keys, gap, count, dispatch);
   const row = (i: number, nodes: ViewChild[] | undefined, key: string) => (
-    <col key={`k${key}`} id={`${id}/r${key}`} w="full" pb={i < count - 1 ? gap : 0}>
+    <col key={`k${key}`} id={`${id}/r${key}`} w="full" pb={i < count - 1 ? gap : 0} {...(reorder ? reorder.rowProps(i, key, t) : {})}>
       {p.dividers && i > 0 ? <box h={1} w="full" fill={t.c.border} mb={gap} /> : null}
       <Children nodes={nodes} path={`${path}.r${key}`} />
     </col>
@@ -706,6 +715,115 @@ function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: str
       {list}
     </col>
   );
+}
+
+/** A press that moves less than this before the row lifts is left to what's under it. */
+const REORDER_SLOP = 5;
+/** How long a dropped row waits for the view's new order before it slides back. */
+const REORDER_WAIT_MS = 1200;
+
+type ReorderDrag = { key: string; from: number; dy: number; to: number; lifted: boolean };
+type ReorderSettle = { from: number; to: number; key: string; order: string; at: number };
+
+/**
+ * `List onReorder`: a row pressed and dragged lifts and follows the pointer (a `y` offset, no
+ * layout), the rows it passes slide out of its way on a spring, and on drop it springs into its
+ * slot and `onReorder(from, to)` goes to the view. The offsets stay until the view's new order
+ * arrives, and go in the same frame as it (with no spring), so nothing jumps.
+ */
+function useReorder(node: ViewNode, start: number, keys: (string | number)[], gap: number, count: number, dispatch: Dispatch) {
+  const handler = node.h?.onReorder;
+  const heights = useRef(new Map<string, number>());
+  const [drag, setDragState] = useState<ReorderDrag | null>(null);
+  const dragRef = useRef<ReorderDrag | null>(null);
+  const setDrag = (next: ReorderDrag | null) => {
+    dragRef.current = next;
+    setDragState(next);
+  };
+  const [settle, setSettle] = useState<ReorderSettle | null>(null);
+  const order = keys.join("\u0000");
+  const settled = settle !== null && settle.order !== order;
+  useEffect(() => {
+    if (!settle) return;
+    if (settled) {
+      setSettle(null);
+      return;
+    }
+    const timer = setTimeout(() => setSettle(null), REORDER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [settle, settled]);
+  if (handler === undefined) return null;
+  const keyAt = (i: number) => String(keys[i - start] ?? i);
+  const heightAt = (i: number) => (heights.current.get(keyAt(i)) ?? 44) + (i < count - 1 ? gap : 0);
+  const targetFor = (from: number, dy: number) => {
+    let to = from;
+    if (dy > 0) {
+      let passed = 0;
+      for (let i = from + 1; i < start + keys.length; i++) {
+        const h = heightAt(i);
+        if (dy < passed + h / 2) break;
+        passed += h;
+        to = i;
+      }
+    } else if (dy < 0) {
+      let passed = 0;
+      for (let i = from - 1; i >= start; i--) {
+        const h = heightAt(i);
+        if (-dy < passed + h / 2) break;
+        passed += h;
+        to = i;
+      }
+    }
+    return to;
+  };
+  // Where each row is drawn, from the drag in flight or the drop waiting for its new order.
+  const live = drag?.lifted ? { from: drag.from, to: drag.to, key: drag.key } : settle && !settled ? settle : null;
+  const lift = live ? heightAt(live.from) : 0;
+  const slotOffset = (from: number, to: number) => {
+    let y = 0;
+    if (to > from) for (let i = from + 1; i <= to; i++) y += heightAt(i);
+    else for (let i = to; i < from; i++) y -= heightAt(i);
+    return y;
+  };
+  const rowProps = (i: number, key: string, t: Tokens): Record<string, unknown> => {
+    const out: Record<string, unknown> = {
+      cursor: drag?.lifted ? "grabbing" : "grab",
+      onSize: (r: { h: number }) => {
+        heights.current.set(key, r.h - (i < count - 1 ? gap : 0));
+      },
+      onDrag: (d: { phase: string; dy: number }) => {
+        if (d.phase === "start") {
+          setDrag({ key, from: i, dy: 0, to: i, lifted: false });
+          return;
+        }
+        const cur = dragRef.current;
+        if (!cur || cur.key !== key) return;
+        if (d.phase === "move") {
+          if (!cur.lifted && Math.abs(d.dy) < REORDER_SLOP) return;
+          setDrag({ ...cur, lifted: true, dy: d.dy, to: targetFor(cur.from, d.dy) });
+          return;
+        }
+        setDrag(null);
+        if (!cur.lifted) return;
+        const to = targetFor(cur.from, d.dy);
+        if (to === cur.from) return;
+        setSettle({ from: cur.from, to, key, order, at: Date.now() });
+        dispatch(handler, { from: cur.from, to });
+      },
+    };
+    if (settled) return Object.assign(out, { y: 0 });
+    if (!live) return out;
+    if (key === live.key) {
+      // The lifted row: on the pointer while dragging, then into its slot.
+      const y = drag?.lifted ? drag.dy : slotOffset(live.from, live.to);
+      Object.assign(out, { y, raise: 3, shadows: drag?.lifted ? t.shadow.lg : undefined, fill: t.c.background, radius: radii.md, ...(drag?.lifted ? {} : { motion: { dur: 0.22, bounce: 0 } }) });
+      return out;
+    }
+    const shift = live.to > live.from && i > live.from && i <= live.to ? -lift : live.to < live.from && i >= live.to && i < live.from ? lift : 0;
+    Object.assign(out, { y: shift, motion: { dur: 0.2, bounce: 0 } });
+    return out;
+  };
+  return { rowProps };
 }
 
 export function slotNodes(value: unknown): ViewChild[] | null {

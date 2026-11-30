@@ -452,7 +452,7 @@ async function start() {
       ...(has("--default-size") ? {} : { STELLA_RUNE_W: String(w), STELLA_RUNE_H: String(h) }),
       STELLA_RUNE_THEME: process.env.THEME ?? "dark",
       STELLA_RUNE_SERVICES: has("--no-services") ? "0" : "1",
-      ...Object.fromEntries(["STELLA_RUNE_APP", "STELLA_RUNE_WINDOW", "STELLA_RUNE_GALLERY"].filter((key) => process.env[key]).map((key) => [key, process.env[key]!])),
+      ...Object.fromEntries(["STELLA_RUNE_APP", "STELLA_RUNE_WINDOW", "STELLA_RUNE_GALLERY", "STELLA_VIEW_FILE", "STELLA_VIEW_THEME"].filter((key) => process.env[key]).map((key) => [key, process.env[key]!])),
     });
     // Rune's own diagnostics (RUNE_FRAME_LOG, RUNE_LOOP_CHECK) reach the engine as set.
     for (const [key, value] of Object.entries(process.env)) if (key.startsWith("RUNE_") && key !== "RUNE_RUN" && value) env[key] ??= value;

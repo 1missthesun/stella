@@ -178,7 +178,6 @@ import type {
   OwnerFenceUnregisterInput,
   OwnerFenceUnregisterResult,
 } from "./owner-fence.js";
-import { serveLegacyOwnerFenceRoute } from "./owner-fence-legacy-route.js";
 import type {
   TurnStateOwnerOp,
   TurnStateOwnerResult,
@@ -1470,22 +1469,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/owner-fence/")) {
-      return await serveLegacyOwnerFenceRoute(
-        {
-          register: (input) => this.fenceRegister(input),
-          unregister: (input) => this.fenceUnregister(input),
-          assert: (input) => this.fenceAssert(input),
-          begin: (input) => this.beginOwnerFence(input),
-          assertBlocked: (generation) =>
-            this.ownerFence().assertBlocked(generation),
-          release: (generation) => this.ownerFence().release(generation),
-          turnState: (op, body) => this.turnStateOperation(op, body),
-        },
-        url.pathname.slice("/owner-fence/".length),
-        request,
-      );
-    }
     if (url.pathname === "/live") {
       if (
         (request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket"

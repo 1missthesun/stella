@@ -23,7 +23,6 @@ import type { UserAskCalls, UserAskViews } from "./user-asks.js";
 import type { ClaudeSessionCalls } from "./claude-sessions.js";
 import type { AgentLogCalls } from "./agent-logs.js";
 import type { EmailCalls, EmailViews } from "./email.js";
-import type { EmailDigestCalls, EmailDigestViews } from "./email-digest-legacy.js";
 import type { McpServerCalls } from "./mcp-servers.js";
 import type { SavedValueCalls, SavedValueViews } from "./saved-values.js";
 import type { ViewStorageCalls, ViewStorageViews } from "./view-storage.js";
@@ -59,7 +58,6 @@ export type BackendCalls = SystemCalls &
   ClaudeSessionCalls &
   AgentLogCalls &
   EmailCalls &
-  EmailDigestCalls &
   McpServerCalls &
   SavedValueCalls &
   ViewStorageCalls &
@@ -85,7 +83,6 @@ export type BackendViews = ConversationViews &
   BrowserViews &
   UserAskViews &
   EmailViews &
-  EmailDigestViews &
   SavedValueViews &
   ViewStorageViews &
   ViewIndexViews;

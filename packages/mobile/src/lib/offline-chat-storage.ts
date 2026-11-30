@@ -11,7 +11,6 @@ import {
   loadAccountChatCleanupProgress,
   markAccountCanonicalChatCleared,
 } from "./chat-account-cleanup-state";
-import { deleteLegacyChatIndex } from "./legacy-chat-index";
 import {
   accountChatMetadataReadsBlocked,
   beginAccountChatMetadataCleanup,
@@ -261,7 +260,6 @@ async function recoverInterruptedAccountCleanup(): Promise<void> {
     const progress = await loadAccountChatCleanupProgress(token);
     if (!progress.canonicalCleared) {
       invalidateChatStorageForAccountCleanup();
-      await deleteLegacyChatIndex();
       await clearAllChatStorage();
       await markAccountCanonicalChatCleared(token);
     }
@@ -289,7 +287,6 @@ async function openTranscriptDb(): Promise<SQLiteDatabase | null> {
     TRANSCRIPT_DB_NAME,
   )) as unknown as SQLiteDatabase;
   await db.execAsync(TRANSCRIPT_SCHEMA);
-  void deleteLegacyChatIndex().catch(() => {});
   return db;
 }
 

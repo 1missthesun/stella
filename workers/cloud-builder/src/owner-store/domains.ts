@@ -26,7 +26,6 @@ import { userAsksDomain } from "./domains/user-asks.js";
 import { claudeSessionsDomain } from "./domains/claude-sessions.js";
 import { agentLogsDomain } from "./domains/agent-logs.js";
 import { emailDomain } from "./domains/email.js";
-import { emailDigestLegacyDomain } from "./domains/email-digest-legacy.js";
 import { mcpServersDomain } from "./domains/mcp-servers.js";
 import { viewsDomain } from "./domains/views.js";
 import { deviceOfflineDomain } from "./domains/device-offline.js";
@@ -76,7 +75,6 @@ export const ownerDomains: OwnerDomain[] = [
   agentEventsDomain,
   agentReportsDomain,
   emailDomain,
-  emailDigestLegacyDomain,
   agentLogsDomain,
   mcpServersDomain,
   deviceOfflineDomain,

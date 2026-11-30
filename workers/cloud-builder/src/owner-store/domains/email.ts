@@ -349,6 +349,16 @@ export const EMAIL_TOLD_MIGRATION = {
   statements: ["ALTER TABLE email_state ADD COLUMN told_digest TEXT"],
 };
 
+// The first email digest's tables; its read-only stand-in domain is gone.
+export const EMAIL_DROP_OLD_DIGEST_MIGRATION = {
+  id: "email.9-drop-old-digest",
+  statements: [
+    "DROP TABLE IF EXISTS email_digests",
+    "DROP TABLE IF EXISTS email_digest_state",
+    "DROP TABLE IF EXISTS email_digest_seen",
+  ],
+};
+
 type StateRow = {
   enabled: number;
   note: string;
@@ -1537,6 +1547,7 @@ const runningEmailDomain = {
     EMAIL_STELLA_MIGRATION,
     EMAIL_TOLD_MIGRATION,
     FAKE_GMAIL_MIGRATION,
+    EMAIL_DROP_OLD_DIGEST_MIGRATION,
   ],
   calls: {
     "email.setEnabled": {

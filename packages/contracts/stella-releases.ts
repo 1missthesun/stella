@@ -57,6 +57,21 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "Smooth dictation and live drawings again",
+    summary: "The dictation waveform and animated drawings in views move smoothly again, and Stella's list of what's running stays accurate.",
+    tags: ["Fixes"],
+    highlights: [
+      "The dictation waveform, animated drawings in views and Show Stella's ink move smoothly again, while Stella still draws nothing when the screen is still.",
+      "Helpers that finished their work show as done instead of running for days.",
+    ],
+    more: [
+      "Stella frees the memory an update's old screens used, instead of keeping it until restart.",
+      "Running a second copy of Stella no longer closes the first one's browser connection when it quits.",
+      "Stella reads back her own long conversations faster and more precisely.",
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "Lighter, smoother, and richer views",
     summary: "Stella uses much less memory and CPU, scrolls smoothly, and views can now show maps, photos, sound and ask AI.",
     tags: ["New", "Polish", "Fixes"],

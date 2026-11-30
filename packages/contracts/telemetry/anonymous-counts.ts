@@ -55,6 +55,8 @@ export const TURN_ERROR_KINDS = [
   "content-blocked",
   "context-limit",
   "free-allowance-exhausted",
+  "local-model-missing",
+  "local-model-unreachable",
   "malformed-request",
   "model-restriction",
   "network",

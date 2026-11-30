@@ -20,7 +20,7 @@ import {
 import { sha256Hex } from "./hash.js";
 
 export const TURN_BROKER_MAX_TTL_MS = 30 * 60_000;
-export const TURN_BROKER_MAX_REQUESTS = 4_096;
+export const TURN_BROKER_MAX_REQUESTS = 16_384;
 
 const CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const UUID_PATTERN =

@@ -200,17 +200,17 @@ const budgetChunk = (plan: BillingPlan): number =>
 export const GATEWAY_OWNER_RELAY_LIMITS: Readonly<
   Record<ManagedModelAudienceForLimits, GatewayOwnerRelayLimit>
 > = {
-  free: relayLimit("free", 12),
-  plus: relayLimit("plus", 24),
-  pro: relayLimit("pro", 24),
-  max: relayLimit("max", 24),
+  free: relayLimit("free", 150),
+  plus: relayLimit("plus", 300),
+  pro: relayLimit("pro", 400),
+  max: relayLimit("max", 500),
 };
 
-export const GATEWAY_TEST_ACCOUNT_MINTS_PER_HOUR = 240;
+export const GATEWAY_TEST_ACCOUNT_MINTS_PER_HOUR = 600;
 
 export const GATEWAY_REFUSED_MINTS_PER_HOUR = { owner: 120 } as const;
 
-export const GATEWAY_THROTTLED_LIMIT_SHARE = 0.5;
+export const GATEWAY_THROTTLED_LIMIT_SHARE = 0.75;
 
 export const GATEWAY_MAX_OUTPUT_TOKENS_BY_AUDIENCE: Readonly<
   Partial<Record<ManagedModelAudienceForLimits, number>>
@@ -218,7 +218,8 @@ export const GATEWAY_MAX_OUTPUT_TOKENS_BY_AUDIENCE: Readonly<
 
 export const GATEWAY_NETWORK_LIMITS = {
   free: {
-    relayPerDay: 3_000,
+    /** Per network (hashed IP), not global: a household or office shares it. */
+    relayPerDay: 120_000,
   },
 } as const;
 

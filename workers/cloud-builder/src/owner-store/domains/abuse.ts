@@ -232,6 +232,14 @@ const addDistinct = (values: string[], candidates: string[] | undefined): string
 const count = (value: number | undefined): number =>
   typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 
+/**
+ * Request and mint rates that count as a risk signal. Agent turns on a fast
+ * model legitimately make thousands of model calls an hour, so only rates far
+ * past that score; spend is already capped by the plan's dollar budget.
+ */
+const RISK_REQUESTS_PER_HOUR = 6_000;
+const RISK_MINTS_PER_HOUR = 60;
+
 const riskScore = (
   row: {
     requests: number;
@@ -248,9 +256,9 @@ const riskScore = (
   const hostingShare = row.requests > 0 ? row.hostingRequests / row.requests : 0;
   const failedShare = row.requests > 0 ? row.failedRequests / row.requests : 0;
   let score = 0;
-  if (row.requests / hours > 200) score += 30;
+  if (row.requests / hours > RISK_REQUESTS_PER_HOUR) score += 30;
   if (row.charged / hours > dollarsToMicroCents(2)) score += 30;
-  if (row.mints / hours > 6) score += 20;
+  if (row.mints / hours > RISK_MINTS_PER_HOUR) score += 20;
   if (hostingShare > 0.5) score += 20;
   if (window === "24h" && row.distinctIps > 5) score += 20;
   if (failedShare > 0.5) score += 10;

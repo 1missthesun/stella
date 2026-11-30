@@ -139,7 +139,7 @@ import { journalMirror, journalTurnGate, placedTaskGate, type DesktopJournal, ty
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { localLogMirror, type DesktopLocalLog, type LocalLogMirror } from "./desktop-local-log.ts";
 import { desktopGatewayAccess, resolveStellaModels } from "./desktop-gateway.ts";
-import { desktopContextSources } from "./desktop-sources.ts";
+import { desktopContextSources, desktopBoardSource } from "./desktop-sources.ts";
 import { afterStop, stopStella } from "../stella/stop.ts";
 import {
   appendedEntries,
@@ -1761,6 +1761,7 @@ export function desktopChats(options: DesktopChatsOptions) {
               locale: async () =>
                 opened && (await opened.harness.snapshot(LocaleDoc, opened.root.id, context))?.locale,
               cloudStored: !conversationId.startsWith("local_"),
+              ...(conversationId.startsWith("local_") ? {} : { board: desktopBoardSource(options.siteAuth, conversationId) }),
             }),
             agents: (() => {
               const { agentStarted, agentReported, agentStopped, subagentEnded, agentRunEnded, agentWaiting, agentFinished } = options;

@@ -190,6 +190,10 @@ export const createToolHost = ({
   codeHistoryQuery,
   agentHistoryQuery,
   deviceId,
+  publishView,
+  setViewData,
+  lookupView,
+  activityWriter,
 }: ToolHostOptions) => {
   const stateRoot = stellaDataDir ?? stellaAppDir;
   const toolCatalog = new Map<string, ToolMetadata>();
@@ -481,6 +485,10 @@ export const createToolHost = ({
     webSearch,
     getStellaSiteAuth,
     getCloudBackendAuth,
+    ...(publishView ? { publishView } : {}),
+    ...(setViewData ? { setViewData } : {}),
+    ...(lookupView ? { lookupView } : {}),
+    ...(activityWriter ? { activityWriter } : {}),
     shellState,
     nodeReplRegistry,
     executeTool: executeNestedToolCall,

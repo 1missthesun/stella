@@ -32,6 +32,7 @@ import { deviceOfflineDomain } from "./domains/device-offline.js";
 import { savedValuesDomain } from "./domains/saved-values.js";
 import { viewStorageDomain } from "./domains/view-storage.js";
 import { viewIndexDomain } from "./domains/view-index.js";
+import { activityDomain } from "./domains/activity.js";
 import { RATE_LIMIT_MIGRATION } from "./rate-limit.js";
 import { createOwnerRegistry, type OwnerDomain } from "./registry.js";
 
@@ -82,6 +83,7 @@ export const ownerDomains: OwnerDomain[] = [
   viewStorageDomain,
   viewsDomain,
   viewIndexDomain,
+  activityDomain,
 ];
 
 export const ownerRegistry = createOwnerRegistry(ownerDomains);

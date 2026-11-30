@@ -1,3 +1,4 @@
+import { boardContextBlock, type ActivitySnapshot } from "@stella/contracts/backend/activity";
 import {
   BILLING_UNAVAILABLE_CODE,
   BILLING_UNAVAILABLE_MESSAGE,
@@ -945,7 +946,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
     const { turn, turnCancellation, executionSignal, assertExactTurnActive } =
       args;
     const slackTurn = isSlackConversationId(turn.conversationId);
-    const [home, canonicalPrompts, destinations, pi, emailAccounts] = await Promise.all([
+    const [home, canonicalPrompts, destinations, pi, emailAccounts, board] = await Promise.all([
       args.homeWork,
       args.canonicalPromptsWork,
       args.destinationsWork,
@@ -956,6 +957,12 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
             .ownerInternal({ name: "email.connected", args: {}, ownerGeneration: turn.ownerGeneration })
             .then((response) => (unwrapRpc(response) as { accounts?: string[] }).accounts ?? null)
             .catch(() => null),
+      slackTurn
+        ? undefined
+        : this.ownerGate(turn.ownerId)
+            .ownerInternal({ name: "activity.get", args: { conversationId: turn.conversationId }, ownerGeneration: turn.ownerGeneration })
+            .then((response) => boardContextBlock(unwrapRpc(response) as ActivitySnapshot, Date.now()))
+            .catch(() => undefined),
     ]);
     await assertExactTurnActive();
     const slack = isSlackConversationId(turn.conversationId);
@@ -1001,6 +1008,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
             skillsCatalog: buildCloudSkillsBlock(skillCatalog) || undefined,
             executionContext,
             locale,
+            ...(board ? { board } : {}),
           };
     const modelSpec = (
       agentType: "orchestrator" | "general",

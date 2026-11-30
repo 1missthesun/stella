@@ -23,6 +23,7 @@ export const RESIDENT_SECTION_KEYS: ReadonlySet<string> = new Set([
   "media-access",
   "email",
   "response-language",
+  "conversation-board",
 ]);
 
 export const ENGINE_MODEL_SECTION = "engine-model";

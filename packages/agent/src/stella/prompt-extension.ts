@@ -191,6 +191,15 @@ export function stellaPromptExtension(sources: StellaContextSources, imageBudget
       }),
     ),
     section(
+      "conversation-board",
+      orchestratorOnly(async (_input, context) => {
+        const board = await sources.board?.(context).catch(() => undefined);
+        return board
+          ? `Your board (\`board\` tool): the topics in play. Keep it current; it is shown to the user.\n${board}`
+          : undefined;
+      }),
+    ),
+    section(
       "response-language",
       orchestratorOnly(async (_input, context) => responseLanguageSection(await sources.locale?.(context))?.text),
       { tag: false },

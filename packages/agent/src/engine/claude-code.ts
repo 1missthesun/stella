@@ -81,11 +81,14 @@ export const CLAUDE_CODE_BUILTIN_TOOLS = [
   "Glob",
   "WebSearch",
   "WebFetch",
+  "TaskCreate",
+  "TaskUpdate",
+  "TodoWrite",
 ] as const;
 const CLI_WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
 
 const sameToolName = (name: string): string => name;
-const ENGINE_ONLY_TOOLS = ["TaskStop", "Monitor", "Grep", "Glob", "WebSearch", "WebFetch"] as const;
+const ENGINE_ONLY_TOOLS = ["TaskStop", "Monitor", "Grep", "Glob", "WebSearch", "WebFetch", "TaskCreate", "TaskUpdate", "TodoWrite"] as const;
 const WRAPPED_TOOLS = ["Read", "Edit", "Write", "Bash"] as const;
 
 export const claudeCodeContextWindow = (model: string): number => (/\[1m\]/i.test(model) ? 1_000_000 : 200_000);

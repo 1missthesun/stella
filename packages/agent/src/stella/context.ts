@@ -23,4 +23,6 @@ export type StellaContextSources = {
   executionContext(conversationId: ConversationId, context: Context): Promise<ExecutionContextSnapshot | undefined>;
   locale?(context: Context): Promise<string | undefined>;
   codeHistory?(agentType: StellaAgentRole["agentType"], context: Context): Promise<boolean>;
+  /** The conversation's board (`boardContextBlock`), for the orchestrator; undefined when it is empty. */
+  board?(context: Context): Promise<string | undefined>;
 };

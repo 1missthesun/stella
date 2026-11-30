@@ -172,6 +172,8 @@ export type ToolHostOptions = {
   setViewData?: import("./defs/view.js").ViewDataSetter;
   /** Where the host can't read a view's newest version from the account through a Stella Cloud session (the cloud sandbox). */
   lookupView?: import("./defs/view.js").ViewLookup;
+  /** Where the host can't write a task's steps or the board through a Stella Cloud session (the cloud sandbox). */
+  activityWriter?: import("./defs/activity.js").ActivityWriter;
   codeConnectClient?: import("../connectors/connect-service.js").ReplConnectClient;
   codeHistoryQuery?: (
     args: Record<string, unknown>,

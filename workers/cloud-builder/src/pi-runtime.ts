@@ -318,6 +318,8 @@ export type PiTurnSources = {
   executionContext: ExecutionContextSnapshot;
   locale?: string;
   history?: boolean;
+  /** The conversation's board as the turn began (`boardContextBlock`). */
+  board?: string;
 };
 
 export type PiTurnBinding = {
@@ -856,6 +858,7 @@ export class PiConversationRuntime {
         const sources = await turn();
         return sources.history ?? sources.memory.enabled;
       },
+      board: async () => (await turn()).board,
     };
   }
 

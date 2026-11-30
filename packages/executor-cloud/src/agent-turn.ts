@@ -1,5 +1,5 @@
 import type { CloudTurnAttemptPaths } from "@stella/contracts/cloud-turn-attempt";
-import { resolveClaudeCodeToolSet } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
+import { claudeTaskStepIngester, resolveClaudeCodeToolSet } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
 import { constants as fsConstants, existsSync } from "node:fs";
 import {
   chown,
@@ -57,6 +57,7 @@ import {
   type CloudViewRequest,
   type CloudViewResponse,
 } from "./cloud-view-protocol.js";
+import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest, type CloudStepsResponse } from "./cloud-activity-protocol.js";
 import { createBrokerConnectClient } from "./cloud-code-services.js";
 import { createBrokerCloudBrowser } from "./cloud-browser-client.js";
 import { CODE_TOOL_CLOUD_AGENT_DESCRIPTION } from "@stella/runtime/kernel/tools/defs/code-def.js";
@@ -596,6 +597,21 @@ export const runAgentTurn = (
               if (!body.ok) throw new Error(body.error);
               return body.view;
             },
+            // A task's step checklist goes into the account (every device shows it) through the turn broker.
+            // Its orchestrator-only `board` never runs here.
+            activityWriter: {
+              steps: async ({ ops }) => {
+                const request: CloudStepsRequest = { turnId: input.turnId, ops };
+                const response = await postJson(CLOUD_ACTIVITY_PATH, request);
+                const body = (await response.json().catch(() => null)) as CloudStepsResponse | null;
+                if (!body) throw new Error(`the chat didn't answer (${response.status})`);
+                if (!body.ok) throw new Error(body.error);
+                return { steps: body.steps };
+              },
+              board: async () => {
+                throw new Error("The board is Stella's.");
+              },
+            },
             agentHistoryQuery: async (args) => {
               const response = await postJson("/api/cloud/history", { turnId: input.turnId, args });
               const body = (await response.json().catch(() => null)) as { ok?: boolean; result?: unknown; error?: string } | null;
@@ -788,7 +804,18 @@ export const runAgentTurn = (
                 ? { recoveryHistory: input.history ?? [] }
                 : {}),
               claudeToolHost: claudeToolMcpHost,
-              onStreamEvent: cloudAgentProgressFromStream(emitEvent),
+              onStreamEvent: (() => {
+                const progress = cloudAgentProgressFromStream(emitEvent);
+                // Claude's own TaskCreate / TaskUpdate / TodoWrite keep this task's step checklist.
+                const steps = claudeTaskStepIngester((ops) => {
+                  const request: CloudStepsRequest = { turnId: input.turnId, ops };
+                  void postJson(CLOUD_ACTIVITY_PATH, request).catch(() => undefined);
+                });
+                return (event: Parameters<typeof progress>[0]) => {
+                  progress(event);
+                  steps(event);
+                };
+              })(),
               inbox: {
                 take: async () => {
                   const taken = await inbox.take();

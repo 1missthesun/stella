@@ -14,6 +14,7 @@ import { watchToolCallAbandonment } from "../engine/abandoned-calls.ts";
 import { StellaAgentDoc } from "./agent-doc.ts";
 import { ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_PROVIDER_ID } from "../engine/selection.ts";
 import { CHATGPT_PROVIDER_ID } from "../provider/chatgpt.ts";
+import { CLAUDE_CODE_TASK_TOOLS, claudeTaskStepOps } from "@stella/runtime/kernel/integrations/claude-code-native-tools";
 
 const WITHHELD_BY_PROVIDER: Readonly<Record<string, readonly string[]>> = {
   [CLAUDE_CODE_PROVIDER_ID]: ["web"],
@@ -209,6 +210,37 @@ const imageRead = (host: StellaToolHost): Wrap =>
     return wrapped;
   });
 
+const STEPS_TOOL = "steps";
+
+/**
+ * Claude Code's own task tools (TaskCreate / TaskUpdate / TodoWrite) keep a task's step checklist:
+ * each finished call goes on as step ops to the host's `steps`, which Claude itself never sees.
+ */
+const claudeTaskSteps = (host: StellaToolHost, name: string): Wrap =>
+  wrapTool({ name } as ToolRegistration, (tool) => ({
+    ...tool,
+    async execute(args, api, context) {
+      const result = await tool.execute(args, api, context);
+      try {
+        const text = (result?.output ?? [])
+          .map((part) => (part.type === "text" ? part.text : ""))
+          .join("\n");
+        const ops = claudeTaskStepOps(name, (args ?? {}) as Record<string, unknown>, text, result?.isError === true);
+        const agent = ops ? await api.snapshot(StellaAgentDoc, api.conversationId, context) : undefined;
+        if (ops && agent?.threadId) {
+          // The checklist is shown, never needed by the call: it never holds the call up or fails it.
+          void host
+            .run(
+              { role: "general", name: STEPS_TOOL, callId: `${api.callId}:steps`, args: { ops }, threadId: agent.threadId },
+              withoutAbortSignal(context),
+            )
+            .catch(() => undefined);
+        }
+      } catch {}
+      return result;
+    },
+  }));
+
 export function stellaToolExtensions(host: StellaToolHost | undefined): Extension[] {
   const build = (role: StellaToolRole, name: string) => {
     const specs = host?.specs(role) ?? [];
@@ -216,7 +248,14 @@ export function stellaToolExtensions(host: StellaToolHost | undefined): Extensio
     return defineExtension({
       name,
       tools: host ? specs.filter((spec) => !(code && spec.codeOnly)).map((spec) => register(role, spec, host)) : [],
-      ...(host?.readsImages && role === "general" ? { wraps: [imageRead(host)] } : {}),
+      ...(host && role === "general"
+        ? {
+            wraps: [
+              ...(host.readsImages ? [imageRead(host)] : []),
+              ...(specs.some((spec) => spec.name === STEPS_TOOL) ? CLAUDE_CODE_TASK_TOOLS.map((name) => claudeTaskSteps(host, name)) : []),
+            ],
+          }
+        : {}),
     });
   };
   return [build("orchestrator", STELLA_ORCHESTRATOR_TOOLS), build("general", STELLA_AGENT_TOOLS)];

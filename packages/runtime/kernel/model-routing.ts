@@ -2,6 +2,11 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { isComputerOnlyProviderId } from "@stella/contracts/backend/providers";
 import { modelForUnlistedId } from "@stella/contracts/provider-live-models";
+import {
+  DEFAULT_LOCAL_MODEL_BASE_URL,
+  LOCAL_MODEL_PROVIDER_ID,
+} from "@stella/contracts/local-model";
+import { createLocalOpenAICompatibleModel } from "./local-model-servers.js";
 import type { StellaGatewayAccess, StellaModelSpec } from "@stella/agent/provider/stella";
 import { getModelProviders, getModels } from "./model-catalog.js";
 import { mergeModelHeaders, modelRuntime } from "./model-runtime.js";
@@ -40,33 +45,8 @@ export type ResolvedLlmRoute = {
   stella?: { access: StellaGatewayAccess; spec: StellaModelSpec };
 };
 
-const LOCAL_PROVIDER = "local";
-const DEFAULT_LOCAL_OPENAI_BASE_URL = "http://127.0.0.1:11434/v1";
-
-const createLocalOpenAICompatibleModel = (
-  modelId: string,
-  baseUrl = DEFAULT_LOCAL_OPENAI_BASE_URL,
-): Model<"openai-completions"> => ({
-  id: modelId,
-  name: modelId,
-  api: "openai-completions",
-  provider: LOCAL_PROVIDER,
-  baseUrl,
-  reasoning: false,
-  input: ["text"],
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  contextWindow: 128_000,
-  maxTokens: 8_192,
-  compat: {
-    supportsStore: false,
-    supportsDeveloperRole: false,
-    supportsReasoningEffort: false,
-    supportsUsageInStreaming: false,
-    maxTokensField: "max_tokens",
-    supportsStrictMode: false,
-    supportsLongCacheRetention: false,
-  },
-});
+const LOCAL_PROVIDER = LOCAL_MODEL_PROVIDER_ID;
+const DEFAULT_LOCAL_OPENAI_BASE_URL = DEFAULT_LOCAL_MODEL_BASE_URL;
 
 const parseLocalModelId = (
   rawModelId: string,

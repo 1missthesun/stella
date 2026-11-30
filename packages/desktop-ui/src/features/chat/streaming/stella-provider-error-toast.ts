@@ -54,6 +54,10 @@ export type StellaProviderErrorToastOptions = {
 const stripClaudeCodeMark = (message: string) =>
   message.replace(/^\s*\[claude-code\/[a-z-]+\]\s*/i, '').trim()
 
+// A toast shows plain text, so a command in the message loses its code marks.
+const stripEngineMark = (message: string) =>
+  message.replace(/^\s*\[[a-z-]+\/[a-z-]+\]\s*/i, '').replace(/`/g, '').trim()
+
 const claudeLoginEmailOf = (message: string): string | undefined =>
   /(?:login for|sign-in for|signed in to|Sign in to)\s+([^\s@]+@[^\s@]+?)(?=[.,;)]?(?:\s|$))/i.exec(
     message,
@@ -88,6 +92,11 @@ const CHATGPT_PROVIDER = 'chatgpt'
 const chooseModelAction = {
   label: 'Choose model',
   onClick: openModelPicker,
+}
+
+const chooseLocalModelAction = {
+  label: 'Choose model',
+  onClick: () => openModelPickerAt('local'),
 }
 
 const upgradeAction = {
@@ -358,6 +367,22 @@ export const resolveStellaProviderErrorToast = (
         variant: 'error',
         duration: 9000,
         action: chooseModelAction,
+      }
+    case 'local-model-unreachable':
+      return {
+        title: "Your local model isn't running",
+        description: stripEngineMark(message),
+        variant: 'error',
+        duration: 15000,
+        action: chooseLocalModelAction,
+      }
+    case 'local-model-missing':
+      return {
+        title: "That local model isn't installed",
+        description: stripEngineMark(message),
+        variant: 'error',
+        duration: 15000,
+        action: chooseLocalModelAction,
       }
     case 'timeout':
       return {

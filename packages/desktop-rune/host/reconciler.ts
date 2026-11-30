@@ -21,10 +21,18 @@ class Instance {
   prefix = "";
   /** The `<image src>` whose blob it holds (`srcBlobs`). */
   src?: string;
+  /** The `<markdown images>` targets whose blobs it holds (`srcBlobs`). */
+  images?: Set<string>;
   direct?: Direct;
   /** The size `onSize` last heard. */
   sized?: { w: number; h: number };
   react: Record<string, any> = {};
+  /** Built by a render React hasn't committed yet: the engine and `instances` don't know it, so a
+   *  render React throws away (an interrupted or restarted concurrent render) leaves nothing
+   *  behind. Its children wait here until `place` sends the whole subtree. */
+  unplaced?: Instance[];
+  /** A text element's content, sent once it's placed. */
+  text?: string;
   constructor(readonly id: number, readonly type: string) {}
 
   /** Changes props without a React render, as code writing the DOM in rAF does: patches made in one task go to the engine as one frame. */
@@ -94,7 +102,7 @@ async function fetchSrc(src: string): Promise<Response> {
 }
 
 type SrcBlob = { id: number | null; holders: Set<Instance>; freeing?: ReturnType<typeof setTimeout> };
-/** `<image src>` bytes the engine holds, one blob per source shared by the elements showing it, so an element remounted
+/** `<image src>` and `<markdown images>` bytes the engine holds, one blob per source shared by the elements showing it, so an element remounted
  * with the same source reuses it; it is freed `SRC_BLOB_GRACE_MS` after the last element lets go, which outlasts a hot
  * swap's remount of data-loaded content. */
 const srcBlobs = new Map<string, SrcBlob>();
@@ -108,19 +116,35 @@ function resolveSrc(inst: Instance, src: string): string {
   }
   if (inst.src !== src) {
     dropSrc(inst);
-    let entry = srcBlobs.get(src);
-    if (!entry) {
-      entry = { id: src.startsWith("data:") ? blob(bytesOf(src)) : null, holders: new Set() };
-      srcBlobs.set(src, entry);
-      if (entry.id === null) loadSrc(src, entry);
-    }
-    clearTimeout(entry.freeing);
-    entry.freeing = undefined;
-    entry.holders.add(inst);
+    holdBlob(inst, src);
     inst.src = src;
   }
   const id = srcBlobs.get(src)?.id;
   return id == null ? "" : `blob:${id}`;
+}
+
+/** Makes `inst` a holder of `src`'s blob, loading it the first time. */
+function holdBlob(inst: Instance, src: string) {
+  let entry = srcBlobs.get(src);
+  if (!entry) {
+    entry = { id: src.startsWith("data:") ? blob(bytesOf(src)) : null, holders: new Set() };
+    srcBlobs.set(src, entry);
+    if (entry.id === null) loadSrc(src, entry);
+  }
+  clearTimeout(entry.freeing);
+  entry.freeing = undefined;
+  entry.holders.add(inst);
+}
+
+/** `inst` lets go of `src`'s blob, which is freed `SRC_BLOB_GRACE_MS` after its last holder lets go. */
+function releaseBlob(inst: Instance, src: string) {
+  const entry = srcBlobs.get(src);
+  if (!entry || !entry.holders.delete(inst) || entry.holders.size) return;
+  entry.freeing = setTimeout(() => {
+    if (srcBlobs.get(src) !== entry || entry.holders.size) return;
+    srcBlobs.delete(src);
+    if (entry.id !== null) freeBlob(entry.id);
+  }, SRC_BLOB_GRACE_MS);
 }
 
 function loadSrc(src: string, entry: SrcBlob) {
@@ -140,21 +164,23 @@ function loadSrc(src: string, entry: SrcBlob) {
     // A later render of these elements tries again.
     if (srcBlobs.get(src) !== entry) return;
     srcBlobs.delete(src);
-    for (const inst of entry.holders) inst.src = undefined;
+    for (const inst of entry.holders) {
+      if (inst.src === src) inst.src = undefined;
+      inst.images?.delete(src);
+    }
   });
 }
 
+/** Lets go of every blob `inst` holds. */
 function dropSrc(inst: Instance) {
-  const src = inst.src;
-  if (src === undefined) return;
-  inst.src = undefined;
-  const entry = srcBlobs.get(src);
-  if (!entry || !entry.holders.delete(inst) || entry.holders.size) return;
-  entry.freeing = setTimeout(() => {
-    if (srcBlobs.get(src) !== entry || entry.holders.size) return;
-    srcBlobs.delete(src);
-    if (entry.id !== null) freeBlob(entry.id);
-  }, SRC_BLOB_GRACE_MS);
+  if (inst.src !== undefined) {
+    releaseBlob(inst, inst.src);
+    inst.src = undefined;
+  }
+  if (inst.images) {
+    for (const src of inst.images) releaseBlob(inst, src);
+    inst.images = undefined;
+  }
 }
 
 function bytesOf(src: string): Uint8Array {
@@ -164,41 +190,23 @@ function bytesOf(src: string): Uint8Array {
   return meta.endsWith(";base64") ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(body));
 }
 
-const fetchedImages = new Map<string, number | null>();
-const imageWaiters = new Map<string, Set<Instance>>();
-
-/** `<markdown images>` targets the engine can't read itself load as blobs, as `<image src>` does, once per source. */
+/** `<markdown images>` targets the engine can't read itself load as blobs, as `<image src>` does: one per source,
+ * shared with `<image src>` and freed once no element shows it. */
 function resolveImages(inst: Instance, images: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
+  let held: Set<string> | undefined;
   for (const [written, target] of Object.entries(images)) {
     if (typeof target !== "string" || (!BYTES_SRC.test(target) && !APP_SCHEME_SRC.test(target))) {
       out[written] = target;
       continue;
     }
-    if (!fetchedImages.has(target)) {
-      if (target.startsWith("data:")) fetchedImages.set(target, blob(bytesOf(target)));
-      else {
-        fetchedImages.set(target, null);
-        imageWaiters.set(target, new Set());
-        void fetchSrc(target)
-          .then(async (r) => {
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            fetchedImages.set(target, blob(new Uint8Array(await r.arrayBuffer())));
-            for (const waiting of imageWaiters.get(target) ?? []) {
-              if (!instances.has(waiting.id)) continue;
-              waiting.json = serialize(waiting, waiting.react);
-              ops.props(waiting.id, waiting.json);
-            }
-            flushFrame(true);
-          })
-          .catch((err) => console.error("[ui] image fetch failed", target, err))
-          .finally(() => imageWaiters.delete(target));
-      }
-    }
-    const id = fetchedImages.get(target);
-    if (id === null || id === undefined) imageWaiters.get(target)?.add(inst);
-    else out[written] = `blob:${id}`;
+    holdBlob(inst, target);
+    (held ??= new Set()).add(target);
+    const id = srcBlobs.get(target)?.id;
+    if (id != null) out[written] = `blob:${id}`;
   }
+  for (const src of inst.images ?? []) if (!held?.has(src)) releaseBlob(inst, src);
+  inst.images = held;
   return out;
 }
 
@@ -244,7 +252,10 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
     if (t !== undefined) out.content = t;
   }
   if (inst.type === "image" && typeof out.src === "string") out.src = resolveSrc(inst, out.src);
-  if (inst.type === "markdown" && out.images && typeof out.images === "object") out.images = resolveImages(inst, out.images as Record<string, unknown>);
+  if (inst.type === "markdown") {
+    if (out.images && typeof out.images === "object") out.images = resolveImages(inst, out.images as Record<string, unknown>);
+    else if (inst.images) dropSrc(inst);
+  }
   return JSON.stringify(out);
 }
 
@@ -347,6 +358,32 @@ function dispatchElement(e: ElementEvent) {
 
 let currentPriority = DefaultEventPriority;
 
+/** Sends an element React is committing, and the subtree its render built, to the engine. */
+function place(inst: Instance) {
+  const kids = inst.unplaced;
+  if (!kids) return;
+  inst.unplaced = undefined;
+  ops.create(inst.id, inst.type);
+  if (inst.text !== undefined) {
+    inst.json = JSON.stringify({ content: inst.text });
+    inst.text = undefined;
+    ops.props(inst.id, inst.json);
+  } else {
+    instances.set(inst.id, inst);
+    const props = inst.react;
+    inst.json = serialize(inst, props);
+    ops.props(inst.id, inst.json);
+    if (typeof props.id === "string" && inst.handlers.layout) {
+      fresh.push(inst);
+      layoutHolder.set(layoutKey(inst)!, inst);
+    }
+  }
+  for (const kid of kids) {
+    place(kid);
+    ops.append(inst.id, kid.id);
+  }
+}
+
 function release(inst: Instance) {
   const id = layoutKey(inst);
   if (id !== undefined && layoutById.get(id)?.owner === inst.id) gone.add(id);
@@ -374,9 +411,10 @@ const config: any = {
   NotPendingTransition: null,
   HostTransitionContext: createContext(null),
 
+  // Render-phase work only builds the element: `place` sends it to the engine when React
+  // commits it, since React never says when it drops a render it built elements for.
   createInstance(type: string, props: any, root: Container): Instance {
     const inst = new Instance(nextId++, type);
-    instances.set(inst.id, inst);
     if (root?.scope) {
       inst.scope = root.scope;
       if (type === "window") {
@@ -384,28 +422,22 @@ const config: any = {
         inst.prefix = root.windowPrefix ?? "";
       }
     }
-    ops.create(inst.id, type);
-    inst.json = serialize(inst, props);
-    ops.props(inst.id, inst.json);
-    if (typeof props.id === "string" && inst.handlers.layout) {
-      fresh.push(inst);
-      layoutHolder.set(layoutKey(inst)!, inst);
-    }
+    inst.react = props;
+    inst.unplaced = [];
     return inst;
   },
   createTextInstance(text: string): Instance {
     const inst = new Instance(nextId++, "text");
-    inst.json = JSON.stringify({ content: text });
-    ops.create(inst.id, "text");
-    ops.props(inst.id, inst.json);
+    inst.text = text;
+    inst.unplaced = [];
     return inst;
   },
   shouldSetTextContent: (type: string, props: any) => type === "text" || (textOf(props.children) !== undefined && type !== "row" && type !== "col" && type !== "box" && type !== "window"),
-  appendInitialChild: (p: Instance, c: Instance) => ops.append(p.id, c.id),
-  appendChild: (p: Instance, c: Instance) => ops.append(p.id, c.id),
-  appendChildToContainer: (p: Container | Instance, c: Instance) => ops.append(p.id, c.id),
-  insertBefore: (p: Instance, c: Instance, b: Instance) => ops.insert(p.id, c.id, b.id),
-  insertInContainerBefore: (p: Container | Instance, c: Instance, b: Instance) => ops.insert(p.id, c.id, b.id),
+  appendInitialChild: (p: Instance, c: Instance) => { if (p.unplaced) p.unplaced.push(c); else { place(c); ops.append(p.id, c.id); } },
+  appendChild: (p: Instance, c: Instance) => { place(c); ops.append(p.id, c.id); },
+  appendChildToContainer: (p: Container | Instance, c: Instance) => { place(c); ops.append(p.id, c.id); },
+  insertBefore: (p: Instance, c: Instance, b: Instance) => { place(c); ops.insert(p.id, c.id, b.id); },
+  insertInContainerBefore: (p: Container | Instance, c: Instance, b: Instance) => { place(c); ops.insert(p.id, c.id, b.id); },
   removeChild: (p: Instance, c: Instance) => { release(c); ops.remove(p.id, c.id); },
   removeChildFromContainer: (p: Container | Instance, c: Instance) => { release(c); ops.remove(p.id, c.id); },
   commitUpdate(inst: Instance, _type: string, _old: any, next: any) {

@@ -117,6 +117,8 @@ export type DesktopJournal = {
   }): Promise<void>;
   /** True once for a journal begun just now, while its chat may hold history from before it: that history goes in first. */
   takeFresh?(): boolean;
+  /** Only this computer writes this journal (a chat kept here): there is never anything to catch up on before a turn. */
+  soleWriter?: true;
   relay?(message: RelayedMessage): Promise<void>;
 };
 

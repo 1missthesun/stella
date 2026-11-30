@@ -413,6 +413,8 @@ type Chat = {
   runPlacedAgent: OpenStellaHarness["runPlacedAgent"];
   steerPlacedAgent: OpenStellaHarness["steerPlacedAgent"];
   mirror?: JournalMirror;
+  /** Other devices write this chat's journal too, so a turn first takes in what they wrote. */
+  sharedJournal: boolean;
   modelsReady: Promise<void>;
   journalAdvanced?(): void;
   localLog?: LocalLogMirror;
@@ -1912,10 +1914,12 @@ export function desktopChats(options: DesktopChatsOptions) {
           ? { ...ungatedMirror, importNow: () => modelsReady.then(() => ungatedMirror.importNow()) }
           : undefined;
         void (mirror ? mirror.standing : Promise.resolve(true)).then(settleStanding);
-        void mirror?.importNow().catch((error: unknown) => options.report(error));
+        // A chat whose journal only this computer writes (one kept here) has nothing to take in from it.
+        const shared = mirror && !journal?.soleWriter ? mirror : undefined;
+        void shared?.importNow().catch((error: unknown) => options.report(error));
         let pulling = false;
         let pullAgain = false;
-        const journalAdvanced = mirror
+        const journalAdvanced = shared
           ? () => {
               if (pulling) {
                 pullAgain = true;
@@ -1925,7 +1929,7 @@ export function desktopChats(options: DesktopChatsOptions) {
               void (async () => {
                 do {
                   pullAgain = false;
-                  await mirror.importNow();
+                  await shared.importNow();
                 } while (pullAgain);
               })()
                 .catch((error: unknown) => options.report(error))
@@ -1937,7 +1941,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         const idleCheck = setInterval(() => {
           void (async () => {
             const inspection = await harness.inspect(context);
-            const awaitingCloud = mirror
+            const awaitingCloud = shared
               ? (await agentRecords(context)).some((agent) => agent.placement.kind === "cloud" && agent.status === "running")
               : false;
             await markActive(
@@ -1945,8 +1949,8 @@ export function desktopChats(options: DesktopChatsOptions) {
               inspection.tasks.length > 0 || inspection.submissions.length > 0 || awaitingCloud,
             );
             const watched = Boolean(opened?.watchers);
-            if ((!watched && awaitingCloud) || (watched && (mirror?.remoteTurns().length ?? 0) > 0)) {
-              await mirror?.importNow();
+            if ((!watched && awaitingCloud) || (watched && (shared?.remoteTurns().length ?? 0) > 0)) {
+              await shared?.importNow();
             }
           })().catch((error: unknown) => options.report(error));
         }, IDLE_CHECK_MS);
@@ -1954,14 +1958,14 @@ export function desktopChats(options: DesktopChatsOptions) {
         let following = false;
         let brainReadAt = 0;
         const followCheck = setInterval(() => {
-          if (opened?.watchers && mirror && steadyNow() - brainReadAt >= BRAIN_WATCH_MS) {
+          if (opened?.watchers && shared && steadyNow() - brainReadAt >= BRAIN_WATCH_MS) {
             brainReadAt = steadyNow();
             void recheckBrainHost(conversationId).catch((error: unknown) => options.report(error));
           }
-          if (!mirror || following || !opened) return;
-          if (opened.watchers > 0 || !mirror.turnOpen()) return;
+          if (!shared || following || !opened) return;
+          if (opened.watchers > 0 || !shared.turnOpen()) return;
           following = true;
-          void mirror
+          void shared
             .importNow()
             .catch((error: unknown) => options.report(error))
             .finally(() => {
@@ -2014,6 +2018,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           runPlacedAgent,
           steerPlacedAgent,
           ...(mirror ? { mirror } : {}),
+          sharedJournal: Boolean(shared),
           ...(journalAdvanced ? { journalAdvanced } : {}),
           ...(localLog ? { localLog } : {}),
           execution,
@@ -2211,7 +2216,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     }, context);
   const caughtUp = async (chat: Chat): Promise<void> => {
     await chat.localLog?.importNow().catch((error: unknown) => options.report(error));
-    if (!chat.mirror) return;
+    if (!chat.mirror || !chat.sharedJournal) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       chat.mirror.importNow().catch((error: unknown) => options.report(error)),

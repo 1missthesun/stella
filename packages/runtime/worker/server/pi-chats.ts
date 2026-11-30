@@ -1184,7 +1184,12 @@ export const piChatRequest = async (
   if (request.op === "usage") return await piModelUsage(session.config.get().stellaDataDirPath, request);
   const chats = await piChatsFor(session, hostBus);
   if (request.op === "journal.turn") return await piJournalTurn(session, hostBus, request);
-  if (request.op === "journal.head" || request.op === "journal.range" || request.op === "journal.cancel") {
+  if (
+    request.op === "journal.head" ||
+    request.op === "journal.range" ||
+    request.op === "journal.cancel" ||
+    request.op === "journal.watch"
+  ) {
     return await localJournalRequest(session, hostBus, chats, request);
   }
   if (request.op !== "submit" || !request.send) return await chats.request(request);

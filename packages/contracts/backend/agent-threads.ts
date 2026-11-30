@@ -412,4 +412,4 @@ export const CONVERSATION_AGENT_THREADS_MAX = 500;
 export const AGENT_PROMPT_MAX_CHARS = 8_000;
 
 export const newAgentThreadId = (): string =>
-  `thr-${crypto.randomUUID().replaceAll("-", "").slice(0, 18)}`;
+  `thr-${crypto.randomUUID().replace(/-/g, "").slice(0, 18)}`;

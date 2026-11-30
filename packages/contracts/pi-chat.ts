@@ -221,6 +221,8 @@ export type PiJournalRequest =
   | { op: "journal.head"; conversationId: string }
   | { op: "journal.range"; conversationId: string; fromSeq: number; toSeq: number; limit: number }
   | { op: "journal.cancel"; conversationId: string; turnId: string }
+  /** A device's stream of this chat opened (`on`) or closed: its journal's changes go out only while one is open. */
+  | { op: "journal.watch"; conversationId: string; watcher: string; on: boolean }
   | {
       op: "journal.turn";
       conversationId: string;

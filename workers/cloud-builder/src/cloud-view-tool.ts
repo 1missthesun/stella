@@ -52,11 +52,17 @@ export const cloudViewDrivePath = (conversationId: string, slug: string): string
 
 /** Compile, lint and icon problems in a view's source, as the model should read them. */
 export const viewSourceProblems = (source: string, fileName: string): string[] => {
-  const problems = [...lintView(source), ...iconProblems(source)].map((p) => `line ${p.line ?? "?"}: ${p.message}`);
+  const lines = source.split("\n");
+  // Each problem with the line it points at, so the model sees what to change.
+  const withLine = (text: string, line: number | undefined) => {
+    const code = line ? lines[line - 1]?.trim() : "";
+    return code ? `${text}\n    ${line} | ${code.length > 160 ? `${code.slice(0, 160)}…` : code}` : text;
+  };
+  const problems = [...lintView(source), ...iconProblems(source)].map((p) => withLine(`line ${p.line ?? "?"}: ${p.message}`, p.line));
   const compiled = compileView(source, fileName);
   if (!compiled.ok) {
     problems.unshift(
-      `line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`,
+      withLine(`line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`, compiled.error.line),
     );
   }
   return problems;
@@ -116,7 +122,14 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
 
     const filePath = cloudViewDrivePath(context.conversationId, slug);
     const dataPath = viewDataPath(filePath);
+    // A view that wouldn't compile fails the call (it throws in `code`), so the model fixes it before
+    // it moves on; nothing is saved, and the user's devices keep its last good version.
     const problems = viewSourceProblems(source, `${slug}.view.tsx`);
+    if (problems.length > 0) {
+      return failure(
+        `View "${title}" wasn't saved: it has problems.\n${problems.join("\n")}\nFix the source and call view again with the whole file; the user's devices keep its last good version until then.`,
+      );
+    }
 
     // The Drive copy lets the user keep, download or move it; the devices run it from the conversation.
     const files = [
@@ -158,7 +171,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     // A view shown by its slug keeps its version's time, so every device's history has it once.
     const createdAt = shown?.updatedAt ?? Date.now();
     // Apps on every device lists it (and a shared link follows it) from the account's view index.
-    if (problems.length === 0 && !shown) {
+    if (!shown) {
       try {
         await context.ownerInternal("viewIndex.record", {
           conversationId: context.conversationId,
@@ -175,10 +188,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
       }
     }
     const where = saved ? ` A copy is in their Drive at ${filePath}${hasData ? ` (data in ${slug}.data.json)` : ""}.` : "";
-    const text =
-      problems.length > 0
-        ? `View "${title}" has problems, so the user's devices keep showing its last good version (or an error, if it never ran). Fix them and call view again with the same slug and the whole file:\n${problems.join("\n")}`
-        : `View "${title}" compiled cleanly and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where} Nothing renders in the cloud, so there is no on-screen check here; a runtime error shows on the card. To change it, call view again with slug "${slug}" and the whole new file: open copies swap to it and keep their state.${moved}`;
+    const text = `View "${title}" compiled cleanly and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where} Nothing renders in the cloud, so there is no on-screen check here; a runtime error shows on the card. To change it, call view again with slug "${slug}" and the whole new file: open copies swap to it and keep their state.${moved}`;
     return {
       content: [{ type: "text", text }],
       details: {
@@ -188,7 +198,6 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
         createdAt,
         bytes: sourceBytes.byteLength,
         ...(saved ? { drivePath: filePath } : {}),
-        ...(problems.length > 0 ? { problems } : {}),
         // The chat records the call with the source it showed, so every device runs it from this reply.
         ...(shown ? { [SHOWN_ARGS_KEY]: args } : {}),
       },

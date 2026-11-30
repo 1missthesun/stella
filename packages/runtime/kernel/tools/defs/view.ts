@@ -62,6 +62,21 @@ const withLine = (text: string, line: number | undefined, source: string): strin
 
 export { hostRendersViews } from "../views-env.js";
 
+/** The error a broken view fails the call with: what's wrong, line by line, and what to do. */
+const brokenView = (title: string, problems: string[], why: string): string =>
+  `View "${title}" wasn't saved: ${why}.\n${problems.join("\n")}\nFix the source and call view again with the whole file; an open view keeps its last good version until then.`;
+
+const writeWhole = async (file: string, text: string) => {
+  await fs.writeFile(`${file}.tmp`, text, "utf8");
+  await fs.rename(`${file}.tmp`, file);
+};
+
+/** Puts a file back as it was before this call: its old text, or no file when there was none. */
+const putBack = async (file: string, text: string | null) => {
+  if (text === null) await fs.rm(file, { force: true });
+  else await writeWhole(file, text);
+};
+
 /** A desktop task's views go into the conversation (and Apps) through the user's Stella Cloud session. */
 export const cloudSessionViewPublisher =
   (getCloudBackendAuth: () => { baseUrl: string; authToken: string } | null): ViewPublisher =>
@@ -247,28 +262,34 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       const filePath = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
       const restored = shown ? null : await restoredSinceLastCall(stellaDataDir, filePath, source, context);
       if (restored) return restored;
-      await fs.mkdir(path.dirname(filePath), { recursive: true });
-      if (args.data !== undefined) {
-        const dataPath = viewDataPath(filePath);
-        await fs.writeFile(`${dataPath}.tmp`, JSON.stringify(args.data, null, 2), "utf8");
-        await fs.rename(`${dataPath}.tmp`, dataPath);
-      }
-      // Write the source whole in one rename, so an open view never reads half a file.
-      await fs.writeFile(`${filePath}.tmp`, source, "utf8");
-      await fs.rename(`${filePath}.tmp`, filePath);
 
+      // A view that wouldn't compile or run fails the call (it throws in `code`), so the caller fixes
+      // it before it moves on; nothing is saved, and an open view keeps its last good version.
       const { iconProblems } = await import("@stella/views/icons");
       const problems = [...lintView(source), ...iconProblems(source)].map((p) => withLine(`line ${p.line ?? "?"}: ${p.message}`, p.line, source));
       const compiled = compileView(source, `${slug}.view.tsx`);
       if (!compiled.ok) problems.unshift(withLine(`line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`, compiled.error.line, source));
+      if (problems.length > 0) return { error: brokenView(title, problems, "it has problems") };
+
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      const dataPath = viewDataPath(filePath);
+      const before = { source: await fs.readFile(filePath, "utf8").catch(() => null), data: await fs.readFile(dataPath, "utf8").catch(() => null) };
+      if (args.data !== undefined) await writeWhole(dataPath, JSON.stringify(args.data, null, 2));
+      // Write the source whole in one rename, so an open view never reads half a file.
+      await writeWhole(filePath, source);
 
       // A views host runs each view written here as soon as it lands, so even the first write can
       // say whether it rendered; with no host, only a view already open reports.
-      const host = options.rendersHere && problems.length === 0 && (await liveViewHost(stellaDataDir));
-      const run = options.rendersHere && problems.length === 0 ? await awaitViewStatus(filePath, source, host ? FIRST_RENDER_WAIT_MS : (options.statusWaitMs ?? 1500), { appear: host }) : null;
-      if (run?.problem) problems.push(withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source));
+      const host = options.rendersHere && (await liveViewHost(stellaDataDir));
+      const run = options.rendersHere ? await awaitViewStatus(filePath, source, host ? FIRST_RENDER_WAIT_MS : (options.statusWaitMs ?? 1500), { appear: host }) : null;
+      if (run?.problem) {
+        // The version that failed comes out again, so the file stays the last good version every device has.
+        await putBack(filePath, before.source);
+        if (args.data !== undefined) await putBack(dataPath, before.data);
+        return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source)], "it failed when it ran") };
+      }
       let notRendered: string | null = null;
-      if (host && !run && problems.length === 0) {
+      if (host && !run) {
         const last = await readViewStatus(filePath);
         notRendered =
           last?.status === "loading"
@@ -282,40 +303,37 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       // calls stay in its thread, so each good version of its view goes into the conversation as a
       // view card that no chat shows by itself: Stella shows it, by its slug, when she chooses.
       const published =
-        task && options.publish && problems.length === 0
+        task && options.publish
           ? await options.publish({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt, ...(kind ? { kind } : {}) }, context)
           : null;
       // Stella's own good versions go to the Apps list in the background: the chat doesn't wait on it.
-      if (!task && !shown && options.index && problems.length === 0) {
+      if (!task && !shown && options.index) {
         void options.index({ filePath, slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}), createdAt, ...(kind ? { kind } : {}) }, context).catch((error: unknown) => {
           console.error(`[views] couldn't add "${title}" to Apps: ${error instanceof Error ? error.message : String(error)}`);
         });
       }
       const where = `${filePath}${args.data !== undefined ? ` (data in ${slug}.data.json)` : ""}`;
-      const chat =
-        !task || problems.length > 0
-          ? ""
-          : published && "posted" in published && published.posted
-            ? " It is kept for the user on every device but isn't in their chat."
-            : published && "error" in published
-              ? ` It couldn't reach the user's other devices (${published.error}).`
-              : " It isn't in the user's chat.";
-      const link = task && problems.length === 0 ? ` Name it in your report by its slug "${slug}"; Stella shows it in the chat when it helps.` : "";
+      const chat = !task
+        ? ""
+        : published && "posted" in published && published.posted
+          ? " It is kept for the user on every device but isn't in their chat."
+          : published && "error" in published
+            ? ` It couldn't reach the user's other devices (${published.error}).`
+            : " It isn't in the user's chat.";
+      const link = task ? ` Name it in your report by its slug "${slug}"; Stella shows it in the chat when it helps.` : "";
       const ms = Math.round(run?.renderMs ?? 0);
       const result =
-        (problems.length > 0
-          ? `View "${title}" saved at ${where}, but it has problems; fix them in the file (the open view keeps its last good version until then):\n${problems.join("\n")}`
-          : notRendered
-            ? `View "${title}" saved at ${where}, but it hasn't rendered: ${notRendered}.${chat}${link}`
-            : run
-              ? run.shown === false
-                ? task
-                  ? `View "${title}" rendered (first screen in ${ms} ms); saved at ${where}.${chat}${link}`
-                  : `View "${title}" rendered (first screen in ${ms} ms) and shows in the chat with this reply; saved at ${where}.`
-                : `View "${title}" is on screen (rendered in ${ms} ms); saved at ${where}.${chat}${link}`
-              : options.rendersHere
-                ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`
-                : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`) + moved;
+        (notRendered
+          ? `View "${title}" saved at ${where}, but it hasn't rendered: ${notRendered}.${chat}${link}`
+          : run
+            ? run.shown === false
+              ? task
+                ? `View "${title}" rendered (first screen in ${ms} ms); saved at ${where}.${chat}${link}`
+                : `View "${title}" rendered (first screen in ${ms} ms) and shows in the chat with this reply; saved at ${where}.`
+              : `View "${title}" is on screen (rendered in ${ms} ms); saved at ${where}.${chat}${link}`
+            : options.rendersHere
+              ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`
+              : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`) + moved;
       // Other devices (the phone, the web chat) run the newest version of each slug from this
       // call's arguments, which sync as written; tool results are redacted on the way to the cloud.
       return {
@@ -326,9 +344,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
           title,
           createdAt,
           bytes: Buffer.byteLength(source, "utf8"),
-          ...(problems.length > 0 ? { problems } : {}),
           ...(run?.renderMs != null ? { renderMs: run.renderMs } : {}),
-          ...(run ? { rendered: !run.problem } : {}),
+          ...(run ? { rendered: true } : {}),
           // A view shown by its slug: the chat records the call with the source it showed, so every
           // device runs it from this reply as it runs a view Stella wrote.
           ...(shown ? { [SHOWN_ARGS_KEY]: args } : {}),

@@ -777,7 +777,8 @@ export function mobileReplyLineage(messages: readonly ChatMessage[], root: Reply
     ? replyRefKey(ref) === replyRefKey(root)
     : (ref.kind === "message" && rootIds.has(ref.id)) || (ref.kind === "agent" && ownAgentIds.has(ref.threadId));
   const owns = (message: ChatMessage) => root.kind === "agent"
-    ? message.artifacts?.some(a => a.payload.kind === "agent-work" && a.payload.agentIds?.includes(root.threadId))
+    ? Boolean(message.spawnedThreadIds?.includes(root.threadId)) ||
+      message.artifacts?.some(a => a.payload.kind === "agent-work" && a.payload.agentIds?.includes(root.threadId))
     : isRootMessage(message) || turnOf(message);
   const selected = messages.filter(m => owns(m) || m.replyRefs?.some(cites));
   const userIds = new Set(selected.filter(m => owns(m)).map(m => m.requestId));

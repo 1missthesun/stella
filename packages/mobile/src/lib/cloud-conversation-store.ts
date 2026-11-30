@@ -56,6 +56,9 @@ const EMPTY_AGENTS: readonly AgentActivityEntry[] = [];
 
 const EMIT_COALESCE_MS = 16;
 const RETAINED_OVERFLOW = 400;
+/** More records than the store keeps between trims: some were read back past its usual window. */
+export const holdsReadBack = (records: readonly unknown[]): boolean =>
+  records.length > MAX_CLIENT_RECORDS + RETAINED_OVERFLOW;
 const TRIM_IDLE_MS = 8_000;
 const TURN_END_HOLD_MS = 120;
 

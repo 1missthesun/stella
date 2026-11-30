@@ -131,9 +131,15 @@ enum DebugDriver {
     case "/type":
       (firstResponder(in: app) as? UIKeyInput)?.insertText(q["text"] ?? "")
     case "/paste":
-      // UIKit's own paste (the edit menu's Paste), of `text` put on the pasteboard first.
-      UIPasteboard.general.string = q["text"] ?? ""
-      firstResponder(in: app)?.paste(nil)
+      // `text` lands in the focused field as one edit over the selection, as a paste does. The
+      // pasteboard is left alone: on a real phone it is the owner's clipboard, and reading it to
+      // put it back would ask them to allow pasting.
+      let text = q["text"] ?? ""
+      if let field = firstResponder(in: app) as? UITextInput, let range = field.selectedTextRange {
+        field.replace(range, withText: text)
+      } else {
+        (firstResponder(in: app) as? UIKeyInput)?.insertText(text)
+      }
     case "/key":
       guard let input = firstResponder(in: app) as? UIKeyInput else { break }
       switch q["name"] {
@@ -176,6 +182,10 @@ enum DebugDriver {
         left -= 1
         if left <= 0 { t.invalidate() }
       }
+    case "/crash":
+      // A real crash (a bad memory access on the main thread), to check that its report reaches
+      // Drive on the next launch (Diagnostics.swift, js/diagnostics.ts).
+      UnsafeMutablePointer<Int>(bitPattern: 0x8)!.pointee = 1
     case "/js":
       // JavaScript run in the app's own context (`js?code=…[&out=name]`); what it evaluates to
       // lands in Documents/js-<name>.txt.

@@ -441,6 +441,8 @@ const scheduleEntryToAffectedRef = (entry: ScheduleEntry, conversationId: string
 });
 
 /** desktop-ui's `WorkspaceSections`: what needs you, running and recent activity, matching files, and what's scheduled next. */
+const BOARD_FADE = { top: { size: 16, linear: true }, bottom: { size: 32, linear: true } };
+
 export const WorkspaceSections = memo(function WorkspaceSections({
   query = "",
   variant = "strip",
@@ -704,7 +706,8 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     };
     return (
       <>
-        <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY>
+        {/* Each edge fades in as rows run past it, so a long board reads as scrolling rather than cut off. */}
+        <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY scrollFade={BOARD_FADE}>
           <col shrink={false} pt={s.pad.top} px={s.pad.x} pb={s.pad.bottom} layout={0.18} gap={2}>
             {needsCount > 0 ? (
               <col role="list" label="Needs you" gap={2}>

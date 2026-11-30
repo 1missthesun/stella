@@ -238,7 +238,10 @@ export const BoardItemRow = memo(function BoardItemRow({
   const toggle = () => onToggle(item.id, !expanded);
   // With nowhere to open, pressing the row unfolds its checklist like the chevron does.
   const primary = openFocus ?? (expandable ? toggle : undefined);
+  // Lit by the pointer, or by focus only when it's visible (the keyboard's): the menu focuses its first
+  // row when it opens, which must not look picked.
   const lit = hovered || focused;
+  const keyboardFocus = (on: boolean, visible: boolean) => setFocused(on && visible);
   const active = working || dot;
   const icon: ReactNode = working ? (
     <Icon icon={STATUS_GLYPHS.working} size={s.icon} color={t.c.textStrong} spin={1.4} />
@@ -252,7 +255,7 @@ export const BoardItemRow = memo(function BoardItemRow({
   const lineH = Math.round(s.title * 1.35);
   return (
     <col minW={0} enter={ROW_ENTER} exit={ROW_EXIT}>
-      <row align="start" minW={0} radius={s.radius} mx={-s.rowPx} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered} onFocusWithin={setFocused}>
+      <row align="start" minW={0} radius={s.radius} mx={-s.rowPx} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered}>
         <row
           role={primary ? "button" : undefined}
           focusable={Boolean(primary)}
@@ -267,6 +270,7 @@ export const BoardItemRow = memo(function BoardItemRow({
           pr={expandable ? s.chevron + 8 : s.rowPx + 2}
           radius={s.radius}
           focusRing={{ width: 0, color: "transparent" }}
+          onFocus={keyboardFocus}
           onPress={primary}
         >
           <box w={s.iconBox} h={lineH} center shrink={false} inert>
@@ -283,7 +287,7 @@ export const BoardItemRow = memo(function BoardItemRow({
             </Reveal>
           </col>
         </row>
-        {expandable ? <ExpandChevron label={item.title} open={expanded} shown={lit || expanded} onToggle={toggle} top={Math.max(2, Math.round(s.rowPy + lineH / 2 - s.chevron / 2))} /> : null}
+        {expandable ? <ExpandChevron label={item.title} open={expanded} shown={lit || expanded} onToggle={toggle} onFocus={keyboardFocus} top={Math.max(2, Math.round(s.rowPy + lineH / 2 - s.chevron / 2))} /> : null}
       </row>
       {expandable ? (
         <Reveal open={expanded}>
@@ -304,6 +308,7 @@ export function ExpandChevron({
   open,
   shown,
   onToggle,
+  onFocus,
   top = 4,
 }: {
   label: string;
@@ -311,6 +316,7 @@ export function ExpandChevron({
   /** Lit (hovered, focused or open) rather than resting. */
   shown: boolean;
   onToggle: () => void;
+  onFocus?: (focused: boolean, visible: boolean) => void;
   /** Its distance from the row's top, centring it on the title's line. */
   top?: number;
 }) {
@@ -331,6 +337,7 @@ export function ExpandChevron({
       opacity={shown ? 0.95 : 0.45}
       hoverFill={l.hover}
       motion={{ dur: 0.12 }}
+      onFocus={onFocus}
       onPress={onToggle}
     >
       <box rotate={open ? Math.PI : 0} motion={{ dur: REVEAL_S }}>

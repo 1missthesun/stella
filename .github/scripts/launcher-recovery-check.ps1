@@ -306,6 +306,7 @@ try {
         Step "back on #35; the new launcher starts"
         $app = AppDir
         Git @('-C', $app, 'reset', '--hard', '--quiet', $c35) | Out-Null
+        Git @('-C', $app, 'clean', '-fdq') | Out-Null
         Git @('-C', $app, 'update-ref', 'refs/stella/known-good', $c35) | Out-Null
         & git.exe -C $app update-ref -d refs/stella/returned-from 2>$null
         Copy-Item -Force $NewExe "$install\Stella.exe"

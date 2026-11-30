@@ -48,11 +48,18 @@ import {
 import {
   cloudConversationOutboxStorageKey,
   pendingPrompts,
+  remotePendingPrompts,
+  REMOTE_OUTBOX_AUTHORITY,
   type CloudConversationOutboxAuthority,
   type PendingCloudTurnSubmission,
   type PendingPrompt,
 } from "./conversation-outbox";
 import type { SocketStatus } from "./conversation-socket";
+import {
+  isRemoteConversation,
+  remoteConversations,
+  type RemoteTurnFile,
+} from "@stella/contracts/remote-conversations";
 import { reportCloudReadiness } from "./cloud-readiness-timing";
 import { presentCloudUsageLimit } from "./usage-limit-notice";
 import { getExecutionTargetSnapshot } from "../execution-placement/execution-target-store";
@@ -123,7 +130,12 @@ export type CloudConversationView = {
   state: ConversationState;
   status: SocketStatus;
   pending: readonly PendingPrompt[];
-  send: (prompt: string, context?: CloudTurnContext) => Promise<void>;
+  /** `files` are this device's own files, for a chat on another computer (they go there first). */
+  send: (
+    prompt: string,
+    context?: CloudTurnContext,
+    files?: readonly RemoteTurnFile[],
+  ) => Promise<void>;
   retrySend: (clientMsgId: string) => Promise<void>;
   dismissSend: (clientMsgId: string) => void;
   cancelTurn: (turnId: string) => Promise<boolean>;
@@ -324,10 +336,13 @@ export const useConversation = (
       ? pausedOwnerGeneration
       : null;
   const webShell = isWebShell();
+  const remote = isRemoteConversation(conversationId);
+  const queue = remote ? remotePendingPrompts : pendingPrompts;
   const authority = useMemo<CloudConversationOutboxAuthority | null>(() => {
+    if (remote) return REMOTE_OUTBOX_AUTHORITY;
     if ((!isCloudConversationReady && !paused) || !ownerGeneration) return null;
     return { accountScope, ownerGeneration };
-  }, [accountScope, isCloudConversationReady, ownerGeneration, paused]);
+  }, [accountScope, isCloudConversationReady, ownerGeneration, paused, remote]);
   const activeAuthorityKey = authority
     ? `${authority.accountScope}\u0000${authority.ownerGeneration}`
     : null;
@@ -343,7 +358,7 @@ export const useConversation = (
     noLocalExecution,
   );
   const store =
-    (isCloudConversationReady || paused) && conversationId && authority
+    (remote || isCloudConversationReady || paused) && conversationId && authority
       ? conversationStore(
           conversationId,
           authority.accountScope,
@@ -358,7 +373,9 @@ export const useConversation = (
   useEffect(() => {
     if (!authority) return;
     const changed = activatedAuthorityKeyRef.current !== activeAuthorityKey;
-    const ready = activateCloudConversationClientAuthority(authority);
+    const ready = remote
+      ? remotePendingPrompts.activateAuthority(authority)
+      : activateCloudConversationClientAuthority(authority);
     if (changed) dispatchByTurnRef.current.clear();
     activatedAuthorityKeyRef.current = activeAuthorityKey;
     const renderedAcceptanceAuthority =
@@ -368,7 +385,7 @@ export const useConversation = (
     if (ready && renderedAcceptanceAuthority) {
       reportRenderedAcceptanceAuthority(authority, renderedAcceptanceAuthority);
     }
-  }, [activeAuthorityKey, authority]);
+  }, [activeAuthorityKey, authority, remote]);
 
   useEffect(() => {
     store?.setPaused(paused);
@@ -381,9 +398,9 @@ export const useConversation = (
     idleSnapshot,
   );
   const allPending = useSyncExternalStore(
-    pendingPrompts.subscribe,
-    pendingPrompts.getSnapshot,
-    pendingPrompts.getServerSnapshot,
+    queue.subscribe,
+    queue.getSnapshot,
+    queue.getServerSnapshot,
   );
 
   useEffect(() => {
@@ -413,8 +430,55 @@ export const useConversation = (
     [allPending, authority, conversationId],
   );
 
+  const dispatchToComputer = useCallback(async (entry: PendingPrompt): Promise<void> => {
+    const sendAuthority = REMOTE_OUTBOX_AUTHORITY;
+    const clientMsgId = entry.clientMsgId;
+    if (!remotePendingPrompts.claimDispatch(sendAuthority, clientMsgId)) return;
+    try {
+      const claimed = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
+      if (claimed?.kind === "admitting" && claimed.cancelRequested) {
+        remotePendingPrompts.drop(sendAuthority, clientMsgId);
+        return;
+      }
+      const target = entry.submission.requestedConversationId;
+      const link = remoteConversations();
+      if (!target || !link) {
+        throw new SendFailure("rejected", "That computer isn't paired with this device anymore.");
+      }
+      await link.startTurn(target, {
+        clientMsgId,
+        prompt: entry.submission.prompt,
+        files: entry.submission.attachments.map((file) => ({
+          path: file.path,
+          name: file.name,
+          ...(file.contentType ? { mimeType: file.contentType } : {}),
+        })),
+        ...(entry.submission.context ? { context: entry.submission.context } : {}),
+        ...(entry.submission.locale ? { locale: entry.submission.locale } : {}),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
+      remotePendingPrompts.transition(
+        sendAuthority,
+        clientMsgId,
+        { type: "dispatched" },
+        { dispatchId: clientMsgId },
+      );
+    } catch (error) {
+      remotePendingPrompts.transition(sendAuthority, clientMsgId, {
+        type: "failed",
+        ...classifySendFailure(error),
+      });
+    } finally {
+      remotePendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
+    }
+  }, []);
+
   const dispatch = useCallback(
     async (entry: PendingPrompt): Promise<void> => {
+      if (entry.accountScope === REMOTE_OUTBOX_AUTHORITY.accountScope) {
+        await dispatchToComputer(entry);
+        return;
+      }
       const sendAuthority: CloudConversationOutboxAuthority = {
         accountScope: entry.accountScope,
         ownerGeneration: entry.ownerGeneration,
@@ -604,13 +668,13 @@ export const useConversation = (
         pendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
       }
     },
-    [config.httpOrigin, decoratePrompt, onSent],
+    [config.httpOrigin, decoratePrompt, dispatchToComputer, onSent],
   );
 
   useEffect(() => {
     if (paused) return;
-    if (!authority || !pendingPrompts.isAuthorityReady(authority)) return;
-    if (!config.resolved) return;
+    if (!authority || !queue.isAuthorityReady(authority)) return;
+    if (!remote && !config.resolved) return;
     for (const entry of allPending) {
       if (
         entry.accountScope !== authority.accountScope ||
@@ -630,11 +694,39 @@ export const useConversation = (
     conversationId,
     dispatch,
     paused,
+    queue,
+    remote,
     webShell,
   ]);
 
   const send = useCallback(
-    async (prompt: string, context?: CloudTurnContext): Promise<void> => {
+    async (
+      prompt: string,
+      context?: CloudTurnContext,
+      files?: readonly RemoteTurnFile[],
+    ): Promise<void> => {
+      if (remote) {
+        if (!authority || !conversationId) return;
+        const text = prompt.trim();
+        if (!text && !files?.length) return;
+        const clientMsgId = newClientMsgId();
+        const entry = remotePendingPrompts.add(authority, clientMsgId, text, conversationId, {
+          requestedConversationId: conversationId,
+          prompt: text,
+          imagePaths: [],
+          attachments: (files ?? []).map((file) => ({
+            path: file.path,
+            name: file.name,
+            sizeBytes: 0,
+            ...(file.mimeType ? { contentType: file.mimeType } : {}),
+          })),
+          ...(context ? { context } : {}),
+          locale: locale !== "en" ? locale : null,
+          execution: null,
+        });
+        if (entry.durable && entry.send.kind === "queued") await dispatch(entry);
+        return;
+      }
       const text = prompt.trim();
       const attachments = cloudAttachmentsStore.getSnapshot();
       if (
@@ -685,6 +777,7 @@ export const useConversation = (
       decoratePrompt,
       dispatch,
       locale,
+      remote,
       webShell,
     ],
   );
@@ -695,29 +788,29 @@ export const useConversation = (
         (candidate) => candidate.clientMsgId === clientMsgId,
       );
       if (!entry || !authority) return;
-      const retry = pendingPrompts.prepareRetry(authority, clientMsgId);
+      const retry = queue.prepareRetry(authority, clientMsgId);
       if (!retry) return;
       await dispatch(retry);
     },
-    [authority, dispatch, pending],
+    [authority, dispatch, pending, queue],
   );
   const dismissSend = useCallback(
     (clientMsgId: string) => {
-      if (authority) pendingPrompts.drop(authority, clientMsgId);
+      if (authority) queue.drop(authority, clientMsgId);
     },
-    [authority],
+    [authority, queue],
   );
   const cancelPending = useCallback(
     async (clientMsgId: string): Promise<boolean> => {
       if (!authority) return false;
-      const entry = pendingPrompts.find(authority, clientMsgId);
+      const entry = queue.find(authority, clientMsgId);
       if (!entry) return false;
       if (entry.send.kind === "queued") {
-        pendingPrompts.drop(authority, clientMsgId);
+        queue.drop(authority, clientMsgId);
         return true;
       }
-      if (!entry.dispatchId) {
-        pendingPrompts.transition(authority, clientMsgId, {
+      if (!entry.dispatchId || remote) {
+        queue.transition(authority, clientMsgId, {
           type: "cancel_requested",
         });
         return true;
@@ -738,10 +831,11 @@ export const useConversation = (
         return false;
       }
     },
-    [authority, config.httpOrigin],
+    [authority, config.httpOrigin, queue, remote],
   );
   const cancelTurn = useCallback(
     async (turnId: string): Promise<boolean> => {
+      if (remote) return store?.cancelTurn(turnId) ?? false;
       const journalDispatchId = state.records.find(
         (record) =>
           record.kind === "message" &&
@@ -769,7 +863,7 @@ export const useConversation = (
       }
       return store?.cancelTurn(turnId) ?? false;
     },
-    [config.httpOrigin, state.records, store],
+    [config.httpOrigin, remote, state.records, store],
   );
   const loadOlder = useCallback(() => store?.loadOlder(), [store]);
   const retryConnection = useCallback(() => store?.retry(), [store]);

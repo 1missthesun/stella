@@ -1,12 +1,16 @@
 // This phone's direct device link (crate stella-p2p through modules/stella-p2p): the computers it
 // paired to, kept current from the link's events. No account and no Stella server: the phone
-// reaches each computer by key over Iroh. Mirrors desktop-rune/host/services/p2p/link.ts.
+// reaches each computer by key over Iroh. The computers and their chats come from the shared device
+// adapter (contracts/p2p-device), the same one desktop uses.
 
 import { AppState, Platform } from "react-native";
 import { useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Device from "expo-device";
+import { File } from "expo-file-system";
 import { P2P_CODE_PREFIX, type P2pComputer, type P2pComputerPreview, type P2pNodeEvent, type P2pTransport } from "@stella/contracts/p2p";
+import { createComputerLink, createPeerStore } from "@stella/contracts/p2p-device";
+import { provideRemoteConversations } from "@stella/contracts/remote-conversations";
 import {
   onStellaP2pEvent,
   startStellaP2p,
@@ -51,41 +55,55 @@ export const p2pTransport: P2pTransport = {
   on: (listener) => onStellaP2pEvent((event) => listener(event as P2pNodeEvent)),
 };
 
-type Raw = { computers: (Omit<P2pComputer, "link"> & { link?: P2pComputer["link"] })[] };
-
-let computers: P2pComputer[] = [];
+const store = createPeerStore(p2pTransport);
 let loaded = false;
-const listeners = new Set<() => void>();
-const notify = () => {
-  for (const listener of [...listeners]) listener();
-};
+store.subscribe(() => {
+  loaded = true;
+  void AsyncStorage.setItem(PAIRED_KEY, store.get().computers.length > 0 ? "1" : "0").catch(() => undefined);
+});
 
-let refreshing: Promise<void> | null = null;
-let again = false;
+const CHATS_KEY = "stella-p2p-chats-v1";
 
-export const refreshComputers = (): Promise<void> => {
-  if (refreshing) {
-    again = true;
-    return refreshing;
+const toBase64 = (bytes: Uint8Array): string => {
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   }
-  refreshing = p2pTransport
-    .command<Raw>("peers")
-    .then((raw) => {
-      computers = raw.computers.map((c) => ({ ...c, link: c.link ?? { state: "idle" } }));
-      loaded = true;
-      void AsyncStorage.setItem(PAIRED_KEY, computers.length > 0 ? "1" : "0").catch(() => undefined);
-      notify();
-    })
-    .catch(() => undefined)
-    .finally(() => {
-      refreshing = null;
-      if (again) {
-        again = false;
-        void refreshComputers();
-      }
-    });
-  return refreshing;
+  return globalThis.btoa(binary);
 };
+
+/** A piece of a file on this phone, for the link to move to a computer. */
+const readLocalChunk = async (uri: string, offset: number, length: number) => {
+  const handle = new File(uri).open();
+  try {
+    const size = handle.size ?? 0;
+    handle.offset = offset;
+    return { data: toBase64(handle.readBytes(Math.max(0, Math.min(length, size - offset)))), size };
+  } finally {
+    handle.close();
+  }
+};
+
+/** Each paired computer's chats, read and written through the same conversation client as the account's. */
+export const computerLink = createComputerLink(p2pTransport, store, {
+  remembered: {
+    load: async () => {
+      const raw = await AsyncStorage.getItem(CHATS_KEY).catch(() => null);
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"));
+    },
+    save: (chats) => void AsyncStorage.setItem(CHATS_KEY, JSON.stringify(chats)).catch(() => undefined),
+  },
+  readFile: readLocalChunk,
+});
+
+provideRemoteConversations({
+  owns: computerLink.owns,
+  channel: computerLink.channel,
+  startTurn: computerLink.startTurn,
+});
+
+export const refreshComputers = (): Promise<void> => store.refresh();
 
 let wired = false;
 let booting: Promise<void> | null = null;
@@ -95,19 +113,6 @@ export const bootDeviceLink = (): Promise<void> => {
   if (!stellaP2pAvailable) return Promise.resolve();
   if (!wired) {
     wired = true;
-    p2pTransport.on((event) => {
-      if (event.kind !== "computer") return;
-      const { kind: _kind, id, name, ...link } = event;
-      const known = computers.find((c) => c.id === id);
-      if (known && link.state !== "paired" && link.state !== "forgotten") {
-        computers = computers.map((c) =>
-          c.id === id ? { ...c, ...(name ? { name } : {}), link: link as P2pComputer["link"] } : c,
-        );
-        notify();
-        return;
-      }
-      void refreshComputers();
-    });
     // iOS suspends the app's sockets in the background; coming back, reconnect at once instead
     // of waiting out the link's backoff.
     AppState.addEventListener("change", (state) => {
@@ -117,7 +122,7 @@ export const bootDeviceLink = (): Promise<void> => {
   booting ??= startLink()
     .then(refreshComputers)
     .then(() => {
-      for (const computer of computers) {
+      for (const computer of store.get().computers) {
         void p2pTransport.command("computer.connect", { id: computer.id }).catch(() => undefined);
       }
     })
@@ -136,15 +141,10 @@ export const resumeDeviceLinkIfPaired = async (): Promise<boolean> => {
   return true;
 };
 
-export const getComputers = () => computers;
-export const getComputer = (id: string) => computers.find((c) => c.id === id) ?? null;
+const getComputers = () => store.get().computers;
+export const getComputer = (id: string) => getComputers().find((c) => c.id === id) ?? null;
 
-export const subscribeComputers = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
+export const subscribeComputers = store.subscribe;
 
 export const useComputers = (): { computers: P2pComputer[]; loaded: boolean } => {
   const list = useSyncExternalStore(subscribeComputers, getComputers, getComputers);
@@ -243,5 +243,17 @@ export const pairWithComputer = async (input: PairInput): Promise<P2pComputer> =
 
 export const forgetComputer = async (id: string): Promise<void> => {
   await p2pTransport.command("computer.forget", { id });
+  await computerLink.forget(id);
   await refreshComputers();
+};
+
+/** The computer's own chat as this phone names it; asks the computer when it's online and hasn't said yet. */
+export const computerConversation = async (computerId: string): Promise<{ conversationId: string | null; signedIn: boolean }> => {
+  const computer = getComputer(computerId);
+  if (computer?.link.state === "online") {
+    const hello = await computerLink.hello(computer).catch(() => null);
+    if (hello) return { conversationId: hello.conversationId ? computerLink.conversationFor(computerId) : null, signedIn: hello.signedIn };
+  }
+  await computerLink.remembered;
+  return { conversationId: computerLink.conversationFor(computerId), signedIn: false };
 };

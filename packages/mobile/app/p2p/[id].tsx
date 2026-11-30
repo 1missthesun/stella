@@ -1,7 +1,9 @@
-// A paired computer's own chat, straight over the device link: its history, sends (queued while
-// it's away), live streamed replies and attachments. A quiet banner names whose Stella this is.
+// A paired computer's own chat, straight over the device link: the same conversation client,
+// outbox and turn dispatch as the account's chat, with the computer's journal as the stream.
+// Sends made while it's away wait for it. A quiet banner names whose Stella this is.
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createChatDraftStore } from "../../src/lib/chat-draft-store";
 import { StyleSheet, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
@@ -10,17 +12,18 @@ import { Text } from "../../src/components/Text";
 import { ChatPane } from "../../src/components/ChatPane";
 import { AppBackdrop, TOP_BAR_BAR_HEIGHT } from "../../src/components/AppBackdrop";
 import { GlassIconButton } from "../../src/components/GlassIconButton";
-import { createChatDraftStore } from "../../src/lib/chat-draft-store";
-import {
-  appendAttachments,
-  CHAT_ATTACHMENT_MAX_COUNT,
-  type ComposerAttachment,
-  type PickedAttachment,
-} from "../../src/lib/chat-attachments";
 import { tapLight } from "../../src/lib/haptics";
-import { bootDeviceLink, retryComputer, stellaP2pAvailable, useComputer } from "../../src/lib/p2p/link";
-import { computerChat } from "../../src/lib/p2p/computer-chat";
-import { computerChatMessages } from "../../src/lib/p2p/projection";
+import {
+  bootDeviceLink,
+  computerConversation,
+  retryComputer,
+  stellaP2pAvailable,
+  useComputer,
+} from "../../src/lib/p2p/link";
+import {
+  computerConversationAuthority,
+  useCloudCanonicalChatThread,
+} from "../../src/lib/use-cloud-canonical-chat-thread";
 import { fonts } from "../../src/theme/fonts";
 import { fadeHex } from "../../src/theme/oklch";
 import { useColors, useTheme } from "../../src/theme/theme-context";
@@ -43,21 +46,27 @@ function ComputerChatView({ computerId }: { computerId: string }) {
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const computer = useComputer(computerId);
-  const chat = useMemo(() => computerChat(computerId), [computerId]);
-  const state = useSyncExternalStore(chat.subscribe, chat.get, chat.get);
-  const draftStore = useMemo(() => createChatDraftStore(), []);
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const link = computer?.link.state ?? "connecting";
+  const online = link === "online";
+  const [chat, setChat] = useState<{ conversationId: string | null; signedIn: boolean } | null>(null);
 
   useEffect(() => {
     void bootDeviceLink().catch(() => undefined);
-    return chat.open();
-  }, [chat]);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void computerConversation(computerId).then((found) => {
+      if (!active) return;
+      setChat((current) => (found.conversationId || !current?.conversationId ? found : current));
+    });
+    return () => {
+      active = false;
+    };
+  }, [computerId, online]);
 
   const name = computer?.name ?? "";
-  const link = computer?.link.state ?? "connecting";
-  const online = link === "online";
-  const messages = useMemo(() => computerChatMessages(state, online), [state, online]);
-
+  const cloudChats = Boolean(chat && !chat.conversationId && chat.signedIn);
   const notice = !computer
     ? null
     : link === "offline"
@@ -66,36 +75,18 @@ function ComputerChatView({ computerId }: { computerId: string }) {
         ? t("devices.chat.unpaired", { name })
         : link !== "online"
           ? t("devices.chat.connecting", { name })
-          : state.cloudChats
+          : cloudChats
             ? t("mobile.p2p.cloudChats", { name })
             : null;
 
-  const onSubmit = useCallback(() => {
-    const text = draftStore.get().trim();
-    if (!text && attachments.length === 0) return null;
-    const requestId = chat.send(
-      text,
-      attachments.map(({ drivePath: _drivePath, failed: _failed, ...picked }) => picked),
-    );
-    draftStore.set("");
-    setAttachments([]);
-    if (!online) retryComputer(computerId);
-    return { userMessageId: `p2p:${requestId}` };
-  }, [attachments, chat, computerId, draftStore, online]);
-
-  const onAddAttachments = useCallback((picked: readonly PickedAttachment[]) => {
-    let rejected = 0;
-    setAttachments((current) => {
-      const next = appendAttachments(
-        current,
-        picked.map((entry) => ({ ...entry, drivePath: "" })),
-        CHAT_ATTACHMENT_MAX_COUNT,
-      );
-      rejected = next.rejected;
-      return next.attachments;
-    });
-    return { rejected };
-  }, []);
+  const intervention = notice ? (
+    <View style={styles.notice} accessibilityLiveRegion="polite" testID="p2p-chat-notice">
+      <View
+        style={[styles.noticeDot, { backgroundColor: online ? colors.ok : fadeHex(colors.textMuted, 0.5) }]}
+      />
+      <Text style={styles.noticeText}>{notice}</Text>
+    </View>
+  ) : null;
 
   const goBack = () => {
     tapLight();
@@ -110,48 +101,35 @@ function ComputerChatView({ computerId }: { computerId: string }) {
       <StatusBar style={isDark ? "light" : "dark"} />
       <AppBackdrop />
       <View style={styles.pane}>
-        <ChatPane
-          conversationId={state.conversationId}
-          messages={messages}
-          streaming={online && state.pi.running}
-          emptyContent={
-            state.loaded || !online ? (
-              <Text style={styles.emptyText}>{t("mobile.chat.emptyPrompt")}</Text>
-            ) : null
-          }
-          history={{
-            loading: online && !state.loaded,
-            hasOlder: state.pi.hasOlder,
-            pageLoading: state.loadingOlder,
-            onLoadOlder: () => chat.loadOlder(),
-          }}
-          composer={{
-            draftStore,
-            enabled: !state.cloudChats && link !== "revoked" && link !== "not_paired",
-            sendReady: true,
-            onSubmit,
-            onStop: () => void chat.stop(),
-            placeholder: t("mobile.chat.composerPlaceholder"),
-            intervention: notice ? (
-              <View style={styles.notice} accessibilityLiveRegion="polite" testID="p2p-chat-notice">
-                <View
-                  style={[
-                    styles.noticeDot,
-                    { backgroundColor: link === "online" ? colors.ok : fadeHex(colors.textMuted, 0.5) },
-                  ]}
-                />
-                <Text style={styles.noticeText}>{notice}</Text>
-              </View>
-            ) : null,
-          }}
-          attachments={{
-            items: attachments,
-            onAdd: onAddAttachments,
-            onRemove: (attachmentId) =>
-              setAttachments((current) => current.filter((entry) => entry.id !== attachmentId)),
-            max: CHAT_ATTACHMENT_MAX_COUNT,
-          }}
-        />
+        {chat?.conversationId ? (
+          <ComputerChatPane
+            key={chat.conversationId}
+            conversationId={chat.conversationId}
+            online={online}
+            enabled={link !== "revoked" && link !== "not_paired"}
+            intervention={intervention}
+            onAway={() => retryComputer(computerId)}
+          />
+        ) : (
+          <ChatPane
+            conversationId={null}
+            messages={[]}
+            streaming={false}
+            emptyContent={
+              chat || !online ? <Text style={styles.emptyText}>{t("mobile.chat.emptyPrompt")}</Text> : null
+            }
+            history={{ loading: online && !chat, hasOlder: false, pageLoading: false, onLoadOlder: () => undefined }}
+            composer={{
+              draftStore: emptyDraft,
+              enabled: false,
+              sendReady: false,
+              onSubmit: () => null,
+              onStop: () => undefined,
+              placeholder: t("mobile.chat.composerPlaceholder"),
+              intervention,
+            }}
+          />
+        )}
       </View>
       <View pointerEvents="box-none" style={[styles.topBar, { height: barHeight }]}>
         <View pointerEvents="none" style={styles.titleLane}>
@@ -176,6 +154,65 @@ function ComputerChatView({ computerId }: { computerId: string }) {
         </View>
       </View>
     </View>
+  );
+}
+
+const emptyDraft = createChatDraftStore();
+
+function ComputerChatPane(props: {
+  conversationId: string;
+  online: boolean;
+  enabled: boolean;
+  intervention: React.ReactNode;
+  onAway: () => void;
+}) {
+  const t = useT();
+  const colors = useColors();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const authority = useMemo(() => computerConversationAuthority(props.conversationId), [props.conversationId]);
+  const thread = useCloudCanonicalChatThread(authority, { computerOnline: props.online });
+  const { online, onAway } = props;
+  const send = thread.send;
+  const onSubmit = useMemo(
+    () => () => {
+      const sent = send();
+      if (sent && !online) onAway();
+      return sent;
+    },
+    [send, online, onAway],
+  );
+  return (
+    <ChatPane
+      conversationId={thread.conversationId ?? null}
+      messages={thread.messages}
+      streaming={thread.sending}
+      workingIndicator={thread.workingIndicator}
+      emptyContent={<Text style={styles.emptyText}>{t("mobile.chat.emptyPrompt")}</Text>}
+      history={{
+        loading: !thread.storageLoaded,
+        hasOlder: thread.hasOlderMessages,
+        pageLoading: thread.historyPageLoading,
+        onLoadOlder: thread.loadOlderMessages,
+      }}
+      composer={{
+        draftStore: thread.draftStore,
+        enabled: props.enabled,
+        sendReady: thread.composerGate.kind === "ready",
+        onSubmit,
+        onStop: thread.stop,
+        placeholder: t("mobile.chat.composerPlaceholder"),
+        intervention: props.intervention,
+      }}
+      attachments={{
+        items: thread.attachments,
+        onAdd: thread.addAttachments,
+        onRemove: thread.removeAttachment,
+        onRetry: thread.retryAttachment,
+        max: thread.maxAttachments,
+      }}
+      activityTasks={thread.conversationTasks}
+      catchingUp={thread.catchingUp}
+    />
   );
 }
 

@@ -71,6 +71,7 @@ import {
   type CloudConversationView,
 } from "./use-conversation";
 import "./cloud-chat-status.css";
+import { isRemoteConversation, type RemoteTurnFile } from "@stella/contracts/remote-conversations";
 import { withAttachmentPreamble } from "@stella/contracts/chat-attachments";
 import {
   browserAttachmentUploads,
@@ -195,6 +196,18 @@ export const cloudSendFromSendArgs = (
           ? "Help me with the attached context."
           : "");
   return { prompt, ...(context ? { context } : {}) };
+};
+
+/** This device's files attached to a send, which go to the other computer with it. */
+const remoteTurnFiles = (args: SendMessageArgs): RemoteTurnFile[] => {
+  const files: RemoteTurnFile[] = [];
+  for (const file of args.chatContext?.files ?? []) {
+    if (file.path) files.push({ path: file.path, name: file.name, mimeType: file.mimeType });
+  }
+  for (const [index, shot] of (args.chatContext?.regionScreenshots ?? []).entries()) {
+    if (shot.filePath) files.push({ path: shot.filePath, name: `screenshot-${index + 1}.png`, mimeType: "image/png" });
+  }
+  return files;
 };
 
 export const shouldUseLocalCloudOverlay = (
@@ -332,6 +345,8 @@ export type CloudChatBridge = {
   loadOlderActivity: () => void;
   optimisticEvents: EventRecord[];
   isWebShell: boolean;
+  /** Sends go through this conversation's outbox (the web shell, or a chat on another computer). */
+  sendsThroughJournal: boolean;
   awaitingAdmission: boolean;
   activeToolName: string | null;
   activeToolCallId: string | null;
@@ -378,8 +393,9 @@ export function useCloudChatBridge({
     decoratePrompt,
     onSent,
   );
+  const remote = isRemoteConversation(conversationId);
   const cloudActivity = useCloudConversationActivity(
-    enabled ? conversationId : null,
+    enabled && !remote ? conversationId : null,
   );
   const isAwaitingFirstHistory = Boolean(
     enabled &&
@@ -390,6 +406,7 @@ export function useCloudChatBridge({
         conversation.state.catchingUp),
   );
   const webShell = isWebShell();
+  const sendsHere = webShell || remote;
   const completeRecords = useMemo(
     () =>
       completeJournalWindowRecords(
@@ -477,14 +494,15 @@ export function useCloudChatBridge({
         : isPrivate ? localFiles : EMPTY_EVENTS,
     [isPrivate, canonicalFiles, enabled, localFiles, mayUseLocalOverlay, overlayNowMs],
   );
-  const ledgerUnreachable = enabled && cloudActivity.hasLoaded && !cloudActivity.ledgerReady;
+  const ledgerUnreachable =
+    enabled && (remote || (cloudActivity.hasLoaded && !cloudActivity.ledgerReady));
   const journalTasks = useMemo(
     () => (ledgerUnreachable ? journalActivityTasks(completeRecords) : EMPTY_TASKS),
     [completeRecords, ledgerUnreachable],
   );
   const tasks = useMemo(
     () =>
-      enabled && cloudActivity.hasLoaded
+      enabled && (remote || cloudActivity.hasLoaded)
         ? mergeCloudConversationTasks(
             ledgerUnreachable ? journalTasks : cloudActivity.tasks,
             localCloudTaskOverlay(
@@ -496,6 +514,7 @@ export function useCloudChatBridge({
         : isPrivate ? localTasks : EMPTY_TASKS,
     [
       isPrivate,
+      remote,
       cloudActivity.hasLoaded,
       cloudActivity.tasks,
       journalTasks,
@@ -509,10 +528,10 @@ export function useCloudChatBridge({
   const uploads = useBrowserAttachmentUploads();
   const optimisticEvents = useMemo(
     () =>
-      enabled && webShell
+      enabled && sendsHere
         ? cloudPendingPromptsToEvents(conversation.pending, uploads)
         : EMPTY_EVENTS,
-    [conversation.pending, enabled, uploads, webShell],
+    [conversation.pending, enabled, uploads, sendsHere],
   );
   useEffect(() => {
     const live = new Set(
@@ -527,20 +546,21 @@ export function useCloudChatBridge({
   }, [conversation.pending, uploads]);
   const { retrySend, dismissSend } = conversation;
   useEffect(() => {
-    if (!enabled || !webShell) return;
+    if (!enabled || !sendsHere) return;
     return provideCloudSendRecovery({
       retry: (clientMsgId) => void retrySend(clientMsgId),
       dismiss: dismissSend,
     });
-  }, [dismissSend, enabled, retrySend, webShell]);
+  }, [dismissSend, enabled, retrySend, sendsHere]);
   const awaitingAdmission =
-    enabled && webShell && conversation.pending.some((entry) => sendStateInFlight(entry.send));
+    enabled && sendsHere && conversation.pending.some((entry) => sendStateInFlight(entry.send));
 
   const sendMessage = useCallback(
     async (args: SendMessageArgs): Promise<boolean> => {
-      if (!enabled || !webShell || !conversationId) return false;
+      if (!enabled || !sendsHere || !conversationId) return false;
       const { prompt, context } = cloudSendFromSendArgs(args);
-      if (!prompt && !hasUnsentBrowserAttachments()) return false;
+      const files = remote ? remoteTurnFiles(args) : undefined;
+      if (!prompt && !files?.length && (remote || !hasUnsentBrowserAttachments())) return false;
       if (context?.text && context.text.length > TURN_CONTEXT_TEXT_MAX_CHARS) {
         showToast({
           title: "That paste is too long to send",
@@ -549,12 +569,12 @@ export function useCloudChatBridge({
         });
         return false;
       }
-      void conversation.send(prompt, context);
+      void conversation.send(prompt, context, files);
       args.onClear();
       args.onOptimisticStart?.();
       return true;
     },
-    [conversation, conversationId, enabled, webShell],
+    [conversation, conversationId, enabled, remote, sendsHere],
   );
 
   const cancelCurrentStream = useCallback(() => {
@@ -634,12 +654,13 @@ export function useCloudChatBridge({
     activities,
     files,
     tasks,
-    tasksLoaded: enabled ? cloudActivity.hasLoaded : isPrivate,
+    tasksLoaded: enabled ? remote || cloudActivity.hasLoaded : isPrivate,
     hasOlderActivity: cloudActivity.hasOlder,
     isLoadingOlderActivity: cloudActivity.isLoadingOlder,
     loadOlderActivity: cloudActivity.loadOlder,
     optimisticEvents,
     isWebShell: webShell,
+    sendsThroughJournal: sendsHere,
     awaitingAdmission,
     activeToolName,
     activeToolCallId,

@@ -59,13 +59,22 @@ import {
   recordedCloudSendIds,
 } from "./cloud-journal-projection";
 import { journalIndex } from "./journal-index";
+import type { JournalRecord } from "@stella/contracts/conversation-protocol";
+import {
+  REMOTE_ACCOUNT_SCOPE,
+  REMOTE_OWNER_GENERATION,
+  remoteConversations,
+} from "@stella/contracts/remote-conversations";
+import type { OutboxThreadId } from "./desktop-chat-outbox";
 import { getBackendClient, useBackendView } from "./backend";
 import { env } from "../config/env";
 import {
   AUTOMATIC_EXECUTION_TARGET,
+  AutomaticExecutionWaitAbortedError,
   cancelAutomaticExecution,
   getAutomaticExecutionStatus,
   readMainConversationId,
+  type AutomaticExecutionDispatch,
   type AutomaticExecutionTarget,
 } from "./execution-placement";
 import { createActivityHubArtifacts } from "./activity-hub-model";
@@ -98,7 +107,6 @@ import { reuseEqualChatMessages } from "./structural-sharing";
 import { TrailingTask } from "./trailing-task";
 import type { ChatMessage } from "../types";
 import { noteChatHead } from "@stella/contracts/chat-head";
-import type { ChatThreadId } from "./offline-chat-storage";
 import type { StoredPhoneAccess } from "./phone-access";
 import { useIsOffline } from "./use-network-status";
 import {
@@ -106,6 +114,7 @@ import {
   type ChatThread,
   type ChatTransport,
   type ComposerGate,
+  type TurnDispatcher,
 } from "./use-chat-thread";
 
 
@@ -339,6 +348,61 @@ const STOP_UNCONFIRMED_MESSAGE =
 
 const draftHasText = (draft: string): boolean => draft.trim().length > 0;
 
+/** A chat on a paired computer, read and sent to over the device link with no account. */
+export const computerConversationAuthority = (
+  conversationId: string,
+): CloudConversationAuthority => ({
+  identityKey: REMOTE_ACCOUNT_SCOPE,
+  accountScope: REMOTE_ACCOUNT_SCOPE,
+  ownerGeneration: REMOTE_OWNER_GENERATION,
+  conversationId,
+  socketOrigin: "",
+});
+
+const computerDispatch = (
+  dispatchId: string,
+  conversationId: string,
+  state: string,
+  errorMessage?: string,
+): AutomaticExecutionDispatch => ({
+  dispatchId,
+  idempotencyKey: dispatchId,
+  kind: "chat",
+  ingress: "mobile",
+  subject: "computer",
+  conversationId,
+  state,
+  placement: "computer",
+  revision: 0,
+  ...(errorMessage ? { errorMessage } : {}),
+  createdAt: Date.now(),
+  updatedAt: Date.now(),
+});
+
+const TURN_STATE: Record<string, string> = {
+  completed: "completed",
+  canceled: "canceled",
+  failed: "failed",
+  timeout: "failed",
+};
+
+/** The end of the turn a send started, read from the computer's journal as it arrives. */
+const computerTurnEnd = (
+  records: readonly JournalRecord[],
+  clientMsgId: string,
+): { phase: string; notice?: string } | null => {
+  const turnId = records.find(
+    (record) => record.kind === "message" && record.role === "user" && record.clientMsgId === clientMsgId,
+  )?.turnId;
+  if (!turnId) return null;
+  for (const record of records) {
+    if (record.kind === "turn" && record.turnId === turnId && record.phase !== "started") {
+      return { phase: record.phase, ...(record.notice ? { notice: record.notice } : {}) };
+    }
+  }
+  return null;
+};
+
 export const useCloudCanonicalChatThread = (
   authority: CloudConversationAuthority,
   options?: {
@@ -346,15 +410,19 @@ export const useCloudCanonicalChatThread = (
     access?: StoredPhoneAccess | null;
     executionTarget?: AutomaticExecutionTarget;
     execution?: CloudExecutionSelection;
-    threadId?: ChatThreadId;
+    threadId?: OutboxThreadId;
+    /** For a computer's chat: whether that computer is reachable now. Sends made while it's away wait for it. */
+    computerOnline?: boolean;
   },
 ): ChatThread => {
+  const remote = authority.accountScope === REMOTE_ACCOUNT_SCOPE;
+  const computerOnline = options?.computerOnline ?? false;
   const reloadAuthority = options?.reloadAuthority;
   const access = options?.access ?? null;
   const executionTarget =
     options?.executionTarget ?? AUTOMATIC_EXECUTION_TARGET;
   const execution = options?.execution;
-  const threadId = options?.threadId ?? "cloud";
+  const threadId = options?.threadId ?? (remote ? "p2p" : "cloud");
   const [dispatchBindings, setDispatchBindings] = useState<
     ReadonlyMap<string, string | null>
   >(() => new Map());
@@ -436,6 +504,7 @@ export const useCloudCanonicalChatThread = (
   ]);
 
   useLayoutEffect(() => {
+    if (remote) return;
     store.hydrate(() =>
       readMobileCloudJournalCache({
         accountScope: authority.accountScope,
@@ -449,6 +518,7 @@ export const useCloudCanonicalChatThread = (
     authority.conversationId,
     authority.ownerGeneration,
     authority.socketOrigin,
+    remote,
     store,
   ]);
 
@@ -524,12 +594,64 @@ export const useCloudCanonicalChatThread = (
   useEffect(() => {
     if (caughtUp) statusWake.nudge();
   }, [caughtUp, statusWake, turnSignal]);
+  const dispatcher = useMemo<TurnDispatcher | undefined>(() => {
+    if (!remote) return undefined;
+    const conversationId = authority.conversationId;
+    return {
+      submit: async ({ dispatchId, prompt, context, files, signal }) => {
+        const link = remoteConversations();
+        if (!link) throw new Error("That computer isn't paired with this phone anymore.");
+        await link.startTurn(
+          conversationId,
+          {
+            clientMsgId: dispatchId,
+            prompt,
+            files: files.map((file) => ({ path: file.path, name: file.name })),
+            ...(context ? { context } : {}),
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+          signal,
+        );
+        return computerDispatch(dispatchId, conversationId, "running");
+      },
+      wait: ({ dispatchId, signal }) =>
+        new Promise<AutomaticExecutionDispatch>((done, fail) => {
+          const check = () => {
+            const end = computerTurnEnd(store.getSnapshot().records, dispatchId);
+            if (!end) return false;
+            finish();
+            done(computerDispatch(dispatchId, conversationId, TURN_STATE[end.phase] ?? "failed", end.notice));
+            return true;
+          };
+          const unsubscribe = store.subscribe(() => void check());
+          const abort = () => {
+            finish();
+            fail(new AutomaticExecutionWaitAbortedError());
+          };
+          function finish() {
+            unsubscribe();
+            signal.removeEventListener("abort", abort);
+          }
+          if (signal.aborted) return abort();
+          signal.addEventListener("abort", abort, { once: true });
+          check();
+        }),
+      cancel: async ({ dispatchId }) => {
+        const records = store.getSnapshot().records;
+        const turnId = records.find(
+          (record) => record.kind === "message" && record.role === "user" && record.clientMsgId === dispatchId,
+        )?.turnId;
+        if (turnId) store.cancelTurn(turnId);
+      },
+    };
+  }, [authority.conversationId, remote, store]);
   const transport = useMemo<ChatTransport>(
     () => ({
+      ...(dispatcher ? { dispatcher } : {}),
       accountScope: authority.accountScope,
       ownerGeneration: authority.ownerGeneration,
       conversationId: authority.conversationId,
-      admissionOpen: authorityReady,
+      admissionOpen: remote || authorityReady,
       access,
       executionTarget,
       ...(execution ? { execution } : {}),
@@ -544,7 +666,9 @@ export const useCloudCanonicalChatThread = (
       authority.conversationId,
       authority.ownerGeneration,
       authorityReady,
+      dispatcher,
       onAdmission,
+      remote,
       statusWake,
     ],
   );
@@ -757,7 +881,7 @@ export const useCloudCanonicalChatThread = (
   }, [cacheWriteTask]);
   const records = state.records;
   useEffect(() => {
-    if (!authorityReady || state.epoch === null) return;
+    if (remote || !authorityReady || state.epoch === null) return;
     const generation = ++cacheWriteGenerationRef.current;
     const metadata = {
       version: 1 as const,
@@ -790,6 +914,7 @@ export const useCloudCanonicalChatThread = (
     cacheWriteTask,
     projected,
     records,
+    remote,
     state.epoch,
     state.floorSeq,
     state.headSeq,
@@ -818,6 +943,7 @@ export const useCloudCanonicalChatThread = (
   const retryStop = useCallback(() => stopRef.current({ direct: true }), []);
   const sustainedOffline = useSustainedCloudOffline(state.status);
   const socketIssue = useMemo<CloudAuthorityIssue | null>(() => {
+    if (remote) return null;
     if (state.status === "blocked") {
       return {
         message:
@@ -836,6 +962,7 @@ export const useCloudCanonicalChatThread = (
     }
     return null;
   }, [
+    remote,
     state.status,
     state.statusMessage,
     state.statusRetryable,
@@ -859,6 +986,7 @@ export const useCloudCanonicalChatThread = (
         },
       };
     }
+    if (remote) return local.storageLoaded ? { kind: "ready" } : { kind: "connecting" };
     if (networkOffline) return { kind: "offline" };
     if (state.status !== "live" || !display.shown || !local.storageLoaded) {
       return { kind: "connecting" };
@@ -871,6 +999,7 @@ export const useCloudCanonicalChatThread = (
     display.shown,
     local.storageLoaded,
     networkOffline,
+    remote,
     retryAuthority,
     state.status,
   ]);
@@ -885,7 +1014,7 @@ export const useCloudCanonicalChatThread = (
             retry: retryStop,
           }
         : null;
-  const storageLoaded = display.shown && !local.authorityIssue;
+  const storageLoaded = (display.shown || (remote && !computerOnline)) && !local.authorityIssue;
   const sendOpen = composerGate.kind === "ready";
 
   const trackSend = useCallback(
@@ -1009,15 +1138,15 @@ export const useCloudCanonicalChatThread = (
     [foldedTasks, runningAgents],
   );
   const agentLedger = useConversationAgentLedger(
-    authority.conversationId || null,
+    remote ? null : authority.conversationId || null,
     ledgerCheckIds,
   );
   const devices = useBackendView(
     "devices.list",
-    authority.conversationId ? {} : "skip",
+    authority.conversationId && !remote ? {} : "skip",
   ).value?.devices;
   useComposerPrewarm({
-    conversationId: authority.conversationId,
+    conversationId: remote ? "" : authority.conversationId,
     composing,
     executionTarget,
     access,
@@ -1083,7 +1212,7 @@ export const useCloudCanonicalChatThread = (
     const dispatchId = runningDispatchId
       ? dispatchBindings.get(runningDispatchId) ?? runningDispatchId
       : null;
-    if (!dispatchId || options?.direct) {
+    if (!dispatchId || options?.direct || remote) {
       stopTurn();
       return;
     }
@@ -1131,6 +1260,7 @@ export const useCloudCanonicalChatThread = (
     clearStopWatch,
     dispatchBindings,
     localStop,
+    remote,
     replyHaptics,
     runningDispatchId,
     store,

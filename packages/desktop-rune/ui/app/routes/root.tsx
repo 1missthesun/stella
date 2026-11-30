@@ -15,6 +15,7 @@ import { useShellConversationSource } from "@/global/auth/hooks/use-shell-conver
 import { cloudConversationBelongsToOwnerSubject, resolveCloudConversationForShell, resolveCloudConversationRoute } from "@/features/cloud/cloud-conversation-selection";
 import { readActiveCloudConversationIdCache, writeActiveCloudConversationIdCache } from "@/features/cloud/cloud-conversation-cache";
 import { retireCloudConversationClientAuthority } from "@/features/cloud/conversation-store";
+import { provideRemoteConversations } from "@stella/contracts/remote-conversations";
 import { cloudAttachmentsStore } from "@/features/cloud/cloud-composer-store";
 import { retireCloudExecutionClientAuthority } from "@/features/cloud/cloud-execution-store";
 import type { WorkspaceStageHandle } from "@/shell/workspace-stage/WorkspaceStage";
@@ -46,6 +47,15 @@ import { mounted, Nothing } from "../mount";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
 import { CoveredSurface } from "../../kit";
 import { Outlet, useNavigate, useRouter, useRouterState } from "../route-store";
+
+// Chats on paired computers go through the same conversation client as cloud chats, over the device link.
+const pairedComputers = () => globalThis.stella?.host?.p2p?.conversations ?? null;
+provideRemoteConversations({
+  owns: (conversationId) => pairedComputers()?.owns(conversationId) ?? false,
+  channel: (conversationId) => pairedComputers()!.channel(conversationId),
+  startTurn: (conversationId, turn) => pairedComputers()!.startTurn(conversationId, turn),
+  localCopy: async (conversationId, path) => (await pairedComputers()?.localCopy(conversationId, path)) ?? null,
+});
 
 const glob = <T,>(modules: Record<string, Record<string, unknown>>, name: string) => mounted<T>(modules, name, Nothing as never);
 const ChatColumn = mounted<ChatColumnProps>(import.meta.glob("../../chat/ChatColumn.tsx", { eager: true }), "ChatColumn", Nothing);

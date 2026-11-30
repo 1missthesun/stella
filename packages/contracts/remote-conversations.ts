@@ -1,0 +1,41 @@
+// Chats that live on another computer, reached over the device link instead of the cloud. The
+// conversation client, outbox and turn dispatch are the cloud's; only the transport differs:
+// the conversation stream comes from `channel`, and a send starts with `startTurn`.
+
+import type { ConversationChannelOpener } from "./conversation-channel.js";
+import type { CloudTurnContext } from "./turn-plane/turn-start.js";
+
+/** The account and generation a remote chat's client state is kept under: no account, one per device. */
+export const REMOTE_ACCOUNT_SCOPE = "p2p";
+export const REMOTE_OWNER_GENERATION = "p2p";
+
+export type RemoteTurnFile = { path: string; name: string; mimeType?: string };
+
+export type RemoteTurn = {
+  clientMsgId: string;
+  prompt: string;
+  files: RemoteTurnFile[];
+  context?: CloudTurnContext;
+  locale?: string;
+  timezone?: string;
+};
+
+export type RemoteConversations = {
+  owns(conversationId: string | null | undefined): boolean;
+  channel(conversationId: string): ConversationChannelOpener;
+  /** Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet. */
+  startTurn(conversationId: string, turn: RemoteTurn, signal?: AbortSignal): Promise<{ accepted: true; replayed: boolean }>;
+  /** A copy on this device of a file the other computer's chat links to, or null. */
+  localCopy?(conversationId: string, path: string): Promise<string | null>;
+};
+
+let provided: RemoteConversations | null = null;
+
+export const provideRemoteConversations = (remote: RemoteConversations | null): void => {
+  provided = remote;
+};
+
+export const remoteConversations = (): RemoteConversations | null => provided;
+
+export const isRemoteConversation = (conversationId: string | null | undefined): boolean =>
+  Boolean(conversationId && provided?.owns(conversationId));

@@ -1,5 +1,6 @@
 import { uiState } from "@/platform/ui-state";
 import { useSyncExternalStore } from "react";
+import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 
 const KEY = "stella:chat-storage-mode";
 const EVENT = "stella:chat-storage-changed";
@@ -43,10 +44,12 @@ export const selectPrivateConversation = async (requested: string | null) => {
     await window.electronAPI!.localChat.getOrCreateDefaultConversationId();
   const id = isPrivateConversationId(requested)
     ? requested
-    : isPrivateConversationId(cached)
+    : isPrivateConversationId(cached) && !isRemoteConversation(cached)
       ? cached
       : null;
   if (!id) return createPrivateConversation();
+  // Another computer's chat stays its own: opening one leaves this device's chat as it is.
+  if (isRemoteConversation(id)) return id;
   await window.electronAPI!.localChat.setActiveConversationId({
     conversationId: id,
   });

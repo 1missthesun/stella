@@ -1,0 +1,376 @@
+// A device's side of the device link, the same on every client (desktop, the phone apps): the
+// computers it paired to, and for each of their chats the conversation stream (a
+// ConversationChannel for ConversationSocket, so the cloud's conversation client reads it), turn
+// starts and file moves. Files are base64 chunks so it needs nothing of the platform but the link.
+
+import {
+  CHANNEL_CLOSED,
+  CHANNEL_CONNECTING,
+  CHANNEL_OPEN,
+  type ConversationChannel,
+  type ConversationChannelOpener,
+} from "./conversation-channel.js";
+import {
+  P2P_FILE_CHUNK,
+  parseRemoteConversationId,
+  peerTag,
+  remoteConversationId,
+  type P2pComputer,
+  type P2pEvent,
+  type P2pFileChunk,
+  type P2pFilePut,
+  type P2pHello,
+  type P2pPeers,
+  type P2pRequest,
+  type P2pTransport,
+  type P2pTurnStart,
+  type P2pTurnStarted,
+} from "./p2p.js";
+
+type RawPeers = {
+  devices: (Omit<P2pPeers["devices"][number], "connected"> & { connected?: boolean })[];
+  computers: (Omit<P2pComputer, "link"> & { link?: P2pComputer["link"] })[];
+};
+
+/** Paired devices and computers, refreshed whenever one of them changes. */
+export const createPeerStore = (transport: P2pTransport) => {
+  let peers: P2pPeers = { devices: [], computers: [] };
+  const listeners = new Set<() => void>();
+  let refreshing: Promise<void> | null = null;
+  let again = false;
+  const emit = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const refresh = (): Promise<void> => {
+    if (refreshing) {
+      again = true;
+      return refreshing;
+    }
+    refreshing = transport
+      .command<RawPeers>("peers")
+      .then((raw) => {
+        peers = {
+          devices: raw.devices.map((d) => ({ ...d, connected: Boolean(d.connected) })),
+          computers: raw.computers.map((c) => ({ ...c, link: c.link ?? { state: "idle" } })),
+        };
+        emit();
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        refreshing = null;
+        if (again) {
+          again = false;
+          void refresh();
+        }
+      });
+    return refreshing;
+  };
+
+  transport.on((event) => {
+    if (event.kind !== "computer" && event.kind !== "device") return;
+    if (event.kind === "computer") {
+      const { kind: _kind, id, name, ...link } = event;
+      const known = peers.computers.find((c) => c.id === id);
+      if (known && link.state !== "paired" && link.state !== "forgotten") {
+        peers = {
+          ...peers,
+          computers: peers.computers.map((c) => (c.id === id ? { ...c, ...(name ? { name } : {}), link: link as P2pComputer["link"] } : c)),
+        };
+        emit();
+        return;
+      }
+    }
+    void refresh();
+  });
+
+  return {
+    refresh,
+    get: () => peers,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+};
+
+export type PeerStore = ReturnType<typeof createPeerStore>;
+
+/** A file on this device, read in base64 chunks to send to a computer. */
+export type LocalFileReader = (path: string, offset: number, length: number) => Promise<{ data: string; size: number }>;
+
+export type ComputerTurnFile = { path: string; name: string; mimeType?: string };
+
+/** A send into a computer's chat; `files` are this device's own, moved there first. */
+export type ComputerTurn = Omit<P2pTurnStart, "attachments"> & { files?: ComputerTurnFile[] };
+
+export type ComputerLinkOptions = {
+  /** Which chat is each computer's own (by computer id), kept across launches. */
+  remembered: { load(): Record<string, string> | Promise<Record<string, string>>; save(chats: Record<string, string>): void };
+  readFile?: LocalFileReader;
+};
+
+/** The computer's stream ended under the device: ConversationSocket opens it again. */
+const CLOSE_AWAY = 1006;
+const OPEN_TIMEOUT_MS = 15_000;
+
+let channelCounter = 0;
+const channelId = () => `c${Date.now().toString(36)}${(channelCounter++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+export function createComputerLink(transport: P2pTransport, store: PeerStore, options: ComputerLinkOptions) {
+  const chats = new Map<string, string>();
+  /** Settles once the remembered chats are read; what the computers said since then wins. */
+  const remembered = Promise.resolve()
+    .then(() => options.remembered.load())
+    .then((saved) => {
+      for (const [computerId, conversationId] of Object.entries(saved)) if (!chats.has(computerId)) chats.set(computerId, conversationId);
+    })
+    .catch(() => undefined);
+  const onlineWaiters = new Map<string, Set<() => void>>();
+  /** Open streams, by computer and channel. */
+  const streams = new Map<string, { computerId: string; deliver(body: P2pEvent): void; drop(): void }>();
+  const streamKey = (computerId: string, ch: string) => `${computerId}\0${ch}`;
+
+  const computer = (id: string) => store.get().computers.find((c) => c.id === id) ?? null;
+  const online = (id: string) => computer(id)?.link.state === "online";
+
+  const untilOnline = (id: string, signal?: AbortSignal): Promise<void> =>
+    online(id)
+      ? Promise.resolve()
+      : new Promise<void>((done, fail) => {
+          let waiters = onlineWaiters.get(id);
+          if (!waiters) onlineWaiters.set(id, (waiters = new Set()));
+          const waiter = () => {
+            signal?.removeEventListener("abort", stop);
+            done();
+          };
+          const stop = () => {
+            waiters!.delete(waiter);
+            fail(new Error("The send was stopped."));
+          };
+          if (signal?.aborted) return stop();
+          waiters.add(waiter);
+          signal?.addEventListener("abort", stop, { once: true });
+        });
+
+  const request = <T>(computerId: string, body: P2pRequest, timeoutMs = 60_000) =>
+    transport.command<T>("request", { id: computerId, body, timeoutMs });
+
+  /** The computer and its own id for one of its chats as this device names it (`local_p2p-…`). */
+  const resolve = (conversationId: string | null | undefined): { computer: P2pComputer; conversationId: string } | null => {
+    const parsed = parseRemoteConversationId(conversationId);
+    if (!parsed) return null;
+    const found = store.get().computers.find((c) => peerTag(c.id) === parsed.tag);
+    return found ? { computer: found, conversationId: parsed.conversationId } : null;
+  };
+
+  const hello = async (target: P2pComputer): Promise<P2pHello> => {
+    const result = await request<P2pHello>(target.id, { m: "hello" }, 15_000);
+    await remembered;
+    if (result.conversationId && chats.get(target.id) !== result.conversationId) {
+      chats.set(target.id, result.conversationId);
+      options.remembered.save(Object.fromEntries(chats));
+    }
+    return result;
+  };
+
+  const channel = (conversationId: string): ConversationChannelOpener => (opening) => {
+    const target = resolve(conversationId);
+    const ch = channelId();
+    let readyState = CHANNEL_CONNECTING;
+    let opened = false;
+    const early: string[] = [];
+    const socket: ConversationChannel = {
+      get readyState() {
+        return readyState;
+      },
+      send(data) {
+        if (readyState !== CHANNEL_OPEN || !target) return;
+        void request(target.computer.id, { m: "conv.send", ch, data }, 30_000).catch(() => end(CLOSE_AWAY));
+      },
+      close() {
+        if (readyState === CHANNEL_CLOSED) return;
+        if (opened && target) void request(target.computer.id, { m: "conv.close", ch }, 10_000).catch(() => undefined);
+        end(1000);
+      },
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+      onclose: null,
+    };
+    const end = (code: number) => {
+      if (readyState === CHANNEL_CLOSED) return;
+      readyState = CHANNEL_CLOSED;
+      if (target) streams.delete(streamKey(target.computer.id, ch));
+      socket.onclose?.({ code });
+    };
+    if (!target) {
+      queueMicrotask(() => end(CLOSE_AWAY));
+      return socket;
+    }
+    const computerId = target.computer.id;
+    streams.set(streamKey(computerId, ch), {
+      computerId,
+      deliver(body) {
+        if (body.t === "conv.closed") {
+          end(body.code === 1000 ? CLOSE_AWAY : body.code);
+        } else if (readyState === CHANNEL_OPEN) {
+          socket.onmessage?.({ data: body.frame });
+        } else {
+          early.push(body.frame);
+        }
+      },
+      drop: () => end(CLOSE_AWAY),
+    });
+    void (async () => {
+      await untilOnline(computerId);
+      if (readyState === CHANNEL_CLOSED) return;
+      await request(
+        computerId,
+        { m: "conv.open", ch, conversationId: target.conversationId, since: opening.since, epoch: opening.epoch },
+        OPEN_TIMEOUT_MS,
+      );
+      opened = true;
+      if (readyState === CHANNEL_CLOSED) {
+        void request(computerId, { m: "conv.close", ch }, 10_000).catch(() => undefined);
+        return;
+      }
+      readyState = CHANNEL_OPEN;
+      socket.onopen?.();
+      for (const frame of early.splice(0)) {
+        if (readyState !== CHANNEL_OPEN) break;
+        socket.onmessage?.({ data: frame });
+      }
+    })().catch(() => {
+      socket.onerror?.();
+      end(CLOSE_AWAY);
+    });
+    return socket;
+  };
+
+  const upload = async (computerId: string, file: ComputerTurnFile): Promise<string> => {
+    if (!options.readFile) throw new Error("This device can't send files.");
+    const id = channelId();
+    for (let offset = 0; ; ) {
+      const chunk = await options.readFile(file.path, offset, P2P_FILE_CHUNK);
+      const bytes = base64Bytes(chunk.data);
+      const done = offset + bytes >= chunk.size;
+      const result = await request<P2pFilePut>(computerId, {
+        m: "file.put",
+        upload: id,
+        name: file.name,
+        ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+        offset,
+        data: chunk.data,
+        done,
+      });
+      offset += bytes;
+      if ("path" in result) return result.path;
+      if (bytes === 0) throw new Error("Upload stalled.");
+    }
+  };
+
+  /**
+   * Starts a turn in a computer's chat. A computer that is away gets it when it's back: the send
+   * waits, and the computer takes each message once however often it is offered.
+   */
+  const startTurn = async (conversationId: string, turn: ComputerTurn, signal?: AbortSignal): Promise<P2pTurnStarted> => {
+    for (;;) {
+      const target = resolve(conversationId);
+      if (!target) throw new Error("That computer isn't paired with this device anymore.");
+      await untilOnline(target.computer.id, signal);
+      try {
+        const attachments = await Promise.all(
+          (turn.files ?? []).map(async (file) => ({
+            path: await upload(target.computer.id, file),
+            name: file.name,
+            ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+          })),
+        );
+        const { files: _files, ...fields } = turn;
+        if (signal?.aborted) throw new Error("The send was stopped.");
+        return await request<P2pTurnStarted>(
+          target.computer.id,
+          { m: "turn.start", conversationId: target.conversationId, turn: { ...fields, ...(attachments.length ? { attachments } : {}) } },
+          120_000,
+        );
+      } catch (error) {
+        if (signal?.aborted || online(target.computer.id)) throw error;
+      }
+    }
+  };
+
+  /** A file on the computer, read into `write` chunk by chunk; resolves with its type once all of it arrived. */
+  const download = async (
+    conversationId: string,
+    path: string,
+    write: (offset: number, data: string) => Promise<void>,
+  ): Promise<{ size: number; mimeType?: string }> => {
+    const target = resolve(conversationId);
+    if (!target || !online(target.computer.id)) throw new Error("That computer is away.");
+    for (let offset = 0; ; ) {
+      const chunk = await request<P2pFileChunk>(target.computer.id, { m: "file.read", path, offset, length: P2P_FILE_CHUNK });
+      await write(offset, chunk.data);
+      const bytes = base64Bytes(chunk.data);
+      offset += bytes;
+      if (chunk.done) return { size: chunk.size, ...(chunk.mimeType ? { mimeType: chunk.mimeType } : {}) };
+      if (bytes === 0) throw new Error("Download stalled.");
+    }
+  };
+
+  const wasOnline = new Set<string>();
+  store.subscribe(() => {
+    for (const known of store.get().computers) {
+      const isOnline = known.link.state === "online";
+      if (isOnline && !wasOnline.has(known.id)) {
+        wasOnline.add(known.id);
+        void hello(known).catch(() => undefined);
+        const waiters = onlineWaiters.get(known.id);
+        onlineWaiters.delete(known.id);
+        for (const done of waiters ?? []) done();
+      } else if (!isOnline && wasOnline.has(known.id)) {
+        wasOnline.delete(known.id);
+        for (const stream of [...streams.values()]) if (stream.computerId === known.id) stream.drop();
+      }
+    }
+  });
+
+  transport.on((event) => {
+    if (event.kind !== "event") return;
+    const body = event.body as P2pEvent;
+    if ((body?.t === "conv" || body?.t === "conv.closed") && typeof body.ch === "string") {
+      streams.get(streamKey(event.from, body.ch))?.deliver(body);
+    }
+  });
+
+  return {
+    store,
+    remembered,
+    online,
+    untilOnline,
+    hello,
+    resolve,
+    owns: (conversationId: string | null | undefined) => resolve(conversationId) !== null,
+    channel,
+    startTurn,
+    download,
+    /** The computer's own chat as this device names it, once the computer has said which it is. */
+    conversationFor: (computerId: string) => {
+      const id = chats.get(computerId);
+      return id ? remoteConversationId(computerId, id) : null;
+    },
+    async forget(computerId: string) {
+      await remembered;
+      if (!chats.delete(computerId)) return;
+      options.remembered.save(Object.fromEntries(chats));
+    },
+  };
+}
+
+export type ComputerLink = ReturnType<typeof createComputerLink>;
+
+const base64Bytes = (data: string): number => {
+  if (!data) return 0;
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return (data.length * 3) / 4 - padding;
+};

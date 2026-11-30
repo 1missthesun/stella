@@ -1,5 +1,6 @@
 import { isAppIntegrityPurpose } from "@stella/contracts/app-integrity";
 import type { BetterAuthPlugin } from "better-auth";
+import { Effect } from "effect";
 import { createAuthEndpoint } from "better-auth/api";
 import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from "better-auth/crypto";
 import { isDisposableEmail } from "./disposable-email-domains.js";
@@ -265,7 +266,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
         // finishing. Only call it expired if nothing completes the row.
         let after = await linkRow(requestId);
         if (after?.status === "pending") {
-          await new Promise((resolve) => setTimeout(resolve, TWIN_SUBMIT_WAIT_MS));
+          await Effect.runPromise(Effect.sleep(TWIN_SUBMIT_WAIT_MS));
           after = await linkRow(requestId);
         }
         if (after?.status === "pending") return expiredPage("ott_rejected");

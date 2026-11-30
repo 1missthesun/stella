@@ -120,7 +120,7 @@ const accountModelsStore = createResourceStore<string, CatalogModel[]>({
  */
 export const rediscoverLocalModels = (): void => {
   if (typeof window === "undefined" || isWebsiteHost()) return;
-  void window.electronAPI?.system
+  void window.desktop?.system
     ?.listLlmModels?.({ discoverLocalModels: true })
     ?.then((snapshot) =>
       managedGatewayStore.push("default", normalizeRuntimeCatalogSnapshot(snapshot)),

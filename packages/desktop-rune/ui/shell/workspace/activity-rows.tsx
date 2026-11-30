@@ -1,22 +1,155 @@
-import { memo, useEffect, useState } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { getCompactActivityStatusText, isActivityTaskWorking, type CompactActivitySummary, type TaskItem } from "@/features/chat/lib/event-transforms";
 import { selectLatestAgentAssistantMessage } from "@/features/chat/lib/agent-assistant-summary";
 import type { TaskLifecycleStatus } from "@stella/contracts/agent-runtime";
 import { useT } from "@/shared/i18n";
 import { Icon, type IconData } from "../../kit";
 import { useTextBase } from "../../kit/compat";
-import { derive, fontSize, look, mixOklch, useTokens, type TextLook, type Tokens } from "../../theme";
+import { derive, fontSize, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import { TextShimmer } from "../../chat/TextShimmer";
 import { STATUS_GLYPHS } from "./status-glyphs";
 
-export const ROW_TEXT = look(fontSize.base, 400, { lh: 1.35 });
-export const META_TEXT = look(fontSize.xs, 400, { lh: 1.4, em: 0.01 });
 
-/** `look` with the letter-spacing (and, for text outside a `.chat-workspace-strip__row`, the face) the strip inherits: `.app`'s under the shell, `body`'s in a portal. */
-export function useInheritedLook(base: TextLook, inheritFamily = false): TextLook {
+/**
+ * The activity menu's sizes. Desktop's menu (`desktop`) and the phone's (`phone`, finger-sized
+ * rows like the phone's drawers) each provide theirs around the menu; anything else showing these
+ * rows (the Files section's helper cells) keeps `compact`, the original desk-sized set.
+ */
+export type ActivityScale = {
+  /** The menu's widest, its gap to the window's sides (both together), its tallest and its share of the window's height. */
+  menu: { w: number; margin: number; maxH: number; vh: number };
+  /** Text sizes: a row's title, its one line under it, section and fold labels, checklist steps. */
+  title: number;
+  meta: number;
+  label: number;
+  step: number;
+  /** A row's status glyph and the column it sits in; the unread dot. */
+  icon: number;
+  iconBox: number;
+  dot: number;
+  /** A row's padding, the gap between its glyph and its text, its corner radius. */
+  rowPy: number;
+  rowPx: number;
+  rowGap: number;
+  radius: number;
+  /** The unfold control's square and glyph. */
+  chevron: number;
+  chevronIcon: number;
+  /** A checklist step's glyph, its column, the gap to its text and between steps. */
+  stepIcon: number;
+  stepIconBox: number;
+  stepGapX: number;
+  stepGap: number;
+  /** Space above a section label after the first, and under it. */
+  sectionMt: number;
+  sectionMb: number;
+  /** The board's own padding inside the menu. */
+  pad: { top: number; x: number; bottom: number };
+};
+
+export const ACTIVITY_SCALE = {
+  compact: {
+    menu: { w: 352, margin: 32, maxH: 512, vh: 0.6 },
+    title: fontSize.base,
+    meta: fontSize.xs,
+    label: fontSize.xs,
+    step: fontSize.sm,
+    icon: 14,
+    iconBox: 16,
+    dot: 6,
+    rowPy: 6,
+    rowPx: 6,
+    rowGap: 10,
+    radius: 8,
+    chevron: 24,
+    chevronIcon: 13,
+    stepIcon: 12,
+    stepIconBox: 14,
+    stepGapX: 9,
+    stepGap: 5,
+    sectionMt: 12,
+    sectionMb: 3,
+    pad: { top: 12, x: 14, bottom: 14 },
+  },
+  // 20% wider and 10% taller than `compact`, each size a step up.
+  desktop: {
+    menu: { w: 424, margin: 32, maxH: 564, vh: 0.66 },
+    title: 14,
+    meta: 12,
+    label: 12,
+    step: 13,
+    icon: 15,
+    iconBox: 18,
+    dot: 7,
+    rowPy: 7,
+    rowPx: 7,
+    rowGap: 11,
+    radius: 9,
+    chevron: 28,
+    chevronIcon: 14,
+    stepIcon: 13,
+    stepIconBox: 15,
+    stepGapX: 10,
+    stepGap: 6,
+    sectionMt: 14,
+    sectionMb: 4,
+    pad: { top: 12, x: 14, bottom: 14 },
+  },
+  // Rows a finger hits: one-line rows 44 pt tall, text near the phone drawers' list sizes, an unfold target of 40 pt.
+  phone: {
+    menu: { w: 424, margin: 16, maxH: 564, vh: 0.66 },
+    title: 16,
+    meta: 13.5,
+    label: 13.5,
+    step: 14.5,
+    icon: 17,
+    iconBox: 20,
+    dot: 8,
+    rowPy: 11,
+    rowPx: 10,
+    rowGap: 12,
+    radius: 12,
+    chevron: 40,
+    chevronIcon: 16,
+    stepIcon: 15,
+    stepIconBox: 18,
+    stepGapX: 11,
+    stepGap: 9,
+    sectionMt: 18,
+    sectionMb: 6,
+    pad: { top: 14, x: 14, bottom: 16 },
+  },
+} as const satisfies Record<string, ActivityScale>;
+
+const ScaleContext = createContext<ActivityScale>(ACTIVITY_SCALE.compact);
+
+/** Sizes the activity rows under it take (`ACTIVITY_SCALE.desktop` or `.phone`). */
+export function ActivityScaleScope({ scale, children }: { scale: ActivityScale; children?: ReactNode }) {
+  return <ScaleContext.Provider value={scale}>{children}</ScaleContext.Provider>;
+}
+
+export const useActivityScale = (): ActivityScale => useContext(ScaleContext);
+
+/** The menu's width and tallest height in a window of this size. */
+export const activityMenuSize = (scale: ActivityScale, windowW: number, windowH: number) => ({
+  w: Math.min(scale.menu.w, windowW - scale.menu.margin),
+  maxH: Math.min(windowH * scale.menu.vh, scale.menu.maxH),
+});
+
+/** The activity rows' text looks at the scale in effect: `row` and `step` take the letter-spacing the menu inherits (`.app`'s under the shell, `body`'s in a portal), `meta` and `label` their own. */
+export function useActivityText() {
+  const s = useActivityScale();
   const scope = useTextBase();
   const tracking = scope.size * scope.em;
-  return inheritFamily && scope.family ? { ...base, tracking, family: scope.family } : { ...base, tracking };
+  return useMemo(
+    () => ({
+      row: { ...look(s.title, 400, { lh: 1.35 }), tracking },
+      step: { ...look(s.step, 400, { lh: 1.35 }), tracking },
+      meta: look(s.meta, 400, { lh: 1.4, em: 0.01 }),
+      label: look(s.label, 500, { lh: 1.35, em: 0.01 }),
+    }),
+    [s, tracking],
+  );
 }
 
 /** `.chat-workspace-strip__*` colours shared by the activity rows. */
@@ -44,21 +177,28 @@ export function AgentLifecycleStatusIcon({ status, size, strokeWidth, color, opa
 /** `.chat-workspace-strip__task-icon` in its row: paused, waiting, or the task's lifecycle. */
 export function TaskStatusIcon({ status, waiting, paused }: { status: TaskItem["status"]; waiting?: boolean; paused?: boolean }) {
   const t = useTokens();
+  const s = useActivityScale();
   const box = (child: React.ReactNode) => (
-    <box w={16} h={Math.round(fontSize.base * 1.4)} center shrink={false} inert>
+    <box w={s.iconBox} h={Math.round(s.title * 1.4)} center shrink={false} inert>
       {child}
     </box>
   );
-  if (paused) return box(<Icon icon={STATUS_GLYPHS.paused} size={14} color={t.c.textWeak} />);
-  if (waiting) return box(<Icon icon={STATUS_GLYPHS.waiting} size={14} color={t.c.textBase} />);
+  if (paused) return box(<Icon icon={STATUS_GLYPHS.paused} size={s.icon} color={t.c.textWeak} />);
+  if (waiting) return box(<Icon icon={STATUS_GLYPHS.waiting} size={s.icon} color={t.c.textBase} />);
   const color = status === "running" ? t.c.textStrong : status === "completed" ? t.c.textWeak : status === "error" ? t.c.destructive : t.c.textWeak;
-  return box(<AgentLifecycleStatusIcon status={status} size={14} color={color} opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : undefined} />);
+  return box(<AgentLifecycleStatusIcon status={status} size={s.icon} color={color} opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : undefined} />);
 }
 
 /** desktop-ui's `ActivityTaskShimmer`: a top-level task still working shimmers its label. */
 export function ActivityTaskLabel({ task, text, isTopLevel, color }: { task: TaskItem; text: string; isTopLevel: boolean; color: string }) {
-  const rowText = useInheritedLook(ROW_TEXT);
-  if (isTopLevel && isActivityTaskWorking(task)) return <TextShimmer text={text} look={rowText} durationMs={2000} color={color} />;
+  const rowText = useActivityText().row;
+  // The shimmer is as wide as its parent at most: a box of its own in the row keeps it from running past the menu's edge.
+  if (isTopLevel && isActivityTaskWorking(task))
+    return (
+      <box grow={1} shrink minW={0}>
+        <TextShimmer text={text} look={rowText} durationMs={2000} color={color} />
+      </box>
+    );
   return (
     <text {...rowText} color={color} nowrap truncate minW={0}>
       {text}
@@ -127,7 +267,7 @@ export const CompactChildState = memo(function CompactChildState({
   running = false,
   pulse = false,
   dim = false,
-  indent = 23,
+  indent,
 }: {
   summary: CompactActivitySummary;
   prioritizeFailure: boolean;
@@ -139,6 +279,9 @@ export const CompactChildState = memo(function CompactChildState({
 }) {
   const t = useTokens();
   const l = stripLook(t);
+  const s = useActivityScale();
+  const metaText = useActivityText().meta;
+  const inset = indent ?? s.iconBox + s.rowGap - 3;
   const statusText = getCompactActivityStatusText(summary, prioritizeFailure);
   const elapsedLabel = useElapsedRunningLabel(running && typeof startedAtMs === "number" ? startedAtMs : null);
   const failure = prioritizeFailure && summary.errorCount > 0;
@@ -147,19 +290,19 @@ export const CompactChildState = memo(function CompactChildState({
   return (
     <>
       {summary.usesProgressBar ? (
-        <row align="center" gap={8} minW={0} maxW={168} ml={indent} pt={2} opacity={dim ? 0.6 : 1} motion={{ dur: 0.4 }} inert>
+        <row align="center" gap={8} minW={0} maxW={168} ml={inset} pt={2} opacity={dim ? 0.6 : 1} motion={{ dur: 0.4 }} inert>
           <row grow={1} minW={0} gap={1} h={3} radius={999} clip={999} fill={l.bar}>
             {segment(summary.completedCount, l.cellDone)}
             {segment(summary.runningCount, t.c.foreground, true)}
             {segment(summary.errorCount, t.c.destructive)}
             {segment(summary.canceledCount, l.cellStopped)}
           </row>
-          <text {...look(fontSize.xs, 400, { lh: 1 })} color={t.c.textWeak} shrink={false} nowrap>
+          <text {...look(s.meta, 400, { lh: 1 })} color={t.c.textWeak} shrink={false} nowrap>
             {`${summary.completedCount}/${summary.totalCount}`}
           </text>
         </row>
       ) : (
-        <row wrap gap={4} maxW={124} ml={indent} pt={1} opacity={dim ? 0.6 : 1} motion={{ dur: 0.4 }}>
+        <row wrap gap={4} maxW={124} ml={inset} pt={1} opacity={dim ? 0.6 : 1} motion={{ dur: 0.4 }}>
           {summary.tasks.map((task, index) => (
             <box
               key={task.id}
@@ -176,7 +319,7 @@ export const CompactChildState = memo(function CompactChildState({
           ))}
         </row>
       )}
-      <text {...META_TEXT} color={failure ? t.c.destructive : t.c.textWeak} ml={indent} minW={0} nowrap truncate>
+      <text {...metaText} color={failure ? t.c.destructive : t.c.textWeak} ml={inset} minW={0} nowrap truncate>
         {`${statusText}${elapsedLabel ? ` · ${elapsedLabel}` : ""}`}
       </text>
     </>
@@ -187,6 +330,7 @@ export const CompactChildState = memo(function CompactChildState({
 export function AgentAssistantUpdates({ messages, max }: { messages: readonly string[]; max?: number }) {
   const t = useT();
   const tk = useTokens();
+  const metaText = useActivityText().meta;
   const newestFirst = [...messages].reverse();
   const visible = typeof max === "number" ? newestFirst.slice(0, max) : newestFirst;
   if (visible.length === 0) return null;
@@ -195,7 +339,7 @@ export function AgentAssistantUpdates({ messages, max }: { messages: readonly st
       {visible.map((message, index) => (
         <text
           key={`${messages.length - index}:${message}`}
-          {...META_TEXT}
+          {...metaText}
           color={index === 0 ? tk.c.textBase : tk.c.textWeak}
           nowrap
           truncate

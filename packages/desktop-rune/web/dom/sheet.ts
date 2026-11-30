@@ -2,6 +2,8 @@ const BASE = `
 @property --rbc { syntax: "*"; inherits: false; }
 @property --rbw { syntax: "*"; inherits: false; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
+/* layout motion animates sizes to and from auto (a reveal from h=0), as the native engine does. */
+:root { interpolate-size: allow-keywords; }
 html[data-native-font-smoothing="on"], html[data-native-font-smoothing="on"] body, .aa { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 .aa { text-rendering: optimizeLegibility; }
 #root { position: fixed; inset: 0; display: flex; }

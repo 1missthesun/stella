@@ -42,9 +42,9 @@ import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Icon, Icons } from "../../kit";
 import { fontSize, look, mixOklch, useTokens } from "../../theme";
 import { ActivityTaskLabel, AgentAssistantUpdates, CompactChildState, META_TEXT, ROW_TEXT, TaskStatusIcon, stripLook, useInheritedLook } from "./activity-rows";
-import { stepsSummary, type TaskStep } from "@stella/contracts/backend/activity";
+import { currentStepText, type TaskStep } from "@stella/contracts/backend/activity";
 import { useChatMessages } from "@/context/use-chat-messages";
-import { BoardFold, BoardHeader, BoardItemRow, BoardSectionHead, StepChecklist, useActivityBoard } from "./ActivityBoard";
+import { BoardFold, BoardItemRow, BoardSectionHead, Reveal, StepChecklist, useActivityBoard } from "./ActivityBoard";
 
 const SECTION_CAPS = {
   strip: { activity: 8, files: 5, schedule: 4 },
@@ -76,11 +76,11 @@ function WorkspaceSection({ title, sectionId, hideHeader = false, children }: { 
           </box>
         </row>
       ) : null}
-      {sectionCollapsed ? null : (
-        <col gap={6} enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>
+      <Reveal open={!sectionCollapsed}>
+        <col gap={6} minW={0}>
           {children}
         </col>
-      )}
+      </Reveal>
     </col>
   );
 }
@@ -157,7 +157,8 @@ const TaskRow = memo(function TaskRow({
   const compactSummary = useMemo(() => (compactTasks ? summarizeCompactActivity(compactTasks) : undefined), [compactTasks]);
   const compactMotionActive = windowFocused && task.status === "running" && (compactSummary?.runningCount ?? 0) > 0;
   const hasSteps = Boolean(steps && steps.length > 0) && !compactChildren;
-  const stepLine = hasSteps && task.status === "running" ? stepsSummary(steps) : undefined;
+  // The step it's on, under its title; open, the checklist shows it instead.
+  const stepLine = hasSteps && task.status === "running" ? currentStepText(steps) : undefined;
   const hasDetail = Boolean(childContent) || Boolean(parentDetail) || hasAgentUpdates || hasFiles || hasSteps;
   const detailOpen = expanded && hasDetail;
   const showCaret = hasDetail && (hovered || focusWithin || expanded);
@@ -220,9 +221,11 @@ const TaskRow = memo(function TaskRow({
                 ) : null}
               </row>
               {stepLine ? (
-                <text {...META_TEXT} color={t.c.textWeak} pl={23} nowrap truncate>
-                  {stepLine}
-                </text>
+                <Reveal open={!detailOpen}>
+                  <text {...META_TEXT} color={t.c.textWeak} pl={23} nowrap truncate>
+                    {stepLine}
+                  </text>
+                </Reveal>
               ) : null}
             </col>
           )}
@@ -250,8 +253,8 @@ const TaskRow = memo(function TaskRow({
           </box>
         ) : null}
       </row>
-      {detailOpen ? (
-        <col gap={4} mt={4} pl={23} enter={{ opacity: 0, dur: 0.2 }} exit={{ opacity: 0, dur: 0.12 }}>
+      <Reveal open={detailOpen}>
+        <col gap={4} pt={4} pl={23} minW={0}>
           {parentDetail ? (
             <text {...META_TEXT} color={t.c.textWeak} maxLines={2} truncate>
               {parentDetail}
@@ -275,18 +278,20 @@ const TaskRow = memo(function TaskRow({
                   </text>
                 </row>
               ) : null}
-              {extraFiles.length > 0 && filesExpanded ? (
-                <col gap={2} mt={-4} enter={{ opacity: 0, dur: 0.2 }}>
-                  {extraFiles.map((file) => (
-                    <FileRow key={file.path} file={file} onOpen={onOpenFile} />
-                  ))}
-                </col>
+              {extraFiles.length > 0 ? (
+                <Reveal open={filesExpanded}>
+                  <col gap={2} mt={-4}>
+                    {extraFiles.map((file) => (
+                      <FileRow key={file.path} file={file} onOpen={onOpenFile} />
+                    ))}
+                  </col>
+                </Reveal>
               ) : null}
             </col>
           ) : null}
           {childContent ? <col ml={-23}>{childContent}</col> : null}
         </col>
-      ) : null}
+      </Reveal>
     </col>
   );
 });
@@ -677,19 +682,12 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const workingCount = boardWorking.length + runningRows.length;
     const needsCount = visibleBrowserInteractions.length + boardNeedsYou.length;
     const doneCount = boardDone.length + visibleActivity.done.length;
-    const parkedCount = boardParked.length + boardParkedOlder.length;
-    const total = workingCount + needsCount + doneCount + parkedCount;
-    const counts = [
-      workingCount > 0 ? `${workingCount} working` : "",
-      needsCount > 0 ? `${needsCount} need${needsCount === 1 ? "s" : ""} you` : "",
-      workingCount + needsCount === 0 && parkedCount > 0 ? `${parkedCount} parked` : "",
-      workingCount + needsCount === 0 && doneCount > 0 ? `${doneCount} done` : "",
-    ].filter(Boolean);
-    // One thing in play reads on its own: no header, no section labels.
-    const solo = total <= 1;
+    const hasDone = doneCount > 0 || boardEarlierDone.length > 0;
+    // A section's label earns its line only beside another section; alone, the row icons say it.
+    const sections = [needsCount > 0, workingCount > 0, hasParked, hasDone].filter(Boolean).length;
     const heads: string[] = [];
     const head = (label: string) => {
-      if (solo) return null;
+      if (sections <= 1) return null;
       const first = heads.length === 0;
       heads.push(label);
       return <BoardSectionHead label={label} first={first} />;
@@ -698,7 +696,6 @@ export const WorkspaceSections = memo(function WorkspaceSections({
       <>
         <col id="workspace-sections" maxH="100%" minH={0} scrollY>
           <col shrink={false} pt={10} px={12} pb={12} layout={0.18} gap={2}>
-            {!solo && counts.length > 0 ? <BoardHeader text={counts.join(" · ")} /> : null}
             {needsCount > 0 ? (
               <col role="list" label="Needs you" gap={2}>
                 {head("Needs you")}
@@ -707,8 +704,8 @@ export const WorkspaceSections = memo(function WorkspaceSections({
               </col>
             ) : null}
             {workingCount > 0 ? (
-              <col role="list" label="Working now" gap={2}>
-                {head("Working now")}
+              <col role="list" label="Working" gap={2}>
+                {head("Working")}
                 {boardWorking.map((item) => boardRow(item))}
                 {visibleActivity.active.length > 0 ? list(visibleActivity.active) : null}
                 {visibleActivity.paused.map((group) => (
@@ -722,8 +719,8 @@ export const WorkspaceSections = memo(function WorkspaceSections({
               </col>
             ) : null}
             {hasParked ? (
-              <col role="list" label="Discussed · parked" gap={2}>
-                {head("Discussed · parked")}
+              <col role="list" label="Parked" gap={2}>
+                {head("Parked")}
                 {boardParked.map((item) => boardRow(item))}
                 {boardParkedOlder.length > 0 ? (
                   <BoardFold label={`Older · ${boardParkedOlder.length}`} open={openFolds.older} onToggle={() => setOpenFolds((prev) => ({ ...prev, older: !prev.older }))}>
@@ -732,7 +729,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 ) : null}
               </col>
             ) : null}
-            {doneCount > 0 || boardEarlierDone.length > 0 ? (
+            {hasDone ? (
               <col role="list" label="Done" gap={2}>
                 {head("Done")}
                 {boardDone.map((item) => boardRow(item))}

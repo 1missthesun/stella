@@ -25,7 +25,7 @@ export const STEPS_TOOL_PARAMETERS: Record<string, unknown> = {
       },
     },
     done: { type: "integer", description: "Number (1-based) of the step just finished." },
-    outcome: { type: "string", description: "With `done`: what it found or produced, ≤12 words." },
+    outcome: { type: "string", description: "With `done`: what it found or produced, ≤12 words; never just that the step finished." },
     skip: { type: "integer", description: "Number (1-based) of a step no longer needed." },
   },
 };
@@ -45,7 +45,7 @@ export const BOARD_TOOL_PARAMETERS: Record<string, unknown> = {
           id: { type: "string", description: "Existing item, e.g. \"b3\"." },
           title: { type: "string" },
           state: { type: "string", enum: ["needs_you", "working", "parked", "done"] },
-          note: { type: "string", description: "One line: the question, status or outcome." },
+          note: { type: "string", description: "One line the title doesn't say: the open question, what's left or the outcome. Never \"started\" or the state." },
           tasks: { type: "array", items: { type: "string" }, description: "Linked task thread_ids." },
           seq: { type: "integer", description: "Message # it came up in." },
           drop: { type: "boolean" },

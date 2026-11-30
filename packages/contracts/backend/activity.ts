@@ -395,13 +395,56 @@ export const stepProgress = (steps: readonly TaskStep[]): { done: number; total:
   return { done, total, ...(current ? { current } : {}) };
 };
 
-/** "2 of 4 · Running the tests": a checklist in one line (undefined without steps). */
-export const stepsSummary = (steps: readonly TaskStep[] | undefined): string | undefined => {
-  if (!steps || steps.length === 0) return undefined;
-  const { done, total, current } = stepProgress(steps);
-  if (total === 0) return undefined;
-  const now = current ? (current.activeForm ?? current.subject) : undefined;
-  return now ? `${Math.min(total, done + 1)} of ${total} · ${now}` : `${done} of ${total}`;
+/** What a checklist is on now ("Running the tests"), undefined between steps or without one. */
+export const currentStepText = (steps: readonly TaskStep[] | undefined): string | undefined => {
+  const current = steps?.find((step) => step.status === "in_progress");
+  return current ? (current.activeForm ?? current.subject) : undefined;
+};
+
+/** Words that say a state or fill a sentence rather than carry what happened. */
+const FILLER_WORDS = new Set(
+  (
+    "a an and the to of in on for with at by from as is it its this that be now so " +
+    "no not yet later before after until you your yes answer reply ask asked asking " +
+    "done finish finished complete completed parked park working work started start starting begin began " +
+    "background task tasks running run ran wait waiting step steps checklist all keep keeps kept " +
+    "one two three four five six seven eight nine ten"
+  ).split(" "),
+);
+
+const words = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}/]+/u).filter((word) => word.length > 0);
+const stem = (word: string): string =>
+  word
+    .replace(/(?:ing|ed|es|s)$/u, "")
+    .replace(/([b-df-hj-np-tv-z])\1$/u, "$1")
+    .slice(0, 5);
+/** Words an outcome can add without saying anything new. */
+const GENERIC_OUTCOME_STEMS = new Set(["completed", "done", "finished", "success", "successfully", "ok", "ran", "run", "worked", "sleep", "slept"].map(stem));
+
+const STATE_PREFIX_RE = /^(?:done|finished|completed|parked|working|started|in progress|waiting|update)\s*[:—–-]\s*/iu;
+
+/**
+ * A note worth a line under its title: without a leading state ("Done: …"), and only when it says
+ * something the title and section don't ("Parked for later, no task started" says nothing).
+ */
+export const informativeNote = (note: string | undefined, title: string): string | undefined => {
+  const trimmed = note?.trim().replace(STATE_PREFIX_RE, "").trim();
+  if (!trimmed) return undefined;
+  const titleStems = new Set(words(title).map(stem));
+  const meaningful = words(trimmed).filter((word) => !FILLER_WORDS.has(word) && !titleStems.has(stem(word)));
+  return meaningful.length > 0 ? trimmed : undefined;
+};
+
+/** A done step's outcome when it adds to the step's own words ("Count 1" → "Count 1 completed" adds nothing). */
+export const stepOutcomeShown = (step: TaskStep): string | undefined => {
+  if (!step.outcome) return undefined;
+  const subjectStems = new Set(words(`${step.subject} ${step.activeForm ?? ""}`).map(stem));
+  const novel = words(step.outcome).filter((word) => {
+    if (/^\p{N}+$/u.test(word) || word.length < 3 || FILLER_WORDS.has(word)) return false;
+    const root = stem(word);
+    return !subjectStems.has(root) && !GENERIC_OUTCOME_STEMS.has(root);
+  });
+  return novel.length >= 2 ? step.outcome : undefined;
 };
 
 /** One item as the board shows it right now (state after its tasks, aging and folds). */
@@ -485,6 +528,7 @@ export const presentBoard = (
         }
       }
     }
+    shownNote = informativeNote(shownNote, item.title);
     const presented: PresentedBoardItem = {
       ...item,
       shownState,
@@ -558,7 +602,7 @@ export const boardContextBlock = (snapshot: ActivitySnapshot, now: number): stri
         return `${id}${status && status !== "running" ? ` ${status}` : ""}${progress ? ` ${progress.done}/${progress.total}` : ""}`;
       });
       if (tasks.length > 0) parts.push(`tasks: ${tasks.join(", ")}`);
-      const note = item.shownNote ?? item.note;
+      const note = item.note ?? item.shownNote;
       lines.push(`- ${parts.join(" · ")}${note ? ` — ${clip(note, 90)}` : ""}`);
     }
   }

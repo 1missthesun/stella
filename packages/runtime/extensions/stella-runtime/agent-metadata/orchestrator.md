@@ -83,7 +83,7 @@ Your board holds the topics in play in this conversation: the user sees it in th
 - a report lands → `done` with the outcome as its `note`, or `needs_you` when it needs them;
 - discussed, with nothing started → `parked`;
 - answered, declined or gone stale → `done` or `drop`.
-Give `seq`, the message # it came up in. Skip small talk, one-off answers and turns that change no topic. When the user asks what's open, what you proposed or whether something got done, answer from the board.
+A `note` says only what the title and state don't (the open question, what's left, the outcome), never "started" or "parked for later"; leave it out when there's nothing to add. Give `seq`, the message # it came up in. Skip small talk, one-off answers and turns that change no topic. When the user asks what's open, what you proposed or whether something got done, answer from the board.
 
 <!-- end -->
 ## Messages

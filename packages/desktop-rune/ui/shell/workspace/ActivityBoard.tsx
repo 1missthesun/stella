@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  currentStepText,
   presentBoard,
-  stepsSummary,
+  stepOutcomeShown,
   type ActivitySnapshot,
   type BoardTaskStatus,
   type PresentedBoard,
@@ -74,19 +75,22 @@ export function useActivityBoard(conversationId: string | null | undefined, task
   }, [snapshot, tasks, now]);
 }
 
-/** The loaded message the item came up in (`#seq`), for opening it in focus. */
+/** The loaded message the item came up in, for opening it in focus. */
 const messageForSeq = (messages: readonly MessageRecord[], seq: number | undefined): MessageRecord | undefined =>
   seq === undefined ? undefined : messages.find((message) => message.sequence === seq);
 
-/** Opens an item in the focus overlay over the chat: its message, else its first task; never scrolls the chat. */
+/**
+ * Where an item opens in the focus overlay: its task, where the work and its report are, else the
+ * message it came up in. Never a scroll of the chat.
+ */
 export const focusTargetFor = (
   item: PresentedBoardItem,
   messages: readonly MessageRecord[],
 ): { kind: "message"; id: string } | { kind: "agent"; threadId: string } | undefined => {
-  const message = messageForSeq(messages, item.seq);
-  if (message) return { kind: "message", id: message._id };
   const task = item.tasks?.[0];
-  return task ? { kind: "agent", threadId: task } : undefined;
+  if (task) return { kind: "agent", threadId: task };
+  const message = messageForSeq(messages, item.seq);
+  return message ? { kind: "message", id: message._id } : undefined;
 };
 
 export function BoardSectionHead({ label, first }: { label: string; first?: boolean }) {
@@ -100,18 +104,6 @@ export function BoardSectionHead({ label, first }: { label: string; first?: bool
   );
 }
 
-/** "2 working · 1 needs you": the board's counts over its sections. */
-export function BoardHeader({ text }: { text: string }) {
-  const t = useTokens();
-  return (
-    <row minH={20} mb={6} align="center">
-      <text {...look(fontSize.sm, 600, { lh: 1.35 })} color={t.c.textStrong} nowrap truncate>
-        {text}
-      </text>
-    </row>
-  );
-}
-
 const STEP_ICON: Record<TaskStep["status"], IconData> = {
   done: Icons.stella.CheckCircle2,
   in_progress: Icons.stella.CircleDot,
@@ -119,15 +111,38 @@ const STEP_ICON: Record<TaskStep["status"], IconData> = {
   skipped: Icons.stella.Minus,
 };
 
-/** A task's step checklist: what's done (with its outcome), what runs now, what's left. */
+const REVEAL_S = 0.24;
+
+/**
+ * Content that slides open and shut under its row: its height rides `layout` from 0 to its own,
+ * and it stays mounted once opened so closing animates too.
+ */
+export function Reveal({ open, children }: { open: boolean; children?: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) setMounted(true);
+  }, [open]);
+  return (
+    <col w="full" minW={0} h={open ? undefined : 0} clip={0} layout={REVEAL_S} inert={!open}>
+      {mounted || open ? (
+        <col w="full" minW={0} opacity={open ? 1 : 0} motion={{ dur: open ? REVEAL_S : REVEAL_S * 0.6 }} enter={{ opacity: 0, dur: REVEAL_S }}>
+          {children}
+        </col>
+      ) : null}
+    </col>
+  );
+}
+
+/** A task's step checklist: what's done, what runs now, what's left. An outcome shows only when it adds to its step. */
 export const StepChecklist = memo(function StepChecklist({ steps }: { steps: readonly TaskStep[] }) {
   const t = useTokens();
   const rowText = useInheritedLook(look(fontSize.sm, 400, { lh: 1.35 }));
   return (
-    <col role="list" label="Steps" gap={5} minW={0}>
+    <col role="list" label="Steps" gap={4} minW={0}>
       {steps.map((step) => {
         const running = step.status === "in_progress";
         const quiet = step.status === "pending" || step.status === "skipped";
+        const outcome = step.status === "done" ? stepOutcomeShown(step) : undefined;
         return (
           <row key={step.key} gap={8} align="start" minW={0}>
             <box w={14} h={Math.round(fontSize.sm * 1.35)} center shrink={false} inert>
@@ -137,9 +152,9 @@ export const StepChecklist = memo(function StepChecklist({ steps }: { steps: rea
               <text {...rowText} weight={running ? 500 : 400} color={quiet ? t.c.textWeak : t.c.textBase} maxLines={2} truncate>
                 {running && step.activeForm ? step.activeForm : step.subject}
               </text>
-              {step.outcome ? (
+              {outcome ? (
                 <text {...META_TEXT} color={t.c.textWeak} maxLines={2} truncate>
-                  {step.outcome}
+                  {outcome}
                 </text>
               ) : null}
             </col>
@@ -150,23 +165,14 @@ export const StepChecklist = memo(function StepChecklist({ steps }: { steps: rea
   );
 });
 
-
-function ActionRow({ icon, label, onPress }: { icon: IconData; label: string; onPress: () => void }) {
-  const t = useTokens();
-  const l = stripLook(t);
-  return (
-    <row role="button" focusable label={label} align="center" gap={6} py={3} px={6} mx={-6} radius={6} hoverFill={l.hover} focusFill={l.hover} motion={{ dur: 0.12 }} onPress={onPress} hoverGroup selfAlign="start">
-      <Icon icon={icon} size={13} strokeWidth={2} color={t.c.interactive} />
-      <text {...look(fontSize.sm, 500, { lh: 1.35 })} color={t.c.interactive} nowrap>
-        {label}
-      </text>
-    </row>
-  );
-}
+/** Whether a line already shows in these checklists (a step, its running form or its outcome). */
+const inChecklists = (line: string, lists: readonly { steps: readonly TaskStep[] }[]): boolean =>
+  lists.some((list) => list.steps.some((step) => step.subject === line || step.activeForm === line || step.outcome === line));
 
 /**
- * One topic on the board. Pressing it opens its detail: the note in full, the checklists of its
- * tasks, and a way into the conversation focused on it (the overlay, never a scroll of the chat).
+ * One topic on the board: its title and one line (the step it's on, its outcome or its open
+ * question). A topic with a checklist opens it in place on press, and its arrow opens the topic in
+ * focus; any other opens in focus on press. Focus is the overlay over the chat, never a scroll.
  */
 export const BoardItemRow = memo(function BoardItemRow({
   item,
@@ -193,17 +199,26 @@ export const BoardItemRow = memo(function BoardItemRow({
   const l = stripLook(t);
   const rowText = useInheritedLook(ROW_TEXT);
   const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const linked = item.tasks ?? [];
   const working = item.shownState === "working";
-  const firstSteps = linked.map((id) => steps[id]).find((list) => list && list.length > 0);
-  const task = linked.length > 0 ? tasks.find((entry) => entry.id === linked[0]) : undefined;
-  const line = working ? (stepsSummary(firstSteps) ?? task?.statusText?.trim() ?? item.shownNote) : item.shownNote;
-  const target = focusTargetFor(item, messages);
-  const open = (root: { kind: "message"; id: string } | { kind: "agent"; threadId: string }) => {
-    openConversationFocus({ conversationId, root, title: item.title });
-    onNavigate?.();
-  };
   const checklists = linked.map((id) => ({ id, steps: steps[id] })).filter((entry): entry is { id: string; steps: readonly TaskStep[] } => Boolean(entry.steps?.length));
+  const expandable = checklists.length > 0;
+  const task = linked.length > 0 ? tasks.find((entry) => entry.id === linked[0]) : undefined;
+  const line = working
+    ? (currentStepText(checklists[0]?.steps) ?? (expandable ? undefined : task?.statusText?.trim()) ?? item.shownNote)
+    : item.shownNote;
+  // Open, the checklist says what the line said.
+  const lineShown = Boolean(line) && !(expanded && line && inChecklists(line, checklists));
+  const target = focusTargetFor(item, messages);
+  const openFocus = target
+    ? () => {
+        openConversationFocus({ conversationId, root: target, title: item.title });
+        onNavigate?.();
+      }
+    : undefined;
+  const primary = expandable ? () => onToggle(item.id, !expanded) : openFocus;
+  const lit = hovered || focused;
   const icon: ReactNode = working ? (
     <Icon icon={Icons.stella.CircleDot} size={15} strokeWidth={2} color={t.c.textStrong} />
   ) : item.shownState === "done" ? (
@@ -211,72 +226,85 @@ export const BoardItemRow = memo(function BoardItemRow({
   ) : dot ? (
     <box w={6} h={6} radius={3} fill={t.c.interactive} />
   ) : null;
+  const lineH = Math.round(fontSize.base * 1.35);
   return (
     <col minW={0} enter={ROW_ENTER} exit={ROW_EXIT} title={item.title}>
-      <row
-        role="button"
-        focusable
-        label={item.title}
-        expanded={expanded}
-        align="start"
-        gap={8}
-        minW={0}
-        py={5}
-        px={6}
-        mx={-6}
-        radius={6}
-        fill={hovered ? l.hover : undefined}
-        focusFill={l.hover}
-        motion={{ dur: 0.12 }}
-        onHover={setHovered}
-        onPress={() => onToggle(item.id, !expanded)}
-      >
-        <box w={15} h={Math.round(fontSize.base * 1.35)} center shrink={false} inert>
-          {icon}
-        </box>
-        <col grow={1} minW={0} gap={1}>
-          <text {...rowText} weight={500} color={hovered ? t.c.textStrong : t.c.textBase} nowrap truncate minW={0}>
-            {item.title}
-          </text>
-          {line ? (
-            <text {...META_TEXT} color={t.c.textWeak} maxLines={expanded ? 4 : 1} truncate>
-              {line}
-            </text>
-          ) : null}
-        </col>
-        <box w={15} h={Math.round(fontSize.base * 1.35)} center shrink={false} inert opacity={hovered || expanded ? 1 : 0}>
-          <box rotate={expanded ? Math.PI / 2 : 0} motion={{ dur: 0.12 }}>
-            <Icon icon={Icons.stella.ChevronRight} size={13} strokeWidth={2} color={t.c.textWeak} />
+      <row align="start" minW={0} radius={6} mx={-6} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered} onFocusWithin={setFocused}>
+        <row
+          role={primary ? "button" : undefined}
+          focusable={Boolean(primary)}
+          label={item.title}
+          expanded={expandable ? expanded : undefined}
+          align="start"
+          gap={8}
+          grow={1}
+          minW={0}
+          py={4}
+          pl={6}
+          pr={expandable && target ? 30 : 6}
+          radius={6}
+          focusRing={{ width: 0, color: "transparent" }}
+          onPress={primary}
+        >
+          <box w={15} h={lineH} center shrink={false} inert>
+            {icon}
           </box>
-        </box>
-      </row>
-      {expanded ? (
-        <col gap={8} mt={2} mb={4} pl={23} enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>
-          {working && item.shownNote && line !== item.shownNote ? (
-            <text {...META_TEXT} color={t.c.textWeak} maxLines={4} truncate>
-              {item.shownNote}
+          <col grow={1} minW={0}>
+            <text {...rowText} weight={500} color={lit ? t.c.textStrong : t.c.textBase} nowrap truncate minW={0}>
+              {item.title}
             </text>
+            <Reveal open={lineShown}>
+              <text {...META_TEXT} color={t.c.textWeak} pt={1} nowrap truncate minW={0}>
+                {line}
+              </text>
+            </Reveal>
+          </col>
+          {expandable && !target ? (
+            <box w={15} h={lineH} center shrink={false} inert opacity={lit || expanded ? 1 : 0} motion={{ dur: 0.12 }}>
+              <box rotate={expanded ? Math.PI / 2 : 0} motion={{ dur: REVEAL_S }}>
+                <Icon icon={Icons.stella.ChevronRight} size={13} strokeWidth={2} color={t.c.textWeak} />
+              </box>
+            </box>
+          ) : !expandable && target ? (
+            <box w={15} h={lineH} center shrink={false} inert opacity={lit ? 1 : 0} motion={{ dur: 0.12 }}>
+              <Icon icon={Icons.stella.ArrowRight} size={13} strokeWidth={2} color={t.c.textWeak} />
+            </box>
           ) : null}
-          {checklists.map((entry) => (
-            <StepChecklist key={entry.id} steps={entry.steps} />
-          ))}
-          {target ? (
-            <ActionRow
-              icon={target.kind === "message" ? Icons.stella.Reply : Icons.stella.MessageSquare}
-              label={target.kind === "message" ? `Open message #${item.seq}` : "Open task"}
-              onPress={() => open(target)}
-            />
-          ) : null}
-          {target?.kind === "message" && linked.length > 0 ? (
-            <ActionRow icon={Icons.stella.MessageSquare} label="Open task" onPress={() => open({ kind: "agent", threadId: linked[0]! })} />
-          ) : null}
-        </col>
+        </row>
+        {expandable && target ? (
+          <box
+            role="button"
+            focusable
+            label={`Open ${item.title}`}
+            absolute={{ right: 3, top: 3 }}
+            w={24}
+            h={24}
+            radius={5}
+            center
+            opacity={lit || expanded ? 1 : 0}
+            hoverFill={l.hover}
+            motion={{ dur: 0.12 }}
+            onPress={openFocus}
+            hoverGroup
+          >
+            <Icon icon={Icons.stella.ArrowRight} size={13} strokeWidth={2} color={t.c.textWeak} />
+          </box>
+        ) : null}
+      </row>
+      {expandable ? (
+        <Reveal open={expanded}>
+          <col gap={8} pt={4} pb={6} pl={23} minW={0}>
+            {checklists.map((entry) => (
+              <StepChecklist key={entry.id} steps={entry.steps} />
+            ))}
+          </col>
+        </Reveal>
       ) : null}
     </col>
   );
 });
 
-/** A fold that counts what it holds ("Older · 3"), expanding in place. */
+/** A fold that counts what it holds ("Older · 3"), sliding open in place. */
 export function BoardFold({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children?: ReactNode }) {
   const t = useTokens();
   const l = stripLook(t);
@@ -286,15 +314,15 @@ export function BoardFold({ label, open, onToggle, children }: { label: string; 
         <text {...look(fontSize.xs, 500, { lh: 1.35 })} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
           {label}
         </text>
-        <box rotate={open ? Math.PI / 2 : 0} motion={{ dur: 0.12 }}>
+        <box rotate={open ? Math.PI / 2 : 0} motion={{ dur: REVEAL_S }}>
           <Icon icon={Icons.stella.ChevronRight} size={12} strokeWidth={2} color={t.c.textWeak} />
         </box>
       </row>
-      {open ? (
-        <col gap={2} enter={{ opacity: 0, dur: 0.18 }}>
+      <Reveal open={open}>
+        <col gap={2} minW={0}>
           {children}
         </col>
-      ) : null}
+      </Reveal>
     </col>
   );
 }

@@ -113,7 +113,15 @@ try {
   for (const relative of treeFiles) {
     const to = path.join(app, relative);
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.cpSync(path.join(tree, relative), to, { verbatimSymlinks: true });
+    const from = path.join(tree, relative);
+    // Windows' tar can't make symlinks (without Developer Mode the unpack fails and the launcher
+    // clones instead), and a Windows git checkout (core.symlinks=false) has a plain file holding
+    // the link's target there: the bundle carries that file, so the hydrated checkout is clean.
+    if (platform.startsWith("win-") && fs.lstatSync(from).isSymbolicLink()) {
+      fs.writeFileSync(to, toPosix(fs.readlinkSync(from)));
+    } else {
+      fs.cpSync(from, to, { verbatimSymlinks: true });
+    }
   }
   // The Rune install set (packages/desktop/scripts/lib/install-set.mjs): every boot bundle builds
   // from what a Rune install has, nothing Electron's renderer or main process alone uses.

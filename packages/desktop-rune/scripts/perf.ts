@@ -2,7 +2,7 @@
 // user's screen or ~/.stella). Every scenario drives real input (`/control/input`) and times it from the
 // engine's metrics (commit generation → frame) and the host trace (STELLA_RUNE_TRACE=1, host/services/trace.ts).
 //
-//   bun scripts/perf.ts [--name pf] [--email <test account>] [--n 5] [--only launch,scroll,...] [--out <file.json>] [--keep]
+//   bun scripts/perf.ts [--name pf] [--email <test account> | --account signed-out] [--n 5] [--only launch,scroll,...] [--out <file.json>] [--keep]
 //                       [--mode production|development]
 //
 // Scenarios: launch (cold launch → first paint → composer mounted → chat rows → composer takes a key),
@@ -23,6 +23,8 @@ const args = process.argv.slice(2);
 const flag = (name: string, d?: string) => { const i = args.indexOf(name); return i >= 0 ? (args[i + 1] ?? "") : d; };
 const RUN = flag("--name", "pf")!;
 const EMAIL = flag("--email", "agent-rune-chat-mwwqr3b9@test.stella.local")!;
+// `--account signed-out` times the signed-out trial (hosted model through the device's trial capability).
+const ACCOUNT = flag("--account");
 const N = Number(flag("--n", "5"));
 const ONLY = new Set((flag("--only", "launch,scroll,stream,viewers,detach,settings,idle")!).split(","));
 const OUT = flag("--out", path.join(os.tmpdir(), `rune-perf-${Date.now()}.json`))!;
@@ -156,7 +158,7 @@ const start = (fresh: boolean) => {
   // A start rewrites metrics.jsonl: read it from the first line this launch wrote.
   metricsOffset = Infinity;
   const at = Date.now();
-  session(["start", "--email", EMAIL, ...(fresh ? [] : ["--keep-data"])], { W: "1400", H: "940" });
+  session(["start", ...(ACCOUNT === "signed-out" ? ["--account", "signed-out"] : ["--email", EMAIL]), ...(fresh ? [] : ["--keep-data"])], { W: "1400", H: "940" });
   const all = readMetrics();
   const first = all.findIndex((m) => Number(m.at ?? m.frame_at ?? 0) >= at);
   metricsOffset = first < 0 ? all.length : first;

@@ -104,7 +104,7 @@ export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: num
           ) : null}
         </row>
       </AdaptiveGlass>
-      <Panel id="phone-status-pill-menu" anchor="phone-status-pill" open={open} onClose={() => setOpen(false)} align="center" gap={8} w={Math.min(352, window.innerWidth - 32)} maxH={Math.min(window.innerHeight * 0.6, 512)}>
+      <Panel id="phone-status-pill-menu" anchor="phone-status-pill" open={open} onClose={() => setOpen(false)} align="center" gap={-HEIGHT} w={Math.min(352, window.innerWidth - 32)} maxH={Math.min(window.innerHeight * 0.6, 512)}>
         <col w="full" maxH={Math.min(window.innerHeight * 0.6, 512)} clip={0}>
           <TextScope base={BODY_TEXT}>
             <ActivityOverview onNavigate={() => setOpen(false)} />

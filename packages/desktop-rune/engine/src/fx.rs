@@ -936,9 +936,10 @@ pub fn take_lens_sync() -> Vec<u32> {
 
 /// How strongly the opening menu's glass magnifies its rows (`LensParams::bulge`): as UIKit's,
 /// the rows swim up big through the drop (about 1.6x in the middle, curling at the rim) while it
-/// grows, and settle to their own size as it lands.
+/// grows, and ease down to their own size with it as it lands (`MORPH_SPRING` lands at about
+/// 300 ms), never dropping to it in a few frames.
 fn content_bulge(tau: f32) -> f32 {
-    0.38 * (1.0 - smoothstep(0.185, 0.23, tau))
+    0.38 * (1.0 - smoothstep(0.05, 0.3, tau))
 }
 
 /// A pass-through lens that only magnifies what is under it, by `bulge`.

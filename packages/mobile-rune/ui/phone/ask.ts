@@ -1,6 +1,7 @@
-import { useCallback } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { engine } from "../../../desktop-rune/ui/kit/engine";
+import { onPhoneEvent } from "../native/app";
 import { phoneNav } from "./nav";
 
 /** packages/mobile's startChatWith: back to the chat with `text` waiting in the composer. */
@@ -42,6 +43,7 @@ export type PhoneMenuItem = { id: string; label: string; selected?: boolean; ico
  */
 export async function phoneMenu(anchor: string, items: PhoneMenuItem[], cancel: string): Promise<string | null> {
   const rect = await engine.elementRect(anchor);
+  if (rect) opening = anchor;
   if (!rect) return phoneSheet({ actions: items.map((item) => ({ id: item.id, label: item.selected ? `${item.label}  ✓` : item.label, enabled: item.enabled })), cancel });
   const native = items.flatMap((item) => [
     ...(item.separatorBefore ? [{ type: "separator" as const }] : []),
@@ -49,3 +51,23 @@ export async function phoneMenu(anchor: string, items: PhoneMenuItem[], cancel: 
   ]);
   return engine.popupMenu(native, { rect });
 }
+
+// The button a native menu is out of (`phone.menuAnchor`): from the moment the menu takes its
+// picture until it has gone back into it. A plain button hides itself meanwhile, so it disappears
+// into the menu and comes back out of it, as SwiftUI's `Menu` label does; a glass one stays.
+let opening: string | null = null;
+let menuSource: string | null = null;
+const sourceListeners = new Set<() => void>();
+onPhoneEvent<{ open: boolean }>("menuAnchor", (e) => {
+  menuSource = e.open ? opening : null;
+  if (e.open) opening = null;
+  for (const fn of sourceListeners) fn();
+});
+const subscribeSource = (fn: () => void) => {
+  sourceListeners.add(fn);
+  return () => sourceListeners.delete(fn);
+};
+const readSource = () => menuSource;
+
+/** Whether the button drawn with `id` is out as an open native menu (`phoneMenu`). */
+export const usePhoneMenuSource = (id: string) => useSyncExternalStore(subscribeSource, readSource, readSource) === id;

@@ -91,25 +91,38 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
     picks = []
     let built = UIMenu(children: build(items))
     menu = built
-    anchor?.removeFromSuperview()
+    release(anchor)
     let button = MenuAnchor(frame: rect)
     button.isAccessibilityElement = false
     button.menu = built
     button.showsMenuAsPrimaryAction = true
+    // SwiftUI's `Menu` label disappears into the menu and comes back out of it as it closes: UIKit
+    // morphs a picture of the drawn button (`preview`), while TS hides the drawn one
+    // (`phone.menuAnchor`) until the menu has gone back into it.
+    button.preview = view.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero)
     button.onEnd = { [weak self, weak button] in
-      button?.removeFromSuperview()
       guard let self else { return }
       if self.anchor === button { self.anchor = nil }
+      self.release(button)
       // A pick answered in its action, before the menu finished closing; a later menu answered
       // this one when it opened. Otherwise it closed unpicked.
       if self.pending == rid, rid != nil { self.answer(nil) }
     }
     view.addSubview(button)
     anchor = button
+    PhoneRequests.event("menuAnchor", ["open": true])
     Haptics.play("light")
     button.performPrimaryAction()
   }
   private var anchor: MenuAnchor?
+
+  /// The drawn button comes back (`phone.menuAnchor`), then its picture goes once it's drawn.
+  private func release(_ button: MenuAnchor?) {
+    guard let button, !button.released else { return }
+    button.released = true
+    PhoneRequests.event("menuAnchor", ["open": false])
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { button.removeFromSuperview() }
+  }
 
   /// The dev driver's `menu?pick=N`: picks the open menu's Nth item (in reading order), as a tap would.
   func debugPick(_ n: Int) {
@@ -124,7 +137,7 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
     guard let menu, n >= 0, n < leaves(menu.children).count else { return }
     let ids = picks
     interaction?.dismissMenu()
-    if let a = anchor { a.contextMenuInteraction?.dismissMenu(); a.removeFromSuperview(); anchor = nil }
+    if let a = anchor { a.contextMenuInteraction?.dismissMenu(); release(a); anchor = nil }
     answer(n < ids.count ? ids[n] : nil)
   }
   private var picks: [String?] = []
@@ -183,6 +196,25 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
 /// The invisible button a `rect` menu opens from: says when its menu has closed, picked or not.
 final class MenuAnchor: UIButton {
   var onEnd: (() -> Void)?
+  var released = false
+  /// What the menu grows out of and goes back into: the drawn button as it was, so nothing stays
+  /// behind in its place (UIKit would only dim the button's own content).
+  var preview: UIView?
+
+  private func targeted() -> UITargetedPreview? {
+    guard let preview else { return nil }
+    preview.frame = bounds
+    let p = UIPreviewParameters()
+    p.backgroundColor = .clear
+    p.visiblePath = UIBezierPath(roundedRect: bounds, cornerRadius: min(bounds.height / 2, 16))
+    return UITargetedPreview(view: preview, parameters: p, target: UIPreviewTarget(container: self, center: CGPoint(x: bounds.midX, y: bounds.midY)))
+  }
+  override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+    targeted() ?? super.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration)
+  }
+  override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+    targeted() ?? super.contextMenuInteraction(interaction, previewForDismissingMenuWithConfiguration: configuration)
+  }
   override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
     super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
     if let animator {

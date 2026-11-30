@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTokens } from "../../../../desktop-rune/ui/theme";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { glyph } from "../icons";
-import { phoneMenu } from "../ask";
+import { phoneMenu, usePhoneMenuSource } from "../ask";
 import { rt, TEXT, useRn } from "../rn";
 
 // The rest of packages/mobile's chat-settings/kit.tsx (rn.tsx has its rows, labels and switchers):
@@ -158,8 +158,10 @@ export function Switcher({
 }) {
   const c = useRn();
   const off = disabled || busy;
+  // NativeMenu's label: gone into its menu while it's out, back as it closes.
+  const out = usePhoneMenuSource(id);
   return (
-    <row id={id} role="button" label={label} focusable={!off} minH={SWITCHER_HEIGHT} w="full" align="center" gap={12} pressScale={0.98} onPress={off ? undefined : onPress}>
+    <row id={id} hidden={out} role="button" label={label} focusable={!off} minH={SWITCHER_HEIGHT} w="full" align="center" gap={12} pressScale={0.98} onPress={off ? undefined : onPress}>
       <box w={30} h={30} center shrink={false}>
         {mark}
       </box>

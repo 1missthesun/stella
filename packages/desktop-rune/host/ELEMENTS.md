@@ -57,9 +57,11 @@ factor, as Electron's `setZoomFactor`), `dir`, `keys` +
 timers) with no Stella window on screen: a 1×1 (or `w`×`h`) transparent, borderless,
 click-through window that never takes focus, is left out of captures and stays off the Dock,
 task switchers and the accessibility tree. macOS: a non-activating NSPanel on every Space.
-Windows: `WS_EX_NOACTIVATE` + tool window. Linux: no window at all (Wayland has none that stays
-out of the compositor's way): its views run mapped without a surface role, which WebKit counts as
-visible, and `control.screenshot` answers "window not open".
+Windows: `WS_EX_NOACTIVATE` + tool window. Linux: an `isolated` one (the draft preview) draws
+offscreen (`LinuxWindowOptions::offscreen`): its frames go to a texture at up to 60 fps, its
+surface never gets a buffer, so the compositor never maps it, and `control.screenshot` captures
+it. Any other opens no window at all (Wayland has none that stays out of the compositor's way).
+Either way its views run mapped without a surface role, which WebKit counts as visible.
 
 `visible={false}` opens the native window hidden, as Electron's `show: false` does: its webviews
 load and run at the window's size (Turnstile solves before the window ever shows), and its
@@ -544,8 +546,13 @@ scroll in step with the UI; its size and shape follow a frame later, when WebKit
 clipboard and drags go through one shared `wl_data_device`: Hyprland and
 KWin only send selections and drags to a seat's first data device, so GDK is given Rune's
 (`rune::wayland_data`) instead of opening its own, and each offer goes to whichever surface it
-was made for. Primary selection isn't shared yet, so on those compositors a middle-click paste
-from another app into a page brings nothing. macOS uses WKWebView and Windows uses WebView2 as child views. WebView2's environment
+was made for. The primary selection is shared the same way, and GDK is handed keyboard focus on
+a hidden window of its own (without it GDK drops primary selections), so a middle-click paste
+works between pages, the app and other apps. `gtk_clipboard_request_targets` is wrapped because
+WebKit 2.54 crashes when a targets request fails (an empty clipboard or primary selection). A
+file dragged in from another app reaches the page's drop events and its `<input type=file>`;
+WebKitGTK itself withholds `DataTransfer.files` from drops (webkit.org/b/271957), so a drop zone
+that reads files gets none. macOS uses WKWebView and Windows uses WebView2 as child views. WebView2's environment
 starts asynchronously on the first view, with wry's options, and is warmed by a hidden
 controller in that view's window (the cold browser and renderer start); views wait for it rather
 than blocking the UI thread for the seconds that takes, and share it.

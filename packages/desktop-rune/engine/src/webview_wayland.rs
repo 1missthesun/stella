@@ -24,7 +24,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -190,6 +190,10 @@ pub fn watch(display: *mut c_void) {
 // that enter its surfaces, offers and all, which reach GDK's listeners from here. GDK's requests
 // pass the engine's `wl_proxy_marshal_flags` (`native/wl_marshal.c`), which answers those for
 // the shared device and the handed offers: one device on the server, on every compositor.
+// The primary selection (what a middle-click pastes) is shared the same way: GDK's
+// `zwp_primary_selection_device_v1` is a wrapper of Rune's, and Rune tells it every offer and
+// which is the selection (`rune::wayland_data::PrimaryTap`). Those offers stay Rune's: GDK reads
+// them, and its destroying one is dropped here.
 
 /// Rune's `wl_data_device`, shared with GDK.
 static RUNE_DEVICE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -199,6 +203,16 @@ static GDK_DEVICE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static GDK_DEVICE_LISTENER: Mutex<(usize, usize)> = Mutex::new((0, 0));
 /// The offers Rune handed GDK, each with the listener GDK gave it and its data.
 static OFFERS: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::new());
+/// Rune's `zwp_primary_selection_device_v1`, shared with GDK.
+static RUNE_PRIMARY: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+/// GDK's primary-selection device: a wrapper of Rune's.
+static GDK_PRIMARY: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+/// The listener GDK gave its primary-selection device, and its data.
+static GDK_PRIMARY_LISTENER: Mutex<(usize, usize)> = Mutex::new((0, 0));
+/// Rune's primary-selection offers GDK listens to, each with its listener and data; the oldest
+/// go once there are more than a few (Rune destroys each when the next replaces it).
+static PRIMARY_OFFERS: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::new());
+const PRIMARY_OFFERS_KEPT: usize = 16;
 
 const WL_MARSHAL_FLAG_DESTROY: u32 = 1;
 
@@ -210,6 +224,45 @@ struct DeviceListener {
     motion: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, u32, i32, i32)>,
     drop: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     selection: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void)>,
+}
+
+#[repr(C)]
+struct PrimaryDeviceListener {
+    data_offer: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void)>,
+    selection: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void)>,
+}
+
+#[repr(C)]
+struct PrimaryOfferListener {
+    offer: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char)>,
+}
+
+/// GDK's `wl_keyboard` and the listener and data it gave it, which hear the compositor's
+/// keyboard events through [`KEYBOARD_FORWARD`].
+static GDK_KEYBOARD: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static GDK_KEYBOARD_LISTENER: Mutex<(usize, usize)> = Mutex::new((0, 0));
+/// The surface of the hidden window GDK's seat holds keyboard focus on ([`hold_keyboard_focus`]).
+static FOCUS_SURFACE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+/// Whether GDK's seat holds it now, and the last serial the keyboard brought.
+static GDK_FOCUSED: AtomicBool = AtomicBool::new(false);
+static KEYBOARD_SERIAL: AtomicU32 = AtomicU32::new(0);
+
+#[repr(C)]
+struct KeyboardListener {
+    keymap: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, u32, i32, u32)>,
+    enter: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void, *mut c_void)>,
+    leave: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void)>,
+    key: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, u32, u32, u32, u32)>,
+    modifiers: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, u32, u32, u32, u32, u32)>,
+    repeat_info: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, i32, i32)>,
+}
+
+/// A `wl_array`, for the keys of an `enter`.
+#[repr(C)]
+struct WlArray {
+    size: usize,
+    alloc: usize,
+    data: *mut c_void,
 }
 
 #[repr(C)]
@@ -244,6 +297,30 @@ pub fn share_data_device(display: *mut c_void) {
         let device = rune::wayland_data::share_data_device(display).unwrap_or(null_mut());
         RUNE_DEVICE.store(device, Ordering::Release);
     }
+    if RUNE_PRIMARY.load(Ordering::Acquire).is_null() {
+        let device = rune::wayland_data::share_primary_device(display).unwrap_or(null_mut());
+        RUNE_PRIMARY.store(device, Ordering::Release);
+    }
+}
+
+/// A wrapper of `proxy` (`wl_proxy_create_wrapper`), or null.
+fn wrapper_of(proxy: *mut c_void) -> *mut c_void {
+    static F: OnceLock<usize> = OnceLock::new();
+    let f = real(c"wl_proxy_create_wrapper", &F);
+    if f == 0 || proxy.is_null() {
+        return null_mut();
+    }
+    // SAFETY: libwayland's `wl_proxy_create_wrapper` on a live proxy of Rune's.
+    unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void) -> *mut c_void>(f)(proxy) }
+}
+
+fn destroy_wrapper(wrapper: *mut c_void) {
+    static F: OnceLock<usize> = OnceLock::new();
+    let f = real(c"wl_proxy_wrapper_destroy", &F);
+    if f != 0 {
+        // SAFETY: a wrapper this made; nothing uses it after.
+        unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void)>(f)(wrapper) };
+    }
 }
 
 /// Offered every request GDK (or any C caller) makes that creates or destroys an object; answers
@@ -260,12 +337,7 @@ pub unsafe extern "C" fn stella_wl_request(proxy: *mut c_void, opcode: u32, inte
             GDK_DEVICE.store(null_mut(), Ordering::Release);
             *lock(&GDK_DEVICE_LISTENER) = (0, 0);
             rune::wayland_data::set_data_tap(None);
-            static F: OnceLock<usize> = OnceLock::new();
-            let f = real(c"wl_proxy_wrapper_destroy", &F);
-            if f != 0 {
-                // SAFETY: `proxy` is the wrapper this made; nothing uses it after.
-                unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void)>(f)(proxy) };
-            }
+            destroy_wrapper(proxy);
             // SAFETY: `out` is the shim's own slot.
             unsafe { *out = null_mut() };
             return 1;
@@ -281,7 +353,40 @@ pub unsafe extern "C" fn stella_wl_request(proxy: *mut c_void, opcode: u32, inte
             unsafe { *out = null_mut() };
             return 1;
         }
+        let primary = GDK_PRIMARY.load(Ordering::Acquire);
+        if !primary.is_null() && proxy == primary {
+            GDK_PRIMARY.store(null_mut(), Ordering::Release);
+            *lock(&GDK_PRIMARY_LISTENER) = (0, 0);
+            rune::wayland_data::set_primary_tap(None);
+            destroy_wrapper(proxy);
+            // SAFETY: as above.
+            unsafe { *out = null_mut() };
+            return 1;
+        }
+        // A primary-selection offer is Rune's, which destroys it when the next replaces it.
+        if is_rust(proxy) && class_is(proxy, c"zwp_primary_selection_offer_v1") {
+            lock(&PRIMARY_OFFERS).retain(|o| o.0 != proxy as usize);
+            // SAFETY: as above.
+            unsafe { *out = null_mut() };
+            return 1;
+        }
         return 0;
+    }
+    // SAFETY: a `wl_interface` begins with its NUL-terminated name.
+    let creates_primary = opcode == 1 && !interface.is_null() && unsafe { CStr::from_ptr(*interface) } == c"zwp_primary_selection_device_v1";
+    if creates_primary && class_is(proxy, c"zwp_primary_selection_device_manager_v1") && !is_rust(proxy) {
+        let device = RUNE_PRIMARY.load(Ordering::Acquire);
+        if device.is_null() || !GDK_PRIMARY.load(Ordering::Acquire).is_null() {
+            return 0;
+        }
+        let wrapper = wrapper_of(device);
+        if wrapper.is_null() {
+            return 0;
+        }
+        GDK_PRIMARY.store(wrapper, Ordering::Release);
+        // SAFETY: as above.
+        unsafe { *out = wrapper };
+        return 1;
     }
     // SAFETY: a `wl_interface` begins with its NUL-terminated name.
     let creates_device = opcode == 1 && !interface.is_null() && unsafe { CStr::from_ptr(*interface) } == c"wl_data_device";
@@ -292,13 +397,7 @@ pub unsafe extern "C" fn stella_wl_request(proxy: *mut c_void, opcode: u32, inte
     if device.is_null() || !GDK_DEVICE.load(Ordering::Acquire).is_null() {
         return 0;
     }
-    static F: OnceLock<usize> = OnceLock::new();
-    let f = real(c"wl_proxy_create_wrapper", &F);
-    if f == 0 {
-        return 0;
-    }
-    // SAFETY: libwayland's `wl_proxy_create_wrapper` on Rune's live device.
-    let wrapper = unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void) -> *mut c_void>(f)(device) };
+    let wrapper = wrapper_of(device);
     if wrapper.is_null() {
         return 0;
     }
@@ -325,6 +424,32 @@ pub unsafe extern "C" fn wl_proxy_add_listener(proxy: *mut c_void, implementatio
         if is_rust(proxy) && class_is(proxy, c"wl_data_offer") {
             let mut offers = lock(&OFFERS);
             offers.retain(|o| o.0 != proxy as usize);
+            offers.push((proxy as usize, implementation as usize, data as usize));
+            return 0;
+        }
+        if class_is(proxy, c"wl_keyboard") && !is_rust(proxy) && GDK_KEYBOARD.compare_exchange(null_mut(), proxy, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            *lock(&GDK_KEYBOARD_LISTENER) = (implementation as usize, data as usize);
+            static F: OnceLock<usize> = OnceLock::new();
+            let f = real(c"wl_proxy_add_listener", &F);
+            if f == 0 {
+                return -1;
+            }
+            // SAFETY: libwayland's own `wl_proxy_add_listener`, with a listener that lives forever.
+            return unsafe {
+                std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> i32>(f)(proxy, (&raw const KEYBOARD_FORWARD).cast(), data)
+            };
+        }
+        if proxy == GDK_PRIMARY.load(Ordering::Acquire) {
+            *lock(&GDK_PRIMARY_LISTENER) = (implementation as usize, data as usize);
+            rune::wayland_data::set_primary_tap(Some(Box::new(GdkPrimaryTap)));
+            return 0;
+        }
+        if is_rust(proxy) && class_is(proxy, c"zwp_primary_selection_offer_v1") {
+            let mut offers = lock(&PRIMARY_OFFERS);
+            offers.retain(|o| o.0 != proxy as usize);
+            if offers.len() >= PRIMARY_OFFERS_KEPT {
+                offers.remove(0);
+            }
             offers.push((proxy as usize, implementation as usize, data as usize));
             return 0;
         }
@@ -414,10 +539,224 @@ impl rune::wayland_data::DataTap for GdkTap {
                 }
                 E::Leave => { if let Some(f) = l.leave { f(data, device) } }
                 E::Drop => { if let Some(f) = l.drop { f(data, device) } }
+                E::Selection(offer) => {
+                    // GDK frees its record of the offer it holds when told it again.
+                    static HELD: AtomicUsize = AtomicUsize::new(0);
+                    if HELD.swap(offer as usize, Ordering::AcqRel) != offer as usize
+                        && let Some(f) = l.selection
+                    {
+                        f(data, device, offer)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Calls GDK's primary-selection listeners with what Rune tells it.
+struct GdkPrimaryTap;
+
+impl rune::wayland_data::PrimaryTap for GdkPrimaryTap {
+    fn event(&mut self, event: rune::wayland_data::PrimaryTapEvent<'_>) {
+        use rune::wayland_data::PrimaryTapEvent as E;
+        let (listener, data) = *lock(&GDK_PRIMARY_LISTENER);
+        let device = GDK_PRIMARY.load(Ordering::Acquire);
+        if listener == 0 || device.is_null() {
+            return;
+        }
+        let data = data as *mut c_void;
+        // SAFETY: GDK's own `zwp_primary_selection_device_v1_listener`, static in GDK.
+        let l = unsafe { &*(listener as *const PrimaryDeviceListener) };
+        // SAFETY: GDK's listeners, called as libwayland would with the device it holds and Rune's
+        // live offers, on the UI thread.
+        unsafe {
+            match event {
+                E::DataOffer(offer) => { if let Some(f) = l.data_offer { f(data, device, offer) } }
+                E::Mime(offer, mime) => {
+                    let found = lock(&PRIMARY_OFFERS).iter().find(|o| o.0 == offer as usize).map(|o| (o.1, o.2));
+                    if let (Some((ol, od)), Ok(mime)) = (found, std::ffi::CString::new(mime))
+                        && let Some(f) = (*(ol as *const PrimaryOfferListener)).offer
+                    {
+                        f(od as *mut c_void, offer, mime.as_ptr());
+                    }
+                }
                 E::Selection(offer) => { if let Some(f) = l.selection { f(data, device, offer) } }
             }
         }
     }
+}
+
+// --- GDK's keyboard focus ----------------------------------------------------------------------
+//
+// Keyboard focus is on the engine's toplevel, which isn't GDK's, so GDK's seat never holds it,
+// and GDK drops a primary selection that comes while it doesn't: a middle-click paste would read
+// nothing. Its seat holds focus on a hidden window of its own instead, whenever and for as long
+// as it hears the keyboard: GDK's `wl_keyboard` hears the compositor through the forwarders
+// below, which turn an `enter` on the toplevel into one on that window and follow a `leave` with
+// a fresh `enter`. GTK drops what GDK then sends that window (focus changes, the keys Rune also
+// hands the views), as it has no widget; the keys keep GDK's serial current for the selections
+// its views set.
+
+/// Gives GDK's seat keyboard focus on a hidden window; call once GTK has started.
+pub fn hold_keyboard_focus() {
+    thread_local! {
+        static WINDOW: RefCell<Option<gdk::Window>> = const { RefCell::new(None) };
+    }
+    if !FOCUS_SURFACE.load(Ordering::Acquire).is_null() {
+        return;
+    }
+    let attr = gdk::WindowAttr { window_type: gdk::WindowType::Toplevel, width: 1, height: 1, ..Default::default() };
+    let window = gdk::Window::new(None, &attr);
+    // SAFETY: a live GDK Wayland window, which has its surface from its creation on.
+    let surface = unsafe { gdk_wayland_window_get_wl_surface(window.as_ptr()) };
+    if surface.is_null() {
+        return;
+    }
+    WINDOW.with(|w| *w.borrow_mut() = Some(window));
+    FOCUS_SURFACE.store(surface, Ordering::Release);
+    focus_gdk(KEYBOARD_SERIAL.load(Ordering::Acquire));
+}
+
+/// Moves GDK's seat's keyboard focus onto the hidden window, leaving it first if it holds it.
+fn focus_gdk(serial: u32) {
+    let (listener, data) = *lock(&GDK_KEYBOARD_LISTENER);
+    let keyboard = GDK_KEYBOARD.load(Ordering::Acquire);
+    let surface = FOCUS_SURFACE.load(Ordering::Acquire);
+    if listener == 0 || keyboard.is_null() || surface.is_null() {
+        return;
+    }
+    // SAFETY: GDK's own `wl_keyboard_listener`, static in GDK.
+    let l = unsafe { &*(listener as *const KeyboardListener) };
+    let data = data as *mut c_void;
+    let mut keys = WlArray { size: 0, alloc: 0, data: null_mut() };
+    // SAFETY: GDK's listeners, called as libwayland would on the UI thread, with its keyboard and
+    // a surface of its own.
+    unsafe {
+        if GDK_FOCUSED.load(Ordering::Acquire)
+            && let Some(f) = l.leave
+        {
+            f(data, keyboard, serial, surface);
+        }
+        if let Some(f) = l.enter {
+            f(data, keyboard, serial, surface, (&raw mut keys).cast());
+        }
+    }
+    GDK_FOCUSED.store(true, Ordering::Release);
+}
+
+fn gdk_keyboard() -> Option<&'static KeyboardListener> {
+    let (listener, _) = *lock(&GDK_KEYBOARD_LISTENER);
+    // SAFETY: GDK's own `wl_keyboard_listener`, static in GDK.
+    (listener != 0).then(|| unsafe { &*(listener as *const KeyboardListener) })
+}
+
+unsafe extern "C" fn keyboard_keymap(data: *mut c_void, keyboard: *mut c_void, format: u32, fd: i32, size: u32) {
+    match gdk_keyboard().and_then(|l| l.keymap) {
+        // SAFETY: as libwayland would call it.
+        Some(f) => unsafe { f(data, keyboard, format, fd, size) },
+        // SAFETY: the keymap's fd is the listener's to close.
+        None => {
+            // SAFETY: the keymap's fd, the listener's to close.
+            unsafe { libc::close(fd) };
+        }
+    }
+}
+
+unsafe extern "C" fn keyboard_enter(data: *mut c_void, keyboard: *mut c_void, serial: u32, surface: *mut c_void, keys: *mut c_void) {
+    KEYBOARD_SERIAL.store(serial, Ordering::Release);
+    if !FOCUS_SURFACE.load(Ordering::Acquire).is_null() {
+        return focus_gdk(serial);
+    }
+    if let Some(f) = gdk_keyboard().and_then(|l| l.enter) {
+        // SAFETY: as libwayland would call it.
+        unsafe { f(data, keyboard, serial, surface, keys) };
+    }
+}
+
+unsafe extern "C" fn keyboard_leave(data: *mut c_void, keyboard: *mut c_void, serial: u32, surface: *mut c_void) {
+    KEYBOARD_SERIAL.store(serial, Ordering::Release);
+    if !FOCUS_SURFACE.load(Ordering::Acquire).is_null() {
+        // Leaving stops GDK's key repeat; entering again keeps the focus.
+        return focus_gdk(serial);
+    }
+    if let Some(f) = gdk_keyboard().and_then(|l| l.leave) {
+        // SAFETY: as libwayland would call it.
+        unsafe { f(data, keyboard, serial, surface) };
+    }
+}
+
+unsafe extern "C" fn keyboard_key(data: *mut c_void, keyboard: *mut c_void, serial: u32, time: u32, key: u32, state: u32) {
+    KEYBOARD_SERIAL.store(serial, Ordering::Release);
+    if let Some(f) = gdk_keyboard().and_then(|l| l.key) {
+        // SAFETY: as libwayland would call it.
+        unsafe { f(data, keyboard, serial, time, key, state) };
+    }
+}
+
+unsafe extern "C" fn keyboard_modifiers(data: *mut c_void, keyboard: *mut c_void, serial: u32, depressed: u32, latched: u32, locked: u32, group: u32) {
+    KEYBOARD_SERIAL.store(serial, Ordering::Release);
+    if let Some(f) = gdk_keyboard().and_then(|l| l.modifiers) {
+        // SAFETY: as libwayland would call it.
+        unsafe { f(data, keyboard, serial, depressed, latched, locked, group) };
+    }
+}
+
+unsafe extern "C" fn keyboard_repeat_info(data: *mut c_void, keyboard: *mut c_void, rate: i32, delay: i32) {
+    if let Some(f) = gdk_keyboard().and_then(|l| l.repeat_info) {
+        // SAFETY: as libwayland would call it.
+        unsafe { f(data, keyboard, rate, delay) };
+    }
+}
+
+static KEYBOARD_FORWARD: KeyboardListener = KeyboardListener {
+    keymap: Some(keyboard_keymap),
+    enter: Some(keyboard_enter),
+    leave: Some(keyboard_leave),
+    key: Some(keyboard_key),
+    modifiers: Some(keyboard_modifiers),
+    repeat_info: Some(keyboard_repeat_info),
+};
+
+// --- Clipboard targets ---------------------------------------------------------------------------
+
+type TargetsReceived = unsafe extern "C" fn(*mut c_void, *mut c_void, i32, *mut c_void);
+
+struct TargetsRequest {
+    callback: TargetsReceived,
+    data: *mut c_void,
+}
+
+unsafe extern "C" fn targets_received(clipboard: *mut c_void, atoms: *mut c_void, count: i32, request: *mut c_void) {
+    // SAFETY: the request `gtk_clipboard_request_targets` boxed, which GTK answers once.
+    let request = unsafe { Box::from_raw(request.cast::<TargetsRequest>()) };
+    let count = if atoms.is_null() { 0 } else { count.max(0) };
+    // SAFETY: the caller's callback, with what GTK answered.
+    unsafe { (request.callback)(clipboard, atoms, count, request.data) };
+}
+
+/// GTK answers a targets request that fails (an empty selection) with no targets and a count of
+/// -1, which WebKit's `Clipboard::formats` reads as that many (a crash on a middle-click into a
+/// text field with nothing selected anywhere, or a paste with the clipboard empty): it gets a
+/// count of 0 from here.
+///
+/// # Safety
+/// As GTK's `gtk_clipboard_request_targets`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gtk_clipboard_request_targets(clipboard: *mut c_void, callback: Option<TargetsReceived>, data: *mut c_void) {
+    static F: OnceLock<usize> = OnceLock::new();
+    let f = real(c"gtk_clipboard_request_targets", &F);
+    if f == 0 {
+        return;
+    }
+    // SAFETY: GTK's own `gtk_clipboard_request_targets`.
+    let request_targets = unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, Option<TargetsReceived>, *mut c_void)>(f) };
+    let Some(callback) = callback else {
+        // SAFETY: as the caller asked.
+        return unsafe { request_targets(clipboard, None, data) };
+    };
+    let request = Box::into_raw(Box::new(TargetsRequest { callback, data }));
+    // SAFETY: GTK calls `targets_received` once with the request.
+    unsafe { request_targets(clipboard, Some(targets_received), request.cast()) };
 }
 
 // --- Subsurfaces -------------------------------------------------------------------------------

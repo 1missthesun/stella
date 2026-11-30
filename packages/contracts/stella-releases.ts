@@ -57,6 +57,26 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "Lighter, smoother, and richer views",
+    summary: "Stella uses much less memory and CPU, scrolls smoothly, and views can now show maps, photos, sound and ask AI.",
+    tags: ["New", "Polish", "Fixes"],
+    highlights: [
+      "Stella uses much less memory and CPU, and no longer keeps redrawing itself while nothing on screen is changing.",
+      "Chats scroll smoothly: new messages and replies glide into view instead of jumping.",
+      "Views can show maps, date pickers, small trend lines and reorderable lists, use your photos and files, play sounds, and ask AI for answers as they go.",
+      "On a new computer, Stella starts on her own free AI right away, and connecting a plan is optional.",
+    ],
+    more: [
+      "Stella's reply stays below a message you sent while she was still answering.",
+      "On Linux, the window keeps its picture while you resize it.",
+      "Your phone and the web show where each chat runs, as picked on any device.",
+      { text: "Cloud chats no longer stop right as they start.", product: "Backend" },
+      { text: "Agents can work faster, with higher request limits on every plan.", product: "Backend" },
+      { text: "A cloud chat set to an AI that only runs on a computer says so instead of failing quietly.", product: "Backend" },
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "Chat before you sign in",
     summary: "A new Stella answers your first few messages before you sign in, and Stella's own model is now Muse Ember.",
     tags: ["New", "Fixes"],

@@ -46,6 +46,11 @@ extern char **environ;
 #ifndef LAUNCHER_VERSION
 #define LAUNCHER_VERSION 0
 #endif
+/* 1 only in a build made to publish (build-launchers.yml with publish): Stella counts
+ * installs on any other build as tests (anonymous-counts.ts). */
+#ifndef LAUNCHER_PUBLISHED
+#define LAUNCHER_PUBLISHED 0
+#endif
 #define BUN_VERSION "1.4.4"
 #ifndef DEFAULT_BACKEND_URL
 #define DEFAULT_BACKEND_URL "https://stella-v2-cloud-builder-prod.fromyou.workers.dev"
@@ -2304,6 +2309,7 @@ static StrList electron_environment(void) {
     char version[24];
     snprintf(version, sizeof version, "%d", LAUNCHER_VERSION);
     env_set(&env, "STELLA_LAUNCHER_VERSION", version);
+    env_set(&env, "STELLA_LAUNCHER_PUBLISHED", LAUNCHER_PUBLISHED ? "1" : "0");
     /* Moves onto a staged launcher itself before every start (update_before_restart):
      * Stella hands over for launchers without this (launcher-handover.ts). */
     env_set(&env, "STELLA_LAUNCHER_HANDOVER", "1");

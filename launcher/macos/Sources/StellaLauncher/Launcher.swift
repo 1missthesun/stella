@@ -856,6 +856,7 @@ final class Launcher {
         env["VITE_STELLA_BACKEND_URL"] = backend
         env["STELLA_LAUNCHER_DATA_DIR"] = paths.root.path
         env["STELLA_LAUNCHER_VERSION"] = String(LauncherUpdater.ownVersion)
+        env["STELLA_LAUNCHER_PUBLISHED"] = Deployment.published ? "1" : "0"
         // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
         // hands over for launchers without this (launcher-handover.ts).
         env["STELLA_LAUNCHER_HANDOVER"] = "1"

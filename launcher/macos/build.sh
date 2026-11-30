@@ -11,6 +11,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin_dir/StellaLauncher" "$app/Contents/MacOS/StellaLauncher"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${STELLA_LAUNCHER_VERSION:-0}" "$app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :StellaLauncherPublished string ${STELLA_LAUNCHER_PUBLISHED:-0}" "$app/Contents/Info.plist"
 if [ -n "${STELLA_BACKEND_URL:-}" ]; then
   /usr/libexec/PlistBuddy -c "Add :StellaBackendURL string $STELLA_BACKEND_URL" "$app/Contents/Info.plist"
 fi

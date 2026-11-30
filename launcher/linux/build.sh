@@ -15,6 +15,7 @@ fi
 cc -O2 -g0 -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations \
   -DLAUNCHER_FONTS="\"$(cd ../common/fonts && pwd)\"" \
   -DLAUNCHER_VERSION="${STELLA_LAUNCHER_VERSION:-0}" \
+  -DLAUNCHER_PUBLISHED="${STELLA_LAUNCHER_PUBLISHED:-0}" \
   ${defaults[@]+"${defaults[@]}"} \
   -o build/stella-launcher stella-launcher.c ../common/launcher_ui.c \
   $(pkg-config --cflags --libs gtk+-3.0 pangocairo pangoft2 fontconfig libcrypto) $(pkg-config --cflags libsecret-1) -ldl -lm -pthread

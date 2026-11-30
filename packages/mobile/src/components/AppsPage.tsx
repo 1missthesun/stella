@@ -34,7 +34,7 @@ import { Icon } from "./Icon";
 import { SegmentedControl } from "./SegmentedControl";
 import { Text } from "./Text";
 
-type Shelf = "apps" | "views";
+export type Shelf = "apps" | "views";
 
 export function AppsPage() {
   const colors = useColors();
@@ -52,47 +52,7 @@ export function AppsPage() {
   // A backend without Stella Views answers viewIndex.list with an error: that account has no views.
   const indexFailed = Boolean(viewIndex.error);
   const allViews = useMemo(() => viewIndex.value ?? (indexFailed ? [] : undefined), [viewIndex.value, indexFailed]);
-  // Apps lists the views that are apps (and Cloud Apps); Views keeps the reports and other one-offs.
-  const [shelf, setShelf] = useState<Shelf>("apps");
-  // A move shows at once; the index's own list takes over when it says the same.
-  const [moving, setMoving] = useState<ReadonlyMap<string, ViewKind>>(new Map());
-  const kindOf = useCallback((view: IndexedView): ViewKind => moving.get(view.id) ?? indexedViewKind(view), [moving]);
-  const move = useCallback(
-    (view: IndexedView, kind: ViewKind) => {
-      setMoving((current) => new Map(current).set(view.id, kind));
-      getBackendClient()
-        .call("viewIndex.setKind", { id: view.id, kind })
-        .then(() => notifySuccess())
-        .catch(() => {
-          notifyError();
-          setMoving((current) => {
-            const next = new Map(current);
-            next.delete(view.id);
-            return next;
-          });
-          Alert.alert(t("app.apps.moveFailed"));
-        });
-    },
-    [t],
-  );
-  // A move is done once the index lists the view in its new list (or no longer lists it).
-  useEffect(() => {
-    if (!allViews || moving.size === 0) return;
-    const byId = new Map(allViews.map((view) => [view.id, view]));
-    const done = [...moving].filter(([id, kind]) => {
-      const view = byId.get(id);
-      return !view || indexedViewKind(view) === kind;
-    });
-    if (done.length === 0) return;
-    setMoving((current) => {
-      const next = new Map(current);
-      for (const [id] of done) next.delete(id);
-      return next;
-    });
-  }, [allViews, moving]);
-  const anyViews = (allViews?.length ?? 0) > 0;
-  const views = useMemo(() => allViews?.filter((view) => (kindOf(view) === "app") === (shelf === "apps")), [allViews, kindOf, shelf]);
-  const hasViews = (views?.length ?? 0) > 0;
+  const { shelf, setShelf, kindOf, move, anyViews, views, hasViews } = useViewShelves(allViews, setAccountViewKind);
 
   if (!page && !anyViews) {
     return session.isPending || signedIn ? (
@@ -228,7 +188,57 @@ export function AppsPage() {
   );
 }
 
-function ViewRow({ view, isApp, onMove }: { view: IndexedView; isApp: boolean; onMove: (view: IndexedView, kind: ViewKind) => void }) {
+const setAccountViewKind = (view: IndexedView, kind: ViewKind) => getBackendClient().call("viewIndex.setKind", { id: view.id, kind });
+
+/**
+ * A views index split into Apps and Views, with a press-and-hold move between them that shows at
+ * once and holds until the index says the same.
+ */
+export function useViewShelves(allViews: readonly IndexedView[] | undefined, setKind: (view: IndexedView, kind: ViewKind) => Promise<unknown>) {
+  const t = useT();
+  // Apps lists the views that are apps (and Cloud Apps); Views keeps the reports and other one-offs.
+  const [shelf, setShelf] = useState<Shelf>("apps");
+  // A move shows at once; the index's own list takes over when it says the same.
+  const [moving, setMoving] = useState<ReadonlyMap<string, ViewKind>>(new Map());
+  const kindOf = useCallback((view: IndexedView): ViewKind => moving.get(view.id) ?? indexedViewKind(view), [moving]);
+  const move = useCallback(
+    (view: IndexedView, kind: ViewKind) => {
+      setMoving((current) => new Map(current).set(view.id, kind));
+      setKind(view, kind)
+        .then(() => notifySuccess())
+        .catch(() => {
+          notifyError();
+          setMoving((current) => {
+            const next = new Map(current);
+            next.delete(view.id);
+            return next;
+          });
+          Alert.alert(t("app.apps.moveFailed"));
+        });
+    },
+    [setKind, t],
+  );
+  // A move is done once the index lists the view in its new list (or no longer lists it).
+  useEffect(() => {
+    if (!allViews || moving.size === 0) return;
+    const byId = new Map(allViews.map((view) => [view.id, view]));
+    const done = [...moving].filter(([id, kind]) => {
+      const view = byId.get(id);
+      return !view || indexedViewKind(view) === kind;
+    });
+    if (done.length === 0) return;
+    setMoving((current) => {
+      const next = new Map(current);
+      for (const [id] of done) next.delete(id);
+      return next;
+    });
+  }, [allViews, moving]);
+  const anyViews = (allViews?.length ?? 0) > 0;
+  const views = useMemo(() => allViews?.filter((view) => (kindOf(view) === "app") === (shelf === "apps")), [allViews, kindOf, shelf]);
+  return { shelf, setShelf, kindOf, move, anyViews, views, hasViews: (views?.length ?? 0) > 0 };
+}
+
+export function ViewRow({ view, isApp, onMove }: { view: IndexedView; isApp: boolean; onMove: (view: IndexedView, kind: ViewKind) => void }) {
   const colors = useColors();
   const styles = useAiryList();
   const t = useT();

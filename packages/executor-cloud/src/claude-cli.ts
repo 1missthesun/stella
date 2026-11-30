@@ -7,10 +7,19 @@ import {
   readClaudeCliVersion,
   runClaudeCliCommand,
 } from "@stella/runtime/kernel/integrations/claude-cli-update.js";
+import { markTurnStep } from "./turn-timing.js";
 
 const CLI_HOME = "/opt/stella/claude-cli";
 const NATIVE_CLI = path.join(CLI_HOME, ".local", "bin", "claude");
 const IMAGE_CLI = "/usr/local/bin/claude";
+const IMAGE_CLI_PACKAGE =
+  "/opt/stella/node_modules/@anthropic-ai/claude-code/package.json";
+// The oldest Claude Code a turn may start on while the current release
+// installs. 2.1.294 takes every flag Stella passes (--thinking,
+// --resume-session-at and --system-prompt-snapshot included) and renews a
+// login the way the store expects. Raise it when Stella starts relying on
+// something newer; an image copy below it waits for the install instead.
+const IMAGE_CLI_FLOOR = [2, 1, 294] as const;
 const STATUS_FILE = path.join(CLI_HOME, "refresh.json");
 const LOCK_DIR = path.join(CLI_HOME, "refresh.lock");
 
@@ -163,11 +172,44 @@ const pointAtNativeCli = async (): Promise<boolean> => {
   return true;
 };
 
+const imageCliVersion = async (): Promise<string | null> => {
+  try {
+    const version = (
+      JSON.parse(await readFile(IMAGE_CLI_PACKAGE, "utf8")) as { version?: unknown }
+    ).version;
+    return typeof version === "string" && isExecutable(IMAGE_CLI) ? version : null;
+  } catch {
+    return null;
+  }
+};
+
+const meetsImageFloor = (version: string): boolean => {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/u.exec(version)?.slice(1).map(Number);
+  if (!parts) return false;
+  for (let index = 0; index < IMAGE_CLI_FLOOR.length; index += 1) {
+    if (parts[index]! !== IMAGE_CLI_FLOOR[index]) {
+      return parts[index]! > IMAGE_CLI_FLOOR[index]!;
+    }
+  }
+  return true;
+};
+
 export const prepareCloudClaudeCli = async (): Promise<void> => {
   if (!existsSync(EXECUTOR) || (await pointAtNativeCli())) return;
   if (isExecutable(NATIVE_CLI)) {
     console.error(JSON.stringify({ event: "claude_cli_native_unusable", last: await readStatus() }));
     if (await takeRefreshLock()) startRefreshHoldingLock();
+    return;
+  }
+  // A container's first turn starts at once on the image's copy while the
+  // current release installs beside it; the turns after it run that release.
+  const imageVersion = await imageCliVersion();
+  if (imageVersion && meetsImageFloor(imageVersion)) {
+    if (await takeRefreshLock()) startRefreshHoldingLock();
+    markTurnStep("claudeCliImageFirst");
+    console.error(
+      JSON.stringify({ event: "claude_cli_image_first", imageVersion }),
+    );
     return;
   }
   const startedAt = Date.now();

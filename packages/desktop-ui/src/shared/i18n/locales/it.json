@@ -4129,6 +4129,7 @@
       "unpaired": "{name} ha scollegato questo dispositivo.",
       "back": "Torna a questo computer",
       "memoryTitle": "Memoria di {name}",
+      "appsTitle": "App di {name}",
       "memoryEmpty": "Non c’è ancora niente di salvato."
     },
     "local": {

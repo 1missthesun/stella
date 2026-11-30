@@ -4129,6 +4129,7 @@
       "unpaired": "{name} ביטל את הצימוד של המכשיר הזה.",
       "back": "חזרה למחשב הזה",
       "memoryTitle": "הזיכרון של {name}",
+      "appsTitle": "האפליקציות של {name}",
       "memoryEmpty": "עדיין לא נשמר דבר."
     },
     "local": {

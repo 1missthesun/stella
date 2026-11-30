@@ -1361,6 +1361,7 @@
       "connecting": "Verbinden met {name}…",
       "unpaired": "{name} heeft dit apparaat ontkoppeld.",
       "memoryTitle": "Geheugen van {name}",
+      "appsTitle": "Apps van {name}",
       "memoryEmpty": "Nog niets opgeslagen."
     }
   }

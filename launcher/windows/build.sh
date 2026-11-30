@@ -12,6 +12,11 @@ case "$version" in
   '' | *[!0-9]*) echo "STELLA_LAUNCHER_VERSION must be a whole number, not '$version'" >&2; exit 1 ;;
 esac
 version=$((10#$version))
+published="${STELLA_LAUNCHER_PUBLISHED:-0}"
+case "$published" in
+  0 | 1) ;;
+  *) echo "STELLA_LAUNCHER_PUBLISHED must be 0 or 1, not '$published'" >&2; exit 1 ;;
+esac
 
 defaults=()
 if [ -n "${STELLA_BACKEND_URL:-}" ]; then defaults+=("-DSTELLA_DEFAULT_BACKEND_URL=\"$STELLA_BACKEND_URL\""); fi
@@ -22,7 +27,7 @@ if [ -n "${STELLA_UPDATE_SIGNER:-}" ]; then defaults+=("-DSTELLA_UPDATE_SIGNER=\
 "${MINGW_CC:-$triple-gcc}" -std=c99 -O2 -Wall -Wextra -c ../common/launcher_ui.c -o build/launcher_ui.o
 "$cxx" -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type \
   -municode -mwindows -static -static-libgcc -static-libstdc++ \
-  -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DSTELLA_LAUNCHER_VERSION="$version" \
+  -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DSTELLA_LAUNCHER_VERSION="$version" -DSTELLA_LAUNCHER_PUBLISHED_BUILD="$published" \
   ${defaults[@]+"${defaults[@]}"} \
   -o build/Stella.exe stella-launcher.cpp build/launcher_ui.o build/stella-launcher.res.o \
   -lwinhttp -lbcrypt -lcrypt32 -lcomctl32 -lole32 -loleaut32 -lshell32 -lshlwapi -luuid -ladvapi32 -lpropsys -ldwmapi \

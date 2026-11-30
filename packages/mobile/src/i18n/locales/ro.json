@@ -1382,6 +1382,7 @@
       "connecting": "Se conectează la {name}…",
       "unpaired": "{name} a anulat asocierea cu acest dispozitiv.",
       "memoryTitle": "Memoria lui {name}",
+      "appsTitle": "Aplicațiile lui {name}",
       "memoryEmpty": "Nimic salvat încă."
     }
   }

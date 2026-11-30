@@ -1361,6 +1361,7 @@
       "connecting": "{name} cihazına bağlanıyor…",
       "unpaired": "{name} bu cihazın eşlemesini kaldırdı.",
       "memoryTitle": "{name} belleği",
+      "appsTitle": "{name} uygulamaları",
       "memoryEmpty": "Henüz kaydedilmiş bir şey yok."
     }
   }

@@ -1382,6 +1382,7 @@
       "connecting": "מתחבר אל {name}…",
       "unpaired": "{name} ביטל את הצימוד של המכשיר הזה.",
       "memoryTitle": "הזיכרון של {name}",
+      "appsTitle": "האפליקציות של {name}",
       "memoryEmpty": "עדיין לא נשמר דבר."
     }
   }

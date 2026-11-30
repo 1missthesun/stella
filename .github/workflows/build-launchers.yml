@@ -53,6 +53,7 @@ jobs:
       - name: Build Stella.app (universal launcher)
         env:
           STELLA_LAUNCHER_VERSION: ${{ github.run_number }}
+          STELLA_LAUNCHER_PUBLISHED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && '1' || '0' }}
         run: launcher/macos/build.sh
 
       - name: Self-test
@@ -145,6 +146,7 @@ jobs:
       - name: Build Stella.exe
         env:
           STELLA_LAUNCHER_VERSION: ${{ github.run_number }}
+          STELLA_LAUNCHER_PUBLISHED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && '1' || '0' }}
         run: launcher/windows/build.sh
 
       - uses: actions/cache/save@v4
@@ -350,6 +352,7 @@ jobs:
       - name: Build stella-launcher
         env:
           STELLA_LAUNCHER_VERSION: ${{ github.run_number }}
+          STELLA_LAUNCHER_PUBLISHED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && '1' || '0' }}
         run: launcher/linux/build.sh
 
       - name: Self-test

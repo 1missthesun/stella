@@ -1361,6 +1361,7 @@
       "connecting": "Forbinder til {name}…",
       "unpaired": "{name} fjernede parringen med denne enhed.",
       "memoryTitle": "Hukommelse på {name}",
+      "appsTitle": "Apps på {name}",
       "memoryEmpty": "Intet gemt endnu."
     }
   }

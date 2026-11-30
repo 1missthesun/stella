@@ -87,6 +87,9 @@ enum Deployment {
     static let backendURL = value("StellaBackendURL", "https://stella-v2-cloud-builder-prod.fromyou.workers.dev")
     static let releasesURL = value("StellaReleasesURL", "https://dl.stella.sh")
     static let appleTeamID = value("StellaAppleTeamID", "7UVYHQ763X")
+    /// "1" only in a build made to publish (build-launchers.yml with publish): Stella counts
+    /// installs on any other build as tests (anonymous-counts.ts).
+    static let published = value("StellaLauncherPublished", "0") == "1"
 }
 
 enum Pins {

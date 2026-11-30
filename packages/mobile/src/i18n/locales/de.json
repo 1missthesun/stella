@@ -1361,6 +1361,7 @@
       "connecting": "Verbindung mit {name}…",
       "unpaired": "{name} hat dieses Gerät entkoppelt.",
       "memoryTitle": "Erinnerungen von {name}",
+      "appsTitle": "Apps auf {name}",
       "memoryEmpty": "Noch nichts gespeichert."
     }
   }

@@ -4129,6 +4129,7 @@
       "unpaired": "{name} a anulat asocierea cu acest dispozitiv.",
       "back": "Înapoi la acest computer",
       "memoryTitle": "Memoria lui {name}",
+      "appsTitle": "Aplicațiile lui {name}",
       "memoryEmpty": "Nimic salvat încă."
     },
     "local": {

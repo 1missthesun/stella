@@ -4072,6 +4072,7 @@
       "unpaired": "{name} fjernet paringen med denne enheten.",
       "back": "Tilbake til denne datamaskinen",
       "memoryTitle": "Minnet til {name}",
+      "appsTitle": "Apper på {name}",
       "memoryEmpty": "Ingenting er lagret ennå."
     },
     "local": {

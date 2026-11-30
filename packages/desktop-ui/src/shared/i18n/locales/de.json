@@ -4072,6 +4072,7 @@
       "unpaired": "{name} hat dieses Gerät entkoppelt.",
       "back": "Zurück zu diesem Computer",
       "memoryTitle": "Erinnerungen von {name}",
+      "appsTitle": "Apps auf {name}",
       "memoryEmpty": "Noch nichts gespeichert."
     },
     "local": {

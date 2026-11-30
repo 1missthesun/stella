@@ -1403,6 +1403,7 @@
       "connecting": "Łączenie z {name}…",
       "unpaired": "{name} rozłączył parowanie z tym urządzeniem.",
       "memoryTitle": "Pamięć: {name}",
+      "appsTitle": "Aplikacje: {name}",
       "memoryEmpty": "Nic jeszcze nie zapisano."
     }
   }

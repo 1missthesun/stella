@@ -363,7 +363,7 @@ final class Launcher {
                     return nil
                 case .quitBeforeReady:
                     log("launcher: Stella quit before it finished starting.")
-                    guard pullForwardAfterFailure() else { return nil }
+                    guard fallBackFromEngine() || pullForwardAfterFailure() else { return nil }
                     crashTimes = []
                 case .relaunch:
                     log("launcher: relaunch requested")
@@ -376,9 +376,14 @@ final class Launcher {
                     log("launcher: Stella crashed \(Int(sinceReady))s after ready (\(detail)); recent early crashes \(crashTimes.count)")
                     if crashTimes.count >= 2 {
                         crashTimes = []
+                        if fallBackFromEngine() { continue }
                         return ("Stella crashed twice shortly after starting (\(detail)).", output, .start)
                     }
                 case let .failed(reason, output):
+                    if fallBackFromEngine() {
+                        log("launcher: \(reason)")
+                        continue
+                    }
                     return (reason, output, .start)
                 }
             } catch let found as OutsideChangesFound {
@@ -851,6 +856,7 @@ final class Launcher {
         env["VITE_STELLA_BACKEND_URL"] = backend
         env["STELLA_LAUNCHER_DATA_DIR"] = paths.root.path
         env["STELLA_LAUNCHER_VERSION"] = String(LauncherUpdater.ownVersion)
+        env["STELLA_LAUNCHER_PUBLISHED"] = Deployment.published ? "1" : "0"
         // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
         // hands over for launchers without this (launcher-handover.ts).
         env["STELLA_LAUNCHER_HANDOVER"] = "1"
@@ -1244,6 +1250,49 @@ final class Launcher {
         }
         repaired = true
         return nil
+    }
+
+    /// The stella-engine version a commit's launcher.json pins, or nil.
+    private func pinnedEngine(_ git: GitTool, _ rev: String) -> String? {
+        guard let text = try? git.run(["show", "\(rev):packages/desktop/launcher.json"], cwd: paths.app),
+              let json = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              let engine = json["stellaEngine"] as? [String: Any]
+        else { return nil }
+        return engine["version"] as? String
+    }
+
+    /// A new stella-engine that can't start (it stops before it is ready, or crashes twice
+    /// right after) goes back to the last working version, with its engine, without asking:
+    /// the recovery window would leave the person with no Stella until they find the button.
+    /// Once per broken version: <root>/engine-fallback lists the trees already left, so a
+    /// version taken again and failing again shows the window.
+    private func fallBackFromEngine() -> Bool {
+        guard let ran = engine?.version, ran != "local", options.engine == nil, options.engineBin == nil,
+              hasKnownGood(), let (git, _) = try? tools() else { return false }
+        let app = paths.app
+        guard let headTree = try? git.run(["rev-parse", "HEAD^{tree}"], cwd: app),
+              let knownTree = try? git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: app),
+              headTree != knownTree else { return false }
+        let headEngine = pinnedEngine(git, "HEAD"), knownEngine = pinnedEngine(git, Launcher.knownGoodRef)
+        if let headEngine, headEngine == knownEngine { return false }
+        let list = paths.root.appendingPathComponent("engine-fallback")
+        let left = (try? String(contentsOf: list, encoding: .utf8)) ?? ""
+        if left.contains(headTree) { return false }
+        try? (left + "\(headTree) \(ran)\n").write(to: list, atomically: true, encoding: .utf8)
+        log("recovery: stella-engine \(ran) could not start; going back to the last working version (engine \(knownEngine ?? "Electron"))")
+        ui.update {
+            $0.phase = .starting
+            $0.status = "Restoring the last working version…"
+            $0.progress = 0
+            $0.progressTo = 0.30
+        }
+        do {
+            try returnToKnownGood()
+            return true
+        } catch {
+            log("recovery: going back failed: \(error)")
+            return false
+        }
     }
 
     private func returnToKnownGood() throws {

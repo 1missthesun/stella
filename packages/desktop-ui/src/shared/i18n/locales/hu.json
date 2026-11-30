@@ -4072,6 +4072,7 @@
       "unpaired": "{name} megszüntette a párosítást ezzel az eszközzel.",
       "back": "Vissza ehhez a számítógéphez",
       "memoryTitle": "{name} memóriája",
+      "appsTitle": "{name} alkalmazásai",
       "memoryEmpty": "Még nincs semmi mentve."
     },
     "local": {

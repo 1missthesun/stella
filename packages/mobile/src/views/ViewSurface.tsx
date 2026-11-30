@@ -9,6 +9,7 @@ import { useT } from "../i18n";
 import { getBackendClient } from "../lib/backend";
 import { notifyError, notifySuccess, selectionTick, tapLight } from "../lib/haptics";
 import { useViewShare } from "../lib/use-view-share";
+import { isComputerView, watchComputerView } from "../lib/p2p/computer-views";
 import { fonts } from "../theme/fonts";
 import { useColors, useTheme } from "../theme/theme-context";
 import type { Colors } from "../theme/colors";
@@ -353,13 +354,12 @@ function useIndexedView(id: string | null): { view: AppViewRef | null; missing: 
   const [state, setState] = useState<{ id: string | null; view: AppViewRef | null; missing: boolean }>({ id: null, view: null, missing: false });
   useEffect(() => {
     if (!id) return;
+    const onValue = (value: IndexedViewSource | null) =>
+      setState((prior) => ({ id, view: value ? (prior.id === id && prior.view?.source === value.source && prior.view?.createdAt === value.updatedAt ? prior.view : appViewRef(value)) : null, missing: !value }));
+    const onError = () => setState((prior) => ({ ...prior, id, missing: prior.view === null }));
     try {
-      return getBackendClient().watch(
-        "viewIndex.get",
-        { id },
-        (value) => setState((prior) => ({ id, view: value ? (prior.id === id && prior.view?.source === value.source && prior.view?.createdAt === value.updatedAt ? prior.view : appViewRef(value)) : null, missing: !value })),
-        () => setState((prior) => ({ ...prior, id, missing: prior.view === null })),
-      );
+      // A paired computer's view comes from that computer's store, signed in here or not.
+      return watchComputerView(id, onValue, onError) ?? getBackendClient().watch("viewIndex.get", { id }, onValue, onError);
     } catch {
       setState({ id, view: null, missing: true });
       return undefined;
@@ -403,7 +403,7 @@ export function AppViewHost() {
   return (
     <Modal visible={open !== null} animationType="slide" presentationStyle={Platform.OS === "ios" ? "pageSheet" : "fullScreen"} onRequestClose={closeAppView}>
       {open ? (
-        <FullScreenFrame title={title} onClose={closeAppView} actions={<ViewShareAction viewId={open.id} title={title} />}>
+        <FullScreenFrame title={title} onClose={closeAppView} actions={isComputerView(open.id) ? undefined : <ViewShareAction viewId={open.id} title={title} />}>
           {view && viewsAvailable() ? (
             <AppViewBody view={view} />
           ) : missing || view ? (

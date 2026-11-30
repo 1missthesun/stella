@@ -1340,6 +1340,7 @@
       "connecting": "{name} に接続中…",
       "unpaired": "{name} がこのデバイスのペアリングを解除しました。",
       "memoryTitle": "{name} のメモリー",
+      "appsTitle": "{name} のアプリ",
       "memoryEmpty": "まだ何も保存されていません。"
     }
   }

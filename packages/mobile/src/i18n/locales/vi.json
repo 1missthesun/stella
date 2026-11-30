@@ -1340,6 +1340,7 @@
       "connecting": "Đang kết nối tới {name}…",
       "unpaired": "{name} đã hủy ghép đôi thiết bị này.",
       "memoryTitle": "Bộ nhớ của {name}",
+      "appsTitle": "Ứng dụng của {name}",
       "memoryEmpty": "Chưa có gì được lưu."
     }
   }

@@ -4013,6 +4013,7 @@
       "unpaired": "{name} memutuskan pasangan perangkat ini.",
       "back": "Kembali ke komputer ini",
       "memoryTitle": "Memori {name}",
+      "appsTitle": "Aplikasi {name}",
       "memoryEmpty": "Belum ada yang disimpan."
     },
     "local": {

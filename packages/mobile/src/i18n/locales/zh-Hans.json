@@ -1340,6 +1340,7 @@
       "connecting": "正在连接到 {name}…",
       "unpaired": "{name} 已取消与此设备的配对。",
       "memoryTitle": "{name} 的记忆",
+      "appsTitle": "{name} 的应用",
       "memoryEmpty": "尚未保存任何内容。"
     }
   }

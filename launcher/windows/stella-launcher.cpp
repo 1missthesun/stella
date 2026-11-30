@@ -56,6 +56,11 @@
 #ifndef STELLA_LAUNCHER_VERSION
 #define STELLA_LAUNCHER_VERSION 0
 #endif
+// 1 only in a build made to publish (build-launchers.yml with publish): Stella counts
+// installs on any other build as tests (anonymous-counts.ts).
+#ifndef STELLA_LAUNCHER_PUBLISHED_BUILD
+#define STELLA_LAUNCHER_PUBLISHED_BUILD 0
+#endif
 
 #ifndef PF_AVX2_INSTRUCTIONS_AVAILABLE
 #define PF_AVX2_INSTRUCTIONS_AVAILABLE 40
@@ -1323,6 +1328,7 @@ static Env electronEnvironment(const wstring &pipeName) {
     env[L"VITE_STELLA_BACKEND_URL"] = backendURL();
     env[L"STELLA_LAUNCHER_DATA_DIR"] = P.root;
     env[L"STELLA_LAUNCHER_VERSION"] = std::to_wstring(kLauncherVersion);
+    env[L"STELLA_LAUNCHER_PUBLISHED"] = STELLA_LAUNCHER_PUBLISHED_BUILD ? L"1" : L"0";
     // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
     // hands over for launchers without this (launcher-handover.ts).
     env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";
@@ -4605,6 +4611,51 @@ static void healReturnedVersion() {
         short12(tip).c_str(), short12(head).c_str(), short12(to).c_str());
 }
 
+// The stella-engine version a commit's launcher.json pins, or "".
+static string pinnedEngine(const string &rev) {
+    string version;
+    try {
+        string text = gGit->run({"show", rev + ":packages/desktop/launcher.json"}, P.app());
+        mj_value *json = mj_parse(text.data(), text.size());
+        const char *v = mj_get_string(mj_get(json, "stellaEngine"), "version");
+        if (v) version = v;
+        mj_free(json);
+    } catch (const LauncherError &) {
+    }
+    return version;
+}
+
+// A new stella-engine that can't start (it stops before it is ready, or crashes twice right
+// after) goes back to the last working version, with its engine, without asking: the recovery
+// window would leave the person with no Stella until they find the button. Once per broken
+// version: <root>\engine-fallback lists the trees already left, so a version taken again and
+// failing again shows the window.
+static bool fallBackFromEngine(const string &ran) {
+    if (ran.empty() || ran == "local" || !O.engine.empty() || !O.engineBin.empty()) return false;
+    try {
+        if (!hasKnownGood()) return false;
+        wstring app = P.app();
+        string headTree = gGit->run({"rev-parse", "HEAD^{tree}"}, app);
+        string knownTree = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, app);
+        if (headTree == knownTree) return false;
+        string headEngine = pinnedEngine("HEAD"), knownEngine = pinnedEngine(kKnownGoodRef);
+        if (!headEngine.empty() && headEngine == knownEngine) return false;
+        wstring listPath = P.root + L"\\engine-fallback";
+        string list;
+        readFile(listPath, list);
+        if (list.find(headTree) != string::npos) return false;
+        writeFileAtomic(listPath, list + headTree + " " + ran + "\n");
+        LOG("recovery: stella-engine %s could not start; going back to the last working version (engine %s)", ran.c_str(),
+            knownEngine.empty() ? "Electron" : knownEngine.c_str());
+        gUi->starting("Restoring the last working version…", 0, 0.3, false);
+        returnToKnownGood();
+        return true;
+    } catch (const LauncherError &e) {
+        LOG("recovery: going back failed: %s", e.message.c_str());
+        return false;
+    }
+}
+
 static const char *kBrokenUpdateCheck = "packages/desktop/electron/services/app-source/update-gate.ts";
 static const char *kFixedUpdateCheck = "packages/desktop/electron/services/app-source/dir-links.ts";
 
@@ -5345,11 +5396,12 @@ static int run() {
             wstring electron = prepareForLaunch();
             gUi->starting("Starting Stella…", 0.94, 1, false);
             Outcome outcome = supervise(electron);
+            string ranEngine = isEngine(electron) ? gEngineVersion : string();
             switch (outcome.kind) {
             case OutcomeKind::Quit:
                 if (!outcome.reason.empty()) {
                     LOG("launcher: %s", outcome.reason.c_str());
-                    if (pullForwardAfterFailure()) {
+                    if (fallBackFromEngine(ranEngine) || pullForwardAfterFailure()) {
                         crashTimes.clear();
                         continue;
                     }
@@ -5372,6 +5424,7 @@ static int run() {
                     outcome.detail.c_str(), crashTimes.size());
                 if (crashTimes.size() >= 2) {
                     crashTimes.clear();
+                    if (fallBackFromEngine(ranEngine)) continue;
                     failed = true;
                     reason = "Stella crashed twice shortly after starting (" + outcome.detail + ").";
                     output = outcome.output;
@@ -5381,6 +5434,10 @@ static int run() {
                 break;
             }
             case OutcomeKind::Failed:
+                if (fallBackFromEngine(ranEngine)) {
+                    LOG("launcher: %s", outcome.reason.c_str());
+                    continue;
+                }
                 failed = true;
                 reason = outcome.reason;
                 output = outcome.output;

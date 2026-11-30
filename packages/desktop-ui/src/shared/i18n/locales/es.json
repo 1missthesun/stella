@@ -4129,6 +4129,7 @@
       "unpaired": "{name} desvinculó este dispositivo.",
       "back": "Volver a este ordenador",
       "memoryTitle": "Memoria de {name}",
+      "appsTitle": "Apps de {name}",
       "memoryEmpty": "Aún no hay nada guardado."
     },
     "local": {

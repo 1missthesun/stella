@@ -11,6 +11,7 @@ import {
 import {
   backendClient,
   readBackendAccountEpoch,
+  readLocalOwnerMode,
   subscribeBackendAccount,
 } from "./backend-client";
 import { useViewFixture, VIEW_FIXTURE_LOADING } from "./view-fixtures";
@@ -24,6 +25,10 @@ const LOADING = { status: "loading", value: undefined, error: undefined } as con
 
 export const useBackendAccountEpoch = (): number =>
   useSyncExternalStore(subscribeBackendAccount, readBackendAccountEpoch);
+
+/** Whether no one is signed in and the backend client reaches this computer's own store. */
+export const useLocalOwnerMode = (): boolean =>
+  useSyncExternalStore(subscribeBackendAccount, readLocalOwnerMode);
 
 export function useBackendView<K extends ViewName>(
   view: K,

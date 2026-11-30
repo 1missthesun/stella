@@ -2,6 +2,7 @@ import { useNavigate } from "../../app/route-store";
 import { useCallback, useEffect, useState } from "react";
 import { CloudAppsSync } from "@/features/cloud/CloudAppsSync";
 import { useCloudApps, type CloudAppsState } from "@/features/cloud/use-cloud-apps";
+import { useLocalOwnerMode } from "@/platform/backend/use-backend-view";
 import { useT } from "@/shared/i18n";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
@@ -26,13 +27,16 @@ export function AppsSection() {
   const s = useAppsSection();
   const cloudApps = useCloudApps();
   const views = useIndexedViews();
+  const local = useLocalOwnerMode();
+  // Signed out, this computer's own store keeps the views it made.
+  const owned = cloudApps.signedIn || local;
   const [shelf, setShelf] = useState<Shelf>("apps");
-  const hasAny = cloudApps.signedIn && ((views.value?.length ?? 0) > 0 || cloudApps.apps.length > 0);
+  const hasAny = owned && ((views.value?.length ?? 0) > 0 || cloudApps.apps.length > 0);
   return (
     <col id="apps-section" {...s.appsSectionBody}>
       {hasAny ? <ShelfTabs shelf={shelf} onChange={setShelf} /> : null}
       <col {...s.appsSectionScroll} scrollY>
-        <AppsLibraryBody state={cloudApps} views={views.value} viewsFailed={views.status === "error"} shelf={hasAny ? shelf : "apps"} />
+        <AppsLibraryBody state={cloudApps} owned={owned} views={views.value} viewsFailed={views.status === "error"} shelf={hasAny ? shelf : "apps"} />
       </col>
       <CloudAppsSync state={cloudApps} />
     </col>
@@ -86,15 +90,15 @@ function useDelayed(active: boolean, ms: number) {
   return active && elapsed;
 }
 
-function AppsLibraryBody({ state, views, viewsFailed, shelf }: { state: CloudAppsState; views: readonly IndexedView[] | undefined; viewsFailed: boolean; shelf: Shelf }) {
+function AppsLibraryBody({ state, owned, views, viewsFailed, shelf }: { state: CloudAppsState; owned: boolean; views: readonly IndexedView[] | undefined; viewsFailed: boolean; shelf: Shelf }) {
   const t = useT();
   const s = useAppsSection();
   const hasViews = (views?.length ?? 0) > 0;
   // Views lead: the list shows as soon as they are in; Cloud Apps join below when an account still has them.
-  const loading = state.signedIn && !hasViews && state.apps.length === 0 && ((views === undefined && !viewsFailed) || state.phase === "loading");
+  const loading = owned && !hasViews && state.apps.length === 0 && ((views === undefined && !viewsFailed) || (state.signedIn && state.phase === "loading"));
   const showLoading = useDelayed(loading, LOADING_REVEAL_MS);
 
-  if (!state.signedIn) return <EmptyState motif="apps" title={t("app.apps.signedOutTitle")} body={t("app.apps.signedOutBody")} action={{ label: t("common.signIn"), icon: Icons.stella.LogIn, onClick: SIGN_IN_TOAST_ACTION.onClick }} />;
+  if (!owned) return <EmptyState motif="apps" title={t("app.apps.signedOutTitle")} body={t("app.apps.signedOutBody")} action={{ label: t("common.signIn"), icon: Icons.stella.LogIn, onClick: SIGN_IN_TOAST_ACTION.onClick }} />;
   if (hasViews || state.apps.length > 0) {
     const listed = (views ?? []).filter((view) => (viewKindOf(view) === "app") === (shelf === "apps"));
     // Cloud Apps (from before views) are apps.

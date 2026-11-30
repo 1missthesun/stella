@@ -1,0 +1,172 @@
+// This computer's own owner store (`@stella/owner-store/local`), for when no one is signed in: Apps
+// and Views, views' data and saved values, and what else the account's store would keep, on this
+// computer's SQLite. The UI reaches it in process (`stella.host.localOwner`); the runtime over
+// loopback HTTP with a private token (`@stella/contracts/local-owner`), as it reaches the cloud's
+// backend; paired devices through the device link (services/p2p). One store, so this computer and
+// every device show the same rows.
+
+import { Database } from "bun:sqlite";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ServerWebSocket } from "bun";
+import { RPC_PATH_PREFIX, LIVE_PATH, LIVE_SUBPROTOCOL, LIVE_TOKEN_SUBPROTOCOL_PREFIX, LIVE_MAX_FRAME_BYTES, rpcErrorStatus, SOCKET_KEEPALIVE_PING, SOCKET_KEEPALIVE_PONG, type LiveClientFrame, type LiveServerFrame, type RpcResponse } from "@stella/contracts/backend/protocol";
+import { LOCAL_OWNER_DIR, LOCAL_OWNER_ENDPOINT_FILE, type LocalOwnerEndpoint } from "@stella/contracts/local-owner";
+import { LocalOwnerStore, type LocalLiveFrame } from "@stella/owner-store/local";
+import { localOwnerDomains } from "@stella/owner-store/local-domains";
+
+export type LocalOwnerApi = {
+  /** One backend call, as `POST /api/rpc/<name>` answers it. */
+  call(name: string, args: unknown): Promise<RpcResponse>;
+  /** A live view: its value now and on every change; returns the release. */
+  watch(view: string, args: unknown, send: (frame: LocalLiveFrame) => void): () => void;
+  /** A BackendClient's `fetch` answered here, without the network. */
+  fetch(url: string, init: RequestInit): Promise<Response>;
+};
+
+const dataDir = () => join(process.env.STELLA_DATA_DIR?.trim() || join(homedir(), ".stella"), LOCAL_OWNER_DIR);
+
+let store: LocalOwnerStore | null = null;
+
+const storeOf = (): LocalOwnerStore => {
+  if (store) return store;
+  mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
+  const db = new Database(join(dataDir(), "owner.sqlite"), { create: true, strict: false });
+  store = new LocalOwnerStore({ db, domains: localOwnerDomains() });
+  return store;
+};
+
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+const callNameOf = (pathname: string): string | null => {
+  if (!pathname.startsWith(RPC_PATH_PREFIX)) return null;
+  try {
+    return decodeURIComponent(pathname.slice(RPC_PATH_PREFIX.length)) || null;
+  } catch {
+    return null;
+  }
+};
+
+const rpcResponse = (body: RpcResponse) =>
+  new Response(JSON.stringify(body), {
+    status: body.ok ? 200 : rpcErrorStatus(body.error.code),
+    headers: { "content-type": "application/json" },
+  });
+
+const answerRpc = async (name: string, bodyText: string): Promise<Response> => {
+  let args: unknown = {};
+  try {
+    args = bodyText ? ((JSON.parse(bodyText) as { args?: unknown }).args ?? {}) : {};
+  } catch {
+    return rpcResponse({ ok: false, error: { code: "BAD_REQUEST", message: "The request isn't JSON.", retryable: false } });
+  }
+  return rpcResponse(await storeOf().call(name, args, Buffer.byteLength(bodyText)));
+};
+
+export const localOwnerApi = (): LocalOwnerApi => ({
+  call: (name, args) => storeOf().call(name, args),
+  watch: (view, args, send) => storeOf().watch(view, args, send),
+  async fetch(url, init) {
+    const name = callNameOf(new URL(url).pathname);
+    if (!name) return new Response("Not found", { status: 404 });
+    const body = typeof init.body === "string" ? init.body : "";
+    return await answerRpc(name, body);
+  },
+});
+
+type LiveSocket = { watches: Map<string, () => void> };
+
+let endpoint: LocalOwnerEndpoint | null = null;
+
+const sameToken = (given: string | null | undefined, token: string) => {
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
+const writeEndpoint = (value: LocalOwnerEndpoint) => {
+  const file = join(dataDir(), LOCAL_OWNER_ENDPOINT_FILE);
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+  renameSync(`${file}.tmp`, file);
+};
+
+/** Serves the store on loopback for this computer's runtime, and says where. */
+export function startLocalOwner(): void {
+  if (endpoint) return;
+  mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
+  const token = randomBytes(32).toString("base64url");
+  const sendFrame = (socket: ServerWebSocket<LiveSocket>, frame: LiveServerFrame) => {
+    if (socket.readyState === 1) socket.send(JSON.stringify(frame));
+  };
+  const server = Bun.serve<LiveSocket, never>({
+    hostname: "127.0.0.1",
+    port: 0,
+    maxRequestBodySize: MAX_BODY_BYTES,
+    async fetch(request, server) {
+      const url = new URL(request.url);
+      if (url.pathname === LIVE_PATH) {
+        const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((part) => part.trim());
+        const credential = offered.find((part) => part.startsWith(LIVE_TOKEN_SUBPROTOCOL_PREFIX));
+        if (!offered.includes(LIVE_SUBPROTOCOL) || !sameToken(credential?.slice(LIVE_TOKEN_SUBPROTOCOL_PREFIX.length), token)) {
+          return new Response("Unauthorized", { status: 401 });
+        }
+        const upgraded = server.upgrade(request, {
+          data: { watches: new Map() },
+          headers: { "sec-websocket-protocol": LIVE_SUBPROTOCOL },
+        });
+        return upgraded ? undefined : new Response("Upgrade required", { status: 426 });
+      }
+      const name = callNameOf(url.pathname);
+      if (!name || request.method !== "POST") return new Response("Not found", { status: 404 });
+      const bearer = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+      if (!sameToken(bearer, token)) {
+        return rpcResponse({ ok: false, error: { code: "UNAUTHENTICATED", message: "This computer's store needs its token.", retryable: false } });
+      }
+      return await answerRpc(name, await request.text());
+    },
+    websocket: {
+      maxPayloadLength: LIVE_MAX_FRAME_BYTES,
+      message(socket, message) {
+        const text = typeof message === "string" ? message : new TextDecoder().decode(message);
+        if (text === SOCKET_KEEPALIVE_PING) {
+          if (socket.readyState === 1) socket.send(SOCKET_KEEPALIVE_PONG);
+          return;
+        }
+        let frame: LiveClientFrame;
+        try {
+          frame = JSON.parse(text) as LiveClientFrame;
+        } catch {
+          socket.close(4400, "bad_frame");
+          return;
+        }
+        const watches = socket.data.watches;
+        if (frame.t === "ping") sendFrame(socket, { t: "pong" });
+        else if (frame.t === "sub" && typeof frame.id === "string" && typeof frame.view === "string") {
+          watches.get(frame.id)?.();
+          const id = frame.id;
+          watches.set(
+            id,
+            storeOf().watch(frame.view, frame.args, (live) =>
+              sendFrame(socket, live.t === "value" ? { t: "value", id, value: live.value } : { t: "error", id, error: live.error }),
+            ),
+          );
+        } else if (frame.t === "unsub") {
+          watches.get(String(frame.id))?.();
+          watches.delete(String(frame.id));
+        }
+      },
+      close(socket) {
+        for (const stop of socket.data.watches.values()) stop();
+        socket.data.watches.clear();
+      },
+    },
+  });
+  endpoint = { baseUrl: `http://127.0.0.1:${server.port}`, token, pid: process.pid };
+  try {
+    writeEndpoint(endpoint);
+  } catch (error) {
+    console.error("[local-owner] couldn't say where this computer's store is:", error);
+  }
+}

@@ -37,8 +37,8 @@ export function useCloudConversationSession() {
       : null;
   useEffect(() => {
     if (session.isLoading) return;
-    setBackendAccount(accountKey, accountKey ? ownerSubject : null);
-  }, [accountKey, ownerSubject, session.isLoading]);
+    setBackendAccount(accountKey, accountKey ? ownerSubject : null, !session.hasSession);
+  }, [accountKey, ownerSubject, session.isLoading, session.hasSession]);
   const { identity } = useOwnerIdentity(
     accountKey,
     accountKey ? readActiveCloudConversationIdCache(session.cacheScope) : null,

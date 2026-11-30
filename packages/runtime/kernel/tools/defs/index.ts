@@ -123,12 +123,14 @@ export const buildBuiltinTools = (
     const publish =
       options.publishView ??
       (options.getCloudBackendAuth ? cloudSessionViewPublisher(options.getCloudBackendAuth) : undefined);
+    // The view index (Apps, live data) is the account's while signed in, else this computer's own store.
+    const ownerAuth = options.getOwnerBackendAuth ?? options.getCloudBackendAuth;
     const setData =
       options.setViewData ??
-      (options.getCloudBackendAuth ? cloudSessionViewDataSetter(options.getCloudBackendAuth) : undefined);
+      (ownerAuth ? cloudSessionViewDataSetter(ownerAuth) : undefined);
     const lookup =
       options.lookupView ??
-      (options.getCloudBackendAuth ? cloudSessionViewLookup(options.getCloudBackendAuth) : undefined);
+      (ownerAuth ? cloudSessionViewLookup(ownerAuth) : undefined);
     tools.push(
       createViewTool({
         stellaDataDir: options.stellaDataDir,
@@ -136,10 +138,10 @@ export const buildBuiltinTools = (
         ...(publish ? { publish } : {}),
         ...(setData ? { setData } : {}),
         ...(lookup ? { lookup } : {}),
-        ...(options.getCloudBackendAuth
+        ...(ownerAuth
           ? {
-              index: cloudSessionViewIndexer(options.getCloudBackendAuth),
-              setKind: cloudSessionViewKindSetter(options.getCloudBackendAuth),
+              index: cloudSessionViewIndexer(ownerAuth),
+              setKind: cloudSessionViewKindSetter(ownerAuth),
             }
           : {}),
       }),

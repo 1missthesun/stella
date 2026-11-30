@@ -32,6 +32,7 @@
     "@stella/executor-cloud": "workspace:*",
     "@stella/model-catalog": "workspace:*",
     "@stella/node-shared": "workspace:*",
+    "@stella/owner-store": "workspace:*",
     "@stella/runtime": "workspace:*",
     "@stella/views": "workspace:*",
     "better-auth": "1.7.7",

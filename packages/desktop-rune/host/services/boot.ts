@@ -58,6 +58,7 @@ export async function bootRuneServices(options: ElectronMainOptions): Promise<Ru
   });
 
   const g = globalThis as Record<string, unknown>;
+  (await import("./local-owner")).startLocalOwner();
   if (engine()) (await import("./p2p")).startP2p(api);
   // What the UI subscribes to belongs to its generation, whatever host code routes the call (ui-scope.ts).
   g.electronAPI = scopeSubscriptions(api);

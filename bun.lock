@@ -106,6 +106,7 @@
         "@silvia-odwyer/photon-node": "0.3.4",
         "@stella/contracts": "workspace:*",
         "@stella/node-shared": "workspace:*",
+        "@stella/owner-store": "workspace:*",
         "@stella/theme": "workspace:*",
         "@stella/views": "workspace:*",
         "@tanstack/react-router": "^1.170.41",
@@ -300,6 +301,17 @@
         "bun-types": "1.4.4",
       },
     },
+    "packages/owner-store": {
+      "name": "@stella/owner-store",
+      "version": "0.0.0",
+      "dependencies": {
+        "@stella/contracts": "workspace:*",
+        "@stella/views": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.4",
+      },
+    },
     "packages/provider-anthropic": {
       "name": "@anthropic-ai/sdk",
       "version": "0.129.0-stella.0",
@@ -473,6 +485,7 @@
         "@stella/executor-cloud": "workspace:*",
         "@stella/model-catalog": "workspace:*",
         "@stella/node-shared": "workspace:*",
+        "@stella/owner-store": "workspace:*",
         "@stella/runtime": "workspace:*",
         "@stella/views": "workspace:*",
         "better-auth": "1.7.7",
@@ -1544,6 +1557,8 @@
     "@stella/model-gateway-worker": ["@stella/model-gateway-worker@workspace:workers/model-gateway"],
 
     "@stella/node-shared": ["@stella/node-shared@workspace:packages/node-shared"],
+
+    "@stella/owner-store": ["@stella/owner-store@workspace:packages/owner-store"],
 
     "@stella/p2p-rendezvous-worker": ["@stella/p2p-rendezvous-worker@workspace:workers/p2p-rendezvous"],
 

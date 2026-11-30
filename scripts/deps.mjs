@@ -5,7 +5,7 @@ import { ensurePatchedDeps } from "./check-patched-deps.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
-const desktop = ["./", "@stella/desktop", "@stella/desktop-ui", "@stella/desktop-rune"];
+const desktop = ["./", "@stella/desktop", "@stella/desktop-ui", "@stella/desktop-rune", "@stella/owner-store"];
 // Every kind installs peers: bun names a package's store copy by how its peers
 // resolve, so mixing `--omit peer` installs with peer installs in one checkout
 // links two copies of a package (two pi-durable copies in one bundle fail every
@@ -13,7 +13,7 @@ const desktop = ["./", "@stella/desktop", "@stella/desktop-ui", "@stella/desktop
 // copies a full install does.
 const KINDS = {
   runtime: { filters: ["@stella/runtime", "@stella/agent"] },
-  backend: { filters: ["./workers/*", "@stella/executor-cloud", "@stella/model-catalog"] },
+  backend: { filters: ["./workers/*", "@stella/executor-cloud", "@stella/model-catalog", "@stella/owner-store"] },
   desktop: { filters: desktop, electron: true },
   mobile: { filters: ["stella-mobile"] },
   website: { filters: [...desktop, "stella-website"], electron: true },

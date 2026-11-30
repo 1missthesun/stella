@@ -13,6 +13,7 @@ import { rendererApiFor, type ElectronApi } from "./renderer-api";
 import { mediaPage, voicePage, type MediaPage } from "../media/media-page";
 import type { P2pApi } from "@stella/contracts/p2p";
 import { p2pApi } from "./p2p";
+import { localOwnerApi, type LocalOwnerApi } from "./local-owner";
 import { scheduleHostShrink } from "./memory-trim";
 
 export type ImagePreview = { dataUrl: string; width: number; height: number };
@@ -32,6 +33,8 @@ export type UiHost = {
   apiFor(windowId: string): ElectronApi | null;
   /** Pairing with phones and other computers directly, without an account (services/p2p). */
   p2p: P2pApi;
+  /** This computer's own owner store, which the UI reads and writes while no one is signed in (services/local-owner). */
+  localOwner: LocalOwnerApi;
   /** Focus changes of a host window (a DOM window's `focus` / `blur` for an aux window's tree); returns the stop. */
   onFocusChange(windowId: string, listener: (focused: boolean) => void): () => void;
   isFocused(windowId: string): boolean;
@@ -225,6 +228,7 @@ export function createUiHost(): UiHost {
       return win ? rendererApiFor(win.webContents) : null;
     },
     p2p: p2pApi(),
+    localOwner: localOwnerApi(),
     onFocusChange(windowId, listener) {
       const win = hostWindows.get(windowId);
       if (!win) return () => {};

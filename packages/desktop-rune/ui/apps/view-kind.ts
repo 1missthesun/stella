@@ -7,7 +7,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { indexedViewKind, type IndexedView, type ViewKind } from "@stella/contracts/backend/view-index";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { backendClient } from "@/platform/backend/backend-client";
-import { useBackendView, type BackendViewState } from "@/platform/backend/use-backend-view";
+import { useBackendView, useLocalOwnerMode, type BackendViewState } from "@/platform/backend/use-backend-view";
 import { translateNow } from "@/shared/i18n";
 import { showToast } from "@/ui/toast";
 
@@ -46,7 +46,8 @@ export async function setViewKind(view: Pick<IndexedView, "id">, kind: ViewKind)
 /** The account's views, live, with moves on their way already in their new list. */
 export function useIndexedViews(): BackendViewState<IndexedView[]> {
   const { hasConnectedAccount, isLoading } = useAuthSessionState();
-  const state = useBackendView("viewIndex.list", hasConnectedAccount || isLoading ? {} : "skip", { keepPreviousValue: true });
+  const local = useLocalOwnerMode();
+  const state = useBackendView("viewIndex.list", hasConnectedAccount || isLoading || local ? {} : "skip", { keepPreviousValue: true });
   const seen = useSyncExternalStore(subscribe, readGeneration, readGeneration);
   // A move is done once the index lists the view in its new list (or no longer lists it).
   useEffect(() => {

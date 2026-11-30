@@ -59,6 +59,7 @@ import {
   createLinkedFilePublisher,
 } from "../device-files/linked-file-publisher.js";
 import { raceWithTimeoutError } from "./cloud-effect-runtime.js";
+import { readLocalOwnerEndpoint } from "../local-owner-endpoint.js";
 
 const AGENT_MESSAGE_TIMEOUT_MS = 15_000;
 const AGENT_SPAWN_TIMEOUT_MS = 30_000;
@@ -423,6 +424,13 @@ export const createRunnerContext = ({
       const baseUrl = context.state?.backendUrl?.trim();
       const authToken = (context.state?.authToken ?? envAuthToken ?? "").trim();
       return baseUrl && authToken ? { baseUrl, authToken } : null;
+    },
+    getOwnerBackendAuth: () => {
+      const baseUrl = context.state?.backendUrl?.trim();
+      const authToken = (context.state?.authToken ?? envAuthToken ?? "").trim();
+      if (baseUrl && authToken) return { baseUrl, authToken };
+      const local = readLocalOwnerEndpoint(stellaDataDir);
+      return local ? { baseUrl: local.baseUrl, authToken: local.token } : null;
     },
     getStellaSiteAuth: () => {
       const baseUrl = context.state?.backendUrl?.trim();

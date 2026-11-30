@@ -24,7 +24,7 @@ import {
   MAX_SOCKETS_PER_CONVERSATION,
   PROTOCOL_VERSION,
   RATE_AUTH_PER_MIN,
-  RATE_BACKFILL_PER_MIN,
+  HISTORY_BACKFILL_PER_MIN,
   RATE_CANCEL_PER_MIN,
   RATE_TOTAL_PER_MIN,
   RE_AUTH_LEAD_MS,
@@ -59,6 +59,7 @@ export type ReadyFrame = {
   serverTimeMs: number;
   live: LiveTurnSnapshot | null;
   agents: AgentActivityEntry[];
+  backfillPerMin: number;
 };
 
 export type AgentsFrame = { type: "agents"; agents: AgentActivityEntry[]; atMs: number };
@@ -465,6 +466,7 @@ class ConversationHubImpl implements ConversationHub {
       serverTimeMs: now,
       live: this.liveSnapshot(),
       agents: this.runningAgents(),
+      backfillPerMin: HISTORY_BACKFILL_PER_MIN,
     });
     if (opening.reset) {
       this.sendFrame(server, { type: "reset", reason: opening.reset });
@@ -899,7 +901,7 @@ class ConversationHubImpl implements ConversationHub {
       }
       case "backfill": {
         attachment.rateBackfill += 1;
-        if (attachment.rateBackfill > RATE_BACKFILL_PER_MIN) {
+        if (attachment.rateBackfill > HISTORY_BACKFILL_PER_MIN) {
           this.closeWith(
             ws,
             CLOSE_RATE_LIMITED,
@@ -929,7 +931,7 @@ class ConversationHubImpl implements ConversationHub {
       }
       case "pi.older": {
         attachment.rateBackfill += 1;
-        if (attachment.rateBackfill > RATE_BACKFILL_PER_MIN) {
+        if (attachment.rateBackfill > HISTORY_BACKFILL_PER_MIN) {
           this.closeWith(
             ws,
             CLOSE_RATE_LIMITED,

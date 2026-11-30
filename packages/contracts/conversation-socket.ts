@@ -133,14 +133,32 @@ const closeMessage = (code: number): string => {
 };
 
 class BackfillBudget {
+  private perMin = RATE_BACKFILL_PER_MIN;
+  private capacity = RATE_BACKFILL_PER_MIN;
   private tokens = RATE_BACKFILL_PER_MIN;
   private refilledAt = steadyNow();
 
+  /**
+   * Follows what the server says it allows a minute. The server counts frames in fixed
+   * one-minute windows, so a full bucket plus a minute of refill stays within its limit.
+   */
+  configure(serverPerMin: number | undefined): void {
+    if (serverPerMin === undefined || serverPerMin <= RATE_BACKFILL_PER_MIN) {
+      this.perMin = RATE_BACKFILL_PER_MIN;
+      this.capacity = RATE_BACKFILL_PER_MIN;
+    } else {
+      const allowed = Math.min(serverPerMin, 600);
+      this.capacity = Math.floor(allowed / 4);
+      this.perMin = allowed - this.capacity;
+    }
+    this.tokens = Math.min(this.tokens, this.capacity);
+  }
+
   private refill(): void {
     const now = steadyNow();
-    const gained = ((now - this.refilledAt) / 60_000) * RATE_BACKFILL_PER_MIN;
+    const gained = ((now - this.refilledAt) / 60_000) * this.perMin;
     if (gained >= 1) {
-      this.tokens = Math.min(RATE_BACKFILL_PER_MIN, this.tokens + gained);
+      this.tokens = Math.min(this.capacity, this.tokens + gained);
       this.refilledAt = now;
     }
   }
@@ -664,6 +682,7 @@ export class ConversationSocket {
     this.headSeq = ready.headSeq;
     this.windowStartSeq = ready.windowStartSeq;
     this.floorSeq = ready.floorSeq;
+    this.budget.configure(ready.backfillPerMin);
 
     const window = ready.authExpiresAtMs - ready.serverTimeMs;
     if (window > 0 && !this.options.channel) {

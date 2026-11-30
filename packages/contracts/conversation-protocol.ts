@@ -44,6 +44,11 @@ export const BACKFILL_BATCH_RECORDS = 200;
 export const SOCKET_STALE_MS = 90_000;
 export const RE_AUTH_LEAD_MS = 60_000;
 export const RATE_BACKFILL_PER_MIN = 20;
+/**
+ * History pages a minute a server allows when its `ready` frame says so (`backfillPerMin`).
+ * Clients keep to `RATE_BACKFILL_PER_MIN` with a server that doesn't, so either side can update first.
+ */
+export const HISTORY_BACKFILL_PER_MIN = 120;
 
 export const MAX_CLIENT_RECORDS = 3_000;
 
@@ -170,6 +175,8 @@ export type ReadyFrame = {
   serverTimeMs: number;
   live: LiveTurnSnapshot | null;
   agents: AgentActivityEntry[];
+  /** History pages a minute this server allows; absent means `RATE_BACKFILL_PER_MIN`. */
+  backfillPerMin?: number;
 };
 
 export type AgentsFrame = {
@@ -415,6 +422,9 @@ export const decodeServerFrame = (data: string): ServerFrame | null => {
         serverTimeMs: num(raw.serverTimeMs) ?? Date.now(),
         live: decodeLive(raw.live),
         agents: decodeAgents(raw.agents),
+        ...(num(raw.backfillPerMin) !== undefined
+          ? { backfillPerMin: num(raw.backfillPerMin)! }
+          : {}),
       };
     }
     case "agents":

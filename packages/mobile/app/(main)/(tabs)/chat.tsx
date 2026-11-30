@@ -572,7 +572,10 @@ function ChatSurface(props: {
           hasOlder: thread.hasOlderMessages,
           hasNewer: thread.hasNewerMessages,
           pageLoading: thread.historyPageLoading,
+          notice: thread.historyNotice,
           onLoadOlder: thread.loadOlderMessages,
+          readOlderPage: thread.readOlderPage,
+          hold: thread.holdHistory,
           onLoadNewer: thread.loadNewerMessages,
         }}
         composer={{

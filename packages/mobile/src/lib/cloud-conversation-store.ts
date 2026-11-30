@@ -10,6 +10,7 @@ import {
 } from "@stella/contracts/conversation-socket";
 import {
   EMPTY_JOURNAL_RECORDS as EMPTY_RECORDS,
+  MAX_READ_BACK_RECORDS,
   MAX_RETAINED_STORES,
   OLDER_EXHAUSTED_NOTICE,
   OLDER_INCOMPLETE_NOTICE,
@@ -103,6 +104,10 @@ class ConversationStore {
   private lastEmitMs = 0;
   private turnEndHold: ReturnType<typeof setTimeout> | null = null;
   private trimTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Views reading this conversation's history back (the chat scrolled up, a task's view); while any is, records read back stay. */
+  private readBackHolds = 0;
+  /** The oldest record held when the first of them began. */
+  private readBackKeepFromSeq: number | null = null;
 
   constructor(
     conversationId: string,
@@ -239,7 +244,7 @@ class ConversationStore {
       this.patch({ hasOlder: false });
       return false;
     }
-    if (olderWouldExceedRetainedLimit(this.state.records)) {
+    if (olderWouldExceedRetainedLimit(this.state.records, MAX_READ_BACK_RECORDS)) {
       this.patch({ hasOlder: false, olderNotice: OLDER_LIMIT_NOTICE });
       return false;
     }
@@ -293,14 +298,50 @@ class ConversationStore {
     this.turnEndHold = null;
   }
 
+  /**
+   * The chat scrolled away from its latest message, or a task's view opened: what it reads back
+   * stays until the returned release runs and nothing else holds it.
+   */
+  holdReadBack(): () => void {
+    if (this.readBackHolds === 0) {
+      this.readBackKeepFromSeq = this.state.records[0]?.seq ?? null;
+    }
+    this.readBackHolds += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.readBackHolds -= 1;
+      if (this.readBackHolds > 0) return;
+      const keepFromSeq = this.readBackKeepFromSeq;
+      this.readBackKeepFromSeq = null;
+      this.releaseReadBack(keepFromSeq);
+    };
+  }
+
+  /** Drops what was read back past `MAX_CLIENT_RECORDS` once nobody holds it, and the end-of-history notice with it. */
+  private releaseReadBack(keepFromSeq: number | null): void {
+    if (this.readBackHolds > 0 || this.state.loadingOlder) return;
+    const trimmed = trimRetainedRecords(this.state, keepFromSeq);
+    if (!trimmed) {
+      if (this.state.olderNotice === OLDER_LIMIT_NOTICE) {
+        this.patch({ hasOlder: true, olderNotice: null });
+      }
+      return;
+    }
+    this.patch({ ...trimmed, olderNotice: null });
+  }
+
   trimRetained(): void {
     if (this.trimTimer) clearTimeout(this.trimTimer);
     this.trimTimer = null;
+    if (this.readBackHolds > 0) return;
     const trimmed = trimRetainedRecords(this.state);
-    if (trimmed) this.patch(trimmed);
+    if (trimmed) this.patch({ ...trimmed, olderNotice: null });
   }
 
   private scheduleTrim(): void {
+    if (this.readBackHolds > 0) return;
     if (this.state.records.length <= MAX_CLIENT_RECORDS) return;
     if (this.trimTimer) clearTimeout(this.trimTimer);
     this.trimTimer = setTimeout(() => {
@@ -430,7 +471,14 @@ class ConversationStore {
 
   private appendRecords(incoming: readonly JournalRecord[]): void {
     const appended = appendJournalRecords(this.state, incoming, {
-      overflow: RETAINED_OVERFLOW,
+      // What is being read back stays; nothing is trimmed while an older page is on its way
+      // (it must join the oldest record held).
+      overflow:
+        this.readBackHolds > 0 ||
+        this.state.loadingOlder ||
+        this.state.records.length > MAX_CLIENT_RECORDS + RETAINED_OVERFLOW
+          ? Number.POSITIVE_INFINITY
+          : RETAINED_OVERFLOW,
     });
     if (!appended) return;
     const heldTurnId = this.turnEndHold ? this.state.live?.turnId ?? null : null;

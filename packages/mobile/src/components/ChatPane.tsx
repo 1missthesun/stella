@@ -278,7 +278,13 @@ export type ChatPaneHistory = {
   hasOlder?: boolean;
   hasNewer?: boolean;
   pageLoading?: boolean;
+  /** Why the history stops where it does, shown at its top. */
+  notice?: string | null;
   onLoadOlder?: () => Promise<void> | void;
+  /** Asks for the next older page; false when none was asked for. */
+  readOlderPage?: () => boolean;
+  /** Keeps what is read back until the returned release runs. */
+  hold?: () => () => void;
   onLoadNewer?: () => Promise<void> | void;
 };
 
@@ -567,7 +573,10 @@ export function ChatPane({
     hasOlder: hasOlderHistory = false,
     hasNewer: hasNewerHistory = false,
     pageLoading: historyPageLoading = false,
+    notice: historyNotice = null,
     onLoadOlder: onLoadOlderHistory,
+    readOlderPage: readOlderHistoryPage,
+    hold: holdHistory,
     onLoadNewer: onLoadNewerHistory,
   } = history;
   const {
@@ -1383,6 +1392,12 @@ export function ChatPane({
     [scroll.onScroll, requestHistoryNearPosition],
   );
   const handleListScrollSettle = scroll.onScrollSettle;
+  // Scrolled up, the chat keeps what it reads back; back at its latest message, it lets go.
+  const readingBack = scroll.awayFromBottom;
+  useEffect(() => {
+    if (!readingBack || !holdHistory) return;
+    return holdHistory();
+  }, [readingBack, holdHistory]);
   const handleListContentSizeChange = scroll.onListContentSizeChange;
 
   const onPressPlus = useCallback(() => {
@@ -1701,6 +1716,15 @@ export function ChatPane({
     messageId: sentMessageId,
     stop: onStop,
   });
+  const listHeader = useMemo(
+    () =>
+      historyNotice ? (
+        <View style={styles.historyNotice}>
+          <Text style={styles.historyNoticeText}>{historyNotice}</Text>
+        </View>
+      ) : null,
+    [historyNotice, styles],
+  );
   const listFooter = useMemo(
     () => (
       <View style={styles.chatTail}>
@@ -1898,6 +1922,7 @@ export function ChatPane({
                   renderItem={renderItem}
                   keyExtractor={keyExtractor}
                   getItemType={getItemType}
+                  ListHeaderComponent={listHeader}
                   ListFooterComponent={listFooter}
                   onScroll={handleListScroll}
                   onScrollBeginDrag={handleListScrollBeginDrag}
@@ -1934,7 +1959,10 @@ export function ChatPane({
               colors={colors}
               onClose={closeReplyFocus}
               hasOlder={hasOlderHistory}
-              onLoadOlder={onLoadOlderHistory}
+              loadingOlder={historyPageLoading}
+              readOlderPage={readOlderHistoryPage}
+              holdHistory={holdHistory}
+              historyNotice={historyNotice}
               renderMessage={(item, contexts) => (
                 <ChatMessageRow
                   item={item}
@@ -2133,6 +2161,12 @@ export function ChatPane({
 
 const makeStyles = (colors: Colors) =>
   StyleSheet.create({
+    historyNotice: { paddingVertical: 12, alignItems: "center" },
+    historyNoticeText: {
+      color: colors.textMuted,
+      fontFamily: fonts.sans.regular,
+      fontSize: 12.5,
+    },
     screen: {
       flex: 1,
       marginHorizontal: -SHELL_CONTENT_PADDING,

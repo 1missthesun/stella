@@ -378,7 +378,13 @@ export type ChatThread = Omit<ChatComposerThread, "authorityIssue"> & {
   hasOlderMessages: boolean;
   hasNewerMessages: boolean;
   historyPageLoading: boolean;
+  /** Why the history stops where it does, shown at its top. */
+  historyNotice: string | null;
   loadOlderMessages: () => Promise<void>;
+  /** Asks for the next older page; false when none was asked for (still loading, out of budget, or at the start). */
+  readOlderPage: () => boolean;
+  /** Keeps what is read back until the returned release runs. */
+  holdHistory: () => () => void;
   loadNewerMessages: () => Promise<void>;
   conversationArtifacts: ChatArtifact[];
   catchingUp: boolean;

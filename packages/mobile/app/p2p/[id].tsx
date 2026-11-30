@@ -296,7 +296,10 @@ function ComputerChatPane(props: {
           loading: !thread.storageLoaded,
           hasOlder: thread.hasOlderMessages,
           pageLoading: thread.historyPageLoading,
+          notice: thread.historyNotice,
           onLoadOlder: thread.loadOlderMessages,
+          readOlderPage: thread.readOlderPage,
+          hold: thread.holdHistory,
         }}
         composer={{
           draftStore: thread.draftStore,

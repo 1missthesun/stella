@@ -1055,6 +1055,8 @@ export const useCloudCanonicalChatThread = (
   const loadOlderMessages = useCallback(async () => {
     store.loadOlder();
   }, [store]);
+  const readOlderPage = useCallback(() => store.loadOlder(), [store]);
+  const holdHistory = useCallback(() => store.holdReadBack(), [store]);
   const loadNewerMessages = useCallback(async () => undefined, []);
   const turnRunning = useMemo(
     () =>
@@ -1303,7 +1305,10 @@ export const useCloudCanonicalChatThread = (
     hasOlderMessages: state.hasOlder,
     hasNewerMessages: false,
     historyPageLoading: state.loadingOlder,
+    historyNotice: state.olderNotice,
     loadOlderMessages,
+    readOlderPage,
+    holdHistory,
     loadNewerMessages,
     conversationArtifacts,
     conversationTasks,

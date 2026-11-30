@@ -5,6 +5,7 @@ import type {
   MessageRole,
   TurnPhase,
 } from "@stella/contracts/conversation-protocol";
+import { HISTORY_BACKFILL_PER_MIN } from "@stella/contracts/conversation-protocol";
 
 export {
   BACKFILL_BATCH_RECORDS,
@@ -20,7 +21,7 @@ export {
   INITIAL_WINDOW_RECORDS,
   MAX_RESUME_RECORDS,
   PROTOCOL_VERSION,
-  RATE_BACKFILL_PER_MIN,
+  HISTORY_BACKFILL_PER_MIN,
   RE_AUTH_LEAD_MS,
   SOCKET_STALE_MS,
 } from "@stella/contracts/conversation-protocol";
@@ -55,7 +56,8 @@ export const MAX_INCOMING_FRAME_BYTES = 64 * 1024;
 export const AUTH_GRACE_MS = 30_000;
 export const RATE_CANCEL_PER_MIN = 10;
 export const RATE_AUTH_PER_MIN = 10;
-export const RATE_TOTAL_PER_MIN = 60;
+/** Everything a socket sends in a minute: its history pages plus 60 of anything else. */
+export const RATE_TOTAL_PER_MIN = 60 + HISTORY_BACKFILL_PER_MIN;
 
 export const TOOL_ARGS_PREVIEW_MAX = 400;
 

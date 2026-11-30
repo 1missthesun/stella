@@ -29,6 +29,12 @@ const SEGMENT_MAX_BYTES = 8 * 1024 * 1024;
 const SEGMENTS_PER_PASS = 4;
 const CUT_BOUNDARY_CANDIDATES = 64;
 const ARCHIVE_READ_ROWS = 500;
+/**
+ * Archived segments a history read keeps after reading them: reading back pages through one
+ * segment many times, and each read would otherwise fetch and unpack all of it from R2 again.
+ */
+const SEGMENT_CACHE_ENTRIES = 2;
+const SEGMENT_CACHE_BYTES = 12 * 1024 * 1024;
 const PURGE_BATCH = 200;
 const PURGE_MAX_FAILED_BATCHES = 3;
 const R2_TIMEOUT_MS = 30_000;
@@ -65,6 +71,8 @@ export type SegmentHeader = {
 
 export class ConversationArchive {
   private ownerHashCache: { ownerId: string; hash: string } | null = null;
+  /** Segments read for history, newest use last. Committed segments never change. */
+  private readonly segmentCache = new Map<string, { bytes: number; rows: JournalRow[] }>();
 
   private readonly inFlight = new Set<Promise<unknown>>();
 
@@ -481,7 +489,7 @@ export class ConversationArchive {
       }
       for (const segment of segments) {
         if (records.length >= maxRecords) break;
-        const rows = await this.readSegment(segment);
+        const rows = await this.readCachedSegment(segment);
         for (const row of rows) {
           if (row.seq < cursor || row.seq > coldEnd) continue;
           if (records.length >= maxRecords) break;
@@ -543,6 +551,26 @@ export class ConversationArchive {
   }
 
   private reindexing: Promise<void> | null = null;
+
+  private async readCachedSegment(segment: SegmentRow): Promise<JournalRow[]> {
+    const cached = this.segmentCache.get(segment.r2_key);
+    if (cached) {
+      this.segmentCache.delete(segment.r2_key);
+      this.segmentCache.set(segment.r2_key, cached);
+      return cached.rows;
+    }
+    const rows = await this.readSegment(segment);
+    if (rows.length === 0 || segment.bytes > SEGMENT_CACHE_BYTES) return rows;
+    this.segmentCache.set(segment.r2_key, { bytes: segment.bytes, rows });
+    let total = 0;
+    for (const entry of this.segmentCache.values()) total += entry.bytes;
+    for (const [key, entry] of this.segmentCache) {
+      if (this.segmentCache.size <= SEGMENT_CACHE_ENTRIES && total <= SEGMENT_CACHE_BYTES) break;
+      this.segmentCache.delete(key);
+      total -= entry.bytes;
+    }
+    return rows;
+  }
 
   private async readSegment(segment: SegmentRow): Promise<JournalRow[]> {
     if (!this.bucket) return [];

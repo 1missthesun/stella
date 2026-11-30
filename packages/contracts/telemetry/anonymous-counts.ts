@@ -67,11 +67,40 @@ export type TurnErrorKind = (typeof TURN_ERROR_KINDS)[number];
 export const ANONYMOUS_COUNT_PLATFORMS = ["darwin", "win32", "linux"] as const;
 export type AnonymousCountPlatform = (typeof ANONYMOUS_COUNT_PLATFORMS)[number];
 
+/** A Linux install's display session (`XDG_SESSION_TYPE`), on its `active_day`. */
+export const LINUX_SESSION_TYPES = ["wayland", "x11", "tty", "unknown"] as const;
+export type LinuxSessionType = (typeof LINUX_SESSION_TYPES)[number];
+
+/** A Linux install's desktop or compositor (`XDG_CURRENT_DESKTOP`), from this list only. */
+export const LINUX_DESKTOPS = [
+  "hyprland",
+  "gnome",
+  "kde",
+  "xfce",
+  "cinnamon",
+  "mate",
+  "budgie",
+  "cosmic",
+  "lxqt",
+  "lxde",
+  "pantheon",
+  "deepin",
+  "unity",
+  "sway",
+  "niri",
+  "river",
+  "wayfire",
+  "labwc",
+  "i3",
+  "other",
+] as const;
+export type LinuxDesktop = (typeof LINUX_DESKTOPS)[number];
+
 export type AnonymousCountEvent =
   | { type: "first_run"; existingInstall: boolean }
   | { type: "engine_chosen"; engine: AnonymousCountEngine }
   | { type: "first_reply"; engine: AnonymousCountEngine }
-  | { type: "active_day" }
+  | { type: "active_day"; session?: LinuxSessionType; desktop?: LinuxDesktop }
   | { type: "found_via"; answer: FoundViaChoice }
   | { type: "setup_step"; step: SetupStep }
   | { type: "day1_message"; n: number; engine: AnonymousCountEngine }
@@ -145,7 +174,11 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
         isOneOf(value.engine, ANONYMOUS_COUNT_ENGINES)
       );
     case "active_day":
-      return hasOnlyKeys(value, ["type"]);
+      return (
+        hasOnlyKeys(value, ["type", "session", "desktop"]) &&
+        (value.session === undefined || isOneOf(value.session, LINUX_SESSION_TYPES)) &&
+        (value.desktop === undefined || isOneOf(value.desktop, LINUX_DESKTOPS))
+      );
     case "found_via":
       return hasOnlyKeys(value, ["type", "answer"]) && isFoundViaChoice(value.answer);
     case "setup_step":
@@ -212,7 +245,7 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
     case "first_run":
       return event.existingInstall ? "existing" : "new";
     case "active_day":
-      return "";
+      return event.session ? `${event.session}:${event.desktop ?? "other"}` : "";
     case "setup_step":
       return event.step;
     case "day1_message":

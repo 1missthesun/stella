@@ -20,7 +20,8 @@ export type LocalModelOffer = {
   /** Signed in to a ChatGPT plan here. */
   chatGpt: boolean;
   /** Its providers with a key or sign-in here (or none needed), besides the engines' own. */
-  providers: Array<{ id: string; method: "api_key" | "oauth" }>;
+  /** `last4` names an API key as the account does, by its last four characters; the key never leaves. */
+  providers: Array<{ id: string; method: "api_key" | "oauth"; last4?: string }>;
 };
 
 export type EngineModel = { id: string; name: string; description?: string };
@@ -58,7 +59,8 @@ const connectionsOf = (offer: LocalModelOffer, updatedAt: number): EngineConnect
 
 const providerOf = (entry: LocalModelOffer["providers"][number], updatedAt: number): AccountProvider => {
   const label = getProviderDisplayName(entry.id);
-  return { id: entry.id, label, authMethods: [], connection: { method: entry.method, status: "ok", label, updatedAt } };
+  const connected = entry.method === "oauth" ? "Signed in" : entry.last4 ? `API key ending ${entry.last4}` : "API key";
+  return { id: entry.id, label, authMethods: [], connection: { method: entry.method, status: "ok", label: connected, updatedAt } };
 };
 
 const selectionOf = (db: OwnerDbReader): { selection: CloudExecutionSelection | null; selectedAt: number | null } => {

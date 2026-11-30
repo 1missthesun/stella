@@ -26,7 +26,7 @@ and `rune/**` that touch `packages/desktop-rune/**` or `launcher/**`.
   on `1missthesun/stella`; git rewrites the https URL to ssh for that one repo. Only binaries leave
   CI, so Rune can stay private; the one cost is that a builder without the key can't compile the
   engine (they can still run Stella with a published engine, or `--engine-bin`).
-- `launch (linux-x64)` starts the built binary on Xvfb with lavapipe and the TS host, waits for
+- `launch (linux-x64)` starts the built binary on a headless sway with lavapipe and the TS host, waits for
   `first_content_frame` and uploads a screenshot and metrics (`stella-engine-linux-x64-launch`).
 - `launch (win-x64, WebView2)` builds master's native helpers, starts the engine and host
   services on the runner's desktop, opens a window and the WebView2 media page, plays audio,

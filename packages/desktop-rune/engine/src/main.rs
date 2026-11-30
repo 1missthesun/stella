@@ -53,7 +53,7 @@ mod webview_input;
 #[cfg(all(target_os = "linux", feature = "webview"))]
 mod webview_popups;
 #[cfg(all(target_os = "linux", feature = "webview"))]
-mod xwayland_scale;
+mod webview_wayland;
 mod windows;
 
 use std::process::{Child, Command, Stdio};
@@ -272,22 +272,6 @@ fn spawn_ts() -> Boot {
     Boot { rx, to_host, child, waker }
 }
 
-/// Linux: native child WebViews need an X11 parent, so with webviews built in the engine runs on
-/// X11 (XWayland under a Wayland session) unless `STELLA_RUNE_BACKEND=wayland`.
-#[cfg(all(target_os = "linux", feature = "webview"))]
-fn linux_backend() {
-    let want = std::env::var("STELLA_RUNE_BACKEND").unwrap_or_default();
-    if want != "wayland" && std::env::var_os("DISPLAY").is_some() {
-        let scale = std::env::var_os("WINIT_X11_SCALE_FACTOR").is_none().then(xwayland_scale::desktop_scale).flatten();
-        // SAFETY: before any thread that reads the environment starts.
-        unsafe {
-            if let Some(scale) = scale { std::env::set_var("WINIT_X11_SCALE_FACTOR", scale.to_string()); }
-            std::env::remove_var("WAYLAND_DISPLAY");
-            std::env::set_var("GDK_BACKEND", "x11");
-        }
-    }
-}
-
 /// The main window comes on screen with the host's first content, which shows it
 /// (`apply_window_props`), not with the empty frame before it; or a second after launch when
 /// the host has sent none.
@@ -321,8 +305,6 @@ fn main() {
     let desktop_fonts = desktop_fonts::start();
     #[cfg(target_os = "macos")]
     rune::text::set_fallback_base(Some("Lucida Grande"));
-    #[cfg(all(target_os = "linux", feature = "webview"))]
-    linux_backend();
     // Electron Stella's Wayland app_id is the root package name, so window rules and docks match both.
     #[cfg(target_os = "linux")]
     {
@@ -402,8 +384,8 @@ fn main() {
     let app = {
         let desktop = desktop_fonts::wait(&desktop_fonts, std::time::Duration::from_millis(250));
         rune::text::set_fallback_base(desktop.ui_family.as_deref());
-        let scale = std::env::var("WINIT_X11_SCALE_FACTOR").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
-        let (mode, why) = desktop_fonts::smoothing(&desktop, scale);
+        // At scale 1 until a window knows its output's (`windows::smoothing_at_scale`).
+        let (mode, why) = desktop_fonts::smoothing(&desktop, 1.0);
         eprintln!("stella-engine: text {mode:?} ({why}, system-ui {:?})", desktop.ui_family);
         app.font_smoothing(mode)
     };

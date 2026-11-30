@@ -66,7 +66,7 @@ export const requirePinnedBun = (entry: string) => {
   process.exit(78);
 };
 
-// `bun host/services/stella-bun.ts` prints the Bun to start the host with (scripts/xvfb.sh, launch.sh).
+// `bun host/services/stella-bun.ts` prints the Bun to start the host with (scripts/headless.sh, launch.sh).
 if (import.meta.main) {
   try {
     console.log(stellaBun());

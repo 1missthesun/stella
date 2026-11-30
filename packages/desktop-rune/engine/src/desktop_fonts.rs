@@ -27,9 +27,19 @@ pub fn start() -> mpsc::Receiver<Desktop> {
     rx
 }
 
-/// The portal's answer, or none if it hasn't come in `limit`.
+/// The portal's answer, or none if it hasn't come in `limit`; windows choose their text mode
+/// from it (`smoothing_at`).
 pub fn wait(rx: &mpsc::Receiver<Desktop>, limit: Duration) -> Desktop {
-    rx.recv_timeout(limit).unwrap_or_default()
+    let desktop = rx.recv_timeout(limit).unwrap_or_default();
+    let _ = CURRENT.set(desktop.clone());
+    desktop
+}
+
+static CURRENT: std::sync::OnceLock<Desktop> = std::sync::OnceLock::new();
+
+/// The text mode for a window at `scale`, once the desktop's settings are read.
+pub fn smoothing_at(scale: f64) -> Option<rune::FontSmoothing> {
+    CURRENT.get().map(|d| smoothing(d, scale).0)
 }
 
 fn read_portal() -> Option<Desktop> {

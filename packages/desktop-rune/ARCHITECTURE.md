@@ -30,8 +30,8 @@ stella-engine (Rust, Rune)                 bun host/main.tsx (one process)
 - Browser-only APIs (WebRTC voice, getUserMedia, pdf.js, office previews) run in an on-demand
   hidden WebView; agent browsing (CDP) runs in a Chromium started only when an agent browses.
 - HTML deliverables, canvases and Cloud Apps render unchanged in lazy OS WebViews (`<webview>`):
-  WKWebView (macOS), WebView2 (Windows), WebKitGTK child (Linux X11, XWayland under Wayland, as
-  Electron Stella runs); none on a forced native Wayland backend (see host/ELEMENTS.md).
+  WKWebView (macOS), WebView2 (Windows), a WebKitGTK subsurface (Linux, which is Wayland only;
+  see host/ELEMENTS.md).
 
 ## Bridge (host/bridge.ts ⇄ engine/src/protocol.rs)
 
@@ -58,7 +58,7 @@ stella-engine (Rust, Rune)                 bun host/main.tsx (one process)
 ## Ground rules
 
 - Unit tests are banned: never write, update or run them. Prove in the real running app
-  (`scripts/xvfb.sh` private display for screenshots; real-display runs only floating and
+  (`scripts/headless.sh` private headless compositor for screenshots; real-display runs only floating and
   unfocused), plus typecheck, lint and builds.
 - Keep master's files unchanged unless a change is needed; new code lives in this package.
 - Rune is pinned at `github.com/1missthesun/rune` (private mirror, branch `stella`). Engine-side

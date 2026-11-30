@@ -28,7 +28,7 @@ How every surface of `packages/desktop-ui/src` moves to `packages/desktop-rune/u
 ## Proof (unit tests are banned: never write, update or run them)
 
 - Run a real session: `bun scripts/session.ts start` (a dev Pro test account, the pinned engine, an
-  isolated data dir, a private Xvfb display from `:140`–`:199`). Drive it with `elements`, `tap`, `type`,
+  isolated data dir, a private headless sway). Drive it with `elements`, `tap`, `type`,
   `key`, `wait` and `settle`, capture with `shot` and `record`, read state with `eval`; the verify-stella
   skill's `references/desktop-rune.md` documents them all.
 - Screenshot only displays you started. Never send input to a display you didn't start.

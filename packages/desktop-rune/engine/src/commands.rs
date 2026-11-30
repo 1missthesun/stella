@@ -68,6 +68,8 @@ pub fn route(v: Value) {
         #[cfg(feature = "webview")]
         "webview.respond" => reply(rid, engine::read(|e| crate::webview::command(&cmd, 0, &v, &e.blobs))),
         #[cfg(feature = "webview")]
+        "webview.menuPicked" => reply(rid, crate::webview::menu_picked(&v)),
+        #[cfg(feature = "webview")]
         "webview.dataDir" => {
             crate::webview::set_data_dir(s(&v, "dir"));
             reply(rid, Ok(Value::Null));

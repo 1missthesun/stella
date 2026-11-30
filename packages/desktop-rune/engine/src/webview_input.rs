@@ -1,6 +1,6 @@
 //! `control.input` events aimed at a shown native webview on Linux: Rune's injected input never
 //! reaches an OS view, so pointer events on a view's shown area, and keys while an injected press
-//! last landed in one, go to the view itself as the X server would deliver them, without moving
+//! last landed in one, go to the view itself as the compositor would deliver them, without moving
 //! the real pointer or taking the system's focus. Everything else goes on to Rune.
 
 use std::cell::Cell;
@@ -194,7 +194,7 @@ pub fn forget(n: u32) {
 
 mod platform {
     //! GDK events handed to GTK's own dispatch (`gtk_main_do_event`), so WebKitGTK takes them as
-    //! the X server's: trusted DOM events, click counts, focus and the input method.
+    //! the compositor's: trusted DOM events, click counts, focus and the input method.
     use std::time::Duration;
 
     use gtk::gdk;
@@ -238,11 +238,7 @@ mod platform {
     }
 
     fn deliver(n: u32, ev: &Ev) {
-        let target = crate::webview::with_native(n, |view, k| {
-            let web = view.webview();
-            let gdk_scale = web.scale_factor().max(1) as f32;
-            (web, k / gdk_scale)
-        });
+        let target = crate::webview::with_native(n, |view, z| (view.webview(), z));
         let Some((web, to_gdk)) = target else { return };
         let Some(window) = web.window() else { return };
         let (ox, oy) = if web.has_window() { (0.0, 0.0) } else { (f64::from(web.allocation().x()), f64::from(web.allocation().y())) };

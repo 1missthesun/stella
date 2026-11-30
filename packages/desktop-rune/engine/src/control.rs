@@ -112,6 +112,11 @@ pub fn command(s: &mut Win, tx: &mut Tx, rid: Option<u64>, cmd: &str, v: &Value)
         "control.screenshot" => {
             let path = std::path::PathBuf::from(v.get("path").and_then(|p| p.as_str()).ok_or("control.screenshot: needs a path")?);
             let handle = engine::read(|e| e.windows.get(&s.node).and_then(|w| w.handle.clone())).ok_or("window not open")?;
+            // A window without a surface (a Wayland window not shown yet, a Linux background one)
+            // draws no frames to capture.
+            if handle.with_raw_handle(|_| ()).is_err() {
+                return Err("window not open".into());
+            }
             tx.wake_after(Duration::ZERO);
             let joined: Arc<Mutex<Joined>> = Arc::new(Mutex::new((None, None)));
             let finish = move |j: &mut Joined| {
@@ -143,6 +148,11 @@ pub fn command(s: &mut Win, tx: &mut Tx, rid: Option<u64>, cmd: &str, v: &Value)
             let fps = v.get("fps").and_then(|x| x.as_f64()).unwrap_or(30.0).clamp(1.0, 120.0);
             let seconds = v.get("seconds").and_then(|x| x.as_f64()).unwrap_or(3.0).clamp(0.05, 120.0);
             let handle = engine::read(|e| e.windows.get(&s.node).and_then(|w| w.handle.clone())).ok_or("window not open")?;
+            // A window without a surface (a Wayland window not shown yet, a Linux background one)
+            // draws no frames to capture.
+            if handle.with_raw_handle(|_| ()).is_err() {
+                return Err("window not open".into());
+            }
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let shots = Arc::new(Mutex::new(Arc::new(Vec::new())));
             RECORDING.with(|r| r.borrow_mut().insert(s.node, Recording { every: Duration::from_secs_f64(1.0 / fps), last: None, busy: Arc::new(Mutex::new(false)), shots: shots.clone() }));

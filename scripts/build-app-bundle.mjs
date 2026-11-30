@@ -155,6 +155,28 @@ try {
   current.portable = { bunSha256: sha256File(process.execPath) };
   fs.writeFileSync(currentFile, `${JSON.stringify(current, null, 2)}\n`);
 
+  // Windows bundles carry the commit's git index for these files (their mtimes, which tar
+  // keeps): with it hydration's first reset reads no file. Without it git hashes every file,
+  // and Defender scans each one as it is first read (~60 s over the bundle). From the tree's
+  // checkout (--git-index, publish-app-bundle.mjs), refreshed here against the bundle's files.
+  const gitIndex = option("git-index");
+  if (platform.startsWith("win-") && gitIndex) {
+    const indexFile = path.join(app, "packages", "desktop-rune", ".cache", "hydrate-git-index");
+    fs.copyFileSync(gitIndex, indexFile);
+    const scratch = path.join(work, "index-git");
+    spawnSync("git", ["init", "-q", "--bare", scratch], { stdio: "inherit" });
+    const refreshed = spawnSync(
+      "git",
+      [
+        ...["-c", "core.autocrlf=false", "-c", "core.filemode=false", "-c", "core.symlinks=false", "-c", "core.trustctime=false"],
+        ...["--git-dir", scratch, "--work-tree", app, "update-index", "--refresh"],
+      ],
+      { cwd: app, encoding: "utf8", env: { ...process.env, GIT_INDEX_FILE: indexFile } },
+    );
+    if (refreshed.status !== 0) fail(`The git index does not match the bundle's files:\n${refreshed.stdout}${refreshed.stderr}`);
+    log("refreshed the git index against the bundle's files");
+  }
+
   const outputs = [];
   const collect = (relative) => {
     const full = path.join(app, relative);

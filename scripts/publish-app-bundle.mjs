@@ -162,6 +162,8 @@ const checkoutUpstream = async (commit, dir) => {
   const fetched = git(["rev-parse", "FETCH_HEAD^{commit}"]);
   if (commit && fetched !== commit) fail(`Fetched ${fetched} for ${commit}.`);
   git(["-c", "core.autocrlf=false", "checkout", "-q", "--force", fetched]);
+  // Its index, beside the tree: Windows bundles carry it (build-app-bundle.mjs --git-index).
+  fs.copyFileSync(path.join(gitDir, "index"), `${dir}.git-index`);
   fs.rmSync(gitDir, { recursive: true, force: true });
   return fetched;
 };
@@ -231,7 +233,7 @@ if (mode === "build") {
     const staged = path.join(work, "out");
     const built = spawnSync(
       bun,
-      [path.join(repoRoot, "scripts", "build-app-bundle.mjs"), "--tree", tree, "--commit", commit, "--out", staged, "--backend", backend],
+      [path.join(repoRoot, "scripts", "build-app-bundle.mjs"), "--tree", tree, "--commit", commit, "--out", staged, "--backend", backend, "--git-index", `${tree}.git-index`],
       { stdio: "inherit", env: buildEnv() },
     );
     if (built.status !== 0) fail(`build-app-bundle.mjs exited ${built.status}`);

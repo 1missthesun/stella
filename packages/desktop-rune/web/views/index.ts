@@ -152,7 +152,9 @@ export const webViews = {
     if (host) return host.offerMessages(messages, conversationId);
     const key = conversationId ?? null;
     if (!pending.has(key) && !carriesView(messages)) return;
-    pending.set(key, messages);
+    // A chat's offer is its whole message list, so its newest replaces the last; offers with no chat
+    // (the Apps list, Meet Stella, a reply's inline views) each carry their own views, so they add up.
+    pending.set(key, key === null ? [...(pending.get(key) ?? []), ...messages] : messages);
     if (pendingFlush) return;
     pendingFlush = true;
     load().then(

@@ -393,6 +393,83 @@ export function BuiltInViewBody({ filePath, title, source }: { filePath: string;
   return <ViewBody session={session} snapshot={snapshot} colors={colors} dark={theme.dark} covered={false} scroll="fill" onArea={report} />;
 }
 
+/** How tall an inline view (a ```view block in a reply) grows inside its bubble before it scrolls. */
+const INLINE_MAX_H = 480;
+
+/**
+ * An inline Stella View (a ```view block in a reply, @stella/contracts/inline-views), drawn live
+ * inside the reply's bubble with no card around it. It runs locally from the reply's source, like
+ * a built-in view. Where it can't run (a build without the views engine, a view that fails, the
+ * long-press menu's copy of the bubble), it shows as one line naming it, never as its source.
+ */
+export function InlineViewBody({ filePath, title, source, live = true }: { filePath: string; title: string; source: string; live?: boolean }) {
+  const colors = useColors();
+  if (!live || !viewsAvailable()) return <InlineViewChip title={title} colors={colors} />;
+  return <InlineViewRun filePath={filePath} title={title} source={source} colors={colors} />;
+}
+
+function InlineViewRun({ filePath, title, source, colors }: { filePath: string; title: string; source: string; colors: Colors }) {
+  const t = useT();
+  const theme = useViewTheme();
+  const { session, snapshot } = useBuiltInViewSession(filePath, title, source, theme);
+  const dispatch = useCallback((handler: number, value?: unknown) => session?.dispatch(handler, value), [session]);
+  const restart = useCallback(() => void session?.restart(), [session]);
+  const report = useCallback((e: LayoutChangeEvent) => session?.setViewport(Math.round(e.nativeEvent.layout.width), INLINE_MAX_H), [session]);
+  const problem = snapshot?.problem ?? null;
+  if (!snapshot?.tree) {
+    if (problem) return <InlineViewChip title={title} colors={colors} note={t("app.chat.inlineView.failed")} onRetry={restart} />;
+    return <InlineViewPending colors={colors} />;
+  }
+  return (
+    <KeyChords session={session} keys={snapshot.keys} autoFocus={false} fill={false}>
+      <ViewScrollArea style={{ maxHeight: INLINE_MAX_H }} contentStyle={{ paddingVertical: 4 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" onLayout={report}>
+        <ViewDrawBoundary tree={snapshot.tree} colors={colors}>
+          <ViewRoot tree={snapshot.tree} dispatch={dispatch} colors={colors} dark={theme.dark} />
+        </ViewDrawBoundary>
+      </ViewScrollArea>
+      {problem ? <InlineViewChip title={title} colors={colors} note={t("app.chat.inlineView.failed")} onRetry={restart} /> : null}
+    </KeyChords>
+  );
+}
+
+/** Holds an inline view's place while it streams in or starts. */
+export function InlineViewPending({ colors }: { colors: Colors }) {
+  const bar = mix(colors.text, 7, colors.background);
+  return (
+    <View style={{ height: 96, paddingVertical: 6, gap: 10, justifyContent: "center" }} accessibilityRole="progressbar">
+      <View style={{ width: "38%", height: 10, borderRadius: 5, backgroundColor: bar }} />
+      <View style={{ width: "100%", height: 28, borderRadius: 8, backgroundColor: bar }} />
+      <View style={{ width: "62%", height: 10, borderRadius: 5, backgroundColor: bar }} />
+    </View>
+  );
+}
+
+/** An inline view that isn't drawn: its name in one quiet pill, and why when it failed. */
+export function InlineViewChip({ title, colors, note, onRetry }: { title: string; colors: Colors; note?: string; onRetry?: () => void }) {
+  const t = useT();
+  const name = title || t("app.chat.inlineView.untitled");
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 }} accessibilityRole="text" accessibilityLabel={note ? `${name}. ${note}` : name}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", paddingHorizontal: 10, height: 28, borderRadius: 14, backgroundColor: mix(colors.text, 8, colors.background) }}>
+        <ViewIcon name="layout-grid" size={14} color={colors.textMuted} />
+        <Text style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: colors.text, flexShrink: 1 }} numberOfLines={1}>
+          {name}
+        </Text>
+      </View>
+      {note ? (
+        <Text style={{ flex: 1, fontFamily: fonts.sans.regular, fontSize: 13, color: colors.textMuted }} numberOfLines={2}>
+          {note}
+        </Text>
+      ) : null}
+      {onRetry ? (
+        <Pressable onPress={onRetry} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("common.tryAgain")} style={{ padding: 2 }}>
+          <ViewIcon name="rotate-ccw" size={16} color={colors.textMuted} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 /** A view opened from Apps, full screen and live outside its chat; mounted once on the Apps page. */
 export function AppViewHost() {
   const t = useT();

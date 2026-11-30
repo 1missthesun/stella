@@ -22,6 +22,10 @@
       "contextChips": {
         "removePastedText": "Beillesztett szöveg eltávolítása"
       },
+      "inlineView": {
+        "failed": "Ez a widget nem jeleníthető meg.",
+        "untitled": "Widget"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Gondolkodási erőfeszítés",
         "triggerLabel": "Modell: {model}",

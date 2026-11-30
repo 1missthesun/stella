@@ -1,3 +1,4 @@
+import { inlineViewsAsText } from "@stella/contracts/inline-views";
 import type { JournalRecord } from "../conversation-types.js";
 import { unwrapRpc } from "../owner-store/errors.js";
 import {
@@ -112,8 +113,12 @@ const assistantText = (payload: unknown): string | null => {
   }
   return text === null
     ? null
-    : forSlack(stripMessageRefTag(withoutRefs(splitReplyRefs(text).text)));
+    : forSlack(inlineViewsAsText(stripMessageRefTag(withoutRefs(splitReplyRefs(text).text)), slackInlineViewLine));
 };
+
+/** Slack can't draw a reply's inline Stella Views: each shows as one line naming it, never its source. */
+const slackInlineViewLine = (title: string): string =>
+  `_${title || "A widget"}: open this chat in Stella to use it._`;
 
 const withoutRefs = (text: string): string =>
   text.replace(/\s*`{3}[ \t]*refs\b[^`]*(?:`{3})?\s*$/u, "");

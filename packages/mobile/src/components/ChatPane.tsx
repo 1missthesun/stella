@@ -5,6 +5,7 @@ import { subscribeReplyFocusRequests } from "../lib/reply-focus-request";
 import { isAgentScheduleNotice } from "@stella/contracts/schedule-notice-group";
 import { agentIdsOf, type AgentLabelRow } from "@stella/contracts/agent-labels";
 import { presentAssistantText } from "@stella/contracts/assistant-internal-text";
+import { stripInlineViews } from "@stella/contracts/inline-views";
 import {
   isPlacementThreadId,
   placementAliases,
@@ -1541,7 +1542,7 @@ export function ChatPane({
     if (!messageMenu) return "";
     const { role, text } = messageMenu.message;
     return role === "assistant"
-      ? selectableMarkdownText(presentAssistantText(text))
+      ? selectableMarkdownText(stripInlineViews(presentAssistantText(text)))
       : text.trim();
   }, [messageMenu]);
 

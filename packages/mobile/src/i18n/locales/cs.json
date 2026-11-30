@@ -24,6 +24,10 @@
       "contextChips": {
         "removePastedText": "Odebrat vložený text"
       },
+      "inlineView": {
+        "failed": "Tento widget se nepodařilo zobrazit.",
+        "untitled": "Widget"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Míra uvažování",
         "triggerLabel": "Model: {model}",

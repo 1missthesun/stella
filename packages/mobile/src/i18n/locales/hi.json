@@ -22,6 +22,10 @@
       "contextChips": {
         "removePastedText": "चिपकाया गया टेक्स्ट हटाएँ"
       },
+      "inlineView": {
+        "failed": "यह विजेट नहीं दिखाया जा सका।",
+        "untitled": "विजेट"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "तर्क प्रयास",
         "triggerLabel": "मॉडल: {model}",

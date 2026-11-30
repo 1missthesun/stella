@@ -171,6 +171,12 @@
       "dropOverlay": {
         "label": "أفلت الملفات هنا"
       },
+      "inlineView": {
+        "failed": "تعذّر عرض هذه الأداة.",
+        "unfinished": "لم تكتمل هذه الأداة.",
+        "unavailable": "الأدوات غير متاحة هنا.",
+        "untitled": "أداة"
+      },
       "endResource": {
         "fileChangeCount": {
           "few": "{count} تغييرات في الملفات",

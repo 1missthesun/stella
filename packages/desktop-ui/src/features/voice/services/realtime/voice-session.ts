@@ -1,3 +1,4 @@
+import { inlineViewsAsText } from "@stella/contracts/inline-views";
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
 import type {
   VoiceHistoryMessage,
@@ -156,7 +157,8 @@ export const buildVoiceStartupHistory = (
     const item = history?.[index];
     if (!item) continue;
     const role = HISTORY_ROLE_BY_RUNTIME_ROLE[item.role];
-    const text = item.content.trim();
+    // A reply's inline views go in as their names, never their source.
+    const text = (role === "assistant" ? inlineViewsAsText(item.content) : item.content).trim();
     if (!role || !text) continue;
     if (selected.length >= limits.maxMessages) break;
     if (chars + text.length > limits.maxChars) {

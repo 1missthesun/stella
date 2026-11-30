@@ -151,6 +151,12 @@
       "dropOverlay": {
         "label": "วางไฟล์ที่นี่"
       },
+      "inlineView": {
+        "failed": "ไม่สามารถแสดงวิดเจ็ตนี้ได้",
+        "unfinished": "วิดเจ็ตนี้ไม่เสร็จสมบูรณ์",
+        "unavailable": "วิดเจ็ตไม่พร้อมใช้งานที่นี่",
+        "untitled": "วิดเจ็ต"
+      },
       "endResource": {
         "fileChangeCount": {
           "other": "การเปลี่ยนแปลงไฟล์ {count} รายการ"

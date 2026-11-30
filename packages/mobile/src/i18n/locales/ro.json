@@ -23,6 +23,10 @@
       "contextChips": {
         "removePastedText": "Elimină textul lipit"
       },
+      "inlineView": {
+        "failed": "Acest widget nu a putut fi afișat.",
+        "untitled": "Widget"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Efort de raționare",
         "triggerLabel": "Model: {model}",

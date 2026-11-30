@@ -22,6 +22,10 @@
       "contextChips": {
         "removePastedText": "Remove pasted text"
       },
+      "inlineView": {
+        "failed": "Couldn't show this widget.",
+        "untitled": "Widget"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Reasoning effort",
         "triggerLabel": "Model: {model}",

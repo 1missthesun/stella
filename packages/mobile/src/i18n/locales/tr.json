@@ -22,6 +22,10 @@
       "contextChips": {
         "removePastedText": "Yapıştırılan metni kaldır"
       },
+      "inlineView": {
+        "failed": "Bu widget gösterilemedi.",
+        "untitled": "Widget"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Akıl yürütme düzeyi",
         "triggerLabel": "Model: {model}",

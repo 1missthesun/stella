@@ -23,6 +23,10 @@
       "contextChips": {
         "removePastedText": "Retirer le texte collé"
       },
+      "inlineView": {
+        "failed": "Impossible d'afficher ce widget.",
+        "untitled": "Widget"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "Effort de raisonnement",
         "triggerLabel": "Modèle : {model}",

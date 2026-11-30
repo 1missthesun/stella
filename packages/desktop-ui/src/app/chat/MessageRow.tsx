@@ -28,7 +28,8 @@ import type {
   Attachment,
   ChannelEnvelope,
 } from "@/features/chat/lib/event-transforms";
-import { Markdown } from "@/app/chat/Markdown";
+import { ReplyTextWithViews } from "@/app/chat/ReplyTextWithViews";
+import { hasInlineViews, stripInlineViews } from "@stella/contracts/inline-views";
 import { SourceDiffEndResource } from "@/app/chat/SourceDiffEndResource";
 import { localFilePathForPayload } from "@/features/workspace-display/path-to-viewer";
 import { InlineGeneratedImageStrip } from "@/app/chat/InlineGeneratedImageCard";
@@ -768,6 +769,8 @@ export const AssistantMessageRow = memo(
         })
       : text;
     const hasBody = !row.reminder && bodyText.trim().length > 0;
+    // Copying, replying to or reading a reply aloud takes its prose, never its inline views' source.
+    const copyText = hasBody && hasInlineViews(text) ? stripInlineViews(text) : text;
     const inlineImages = (row.inlineImagePayloads ?? []).filter(
       (payload): payload is Extract<DisplayPayload, { kind: "media" }> =>
         payload.kind === "media" &&
@@ -796,12 +799,12 @@ export const AssistantMessageRow = memo(
         data-react-key={row.id}
         onContextMenu={contextMenu(
           messageMenu({
-            text: hasBody ? text : "",
+            text: hasBody ? copyText : "",
             messageKey: row.id,
-            renderedText: () =>
-              rowRef.current?.querySelector<HTMLElement>(
-                ".assistant-message-text .markdown",
-              )?.innerText ?? null,
+            renderedText: () => {
+              const parts = [...(rowRef.current?.querySelectorAll<HTMLElement>(".assistant-message-text .markdown") ?? [])];
+              return parts.length ? parts.map((part) => part.innerText).join("\n\n") : null;
+            },
             onReply: row.isIntraTurn ? null : reply,
             readAloud: !row.isIntraTurn,
           }),
@@ -830,9 +833,7 @@ export const AssistantMessageRow = memo(
                 {row.welcome ? (
                   <WelcomeMessage mark={row.welcome} conversationId={conversationId ?? null} />
                 ) : (
-                  <Markdown text={bodyText} cacheKey={row.cacheKey} hideHorizontalRules
-                    hiddenFilePaths={hiddenFileKeys}
-                  />
+                  <ReplyTextWithViews text={bodyText} cacheKey={row.cacheKey} hiddenFilePaths={hiddenFileKeys} />
                 )}
                 {evidencePaths.length > 0 ? (
                   <MessageAttachments filePaths={evidencePaths} part="documents" />
@@ -843,7 +844,7 @@ export const AssistantMessageRow = memo(
               </div>
               {!row.isIntraTurn && (
                 <MessageActions
-                  text={text}
+                  text={copyText}
                   messageKey={row.id}
                   showReadAloud
                   align="start"

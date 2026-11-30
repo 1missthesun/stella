@@ -155,6 +155,12 @@
       "dropOverlay": {
         "label": "Sleep bestanden hierheen"
       },
+      "inlineView": {
+        "failed": "Deze widget kon niet worden weergegeven.",
+        "unfinished": "Deze widget is niet afgemaakt.",
+        "unavailable": "Widgets zijn hier niet beschikbaar.",
+        "untitled": "Widget"
+      },
       "endResource": {
         "fileChangeCount": {
           "one": "{count} bestandswijziging",

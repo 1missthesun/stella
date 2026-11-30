@@ -151,6 +151,12 @@
       "dropOverlay": {
         "label": "Letakkan berkas di sini"
       },
+      "inlineView": {
+        "failed": "Tidak dapat menampilkan widget ini.",
+        "unfinished": "Widget ini tidak selesai.",
+        "unavailable": "Widget tidak tersedia di sini.",
+        "untitled": "Widget"
+      },
       "endResource": {
         "fileChangeCount": {
           "other": "{count} perubahan berkas"

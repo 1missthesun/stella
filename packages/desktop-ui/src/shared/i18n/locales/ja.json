@@ -151,6 +151,12 @@
       "dropOverlay": {
         "label": "ここにファイルをドロップ"
       },
+      "inlineView": {
+        "failed": "このウィジェットを表示できませんでした。",
+        "unfinished": "このウィジェットは完了しませんでした。",
+        "unavailable": "ここではウィジェットを使用できません。",
+        "untitled": "ウィジェット"
+      },
       "endResource": {
         "fileChangeCount": {
           "other": "{count} 件のファイル変更"

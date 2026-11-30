@@ -1,4 +1,5 @@
 import type { MessageRecord } from "@stella/contracts/local-chat";
+import { inlineViewsAsText } from "@stella/contracts/inline-views";
 import { stripMarkdownForTts } from "@/features/voice/services/read-aloud/markdown-strip";
 
 export type LatestAssistantPreview = {
@@ -21,7 +22,8 @@ export const getLatestAssistantPreview = (
     const message = messages[index];
     const raw = getAssistantPayloadText(message);
     if (!raw) continue;
-    const plain = stripMarkdownForTts(raw).replace(/\s+/g, " ").trim();
+    // Its inline views show as their names, never their source.
+    const plain = stripMarkdownForTts(inlineViewsAsText(raw)).replace(/\s+/g, " ").trim();
     if (!plain) return null;
     return { id: message._id, text: plain };
   }

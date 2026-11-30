@@ -159,6 +159,12 @@
       "dropOverlay": {
         "label": "גרור קבצים לכאן"
       },
+      "inlineView": {
+        "failed": "לא ניתן להציג את הווידג'ט הזה.",
+        "unfinished": "הווידג'ט הזה לא הסתיים.",
+        "unavailable": "ווידג'טים אינם זמינים כאן.",
+        "untitled": "ווידג'ט"
+      },
       "endResource": {
         "fileChangeCount": {
           "one": "שינוי {count} בקובץ",

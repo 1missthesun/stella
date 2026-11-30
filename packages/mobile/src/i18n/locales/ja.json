@@ -21,6 +21,10 @@
       "contextChips": {
         "removePastedText": "貼り付けたテキストを削除"
       },
+      "inlineView": {
+        "failed": "このウィジェットを表示できませんでした。",
+        "untitled": "ウィジェット"
+      },
       "miniModelPicker": {
         "reasoningEffortLabel": "推論の強度",
         "triggerLabel": "モデル: {model}",

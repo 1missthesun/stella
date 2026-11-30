@@ -20,6 +20,11 @@ import { type Colors } from "../../theme/colors";
 import { fadeHex } from "../../theme/oklch";
 import { fonts } from "../../theme/fonts";
 import type { ChatMessage } from "../../types";
+import { inlineViewsAsText } from "@stella/contracts/inline-views";
+
+/** What a message shows: a reply's inline views as their names, never their source. */
+const searchableText = (message: ChatMessage): string =>
+  message.role === "assistant" ? inlineViewsAsText(message.text) : message.text;
 
 const SEARCH_DROPDOWN_GAP = 6;
 
@@ -41,7 +46,7 @@ export function useChatSearchResults(
     return messages.map((message, index) => ({
       message,
       index,
-      folded: foldText(message.text),
+      folded: foldText(searchableText(message)),
     }));
   }, [open, messages]);
   return useMemo(() => {
@@ -147,14 +152,14 @@ const SearchResultRow = memo(function SearchResultRow({
 }) {
   const handlePress = useCallback(() => onPress(index), [index, onPress]);
   const snippet = useMemo(
-    () => buildSearchSnippet(message.text, query),
-    [message.text, query],
+    () => buildSearchSnippet(searchableText(message), query),
+    [message, query],
   );
   return (
     <Pressable
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`Jump to message: ${message.text.slice(0, 80)}`}
+      accessibilityLabel={`Jump to message: ${searchableText(message).slice(0, 80)}`}
       style={({ pressed }) => [
         styles.searchResultRow,
         pressed && styles.searchResultRowPressed,

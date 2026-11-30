@@ -151,7 +151,13 @@ const mint = async (mode: string) => {
   const secret = adminSecret();
   if (!secret) throw new Error("STELLA_ADMIN_API_SECRET is unavailable (env or workers/cloud-builder/.dev.vars; copy .dev.vars into a fresh worktree, mode 600).");
   const body: Record<string, string> = { email: flag("--email") ?? `agent-rune-${runName}-${Date.now().toString(36)}@test.stella.local` };
-  if (mode === "plus" || mode === "pro" || mode === "max") { body.plan = mode; body.usageMode = "unlimited"; }
+  if (mode === "plus" || mode === "pro" || mode === "max") {
+    body.plan = mode;
+    body.usageMode = process.env.STELLA_VERIFY_METERED === "1" ? "default" : "unlimited";
+  }
+  // "spent": the allowance is used up. "near": 90% of the 5-hour limit used (metered paid plans).
+  const allowance = process.env.STELLA_VERIFY_ALLOWANCE?.trim();
+  if (allowance === "spent" || allowance === "near") body.allowance = allowance;
   const site = (process.env.STELLA_BACKEND_URL?.trim() || DEV_BACKEND).replace(/\/+$/, "");
   const response = await fetch(`${site}/api/admin/test-accounts/session`, {
     method: "POST",

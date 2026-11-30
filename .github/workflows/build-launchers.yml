@@ -24,6 +24,10 @@ on:
         description: "Also run the Windows recovery check (installs stuck on a version that can't start)"
         type: boolean
         default: false
+      recovery_only:
+        description: "Run only this recovery scenario (stuck, undo, reset, electron); empty runs all"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -239,6 +243,7 @@ jobs:
           fail-on-cache-miss: true
 
       - name: Recovery check (${{ matrix.scenario }} ${{ matrix.old }})
+        if: inputs.recovery_only == '' || inputs.recovery_only == matrix.scenario
         shell: pwsh
         run: |
           & "$env:GITHUB_WORKSPACE\.github\scripts\launcher-recovery-check.ps1" -Scenario "${{ matrix.scenario }}" `

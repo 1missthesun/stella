@@ -39,6 +39,53 @@ export type FoundViaChoice = FoundViaAnswer | "skipped";
 export const SETUP_STEPS = ["signin", "extras", "chat"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 
+/**
+ * How a launcher's setup of a new install ended, sent by the launcher itself:
+ * `install` is everything before Stella's first window (downloading the app
+ * bundle, Bun and the engine, or cloning), `hydrate` the background setup
+ * after it (git, the checkout's signature, the packages).
+ */
+export const SETUP_OUTCOME_STAGES = ["install", "hydrate"] as const;
+export type SetupOutcomeStage = (typeof SETUP_OUTCOME_STAGES)[number];
+
+/**
+ * `abandoned`: the launcher stopped mid-stage (quit, killed, the computer shut
+ * down), counted by the next launch.
+ */
+export const SETUP_OUTCOMES = ["done", "failed", "abandoned"] as const;
+export type SetupOutcome = (typeof SETUP_OUTCOMES)[number];
+
+/** The step a setup stage was on when it failed or was abandoned. */
+export const SETUP_OUTCOME_STEPS = [
+  "bootstrap",
+  "bundle",
+  "bun",
+  "engine",
+  "git",
+  "source",
+  "sign",
+  "packages",
+  "start",
+  "other",
+] as const;
+export type SetupOutcomeStep = (typeof SETUP_OUTCOME_STEPS)[number];
+
+/** Why a setup stage failed, from its error: a class, never its text. */
+export const SETUP_FAILURE_CAUSES = [
+  "network",
+  "checksum",
+  "disk",
+  "access",
+  "timeout",
+  "tool",
+  "crash",
+  "other",
+] as const;
+export type SetupFailureCause = (typeof SETUP_FAILURE_CAUSES)[number];
+
+/** A stage's seconds are capped at a week. */
+export const SETUP_OUTCOME_MAX_SECONDS = 7 * 24 * 60 * 60;
+
 export const DAY1_MESSAGE_CAP = 30;
 export const TURN_ERRORS_PER_DAY = 10;
 
@@ -156,13 +203,23 @@ export type AnonymousCountEvent =
   /** The stella.sh guide the download came from (`niche/slug`), once per install. */
   | { type: "install_source"; guide: string }
   /** A Claude, ChatGPT or Gemini plan connected inside Stella, once per plan. */
-  | { type: "plan_connected"; plan: InstallSourcePlan };
+  | { type: "plan_connected"; plan: InstallSourcePlan }
+  /** How a launcher's setup stage ended and how long it ran (launchers send it, not the app). */
+  | {
+      type: "setup_outcome";
+      stage: SetupOutcomeStage;
+      outcome: SetupOutcome;
+      step?: SetupOutcomeStep;
+      cause?: SetupFailureCause;
+      seconds: number;
+    };
 
 /** Events an older telemetry worker refuses; a refused batch is resent without them. */
 export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type"]> = new Set([
   "install_source",
   "plan_connected",
   "turn_error_cause",
+  "setup_outcome",
 ]);
 
 export type AnonymousCountRequest =
@@ -275,6 +332,19 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
       return hasOnlyKeys(value, ["type", "guide"]) && isInstallGuideId(value.guide);
     case "plan_connected":
       return hasOnlyKeys(value, ["type", "plan"]) && isInstallSourcePlan(value.plan);
+    case "setup_outcome":
+      return (
+        hasOnlyKeys(value, ["type", "stage", "outcome", "step", "cause", "seconds"]) &&
+        isOneOf(value.stage, SETUP_OUTCOME_STAGES) &&
+        isOneOf(value.outcome, SETUP_OUTCOMES) &&
+        (value.step === undefined || isOneOf(value.step, SETUP_OUTCOME_STEPS)) &&
+        (value.cause === undefined ||
+          (value.outcome === "failed" && isOneOf(value.cause, SETUP_FAILURE_CAUSES))) &&
+        typeof value.seconds === "number" &&
+        Number.isInteger(value.seconds) &&
+        value.seconds >= 0 &&
+        value.seconds <= SETUP_OUTCOME_MAX_SECONDS
+      );
     default:
       return false;
   }
@@ -335,8 +405,14 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
       return event.guide;
     case "plan_connected":
       return event.plan;
+    case "setup_outcome":
+      return [event.stage, event.outcome, event.step, event.cause].filter(Boolean).join(":");
   }
 };
+
+/** The event's number beside its time: a setup stage's seconds. */
+export const anonymousCountValue = (event: AnonymousCountEvent): number | null =>
+  event.type === "setup_outcome" ? event.seconds : null;
 
 /**
  * The event's engine column: the model engine for `day1_message` and

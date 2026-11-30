@@ -33,8 +33,6 @@
     "./kernel/runner/background-exit-wake.js": "./kernel/runner/background-exit-wake.ts",
     "./kernel/storage/runtime-store": "./kernel/storage/runtime-store.ts",
     "./kernel/storage/runtime-store.js": "./kernel/storage/runtime-store.ts",
-    "./kernel/thread-summary-validation": "./kernel/thread-summary-validation.js",
-    "./kernel/thread-summary-validation.js": "./kernel/thread-summary-validation.js",
     "./kernel/tools/head-tail-output-buffer": "./kernel/tools/head-tail-output-buffer.js",
     "./kernel/tools/head-tail-output-buffer.js": "./kernel/tools/head-tail-output-buffer.js",
     "./kernel/tools/image-decode-validation": "./kernel/tools/image-decode-validation.ts",

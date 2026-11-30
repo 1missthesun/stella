@@ -112,6 +112,16 @@ static const Asset kGitAssets[] = {
     {"arm64", "https://github.com/git-for-windows/git/releases/download/v2.53.0.windows.3/PortableGit-2.53.0.3-arm64.7z.exe",
      "0db54010054c01f35501cf69e1e32d3710138ecb934d188bd77093afed24300e", nullptr},
 };
+// The same PortableGit repacked for Windows' tar.exe (scripts/publish-portable-git.mjs): what
+// tar.exe writes Defender scans when it is first read, not as it is written, so it unpacks in
+// seconds where the self-extractor took 35-45 s (~185 s beside the packages). Without it, or if
+// it fails, the self-extractor above.
+static const Asset kGitArchives[] = {
+    {"x64", "https://dl.stella.sh/runtimes/portable-git/2.53.0.3/PortableGit-2.53.0.3-x64-4f7d5782ec3bc44e.tar.zst",
+     "4f7d5782ec3bc44e1da44e51917132c50d5e56504ddd886645481228df8fbced", nullptr},
+    {"arm64", "https://dl.stella.sh/runtimes/portable-git/2.53.0.3/PortableGit-2.53.0.3-arm64-ad01f93c1c7be213.tar.zst",
+     "ad01f93c1c7be21376925563c5bd7aa51bae437863e0704a8af912887e963a7c", nullptr},
+};
 
 static bool nativeArm64() {
     USHORT process = 0, native = 0;
@@ -2617,18 +2627,62 @@ static bool adoptGit() {
     return true;
 }
 
+static void extractZip(const wstring &archive, const wstring &dir) {
+    // tar.exe (bsdtar) ships with Windows 10 1803 and later and reads zips.
+    wstring tar = envVar(L"SystemRoot") + L"\\System32\\tar.exe";
+    mkdirs(dir);
+    CmdResult r = runCmd({tar, L"-xf", archive, L"-C", dir}, L"", baseEnvironment(), L"", 600);
+    if (r.code != 0) fail(format("Could not unpack %s: %s", utf8(archive).c_str(), trim(r.err).c_str()));
+}
+
+// PortableGit from its tar.exe archive into staging, post-install included. False (staging
+// gone) if any of it fails.
+static bool unpackGitArchive(const wstring &staging) {
+    const Asset &asset = kGitArchives[nativeArm64() ? 1 : 0];
+    wstring archive = P.runtimes() + L"\\PortableGit-" + wide(kGitVersion) + L".tar.zst";
+    ULONGLONG started = GetTickCount64();
+    try {
+        download(asset.url, archive, asset.sha256);
+        extractZip(archive, staging);
+        DeleteFileW(archive.c_str());
+        if (!exists(staging + L"\\cmd\\git.exe")) fail("the archive has no cmd\\git.exe");
+        // What the self-extractor runs once it has unpacked (its RunProgram): /dev, /etc and
+        // git's DLLs beside its helpers. It deletes itself when done.
+        if (exists(staging + L"\\post-install.bat")) {
+            CmdResult r = runCmd({staging + L"\\git-bash.exe", L"--no-needs-console", L"--hide", L"--no-cd",
+                                  L"--command=post-install.bat"},
+                                 staging, baseEnvironment(), P.installLog(), 5 * 60);
+            if (r.code != 0 || exists(staging + L"\\post-install.bat"))
+                fail(format("post-install.bat did not finish (exit %lu)", r.code));
+        }
+        LOG("install: PortableGit from %s in %.1fs", asset.url, (GetTickCount64() - started) / 1000.0);
+        return true;
+    } catch (const LauncherError &e) {
+        LOG("install: PortableGit's tar.exe archive failed (%s); using its self-extractor", e.message.c_str());
+        DeleteFileW(archive.c_str());
+        removeTree(staging);
+        return false;
+    }
+}
+
 // showProgress is false on hydration's thread (Stella already open).
 static void ensureGit(bool showProgress = true) {
     if (adoptGit()) return;
     wstring root = gitRoot();
-    const Asset &asset = kGitAssets[nativeArm64() ? 1 : 0];
     if (showProgress) progress("Getting things ready…", 0.02, 0.10);
-    LOG("install: downloading PortableGit %s from %s", kGitVersion, asset.url);
     mkdirs(P.runtimes());
-    wstring archive = P.runtimes() + L"\\PortableGit-" + wide(kGitVersion) + L".7z.exe";
-    download(asset.url, archive, asset.sha256);
     wstring staging = P.runtimes() + L"\\.git-" + wide(kGitVersion) + L".partial";
     removeTree(staging);
+    if (unpackGitArchive(staging)) {
+        removeTree(root);
+        if (!MoveFileExW(staging.c_str(), root.c_str(), 0) || !adoptGit()) fail("Could not move git into place.");
+        LOG("install: git ready: %s", gGit->run({"--version"}, L"").c_str());
+        return;
+    }
+    const Asset &asset = kGitAssets[nativeArm64() ? 1 : 0];
+    LOG("install: downloading PortableGit %s from %s", kGitVersion, asset.url);
+    wstring archive = P.runtimes() + L"\\PortableGit-" + wide(kGitVersion) + L".7z.exe";
+    download(asset.url, archive, asset.sha256);
     // The 7-Zip self-extractor takes -o"<dir>" with the quote inside the switch.
     wstring raw = quoteArg(archive) + L" -y -o\"" + staging + L"\"";
     CmdResult r = runCmd({archive}, P.runtimes(), baseEnvironment(), P.installLog(), 15 * 60, raw);
@@ -2640,13 +2694,6 @@ static void ensureGit(bool showProgress = true) {
     LOG("install: git ready: %s", gGit->run({"--version"}, L"").c_str());
 }
 
-static void extractZip(const wstring &archive, const wstring &dir) {
-    // tar.exe (bsdtar) ships with Windows 10 1803 and later and reads zips.
-    wstring tar = envVar(L"SystemRoot") + L"\\System32\\tar.exe";
-    mkdirs(dir);
-    CmdResult r = runCmd({tar, L"-xf", archive, L"-C", dir}, L"", baseEnvironment(), L"", 600);
-    if (r.code != 0) fail(format("Could not unpack %s: %s", utf8(archive).c_str(), trim(r.err).c_str()));
-}
 
 static void installBun(const string &version, const string &url, const string &sha, const string &member);
 static void joinBunPrefetch();
@@ -4731,6 +4778,9 @@ static void hydrate(bool rune) {
         // autocrlf says, or every file reads as changed.
         hgit({"config", "core.autocrlf", "false"});
         hgit({"config", "core.longpaths", "true"});
+        // Windows' ctime is when a file was made (here, when the bundle unpacked): with it
+        // trusted, the bundle's index below would read every file as changed.
+        hgit({"config", "core.trustctime", "false"});
         hgit({"symbolic-ref", "HEAD", string("refs/heads/") + kUpstreamBranch});
         hgit({"remote", "add", kUpstreamRemoteName, remote});
         if (hydrateHistory(gitDir, commit)) {
@@ -4750,10 +4800,18 @@ static void hydrate(bool rune) {
         hgit({"update-ref", string("refs/heads/") + kUpstreamBranch, commit});
         hgit({"config", string("branch.") + kUpstreamBranch + ".remote", kUpstreamRemoteName});
         hgit({"config", string("branch.") + kUpstreamBranch + ".merge", string("refs/heads/") + kUpstreamBranch});
+        // The bundle's index of the commit, against its files (build-app-bundle.mjs): the
+        // reset then reads no file. Without it git hashes every one, and Defender scans each
+        // as it is first read (~60 s).
+        wstring bundledIndex = app + L"\\packages\\desktop-rune\\.cache\\hydrate-git-index";
+        if (exists(bundledIndex) && MoveFileExW(bundledIndex.c_str(), (gitDir + L"\\index").c_str(), MOVEFILE_REPLACE_EXISTING))
+            LOG("hydrate: git index from the app bundle");
         // The index from the commit, against the files already there.
+        ULONGLONG resetStarted = GetTickCount64();
         hgit({"reset", "-q"});
         string status = hgit({"status", "--porcelain=v1", "--untracked-files=no"});
         if (!status.empty()) fail("the app bundle differs from " + short12(commit) + ": " + status.substr(0, 300));
+        LOG("hydrate: checked the bundle against %s in %.1fs", short12(commit).c_str(), (GetTickCount64() - resetStarted) / 1000.0);
         if (!moveWithRetry(gitDir, finalDir)) fail(format("could not move .git into place (error %lu)", GetLastError()));
         placed = true;
         // init with --work-tree records it; a clone does not.

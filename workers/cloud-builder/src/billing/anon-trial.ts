@@ -233,8 +233,7 @@ const formatUsd = (micro: number): string => `$${(micro / dollarsToMicroCents(1)
 
 const sendSpendAlert = async (env: Cloudflare.Env, totals: TotalsRow): Promise<void> => {
   const to = alertInbox(env);
-  const stage = envValue(env, "STELLA_STAGE") ?? envValue(env, "ENVIRONMENT") ?? "";
-  const prefix = stage && stage !== "production" ? `[${stage}] ` : "";
+  const prefix = envValue(env, "TELEMETRY_ENVIRONMENT") === "production" ? "" : "[dev] ";
   const spent = formatUsd(totals.provider_cost_micro_cents);
   const subject = `${prefix}Stella's signed-out trials have cost ${spent}`;
   const text = [

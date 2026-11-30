@@ -3600,7 +3600,8 @@ static Outcome supervise(const char *electron_bin) {
                         if (ready_at == 0) {
                             ready_at = now_seconds();
                             LOG("supervisor: ready");
-                            if (setup_active(SETUP_INSTALL)) {
+                            /* Not a ready after the ready timeout gave up on it: that install failed. */
+                            if (!pending_reason && setup_active(SETUP_INSTALL)) {
                                 setup_end(SETUP_INSTALL, "done", NULL);
                                 setup_counts_flush_later();
                             }

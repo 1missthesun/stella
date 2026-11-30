@@ -4332,7 +4332,8 @@ static Outcome supervise(const wstring &electron) {
                     ready = true;
                     readyAt = GetTickCount64();
                     LOG("supervisor: ready");
-                    if (setupActive(0)) {
+                    // Not a ready after the ready timeout gave up on it: that install failed.
+                    if (!pending && setupActive(0)) {
                         setupEnd(0, "done", string());
                         setupCountsFlushLater();
                     }

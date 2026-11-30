@@ -341,9 +341,14 @@ export class Sandbox extends DurableObject<Env> {
     if (ctx.container?.running) {
       const boot = ctx.storage.kv.get<SandboxBoot>("boot");
       if (boot) {
-        this.#booting = this.#configure(boot).catch(() => {
-          this.#booting = null;
-        });
+        // Cleared however it settles: #stopReleased waits in a loop until #booting is null, and a
+        // settled promise left here spun that loop until the platform reset the object for CPU.
+        const configuring: Promise<void> = this.#configure(boot)
+          .catch(() => undefined)
+          .finally(() => {
+            if (this.#booting === configuring) this.#booting = null;
+          });
+        this.#booting = configuring;
       }
     }
   }

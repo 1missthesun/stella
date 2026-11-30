@@ -18,7 +18,16 @@ export type AgentFailureDiagnosticCode =
   | "capture_exit"
   | "code_install"
   | "container_start"
+  | "workspace_reset"
   | "unknown";
+
+// The platform resets a Durable Object that overruns its CPU or memory budget, restarts it
+// for a deploy, or loses its connection; every call in flight then fails with one of these.
+const DURABLE_OBJECT_RESET =
+  /durable object (?:exceeded its (?:cpu time|memory) limit|reset because its code was updated|is overloaded)|network connection lost|internal error in durable object storage|durable object storage operation exceeded timeout/iu;
+
+export const isDurableObjectResetFailure = (detail: string): boolean =>
+  DURABLE_OBJECT_RESET.test(detail);
 
 export const classifyAgentFailureDiagnostic = (
   detail: string,
@@ -37,6 +46,7 @@ export const classifyAgentFailureDiagnostic = (
     }
   }
   const value = detail.toLowerCase();
+  if (isDurableObjectResetFailure(detail)) return "workspace_reset";
   if (value.includes("could not install stella's code bundle")) {
     return "code_install";
   }
@@ -121,6 +131,8 @@ const AGENT_FAILURE_REASONS: Partial<Record<AgentFailureDiagnosticCode, string>>
   code_install:
     "its cloud workspace could not load Stella's code, which happens while a Stella update is being deployed",
   container_start: "its cloud workspace did not start in time",
+  workspace_reset:
+    "its cloud workspace restarted while the turn was starting, and a retry hit the same restart",
   execution_missing: "the cloud could not tell which engine should run it",
   tool_state_boundary: "its cloud tools could not be prepared",
   broker_handoff: "its cloud workspace did not receive its credentials",
@@ -134,16 +146,42 @@ const AGENT_FAILURE_REASONS: Partial<Record<AgentFailureDiagnosticCode, string>>
   capture_exit: "its session exited unexpectedly",
 };
 
+// What the user sees when no known cause matched: the failure's own first line, with anything
+// that looks like a credential, a signed URL or a private path taken out.
+const failureExcerpt = (detail: string | undefined): string | null => {
+  const line = (detail ?? "")
+    .split(/\r?\n/u)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .pop();
+  if (!line) return null;
+  const cleaned = line
+    .replace(/^(?:error|uncaught|\(fiberfailure\))[:\s]+/giu, "")
+    .replace(/https?:\/\/\S+/giu, "a URL")
+    .replace(/(?:\/[\w.@-]+){2,}/gu, "a path")
+    .replace(/[A-Za-z0-9+/_=-]{24,}/gu, "…")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/[.:;,\s]+$/u, "");
+  if (!cleaned) return null;
+  return cleaned.length > 160 ? `${cleaned.slice(0, 159)}…` : cleaned;
+};
+
 export const agentFailureMessage = (
   code: AgentFailureDiagnosticCode,
   turnId: string,
+  detail?: string,
 ): string => {
   const reason =
     AGENT_FAILURE_REASONS[code] ??
     (code.startsWith("model_")
       ? "it could not reach its model from the cloud"
       : null);
-  return reason
-    ? `The agent stopped because ${reason}. Try again. (cloud turn ${turnId})`
-    : `The agent hit a problem in the cloud and stopped. Try again. (cloud turn ${turnId}, ${code})`;
+  if (reason) {
+    return `The agent stopped because ${reason}. Try again. (cloud turn ${turnId})`;
+  }
+  const excerpt = failureExcerpt(detail);
+  return excerpt
+    ? `The agent stopped in the cloud: ${excerpt}. Try again. (cloud turn ${turnId})`
+    : `The agent stopped in the cloud without saying why. Try again. (cloud turn ${turnId})`;
 };

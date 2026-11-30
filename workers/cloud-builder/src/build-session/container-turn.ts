@@ -11,6 +11,7 @@ import { builderServiceSecret } from "../secret-rotation.js";
 import {
   agentFailureMessage,
   classifyAgentFailureDiagnostic,
+  isDurableObjectResetFailure,
 } from "../agent-failure-diagnostic.js";
 import { CloudHomeStore, gateHomeControl } from "../cloud-home-store.js";
 import type { CloudSkillCatalogSnapshot } from "../cloud-home-store.js";
@@ -354,6 +355,7 @@ export const interruptAgentForBuilderFallback = async (
 };
 
 const AGENT_MESSAGE_MAX_CHARS = 64_000;
+const SANDBOX_RESET_RETRY_DELAY_MS = 2_000;
 
 export const steerContainerAgent = async (
   host: ContainerTurnHost,
@@ -613,21 +615,60 @@ export const runContainerAgentTurn = async (
       ...(prewarmMs === undefined ? {} : { prewarmMs }),
     });
     sandbox = host.sandbox(sandboxId, size, "world", ownerWorld, idleTimeoutMs, turn.ownerId);
-    let attempt = await host.runAgentAttempt({
-      turn,
-      execution,
-      sandbox,
-      size,
-      turnStateWorkspaceRestore,
-      turnStateThreadRestore,
-      turnStateThreadRestoreConfirmationRequired:
-        resolvedTurnState.confirmationRequired,
-      history,
-      cloudSkillHome,
-      cloudSkillCatalog,
-      commandTimeoutMs,
-      sessionId,
-    });
+    let attempt: Awaited<ReturnType<ContainerTurnHost["runAgentAttempt"]>>;
+    try {
+      attempt = await host.runAgentAttempt({
+        turn,
+        execution,
+        sandbox,
+        size,
+        turnStateWorkspaceRestore,
+        turnStateThreadRestore,
+        turnStateThreadRestoreConfirmationRequired:
+          resolvedTurnState.confirmationRequired,
+        history,
+        cloudSkillHome,
+        cloudSkillCatalog,
+        commandTimeoutMs,
+        sessionId,
+      });
+    } catch (error) {
+      // The sandbox's Durable Object was reset (CPU or memory budget, deploy, lost
+      // connection) before the executor started, so no model work ran: start it once more.
+      if (
+        !isDurableObjectResetFailure(errorMessage(error)) ||
+        (await host.exactAgentExecutionMarker(turn).then(
+          (marker) => marker !== undefined,
+          () => true,
+        ))
+      ) {
+        throw error;
+      }
+      log("error", "agent_turn_sandbox_reset_retry", {
+        turnId: turn.turnId,
+        threadId: turn.threadId,
+        message: errorMessage(error),
+      });
+      await new Promise((resolve) => setTimeout(resolve, SANDBOX_RESET_RETRY_DELAY_MS));
+      execution.assertActive();
+      await host.assertAgentExecutionActive(turn, execution);
+      sandbox = host.sandbox(sandboxId, size, "world", ownerWorld, idleTimeoutMs, turn.ownerId);
+      attempt = await host.runAgentAttempt({
+        turn,
+        execution,
+        sandbox,
+        size,
+        turnStateWorkspaceRestore,
+        turnStateThreadRestore,
+        turnStateThreadRestoreConfirmationRequired:
+          resolvedTurnState.confirmationRequired,
+        history,
+        cloudSkillHome,
+        cloudSkillCatalog,
+        commandTimeoutMs,
+        sessionId,
+      });
+    }
     execution.assertActive();
 
     const sizeAfterOom = sizeAfterOutOfMemory(size);
@@ -1113,8 +1154,8 @@ export const runContainerAgentTurn = async (
         ? error.userMessage
         : containerBudgetMessage(error) ??
           (devAcceptanceProbesEnabled(host.env)
-          ? `${agentFailureMessage(failureCode, turn.turnId)} [diagnostic: turn.${failureCode}]`
-          : agentFailureMessage(failureCode, turn.turnId));
+          ? `${agentFailureMessage(failureCode, turn.turnId, message)} [diagnostic: turn.${failureCode}]`
+          : agentFailureMessage(failureCode, turn.turnId, message));
     const delivered = await host.deliverTerminal(turn, {
       turnId: turn.turnId,
       attemptGeneration: turn.attemptGeneration!,
@@ -1882,8 +1923,8 @@ export const runAgentAttempt = async (
       error: oom
         ? "The agent ran out of memory and stopped. Try again with a smaller slice of the work."
         : devAcceptanceProbesEnabled(host.env)
-          ? `${agentFailureMessage(failureCode, turn.turnId)} [diagnostic: executor.${failureCode}]`
-          : agentFailureMessage(failureCode, turn.turnId),
+          ? `${agentFailureMessage(failureCode, turn.turnId, execution.stderr)} [diagnostic: executor.${failureCode}]`
+          : agentFailureMessage(failureCode, turn.turnId, execution.stderr),
       checkpointPolicy: oom ? "preserve_prior" : "builder_fallback",
     },
     oom,

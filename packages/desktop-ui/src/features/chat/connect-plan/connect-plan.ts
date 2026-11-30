@@ -32,9 +32,10 @@ export const connectPlanCopy = (
       description: translateNow(`${K}.chooseBodyNoResend`),
     };
   }
+  // The plans and the "connect a plan you already have" row below say the rest.
   return {
     title: translateNow(`${K}.outTitle`),
-    description: translateNow(chatGptOnly ? `${K}.outBodyChatGpt` : `${K}.outBody`),
+    description: chatGptOnly ? translateNow(`${K}.outBodyChatGpt`) : "",
   };
 };
 

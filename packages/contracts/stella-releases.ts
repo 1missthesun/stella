@@ -56,6 +56,16 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-11-30",
+    title: "Faster first start on Windows",
+    summary: "A new install on Windows finishes setting up in about half a minute instead of four, and Stella starts its work faster on a Mac.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      { text: "On Windows, a new install finishes setting up in about half a minute instead of four or five.", product: "Launcher" },
+      "On a Mac, Stella's background work gets going faster each time it starts.",
+    ],
+  },
+  {
     date: "2026-11-29",
     title: "Apps and Views, and a faster first start",
     summary: "Your views sort into Apps you keep and Views you read once, and a new install of Stella finishes setting up in seconds.",

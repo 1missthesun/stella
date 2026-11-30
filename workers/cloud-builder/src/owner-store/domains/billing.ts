@@ -1001,6 +1001,9 @@ export const setAdminPlan = (
       : {}),
     updated_at: ctx.now,
   });
+  // A test account jumped to 90% would otherwise keep its earlier sessions'
+  // reservations and get a zero budget; release them as real use would have.
+  if (input.nearLimit) ctx.db.run("UPDATE billing_grants SET settled = budget");
 };
 
 export const grantAdminCredit = (

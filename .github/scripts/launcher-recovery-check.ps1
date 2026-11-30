@@ -37,7 +37,7 @@ function EndStep { Write-Host '::endgroup::' }
 function Note([string]$text) { Write-Host $text; Add-Content "$Out\result.txt" $text }
 function Fail([string]$text) { Note "FAIL: $text"; throw $text }
 function Git([string[]]$GitArgs) {
-    $output = & git @GitArgs 2>&1
+    $output = & git.exe @GitArgs 2>&1
     if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed: $output" }
     return ($output | Out-String).Trim()
 }

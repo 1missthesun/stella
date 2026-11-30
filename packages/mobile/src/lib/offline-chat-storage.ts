@@ -23,20 +23,24 @@ import {
 } from "./transcript-snapshot";
 import { clearAsyncTranscriptRows, loadRecentAsyncTranscriptRows, saveAsyncTranscriptRows, synchronizeAsyncTranscriptRows, type AsyncTranscriptPage } from "./async-transcript-fallback";
 
-export type ChatThreadId = "cloud" | "carplay";
-const CHAT_THREAD_IDS: ChatThreadId[] = ["cloud", "carplay"];
+/** "p2p" keeps the last-open paired computer's chat, so it shows while that computer is away. */
+export type ChatThreadId = "cloud" | "carplay" | "p2p";
+const CHAT_THREAD_IDS: ChatThreadId[] = ["cloud", "carplay", "p2p"];
 
 const MESSAGES_KEY: Record<ChatThreadId, string> = {
   cloud: "stella-mobile-offline-chat-v1",
   carplay: "stella-mobile-carplay-chat-v1",
+  p2p: "stella-mobile-p2p-chat-v1",
 };
 const SYNC_STATE_KEY: Record<ChatThreadId, string> = {
   cloud: "stella-mobile-chat-sync-state-v1",
   carplay: "stella-mobile-carplay-sync-state-v1",
+  p2p: "stella-mobile-p2p-sync-state-v1",
 };
 const JOURNAL_CACHE_KEY: Record<ChatThreadId, string> = {
   cloud: "stella-mobile-cloud-journal-v1",
   carplay: "stella-mobile-carplay-journal-v1",
+  p2p: "stella-mobile-p2p-journal-v1",
 };
 const journalCacheMetaKey = (thread: ChatThreadId): string =>
   `cloud-journal:${thread}`;

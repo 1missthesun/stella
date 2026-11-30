@@ -13,7 +13,7 @@ import {
 } from "./desktop-chat-outbox-state";
 
 /** "p2p" holds sends to paired computers' chats: no account, so signing in or out leaves them. */
-export type OutboxThreadId = ChatThreadId | "p2p";
+export type OutboxThreadId = ChatThreadId;
 
 const OUTBOX_KEY: Record<OutboxThreadId, string> = {
   p2p: "stella-mobile-p2p-chat-outbox-v1",

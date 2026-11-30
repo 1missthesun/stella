@@ -18,7 +18,7 @@ import { placementRemoteThreadAgentId } from "@stella/contracts/placement-thread
 import { array, json, number, object, optional, string } from "../args.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDb, OwnerDbReader, OwnerDomain } from "../registry.js";
-import { resultTextOf } from "./agent-reports.js";
+import { endedWaiting, resultTextOf } from "./agent-reports.js";
 
 export const ACTIVITY_MIGRATION = {
   id: "activity.1-init",
@@ -78,13 +78,15 @@ const readSteps = (db: OwnerDbReader, conversationId: string, now: number): Acti
 type ThreadRow = { thread_id: string; description: string; status: string; result_json: string | null; updated_at: number };
 
 const taskStatus = (row: ThreadRow): BoardTaskStatus => {
-  const status: BoardTaskStatus["status"] =
-    row.status === "completed" || row.status === "failed" || row.status === "canceled"
+  // A task whose turn ended waiting (on its helpers, a reply or a device) is still at work.
+  const status: BoardTaskStatus["status"] = endedWaiting(row)
+    ? "waiting"
+    : row.status === "completed" || row.status === "failed" || row.status === "canceled"
       ? row.status
       : row.status === "running"
         ? "running"
         : "waiting";
-  const result = status === "completed" ? resultTextOf(row.result_json).split(/\r?\n/u).find((line) => line.trim())?.trim().slice(0, 200) : undefined;
+  const result = status === "completed" ? resultTextOf(row.result_json).split(/\r?\n/u).find((line) => line.trim())?.trim().slice(0, BOARD_LIMITS.maxNoteChars + 1) : undefined;
   return {
     status,
     ...(row.description ? { title: row.description.slice(0, 80) } : {}),
@@ -109,9 +111,47 @@ const readTasks = (db: OwnerDbReader, conversationId: string, wanted: ReadonlySe
   return tasks;
 };
 
+const HELPER_SEARCH_MAX = 24;
+
+/**
+ * A linked task with no checklist of its own that handed its work to helpers (a task placed on a
+ * computer that started one there, say) shows its newest helper's checklist, so its topic still shows
+ * the work moving.
+ */
+const withHelperSteps = (
+  db: OwnerDbReader,
+  conversationId: string,
+  linked: readonly string[],
+  steps: ActivitySnapshot["steps"],
+): ActivitySnapshot["steps"] => {
+  const out = { ...steps };
+  for (const id of new Set(linked)) {
+    if (out[id]?.steps.length) continue;
+    const seen = new Set([id]);
+    const queue = [id];
+    let newest: ActivitySnapshot["steps"][string] | undefined;
+    while (queue.length > 0 && seen.size < HELPER_SEARCH_MAX) {
+      const parent = queue.shift()!;
+      for (const row of db.all<{ thread_id: string }>(
+        "SELECT thread_id FROM agent_threads WHERE conversation_id = ? AND parent_thread_id = ? ORDER BY updated_at DESC LIMIT 8",
+        conversationId,
+        parent,
+      )) {
+        if (seen.has(row.thread_id)) continue;
+        seen.add(row.thread_id);
+        queue.push(row.thread_id);
+        const own = steps[row.thread_id];
+        if (own?.steps.length && (!newest || own.updatedAt > newest.updatedAt)) newest = own;
+      }
+    }
+    if (newest) out[id] = newest;
+  }
+  return out;
+};
+
 export const readActivity = (db: OwnerDbReader, conversationId: string, now: number): ActivitySnapshot => {
   const items = readItems(db, conversationId);
-  const steps = readSteps(db, conversationId, now);
+  const steps = withHelperSteps(db, conversationId, items.flatMap((item) => item.tasks ?? []), readSteps(db, conversationId, now));
   const wanted = new Set<string>([...items.flatMap((item) => item.tasks ?? []), ...Object.keys(steps)]);
   return { items, steps, tasks: readTasks(db, conversationId, wanted) };
 };

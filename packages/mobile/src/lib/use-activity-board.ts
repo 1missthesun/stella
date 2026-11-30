@@ -56,7 +56,7 @@ export function useActivityBoard(): MobileActivityBoard {
   }, []);
   return useMemo(() => {
     const known: Record<string, BoardTaskStatus> = { ...snapshot.tasks };
-    for (const task of tasks) known[task.id] = boardTaskStatus(task);
+    for (const task of tasks) known[task.id] = { ...snapshot.tasks[task.id], ...boardTaskStatus(task) };
     const board = presentBoard(snapshot.items, known, Math.max(now, Date.now()), snapshot.steps);
     const steps: Record<string, readonly TaskStep[]> = {};
     for (const [id, entry] of Object.entries(snapshot.steps)) if (entry.steps.length > 0) steps[id] = entry.steps;

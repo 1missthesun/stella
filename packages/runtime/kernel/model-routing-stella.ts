@@ -5,6 +5,7 @@ import {
   STELLA_DEFAULT_UPSTREAM_MODEL,
 } from "@stella/contracts/stella-api";
 import { Buffer } from "node:buffer";
+import * as Effect from "effect/Effect";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { StellaGatewayAccess } from "@stella/agent/provider/stella";
 import { REASONING_EFFORT_PASSTHROUGH } from "@stella/contracts/reasoning-effort";
@@ -375,22 +376,21 @@ const BUDGET_RETRY_DELAYS_MS = [750, 2_000, 4_000] as const;
 const capabilityBudgetShort = async (response: Response): Promise<boolean> =>
   response.status === 402 && (await errorCodeOf(response)) === "budget_exhausted";
 
-const waitFor = (ms: number, signal: AbortSignal | null): Promise<void> =>
-  new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason ?? new Error("aborted"));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason ?? new Error("aborted"));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
+const waitFor = async (ms: number, signal: AbortSignal | null): Promise<void> => {
+  await Effect.runPromise(
+    Effect.raceFirst(
+      Effect.sleep(ms),
+      Effect.callback<void>((resume) => {
+        if (!signal) return;
+        const done = () => resume(Effect.void);
+        if (signal.aborted) return done();
+        signal.addEventListener("abort", done, { once: true });
+        return Effect.sync(() => signal.removeEventListener("abort", done));
+      }),
+    ),
+  );
+  signal?.throwIfAborted();
+};
 
 const isDpopInvalid = async (response: Response): Promise<boolean> => {
   if (response.status !== 400 && response.status !== 401) return false;

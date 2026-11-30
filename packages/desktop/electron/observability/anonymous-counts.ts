@@ -112,19 +112,22 @@ const localDay = (date = new Date()): string =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 /**
- * A launcher test install counts in the development dataset, by the launchers'
- * own rule for what is a test (they turn updates off for it too): a test root
+ * A launcher test install counts in the development dataset: a test root
  * (STELLA_LAUNCHER_ROOT, which the launchers hand on as
- * STELLA_LAUNCHER_USER_DATA_DIR) or an unpublished launcher build (version 0).
- * Agents' first-install runs on real launchers otherwise show up as new
- * production installs that never reply.
+ * STELLA_LAUNCHER_USER_DATA_DIR), a local launcher build (version 0), or a
+ * launcher built without publishing it (STELLA_LAUNCHER_PUBLISHED=0: a branch
+ * run's artifact or a local build given a version number). Launchers from
+ * before that variable leave it unset and count as published. Agents'
+ * first-install runs otherwise show up as new production installs.
  */
 const countsEnvironment = (
   environment: AnonymousCountsOptions["environment"],
 ): AnonymousCountsOptions["environment"] => {
   if (environment !== "production") return environment;
   const testRoot = Boolean(process.env.STELLA_LAUNCHER_USER_DATA_DIR?.trim());
-  const unpublishedLauncher = process.env.STELLA_LAUNCHER_VERSION?.trim() === "0";
+  const unpublishedLauncher =
+    process.env.STELLA_LAUNCHER_VERSION?.trim() === "0" ||
+    process.env.STELLA_LAUNCHER_PUBLISHED?.trim() === "0";
   return testRoot || unpublishedLauncher ? "development" : environment;
 };
 

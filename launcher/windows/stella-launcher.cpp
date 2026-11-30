@@ -56,6 +56,11 @@
 #ifndef STELLA_LAUNCHER_VERSION
 #define STELLA_LAUNCHER_VERSION 0
 #endif
+// 1 only in a build made to publish (build-launchers.yml with publish): Stella counts
+// installs on any other build as tests (anonymous-counts.ts).
+#ifndef STELLA_LAUNCHER_PUBLISHED_BUILD
+#define STELLA_LAUNCHER_PUBLISHED_BUILD 0
+#endif
 
 #ifndef PF_AVX2_INSTRUCTIONS_AVAILABLE
 #define PF_AVX2_INSTRUCTIONS_AVAILABLE 40
@@ -1323,6 +1328,7 @@ static Env electronEnvironment(const wstring &pipeName) {
     env[L"VITE_STELLA_BACKEND_URL"] = backendURL();
     env[L"STELLA_LAUNCHER_DATA_DIR"] = P.root;
     env[L"STELLA_LAUNCHER_VERSION"] = std::to_wstring(kLauncherVersion);
+    env[L"STELLA_LAUNCHER_PUBLISHED"] = STELLA_LAUNCHER_PUBLISHED_BUILD ? L"1" : L"0";
     // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
     // hands over for launchers without this (launcher-handover.ts).
     env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";

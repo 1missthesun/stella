@@ -83,6 +83,26 @@ const tally = (values) => {
   return Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]));
 };
 
+// Every published launcher keeps its files under launcher/releases/<run number>/
+// (build-launchers.yml), so one that isn't there was only ever a test build.
+// A lookup that fails leaves the version counted (undefined, not false).
+const RELEASES_URL = "https://dl.stella.sh/launcher/releases";
+const publishedLauncherVersions = async (versions) => {
+  const unique = [...new Set(versions.filter((version) => Number.isFinite(version) && version >= 10))];
+  const entries = await Promise.all(
+    unique.map(async (version) => {
+      try {
+        const response = await fetch(`${RELEASES_URL}/${version}/VERSION`, { method: "HEAD" });
+        if (response.status === 404) return [version, false];
+        return [version, response.ok ? true : undefined];
+      } catch {
+        return [version, undefined];
+      }
+    }),
+  );
+  return new Map(entries);
+};
+
 const now = Date.now();
 const windowStart = now - days * DAY_MS;
 
@@ -102,22 +122,26 @@ const installCounts = async () => {
   }
   // Our own test installs that reached production before desktops sent them to
   // the dev dataset (anonymous-counts.ts countsEnvironment), so they don't
-  // count as installs: an unpublished launcher build (release `.l0`, `.l1`,
-  // `.l999999`), or a release with no published Stella (`+s<commit>`) whose
-  // first run is one of 3+ on the same platform and release within 20 minutes
-  // (agents' first-install runs; launcher CI before 87a83e861). On 2026-11-27
-  // they were 30 of 81 "new installs", and none replied.
+  // count as installs: a launcher build that was never published (release
+  // `.l0`, `.l128` from a branch run, `.l199` built by hand: no
+  // launcher/releases/<n>/ on dl.stella.sh), or a release with no published
+  // Stella (`+s<commit>`) whose first run is one of 3+ on the same platform and
+  // release within 20 minutes (agents' first-install runs; launcher CI before
+  // 87a83e861). On 2026-11-27 they were 30 of 81 "new installs", and none replied.
   const newRuns = [...byInstall].flatMap(([install, { events }]) =>
     events
       .filter((event) => event.type === "first_run" && event.detail === "new")
       .slice(0, 1)
       .map((event) => ({ install, ...event })),
   );
+  const launcherOf = (release) => Number(/[+.]l(\d+)$/.exec(release ?? "")?.[1] ?? NaN);
+  const publishedLaunchers = await publishedLauncherVersions(newRuns.map((run) => launcherOf(run.release)));
   const testInstalls = new Set(
     newRuns
       .filter((run) => {
-        const launcher = Number(/[+.]l(\d+)$/.exec(run.release ?? "")?.[1] ?? NaN);
+        const launcher = launcherOf(run.release);
         if (launcher < 10 || launcher >= 900000) return true;
+        if (Number.isFinite(launcher) && publishedLaunchers.get(launcher) === false) return true;
         if (/\+s[0-9a-f]{12}/.test(run.release ?? "")) return false;
         const peers = newRuns.filter(
           (other) =>

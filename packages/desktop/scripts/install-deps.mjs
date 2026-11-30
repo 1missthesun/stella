@@ -150,6 +150,45 @@ const adoptPackages = (staging, cacheDir) => {
   return moved;
 };
 
+// Windows: the seed's ~18,000 files unpack in seconds with Windows' own
+// tar.exe; written by any other process, Defender scans each file as it is
+// written, ~8 ms a file (~145 s on a laptop, beside everything else hydration
+// does). False when tar.exe is missing or fails; the caller then unpacks it.
+const extractWithSystemTar = async (compressed, staging) => {
+  if (process.platform !== "win32") return false;
+  const tar = path.join(
+    process.env.SystemRoot || "C:\\Windows",
+    "System32",
+    "tar.exe",
+  );
+  if (!fs.existsSync(tar)) return false;
+  const archive = `${staging}.tar.zst`;
+  try {
+    fs.writeFileSync(archive, compressed);
+    const status = await new Promise((resolve) => {
+      const child = spawn(tar, ["-xf", archive, "-C", staging], {
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+      });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      child.once("error", () => resolve(-1));
+      child.once("close", (code) => {
+        if (code !== 0) log(`tar.exe could not unpack a seed shard: ${stderr.trim()}`);
+        resolve(code ?? -1);
+      });
+    });
+    if (status === 0) return true;
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(staging, { recursive: true });
+    return false;
+  } finally {
+    fs.rmSync(archive, { force: true });
+  }
+};
+
 const seedBunCache = async () => {
   const seed = readJson(
     path.join(appRoot, "packages", "desktop", "deps-seed.json"),
@@ -202,12 +241,15 @@ const seedBunCache = async () => {
         `seed shard ${index + 1}`,
       );
       bytes += compressed.length;
-      const tar = await Bun.zstdDecompress(compressed);
       const staging = fs.mkdtempSync(
         path.join(cacheDir, `.stella-seed-${index}-`),
       );
       try {
-        await new Bun.Archive(tar).extract(staging);
+        if (!(await extractWithSystemTar(compressed, staging))) {
+          await new Bun.Archive(await Bun.zstdDecompress(compressed)).extract(
+            staging,
+          );
+        }
         moved += adoptPackages(staging, cacheDir);
       } finally {
         fs.rmSync(staging, { recursive: true, force: true });

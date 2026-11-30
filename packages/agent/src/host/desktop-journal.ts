@@ -120,8 +120,6 @@ export type DesktopJournal = {
     appendId: string;
     records: Array<{ role: "user" | "assistant"; payloadJson: string }>;
   }): Promise<void>;
-  /** True once for a journal begun just now, while its chat may hold history from before it: that history goes in first. */
-  takeFresh?(): boolean;
   relay?(message: RelayedMessage): Promise<void>;
 };
 

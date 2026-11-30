@@ -27,10 +27,6 @@ import {
   trimRetainedRecords,
   type ConversationViewState,
 } from "@stella/contracts/conversation-store-reducer";
-import {
-  REMOTE_ACCOUNT_SCOPE,
-  remoteConversations,
-} from "@stella/contracts/remote-conversations";
 
 let appActive = true;
 
@@ -88,8 +84,6 @@ class ConversationStore {
   readonly conversationId: string;
   readonly accountScope: string;
   readonly ownerGeneration: string;
-  /** A chat on a paired computer: its stream comes over the device link, not the cloud. */
-  private readonly remote: boolean;
   private state: ConversationState;
   private readonly listeners = new Set<() => void>();
   private socket: ConversationSocket | null = null;
@@ -112,7 +106,6 @@ class ConversationStore {
     this.conversationId = conversationId;
     this.accountScope = accountScope;
     this.ownerGeneration = ownerGeneration;
-    this.remote = accountScope === REMOTE_ACCOUNT_SCOPE;
     this.state = initialState(conversationId);
   }
 
@@ -153,7 +146,7 @@ class ConversationStore {
       }
       this.ensureSocket();
     }
-    if (!next && resolved && !this.remote && this.state.status !== "blocked") {
+    if (!next && resolved && this.state.status !== "blocked") {
       this.patch({
         status: "blocked",
         statusMessage: "Live cloud chat isn't available on this deployment.",
@@ -254,12 +247,8 @@ class ConversationStore {
   }
 
   private ensureSocket(): void {
-    if (this.socket || this.subscribers <= 0 || (!this.baseUrl && !this.remote)) return;
+    if (this.socket || this.subscribers <= 0 || !this.baseUrl) return;
     if (this.hydration) return;
-    const channel = this.remote
-      ? remoteConversations()?.channel(this.conversationId)
-      : undefined;
-    if (this.remote && !channel) return;
     const lastSeq = this.state.records.at(-1)?.seq ?? -1;
     const initialCursor =
       this.state.epoch !== null && lastSeq >= 0
@@ -273,11 +262,9 @@ class ConversationStore {
         : undefined;
     this.socket = new ConversationSocket({
       conversationId: this.conversationId,
-      baseUrl: this.baseUrl ?? "",
+      baseUrl: this.baseUrl,
       ...(initialCursor ? { initialCursor } : {}),
-      ...(channel ? { channel } : {}),
       getToken: async (options) => {
-        if (channel) return null;
         const { getAuthToken } = await import("./auth-token");
         return getAuthToken(options);
       },

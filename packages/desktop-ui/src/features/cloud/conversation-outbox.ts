@@ -1,4 +1,3 @@
-import { REMOTE_ACCOUNT_SCOPE, REMOTE_OWNER_GENERATION } from "@stella/contracts/remote-conversations";
 import { chatHead } from "@stella/contracts/chat-head";
 import { serverNow } from "@stella/contracts/server-clock";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
@@ -523,444 +522,397 @@ export const createCloudConversationOutbox = (
 export const cloudConversationOutbox =
   createCloudConversationOutbox(browserStorage);
 
-const createPendingPrompts = (
-  outbox: ReturnType<typeof createCloudConversationOutbox>,
-  durableHere: () => boolean,
-) => {
-  const pendingListeners = new Set<() => void>();
-  let pending: readonly PendingPrompt[] = [];
-  const EMPTY_PENDING: readonly PendingPrompt[] = [];
-  const inFlightPending = new Set<string>();
-  let activePendingAuthorityKey: string | null = null;
-  let activePendingAuthorityReady = false;
+const pendingListeners = new Set<() => void>();
+let pending: readonly PendingPrompt[] = [];
+const EMPTY_PENDING: readonly PendingPrompt[] = [];
+const inFlightPending = new Set<string>();
+let activePendingAuthorityKey: string | null = null;
+let activePendingAuthorityReady = false;
 
-  const authorityKey = (authority: CloudConversationOutboxAuthority): string =>
-    `${authority.accountScope}\u0000${authority.ownerGeneration}`;
+const authorityKey = (authority: CloudConversationOutboxAuthority): string =>
+  `${authority.accountScope}\u0000${authority.ownerGeneration}`;
 
-  const pendingKey = (
+const pendingKey = (
+  authority: CloudConversationOutboxAuthority,
+  clientMsgId: string,
+): string => `${authorityKey(authority)}\u0000${clientMsgId}`;
+
+const ownsPending = (
+  entry: PendingPrompt,
+  authority: CloudConversationOutboxAuthority,
+): boolean =>
+  entry.accountScope === authority.accountScope &&
+  entry.ownerGeneration === authority.ownerGeneration;
+
+const reliableStorageError = (error: unknown): string =>
+  error instanceof Error && error.message
+    ? error.message
+    : "Reliable message storage is unavailable. This message was not sent.";
+
+const frozenSubmission = (
+  submission: PendingCloudTurnSubmission,
+): PendingCloudTurnSubmission =>
+  Object.freeze({
+    requestedConversationId: submission.requestedConversationId,
+    prompt: submission.prompt,
+    imagePaths: Object.freeze([...submission.imagePaths]),
+    attachments: Object.freeze(
+      submission.attachments.map((attachment) =>
+        Object.freeze({ ...attachment }),
+      ),
+    ),
+    ...(submission.uploadIds?.length
+      ? { uploadIds: Object.freeze([...submission.uploadIds]) }
+      : {}),
+    locale: submission.locale,
+    execution: submission.execution
+      ? Object.freeze({ ...submission.execution })
+      : null,
+    ...(submission.context ? { context: submission.context } : {}),
+    ...(submission.executionTarget
+      ? { executionTarget: Object.freeze({ ...submission.executionTarget }) }
+      : {}),
+  });
+
+const withoutEntries = (
+  entries: readonly PendingPrompt[],
+  removed: readonly PendingPrompt[],
+): readonly PendingPrompt[] =>
+  removed.length === 0
+    ? entries
+    : entries.filter(
+        (entry) =>
+          !removed.some(
+            (gone) =>
+              authorityMatches(entry, gone) && entry.clientMsgId === gone.clientMsgId,
+          ),
+      );
+
+const emitPending = (next: readonly PendingPrompt[]): void => {
+  pending = next;
+  for (const listener of pendingListeners) listener();
+};
+
+export const pendingPrompts = {
+  subscribe(listener: () => void): () => void {
+    pendingListeners.add(listener);
+    return () => pendingListeners.delete(listener);
+  },
+  getSnapshot(): readonly PendingPrompt[] {
+    return pending;
+  },
+  getServerSnapshot(): readonly PendingPrompt[] {
+    return EMPTY_PENDING;
+  },
+  add(
     authority: CloudConversationOutboxAuthority,
     clientMsgId: string,
-  ): string => `${authorityKey(authority)}\u0000${clientMsgId}`;
-
-  const ownsPending = (
-    entry: PendingPrompt,
-    authority: CloudConversationOutboxAuthority,
-  ): boolean =>
-    entry.accountScope === authority.accountScope &&
-    entry.ownerGeneration === authority.ownerGeneration;
-
-  const reliableStorageError = (error: unknown): string =>
-    error instanceof Error && error.message
-      ? error.message
-      : "Reliable message storage is unavailable. This message was not sent.";
-
-  const frozenSubmission = (
+    text: string,
+    conversationId: string | null,
     submission: PendingCloudTurnSubmission,
-  ): PendingCloudTurnSubmission =>
-    Object.freeze({
-      requestedConversationId: submission.requestedConversationId,
-      prompt: submission.prompt,
-      imagePaths: Object.freeze([...submission.imagePaths]),
-      attachments: Object.freeze(
-        submission.attachments.map((attachment) =>
-          Object.freeze({ ...attachment }),
-        ),
-      ),
-      ...(submission.uploadIds?.length
-        ? { uploadIds: Object.freeze([...submission.uploadIds]) }
-        : {}),
-      locale: submission.locale,
-      execution: submission.execution
-        ? Object.freeze({ ...submission.execution })
-        : null,
-      ...(submission.context ? { context: submission.context } : {}),
-      ...(submission.executionTarget
-        ? { executionTarget: Object.freeze({ ...submission.executionTarget }) }
-        : {}),
-    });
-
-  const withoutEntries = (
-    entries: readonly PendingPrompt[],
-    removed: readonly PendingPrompt[],
-  ): readonly PendingPrompt[] =>
-    removed.length === 0
-      ? entries
-      : entries.filter(
-          (entry) =>
-            !removed.some(
-              (gone) =>
-                authorityMatches(entry, gone) && entry.clientMsgId === gone.clientMsgId,
-            ),
-        );
-
-  const emitPending = (next: readonly PendingPrompt[]): void => {
-    pending = next;
-    for (const listener of pendingListeners) listener();
-  };
-
-  const prompts = {
-    subscribe(listener: () => void): () => void {
-      pendingListeners.add(listener);
-      return () => pendingListeners.delete(listener);
-    },
-    getSnapshot(): readonly PendingPrompt[] {
-      return pending;
-    },
-    getServerSnapshot(): readonly PendingPrompt[] {
-      return EMPTY_PENDING;
-    },
-    add(
-      authority: CloudConversationOutboxAuthority,
-      clientMsgId: string,
-      text: string,
-      conversationId: string | null,
-      submission: PendingCloudTurnSubmission,
-    ): PendingPrompt {
-      const sentAfterSequence = chatHead(conversationId);
-      const base: PendingPrompt = {
-        ...authority,
-        clientMsgId,
-        text,
-        createdAtMs: serverNow(),
-        order: pending.reduce((latest, queued) => Math.max(latest, queued.order ?? 0), 0) + 1,
-        ...(sentAfterSequence !== undefined ? { sentAfterSequence } : {}),
-        conversationId,
-        turnId: null,
-        dispatchId: null,
-        send: { kind: "persisting" },
-        durable: false,
-        submission: frozenSubmission(submission),
-      };
-      const { entry, current } = persistNew(
-        base,
-        activePendingAuthorityReady &&
-          activePendingAuthorityKey === authorityKey(authority)
-          ? null
-          : "Stella is still verifying reliable delivery for this account. This message was not sent.",
-      );
-      emitPending([...current, entry]);
-      return entry;
-    },
-    find(
-      authority: CloudConversationOutboxAuthority,
-      clientMsgId: string,
-    ): PendingPrompt | null {
-      return (
-        pending.find(
-          (entry) =>
-            ownsPending(entry, authority) && entry.clientMsgId === clientMsgId,
-        ) ?? null
-      );
-    },
-    transition(
-      authority: CloudConversationOutboxAuthority,
-      clientMsgId: string,
-      event: SendEvent,
-      bindings: Partial<Pick<PendingPrompt, "conversationId" | "turnId" | "dispatchId">> = {},
-    ): PendingPrompt | null {
-      const found = this.find(authority, clientMsgId);
-      if (!found) return null;
-      const send = transitionSend(found.send, event);
-      if (!send) return null;
-      const settled = send.kind === "settled";
-      let next: PendingPrompt = { ...found, ...bindings, send };
-      if (found.durable) {
-        try {
-          if (settled) {
-            if (!outbox.remove(found)) return null;
-            next = { ...next, durable: false };
-          } else {
-            const persisted = outbox.update(next);
-            if (!persisted) return null;
-            next = persisted;
-          }
-        } catch (error) {
-          if (settled) return null;
-          next = {
-            ...next,
-            send: { kind: "not_sent", reason: "storage", message: reliableStorageError(error) },
-          };
-        }
-      }
-      replacePending(authority, clientMsgId, next);
-      return next;
-    },
-    bind(
-      authority: CloudConversationOutboxAuthority,
-      clientMsgId: string,
-      conversationId: string,
-      turnId: string,
-    ): void {
-      const found = this.find(authority, clientMsgId);
-      if (!found) return;
-      let next: PendingPrompt = { ...found, conversationId, turnId };
-      if (found.durable) {
-        try {
-          next = outbox.update(next) ?? found;
-        } catch {
-          next = { ...found, conversationId, turnId };
-        }
-      }
-      replacePending(authority, clientMsgId, next);
-    },
-    drop(authority: CloudConversationOutboxAuthority, clientMsgId: string): void {
-      const found = this.find(authority, clientMsgId);
-      if (!found) return;
-      if (found.durable) {
-        try {
-          outbox.remove(found);
-        } catch (error) {
-          this.transition(authority, clientMsgId, {
-            type: "failed",
-            reason: "storage",
-            message: reliableStorageError(error),
-          });
-          return;
-        }
-      }
-      const next = pending.filter(
-        (entry) =>
-          !ownsPending(entry, authority) || entry.clientMsgId !== clientMsgId,
-      );
-      if (next.length !== pending.length) emitPending(next);
-      inFlightPending.delete(pendingKey(authority, clientMsgId));
-    },
-    prepareRetry(
-      authority: CloudConversationOutboxAuthority,
-      clientMsgId: string,
-    ): PendingPrompt | null {
-      const found = this.find(authority, clientMsgId);
-      const send = found && transitionSend(found.send, { type: "retry" });
-      if (!found || !send) return null;
-      const candidate = { ...found, send };
-      if (!found.durable) {
-        const { entry, current } = persistNew(candidate, null);
-        emitPending(current);
-        replacePending(authority, clientMsgId, entry);
-        return entry.send.kind === "queued" ? entry : null;
-      }
-      const queued = transitionSend(send, { type: "persisted" })!;
-      try {
-        const durable = outbox.update({ ...candidate, send: queued });
-        if (!durable) return null;
-        replacePending(authority, clientMsgId, durable);
-        return durable;
-      } catch (error) {
-        replacePending(authority, clientMsgId, {
-          ...found,
-          send: { kind: "not_sent", reason: "storage", message: reliableStorageError(error) },
-        });
-        return null;
-      }
-    },
-    resolve(
-      authority: CloudConversationOutboxAuthority,
-      record: JournalRecord,
-    ): void {
-      if (!pending.length) return;
-      const clientMsgId =
-        record.kind === "message" ? record.clientMsgId : undefined;
-      const acknowledged = pending.filter(
-        (entry) =>
-          ownsPending(entry, authority) &&
-          ((clientMsgId !== undefined && entry.clientMsgId === clientMsgId) ||
-            (clientMsgId !== undefined && entry.dispatchId === clientMsgId) ||
-            (entry.turnId !== null && entry.turnId === record.turnId)),
-      );
-      if (!acknowledged.length) return;
-      const removed = new Set<string>();
-      for (const entry of acknowledged) {
-        if (record.kind === "message" && record.role === "user") {
-          rememberSentMessageId(record, entry.clientMsgId);
-        }
-        try {
-          if (!entry.durable || outbox.remove(entry)) {
-            removed.add(entry.clientMsgId);
-            inFlightPending.delete(pendingKey(authority, entry.clientMsgId));
-          }
-        } catch {}
-      }
-      const next = pending.filter(
-        (entry) =>
-          !ownsPending(entry, authority) || !removed.has(entry.clientMsgId),
-      );
-      if (next.length !== pending.length) emitPending(next);
-    },
-    retainAccountScope(accountScope: string): void {
-      activePendingAuthorityKey = null;
-      activePendingAuthorityReady = false;
-      inFlightPending.clear();
-      try {
-        outbox.purgeOtherAccounts(accountScope);
-      } catch {}
-      const next = pending.filter((entry) => entry.accountScope === accountScope);
-      if (next.length !== pending.length) emitPending(next);
-    },
-    activateAuthority(authority: CloudConversationOutboxAuthority): boolean {
-      const nextAuthorityKey = authorityKey(authority);
-      if (
-        activePendingAuthorityReady &&
-        activePendingAuthorityKey === nextAuthorityKey
-      ) {
-        return true;
-      }
-      activePendingAuthorityKey = nextAuthorityKey;
-      activePendingAuthorityReady = false;
-      inFlightPending.clear();
-      if (!durableHere()) {
-        try {
-          outbox.clear();
-        } catch {}
-        activePendingAuthorityReady = true;
-        emitPending(EMPTY_PENDING);
-        return true;
-      }
-      try {
-        const hydrated = cloudConversationOutbox
-          .activate(authority)
-          .map((entry) => {
-            const resumed = resumedOnActivation(entry.send);
-            if (!resumed) return entry;
-            return outbox.update({ ...entry, send: resumed }) ?? entry;
-          });
-        activePendingAuthorityReady = true;
-        const stored = new Set(hydrated.map((entry) => entry.clientMsgId));
-        const inMemoryOnly = pending.filter(
-          (entry) =>
-            !entry.durable &&
-            ownsPending(entry, authority) &&
-            !stored.has(entry.clientMsgId),
-        );
-        emitPending(
-          [...hydrated, ...inMemoryOnly].sort(inSendOrder),
-        );
-        return true;
-      } catch {
-        emitPending(EMPTY_PENDING);
-        return false;
-      }
-    },
-    isAuthorityReady(authority: CloudConversationOutboxAuthority): boolean {
-      return (
-        activePendingAuthorityReady &&
+  ): PendingPrompt {
+    const sentAfterSequence = chatHead(conversationId);
+    const base: PendingPrompt = {
+      ...authority,
+      clientMsgId,
+      text,
+      createdAtMs: serverNow(),
+      order: pending.reduce((latest, queued) => Math.max(latest, queued.order ?? 0), 0) + 1,
+      ...(sentAfterSequence !== undefined ? { sentAfterSequence } : {}),
+      conversationId,
+      turnId: null,
+      dispatchId: null,
+      send: { kind: "persisting" },
+      durable: false,
+      submission: frozenSubmission(submission),
+    };
+    const { entry, current } = persistNew(
+      base,
+      activePendingAuthorityReady &&
         activePendingAuthorityKey === authorityKey(authority)
-      );
-    },
-    claimDispatch(
-      authority: CloudConversationOutboxAuthority,
-      clientMsgId: string,
-    ): boolean {
-      const entry = this.find(authority, clientMsgId);
-      const key = pendingKey(authority, clientMsgId);
-      if (
-        !entry?.durable ||
-        (entry.send.kind !== "queued" && entry.send.kind !== "dispatched") ||
-        !this.isAuthorityReady(authority) ||
-        inFlightPending.has(key)
-      ) {
-        return false;
-      }
-      if (
-        entry.send.kind === "queued" &&
-        this.transition(authority, clientMsgId, { type: "claimed" })?.send.kind !== "admitting"
-      ) {
-        return false;
-      }
-      inFlightPending.add(key);
-      return true;
-    },
-    releaseDispatch(
-      authority: CloudConversationOutboxAuthority,
-      clientMsgId: string,
-    ): void {
-      inFlightPending.delete(pendingKey(authority, clientMsgId));
-      if (this.find(authority, clientMsgId)?.send.kind === "admitting") {
-        this.transition(authority, clientMsgId, { type: "released" });
-      }
-    },
-  };
-
-  const resumedOnActivation = (send: SendState): SendState | null => {
-    if (send.kind === "admitting") return transitionSend(send, { type: "released" });
-    if (send.kind === "not_sent" && send.reason === "network") {
-      const retry = transitionSend(send, { type: "retry" });
-      return retry && transitionSend(retry, { type: "persisted" });
-    }
-    return null;
-  };
-
-  const replacePending = (
+        ? null
+        : "Stella is still verifying reliable delivery for this account. This message was not sent.",
+    );
+    emitPending([...current, entry]);
+    return entry;
+  },
+  find(
     authority: CloudConversationOutboxAuthority,
     clientMsgId: string,
-    next: PendingPrompt,
-  ): void => {
-    emitPending(
-      pending.map((entry) =>
-        ownsPending(entry, authority) && entry.clientMsgId === clientMsgId
-          ? next
-          : entry,
-      ),
+  ): PendingPrompt | null {
+    return (
+      pending.find(
+        (entry) =>
+          ownsPending(entry, authority) && entry.clientMsgId === clientMsgId,
+      ) ?? null
     );
-  };
-
-  const persistNew = (
-    entry: PendingPrompt,
-    refusal: string | null,
-  ): { entry: PendingPrompt; current: readonly PendingPrompt[] } => {
-    const notSent = (message: string): PendingPrompt => ({
-      ...entry,
-      send: { kind: "not_sent", reason: "storage", message },
-    });
-    if (refusal) return { entry: notSent(refusal), current: pending };
-    const send = transitionSend(entry.send, { type: "persisted" });
-    if (!send) return { entry, current: pending };
+  },
+  transition(
+    authority: CloudConversationOutboxAuthority,
+    clientMsgId: string,
+    event: SendEvent,
+    bindings: Partial<Pick<PendingPrompt, "conversationId" | "turnId" | "dispatchId">> = {},
+  ): PendingPrompt | null {
+    const found = this.find(authority, clientMsgId);
+    if (!found) return null;
+    const send = transitionSend(found.send, event);
+    if (!send) return null;
+    const settled = send.kind === "settled";
+    let next: PendingPrompt = { ...found, ...bindings, send };
+    if (found.durable) {
+      try {
+        if (settled) {
+          if (!cloudConversationOutbox.remove(found)) return null;
+          next = { ...next, durable: false };
+        } else {
+          const persisted = cloudConversationOutbox.update(next);
+          if (!persisted) return null;
+          next = persisted;
+        }
+      } catch (error) {
+        if (settled) return null;
+        next = {
+          ...next,
+          send: { kind: "not_sent", reason: "storage", message: reliableStorageError(error) },
+        };
+      }
+    }
+    replacePending(authority, clientMsgId, next);
+    return next;
+  },
+  bind(
+    authority: CloudConversationOutboxAuthority,
+    clientMsgId: string,
+    conversationId: string,
+    turnId: string,
+  ): void {
+    const found = this.find(authority, clientMsgId);
+    if (!found) return;
+    let next: PendingPrompt = { ...found, conversationId, turnId };
+    if (found.durable) {
+      try {
+        next = cloudConversationOutbox.update(next) ?? found;
+      } catch {
+        next = { ...found, conversationId, turnId };
+      }
+    }
+    replacePending(authority, clientMsgId, next);
+  },
+  drop(authority: CloudConversationOutboxAuthority, clientMsgId: string): void {
+    const found = this.find(authority, clientMsgId);
+    if (!found) return;
+    if (found.durable) {
+      try {
+        cloudConversationOutbox.remove(found);
+      } catch (error) {
+        this.transition(authority, clientMsgId, {
+          type: "failed",
+          reason: "storage",
+          message: reliableStorageError(error),
+        });
+        return;
+      }
+    }
+    const next = pending.filter(
+      (entry) =>
+        !ownsPending(entry, authority) || entry.clientMsgId !== clientMsgId,
+    );
+    if (next.length !== pending.length) emitPending(next);
+    inFlightPending.delete(pendingKey(authority, clientMsgId));
+  },
+  prepareRetry(
+    authority: CloudConversationOutboxAuthority,
+    clientMsgId: string,
+  ): PendingPrompt | null {
+    const found = this.find(authority, clientMsgId);
+    const send = found && transitionSend(found.send, { type: "retry" });
+    if (!found || !send) return null;
+    const candidate = { ...found, send };
+    if (!found.durable) {
+      const { entry, current } = persistNew(candidate, null);
+      emitPending(current);
+      replacePending(authority, clientMsgId, entry);
+      return entry.send.kind === "queued" ? entry : null;
+    }
+    const queued = transitionSend(send, { type: "persisted" })!;
     try {
-      const queued = outbox.enqueue({ ...entry, send });
-      return { entry: queued.entry, current: withoutEntries(pending, queued.pruned) };
+      const durable = cloudConversationOutbox.update({ ...candidate, send: queued });
+      if (!durable) return null;
+      replacePending(authority, clientMsgId, durable);
+      return durable;
     } catch (error) {
-      return { entry: notSent(reliableStorageError(error)), current: pending };
+      replacePending(authority, clientMsgId, {
+        ...found,
+        send: { kind: "not_sent", reason: "storage", message: reliableStorageError(error) },
+      });
+      return null;
     }
-  };
-
-  return prompts;
+  },
+  resolve(
+    authority: CloudConversationOutboxAuthority,
+    record: JournalRecord,
+  ): void {
+    if (!pending.length) return;
+    const clientMsgId =
+      record.kind === "message" ? record.clientMsgId : undefined;
+    const acknowledged = pending.filter(
+      (entry) =>
+        ownsPending(entry, authority) &&
+        ((clientMsgId !== undefined && entry.clientMsgId === clientMsgId) ||
+          (clientMsgId !== undefined && entry.dispatchId === clientMsgId) ||
+          (entry.turnId !== null && entry.turnId === record.turnId)),
+    );
+    if (!acknowledged.length) return;
+    const removed = new Set<string>();
+    for (const entry of acknowledged) {
+      if (record.kind === "message" && record.role === "user") {
+        rememberSentMessageId(record, entry.clientMsgId);
+      }
+      try {
+        if (!entry.durable || cloudConversationOutbox.remove(entry)) {
+          removed.add(entry.clientMsgId);
+          inFlightPending.delete(pendingKey(authority, entry.clientMsgId));
+        }
+      } catch {}
+    }
+    const next = pending.filter(
+      (entry) =>
+        !ownsPending(entry, authority) || !removed.has(entry.clientMsgId),
+    );
+    if (next.length !== pending.length) emitPending(next);
+  },
+  retainAccountScope(accountScope: string): void {
+    activePendingAuthorityKey = null;
+    activePendingAuthorityReady = false;
+    inFlightPending.clear();
+    try {
+      cloudConversationOutbox.purgeOtherAccounts(accountScope);
+    } catch {}
+    const next = pending.filter((entry) => entry.accountScope === accountScope);
+    if (next.length !== pending.length) emitPending(next);
+  },
+  activateAuthority(authority: CloudConversationOutboxAuthority): boolean {
+    const nextAuthorityKey = authorityKey(authority);
+    if (
+      activePendingAuthorityReady &&
+      activePendingAuthorityKey === nextAuthorityKey
+    ) {
+      return true;
+    }
+    activePendingAuthorityKey = nextAuthorityKey;
+    activePendingAuthorityReady = false;
+    inFlightPending.clear();
+    if (!isWebShell()) {
+      try {
+        cloudConversationOutbox.clear();
+      } catch {}
+      activePendingAuthorityReady = true;
+      emitPending(EMPTY_PENDING);
+      return true;
+    }
+    try {
+      const hydrated = cloudConversationOutbox
+        .activate(authority)
+        .map((entry) => {
+          const resumed = resumedOnActivation(entry.send);
+          if (!resumed) return entry;
+          return cloudConversationOutbox.update({ ...entry, send: resumed }) ?? entry;
+        });
+      activePendingAuthorityReady = true;
+      const stored = new Set(hydrated.map((entry) => entry.clientMsgId));
+      const inMemoryOnly = pending.filter(
+        (entry) =>
+          !entry.durable &&
+          ownsPending(entry, authority) &&
+          !stored.has(entry.clientMsgId),
+      );
+      emitPending(
+        [...hydrated, ...inMemoryOnly].sort(inSendOrder),
+      );
+      return true;
+    } catch {
+      emitPending(EMPTY_PENDING);
+      return false;
+    }
+  },
+  isAuthorityReady(authority: CloudConversationOutboxAuthority): boolean {
+    return (
+      activePendingAuthorityReady &&
+      activePendingAuthorityKey === authorityKey(authority)
+    );
+  },
+  claimDispatch(
+    authority: CloudConversationOutboxAuthority,
+    clientMsgId: string,
+  ): boolean {
+    const entry = this.find(authority, clientMsgId);
+    const key = pendingKey(authority, clientMsgId);
+    if (
+      !entry?.durable ||
+      (entry.send.kind !== "queued" && entry.send.kind !== "dispatched") ||
+      !this.isAuthorityReady(authority) ||
+      inFlightPending.has(key)
+    ) {
+      return false;
+    }
+    if (
+      entry.send.kind === "queued" &&
+      this.transition(authority, clientMsgId, { type: "claimed" })?.send.kind !== "admitting"
+    ) {
+      return false;
+    }
+    inFlightPending.add(key);
+    return true;
+  },
+  releaseDispatch(
+    authority: CloudConversationOutboxAuthority,
+    clientMsgId: string,
+  ): void {
+    inFlightPending.delete(pendingKey(authority, clientMsgId));
+    if (this.find(authority, clientMsgId)?.send.kind === "admitting") {
+      this.transition(authority, clientMsgId, { type: "released" });
+    }
+  },
 };
 
-export type PendingPrompts = ReturnType<typeof createPendingPrompts>;
-
-export const pendingPrompts = createPendingPrompts(cloudConversationOutbox, isWebShell);
-
-const REMOTE_STORAGE_PREFIX = "stella:p2p:";
-
-/** The browser's storage seen through a prefix, so the cloud's outbox never sees (or clears) these entries. */
-const remoteStorage = (): CloudConversationOutboxStorage | null => {
-  const storage = browserStorage();
-  if (!storage) return null;
-  const keys = () => {
-    const found: string[] = [];
-    for (let index = 0; index < storage.length; index += 1) {
-      const key = storage.key(index);
-      if (key?.startsWith(REMOTE_STORAGE_PREFIX)) found.push(key.slice(REMOTE_STORAGE_PREFIX.length));
-    }
-    return found;
-  };
-  return {
-    get length() {
-      return keys().length;
-    },
-    key: (index) => keys()[index] ?? null,
-    getItem: (key) => storage.getItem(REMOTE_STORAGE_PREFIX + key),
-    setItem: (key, value) => storage.setItem(REMOTE_STORAGE_PREFIX + key, value),
-    removeItem: (key) => storage.removeItem(REMOTE_STORAGE_PREFIX + key),
-  };
+const resumedOnActivation = (send: SendState): SendState | null => {
+  if (send.kind === "admitting") return transitionSend(send, { type: "released" });
+  if (send.kind === "not_sent" && send.reason === "network") {
+    const retry = transitionSend(send, { type: "retry" });
+    return retry && transitionSend(retry, { type: "persisted" });
+  }
+  return null;
 };
 
-/**
- * Sends to a computer's chats over the device link: the same outbox under one authority of their
- * own, kept apart from the cloud account's so signing in or out never drops them.
- */
-export const REMOTE_OUTBOX_AUTHORITY: CloudConversationOutboxAuthority = Object.freeze({
-  accountScope: REMOTE_ACCOUNT_SCOPE,
-  ownerGeneration: REMOTE_OWNER_GENERATION,
-});
+const replacePending = (
+  authority: CloudConversationOutboxAuthority,
+  clientMsgId: string,
+  next: PendingPrompt,
+): void => {
+  emitPending(
+    pending.map((entry) =>
+      ownsPending(entry, authority) && entry.clientMsgId === clientMsgId
+        ? next
+        : entry,
+    ),
+  );
+};
 
-export const remotePendingPrompts = createPendingPrompts(createCloudConversationOutbox(remoteStorage), () => true);
+const persistNew = (
+  entry: PendingPrompt,
+  refusal: string | null,
+): { entry: PendingPrompt; current: readonly PendingPrompt[] } => {
+  const notSent = (message: string): PendingPrompt => ({
+    ...entry,
+    send: { kind: "not_sent", reason: "storage", message },
+  });
+  if (refusal) return { entry: notSent(refusal), current: pending };
+  const send = transitionSend(entry.send, { type: "persisted" });
+  if (!send) return { entry, current: pending };
+  try {
+    const queued = cloudConversationOutbox.enqueue({ ...entry, send });
+    return { entry: queued.entry, current: withoutEntries(pending, queued.pruned) };
+  } catch (error) {
+    return { entry: notSent(reliableStorageError(error)), current: pending };
+  }
+};

@@ -2,7 +2,6 @@ import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import { chatHead } from "@stella/contracts/chat-head";
 import {
   chatSendParts,
-  type ChatSendParts,
   normalizePastedText,
   toPastedTextDescriptor,
 } from "@stella/contracts/pasted-text";
@@ -13,6 +12,7 @@ import type { TurnStatusWake } from "./turn-status-wake";
 import {
   CHAT_TRANSCRIPT_MAX_LOADED,
   subscribeChatStorageCleanup,
+  type ChatThreadId,
 } from "./offline-chat-storage";
 import {
   acknowledgeDesktopChatOutbox,
@@ -20,7 +20,6 @@ import {
   loadDesktopChatOutbox,
   setDesktopChatOutboxPhase,
   type DesktopChatOutboxAuthority,
-  type OutboxThreadId,
 } from "./desktop-chat-outbox";
 import {
   restoreOutboxMessages,
@@ -291,25 +290,7 @@ const restoredSendState = (record: DesktopChatOutboxRecord): SendState => {
   }
 };
 
-/**
- * Where a send's turn runs and how it is followed, when not the account's placement: a paired
- * computer reached over the device link. Its files stay on this phone until the turn takes them.
- */
-export type TurnDispatcher = {
-  submit(args: {
-    dispatchId: string;
-    conversationId: string;
-    prompt: string;
-    context?: ChatSendParts["context"];
-    files: readonly DesktopChatOutboxAttachment[];
-    signal: AbortSignal;
-  }): Promise<AutomaticExecutionDispatch>;
-  wait(args: { dispatchId: string; signal: AbortSignal }): Promise<AutomaticExecutionDispatch>;
-  cancel(args: { dispatchId: string; cancelRequestId: string; reason?: string; signal?: AbortSignal }): Promise<unknown>;
-};
-
 export type ChatTransport = {
-  dispatcher?: TurnDispatcher;
   accountScope: string;
   ownerGeneration: string;
   conversationId: string;
@@ -386,7 +367,7 @@ export type ChatThread = Omit<ChatComposerThread, "authorityIssue"> & {
 };
 
 export function useChatThread(opts: {
-  threadId: OutboxThreadId;
+  threadId: ChatThreadId;
   transport: ChatTransport;
 }): ChatComposerThread {
   const { threadId, transport } = opts;
@@ -449,8 +430,6 @@ export function useChatThread(opts: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pickedAttachments, uploadsVersion],
   );
-  const keepsFilesHereRef = useRef(Boolean(transport.dispatcher));
-  keepsFilesHereRef.current = Boolean(transport.dispatcher);
   const attachmentsRef = useRef(pickedAttachments);
   attachmentsRef.current = pickedAttachments;
   const addAttachments = useCallback(
@@ -461,7 +440,7 @@ export function useChatThread(opts: {
       const accepted = merged.attachments.slice(attachmentsRef.current.length);
       const started: ComposerAttachment[] = accepted.map((entry) => ({
         ...entry,
-        drivePath: keepsFilesHereRef.current ? "" : startAttachmentUpload(entry),
+        drivePath: startAttachmentUpload(entry),
       }));
       setAttachments((current) => [...current, ...started]);
       for (const entry of started.filter((candidate) => candidate.video)) {
@@ -901,17 +880,6 @@ export function useChatThread(opts: {
       signal: AbortSignal,
       route: { conversationId: string; ignoreStoredAccess: boolean },
     ): Promise<AutomaticExecutionDispatch> => {
-      if (transport.dispatcher) {
-        const parts = desktopChatOutboxSendParts(item);
-        return await transport.dispatcher.submit({
-          dispatchId: item.dispatchId,
-          conversationId: route.conversationId,
-          prompt: parts.prompt,
-          ...(parts.context ? { context: parts.context } : {}),
-          files: item.attachments,
-          signal,
-        });
-      }
       if (!route.conversationId) {
         route.conversationId = await readMainConversationId();
       }
@@ -954,7 +922,7 @@ export function useChatThread(opts: {
         throw error;
       }
     },
-    [transport.access, transport.dispatcher],
+    [transport.access],
   );
 
   const admitWithRetry = useCallback(
@@ -1056,9 +1024,7 @@ export function useChatThread(opts: {
         transition(id, { type: "admitted", serverDispatchId: admitted.dispatchId });
         if (appActiveRef.current) drainQueue();
 
-        const terminal = transport.dispatcher
-          ? await transport.dispatcher.wait({ dispatchId: admitted.dispatchId, signal: run.abort.signal })
-          : await waitForAutomaticExecution({
+        const terminal = await waitForAutomaticExecution({
           dispatchId: admitted.dispatchId,
           signal: run.abort.signal,
           ...(transport.statusWake ? { wake: transport.statusWake } : {}),
@@ -1214,7 +1180,7 @@ export function useChatThread(opts: {
               () => undefined,
             );
             if (!wanted()) return;
-            await (transport.dispatcher?.cancel ?? cancelAutomaticExecution)({
+            await cancelAutomaticExecution({
               dispatchId: admitted.dispatchId,
               cancelRequestId,
               reason: STOP_REASON,
@@ -1239,7 +1205,7 @@ export function useChatThread(opts: {
         transition(userMessageId, { type: "cancel_confirmed" });
       })();
     },
-    [acknowledgeSend, admitWithRetry, canonicalAuthorityLeaseCurrent, transition, transport.dispatcher],
+    [acknowledgeSend, admitWithRetry, canonicalAuthorityLeaseCurrent, transition],
   );
 
   useEffect(() => {
@@ -1356,14 +1322,6 @@ export function useChatThread(opts: {
         (entry) => {
           const state = attachmentUploadState(entry.id);
           const previewUri = attachmentPreviewUri(entry);
-          if (transport.dispatcher) {
-            return {
-              path: entry.uri,
-              name: entry.name,
-              kind: entry.kind,
-              ...(previewUri ? { previewUri } : {}),
-            };
-          }
           return {
             path: state?.status === "ready" ? state.drivePath : entry.drivePath,
             name: entry.name,
@@ -1491,7 +1449,6 @@ export function useChatThread(opts: {
       publishSends,
       quotes,
       storageLoaded,
-      transport.dispatcher,
       transport.executionTarget,
       transport.execution,
       updateMessages,
@@ -1566,7 +1523,7 @@ export function useChatThread(opts: {
         })
           .then(() =>
             canonicalAuthorityLeaseCurrent(authorityLease) && cancellation
-              ? (transport.dispatcher?.cancel ?? cancelAutomaticExecution)({ ...cancellation, reason: STOP_REASON })
+              ? cancelAutomaticExecution({ ...cancellation, reason: STOP_REASON })
               : undefined,
           )
           .catch(() => undefined)
@@ -1586,7 +1543,6 @@ export function useChatThread(opts: {
     removeReply,
     runCancellation,
     transition,
-    transport.dispatcher,
     transport.statusWake,
     updateMessages,
   ]);

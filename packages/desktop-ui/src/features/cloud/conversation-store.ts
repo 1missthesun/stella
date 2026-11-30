@@ -31,11 +31,8 @@ import {
 } from "./conversation-socket";
 import {
   pendingPrompts,
-  remotePendingPrompts,
-  REMOTE_OUTBOX_AUTHORITY,
   type CloudConversationOutboxAuthority,
 } from "./conversation-outbox";
-import { remoteConversations } from "@stella/contracts/remote-conversations";
 import type { CloudConversationCacheAuthority } from "@stella/contracts/cloud-conversation-cache";
 import { cloudConversationCacheClient } from "./cloud-conversation-cache-client";
 import { ConversationCachePersister } from "./conversation-cache-persister";
@@ -94,8 +91,6 @@ class ConversationStore {
   /** The oldest record the chat itself held when the first focus view opened. */
   private readBackKeepFromSeq: number | null = null;
   private readonly cache: ConversationCachePersister;
-  /** On another computer: the stream comes over the device link, and nothing is cached. */
-  private readonly remote: boolean;
 
   constructor(
     conversationId: string,
@@ -106,11 +101,6 @@ class ConversationStore {
     this.accountScope = accountScope;
     this.ownerGeneration = ownerGeneration;
     this.authority = Object.freeze({ accountScope, ownerGeneration });
-    this.remote = accountScope === REMOTE_OUTBOX_AUTHORITY.accountScope;
-    if (this.remote) {
-      this.cacheHydrationStarted = true;
-      this.cacheHydrated = true;
-    }
     this.state = initialState(conversationId);
     this.cache = new ConversationCachePersister({
       authority: this.cacheAuthority,
@@ -235,7 +225,7 @@ class ConversationStore {
   }
 
   setConfig(baseUrl: string | null, resolved: boolean): void {
-    if (this.authorityRetired || this.remote) return;
+    if (this.authorityRetired) return;
     const next = baseUrl?.replace(/\/+$/, "") || null;
     if (next !== this.baseUrl) {
       const replacedAuthority = this.baseUrl !== null;
@@ -415,15 +405,11 @@ class ConversationStore {
       this.paused ||
       this.socket ||
       this.subscribers <= 0 ||
-      (!this.baseUrl && !this.remote) ||
+      !this.baseUrl ||
       !this.cacheHydrated
     ) {
       return;
     }
-    const channel = this.remote
-      ? remoteConversations()?.channel(this.conversationId)
-      : undefined;
-    if (this.remote && !channel) return;
     const initialCursor: ConversationSocketCursor | undefined =
       this.state.recordsSource === "cached-stale" && this.state.epoch !== null
         ? {
@@ -436,10 +422,8 @@ class ConversationStore {
         : undefined;
     this.socket = new ConversationSocket({
       conversationId: this.conversationId,
-      baseUrl: this.baseUrl ?? "",
-      getToken: (options) =>
-        channel ? Promise.resolve(null) : getAuthToken(options ?? {}),
-      ...(channel ? { channel } : {}),
+      baseUrl: this.baseUrl,
+      getToken: (options) => getAuthToken(options ?? {}),
       onEvent: (event) => this.onEvent(event),
       ...(initialCursor ? { initialCursor } : {}),
     });
@@ -616,10 +600,7 @@ class ConversationStore {
     });
     if (!appended) return;
     for (const record of appended.fresh) {
-      (this.remote ? remotePendingPrompts : pendingPrompts).resolve(
-        this.authority,
-        record,
-      );
+      pendingPrompts.resolve(this.authority, record);
     }
     this.cacheContainsUnverifiedRecords = false;
     const next: Partial<ConversationState> = {
@@ -724,7 +705,6 @@ class ConversationStore {
 
   private scheduleCacheWrite(): void {
     if (
-      this.remote ||
       !this.cacheHydrated ||
       !this.isCurrentCacheAuthority() ||
       this.state.recordsSource !== "canonical"
@@ -735,7 +715,7 @@ class ConversationStore {
   }
 
   private purgeCache(): void {
-    if (!this.remote) this.cache.purge();
+    this.cache.purge();
     this.cacheContainsUnverifiedRecords = false;
     this.cacheHydrated = true;
   }
@@ -781,12 +761,7 @@ export const retireCloudConversationClientAuthority = (
   accountScope: string,
 ): void => {
   for (const [key, store] of stores) {
-    if (
-      store.accountScope === accountScope ||
-      store.accountScope === REMOTE_OUTBOX_AUTHORITY.accountScope
-    ) {
-      continue;
-    }
+    if (store.accountScope === accountScope) continue;
     store.retireAuthority();
     stores.delete(key);
   }
@@ -807,9 +782,8 @@ export const activateCloudConversationClientAuthority = (
   );
   for (const [key, store] of stores) {
     if (
-      (store.accountScope === authority.accountScope &&
-        store.ownerGeneration === authority.ownerGeneration) ||
-      store.accountScope === REMOTE_OUTBOX_AUTHORITY.accountScope
+      store.accountScope === authority.accountScope &&
+      store.ownerGeneration === authority.ownerGeneration
     ) {
       continue;
     }

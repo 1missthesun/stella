@@ -12,11 +12,7 @@ import {
   type DesktopChatOutboxRecord,
 } from "./desktop-chat-outbox-state";
 
-/** "p2p" holds sends to paired computers' chats: no account, so signing in or out leaves them. */
-export type OutboxThreadId = ChatThreadId | "p2p";
-
-const OUTBOX_KEY: Record<OutboxThreadId, string> = {
-  p2p: "stella-mobile-p2p-chat-outbox-v1",
+const OUTBOX_KEY: Record<ChatThreadId, string> = {
   cloud: "stella-mobile-cloud-chat-outbox-v1",
   carplay: "stella-mobile-carplay-chat-outbox-v1",
 };
@@ -24,7 +20,7 @@ const OUTBOX_KEY: Record<OutboxThreadId, string> = {
 const mutations = new Map<string, Promise<void>>();
 
 const readStrict = async (
-  thread: OutboxThreadId,
+  thread: ChatThreadId,
 ): Promise<DesktopChatOutboxRecord[]> => {
   if (await accountChatMetadataReadsBlocked()) {
     throw new Error("Local chat account cleanup is active");
@@ -36,11 +32,11 @@ const readStrict = async (
   return raw ? parseDesktopChatOutbox(JSON.parse(raw) as unknown) : [];
 };
 
-const read = async (thread: OutboxThreadId): Promise<DesktopChatOutboxRecord[]> =>
+const read = async (thread: ChatThreadId): Promise<DesktopChatOutboxRecord[]> =>
   readStrict(thread).catch(() => []);
 
 const mutate = async <T>(
-  thread: OutboxThreadId,
+  thread: ChatThreadId,
   update: (current: DesktopChatOutboxRecord[]) => {
     records: DesktopChatOutboxRecord[];
     value: T;
@@ -81,7 +77,7 @@ const mutate = async <T>(
 };
 
 export const loadDesktopChatOutbox = async (
-  thread: OutboxThreadId,
+  thread: ChatThreadId,
   authority?: DesktopChatOutboxAuthority,
 ): Promise<DesktopChatOutboxRecord[]> => {
   await (mutations.get(OUTBOX_KEY[thread]) ?? Promise.resolve()).catch(
@@ -95,7 +91,7 @@ export const loadDesktopChatOutbox = async (
 };
 
 export const enqueueDesktopChatOutbox = (
-  thread: OutboxThreadId,
+  thread: ChatThreadId,
   input: Omit<DesktopChatOutboxRecord, "sequence">,
 ): Promise<DesktopChatOutboxRecord> =>
   mutate(thread, (current) => {
@@ -104,7 +100,7 @@ export const enqueueDesktopChatOutbox = (
   });
 
 export const acknowledgeDesktopChatOutbox = (
-  thread: OutboxThreadId,
+  thread: ChatThreadId,
   acceptedIds: ReadonlySet<string>,
   authority?: DesktopChatOutboxAuthority,
 ): Promise<void> =>
@@ -118,7 +114,7 @@ export const acknowledgeDesktopChatOutbox = (
   }));
 
 export const setDesktopChatOutboxPhase = (
-  thread: OutboxThreadId,
+  thread: ChatThreadId,
   sendId: string,
   phase: DesktopChatOutboxPhase,
   authority?: DesktopChatOutboxAuthority,
@@ -129,9 +125,7 @@ export const setDesktopChatOutboxPhase = (
   }));
 
 export const desktopChatOutboxStorageKeys = (): string[] =>
-  Object.entries(OUTBOX_KEY)
-    .filter(([thread]) => thread !== "p2p")
-    .map(([, key]) => key);
+  Object.values(OUTBOX_KEY);
 
 export const waitForDesktopChatOutboxWrites = async (): Promise<void> => {
   await Promise.all([...mutations.values()]);

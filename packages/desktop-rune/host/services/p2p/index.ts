@@ -3,21 +3,18 @@
 // launch until there is something to serve or reach (a paired peer, a pairing the person starts, or
 // local-network discovery turned on in Settings), so a plain launch never touches the network.
 
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, open, rename, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
-import type { PiChatEventsPayload, PiChatRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
+import { join } from "node:path";
+import type { PiChatEventsPayload, PiChatRequest } from "@stella/contracts/pi-chat";
 import { parseRemoteConversationId, peerTag, type P2pApi, type P2pDevice, type P2pPairing, type P2pPairResult, type P2pPeers, type P2pShortCode, type P2pStatus } from "@stella/contracts/p2p";
-import { createComputerLink, createPeerStore, type ComputerLink, type PeerStore } from "@stella/contracts/p2p-device";
 import { mainContext } from "../main-context";
 import type { ElectronApi } from "../renderer-api";
 import { serveDevices } from "./computer";
-import { computerName, engineTransport, hasPairedPeers, linkStarted, localNetworkSetting, p2pDataDir, saveLocalNetworkSetting, startLink } from "./link";
+import { computerName, createPeerStore, engineTransport, hasPairedPeers, linkStarted, localNetworkSetting, p2pDataDir, saveLocalNetworkSetting, startLink, type PeerStore } from "./link";
 import { createConfirmStore, createNearbyStore } from "./nearby";
+import { createPeerChats, type PeerChats } from "./peer-chats";
 
 type Runner = {
-  piChat(request: PiChatRequest | PiJournalRequest): Promise<unknown>;
+  piChat(request: PiChatRequest): Promise<unknown>;
   waitUntilConnected(ms: number): Promise<unknown>;
 };
 
@@ -46,8 +43,8 @@ const runnerWithin = async (timeoutMs: number): Promise<Runner> => {
   });
 };
 
-const runHere = async (request: PiChatRequest | PiJournalRequest) => {
-  const timeoutMs = request.op === "submit" || request.op === "journal.turn" || request.op === "journal.head" ? 30_000 : 5_000;
+const runHere = async (request: PiChatRequest) => {
+  const timeoutMs = request.op === "submit" ? 30_000 : 5_000;
   const started = Date.now();
   const current = await runnerWithin(timeoutMs);
   await current.waitUntilConnected(Math.max(1, timeoutMs - (Date.now() - started)));
@@ -55,7 +52,7 @@ const runHere = async (request: PiChatRequest | PiJournalRequest) => {
 };
 
 let store: PeerStore | null = null;
-let chats: ComputerLink | null = null;
+let chats: PeerChats | null = null;
 let nearby: ReturnType<typeof createNearbyStore> | null = null;
 let confirms: ReturnType<typeof createConfirmStore> | null = null;
 const pairedListeners = new Set<(device: P2pDevice) => void>();
@@ -64,81 +61,11 @@ const nearbyEndedListeners = new Set<(id: string, reason: string) => void>();
 const localListeners = new Set<() => void>();
 let localNetwork = false;
 
-const readJson = (path: string): Record<string, string> => {
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-    return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-  } catch {
-    return {};
-  }
-};
-
-const readLocalChunk = async (path: string, offset: number, length: number) => {
-  const file = await open(path, "r");
-  try {
-    const { size } = await file.stat();
-    const chunk = Buffer.alloc(Math.max(0, Math.min(length, size - offset)));
-    const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
-    return { data: chunk.subarray(0, bytesRead).toString("base64"), size };
-  } finally {
-    await file.close();
-  }
-};
-
-/** Local copies of files on paired computers, by computer and path. */
-const copies = new Map<string, Promise<string | null>>();
-
-const localCopy = (link: ComputerLink, conversationId: string, path: string): Promise<string | null> => {
-  const target = link.resolve(conversationId);
-  if (!target) return Promise.resolve(null);
-  const key = `${target.computer.id}\0${path}`;
-  const known = copies.get(key);
-  if (known) return known;
-  if (!link.online(target.computer.id)) return Promise.resolve(null);
-  const work = (async () => {
-    const dir = join(p2pDataDir(), "cache", peerTag(target.computer.id));
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const name = `${createHash("sha256").update(path).digest("hex").slice(0, 12)}-${basename(path).replace(/[^\w.-]+/g, "_").slice(-80)}`;
-    const copy = join(dir, name);
-    if (await stat(copy).then((s) => s.isFile(), () => false)) return copy;
-    const partial = `${copy}.part`;
-    const file = await open(partial, "w", 0o600);
-    try {
-      await link.download(conversationId, path, async (offset, data) => {
-        const bytes = Buffer.from(data, "base64");
-        await file.write(bytes, 0, bytes.length, offset);
-      });
-    } finally {
-      await file.close();
-    }
-    await rename(partial, copy);
-    return copy;
-  })().catch(() => {
-    copies.delete(key);
-    return null;
-  });
-  copies.set(key, work);
-  return work;
-};
-
-/** Starts the link: this computer serves the devices paired to it and reaches the computers it paired to. */
-export function startP2p(api: ElectronApi): void {
-  if (store) return;
+/** Starts the link and returns the window's API with paired computers' chats routed to them. */
+export function startP2p(api: ElectronApi): ElectronApi {
   const transport = engineTransport;
   store = createPeerStore(transport);
-  const chatsFile = join(p2pDataDir(), "chats.json");
-  chats = createComputerLink(transport, store, {
-    remembered: {
-      load: () => readJson(chatsFile),
-      save(saved) {
-        try {
-          mkdirSync(p2pDataDir(), { recursive: true, mode: 0o700 });
-          writeFileSync(chatsFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
-        } catch {}
-      },
-    },
-    readFile: readLocalChunk,
-  });
+  chats = createPeerChats(transport, store, p2pDataDir());
   nearby = createNearbyStore(transport);
   confirms = createConfirmStore(transport);
 
@@ -147,6 +74,7 @@ export function startP2p(api: ElectronApi): void {
     platform: process.platform,
     piChat: runHere,
     onPiChatEvents: (listener) => api.piChat.onEvents(listener as (payload: PiChatEventsPayload) => void),
+    onLocalChatUpdated: (listener) => api.localChat.onUpdated((payload) => payload && listener(payload)),
     onRuntimeReady: (listener) => {
       let ready = true;
       return api.agent.onAvailability((snapshot) => {
@@ -154,6 +82,11 @@ export function startP2p(api: ElectronApi): void {
         if (now && !ready) listener();
         ready = now;
       });
+    },
+    localChat: async (op, args) => {
+      const history = services().localChatHistoryService as Record<string, (args: Record<string, unknown>) => unknown> | undefined;
+      if (!history?.[op]) throw new Error("Chat history isn't available.");
+      return await history[op]!.call(history, args);
     },
     conversationId: async () => {
       const history = services().localChatHistoryService as { getOrCreateDefaultConversationId(): string | Promise<string> } | undefined;
@@ -186,6 +119,8 @@ export function startP2p(api: ElectronApi): void {
       })
       .catch((error: unknown) => console.error("[p2p] the device link didn't start:", error));
   }
+
+  return chats.wrap(api);
 }
 
 const waitFor = <T>(promise: Promise<T>, ms: number) =>
@@ -271,7 +206,7 @@ export function p2pApi(): P2pApi {
     async forgetComputer(id) {
       const { store, chats } = live();
       await engineTransport.command("computer.forget", { id });
-      await chats.forget(id);
+      chats.forget(id);
       await store.refresh();
     },
     async conversationFor(computerId) {
@@ -285,12 +220,6 @@ export function p2pApi(): P2pApi {
     computerForConversation(conversationId) {
       const parsed = parseRemoteConversationId(conversationId);
       return parsed ? (store?.get().computers.find((c) => peerTag(c.id) === parsed.tag) ?? null) : null;
-    },
-    conversations: {
-      owns: (conversationId) => chats?.owns(conversationId) ?? false,
-      channel: (conversationId) => live().chats.channel(conversationId),
-      startTurn: (conversationId, turn) => live().chats.startTurn(conversationId, turn),
-      localCopy: (conversationId, path) => (chats ? localCopy(chats, conversationId, path) : Promise.resolve(null)),
     },
     retry(computerId) {
       void engineTransport.command("computer.retry", computerId ? { id: computerId } : {}).catch(() => undefined);

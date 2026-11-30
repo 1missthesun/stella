@@ -113,11 +113,6 @@ export type PiChatEvent =
       tools: PiToolSlot[];
       inbox: { id: number; mode: string }[];
     }
-  | {
-      type: "journal";
-      records?: import("./conversation-protocol.js").JournalRecord[];
-      frame?: Extract<import("./conversation-protocol.js").ServerFrame, { type: "tool" }>;
-    }
   | { type: "run_start"; inputs: number[] }
   | { type: "run_end"; inputs: number[] }
   | { type: "turn_start" }
@@ -218,22 +213,6 @@ export type PiChatRequest =
   | { op: "move"; conversationId: string; target: PiChatMoveTarget }
   | { op: "importLocal"; conversationId: string; fromConversationId: string }
   | { op: "welcome"; conversationId: string };
-
-/** A chat kept on this computer, read as a journal (what the device link serves a paired device). */
-export type PiJournalRequest =
-  | { op: "journal.head"; conversationId: string }
-  | { op: "journal.range"; conversationId: string; fromSeq: number; toSeq: number; limit: number }
-  | { op: "journal.cancel"; conversationId: string; turnId: string }
-  | {
-      op: "journal.turn";
-      conversationId: string;
-      clientMsgId: string;
-      prompt: string;
-      attachments?: import("./protocol/index.js").RuntimeAttachmentRef[];
-      context?: import("./turn-plane/turn-start.js").CloudTurnContext;
-      locale?: string;
-      timezone?: string;
-    };
 
 export type PiChatWelcomeResult = { seeded: boolean };
 

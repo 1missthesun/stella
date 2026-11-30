@@ -36,6 +36,7 @@ import {
   stellaP2pAvailable,
   useComputers,
 } from "../../src/lib/p2p/link";
+import { dropComputerChat } from "../../src/lib/p2p/computer-chat";
 import { computerStatusKey } from "../../src/lib/p2p/status";
 import { fadeHex } from "../../src/theme/oklch";
 import { fonts } from "../../src/theme/fonts";
@@ -154,7 +155,9 @@ export default function PairComputerScreen() {
           text: t("devices.forget"),
           style: "destructive",
           onPress: () => {
-            void forgetComputer(computer.id).catch(() => undefined);
+            void forgetComputer(computer.id)
+              .then(() => dropComputerChat(computer.id))
+              .catch(() => undefined);
           },
         },
       ],

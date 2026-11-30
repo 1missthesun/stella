@@ -2017,12 +2017,6 @@ export function desktopChats(options: DesktopChatsOptions) {
             .catch((error: unknown) => options.report(error));
         }
         const journal = options.journal?.(conversationId);
-        // A chat kept here from before it had a journal: its history goes in before anything new.
-        if (journal?.appendHistory && journal.takeFresh?.()) {
-          await historyRecords({ harness, root })
-            .then((records) => appendHistory(journal, `history:${conversationId}`, records))
-            .catch((error: unknown) => options.report(error));
-        }
         const ungatedMirror = journal
           ? await journalMirror({
               harness,
@@ -2224,8 +2218,13 @@ export function desktopChats(options: DesktopChatsOptions) {
     };
   };
 
-  /** A chat's history as journal records: what it said and was told, without what stays on this computer. */
-  const historyRecords = async (source: { harness: Chat["harness"]; root: Chat["root"] }) => {
+  const importLocal = async (conversationId: string, fromConversationId: string): Promise<PiChatImportLocalResult> => {
+    if (!fromConversationId.startsWith("local_") || conversationId.startsWith("local_")) {
+      throw new Error("Only a chat kept on this computer can be copied to your account.");
+    }
+    const journal = options.journal?.(conversationId);
+    if (!journal?.appendHistory) throw new Error("Sign in to sync this chat.");
+    const source = await open(fromConversationId);
     const records: Array<{ role: "user" | "assistant"; payloadJson: string }> = [];
     await source.harness.commit(async (tx) => {
       let cursor: Parameters<typeof tx.scanEntries>[2];
@@ -2256,16 +2255,12 @@ export function desktopChats(options: DesktopChatsOptions) {
         cursor = page.next;
       } while (cursor !== undefined);
     }, context);
-    return records;
-  };
-
-  const appendHistory = async (journal: DesktopJournal, appendIdPrefix: string, records: Array<{ role: "user" | "assistant"; payloadJson: string }>) => {
     let batch: typeof records = [];
     let bytes = 0;
     let index = 0;
     const flush = async () => {
       if (batch.length === 0) return;
-      await journal.appendHistory!({ appendId: `${appendIdPrefix}:${index}`, records: batch });
+      await journal.appendHistory!({ appendId: `import:${fromConversationId}:${index}`, records: batch });
       index += 1;
       batch = [];
       bytes = 0;
@@ -2276,16 +2271,6 @@ export function desktopChats(options: DesktopChatsOptions) {
       bytes += record.payloadJson.length;
     }
     await flush();
-  };
-
-  const importLocal = async (conversationId: string, fromConversationId: string): Promise<PiChatImportLocalResult> => {
-    if (!fromConversationId.startsWith("local_") || conversationId.startsWith("local_")) {
-      throw new Error("Only a chat kept on this computer can be copied to your account.");
-    }
-    const journal = options.journal?.(conversationId);
-    if (!journal?.appendHistory) throw new Error("Sign in to sync this chat.");
-    const records = await historyRecords(await open(fromConversationId));
-    await appendHistory(journal, `import:${fromConversationId}`, records);
     return { imported: records.length };
   };
 

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { EvidenceCardSet } from "@stella/contracts/chat-evidence";
-import { remoteConversations } from "@stella/contracts/remote-conversations";
 
 const EMPTY: EvidenceCardSet = { cards: [], overflowCount: 0 };
 
@@ -12,13 +11,8 @@ const requestCards = (key: string, filePaths: string[], conversationId: string |
   if (existing) return existing;
   const bridge = window.electronAPI?.chatEvidence;
   if (!bridge) return Promise.resolve(EMPTY);
-  const remote = conversationId ? remoteConversations() : null;
-  const local =
-    remote?.localCopy && remote.owns(conversationId)
-      ? Promise.all(filePaths.map(async (path) => (await remote.localCopy!(conversationId!, path)) ?? path))
-      : Promise.resolve(filePaths);
-  const work = local
-    .then((paths) => bridge.cards(paths, { conversationId }))
+  const work = bridge
+    .cards(filePaths, { conversationId })
     .then((set) => {
       resolved.set(key, set);
       return set;

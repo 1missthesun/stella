@@ -4,7 +4,7 @@
 // web through the DOM host.
 import { Component, createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from "react";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
-import { VIEW_CENTRE_PROP, centreViewContent } from "@stella/views/layout";
+import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Select, Switch, Tabs, TextField, type IconData } from "../kit";
 import { font, fontSize, hex, look, mix, radius as radii, useTokens, type Tokens } from "../theme";
@@ -78,7 +78,8 @@ function boxProps(p: Record<string, unknown>, t: Tokens, paint: Paint): Record<s
   else if (typeof p.align === "string") out.align = p.align;
   if (typeof p.justify === "string") out.justify = p.justify;
   if (p.wrap) out.wrap = true;
-  if (typeof p.grow === "number") out.grow = p.grow;
+  const grow = viewGrow(p.grow);
+  if (grow !== undefined) out.grow = grow;
   if (p.shrink === 0 || p.shrink === false) out.shrink = false;
   for (const [from, to] of [["width", "w"], ["height", "h"], ["minWidth", "minW"], ["maxWidth", "maxW"], ["minHeight", "minH"], ["maxHeight", "maxH"]] as const) {
     const v = size(p[from]);
@@ -163,7 +164,7 @@ function ViewText({ node, paint, t }: { node: ViewNode; paint: Paint; t: Tokens 
     ...(typeof p.align === "string" ? { textAlign: p.align } : {}),
     ...(typeof p.lines === "number" ? { maxLines: p.lines, truncate: true } : {}),
     ...(p.selectable ? { selectable: true } : {}),
-    ...(typeof p.grow === "number" ? { grow: p.grow } : {}),
+    ...(viewGrow(p.grow) !== undefined ? { grow: viewGrow(p.grow) } : {}),
     ...(size(p.width) !== undefined ? { w: size(p.width) } : {}),
     ...(size(p.maxWidth) !== undefined ? { maxW: size(p.maxWidth) } : {}),
     ...(p.hidden ? { hidden: true } : {}),
@@ -378,7 +379,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
       const change = fire("onChange");
       const submit = fire("onSubmit");
       return (
-        <col {...(p.grow ? boxProps({ width: p.width, grow: p.grow }, t, paint) : fillMain(p.width, inRow))}>
+        <col {...(viewGrow(p.grow) ? boxProps({ width: p.width, grow: p.grow }, t, paint) : fillMain(p.width, inRow))}>
           <TextField id={id} value={String(p.value ?? "")} {...(typeof p.placeholder === "string" ? { placeholder: p.placeholder } : {})} {...(typeof p.label === "string" ? { label: p.label } : {})} {...(typeof p.error === "string" ? { error: p.error } : {})} multiline={Boolean(p.multiline)} secure={Boolean(p.secure)} disabled={Boolean(p.disabled)} autoFocus={Boolean(p.autoFocus)} onValueChange={(v) => change?.(v)} onSubmit={(v) => submit?.(v)} />
         </col>
       );
@@ -606,7 +607,7 @@ function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: str
   const keys = (Array.isArray(p.rowKeys) ? p.rowKeys : []) as (string | number)[];
   const gap = typeof p.gap === "number" ? p.gap : 0;
   const estimate = typeof p.estimatedItemHeight === "number" ? p.estimatedItemHeight : 44;
-  const bounded = p.height !== undefined || typeof p.grow === "number";
+  const bounded = p.height !== undefined || viewGrow(p.grow) !== undefined;
   // A windowed list (VIEW_HOST_FEATURES "listWindows") carries only the rows around what's shown,
   // from `rowStart` on, of `count`: the rest are placeholders of the estimated height. When the rows
   // on screen near the window's edge they go back to the program, which renders the rows around them.
@@ -701,7 +702,7 @@ function ViewList({ id, node, path, t }: { id: string; node: ViewNode; path: str
   );
   if (!bounded) return windowed ? <col w="full">{list}</col> : <col w="full">{body}</col>;
   return (
-    <col id={`${id}-scroll`} scrollY w="full" minH={0} {...(size(p.height) !== undefined ? { h: size(p.height) } : {})} {...(typeof p.grow === "number" ? { grow: p.grow } : {})}>
+    <col id={`${id}-scroll`} scrollY w="full" minH={0} {...(size(p.height) !== undefined ? { h: size(p.height) } : {})} {...(viewGrow(p.grow) !== undefined ? { grow: viewGrow(p.grow) } : {})}>
       {list}
     </col>
   );

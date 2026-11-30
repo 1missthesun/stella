@@ -152,7 +152,9 @@ export function boxStyle(p: BoxProps, base: string): BoxStyle {
   if (p.maxW !== undefined) s.maxWidth = size(p.maxW);
   if (p.minH !== undefined) s.minHeight = size(p.minH);
   if (p.maxH !== undefined) s.maxHeight = size(p.maxH);
-  if (p.grow !== undefined) s.flex = `${p.grow} 1 0%`;
+  // `grow` alone (`true`, past its number type) is a share of 1, as a View's `grow` is: CSS has no `flex: true 1 0%`.
+  const grow = (p.grow as unknown) === true ? 1 : p.grow;
+  if (typeof grow === "number") s.flex = `${grow} 1 0%`;
   if (p.basis !== undefined) s.flexBasis = typeof p.basis === "number" ? px(p.basis) : p.basis;
   if (p.shrink) {
     s.flexShrink = 1;

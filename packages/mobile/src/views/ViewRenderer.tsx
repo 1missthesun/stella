@@ -37,7 +37,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
 import Svg, { Path } from "react-native-svg";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
-import { centreViewContent } from "@stella/views/layout";
+import { centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
 import { AssistantMarkdown } from "../components/AssistantMarkdown";
 import { AudioPlayerView } from "../components/AudioPlayerView";
@@ -150,19 +150,19 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
   switch (node.t) {
     case "Column":
       return (
-        <Box p={p} style={boxStyle(p, colors, paint)}>
+        <Box p={p} style={boxStyle(p, colors, paint, inRow)}>
           <Kids node={node} />
         </Box>
       );
     case "Row":
       return (
-        <Box p={p} style={[{ flexDirection: "row" }, boxStyle({ align: "center", ...p }, colors, paint)]}>
+        <Box p={p} style={[{ flexDirection: "row" }, boxStyle({ align: "center", ...p }, colors, paint, inRow)]}>
           <Kids node={node} row />
         </Box>
       );
     case "Stack":
       return (
-        <Box p={p} style={[{ position: "relative" }, boxStyle(p, colors, paint)]}>
+        <Box p={p} style={[{ position: "relative" }, boxStyle(p, colors, paint, inRow)]}>
           {(node.c ?? []).map((child, i) =>
             i === 0 ? (
               <ViewNodeView key={childKey(child, i)} node={child} />
@@ -208,7 +208,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
       );
     case "Video":
       return (
-        <View style={[{ width: "100%", aspectRatio: 16 / 9, overflow: "hidden" }, boxStyle({ ...p, padding: undefined }, colors, paint)]}>
+        <View style={[{ width: "100%", aspectRatio: 16 / 9, overflow: "hidden" }, boxStyle({ ...p, padding: undefined }, colors, paint, inRow)]}>
           <VideoPlayerView uri={String(p.src ?? "")} posterUri={null} colors={colors} />
         </View>
       );
@@ -263,6 +263,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
 
 function ViewGrid({ node }: { node: ViewNode }) {
   const { colors, paint } = useRender();
+  const inRow = useContext(InRow);
   const p = node.p ?? {};
   const columns = Math.max(1, Math.round(Number(p.columns) || 2));
   const gap = typeof p.gap === "number" ? p.gap : 0;
@@ -270,7 +271,7 @@ function ViewGrid({ node }: { node: ViewNode }) {
   const rows: ViewChild[][] = [];
   for (let i = 0; i < children.length; i += columns) rows.push(children.slice(i, i + columns));
   return (
-    <Box p={p} style={[boxStyle({ ...p, gap: undefined }, colors, paint), { gap }]}>
+    <Box p={p} style={[boxStyle({ ...p, gap: undefined }, colors, paint, inRow), { gap }]}>
       {rows.map((row, r) => (
         <View key={r} style={{ flexDirection: "row", gap }}>
           {Array.from({ length: columns }, (_, c) => {
@@ -289,10 +290,11 @@ function ViewGrid({ node }: { node: ViewNode }) {
 
 function ViewScroll({ node }: { node: ViewNode }) {
   const { colors, paint } = useRender();
+  const inRow = useContext(InRow);
   const p = node.p ?? {};
   const ref = useRef<ScrollView>(null);
   const gap = typeof p.gap === "number" ? p.gap : undefined;
-  const outer = boxStyle({ ...p, padding: undefined, gap: undefined, align: undefined, justify: undefined, ...(p.height === undefined && p.maxHeight === undefined && p.grow === undefined ? { grow: 1 } : {}) }, colors, paint);
+  const outer = boxStyle({ ...p, padding: undefined, gap: undefined, align: undefined, justify: undefined, ...(p.height === undefined && p.maxHeight === undefined && p.grow === undefined ? { grow: 1 } : {}) }, colors, paint, inRow);
   const inner = boxStyle({ padding: p.padding, gap: p.gap, align: p.align, justify: p.justify }, colors, paint);
   if (p.horizontal) {
     return (
@@ -319,6 +321,7 @@ function ViewScroll({ node }: { node: ViewNode }) {
 
 function ViewPressable({ node, fire }: { node: ViewNode; fire: (name: string) => ((value?: unknown) => void) | undefined }) {
   const { colors, paint } = useRender();
+  const inRow = useContext(InRow);
   const p = node.p ?? {};
   const press = fire("onPress");
   const double = fire("onDoublePress");
@@ -328,7 +331,7 @@ function ViewPressable({ node, fire }: { node: ViewNode; fire: (name: string) =>
   const disabled = Boolean(p.disabled);
   const lastTap = useRef(0);
   const pressFill = paint(p.pressBackground) ?? (press || double ? mix(colors.text, 8, "transparent") : undefined);
-  const base = boxStyle(p, colors, paint);
+  const base = boxStyle(p, colors, paint, inRow);
   const body = (
     <Pressable
       disabled={disabled || (!press && !double && !long)}
@@ -418,7 +421,7 @@ function ViewText({ node }: { node: ViewNode }) {
     color: v.muted ? colors.textMuted : colors.text,
     ...runStyle(p, paint),
     ...(typeof p.align === "string" ? { textAlign: p.align === "end" ? "right" : p.align === "center" ? "center" : "left" } : {}),
-    ...(typeof p.grow === "number" ? { flexGrow: p.grow, flexShrink: 1 } : {}),
+    ...(viewGrow(p.grow) !== undefined ? { flexGrow: viewGrow(p.grow), flexShrink: 1 } : {}),
     ...(sizeOf(p.width) !== undefined ? { width: sizeOf(p.width) } : {}),
     ...(sizeOf(p.maxWidth) !== undefined ? { maxWidth: sizeOf(p.maxWidth) } : {}),
     ...(p.hidden ? { display: "none" } : {}),
@@ -575,7 +578,7 @@ function ViewTextField({ p, inRow, onChange, onSubmit }: { p: Record<string, unk
   }, [value]);
   const multiline = Boolean(p.multiline);
   const error = typeof p.error === "string" && p.error ? p.error : null;
-  const outer = typeof p.grow === "number" ? { flexGrow: p.grow, flexBasis: 0, minWidth: 0, ...(sizeOf(p.width) !== undefined ? { width: sizeOf(p.width) } : {}) } : fillMain(p.width, inRow);
+  const outer = viewGrow(p.grow) ? { flexGrow: viewGrow(p.grow), flexBasis: 0, minWidth: 0, ...(sizeOf(p.width) !== undefined ? { width: sizeOf(p.width) } : {}) } : fillMain(p.width, inRow);
   return (
     <View style={[outer, { gap: 6 }]}>
       <FieldLabel text={p.label} />
@@ -916,7 +919,7 @@ function ViewList({ node }: { node: ViewNode }) {
   const gap = typeof p.gap === "number" ? p.gap : 0;
   const body = rows.map((row, i) => <ListRow key={String(keys[i] ?? i)} row={row} index={i} last={i === rows.length - 1} gap={gap} dividers={Boolean(p.dividers)} />);
   const height = sizeOf(p.height);
-  if (height === undefined && typeof p.grow !== "number") return <View style={{ alignSelf: "stretch" }}>{body}</View>;
+  if (height === undefined && viewGrow(p.grow) === undefined) return <View style={{ alignSelf: "stretch" }}>{body}</View>;
   return (
     <ScrollView style={listScrollStyle(height, p.grow)} nestedScrollEnabled removeClippedSubviews>
       {body}
@@ -928,7 +931,7 @@ const listScrollStyle = (height: number | `${number}%` | undefined, grow: unknow
   alignSelf: "stretch",
   minHeight: 0,
   ...(height !== undefined ? { height } : {}),
-  ...(typeof grow === "number" ? { flexGrow: grow } : {}),
+  ...(viewGrow(grow) !== undefined ? { flexGrow: viewGrow(grow) } : {}),
 });
 
 function ListRow({ row, index, last, gap, dividers, onHeight }: { row: ViewChild[]; index: number; last: boolean; gap: number; dividers: boolean; onHeight?: (index: number, height: number) => void }) {
@@ -951,7 +954,7 @@ function ListRow({ row, index, last, gap, dividers, onHeight }: { row: ViewChild
 function WindowedList({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: number }) {
   const p = node.p ?? {};
   const height = sizeOf(p.height);
-  if (height === undefined && typeof p.grow !== "number") return <WindowedRows node={node} onVisibleRows={onVisibleRows} />;
+  if (height === undefined && viewGrow(p.grow) === undefined) return <WindowedRows node={node} onVisibleRows={onVisibleRows} />;
   return (
     // No removeClippedSubviews: the window already keeps off-screen rows out, and on iOS it blanked
     // the whole list for seconds during fling bursts.

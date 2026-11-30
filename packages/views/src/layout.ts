@@ -7,6 +7,9 @@ import type { ViewChild, ViewNode } from "./protocol";
 /** The prop a renderer reads to centre a node in its parent's width (set only by `centreViewContent`). */
 export const VIEW_CENTRE_PROP = "$centre";
 
+/** A node's `grow` as its share of the free room: `grow` written alone (`true`) is a share of 1, a number is that share, anything else none. */
+export const viewGrow = (value: unknown): number | undefined => (typeof value === "number" ? value : value === true ? 1 : undefined);
+
 const isNode = (child: ViewChild | null | undefined): child is ViewNode => typeof child === "object" && child !== null;
 
 /** A width that leaves room beside it: points, "fit", or a percentage under 100. */

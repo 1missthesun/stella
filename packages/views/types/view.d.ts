@@ -31,7 +31,8 @@ declare module "@stella/view" {
     align?: "start" | "center" | "end" | "stretch" | "baseline";
     justify?: "start" | "center" | "end" | "between" | "around" | "evenly";
     wrap?: boolean;
-    grow?: number;
+    /** Share of the free room along the parent's direction: `grow` alone is a share of 1, a number that share (two `grow` Columns in a Row split it evenly). */
+    grow?: number | boolean;
     shrink?: number;
     width?: Size;
     height?: Size;
@@ -154,7 +155,7 @@ declare module "@stella/view" {
     disabled?: boolean;
     autoFocus?: boolean;
     width?: Size;
-    grow?: number;
+    grow?: number | boolean;
   }>;
   export const Checkbox: HostComponent<{ key?: Key; checked: boolean; onChange?: (checked: boolean) => void; label?: string; disabled?: boolean }>;
   export const Switch: HostComponent<{ key?: Key; checked: boolean; onChange?: (checked: boolean) => void; label?: string; description?: string; disabled?: boolean }>;
@@ -206,7 +207,7 @@ declare module "@stella/view" {
     gap?: number;
     dividers?: boolean;
     height?: Size;
-    grow?: number;
+    grow?: number | boolean;
   }): Element;
   export type ChartType = "line" | "area" | "bar" | "pie" | "scatter";
   /** A chart of `data` rows: `x` names the category or x field, `y` one or more series fields. With no rows it draws an empty plot: say why yourself. */

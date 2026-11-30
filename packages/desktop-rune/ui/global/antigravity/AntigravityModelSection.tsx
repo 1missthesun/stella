@@ -1,6 +1,5 @@
 import { Button, T } from "../../kit/compat";
 import { useAntigravity as useAntigravitySheet } from "./antigravity.styles";
-import { usePill } from "../shared/pill.styles";
 import type { ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import { EnginePlace } from "../execution-placement/EnginePlace";

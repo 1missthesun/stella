@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsCardHeader } from "../parts";
-import { Button, Switch, T } from "../../kit/compat";
-import { usePill } from "../../global/shared/pill.styles";
+import { Button, Switch } from "../../kit/compat";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useState } from "react";
 import { PromptPresetCard } from "../PromptPresetCard";

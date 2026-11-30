@@ -22,8 +22,6 @@ type NavSnapshot = {
 };
 type Listener = () => void;
 export const OVERVIEW_ENTRY_ID = "__overview__";
-export const DISPLAY_PANEL_MIN_WIDTH = 320;
-export const DISPLAY_MAIN_CONTENT_MIN_WIDTH = 352;
 const STORAGE_KEY_WIDTH = "stella.displayPanel.width";
 const STORAGE_KEY_EXPANDED = "stella.displayPanel.expanded";
 const readPersistedWidth = (): number | null => {
@@ -340,5 +338,3 @@ const useLayoutSlice = <T>(pick: (snapshot: LayoutSnapshot) => T) =>
     () => pick(displayTabs.getLayoutSnapshot()),
   );
 export const useDisplayPanelOpen = () => useLayoutSlice((s) => s.panelOpen);
-export const useDisplayPanelExpanded = () =>
-  useLayoutSlice((s) => s.panelExpanded);

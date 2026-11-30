@@ -171,61 +171,6 @@ export const gmailReadMail = async (get: Fetcher, id: string): Promise<GmailMail
   };
 };
 
-export const gmailAttachmentBase64 = async (get: Fetcher, messageId: string, attachmentId: string): Promise<string> => {
-  const answer = (await get(
-    `${GMAIL_API}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
-  )) as JsonObject;
-  const data = str(answer.data);
-  return data.replace(/-/gu, "+").replace(/_/gu, "/");
-};
-
-export const gmailSetInbox = async (get: Fetcher, id: string, inInbox: boolean): Promise<void> => {
-  await get(`${GMAIL_API}/messages/${encodeURIComponent(id)}/modify`, {
-    method: "POST",
-    body: inInbox ? { addLabelIds: ["INBOX"] } : { removeLabelIds: ["INBOX"] },
-  });
-};
-
-export const gmailMarkRead = async (get: Fetcher, ids: string[]): Promise<void> => {
-  if (ids.length === 0) return;
-  await get(`${GMAIL_API}/messages/batchModify`, { method: "POST", body: { ids, removeLabelIds: ["UNREAD"] } });
-};
-
-export const gmailArchiveMany = async (get: Fetcher, ids: string[]): Promise<void> => {
-  for (let start = 0; start < ids.length; start += 500) {
-    await get(`${GMAIL_API}/messages/batchModify`, {
-      method: "POST",
-      body: { ids: ids.slice(start, start + 500), removeLabelIds: ["INBOX"] },
-    });
-  }
-};
-
-export const gmailWritingSamples = async (get: Fetcher, max = 4): Promise<string[]> => {
-  const list = (await get(
-    `${GMAIL_API}/messages?${new URLSearchParams({ q: "in:sent newer_than:120d -in:chats", maxResults: "12" }).toString()}`,
-  )) as JsonObject;
-  const ids = (Array.isArray(list.messages) ? list.messages : []).map((entry) => str(isRecord(entry) ? entry.id : "")).filter(Boolean);
-  const samples: string[] = [];
-  for (const id of ids) {
-    if (samples.length >= max) break;
-    const mail = await gmailReadMail(get, id).catch(() => null);
-    const text = mail?.text.replace(/\n{3,}/gu, "\n\n").trim() ?? "";
-    const own = text.split(/\n(?:On .+wrote:|-{2,} ?Forwarded message|From: )/u)[0]!.trim();
-    if (own.length >= 40) samples.push(own.slice(0, 450));
-  }
-  return samples;
-};
-
-export const gmailLabelsOf = async (get: Fetcher, id: string): Promise<string[] | null> => {
-  try {
-    const message = (await get(`${GMAIL_API}/messages/${encodeURIComponent(id)}?format=minimal`)) as JsonObject;
-    return Array.isArray(message.labelIds) ? message.labelIds.map(String) : [];
-  } catch (error) {
-    if (error instanceof GoogleApiError && error.status === 404) return null;
-    throw error;
-  }
-};
-
 export const gmailSentPeople = async (get: Fetcher): Promise<Map<string, { count: number; lastAt: number }>> => {
   const list = (await get(
     `${GMAIL_API}/messages?${new URLSearchParams({ q: "in:sent newer_than:180d", maxResults: String(SENT_SCAN) }).toString()}`,

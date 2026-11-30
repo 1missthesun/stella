@@ -16,24 +16,7 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import {
-  ConversationBusy,
-  type ContextEdit,
-  defineDoc,
-  InboxDoc,
-  LiveDoc,
-  type Agent,
-  type Conversation,
-  type ConversationId,
-  type Cursor,
-  type EntryId,
-  type EntryRecord,
-  type Harness,
-  type ModelRef,
-  type Submission,
-  type TaskId,
-  type UserInput,
-} from "@earendil-works/pi-durable";
+import { ConversationBusy, defineDoc, InboxDoc, LiveDoc, type Agent, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type Harness, type ModelRef, type Submission, type TaskId, type UserInput } from "@earendil-works/pi-durable";
 import {
   formatAgentMessage,
   type AgentDirectoryAgentRow,

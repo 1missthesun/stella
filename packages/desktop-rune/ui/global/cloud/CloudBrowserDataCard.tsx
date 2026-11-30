@@ -1,7 +1,6 @@
 import { SettingsCard, SettingsRow } from "../../settings/parts";
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T, showToast } from "../../kit/compat";
 import { useSettings } from "../../settings/settings.styles";
-import { usePill } from "../shared/pill.styles";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
 import { useState } from "react";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";

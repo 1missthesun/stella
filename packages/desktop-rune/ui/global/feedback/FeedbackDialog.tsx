@@ -1,6 +1,5 @@
 import { Button, Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, T, TextField, showToast } from "../../kit/compat";
 import { useAccountDialogs } from "./account-dialogs.styles";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useEffect, useState } from "react";
 import {
   FEEDBACK_CONTACT_MAX_CHARS,

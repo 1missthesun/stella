@@ -2,7 +2,6 @@
 // registry, each window's electronAPI, the message-box queue main raises, and the plumbing of web
 // windows' `<webview>`s (custom schemes, navigation, executeJavaScript).
 
-import path from "node:path";
 import { blob, freeBlob } from "../bridge";
 import { BrowserWindow, hostWindows, openWindowFrom, type WindowSnapshot } from "../electron/browser-window";
 import { engine } from "../electron/engine";

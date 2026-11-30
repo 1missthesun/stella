@@ -26,9 +26,6 @@ export const parseCliBridgeEndpoint = (endpoint: string): CliBridgeEndpoint => {
   };
 };
 
-export const cliBridgeEndpointNeedsToken = (endpoint: CliBridgeEndpoint): boolean =>
-  isNamedPipe(endpoint.path);
-
 export const isUsableCliBridgeToken = (token: string | undefined): token is string =>
   typeof token === "string" &&
   token.length >= MIN_TOKEN_LENGTH &&

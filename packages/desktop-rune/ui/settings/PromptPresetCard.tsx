@@ -1,8 +1,7 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow, SettingsSelect } from "./parts";
-import { Button, Input, Select, T } from "../kit/compat";
+import { Button, Input, T } from "../kit/compat";
 import { useSettings } from "./settings.styles";
 import { usePromptPresetCard } from "./PromptPresetCard.styles";
-import { usePill } from "../global/shared/pill.styles";
 import { SettingsCardTitle } from "./settings-card-targets";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";

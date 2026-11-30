@@ -307,9 +307,6 @@ export const setAgentLogHolder = (
   );
 };
 
-export const agentLogHolder = (db: OwnerDbReader, threadId: string): string | null =>
-  readHolder(db, threadId)?.holder ?? null;
-
 const lastSeq = (db: OwnerDbReader, threadId: string): number =>
   db.one<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM agent_log_records WHERE thread_id = ?", threadId)?.seq ?? -1;
 

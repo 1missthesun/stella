@@ -37,10 +37,7 @@ import { drawerProgress } from "../lib/drawer";
 import { UserAskEscalationSection } from "./settings/UserAskEscalationSection";
 import { SavedLoginsSection } from "./settings/SavedLoginsSection";
 import { ServerSection } from "./settings/ServerSection";
-import {
-  makeSettingsStyles,
-  type SettingsStyles,
-} from "./settings/settings-styles";
+import { makeSettingsStyles } from "./settings/settings-styles";
 import { env } from "../config/env";
 import { authClient } from "../lib/auth-client";
 import {

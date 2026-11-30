@@ -1,6 +1,5 @@
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../kit/compat";
 import { useAccountDialogs } from "../feedback/account-dialogs.styles";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useState } from "react";
 import { useDesktopAuthSession } from "@/global/auth/services/auth-session";
 import { useT } from "@/shared/i18n";

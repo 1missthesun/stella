@@ -17,7 +17,7 @@ import {
   WORKING_INDICATOR_THINKING_LABEL_MS,
   type WorkingIndicatorCharacterState,
 } from "@/features/chat/working-indicator-state";
-import { radius, useTokens } from "../theme";
+import { useTokens } from "../theme";
 import { SwapText } from "./SwapText";
 import { CHAT_ACTIVITY_SHIMMER_GROUP } from "./TextShimmer";
 import { useChatSurfaceLook } from "./chat-text";

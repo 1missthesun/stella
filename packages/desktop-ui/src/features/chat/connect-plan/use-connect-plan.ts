@@ -378,4 +378,3 @@ export function useConnectPlan({
   };
 }
 
-export type ConnectPlanController = ReturnType<typeof useConnectPlan>;

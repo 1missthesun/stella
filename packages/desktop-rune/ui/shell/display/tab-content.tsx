@@ -12,7 +12,7 @@ import { sourceDiffBatches, useSourceDiffBatches, type SourceDiffBatch } from "@
 import { isPlainTextPath } from "@/features/workspace-display/path-to-viewer";
 import { useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace-stage/viewer-item-context";
 import { usePreviewParser } from "../../replace/shell/display/use-preview-parser";
-import { EmptyState, Icons, useRetainedSurfaceActive, type EmptyStateMotif } from "../../kit";
+import { useRetainedSurfaceActive } from "../../kit";
 import { CHAT_TEXT, markdownHasTable } from "../../kit";
 import { alpha, font, look, mixOklch, derive, useTokens, type Tokens } from "../../theme";
 import { Markdown } from "../../chat/Markdown";

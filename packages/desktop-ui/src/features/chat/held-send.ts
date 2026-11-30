@@ -33,8 +33,6 @@ export const clearHeldSend = (conversationId?: string | null): void => {
   held = null;
 };
 
-export const hasHeldSend = (): boolean => held !== null;
-
 export const isRetryingHeldSend = (): boolean => quietMisses;
 
 export const retryHeldSend = async ({ attempts = 1, spacingMs = 1500 } = {}): Promise<void> => {

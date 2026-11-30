@@ -334,14 +334,3 @@ export type LocalChatLineageWindow = {
   hasOlder: boolean;
 };
 
-export type LocalChatAgentReport = {
-  threadId: string;
-  description: string;
-  agentType: string;
-  status: "running" | "completed" | "error" | "canceled";
-  result?: string;
-  error?: string;
-  startedAt: number;
-  completedAt?: number;
-};
-

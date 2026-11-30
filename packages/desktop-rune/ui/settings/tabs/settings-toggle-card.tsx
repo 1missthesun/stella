@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsCardHeader } from "../parts";
 import { Button, Switch } from "../../kit/compat";
-import { usePill } from "../../global/shared/pill.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useT } from "@/shared/i18n";
 

@@ -13,15 +13,7 @@ import type { ExecutionSession } from "../sandbox-client.js";
 import { ownerGateStub } from "../rpc-release.js";
 import { slackTry } from "./api.js";
 import { SLACK_PATHS, slackPublicOrigin, slackSecret } from "./config.js";
-import {
-  KEY_PREFIX,
-  PREVIEW_CSP,
-  cleanPath,
-  decodePath,
-  extensionOf,
-  previewBucket,
-  servingHeaders,
-} from "./preview-helpers.js";
+import { KEY_PREFIX, cleanPath, decodePath, extensionOf, previewBucket, servingHeaders } from "./preview-helpers.js";
 export { KEY_PREFIX, cleanPath, decodePath, extensionOf, previewBucket, servingHeaders };
 import { signToken, verifyToken, type TokenKind } from "./signed-token.js";
 import { loadInstallation } from "./store.js";

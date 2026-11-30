@@ -1,7 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../../settings/parts";
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
 import { useSettings } from "../../settings/settings.styles";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useLayoutEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { useCloudMemoryReimport } from "@/features/cloud/use-cloud-memory-reimport";

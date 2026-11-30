@@ -3,8 +3,6 @@
 // else the one of the user's region. Pure JavaScript with Intl, which Bun, browsers and Hermes have;
 // every Intl call has a plain fallback for engines with a partial Intl.
 
-export type ValueFormat = "number" | "currency" | "percent" | "date";
-
 /** The device's locale ("en-GB", "pt-PT"). */
 export const viewLocale = (): string => {
   try {

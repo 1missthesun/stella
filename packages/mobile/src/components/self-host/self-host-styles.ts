@@ -189,4 +189,3 @@ export const makeSelfHostStyles = (colors: Colors) =>
     },
   } as const);
 
-export type SelfHostStyles = ReturnType<typeof makeSelfHostStyles>;

@@ -250,11 +250,6 @@ export const workspaceRepoDeletes = (db: D1Database, teamId: string): D1Prepared
   db.prepare("DELETE FROM slack_conversation_repos WHERE team_id = ?").bind(teamId),
 ];
 
-export const deleteWorkspaceRepos = async (env: Cloudflare.Env, teamId: string): Promise<void> => {
-  const db = d1(env);
-  await db.batch(workspaceRepoDeletes(db, teamId));
-};
-
 export const repoSettings = async (
   env: Cloudflare.Env,
   record: SlackRepoRecord,

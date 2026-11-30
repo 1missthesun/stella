@@ -6,7 +6,6 @@ import { promisify } from "node:util";
 import zlib from "node:zlib";
 
 const deflateRaw = promisify(zlib.deflateRaw);
-const inflateRaw = promisify(zlib.inflateRaw);
 
 const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
@@ -156,24 +155,6 @@ export async function readZipEntries(filePath: string): Promise<ZipEntry[]> {
       at = next;
     }
     return entries;
-  } finally {
-    await file.close();
-  }
-}
-
-/** One entry's contents, inflated and checked against its CRC-32. */
-export async function readZipEntry(filePath: string, entry: ZipEntry): Promise<Buffer> {
-  if (entry.encrypted) throw new Error(`${entry.name} is encrypted`);
-  if (entry.method !== STORED && entry.method !== DEFLATED) throw new Error(`${entry.name} uses compression method ${entry.method}`);
-  const file = await open(filePath, "r");
-  try {
-    const header = await readAt(file, entry.offset, 30);
-    if (header.readUInt32LE(0) !== LOCAL_HEADER) throw new Error(`${entry.name}: local header is missing`);
-    const dataAt = entry.offset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
-    const raw = await readAt(file, dataAt, entry.compressedSize);
-    const data = entry.method === STORED ? raw : await inflateRaw(raw);
-    if (data.length !== entry.size || zlib.crc32(data) !== entry.crc32) throw new Error(`${entry.name} is corrupt`);
-    return data;
   } finally {
     await file.close();
   }

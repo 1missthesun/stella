@@ -16,7 +16,6 @@ import { useEmailUnseenCount } from "@/features/email/email-unseen";
 import { Icons, type IconData } from "../../kit";
 import { derive, fontSize, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
-import { SHELL_TOPBAR_HEIGHT } from "../metrics";
 import { GroupIcon } from "./chrome";
 import { NewTabMenu } from "./NewTabMenu";
 

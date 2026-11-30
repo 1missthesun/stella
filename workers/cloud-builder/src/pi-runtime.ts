@@ -1,4 +1,4 @@
-import { isScheduleGoneText, UNLISTED_SCHEDULES_WAKER } from "@stella/contracts/agent-waiting";
+import { isScheduleGoneText } from "@stella/contracts/agent-waiting";
 import { parseHandoffTokens } from "@stella/contracts/context-handoff";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";

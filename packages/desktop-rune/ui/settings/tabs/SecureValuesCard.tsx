@@ -1,7 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
 import { Button, Form, Switch, T, TextField, type DomEvent } from "../../kit/compat";
 import { useSettings } from "../settings.styles";
-import { usePill } from "../../global/shared/pill.styles";
 import { SettingsTabHeader } from "../AiryControls";
 import { useCallback, useEffect, useState } from "react";
 import type { UserAskStoredSecureValue } from "@stella/contracts/user-ask";

@@ -1,5 +1,4 @@
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, showToast } from "../../kit/compat";
-import { usePill } from "../shared/pill.styles";
 import { serverNow } from "@stella/contracts/server-clock";
 import { useCallback, useEffect, useState } from "react";
 import type {

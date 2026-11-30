@@ -47,9 +47,6 @@ export type ConversationImagesEnv = Pick<
 export const ownerConversationImagesPrefix = async (ownerId: string): Promise<string> =>
   `${CONVERSATION_IMAGES_ROOT}${await sha256Hex(ownerId)}/`;
 
-export const conversationImagesPrefix = async (scope: ConversationImageScope): Promise<string> =>
-  `${await ownerConversationImagesPrefix(scope.ownerId)}${scope.conversationId}/`;
-
 const withTimeout = <T>(work: Promise<T>, label: string): Promise<T> =>
   Effect.runPromise(
     Effect.tryPromise({ try: () => work, catch: (error) => error }).pipe(

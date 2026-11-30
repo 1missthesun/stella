@@ -26,8 +26,6 @@ export const VIEW_INDEX_LIMITS = {
  */
 export type ViewKind = "view" | "app";
 
-export const VIEW_KINDS: readonly ViewKind[] = ["view", "app"];
-
 export const isViewKind = (value: unknown): value is ViewKind => value === "view" || value === "app";
 
 /** A listed view's kind; a server from before kinds lists none, and those are views. */

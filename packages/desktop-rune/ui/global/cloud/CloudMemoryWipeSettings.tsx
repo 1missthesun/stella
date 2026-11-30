@@ -1,7 +1,6 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../../settings/parts";
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, T, TextField } from "../../kit/compat";
 import { useSettings } from "../../settings/settings.styles";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { useT } from "@/shared/i18n";
 import type { MemoryWipeJob } from "@stella/contracts/backend/home";

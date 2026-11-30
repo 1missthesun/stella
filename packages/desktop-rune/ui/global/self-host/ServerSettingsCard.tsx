@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardHeader } from "../../settings/parts";
 import { Button, CloudIcon, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Monitor, Plus, Press, T, Trash2, showToast, tx } from "../../kit/compat";
-import { usePill } from "../shared/pill.styles";
 import { useSelfHost } from "./self-host.styles";
 import { useSettings } from "../../settings/settings.styles";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";

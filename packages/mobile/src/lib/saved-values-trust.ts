@@ -136,8 +136,6 @@ export const savedValuesNeedsAnswer = (trust: SavedValuesTrustView): boolean =>
 export const useSavedValuesTrust = (): SavedValuesTrustView =>
   useSyncExternalStore(subscribeSavedValues, () => view);
 
-export const savedValuesState = (): SavedValuesState | null => state;
-
 export const savedValuesVersion = (): string =>
   state
     ? [

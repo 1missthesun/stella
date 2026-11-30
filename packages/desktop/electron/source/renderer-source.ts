@@ -1175,4 +1175,3 @@ export const createRendererSource = async (options: RendererSourceOptions) => {
   };
 };
 
-export type RendererSource = Awaited<ReturnType<typeof createRendererSource>>;

@@ -2,7 +2,6 @@ import { Button, Press, Select, T, tx } from "../../../kit/compat";
 import { useOnboardingChat as useOnboardingChatSheet } from "./onboarding-chat.styles";
 import { useTokens, type Style } from "../../../theme";
 import { useFullShellChat } from "../../shared/full-shell.chat.styles";
-import { useCompactConversation } from "../../shared/compact-conversation.styles";
 import { useFullShellLayout } from "../../shared/full-shell.layout.styles";
 import {
   useCallback,

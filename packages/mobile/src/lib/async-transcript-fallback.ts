@@ -509,49 +509,6 @@ export function loadRecentAsyncTranscriptRows(
   return loadMatchingRows({ threadId, direction: "recent", limit });
 }
 
-export function loadOldestAsyncTranscriptRows(
-  threadId: string,
-  limit: number,
-): Promise<AsyncTranscriptPage> {
-  return loadMatchingRows({ threadId, direction: "oldest", limit });
-}
-
-export async function loadNewerAsyncTranscriptRows(
-  threadId: string,
-  cursor: AsyncTranscriptCursor,
-  limit: number,
-): Promise<AsyncTranscriptPage> {
-  const currentCursor =
-    (await findAsyncTranscriptCursor(threadId, cursor.id)) ?? cursor;
-  return loadMatchingRows({
-    threadId,
-    cursor: currentCursor,
-    direction: "newer",
-    limit,
-  });
-}
-
-async function findAsyncTranscriptCursor(
-  threadId: string,
-  messageId: string,
-): Promise<AsyncTranscriptCursor | null> {
-  const meta = await readMeta(threadId);
-  const locator = (await readLocators(threadId, [messageId])).get(messageId);
-  if (locator && meta.pages.some((page) => page.id === locator.pageId)) {
-    const row = (await readPage(threadId, locator.pageId)).find(
-      (candidate) => candidate.id === messageId,
-    );
-    if (row) return { orderKey: row.orderKey, id: row.id };
-  }
-  for (const descriptor of meta.pages) {
-    const row = (await readPage(threadId, descriptor.id)).find(
-      (candidate) => candidate.id === messageId,
-    );
-    if (row) return { orderKey: row.orderKey, id: row.id };
-  }
-  return null;
-}
-
 export async function synchronizeAsyncTranscriptRows(
   threadId: string,
   incoming: readonly Omit<AsyncTranscriptRow, "orderKey">[],

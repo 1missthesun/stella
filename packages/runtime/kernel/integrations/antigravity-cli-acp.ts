@@ -80,8 +80,6 @@ export const ANTIGRAVITY_SIGN_IN_NEEDED =
   "This computer isn't signed in to Gemini. Sign in with Google in Settings › AI plans.";
 
 export type AntigravityToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
-export type AntigravityToolOutcome = ToolResult;
-
 export type AntigravitySessionRef = {
   sessionKey: string;
   role: "orchestrator" | "worker";
@@ -1013,4 +1011,3 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
   };
 };
 
-export type AntigravityCliRuntime = ReturnType<typeof createAntigravityCliRuntime>;

@@ -33,7 +33,7 @@ import { ottCookieHeader } from "./ott-cookie.js";
 import { ownerGateStub } from "../rpc-release.js";
 import { revokeOwnerSessions } from "../session-revocation.js";
 import { signOutEverywhere } from "./sign-out-everywhere.js";
-import { ownerModeEnabled, ownerModeRefusesAuthPath } from "../selfhost/owner-mode.js";
+import { ownerModeRefusesAuthPath } from "../selfhost/owner-mode.js";
 import { betterAuthCipherKey, betterAuthKeys } from "../secret-rotation.js";
 import {
   authUrl,

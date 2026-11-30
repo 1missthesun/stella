@@ -442,12 +442,6 @@ export const activityRowKey = (row: ActivityRow): string =>
     ? `task:${row.task.id}`
     : `hierarchy:${row.hierarchy.owner.id}`
 
-export type TopLevelActivityWorkUnit = {
-  id: string
-  status: TaskLifecycleStatus
-  working: boolean
-}
-
 export const isActivityTaskWorking = (
   task: Pick<
     TaskItem,
@@ -529,15 +523,6 @@ export const getActivityRowPause = (row: ActivityRow): AgentPause | undefined =>
   getActivityRowStatus(row) === 'running' && !isActivityRowWorking(row)
     ? (row.kind === 'task' ? row.task : row.hierarchy.owner).paused
     : undefined
-
-export const deriveTopLevelActivityWorkUnits = (
-  tasks: readonly TaskItem[],
-): TopLevelActivityWorkUnit[] =>
-  latestTopLevelActivityRows(tasks).map((row) => ({
-    id: activityRowKey(row),
-    status: getActivityRowStatus(row),
-    working: isActivityRowWorking(row),
-  }))
 
 export const countActiveTopLevelActivityWorkUnits = (
   tasks: readonly TaskItem[],

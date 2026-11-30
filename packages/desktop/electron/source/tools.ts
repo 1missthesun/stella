@@ -35,14 +35,3 @@ export type DepTools = Awaited<ReturnType<typeof loadDepTools>>;
 export type TailwindTools = Awaited<ReturnType<typeof loadTailwindTools>>;
 export type RouteTools = Awaited<ReturnType<typeof loadRouteTools>>;
 
-export const loadSourceTools = async () => {
-  const [oxc, deps, tailwind, routes] = await Promise.all([
-    loadOxcTools(),
-    loadDepTools(),
-    loadTailwindTools(),
-    loadRouteTools(),
-  ]);
-  return { ...oxc, ...deps, ...tailwind, ...routes };
-};
-
-export type SourceTools = Awaited<ReturnType<typeof loadSourceTools>>;

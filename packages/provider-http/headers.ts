@@ -74,4 +74,3 @@ export const buildHeaders = (sources: readonly HeadersLike[]): NullableHeaders =
   return { [NULLABLE]: true, values, nulls };
 };
 
-export const headersToRecord = (headers: Headers): Record<string, string> => Object.fromEntries(headers.entries());

@@ -245,9 +245,6 @@ const composioConnectionState = async (
   }
 };
 
-const isConnected = async (ctx: OwnerContext, integrationId: string, options: { force?: boolean } = {}) =>
-  (await connectionState(ctx, integrationId, options)).connected;
-
 const GOOGLE_PROVIDER_KEY = "google_provider";
 
 const googleProviderOf = (db: OwnerDbReader): GoogleProviderState["provider"] =>

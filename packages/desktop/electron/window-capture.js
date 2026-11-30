@@ -215,18 +215,6 @@ export const captureRegionScreenshotNative = async (x, y, width, height) => {
     };
 };
 const HOME_CAPTURE_HELPER = 'home_capture';
-export const captureWindowScreenshotByPid = async (pid, _options) => {
-    if (!hasMacPermission('screen'))
-        return null;
-    if (!Number.isFinite(pid) || pid <= 0)
-        return null;
-    if (process.platform === 'win32') {
-        return runWindowShotWin32(['--shot', `--pid=${Math.round(pid)}`]);
-    }
-    const tempPath = path.join(tmpdir(), `stella_cap_${randomBytes(8).toString('hex')}.png`);
-    const args = [`--pid=${pid}`, `--screenshot=${tempPath}`];
-    return runWindowCapture(HOME_CAPTURE_HELPER, args, tempPath);
-};
 const runWindowCapture = async (helperName, args, tempPath) => {
     try {
         const stdout = await runNativeHelper(helperName, args, { timeout: 5000 });

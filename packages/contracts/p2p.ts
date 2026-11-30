@@ -10,8 +10,6 @@ export const P2P_PROTOCOL_VERSION = 1;
 
 /** QR codes carry `stella://p2p?c=<code>`; the code alone is `stella-p2p1.<…>`. */
 export const P2P_CODE_PREFIX = "stella-p2p1.";
-export const P2P_URL_PREFIX = "stella://p2p?c=";
-
 /**
  * A computer's chat as a device shows it: `local_p2p-<first 16 hex of the computer's id>-<rest
  * of its local_ id>`. It stays a private (`local_`) chat to the UI, and the device routes it to

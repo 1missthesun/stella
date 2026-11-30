@@ -46,13 +46,8 @@ export const loadServerDiscovery = (): Promise<void> => {
   return loading;
 };
 
-export const getServerDiscovery = (): ServerDiscovery | null => discovery;
-
 export const isSelfHostedServer = (): boolean =>
   launchedSelfHosted || discovery?.ownerMode === true;
-
-export const serverFeatureOn = (feature: keyof ServerFeatures): boolean =>
-  !isSelfHostedServer() || discovery?.features[feature] === true;
 
 export const useServerDiscovery = (): ServerDiscovery | null =>
   useSyncExternalStore(subscribe, () => discovery, () => null);

@@ -203,7 +203,6 @@ type Pending = CanvasLinkVisibility | "open" | null;
 function CanvasLinkPanel({ item }: { item: CanvasHtmlItem }) {
   const t = useT();
   const tk = useTokens();
-  const l = shareLook(tk);
   const share = useCanvasShare();
   const fileSource = useContext(DisplayFileSourceContext);
   const canvas = canvasKeyOf(item);

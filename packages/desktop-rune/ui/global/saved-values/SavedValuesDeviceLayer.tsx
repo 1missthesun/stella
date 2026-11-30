@@ -1,7 +1,6 @@
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
 import { useRemoteExecutionConsent } from "../execution/remote-execution-consent.styles";
 import { useSavedValuesDevice } from "./saved-values-device.styles";
-import { usePill } from "../shared/pill.styles";
 import { useEffect, useState } from "react";
 import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";
 import { formatJoinCode } from "@stella/contracts/saved-values-trust";

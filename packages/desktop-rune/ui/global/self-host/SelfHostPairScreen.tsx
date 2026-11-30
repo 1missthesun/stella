@@ -1,6 +1,5 @@
 import { Button, T } from "../../kit/compat";
 import { useSelfHost } from "./self-host.styles";
-import { usePill } from "../shared/pill.styles";
 import { useState } from "react";
 import { useT } from "@/shared/i18n";
 import { settingsPlace } from "@/global/settings/settings-place";

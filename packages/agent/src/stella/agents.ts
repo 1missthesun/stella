@@ -1,32 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { bool, lit, obj, opt, str } from "@earendil-works/pi-schema";
-import {
-  AgentDoc,
-  AssistantEntry,
-  configure,
-  defineDoc,
-  defineExtension,
-  defineTask,
-  defineTool,
-  GenerationTask,
-  hook,
-  LiveDoc,
-  ToolTask,
-  type Conversation,
-  type ConversationHandle,
-  type ConversationId,
-  type EntryId,
-  type Harness,
-  type Tx,
-  type LiveState,
-  type ModelRef,
-  type TaskRuntime,
-  type ToolExecutionApi,
-  type RunFailureReason,
-  type SettledSubmissionRecord,
-  type SubmissionId,
-} from "@earendil-works/pi-durable";
+import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
 import {
   AGENT_MESSAGE_MAX_CHARS,
   agentDirectoryEntry,

@@ -243,8 +243,6 @@ export function agentLogSync(options: {
   return { kick, flush, extension };
 }
 
-export type AgentLogSync = ReturnType<typeof agentLogSync>;
-
 const draftOf = async (
   harness: Harness,
   entry: EntryRecord,

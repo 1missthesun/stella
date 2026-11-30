@@ -2,19 +2,7 @@ import type { TSchema } from "@sinclair/typebox";
 import { generatedImageFileName } from "@stella/contracts/generated-image-name";
 import { stellaImageRequest } from "@stella/contracts/media-models";
 import type { MediaJob } from "@stella/contracts/backend/media";
-import {
-  asNonEmptyString,
-  type CloudMediaArtifact,
-  type CloudMediaDriveFile,
-  type CloudMediaFailure,
-  type CloudMediaToolContext,
-  downloadArtifact,
-  generatedDrivePath,
-  runCloudMediaJob,
-  saveGeneratedFiles,
-  savedFilesText,
-  throwIfAborted,
-} from "./cloud-media-job.js";
+import { asNonEmptyString, type CloudMediaArtifact, type CloudMediaFailure, type CloudMediaToolContext, downloadArtifact, generatedDrivePath, runCloudMediaJob, saveGeneratedFiles, savedFilesText, throwIfAborted } from "./cloud-media-job.js";
 import type { ReplayableAgentTool } from "./tool-replay.js";
 
 export const CLOUD_IMAGE_GEN_TOOL_NAME = "image_gen";
@@ -28,7 +16,6 @@ const NOUN = "Image";
 
 const HTTP_URL_RE = /^https?:\/\//i;
 
-export type CloudImageGenDriveFile = CloudMediaDriveFile;
 export type CloudImageGenToolContext = CloudMediaToolContext;
 export type CloudImageGenArtifact = CloudMediaArtifact;
 

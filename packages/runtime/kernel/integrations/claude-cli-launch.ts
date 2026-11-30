@@ -3,18 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { claudeCliCommandEnv, runCliCommand } from "./claude-cli-command.js";
-import {
-  CLI_REPAIR_TIMEOUT_MS,
-  CLI_VERSION_PATTERN,
-  cliRealPath,
-  createCliKeeper,
-  type CliCheck,
-  type CliInstall,
-  type CliLaunch,
-  type CliRepairOutcome,
-  type CliUnusable,
-  type SelectCliOptions,
-} from "./cli-keeper.js";
+import { CLI_REPAIR_TIMEOUT_MS, CLI_VERSION_PATTERN, cliRealPath, createCliKeeper, type CliInstall, type CliLaunch, type CliRepairOutcome, type CliUnusable } from "./cli-keeper.js";
 import {
   findUnrunnableExternalCliPath,
   resolveExternalCliPath,
@@ -40,12 +29,9 @@ export type ClaudeCliInstallMethod =
   | "other";
 
 export type ClaudeCliInstall = CliInstall<ClaudeCliInstallMethod>;
-export type ClaudeCliCheck = CliCheck;
 export type ClaudeCliLaunch = CliLaunch;
 export type ClaudeCliRepairOutcome = CliRepairOutcome;
 export type ClaudeCliUnusable = CliUnusable<ClaudeCliInstallMethod>;
-export type SelectClaudeCliOptions = SelectCliOptions;
-
 export class ClaudeCliUnusableError extends Error {
   readonly code = CLAUDE_CLI_UNUSABLE_CODE;
   constructor(
@@ -288,13 +274,7 @@ export const claudeCliKeeper = createCliKeeper<ClaudeCliInstallMethod>({
   unusable: (detail) => new ClaudeCliUnusableError(describeClaudeCliUnusable(detail), detail),
 });
 
-export const checkClaudeCli = claudeCliKeeper.probe;
-
 export const noteClaudeCliLaunchFailed = claudeCliKeeper.noteLaunchFailed;
-
-export const lastGoodClaudeCliVersion = claudeCliKeeper.lastGoodVersion;
-
-export const repairClaudeCli = claudeCliKeeper.repair;
 
 export const selectClaudeCli = claudeCliKeeper.select;
 

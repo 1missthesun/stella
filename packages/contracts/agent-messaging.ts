@@ -36,16 +36,6 @@ export const silentEndReport = (lastMessage: string | undefined): string => {
 
 export const doneResultJson = (finalText: string): string => JSON.stringify({ finalText, done: true });
 
-export const resultDone = (resultJson: string | null | undefined): boolean => {
-  if (!resultJson) return false;
-  try {
-    const parsed = JSON.parse(resultJson) as { done?: unknown } | null;
-    return Boolean(parsed && typeof parsed === "object" && parsed.done === true);
-  } catch {
-    return false;
-  }
-};
-
 /**
  * A later turn of a task that had already sent its finished report (woken by its own command or
  * monitor, or by a teammate's note) that ended with nothing new to send: the task stays finished,

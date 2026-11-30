@@ -1,17 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
-import {
-  CompactionEntry,
-  defineDoc,
-  defineEntry,
-  type ContextEdit,
-  type Conversation,
-  type ConversationId,
-  type Cursor,
-  type EntryId,
-  type EntryRecord,
-  type Harness,
-} from "@earendil-works/pi-durable";
+import { CompactionEntry, defineDoc, type ContextEdit, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type Harness } from "@earendil-works/pi-durable";
 import {
   applySafeguardEvent,
   emptySafeguardFold,
@@ -31,8 +20,6 @@ export type SafeguardEntryData = { at: number } & (
   | { state: "cleared"; requestId: string }
   | { state: "switched"; requestId: string; label: string }
 );
-
-export const SafeguardEntry = defineEntry<SafeguardEntryData>(SAFEGUARD_ENTRY_KIND);
 
 export const SafeguardDoc = defineDoc<{ fold: SafeguardFold }>({
   kind: "stella.safeguard",

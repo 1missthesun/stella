@@ -5,12 +5,6 @@ import { useSettings } from "./settings.styles";
 
 const INPUT_ID = "settings-search-input";
 
-/** Focuses Settings search and selects its text (desktop-ui's "/" shortcut). */
-export function focusSettingsSearch(value: string) {
-  void stella.engine.focus(INPUT_ID);
-  void stella.engine.input.select(INPUT_ID, 0, value.length);
-}
-
 interface SettingsSearchProps {
   value: string;
   onChange: (next: string) => void;

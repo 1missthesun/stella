@@ -6,14 +6,7 @@ import { AppState, Platform } from "react-native";
 import { useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Device from "expo-device";
-import {
-  P2P_CODE_PREFIX,
-  P2P_URL_PREFIX,
-  type P2pComputer,
-  type P2pComputerPreview,
-  type P2pNodeEvent,
-  type P2pTransport,
-} from "@stella/contracts/p2p";
+import { P2P_CODE_PREFIX, type P2pComputer, type P2pComputerPreview, type P2pNodeEvent, type P2pTransport } from "@stella/contracts/p2p";
 import {
   onStellaP2pEvent,
   startStellaP2p,
@@ -221,8 +214,6 @@ export const previewComputer = async (code: string): Promise<{ id: string | null
     return { id: codeHost(code), name: null };
   }
 };
-
-export const pairingUrl = (code: string) => `${P2P_URL_PREFIX}${code}`;
 
 /** Pairs with the computer whose code this is and waits for it to come online (or 15 s). */
 export const pairWithComputer = async (input: PairInput): Promise<P2pComputer> => {

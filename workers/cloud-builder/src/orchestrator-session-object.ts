@@ -24,18 +24,7 @@ import type {
   LocalTurnFinishReceipt,
   OwedTerminal,
 } from "./orchestrator/types.js";
-import {
-  AGENT_RUNTIME_KEY,
-  PI_LIVE_KEY,
-  CHAT_TURN_HEARTBEAT_MS,
-  OWNER_PURGE_STALE_LEASE_GRACE_MS,
-  LOCAL_TURN_CANCEL_GRACE_MS,
-  LOCAL_TURN_LEASE_KEY,
-  localTurnReceiptKey,
-  ownerPurgeImportedLeaseKey,
-  orchestratorFenceLeaseReceiptKey,
-  TERMINAL_NOTICE,
-} from "./orchestrator/constants.js";
+import { AGENT_RUNTIME_KEY, PI_LIVE_KEY, CHAT_TURN_HEARTBEAT_MS, OWNER_PURGE_STALE_LEASE_GRACE_MS, LOCAL_TURN_LEASE_KEY, localTurnReceiptKey, ownerPurgeImportedLeaseKey, orchestratorFenceLeaseReceiptKey, TERMINAL_NOTICE } from "./orchestrator/constants.js";
 import {
   OwnerPurgeFenceError,
   json,

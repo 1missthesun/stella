@@ -1,4 +1,4 @@
-import { Switch, T, tx } from "../kit/compat";
+import { Switch, T } from "../kit/compat";
 import { useConnectDialog } from "../global/integrations/ConnectDialog.styles";
 import type { DeviceRemoteExecution } from "@stella/contracts/turn-plane/placement";
 import {

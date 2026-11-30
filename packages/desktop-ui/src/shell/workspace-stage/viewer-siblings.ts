@@ -32,9 +32,6 @@ const STRIP_KINDS: ReadonlySet<DisplayTabKind> = new Set([
   "text",
 ]);
 
-export const hasSiblingStrip = (kind: DisplayTabKind): boolean =>
-  STRIP_KINDS.has(kind);
-
 const stripIdFor = (payload: DisplayTabPayload): string | null => {
   switch (payload.kind) {
     case "media":

@@ -1,6 +1,5 @@
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
 import { useRemoteExecutionConsent } from "./remote-execution-consent.styles";
-import { usePill } from "../shared/pill.styles";
 import { steadyNow } from "@stella/contracts/server-clock";
 import { useCallback, useEffect, useState } from "react";
 import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";

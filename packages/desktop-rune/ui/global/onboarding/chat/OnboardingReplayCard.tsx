@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsCardHeader } from "../../../settings/parts";
 import { Button } from "../../../kit/compat";
-import { usePill } from "../../shared/pill.styles";
 import { SettingsCardTitle } from "../../../settings/settings-card-targets";
 import { useCallback } from "react";
 import { useT } from "@/shared/i18n";

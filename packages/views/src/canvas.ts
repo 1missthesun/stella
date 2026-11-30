@@ -29,27 +29,6 @@
 //  17: alpha               [17, a1000]
 //  18: clear               [18, colorIdx]
 
-export const CANVAS_OP = {
-  CIRCLE_FILL: 1,
-  CIRCLE: 2,
-  RECT_FILL: 3,
-  RECT: 4,
-  ELLIPSE_FILL: 5,
-  ELLIPSE: 6,
-  LINE: 7,
-  PATH: 8,
-  POLY: 9,
-  TEXT: 10,
-  IMAGE: 11,
-  SAVE: 12,
-  RESTORE: 13,
-  TRANSLATE: 14,
-  ROTATE: 15,
-  SCALE: 16,
-  ALPHA: 17,
-  CLEAR: 18,
-} as const;
-
 export type CompactCanvasCommands = {
   $: 2;
   a: number[];

@@ -1,4 +1,4 @@
-import { deleteEnvironment, LIMITED_HOSTS } from "./environment.js";
+import { LIMITED_HOSTS } from "./environment.js";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import {
   DEFAULT_REASONING_EFFORT,
@@ -13,7 +13,6 @@ import type {
 import type { ManagedModelAudience } from "@stella/contracts/gateway/capability";
 import { STELLA_DEFAULT_MODEL } from "@stella/contracts/stella-api";
 import { listStellaCatalogModels } from "@stella/model-catalog/aliases";
-import { deleteWorkspaceRepos } from "./repos.js";
 
 const d1 = (env: Cloudflare.Env): D1Database => {
   if (!env.DB) throw new Error("The DB binding is missing.");
@@ -124,18 +123,6 @@ export const saveWorkspaceSettings = async (
     )
     .run();
   return await loadWorkspaceSettings(env, teamId);
-};
-
-export const deleteWorkspaceSettings = async (
-  env: Cloudflare.Env,
-  teamId: string,
-): Promise<void> => {
-  await d1(env)
-    .prepare("DELETE FROM slack_workspace_settings WHERE team_id = ?")
-    .bind(teamId)
-    .run();
-  await deleteEnvironment(env, teamId);
-  await deleteWorkspaceRepos(env, teamId);
 };
 
 export const workspaceExecution = (

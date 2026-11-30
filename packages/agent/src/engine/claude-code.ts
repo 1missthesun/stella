@@ -364,8 +364,6 @@ const asRecord = (value: unknown): Record<string, any> | undefined =>
 const errorText = (error: unknown): string =>
   error instanceof Error && error.message.trim() ? error.message.trim() : String(error ?? "Claude Code failed.");
 
-export const CLAUDE_CODE_ERROR_MARK = /^\[claude-code\/([a-z-]+)\]\s*/;
-
 const markedError = (error: unknown): string => {
   const code = (error as { code?: unknown })?.code;
   const message = errorText(error);

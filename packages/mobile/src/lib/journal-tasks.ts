@@ -17,20 +17,6 @@ import {
 import { agentThreadPause } from "@stella/contracts/agent-pause";
 import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";
 
-export const agentSnapshotTasks = (
-  agents: readonly AgentActivityEntry[],
-): MobileTask[] =>
-  agents.map((agent) => ({
-    id: agent.agentId,
-    title: agent.title,
-    status: "running" as const,
-    authoritativeRunning: true as const,
-    createdAt: agent.createdAtMs,
-    updatedAt: agent.updatedAtMs,
-    ...(agent.agentType ? { agentType: agent.agentType } : {}),
-    ...(agent.statusText ? { statusText: agent.statusText } : {}),
-  }));
-
 export const markAuthoritativeRunning = (
   tasks: readonly MobileTask[],
   agents: readonly AgentActivityEntry[],

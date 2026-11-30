@@ -94,16 +94,7 @@ import {
   INLINE_ASK_RECORD_PREFIX,
   type ChatRowEnv,
 } from "./chat/ChatListRow";
-import {
-  ASSISTANT_ROW_PAD_VERTICAL,
-  ChatMessageRow,
-  messageCompletionQuotes,
-  MessageEntry,
-  createCompletionQuoteCarry,
-  makeMessageRowStyles,
-  type MessageMenuRequest,
-  type MessageRowActions,
-} from "./chat/MessageRow";
+import { ASSISTANT_ROW_PAD_VERTICAL, ChatMessageRow, messageCompletionQuotes, createCompletionQuoteCarry, makeMessageRowStyles, type MessageMenuRequest, type MessageRowActions } from "./chat/MessageRow";
 import {
   CHAT_HORIZONTAL_INSET,
   Composer,

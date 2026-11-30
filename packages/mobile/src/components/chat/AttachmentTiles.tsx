@@ -85,8 +85,6 @@ const tileStyles = (colors: Colors): TileStyles => {
   return styles;
 };
 
-export const attachmentTileStyle = (colors: Colors) => tileStyles(colors).tile;
-
 export const IMAGE_TILE_MAX_WIDTH = 180;
 const IMAGE_TILE_MIN_WIDTH = 40;
 

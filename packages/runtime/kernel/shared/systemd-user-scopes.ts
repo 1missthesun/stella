@@ -442,4 +442,3 @@ export const attachProcessesToScope = (runtimeDir: string, unit: string, pids: r
     ? Promise.resolve(true)
     : managerConnection(runtimeDir).call("AttachProcessesToUnit", attachProcessesBody(unit, pids));
 
-export const lastScopeError = () => connection?.lastError ?? null;

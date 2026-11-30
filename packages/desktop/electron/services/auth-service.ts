@@ -30,13 +30,7 @@ import {
   unprotectValue,
 } from "@stella/node-shared/shared/protected-storage";
 import type { HostRuntimeAuthRefreshResult } from "@stella/contracts/protocol";
-import {
-  AUTH_CAPTCHA_HEADER,
-  AUTH_CHALLENGE_DEEP_LINK_HOST,
-  AUTH_CHALLENGE_PAGE_PATH,
-  AUTH_CHALLENGE_STATE_PARAM,
-  AUTH_CHALLENGE_TOKEN_PARAM,
-} from "@stella/contracts/auth-challenge";
+import { AUTH_CHALLENGE_DEEP_LINK_HOST, AUTH_CHALLENGE_PAGE_PATH, AUTH_CHALLENGE_STATE_PARAM, AUTH_CHALLENGE_TOKEN_PARAM } from "@stella/contracts/auth-challenge";
 import { resolveDevHarnessSessionToken } from "../bootstrap/dev-harness-options.js";
 import {
   fetchWithDeadline,

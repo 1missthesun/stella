@@ -22,15 +22,7 @@ import {
   diffTranscriptSnapshot,
   type TranscriptSnapshotRow,
 } from "./transcript-snapshot";
-import {
-  clearAsyncTranscriptRows,
-  loadNewerAsyncTranscriptRows,
-  loadOldestAsyncTranscriptRows,
-  loadRecentAsyncTranscriptRows,
-  saveAsyncTranscriptRows,
-  synchronizeAsyncTranscriptRows,
-  type AsyncTranscriptPage,
-} from "./async-transcript-fallback";
+import { clearAsyncTranscriptRows, loadRecentAsyncTranscriptRows, saveAsyncTranscriptRows, synchronizeAsyncTranscriptRows, type AsyncTranscriptPage } from "./async-transcript-fallback";
 
 export type ChatThreadId = "cloud" | "carplay";
 const CHAT_THREAD_IDS: ChatThreadId[] = ["cloud", "carplay"];
@@ -82,7 +74,6 @@ CREATE TABLE IF NOT EXISTS mobile_chat_meta (
 `;
 
 export const CHAT_TRANSCRIPT_INITIAL_LIMIT = 160;
-export const CHAT_TRANSCRIPT_PAGE_LIMIT = 80;
 export const CHAT_TRANSCRIPT_MAX_LOADED = 480;
 const ORDER_STRIDE = 1_000_000;
 
@@ -759,97 +750,6 @@ export async function loadRecentChatMessages(
   const hasOlder = descending.length > boundedLimit;
   const rows = descending.slice(0, boundedLimit).reverse();
   return pageFromRows({ thread, rows, hasOlder, hasNewer: false });
-}
-
-export async function loadOldestChatMessages(
-  thread: ChatThreadId,
-  limit = CHAT_TRANSCRIPT_INITIAL_LIMIT,
-): Promise<ChatTranscriptPage> {
-  const boundedLimit = Math.max(1, Math.floor(limit));
-  const db = await getTranscriptDb();
-  if (!db) {
-    await ensureIncrementalFallback(thread);
-    return pageFromAsyncRows(
-      thread,
-      await loadOldestAsyncTranscriptRows(thread, boundedLimit),
-    );
-  }
-  await migrateLegacyTranscript(db, thread);
-  const ascending = await db.getAllAsync<StoredMessageRow>(
-    `SELECT message_id, order_key, payload_json
-       FROM mobile_chat_messages
-      WHERE thread_id = ?
-      ORDER BY order_key ASC, message_id ASC
-      LIMIT ?`,
-    thread,
-    boundedLimit + 1,
-  );
-  const hasNewer = ascending.length > boundedLimit;
-  return pageFromRows({
-    thread,
-    rows: ascending.slice(0, boundedLimit),
-    hasOlder: false,
-    hasNewer,
-  });
-}
-
-export async function loadNewerChatMessages(
-  thread: ChatThreadId,
-  after: ChatTranscriptCursor,
-  limit = CHAT_TRANSCRIPT_PAGE_LIMIT,
-): Promise<ChatTranscriptPage> {
-  const boundedLimit = Math.max(1, Math.floor(limit));
-  const db = await getTranscriptDb();
-  if (!db) {
-    await ensureIncrementalFallback(thread);
-    return pageFromAsyncRows(
-      thread,
-      await loadNewerAsyncTranscriptRows(thread, after, boundedLimit),
-    );
-  }
-  await migrateLegacyTranscript(db, thread);
-  const resolvedAfter = await db.getFirstAsync<{
-    order_key: number;
-    message_id: string;
-  }>(
-    `SELECT order_key, message_id FROM mobile_chat_messages
-      WHERE thread_id = ? AND message_id = ?
-      LIMIT 1`,
-    thread,
-    after.id,
-  );
-  const currentAfter = resolvedAfter
-    ? { orderKey: resolvedAfter.order_key, id: resolvedAfter.message_id }
-    : after;
-  const ascending = await db.getAllAsync<StoredMessageRow>(
-    `SELECT message_id, order_key, payload_json
-       FROM mobile_chat_messages
-      WHERE thread_id = ?
-        AND (order_key > ? OR (order_key = ? AND message_id > ?))
-      ORDER BY order_key ASC, message_id ASC
-      LIMIT ?`,
-    thread,
-    currentAfter.orderKey,
-    currentAfter.orderKey,
-    currentAfter.id,
-    boundedLimit + 1,
-  );
-  const hasNewer = ascending.length > boundedLimit;
-  const rows = ascending.slice(0, boundedLimit);
-  const oldest = rows[0];
-  const older = oldest
-    ? await db.getFirstAsync<{ present: number }>(
-        `SELECT 1 AS present FROM mobile_chat_messages
-          WHERE thread_id = ?
-            AND (order_key < ? OR (order_key = ? AND message_id < ?))
-          LIMIT 1`,
-        thread,
-        oldest.order_key,
-        oldest.order_key,
-        oldest.message_id,
-      )
-    : null;
-  return pageFromRows({ thread, rows, hasOlder: Boolean(older), hasNewer });
 }
 
 export async function synchronizeChatMessages(

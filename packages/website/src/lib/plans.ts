@@ -47,5 +47,3 @@ export const planSummary = (plan: BillingPlan): string => {
   return `${def.label} — ${def.interval ? planPriceLabel(plan) : "$0"}, ${def.tagline.toLowerCase()}`;
 };
 
-export const cheapestMediaPlan = (): PaidBillingPlan =>
-  PAID_BILLING_PLANS.find((plan) => PLAN_CATALOG[plan].mediaGeneration) ?? "plus";

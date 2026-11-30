@@ -1,6 +1,5 @@
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, T } from "../../kit/compat";
 import { useRemoteExecutionConsent } from "./remote-execution-consent.styles";
-import { usePill } from "../shared/pill.styles";
 import { useCallback, useEffect, useState } from "react";
 import { getElectronApi } from "@/platform/electron/electron";
 import { useT } from "@/shared/i18n";

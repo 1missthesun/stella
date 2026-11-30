@@ -258,10 +258,6 @@ export function iconNamed(name: unknown): IconData | null {
 const optionList = (options: unknown): { value: string; label: string }[] =>
   Array.isArray(options) ? options.map((o) => (typeof o === "string" ? { value: o, label: o } : { value: String((o as { value: unknown }).value), label: String((o as { label?: unknown }).label ?? (o as { value: unknown }).value) })) : [];
 
-function slot(value: unknown): ViewChild[] | null {
-  return value && typeof value === "object" && Array.isArray((value as { $slot?: unknown }).$slot) ? ((value as { $slot: ViewChild[] }).$slot) : null;
-}
-
 function Children({ nodes, path }: { nodes: ViewChild[] | undefined; path: string }) {
   if (!nodes || nodes.length === 0) return null;
   return (
@@ -844,10 +840,6 @@ function useReorder(node: ViewNode, start: number, keys: (string | number)[], ga
     return out;
   };
   return { rowProps };
-}
-
-export function slotNodes(value: unknown): ViewChild[] | null {
-  return slot(value);
 }
 
 type DrawBoundaryState = { error: Error | null; tree: ViewChild };

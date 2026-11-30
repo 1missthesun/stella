@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
 import { isEngineConnectionUsable } from "@stella/contracts/backend/engines";
-import { isPaidBillingPlan, PLAN_CATALOG } from "@stella/contracts/billing-plans";
+import { isPaidBillingPlan, PAID_BILLING_PLANS, PLAN_CATALOG, type PaidBillingPlan } from "@stella/contracts/billing-plans";
 import { DEFAULT_REASONING_EFFORT } from "@stella/contracts/reasoning-effort";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { showToast } from "@/ui/toast";
@@ -41,6 +41,18 @@ export type ConnectPlanOption = {
   brand: "openai" | "anthropic" | "antigravity";
   pending: boolean;
   disabled: boolean;
+};
+
+export type PaidPlanOffer = {
+  id: PaidBillingPlan;
+  label: string;
+  price: string;
+  tagline: string;
+  reach: string;
+  recommended: boolean;
+  pending: boolean;
+  disabled: boolean;
+  start: () => void;
 };
 
 export type ConnectPlanFlow =
@@ -95,7 +107,8 @@ export function useConnectPlan({
   const claudeLocal = useClaudeLocalAccounts();
   const antigravity = useAntigravity();
   const connect = useEngineConnect();
-  const [pending, setPending] = useState<ConnectPlanOptionId | "plus" | null>(null);
+  const [pending, setPending] = useState<ConnectPlanOptionId | PaidBillingPlan | null>(null);
+  const [selectedPaidPlan, setSelectedPaidPlan] = useState<PaidBillingPlan>("plus");
   const [geminiStarted, setGeminiStarted] = useState(false);
   const [checkoutOpened, setCheckoutOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -120,21 +133,17 @@ export function useConnectPlan({
       if (state.resend) state.resend();
       else if (message) sendKept(message);
       const resending = Boolean(state.resend || message);
+      const planLabel = PLAN_CATALOG[selectedPaidPlan].label;
       showToast({
-        title: t(
+        title:
           doneTitleKey === "plusReady"
-            ? resending
-              ? `${K}.plusSending`
-              : `${K}.plusReady`
-            : resending
-              ? `${K}.sending`
-              : `${K}.connected`,
-        ),
+            ? t(resending ? `${K}.planSending` : `${K}.planReady`, { plan: planLabel })
+            : t(resending ? `${K}.sending` : `${K}.connected`),
         variant: "success",
         duration: 4000,
       });
     },
-    [onDismiss, state, t],
+    [onDismiss, selectedPaidPlan, state, t],
   );
   const done = useCallback(() => finish("connected"), [finish]);
 
@@ -327,44 +336,76 @@ export function useConnectPlan({
               ? "waiting"
               : null;
 
-  const plusPrice = useMemo(
-    () =>
+  const formatMonthlyPrice = useCallback(
+    (id: PaidBillingPlan) =>
       new Intl.NumberFormat(locale, {
         style: "currency",
-        currency: PLAN_CATALOG.plus.currency.toUpperCase(),
+        currency: PLAN_CATALOG[id].currency.toUpperCase(),
         maximumFractionDigits: 0,
-      }).format(PLAN_CATALOG.plus.monthlyPriceCents / 100),
+      }).format(PLAN_CATALOG[id].monthlyPriceCents / 100),
     [locale],
   );
 
-  const startPlus = useCallback(async () => {
-    if (pending) return;
-    setError(null);
-    setPending("plus");
-    try {
-      const session = await backendClient.call("billing.checkout", {
-        plan: "plus",
-        returnUrl: await getBillingReturnUrl(),
-      });
-      openExternalUrl(session.url);
-      setCheckoutOpened(true);
-    } catch (caught) {
-      setError(errorText(caught, t("billing.v3.notice.checkoutFailed")));
-    } finally {
-      setPending(null);
-    }
-  }, [pending, t]);
+  const startPaidPlan = useCallback(
+    async (planId: PaidBillingPlan) => {
+      if (busy) return;
+      setError(null);
+      setPending(planId);
+      setSelectedPaidPlan(planId);
+      try {
+        const session = await backendClient.call("billing.checkout", {
+          plan: planId,
+          returnUrl: await getBillingReturnUrl(),
+        });
+        openExternalUrl(session.url);
+        setCheckoutOpened(true);
+      } catch (caught) {
+        setError(errorText(caught, t("billing.v3.notice.checkoutFailed")));
+      } finally {
+        setPending(null);
+      }
+    },
+    [busy, t],
+  );
+
+  const leadWithPaidPlans =
+    (state.reason === "allowance" || state.reason === "allowance-near") &&
+    isAuthenticated &&
+    !isSelfHostedServer();
+
+  const paidPlans = useMemo<PaidPlanOffer[]>(() => {
+    if (!leadWithPaidPlans) return [];
+    return PAID_BILLING_PLANS.map((id) => ({
+      id,
+      label: PLAN_CATALOG[id].label,
+      price: t("billing.v3.plan.perMonth", { price: formatMonthlyPrice(id) }),
+      tagline: t(`billing.v3.tagline.${id}`),
+      reach: t(`${K}.reach.${id}`),
+      recommended: id === "pro",
+      pending: pending === id,
+      disabled: busy && pending !== id,
+      start: () => void startPaidPlan(id),
+    }));
+  }, [busy, formatMonthlyPrice, leadWithPaidPlans, pending, startPaidPlan, t]);
 
   const plus =
-    state.reason !== "no-engine" && state.reason !== "stronger-model" && isAuthenticated && !isSelfHostedServer()
+    !leadWithPaidPlans &&
+    state.reason !== "no-engine" &&
+    state.reason !== "stronger-model" &&
+    isAuthenticated &&
+    !isSelfHostedServer()
       ? {
           lead: t(`${K}.noPlan`),
-          label: t(`${K}.plus`, { price: plusPrice }),
+          label: t(`${K}.plus`, { price: formatMonthlyPrice("plus") }),
           busy: pending === "plus",
           opened: checkoutOpened,
-          start: () => void startPlus(),
+          start: () => void startPaidPlan("plus"),
         }
       : null;
+
+  const connectLead = leadWithPaidPlans
+    ? t(chatGptOnly ? `${K}.orConnectChatGpt` : `${K}.orConnect`)
+    : null;
 
   const other = chatGptOnly
     ? null
@@ -381,6 +422,9 @@ export function useConnectPlan({
     reason: state.reason,
     title: notice.title,
     description: notice.description,
+    leadWithPaidPlans,
+    paidPlans,
+    connectLead,
     options,
     run: (id: ConnectPlanOptionId) => void run(id),
     flow,

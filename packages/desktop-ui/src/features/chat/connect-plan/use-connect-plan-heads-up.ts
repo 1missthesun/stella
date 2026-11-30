@@ -8,7 +8,8 @@ import { resolveFreeAllowance } from "@/global/billing/audience";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { uiState } from "@/platform/ui-state";
 import { notify } from "@/features/notifications/notification-store";
-import { connectPlanActionLabel, connectPlanCopy, openConnectPlan } from "./connect-plan";
+import { translateNow } from "@/shared/i18n/active-translator";
+import { connectPlanCopy, openConnectPlan } from "./connect-plan";
 
 const SHOWN_KEY = "stella.connectPlan.nearShown";
 
@@ -43,7 +44,7 @@ export function useConnectPlanHeadsUp(conversationId: string | null): void {
       detail: copy.description,
       actions: [
         {
-          label: connectPlanActionLabel(),
+          label: translateNow("chat.connectPlan.plans"),
           primary: true,
           run: () => {
             done();

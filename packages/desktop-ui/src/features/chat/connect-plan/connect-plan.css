@@ -23,6 +23,132 @@
   margin-right: -28px;
 }
 
+.connect-plan__tiers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-right: -28px;
+}
+
+.connect-plan__tier {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 10px);
+  background: color-mix(in oklch, var(--foreground) 3%, transparent);
+  color: var(--text-strong);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.connect-plan__tier:hover:not(:disabled),
+.connect-plan__tier:focus-visible {
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
+  border-color: color-mix(in oklch, var(--foreground) 18%, transparent);
+}
+
+.connect-plan__tier:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.connect-plan__tier-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.connect-plan__tier-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connect-plan__tier-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.connect-plan__tier-price {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-weak);
+  white-space: nowrap;
+}
+
+.connect-plan__tier-tagline {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-base);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connect-plan__tier-reach {
+  font-size: 11px;
+  color: var(--text-weaker);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connect-plan__quiet-connect {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.connect-plan__quiet-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-base);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.connect-plan__quiet-btn:hover:not(:disabled),
+.connect-plan__quiet-btn:focus-visible {
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
+}
+
+.connect-plan__quiet-btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.connect-plan__spinner--sm {
+  width: 12px;
+  height: 12px;
+}
+
 .connect-plan__plan {
   display: flex;
   align-items: center;

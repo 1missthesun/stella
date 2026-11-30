@@ -67,12 +67,15 @@ export const openConnectPlan = (input: OpenConnectPlanInput): void => {
   const fallback: ToastOptions = {
     title,
     description,
-    variant: input.reason === "allowance-near" ? "default" : "error",
+    variant: "default",
     duration: 10000,
-    action: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback },
+    action:
+      input.reason === "no-engine" || input.reason === "stronger-model"
+        ? { label: connectPlanActionLabel(), onClick: openEngineConnectFallback }
+        : { label: translateNow(`${K}.plans`), onClick: openPlans },
     ...(input.reason === "no-engine" || input.reason === "stronger-model"
       ? {}
-      : { secondaryAction: { label: translateNow(`${K}.plans`), onClick: openPlans } }),
+      : { secondaryAction: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback } }),
   };
   presentComposerNotice(
     {

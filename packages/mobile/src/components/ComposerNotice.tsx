@@ -48,14 +48,22 @@ export function ComposerNotice({
   const description =
     notice.kind === "server" ? t("mobile.selfHost.behindBody") : notice.description;
   const primary =
-    notice.connectPlan
+    notice.connectPlan && features.billing
       ? {
-          label: CONNECT_PLAN_COPY.connectChatGpt,
+          label: CONNECT_PLAN_COPY.plans,
           onPress: () => {
             dismiss();
-            startConnectPlan(notice.conversationId);
+            openAccount();
           },
         }
+      : notice.connectPlan
+        ? {
+            label: CONNECT_PLAN_COPY.connectChatGpt,
+            onPress: () => {
+              dismiss();
+              startConnectPlan(notice.conversationId);
+            },
+          }
       : notice.kind === "sign-in"
       ? {
           label: "Sign in",
@@ -70,7 +78,7 @@ export function ComposerNotice({
         }
       : notice.kind === "upgrade" && features.billing
         ? {
-            label: "Upgrade",
+            label: CONNECT_PLAN_COPY.plans,
             onPress: () => {
               dismiss();
               openAccount();
@@ -89,10 +97,10 @@ export function ComposerNotice({
   const secondary =
     notice.connectPlan && features.billing
       ? {
-          label: CONNECT_PLAN_COPY.plans,
+          label: CONNECT_PLAN_COPY.connectChatGpt,
           onPress: () => {
             dismiss();
-            openAccount();
+            startConnectPlan(notice.conversationId);
           },
         }
       : null;

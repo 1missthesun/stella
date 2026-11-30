@@ -1,6 +1,6 @@
 import { Button } from "@/ui/button";
 import { BrandIcon } from "@/ui/brand-icon";
-import { Lock, Plug, X } from "@/ui/icons";
+import { Plug, Sparkles, X } from "@/ui/icons";
 import type { ComposerNotice } from "@/features/chat/composer-notice-store";
 import { AntigravitySignInPrompt } from "@/features/antigravity/AntigravitySignInPrompt";
 import { ClaudeLoginPrompt } from "@/features/claude/ClaudeLoginPrompt";
@@ -21,7 +21,7 @@ export function ConnectPlanNotice({
 }) {
   const plan = useConnectPlan({ notice, onDismiss });
   const { t } = plan;
-  const Icon = plan.reason === "no-engine" || plan.reason === "stronger-model" ? Plug : Lock;
+  const Icon = plan.reason === "no-engine" || plan.reason === "stronger-model" ? Plug : Sparkles;
 
   return (
     <div
@@ -40,29 +40,62 @@ export function ConnectPlanNotice({
         </div>
       </div>
 
-      <div className="connect-plan__plans" role="group" aria-label={t("chat.connectPlan.chooseTitle")}>
-        {plan.options.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            className="connect-plan__plan"
-            data-option={option.id}
-            data-pending={option.pending || undefined}
-            aria-busy={option.pending || undefined}
-            disabled={option.disabled}
-            onClick={() => {
-              if (!option.pending) plan.run(option.id);
-            }}
-          >
-            {option.pending ? (
-              <span className="connect-plan__spinner" aria-label={t("common.loading")} />
-            ) : (
-              <BrandIcon brand={option.brand} size={18} />
-            )}
-            <span className="connect-plan__plan-label">{option.label}</span>
-          </button>
-        ))}
-      </div>
+      {plan.leadWithPaidPlans ? (
+        <div className="connect-plan__tiers" role="group" aria-label={t("billing.v3.plan.heading")}>
+          {plan.paidPlans.map((tier) => (
+            <button
+              key={tier.id}
+              type="button"
+              className="connect-plan__tier"
+              data-plan={tier.id}
+              data-pending={tier.pending || undefined}
+              aria-busy={tier.pending || undefined}
+              disabled={tier.disabled}
+              onClick={() => {
+                if (!tier.pending) tier.start();
+              }}
+            >
+              <span className="connect-plan__tier-top">
+                <span className="connect-plan__tier-name">
+                  {tier.pending ? (
+                    <span className="connect-plan__spinner connect-plan__spinner--sm" aria-label={t("common.loading")} />
+                  ) : tier.recommended ? (
+                    <i className="connect-plan__tier-dot" aria-hidden="true" />
+                  ) : null}
+                  {tier.label}
+                </span>
+                <span className="connect-plan__tier-price">{tier.price}</span>
+              </span>
+              <span className="connect-plan__tier-tagline">{tier.tagline}</span>
+              <span className="connect-plan__tier-reach">{tier.reach}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="connect-plan__plans" role="group" aria-label={t("chat.connectPlan.chooseTitle")}>
+          {plan.options.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className="connect-plan__plan"
+              data-option={option.id}
+              data-pending={option.pending || undefined}
+              aria-busy={option.pending || undefined}
+              disabled={option.disabled}
+              onClick={() => {
+                if (!option.pending) plan.run(option.id);
+              }}
+            >
+              {option.pending ? (
+                <span className="connect-plan__spinner" aria-label={t("common.loading")} />
+              ) : (
+                <BrandIcon brand={option.brand} size={18} />
+              )}
+              <span className="connect-plan__plan-label">{option.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {plan.flow === "claude-install" ? (
         <div className="connect-plan__flow">
@@ -99,7 +132,39 @@ export function ConnectPlanNotice({
         </p>
       ) : null}
 
-      {plan.plus || plan.other ? (
+      {plan.leadWithPaidPlans ? (
+        <div className="connect-plan__foot">
+          <div className="connect-plan__quiet-connect">
+            {plan.connectLead ? <span className="connect-plan__lead">{plan.connectLead}</span> : null}
+            {plan.options.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className="connect-plan__quiet-btn"
+                data-option={option.id}
+                data-pending={option.pending || undefined}
+                aria-busy={option.pending || undefined}
+                disabled={option.disabled}
+                onClick={() => {
+                  if (!option.pending) plan.run(option.id);
+                }}
+              >
+                {option.pending ? (
+                  <span className="connect-plan__spinner connect-plan__spinner--sm" aria-label={t("common.loading")} />
+                ) : (
+                  <BrandIcon brand={option.brand} size={13} />
+                )}
+                <span>{option.label}</span>
+              </button>
+            ))}
+          </div>
+          {plan.other ? (
+            <button type="button" className="connect-plan__link connect-plan__other" onClick={plan.other.open}>
+              {plan.other.label}
+            </button>
+          ) : null}
+        </div>
+      ) : plan.plus || plan.other ? (
         <div className="connect-plan__foot">
           {plan.plus ? (
             <div className="connect-plan__upgrade">

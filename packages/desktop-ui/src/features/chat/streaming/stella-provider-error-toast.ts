@@ -285,16 +285,16 @@ export const resolveStellaProviderErrorToast = (
         return {
           title: copy.title,
           description: copy.description,
-          variant: 'error',
+          variant: 'default',
           duration: 10000,
-          action: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback },
-          secondaryAction: { label: t('chat.connectPlan.plans'), onClick: openBilling },
+          action: { label: t('chat.connectPlan.plans'), onClick: openBilling },
+          secondaryAction: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback },
         }
       }
       return {
         title: STELLA_USAGE_LIMIT_TITLES.free_allowance,
         description: STELLA_USAGE_LIMIT_DESCRIPTIONS.free_allowance,
-        variant: 'error',
+        variant: 'default',
         duration: 10000,
         action: upgradeAction,
         secondaryAction: BYOK_TOAST_ACTION,
@@ -303,7 +303,7 @@ export const resolveStellaProviderErrorToast = (
       return {
         title: STELLA_USAGE_LIMIT_TITLES.plan_limit,
         description: STELLA_USAGE_LIMIT_DESCRIPTIONS.plan_limit,
-        variant: 'error',
+        variant: 'default',
         duration: 8000,
         action: upgradeAction,
         secondaryAction: BYOK_TOAST_ACTION,

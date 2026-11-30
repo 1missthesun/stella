@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { AlertCircle, KeyRound, Lock, LogIn, X } from "@/ui/icons";
+import { AlertCircle, KeyRound, LogIn, Sparkles, X } from "@/ui/icons";
 import { Button } from "@/ui/button";
 import {
   dismissComposerNotice,
@@ -19,7 +19,7 @@ import "./composer-notice.css";
 
 const KIND_ICON: Record<ComposerNoticeKind, typeof LogIn> = {
   "sign-in": LogIn,
-  upgrade: Lock,
+  upgrade: Sparkles,
   limit: AlertCircle,
   provider: KeyRound,
 };

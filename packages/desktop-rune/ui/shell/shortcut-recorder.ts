@@ -94,15 +94,26 @@ export type ShortcutRecorderProps = {
  * Props for the element that records: it takes focus when it mounts and every key while focused.
  * Escape calls `onCancel`, as does focus leaving it (a click elsewhere); a chord a shortcut can be
  * (`keyEventToAccelerator`) calls `onRecord`; any other key is swallowed until one of those comes.
+ * `modifierTap` also records that modifier pressed and released alone (dictation's ⌥ tap on
+ * macOS): the engine reports a lone modifier named in `keys` as a tap, on its release.
  */
-export function shortcutRecorderProps(onRecord: (accelerator: string) => void, onCancel: () => void): ShortcutRecorderProps {
+export function shortcutRecorderProps(
+  onRecord: (accelerator: string) => void,
+  onCancel: () => void,
+  options: { modifierTap?: "Alt" } = {},
+): ShortcutRecorderProps {
+  const tap = options.modifierTap;
   return {
     focusable: true,
     autoFocus: true,
-    keys: recordableChords(),
+    keys: tap ? [...recordableChords(), tap] : recordableChords(),
     onKey: (e) => {
       if (e.key === "Escape" && !e.mods.mod && !e.mods.alt && !e.mods.shift && !e.mods.ctrl) {
         onCancel();
+        return;
+      }
+      if (tap && e.chord === tap) {
+        onRecord(tap);
         return;
       }
       const accelerator = keyEventToAccelerator(e);

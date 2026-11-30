@@ -419,6 +419,9 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
     if !p.keys.is_empty() && !is_input {
         let chords = keys::Chords::new(&p.keys);
         e = e.on_key(move |_s: &mut Win, ev: &rune::KeyEvent, tx: &mut Tx| chords.take(n, ev, tx));
+        if let Some(taps) = keys::ModifierTaps::new(&p.keys) {
+            e = e.on_physical_input(move |_s: &mut Win, ev: &rune::PhysicalInput, tx: &mut Tx| taps.input(n, ev, tx));
+        }
     }
     if let Some(d) = &p.drag_out {
         let paths: Vec<std::path::PathBuf> = d.paths.iter().map(std::path::PathBuf::from).collect();

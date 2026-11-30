@@ -185,17 +185,31 @@ function ComputerChatView({ computerId }: { computerId: string }) {
           />
         </View>
         {online && chat?.conversationId ? (
-          <View style={[styles.topBarSide, styles.topBarEnd]}>
-            <GlassIconButton
-              icon="brain"
-              size={TOP_BAR_BUTTON}
-              iconSize={19}
-              accessibilityLabel={t("settings.memory.title")}
-              onPress={() => {
-                tapLight();
-                setMemoryOpen(true);
-              }}
-            />
+          <View style={[styles.topBarEnd, styles.topBarActions]}>
+            <View style={styles.topBarSide}>
+              <GlassIconButton
+                icon="apps"
+                size={TOP_BAR_BUTTON}
+                iconSize={19}
+                accessibilityLabel={t("devices.chat.appsTitle", { name })}
+                onPress={() => {
+                  tapLight();
+                  router.push(`/p2p/apps/${encodeURIComponent(computerId)}`);
+                }}
+              />
+            </View>
+            <View style={styles.topBarSide}>
+              <GlassIconButton
+                icon="brain"
+                size={TOP_BAR_BUTTON}
+                iconSize={19}
+                accessibilityLabel={t("settings.memory.title")}
+                onPress={() => {
+                  tapLight();
+                  setMemoryOpen(true);
+                }}
+              />
+            </View>
           </View>
         ) : null}
       </View>
@@ -335,6 +349,7 @@ const makeStyles = (colors: ReturnType<typeof useColors>) =>
     },
     topBarSide: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
     topBarEnd: { marginLeft: "auto" },
+    topBarActions: { flexDirection: "row" },
     statusLane: {
       bottom: 0,
       height: 44,
@@ -347,9 +362,10 @@ const makeStyles = (colors: ReturnType<typeof useColors>) =>
       bottom: 0,
       height: 44,
       justifyContent: "center",
-      left: TOP_BAR_INSET + TOP_BAR_BUTTON + 8,
+      // Centred, clear of the back button and the two buttons on the right.
+      left: TOP_BAR_INSET + 2 * 44 + 8,
       position: "absolute",
-      right: TOP_BAR_INSET + TOP_BAR_BUTTON + 8,
+      right: TOP_BAR_INSET + 2 * 44 + 8,
     },
     title: {
       color: colors.textMuted,

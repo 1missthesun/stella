@@ -2647,12 +2647,18 @@ static bool unpackGitArchive(const wstring &staging) {
         DeleteFileW(archive.c_str());
         if (!exists(staging + L"\\cmd\\git.exe")) fail("the archive has no cmd\\git.exe");
         // What the self-extractor runs once it has unpacked (its RunProgram): /dev, /etc and
-        // git's DLLs beside its helpers. It deletes itself when done.
-        if (exists(staging + L"\\post-install.bat")) {
-            CmdResult r = runCmd({staging + L"\\git-bash.exe", L"--no-needs-console", L"--hide", L"--no-cd",
-                                  L"--command=post-install.bat"},
-                                 staging, baseEnvironment(), P.installLog(), 5 * 60);
-            if (r.code != 0 || exists(staging + L"\\post-install.bat"))
+        // git's DLLs beside its helpers. By full path (cmd won't run a bare name from the
+        // current folder under NoDefaultCurrentDirectoryInExePath), with this git first on
+        // PATH (its scripts ask `git --exec-path`). It deletes itself as its last step, so cmd
+        // then exits 1 ("The batch file cannot be found"): what it leaves behind says it ran.
+        wstring postInstall = staging + L"\\post-install.bat";
+        if (exists(postInstall)) {
+            Env env = baseEnvironment();
+            env[L"Path"] = staging + L"\\mingw64\\bin;" + staging + L"\\cmd;" + staging + L"\\usr\\bin;" + env[L"Path"];
+            CmdResult r = runCmd({staging + L"\\git-bash.exe", L"--needs-console", L"--hide", L"--no-cd",
+                                  L"--command=" + postInstall},
+                                 staging, env, P.installLog(), 5 * 60);
+            if (exists(postInstall) || !exists(staging + L"\\etc\\hosts"))
                 fail(format("post-install.bat did not finish (exit %lu)", r.code));
         }
         LOG("install: PortableGit from %s in %.1fs", asset.url, (GetTickCount64() - started) / 1000.0);

@@ -317,6 +317,14 @@ const handleSessionCapability = async (
           "Complete the verification challenge and try again.",
         );
       }
+      if (result.code === "account_resetting") {
+        throw new GatewayError(
+          503,
+          "account_resetting",
+          "Stella is still deleting this account's data. Try again in a moment.",
+          { retryable: true },
+        );
+      }
       if (result.status === 403 && result.code === "sign_in_required") {
         throw new GatewayError(
           403,

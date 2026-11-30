@@ -8,6 +8,8 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { deleteAuthUser } from "@/global/auth/services/auth-session";
 import { clearCachedToken } from "@/global/auth/services/auth-token";
+import { waitForAccountReset } from "@/platform/backend/account-reset";
+import { forgetHandoffs } from "@/platform/backend/window-handoff";
 import { uiState } from "@/platform/ui-state";
 import type { LegalDocument } from "@/global/legal/legal-text";
 import { useT } from "@/shared/i18n";
@@ -36,6 +38,7 @@ const deleteIndexedDatabase = (name: string) =>
 
 async function clearLocalAccountState() {
   clearCachedToken();
+  forgetHandoffs();
 
   uiState.clear();
 
@@ -113,6 +116,7 @@ export function AccountTab({ onSignOut, onOpenLegal }: AccountTabProps) {
       if (action === "data") {
         if (hasConnectedAccount) {
           await backendClient.call("account.reset", {});
+          await waitForAccountReset();
         }
       } else {
         if (!hasConnectedAccount) {

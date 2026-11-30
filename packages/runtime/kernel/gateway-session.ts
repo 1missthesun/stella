@@ -26,6 +26,7 @@ import {
   type AnonTrialCapabilityRequest,
 } from "@stella/contracts/anon-trial";
 import type { DeviceSigner } from "@stella/node-shared/home/device.js";
+import { sleep } from "@stella/node-shared/shared/effect-timers.js";
 
 export const GATEWAY_SESSION_CAPABILITY_REFRESH_SKEW_MS = 60_000;
 const GATEWAY_SESSION_EXCHANGE_TIMEOUT_MS = 15_000;
@@ -296,6 +297,9 @@ const readGatewayError = async (
   }
 };
 
+const ACCOUNT_RESET_RETRY_MS = 2_000;
+const ACCOUNT_RESET_WAIT_MS = 120_000;
+
 class GatewayDeviceProofRefused extends Error {
   constructor(readonly clockMoved: boolean) {
     super(STELLA_GATEWAY_DEVICE_VERIFICATION_MESSAGE);
@@ -498,6 +502,7 @@ export const createGatewaySessionClient = (
       let challenged = false;
       let clockRetried = false;
       let turnstileToken: string | undefined;
+      const resetWaitUntil = steadyNow() + ACCOUNT_RESET_WAIT_MS;
       while (true) {
         try {
           if (credential.kind === "trial") {
@@ -545,6 +550,15 @@ export const createGatewaySessionClient = (
               currentAuthToken = refreshed;
               continue;
             }
+          }
+          // Right after Delete data the account is unusable until its old data is gone; wait it out.
+          if (
+            error instanceof GatewaySessionExchangeError &&
+            error.code === "account_resetting" &&
+            steadyNow() < resetWaitUntil
+          ) {
+            await sleep(ACCOUNT_RESET_RETRY_MS);
+            continue;
           }
           if (
             error instanceof GatewaySessionExchangeError &&

@@ -17,6 +17,8 @@ export type OwnerSnapshot = {
   ownerId: string;
   ownerGeneration: string;
   writable: boolean;
+  /** Set while `account.reset` is still deleting the account's data; it isn't writable until that ends. */
+  resetting?: true;
   isAnonymous: boolean;
   identityLevel: IdentityLevel;
   enforcement?: OwnerEnforcement;

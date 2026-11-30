@@ -1114,6 +1114,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         ownerId: this.ownerId(),
         ownerGeneration: state.generation,
         writable: state.writable && enforcement?.status !== "suspended",
+        ...(state.purge?.mode === "reset" ? { resetting: true as const } : {}),
         isAnonymous: false,
         identityLevel: state.identityLevel,
         ...(enforcement ? { enforcement } : {}),

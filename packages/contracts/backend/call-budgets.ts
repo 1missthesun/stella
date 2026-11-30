@@ -53,6 +53,7 @@ const LOOKUP_SUFFIXES = [
   "zone",
   "reminders",
   "wipeStatus",
+  "resetStatus",
   "preference",
   "github",
   "access",

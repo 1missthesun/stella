@@ -356,7 +356,7 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       writeImage: (png: Uint8Array) => { const id = blob(png); return request("clipboard.writeImage", { blob: id }).finally(() => freeBlob(id)); },
     },
     dialog: {
-      openFile: (o: DialogOptions & { multi?: boolean; directory?: boolean } = {}) => request<string[] | null>("dialog.openFile", o),
+      openFile: (o: DialogOptions & { multi?: boolean; directory?: boolean; /** The phone: open this picker at once rather than asking which. */ source?: "camera" | "photos" | "files" } = {}) => request<string[] | null>("dialog.openFile", o),
       openFolder: (o: DialogOptions = {}) => request<string[] | null>("dialog.openFolder", o),
       saveFile: (o: DialogOptions = {}) => request<string | null>("dialog.saveFile", o),
     },

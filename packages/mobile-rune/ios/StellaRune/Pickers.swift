@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// The phone's answers to the engine's `dialog.openFile` (the composer's add button) and
 /// `clipboard.readText`: an action sheet offering the photo library or Files, the picks copied
 /// into the app's tmp folder, and their paths sent back to TS as the command's reply.
-final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
   static let shared = Pickers()
   private var pending: UInt64?
 
@@ -36,7 +36,7 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
       Pickers.reply(rid, ["text": text, "html": html ?? NSNull(), "files": [String](), "image": NSNull(), "formats": formats] as [String: Any])
       return true
     case "dialog.openFile":
-      openFile(rid: rid, multi: (m["multi"] as? Bool) ?? false)
+      openFile(rid: rid, multi: (m["multi"] as? Bool) ?? false, source: m["source"] as? String)
       return true
     default:
       return false
@@ -55,9 +55,17 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
     Pickers.reply(rid, urls.isEmpty ? NSNull() : urls.map(\.path))
   }
 
-  private func openFile(rid: UInt64?, multi: Bool) {
+  /// `source` opens one picker at once (the composer's add panel picks its row first): `camera`,
+  /// `photos` or `files`. Without one, a sheet asks which.
+  private func openFile(rid: UInt64?, multi: Bool, source: String? = nil) {
     if pending != nil { finish([]) }
     pending = rid
+    switch source {
+    case "camera": return camera()
+    case "photos": return photos(multi: multi)
+    case "files": return files(multi: multi)
+    default: break
+    }
     let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
     sheet.addAction(UIAlertAction(title: "Photo Library", style: .default) { [weak self] _ in self?.photos(multi: multi) })
     sheet.addAction(UIAlertAction(title: "Choose Files", style: .default) { [weak self] _ in self?.files(multi: multi) })
@@ -73,6 +81,27 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
     let picker = PHPickerViewController(configuration: config)
     picker.delegate = self
     root?.present(picker, animated: true)
+  }
+
+  /// A photo taken with the camera (none on a simulator: nothing is picked).
+  private func camera() {
+    guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return finish([]) }
+    let picker = UIImagePickerController()
+    picker.sourceType = .camera
+    picker.delegate = self
+    root?.present(picker, animated: true)
+  }
+
+  func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+    picker.dismiss(animated: true)
+    guard let image = info[.originalImage] as? UIImage, let jpeg = image.jpegData(compressionQuality: 0.9) else { return finish([]) }
+    let dest = Pickers.inbox().appendingPathComponent("Photo.jpg")
+    finish((try? jpeg.write(to: dest)) != nil ? [dest] : [])
+  }
+
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+    picker.dismiss(animated: true)
+    finish([])
   }
 
   private func files(multi: Bool) {

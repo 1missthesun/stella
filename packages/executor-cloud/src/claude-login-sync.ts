@@ -27,6 +27,14 @@ const WAIT_FOR_RENEWAL_MS = 100_000;
 const RETRY_AFTER_FAILURE_MS = 30_000;
 const RENEW_RUN_TIMEOUT_MS = 75_000;
 const COMMIT_ATTEMPTS = 6;
+/**
+ * How long a turn keeps asking for its login while the owner's store can't
+ * answer yet (a deploy still reaching it, a restart, a first import of an
+ * older backup) before it gives up and says so.
+ */
+const WAIT_FOR_STORE_MS = 120_000;
+const STORE_RETRY_FIRST_MS = 1_000;
+const STORE_RETRY_MAX_MS = 5_000;
 
 const sleep = (ms: number): Promise<void> => Effect.runPromise(Effect.sleep(ms));
 
@@ -34,21 +42,32 @@ const note = (event: string, fields: Record<string, unknown> = {}): void => {
   console.error(JSON.stringify({ event: `cloud_claude_login_${event}`, ...fields }));
 };
 
+/**
+ * `final` marks a refusal asking again can't change: the store's own answer
+ * (it read the login and refused) or a request the broker or store turned
+ * away for good. Only a store that couldn't be reached or couldn't answer yet
+ * is worth asking again.
+ */
+type Asked = CloudClaudeLoginAnswer & { final?: true };
+
 const ask = async (
   post: CloudClaudeLoginPost,
   turnId: string,
   request: CloudClaudeLoginRequest,
-): Promise<CloudClaudeLoginAnswer> => {
+): Promise<Asked> => {
   try {
     const response = await post(CLOUD_CLAUDE_LOGIN_BROKER_PATH, { ...request, turnId });
     const answer = parseCloudClaudeLoginAnswer(await response.json().catch(() => null));
-    return (
-      answer ?? {
-        ok: false,
-        reason: "unavailable",
-        message: `The Claude sign-in answer was unreadable (${response.status}).`,
-      }
-    );
+    const final =
+      response.ok ||
+      (response.status >= 400 && response.status < 500 && ![404, 408, 429].includes(response.status));
+    if (answer) return !answer.ok && final ? { ...answer, final: true } : answer;
+    return {
+      ok: false,
+      reason: "unavailable",
+      message: `The Claude sign-in answer was unreadable (${response.status}).`,
+      ...(final ? { final: true as const } : {}),
+    };
   } catch (error) {
     return {
       ok: false,
@@ -57,6 +76,13 @@ const ask = async (
     };
   }
 };
+
+/** The store couldn't answer this time but may on the next ask. */
+const passing = (answer: Asked): boolean =>
+  !answer.ok && answer.reason === "unavailable" && answer.final !== true;
+
+const storeBackoff = (attempt: number): number =>
+  Math.min(STORE_RETRY_FIRST_MS * 2 ** attempt, STORE_RETRY_MAX_MS);
 
 const realDirectory = async (directory: string): Promise<void> => {
   const found = await lstat(directory).catch(() => null);
@@ -204,7 +230,20 @@ export const openCloudClaudeLoginSync = async (options: {
   const post = (request: CloudClaudeLoginRequest) => ask(options.post, turnId, request);
   const directory = path.join(CLOUD_CLAUDE_ACCOUNTS_ROOT, key);
   await dropRefreshTokens();
-  const first = await post({ action: "use", key });
+  const startedAt = Date.now();
+  let first = await post({ action: "use", key });
+  for (let attempt = 0; passing(first) && Date.now() - startedAt < WAIT_FOR_STORE_MS; attempt += 1) {
+    if (attempt === 0) {
+      markTurnStep("claudeLoginUseRetry");
+      note("use_retry", { message: first.ok ? "" : first.message.slice(0, 300) });
+    }
+    await sleep(storeBackoff(attempt));
+    first = await post({ action: "use", key });
+  }
+  if (first.ok && Date.now() - startedAt >= STORE_RETRY_FIRST_MS) {
+    markTurnStep("claudeLoginUseRecovered");
+    note("use_recovered", { waitedMs: Date.now() - startedAt });
+  }
   if (!first.ok) {
     if (first.reason === "missing" || first.reason === "ended") {
       // Claude Code then finds no usable login and the turn says the sign-in ended.
@@ -248,7 +287,7 @@ export const openCloudClaudeLoginSync = async (options: {
           markTurnStep("claudeLoginRenewed");
           return;
         }
-        if (!committed.ok && committed.reason !== "unavailable") {
+        if (!committed.ok && !passing(committed)) {
           note("commit_refused", { reason: committed.reason });
           markTurnStep("claudeLoginCommitRefused");
           break;
@@ -258,13 +297,17 @@ export const openCloudClaudeLoginSync = async (options: {
     } else {
       markTurnStep("claudeLoginRenewUnchanged");
     }
-    await post({ action: "release", key, lease: grant.lease });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (!passing(await post({ action: "release", key, lease: grant.lease }))) break;
+      await sleep(storeBackoff(attempt));
+    }
     retryAt = Date.now() + RETRY_AFTER_FAILURE_MS;
   };
 
   const renew = async (): Promise<void> => {
     const until = Date.now() + WAIT_FOR_RENEWAL_MS;
     let waited = false;
+    let storeAttempt = 0;
     for (;;) {
       const answer = await post({ action: "lease", key, seen: version });
       if (answer.ok && "file" in answer) {
@@ -280,6 +323,12 @@ export const openCloudClaudeLoginSync = async (options: {
         if (!waited) markTurnStep("claudeLoginRenewWait");
         waited = true;
         await sleep(Math.min(answer.retryMs ?? 2_000, 5_000));
+        continue;
+      }
+      if (passing(answer) && !closed && Date.now() < until) {
+        if (storeAttempt === 0) markTurnStep("claudeLoginLeaseRetry");
+        await sleep(storeBackoff(storeAttempt));
+        storeAttempt += 1;
         continue;
       }
       if (!answer.ok) {

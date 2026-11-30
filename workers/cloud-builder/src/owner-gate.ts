@@ -18,7 +18,7 @@ import type {
   OwnerPurgeMode,
 } from "./owner-store/registry.js";
 import { createGateHost } from "./owner-store/gate-host.js";
-import { RpcError, toBackendError } from "./owner-store/errors.js";
+import { isUnknownOperation, RpcError, toBackendError } from "./owner-store/errors.js";
 import { crewRefusal } from "./owner-store/crew-scope.js";
 import type { OwnerCrewScope } from "./owner-store/registry.js";
 import { applyOwnerEventsToStore } from "./owner-store/owner-events.js";
@@ -200,6 +200,8 @@ import {
   HOSTING_CAP_MESSAGE,
   HOSTING_DAILY_REQUEST_CAP,
   HOSTING_DAY_KEY,
+  CODE_RESTART_KEY,
+  CODE_RESTART_EVERY_MS,
   OWNER_GATE_RUNNING_GRACE_MS,
   SNAPSHOT_TTL_MS,
   STEER_ACK_TIMEOUT_MS,
@@ -629,8 +631,28 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       };
     }
     const response = await run();
+    if (!response.ok && isUnknownOperation(response.error)) await this.#restartOnNewerCode(name);
     await this.scheduleAlarm(Date.now());
     return response;
+  }
+
+  /**
+   * A caller asked for an operation this gate's code doesn't have, so a deploy
+   * hasn't reached this instance yet; it would keep the old code until it next
+   * sleeps. Restarting puts it on the deployed code and the caller's retry
+   * lands there. Rate-limited, so a caller that is simply wrong can't keep the
+   * owner restarting.
+   */
+  async #restartOnNewerCode(name: string): Promise<void> {
+    const last = this.ctx.storage.kv.get<number>(CODE_RESTART_KEY) ?? 0;
+    if (Date.now() - last < CODE_RESTART_EVERY_MS) return;
+    this.ctx.storage.kv.put(CODE_RESTART_KEY, Date.now());
+    await this.ctx.storage.sync();
+    log("error", "owner_gate_code_outdated", {
+      name,
+      version: (this.env as { CF_VERSION_METADATA?: WorkerVersionMetadata }).CF_VERSION_METADATA?.id ?? null,
+    });
+    this.ctx.abort("This owner's code was superseded by a deploy.");
   }
 
   async homeControl(input: {

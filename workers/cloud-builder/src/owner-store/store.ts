@@ -8,7 +8,7 @@ import {
   type LiveServerFrame,
 } from "@stella/contracts/backend/protocol";
 import { forkAbortTimer } from "@stella/runtime/kernel/tools/effect-runtime.js";
-import { RpcError, toBackendError } from "./errors.js";
+import { RpcError, toBackendError, unknownOperation } from "./errors.js";
 import { sessionRevokedBy, type SessionRevocations } from "../session-revocation.js";
 import type {
   InternalDef,
@@ -510,7 +510,7 @@ export class OwnerStore {
     if (!def) {
       return {
         ok: false,
-        error: toBackendError(new RpcError("NOT_FOUND", `Unknown internal operation ${name}.`)),
+        error: toBackendError(unknownOperation(name)),
       };
     }
     try {

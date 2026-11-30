@@ -63,7 +63,7 @@ export const stellaReleases: readonly StellaRelease[] = [
     highlights: [
       "Apps lists the views you made on this computer and opens them, with no account needed.",
       "Views update live and keep what you save in them, right on your computer.",
-      "A phone or computer paired to this one shows the same views, and changes on either side show on both.",
+      "Another computer paired to this one shows the same views, and changes on either side show on both.",
     ],
   },
   {

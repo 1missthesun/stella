@@ -166,6 +166,8 @@ export type OwnerGateSubmitInput = {
   request: DispatchSubmitRequest;
   expectedGeneration?: string;
   pairGrantDeviceId?: string;
+  /** The sender picked an engine that runs only on a computer (dropped from the stored payload). */
+  computerOnlyProvider?: string;
   now?: number;
 };
 

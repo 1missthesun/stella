@@ -85,7 +85,7 @@ import { verifyServiceBearerRequestWithAny } from "../service-bearer.js";
 import { builderServiceSecret, builderServiceSecrets } from "../secret-rotation.js";
 import { DEVICE_REQUEST_LIMITS } from "@stella/contracts/turn-plane/device-requests";
 import { validateTurnBrokerTarget } from "../turn-credential-broker.js";
-import type { TurnAuthKind } from "../turn-start-request.js";
+import { isComputerOnlyExecution, type TurnAuthKind } from "../turn-start-request.js";
 import {
   HEADER_TURN_AUTH_KIND,
   parseCloudTurnStartRequest,
@@ -613,8 +613,13 @@ const handleDispatchSubmitRoute = async (
   const preparationMs = Math.round(performance.now() - startedAt);
   let result: Awaited<ReturnType<OwnerGate["submit"]>>;
   try {
+    const sentExecution = (body as { payload?: { execution?: unknown } } | null)?.payload?.execution;
+    const computerOnlyProvider = isComputerOnlyExecution(sentExecution)
+      ? String((sentExecution as { provider: unknown }).provider)
+      : undefined;
     result = await gate.submit({
       request: submitted,
+      ...(computerOnlyProvider ? { computerOnlyProvider } : {}),
       ...(caller.kind === "service"
         ? { expectedGeneration: caller.ownerGeneration }
         : {}),

@@ -8,6 +8,7 @@ import {
 } from "./cloud-chat-admission.js";
 import { verifyUserToken } from "./auth-jwt.js";
 import { releasingStub } from "./rpc-release.js";
+import { computerOnlyEngineInCloudMessage, isComputerOnlyProviderId } from "@stella/contracts/backend/providers";
 import { HEADER_SESSION, HEADER_TOKEN_EXP, HEADER_TOKEN_IAT } from "./conversation-types.js";
 import { OwnerStore } from "./owner-store/store.js";
 import type {
@@ -2015,6 +2016,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       }
     }
 
+    if (
+      state === "cloud_committed" &&
+      isComputerOnlyProviderId(input.computerOnlyProvider)
+    ) {
+      return await refuse(
+        "capability_unavailable",
+        computerOnlyEngineInCloudMessage(input.computerOnlyProvider),
+      );
+    }
     if (
       request.kind === "agent" &&
       state === "cloud_committed" &&

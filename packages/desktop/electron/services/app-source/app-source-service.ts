@@ -212,6 +212,9 @@ const PLAN_TTL_MS = 10 * 60_000;
 const APPLY_ANNOUNCE_TIMEOUT_MS = 8_000;
 const ACCESS_ATTEMPTS = 5;
 
+const isRetryableUnavailable = (error: unknown): error is BackendRequestError =>
+  error instanceof BackendRequestError && error.code === "UNAVAILABLE" && error.retryable === true;
+
 const NO_UPSTREAM: AppSourceState["upstream"] = {
   status: "none",
   count: 0,
@@ -345,6 +348,8 @@ export class AppSourceService {
   private syncWanted = false;
   private syncNotBefore = 0;
   private syncFailures = 0;
+  /** Syncs that found the account's fork still being made; spaces out the next look. */
+  private forkWaits = 0;
   private syncTimer: NodeJS.Timeout | null = null;
   private published: string | null = null;
   private syncedFor: string | null = null;
@@ -2954,6 +2959,7 @@ export class AppSourceService {
   private forgetAccount() {
     this.options.log("app-source.account-changed", {});
     this.access = null;
+    this.forkWaits = 0;
     this.forkBranch = null;
     this.forkUnrelated = false;
     this.shares.clear();
@@ -3029,6 +3035,7 @@ export class AppSourceService {
     const cwd = this.options.stellaAppDir;
     const target = this.published;
     let outcome: "done" | "deferred" | "failed" = "failed";
+    let forkWait: number | null = null;
     try {
       const worktrees = await listWorktrees(cwd);
       if (worktrees.some((tree) => tree.branch?.startsWith(DRAFT_REF_PREFIX))) {
@@ -3049,11 +3056,26 @@ export class AppSourceService {
         (error: unknown) => error ?? new Error("Update check failed."),
       );
       await (async () => {
-        const fork = access.fork ?? ((await this.hasOwnChanges(cwd)) ? await this.forkAccess() : null);
-        if (fork) await this.syncWithFork(cwd, fork);
+        let fork = access.fork;
+        if (!fork && (await this.hasOwnChanges(cwd))) {
+          try {
+            fork = await this.forkAccess(1);
+          } catch (error) {
+            // Making a fork takes Artifacts minutes and can fail for a while: look again later, backing off, rather
+            // than holding this sync (updates from published Stella carry on meanwhile).
+            const hint = isRetryableUnavailable(error) ? (error.retryAfterMs ?? 0) : 0;
+            forkWait = Math.min(SYNC_RETRY_MAX_MS, Math.max(hint, SYNC_RETRY_MS) * 2 ** this.forkWaits);
+            this.forkWaits += 1;
+            throw error;
+          }
+        }
+        if (!fork) return;
+        this.forkWaits = 0;
+        await this.syncWithFork(cwd, fork);
       })().catch((error) => {
         this.options.log("app-source.fork-sync-failed", {
           message: errorMessage(error),
+          ...(forkWait === null ? {} : { retryInMs: forkWait }),
         });
       });
       if (upstreamFailure) throw upstreamFailure;
@@ -3067,6 +3089,11 @@ export class AppSourceService {
       if (outcome === "done") {
         this.syncFailures = 0;
         this.syncedFor = target;
+        if (forkWait !== null && !this.syncWanted) {
+          this.syncWanted = true;
+          this.syncReason = "fork-preparing";
+          this.syncNotBefore = steadyNow() + forkWait;
+        }
       } else if (outcome === "failed") {
         this.syncWanted = true;
         this.syncReason = "retry";
@@ -3392,13 +3419,13 @@ export class AppSourceService {
   }
 
   /** The account's fork, made now if there is none. Only a computer with changes of its own to push asks for it. */
-  private async forkAccess(): Promise<ForkAccess | null> {
+  private async forkAccess(attempts = ACCESS_ATTEMPTS): Promise<ForkAccess | null> {
     const access = await this.sourceAccess();
     if (!access || access.owner === null) return null;
     if (access.fork) return access.fork;
     const baseUrl = this.backendUrl();
     if (!baseUrl) return null;
-    const made = await this.callAccess(baseUrl, "appSource.access");
+    const made = await this.callAccess(baseUrl, "appSource.access", attempts);
     if (this.access !== access) {
       throw new Error("The account changed while checking for updates.");
     }
@@ -3494,6 +3521,7 @@ export class AppSourceService {
   private async callAccess(
     baseUrl: string,
     name: "appSource.remotes" | "appSource.access",
+    attempts = ACCESS_ATTEMPTS,
   ): Promise<Omit<SourceAccess, "owner">> {
     const client = this.backendClient(baseUrl);
     for (let attempt = 1; ; attempt += 1) {
@@ -3514,13 +3542,7 @@ export class AppSourceService {
           upstream,
         };
       } catch (error) {
-        if (
-          attempt < ACCESS_ATTEMPTS &&
-          error instanceof BackendRequestError &&
-          error.code === "UNAVAILABLE" &&
-          error.retryable &&
-          !this.disposed
-        ) {
+        if (attempt < attempts && isRetryableUnavailable(error) && !this.disposed) {
           await delay(error.retryAfterMs ?? 2_000);
           continue;
         }

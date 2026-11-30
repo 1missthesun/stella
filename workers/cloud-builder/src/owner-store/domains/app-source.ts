@@ -15,6 +15,8 @@ import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 const UPSTREAM_REPO = "upstream";
 const TOKEN_TTL_SECONDS = 60 * 60;
 const FORK_RETRY_MS = 2_000;
+// Artifacts takes minutes to make a fork (2-4 seen in prod), so asking again every couple of seconds only adds load.
+const FORK_PREPARING_RETRY_MS = 15_000;
 
 export const APP_SOURCE_MIGRATION = {
   id: "app-source.1-fork",
@@ -93,8 +95,11 @@ const forkName = async (ownerId: string): Promise<string> => {
   return `u-${[...digest.slice(0, 12)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 };
 
-const unavailable = (message: string) =>
-  new RpcError("UNAVAILABLE", message, { retryable: true, retryAfterMs: FORK_RETRY_MS });
+const unavailable = (message: string, retryAfterMs = FORK_RETRY_MS) =>
+  new RpcError("UNAVAILABLE", message, { retryable: true, retryAfterMs });
+
+const preparing = () =>
+  unavailable("Your copy of Stella's source is still being prepared.", FORK_PREPARING_RETRY_MS);
 
 const withRepo = async <T>(artifacts: Artifacts, name: string, work: (repo: ArtifactsRepo) => Promise<T>): Promise<T> => {
   let repo: ArtifactsRepo;
@@ -102,9 +107,7 @@ const withRepo = async <T>(artifacts: Artifacts, name: string, work: (repo: Arti
     repo = await artifacts.get(name);
   } catch (error) {
     const code = artifactsCode(error);
-    if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") {
-      throw unavailable("Your copy of Stella's source is still being prepared.");
-    }
+    if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") throw preparing();
     if (code === "NOT_FOUND" && name === UPSTREAM_REPO) {
       throw unavailable("Stella's source has not been published yet.");
     }
@@ -124,8 +127,6 @@ const mintToken = async (repo: ArtifactsRepo, scope: "read" | "write") => {
 
 const readFork = (db: OwnerDbReader): ForkRow | null =>
   db.one<ForkRow>("SELECT name, remote, default_branch FROM app_source_fork WHERE id = 1");
-
-const preparing = () => unavailable("Your copy of Stella's source is still being prepared.");
 
 // The owner's fork row, making the fork first when there is none (`fresh`: made by this call).
 const ensureFork = async (ctx: OwnerContext): Promise<{ row: ForkRow; fresh: boolean }> => {

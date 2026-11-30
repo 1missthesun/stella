@@ -205,6 +205,13 @@ export class ConversationSocket {
       records: JournalRecord[];
     }
   >();
+  /** Older pages asked for on a connection that closed before they came: asked again once the next one is ready. */
+  private interruptedOlder: Array<{
+    fromSeq: number;
+    toSeq: number;
+    nextSeq: number;
+    records: JournalRecord[];
+  }> = [];
   private readonly budget = new BackfillBudget();
   private authRetryUsed = false;
   private reauthInFlight = false;
@@ -245,6 +252,7 @@ export class ConversationSocket {
   stop(): void {
     this.stopped = true;
     this.clearTimers();
+    this.interruptedOlder = [];
     const socket = this.socket;
     this.socket = null;
     if (socket) {
@@ -582,6 +590,7 @@ export class ConversationSocket {
     this.gapPending = false;
     this.noProgressBackfills = 0;
     this.ahead.clear();
+    this.interruptedOlder.push(...this.olderRequests.values());
     this.olderRequests.clear();
     if (steadyNow() - this.liveSinceMs > BACKOFF_RESET_MS && this.liveSinceMs) {
       this.attempt = 0;
@@ -709,7 +718,43 @@ export class ConversationSocket {
 
     this.options.onEvent({ type: "ready", ready });
     this.setStatus("live", { retryable: true });
+    this.resumeInterruptedOlder();
     this.armResumeGrace();
+  }
+
+  /**
+   * An older page asked for just before the connection dropped is asked for again on the new one
+   * (a fresh server window), instead of leaving its reader waiting out the timeout.
+   */
+  private resumeInterruptedOlder(): void {
+    const interrupted = this.interruptedOlder;
+    this.interruptedOlder = [];
+    for (const request of interrupted) {
+      if (request.nextSeq < this.floorSeq || request.nextSeq > request.toSeq) {
+        this.options.onEvent({
+          type: "older",
+          records: request.records,
+          complete: false,
+          fromSeq: request.fromSeq,
+          toSeq: request.toSeq,
+        });
+        continue;
+      }
+      const requestId = this.nextRequestId("o");
+      this.budget.take(0);
+      if (
+        !this.send({
+          type: "backfill",
+          requestId,
+          fromSeq: request.nextSeq,
+          toSeq: request.toSeq,
+        })
+      ) {
+        this.interruptedOlder.push(request);
+        continue;
+      }
+      this.olderRequests.set(requestId, request);
+    }
   }
 
   private armResumeGrace(): void {
@@ -742,6 +787,7 @@ export class ConversationSocket {
     this.gapPending = false;
     this.noProgressBackfills = 0;
     this.olderRequests.clear();
+    this.interruptedOlder = [];
     this.options.onEvent({ type: "reset", reason });
   }
 

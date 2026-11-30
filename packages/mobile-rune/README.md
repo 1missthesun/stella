@@ -36,6 +36,11 @@ packages/mobile-rune/scripts/package-ios.sh --profile <App Store .mobileprovisio
 
 A prod device build as `com.stella.rune` ("Stella Rune", App Store Connect app 6840196600, internal group "Internal"), so it installs beside the RN app (`com.stella.mobile`). The App ID (55G4MUD75V) has the Push Notifications capability, so the App Store profile ("Stella Rune App Store", XDN29UCK8T since 2026-11-29) grants `aps-environment` = production and the build signs it in. It has no Sign in with Apple capability: Apple sign-in uses Apple's web sign-in (the backend verifies native Apple tokens against `com.stella.mobile` only). The build number defaults to the UTC time (`yymmddHHMM`).
 
+### Before each TestFlight
+
+- **Long session:** `scripts/session-ios.sh <sim udid> 10` on a development build with a real chat in `Documents/replay.json` (`js/replay.ts`). Ten minutes of messages arriving, eight tasks animating the top mascot, and every minute a scroll up, a jump back to the latest, a send and a dictation. It fails when a later minute costs clearly more than the first ones (GPU or CPU per frame, offscreen layer passes, memory still climbing).
+- **Scroll up, jump, still smooth:** the same run covers it: the minutes after each jump must cost what the first did. Offscreen layer passes stay near 0 with the working indicator and the mascot animating; a spinning mark that draws a pass per sparkle again is the regression this caught (2026-11-30).
+
 ## How native fields work
 
 1. The engine lays out an `<input>` and sends `field` (its style) and `place` (its drawn rect, every time it moves) to the app.

@@ -1074,7 +1074,8 @@ final class Launcher {
                     guard readyAt == nil else { break }
                     readyAt = Date()
                     log("supervisor: ready")
-                    if setup.active(.install) {
+                    // Not a ready after the ready timeout gave up on it: that install failed.
+                    if pending == nil, setup.active(.install) {
                         setup.end(.install, "done")
                         setup.flushLater()
                     }

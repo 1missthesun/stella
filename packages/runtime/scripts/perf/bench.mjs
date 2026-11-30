@@ -858,7 +858,7 @@ const sourceGraph = () =>
       outdir: path.join(LAB_DIR, "source-graph-out"),
       platform: "node",
       target: "node22",
-      tsconfig: path.join("packages", "desktop", "tsconfig.electron.json"),
+      tsconfig: path.join("packages", "runtime", "tsconfig.json"),
     });
     return build.metafile;
   })());
@@ -1387,7 +1387,7 @@ const cmdBundle = async () => {
     outdir: path.join(LAB_DIR, "bundle-out"),
     platform: "node",
     target: `node${process.versions.node?.split(".")[0] ?? "22"}`,
-    tsconfig: path.join("packages", "desktop", "tsconfig.electron.json"),
+    tsconfig: path.join("packages", "runtime", "tsconfig.json"),
   });
   const meta = build.metafile;
   writeJson(path.join(LAB_DIR, "bundle-metafile.json"), meta);

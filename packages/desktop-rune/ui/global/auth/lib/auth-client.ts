@@ -42,7 +42,7 @@ export const authClient = new Proxy({} as AuthClient, {
         );
       }
       const usesTrustedCookieAuth =
-        !window.electronAPI && window.location.origin === backendUrl;
+        !window.desktop && window.location.origin === backendUrl;
       if (usesTrustedCookieAuth) clearBrowserSessionToken();
       _instance = createAuthClient({
         baseURL: backendUrl,

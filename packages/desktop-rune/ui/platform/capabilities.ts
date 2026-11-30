@@ -4,7 +4,7 @@ const websiteBuild = import.meta.env.VITE_STELLA_WEB_BUILD === "1";
 
 export const stellaHostKind = (): StellaHostKind => {
   if (websiteBuild) return "website";
-  if (typeof window !== "undefined" && window.electronAPI) return "desktop";
+  if (typeof window !== "undefined" && window.desktop) return "desktop";
   return "browser-dev";
 };
 

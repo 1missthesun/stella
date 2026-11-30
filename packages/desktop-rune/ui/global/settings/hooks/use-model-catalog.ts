@@ -74,7 +74,7 @@ const managedGatewayStore = createResourceStore<"default", ManagedRuntimeCatalog
     next.revision > current.revision ||
     current.revision - next.revision > CLOCK_SET_BACK_REVISIONS,
   fetcher: async (_key, context) => {
-    const data = await window.electronAPI?.system?.listLlmModels?.({
+    const data = await window.desktop?.system?.listLlmModels?.({
       forceRefresh: context.force,
     });
     if (!data) throw new Error("Model catalog IPC bridge is unavailable.");
@@ -129,7 +129,7 @@ export const rediscoverLocalModels = (): void => {
 };
 
 if (typeof window !== "undefined") {
-  window.electronAPI?.system?.onLlmModelsUpdated?.((snapshot) => {
+  window.desktop?.system?.onLlmModelsUpdated?.((snapshot) => {
     managedGatewayStore.push("default", normalizeRuntimeCatalogSnapshot(snapshot));
   });
 }

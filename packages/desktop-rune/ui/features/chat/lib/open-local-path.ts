@@ -25,7 +25,7 @@ export const openLocalPath = async (
     openDisplayPayloadTab(payload);
     return null;
   }
-  const statPath = window.electronAPI?.display?.statPath;
+  const statPath = window.desktop?.display?.statPath;
   const stat = statPath
     ? await statPath(filePath).then(
         (value) => ({ ok: true as const, value }),
@@ -40,7 +40,7 @@ export const openLocalPath = async (
     return deviceFileNoPreviewMessage(filePath, stat.value.deviceName);
   }
   if (stat && !stat.ok && stat.message) return stat.message;
-  const api = window.electronAPI?.system;
+  const api = window.desktop?.system;
   if (options.fromDocument) {
     if (stat?.ok && stat.value.kind === "directory") {
       openDisplayPayloadTab({ kind: "folder", filePath, createdAt: Date.now() });

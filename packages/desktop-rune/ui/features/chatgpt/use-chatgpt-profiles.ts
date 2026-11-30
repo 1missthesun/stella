@@ -6,13 +6,13 @@ import type {
 
 export function useChatGptProfiles() {
   const available =
-    typeof window !== "undefined" && Boolean(window.electronAPI?.system?.listChatGptProfiles);
+    typeof window !== "undefined" && Boolean(window.desktop?.system?.listChatGptProfiles);
   const [state, setState] = useState<ChatGptProfilesState | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const mounted = useRef(true);
 
   const reload = useCallback(async () => {
-    const list = window.electronAPI?.system?.listChatGptProfiles;
+    const list = window.desktop?.system?.listChatGptProfiles;
     if (!list) return;
     try {
       const next = await list();
@@ -23,7 +23,7 @@ export function useChatGptProfiles() {
   useEffect(() => {
     mounted.current = true;
     void reload();
-    const unsubscribe = window.electronAPI?.system?.onChatGptProfilesChanged?.(() => {
+    const unsubscribe = window.desktop?.system?.onChatGptProfilesChanged?.(() => {
       void reload();
     });
     return () => {
@@ -38,7 +38,7 @@ export function useChatGptProfiles() {
       sharedClientId?: string;
       enablePlanUsage?: boolean;
     }): Promise<ChatGptProfileSummary | null> => {
-      const run = window.electronAPI?.system?.signInChatGpt;
+      const run = window.desktop?.system?.signInChatGpt;
       if (!run) throw new Error("ChatGPT sign-in on this computer needs the Stella desktop app.");
       setSigningIn(true);
       try {
@@ -56,7 +56,7 @@ export function useChatGptProfiles() {
   );
 
   const cancelSignIn = useCallback(() => {
-    void window.electronAPI?.system?.cancelChatGptSignIn?.().catch(() => undefined);
+    void window.desktop?.system?.cancelChatGptSignIn?.().catch(() => undefined);
   }, []);
 
   const act = useCallback(
@@ -84,11 +84,11 @@ export function useChatGptProfiles() {
     signIn,
     cancelSignIn,
     setActive: (profileId: string) =>
-      act(() => window.electronAPI?.system?.setActiveChatGptProfile?.(profileId)),
+      act(() => window.desktop?.system?.setActiveChatGptProfile?.(profileId)),
     signOut: (profileId: string) =>
-      act(() => window.electronAPI?.system?.signOutChatGptProfile?.(profileId)),
+      act(() => window.desktop?.system?.signOutChatGptProfile?.(profileId)),
     remove: (profileId: string) =>
-      act(() => window.electronAPI?.system?.removeChatGptProfile?.(profileId)),
+      act(() => window.desktop?.system?.removeChatGptProfile?.(profileId)),
     reload,
   };
 }

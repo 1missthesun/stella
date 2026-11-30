@@ -55,7 +55,7 @@ function MediaActions({ filePath, copyText, copyImage, extra }: { filePath?: str
   const [message, setMessage] = useState<string | null>(null);
   const save = useCallback(async () => {
     if (!filePath) return;
-    const result = await window.electronAPI?.system?.saveFileAs?.(filePath, filenameOf(filePath));
+    const result = await window.desktop?.system?.saveFileAs?.(filePath, filenameOf(filePath));
     if (!result || result.canceled) return;
     setMessage(result.ok ? "Saved" : (result.error ?? "Could not save"));
   }, [filePath]);
@@ -71,7 +71,7 @@ function MediaActions({ filePath, copyText, copyImage, extra }: { filePath?: str
       setMessage(error instanceof Error ? error.message : "Could not copy");
     }
   }, [copyImage, copyText]);
-  const canSave = Boolean(filePath && window.electronAPI?.system?.saveFileAs);
+  const canSave = Boolean(filePath && window.desktop?.system?.saveFileAs);
   const canCopy = Boolean(copyText != null || copyImage);
   if (!canSave && !canCopy && !extra?.length) return null;
   return (
@@ -277,7 +277,7 @@ function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) 
   const id = `media-video-${filePath}`;
   usePauseWhenHidden(id);
   const remote = url && !url.startsWith("stella-media:") ? url : null;
-  const saveAs = window.electronAPI?.system?.saveFileAs;
+  const saveAs = window.desktop?.system?.saveFileAs;
   return (
     <col grow={1} minH={0} w="full" gap={10}>
       {failure ? (
@@ -351,7 +351,7 @@ function DownloadView({ filePath, label, variant, viewer }: { filePath: string; 
           copyText={filePath}
           extra={[
             ...(!viewer ? [{ label: t("shell.display.media.expand"), run: () => fileViewer.expand() }] : []),
-            { label: t("shell.display.media.revealInFinder"), run: () => window.electronAPI?.system?.showItemInFolder?.(filePath) },
+            { label: t("shell.display.media.revealInFinder"), run: () => window.desktop?.system?.showItemInFolder?.(filePath) },
           ]}
         />
       </col>

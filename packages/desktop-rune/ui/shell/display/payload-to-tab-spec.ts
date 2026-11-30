@@ -454,7 +454,7 @@ export const payloadToTabSpec = (payload: DisplayTabPayload): DisplayTabSpec => 
     payload.kind === "canvas-html" &&
     /\.html?$/iu.test(path) &&
     typeof window !== "undefined" &&
-    typeof window.electronAPI?.display?.canvasDriveUrl === "function";
+    typeof window.desktop?.display?.canvasDriveUrl === "function";
   const cloudSpec = {
     ...spec,
     id: owner ? `drive:${owner}:${spec.id}` : `drive:${spec.id}`,

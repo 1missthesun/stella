@@ -1,10 +1,10 @@
-import type { ElectronBrowserViewApi } from "@/shared/types/electron";
+import type { DesktopBrowserViewApi } from "@/shared/types/desktop";
 import { maybeHandleCanvasShareUrl } from "@/features/canvas-share/open-shared-canvas";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
 import { displayTabs } from "@/features/workspace-display/tab-store";
 
 type WebLinkBrowserApi = Pick<
-  ElectronBrowserViewApi,
+  DesktopBrowserViewApi,
   "createTab" | "getState" | "selectTab"
 >;
 
@@ -75,12 +75,12 @@ export const openUrlInStellaBrowser = async (
 export const openWebLink = (value: string): void => {
   const url = normalizedHttpUrl(value);
   if (!url || maybeHandleCanvasShareUrl(url)) return;
-  const api = window.electronAPI?.browserView;
+  const api = window.desktop?.browserView;
   if (!api) {
     window.open(url, "_blank", "noopener,noreferrer");
     return;
   }
   void openUrlInStellaBrowser(url, api).catch(() => {
-    window.electronAPI?.system?.openExternal(url);
+    window.desktop?.system?.openExternal(url);
   });
 };

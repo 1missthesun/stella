@@ -31,8 +31,8 @@ const applyRemoteChanges = (changes: UiStateChanges) => {
   }
 };
 
-const createElectronAdapter = (): WriteAdapter | null => {
-  const api = window.electronAPI?.uiState;
+const createDesktopAdapter = (): WriteAdapter | null => {
+  const api = window.desktop?.uiState;
   if (!api) return null;
   api.onChanged(applyRemoteChanges);
   return {
@@ -42,7 +42,7 @@ const createElectronAdapter = (): WriteAdapter | null => {
 };
 
 const createBrowserStorageAdapter = (): WriteAdapter | null => {
-  if (window.electronAPI) return null;
+  if (window.desktop) return null;
   let storage: Storage;
   try {
     storage = window.localStorage;
@@ -86,7 +86,7 @@ const noopAdapter: WriteAdapter = {
 };
 
 const adapter = hasWindow
-  ? (createElectronAdapter() ??
+  ? (createDesktopAdapter() ??
     createBrowserStorageAdapter() ??
     noopAdapter)
   : noopAdapter;

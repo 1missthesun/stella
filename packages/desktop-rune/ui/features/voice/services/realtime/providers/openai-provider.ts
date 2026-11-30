@@ -22,7 +22,7 @@ export const buildOpenAIRealtimeSessionConfig = (
 export const openaiProvider: ProviderModule = {
   billsConnectedTime: false,
   async fetchToken(ctx): Promise<VoiceSessionToken> {
-    const voiceApi = window.electronAPI?.voice;
+    const voiceApi = window.desktop?.voice;
     if (!voiceApi) {
       throw new Error("Voice API is not available.");
     }

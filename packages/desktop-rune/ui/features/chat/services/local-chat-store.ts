@@ -1,9 +1,9 @@
-import type { ElectronLocalChatApi } from "@/shared/types/electron";
+import type { DesktopLocalChatApi } from "@/shared/types/desktop";
 
 export const isLocalChatApiAvailable = () =>
-  Boolean(window.electronAPI?.localChat);
-const getLocalChatApi = (): ElectronLocalChatApi => {
-  const api = window.electronAPI?.localChat;
+  Boolean(window.desktop?.localChat);
+const getLocalChatApi = (): DesktopLocalChatApi => {
+  const api = window.desktop?.localChat;
   if (!api) {
     throw new Error(
       "[local-chat-store] Electron local chat API is unavailable.",

@@ -18,7 +18,7 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useLocale, useT } from "@/shared/i18n";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { planUsageDialog } from "@/global/billing/plan-usage-dialog-store";
 import { useTopInset } from "../../shell/top-inset";
 import { lighterModelLine, outLimitCopy } from "@stella/contracts/billing-usage-copy";
@@ -70,7 +70,7 @@ const errorText = (error: unknown, fallback: string) =>
 const getBillingReturnUrl = async (): Promise<string> => {
   let baseUrl = (import.meta.env.VITE_STELLA_WEB_URL as string | undefined)?.trim() || "https://stella.sh";
   try {
-    const resolved = await window.electronAPI?.website?.getBaseUrl?.();
+    const resolved = await window.desktop?.website?.getBaseUrl?.();
     if (resolved) baseUrl = resolved;
   } catch {}
   return new URL("/billing", baseUrl).toString();

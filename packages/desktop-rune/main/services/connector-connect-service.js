@@ -3,10 +3,7 @@ import { BrowserWindow, shell } from "../../host/platform/index.ts";
 import { STELLA_BROWSER_EXTENSION_ID } from "@stella/node-shared/tools/stella-browser-bridge-config";
 import { runIntegrationFlow } from "./integration-flows.js";
 import { PendingRequestStore } from "./pending-request-store.js";
-import {
-  IPC_CONNECTOR_CONNECT_REQUEST,
-  IPC_CONNECTOR_CONNECT_UPDATE,
-} from "@stella/contracts/desktop/ipc-channels";
+import { connectorConnectRequest, connectorConnectUpdate } from "../api/events.js";
 // Under Claude Code's 5-minute MCP tool idle timeout so the card always
 // resolves (and disappears) before the agent-side wait gives up.
 const CARD_TIMEOUT_MS = 4.5 * 60 * 1000;
@@ -54,7 +51,7 @@ export class ConnectorConnectService {
             oauthAbort: new AbortController(),
             windows: targetWindows,
         });
-        const request = {
+        const request = /** @type {import("@stella/contracts/desktop/desktop-types").ConnectorConnectRequest} */ ({
             requestId,
             id: entry.id,
             name: entry.name,
@@ -67,7 +64,7 @@ export class ConnectorConnectService {
             ...(payload.conversationId
                 ? { conversationId: payload.conversationId }
                 : {}),
-        };
+        });
         const settled = new Promise((resolve) => {
             const timeout = setTimeout(() => {
                 const meta = this.meta.get(requestId);
@@ -84,11 +81,7 @@ export class ConnectorConnectService {
                 timeout,
             });
         });
-        for (const window of targetWindows) {
-            if (window.isDestroyed())
-                continue;
-            window.webContents.send(IPC_CONNECTOR_CONNECT_REQUEST, request);
-        }
+        connectorConnectRequest.broadcast(targetWindows, request);
         return settled;
     }
     async requestBrowserExtensionConnect(payload) {
@@ -115,7 +108,7 @@ export class ConnectorConnectService {
             oauthAbort: new AbortController(),
             windows: targetWindows,
         });
-        const request = {
+        const request = /** @type {import("@stella/contracts/desktop/desktop-types").ConnectorConnectRequest} */ ({
             requestId,
             id: "stella-browser-extension",
             name: "Stella browser extension",
@@ -125,7 +118,7 @@ export class ConnectorConnectService {
             ...(payload.conversationId
                 ? { conversationId: payload.conversationId }
                 : {}),
-        };
+        });
         const settled = new Promise((resolve) => {
             const timeout = setTimeout(() => {
                 const meta = this.meta.get(requestId);
@@ -142,11 +135,7 @@ export class ConnectorConnectService {
                 timeout,
             });
         });
-        for (const window of targetWindows) {
-            if (window.isDestroyed())
-                continue;
-            window.webContents.send(IPC_CONNECTOR_CONNECT_REQUEST, request);
-        }
+        connectorConnectRequest.broadcast(targetWindows, request);
         return settled;
     }
     respond(payload) {
@@ -274,14 +263,10 @@ export class ConnectorConnectService {
         this.broadcastUpdate(meta?.windows ?? BrowserWindow.getAllWindows(), requestId, phase, message);
     }
     broadcastUpdate(windows, requestId, phase, message) {
-        for (const window of windows) {
-            if (window.isDestroyed())
-                continue;
-            window.webContents.send(IPC_CONNECTOR_CONNECT_UPDATE, {
-                requestId,
-                phase,
-                ...(message ? { message } : {}),
-            });
-        }
+        connectorConnectUpdate.broadcast(windows, {
+            requestId,
+            phase,
+            ...(message ? { message } : {}),
+        });
     }
 }

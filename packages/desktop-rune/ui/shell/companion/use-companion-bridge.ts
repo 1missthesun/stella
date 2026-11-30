@@ -100,7 +100,7 @@ const latestAssistantPreview = (
 };
 
 export function useCompanionBridge(conversationId: string | null): void {
-  const api = window.electronAPI?.companion;
+  const api = window.desktop?.companion;
   const messages = useChatMessages();
   const { conversation } = useChatRuntime();
   const {

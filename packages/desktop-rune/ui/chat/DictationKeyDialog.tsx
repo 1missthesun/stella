@@ -64,7 +64,7 @@ export function DictationKeyDialog() {
   const save = async () => {
     const key = draft.trim();
     if (!key || saving) return;
-    const saveCredential = window.electronAPI?.system?.saveLlmCredential;
+    const saveCredential = window.desktop?.system?.saveLlmCredential;
     if (!saveCredential) {
       setError(t("features.dictation.keyDialog.unavailable"));
       return;
@@ -140,7 +140,7 @@ export function DictationKeyDialog() {
               onSubmit={() => void save()}
             />
           </row>
-          <LinkButton label={t("features.dictation.keyDialog.getKey")} color={c.textWeak} onPress={() => window.electronAPI?.system?.openExternal?.(OPENROUTER_KEYS_URL)} />
+          <LinkButton label={t("features.dictation.keyDialog.getKey")} color={c.textWeak} onPress={() => window.desktop?.system?.openExternal?.(OPENROUTER_KEYS_URL)} />
           {error ? (
             <text role="alert" w="full" py={8} px={12} radius={8} fill={look.error} size={fontSize.sm} color={c.destructive}>
               {error}

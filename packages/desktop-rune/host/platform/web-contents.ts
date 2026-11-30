@@ -1,11 +1,11 @@
 // WebContents for Rune. An "app" contents (Stella's renderer origin) is a React tree in this
-// process: send() reaches its RendererIpc, executeJavaScript runs in the host realm. Web content
+// process: the services' events reach its UI through `uiEvents`, executeJavaScript runs in the host realm. Web content
 // in a window is an engine <webview>. Web content in a WebContentsView or an offscreen window (the
 // in-app browser's tabs, page snapshots, media probes) is a page in the on-demand Chromium, with
 // the real DevTools protocol behind webContents.debugger.
 
 import { EventEmitter } from "node:events";
-import { RendererIpc } from "./ipc";
+import { UiEventListeners } from "./ui-events";
 import { defaultSession, fetchProtocolIn, frameOf, sessionFor, type Session } from "./session";
 import { warnOnce } from "./engine";
 import type { WindowOpenHandler } from "./browser-window";
@@ -119,10 +119,11 @@ export class WebContents extends EventEmitter {
 
   readonly id = nextId++;
   readonly session: Session;
-  readonly ipc: RendererIpc;
+  /** What the services send this contents' UI (ui-events.ts). */
+  readonly uiEvents = new UiEventListeners();
   readonly debugger: Debugger;
   readonly navigationHistory = new NavigationHistory();
-  readonly mainFrame: { url: string; origin: string; routingId: number; processId: number; frameTreeNodeId: number; executeJavaScript: (code: string) => Promise<unknown>; isDestroyed: () => boolean; send: (channel: string, ...args: unknown[]) => void; frames: unknown[]; framesInSubtree: unknown[] };
+  readonly mainFrame: { url: string; origin: string; routingId: number; processId: number; frameTreeNodeId: number; executeJavaScript: (code: string) => Promise<unknown>; isDestroyed: () => boolean; frames: unknown[]; framesInSubtree: unknown[] };
   owner: { id: number } | null = null;
   audioMuted = false;
   private zoom = 0;
@@ -157,7 +158,6 @@ export class WebContents extends EventEmitter {
     this.adoptTarget = options.adoptTarget;
     this.setMaxListeners(0);
     this.session = options.session ?? sessionFor(options.partition);
-    this.ipc = new RendererIpc(this);
     this.debugger = new Debugger(this);
     const self = this;
     this.mainFrame = {
@@ -168,7 +168,6 @@ export class WebContents extends EventEmitter {
       frameTreeNodeId: this.id,
       executeJavaScript: (code: string) => this.executeJavaScript(code),
       isDestroyed: () => this.destroyed,
-      send: (channel: string, ...args: unknown[]) => this.send(channel, ...args),
       frames: [],
       framesInSubtree: [],
     };
@@ -383,16 +382,6 @@ export class WebContents extends EventEmitter {
     this.emit(focused ? "focus" : "blur");
   }
 
-  send(channel: string, ...args: unknown[]) {
-    if (this.destroyed) return;
-    this.ipc.deliver(channel, args);
-  }
-
-
-  postMessage(channel: string, message: unknown) {
-    this.send(channel, message);
-  }
-
   async executeJavaScript(code: string, _userGesture?: boolean): Promise<unknown> {
     if (this.destroyed) throw new Error("WebContents was destroyed");
     if (this.kind === "app") return await (0, eval)(code);
@@ -531,7 +520,7 @@ export class WebContents extends EventEmitter {
     this.livePage = null;
     this.page = null;
     if (page) void page.close();
-    this.ipc.removeAllListeners();
+    this.uiEvents.clear();
     all.delete(this.id);
     this.emit("destroyed");
     this.removeAllListeners();

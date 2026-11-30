@@ -149,5 +149,5 @@ export const wipeAccountsFromThisComputer = async (
   emit();
   pendingPrompts.retainAccountScope(keep ?? SIGNED_OUT_SCOPE);
   await cloudConversationCacheClient.retainAccount(keep ?? SIGNED_OUT_SCOPE);
-  if (!keep) await window.electronAPI?.system.forgetAccountHint?.();
+  if (!keep) await window.desktop?.system.forgetAccountHint?.();
 };

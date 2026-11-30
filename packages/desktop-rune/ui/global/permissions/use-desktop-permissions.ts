@@ -58,7 +58,7 @@ export const useDesktopPermissions = ({
     a.microphoneStatus === b.microphoneStatus;
 
   const refresh = useCallback(async () => {
-    const systemApi = window.electronAPI?.system;
+    const systemApi = window.desktop?.system;
     if (!systemApi?.getPermissionStatus) {
       throw new Error(unavailableMessage);
     }
@@ -168,7 +168,7 @@ export const useDesktopPermissions = ({
 
   const requestWithSettingsFallback = useCallback(
     async (kind: DesktopPermissionKind) => {
-      const systemApi = window.electronAPI?.system;
+      const systemApi = window.desktop?.system;
       if (
         !systemApi?.requestPermission ||
         !systemApi.openPermissionSettings ||
@@ -205,7 +205,7 @@ export const useDesktopPermissions = ({
   );
 
   const restart = useCallback(async () => {
-    const systemApi = window.electronAPI?.system;
+    const systemApi = window.desktop?.system;
     if (!systemApi?.quitForRestart) {
       throw new Error("Restart is unavailable in this window.");
     }

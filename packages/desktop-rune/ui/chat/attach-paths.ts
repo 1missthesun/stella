@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { applyProcessedAttachments, attachFilesToContext } from "@/features/chat/lib/file-attach";
 import { platformCapabilities } from "@/platform/capabilities";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";

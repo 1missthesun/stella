@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backendClient } from "@/platform/backend/backend-client";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 
 export type EngineConnectFlow =
   | { kind: "browser"; provider: "chatgpt" }
@@ -44,7 +44,7 @@ export function useEngineConnect() {
         .call("engines.cancelConnect", { connectId: current.connectId })
         .catch(() => undefined);
     } else if (current) {
-      void window.electronAPI?.system?.cancelChatGptCloudConnect?.().catch(() => undefined);
+      void window.desktop?.system?.cancelChatGptCloudConnect?.().catch(() => undefined);
     }
     setError(null);
     settle(false);
@@ -81,7 +81,7 @@ export function useEngineConnect() {
     async (options: EngineConnectOptions = {}): Promise<boolean> => {
       if (flowRef.current) cancel();
       setError(null);
-      const connectInMain = window.electronAPI?.system?.connectChatGptCloud;
+      const connectInMain = window.desktop?.system?.connectChatGptCloud;
       if (connectInMain) {
         return await runInMain(() => connectInMain(options));
       }
@@ -143,7 +143,7 @@ export function useEngineConnect() {
     () => () => {
       const current = flowRef.current;
       if (current?.kind === "browser") {
-        void window.electronAPI?.system?.cancelChatGptCloudConnect?.().catch(() => undefined);
+        void window.desktop?.system?.cancelChatGptCloudConnect?.().catch(() => undefined);
       }
       settleRef.current?.(false);
     },

@@ -169,7 +169,7 @@ function useEngineUsesClaude(): boolean {
   useEffect(() => {
     let live = true;
     const read = () =>
-      void window.electronAPI?.system
+      void window.desktop?.system
         ?.getLocalModelPreferences?.()
         .then((preferences) => {
           if (live) setValue(preferences?.agentRuntimeEngine === "claude_code_local");

@@ -34,7 +34,7 @@ export function SettingsSearchResults({
     () =>
       searchSettings(query, t, {
         host: platformCapabilities.website ? "website" : "native",
-        platform: window.electronAPI?.platform,
+        platform: window.desktop?.platform,
       }),
     [query, t],
   );

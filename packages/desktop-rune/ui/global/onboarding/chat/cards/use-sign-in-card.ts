@@ -72,7 +72,7 @@ const isGeminiModel = (model: string | undefined): boolean =>
 type Selection = { engine: ModelPickerEngine; model: string | undefined };
 
 const readSelection = async (): Promise<Selection | null> => {
-  const preferences = await window.electronAPI?.system?.getLocalModelPreferences?.();
+  const preferences = await window.desktop?.system?.getLocalModelPreferences?.();
   if (!preferences) return null;
   return {
     engine: (preferences.agentRuntimeEngine as ModelPickerEngine | undefined) ?? "default",
@@ -113,7 +113,7 @@ export function useSignInCard({
   const claudeLocal = useClaudeLocalAccounts();
   const antigravity = useAntigravity();
   const credentials = useLlmCredentials();
-  const apiKeysAvailable = Boolean(window.electronAPI?.system?.saveLlmCredential);
+  const apiKeysAvailable = Boolean(window.desktop?.system?.saveLlmCredential);
   const managedModels = useServerFeature("managedModels");
   const selfHosted = useSelfHostedServer();
   const discovery = useServerDiscovery();

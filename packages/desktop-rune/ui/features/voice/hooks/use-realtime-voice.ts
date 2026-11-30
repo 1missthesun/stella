@@ -283,7 +283,7 @@ export class VoiceSessionManager {
     if (!cid) return;
 
     try {
-      window.electronAPI?.voice.persistTranscript?.({
+      window.desktop?.voice.persistTranscript?.({
         conversationId: cid,
         role,
         text,

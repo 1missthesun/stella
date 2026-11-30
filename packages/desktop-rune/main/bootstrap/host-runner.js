@@ -7,7 +7,7 @@ import { resolveNativeHelperPath } from "../native-helper-path.js";
 import { clearSupersededDeviceId as clearStoredSupersededDeviceId, getOrCreateDeviceIdentity, getOrCreateDeviceSigner, } from "@stella/node-shared/home/device";
 import { deleteStoredConnectorTokens, readStoredConnectorToken, writeStoredConnectorToken, } from "@stella/node-shared/connectors/token-store";
 import { createStellaHostRunner, } from "../stella-host-runner.js";
-import { broadcastLocalChatUpdated, broadcastScheduleUpdated, broadcastToWindows, pendingRemoteExecutionRequest, } from "./context.js";
+import { broadcastLocalChatUpdated, broadcastScheduleUpdated, getAllWindows, pendingRemoteExecutionRequest, } from "./context.js";
 import { startOfficePreviewBridge } from "./office-preview-bridge.js";
 import { showStellaNotification } from "../services/notification-service.js";
 import { serveDeviceRequest } from "../services/device-request-service.js";
@@ -18,12 +18,7 @@ import { deliverAppServiceProgress, resolveLlmOAuthApiKeyInRuntime, } from "../s
 import { getLocalLlmCredential, listLocalLlmCredentials, } from "@stella/node-shared/storage/llm-credentials";
 import { getLocalLlmOAuthApiKey, listLocalLlmOAuthCredentials, } from "@stella/node-shared/storage/llm-oauth-credentials";
 import { getChatGptAccessToken, hasUsableChatGptProfile, } from "@stella/node-shared/storage/chatgpt-profiles";
-import {
-  IPC_DISPLAY_UPDATE,
-  IPC_EXECUTION_REMOTE_REQUEST,
-  IPC_EXECUTION_TARGET_SET,
-  IPC_PI_CHAT_EVENTS,
-} from "@stella/contracts/desktop/ipc-channels";
+import { displayUpdate, executionRemoteRequest, executionTargetSet, piChatEvents } from "../api/events.js";
 export const loadStellaDeviceIdentity = async (context) => {
     const { state } = context;
     const stellaDataDirPath = state.stellaDataDirPath;
@@ -254,7 +249,7 @@ export const createHostRunnerHandlers = (context, options) => ({
     cancelConnectorConnection: async (payload) => context.services.connectorConnectService.cancelByOfferId(payload.offerId),
     requestBrowserExtensionConnect: (payload) => context.services.connectorConnectService.requestBrowserExtensionConnect(payload),
     displayUpdate: (payload) => {
-        broadcastToWindows(context, IPC_DISPLAY_UPDATE, payload);
+        displayUpdate.broadcast(getAllWindows(context), payload);
     },
     showNotification: ({ title, body }) => {
         showStellaNotification(context, {
@@ -270,7 +265,7 @@ export const createHostRunnerHandlers = (context, options) => ({
             request: payload,
             receivedAt: steadyNow(),
         };
-        broadcastToWindows(context, IPC_EXECUTION_REMOTE_REQUEST, payload);
+        executionRemoteRequest.broadcast(getAllWindows(context), payload);
         const windowManager = context.state.windowManager;
         if (fresh && !(windowManager?.isWindowVisible() && windowManager.isWindowFocused())) {
             showStellaNotification(context, {
@@ -282,7 +277,7 @@ export const createHostRunnerHandlers = (context, options) => ({
         }
     },
     setExecutionTarget: (payload) => {
-        broadcastToWindows(context, IPC_EXECUTION_TARGET_SET, payload);
+        executionTargetSet.broadcast(getAllWindows(context), payload);
     },
     serveDeviceRequest: (request) => serveDeviceRequest(context.state.deviceRequestHandlers ?? null, request),
     spawnAutomationDaemon: (params) => spawnAutomationDaemonFromHost(params),
@@ -337,7 +332,7 @@ const connectHostRunner = async (context) => {
         broadcastScheduleUpdated(context);
     });
     state.piChatEventsUnsubscribe = runner.onPiChatEvents((payload) => {
-        broadcastToWindows(context, IPC_PI_CHAT_EVENTS, payload);
+        piChatEvents.broadcast(getAllWindows(context), payload);
     });
     const logger = getMainLogger();
     const connectBeganAt = Math.round(process.uptime() * 1000);

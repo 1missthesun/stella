@@ -3,7 +3,6 @@ import {
   Menu,
   screen,
   type Display,
-  type IpcMainEvent,
   type Rectangle,
   type WebContents,
 } from "../../host/platform/index.ts";
@@ -23,22 +22,14 @@ import {
   type CompanionState,
   type CompanionWindowKind,
 } from "@stella/contracts/desktop/companion";
+import type { UiEvent } from "../../host/platform/ui-events.ts";
+import type { Caller } from "../api/define.js";
 import {
-  IPC_COMPANION_ACTIVITY,
-  IPC_COMPANION_DRAG_END,
-  IPC_COMPANION_DRAG_MOVE,
-  IPC_COMPANION_DRAG_START,
-  IPC_COMPANION_FOCUS,
-  IPC_COMPANION_HELLO,
-  IPC_COMPANION_HOVER,
-  IPC_COMPANION_LAYOUT,
-  IPC_COMPANION_OPEN_MAIN,
-  IPC_COMPANION_PANEL_STATUS,
-  IPC_COMPANION_SET_EXPANDED,
-  IPC_COMPANION_SHOW_CONTEXT_MENU,
-  IPC_COMPANION_STATE,
-  IPC_COMPANION_TOGGLE_EXPANDED,
-} from "@stella/contracts/desktop/ipc-channels";
+  companionActivity,
+  companionLayout,
+  companionSetExpanded,
+  companionState,
+} from "../api/events.js";
 import {
   getCompanionAnchor,
   setCompanionAnchor,
@@ -54,7 +45,6 @@ import {
   type HyprlandDispatch,
   type HyprlandMonitor,
 } from "./hyprland-ipc.js";
-import { onIpc, offIpc } from "../ipc/typed-ipc.js";
 
 export type CompanionWindowOptions = {
   setupExternalLinkHandlers: (window: BrowserWindow) => void;
@@ -159,16 +149,6 @@ export class CompanionWindowController {
 
   constructor(options: CompanionWindowOptions) {
     this.options = options;
-    onIpc(IPC_COMPANION_HELLO, this.handleHello);
-    onIpc(IPC_COMPANION_HOVER, this.handleHover);
-    onIpc(IPC_COMPANION_PANEL_STATUS, this.handlePanelStatus);
-    onIpc(IPC_COMPANION_TOGGLE_EXPANDED, this.handleToggleExpanded);
-    onIpc(IPC_COMPANION_DRAG_START, this.handleDragStart);
-    onIpc(IPC_COMPANION_DRAG_MOVE, this.handleDragMove);
-    onIpc(IPC_COMPANION_DRAG_END, this.handleDragEnd);
-    onIpc(IPC_COMPANION_FOCUS, this.handleFocus);
-    onIpc(IPC_COMPANION_OPEN_MAIN, this.handleOpenMain);
-    onIpc(IPC_COMPANION_SHOW_CONTEXT_MENU, this.handleShowContextMenu);
   }
 
   getPanelWindow(): BrowserWindow | null {
@@ -184,6 +164,11 @@ export class CompanionWindowController {
     return Boolean(this.visible && mark && mark.isVisible());
   }
 
+  /** False once destroyed: its windows' calls are then ignored. */
+  isLive(): boolean {
+    return !this.destroyed;
+  }
+
   isSender(sender: WebContents): boolean {
     return this.kindOf(sender) !== null;
   }
@@ -194,11 +179,12 @@ export class CompanionWindowController {
 
   setState(state: CompanionState): void {
     this.state = state;
-    this.sendToBoth(IPC_COMPANION_STATE, state);
+    this.sendToBoth(companionState, state);
   }
 
-  sendToPanel(channel: string, payload?: unknown): void {
-    this.live(this.panel)?.webContents.send(channel, payload);
+  sendToPanel<P>(event: UiEvent<P>, payload: P): void {
+    const panel = this.live(this.panel);
+    if (panel) event.send(panel.webContents, ...([payload] as never));
   }
 
   async show(
@@ -269,16 +255,6 @@ export class CompanionWindowController {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    offIpc(IPC_COMPANION_HELLO, this.handleHello);
-    offIpc(IPC_COMPANION_HOVER, this.handleHover);
-    offIpc(IPC_COMPANION_PANEL_STATUS, this.handlePanelStatus);
-    offIpc(IPC_COMPANION_TOGGLE_EXPANDED, this.handleToggleExpanded);
-    offIpc(IPC_COMPANION_DRAG_START, this.handleDragStart);
-    offIpc(IPC_COMPANION_DRAG_MOVE, this.handleDragMove);
-    offIpc(IPC_COMPANION_DRAG_END, this.handleDragEnd);
-    offIpc(IPC_COMPANION_FOCUS, this.handleFocus);
-    offIpc(IPC_COMPANION_OPEN_MAIN, this.handleOpenMain);
-    offIpc(IPC_COMPANION_SHOW_CONTEXT_MENU, this.handleShowContextMenu);
     this.resetInteraction();
     this.stopHyprlandDrag();
     this.detachDisplayListeners();
@@ -304,9 +280,10 @@ export class CompanionWindowController {
     return kind === "mark" ? this.mark : this.panel;
   }
 
-  private sendToBoth(channel: string, payload?: unknown): void {
+  private sendToBoth<P>(event: UiEvent<P>, payload: P): void {
     for (const slot of [this.mark, this.panel]) {
-      this.live(slot)?.webContents.send(channel, payload);
+      const win = this.live(slot);
+      if (win) event.send(win.webContents, ...([payload] as never));
     }
   }
 
@@ -598,7 +575,7 @@ export class CompanionWindowController {
       const serialized = JSON.stringify(layout);
       if (this.lastLayout[slot.kind] !== serialized) {
         this.lastLayout[slot.kind] = serialized;
-        win.webContents.send(IPC_COMPANION_LAYOUT, layout);
+        companionLayout.send(win.webContents, layout);
       }
     }
     this.placeOnHyprland();
@@ -784,7 +761,7 @@ export class CompanionWindowController {
     const win = this.live(this.slotFor(kind));
     if (!win) return;
     const { layout } = this.computeBounds(kind, this.resolveAnchor());
-    win.webContents.send(IPC_COMPANION_LAYOUT, layout);
+    companionLayout.send(win.webContents, layout);
   }
 
   private scheduleBoundsRepair(): void {
@@ -860,7 +837,7 @@ export class CompanionWindowController {
     const wasActive = this.activity.panelActive;
     this.activity = next;
     if (next.panelActive !== wasActive) this.applyPanelInteractivity();
-    this.sendToBoth(IPC_COMPANION_ACTIVITY, next);
+    this.sendToBoth(companionActivity, next);
   }
 
   private applyPanelInteractivity(): void {
@@ -871,31 +848,31 @@ export class CompanionWindowController {
     this.placeOnHyprland();
   }
 
-  private handleHello = (event: IpcMainEvent) => {
-    const kind = this.kindOf(event.sender);
+  handleHello = (caller: Caller) => {
+    const kind = this.kindOf(caller.sender);
     if (!kind) return;
     this.slotFor(kind).hello = true;
     this.sendLayout(kind);
-    event.sender.send(IPC_COMPANION_STATE, this.state);
-    event.sender.send(IPC_COMPANION_ACTIVITY, this.activity);
+    companionState.send(caller.sender, this.state);
+    companionActivity.send(caller.sender, this.activity);
     const waiters = this.helloWaiters.get(kind) ?? [];
     this.helloWaiters.delete(kind);
     for (const done of waiters) done();
   };
 
-  private handleHover = (event: IpcMainEvent, hovered: boolean) => {
-    const kind = this.kindOf(event.sender);
+  handleHover = (caller: Caller, hovered: boolean) => {
+    const kind = this.kindOf(caller.sender);
     if (!kind) return;
     if (kind === "mark") this.markHovered = hovered === true;
     else this.panelHovered = hovered === true;
     this.updateHover();
   };
 
-  private handlePanelStatus = (
-    event: IpcMainEvent,
+  handlePanelStatus = (
+    caller: Caller,
     status: CompanionPanelStatus,
   ) => {
-    if (this.kindOf(event.sender) !== "panel") return;
+    if (this.kindOf(caller.sender) !== "panel") return;
     if (!status || typeof status !== "object") return;
     this.panelStatus = {
       expanded: status.expanded === true,
@@ -906,18 +883,18 @@ export class CompanionWindowController {
     this.publishActivity();
   };
 
-  private handleToggleExpanded = (event: IpcMainEvent) => {
-    if (!this.isSender(event.sender)) return;
-    this.sendToPanel(IPC_COMPANION_SET_EXPANDED, {
+  handleToggleExpanded = (caller: Caller) => {
+    if (!this.isSender(caller.sender)) return;
+    this.sendToPanel(companionSetExpanded, {
       expanded: !this.panelStatus.expanded,
     });
   };
 
-  private handleDragStart = (
-    event: IpcMainEvent,
+  handleDragStart = (
+    caller: Caller,
     cursor: CompanionDragMove,
   ) => {
-    if (!this.isSender(event.sender)) return;
+    if (!this.isSender(caller.sender)) return;
     if (
       !cursor ||
       typeof cursor.screenX !== "number" ||
@@ -932,11 +909,11 @@ export class CompanionWindowController {
     // Wayland pointer events carry no global position, so on Hyprland the
     // drag follows its cursor instead of the renderer's coordinates.
     this.startHyprlandDrag();
-    this.sendToPanel(IPC_COMPANION_SET_EXPANDED, { expanded: false });
+    this.sendToPanel(companionSetExpanded, { expanded: false });
   };
 
-  private handleDragMove = (event: IpcMainEvent, cursor: CompanionDragMove) => {
-    if (!this.isSender(event.sender) || !this.drag || this.hypr) return;
+  handleDragMove = (caller: Caller, cursor: CompanionDragMove) => {
+    if (!this.isSender(caller.sender) || !this.drag || this.hypr) return;
     if (
       !cursor ||
       typeof cursor.screenX !== "number" ||
@@ -950,8 +927,8 @@ export class CompanionWindowController {
     this.applyBounds();
   };
 
-  private handleDragEnd = (event: IpcMainEvent) => {
-    if (!this.isSender(event.sender)) return;
+  handleDragEnd = (caller: Caller) => {
+    if (!this.isSender(caller.sender)) return;
     this.drag = null;
     this.stopHyprlandDrag();
     const dir = this.options.getStellaDataDir();
@@ -959,19 +936,19 @@ export class CompanionWindowController {
     this.applyBounds();
   };
 
-  private handleFocus = (event: IpcMainEvent) => {
-    if (this.kindOf(event.sender) !== "panel") return;
+  handleFocus = (caller: Caller) => {
+    if (this.kindOf(caller.sender) !== "panel") return;
     this.focusPanel();
   };
 
-  private handleOpenMain = (event: IpcMainEvent) => {
-    if (!this.isSender(event.sender)) return;
+  handleOpenMain = (caller: Caller) => {
+    if (!this.isSender(caller.sender)) return;
     this.options.onOpenMain();
   };
 
-  private handleShowContextMenu = (event: IpcMainEvent) => {
-    if (!this.isSender(event.sender)) return;
-    const win = BrowserWindow.fromWebContents(event.sender);
+  handleShowContextMenu = (caller: Caller) => {
+    if (!this.isSender(caller.sender)) return;
+    const win = BrowserWindow.fromWebContents(caller.sender);
     if (!win || win.isDestroyed()) return;
     const menu = Menu.buildFromTemplate([
       {

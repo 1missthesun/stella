@@ -36,7 +36,7 @@ export function useRestrictedStellaModelReset() {
       let preferences: LocalModelPreferences | null | undefined;
       try {
         preferences =
-          await window.electronAPI?.system?.getLocalModelPreferences?.();
+          await window.desktop?.system?.getLocalModelPreferences?.();
       } catch {
         return;
       }
@@ -59,7 +59,7 @@ export function useRestrictedStellaModelReset() {
       if (!changed) return;
 
       try {
-        await window.electronAPI?.system?.setLocalModelPreferences?.({
+        await window.desktop?.system?.setLocalModelPreferences?.({
           modelOverrides: nextOverrides,
           assistantPropagatedAgents:
             preferences?.assistantPropagatedAgents ?? [],

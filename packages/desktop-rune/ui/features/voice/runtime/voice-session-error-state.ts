@@ -10,7 +10,7 @@ const emit = (next: string): void => {
 };
 
 const ensureAttached = (): void => {
-  const api = window.electronAPI?.voice;
+  const api = window.desktop?.voice;
   if (!api) return;
   if (!unsubscribeIpc) {
     unsubscribeIpc =

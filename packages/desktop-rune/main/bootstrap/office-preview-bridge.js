@@ -3,9 +3,9 @@ import fs from "node:fs/promises";
 import { watch as watchFs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { IPC_OFFICE_PREVIEW_UPDATE } from "@stella/contracts/desktop/ipc-channels";
-import { broadcastToWindows } from "./context.js";
+import { getAllWindows } from "./context.js";
 import { readProcessGroup, readProcessIdentity, signalRecordedProcess, } from "@stella/node-shared/shared/process-identity";
+import { officePreviewUpdate } from "../api/events.js";
 const PREVIEW_ROOT_DIRNAME = "office-previews";
 const SESSION_MANIFEST_NAME = "session.json";
 const SESSION_HTML_NAME = "preview.html";
@@ -250,7 +250,7 @@ export const startOfficePreviewBridge = (context) => {
                     continue;
                 }
                 lastDeliveredAt.set(snapshot.sessionId, snapshot.updatedAt);
-                broadcastToWindows(context, IPC_OFFICE_PREVIEW_UPDATE, snapshot);
+                officePreviewUpdate.broadcast(getAllWindows(context), snapshot);
             }
             arm(snapshots.length > 0 ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
         }

@@ -13,7 +13,7 @@ import {
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
-import { getDeviceIdOrNull } from "@/platform/electron/device-id";
+import { getDeviceIdOrNull } from "@/platform/desktop/device-id";
 import { useT } from "@/shared/i18n";
 import { useChatComputerLabel, useChatComputerModels } from "./chat-computer";
 import {

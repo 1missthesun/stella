@@ -67,11 +67,11 @@ function useResolvedRows(
   const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    if (!open || affectedRefs.length === 0 || !window.electronAPI?.schedule) {
+    if (!open || affectedRefs.length === 0 || !window.desktop?.schedule) {
       setRows([]);
       return;
     }
-    const api = window.electronAPI.schedule;
+    const api = window.desktop.schedule;
     let cancelled = false;
     const run = async () => {
       try {
@@ -143,7 +143,7 @@ function ScheduleDialogRow({
   const s = useScheduleDetailsDialog();
   const t = useT();
   const [state, setState] = useState<RowActionsState>(initialActionState);
-  const api = window.electronAPI?.schedule;
+  const api = window.desktop?.schedule;
 
   const callMutation = async (
     busy: RowActionsState["busy"],

@@ -2,20 +2,13 @@ import { BrowserWindow, screen } from '../../host/platform/index.ts';
 import { loadWindow } from './window-load.js';
 import { STELLA_CAPTURE_EXCLUDED_TITLE_PREFIXES, getWindowInfoAtPoint, } from '../window-capture.js';
 import {
-  IPC_OVERLAY_SET_INTERACTIVE,
-  IPC_OVERLAY_HIDE_WINDOW_HIGHLIGHT,
-  IPC_OVERLAY_PREVIEW_WINDOW_HIGHLIGHT_AT_POINT,
-  IPC_OVERLAY_WINDOW_HIGHLIGHT,
-  IPC_OVERLAY_START_REGION_CAPTURE,
-  IPC_OVERLAY_END_REGION_CAPTURE,
-  IPC_SHOW_STELLA_OVERLAY_STATE,
-  IPC_SHOW_STELLA_INK,
-  IPC_SHOW_STELLA_STOP_RECORDER,
-} from "@stella/contracts/desktop/ipc-channels";
-import {
-  onIpc,
-  offIpc,
-} from "../ipc/typed-ipc.js";
+  overlayEndRegionCapture,
+  overlayStartRegionCapture,
+  overlayWindowHighlight,
+  showStellaInk,
+  showStellaOverlayState,
+  showStellaStopRecorder,
+} from "../api/events.js";
 const getAllDisplaysBounds = () => {
     const displays = screen.getAllDisplays();
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -270,8 +263,14 @@ class OverlayWindow {
         if (!focusable)
             this.window.blur();
     }
-    send(channel, ...args) {
-        this.window?.webContents.send(channel, ...args);
+    /**
+     * @template P
+     * @param {import("../../host/platform/ui-events.ts").UiEvent<P>} event
+     * @param {import("../../host/platform/ui-events.ts").PayloadArgs<P>} payload
+     */
+    send(event, ...payload) {
+        const contents = this.window?.webContents;
+        if (contents) event.send(contents, ...payload);
     }
     handleRenderProcessGone(details) {
         console.error('Overlay renderer process gone:', details.reason);
@@ -341,7 +340,7 @@ export class OverlayWindowController {
     activeShowStella = false;
     windowHighlightRequestId = 0;
     idleDestroyTimer = null;
-    handleOverlaySetInteractive = (_event, interactive) => {
+    handleOverlaySetInteractive = (interactive) => {
         if (this.activeRegionCapture && !interactive) {
             return;
         }
@@ -351,7 +350,7 @@ export class OverlayWindowController {
         this.windowHighlightRequestId += 1;
         this.clearWindowHighlight();
     };
-    handleOverlayPreviewWindowHighlightAtPoint = (_event, point) => {
+    handleOverlayPreviewWindowHighlightAtPoint = (point) => {
         const origin = this.overlayWindow.getOverlayOrigin();
         this.previewWindowHighlightAtScreenPoint({
             x: Math.round(point.x + origin.x),
@@ -373,9 +372,6 @@ export class OverlayWindowController {
     }
     constructor(options) {
         this.overlayWindow = new OverlayWindow(options);
-        onIpc(IPC_OVERLAY_SET_INTERACTIVE, this.handleOverlaySetInteractive);
-        onIpc(IPC_OVERLAY_HIDE_WINDOW_HIGHLIGHT, this.handleOverlayHideWindowHighlight);
-        onIpc(IPC_OVERLAY_PREVIEW_WINDOW_HIGHLIGHT_AT_POINT, this.handleOverlayPreviewWindowHighlightAtPoint);
     }
     getWindow() {
         return this.overlayWindow.getWindow();
@@ -440,7 +436,7 @@ export class OverlayWindowController {
             this.overlayWindow.setFocusable(false);
         }
         const origin = this.overlayWindow.getOverlayOrigin();
-        this.overlayWindow.send(IPC_OVERLAY_WINDOW_HIGHLIGHT, {
+        this.overlayWindow.send(overlayWindowHighlight, {
             x: bounds.x - origin.x,
             y: bounds.y - origin.y,
             width: bounds.width,
@@ -450,7 +446,7 @@ export class OverlayWindowController {
     }
     clearWindowHighlight() {
         this.activeWindowHighlight = false;
-        this.overlayWindow.send(IPC_OVERLAY_WINDOW_HIGHLIGHT, null);
+        this.overlayWindow.send(overlayWindowHighlight, null);
         this.hideOverlayIfIdle();
     }
     hideOverlayIfIdle() {
@@ -467,14 +463,14 @@ export class OverlayWindowController {
             this.overlayWindow.setFocusable(options.focusable);
         }
         if (options.sendBeforeShow) {
-            this.overlayWindow.send(options.channel, options.payload);
+            this.overlayWindow.send(options.event, options.payload);
         }
         this.overlayWindow.show(options.showOptions);
         if (options.interactive !== undefined) {
             this.overlayWindow.setIgnoreMouseEvents(!options.interactive);
         }
         if (!options.sendBeforeShow) {
-            this.overlayWindow.send(options.channel, options.payload);
+            this.overlayWindow.send(options.event, options.payload);
         }
     }
     hideSurface(options) {
@@ -485,7 +481,7 @@ export class OverlayWindowController {
         if (options.focusable !== undefined) {
             this.overlayWindow.setFocusable(options.focusable);
         }
-        this.overlayWindow.send(options.channel, options.payload);
+        this.overlayWindow.send(options.event, options.payload);
         this.hideOverlayIfIdle();
     }
     async startRegionCapture() {
@@ -493,7 +489,7 @@ export class OverlayWindowController {
             setActive: () => {
                 this.activeRegionCapture = true;
             },
-            channel: IPC_OVERLAY_START_REGION_CAPTURE,
+            event: overlayStartRegionCapture,
             payload: { mode: 'capture' },
             showOptions: { focus: true },
             interactive: true,
@@ -520,7 +516,7 @@ export class OverlayWindowController {
             setInactive: () => {
                 this.activeRegionCapture = false;
             },
-            channel: IPC_OVERLAY_END_REGION_CAPTURE,
+            event: overlayEndRegionCapture,
             restoreIgnoreMouseEvents: true,
             focusable: false,
         });
@@ -542,7 +538,7 @@ export class OverlayWindowController {
             setActive: () => {
                 this.activeShowStella = true;
             },
-            channel: IPC_SHOW_STELLA_OVERLAY_STATE,
+            event: showStellaOverlayState,
             payload: before,
             sendBeforeShow: true,
             showOptions: { inactive: true },
@@ -552,23 +548,23 @@ export class OverlayWindowController {
         // macOS can move the window off the menu bar as it shows.
         const after = local();
         if (after.display.x !== before.display.x || after.display.y !== before.display.y) {
-            this.overlayWindow.send(IPC_SHOW_STELLA_OVERLAY_STATE, after);
+            this.overlayWindow.send(showStellaOverlayState, after);
         }
         return this.overlayWindow.isReady();
     }
     sendShowStellaInk(ink) {
         if (this.activeShowStella)
-            this.overlayWindow.send(IPC_SHOW_STELLA_INK, ink);
+            this.overlayWindow.send(showStellaInk, ink);
     }
     setShowStellaFocusable(focusable) {
         if (this.activeShowStella)
             this.overlayWindow.setFocusable(focusable);
     }
     stopShowStellaRecorder(captureId) {
-        this.overlayWindow.send(IPC_SHOW_STELLA_STOP_RECORDER, { captureId });
+        this.overlayWindow.send(showStellaStopRecorder, { captureId });
     }
     showStellaFinishing(captureId) {
-        this.overlayWindow.send(IPC_SHOW_STELLA_OVERLAY_STATE, { phase: 'finishing', captureId });
+        this.overlayWindow.send(showStellaOverlayState, { phase: 'finishing', captureId });
     }
     endShowStella() {
         if (!this.activeShowStella)
@@ -577,7 +573,7 @@ export class OverlayWindowController {
             setInactive: () => {
                 this.activeShowStella = false;
             },
-            channel: IPC_SHOW_STELLA_OVERLAY_STATE,
+            event: showStellaOverlayState,
             payload: { phase: 'idle' },
             restoreIgnoreMouseEvents: true,
             focusable: false,
@@ -586,16 +582,22 @@ export class OverlayWindowController {
     getWebContents() {
         return this.overlayWindow.getWindow()?.webContents ?? null;
     }
-    send(channel, ...args) {
-        this.overlayWindow.send(channel, ...args);
+    /**
+     * @template P
+     * @param {import("../../host/platform/ui-events.ts").UiEvent<P>} event
+     * @param {import("../../host/platform/ui-events.ts").PayloadArgs<P>} payload
+     */
+    send(event, ...payload) {
+        this.overlayWindow.send(event, ...payload);
+    }
+    /** False once destroyed: the overlay's calls are then ignored. */
+    isLive() {
+        return !this.destroyed;
     }
     destroy() {
         if (this.destroyed)
             return;
         this.destroyed = true;
-        offIpc(IPC_OVERLAY_SET_INTERACTIVE, this.handleOverlaySetInteractive);
-        offIpc(IPC_OVERLAY_HIDE_WINDOW_HIGHLIGHT, this.handleOverlayHideWindowHighlight);
-        offIpc(IPC_OVERLAY_PREVIEW_WINDOW_HIGHLIGHT_AT_POINT, this.handleOverlayPreviewWindowHighlightAtPoint);
         this.cancelIdleDestroy();
         this.overlayWindow.destroy();
     }

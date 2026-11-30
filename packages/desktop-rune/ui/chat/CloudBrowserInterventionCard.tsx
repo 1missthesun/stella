@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import type { CloudBrowserDeviceCodeDetail, CloudBrowserInteractionDetail, CloudBrowserInteractionSummary } from "@stella/contracts/cloud-browser";
 import { showToast } from "@/ui/toast";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
 import { useCloudBrowserActions, useCurrentConversationBrowserInteraction } from "@/features/cloud/use-cloud-browser-interactions";
 import { useT } from "@/shared/i18n";

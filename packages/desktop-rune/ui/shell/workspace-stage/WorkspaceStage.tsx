@@ -4,7 +4,7 @@ import { type DisplayTabPayload, normalizeDisplayPayload } from "@stella/contrac
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { isViewPath } from "@stella/views/paths";
 import { ViewKindMenuItem } from "../../apps/ViewKindMenuItem";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
 import { detachedWindows } from "../../features/workspace-display/detached-windows";
@@ -396,7 +396,7 @@ const payloadPath = (payload: DisplayTabPayload | undefined): string | null => {
 const localFilePath = (payload: DisplayTabPayload | undefined): string | null => (payload?.kind === "url" ? null : payloadPath(payload));
 
 const readFileBlob = async (path: string): Promise<Blob | null> => {
-  const read = await window.electronAPI?.display?.readFile?.(path, { conversationId: null });
+  const read = await window.desktop?.display?.readFile?.(path, { conversationId: null });
   if (!read || read.missing) return null;
   const bytes = read.bytes;
   const part = bytes.buffer instanceof ArrayBuffer ? (bytes as Uint8Array<ArrayBuffer>) : new Uint8Array(bytes);
@@ -444,11 +444,11 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
     return () => clearTimeout(timer);
   }, [status]);
 
-  const canSave = Boolean(filePath && window.electronAPI?.system?.saveFileAs);
+  const canSave = Boolean(filePath && window.desktop?.system?.saveFileAs);
 
   const download = useCallback(async () => {
     if (!filePath) return;
-    const result = await window.electronAPI?.system?.saveFileAs?.(filePath, fileNameOf(filePath));
+    const result = await window.desktop?.system?.saveFileAs?.(filePath, fileNameOf(filePath));
     if (!result || result.canceled) return;
     setStatus(result.ok ? "Saved" : (result.error ?? "Couldn't save"));
   }, [filePath]);
@@ -535,7 +535,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
       shrink={false}
       align="center"
       gap={8}
-      pl={detached && window.electronAPI?.platform === "darwin" ? 78 : 14}
+      pl={detached && window.desktop?.platform === "darwin" ? 78 : 14}
       pr={6}
       cursor={stage || detached ? undefined : "grab"}
       windowDrag={detached || undefined}
@@ -679,7 +679,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
         {!detached && onDetach && !narrow ? (
           <HeaderButton id={`${idBase}-detach-btn`} label={t("contextMenu.detachViewer")} onPress={onDetach} icon={PopOutIcon} />
         ) : null}
-        {detached && window.electronAPI?.platform === "darwin" ? null : (
+        {detached && window.desktop?.platform === "darwin" ? null : (
           <HeaderButton id={`${idBase}-close`} label="Close" {...(detached ? {} : { shortcut: "Esc" })} onPress={onClose} icon={withStroke(Icons.stella.X, 1.75)} size={16} />
         )}
       </row>
@@ -958,7 +958,7 @@ function DetachedViewerFrame({ name, item, bodies }: { name: string; item: Displ
   const snapshot = windows.find((w) => w.frameName === name);
   if (!snapshot) return null;
   return stella.windowPortal(
-    <HostWindow window={{ ...snapshot, title: item.title }} chrome={{ titlebar: 40, trafficLights: window.electronAPI?.platform === "darwin" ? [13, 13] : undefined, dark: t.dark }}>
+    <HostWindow window={{ ...snapshot, title: item.title }} chrome={{ titlebar: 40, trafficLights: window.desktop?.platform === "darwin" ? [13, 13] : undefined, dark: t.dark }}>
       <DetachedViewerBody name={name} item={item} bodies={bodies} engineId={snapshot.engineId} />
     </HostWindow>,
     name,
@@ -971,7 +971,7 @@ const DetachedViewerBody = memo(function DetachedViewerBody({ name, item, bodies
   const t = useTokens();
   const [band, setBand] = useState(() => widthBand(stella.host?.windows.snapshot().find((w) => w.frameName === name)?.bounds.width ?? 800));
   const dock = () => {
-    window.electronAPI?.window?.show?.();
+    window.desktop?.window?.show?.();
     flushSync(() => fileViewer.dock(name));
   };
   return (

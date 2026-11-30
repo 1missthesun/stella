@@ -23,7 +23,7 @@
   };
 
   var relaunchOrReload = function () {
-    var api = window.electronAPI;
+    var api = window.desktop;
     if (api && api.ui && typeof api.ui.relaunch === "function") {
       try {
         api.ui.relaunch();

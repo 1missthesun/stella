@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cloudEnginesApi } from "@/features/cloud/cloud-engines-api";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 
 export type ClaudeLoginTarget =
   | { place: "local"; configId?: string; email?: string }
@@ -24,7 +24,7 @@ const messageOf = (error: unknown): string | null =>
 
 const cancelLogin = (flow: ClaudeLoginFlow) => {
   if (flow.target.place === "local") {
-    void window.electronAPI?.system?.cancelClaudeLocalLogin?.(flow.loginId).catch(() => undefined);
+    void window.desktop?.system?.cancelClaudeLocalLogin?.(flow.loginId).catch(() => undefined);
   } else if (flow.target.place === "device") {
     void cloudEnginesApi
       .cancelClaudeDeviceLogin(flow.target.deviceId, flow.loginId)
@@ -50,7 +50,7 @@ export function useClaudeLogin({
   onSignedInRef.current = onSignedIn;
 
   const awaitLocal = useCallback(async (started: ClaudeLoginFlow) => {
-    const wait = window.electronAPI?.system?.waitClaudeLocalLogin;
+    const wait = window.desktop?.system?.waitClaudeLocalLogin;
     if (!wait) return;
     const current = () => flowRef.current?.loginId === started.loginId;
     try {
@@ -79,7 +79,7 @@ export function useClaudeLogin({
     try {
       let next: ClaudeLoginFlow;
       if (target.place === "local") {
-        const run = window.electronAPI?.system?.startClaudeLocalLogin;
+        const run = window.desktop?.system?.startClaudeLocalLogin;
         if (!run) throw new Error();
         const started = await run({
           ...(target.configId ? { configId: target.configId } : {}),
@@ -115,7 +115,7 @@ export function useClaudeLogin({
     try {
       let result: ClaudeLoginResult;
       if (current.target.place === "local") {
-        const finish = window.electronAPI?.system?.finishClaudeLocalLogin;
+        const finish = window.desktop?.system?.finishClaudeLocalLogin;
         if (!finish) throw new Error();
         const config = await finish(current.loginId, trimmed);
         result = config.email ? { email: config.email } : {};

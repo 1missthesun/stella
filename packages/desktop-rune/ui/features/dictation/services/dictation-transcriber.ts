@@ -65,7 +65,7 @@ const loadManagedAvailability = (): Promise<ManagedAvailability | null> => {
 };
 
 const hasOpenRouterKey = async (): Promise<boolean> =>
-  (await window.electronAPI?.dictation?.hasOpenRouterKey?.().catch(() => false)) ?? false;
+  (await window.desktop?.dictation?.hasOpenRouterKey?.().catch(() => false)) ?? false;
 
 export const cachedDictationRoute = (): DictationRoute | null => lastRoute;
 
@@ -129,7 +129,7 @@ const transcribeManaged = async (wav: ArrayBuffer, signal?: AbortSignal): Promis
 };
 
 const transcribeWithOwnKey = async (wav: ArrayBuffer, signal?: AbortSignal): Promise<string> => {
-  const api = window.electronAPI?.dictation;
+  const api = window.desktop?.dictation;
   if (!api?.transcribeWithOpenRouter) {
     throw new DictationRequestError("Dictation isn't available in this window.", 503);
   }

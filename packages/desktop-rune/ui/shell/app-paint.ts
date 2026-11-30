@@ -5,7 +5,7 @@ export function reportFirstAppPaint(): void {
   reported = true;
   window.requestAnimationFrame(() => {
     window.setTimeout(() => {
-      window.electronAPI?.system?.reportTiming?.({
+      window.desktop?.system?.reportTiming?.({
         phase: "app.first-paint",
         elapsedMs: performance.now(),
       });

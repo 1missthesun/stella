@@ -5,7 +5,7 @@ import { useDisplayPanelOpen } from "@/features/workspace-display/tab-store";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useI18n } from "@/shared/i18n";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { EmptyState, Icons } from "../../kit";

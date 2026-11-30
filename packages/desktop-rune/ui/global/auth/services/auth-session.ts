@@ -8,7 +8,7 @@ import {
   type AuthSessionSnapshot,
   type SignOutOptions,
 } from "@stella/contracts/auth-session";
-import { configurePiRuntime } from "@/platform/electron/device";
+import { configurePiRuntime } from "@/platform/desktop/device";
 import { getStellaInteriorBridge } from "@/platform/interior/interior-bridge";
 import { authClient } from "@/global/auth/lib/auth-client";
 import {
@@ -45,13 +45,13 @@ type AuthSessionResult = {
 let identityRevision = 0;
 const initialCachedSession =
   typeof window !== "undefined" &&
-  !window.electronAPI &&
+  !window.desktop &&
   !getStellaInteriorBridge()
     ? readBrowserCachedSession()
     : null;
 const initialIdentityIntent =
   typeof window !== "undefined" &&
-  !window.electronAPI &&
+  !window.desktop &&
   !getStellaInteriorBridge()
     ? (readBrowserIdentityIntent() ??
       getAuthSessionIdentityIntent(initialCachedSession))
@@ -165,7 +165,7 @@ const commitBrowserSnapshot = (snapshot: AuthSessionSnapshot): void => {
 
 const scheduleBrowserRetry = (version: number): void => {
   if (
-    window.electronAPI ||
+    window.desktop ||
     getStellaInteriorBridge() ||
     browserRetryTimer ||
     !readBrowserSessionToken()
@@ -221,7 +221,7 @@ export const refreshAuthSession = async (options: RefreshOptions = {}) => {
   if (inFlightRefresh) {
     await inFlightRefresh.catch(() => {});
   }
-  const systemApi = window.electronAPI?.system;
+  const systemApi = window.desktop?.system;
   const version = ++refreshVersion;
   if (!options.silent) {
     setCurrentSession({ snapshot: currentSession.snapshot, isPending: true });
@@ -377,7 +377,7 @@ type PendingBrowserAuthHandoff =
 const consumePendingBrowserAuthHandoff = (): PendingBrowserAuthHandoff => {
   if (
     typeof window === "undefined" ||
-    window.electronAPI ||
+    window.desktop ||
     getStellaInteriorBridge()
   ) {
     return { kind: "none" };
@@ -444,16 +444,16 @@ export const signOutAuthSession = async (options: SignOutOptions = {}) => {
       "Sign out must be completed by the trusted Stella browser shell.",
     );
   }
-  if (!window.electronAPI) {
+  if (!window.desktop) {
     await authClient.signOut();
     clearBrowserSessionToken();
     writeBrowserIdentityIntent("anonymous");
     writeBrowserCachedSession(null);
   } else {
-    if (!window.electronAPI.system.signOutAuth) {
+    if (!window.desktop.system.signOutAuth) {
       throw new Error("Desktop sign-out is unavailable.");
     }
-    await window.electronAPI.system.signOutAuth(options);
+    await window.desktop.system.signOutAuth(options);
   }
   refreshVersion += 1;
   setCurrentSession({
@@ -473,7 +473,7 @@ export const deleteAuthUser = async (): Promise<{ scheduled: boolean }> => {
       "Account deletion must be completed by the trusted Stella browser shell.",
     );
   }
-  if (!window.electronAPI) {
+  if (!window.desktop) {
     const result = await authClient.deleteUser();
     if (result.error || result.data?.success !== true) {
       throw new Error(
@@ -486,10 +486,10 @@ export const deleteAuthUser = async (): Promise<{ scheduled: boolean }> => {
     writeBrowserIdentityIntent("anonymous");
     writeBrowserCachedSession(null);
   } else {
-    if (!window.electronAPI.system.deleteAuthUser) {
+    if (!window.desktop.system.deleteAuthUser) {
       throw new Error("Desktop account deletion is unavailable.");
     }
-    const result = await window.electronAPI.system.deleteAuthUser();
+    const result = await window.desktop.system.deleteAuthUser();
     scheduled = result.scheduled !== false;
   }
   refreshVersion += 1;

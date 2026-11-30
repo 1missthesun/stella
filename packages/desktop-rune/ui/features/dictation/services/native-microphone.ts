@@ -1,4 +1,4 @@
-import type { DictationCaptureEvent } from "@stella/contracts/desktop/ipc-contract";
+import type { DictationCaptureEvent } from "@stella/contracts/desktop/desktop-types";
 
 const DRAIN_TIMEOUT_MS = 500;
 
@@ -7,7 +7,7 @@ type NativeCaptureHandlers = {
   onFailed: (message: string) => void;
 };
 
-const api = () => window.electronAPI?.dictation;
+const api = () => window.desktop?.dictation;
 
 const captures = new Map<string, NativeCapture>();
 let subscribed = false;

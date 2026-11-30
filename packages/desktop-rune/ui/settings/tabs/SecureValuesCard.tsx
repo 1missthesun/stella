@@ -8,7 +8,7 @@ import type { SavedValuesSyncAction } from "@stella/contracts/saved-values";
 import { formatJoinCode } from "@stella/contracts/saved-values-trust";
 import { useSavedValuesSync } from "@/features/saved-values/use-saved-values-sync";
 import { useT } from "@/shared/i18n";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDesktopApi } from "@/platform/desktop/api";
 
 const ASKED_SHOWN_MS = 4_000;
 
@@ -35,7 +35,7 @@ export function SecureValuesCard() {
   const { status: sync, act, setEnabled } = useSavedValuesSync();
 
   const load = useCallback(async () => {
-    const bridge = getElectronApi()?.userAsk;
+    const bridge = getDesktopApi()?.userAsk;
     if (!bridge?.secureValuesList) return;
     try {
       setValues(await bridge.secureValuesList());
@@ -93,7 +93,7 @@ export function SecureValuesCard() {
 
   const remove = useCallback(
     async (payload: { id?: string; all?: boolean }) => {
-      const bridge = getElectronApi()?.userAsk;
+      const bridge = getDesktopApi()?.userAsk;
       if (!bridge?.secureValuesDelete) return;
       setBusy(payload.all ? "all" : (payload.id ?? null));
       setError(null);
@@ -112,7 +112,7 @@ export function SecureValuesCard() {
   const rename = useCallback(
     async (event: DomEvent) => {
       event.preventDefault();
-      const bridge = getElectronApi()?.userAsk;
+      const bridge = getDesktopApi()?.userAsk;
       if (!bridge?.secureValuesRename || !renaming) return;
       const label = renaming.label.trim();
       if (!label) return;

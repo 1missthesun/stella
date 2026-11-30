@@ -48,6 +48,6 @@ const blobToBase64 = async (blob: Blob): Promise<string> => {
 
 export const copyImageBlob = async (blob: Blob): Promise<void> => {
   const pngBase64 = await blobToBase64(await blobToPngBlob(blob));
-  const result = await window.electronAPI?.media?.copyImage?.(pngBase64);
+  const result = await window.desktop?.media?.copyImage?.(pngBase64);
   if (!result?.ok) throw new Error(result?.error ?? "Could not copy");
 };

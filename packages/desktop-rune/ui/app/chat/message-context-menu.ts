@@ -45,7 +45,7 @@ export const messageMenu =
       const attachment = options.copyAttachment;
       copy.push({
         label: t("contextMenu.copyMessage"),
-        run: () => window.electronAPI?.media?.copyAttachment?.(attachment),
+        run: () => window.desktop?.media?.copyAttachment?.(attachment),
       });
     }
     if (copy.length > 0) sections.push(copy);

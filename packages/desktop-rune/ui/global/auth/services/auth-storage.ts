@@ -17,7 +17,7 @@ const purgeLegacyStorage = (): void => {
 
 export const readBrowserSessionToken = (): string => {
   purgeLegacyStorage();
-  if (window.electronAPI) return "";
+  if (window.desktop) return "";
   try {
     return window.localStorage.getItem(BROWSER_SESSION_TOKEN_KEY)?.trim() ?? "";
   } catch {
@@ -27,7 +27,7 @@ export const readBrowserSessionToken = (): string => {
 
 export const writeBrowserSessionToken = (token: string): void => {
   purgeLegacyStorage();
-  if (window.electronAPI) {
+  if (window.desktop) {
     throw new Error("Browser auth storage is unavailable in Electron.");
   }
   const normalized = token.trim();
@@ -41,7 +41,7 @@ export const writeBrowserSessionToken = (token: string): void => {
 
 export const clearBrowserSessionToken = (): void => {
   purgeLegacyStorage();
-  if (window.electronAPI) return;
+  if (window.desktop) return;
   try {
     window.localStorage.removeItem(BROWSER_SESSION_TOKEN_KEY);
   } catch {}
@@ -51,7 +51,7 @@ export const readBrowserIdentityIntent = ():
   | "anonymous"
   | "connected"
   | null => {
-  if (window.electronAPI) return null;
+  if (window.desktop) return null;
   try {
     const value = window.localStorage.getItem(BROWSER_IDENTITY_INTENT_KEY);
     return value === "anonymous" || value === "connected" ? value : null;
@@ -63,14 +63,14 @@ export const readBrowserIdentityIntent = ():
 export const writeBrowserIdentityIntent = (
   intent: "anonymous" | "connected",
 ): void => {
-  if (window.electronAPI) return;
+  if (window.desktop) return;
   try {
     window.localStorage.setItem(BROWSER_IDENTITY_INTENT_KEY, intent);
   } catch {}
 };
 
 export const readBrowserCachedSession = (): unknown | null => {
-  if (window.electronAPI) return null;
+  if (window.desktop) return null;
   try {
     const raw = window.localStorage.getItem(BROWSER_CACHED_SESSION_KEY);
     return raw ? (JSON.parse(raw) as unknown) : null;
@@ -80,7 +80,7 @@ export const readBrowserCachedSession = (): unknown | null => {
 };
 
 export const writeBrowserCachedSession = (session: unknown | null): void => {
-  if (window.electronAPI) return;
+  if (window.desktop) return;
   try {
     if (session) {
       window.localStorage.setItem(
@@ -99,7 +99,7 @@ export const writeBrowserCachedSession = (session: unknown | null): void => {
  * the original value would eventually present a stale credential.
  */
 export const captureRotatedSessionToken = (response: Response): void => {
-  if (window.electronAPI) return;
+  if (window.desktop) return;
   const rotated = response.headers.get("set-auth-token")?.trim();
   if (!rotated) return;
   writeBrowserSessionToken(rotated);

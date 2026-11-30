@@ -5,7 +5,7 @@ import { useT } from "@/shared/i18n";
 export function CaptureErrorToastListener() {
   const t = useT();
   useEffect(() => {
-    const off = window.electronAPI?.capture?.onRegionCaptureFailed?.(() => {
+    const off = window.desktop?.capture?.onRegionCaptureFailed?.(() => {
       showToast({
         title: t("shell.capture.failedTitle"),
         description: t("shell.capture.failedDescription"),

@@ -18,7 +18,7 @@ const emit = (next: AppSourceState) => {
 };
 
 const start = () => {
-  const api = window.electronAPI?.appSource;
+  const api = window.desktop?.appSource;
   if (started || !api) return;
   started = true;
   api.onState(emit);
@@ -46,7 +46,7 @@ export const useAutoUpdate = () => {
   const [asked, setAsked] = useState<boolean | null>(null);
   useEffect(() => setAsked(null), [actual]);
   const set = (on: boolean) => {
-    const api = window.electronAPI?.appSource;
+    const api = window.desktop?.appSource;
     if (!api) return;
     setAsked(on);
     void api
@@ -59,7 +59,7 @@ export const useAutoUpdate = () => {
   return { on: asked ?? actual, set };
 };
 
-export const appSourceApi = () => window.electronAPI?.appSource ?? null;
+export const appSourceApi = () => window.desktop?.appSource ?? null;
 
 let pending: string | null = null;
 const pendingListeners = new Set<() => void>();

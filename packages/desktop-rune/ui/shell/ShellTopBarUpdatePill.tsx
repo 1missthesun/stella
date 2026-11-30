@@ -3,7 +3,7 @@ import { currentDeviceDestinations } from "@stella/contracts/turn-plane/placemen
 import { friendlyDeviceName } from "@stella/contracts/device-files";
 import { useLocale, useT } from "@/shared/i18n";
 import { useBackendValue } from "@/platform/backend/use-backend-view";
-import { getDeviceIdOrNull } from "@/platform/electron/device-id";
+import { getDeviceIdOrNull } from "@/platform/desktop/device-id";
 import { appSourceApi, formatPreparing, useAppSourceState, useAutoUpdate, usePreparing, versionOffer } from "@/features/app-source/app-source-store";
 import { addOffer, deviceLabel, useAppSourceAction } from "@/features/app-source/AppSourceCards";
 import { DropdownMenu, Icons, MenuCheckboxItem, MenuItem, MenuSeparator } from "../kit";

@@ -4,7 +4,7 @@ import path from "path";
 import { resolveStellaDataDir } from "./stella-data-dir.js";
 import { OverlayWindowController } from "../windows/overlay-window.js";
 import { CompanionWindowController } from "../windows/companion-window.js";
-import { broadcastCompanionVisibility } from "../ipc/companion-handlers.js";
+import { broadcastCompanionVisibility } from "../api/companion.js";
 import { WindowManager } from "../windows/window-manager.js";
 import { ViewerWindowController } from "../windows/viewer-windows.js";
 import { TrayController } from "../windows/tray-controller.js";
@@ -60,9 +60,9 @@ const initializeWindowShell = (context) => {
     });
     const viewerWindows = new ViewerWindowController({
         getFullWindow: () => state.windowManager?.getFullWindow() ?? null,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
         openExternalUrl: (url) => services.externalLinkService.openUrlFromPage(url),
     });
+    state.viewerWindows = viewerWindows;
     services.externalLinkService.setPopupHandler((opener, details) => viewerWindows.handleOpen(opener, details));
     lifecycle.setWindowManager(new WindowManager({
         sessionPartition: config.sessionPartition,

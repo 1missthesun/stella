@@ -6,7 +6,7 @@ import {
   deviceFileMissingMessage,
   type DeviceFileMissingReason,
 } from "@stella/contracts/device-files";
-import { REMOTE_VIEW_DENIAL_PREFIX } from "../ipc/display-handlers.js";
+import { REMOTE_VIEW_DENIAL_PREFIX } from "../api/display.js";
 import { EVIDENCE_THUMBNAIL_VARIANT } from "@stella/contracts/chat-evidence-thumbnails";
 
 export type DeviceRequestHandlers = {

@@ -11,7 +11,7 @@ type RememberedViewer = { fileId: string; bounds: FileViewerRect };
 
 const rememberedViewers = viewAtom<RememberedViewer[]>("workspace.detachedViewers", []);
 
-const viewerWindowApi = () => window.electronAPI?.viewerWindow ?? null;
+const viewerWindowApi = () => window.desktop?.viewerWindow ?? null;
 
 const fullWindowId = () => stella.host?.windows.snapshot().find((w) => w.mode === "full")?.id ?? null;
 

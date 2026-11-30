@@ -122,8 +122,8 @@ export const getPlatformChallengeToken = async (): Promise<
 > => {
   const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim();
   if (!siteKey) return undefined;
-  if (window.electronAPI) {
-    return await window.electronAPI.system.getChallengeToken();
+  if (window.desktop) {
+    return await window.desktop.system.getChallengeToken();
   }
   return await getInlineChallengeToken(siteKey);
 };

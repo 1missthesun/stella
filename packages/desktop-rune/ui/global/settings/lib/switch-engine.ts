@@ -5,7 +5,7 @@ import {
 } from "./engine-model-routing";
 
 export const switchEngine = async (engine: ModelPickerEngine): Promise<boolean> => {
-  const system = window.electronAPI?.system;
+  const system = window.desktop?.system;
   const preferences = await system?.getLocalModelPreferences?.();
   if (!system?.setLocalModelPreferences || !preferences) return false;
   if (preferences.agentRuntimeEngine === engine) return true;

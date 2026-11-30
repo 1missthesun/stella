@@ -75,7 +75,7 @@ export function LaunchSplash() {
               opacity={restarting ? 0.5 : 1}
               onPress={restarting ? undefined : () => {
                 setRestarting(true);
-                window.electronAPI?.ui.relaunch?.();
+                window.desktop?.ui.relaunch?.();
               }}
             >
               <text {...look(13, 500, { em: -0.03, family: font.sans })} color={c.fg}>Restart app</text>

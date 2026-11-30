@@ -7,7 +7,7 @@ import type {
 } from "@stella/contracts/user-ask";
 import type { UserAskRecord } from "@stella/contracts/user-ask-deck";
 import { userAskAwaitsAnswer } from "@stella/contracts/user-ask";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDesktopApi } from "@/platform/desktop/api";
 import { isWebsiteHost } from "@/platform/capabilities";
 import { backendClient, backendUrl } from "@/platform/backend/backend-client";
 import { getAuthHeaders } from "@/global/auth/services/auth-token";
@@ -30,7 +30,7 @@ let detachBridge: (() => void) | null = null;
 const listeners = new Set<() => void>();
 const answered = new Set<string>();
 
-const userAskBridge = () => getElectronApi()?.userAsk;
+const userAskBridge = () => getDesktopApi()?.userAsk;
 
 const emit = () => {
   for (const listener of listeners) listener();

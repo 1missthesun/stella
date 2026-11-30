@@ -53,7 +53,7 @@ const trimMap = <K, V>(map: Map<K, V>, max: number) => {
 };
 
 const statLocalCanvas = (filePath: string): Promise<FileStamp | null> => {
-  const stat = window.electronAPI?.display?.statPath;
+  const stat = window.desktop?.display?.statPath;
   if (!stat) return Promise.resolve(null);
   return stat(filePath).then(
     (result) => (result && result.kind === "file" ? { sizeBytes: result.sizeBytes, modifiedAt: typeof result.modifiedAt === "number" ? result.modifiedAt : null } : null),
@@ -64,11 +64,11 @@ const statLocalCanvas = (filePath: string): Promise<FileStamp | null> => {
 const sameFileStamp = (a: FileStamp | null, b: FileStamp | null): boolean => !a || !b || (a.sizeBytes === b.sizeBytes && a.modifiedAt === b.modifiedAt);
 
 const canvasUrlApi = () => {
-  const display = window.electronAPI?.display;
+  const display = window.desktop?.display;
   return typeof display?.canvasFileUrl === "function" && typeof display.canvasHtmlUrl === "function" ? display : null;
 };
 const canvasDriveUrlApi = () => {
-  const display = window.electronAPI?.display;
+  const display = window.desktop?.display;
   return typeof display?.canvasDriveUrl === "function" ? display.canvasDriveUrl : null;
 };
 const errorMessage = (caught: unknown) => (caught instanceof Error ? caught.message : String(caught)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/u, "");

@@ -67,7 +67,7 @@ export const ComposerModelMentionMenu = forwardRef<ComposerModelMentionMenuHandl
   useEffect(() => {
     let cancelled = false;
     const loadPreferences = async () => {
-      const next = await window.electronAPI?.system?.getLocalModelPreferences?.();
+      const next = await window.desktop?.system?.getLocalModelPreferences?.();
       if (cancelled || !next) return;
       cachedEngineMentionPreferences = next;
       setPreferences(next);

@@ -88,7 +88,7 @@ const DesktopFullShell = () => {
   useEffect(() => reportFirstAppPaint(), []);
 
   useEffect(() => {
-    window.electronAPI?.ui.setAppReady?.(appReady);
+    window.desktop?.ui.setAppReady?.(appReady);
   }, [appReady]);
 
   useEffect(() => {

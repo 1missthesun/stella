@@ -13,7 +13,7 @@ let loaded = false;
 const listeners = new Set<() => void>();
 const players = new Map<MessageSound, HTMLAudioElement>();
 
-const systemApi = () => (typeof window === "undefined" ? undefined : window.electronAPI?.system);
+const systemApi = () => (typeof window === "undefined" ? undefined : window.desktop?.system);
 
 const publish = (next: MessageSoundPreferences) => {
   preferences = next;

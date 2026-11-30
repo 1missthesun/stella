@@ -24,7 +24,7 @@ export function useDisplayPayloadRouting({
   );
 
   useEffect(() => {
-    return window.electronAPI?.display.onUpdate((rawPayload) => {
+    return window.desktop?.display.onUpdate((rawPayload) => {
       const payload = normalizeDisplayPayload(rawPayload);
       if (!payload) return;
       routeDisplayPayload(payload);
@@ -32,7 +32,7 @@ export function useDisplayPayloadRouting({
   }, [routeDisplayPayload]);
 
   useEffect(() => {
-    return window.electronAPI?.display.onOpenShareLink?.(({ url }) => {
+    return window.desktop?.display.onOpenShareLink?.(({ url }) => {
       maybeHandleCanvasShareUrl(url);
     });
   }, []);
@@ -40,7 +40,7 @@ export function useDisplayPayloadRouting({
 
   useEffect(() => {
     let cancelled = false;
-    void window.electronAPI?.display
+    void window.desktop?.display
       ?.listTrash?.()
       ?.then((result: { items?: unknown[] } | null) => {
         if (cancelled || !result || !Array.isArray(result.items)) return;

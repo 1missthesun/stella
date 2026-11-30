@@ -19,7 +19,7 @@ export function SelfHostLayer() {
 
   useEffect(() => {
     void loadServerDiscovery();
-    const api = window.electronAPI?.selfHost;
+    const api = window.desktop?.selfHost;
     if (!api) return;
     void api
       .takePendingLink()

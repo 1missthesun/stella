@@ -1,12 +1,10 @@
-
-import {
-  IPC_UI_STATE,
-} from "@stella/contracts/desktop/ipc-channels";export class UiStateService {
-    state = {
+import { uiStateUpdated } from "../api/events.js";
+export class UiStateService {
+    state = /** @type {import("@stella/contracts/desktop/ui").UiState} */ ({
         mode: 'chat',
         conversationId: null,
         isVoiceRtcActive: false,
-    };
+    });
     deps = null;
     voiceActiveListeners = new Set();
     bind(deps) {
@@ -20,9 +18,7 @@ import {
         if (!this.deps)
             return;
         const targets = this.deps.broadcastTarget.getAllWindows();
-        for (const window of targets) {
-            window.webContents.send(IPC_UI_STATE, this.state);
-        }
+        uiStateUpdated.broadcast(targets, this.state);
     }
     onVoiceActiveChanged(listener) {
         this.voiceActiveListeners.add(listener);

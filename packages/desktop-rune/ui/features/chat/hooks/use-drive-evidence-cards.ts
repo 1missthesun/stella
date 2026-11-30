@@ -27,7 +27,7 @@ const PREVIEW_URL_MARGIN_MS = 60_000;
 const isFresh = (entry: Resolved): boolean =>
   entry.expiresAt === undefined || entry.expiresAt - PREVIEW_URL_MARGIN_MS > serverNow();
 
-const hostRendersCards = (): boolean => Boolean(window.electronAPI?.chatEvidence?.driveCards);
+const hostRendersCards = (): boolean => Boolean(window.desktop?.chatEvidence?.driveCards);
 
 const requestPagePreviews = async (drivePaths: readonly string[], drive: Pick<typeof backendClient, "call">): Promise<Resolved> => {
   const previews = await Promise.all(
@@ -80,7 +80,7 @@ const requestCards = (key: string): Promise<Resolved | null> => {
   const owner = owned ? owned[0]! : null;
   const drivePaths = (owned ? owned[1]! : key).split("\n");
   const drive = (owner ? remoteConversations()?.drive?.(owner) : null) ?? backendClient;
-  const bridge = window.electronAPI?.chatEvidence;
+  const bridge = window.desktop?.chatEvidence;
   const epoch = readBackendAccountEpoch();
   const work = (async (): Promise<Resolved> => {
     if (!bridge?.driveCards) {

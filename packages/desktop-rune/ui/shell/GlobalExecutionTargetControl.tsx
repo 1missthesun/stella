@@ -8,7 +8,7 @@ import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state"
 import { AUTOMATIC_EXECUTION_TARGET, executionTargetStore, useExecutionTarget, type DesktopExecutionTarget } from "@/features/execution-placement/execution-target-store";
 import { executionDeviceBlocker, isExecutionDeviceSelectable, type DeviceExecutionBlocker } from "@/features/execution-placement/device-remote-execution";
 import { openConnectDialog } from "@/global/integrations/connect-action";
-import { getDeviceIdOrNull } from "@/platform/electron/device";
+import { getDeviceIdOrNull } from "@/platform/desktop/device";
 import { platformCapabilities } from "@/platform/capabilities";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { useUiState } from "@/context/ui-state";

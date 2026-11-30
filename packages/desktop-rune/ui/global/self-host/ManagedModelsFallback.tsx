@@ -15,7 +15,7 @@ export function ManagedModelsFallback() {
     if (!target) return;
     done.current = true;
     void (async () => {
-      const preferences = await window.electronAPI?.system?.getLocalModelPreferences?.();
+      const preferences = await window.desktop?.system?.getLocalModelPreferences?.();
       if (!preferences || (preferences.agentRuntimeEngine ?? "default") !== "default") return;
       const provider = preferences.modelOverrides?.orchestrator?.split("/")[0];
       if (provider && DEFAULT_MODEL_BY_PROVIDER[provider]) return;

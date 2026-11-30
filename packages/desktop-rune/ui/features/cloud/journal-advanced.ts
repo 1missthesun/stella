@@ -4,7 +4,7 @@ const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
 export const conversationJournalAdvanced = (conversationId: string): void => {
   const chat =
-    typeof window === "undefined" ? undefined : window.electronAPI?.piChat;
+    typeof window === "undefined" ? undefined : window.desktop?.piChat;
   if (!chat || pending.has(conversationId)) return;
   pending.set(
     conversationId,

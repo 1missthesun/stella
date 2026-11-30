@@ -50,12 +50,12 @@ export function useConversationSchedules(
   );
 
   useEffect(() => {
-    if (!conversationId || !window.electronAPI?.schedule) {
+    if (!conversationId || !window.desktop?.schedule) {
       setCrons([]);
       setHeartbeats([]);
       return;
     }
-    const api = window.electronAPI.schedule;
+    const api = window.desktop.schedule;
     let cancelled = false;
 
     const load = async () => {

@@ -78,7 +78,7 @@ export async function saveOutputToStella(
   output: OutputMedia,
   jobId: string,
 ): Promise<OutputMedia> {
-  const saveApi = window.electronAPI?.media?.saveOutput;
+  const saveApi = window.desktop?.media?.saveOutput;
   if (!saveApi) return output;
 
   const ext = (url: string, mimeType?: string) => {

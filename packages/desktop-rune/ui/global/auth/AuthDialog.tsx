@@ -18,7 +18,7 @@ import {
   generateClaimSecret,
   hashClaimSecret,
 } from "@/global/auth/lib/claim-secret";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { requireBackendUrl } from "@/platform/backend/backend-url";
 import { useT } from "@/shared/i18n";
 import {
@@ -214,7 +214,7 @@ function GoogleAuthButton({ loginHint }: { loginHint?: string | null }) {
     setIsSigningIn(true);
 
     try {
-      if (!window.electronAPI) {
+      if (!window.desktop) {
         let result: SocialSignInResult | undefined;
         try {
           result = (await startBrowserGoogleSignIn()) as
@@ -301,7 +301,7 @@ function PasskeyAuthButton() {
     }
   }, [t]);
 
-  if (window.electronAPI) return null;
+  if (window.desktop) return null;
 
   return (
     <col {...s.authDialogGoogleWrap}>

@@ -76,7 +76,7 @@ export const MessageActions = memo(function MessageActions({ text, messageKey, s
     const value = text.trim();
     let ok = false;
     if (value) ok = await copyTextToClipboard(value);
-    else if (copyAttachment) ok = Boolean((await window.electronAPI?.media?.copyAttachment?.(copyAttachment))?.ok);
+    else if (copyAttachment) ok = Boolean((await window.desktop?.media?.copyAttachment?.(copyAttachment))?.ok);
     else return false;
     if (!ok) {
       console.warn("[message-actions] copy failed");

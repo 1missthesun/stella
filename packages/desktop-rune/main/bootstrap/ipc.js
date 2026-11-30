@@ -1,40 +1,44 @@
 import { configureRuntimeAppServices } from "../services/runtime-app-services.js";
-import { registerAgentHandlers } from "../ipc/agent-handlers.js";
-import { registerRuntimeAvailabilityBridge } from "../ipc/runtime-availability-bridge.js";
-import { registerBrowserHandlers } from "../ipc/browser-handlers.js";
-import { registerInAppBrowserHandlers } from "../ipc/in-app-browser-handlers.js";
-import { registerRemoteExecutionConsentHandlers } from "../ipc/remote-execution-consent-handlers.js";
-import { registerCaptureHandlers } from "../ipc/capture-handlers.js";
-import { registerCloudHomeSyncHandlers } from "../ipc/cloud-home-sync-handlers.js";
-import { registerMemorySyncHandlers } from "../ipc/memory-sync-handlers.js";
-import { registerMeetingCaptureHandlers } from "../ipc/meeting-capture-handlers.js";
-import { registerDisplayHandlers } from "../ipc/display-handlers.js";
-import { registerLocalChatHandlers } from "../ipc/local-chat-handlers.js";
-import { registerNativeIntegrationHandlers } from "../ipc/native-integration-handlers.js";
+import { createAgentApi } from "../api/agent.js";
+import { registerRuntimeAvailabilityBridge } from "../api/runtime-availability-bridge.js";
+import { createBrowserApi } from "../api/browser.js";
+import { createInAppBrowserApi } from "../api/in-app-browser.js";
+import { createRemoteExecutionConsentApi } from "../api/remote-execution-consent.js";
+import { createCaptureApi } from "../api/capture.js";
+import { createCloudHomeSyncApi } from "../api/cloud-home-sync.js";
+import { createMemorySyncApi } from "../api/memory-sync.js";
+import { createMeetingCaptureApi } from "../api/meeting-capture.js";
+import { createDisplayApi } from "../api/display.js";
+import { createLocalChatApi } from "../api/local-chat.js";
+import { createNativeIntegrationApi } from "../api/native-integration.js";
 import { app, BrowserWindow, powerMonitor, shell } from "../../host/platform/index.ts";
 import { toggleRealtimeVoice, } from "../services/realtime-voice-control.js";
 import { WakewordService } from "../services/wakeword-service.js";
-import { loadLocalPreferences, updateLocalPreferences, } from "@stella/node-shared/preferences/local-preferences";
-import { IPC_APP_SOURCE_STATE, IPC_BROWSER_VIEW_STATE, IPC_PREFERENCES_GET_WAKE_WORD, IPC_PREFERENCES_SET_WAKE_WORD, IPC_PREFERENCES_WAKE_WORD_CHANGED, } from "@stella/contracts/desktop/ipc-channels";
-import { registerOfficePreviewHandlers } from "../ipc/office-preview-handlers.js";
-import { registerChatEvidenceHandlers } from "../ipc/chat-evidence-handlers.js";
+import { loadLocalPreferences, } from "@stella/node-shared/preferences/local-preferences";
+import { appSourceState, browserViewState } from "../api/events.js";
+import { createAuxWindowsApi } from "../api/aux-windows.js";
+import { createWakeWordApi } from "../api/wake-word.js";
+import { composeDesktopApi } from "../api/index.ts";
+import { installDesktopServices } from "../../host/services/desktop-api.ts";
+import { createOfficePreviewApi } from "../api/office-preview.js";
+import { createChatEvidenceApi } from "../api/chat-evidence.js";
 import { createCloudConversationFileGrants } from "../services/cloud-conversation-file-grants.js";
 import { createDeviceFileLocator } from "../services/device-file-locator.js";
 import { createPeerDeviceFiles } from "../services/peer-device-files.js";
 import { setDeviceMediaSource, setPeerMediaSource } from "../source/media-protocol.js";
-import { registerScheduleHandlers } from "../ipc/schedule-handlers.js";
-import { registerThemeHandlers } from "../ipc/theme-handlers.js";
-import { registerWebsiteHandlers } from "../ipc/website-handlers.js";
-import { registerSystemHandlers, setPreventComputerSleep, } from "../ipc/system-handlers.js";
-import { registerExternalOpenerHandlers } from "../ipc/external-opener-handlers.js";
-import { registerUiHandlers } from "../ipc/ui-handlers.js";
-import { registerChatAlertHandlers } from "../ipc/chat-alert-handlers.js";
-import { registerAnonymousCountsHandlers } from "../ipc/anonymous-counts-handlers.js";
-import { registerUiStateKvHandlers } from "../ipc/ui-state-handlers.js";
-import { registerVoiceHandlers } from "../ipc/voice-handlers.js";
-import { registerDictationHandlers } from "../ipc/dictation-handlers.js";
-import { registerShowStellaHandlers } from "../ipc/show-stella-handlers.js";
-import { registerCompanionHandlers } from "../ipc/companion-handlers.js";
+import { createScheduleApi } from "../api/schedule.js";
+import { createThemeApi } from "../api/theme.js";
+import { createWebsiteApi } from "../api/website.js";
+import { createSystemApi, setPreventComputerSleep, } from "../api/system.js";
+import { createExternalOpenerApi } from "../api/external-opener.js";
+import { createUiApi } from "../api/ui.js";
+import { createChatAlertApi } from "../api/chat-alert.js";
+import { createAnonymousCountsApi } from "../api/anonymous-counts.js";
+import { createUiStateKvApi } from "../api/ui-state.js";
+import { createVoiceApi } from "../api/voice.js";
+import { createDictationApi } from "../api/dictation.js";
+import { createShowStellaApi } from "../api/show-stella.js";
+import { createCompanionApi } from "../api/companion.js";
 import { clearPendingRemoteExecutionRequest, getAllWindows, pendingRemoteExecutionRequest, } from "./context.js";
 import { startStellaBrowserBridge, } from "./aux-runtime.js";
 import { getBrowserBridgeNamespace } from "../services/stella-browser-bridge-namespace.js";
@@ -50,9 +54,9 @@ import { startOfficePreviewBridge } from "./office-preview-bridge.js";
 import { loadStellaDeviceId, loadStellaDeviceSigner } from "./host-runner.js";
 import path from "path";
 import { BROWSER_BRIDGE_MISSING_ERROR } from "../utils/register-stella-native-messaging-host.js";
-import { registerAppSourceHandlers } from "../ipc/app-source-handlers.js";
-import { registerBackendLiveHandlers } from "../ipc/backend-live-handlers.js";
-import { registerSelfHostHandlers } from "../ipc/self-host-handlers.js";
+import { createAppSourceApi } from "../api/app-source.js";
+import { createBackendLiveApi } from "../api/backend-live.js";
+import { createSelfHostApi } from "../api/self-host.js";
 import { AppSourceService } from "../services/app-source/app-source-service.js";
 import { noteRelaunchWindow, UpdateTransition } from "../services/app-source/update-transition.js";
 import { t } from "../services/i18n-service.js";
@@ -63,9 +67,6 @@ import { buildBrowserExtensionClientsState, readBrowserExtensionRouting, saveBro
 import { openDraftPreview } from "../../host/services/draft-preview.ts";
 import { isInstalledProduct } from "../app-identity.js";
 import { holdForRelaunch, isLauncherPresent, relaunchApp, reportPrepared, } from "../launcher-client.js";
-import {
-  handleIpc,
-} from "../ipc/typed-ipc.js";
 const DEFAULT_STELLA_WEB_URL = "https://stella.sh";
 const POST_READY_NATIVE_DELAY_MS = 4_000;
 const EXTENSION_STATUS_SETTLE_MS = 30_000;
@@ -127,11 +128,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             connectionPollMs: 1000,
             automaticConnectionTimeoutMs: 15 * 1000,
             onStateChanged: (browserState) => {
-                for (const window of getAllWindows(context)) {
-                    if (!window.isDestroyed()) {
-                        window.webContents.send(IPC_BROWSER_VIEW_STATE, browserState);
-                    }
-                }
+                browserViewState.broadcast(getAllWindows(context), browserState);
             },
         });
     }
@@ -188,7 +185,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             console.error("[in-app-browser] Failed to start lazy initialization server:", error);
         });
     }
-    state.inAppBrowserHandlersDispose = registerInAppBrowserHandlers({
+    const inAppBrowser = createInAppBrowserApi({
         service: state.inAppBrowserService,
         ensureAgentRouting: ensureInAppBrowserAgentRouting,
         extensionClients: {
@@ -207,8 +204,8 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
                 return buildBrowserExtensionClientsState(readBrowserExtensionRouting(dataDir), []);
             },
         },
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
+    state.inAppBrowserHandlersDispose = inAppBrowser.dispose;
     let postReadyNativeServicesScheduled = false;
     const schedulePostReadyNativeServices = () => {
         if (postReadyNativeServicesScheduled) {
@@ -228,7 +225,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             }
         }, POST_READY_NATIVE_DELAY_MS);
     };
-    registerUiHandlers({
+    const uiApi = createUiApi({
         uiState: services.uiStateService.state,
         windowManager: state.windowManager,
         updateUiState: (partial) => services.uiStateService.update(partial),
@@ -242,43 +239,36 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             }
         },
         deactivateVoiceModes: () => services.uiStateService.deactivateVoiceModes(),
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    state.uiStateKvStore = registerUiStateKvHandlers({
+    const uiStateKv = createUiStateKvApi({
         stellaDataDirPath: state.stellaDataDirPath ?? config.stellaDataDirPath,
         getAllWindows: () => getAllWindows(context),
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerCaptureHandlers({
+    state.uiStateKvStore = uiStateKv.store;
+    const captureApi = createCaptureApi({
         captureService: services.captureService,
         windowManager: state.windowManager,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerCloudHomeSyncHandlers({
+    const cloudHomeSyncApi = createCloudHomeSyncApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    state.processRuntime.registerCleanup("before-quit", "backend-live", registerBackendLiveHandlers({
+    const backendLive = createBackendLiveApi({
         getBackendUrl: () => services.authService.getBackendUrl(),
         getToken: (request) => services.authService.getBackendToken(request),
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
-    }));
-    registerMemorySyncHandlers({
-        service: services.memorySync,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerMeetingCaptureHandlers({
+    state.processRuntime.registerCleanup("before-quit", "backend-live", backendLive.dispose);
+    const memorySyncApi = createMemorySyncApi({
+        service: services.memorySync,
+    });
+    const meetingCaptureApi = createMeetingCaptureApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
         getController: () => state.meetingCaptureController,
         setController: (controller) => {
             state.meetingCaptureController = controller;
         },
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerExternalOpenerHandlers({
-        externalLinkService: services.externalLinkService,
-    });
-    registerSystemHandlers({
+    const externalOpenerApi = createExternalOpenerApi();
+    const systemApi = createSystemApi({
         getDeviceId: () => state.deviceId,
         loadDeviceId: () => loadStellaDeviceId(context),
         authService: services.authService,
@@ -317,32 +307,27 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             scheduleGlobalInputHooksAfterAppReady(context);
         },
     });
-    registerChatAlertHandlers({
+    const chatAlertApi = createChatAlertApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
         getFullWindow: () => state.windowManager?.getFullWindow() ?? null,
         getUserAskPolicy: () => services.userAskService.getPolicy(),
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerAnonymousCountsHandlers({
+    const anonymousCountsApi = createAnonymousCountsApi({
         counts: services.anonymousCounts,
         installSource: services.installSource,
         getStellaAppDir: lifecycle.getStellaAppDir,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerScheduleHandlers({
+    const scheduleApi = createScheduleApi({
         getStellaHostRunner: lifecycle.getRunner,
         onStellaHostRunnerChanged: lifecycle.onRunnerChanged,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerBrowserHandlers({
+    const browserApi = createBrowserApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerRemoteExecutionConsentHandlers({
+    const remoteExecutionConsentApi = createRemoteExecutionConsentApi({
         getStellaHostRunner: lifecycle.getRunner,
         getPendingRequest: () => pendingRemoteExecutionRequest(context),
         clearPendingRequest: () => clearPendingRemoteExecutionRequest(context),
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
     const cloudFileGrants = createCloudConversationFileGrants({
         getBackendUrl: () => services.authService.getBackendUrl(),
@@ -365,7 +350,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     setPeerMediaSource(peerDeviceFiles, () => services.uiStateService.state.conversationId?.trim() || null);
     setDeviceMediaSource(deviceFiles);
-    const officePreview = registerOfficePreviewHandlers({
+    const officePreview = createOfficePreviewApi({
         cloudFileGrants,
         piLinkedFiles,
         deviceFiles,
@@ -375,15 +360,13 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         getStellaAppDir: lifecycle.getStellaAppDir,
         getStellaDataDir: lifecycle.getStellaDataDir,
         localChatHistoryService: services.localChatHistoryService,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerChatEvidenceHandlers({
+    const chatEvidenceApi = createChatEvidenceApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
         peerDeviceFiles,
         getActiveConversationId: () => services.uiStateService.state.conversationId?.trim() || null,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    const display = registerDisplayHandlers({
+    const display = createDisplayApi({
         cloudFileGrants,
         piLinkedFiles,
         deviceFileLocator,
@@ -394,31 +377,27 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         getStellaAppDir: lifecycle.getStellaAppDir,
         getStellaDataDir: lifecycle.getStellaDataDir,
         localChatHistoryService: services.localChatHistoryService,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerAgentHandlers({
+    const agentApi = createAgentApi({
         getStellaHostRunner: lifecycle.getRunner,
         onStellaHostRunnerChanged: lifecycle.onRunnerChanged,
         uiState: services.uiStateService.state,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
     registerRuntimeAvailabilityBridge({
         getStellaHostRunner: lifecycle.getRunner,
         onStellaHostRunnerChanged: lifecycle.onRunnerChanged,
     });
-    registerLocalChatHandlers({
+    const localChatApi = createLocalChatApi({
         localChatHistoryService: services.localChatHistoryService,
         getStellaHostRunner: lifecycle.getRunner,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerThemeHandlers({
+    const themeApi = createThemeApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
     });
-    registerWebsiteHandlers({
+    const websiteApi = createWebsiteApi({
         getWebsiteBaseUrl: readStellaWebBaseUrl,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerNativeIntegrationHandlers({
+    const nativeIntegrationApi = createNativeIntegrationApi({
         requestExternalOAuthApproval: (payload) => services.connectorOAuthService.requestExternalOAuthApproval(payload),
         requestPreregisteredOAuth: (payload) => services.connectorCredentialService.requestPreregisteredOAuth({
             ...payload,
@@ -427,7 +406,6 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         requestDeviceOAuth: (payload) => services.connectorCredentialService.requestDeviceOAuth(payload),
         getAuthToken: () => services.authService.getAuthToken(),
         getBackendUrl: () => services.authService.getBackendUrl(),
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
     if (!state.appSourceService) {
         const stellaWindowFocused = () => BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible() && window.isFocused());
@@ -450,11 +428,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
                     next.upstream.status === "ahead") {
                     updateTransition.prewarm();
                 }
-                for (const window of getAllWindows(context)) {
-                    if (!window.isDestroyed()) {
-                        window.webContents.send(IPC_APP_SOURCE_STATE, next);
-                    }
-                }
+                appSourceState.broadcast(getAllWindows(context), next);
             },
             isAnyWindowVisible: () => BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
             requestRuntimeRestart: () => state.stellaHostRunner?.requestRuntimeRestart(),
@@ -547,15 +521,13 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             appSourceService.dispose();
         });
     }
-    registerSelfHostHandlers({
+    const selfHostApi = createSelfHostApi({
         service: services.selfHostService,
         appPartition: config.sessionPartition,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
-    registerAppSourceHandlers({
+    const appSourceApi = createAppSourceApi({
         getService: () => state.appSourceService ?? null,
         appPartition: config.sessionPartition,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
     const toggleRealtimeVoiceImpl = () => toggleRealtimeVoice({
         uiStateService: services.uiStateService,
@@ -566,13 +538,12 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     const syncWakewordPause = () => {
         wakeword?.setPaused(wakewordPausedForVoice || wakewordPausedForDictation);
     };
-    const voice = registerVoiceHandlers({
+    const voice = createVoiceApi({
         uiState: services.uiStateService.state,
         getAppReady: () => state.appReady,
         windowManager: state.windowManager,
         broadcastUiState: () => services.uiStateService.broadcast(),
         toggleRealtimeVoice: toggleRealtimeVoiceImpl,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
         getStellaHostRunner: lifecycle.getRunner,
         onStellaHostRunnerChanged: lifecycle.onRunnerChanged,
         getOverlayController: () => state.overlayController ?? null,
@@ -580,20 +551,19 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         stellaAppDir: state.stellaAppDir,
         stellaDataDirPath: state.stellaDataDirPath,
     });
-    const dictationTap = registerDictationHandlers({
+    const dictationTap = createDictationApi({
         windowManager: state.windowManager,
         stellaAppDir: config.stellaAppDir,
         getCompanionController: () => state.companionController ?? null,
         getStellaDataDir: lifecycle.getStellaDataDir,
         getUiState: (key) => state.uiStateKvStore?.get(key) ?? null,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
         onDictationActiveChanged: (active) => {
             wakewordPausedForDictation = active;
             syncWakewordPause();
         },
     });
-    services.globalInputHook.setDictationTapHandlers(dictationTap);
-    const showStella = registerShowStellaHandlers({
+    services.globalInputHook.setDictationTapHandlers({ isEnabled: dictationTap.isEnabled, toggle: dictationTap.toggle });
+    const showStella = createShowStellaApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
         getOverlay: () => state.overlayController ?? null,
         getFullWindow: () => state.windowManager?.getFullWindow() ?? null,
@@ -601,18 +571,16 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         showFullWindow: () => state.windowManager?.showWindow(),
         input: services.globalInputHook,
         captureService: services.captureService,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
-        isOverlaySender: (event) => {
+        isOverlay: (caller) => {
             const overlay = state.overlayController?.getWebContents();
-            return Boolean(overlay && event.sender === overlay);
+            return Boolean(overlay && caller.sender === overlay);
         },
     });
-    state.showStella = showStella;
-    app.on("will-quit", () => showStella.dispose());
-    registerCompanionHandlers({
+    state.showStella = showStella.controller;
+    app.on("will-quit", () => showStella.controller.dispose());
+    const companionApi = createCompanionApi({
         getCompanionController: () => state.companionController ?? null,
         windowManager: state.windowManager,
-        assertPrivilegedSender: (event, channel) => services.externalLinkService.assertPrivilegedSender(event, channel),
     });
     services.uiStateService.onVoiceActiveChanged((active) => {
         wakewordPausedForVoice = active;
@@ -642,32 +610,6 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         powerMonitor.removeListener("resume", restartWakewordAfterResume);
         wakeword?.dispose();
     });
-    handleIpc(IPC_PREFERENCES_GET_WAKE_WORD, (event) => {
-        if (!services.externalLinkService.assertPrivilegedSender(event, IPC_PREFERENCES_GET_WAKE_WORD)) {
-            throw new Error("Blocked untrusted preferences:getWakeWord request.");
-        }
-        const root = lifecycle.getStellaDataDir();
-        if (!root)
-            return false;
-        return loadLocalPreferences(root).wakeWordEnabled;
-    });
-    handleIpc(IPC_PREFERENCES_SET_WAKE_WORD, (event, enabled) => {
-        if (!services.externalLinkService.assertPrivilegedSender(event, IPC_PREFERENCES_SET_WAKE_WORD)) {
-            throw new Error("Blocked untrusted preferences:setWakeWord request.");
-        }
-        const next = enabled === true;
-        const root = lifecycle.getStellaDataDir();
-        if (root) {
-            updateLocalPreferences(root, { wakeWordEnabled: next });
-        }
-        wakeword?.setEnabled(next);
-        for (const window of BrowserWindow.getAllWindows()) {
-            if (!window.isDestroyed()) {
-                window.webContents.send(IPC_PREFERENCES_WAKE_WORD_CHANGED, next);
-            }
-        }
-        return { enabled: next };
-    });
     state.deviceRequestHandlers = {
         readFile: display.readFileForRequest,
         readThumbnail: display.readThumbnailForRequest,
@@ -685,4 +627,43 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             }
             : undefined,
     };
+    installDesktopServices(composeDesktopApi({
+        agent: agentApi,
+        anonymousCounts: anonymousCountsApi,
+        appSource: appSourceApi,
+        auxWindows: createAuxWindowsApi({
+            getOverlay: () => state.overlayController ?? null,
+            getViewerWindows: () => state.viewerWindows ?? null,
+        }),
+        backendLive: backendLive.api,
+        browser: browserApi,
+        capture: captureApi,
+        chatAlert: chatAlertApi,
+        chatEvidence: chatEvidenceApi,
+        cloudHomeSync: cloudHomeSyncApi,
+        companion: companionApi,
+        dictation: dictationTap.api,
+        display: display.api,
+        externalOpener: externalOpenerApi,
+        inAppBrowser: inAppBrowser.api,
+        localChat: localChatApi,
+        meetingCapture: meetingCaptureApi,
+        memorySync: memorySyncApi,
+        nativeIntegration: nativeIntegrationApi,
+        officePreview: officePreview.api,
+        remoteExecutionConsent: remoteExecutionConsentApi,
+        schedule: scheduleApi,
+        selfHost: selfHostApi,
+        showStella: showStella.api,
+        system: systemApi,
+        theme: themeApi,
+        ui: uiApi,
+        uiState: uiStateKv.api,
+        voice: voice.api,
+        wakeWord: createWakeWordApi({
+            getStellaDataDir: lifecycle.getStellaDataDir,
+            setListening: (enabled) => wakeword?.setEnabled(enabled),
+        }),
+        website: websiteApi,
+    }));
 };

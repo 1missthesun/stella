@@ -20,7 +20,7 @@ import {
 const LOCAL_PREFERENCES_CHANGED_EVENT = "stella:local-model-preferences-changed";
 
 const readLocal = async (): Promise<MirroredModelPreferences | null> =>
-  (await window.electronAPI?.system?.getLocalModelPreferences?.()) ?? null;
+  (await window.desktop?.system?.getLocalModelPreferences?.()) ?? null;
 
 type ServerSelection = {
   execution: CloudExecutionSelection;
@@ -132,7 +132,7 @@ const createSelectionController = (accountId: string) => {
       reconciled = current;
       return;
     }
-    await window.electronAPI?.system?.setLocalModelPreferences?.(patch);
+    await window.desktop?.system?.setLocalModelPreferences?.(patch);
     const applied = await readLocal();
     reconciled = (applied && derive(applied)) ?? target;
     window.dispatchEvent(new CustomEvent(LOCAL_PREFERENCES_CHANGED_EVENT));
@@ -175,7 +175,7 @@ export function CloudModelSelectionBridge() {
     (session.data as { user?: { id?: string } } | null | undefined)?.user?.id?.trim() ||
     null;
   const hasLocalRuntime = Boolean(
-    window.electronAPI?.system?.setLocalModelPreferences,
+    window.desktop?.system?.setLocalModelPreferences,
   );
   const enabled = accountId !== null && hasLocalRuntime;
   const connections = useCloudEngines(enabled);

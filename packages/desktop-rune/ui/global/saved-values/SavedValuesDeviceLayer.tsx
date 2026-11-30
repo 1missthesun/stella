@@ -8,8 +8,8 @@ import { useExecutionDeviceList } from "@/features/cloud/use-execution-device-li
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { useOnboardingState } from "@/global/onboarding/use-onboarding-state";
 import { backendUrl } from "@/platform/backend/backend-client";
-import { getDeviceIdOrNull } from "@/platform/electron/device";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDeviceIdOrNull } from "@/platform/desktop/device";
+import { getDesktopApi } from "@/platform/desktop/api";
 import { useT } from "@/shared/i18n";
 import { useSavedValuesSync } from "@/features/saved-values/use-saved-values-sync";
 
@@ -99,7 +99,7 @@ export const SavedValuesDeviceLayer = () => {
       const result = await act({ action: "allow", joinId: request.joinId });
       const self = devices?.find((device) => device.deviceId === deviceId);
       if (result.ok && self?.remoteExecution === "unconfigured") {
-        await getElectronApi()?.remoteExecution?.answer?.(true).catch(() => undefined);
+        await getDesktopApi()?.remoteExecution?.answer?.(true).catch(() => undefined);
       }
       return result;
     };

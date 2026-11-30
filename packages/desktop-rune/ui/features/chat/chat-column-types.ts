@@ -6,7 +6,7 @@ import type {
 } from "@/features/chat/lib/event-transforms";
 
 export type { EventRecord };
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import type { ComposerMessageStore } from "@/features/chat/hooks/use-composer-message-state";
 import type { ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
 

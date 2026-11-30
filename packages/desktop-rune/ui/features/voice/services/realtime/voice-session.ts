@@ -300,7 +300,7 @@ export class RealtimeVoiceSession {
     this.setState("connecting");
 
     try {
-      const orchestratorConfig = await window.electronAPI?.voice
+      const orchestratorConfig = await window.desktop?.voice
         .getOrchestratorConfig?.({ conversationId })
         .catch((err) => {
           console.debug(
@@ -505,7 +505,7 @@ export class RealtimeVoiceSession {
       getConversationId: () => this.conversationId,
       isInputActive: () => this.inputActive,
       runOrchestrator: async ({ requestId, conversationId, message }) => {
-        const api = window.electronAPI?.voice;
+        const api = window.desktop?.voice;
         if (!api?.orchestratorChat) {
           throw new Error("Stella's backend is not available on this device.");
         }
@@ -516,7 +516,7 @@ export class RealtimeVoiceSession {
         });
       },
       subscribeActivity: (handler) =>
-        window.electronAPI?.voice.onOrchestratorActivity?.(handler) ??
+        window.desktop?.voice.onOrchestratorActivity?.(handler) ??
         (() => undefined),
       events: {
         onToolStart: (name, callId) =>
@@ -975,7 +975,7 @@ export class RealtimeVoiceSession {
     if (matchesGoodbye(turn.text)) {
       queueMicrotask(() => {
         try {
-          window.electronAPI?.voice?.toggleRtc?.();
+          window.desktop?.voice?.toggleRtc?.();
         } catch (err) {
           console.debug(
             "[realtime-voice] goodbye toggle failed:",

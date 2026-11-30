@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getElectronApi } from '@/platform/electron/electron'
-import type { ChatContext, ChatContextUpdate } from '@/shared/types/electron'
+import { getDesktopApi } from '@/platform/desktop/api'
+import type { ChatContext, ChatContextUpdate } from '@/shared/types/desktop'
 
 type UseCapturedChatContextOptions = {
   onContextUpdate?: (
     update: ChatContextUpdate | null,
-    electronApi: NonNullable<ReturnType<typeof getElectronApi>>,
+    desktopApi: NonNullable<ReturnType<typeof getDesktopApi>>,
   ) => void
 }
 
@@ -74,7 +74,7 @@ export function useCapturedChatContext(options?: UseCapturedChatContextOptions) 
     selectedTextRef.current = normalizedContext?.selectedText ?? null
     setChatContextState(normalizedContext)
     setSelectedTextState(normalizedContext?.selectedText ?? null)
-    getElectronApi()?.capture.setContext(normalizedContext)
+    getDesktopApi()?.capture.setContext(normalizedContext)
   }, [])
 
   const setChatContext = useCallback(
@@ -125,12 +125,12 @@ export function useCapturedChatContext(options?: UseCapturedChatContextOptions) 
   )
 
   useEffect(() => {
-    const electronApi = getElectronApi()
-    if (!electronApi) return
+    const desktopApi = getDesktopApi()
+    if (!desktopApi) return
 
     let disposed = false
     let receivedLiveUpdate = false
-    const unsubscribe = electronApi.capture.onContext((payload) => {
+    const unsubscribe = desktopApi.capture.onContext((payload) => {
       if (disposed) return
       receivedLiveUpdate = true
       const update = (payload as ChatContextUpdate | null) ?? null
@@ -139,10 +139,10 @@ export function useCapturedChatContext(options?: UseCapturedChatContextOptions) 
       selectedTextRef.current = context?.selectedText ?? null
       setChatContextState(context)
       setSelectedTextState(context?.selectedText ?? null)
-      onContextUpdate?.(update, electronApi)
+      onContextUpdate?.(update, desktopApi)
     })
 
-    electronApi.capture
+    desktopApi.capture
       .getContext()
       .then((context) => {
         if (disposed || receivedLiveUpdate) return

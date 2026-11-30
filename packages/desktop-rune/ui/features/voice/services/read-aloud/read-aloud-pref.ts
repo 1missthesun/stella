@@ -21,7 +21,7 @@ const setCachedValue = (value: boolean) => {
 const installRemoteListener = () => {
   if (remoteListenerInstalled) return;
   remoteListenerInstalled = true;
-  window.electronAPI?.system?.onReadAloudEnabledChanged?.((enabled) => {
+  window.desktop?.system?.onReadAloudEnabledChanged?.((enabled) => {
     revision += 1;
     setCachedValue(enabled === true);
   });
@@ -33,7 +33,7 @@ const loadOnce = (): Promise<void> => {
   const loadRevision = revision;
   loadPromise = (async () => {
     try {
-      const value = await window.electronAPI?.system?.getReadAloudEnabled?.();
+      const value = await window.desktop?.system?.getReadAloudEnabled?.();
       if (revision === loadRevision) {
         setCachedValue(value === true);
       }
@@ -71,7 +71,7 @@ export async function setReadAloudEnabled(enabled: boolean): Promise<void> {
   revision += 1;
   setCachedValue(next);
   try {
-    await window.electronAPI?.system?.setReadAloudEnabled?.(next);
+    await window.desktop?.system?.setReadAloudEnabled?.(next);
   } catch (err) {
     console.warn("[read-aloud] failed to persist pref:", err);
   }

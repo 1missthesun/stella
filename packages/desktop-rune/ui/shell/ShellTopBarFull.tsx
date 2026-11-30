@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from "react";
-import { getPlatform } from "@/platform/electron/platform";
+import { getPlatform } from "@/platform/desktop/platform";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { NotificationBell } from "../features/notifications/NotificationBell";
 import { SHELL_TOPBAR_HEIGHT } from "./metrics";

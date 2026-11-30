@@ -188,7 +188,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar
         if (onComputer || chatGptConnection !== "connected")
             return;
         let cancelled = false;
-        void window.electronAPI?.system?.listChatGptModels?.()
+        void window.desktop?.system?.listChatGptModels?.()
             .then((result) => {
                 if (!cancelled && result.source === "account")
                     setChatGptAccountModels(result.models);

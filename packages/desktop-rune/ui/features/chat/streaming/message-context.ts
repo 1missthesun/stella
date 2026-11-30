@@ -1,5 +1,5 @@
 import { contentTypeFromName } from "@stella/contracts/attachment-content-type";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 
 export type LocalAttachment = {
   url: string;

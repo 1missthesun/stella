@@ -4,7 +4,7 @@ import { cloudBrowserLiveViewViewport, type CloudBrowserDeviceCodeDetail, type C
 import { useDisplayPanelOpen } from "@/features/workspace-display/tab-store";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
-import { openExternalUrl } from "@/platform/electron/open-external";
+import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useT } from "@/shared/i18n";
 import { useCloudBrowserActions, useCloudBrowserInteraction } from "@/features/cloud/use-cloud-browser-interactions";
 import { parseCloudBrowserLiveViewUrl } from "@/features/cloud/cloud-browser-live-view";

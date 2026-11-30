@@ -71,7 +71,7 @@ export function CloudMemoryReimportSettings() {
 
   const confirmErase = useCallback(() => {
     setConfirmation(null);
-    const api = window.electronAPI?.memorySync;
+    const api = window.desktop?.memorySync;
     if (!api) return;
     setEraseState({ kind: "erasing" });
     void api

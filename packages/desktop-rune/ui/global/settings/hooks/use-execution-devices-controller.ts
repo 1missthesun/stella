@@ -7,8 +7,8 @@ import type {
 import { useExecutionDeviceList } from "@/features/cloud/use-execution-device-list";
 import { backendClient, backendUrl } from "@/platform/backend/backend-client";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
-import { getDeviceIdOrNull } from "@/platform/electron/device";
-import { getElectronApi } from "@/platform/electron/electron";
+import { getDeviceIdOrNull } from "@/platform/desktop/device";
+import { getDesktopApi } from "@/platform/desktop/api";
 
 export type ExecutionDeviceRow = DeviceDestination & {
   isCurrent: boolean;
@@ -66,7 +66,7 @@ export function useExecutionDevicesController() {
       try {
         const own =
           deviceId === currentDeviceId
-            ? getElectronApi()?.remoteExecution
+            ? getDesktopApi()?.remoteExecution
             : undefined;
         let remoteExecution: DeviceRemoteExecution;
         if (own) {

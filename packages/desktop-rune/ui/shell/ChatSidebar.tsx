@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageRecord } from "@stella/contracts/local-chat";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import type { ChatColumnScroll } from "@/features/chat/chat-column-types";
 import { CompactConversationSurface } from "@/features/chat/CompactConversationSurface";
 import { UsageLimitChatCard } from "@/features/chat/UsageLimitChatCard";

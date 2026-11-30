@@ -25,7 +25,7 @@
   var themeId = readStorage("stella-theme-id");
   var colorMode =
     readStorage("stella-color-mode") ||
-    (window.electronAPI && readStorage("stella-onboarding-complete") !== "true"
+    (window.desktop && readStorage("stella-onboarding-complete") !== "true"
       ? "system"
       : "dark");
   var resolvedColorMode = "dark";

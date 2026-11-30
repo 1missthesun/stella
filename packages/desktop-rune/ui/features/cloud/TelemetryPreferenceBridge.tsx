@@ -25,7 +25,7 @@ function AccountTelemetryBridge() {
 
   useEffect(() => {
     if (typeof accountEnabled !== "boolean") return;
-    const system = window.electronAPI?.system;
+    const system = window.desktop?.system;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const apply = async () => {

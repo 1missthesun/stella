@@ -34,9 +34,9 @@ export async function check(root) {
   }
 
   const themeDefault =
-    theme.includes('if (!window.electronAPI) return "dark";') &&
+    theme.includes('if (!window.desktop) return "dark";') &&
     theme.includes('uiState.getItem("stella-onboarding-complete") === "true" ? "dark" : "system"');
-  const bootDefault = /window\.electronAPI && readStorage\("stella-onboarding-complete"\) !== "true"\s*\?\s*"system"\s*:\s*"dark"/.test(boot);
+  const bootDefault = /window\.desktop && readStorage\("stella-onboarding-complete"\) !== "true"\s*\?\s*"system"\s*:\s*"dark"/.test(boot);
   if (!themeDefault || !bootDefault) {
     problems.push(`the default color mode (system on a new desktop install, dark otherwise) must read the same in ${THEME} defaultColorMode() and ${BOOT}`);
   }

@@ -1,5 +1,5 @@
 import type { BackendLiveTransport } from "@stella/contracts/backend/client";
-import { configurePiRuntime } from "@/platform/electron/device";
+import { configurePiRuntime } from "@/platform/desktop/device";
 import { getStellaInteriorBridge } from "@/platform/interior/interior-bridge";
 
 type Handlers = Parameters<BackendLiveTransport["watch"]>[2];
@@ -12,7 +12,7 @@ export const createMainLiveTransport = (
   getSubject: () => string | null,
 ): BackendLiveTransport | undefined => {
   if (typeof window === "undefined" || getStellaInteriorBridge()) return undefined;
-  const bridge = window.electronAPI?.backendLive;
+  const bridge = window.desktop?.backendLive;
   if (!bridge) return undefined;
   const open = new Map<string, Handlers>();
 

@@ -47,7 +47,7 @@ const initializeOfficePreviewStore = async () => {
   }
 
   initializePromise = (async () => {
-    const api = window.electronAPI?.officePreview;
+    const api = window.desktop?.officePreview;
     if (!api) {
       state = { ...state, initialized: true };
       emitChange();

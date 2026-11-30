@@ -5,7 +5,7 @@
 // this computer's own. Pickers reload on `stella:local-model-preferences-changed`, which this
 // fires when the chat or the computer's model changes.
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
-import type { LocalModelPreferences } from "@stella/contracts/desktop/ipc-contract";
+import type { LocalModelPreferences } from "@stella/contracts/desktop/desktop-types";
 import { cloudExecutionFromLocal, localPatchForCloudExecution, sameCloudExecution } from "@/features/cloud/cloud-model-selection-mirror";
 import { chatComputer, followChatComputer, noteChatComputerSelection, useChatComputerKnown } from "@/features/execution-placement/chat-computer";
 
@@ -27,7 +27,7 @@ const CHAT_MODEL_KEYS = new Set<keyof LocalModelPreferences>([
 /** Every provider a computer routes to is its own. */
 const EVERY_PROVIDER: ReadonlySet<string> = { has: () => true } as unknown as ReadonlySet<string>;
 
-const system = () => window.electronAPI?.system;
+const system = () => window.desktop?.system;
 
 const withComputerModel = (device: LocalModelPreferences, selection: CloudExecutionSelection): LocalModelPreferences => ({
   ...device,

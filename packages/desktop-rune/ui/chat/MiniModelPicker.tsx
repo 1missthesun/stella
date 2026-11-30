@@ -176,7 +176,7 @@ export function MiniModelPicker() {
     openModelPicker();
   }, []);
 
-  const triggerBrand = getModelBrandKey(currentId || defaultModelId, modelProvidersById);
+  const triggerBrand = isStellaPlanModel ? "stella" : getModelBrandKey(currentId || defaultModelId, modelProvidersById);
   const reasoningDisabled = !preferences || pending;
 
   return (

@@ -183,7 +183,7 @@ export function MiniModelPicker() {
         setOpen(false);
         openModelPicker();
     }, []);
-    const triggerBrand = getModelBrandKey(currentId || defaultModelId, modelProvidersById);
+    const triggerBrand = isStellaPlanModel ? "stella" : getModelBrandKey(currentId || defaultModelId, modelProvidersById);
     return (<Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button type="button" className="pill-btn mini-model-picker-trigger" data-active={open || undefined} title={triggerLabel} aria-label={t("app.chat.miniModelPicker.triggerLabel", { model: triggerLabel })}>

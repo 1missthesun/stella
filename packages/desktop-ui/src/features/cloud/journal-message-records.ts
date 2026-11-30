@@ -245,6 +245,9 @@ const textPayload = (
     ...(record.role === "user" && typeof record.payload.sentAfterEntry === "number"
       ? { sentAfterEntry: record.payload.sentAfterEntry }
       : {}),
+    ...(record.role === "user" && Number.isSafeInteger(record.payload.sentAfterSeq)
+      ? { sentAfterSequence: record.payload.sentAfterSeq }
+      : {}),
   };
 };
 

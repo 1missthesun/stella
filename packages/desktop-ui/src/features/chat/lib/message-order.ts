@@ -1,4 +1,9 @@
-import { placeUnrecordedRows, type ChatRowPlace } from "@stella/contracts/chat-placement";
+import {
+  keepRepliesBelowQueuedRows,
+  placeUnrecordedRows,
+  type ChatRowPlace,
+  type QueuedRowView,
+} from "@stella/contracts/chat-placement";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 
 export const assistantOwnerId = (message: MessageRecord): string | undefined => {
@@ -48,38 +53,18 @@ const isShownUserRow = (message: MessageRecord): boolean =>
 const entryNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) ? value : undefined;
 
-/**
- * A message the user sends while Stella is still answering shows at once, below what is there;
- * the record has it after the answer the model finished meanwhile. That answer stays below it,
- * as it appeared. A message sent while Stella was idle carries no mark and nothing moves past it.
- */
-export const keepRepliesBelowQueuedMessages = (messages: MessageRecord[]): MessageRecord[] => {
-  const placedAfter = new Map<number, MessageRecord[]>();
-  const moved = new Set<number>();
-  for (const [index, message] of messages.entries()) {
-    if (message.type !== "assistant_message") continue;
+const queuedRowView = (message: MessageRecord): QueuedRowView => {
+  if (message.type === "assistant_message") {
     const entry = entryNumber(message.payload?.piEntry);
-    if (entry === undefined) continue;
-    let target = -1;
-    for (let next = index + 1; next < messages.length; next += 1) {
-      const later = messages[next]!;
-      if (!isShownUserRow(later)) continue;
-      const sentAfter = entryNumber(later.payload?.sentAfterEntry);
-      if (sentAfter === undefined || sentAfter >= entry) break;
-      target = next;
-    }
-    if (target < 0) continue;
-    moved.add(index);
-    const after = placedAfter.get(target);
-    if (after) after.push(message);
-    else placedAfter.set(target, [message]);
+    return { kind: "reply", ...(entry !== undefined ? { entry } : {}), ...(message.sequence !== undefined ? { sequence: message.sequence } : {}) };
   }
-  if (moved.size === 0) return messages;
-  const out: MessageRecord[] = [];
-  for (const [index, message] of messages.entries()) {
-    if (!moved.has(index)) out.push(message);
-    const after = placedAfter.get(index);
-    if (after) out.push(...after);
-  }
-  return out;
+  if (!isShownUserRow(message)) return { kind: "other" };
+  const entry = entryNumber(message.payload?.sentAfterEntry);
+  if (entry !== undefined) return { kind: "message", sentAfter: { entry } };
+  const sequence = entryNumber(message.payload?.sentAfterSequence);
+  return { kind: "message", ...(sequence !== undefined ? { sentAfter: { sequence } } : {}) };
 };
+
+/** `keepRepliesBelowQueuedRows` for the chat's records. */
+export const keepRepliesBelowQueuedMessages = (messages: MessageRecord[]): MessageRecord[] =>
+  keepRepliesBelowQueuedRows(messages, queuedRowView);

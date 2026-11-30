@@ -31,7 +31,7 @@ import {
 } from "@stella/contracts/conversation-journal-projection";
 import { isMapRouteArtifact } from "@stella/contracts/map-artifact";
 import { withCodeShownCalls } from "@stella/contracts/code-nested-tools";
-import { isPiAgentText, isPiAskFirstText } from "@stella/contracts/pi-chat";
+import { isPiAgentText, isPiAskFirstText, piEntryOf } from "@stella/contracts/pi-chat";
 import type { ToolStep } from "./tool-activity";
 import {
   type JournalMessageRecord,
@@ -43,7 +43,12 @@ import {
   journalUserMessage,
   type JournalUserMessage,
 } from "@stella/contracts/journal-user-message";
-import { placeUnrecordedRows, type ChatRowPlace } from "@stella/contracts/chat-placement";
+import {
+  keepRepliesBelowQueuedRows,
+  placeUnrecordedRows,
+  type ChatRowPlace,
+  type QueuedRowView,
+} from "@stella/contracts/chat-placement";
 import { replaceEqualDeep } from "./structural-sharing";
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -467,6 +472,7 @@ const projectTurn = (
         createdAt,
         canonicalCreatedAt: record.createdAtMs,
         sequence: record.seq,
+        ...queuedPlaceOf(record.payload),
       });
       continue;
     }
@@ -551,6 +557,7 @@ const projectTurn = (
       createdAt,
       canonicalCreatedAt: record.createdAtMs,
       sequence: record.seq,
+      ...(piEntryOf(record.payload) !== undefined ? { piEntry: piEntryOf(record.payload) } : {}),
       ...(tools.length ? { toolSteps: tools } : {}),
       ...(spawnedThreadIds.length ? { spawnedThreadIds } : {}),
       ...(spawnedDescriptions.length ? { spawnedDescriptions } : {}),
@@ -953,6 +960,32 @@ export const latestJournalDestinationSwitch = (
   return latest;
 };
 
+const safeNumber = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) ? value : undefined;
+
+/** The place a message sent while Stella was busy keeps: a computer marks the runtime entry, the cloud the record. */
+const queuedPlaceOf = (payload: Record<string, unknown>): Pick<ChatMessage, "sentAfterEntry" | "sentAfterSequence"> => {
+  const entry = safeNumber(payload.sentAfterEntry);
+  if (entry !== undefined) return { sentAfterEntry: entry };
+  const sequence = safeNumber(payload.sentAfterSeq);
+  return sequence !== undefined ? { sentAfterSequence: sequence } : {};
+};
+
+const queuedRowView = (message: ChatMessage): QueuedRowView => {
+  if (message.role === "assistant") {
+    return {
+      kind: "reply",
+      ...(message.piEntry !== undefined ? { entry: message.piEntry } : {}),
+      ...(message.sequence !== undefined ? { sequence: message.sequence } : {}),
+    };
+  }
+  if (message.sentAfterEntry !== undefined) return { kind: "message", sentAfter: { entry: message.sentAfterEntry } };
+  return {
+    kind: "message",
+    ...(message.sentAfterSequence !== undefined ? { sentAfter: { sequence: message.sentAfterSequence } } : {}),
+  };
+};
+
 export const mergeCanonicalCloudMessages = (args: {
   canonical: readonly ChatMessage[];
   local: readonly ChatMessage[];
@@ -960,7 +993,7 @@ export const mergeCanonicalCloudMessages = (args: {
   /** Local ids of the sends the journal has recorded (`recordedCloudSendIds`). */
   recordedSendIds: ReadonlySet<string>;
 }): ChatMessage[] => {
-  if (args.local.length === 0) return args.canonical as ChatMessage[];
+  if (args.local.length === 0) return keepRepliesBelowQueuedRows(args.canonical, queuedRowView);
   const canonicalIds = new Set(args.canonical.map((message) => message.id));
   const canonicalAssistantOwners = new Set(
     args.canonical.flatMap((message) =>
@@ -1005,7 +1038,7 @@ export const mergeCanonicalCloudMessages = (args: {
       ...(!message.quotedText && local.quotedText ? { quotedText: local.quotedText } : {}),
     };
   });
-  return placeUnrecordedRows(canonical, optimistic, placeOfMessage);
+  return keepRepliesBelowQueuedRows(placeUnrecordedRows(canonical, optimistic, placeOfMessage), queuedRowView);
 };
 
 const placeOfMessage = (message: ChatMessage): ChatRowPlace => ({

@@ -65,6 +65,7 @@ import {
   json,
   errorMessage,
   log,
+  sharesUserChat,
 } from "./support.js";
 import { OrchestratorLocalTurn } from "./local-turn.js";
 
@@ -823,6 +824,13 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
         }
         if (turn.agentThreadControl) {
           await this.rememberCloudAgentControlReceipt(turn.agentThreadControl);
+        }
+        if (
+          (this.current || this.turnExecutions.size > 0) &&
+          !turn.hiddenMessage &&
+          sharesUserChat(turn)
+        ) {
+          turn.sentAfterSeq = this.journal.meta().next_seq - 1;
         }
         await this.putTurnState({
           [`queued:${turn.turnId}`]: turn,

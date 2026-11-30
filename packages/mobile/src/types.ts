@@ -176,6 +176,10 @@ export type ChatMessage = {
   sourceTimestamp?: number;
   sequence?: number;
   sentAfterSequence?: number;
+  /** A message sent while Stella was busy on a computer: the newest runtime entry then. */
+  sentAfterEntry?: number;
+  /** Stella's reply: the runtime entry it finished as. */
+  piEntry?: number;
   role: "assistant" | "user";
   text: string;
   artifacts?: ChatArtifact[];

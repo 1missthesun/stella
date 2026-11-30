@@ -3,10 +3,11 @@ import { getCompactActivityStatusText, isActivityTaskWorking, type CompactActivi
 import { selectLatestAgentAssistantMessage } from "@/features/chat/lib/agent-assistant-summary";
 import type { TaskLifecycleStatus } from "@stella/contracts/agent-runtime";
 import { useT } from "@/shared/i18n";
-import { Icon, Icons, type IconData } from "../../kit";
+import { Icon, type IconData } from "../../kit";
 import { useTextBase } from "../../kit/compat";
 import { derive, fontSize, look, mixOklch, useTokens, type TextLook, type Tokens } from "../../theme";
 import { TextShimmer } from "../../chat/TextShimmer";
+import { STATUS_GLYPHS } from "./status-glyphs";
 
 export const ROW_TEXT = look(fontSize.base, 400, { lh: 1.35 });
 export const META_TEXT = look(fontSize.xs, 400, { lh: 1.4, em: 0.01 });
@@ -21,7 +22,7 @@ export function useInheritedLook(base: TextLook, inheritFamily = false): TextLoo
 /** `.chat-workspace-strip__*` colours shared by the activity rows. */
 export const stripLook = (t: Tokens) =>
   derive(t, "workspace-strip", (t) => ({
-    hover: mixOklch(t.c.foreground, 5, "transparent"),
+    hover: mixOklch(t.c.foreground, t.dark ? 7 : 5, "transparent"),
     cell: mixOklch(t.c.foreground, 14, "transparent"),
     cellDone: mixOklch(t.c.foreground, 30, "transparent"),
     cellStopped: mixOklch(t.c.foreground, 10, "transparent"),
@@ -29,29 +30,29 @@ export const stripLook = (t: Tokens) =>
   }));
 
 const LIFECYCLE_ICON: Record<TaskLifecycleStatus, IconData> = {
-  running: Icons.stella.CircleDot,
-  completed: Icons.stella.CheckCircle2,
-  error: Icons.stella.AlertCircle,
-  canceled: Icons.stella.Circle,
+  running: STATUS_GLYPHS.working,
+  completed: STATUS_GLYPHS.done,
+  error: STATUS_GLYPHS.error,
+  canceled: STATUS_GLYPHS.skipped,
 };
 
 /** desktop-ui's `AgentLifecycleStatusIcon`. */
-export function AgentLifecycleStatusIcon({ status, size, strokeWidth, color, opacity }: { status: TaskLifecycleStatus; size: number; strokeWidth: number; color: string; opacity?: number }) {
-  return <Icon icon={LIFECYCLE_ICON[status]} size={size} strokeWidth={strokeWidth} color={color} opacity={opacity} />;
+export function AgentLifecycleStatusIcon({ status, size, strokeWidth, color, opacity }: { status: TaskLifecycleStatus; size: number; strokeWidth?: number; color: string; opacity?: number }) {
+  return <Icon icon={LIFECYCLE_ICON[status]} size={size} strokeWidth={strokeWidth} color={color} opacity={opacity} spin={status === "running" ? 1.4 : undefined} />;
 }
 
 /** `.chat-workspace-strip__task-icon` in its row: paused, waiting, or the task's lifecycle. */
 export function TaskStatusIcon({ status, waiting, paused }: { status: TaskItem["status"]; waiting?: boolean; paused?: boolean }) {
   const t = useTokens();
   const box = (child: React.ReactNode) => (
-    <box w={15} h={Math.round(fontSize.base * 1.4)} center shrink={false} inert>
+    <box w={16} h={Math.round(fontSize.base * 1.4)} center shrink={false} inert>
       {child}
     </box>
   );
-  if (paused) return box(<Icon icon={Icons.stella.Pause} size={15} strokeWidth={2} color={t.c.textWeak} />);
-  if (waiting) return box(<Icon icon={Icons.stella.Clock} size={15} strokeWidth={2} color={t.c.textBase} />);
-  const color = status === "running" ? t.c.textStrong : status === "completed" ? t.c.textBase : status === "error" ? t.c.destructive : t.c.textWeak;
-  return box(<AgentLifecycleStatusIcon status={status} size={15} strokeWidth={2} color={color} opacity={status === "canceled" ? 0.7 : undefined} />);
+  if (paused) return box(<Icon icon={STATUS_GLYPHS.paused} size={14} color={t.c.textWeak} />);
+  if (waiting) return box(<Icon icon={STATUS_GLYPHS.waiting} size={14} color={t.c.textBase} />);
+  const color = status === "running" ? t.c.textStrong : status === "completed" ? t.c.textWeak : status === "error" ? t.c.destructive : t.c.textWeak;
+  return box(<AgentLifecycleStatusIcon status={status} size={14} color={color} opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : undefined} />);
 }
 
 /** desktop-ui's `ActivityTaskShimmer`: a top-level task still working shimmers its label. */

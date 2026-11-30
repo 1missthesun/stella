@@ -695,7 +695,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     return (
       <>
         <col id="workspace-sections" maxH="100%" minH={0} scrollY>
-          <col shrink={false} pt={10} px={12} pb={12} layout={0.18} gap={2}>
+          <col shrink={false} pt={12} px={14} pb={14} layout={0.18} gap={2}>
             {needsCount > 0 ? (
               <col role="list" label="Needs you" gap={2}>
                 {head("Needs you")}

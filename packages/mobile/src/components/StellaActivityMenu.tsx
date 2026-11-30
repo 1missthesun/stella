@@ -6,7 +6,8 @@ import { activityIndicatorMenuEntries } from "@stella/contracts/activity-indicat
 import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
 import { currentStepText, stepOutcomeShown, type PresentedBoardItem, type TaskStep } from "@stella/contracts/backend/activity";
 import { AgentActivityRow } from "./AgentActivityRow";
-import { Icon, type IconName } from "./Icon";
+import { BoardStatusGlyph, type BoardGlyphKind } from "./BoardStatusGlyph";
+import { Icon } from "./Icon";
 import { Text } from "./Text";
 import { TopSheet } from "./TopSheet";
 import { TOP_BAR_BAR_HEIGHT } from "./AppBackdrop";
@@ -25,11 +26,11 @@ const SLIDE = LinearTransition.duration(REVEAL_MS);
 const REVEAL_IN = FadeIn.duration(REVEAL_MS);
 const REVEAL_OUT = FadeOut.duration(REVEAL_MS * 0.6);
 
-const STEP_ICON: Record<TaskStep["status"], IconName> = {
-  done: "check-circle",
-  in_progress: "circle-dot",
-  pending: "circle",
-  skipped: "circle",
+const STEP_GLYPH: Record<TaskStep["status"], BoardGlyphKind> = {
+  done: "done",
+  in_progress: "working",
+  pending: "pending",
+  skipped: "skipped",
 };
 
 /** A task's checklist; a done step's outcome shows only when it adds to the step. */
@@ -43,7 +44,12 @@ function StepList({ steps, styles, colors }: { steps: readonly TaskStep[]; style
         return (
           <View key={step.key} style={styles.step}>
             <View style={styles.stepIcon}>
-              <Icon name={STEP_ICON[step.status]} size={13} color={running ? colors.accent : colors.textMuted} />
+              <BoardStatusGlyph
+                kind={STEP_GLYPH[step.status]}
+                size={running ? 13 : step.status === "done" ? 12.5 : 12}
+                color={running ? colors.accent : colors.textMuted}
+                opacity={quiet ? 0.38 : step.status === "done" ? 0.78 : 1}
+              />
             </View>
             <View style={styles.stepBody}>
               <Text style={[styles.stepText, running && styles.stepTextNow, quiet && styles.quiet]} numberOfLines={2}>
@@ -75,7 +81,7 @@ function Chevron({ open, size = 13, colors }: { open: boolean; size?: number; co
   const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 180}deg` }] }));
   return (
     <Animated.View style={style}>
-      <Icon name="chevron-down" size={size} color={colors.textMuted} />
+      <Icon name="chevron-down" size={size} color={colors.textMuted} weight="regular" />
     </Animated.View>
   );
 }
@@ -88,6 +94,7 @@ function SheetRow({
   title,
   line,
   icon,
+  active = false,
   checklists,
   open,
   onToggle,
@@ -98,6 +105,7 @@ function SheetRow({
   title: string;
   line?: string;
   icon: ReactNode;
+  active?: boolean;
   checklists: readonly { id: string; steps: readonly TaskStep[] }[];
   open: boolean;
   onToggle: () => void;
@@ -122,7 +130,7 @@ function SheetRow({
         >
           <View style={styles.rowIcon}>{icon}</View>
           <Animated.View layout={SLIDE} style={styles.rowBody}>
-            <Text style={styles.title} numberOfLines={1}>
+            <Text style={[styles.title, !active && styles.titleQuiet]} numberOfLines={1}>
               {title}
             </Text>
             {lineShown ? (
@@ -190,18 +198,22 @@ function BoardRow({
       : (task?.statusText?.trim() ?? item.shownNote)
     : item.shownNote;
   const canFocus = item.seq !== undefined || linked.length > 0;
+  const active = working || Boolean(dot);
   const icon = working ? (
-    <Icon name="circle-dot" size={14} color={colors.textStrong} />
+    <BoardStatusGlyph kind="working" size={14} color={colors.textStrong} />
   ) : item.shownState === "done" ? (
-    <Icon name="check-circle" size={14} color={colors.textBase} />
+    <BoardStatusGlyph kind="done" size={14} color={colors.textMuted} opacity={0.8} />
   ) : dot ? (
     <View style={styles.dot} />
-  ) : null;
+  ) : (
+    <BoardStatusGlyph kind="parked" size={14} color={colors.textMuted} opacity={0.55} />
+  );
   return (
     <SheetRow
       title={item.title}
       line={line}
       icon={icon}
+      active={active}
       checklists={checklists}
       open={open}
       onToggle={() => onToggle(item.id)}
@@ -219,7 +231,8 @@ function TaskLine({ task, steps, onPress, styles, colors }: { task: MobileTask; 
     <SheetRow
       title={task.title}
       line={currentStepText(steps)}
-      icon={<Icon name="circle-dot" size={14} color={colors.textStrong} />}
+      icon={<BoardStatusGlyph kind="working" size={14} color={colors.textStrong} />}
+      active
       checklists={[{ id: task.id, steps }]}
       open={open}
       onToggle={() => setOpen((prev) => !prev)}
@@ -356,18 +369,19 @@ const makeStyles = (colors: Colors) =>
       flexGrow: 0,
     },
     listContent: {
-      gap: 12,
+      gap: 14,
       paddingVertical: 4,
     },
     section: {
-      gap: 4,
+      gap: 3,
     },
     sectionHead: {
       color: colors.textMuted,
-      fontFamily: fonts.sans.semiBold,
-      fontSize: 13,
-      lineHeight: 18,
-      marginBottom: 2,
+      fontFamily: fonts.sans.medium,
+      fontSize: 12.5,
+      lineHeight: 17,
+      marginBottom: 3,
+      opacity: 0.78,
     },
     rowWrap: {
       position: "relative",
@@ -375,8 +389,8 @@ const makeStyles = (colors: Colors) =>
     row: {
       flexDirection: "row",
       alignItems: "flex-start",
-      gap: 10,
-      paddingVertical: 5,
+      gap: 11,
+      paddingVertical: 6,
     },
     pressed: {
       opacity: 0.72,
@@ -388,56 +402,60 @@ const makeStyles = (colors: Colors) =>
       justifyContent: "center",
     },
     dot: {
-      width: 7,
-      height: 7,
-      borderRadius: 3.5,
+      width: 6,
+      height: 6,
+      borderRadius: 3,
       backgroundColor: colors.accent,
     },
     rowBody: {
       flex: 1,
       minWidth: 0,
-      gap: 1,
+      gap: 2,
     },
     title: {
       color: colors.textStrong,
       fontFamily: fonts.sans.medium,
-      fontSize: 16,
+      fontSize: 15.5,
       lineHeight: 21,
       letterSpacing: -0.15,
+    },
+    titleQuiet: {
+      color: colors.textBase,
+      fontFamily: fonts.sans.regular,
     },
     meta: {
       color: colors.textMuted,
       fontFamily: fonts.sans.regular,
-      fontSize: 13.5,
-      lineHeight: 18,
+      fontSize: 13,
+      lineHeight: 17.5,
     },
     trailing: {
-      width: 20,
+      width: 22,
       height: 21,
     },
     chevronButton: {
       position: "absolute",
       right: 0,
-      top: 5,
-      width: 20,
+      top: 6,
+      width: 22,
       height: 21,
       alignItems: "center",
       justifyContent: "center",
-      opacity: 0.8,
+      opacity: 0.55,
     },
     detail: {
       gap: 10,
-      paddingLeft: 26,
+      paddingLeft: 27,
       paddingTop: 2,
       paddingBottom: 6,
     },
     steps: {
-      gap: 5,
+      gap: 6,
     },
     step: {
       flexDirection: "row",
       alignItems: "flex-start",
-      gap: 8,
+      gap: 9,
     },
     stepIcon: {
       width: 14,
@@ -453,10 +471,11 @@ const makeStyles = (colors: Colors) =>
     stepText: {
       color: colors.textBase,
       fontFamily: fonts.sans.regular,
-      fontSize: 14.5,
+      fontSize: 14,
       lineHeight: 19,
     },
     stepTextNow: {
+      color: colors.textStrong,
       fontFamily: fonts.sans.medium,
     },
     quiet: {

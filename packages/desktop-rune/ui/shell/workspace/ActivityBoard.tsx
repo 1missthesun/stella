@@ -15,8 +15,9 @@ import { useBackendView } from "@/platform/backend/use-backend-view";
 import type { TaskItem } from "@/features/chat/lib/event-transforms";
 import { openConversationFocus } from "@/features/chat/services/conversation-focus-store";
 import { Icon, Icons, type IconData } from "../../kit";
-import { fontSize, look, useTokens } from "../../theme";
+import { fontSize, look, mixOklch, useTokens } from "../../theme";
 import { META_TEXT, ROW_TEXT, stripLook, useInheritedLook } from "./activity-rows";
+import { STATUS_GLYPHS } from "./status-glyphs";
 
 const EMPTY_SNAPSHOT: ActivitySnapshot = { items: [], steps: {}, tasks: {} };
 const NOW_TICK_MS = 60_000;
@@ -97,8 +98,8 @@ export const focusTargetFor = (
 export function BoardSectionHead({ label, first }: { label: string; first?: boolean }) {
   const t = useTokens();
   return (
-    <row minH={18} mt={first ? 0 : 10} mb={2} align="center">
-      <text {...look(fontSize.xs, 600, { lh: 1.35, em: 0.01 })} color={t.c.textWeak} nowrap truncate>
+    <row minH={16} mt={first ? 0 : 12} mb={3} pl={2} align="center">
+      <text {...look(fontSize.xs, 500, { lh: 1.35, em: 0.01 })} color={mixOklch(t.c.foreground, 44, "transparent")} nowrap truncate>
         {label}
       </text>
     </row>
@@ -106,10 +107,10 @@ export function BoardSectionHead({ label, first }: { label: string; first?: bool
 }
 
 const STEP_ICON: Record<TaskStep["status"], IconData> = {
-  done: Icons.stella.CheckCircle2,
-  in_progress: Icons.stella.CircleDot,
-  pending: Icons.stella.Circle,
-  skipped: Icons.stella.Minus,
+  done: STATUS_GLYPHS.done,
+  in_progress: STATUS_GLYPHS.working,
+  pending: STATUS_GLYPHS.pending,
+  skipped: STATUS_GLYPHS.skipped,
 };
 
 const REVEAL_S = 0.24;
@@ -139,18 +140,24 @@ export const StepChecklist = memo(function StepChecklist({ steps }: { steps: rea
   const t = useTokens();
   const rowText = useInheritedLook(look(fontSize.sm, 400, { lh: 1.35 }));
   return (
-    <col role="list" label="Steps" gap={4} minW={0}>
+    <col role="list" label="Steps" gap={5} minW={0}>
       {steps.map((step) => {
         const running = step.status === "in_progress";
         const quiet = step.status === "pending" || step.status === "skipped";
         const outcome = step.status === "done" ? stepOutcomeShown(step) : undefined;
         return (
-          <row key={step.key} gap={8} align="start" minW={0}>
+          <row key={step.key} gap={9} align="start" minW={0}>
             <box w={14} h={Math.round(fontSize.sm * 1.35)} center shrink={false} inert>
-              <Icon icon={STEP_ICON[step.status]} size={13} strokeWidth={2} color={running ? t.c.interactive : t.c.textWeak} />
+              <Icon
+                icon={STEP_ICON[step.status]}
+                size={running ? 13 : step.status === "done" ? 12.5 : 12}
+                color={running ? t.c.interactive : t.c.textWeak}
+                opacity={quiet ? 0.38 : step.status === "done" ? 0.78 : undefined}
+                spin={running ? 1.4 : undefined}
+              />
             </box>
             <col grow={1} minW={0} gap={1}>
-              <text {...rowText} weight={running ? 500 : 400} color={quiet ? t.c.textWeak : t.c.textBase} maxLines={2} truncate>
+              <text {...rowText} weight={running ? 500 : 400} color={running ? t.c.textStrong : quiet ? t.c.textWeak : t.c.textBase} maxLines={2} truncate>
                 {running && step.activeForm ? step.activeForm : step.subject}
               </text>
               {outcome ? (
@@ -225,42 +232,45 @@ export const BoardItemRow = memo(function BoardItemRow({
   // With nowhere to open, pressing the row unfolds its checklist like the chevron does.
   const primary = openFocus ?? (expandable ? toggle : undefined);
   const lit = hovered || focused;
+  const active = working || dot;
   const icon: ReactNode = working ? (
-    <Icon icon={Icons.stella.CircleDot} size={15} strokeWidth={2} color={t.c.textStrong} />
+    <Icon icon={STATUS_GLYPHS.working} size={14} color={t.c.textStrong} spin={1.4} />
   ) : item.shownState === "done" ? (
-    <Icon icon={Icons.stella.CheckCircle2} size={15} strokeWidth={2} color={t.c.textBase} />
+    <Icon icon={STATUS_GLYPHS.done} size={14} color={t.c.textWeak} opacity={0.8} />
   ) : dot ? (
     <box w={6} h={6} radius={3} fill={t.c.interactive} />
-  ) : null;
+  ) : (
+    <Icon icon={STATUS_GLYPHS.parked} size={14} color={t.c.textWeak} opacity={0.55} />
+  );
   const lineH = Math.round(fontSize.base * 1.35);
   return (
     <col minW={0} enter={ROW_ENTER} exit={ROW_EXIT}>
-      <row align="start" minW={0} radius={6} mx={-6} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered} onFocusWithin={setFocused}>
+      <row align="start" minW={0} radius={8} mx={-6} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered} onFocusWithin={setFocused}>
         <row
           role={primary ? "button" : undefined}
           focusable={Boolean(primary)}
           label={item.title}
           expanded={expandable && !openFocus ? expanded : undefined}
           align="start"
-          gap={8}
+          gap={10}
           grow={1}
           minW={0}
-          py={4}
+          py={6}
           pl={6}
-          pr={expandable ? 32 : 6}
-          radius={6}
+          pr={expandable ? 32 : 8}
+          radius={8}
           focusRing={{ width: 0, color: "transparent" }}
           onPress={primary}
         >
-          <box w={15} h={lineH} center shrink={false} inert>
+          <box w={16} h={lineH} center shrink={false} inert>
             {icon}
           </box>
           <col grow={1} minW={0}>
-            <text {...rowText} weight={500} color={lit ? t.c.textStrong : t.c.textBase} nowrap truncate minW={0}>
+            <text {...rowText} weight={active ? 500 : 400} color={lit || active ? t.c.textStrong : t.c.textBase} nowrap truncate minW={0}>
               {item.title}
             </text>
             <Reveal open={lineShown}>
-              <text {...META_TEXT} color={t.c.textWeak} pt={1} nowrap truncate minW={0}>
+              <text {...META_TEXT} color={t.c.textWeak} pt={2} nowrap truncate minW={0}>
                 {line}
               </text>
             </Reveal>
@@ -270,7 +280,7 @@ export const BoardItemRow = memo(function BoardItemRow({
       </row>
       {expandable ? (
         <Reveal open={expanded}>
-          <col gap={8} pt={4} pb={6} pl={23} minW={0}>
+          <col gap={8} pt={2} pb={6} pl={26} minW={0}>
             {checklists.map((entry) => (
               <StepChecklist key={entry.id} steps={entry.steps} />
             ))}
@@ -291,18 +301,18 @@ export function ExpandChevron({ label, open, shown, onToggle }: { label: string;
       focusable
       label={`${label} — ${open ? "collapse" : "expand"}`}
       expanded={open}
-      absolute={{ right: 3, top: 3 }}
-      w={26}
+      absolute={{ right: 4, top: 4 }}
+      w={24}
       h={24}
-      radius={5}
+      radius={7}
       center
-      opacity={shown ? 1 : 0.6}
+      opacity={shown ? 0.95 : 0.45}
       hoverFill={l.hover}
       motion={{ dur: 0.12 }}
       onPress={onToggle}
     >
       <box rotate={open ? Math.PI : 0} motion={{ dur: REVEAL_S }}>
-        <Icon icon={Icons.stella.ChevronDown} size={14} strokeWidth={2} color={t.c.textWeak} />
+        <Icon icon={Icons.stella.ChevronDown} size={13} strokeWidth={1.5} color={t.c.textWeak} />
       </box>
     </box>
   );
@@ -314,12 +324,12 @@ export function BoardFold({ label, open, onToggle, children }: { label: string; 
   const l = stripLook(t);
   return (
     <col minW={0}>
-      <row role="button" focusable label={label} expanded={open} align="center" gap={4} py={4} px={6} mx={-6} radius={6} hoverFill={l.hover} motion={{ dur: 0.12 }} onPress={onToggle} hoverGroup selfAlign="start">
+      <row role="button" focusable label={label} expanded={open} align="center" gap={4} py={5} px={6} mx={-6} radius={8} hoverFill={l.hover} motion={{ dur: 0.12 }} onPress={onToggle} hoverGroup selfAlign="start">
         <text {...look(fontSize.xs, 500, { lh: 1.35 })} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
           {label}
         </text>
         <box rotate={open ? Math.PI : 0} motion={{ dur: REVEAL_S }}>
-          <Icon icon={Icons.stella.ChevronDown} size={12} strokeWidth={2} color={t.c.textWeak} />
+          <Icon icon={Icons.stella.ChevronDown} size={11} strokeWidth={1.5} color={t.c.textWeak} />
         </box>
       </row>
       <Reveal open={open}>

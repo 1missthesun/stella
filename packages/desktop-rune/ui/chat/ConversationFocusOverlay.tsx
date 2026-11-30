@@ -17,9 +17,9 @@ const PANEL_MAX_W = 800;
 const CLOSE_SIZE = 40;
 const ESCAPE = ["Escape"];
 
-type FocusRoot = NonNullable<ReturnType<typeof useConversationFocus>>["root"];
+export type FocusRoot = NonNullable<ReturnType<typeof useConversationFocus>>["root"];
 
-const rootKey = (root: FocusRoot) => `${root.kind}:${root.kind === "message" ? root.id : root.threadId}`;
+export const rootKey = (root: FocusRoot) => `${root.kind}:${root.kind === "message" ? root.id : root.threadId}`;
 
 /** desktop-ui's `ConversationFocusOverlay`: one message's or agent's lineage over the chat, closed by the round button or Escape. */
 export const ConversationFocusOverlay = memo(function ConversationFocusOverlay({ conversationId }: { conversationId: string | null | undefined }) {
@@ -28,9 +28,9 @@ export const ConversationFocusOverlay = memo(function ConversationFocusOverlay({
   return <FocusPanel key={rootKey(focus.root)} conversationId={conversationId} root={focus.root} title={focus.title} />;
 });
 
-function FocusPanel({ conversationId, root, title }: { conversationId: string; root: FocusRoot; title?: string }) {
+/** What a focus shows, whichever surface frames it (the desktop's centred column, the phone's panel): its lineage, the lineage's scroll and a heading for it. */
+export function useFocusLineage(conversationId: string, root: FocusRoot, title?: string) {
   const t = useT();
-  const c = useTokens().c;
   const lineage = useLineageMessages(conversationId, root);
   const agentThreadIds = useMemo(() => (root.kind === "agent" ? [root.threadId] : []), [root]);
   const activity = useThreadActivityRecords(conversationId, agentThreadIds);
@@ -54,6 +54,44 @@ function FocusPanel({ conversationId, root, title }: { conversationId: string; r
     return title?.trim() || t("app.chat.focus.messageFallback");
   }, [agentTitle, lineage.messages, root, t, title]);
 
+  return { lineage, scroll, heading };
+}
+
+export type FocusLineage = ReturnType<typeof useFocusLineage>;
+
+/** The lineage's messages (or why they can't show), filling the space it is given. */
+export function FocusTimeline({ conversationId, focus, contentStyle }: { conversationId: string; focus: FocusLineage; contentStyle: LegendContentStyle }) {
+  const t = useT();
+  const { lineage, scroll } = focus;
+  if (lineage.error) {
+    return (
+      <col grow={1} minH={0} center>
+        <EmptyState motif="unavailable" title={t("app.chat.focus.errorTitle")} body={t("app.chat.focus.errorBody")} />
+      </col>
+    );
+  }
+  return (
+    <ConversationEvents
+      messages={lineage.messages}
+      conversationId={conversationId}
+      hasOlderMessages={lineage.hasOlder}
+      isLoadingOlder={lineage.isLoadingOlder}
+      isLoadingHistory={!lineage.hasLoaded}
+      list={scroll.list}
+      className="conversation-focus__list"
+      contentContainerStyle={contentStyle}
+      estimatedItemSize={140}
+      alignItemsAtEnd
+    />
+  );
+}
+
+function FocusPanel({ conversationId, root, title }: { conversationId: string; root: FocusRoot; title?: string }) {
+  const t = useT();
+  const c = useTokens().c;
+  const focus = useFocusLineage(conversationId, root, title);
+  const { heading } = focus;
+
   return (
     <row
       id="conversation-focus"
@@ -69,24 +107,7 @@ function FocusPanel({ conversationId, root, title }: { conversationId: string; r
     >
       <col role="group" label={t("app.chat.focus.ariaLabel", { title: heading })} w="full" maxW={PANEL_MAX_W} minH={0} align="stretch">
         <col grow={1} minH={0} align="stretch">
-          {lineage.error ? (
-            <col grow={1} minH={0} center>
-              <EmptyState motif="unavailable" title={t("app.chat.focus.errorTitle")} body={t("app.chat.focus.errorBody")} />
-            </col>
-          ) : (
-            <ConversationEvents
-              messages={lineage.messages}
-              conversationId={conversationId}
-              hasOlderMessages={lineage.hasOlder}
-              isLoadingOlder={lineage.isLoadingOlder}
-              isLoadingHistory={!lineage.hasLoaded}
-              list={scroll.list}
-              className="conversation-focus__list"
-              contentContainerStyle={FOCUS_CONTENT_STYLE}
-              estimatedItemSize={140}
-              alignItemsAtEnd
-            />
-          )}
+          <FocusTimeline conversationId={conversationId} focus={focus} contentStyle={FOCUS_CONTENT_STYLE} />
         </col>
         <row justify="center" pt={8} px={24} pb={12} shrink={false}>
           <box

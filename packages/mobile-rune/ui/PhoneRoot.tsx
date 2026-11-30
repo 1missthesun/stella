@@ -12,6 +12,7 @@ import { drawerTravel, noteWindowSize, pageCardTracks, pageTracks, setDrawerHost
 import { ConnectComputerLayer } from "./computer/ConnectComputer";
 import { ConnectServerLayer } from "./servers/ConnectServer";
 import { usePhoneOnboardingShown } from "./phone/onboarding/state";
+import { usePhoneFocusOpen } from "./phone/ConversationFocus";
 
 
 /**
@@ -109,9 +110,12 @@ const noop = () => {};
  * drawer open with the finger, the account drawer from the left on every tab and chat settings
  * from the right on the chat. The engine runs it (`stageDrag`): it follows the finger, and let go
  * past half the travel (a flick carries a fifth of a second ahead) it opens, short of it it
- * shuts. A row that scrolls sideways keeps its own pan.
+ * shuts. A row that scrolls sideways keeps its own pan. While a focus on one message or agent is
+ * open the drawers hold still (RN's `useHoldDrawer` in FileViewerPanel).
  */
 function useDrawerSwipeZones(width: number) {
   const { tab, drawer, swiping } = usePhoneNav();
+  const focused = usePhoneFocusOpen();
+  if (focused && !drawer) return undefined;
   return drawer && !swiping ? undefined : { left: width, ...(tab === "chat" ? { right: width } : {}) };
 }

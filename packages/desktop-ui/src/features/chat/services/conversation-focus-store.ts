@@ -28,6 +28,9 @@ export const openConversationFocus = (focus: ConversationFocus): void => {
   emit();
 };
 
+/** The open focus, whichever conversation it belongs to (null when none is open). */
+export const getConversationFocus = (): ConversationFocus | null => current;
+
 export const closeConversationFocus = (): void => {
   if (!current) return;
   current = null;

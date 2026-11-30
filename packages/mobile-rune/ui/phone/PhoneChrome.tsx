@@ -18,6 +18,7 @@ import { AccountPanel } from "./AccountPanel";
 import { useSavedValuesSync } from "../saved-values/saved-values";
 import { usePhoneConversationPlaceSync } from "./chat-settings/destination";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
+import { usePhoneFocusOpen } from "./ConversationFocus";
 import { SchedulePage } from "./pages/SchedulePage";
 import { AppsPage } from "./pages/AppsPage";
 import { FilesPage } from "./pages/FilesPage";
@@ -72,12 +73,15 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
   const handed = (side: Exclude<PhoneDrawer, null>) => ({ opacity: shown === side ? 0 : 1, motion: INSTANT, fadeThrough: true });
   // Under the full-bleed viewer nothing of the bar shows, so its glass isn't drawn either.
   const covered = usePhoneViewerCovers();
+  // A focus on one message or agent floats its panel over the bar; the bar's round buttons would
+  // only peek out above the panel's top edge.
+  const focused = usePhoneFocusOpen();
   // RN's top bar sits in the page: it rides the page's slide and shrink and fades on the drawer's
   // progress, every piece together. Faded through rather than as one layer, so each button's
   // glass fades with its glyph (a layer has no scene behind it for the glass to read, and the
   // glass came back only once the fade had landed).
   return (
-    <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={h} raise={SHEET_RAISE + 1} stage={{ ...base.stage, opacity: TOPBAR_FADE }} origin={base.origin} motion={INSTANT} fadeThrough hidden={covered} inert={live}>
+    <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={h} raise={SHEET_RAISE + 1} stage={{ ...base.stage, opacity: TOPBAR_FADE }} origin={base.origin} motion={INSTANT} fadeThrough hidden={covered || focused} inert={live}>
       <row absolute={{ left: EDGE + BUTTON + 8, right: EDGE + BUTTON + 8, bottom: 0 }} h={BUTTON} center>
         {tab === "chat" ? (
           <StatusPill maxWidth={lane} />

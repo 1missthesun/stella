@@ -41,7 +41,7 @@ const fieldOf = (id: string) => target(id) as HTMLInputElement | HTMLTextAreaEle
 const mediaOf = (id: string) => elementOf(id) as HTMLMediaElement | undefined;
 const frameOf = (id: string) => elementOf(id) as HTMLIFrameElement | undefined;
 
-type Pinnable = HTMLElement & { __runePin?: () => void; __runeUnpin?: () => void };
+type Pinnable = HTMLElement & { __runePin?: () => void; __runeUnpin?: () => void; __runeGlideToEnd?: () => void };
 
 function scrollerOf(id: string): Pinnable | undefined {
   const el = elementOf(id) as Pinnable | undefined;
@@ -225,6 +225,8 @@ export const webEngine: Engine = {
     to: async (id, y, o = {}) => {
       const el = scrollerOf(id);
       if (!el) return;
+      // A pinned viewport's animated trip to the end glides as content growing under it does, so the two never fight.
+      if (y === "end" && o.animate && o.x === undefined && el.__runeGlideToEnd) return el.__runeGlideToEnd();
       const top = y === "end" ? el.scrollHeight : y;
       if (y === "end") el.__runePin?.();
       else el.__runeUnpin?.();

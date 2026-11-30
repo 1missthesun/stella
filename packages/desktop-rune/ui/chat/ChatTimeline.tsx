@@ -69,6 +69,11 @@ function FollowingScrollBox({ flags, ...box }: BoxProps & { id?: string; childre
  */
 const MESSAGE_GROWTH = { edge: "none", clip: false } as const;
 
+/** The cards under the last message (usage limit, safeguard, waiting messages) ride the list as its
+ *  last row: the pinned viewport follows the rows' eased heights only, so anything below them in
+ *  layout would pull it straight to the final end. */
+const TAIL_ROW_KEY = "chat-row:chat-timeline:tail";
+
 export const CHAT_DRAW_DISTANCE_COLD_PX = 300;
 export const CHAT_DRAW_DISTANCE_WARM_PX = 1_200;
 
@@ -438,6 +443,9 @@ export const ChatTimeline = memo(function ChatTimeline({
       {extraTail}
     </col>
   ) : null;
+  // The padded, centred column the rows sit in. Its width cap holds its padding, as the DOM's
+  // border-box `max-width` does, so the rows keep their width once the padding moves to the viewport.
+  const column = { w: "full", maxW: maxW === undefined ? undefined : Math.max(0, maxW - padding.pl - padding.pr), selfAlign: "center" } as const;
 
   const fallback = (children: ReactNode, status?: { role: "status"; label: string }) => (
     <col
@@ -472,10 +480,10 @@ export const ChatTimeline = memo(function ChatTimeline({
         laidOutRef.current = true;
         markReady();
       }}
+      {...padding}
     >
-      <col w="full" maxW={maxW} selfAlign="center" {...(alignItemsAtEnd ? { minH: "full", justify: "end" } : {})} {...padding}>
-        {children}
-      </col>
+      {alignItemsAtEnd ? <box grow={1} minH={0} /> : null}
+      {children}
     </FollowingScrollBox>
   );
 
@@ -512,8 +520,8 @@ export const ChatTimeline = memo(function ChatTimeline({
       <ChatRowVisibilityContext.Provider value={rowVisibility}>
         {viewport(
           <>
-            {(isLoadingOlder && hasOlderEvents) || olderPending ? <HistoryStatus /> : null}
-            <list w="full" estimate={estimatedItemSize} growth={MESSAGE_GROWTH} onVisibleRows={onVisibleRows}>
+            {(isLoadingOlder && hasOlderEvents) || olderPending ? <col {...column}><HistoryStatus /></col> : null}
+            <list {...column} estimate={estimatedItemSize} growth={MESSAGE_GROWTH} onVisibleRows={onVisibleRows}>
               {listItems.map((item, index) => (
                 <TimelineRow
                   key={item.id}
@@ -527,8 +535,12 @@ export const ChatTimeline = memo(function ChatTimeline({
                   onVacated={setIndicatorVacated}
                 />
               ))}
+              {tail ? (
+                <col key={TAIL_ROW_KEY} id={TAIL_ROW_KEY} w="full" arrivesWhole>
+                  {tail}
+                </col>
+              ) : null}
             </list>
-            {tail}
           </>,
         )}
       </ChatRowVisibilityContext.Provider>

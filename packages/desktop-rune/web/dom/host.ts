@@ -12,6 +12,12 @@ type DomProps = Record<string, unknown> & { className: string; style: Css; ref: 
 const FOCUSABLE = "[tabindex]:not([tabindex='-1']), input:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]";
 const DRAG_THRESHOLD = 3;
 const AT_BOTTOM_PX = 4;
+/** A pinned viewport eases to its grown end by this share of the way each frame, as desktop-ui's chat follow does. */
+const FOLLOW_LERP = 0.12;
+/** A glide to the end starts at most this many viewports above it; a longer trip cuts first (the engine's `GLIDE_REACH`). */
+const GLIDE_REACH = 2;
+
+type Pinnable = HTMLElement & { __runePin?: () => void; __runeUnpin?: () => void; __runeGlideToEnd?: () => void };
 
 let pressKeys = false;
 
@@ -88,6 +94,10 @@ function wireScroll(el: HTMLElement, get: () => BoxProps): () => void {
   let programmatic = false;
   const report = () => {
     const p = get();
+    // Pinned, the end leads: the browser's scroll anchoring would carry the view part of the way down
+    // to content added below before the glide starts. Reading above the end, anchoring holds the view.
+    const anchor = p.stickBottom && pinned ? "none" : "";
+    if (el.style.overflowAnchor !== anchor) el.style.overflowAnchor = anchor;
     const max = el.scrollHeight - el.clientHeight;
     const distance = max - el.scrollTop;
     if (p.onScroll) p.onScroll({ x: el.scrollLeft, y: el.scrollTop, maxX: el.scrollWidth - el.clientWidth, maxY: Math.max(0, max), viewport: [el.clientWidth, el.clientHeight] });
@@ -112,14 +122,77 @@ function wireScroll(el: HTMLElement, get: () => BoxProps): () => void {
     programmatic = false;
     report();
   };
+  const setTop = (top: number) => {
+    programmatic = true;
+    el.scrollTop = top;
+  };
+  // Content that grows at the end (a sent message, a reply) glides the pinned view down to it, as the
+  // native engine's growth rows do. A resized viewport, a trip over `GLIDE_REACH` viewports, reduced motion,
+  // or content changing above what shows (a conversation swapped in) lands at the end at once.
+  let glide = 0;
+  // An asked-for glide (`scroll.to(id, "end", { animate })`) runs before the box's `stickBottom` turns on.
+  let asked = false;
+  let lastStep: number | null = null;
+  let viewH = el.clientHeight;
+  let mark: { node: Element; y: number } | null = null;
+  const contentY = (node: Element) => node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+  const markTop = () => {
+    const r = el.getBoundingClientRect();
+    const hit = r.height > 0 ? document.elementFromPoint(r.left + r.width / 2, r.top + 1) : null;
+    mark = hit && hit !== el && el.contains(hit) ? { node: hit, y: contentY(hit) } : null;
+  };
+  const aboveChanged = () => !!mark && (!mark.node.isConnected || Math.abs(contentY(mark.node) - mark.y) > 0.5);
+  const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const stopGlide = () => {
+    if (glide) cancelAnimationFrame(glide);
+    glide = 0;
+    asked = false;
+    lastStep = null;
+  };
+  const step = () => {
+    glide = 0;
+    if ((!get().stickBottom && !asked) || !pinned) {
+      asked = false;
+      lastStep = null;
+      return;
+    }
+    const max = el.scrollHeight - el.clientHeight;
+    const at = el.scrollTop;
+    if (max - at <= 1 || at === lastStep) {
+      if (Math.abs(max - at) > 0.5) setTop(max);
+      asked = false;
+      lastStep = null;
+      markTop();
+      return;
+    }
+    lastStep = at;
+    setTop(at + (max - at) * FOLLOW_LERP);
+    glide = requestAnimationFrame(step);
+  };
+  const glideToEnd = () => {
+    const max = el.scrollHeight - el.clientHeight;
+    if (reducedMotion()) {
+      stopGlide();
+      setTop(max);
+      return;
+    }
+    const reach = GLIDE_REACH * el.clientHeight;
+    if (max - el.scrollTop > reach) setTop(max - reach);
+    asked = true;
+    if (!glide) glide = requestAnimationFrame(step);
+  };
   const follow = () => {
+    const resized = el.clientHeight !== viewH;
+    viewH = el.clientHeight;
     if (get().stickBottom && pinned) {
       const max = el.scrollHeight - el.clientHeight;
-      if (Math.abs(el.scrollTop - max) > 0.5) {
-        programmatic = true;
-        el.scrollTop = max;
+      const behind = max - el.scrollTop;
+      if (behind > 0.5 && !glide) {
+        if (resized || reducedMotion() || behind > GLIDE_REACH * el.clientHeight || aboveChanged()) setTop(max);
+        else glide = requestAnimationFrame(step);
       }
     }
+    if (!glide) markTop();
     report();
   };
   el.addEventListener("scroll", onScroll, { passive: true });
@@ -136,10 +209,22 @@ function wireScroll(el: HTMLElement, get: () => BoxProps): () => void {
     programmatic = true;
     el.scrollTop = el.scrollHeight;
   }
-  requestAnimationFrame(report);
-  (el as HTMLElement & { __runeUnpin?: () => void; __runePin?: () => void }).__runeUnpin = () => { pinned = false; };
-  (el as HTMLElement & { __runePin?: () => void }).__runePin = () => { pinned = true; };
+  requestAnimationFrame(() => {
+    markTop();
+    report();
+  });
+  const pinnable = el as Pinnable;
+  pinnable.__runeUnpin = () => {
+    pinned = false;
+    stopGlide();
+  };
+  pinnable.__runePin = () => { pinned = true; };
+  pinnable.__runeGlideToEnd = () => {
+    pinned = true;
+    glideToEnd();
+  };
   return () => {
+    stopGlide();
     el.removeEventListener("scroll", onScroll);
     el.removeEventListener("wheel", userScroll);
     el.removeEventListener("touchmove", userScroll);

@@ -1,16 +1,15 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-// The root package.json's dependencies are the Electron app's own (its renderer build toolchain,
-// renderer UI libraries, Electron and esbuild). A Rune install leaves them out
-// (packages/desktop/scripts/lib/install-set.mjs), so code that runs under Rune may import them
-// only as types. Packages both engines use are declared by the workspace that imports them.
-// `electron` itself is fine: under Rune it resolves to the host's shim (desktop-rune/host/electron),
-// and the runtime loads it only inside Electron.
-const RUNE_CODE = [
+// The root package.json is the developer workspace's (typecheckers, linters, type packages), and an
+// installed Stella leaves it out (packages/desktop/scripts/lib/install-set.mjs), so code that runs
+// in an installed Stella may import its packages only as types. Everything else is declared by the
+// workspace that imports it.
+const INSTALLED_CODE = [
   "packages/agent",
   "packages/contracts",
   "packages/desktop-rune/host",
+  "packages/desktop-rune/main",
   "packages/desktop-rune/ui",
   "packages/desktop-rune/web",
   "packages/model-catalog",
@@ -19,7 +18,7 @@ const RUNE_CODE = [
   "packages/theme",
   "packages/views",
 ];
-const SKIP = new Set(["node_modules", ".cache", "dist", "dist-electron", "engine", "out", "scripts", "target"]);
+const SKIP = new Set(["node_modules", ".cache", "dist", "engine", "out", "scripts", "target"]);
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
 const VALUE_IMPORT =
   /(?:^|[^\w$.])(?:import\s+(?!type\s)(?:[^'"]*?\bfrom\s*)?|export\s+(?!type\s)[^'"]*?\bfrom\s*|(?<!typeof\s+)import\s*\(\s*|require\s*\(\s*|require\.resolve\s*\(\s*|resolveSync\s*\(\s*)["']([^"'./][^"']*)["']/g;
@@ -27,8 +26,8 @@ const VALUE_IMPORT =
 const packageName = (specifier) =>
   specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0];
 
-const declared = (manifest) =>
-  ["dependencies", "optionalDependencies", "peerDependencies"].flatMap((field) => Object.keys(manifest[field] ?? {}));
+const FIELDS = ["dependencies", "optionalDependencies", "peerDependencies"];
+const declared = (manifest, fields = FIELDS) => fields.flatMap((field) => Object.keys(manifest[field] ?? {}));
 
 export async function check(root) {
   const read = (file) => JSON.parse(readFileSync(path.join(root, file), "utf8"));
@@ -40,8 +39,8 @@ export async function check(root) {
       for (const name of declared(read(`packages/${dir.name}/package.json`))) workspaceDeclared.add(name);
     } catch {}
   }
-  const electronOnly = new Set(
-    declared(rootManifest).filter((name) => name !== "electron" && !workspaceDeclared.has(name)),
+  const rootOnly = new Set(
+    declared(rootManifest, [...FIELDS, "devDependencies"]).filter((name) => !workspaceDeclared.has(name)),
   );
   const problems = [];
   const walk = (relative) => {
@@ -59,15 +58,15 @@ export async function check(root) {
         const source = readFileSync(path.join(root, child), "utf8");
         for (const match of source.matchAll(VALUE_IMPORT)) {
           const name = packageName(match[1]);
-          if (electronOnly.has(name)) {
+          if (rootOnly.has(name)) {
             problems.push(
-              `${child}: imports "${match[1]}", which only the Electron app's install has (root package.json); declare it in this workspace's package.json or import it as a type`,
+              `${child}: imports "${match[1]}", which only the developer workspace has (root package.json); declare it in this workspace's package.json or import it as a type`,
             );
           }
         }
       }
     }
   };
-  for (const dir of RUNE_CODE) walk(dir);
+  for (const dir of INSTALLED_CODE) walk(dir);
   return problems;
 }

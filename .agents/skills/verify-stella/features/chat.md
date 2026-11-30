@@ -20,9 +20,9 @@ Chat is Stella's primary desktop surface: one long-running conversation, always 
 
 Preconditions: `session doctor` healthy, no dialog or menu over the composer, and a fresh `session launch --replace` for an empty conversation.
 
-- **Ready.** `node .agents/skills/verify-stella/control-stella.mjs chat ready`; require `ready: true`, a conversation id and an enabled composer (retry once right after launch).
-- **Draft.** `node .agents/skills/verify-stella/control-stella.mjs drive fill --placeholder "Do anything" --value "hello"`, then capture `inspect screenshot`.
-- **Send.** `node .agents/skills/verify-stella/control-stella.mjs chat send --text "hello from verify-stella"`; require the user message or a bounded visible error. Don't wait indefinitely for model output.
+- **Ready.** `$S wait --key composer` (or `$S elements --role textbox`); require an enabled composer.
+- **Draft.** `$S type --text "hello"`, then `$S shot`.
+- **Send.** `$S type --text "hello from verify-stella" --enter`; require the user message (`$S wait --key chat-row:user`) or a bounded visible error. Don't wait indefinitely for model output.
 - **Cloud working state.** Choose **Where Stella works** › **Cloud**, send a turn that delegates a delayed task. Require Stop while Stella responds, then no Stop or trailing working dots after its acknowledgment while the task runs, after the task's reply, and after a reload.
 - **Silent turn.** Have a task report something that needs no answer and require no new assistant bubble (the journal has the marker; no surface shows it).
 - **Durable send.** Send, then stop the run's worker before it takes the message and relaunch: the bubble must come back (with nothing under it) and go out once.
@@ -30,7 +30,7 @@ Preconditions: `session doctor` healthy, no dialog or menu over the composer, an
 
 ## Gotchas
 
-- `chat send` from Home samples the Home composer, which is swapped out, so `composerCleared` can read false; check `inspect state`.
+- `$S type … --enter` from Home samples the Home composer, which is swapped out, so `composerCleared` can read false; check `$S elements`.
 - `drive press --key Control+KeyV` (or `Meta+KeyV`) runs Chromium's real paste from the system clipboard; plain synthetic key events never reach the native Edit menu.
 - The `--fake-mic` WAV is the only microphone; a log line `Failed to read … as input to the fake device` means silence.
 - A live reply depends on providers; the user turn or an explicit error is enough for the submission path.

@@ -108,12 +108,12 @@ you don't use (no website, no mobile app) can be skipped.
 
 | Identity | Surface | Where it's set | Stella's default | Set it to |
 |---|---|---|---|---|
-| **Backend** | desktop | `VITE_STELLA_BACKEND_URL` in `packages/desktop-ui/.env` (a launcher passes its own, 1.8) | `stella-v2-cloud-builder-dev.fromyou.workers.dev` | your cloud-builder URL |
+| **Backend** | desktop | `VITE_STELLA_BACKEND_URL` in `packages/desktop-rune/.env` (a launcher passes its own, 1.8) | `stella-v2-cloud-builder-dev.fromyou.workers.dev` | your cloud-builder URL |
 | | launchers | `STELLA_BACKEND_URL` at build (1.8) | `stella-v2-cloud-builder-prod.fromyou.workers.dev` | your prod cloud-builder URL |
 | | website | `NEXT_PUBLIC_STELLA_BACKEND_URL` | (none) | your prod cloud-builder URL |
 | | mobile | `EXPO_PUBLIC_STELLA_BACKEND_URL` per profile in `packages/mobile/eas.json` | Stella's dev / prod | yours |
 | **Website** (`stella.sh`) | cloud-builder | `vars.STELLA_WEBSITE_URL` (add it, both envs) | `https://stella.sh` | your website origin |
-| | desktop | `VITE_STELLA_WEB_URL` in `packages/desktop-ui/.env`; main and the runtime read it as `STELLA_WEB_URL` (a `STELLA_WEB_URL` in the process environment wins) | `https://stella.sh` | your website origin |
+| | desktop | `VITE_STELLA_WEB_URL` in `packages/desktop-rune/.env`; main and the runtime read it as `STELLA_WEB_URL` (a `STELLA_WEB_URL` in the process environment wins) | `https://stella.sh` | your website origin |
 | | web chat build | `VITE_STELLA_WEB_URL`, else `NEXT_PUBLIC_STELLA_SITE_URL` | `https://stella.sh` | your website origin |
 | | website | `NEXT_PUBLIC_STELLA_SITE_URL` | `https://stella.sh` | the site's own origin |
 | | mobile | `EXPO_PUBLIC_STELLA_SITE_URL` per profile in `eas.json` | `https://stella.sh` | your website origin |
@@ -121,17 +121,17 @@ you don't use (no website, no mobile app) can be skipped.
 | | mobile | `EXPO_PUBLIC_STELLA_AUTH_URL` per profile in `eas.json` | (unset: only Stella's two auth domains) | the same value as `STELLA_AUTH_URL`, if you set one |
 | **Canvas share** (`stellashare.app`) | canvas-share | `routes` in `workers/canvas-share/wrangler.jsonc` | `stellashare.app` | your domain, or delete it and set `"workers_dev": true` |
 | | cloud-builder | `vars.CANVAS_SHARE_BASE_URL` | `https://stellashare.app` | your canvas-share URL |
-| | desktop | `VITE_CANVAS_SHARE_BASE_URL` in `packages/desktop-ui/.env` | `https://stellashare.app` | your canvas-share URL |
+| | desktop | `VITE_CANVAS_SHARE_BASE_URL` in `packages/desktop-rune/.env` | `https://stellashare.app` | your canvas-share URL |
 | | mobile | `EXPO_PUBLIC_CANVAS_SHARE_BASE_URL` | `https://stellashare.app` | your canvas-share URL |
 | | canvas-share, cloud-builder | canvas-share `vars.OWNER_SITE_URL`; cloud-builder `vars.CANVAS_OWNER_SITE_URL` (dev points at the dev website) | `https://stella.sh` | your website origin: a private canvas's "private" page sends its owner to `<site>/canvas/open` to sign in |
 | **Releases bucket** (public R2) | launchers | `STELLA_RELEASES_URL` at build (1.8). The launcher also hands it to the app, so native helpers and the Stella browser download from it | `https://dl.stella.sh` | your releases bucket's public base |
 | | release workflows | repository variable `STELLA_RELEASES_URL` | 〃 | 〃 |
 | | website | `NEXT_PUBLIC_STELLA_RELEASES_URL` | 〃 | 〃 |
 | | source runs | `STELLA_RELEASES_URL` for `bun run native:download` / `stella-browser:download` (or one manifest with `STELLA_NATIVE_HELPERS_MANIFEST_URL` / `STELLA_BROWSER_MANIFEST_URL`) | 〃 | 〃 |
-| **Apple team** (desktop) | macOS launcher, `build-electron-identity.yml`, `build-launchers.yml` | `STELLA_APPLE_TEAM_ID` (build env / repository variable); notarization uses the `APPLE_TEAM_ID` secret | `7UVYHQ763X` | your Developer ID team |
+| **Apple team** (desktop) | macOS launcher, `build-launchers.yml`, `publish-rune-engine.yml` | `STELLA_APPLE_TEAM_ID` (build env / repository variable); notarization uses the `APPLE_TEAM_ID` secret | `7UVYHQ763X` | your Developer ID team |
 | **Windows signer** | Windows launcher, `build-launchers.yml` | `STELLA_UPDATE_SIGNER` (build env / repository variable) | `FromYou, LLC` | your Authenticode certificate's subject name |
 | **Linux update key** | Linux launcher, `build-launchers.yml` | `STELLA_LINUX_UPDATE_PUBLIC_KEY` (build env / repository variable); the publish signs with the `LINUX_LAUNCHER_SIGNING_KEY` secret | Stella's key, `UPDATE_PUBLIC_KEY` in `launcher/linux/stella-launcher.c` | the public half of your own Ed25519 key (see "With a launcher") |
-| **Native OAuth clients** (desktop connectors) | desktop | `STELLA_NATIVE_OAUTH_<ID>_CLIENT_ID` lines in `packages/desktop-ui/.env`, `<ID>` the upper-cased provider id; Google Workspace (and YouTube) use `WORKSPACE_CLIENT_ID`. Main adopts these into the runtime's environment | Stella's apps, in `packages/runtime/kernel/connectors/native-oauth-provider-config.ts` | your OAuth app's client id (see below) |
+| **Native OAuth clients** (desktop connectors) | desktop | `STELLA_NATIVE_OAUTH_<ID>_CLIENT_ID` lines in `packages/desktop-rune/.env`, `<ID>` the upper-cased provider id; Google Workspace (and YouTube) use `WORKSPACE_CLIENT_ID`. Main adopts these into the runtime's environment | Stella's apps, in `packages/runtime/kernel/connectors/native-oauth-provider-config.ts` | your OAuth app's client id (see below) |
 | | cloud-builder | secret `NATIVE_OAUTH_CLIENTS_JSON` (Part 2) | (unset) | the same client ids with their secrets |
 | **Mobile app** | mobile | env read by `packages/mobile/app.config.ts` (see 1.10): `STELLA_MOBILE_OWNER`, `STELLA_MOBILE_SLUG`, `STELLA_MOBILE_EAS_PROJECT_ID` (also sets `updates.url`), `STELLA_MOBILE_APPLE_TEAM_ID`, `STELLA_MOBILE_IOS_BUNDLE_ID` (also the app group and the Live Activities target), `STELLA_MOBILE_ANDROID_PACKAGE`, `EXPO_PUBLIC_STELLA_MOBILE_SCHEME` | `stella-ai`, `stella-mobile`, `892d4162-…`, `7UVYHQ763X`, `com.stella.mobile`, `com.fromyou.stella`, `stella-mobile` | yours |
 | | mobile | `eas.json`: `EXPO_PUBLIC_PLAY_INTEGRITY_PROJECT_NUMBER` per profile, `submit.*.ios.ascAppId` | `450329171803`, `6761148311` | your Google Cloud project number and App Store Connect app id, or delete them |
@@ -439,12 +439,12 @@ tree publishes nothing.
 
 ### 1.8 Run the desktop app against your backend
 
-The desktop's identities live in `packages/desktop-ui/.env`. It is tracked and
+The desktop's identities live in `packages/desktop-rune/.env`. It is tracked and
 published with the app source (1.7), so editing it is what every install of
 your fork gets. `.env.local` overrides it on one machine and is never published.
 
 ```bash
-# packages/desktop-ui/.env
+# packages/desktop-rune/.env
 VITE_STELLA_BACKEND_URL=https://stella-v2-cloud-builder-dev.<sub>.workers.dev
 VITE_TURNSTILE_SITE_KEY=
 VITE_CANVAS_SHARE_BASE_URL=<your canvas-share URL, or leave Stella's>
@@ -452,13 +452,13 @@ VITE_STELLA_WEB_URL=<your website origin, if you host one>
 STELLA_NATIVE_OAUTH_NOTION_CLIENT_ID=<one line per connector you registered>
 ```
 
-The renderer reads the `VITE_*` keys. At startup Electron main adopts
+The interface reads the `VITE_*` keys. At startup the main services adopt
 `VITE_STELLA_WEB_URL` as `STELLA_WEB_URL` and the `STELLA_NATIVE_OAUTH_*_CLIENT_ID`
-/ `WORKSPACE_CLIENT_ID` lines into its environment, which the runtime worker
-inherits; nothing else in the file leaves the renderer. A value already in the
+/ `WORKSPACE_CLIENT_ID` lines into their environment, which the runtime worker
+inherits; nothing else in the file leaves the interface. A value already in the
 process environment wins.
 
-**From source** (any platform): `bun run electron:dev` (see `TESTING.md`). A
+**From source** (any platform): see `TESTING.md`. A
 backend named `<prefix>cloud-builder<suffix>` finds its Apps host by name
 (`<prefix>apps-host<suffix>`); any other backend URL also needs
 `VITE_STELLA_APPS_HOST` and `VITE_STELLA_APPS_AUTH_HOST`. Desktop telemetry is
@@ -534,7 +534,7 @@ that builds:
 | `NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` | optional (Part 2) |
 | `NEXT_PUBLIC_GOOGLE_ADS_ID`, `NEXT_PUBLIC_GOOGLE_ADS_DOWNLOAD_LABEL`, `NEXT_PUBLIC_GOOGLE_ADS_SIGNUP_LABEL` | optional: your Google Ads tag and conversion labels. Unset, no Google tag loads |
 
-The web chat is built from `packages/desktop-ui` in the same step and prefers
+The web chat is built from `packages/desktop-rune` in the same step and prefers
 `VITE_STELLA_BACKEND_URL` / `VITE_TURNSTILE_SITE_KEY` over the `NEXT_PUBLIC_*`
 values; unset them, or set them to the same values.
 

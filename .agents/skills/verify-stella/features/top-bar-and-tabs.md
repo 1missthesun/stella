@@ -21,8 +21,8 @@ A file or app tab opens the viewer (`data-viewing` on the tab while it floats or
 
 ## Driving it
 
-- `node .agents/skills/verify-stella/control-stella.mjs nav open --name Schedule` (or `nav files`, `nav browser`, `apps open`) clicks **Open** and the place, then waits for `stageOpen: true` and `activeTab` to match. `inspect state` reports `stageOpen`, `activeTab` and `selectedTabs`.
-- Switch tabs with `drive click --role tab --name "<title>"` (Chat is `Chat (⌘1)`); close with `drive click --role button --name "Close <title>"`. The close button is visible only on the selected tab, on hover or with keyboard focus, so select the tab first (`drive click` reports an unselected tab's X as not found). Closing the selected tab selects its neighbour; tabs and their order survive a relaunch.
+- `$S tap --role button --label Open`, then the place (Schedule, Files, Browser, Apps), opens it as a tab; `$S elements --role tab` lists the tabs and which is selected.
+- Switch tabs with `$S tap --role tab --label "<title>"` (Chat is `Chat (⌘1)`); close with `$S tap --role button --label "Close <title>"`. The close button is visible only on the selected tab, on hover or with keyboard focus, so select the tab first (`$S tap` reports an unselected tab's X as not found). Closing the selected tab selects its neighbour; tabs and their order survive a relaunch.
 - Reorder with CDP `Input.dispatchMouseEvent` drags on the run's `cdpPort`; read the order back from ui-state.
 - Capture the whole window: the stage and the chat under it are one picture.
 

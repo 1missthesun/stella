@@ -46,7 +46,7 @@ Options:
   --worker-entry <path>     Worker entry (default: the source tree's
                             packages/runtime/worker/entry.ts).
   --auth-token <token>      Stella auth token (or env STELLA_AUTH_TOKEN).
-  --backend-url <url>       Stella backend URL (default: desktop-ui .env).
+  --backend-url <url>       Stella backend URL (default: the desktop app's .env).
   --desktop-user-data <dir> A desktop's Electron user-data dir: its sign-in
                             mints the auth token (unless --auth-token) and
                             its OS-encrypted storage unlocks saved model keys.
@@ -163,7 +163,7 @@ const log = (message: string): void => {
 };
 
 const readDesktopUiBackendUrl = (stellaAppDir: string): string | null => {
-  const envPath = path.join(stellaAppDir, "packages", "desktop-ui", ".env");
+  const envPath = path.join(stellaAppDir, "packages", "desktop-rune", ".env");
   try {
     for (const line of readFileSync(envPath, "utf-8").split("\n")) {
       const match = line.match(/^\s*VITE_STELLA_BACKEND_URL\s*=\s*(\S+)\s*$/);

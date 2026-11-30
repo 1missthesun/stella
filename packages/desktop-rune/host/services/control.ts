@@ -23,6 +23,8 @@ export async function handleControl(req: Request, context: ControlContext): Prom
   if (url.pathname === "/eval" && req.method === "POST") {
     const body = await req.text();
     try {
+      // `electron` names the platform too: scripts that drive builds from before the platform was
+      // renamed (session.ts, perf.ts, CI probes) use that name, and it works on every version.
       const fn = new AsyncFunction("api", "windows", "platform", "extra", "main", "electron", body);
       const value = await fn(context.api, hostWindows, platform, (context.extra ??= {}), mainContext(), platform);
       return Response.json({ ok: true, value: value ?? null });

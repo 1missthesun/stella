@@ -23,7 +23,7 @@ export type HostMessageBox = Omit<HostDialogRequest, "resolve">;
 export type WebviewRequest = { rid: number; scheme: string; url: string; method: string; headers: Record<string, string>; body?: string | null };
 
 export type UiHost = {
-  /** The WebView running desktop-ui's WebRTC, WebAudio and MediaSource modules (ui/host/MediaWebView.tsx). */
+  /** The WebView running the DOM WebRTC, WebAudio and MediaSource modules (ui/host/MediaWebView.tsx). */
   media: MediaPage;
   /** The page realtime voice runs in: `media`, or on Linux its own page in the on-demand Chromium. */
   voice: MediaPage;

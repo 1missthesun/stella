@@ -10,7 +10,7 @@ Home is the empty state of the conversation: a full-body overlay over the chat c
 
 ## When Home shows
 
-The rule is `chatHomeSurface` in `packages/desktop-ui/src/shell/use-chat-home-surface.ts`, the one place that decides:
+The rule is `chatHomeSurface` in `packages/desktop-rune/ui/shell/use-chat-home-surface.ts`, the one place that decides:
 
 - Home is the empty state only: it shows when the conversation is known to have no messages.
 - A conversation with messages never shows it: not at launch, after a reload or restart, after any idle time, or when coming back from Settings or a tab.
@@ -21,9 +21,9 @@ The rule is `chatHomeSurface` in `packages/desktop-ui/src/shell/use-chat-home-su
 
 Preconditions: a fresh `session launch --replace` (a new account) gives an empty conversation; there is no New chat control to make another.
 
-- **Open.** `node .agents/skills/verify-stella/control-stella.mjs nav home` checks the overlay and fails with `APP_NOT_READY` when Home is not showing; it never creates a conversation.
-- **Inspect.** `inspect components`: the Home composer (`Do anything`), **Add**, **Start dictation**, the send button.
-- **Exit.** `node .agents/skills/verify-stella/control-stella.mjs chat send --text "<prompt>"`; require `homeOpen: false` in `inspect state` and the message in the timeline.
+- **Open.** `$S elements` shows the Home composer when Home is showing.
+- **Inspect.** `$S elements`: the Home composer (`Do anything`), **Add**, **Start dictation**, the send button.
+- **Exit.** `$S type --text "<prompt>" --enter`; require Home gone and the message in the timeline (`$S elements`).
 
 ## Gotchas
 

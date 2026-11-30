@@ -2,8 +2,8 @@
 
 stella.sh/chat iframes `/chat-app/index.html`, which the website's `build:chat` builds from the
 Rune `ui/` with `web/build.ts`: the host elements are implemented with react-dom and CSS (the DOM
-host, `web/dom/`), and everything around the UI (index.html, `public/`, fonts, theme bootstrap,
-env) is desktop-ui's.
+host, `web/dom/`), and everything around the UI is beside it: `web/index.html`, `public/`
+(the theme bootstrap `stella-boot.js` among it), `ui/assets/fonts` and `.env`.
 
 ```
 VITE_STELLA_BACKEND_URL=<backend> bun packages/desktop-rune/web/build.ts [--out DIR] [--script-src SRC]... [--no-minify] [--metafile FILE]
@@ -19,33 +19,32 @@ largest today is the Views WebAssembly at 9.2 MiB.
 | File | Role |
 |---|---|
 | `web/entry.ts` | Installs the globals the UI reads (`stella.store`, `stella.engine`, `stella.on`), starts `web-renderer-switch` in web builds, renders `ui/App`'s root with react-dom. |
-| `web/jsx-runtime.ts` | `rune-jsx` and `react/jsx-runtime` imported from `ui/` (and `web/replace/`) resolve here: host tags map to the DOM components, everything else is React's. Modules outside `ui/` (desktop-ui's own) keep React's runtime. |
+| `web/jsx-runtime.ts` | `rune-jsx` and `react/jsx-runtime` imported from `ui/` (and `web/replace/`) resolve here: host tags map to the DOM components, everything else is React's. Modules outside `ui/` keep React's runtime. |
 | `web/dom/elements.ts`, `input.ts`, `markdown.ts` | The host elements: `row`/`col`/`box`, `text`, `input`, `image`, `icon`, `vector`, `surface`, `video`/`audio`, `list`, `markdown`, `webview` (an iframe), `window` (the main window is the page). |
-| `web/dom/hosted-html.ts` | A `<webview html>` (canvases, Office previews) runs in `canvas-host.html`, a sandboxed opaque origin under the canvas policy, as desktop-ui's web build hosts canvases, with the element's `preload` put before the page's scripts. A srcdoc frame would share the chat's origin (storage, session) and its script policy, which refuses the page's inline scripts. The canvas preload (`ui/shell/display/canvas-tab/CanvasFrame.tsx`) hands the action port to the page's bridge as if from the parent. |
+| `web/dom/hosted-html.ts` | A `<webview html>` (canvases, Office previews) runs in `canvas-host.html`, a sandboxed opaque origin under the canvas policy, as the desktop app hosts canvases, with the element's `preload` put before the page's scripts. A srcdoc frame would share the chat's origin (storage, session) and its script policy, which refuses the page's inline scripts. The canvas preload (`ui/shell/display/canvas-tab/CanvasFrame.tsx`) hands the action port to the page's bridge as if from the parent. |
 | `web/dom/host.ts` | Props every element shares: layout and paint (`style.ts`), enter/exit/layout motion, scroll (pinning, edge fades, `onAtBottom`), anchored and modal top-layer content, press/hover/focus/keys/focus groups, drag, file drop, tooltips, `ref.set(patch)`. |
 | `web/engine.ts` | `stella.engine`: scroll, focus, input selection, clipboard, file dialogs (a file input; picked files get virtual paths), downloads for saved files, notifications, popup menus (`dom/menu.ts`), fonts, page background, media and webview commands. |
 | `web/globals.ts`, `web/shims/` | `process`, a small `Bun` and `node:` stand-ins for the modules `ui/` reaches through shared code. There is no `Buffer`: `ui/` encodes base64 with `ui/host/base64.ts`, and the shared code that reaches for `Buffer` checks for it first. |
-| `web/replace/` | Stands in for a `packages/desktop-rune/<path>` module on the web: system fonts, font files, the backdrop (a canvas painted once per theme and stretched by the compositor, or CSS radial gradients on low-power devices, as desktop-ui's `ShiftingGradient`), the static home's look writer, `StellaCharacter` (desktop-ui's DOM rig, not the engine's SVG frames), and empty stand-ins that keep what the page can never show out of its bundle: `ui/app/AuxWindow.tsx` (the page is the only window: no voice, Show Stella, region capture or companion surfaces) and `ui/replace/features/app-source/AppSourceNotifications.tsx` (Stella's own source updates need `electronAPI.appSource`). |
+| `web/replace/` | Stands in for a `packages/desktop-rune/<path>` module on the web: system fonts, font files, the backdrop (a canvas painted once per theme and stretched by the compositor, or CSS radial gradients on low-power devices), the static home's look writer, `StellaCharacter` (a DOM rig, not the engine's SVG frames), and empty stand-ins that keep what the page can never show out of its bundle: `ui/app/AuxWindow.tsx` (the page is the only window: no voice, Show Stella, region capture or companion surfaces) and `ui/features/app-source/AppSourceNotifications.tsx` (Stella's own source updates need `electronAPI.appSource`). |
 | `web/static-home/` | The pre-rendered home: `shell.html` (markup, CSS and an inline script injected before `#root`), `palette.ts` (the look it paints, saved by the app in localStorage for the next load) and `adopt.ts` (hands the draft, selection and focus to the app's composer once it is stable, then fades out). |
-| `web/build.ts` | `Bun.build` of `web/entry.ts` with `host/vite-compat.ts` (`appPaths: false`, so a module's `import.meta.url` is its chunk's URL, which the View worker and WebAssembly resolve against), then desktop-ui's `index.html` with the static home, the theme bootstrap inlined, a `modulepreload` for every chunk of the boot graph (read from Bun's metafile: the entry, `ui/App` and what they import, so the browser fetches them at once rather than three levels deep), the built entry (run after the static home's first frame), fonts stylesheet, preconnect and CSP sources (including the inline scripts' hashes), `canvas-host.html` and `public/`. `--no-static-home` leaves the home out; `--metafile FILE` writes the metafile for size analysis. |
+| `web/build.ts` | `Bun.build` of `web/entry.ts` with `host/vite-compat.ts` (`appPaths: false`, so a module's `import.meta.url` is its chunk's URL, which the View worker and WebAssembly resolve against), then `web/index.html` with the static home, the theme bootstrap inlined, a `modulepreload` for every chunk of the boot graph (read from Bun's metafile: the entry, `ui/App` and what they import, so the browser fetches them at once rather than three levels deep), the built entry (run after the static home's first frame), fonts stylesheet, preconnect and CSP sources (including the inline scripts' hashes), `canvas-host.html` and `public/`. `--no-static-home` leaves the home out; `--metafile FILE` writes the metafile for size analysis. |
 
 Stella Views (`web/views/`) cost nothing until a conversation carries a view or a surface opens
 one: `stella.views` is a small stand-in, and the host, the TSX compiler, the view worker and the
 WebAssembly load on first use.
 
-Behaviour that only the web has comes from the same desktop-ui modules the web build uses
-today, because `ui/` imports them: `VITE_STELLA_WEB_BUILD=1` capabilities (cloud execution, no
+Behaviour that only the web has comes from the shared `ui/` modules: `VITE_STELLA_WEB_BUILD=1` capabilities (cloud execution, no
 local runtime), `#ott` sign-in handoff (`global/auth/services/auth-session.ts`),
 `web-renderer-switch` (per-user renderers), the theme bootstrap (`public/stella-boot.js`, inlined
-in index.html before the app). What the web can't do degrades as desktop-ui's web build does:
+in index.html before the app). What the web can't do degrades:
 other windows render nothing, native menus are DOM menus, tray and window commands are no-ops.
 
-## Measured against desktop-ui's web build
+## Measured against the old DOM web build
 
 `packages/website/scripts/perf-chat.mjs --variants old=…,new=… --runs 9` (4× CPU, fast 4G,
 ABBA, a fresh test account), both built with their static home, medians (2026-11-28, omarchy):
 
-| | desktop-ui | Rune |
+| | old DOM build | Rune |
 |---|---|---|
 | Cold: first typeable composer (the static home) | 1200 ms | 484 ms |
 | Cold: the app's composer typeable | 2167 ms | 1587 ms |
@@ -84,7 +83,7 @@ Measuring: perf-chat's test account must stay empty: its numbers above are for t
 201 KB favicon during the JS download; stella.sh frames `/chat-app/index.html`, so real loads
 don't.
 
-The static home (`web/static-home/`) is desktop-ui's `--static-home` for the Rune page: the
+The static home (`web/static-home/`) is the pre-rendered home of the page: the
 empty chat's docked composer in the look the app saved for the next load, typeable before the
 bundle runs. The app takes the draft, selection and focus over in place, so nothing moves.
 
@@ -92,7 +91,7 @@ bundle runs. The app takes the draft, selection and focus over in place, so noth
 
 A user's desktop builds their renderer whenever their fork holds its checkout's HEAD: after it
 pushes a change, and at launch when it fetches the fork
-(`packages/desktop/electron/services/app-source/web-renderer.ts`, from the app-source service's
+(`packages/desktop-rune/main/services/app-source/web-renderer.ts`, from the app-source service's
 `onForkCurrent`). It uploads it to
 `PUT /api/app-source/web-renderer/<id>`, and the backend serves it at
 `/chat-app/u/<fork>/<id>/` (R2 `web-renderers/<fork>/<id>/`, immutable, current plus previous
@@ -102,23 +101,23 @@ Which UI is built follows the shared `/chat-app/`, so a user's own renderer is t
 everyone else's with their changes in it, whichever engine their desktop runs:
 
 - A checkout with `packages/desktop-rune/web/build.ts`: the Rune `ui/`, that script, inputs
-  `packages/desktop-ui/`, `contracts/`, `theme/`, `bun.lock` and `packages/desktop-rune/` (not
+  `contracts/`, `theme/`, `bun.lock` and `packages/desktop-rune/` (not
   `engine/`), ref `refs/stella/web-renderer-rune`, id = `sha1("stella-rune-web\0" + treeSha)`.
   The backend serves ids as immutable, so a tree built both ways needs two ids.
-- A checkout from before Rune built desktop-ui with its own copy of the uploader (ref
+- A checkout from before Rune built the old DOM interface with its own copy of the uploader (ref
   `refs/stella/web-renderer`, id = the tree SHA); this uploader still reads that ref to notice the switch.
 
 Migration:
 
-- Existing desktop-ui renderers stay where they are and keep serving; nothing on the backend
+- Existing DOM renderers stay where they are and keep serving; nothing on the backend
   changes (the id has the tree SHA's shape, and the backend takes any files up to 64 MB and 800
   files, `.wasm` served as `application/wasm`).
-- A desktop that last uploaded a desktop-ui renderer uploads a Rune one at its next launch on a
+- A desktop that last uploaded a DOM renderer uploads a Rune one at its next launch on a
   checkout with the Rune build, without a new commit: the checkout remembers which kind it last
   uploaded (git config `stella.webRendererKind`; an older checkout without it counts as switched
   when it has the other kind's ref), and a kind that differs builds and uploads even when HEAD
   hasn't moved. Otherwise the change is measured against the kind's own ref, or upstream when it
-  has none, which includes whatever they changed in desktop-ui. The record then points at the new
+  has none, which includes whatever they changed in the old interface. The record then points at the new
   id and the backend retires the renderer before the previous.
 - A user with no changes gets the shared `/chat-app/`, the Rune build since the website's
   `build:chat` switched to it.

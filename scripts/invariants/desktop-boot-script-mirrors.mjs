@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const BOOT = "packages/desktop-ui/public/stella-boot.js";
-const THEME = "packages/desktop-ui/src/context/theme-context.tsx";
-const DEVICE_PERF = "packages/desktop-ui/src/shared/lib/device-perf.ts";
+const BOOT = "packages/desktop-rune/public/stella-boot.js";
+const THEME = "packages/desktop-rune/ui/context/theme-context.tsx";
+const DEVICE_PERF = "packages/desktop-rune/ui/shared/lib/device-perf.ts";
 
 const lowPowerRules = (source) => ({
   cores: source.match(/cores > 0 && cores <= (\d+)/)?.[1] ?? null,

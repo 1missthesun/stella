@@ -1,10 +1,9 @@
 // Rune's `openDraftPreview` (master: services/app-source/draft-preview.ts) and the
-// `stella-preview://<draft>` pages of the in-app browser. Electron serves the draft's desktop-ui
-// to a WebContentsView; on Rune the interface is `ui/`, drawn by the engine, so the draft's `ui/`
-// is built and rendered here, in a root of its own (reconciler.ts createScopedRoot) whose window
+// `stella-preview://<draft>` pages of the in-app browser. The interface is `ui/`, drawn by the
+// engine, so the draft's `ui/` is built and rendered here, in a root of its own (reconciler.ts createScopedRoot) whose window
 // is off screen and isolated (its element ids are its own). The draft's code gets its own
 // globals: a `window` and `document` whose events stay its own, in-memory storage seeded from the
-// app's (the isolated partition Electron gives a preview), an electronAPI of its own renderer (a
+// app's (a preview's isolated partition), an electronAPI of its own renderer (a
 // WebContents that stands in for the app's, so its IPC is trusted as the app's), and a `stella`
 // whose engine commands name its window and whose host shows only that window.
 //

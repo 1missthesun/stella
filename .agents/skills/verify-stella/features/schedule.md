@@ -17,7 +17,7 @@ Paid plans run cloud tasks and watches in the cloud. Plans without cloud contain
 
 - Seed without the model: `backend-call.mjs call schedules.create '<args>'` as the run's account (`requestId`, `kind`, `prompt`, `schedule` such as `{"kind":"at","atMs":…}`, `conversationId`); then `nav open --name Schedule`.
 - Through the product: `chat send --text "remind me in 2 minutes to stretch"` and wait for the card, the row, and the fire.
-- Row actions (**Pause**, **Edit**, **Delete**, named) show on hover, on keyboard focus (Tab into the row) and always on touch-only screens. With the pointer elsewhere they are opacity 0 and `inspect components` omits them: press Tab until one is focused, then `drive click --role button --name Delete`, or use `drive click-xy` on their rect. **Delete?** appears to the left of the bin, which stays where it was, so the second click lands at the same point; it must come within 4 s or the confirm resets.
+- Row actions (**Pause**, **Edit**, **Delete**, named) show on hover, on keyboard focus (Tab into the row) and always on touch-only screens. With the pointer elsewhere they are opacity 0 and `$S elements` omits them: press Tab until one is focused, then `$S tap --role button --label Delete`, or use `$S tap --x <x> --y <y>` on their rect. **Delete?** appears to the left of the bin, which stays where it was, so the second click lands at the same point; it must come within 4 s or the confirm resets.
 - Seeding with `schedules.create` and a `conversationId` (the run's `activeConversationId`) posts the same chat card as a schedule made in chat (proven 2026-11-14).
 - Grouped cards: ask for several schedules in one turn and check one folded row; remove one and check the net.
 

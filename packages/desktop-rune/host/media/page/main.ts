@@ -1,4 +1,4 @@
-// The media page: desktop-ui's browser-only audio modules, unchanged, driven by the host over the
+// The media page: the browser-only audio modules (host/media/page/dom), driven by the host over the
 // WebView's message channel (host/media/protocol.ts).
 
 import { WebRTCMediaSession } from "./dom/features/voice/services/realtime/transports/webrtc-media-session";

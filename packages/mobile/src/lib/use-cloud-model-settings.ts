@@ -576,8 +576,12 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
             : undefined;
         })()
       : undefined;
+  const isStellaDefault =
+    execution?.engine === "stella" &&
+    (!execution.model || execution.model === "stella/default");
   const supportsEffortSelection = Boolean(
     execution &&
+      !isStellaDefault &&
       (execution.engine !== "provider" || currentProviderModel?.reasoning !== false),
   );
 

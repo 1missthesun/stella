@@ -1,8 +1,11 @@
 import { currentModelReference } from "@stella/contracts/engine-model-catalog";
+import { isPaidBillingPlan, normalizeBillingPlan } from "@stella/contracts/billing-plans";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Lightbulb, SlidersHorizontal } from "@/ui/icons";
 import { BrandIcon } from "@/ui/brand-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@/ui/popover";
+import { useAuthState } from "@/global/auth/BackendAuthProvider";
+import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useStellaModelsSignIn } from "@/global/auth/hooks/use-stella-models-sign-in";
 import { saveModelSelection } from "@/global/settings/lib/save-model-selection";
 import { openModelPicker } from "@/features/workspace-display/default-tabs";
@@ -32,6 +35,9 @@ let cachedMiniPickerPreferences = null;
 export function MiniModelPicker() {
     const t = useT();
     const { destination } = useModelDestination();
+    const { isAuthenticated } = useAuthState();
+    const billingStatus = useBackendValue("billing.status", isAuthenticated ? {} : "skip");
+    const billingPlan = billingStatus ? normalizeBillingPlan(billingStatus.plan) : null;
     const askToSignInForStella = useStellaModelsSignIn();
     const { allModels, defaults: stellaDefaultModels } = useModelCatalog();
     const [preferences, setPreferencesRaw] = useState(cachedMiniPickerPreferences);
@@ -104,9 +110,16 @@ export function MiniModelPicker() {
     const defaultModelId = useMemo(() => buildResolvedModelDefaultsMap(modelDefaults).orchestrator ??
         buildModelDefaultsMap(modelDefaults).orchestrator ??
         "", [modelDefaults]);
+    const effectiveModelId = currentId || defaultModelId;
+    const isStellaDefaultModel = (id) => id === "" || id === "stella/default";
+    const stellaDefaultLabel = billingPlan && isPaidBillingPlan(billingPlan)
+        ? `Terra · ${t("app.chat.miniModelPicker.planSuffix")}`
+        : "Ember";
+    const isStellaPlanModel = committedEngine === "default" && isStellaDefaultModel(effectiveModelId);
+    const labelForModel = (id) => isStellaDefaultModel(id) ? stellaDefaultLabel : getModelPickerDisplayLabel(id, modelNamesById);
     const triggerLabel = preferences === null
         ? t("app.chat.miniModelPicker.loading")
-        : getModelPickerDisplayLabel(currentId || defaultModelId, modelNamesById);
+        : labelForModel(effectiveModelId);
     const reasoningEffortOptions = listReasoningEffortOptions();
     const currentReasoningEffort = normalizeReasoningEffortLevel(committedEngine === "codex_cli"
         ? preferences?.codexReasoningEffort
@@ -178,14 +191,14 @@ export function MiniModelPicker() {
         </button>
       </PopoverTrigger>
       <PopoverContent side="top" align="end" sideOffset={8} className="mini-model-picker-popover" aria-label={t("app.chat.miniModelPicker.popoverLabel")}>
-        <div className="mini-model-picker-reasoning">
+        {!isStellaPlanModel ? (<div className="mini-model-picker-reasoning">
           <Lightbulb size={14} strokeWidth={1.75} className="mini-model-picker-reasoning-icon" aria-hidden/>
           <div className="mini-model-picker-reasoning-options" role="radiogroup" aria-label={t("app.chat.miniModelPicker.reasoningEffortLabel")}>
             {reasoningEffortOptions.map((option) => (<button key={option.id} type="button" role="radio" aria-checked={currentReasoningEffort === option.id} data-active={currentReasoningEffort === option.id || undefined} disabled={!preferences || pending} onClick={() => handleReasoningEffortSelect(option.id)}>
                 {t(option.labelKey)}
               </button>))}
           </div>
-        </div>
+        </div>) : null}
         {recentRows.length > 0 ? (<div className="mini-model-picker-rows" role="listbox" aria-label={t("app.chat.miniModelPicker.modelsLabel")}>
             {recentRows.map((row) => {
                 const selected = row.id === currentId;
@@ -201,7 +214,7 @@ export function MiniModelPicker() {
                 return (<button key={row.id} type="button" role="option" aria-selected={selected} aria-disabled={row.unavailable || Boolean(blocked) || undefined} data-selected={selected || undefined} disabled={pending || row.unavailable || Boolean(blocked)} onClick={() => handleRecentSelect(row)}>
                 <BrandIcon brand={getModelBrandKey(row.id, modelProvidersById)} size={14} className="mini-model-picker-row-brand"/>
                 <span className="mini-model-picker-row-name">
-                  {getModelPickerDisplayLabel(row.id, modelNamesById)}
+                  {labelForModel(row.id)}
                 </span>
                 {row.unavailable ? (<span className="mini-model-picker-row-note">
                     {t("app.chat.miniModelPicker.unavailable")}

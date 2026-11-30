@@ -1,5 +1,8 @@
 import { currentModelReference } from "@stella/contracts/engine-model-catalog";
+import { isPaidBillingPlan, normalizeBillingPlan } from "@stella/contracts/billing-plans";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuthState } from "@/global/auth/BackendAuthProvider";
+import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useStellaModelsSignIn } from "@/global/auth/hooks/use-stella-models-sign-in";
 import { saveModelSelection } from "@/global/settings/lib/save-model-selection";
 import { openModelPicker } from "@/features/workspace-display/default-tabs";
@@ -52,6 +55,9 @@ export function MiniModelPicker() {
   const panel = panelSurface(tokens);
   const l = useMiniPickerLook();
   const { destination } = useModelDestination();
+  const { isAuthenticated } = useAuthState();
+  const billingStatus = useBackendValue("billing.status", isAuthenticated ? {} : "skip");
+  const billingPlan = billingStatus ? normalizeBillingPlan(billingStatus.plan) : null;
   const askToSignInForStella = useStellaModelsSignIn();
   const { allModels, defaults: stellaDefaultModels } = useModelCatalog();
   const [preferences, setPreferencesRaw] = useState<LocalModelPreferences | null>(cachedMiniPickerPreferences);
@@ -107,7 +113,15 @@ export function MiniModelPicker() {
   const committedEngine = preferences?.agentRuntimeEngine ?? "default";
   const currentId = getActiveEngineModelId(preferences) ?? currentModelReference(overrides.orchestrator ?? overrides.general ?? "");
   const defaultModelId = useMemo(() => buildResolvedModelDefaultsMap(modelDefaults).orchestrator ?? buildModelDefaultsMap(modelDefaults).orchestrator ?? "", [modelDefaults]);
-  const triggerLabel = preferences === null ? t("app.chat.miniModelPicker.loading") : getModelPickerDisplayLabel(currentId || defaultModelId, modelNamesById);
+  const effectiveModelId = currentId || defaultModelId;
+  const isStellaDefaultModel = (id: string) => id === "" || id === "stella/default";
+  const stellaDefaultLabel = billingPlan && isPaidBillingPlan(billingPlan)
+    ? `Terra · ${t("app.chat.miniModelPicker.planSuffix")}`
+    : "Ember";
+  const isStellaPlanModel = committedEngine === "default" && isStellaDefaultModel(effectiveModelId);
+  const labelForModel = (id: string) =>
+    isStellaDefaultModel(id) ? stellaDefaultLabel : getModelPickerDisplayLabel(id, modelNamesById);
+  const triggerLabel = preferences === null ? t("app.chat.miniModelPicker.loading") : labelForModel(effectiveModelId);
   const reasoningEffortOptions = listReasoningEffortOptions();
   const currentReasoningEffort = normalizeReasoningEffortLevel(
     committedEngine === "codex_cli" ? preferences?.codexReasoningEffort : committedEngine === "claude_code_local" ? preferences?.claudeCodeReasoningEffort : (preferences?.reasoningEfforts?.orchestrator ?? preferences?.reasoningEfforts?.general),
@@ -199,46 +213,48 @@ export function MiniModelPicker() {
         </row>
       </PopoverTrigger>
       <PopoverContent side="top" align="end" sideOffset={8} aria-label={t("app.chat.miniModelPicker.popoverLabel")} w={POPOVER_W} minW={0} maxW={POPOVER_W} pad={6 + 1}>
-        <row w="full" align="center" gap={6} py={2} px={4}>
-          <Icon icon={Icons.stella.Lightbulb} size={14} strokeWidth={1.75} color={c.textWeak} />
-          <row role="radiogroup" label={t("app.chat.miniModelPicker.reasoningEffortLabel")} grow={1} minW={0} gap={2} pad={2} radius={radius.full} scrollX focusGroup>
-            {reasoningEffortOptions.map((option) => {
-              const active = currentReasoningEffort === option.id;
-              return (
-                <box
-                  key={option.id}
-                  role="radio"
-                  checked={active}
-                  label={t(option.labelKey)}
-                  focusable={!reasoningDisabled}
-                  disabled={reasoningDisabled}
-                  grow={1}
-                  basis="auto"
-                  shrink={false}
-                  minH={26}
-                  py={4 + 1}
-                  px={7 + 1}
-                  center
-                  radius={radius.full}
-                  fill={active ? c.background : undefined}
-                  gradient={active ? panel.gradient : undefined}
-                  border={active ? panel.border : undefined}
-                  hoverFill={reasoningDisabled || active ? undefined : l.hover}
-                  focusFill={reasoningDisabled || active ? undefined : l.hover}
-                  hoverColor={reasoningDisabled ? undefined : c.textStrong}
-                  opacity={reasoningDisabled ? 0.5 : undefined}
-                  onPress={reasoningDisabled ? undefined : () => handleReasoningEffortSelect(option.id)}
-                >
-                  <text {...XS_MEDIUM} color={active ? c.textStrong : c.textWeak} nowrap>
-                    {t(option.labelKey)}
-                  </text>
-                </box>
-              );
-            })}
+        {!isStellaPlanModel ? (
+          <row w="full" align="center" gap={6} py={2} px={4}>
+            <Icon icon={Icons.stella.Lightbulb} size={14} strokeWidth={1.75} color={c.textWeak} />
+            <row role="radiogroup" label={t("app.chat.miniModelPicker.reasoningEffortLabel")} grow={1} minW={0} gap={2} pad={2} radius={radius.full} scrollX focusGroup>
+              {reasoningEffortOptions.map((option) => {
+                const active = currentReasoningEffort === option.id;
+                return (
+                  <box
+                    key={option.id}
+                    role="radio"
+                    checked={active}
+                    label={t(option.labelKey)}
+                    focusable={!reasoningDisabled}
+                    disabled={reasoningDisabled}
+                    grow={1}
+                    basis="auto"
+                    shrink={false}
+                    minH={26}
+                    py={4 + 1}
+                    px={7 + 1}
+                    center
+                    radius={radius.full}
+                    fill={active ? c.background : undefined}
+                    gradient={active ? panel.gradient : undefined}
+                    border={active ? panel.border : undefined}
+                    hoverFill={reasoningDisabled || active ? undefined : l.hover}
+                    focusFill={reasoningDisabled || active ? undefined : l.hover}
+                    hoverColor={reasoningDisabled ? undefined : c.textStrong}
+                    opacity={reasoningDisabled ? 0.5 : undefined}
+                    onPress={reasoningDisabled ? undefined : () => handleReasoningEffortSelect(option.id)}
+                  >
+                    <text {...XS_MEDIUM} color={active ? c.textStrong : c.textWeak} nowrap>
+                      {t(option.labelKey)}
+                    </text>
+                  </box>
+                );
+              })}
+            </row>
           </row>
-        </row>
+        ) : null}
         {recentRows.length > 0 ? (
-          <col role="listbox" label={t("app.chat.miniModelPicker.modelsLabel")} w="full" gap={1} mt={4} align="stretch" focusGroup>
+          <col role="listbox" label={t("app.chat.miniModelPicker.modelsLabel")} w="full" gap={1} mt={isStellaPlanModel ? 0 : 4} align="stretch" focusGroup>
             {recentRows.map((row) => {
               const selected = row.id === currentId;
               const blocked = modelBlockedAt(destination, row.id);
@@ -253,7 +269,7 @@ export function MiniModelPicker() {
                       ? enginePlaceBadge(t, destination, plan)
                       : undefined;
               const disabled = pending || row.unavailable || Boolean(blocked);
-              const name = getModelPickerDisplayLabel(row.id, modelNamesById);
+              const name = labelForModel(row.id);
               return (
                 <ModelRow key={row.id} selected={selected} disabled={disabled} label={name} note={note} brand={getModelBrandKey(row.id, modelProvidersById)} onPress={() => handleRecentSelect(row)} />
               );

@@ -1,14 +1,25 @@
 import { useEffect } from "react";
-import { DICTATION_TOGGLE_EVENT } from "@/features/dictation/hooks/use-dictation";
+import {
+  DEFAULT_DICTATION_SCOPE,
+  DICTATION_TOGGLE_EVENT,
+  type DictationToggleEventDetail,
+} from "@/features/dictation/hooks/use-dictation";
 
-export function useDictationToggleBridge(): void {
+type DictationApi = NonNullable<Window["electronAPI"]>["dictation"];
+
+/** Hands the host's dictation shortcut toggles for a window to that window's composers. */
+export function useDictationToggleBridge({
+  api,
+  scope = DEFAULT_DICTATION_SCOPE,
+}: { api?: DictationApi; scope?: string } = {}): void {
   useEffect(() => {
-    return window.electronAPI?.dictation?.onToggle((payload) => {
+    const dictation = api ?? window.electronAPI?.dictation;
+    return dictation?.onToggle((payload) => {
       window.dispatchEvent(
-        new CustomEvent(DICTATION_TOGGLE_EVENT, {
-          detail: payload,
+        new CustomEvent<DictationToggleEventDetail>(DICTATION_TOGGLE_EVENT, {
+          detail: { ...payload, scope },
         }),
       );
     });
-  }, []);
+  }, [api, scope]);
 }

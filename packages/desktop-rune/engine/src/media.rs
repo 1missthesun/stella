@@ -12,7 +12,7 @@ use crate::props::Props;
 thread_local! {
     static CACHE: RefCell<Option<ImageCache>> = const { RefCell::new(None) };
     /// Live image handles by source, so a re-render keeps the decoded pixels.
-    static IMAGES: RefCell<HashMap<String, rune::image::Image>> = RefCell::new(HashMap::new());
+    static IMAGES: RefCell<ImageStore> = RefCell::new(ImageStore::default());
     static ICONS: RefCell<HashMap<(String, u64), &'static Icon>> = RefCell::new(HashMap::new());
     static PLAYERS: RefCell<HashMap<u32, (String, Player)>> = RefCell::new(HashMap::new());
     /// Players of removed nodes, paused, for an element remounted by a hot swap to take back.
@@ -32,8 +32,64 @@ thread_local! {
 }
 
 const MAX_IMAGES: usize = 512;
+const EVICT_IMAGES: usize = 128;
+/// Decoded pixels `IMAGES` keeps at most (estimated from each decoded image's size): 64 chat
+/// screenshots at 2880×1800 would otherwise hold well over a gigabyte.
+const MAX_IMAGE_BYTES: u64 = 192 << 20;
 /// How long a removed node's player waits for its remounted element.
 const PARK_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
+#[derive(Default)]
+struct ImageStore {
+    tick: u64,
+    map: HashMap<String, (u64, rune::image::Image)>,
+}
+
+impl ImageStore {
+    fn get(&mut self, key: &str) -> Option<rune::image::Image> {
+        let entry = self.map.get_mut(key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.0 = self.tick;
+        Some(entry.1.clone())
+    }
+
+    fn insert(&mut self, key: String, img: rune::image::Image) {
+        if !self.map.contains_key(&key) && self.map.len() >= MAX_IMAGES {
+            let drop_n = (self.map.len() - (MAX_IMAGES - EVICT_IMAGES)).max(1);
+            let mut order: Vec<(u64, String)> = self.map.iter().map(|(k, (t, _))| (*t, k.clone())).collect();
+            order.sort_unstable_by_key(|(t, _)| *t);
+            for (_, k) in order.into_iter().take(drop_n) {
+                self.map.remove(&k);
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.map.insert(key.clone(), (self.tick, img));
+        self.bound_bytes(&key);
+    }
+
+    /// Drops the least recently used decoded images, other than `keep`, while the decoded pixels
+    /// held add up to more than `MAX_IMAGE_BYTES`. An element still drawing one keeps its pixels.
+    fn bound_bytes(&mut self, keep: &str) {
+        let mut total: u64 = self.map.values().map(|(_, img)| decoded_bytes(img)).sum();
+        if total <= MAX_IMAGE_BYTES {
+            return;
+        }
+        let mut order: Vec<(u64, String, u64)> = self.map.iter().filter(|(k, _)| k.as_str() != keep).map(|(k, (t, img))| (*t, k.clone(), decoded_bytes(img))).collect();
+        order.sort_unstable_by_key(|(t, _, _)| *t);
+        for (_, k, bytes) in order {
+            if total <= MAX_IMAGE_BYTES {
+                break;
+            }
+            self.map.remove(&k);
+            total -= bytes;
+        }
+    }
+}
+
+/// About how many bytes `img`'s decoded pixels take: RGBA8 and its mip chain (a third more).
+fn decoded_bytes(img: &rune::image::Image) -> u64 {
+    img.size().map_or(0, |[w, h]| u64::from(w) * u64::from(h) * 16 / 3)
+}
 
 struct Parked {
     src: String,
@@ -78,7 +134,7 @@ pub fn load(eng: &Engine, src: &str, size: f32) -> Option<rune::image::Image> {
     // Buckets of 32 pt keep a resized element from decoding again for every few points.
     let bucket = (size / 32.0).ceil() * 32.0;
     let key = if src.starts_with("blob:") { src.to_owned() } else { format!("{src}\u{1}{bucket}") };
-    if let Some(img) = IMAGES.with(|m| m.borrow().get(&key).cloned()) {
+    if let Some(img) = IMAGES.with(|m| m.borrow_mut().get(&key)) {
         return Some(img);
     }
     let img = CACHE.with(|c| {
@@ -92,13 +148,7 @@ pub fn load(eng: &Engine, src: &str, size: f32) -> Option<rune::image::Image> {
         // At most 2048 px on its longest side, as before, however large it draws.
         Some(cache.file(path, bucket, DECODE_SCALE.min((2048.0 / bucket).max(1.0))))
     })?;
-    IMAGES.with(|m| {
-        let mut m = m.borrow_mut();
-        if m.len() >= MAX_IMAGES {
-            m.clear();
-        }
-        m.insert(key, img.clone());
-    });
+    IMAGES.with(|m| m.borrow_mut().insert(key, img.clone()));
     Some(img)
 }
 
@@ -118,7 +168,7 @@ fn is_svg(eng: &Engine, src: &str) -> bool {
 fn drawn_svg(eng: &Engine, n: u32, src: &str) -> Option<rune::image::Image> {
     let (side, scale) = DRAWN.with(|d| d.borrow().get(&n).copied())?;
     let key = format!("{src}\0{}", (side * scale).ceil());
-    if let Some(img) = IMAGES.with(|m| m.borrow().get(&key).cloned()) {
+    if let Some(img) = IMAGES.with(|m| m.borrow_mut().get(&key)) {
         return Some(img);
     }
     let img = CACHE.with(|c| {
@@ -130,13 +180,7 @@ fn drawn_svg(eng: &Engine, n: u32, src: &str) -> Option<rune::image::Image> {
         }
         Some(cache.file(src.strip_prefix("file://").unwrap_or(src), side, scale))
     })?;
-    IMAGES.with(|m| {
-        let mut m = m.borrow_mut();
-        if m.len() >= MAX_IMAGES {
-            m.clear();
-        }
-        m.insert(key, img.clone());
-    });
+    IMAGES.with(|m| m.borrow_mut().insert(key, img.clone()));
     Some(img)
 }
 

@@ -2426,6 +2426,7 @@
       "local": {
         "hint": "Orice server local compatibil cu OpenAI, precum Ollama.",
         "modelNameAriaLabel": "Nume model local",
+        "none": "Pe acest computer nu rulează niciun server de modele. Deschide Ollama sau LM Studio cu un model descărcat sau adaugă serverul tău la Personalizat.",
         "serverUrlAriaLabel": "URL server local"
       },
       "openRouter": {

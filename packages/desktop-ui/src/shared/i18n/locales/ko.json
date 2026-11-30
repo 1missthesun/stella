@@ -2406,6 +2406,7 @@
       "local": {
         "hint": "Ollama 같은 OpenAI 호환 로컬 서버.",
         "modelNameAriaLabel": "로컬 모델 이름",
+        "none": "이 컴퓨터에서 실행 중인 모델 서버가 없습니다. 모델을 내려받은 Ollama나 LM Studio를 열거나, 사용자 지정에서 서버를 추가하세요.",
         "serverUrlAriaLabel": "로컬 서버 URL"
       },
       "openRouter": {

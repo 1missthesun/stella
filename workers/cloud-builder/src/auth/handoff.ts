@@ -80,6 +80,13 @@ const CONFIRM_COPY = {
   },
 } as const;
 
+const TWIN_SUBMIT_WAIT_MS = 2_500;
+
+const EXPIRED_COPY = {
+  title: "This sign-in has expired",
+  detail: "Go back to Stella and sign in again.",
+} as const;
+
 const escapeHtml = (value: string) =>
   value
     .replaceAll("&", "&amp;")
@@ -88,7 +95,7 @@ const escapeHtml = (value: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
-const confirmPage = (copy: { title: string; detail: string }, action: string, websiteUrl: string): Response =>
+const confirmPage = (copy: { title: string; detail: string }, action: string | null, websiteUrl: string): Response =>
   new Response(
     `<!doctype html>
 <html lang="en">
@@ -110,7 +117,7 @@ button{width:100%;padding:12px 16px;border:0;border-radius:999px;background:var(
 <main>
 <h1>${escapeHtml(copy.title)}</h1>
 <p>${escapeHtml(copy.detail)}</p>
-<form method="post" action="${escapeHtml(action)}"><button type="submit">Continue</button></form>
+${action ? `<form method="post" action="${escapeHtml(action)}"><button type="submit">Continue</button></form>` : ""}
 </main>
 </body>
 </html>`,
@@ -230,16 +237,39 @@ export const stellaHandoff = (config: HandoffConfig) => {
     const requestId = text(ctx.query?.requestId);
     const ott = readOttCookie(ctx.headers);
     const row = REQUEST_ID_PATTERN.test(requestId) ? await linkRow(requestId) : null;
-    const pending = Boolean(row && row.status === "pending" && row.expires_at > Date.now() && ott);
-    if (ctx.request?.method !== "POST") {
-      if (!pending) return withClearedOttCookie(doneRedirect());
+    const isPost = ctx.request?.method === "POST";
+    // A row that is gone or completed already reached the app (or a twin
+    // submit did), so the browser can say it's done. A pending one that
+    // can't finish here must say so, or the browser claims success while
+    // the app never signs in.
+    const stale = row?.status === "pending" ? (row.expires_at <= Date.now() ? "expired" : !ott ? "no_cookie" : null) : null;
+    const expiredPage = (reason: string) => {
+      console.warn(JSON.stringify({ event: "auth_handoff_stale", path, method: isPost ? "POST" : "GET", reason }));
+      return withClearedOttCookie(confirmPage(EXPIRED_COPY, null, config.websiteUrl));
+    };
+    if (!isPost) {
+      if (stale) return expiredPage(stale);
+      if (row?.status !== "pending") return withClearedOttCookie(doneRedirect());
       const action = `${config.backendUrl}/api/auth${path}?requestId=${encodeURIComponent(requestId)}`;
       return confirmPage(copy, action, config.websiteUrl);
     }
     if (!isSameOriginPost(ctx.request)) return bridgeResponse(403);
-    if (pending) {
+    if (stale) return expiredPage(stale);
+    if (row?.status === "pending") {
       const { token, userId } = await exchangeOtt(ott);
-      if (token && userId) await completeLinkRequest(requestId, token, userId);
+      if (token && userId) {
+        await completeLinkRequest(requestId, token, userId);
+      } else {
+        // A double-click sends two POSTs with one token: the browser shows
+        // the second, whose exchange fails while the first may still be
+        // finishing. Only call it expired if nothing completes the row.
+        let after = await linkRow(requestId);
+        if (after?.status === "pending") {
+          await new Promise((resolve) => setTimeout(resolve, TWIN_SUBMIT_WAIT_MS));
+          after = await linkRow(requestId);
+        }
+        if (after?.status === "pending") return expiredPage("ott_rejected");
+      }
     }
     return withClearedOttCookie(doneRedirect(303));
   };

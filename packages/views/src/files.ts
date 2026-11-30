@@ -32,6 +32,8 @@ export type ViewStatusFile = {
   shown?: boolean;
   /** Milliseconds from reading that source to its first tree. */
   renderMs: number | null;
+  /** While loading: why it hasn't started yet, as the host sees it (the engine hasn't answered). */
+  waiting?: string;
   at: number;
 };
 

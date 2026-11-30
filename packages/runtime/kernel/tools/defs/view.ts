@@ -419,10 +419,13 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       let notRendered: string | null = null;
       if (host && !run) {
         const last = await readViewStatus(filePath);
+        const ours = last?.source === viewSourceHash(source);
         notRendered =
-          last?.status === "loading"
-            ? `it was still starting after ${FIRST_RENDER_WAIT_MS / 1000} s (long work before its first render? move it into an effect)`
-            : `Stella didn't pick the file up within ${FIRST_RENDER_WAIT_MS / 1000} s`;
+          ours && last?.status === "loading" && last.waiting
+            ? last.waiting
+            : ours && last?.status === "loading"
+              ? `it was still starting after ${FIRST_RENDER_WAIT_MS / 1000} s (long work before its first render? move it into an effect)`
+              : `Stella didn't pick the file up within ${FIRST_RENDER_WAIT_MS / 1000} s`;
       }
 
       // A view shown by its slug keeps its version's time, so every device's history has it once.

@@ -40,6 +40,7 @@ pub fn wake_all() {
 pub fn send_any_thread(v: serde_json::Value) {
     OUTBOX.lock().unwrap_or_else(|e| e.into_inner()).push(v);
     wake_all();
+    crate::pump::note_waiting();
 }
 
 fn bg(eng: &Engine, node: u32) -> rune::Color {
@@ -764,6 +765,16 @@ fn wake_dirty(polling: u32) {
     }
 }
 
+/// The bridge drained and the outbox written with no window polling (`pump.rs`): a shown window
+/// the compositor gives no frames never polls.
+pub fn pump_unpolled() {
+    if !crate::pump::taken() {
+        return;
+    }
+    flush_outbox();
+    drain(0);
+}
+
 fn flush_outbox() {
     let out = std::mem::take(&mut *OUTBOX.lock().unwrap_or_else(|e| e.into_inner()));
     for v in out {
@@ -939,6 +950,7 @@ fn sync_inputs(s: &mut Win) {
 }
 
 pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
+    crate::pump::taken();
     flush_outbox();
     #[cfg(target_os = "windows")]
     crate::webview::tick();

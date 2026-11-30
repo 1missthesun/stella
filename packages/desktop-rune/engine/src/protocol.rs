@@ -215,6 +215,7 @@ pub fn read_loop(mut out: impl Read, tx: mpsc::Sender<Msg>, waker: Arc<Mutex<Opt
         if let Some(w) = waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             w();
         }
+        crate::pump::note_waiting();
     }
     // Disconnect wakes the UI so it can notice.
     drop(tx);

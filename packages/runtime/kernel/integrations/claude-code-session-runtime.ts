@@ -1,4 +1,5 @@
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
+import { forkTimeoutFiber } from "../cli/effect-runtime.js";
 import { spawn } from "child_process";
 import { claudeCodeQuitting, claudeCodeResumed, markClaudeCodeQuitting } from "./claude-code-quitting.js";
 import { signalOwnChild } from "@stella/node-shared/shared/process-identity.js";
@@ -27,7 +28,7 @@ import {
 import { watchChildStdio } from "../shared/child-stdio.js";
 import { trackAgentProcess } from "../shared/agent-process-registry.js";
 import { adoptContainedProcess, createTaskContainment, releaseContainment } from "../shared/task-containment.js";
-import { recordTaskProcess } from "../shared/task-processes.js";
+import { hasChildProcesses, recordTaskProcess } from "../shared/task-processes.js";
 import { sanitizeSensitiveData } from "@stella/contracts/sensitive-data";
 import {
   isSafeguardBlockText,
@@ -122,6 +123,8 @@ type ClaudeCodeInjectInput = {
 export type ClaudeCodeTurnRequest = {
   runId?: string;
   sessionKey: string;
+  /** How long the session's process may sit idle before it is closed (the next turn resumes it). */
+  idleCloseMs?: number;
   persistedSessionId?: string;
   modelId: string;
   stellaAppDir?: string;
@@ -287,6 +290,14 @@ type ClaudeCodeProcessState = {
   finished?: BackgroundTask[];
   echoAt?: number;
   background?: ClaudeCodeBackgroundTaskInfo[];
+  /** When its background commands last changed or one reported: its wake may still be on the way. */
+  backgroundChangedAt?: number;
+  /**
+   * Commands Claude Code runs in the foreground of a tool call (`task_started` with `is_backgrounded: false`, verified
+   * against CLI 2.1.332). It still announces their end with a `task_notification` (no `output_file`), which is the
+   * tool call's own result, not a background command reporting.
+   */
+  foregroundTasks?: Set<string>;
   endReason?: string;
   backgroundTold?: true;
 };
@@ -351,6 +362,34 @@ const backgroundTaskOf = (
     ...(outputFile ? { outputFile } : {}),
   };
 };
+/**
+ * Tracks the commands Claude Code runs in the foreground; true for the `task_notification` that ends one, which is no
+ * background work (it must not hold the process as a wake that never comes). A command moved to the background later
+ * shows up in `background_tasks_changed` and counts as background from then on.
+ */
+const noteForegroundTask = (
+  processState: ClaudeCodeProcessState,
+  line: ClaudeStreamEvent,
+  backgroundList: ClaudeCodeBackgroundTaskInfo[] | undefined,
+): boolean => {
+  if (backgroundList) {
+    for (const task of backgroundList) processState.foregroundTasks?.delete(task.id);
+    return false;
+  }
+  if (line.type !== "system" || typeof line.task_id !== "string") return false;
+  if (line.subtype === "task_started") {
+    if (line.is_backgrounded === false) (processState.foregroundTasks ??= new Set()).add(line.task_id);
+    return false;
+  }
+  if (line.subtype === "task_updated") {
+    const patch = asObject(line.patch);
+    if (patch?.is_backgrounded === true) processState.foregroundTasks?.delete(line.task_id);
+    return false;
+  }
+  if (line.subtype !== "task_notification" || !processState.foregroundTasks?.has(line.task_id)) return false;
+  processState.foregroundTasks.delete(line.task_id);
+  return !(typeof line.output_file === "string" && line.output_file.trim());
+};
 type ClaudeCodeSession = {
   sessionId: string;
   reseededSessionId?: string;
@@ -359,6 +398,8 @@ type ClaudeCodeSession = {
   turnCount: number;
   resumeReady: boolean;
   running: boolean;
+  /** Its request's `idleCloseMs`: how long its process may sit idle. */
+  idleCloseMs?: number;
   queue: {
     request: ClaudeCodeTurnRequest;
     resolve: (result: ClaudeCodeTurnResult) => void;
@@ -505,6 +546,8 @@ const DEFAULT_STEP_TOOL_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
 const DEFAULT_TOOL_CATALOG_TIMEOUT_MS = 40 * 1000;
 const MAX_ADRIFT_LINES = 50_000;
 const ADRIFT_REWAKE_INTERVAL_MS = 30 * 1000;
+/** A process whose background commands changed this recently is kept: the wake for one that ended may still be coming. */
+const BACKGROUND_SETTLE_MS = 2 * 60 * 1000;
 const endAdrift = (processState: ClaudeCodeProcessState) => {
   const held = processState.adrift;
   held?.rewake?.();
@@ -1867,6 +1910,21 @@ const writeSessionSettings = (session: ClaudeCodeSession) => {
   fs.chmodSync(settingsPath, 0o600);
   session.settingsPath = settingsPath;
 };
+/**
+ * What keeps a session's process open right now: a turn, Claude Code's own background commands or monitors (which
+ * wake the task when they end, and end with the process), or a wake it is answering.
+ */
+const processHeldNow = (session: ClaudeCodeSession): string | undefined => {
+  const processState = session.process;
+  if (!processState) return undefined;
+  if (session.running || session.queue.length > 0 || processState.pending.length > 0) return "a turn";
+  if ((session.backgroundTasks ?? 0) > 0 || (processState.background?.length ?? 0) > 0) return "background commands";
+  if (processState.adrift) return "a background wake";
+  if (processState.backgroundChangedAt !== undefined && steadyNow() - processState.backgroundChangedAt < BACKGROUND_SETTLE_MS) {
+    return "a background command that just ended";
+  }
+  return undefined;
+};
 const cleanupSessionArtifacts = (session: ClaudeCodeSession) => {
   if (!session.artifactDir) {
     return;
@@ -1957,6 +2015,7 @@ class ClaudeCodeSessionRuntime {
   activeProcesses = new Map<string, ChildProcess>();
   closeWhenIdle = new Set<string>();
   idleCloseTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  idleTimers = new Map<string, () => void>();
   usageLimitWakers = new Map<string, () => void>();
   wakeUsageLimitHolds(select: (sessionKey: string) => boolean = () => true): number {
     let woken = 0;
@@ -1970,6 +2029,7 @@ class ClaudeCodeSessionRuntime {
   }
   async runTurn(request: ClaudeCodeTurnRequest): Promise<ClaudeCodeTurnResult> {
     this.clearIdleCloseTimer(request.sessionKey);
+    this.clearIdleTimer(request.sessionKey);
     const session = ensureSessionState(
       this.sessions,
       request,
@@ -1980,6 +2040,7 @@ class ClaudeCodeSessionRuntime {
       request.onSessionId?.(session.sessionId);
     }
     session.lastUsedAt = steadyNow();
+    if (request.idleCloseMs !== undefined) session.idleCloseMs = request.idleCloseMs;
     return await new Promise<ClaudeCodeTurnResult>((resolve, reject) => {
       session.queue.push({ request, resolve, reject });
       this.pumpSession(request.sessionKey, session);
@@ -2010,6 +2071,16 @@ class ClaudeCodeSessionRuntime {
     }
     this.closeSession(sessionKey, session);
   }
+  /**
+   * A task's run is over: closes its process unless anything of it may still be going (a turn, Claude Code's own
+   * background commands or monitors, a wake it is answering, any live child process). Those are left to the idle close,
+   * which keeps checking.
+   */
+  releaseSession(sessionKey: string) {
+    const session = this.sessions.get(sessionKey);
+    if (!session?.process || session.running || session.queue.length > 0) return;
+    void this.closeIfIdle(sessionKey, session, "finished");
+  }
   scheduleSessionCloseWhenIdle(sessionKey: string, timeoutMs: number) {
     this.clearIdleCloseTimer(sessionKey);
     const timer = setTimeout(
@@ -2024,8 +2095,53 @@ class ClaudeCodeSessionRuntime {
     if (timer) clearTimeout(timer);
     this.idleCloseTimers.delete(sessionKey);
   }
+  clearIdleTimer(sessionKey: string) {
+    this.idleTimers.get(sessionKey)?.();
+    this.idleTimers.delete(sessionKey);
+  }
+  /**
+   * Closes the session's process once it has sat idle for its `idleCloseMs` (default SESSION_IDLE_TTL_MS), on its own
+   * timer: before, idle processes were only swept when some other session's turn ended. Re-checks while it is held.
+   */
+  armIdleClose(sessionKey: string, session: ClaudeCodeSession) {
+    this.clearIdleTimer(sessionKey);
+    if (!session.process) return;
+    const ttl = session.idleCloseMs ?? SESSION_IDLE_TTL_MS;
+    const cancel = forkTimeoutFiber(Math.max(1_000, ttl), () => {
+      this.idleTimers.delete(sessionKey);
+      void this.closeIfIdle(sessionKey, session, "idle");
+    });
+    this.idleTimers.set(sessionKey, cancel);
+  }
+  /** What still needs this session's process, if anything; a process that may be running work is never closed. */
+  async processHeldBy(session: ClaudeCodeSession): Promise<string | undefined> {
+    const held = processHeldNow(session);
+    if (held || !session.process) return held;
+    const pid = session.process.child.pid;
+    if (pid === undefined) return undefined;
+    const children = await hasChildProcesses(pid);
+    if (children === null) return "an unreadable process list";
+    return children ? "live child processes" : undefined;
+  }
+  async closeIfIdle(sessionKey: string, session: ClaudeCodeSession, why: "idle" | "finished") {
+    const processState = session.process;
+    if (!processState || processState.closed) return;
+    let held = await this.processHeldBy(session).catch(() => "a failed check");
+    // The check takes a moment: whatever started meanwhile (a turn, a wake) wins.
+    if (this.sessions.get(sessionKey) !== session || session.process !== processState || processState.closed) return;
+    held ??= processHeldNow(session);
+    if (held === "a turn") return;
+    if (held) {
+      console.info("[claude-code] kept a session's process", { sessionKey, why, heldBy: held });
+      this.armIdleClose(sessionKey, session);
+      return;
+    }
+    console.info("[claude-code] closed a session's process", { sessionKey, why, idleMs: steadyNow() - session.lastUsedAt });
+    this.closeSession(sessionKey, session);
+  }
   closeSession(sessionKey: string, session: ClaudeCodeSession) {
     this.clearIdleCloseTimer(sessionKey);
+    this.clearIdleTimer(sessionKey);
     const child = session.process?.child;
     if (child && this.activeProcesses.get(sessionKey) === child) {
       this.activeProcesses.delete(sessionKey);
@@ -2068,27 +2184,31 @@ class ClaudeCodeSessionRuntime {
     this.closeWhenIdle.clear();
     for (const timer of this.idleCloseTimers.values()) clearTimeout(timer);
     this.idleCloseTimers.clear();
+    for (const cancel of this.idleTimers.values()) cancel();
+    this.idleTimers.clear();
   }
   pruneIdleSessions() {
     const now = steadyNow();
     for (const [sessionKey, session] of this.sessions.entries()) {
       if (session.running || session.queue.length > 0) continue;
-      if ((session.backgroundTasks ?? 0) > 0 || session.process?.adrift) {
+      if (now - session.lastUsedAt <= (session.idleCloseMs ?? SESSION_IDLE_TTL_MS)) continue;
+      if (session.process) {
+        void this.closeIfIdle(sessionKey, session, "idle");
         continue;
       }
-      if (now - session.lastUsedAt > SESSION_IDLE_TTL_MS) {
-        cleanupSessionProcess(session);
-        cleanupSessionMcpHost(session);
-        cleanupSessionArtifacts(session);
-        this.sessions.delete(sessionKey);
-      }
+      this.clearIdleTimer(sessionKey);
+      cleanupSessionMcpHost(session);
+      cleanupSessionArtifacts(session);
+      this.sessions.delete(sessionKey);
     }
   }
   pumpSession(sessionKey: string, session: ClaudeCodeSession) {
     if (session.running) return;
     const job = session.queue.shift();
     if (!job) {
+      session.lastUsedAt = steadyNow();
       this.pruneIdleSessions();
+      if (this.sessions.get(sessionKey) === session) this.armIdleClose(sessionKey, session);
       return;
     }
     session.running = true;
@@ -3646,6 +3766,9 @@ class ClaudeCodeSessionRuntime {
     line: ClaudeStreamEvent,
   ) {
     const backgroundList = backgroundTaskListOf(line);
+    if (noteForegroundTask(processState, line, backgroundList)) return false;
+    const finished = backgroundTaskOf(line);
+    if (backgroundList || finished) processState.backgroundChangedAt = steadyNow();
     if (backgroundList) {
       session.backgroundTasks = backgroundList.length;
       processState.background = backgroundList;
@@ -3653,7 +3776,6 @@ class ClaudeCodeSessionRuntime {
         session.onBackgroundTasks?.(backgroundList);
       } catch {}
     }
-    const finished = backgroundTaskOf(line);
     const echo = finished !== undefined && echoesEndedSession(finished);
     if (processState.closed) return false;
     if (processState.pending.length > 0) {
@@ -4024,6 +4146,10 @@ export const wakeClaudeCodeUsageLimitHolds = (select?: (sessionKey: string) => b
   runtime.wakeUsageLimitHolds(select);
 export const closeClaudeCodeSessionWhenIdle = (sessionKey: string) => {
   runtime.closeSessionWhenIdle(sessionKey);
+};
+/** Closes a finished task's process now unless Claude Code still runs its own background commands, which its idle close waits out. */
+export const releaseClaudeCodeSession = (sessionKey: string) => {
+  runtime.releaseSession(sessionKey);
 };
 export const scheduleClaudeCodeSessionCloseWhenIdle = (
   sessionKey: string,

@@ -1858,6 +1858,10 @@ export function desktopChats(options: DesktopChatsOptions) {
                   ? {
                       endAgentRun: async (run, _context, end) => {
                         const outcome = agentRunOutcome(end);
+                        // A task that is done keeps no CLI process (each is ~120-220 MB); a later message resumes it.
+                        if (!end?.waiting && (end?.finished || end?.error !== undefined)) {
+                          for (const engine of cliEngines) engine.release(conversationId, run.threadId);
+                        }
                         agentRunEnded?.({
                           conversationId,
                           threadId: run.threadId,

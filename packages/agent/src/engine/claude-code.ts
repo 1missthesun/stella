@@ -243,6 +243,8 @@ export type ClaudeCodeTransport = {
    */
   inlineImages?<T extends { type: string }>(content: readonly T[]): Promise<readonly T[]>;
   close?(session: ClaudeCodeSessionRef): void;
+  /** Closes the session's process when nothing of it is still running (else leaves it to its idle close); defaults to `close`. */
+  release?(session: ClaudeCodeSessionRef): void;
   wakeUsageLimitHolds?(sessionKeys: ReadonlySet<string>): number;
 };
 
@@ -2114,6 +2116,18 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         if (session.binding.session.conversationId === conversationId && session.turn && !session.turn.done) return true;
       }
       return false;
+    },
+    /**
+     * Lets a task's CLI process go once its run is over (it finished or failed): the next message to it
+     * resumes the same CLI session. A turn still in flight is left alone.
+     */
+    release(conversationId: string, threadId: string) {
+      for (const session of sessions.values()) {
+        const ref = session.binding.session;
+        if (ref.conversationId !== conversationId || ref.threadId !== threadId) continue;
+        if (session.turn && !session.turn.done) continue;
+        (options.transport.release ?? options.transport.close)?.call(options.transport, ref);
+      }
     },
     close(conversationId: string) {
       for (const [id, session] of sessions) {

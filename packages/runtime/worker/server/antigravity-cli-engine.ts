@@ -153,6 +153,7 @@ const transportFor = (session: OpenSession, runtime: ReturnType<typeof createAnt
       });
     },
     close: (ref) => runtime.close(ref.sessionKey),
+    release: (ref) => runtime.release(ref.sessionKey),
   };
 };
 

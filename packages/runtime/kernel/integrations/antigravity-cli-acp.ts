@@ -53,7 +53,12 @@ const NETWORK_LOSS_SILENCE_MS = 20_000;
 const NETWORK_LOSS_DRAIN_MS = 3_000;
 const NETWORK_LOST = "The network changed and the model request timed out.";
 const TAKE_IN_LIMIT_MS = 2_000;
-const IDLE_CLOSE_MS = 20 * 60_000;
+/**
+ * An idle agy process closes after this; the next turn resumes its conversation in a new one. agy runs no commands of
+ * its own for Stella (its shell, subagents and schedules are withheld, see antigravity-native-tools.ts): Stella's shells,
+ * helpers and schedules live outside it and wake the task with a new turn.
+ */
+const IDLE_CLOSE_MS = 10 * 60_000;
 const SIGN_OUT_CHECK_MS = 1_000;
 const START_TIMEOUT_MS = 60_000;
 /**
@@ -989,6 +994,13 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
       }
       void proc.rpc.request("session/close", { sessionId: proc.sessionId }).catch(() => undefined);
       kill(proc, "Closed.");
+    },
+    /** The task's run is over: closes its process now unless a turn is on it (that turn's end arms the idle close). */
+    release(sessionKey: string) {
+      const proc = procs.get(sessionKey);
+      if (!proc || proc.turn || proc.exited) return;
+      if (proc.sessionId) void proc.rpc.request("session/close", { sessionId: proc.sessionId }).catch(() => undefined);
+      kill(proc, "Finished.");
     },
     closeAll() {
       for (const key of [...forks.keys()]) dropFork(key);

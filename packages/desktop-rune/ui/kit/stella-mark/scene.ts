@@ -367,16 +367,3 @@ function buildSteady(base: Ctx, state: StellaCharacterState, shape: StellaCharac
   return layers;
 }
 
-const eyeCentre = (eyes: readonly (readonly Point[])[]): [number, number] => {
-  let x = 0,
-    y = 0,
-    n = 0;
-  for (const e of eyes)
-    for (const p of e) {
-      x += p[0];
-      y += p[1];
-      n++;
-    }
-  return [x / n, y / n];
-};
-

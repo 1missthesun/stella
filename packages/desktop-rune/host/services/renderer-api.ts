@@ -4,8 +4,8 @@
 import { createElectronApi } from "@stella/contracts/desktop/electron-api";
 import type { TypedIpcRenderer } from "@stella/contracts/desktop/ipc-contract";
 import { IPC_UI_STATE_KV_SNAPSHOT } from "@stella/contracts/desktop/ipc-channels";
-import { BrowserWindow, hostWindows } from "../electron/browser-window";
-import type { WebContents } from "../electron/web-contents";
+import { BrowserWindow, hostWindows } from "../platform/browser-window";
+import type { WebContents } from "../platform/web-contents";
 
 export type ElectronApi = ReturnType<typeof createElectronApi>;
 

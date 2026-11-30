@@ -134,11 +134,6 @@ import type {
 import type { ExternalOpener } from "./external-openers.js";
 import type { MemorySyncEraseResult, MemorySyncStatus } from "./memory-sync.js";
 import type { UiState } from "./ui.js";
-import type {
-  ContextMenuCollectReply,
-  ContextMenuCollectRequest,
-  ContextMenuSelection,
-} from "./context-menu.js";
 import {
   IPC_PI_CHAT_EVENTS,
   IPC_PI_CHAT_REQUEST,
@@ -244,9 +239,6 @@ import {
   IPC_COMPANION_SET_EXPANDED,
   IPC_COMPANION_SET_VISIBLE,
   IPC_COMPANION_SHOW_CONTEXT_MENU,
-  IPC_CONTEXT_MENU_COLLECT,
-  IPC_CONTEXT_MENU_ITEMS,
-  IPC_CONTEXT_MENU_SELECT,
   IPC_COMPANION_STATE,
   IPC_COMPANION_TOGGLE_EXPANDED,
   IPC_COMPANION_VISIBLE_CHANGED,
@@ -262,7 +254,6 @@ import {
   IPC_DEVICE_GET_ID,
   IPC_DIAGNOSTICS_EXPORT_LOGS,
   IPC_DIAGNOSTICS_OPEN_LOGS,
-  IPC_DIAGNOSTICS_RECORD_HEAP_TRACE,
   IPC_DIAGNOSTICS_REPORT_ERROR,
   IPC_DIAGNOSTICS_REPORT_TIMING,
   IPC_DICTATION_ACTIVE_CHANGED,
@@ -504,7 +495,6 @@ import {
   IPC_WINDOW_IS_MAXIMIZED,
   IPC_WINDOW_MAXIMIZE,
   IPC_WINDOW_MINIMIZE,
-  IPC_WINDOW_SET_NATIVE_BUTTONS_VISIBLE,
   IPC_WINDOW_SHOW,
 } from "./ipc-channels.js";
 
@@ -1236,10 +1226,6 @@ export type IpcInvokeContract = {
     [suspended: boolean],
     { supported: boolean; suspended: boolean }
   >;
-  [IPC_DIAGNOSTICS_RECORD_HEAP_TRACE]: Invoke<
-    [payload: { durationMs?: number }],
-    FileResult
-  >;
   [IPC_DIAGNOSTICS_OPEN_LOGS]: Invoke<[], FileResult>;
   [IPC_DIAGNOSTICS_EXPORT_LOGS]: Invoke<[], FileResult>;
   [IPC_PROMPT_PRESETS_LIST]: Invoke<
@@ -1674,7 +1660,6 @@ export type IpcSendContract = {
   [IPC_WINDOW_MAXIMIZE]: [];
   [IPC_WINDOW_CLOSE]: [];
   [IPC_WINDOW_SHOW]: [target?: "full"];
-  [IPC_WINDOW_SET_NATIVE_BUTTONS_VISIBLE]: [visible: boolean];
   [IPC_APP_SET_READY]: [ready: boolean];
   [IPC_APP_RELOAD]: [];
   [IPC_APP_RELAUNCH]: [];
@@ -1738,7 +1723,6 @@ export type IpcSendContract = {
   [IPC_COMPANION_PUBLISH_STATE]: [state: CompanionState];
   [IPC_SHELL_OPEN_EXTERNAL]: [url: string];
   [IPC_SHELL_SHOW_IN_FOLDER]: [filePath: string];
-  [IPC_CONTEXT_MENU_ITEMS]: [reply: ContextMenuCollectReply];
   [IPC_DIAGNOSTICS_REPORT_ERROR]: [
     payload: {
       message?: string;
@@ -1822,8 +1806,6 @@ export type IpcEventContract = {
   [IPC_SCHEDULE_UPDATED]: void;
   [IPC_DISPLAY_CANVAS_HTML_CHANGED]: void;
   [IPC_LOCAL_CHAT_UPDATED]: LocalChatUpdatedPayload | null;
-  [IPC_CONTEXT_MENU_COLLECT]: ContextMenuCollectRequest;
-  [IPC_CONTEXT_MENU_SELECT]: ContextMenuSelection;
 };
 
 export type IpcInvokeChannel = keyof IpcInvokeContract;

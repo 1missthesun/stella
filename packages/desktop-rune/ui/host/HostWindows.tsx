@@ -5,7 +5,7 @@
 
 import { memo, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { EngineWindowContext } from "./engine-window";
-import type { WindowSnapshot } from "../../host/electron/browser-window";
+import type { WindowSnapshot } from "../../host/platform/browser-window";
 import { MessageBoxes } from "./MessageBoxes";
 import { PopupMenus } from "./PopupMenus";
 import { MediaWindow } from "./MediaWebView";

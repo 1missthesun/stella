@@ -5,7 +5,7 @@
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { applyExifOrientation } from "../../../runtime/kernel/shared/exif-orientation";
+import { applyExifOrientation } from "@stella/node-shared/shared/exif-orientation";
 
 type Photon = typeof import("@silvia-odwyer/photon-node");
 
@@ -16,7 +16,7 @@ export type ImageJob = { id: number; path?: string; base64?: string; longEdge: n
 export type ImageResult = { id: number; ok: true; width: number; height: number; fullWidth: number; fullHeight: number; type: string; base64: string } | { id: number; ok: false; error: string };
 
 let photon: Photon | null = null;
-const load = (): Photon => (photon ??= createRequire(path.join(import.meta.dir, "../../../desktop/package.json"))("@silvia-odwyer/photon-node") as Photon);
+const load = (): Photon => (photon ??= createRequire(path.join(import.meta.dir, "../../package.json"))("@silvia-odwyer/photon-node") as Photon);
 
 /** Types that can hold transparency, kept as PNG when shrunk. */
 const ALPHA = new Set(["image/png", "image/gif", "image/webp"]);

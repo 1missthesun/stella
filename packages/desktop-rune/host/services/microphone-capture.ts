@@ -1,10 +1,10 @@
-// Rune's dictation microphone (master: services/microphone-capture.ts). Master streams the mic
-// through its macOS-only `mic_capture` helper; on Linux and Windows the engine captures the
+// The dictation microphone. main/services/microphone-capture.ts streams the mic
+// through the macOS-only `mic_capture` helper; on Linux and Windows the engine captures the
 // default input (engine/src/mic.rs) in the same format, so a dictation opens no WebView. macOS
-// keeps master's helper.
+// keeps that helper.
 
-import type { CaptureEvent, CaptureSink } from "../../../desktop/electron/services/microphone-capture";
-import { engine, onEngine } from "../electron/engine";
+import { MacHelperMicrophoneCapture, type CaptureEvent, type CaptureSink } from "../../main/services/microphone-capture";
+import { engine, onEngine } from "../platform/engine";
 import { testMicrophone, type MicEvent, type MicSource } from "./test-microphone";
 
 const MAX_HELD_BYTES = 60 * 32_000;
@@ -20,12 +20,6 @@ type Capture = {
   unclaimedTimer: ReturnType<typeof setTimeout> | null;
 };
 
-
-const master = () =>
-  require("../../../desktop/electron/services/microphone-capture.ts") as {
-    __electron_MicrophoneCapture: new (isAllowed: () => boolean) => MicrophoneCapture;
-  };
-
 export class MicrophoneCapture {
   private generation = 0;
   private current: Capture | null = null;
@@ -39,7 +33,7 @@ export class MicrophoneCapture {
       this.isAllowed = () => true;
       return;
     }
-    if (process.platform === "darwin") return new (master().__electron_MicrophoneCapture)(isAllowed);
+    if (process.platform === "darwin") return new MacHelperMicrophoneCapture(isAllowed) as unknown as MicrophoneCapture;
   }
 
   prepare(): boolean {

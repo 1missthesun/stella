@@ -115,9 +115,6 @@ import {
   IPC_COMPANION_SET_EXPANDED,
   IPC_COMPANION_SET_VISIBLE,
   IPC_COMPANION_SHOW_CONTEXT_MENU,
-  IPC_CONTEXT_MENU_COLLECT,
-  IPC_CONTEXT_MENU_ITEMS,
-  IPC_CONTEXT_MENU_SELECT,
   IPC_COMPANION_STATE,
   IPC_COMPANION_TOGGLE_EXPANDED,
   IPC_COMPANION_VISIBLE_CHANGED,
@@ -133,7 +130,6 @@ import {
   IPC_DEVICE_GET_ID,
   IPC_DIAGNOSTICS_EXPORT_LOGS,
   IPC_DIAGNOSTICS_OPEN_LOGS,
-  IPC_DIAGNOSTICS_RECORD_HEAP_TRACE,
   IPC_DIAGNOSTICS_REPORT_ERROR,
   IPC_DIAGNOSTICS_REPORT_TIMING,
   IPC_DICTATION_ACTIVE_CHANGED,
@@ -374,7 +370,6 @@ import {
   IPC_WINDOW_IS_MAXIMIZED,
   IPC_WINDOW_MAXIMIZE,
   IPC_WINDOW_MINIMIZE,
-  IPC_WINDOW_SET_NATIVE_BUTTONS_VISIBLE,
   IPC_WINDOW_SHOW,
 } from "./ipc-channels.js";
 
@@ -452,7 +447,6 @@ export const createElectronApi = (
       close: sender(IPC_WINDOW_CLOSE),
       isMaximized: invoker(IPC_WINDOW_IS_MAXIMIZED),
       show: sender(IPC_WINDOW_SHOW),
-      setNativeButtonsVisible: sender(IPC_WINDOW_SET_NATIVE_BUTTONS_VISIBLE),
     },
 
     display: {
@@ -807,8 +801,6 @@ export const createElectronApi = (
       getOnboardingCompleted: invoker(IPC_PREFERENCES_GET_ONBOARDING_COMPLETED),
       setOnboardingCompleted: invoker(IPC_PREFERENCES_SET_ONBOARDING_COMPLETED),
       setGlobalShortcutsSuspended: invoker(IPC_GLOBAL_SHORTCUTS_SET_SUSPENDED),
-      recordHeapTrace: (durationMs?: number) =>
-        ipc.invoke(IPC_DIAGNOSTICS_RECORD_HEAP_TRACE, { durationMs }),
       reportError: sender(IPC_DIAGNOSTICS_REPORT_ERROR),
       reportTiming: sender(IPC_DIAGNOSTICS_REPORT_TIMING),
       openLogs: invoker(IPC_DIAGNOSTICS_OPEN_LOGS),
@@ -935,12 +927,6 @@ export const createElectronApi = (
       getExtensionClients: invoker(IPC_BROWSER_EXTENSION_GET_CLIENTS),
       setExtensionRouting: invoker(IPC_BROWSER_EXTENSION_SET_ROUTING),
       onExtensionClients: on(IPC_BROWSER_EXTENSION_CLIENTS_CHANGED),
-    },
-
-    contextMenu: {
-      onCollect: on(IPC_CONTEXT_MENU_COLLECT),
-      reply: sender(IPC_CONTEXT_MENU_ITEMS),
-      onSelect: on(IPC_CONTEXT_MENU_SELECT),
     },
 
     media: {

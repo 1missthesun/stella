@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createChatScrollFlags, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
-import type { LegendListRef } from "@legendapp/list/react";
 import { AT_BOTTOM_TOLERANCE_PX, shouldFollowSend } from "@/shell/chat-follow-target";
 import {
   ChatHistoryPaginationGate,
@@ -36,8 +35,12 @@ export type ChatScrollThumb = { top: number; height: number; visible: boolean };
 export type ChatScrollThumbHandle = (thumb: ChatScrollThumb) => void;
 
 /** A row the list can bring into view without it being built: `scroll_key_to` in the engine. */
-export type ChatListRef = LegendListRef & {
+export type ChatListRef = {
+  getState: () => { scroll: number; scrollLength: number; contentLength: number; isAtEnd: boolean };
+  scrollToEnd: (options?: { animated?: boolean }) => Promise<void>;
+  scrollToOffset: (options: { offset: number; animated?: boolean }) => Promise<void>;
   scrollToKey: (key: string, viewPosition?: number) => void;
+  getScrollableNode: () => null;
 };
 
 /**
@@ -324,7 +327,7 @@ export function useChatScrollManagement({
     const ref: ChatListRef = {
       getState: () => {
         const m = metricsRef.current ?? { y: 0, maxY: 0, viewport: 0 };
-        return { scroll: m.y, scrollLength: m.viewport, contentLength: m.maxY + m.viewport, isAtEnd: m.maxY - m.y <= AT_END_PX } as ReturnType<LegendListRef["getState"]>;
+        return { scroll: m.y, scrollLength: m.viewport, contentLength: m.maxY + m.viewport, isAtEnd: m.maxY - m.y <= AT_END_PX };
       },
       scrollToEnd: async ({ animated = true } = {}) => {
         markProgrammatic();
@@ -339,7 +342,7 @@ export function useChatScrollManagement({
         void engine().scroll.toKey(scrollId, key, (metricsRef.current?.viewport ?? 0) * viewPosition);
       },
       getScrollableNode: () => null,
-    } as unknown as ChatListRef;
+    };
     return { current: ref as ChatListRef | null };
   }, [scrollId]);
 

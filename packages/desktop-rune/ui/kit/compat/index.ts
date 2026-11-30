@@ -1,5 +1,5 @@
-// desktop-ui's `@/ui/*` components with their props and DOM-shaped handlers, on Rune elements. Ported
-// surfaces use them directly; `ui/replace/ui/*` hands them to desktop-ui modules that import `@/ui/*`.
+// The `@/ui/*` components (buttons, fields, menus, dialogs) with their props and DOM-shaped handlers,
+// on Rune elements; modules that import `@/ui/*` get these.
 export { Button, type ButtonProps } from "./button";
 export { Input, NativeCheckbox, Select, Switch, TextField, type InputProps, type SelectOption, type SelectProps, type SwitchProps, type TextFieldProps } from "./fields";
 export * from "./icons";

@@ -1,16 +1,16 @@
-// Host services for the windowed app: Electron main under the shim, then the browser globals and
-// `window.electronAPI` of its main window, kept in step with that window (focus, visibility,
-// size, OS appearance), as preload.ts and Chromium provide them in Electron.
+// Host services for the windowed app: main's services on the platform (host/platform), then the
+// browser globals and `window.electronAPI` of its main window, kept in step with that window
+// (focus, visibility, size, OS appearance).
 
 import { installDom, type DomHost } from "../dom";
-import { hostWindows, openWindowFrom, type BrowserWindow } from "../electron/browser-window";
-import { engine } from "../electron/engine";
-import { clipboard, nativeTheme, shell } from "../electron/native";
-import { nativeImage } from "../electron/native-image";
-import { primaryDisplaySync } from "../electron/screen";
-import { RendererIpc } from "../electron/ipc";
+import { hostWindows, openWindowFrom, type BrowserWindow } from "../platform/browser-window";
+import { engine } from "../platform/engine";
+import { clipboard, nativeTheme, shell } from "../platform/native";
+import { nativeImage } from "../platform/native-image";
+import { primaryDisplaySync } from "../platform/screen";
+import { RendererIpc } from "../platform/ipc";
 import { installQuitHandling } from "./quit";
-import { bootElectronMain, type ElectronMainOptions } from "./electron-main";
+import { bootMain, type MainBootOptions } from "./main-boot";
 import { scopeDisposerMethod, scopeSubscriptions } from "./ui-scope";
 import { bootMark } from "./boot-trace";
 import { firstAppWindow, rendererApiFor, uiStateSnapshot, type ElectronApi } from "./renderer-api";
@@ -22,9 +22,9 @@ const viewportOf = (win: BrowserWindow) => {
   return { width: bounds.width, height: bounds.height, x: bounds.x, y: bounds.y, devicePixelRatio: primaryDisplaySync().scaleFactor };
 };
 
-export async function bootRuneServices(options: ElectronMainOptions): Promise<RuneServices> {
+export async function bootRuneServices(options: MainBootOptions): Promise<RuneServices> {
   scopeDisposerMethod(RendererIpc.prototype, "on");
-  await bootElectronMain(options);
+  await bootMain(options);
   installQuitHandling();
   bootMark("main-ready");
   const win = await firstAppWindow();

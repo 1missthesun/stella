@@ -12,7 +12,7 @@ import { useT } from "@/shared/i18n";
 import { derive, fontSize, mixOklch, radius, useTokens } from "../../theme";
 import { panelSurface } from "../surfaces";
 import { GeneratingGlow } from "./GeneratingGlow";
-import { encodedImageSize } from "../../../host/electron/encoded-image-size";
+import { encodedImageSize } from "../../../host/platform/encoded-image-size";
 
 export type InlineGeneratedImagePayload = Extract<DisplayPayload, { kind: "media" }>;
 

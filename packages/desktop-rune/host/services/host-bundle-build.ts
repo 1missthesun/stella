@@ -3,7 +3,7 @@
 
 import { renameSync } from "node:fs";
 import path from "node:path";
-import { hostBundlePlugin, zodLazyLocalesPlugin } from "../electron/plugin";
+import { hostBundlePlugin, zodLazyLocalesPlugin } from "./host-bundle-plugin";
 import { buildFolder, discardFolder, recordBuild, stampAll } from "./source-stamps";
 import { HOST_CACHE_DIR, hostBundleKey } from "./host-bundle";
 
@@ -11,7 +11,7 @@ const VLQ = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const VLQ_DIGIT = new Map([...VLQ].map((c, i) => [c, i]));
 
 /** Must stay in sync with `TRANSPARENT_FRAME` in ui-scope.ts (excluding native frames). */
-const TRANSPARENT_SOURCE = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|renderer-api)\.|electron[/\\]ipc\.)|[/\\]contracts[/\\]desktop[/\\]electron-api\./;
+const TRANSPARENT_SOURCE = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|renderer-api)\.|platform[/\\]ipc\.)|[/\\]contracts[/\\]desktop[/\\]electron-api\./;
 
 /**
  * Extracts exact 1-based `[startCol, endCol]` column intervals per 1-based generated line for all
@@ -73,7 +73,7 @@ function transparentColumnRanges(map: { sources?: string[]; mappings: string }):
 }
 
 const ENTRY = path.resolve(import.meta.dir, "../app.tsx");
-const BUILD_TOOLS = ["host-bundle-build.ts", "host-bundle.ts", "source-stamps.ts", "../electron/plugin.ts", "../main.tsx", "../../../../scripts/lib/module-paths.mjs"].map((f) => path.resolve(import.meta.dir, f));
+const BUILD_TOOLS = ["host-bundle-build.ts", "host-bundle.ts", "source-stamps.ts", "host-bundle-plugin.ts", "browser-pages.ts", "../main.tsx", "../../../../scripts/lib/module-paths.mjs"].map((f) => path.resolve(import.meta.dir, f));
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 const startedAt = Date.now();

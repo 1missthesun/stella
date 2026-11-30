@@ -312,7 +312,7 @@ export const ChatTimeline = memo(function ChatTimeline({
 }: ChatTimelineProps) {
   const t = useT();
   const tokens = useTokens();
-  const { rows, pending, olderPending } = useShownRows(incomingRows, conversationId);
+  const { rows, olderPending } = useShownRows(incomingRows, conversationId);
   const [replyHandoffController] = useState(createReplyHandoffController);
   const askRecords = useConversationUserAskRecords(conversationId);
   const [indicatorVacated, setIndicatorVacated] = useState(false);

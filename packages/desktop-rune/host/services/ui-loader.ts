@@ -47,7 +47,7 @@ export type UiLoaderOptions = {
   idleStopMs?: number;
   /** Boot from the bytecode boot bundle while it matches the sources, and keep it current (ui-cache.ts). */
   bootCache?: boolean;
-  /** The bundler process's script: a draft's own, so its `@/` and `ui/replace` resolve in the draft. */
+  /** The bundler process's script: a draft's own, so its `@/` imports resolve in the draft. */
   builder?: string;
   /** Where the bundle's externals (`react`) resolve from: the entry by default. A draft's UI takes the host's React. */
   requireFrom?: string;

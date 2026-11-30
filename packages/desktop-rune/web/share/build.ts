@@ -69,7 +69,7 @@ ${fontFiles.map((f) => `    <link rel="preload" as="font" type="font/${path.extn
 </html>
 `;
 fs.writeFileSync(path.join(outRoot, VIEW_SHARE_PAGE_PATH.replace(/^\//u, "")), html);
-fs.copyFileSync(path.join(REPO, "packages", "desktop-ui", "public", "stella-logo.svg"), path.join(outDir, "stella-logo.svg"));
+fs.copyFileSync(path.join(REPO, "packages", "desktop-rune", "public", "stella-logo.svg"), path.join(outDir, "stella-logo.svg"));
 // Every file but the page is named by its content: cache it for good.
 fs.writeFileSync(path.join(outRoot, "_headers"), `${VIEW_SHARE_ASSET_PREFIX}*\n  Cache-Control: public, max-age=31536000, immutable\n  X-Content-Type-Options: nosniff\n${VIEW_SHARE_PAGE_PATH}\n  Cache-Control: no-cache\n`);
 

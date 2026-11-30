@@ -43,7 +43,7 @@ export function useUpdateTransitionAppLook(): { blur?: number; scale?: number; m
   return { blur: applied.blur, scale: applied.scale, motion: applied.dur ? { dur: applied.dur, bounce: 0 } : undefined };
 }
 
-/** Electron's update-transition page, drawn by the full window over itself: the still of the old interface, the frost and the held mark. */
+/** The update transition, drawn by the full window over itself: the still of the old interface, the frost and the held mark. */
 export function UpdateTransitionLayer() {
   const { scene } = useTransition();
   const phase = useLaunchSplashPhase();

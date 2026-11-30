@@ -28,26 +28,38 @@ import { MobileActivityNotificationsBridge } from "@/global/mobile/MobileActivit
 import { ScheduleZoneReporter } from "@/features/schedule/use-schedule-zone";
 import { useDictationToggleBridge } from "@/shell/root-chrome/use-dictation-toggle-bridge";
 import { CompanionBridge } from "@/shell/companion/use-companion-bridge";
-import { AppSourceNotifications } from "../../replace/features/app-source/AppSourceNotifications";
+import { AppSourceNotifications } from "../../features/app-source/AppSourceNotifications";
 import { EmailNotifications } from "@/features/email/EmailNotifications";
 import { MemorySyncNotifications } from "@/features/cloud/MemorySyncNotifications";
 import { SavedValuesNotifications } from "@/features/saved-values/SavedValuesNotifications";
 import { useDisplayPayloadRouting } from "@/shell/root-chrome/use-display-payload-routing";
-import { useLastLocationRestore } from "../../replace/shell/root-chrome/use-last-location-restore";
-import { usePersistLastLocation } from "../../replace/shell/root-chrome/use-persist-last-location";
+import { useLastLocationRestore } from "../../shell/root-chrome/use-last-location-restore";
+import { usePersistLastLocation } from "../../shell/root-chrome/use-persist-last-location";
 import { shellBreakpointStore } from "@/shell/shell-breakpoints";
 import { platformCapabilities } from "@/platform/capabilities";
-import type { ChatColumnProps } from "@/features/chat/chat-column-types";
 import { dismissLaunchSplash } from "../../shell/launch-splash";
 import { ShellTopBarFull } from "../../shell/ShellTopBarFull";
 import { WorkspaceStage } from "../../shell/workspace-stage/WorkspaceStage";
 import { CloudStartupFailure } from "../../shell/CloudStartupFailure";
 import { SHELL_TOPBAR_HEIGHT } from "../../shell/metrics";
 import { TopInsetContext } from "../../shell/top-inset";
-import { mounted, Nothing } from "../mount";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
 import { CoveredSurface } from "../../kit";
 import { Outlet, useNavigate, useRouter, useRouterState } from "../route-store";
+import { ChatColumn } from "../../chat/ChatColumn";
+import { SelfHostPairScreen } from "../../global/self-host/SelfHostPairScreen";
+import { SignedOutLocalSync } from "../../global/local-mode/SignedOutLocalSync";
+import { SignOutDialog } from "../../global/auth/SignOutDialog";
+import { AccountSwitchGuard } from "../../global/local-mode/AccountSwitchGuard";
+import { FullShellDialogs } from "../../shell/full-shell-dialogs";
+import { SettingsDialogHost } from "../../shell/SettingsDialogHost";
+import { WhatsNewDialogHost } from "../../features/whats-new/WhatsNewDialog";
+import { FeedbackDialogHost } from "../../shell/FeedbackDialogHost";
+import { PlanUsageDialogHost } from "../../shell/PlanUsageDialogHost";
+import { ContextMenuHost } from "../../platform/context-menu/ContextMenuHost";
+import { ProviderConnectedDialog } from "../../global/settings/ProviderConnectedDialog";
+import { DictationKeyDialog } from "../../features/dictation/components/DictationKeyDialog";
+import { SubscriptionUpgradeDialog } from "../../global/billing/SubscriptionUpgradeDialog";
 
 // Chats on paired computers go through the same conversation client as cloud chats, over the device link.
 const pairedComputers = () => globalThis.stella?.host?.p2p?.conversations ?? null;
@@ -61,23 +73,8 @@ provideRemoteConversations({
   drive: (conversationId) => pairedComputers()?.owner(conversationId)?.client ?? null,
 });
 
-const glob = <T,>(modules: Record<string, Record<string, unknown>>, name: string) => mounted<T>(modules, name, Nothing as never);
-const ChatColumn = mounted<ChatColumnProps>(import.meta.glob("../../chat/ChatColumn.tsx", { eager: true }), "ChatColumn", Nothing);
-const SelfHostPairScreen = glob<object>(import.meta.glob("../../replace/global/self-host/SelfHostPairScreen.tsx", { eager: true }), "SelfHostPairScreen");
 // Only signed-out launches show it.
-const SignInScreen = lazyScreen(() => import("../../replace/global/auth/SignInScreen"), (module) => module.SignInScreen);
-const SignedOutLocalSync = glob<{ signedIn: boolean; isPrivate: boolean; conversationId: string | null }>(import.meta.glob("../../replace/global/local-mode/SignedOutLocalSync.tsx", { eager: true }), "SignedOutLocalSync");
-const SignOutDialog = glob<object>(import.meta.glob("../../replace/global/auth/SignOutDialog.tsx", { eager: true }), "SignOutDialog");
-const AccountSwitchGuard = glob<object>(import.meta.glob("../../replace/global/local-mode/AccountSwitchGuard.tsx", { eager: true }), "AccountSwitchGuard");
-const FullShellDialogs = glob<{ activeDialog: "auth" | "connect" | null; onDialogOpenChange: (open: boolean) => void }>(import.meta.glob("../../replace/shell/full-shell-dialogs.tsx", { eager: true }), "FullShellDialogs");
-const SettingsDialogHost = glob<object>(import.meta.glob("../../replace/shell/SettingsDialogHost.tsx", { eager: true }), "SettingsDialogHost");
-const WhatsNewDialogHost = glob<object>(import.meta.glob("../../replace/features/whats-new/WhatsNewDialog.tsx", { eager: true }), "WhatsNewDialogHost");
-const FeedbackDialogHost = glob<object>(import.meta.glob("../../replace/shell/FeedbackDialogHost.tsx", { eager: true }), "FeedbackDialogHost");
-const PlanUsageDialogHost = glob<object>(import.meta.glob("../../replace/shell/PlanUsageDialogHost.tsx", { eager: true }), "PlanUsageDialogHost");
-const ContextMenuHost = glob<object>(import.meta.glob("../../replace/platform/context-menu/ContextMenuHost.tsx", { eager: true }), "ContextMenuHost");
-const ProviderConnectedDialog = glob<object>(import.meta.glob("../../replace/global/settings/ProviderConnectedDialog.tsx", { eager: true }), "ProviderConnectedDialog");
-const DictationKeyDialog = glob<object>(import.meta.glob("../../replace/features/dictation/components/DictationKeyDialog.tsx", { eager: true }), "DictationKeyDialog");
-const SubscriptionUpgradeDialog = glob<object>(import.meta.glob("../../replace/global/billing/SubscriptionUpgradeDialog.tsx", { eager: true }), "SubscriptionUpgradeDialog");
+const SignInScreen = lazyScreen(() => import("../../global/auth/SignInScreen"), (module) => module.SignInScreen);
 
 /** desktop-ui's `RootLayout` (routes/__root.tsx): which conversation the shell shows, and its startup failures. */
 export function RootLayout() {
@@ -458,12 +455,6 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
 
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isOnChatRoute = pathname === "/chat";
-
-
-
-  useEffect(() => {
-    window.electronAPI?.window.setNativeButtonsVisible?.(true);
-  }, []);
 
   useEffect(() => {
     const root = document.documentElement;

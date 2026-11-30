@@ -15,7 +15,7 @@ import { dismissLaunchSplash, holdLaunchSplashUntilLive } from "./launch-splash"
 import { AskStellaSelectionChip } from "./selection/AskStellaSelectionChip";
 
 // First run only: every later launch skips it.
-const OnboardingChatView = lazyScreen(() => import("../replace/global/onboarding/chat/OnboardingChat"), (module) => module.OnboardingChat);
+const OnboardingChatView = lazyScreen(() => import("../global/onboarding/chat/OnboardingChat"), (module) => module.OnboardingChat);
 
 function OnboardingExperience({ onEnteredApp }: { onEnteredApp: () => void }) {
   const { completed: onboardingDone, complete: completeOnboarding } = useOnboardingState();

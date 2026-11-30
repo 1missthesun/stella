@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, promises as fs, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { BrowserWindow } from "electron";
+import type { BrowserWindow } from "../platform/index.ts";
 import { APP_RELAUNCHING_EVENT } from "@stella/contracts/desktop/app-source";
 import { springEasing } from "@stella/contracts/desktop/spring";
 import { savedAgeMs } from "@stella/contracts/server-clock";

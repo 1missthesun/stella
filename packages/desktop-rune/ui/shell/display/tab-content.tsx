@@ -11,7 +11,7 @@ import { DIFF_PREVIEW_MAX_BYTES, MARKDOWN_PREVIEW_MAX_BYTES, type PreviewResult 
 import { sourceDiffBatches, useSourceDiffBatches, type SourceDiffBatch } from "@/features/workspace-display/source-diff-batches";
 import { isPlainTextPath } from "@/features/workspace-display/path-to-viewer";
 import { useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace-stage/viewer-item-context";
-import { usePreviewParser } from "../../replace/shell/display/use-preview-parser";
+import { usePreviewParser } from "./use-preview-parser";
 import { useRetainedSurfaceActive } from "../../kit";
 import { CHAT_TEXT, markdownHasTable } from "../../kit";
 import { alpha, font, look, mixOklch, derive, useTokens, type Tokens } from "../../theme";

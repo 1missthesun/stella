@@ -15,7 +15,7 @@ import { appUiSpec } from "./services/app-ui-spec";
 import { scopeUiFacing } from "./services/ui-scope";
 import { installRendererErrorRouting } from "./services/renderer-errors";
 import { scheduleHostShrink } from "./services/memory-trim";
-import { holdDeliveries, releaseDeliveries } from "./electron/ipc";
+import { holdDeliveries, releaseDeliveries } from "./platform/ipc";
 import type { RuneServices } from "./services/boot";
 import type { ControlContext } from "./services/control";
 
@@ -62,7 +62,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   let services: RuneServices | null = null;
   if (SERVICES) {
     const { bootRuneServices } = await import("./services/boot");
-    services = await bootRuneServices({ bridge, bundled: options.bundled, exit: quit });
+    services = await bootRuneServices({ bridge, exit: quit });
     bootMark("services-booted");
   } else {
     const { installDom } = await import("./dom");
@@ -83,7 +83,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   const store = createStore(app.initialState?.() ?? {});
   const g = globalThis as any;
   // Everything the UI reaches through `stella` is owned by the generation that called it (ui-scope.ts).
-  // Give the UI its own engine facade so host-internal callers (views-host frame clock, electron shim)
+  // Give the UI its own engine facade so host-internal callers (views-host frame clock, the platform)
   // keep the raw `engine` without paying stack-trace attribution on every frame.
   const READS = ["get", "useStore", "now", "snapshot", "pressedByKeys", "modalOpen", "peers", "computerForConversation", "nearby", "confirming"];
   const uiEngine = bridge.engineApi(bridge.request, bridge.command);
@@ -261,7 +261,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   // ---------------------------------------------------------------- services
   let control: ControlContext | null = null;
   if (services) {
-    const { WebContents } = await import("./electron/web-contents");
+    const { WebContents } = await import("./platform/web-contents");
     const reloadWindow = WebContents.host.onReload;
     WebContents.host.onReload = (contents) => {
       reloadWindow?.(contents);
@@ -364,7 +364,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
       return { swaps: swapN, rss_mb: samples, settled_rss_mb: rss() };
     },
     async quit() {
-      if (services) { const { app } = await import("./electron/app"); setTimeout(() => app.quit(), 50); }
+      if (services) { const { app } = await import("./platform/app"); setTimeout(() => app.quit(), 50); }
       else setTimeout(() => command({ cmd: "quit" }), 50);
       return true;
     },

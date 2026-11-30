@@ -12,7 +12,7 @@ import { AiryWordPicker } from "./AiryControls";
 
 type ColorScheme = "light" | "dark" | "system";
 
-const useThemePicker = sheet((c, t) => ({
+const useThemePicker = sheet((c) => ({
   sections: { pad: 12, gap: 4, scrollY: true },
   sectionsInline: { pt: 4, px: 2, pb: 16 },
   section: { gap: 4 },

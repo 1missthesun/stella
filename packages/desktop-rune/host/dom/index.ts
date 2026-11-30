@@ -5,7 +5,7 @@
 import { createDomDocument, DomCanvasElement, DomElement, type DomDocument } from "./document";
 import { createMatchMedia, type MediaEnvironment } from "./media";
 import { MemoryStorage, UiStateStorage, type UiStateBackend } from "./storage";
-import { audioDevices } from "../electron/audio-player";
+import { audioDevices } from "../platform/audio-player";
 import { installIntlGlue } from "./intl";
 import { installMediaElements } from "./media-element";
 import { scopeCallbackScheduler } from "../services/ui-scope";

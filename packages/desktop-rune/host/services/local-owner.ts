@@ -22,7 +22,7 @@ import { localMemorySource } from "./local-memory-source";
 import { getLocalModelPreferences, type LocalModelPreferencesSnapshot } from "@stella/node-shared/preferences/local-preferences";
 import { localEngineSource, localModelOffer, selectionOf, watchLocalPreferences } from "./local-engine-source";
 import { onStellaRunner } from "./stella-runner";
-import { joinHardReset } from "../../../desktop/electron/bootstrap/hard-reset-participants";
+import { joinHardReset } from "../../main/bootstrap/hard-reset-participants";
 
 export type LocalOwnerApi = {
   /** One backend call, as `POST /api/rpc/<name>` answers it. */
@@ -52,7 +52,7 @@ let resetting: { done: Promise<void>; finish: () => void } | null = null;
 /** The Drive's bytes, at URLs on the loopback server (started on first use, so they always resolve). */
 /** A Drive page's preview, drawn in the hidden page the chat's page cards are drawn in. */
 const drawPage: PageDrawer = async (page, shape) => {
-  const { snapshotPage } = require("../../../desktop/electron/services/page-snapshot.ts") as typeof import("../../../desktop/electron/services/page-snapshot");
+  const { snapshotPage } = require("../../main/services/page-snapshot.ts") as typeof import("../../main/services/page-snapshot");
   return await snapshotPage({ kind: "html", html: page.html, drivePath: page.path }, shape);
 };
 

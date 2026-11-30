@@ -1,5 +1,5 @@
 import { AppWindowMac, Button, Check, Eye, Globe, LoaderCircle, T } from "../../../../kit/compat";
-import extensionIcon from "../../../../../../desktop-ui/public/stella-extension-icon-128.png";
+import extensionIcon from "../../../../../public/stella-extension-icon-128.png";
 import { useOnboardingChat } from "../onboarding-chat.styles";
 import { usePrimitives } from "../../../shared/primitives.styles";
 import { useCallback, useEffect, useState } from "react";

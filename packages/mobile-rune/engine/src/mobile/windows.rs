@@ -518,7 +518,7 @@ fn poll_inner(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
         if held {
             e.tree.finish_closing(&closed);
         }
-        let triggers_changed = trigger_sync.as_ref().is_some_and(|want| e.tree.sync_morph_triggers(want));
+        let triggers_changed = !trigger_sync.is_empty() && e.tree.sync_morph_triggers(&trigger_sync);
         let lens_changed = !lens_sync.is_empty();
         for &n in &lens_sync {
             e.tree.touch(n);

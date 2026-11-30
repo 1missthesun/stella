@@ -672,8 +672,6 @@ pub struct Comp {
     active_press: Option<u32>,
     /// Previous frame's primary-button-down state (for rising-edge detection).
     was_down: bool,
-    /// Last set of unified trigger nodes whose content was requested hidden.
-    last_hidden_triggers: HashSet<u32>,
     /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
     /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
     #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
@@ -692,7 +690,6 @@ impl Comp {
             presses: HashMap::new(),
             active_press: None,
             was_down: false,
-            last_hidden_triggers: HashSet::new(),
             looks: HashMap::new(),
             swap: Default::default(),
             warming: None,
@@ -747,8 +744,9 @@ thread_local! {
     static CLOSED: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Each `morphFrom` element's size as last shown whole, which it keeps while it closes.
     static WHOLE: std::cell::RefCell<HashMap<u32, [f32; 2]>> = std::cell::RefCell::new(HashMap::new());
-    /// Latest set of unified morph trigger nodes whose children should stay hidden (crossfaded out).
-    static TRIGGER_SYNC: std::cell::RefCell<Option<HashSet<u32>>> = const { std::cell::RefCell::new(None) };
+    /// Per window drawn since the last poll, the unified morph triggers whose children should be
+    /// hidden there (crossfaded out), when that differs from what the tree hides.
+    static TRIGGER_SYNC: std::cell::RefCell<HashMap<u32, HashSet<u32>>> = std::cell::RefCell::new(HashMap::new());
     /// Menus opening with their rows seen through the glass (`CONTENT_LENS`), and the ones whose
     /// slot has to come or go at the next build.
     static LENSED: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
@@ -980,9 +978,10 @@ fn content_lens(bulge: f32) -> LensParams {
     }
 }
 
-/// Latest unified morph trigger content-hide set reported by `fx::Comp` (for `windows::poll`).
-pub fn take_trigger_sync() -> Option<HashSet<u32>> {
-    TRIGGER_SYNC.with(|t| t.borrow_mut().take())
+/// The unified morph triggers `fx::Comp` wants hidden, by window, where the tree differs (for
+/// `windows::poll` → `Tree::sync_morph_triggers`).
+pub fn take_trigger_sync() -> HashMap<u32, HashSet<u32>> {
+    TRIGGER_SYNC.with(|t| std::mem::take(&mut *t.borrow_mut()))
 }
 
 /// The size `node` (a `morphFrom` element) was last shown at, while open.
@@ -1708,9 +1707,18 @@ impl Compositor<Win> for Comp {
                 moving = true;
             }
         });
-        if want_hidden_triggers != self.last_hidden_triggers {
-            self.last_hidden_triggers = want_hidden_triggers.clone();
-            TRIGGER_SYNC.with(|sync| *sync.borrow_mut() = Some(want_hidden_triggers));
+        // The tree hides exactly the triggers this window's menus absorb as drawn now. Held
+        // against the tree rather than against the last frame's set, so a trigger the tree hid on
+        // its own (`Tree::settle`, for a menu as it mounts) is let go when no drawn menu absorbs it.
+        let window = self.window;
+        let differs = crate::engine::read(|eng| {
+            let win = window.or(eng.main_node)?;
+            let hidden_here = eng.tree.morph_absorbed.iter().filter(|&&t| eng.tree.window_of(t) == Some(win)).count();
+            let same = hidden_here == want_hidden_triggers.len() && want_hidden_triggers.iter().all(|t| eng.tree.morph_absorbed.contains(t));
+            (!same).then_some(win)
+        });
+        if let Some(win) = differs {
+            TRIGGER_SYNC.with(|sync| sync.borrow_mut().insert(win, want_hidden_triggers));
             moving = true;
         }
         // A glass group draws as one surface at its first member: the others' shapes join its union.

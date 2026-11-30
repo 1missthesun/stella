@@ -72,7 +72,11 @@ const COMPOSER_GROUP = "chat-composer";
 export function composerGroupGlass(t: Tokens, grows = false): FxLayer | undefined {
   const fx = chromeGlass(t).composer.fx as { glass: Glass } | undefined;
   if (!fx) return undefined;
-  return { glass: { ...fx.glass, group: COMPOSER_GROUP, spacing: 20, ...(grows ? { morphFrom: COMPOSER_GLASS_ID } : {}) } };
+  // The button is a droplet of the composer, never a menu that takes the composer's place: on the
+  // phone the composer leaves this group over a viewer (lone glass), and without `morphUnified:
+  // false` the button would then count as a standalone trigger's menu and hide the composer's
+  // content for as long as it absorbed it.
+  return { glass: { ...fx.glass, group: COMPOSER_GROUP, spacing: 20, ...(grows ? { morphFrom: COMPOSER_GLASS_ID, morphUnified: false } : {}) } };
 }
 
 /** The faint top-to-bottom lightening inside a dark glass control; nothing in light or solid. Put it first among the control's children. */

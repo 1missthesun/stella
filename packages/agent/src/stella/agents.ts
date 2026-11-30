@@ -553,17 +553,6 @@ const wasStoppedRecord = (agent: AgentRecord | undefined): boolean => agent !== 
 
 const runsElsewhere = (agent: AgentRecord): boolean => agent.remote === true || agent.away === true;
 
-/**
- * Said, unseen in its thread view, ahead of an agent's brief: a bare first message otherwise reads to the model as
- * the user talking to it, whose plain replies it then takes as delivered.
- */
-const briefNote = (role: { depth?: number; startedBy?: { threadId: string; label?: string } }): string => {
-  const by = (role.depth ?? 1) > 1 ? role.startedBy : undefined;
-  return by
-    ? `[Your brief, from ${by.label?.trim() || "the agent that started you"} (thread_id ${by.threadId}), which started you. It is not the user writing to you, and nobody reads your plain text: when you finish, send your result to ${by.threadId} with send_message and done: true.]`
-    : `[Your brief, from Stella, who started you. It is not the user writing to you, and nobody reads your plain text: when you finish, send your result to "stella" with send_message and done: true.]`;
-};
-
 /** The sender of each `<agent-message from="…" thread_id="…">` in an input. */
 const AGENT_MESSAGE_SENDER_RE = /<agent-message from="[^"\n]*" thread_id="([^"\n]+)"/gu;
 
@@ -1155,10 +1144,9 @@ export function stellaAgents(host: StellaAgentsHost) {
                 }
                 return { status: "running", checkpoint: { phase: "report", status: "canceled", stopped: true } };
               }
-              const content = await briefed(tx, agentConversationId, [...carried, message].join("\n\n"));
               admitted = await agent.admit(tx, {
                 type: "input",
-                content,
+                content: [...carried, message].join("\n\n"),
                 whenBusy: reporter.input.wake ? "followUp" : "steer",
                 requestId: `agent-msg:${reporter.id}`,
               });
@@ -3515,10 +3503,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         } else if (current) delete current.finished;
         return undefined;
       }, context);
-    let content: string | TextContent[] = await harness.commit(
-      (tx) => briefed(tx, agent.id, [...carried, args.prompt].join("\n\n")),
-      context,
-    );
+    let content = [...carried, args.prompt].join("\n\n");
     let requestId = `placed:${args.runKey}`;
     for (let retry = 1; ; retry += 1) {
       await harness.commit(async (tx) => {
@@ -3910,13 +3895,6 @@ export function stellaAgents(host: StellaAgentsHost) {
       }
       return false;
     }, context);
-
-  /** An agent's first input, into an empty transcript, is its brief: it goes in with the note saying who it is from. */
-  const briefed = async (tx: Tx, agentConversationId: ConversationId, text: string): Promise<string | TextContent[]> => {
-    if ((await tx.scanEntries({ conversationId: agentConversationId, order: "descending" }, 1)).items.length > 0) return text;
-    const note = briefNote(await tx.doc(StellaAgentDoc, agentConversationId));
-    return [{ type: "text", text: note, stella: { hidden: true } } as TextContent, { type: "text", text } as TextContent];
-  };
 
   /** From the task's recent transcript: the agents it messaged (other than its starter) that have not sent it anything since. */
   const unansweredTeammates = async (

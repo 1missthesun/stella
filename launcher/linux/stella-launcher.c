@@ -3819,6 +3819,54 @@ out:
     return moved;
 }
 
+/* parent with each first-parent commit after ret (up to HEAD) applied again in
+ * order, then the published tip merged: a commit, or NULL when any step doesn't
+ * apply cleanly. The commits it makes along the way are only for their trees
+ * and merge bases. */
+static char *replay_after_return(const char *ret, const char *parent, const char *tip) {
+    char *range = xasprintf("%s..HEAD", ret), *list, *line, *save = NULL, *cur = xstrdup(parent);
+    list = GIT("rev-list", "--first-parent", "--reverse", "--parents", range);
+    free(range);
+    if (!list) { free(cur); return NULL; }
+    for (line = strtok_r(list, "\n", &save); line && cur; line = strtok_r(NULL, "\n", &save)) {
+        char *fields = NULL, *commit = strtok_r(line, " ", &fields), *first = strtok_r(NULL, " ", &fields), *other;
+        if (!commit || !first) continue;
+        other = strtok_r(NULL, " ", &fields);
+        if (!other) {
+            /* A change of its own: what it changed goes onto cur. */
+            char *tree = clean_merge_tree(first, cur, commit), *next = NULL;
+            if (tree)
+                next = git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-m", "replay", NULL}, P.app,
+                               IDENTITY_ENV);
+            free(tree);
+            free(cur);
+            cur = next;
+            continue;
+        }
+        /* A merge: what it merged is merged again. */
+        for (; other && cur; other = strtok_r(NULL, " ", &fields)) {
+            char *tree = clean_merge_tree(NULL, cur, other), *next = NULL;
+            if (tree)
+                next = git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-p", other, "-m", "replay", NULL},
+                               P.app, IDENTITY_ENV);
+            free(tree);
+            free(cur);
+            cur = next;
+        }
+    }
+    free(list);
+    if (cur && !is_ancestor(tip, cur)) {
+        char *tree = clean_merge_tree(NULL, cur, tip), *next = NULL;
+        if (tree)
+            next = git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay", NULL}, P.app,
+                           IDENTITY_ENV);
+        free(tree);
+        free(cur);
+        cur = next;
+    }
+    return cur;
+}
+
 /* Undo in launchers before this one added a commit with the last working
  * version's tree ("Return to the last working version"), and every update
  * merged since kept that version's files. Once a newer version is published,
@@ -3864,20 +3912,30 @@ static void heal_returned_version(void) {
         if (!mark) goto out;
         free(mark);
     }
-    if (!(tree = clean_merge_tree(ret, head, parent))) {
-        LOG("heal: bringing back what %.12s took out doesn't apply cleanly to %.12s; leaving it", ret, head);
+    /* What came after the return (updates merged, changes made) goes again onto
+     * the version it went back from, then the published version: the result is
+     * what the install would run had it never gone back. Merges since then kept
+     * the old files, so re-applying what the return took out onto HEAD would
+     * also undo fixes those merges brought. */
+    if (!(back = replay_after_return(ret, parent, tip))) {
+        LOG("heal: what came after %.12s doesn't apply cleanly onto %.12s and the published %.12s; leaving it", ret,
+            parent, tip);
         goto out;
     }
-    back = git_run((const char *const[]){"commit-tree", tree, "-p", head, "-m",
-                                         "Bring back the version the return to the last working version took out", NULL},
-                   P.app, IDENTITY_ENV);
-    if (!back) goto out;
-    if (is_ancestor(tip, head)) {
-        to = xstrdup(back);
-    } else if (!(to = onto_published(back, tip))) {
-        LOG("heal: the published %.12s doesn't merge cleanly with %.12s; leaving it", tip, head);
-        goto out;
+    {
+        char *spec = xasprintf("%s^{tree}", back);
+        tree = GIT("rev-parse", spec);
+        free(spec);
     }
+    if (!tree) goto out;
+    to = is_ancestor(tip, head)
+             ? git_run((const char *const[]){"commit-tree", tree, "-p", head, "-m",
+                                             "Bring back the version the return to the last working version took out", NULL},
+                       P.app, IDENTITY_ENV)
+             : git_run((const char *const[]){"commit-tree", tree, "-p", head, "-p", tip, "-m",
+                                             "Bring back the version the return to the last working version took out", NULL},
+                       P.app, IDENTITY_ENV);
+    if (!to) goto out;
     progress_show("Updating Stella…", 0.30, 0.40);
     if (advance_head(to) != 0) {
         LOG("heal: moving to %.12s failed: %s", to, last_error());

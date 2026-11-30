@@ -1370,6 +1370,37 @@ final class Launcher {
         }
     }
 
+    /// parent with each first-parent commit after ret (up to HEAD) applied again in order, then
+    /// the published tip merged: a commit, or nil when any step doesn't apply cleanly. The commits
+    /// it makes along the way are only for their trees and merge bases.
+    private func replayAfterReturn(_ git: GitTool, ret: String, parent: String, tip: String) throws -> String? {
+        let app = paths.app
+        var cur = parent
+        let list = try git.run(["rev-list", "--first-parent", "--reverse", "--parents", "\(ret)..HEAD"], cwd: app)
+        for line in list.split(separator: "\n") {
+            let ids = line.split(separator: " ").map(String.init)
+            guard ids.count >= 2 else { continue }
+            if ids.count == 2 {
+                // A change of its own: what it changed goes onto cur.
+                guard let tree = cleanMergeTree(git, base: ids[1], ours: cur, theirs: ids[0]) else { return nil }
+                cur = try git.run(["commit-tree", tree, "-p", cur, "-m", "replay"], cwd: app, extraEnv: GitTool.identityEnv)
+                continue
+            }
+            // A merge: what it merged is merged again.
+            for other in ids.dropFirst(2) {
+                guard let tree = cleanMergeTree(git, base: nil, ours: cur, theirs: other) else { return nil }
+                cur = try git.run(["commit-tree", tree, "-p", cur, "-p", other, "-m", "replay"], cwd: app,
+                                  extraEnv: GitTool.identityEnv)
+            }
+        }
+        if !isAncestor(git, tip, of: cur) {
+            guard let tree = cleanMergeTree(git, base: nil, ours: cur, theirs: tip) else { return nil }
+            cur = try git.run(["commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay"], cwd: app,
+                              extraEnv: GitTool.identityEnv)
+        }
+        return cur
+    }
+
     /// Undo in launchers before this one added a commit with the last working version's tree
     /// ("Return to the last working version"), and every update merged since kept that
     /// version's files. Once a newer version is published, bring back what that commit took
@@ -1398,18 +1429,19 @@ final class Launcher {
             return
         }
         try git.run(["update-ref", Launcher.healedReturnRef, ret], cwd: app)
-        guard let tree = cleanMergeTree(git, base: ret, ours: head, theirs: parent) else {
-            log("heal: bringing back what \(ret.prefix(12)) took out doesn't apply cleanly to \(head.prefix(12)); leaving it")
+        // What came after the return (updates merged, changes made) goes again onto the version
+        // it went back from, then the published version: the result is what the install would
+        // run had it never gone back. Merges since then kept the old files, so re-applying what
+        // the return took out onto HEAD would also undo fixes those merges brought.
+        guard let replayed = try replayAfterReturn(git, ret: ret, parent: parent, tip: tip) else {
+            log("heal: what came after \(ret.prefix(12)) doesn't apply cleanly onto \(parent.prefix(12)) and the published \(tip.prefix(12)); leaving it")
             return
         }
-        let back = try git.run(
-            ["commit-tree", tree, "-p", head, "-m", "Bring back the version the return to the last working version took out"],
-            cwd: app, extraEnv: GitTool.identityEnv)
-        let onto: String? = try isAncestor(git, tip, of: head) ? back : ontoPublished(git, head: back, onto: tip)
-        guard let to = onto else {
-            log("heal: the published \(tip.prefix(12)) doesn't merge cleanly with \(head.prefix(12)); leaving it")
-            return
-        }
+        let tree = try git.run(["rev-parse", "\(replayed)^{tree}"], cwd: app)
+        var commit = ["commit-tree", tree, "-p", head]
+        if !isAncestor(git, tip, of: head) { commit += ["-p", tip] }
+        commit += ["-m", "Bring back the version the return to the last working version took out"]
+        let to = try git.run(commit, cwd: app, extraEnv: GitTool.identityEnv)
         status("Updating Stella…")
         try git.run(["merge", "--ff-only", "--quiet", to], cwd: app)
         try signer.signHead(git: git, app: app, expected: to)

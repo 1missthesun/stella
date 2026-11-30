@@ -46,6 +46,7 @@
 #include <memory>
 #include <future>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -4511,6 +4512,39 @@ static bool pullForwardAfterFailure() {
     }
 }
 
+// parent with each first-parent commit after ret (up to HEAD) applied again in order, then the
+// published tip merged: a commit, or "" when any step doesn't apply cleanly. The commits it makes
+// along the way are only for their trees and merge bases.
+static string replayAfterReturn(const string &ret, const string &parent, const string &tip) {
+    wstring app = P.app();
+    string cur = parent;
+    for (const string &line : splitLines(gGit->run({"rev-list", "--first-parent", "--reverse", "--parents", ret + "..HEAD"}, app))) {
+        std::istringstream fields(line);
+        vector<string> ids;
+        for (string id; fields >> id;) ids.push_back(id);
+        if (ids.size() < 2) continue;
+        if (ids.size() == 2) {
+            // A change of its own: what it changed goes onto cur.
+            string tree = cleanMergeTree(ids[1], cur, ids[0]);
+            if (tree.empty()) return string();
+            cur = gGit->run({"commit-tree", tree, "-p", cur, "-m", "replay"}, app, kIdentityEnv);
+            continue;
+        }
+        // A merge: what it merged is merged again.
+        for (size_t i = 2; i < ids.size(); i++) {
+            string tree = cleanMergeTree("", cur, ids[i]);
+            if (tree.empty()) return string();
+            cur = gGit->run({"commit-tree", tree, "-p", cur, "-p", ids[i], "-m", "replay"}, app, kIdentityEnv);
+        }
+    }
+    if (!isAncestor(tip, cur)) {
+        string tree = cleanMergeTree("", cur, tip);
+        if (tree.empty()) return string();
+        cur = gGit->run({"commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay"}, app, kIdentityEnv);
+    }
+    return cur;
+}
+
 // Undo in launchers before this one added a commit with the last working version's tree
 // ("Return to the last working version"), and every update merged since kept that version's
 // files. Once a newer version is published, bring back what that commit took out and take
@@ -4541,21 +4575,25 @@ static void healReturnedVersion() {
         return;
     }
     gGit->run({"update-ref", kHealedReturnRef, ret}, app);
-    string tree = cleanMergeTree(ret, head, parent);
-    if (tree.empty()) {
-        LOG("heal: bringing back what %s took out doesn't apply cleanly to %s; leaving it", short12(ret).c_str(),
-            short12(head).c_str());
+    // What came after the return (updates merged, changes made) goes again onto the version it
+    // went back from, then the published version: the result is what the install would run had it
+    // never gone back. Merges since then kept the old files, so re-applying what the return took
+    // out onto HEAD would also undo fixes those merges brought.
+    string replayed = replayAfterReturn(ret, parent, tip);
+    if (replayed.empty()) {
+        LOG("heal: what came after %s doesn't apply cleanly onto %s and the published %s; leaving it",
+            short12(ret).c_str(), short12(parent).c_str(), short12(tip).c_str());
         return;
     }
-    string back = gGit->run({"commit-tree", tree, "-p", head, "-m",
-                             "Bring back the version the return to the last working version took out"},
-                            app, kIdentityEnv);
-    string to = isAncestor(tip, head) ? back : ontoPublished(back, tip);
-    if (to.empty()) {
-        LOG("heal: the published %s doesn't merge cleanly with %s; leaving it", short12(tip).c_str(),
-            short12(head).c_str());
-        return;
+    string tree = gGit->run({"rev-parse", replayed + "^{tree}"}, app);
+    vector<string> commit = {"commit-tree", tree, "-p", head};
+    if (!isAncestor(tip, head)) {
+        commit.push_back("-p");
+        commit.push_back(tip);
     }
+    commit.push_back("-m");
+    commit.push_back("Bring back the version the return to the last working version took out");
+    string to = gGit->run(commit, app, kIdentityEnv);
     progress("Updating Stella…", 0.30, 0.40);
     gGit->run({"merge", "--ff-only", "--quiet", to}, app);
     signHead(to);

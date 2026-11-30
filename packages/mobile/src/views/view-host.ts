@@ -483,3 +483,54 @@ const subscribeAppView = (listener: () => void) => {
 export const openAppView = (view: { id: string; title: string }) => setAppView({ id: view.id, title: view.title });
 export const closeAppView = () => setAppView(null);
 export const useAppView = () => useSyncExternalStore(subscribeAppView, () => appView);
+
+// ------------------------------------------------------------------ built-in views
+
+const builtInEntries = new Map<string, Entry>();
+
+/** A built-in view bundled with the app (e.g. Meet Stella): runs locally, signed-out and offline. */
+export function useBuiltInViewSession(
+  filePath: string,
+  title: string,
+  source: string,
+  theme: ViewTheme,
+): { session: ViewSession | null; snapshot: ViewSnapshot | null } {
+  const [session, setSession] = useState<ViewSession | null>(null);
+  const [snapshot, setSnapshot] = useState<ViewSnapshot | null>(null);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  useEffect(() => {
+    const key = `builtin:${filePath}`;
+    let entry = builtInEntries.get(key);
+    const ref: ChatViewRef = {
+      filePath,
+      slug: viewSlugFromPath(filePath),
+      title,
+      source,
+      createdAt: 1,
+      toolCallId: key,
+    };
+    if (!entry) {
+      entry = new Entry(key, filePath, ref, themeRef.current, {
+        storage: phoneStorage(filePath),
+        onClosed: () => builtInEntries.delete(key),
+      });
+      builtInEntries.set(key, entry);
+    } else {
+      entry.load(ref);
+    }
+    entry.acquire();
+    const held = entry;
+    setSession(held.session);
+    setSnapshot(held.session.current);
+    const off = held.session.subscribe(setSnapshot);
+    return () => {
+      off();
+      held.release();
+    };
+  }, [filePath, title, source]);
+  useEffect(() => {
+    session?.setTheme(theme);
+  }, [session, theme]);
+  return { session, snapshot };
+}

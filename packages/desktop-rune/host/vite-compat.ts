@@ -33,6 +33,7 @@ const appFileAtRuntime = (path: string) =>
  */
 const LAZY_PROSE_CONTRACTS: Readonly<Record<string, { eager?: readonly string[] }>> = {
   "packages/contracts/meet-stella-guide.ts": {},
+  "packages/contracts/meet-stella-guide-view.ts": { eager: ["MEET_STELLA_GUIDE_VIEW_PATH"] },
   "packages/contracts/stella-releases.ts": {},
   "packages/contracts/legal-text.ts": {},
   "packages/contracts/email-page.ts": { eager: ["EMAIL_PAGE_CANVAS"] },

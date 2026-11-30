@@ -31,7 +31,8 @@ const load = (): Promise<WebViewsHost> =>
 const carriesView = (messages: readonly Message[]) =>
   messages.some((m) => m.toolEvents?.some((e) => e.type === "tool_result" && (e.payload as { toolName?: unknown } | undefined)?.toolName === VIEW_TOOL));
 
-let pending: { messages: readonly Message[]; conversationId: string | null } | null = null;
+const pending = new Map<string | null, readonly Message[]>();
+let pendingFlush = false;
 let backend: (ViewStorageBackend & Partial<ViewPublishBackend>) | null = null;
 /** Not told yet: undefined. */
 let account: string | null | undefined;
@@ -129,18 +130,21 @@ export const webViews = {
   /** The views a conversation carries (its messages' `view` tool results): the newest of each runs. */
   offerMessages(messages: readonly Message[], conversationId?: string | null) {
     if (host) return host.offerMessages(messages, conversationId);
-    if (!pending && !carriesView(messages)) return;
-    const first = !pending;
-    pending = { messages, conversationId: conversationId ?? null };
-    if (!first) return;
+    const key = conversationId ?? null;
+    if (!pending.has(key) && !carriesView(messages)) return;
+    pending.set(key, messages);
+    if (pendingFlush) return;
+    pendingFlush = true;
     load().then(
       (h) => {
-        const latest = pending;
-        pending = null;
-        if (latest) h.offerMessages(latest.messages, latest.conversationId);
+        const queued = [...pending.entries()];
+        pending.clear();
+        pendingFlush = false;
+        for (const [id, batch] of queued) h.offerMessages(batch, id);
       },
       (error: unknown) => {
-        pending = null;
+        pending.clear();
+        pendingFlush = false;
         console.error("[views] the views host didn't load", error);
       },
     );

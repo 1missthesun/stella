@@ -14,7 +14,7 @@ import { useColors, useTheme } from "../theme/theme-context";
 import type { Colors } from "../theme/colors";
 import { NativeKeyCapture, viewsAvailable } from "./native-vm";
 import { chordTable } from "./view-keys";
-import { closeAppView, closeViewFullScreen, conversationViewId, openViewFullScreen, useAppView, useAppViewSession, useFullScreenView, useIsLiveView, useNewestView, useViewHistory, useViewSession, type AppViewRef } from "./view-host";
+import { closeAppView, closeViewFullScreen, conversationViewId, openViewFullScreen, useAppView, useAppViewSession, useBuiltInViewSession, useFullScreenView, useIsLiveView, useNewestView, useViewHistory, useViewSession, type AppViewRef } from "./view-host";
 import { HeaderButton, ViewPreviewBar, ViewUndoButton, ViewVersionList } from "./ViewHistory";
 import { ViewIcon } from "./ViewIcon";
 import { ViewRoot } from "./ViewRenderer";
@@ -373,6 +373,23 @@ function AppViewBody({ view }: { view: AppViewRef }) {
   const theme = useViewTheme();
   const { session, snapshot } = useAppViewSession(view, theme);
   const report = useCallback((w: number, h: number) => session?.setViewport(Math.round(w - CARD_PAD * 2), Math.round(h - CARD_PAD * 2)), [session]);
+  return <ViewBody session={session} snapshot={snapshot} colors={colors} dark={theme.dark} covered={false} scroll="fill" onArea={report} />;
+}
+
+/** A built-in Stella View bundled with the app (e.g. Meet Stella), rendered natively with zero WebView. */
+export function BuiltInViewBody({ filePath, title, source }: { filePath: string; title: string; source: string }) {
+  const t = useT();
+  const colors = useColors();
+  const theme = useViewTheme();
+  const { session, snapshot } = useBuiltInViewSession(filePath, title, source, theme);
+  const report = useCallback((w: number, h: number) => session?.setViewport(Math.round(w - CARD_PAD * 2), Math.round(h - CARD_PAD * 2)), [session]);
+  if (!viewsAvailable()) {
+    return (
+      <Text style={{ padding: 20, fontFamily: fonts.sans.regular, fontSize: 15, color: colors.textMuted }}>
+        {t("mobile.views.missing")}
+      </Text>
+    );
+  }
   return <ViewBody session={session} snapshot={snapshot} colors={colors} dark={theme.dark} covered={false} scroll="fill" onArea={report} />;
 }
 

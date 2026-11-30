@@ -27,8 +27,8 @@ export const isViewFile = (filePath: string): boolean => /\.view\.(tsx|ts|jsx|js
 /** How tall a view's chat card grows before it scrolls. */
 const CARD_MAX_H = 460;
 
-export function ViewTabContent({ filePath }: { filePath: string }) {
-  return <ViewSurface filePath={filePath} />;
+export function ViewTabContent({ filePath, shareable = true }: { filePath: string; shareable?: boolean }) {
+  return <ViewSurface filePath={filePath} shareable={shareable} />;
 }
 
 /** A view live in a chat reply, with a way to open it in the panel. */
@@ -36,7 +36,7 @@ export function ViewChatCard({ filePath, title, onOpen }: { filePath: string; ti
   return <ViewSurface filePath={filePath} card={{ title, onOpen }} />;
 }
 
-function ViewSurface({ filePath, card }: { filePath: string; card?: { title: string; onOpen: () => void } }) {
+function ViewSurface({ filePath, card, shareable = true }: { filePath: string; card?: { title: string; onOpen: () => void }; shareable?: boolean }) {
   const t = useT();
   const tk = useTokens();
   const views = globalThis.stella.views;
@@ -110,9 +110,9 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
     (canvasId: number, listener: (commands: unknown) => boolean) => views?.subscribeCanvas?.(target, canvasId, listener) ?? (() => undefined),
     [views, target],
   );
-  const canShare = useCanvasShare() !== null;
+  const canShare = shareable && useCanvasShare() !== null;
   // In the viewer, Share, History and Undo live in its header and its More menu.
-  const shareTarget = useMemo(() => (card ? null : { kind: "view" as const, filePath }), [card, filePath]);
+  const shareTarget = useMemo(() => (card || !shareable ? null : { kind: "view" as const, filePath }), [card, shareable, filePath]);
   const inViewer = useRegisterViewerShare(shareTarget);
   const scope = useMemo(() => `view-${card ? "card-" : ""}${filePath.replace(/[^\w-]/gu, "_").slice(-60)}`, [filePath, card]);
 
@@ -130,7 +130,7 @@ function ViewSurface({ filePath, card }: { filePath: string; card?: { title: str
       </col>
     ) : (
       <col grow={1} minH={0} w="full" fill={tk.c.background} onHover={onHover}>
-        {bar ?? (!inViewer && (versions.length > 1 || canShare) ? <ViewPanelActions filePath={filePath} scope={scope} /> : null)}
+        {bar ?? (shareable && !inViewer && (versions.length > 1 || canShare) ? <ViewPanelActions filePath={filePath} scope={scope} /> : null)}
         {body}
       </col>
     );

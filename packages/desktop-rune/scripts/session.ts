@@ -30,6 +30,9 @@
 // CLAUDE_CONFIG_DIR, deleted on stop) and picks Claude Code on Haiku, so a run gets real replies.
 // --installed lets app-source updates move this checkout, as in an installed app (prove those from a clone).
 // --audible plays sound; test copies are muted otherwise (STELLA_RUNE_MUTE_AUDIO).
+// --mic <audio file|silence|real>: dictation and voice record from a stand-in microphone, never a device
+// (RUNE_TEST_MIC, host/services/test-microphone.ts). Silence by default; a file (any format ffmpeg reads)
+// is converted to 16 kHz mono WAV and played once per dictation. `real` opens this computer's microphone.
 // With STELLA_LAUNCHER=1 and a socket on fd 3, the app gets that launcher channel, as from a launcher.
 // Linux runs the engine on a private headless Wayland display (sway on wlroots' headless backend,
 // software rendering; SCALE=<n> sets its output scale), inside a mount namespace where the real ~/.stella is the
@@ -86,6 +89,19 @@ const acquireSlot = () => {
   if (r.status !== 0 || !slot) throw new Error(`No window slot (${SLOTS}): ${r.stderr}`);
   return slot;
 };
+/** The stand-in microphone a run records from (--mic); see test-microphone.ts. */
+function testMic(): string {
+  const choice = flag("--mic") || "silence";
+  if (choice === "silence" || choice === "real") return choice;
+  const source = path.resolve(choice);
+  if (!existsSync(source)) fail(`--mic ${choice}: no such file.`);
+  mkdirSync(RUN_DIR, { recursive: true });
+  const wav = path.join(RUN_DIR, "mic.wav");
+  const r = spawnSync("ffmpeg", ["-y", "-loglevel", "error", "-i", source, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { encoding: "utf8" });
+  if (r.status !== 0) fail(`--mic ${choice}: ffmpeg could not convert it (${(r.stderr || r.error?.message || "").trim()}).`);
+  return wav;
+}
+
 const releaseSlot = (slot?: string) => { if (slot) spawnSync(SLOTS, ["release", slot]); };
 
 const readRun = (): Run => {
@@ -347,6 +363,7 @@ async function start() {
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";
   if (muted) env.STELLA_RUNE_MUTE_AUDIO = "1";
+  env.RUNE_TEST_MIC = testMic();
   env.PATH = (env.PATH ?? "").split(path.delimiter).filter((p) => path.basename(p) !== "shell-shims").join(path.delimiter);
   const realHome = os.homedir();
   for (const [key, rel] of [["BUN_INSTALL_CACHE_DIR", ".bun/install/cache"], ["MISE_DATA_DIR", ".local/share/mise"]] as const) {

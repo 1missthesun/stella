@@ -5,6 +5,7 @@
 
 import type { CaptureEvent, CaptureSink } from "../../../desktop/electron/services/microphone-capture";
 import { engine, onEngine } from "../electron/engine";
+import { testMicrophone, type MicEvent, type MicSource } from "./test-microphone";
 
 const MAX_HELD_BYTES = 60 * 32_000;
 
@@ -19,7 +20,6 @@ type Capture = {
   unclaimedTimer: ReturnType<typeof setTimeout> | null;
 };
 
-type MicEvent = { gen: number; kind: "live" | "audio" | "ended" | "failed"; pcm?: string; message?: string };
 
 const master = () =>
   require("../../../desktop/electron/services/microphone-capture.ts") as {
@@ -30,18 +30,25 @@ export class MicrophoneCapture {
   private generation = 0;
   private current: Capture | null = null;
   private listening = false;
+  /** A test copy's stand-in microphone (test-microphone.ts); it replaces the device on every platform. */
+  private readonly test: MicSource | null = testMicrophone();
 
   constructor(private readonly isAllowed: () => boolean) {
+    // A stand-in is always allowed, so dictation never falls back to a page that opens a real device.
+    if (this.test) {
+      this.isAllowed = () => true;
+      return;
+    }
     if (process.platform === "darwin") return new (master().__electron_MicrophoneCapture)(isAllowed);
   }
 
   prepare(): boolean {
-    return this.isAllowed() && engine() !== null;
+    return this.isAllowed() && this.mic() !== null;
   }
 
   open(id: string, unclaimedMs: number): boolean {
     if (this.current?.id === id) return true;
-    const mic = engine()?.mic;
+    const mic = this.mic();
     if (!mic || !this.isAllowed()) return false;
     this.listen();
     this.abandonCurrent("Another dictation started.");
@@ -79,7 +86,7 @@ export class MicrophoneCapture {
     const capture = this.current;
     if (!capture || capture.id !== id || capture.closing) return;
     capture.closing = true;
-    engine()?.mic.stop(capture.generation);
+    this.mic()?.stop(capture.generation);
   }
 
   discard(id: string): void {
@@ -87,20 +94,25 @@ export class MicrophoneCapture {
     if (!capture || capture.id !== id) return;
     capture.sink = null;
     this.forget(capture);
-    engine()?.mic.stop(capture.generation);
+    this.mic()?.stop(capture.generation);
   }
 
   dispose(): void {
     const capture = this.current;
     if (!capture) return;
     this.forget(capture);
-    engine()?.mic.stop(capture.generation);
+    this.mic()?.stop(capture.generation);
   }
 
   private listen(): void {
     if (this.listening) return;
     this.listening = true;
-    onEngine("mic", (event) => this.onEvent(event));
+    if (this.test) this.test.listen((event) => this.onEvent(event));
+    else onEngine("mic", (event) => this.onEvent(event));
+  }
+
+  private mic(): Pick<MicSource, "start" | "stop"> | null {
+    return this.test ?? engine()?.mic ?? null;
   }
 
   private forget(capture: Capture): void {
@@ -114,7 +126,7 @@ export class MicrophoneCapture {
     const capture = this.current;
     if (!capture) return;
     this.forget(capture);
-    engine()?.mic.stop(capture.generation);
+    this.mic()?.stop(capture.generation);
     capture.sink?.event({ event: "failed", message });
   }
 

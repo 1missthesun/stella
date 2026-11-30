@@ -20,6 +20,14 @@ const BRIDGE_SCRIPT = `(() => {
   window.__stellaBridge = { post, receive(data, origin) { window.dispatchEvent(new MessageEvent("message", { data, origin: origin ?? "stella://host" })); } };
 })();`;
 
+// A test copy's stand-in microphone (services/test-microphone.ts) reaches voice too: Chromium's fake
+// capture device plays the same WAV (silence otherwise), so no real device is opened.
+const testMicArgs = (): string[] => {
+  const setting = process.env.RUNE_TEST_MIC?.trim();
+  if (!setting || setting === "real") return [];
+  return ["--use-fake-device-for-media-stream", ...(setting === "silence" ? [] : [`--use-file-for-fake-audio-capture=${setting}`])];
+};
+
 const CHROMIUM_ARGS = [
   "--autoplay-policy=no-user-gesture-required",
   "--disable-background-timer-throttling",
@@ -116,7 +124,7 @@ export class ChromiumMediaHost {
       this.lastStderr = proc.stderrTail();
       console.error(`[media] chromium (${binary}) exited ${exit} at stage ${this.stage}; stderr:\n${this.lastStderr}`);
       if (!this.launching) this.callbacks.failed(`Chromium media page exited (${exit})`);
-    }, [...CHROMIUM_ARGS, ...extraArgs]);
+    }, [...CHROMIUM_ARGS, ...testMicArgs(), ...extraArgs]);
     this.proc = proc;
     const killOnExit = () => {
       if (!proc.exited) proc.child.kill("SIGKILL");

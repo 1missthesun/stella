@@ -2,7 +2,7 @@
 // outbox and turn dispatch as the account's chat, with the computer's journal as the stream.
 // Sends made while it's away wait for it. A quiet banner names whose Stella this is.
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createChatDraftStore } from "../../src/lib/chat-draft-store";
 import { StyleSheet, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
@@ -14,6 +14,8 @@ import { AppBackdrop, TOP_BAR_BAR_HEIGHT } from "../../src/components/AppBackdro
 import { GlassIconButton } from "../../src/components/GlassIconButton";
 import { StellaActivityMenu } from "../../src/components/StellaActivityMenu";
 import { ComputerMemorySheet } from "../../src/components/ComputerMemorySheet";
+import { ArtifactViewer } from "../../src/components/ArtifactViewer";
+import type { ChatArtifact } from "../../src/types";
 import { StellaStatusHeader } from "../../src/components/StellaStatusHeader";
 import { runningActivityIndicatorEntries } from "../../src/lib/activity-hub-model";
 import { publishActivityHub, useActivityHubSelector, type ActivityHubData } from "../../src/lib/main-shell-store";
@@ -233,6 +235,12 @@ function ComputerChatPane(props: {
   const authority = useMemo(() => computerConversationAuthority(props.conversationId), [props.conversationId]);
   const thread = useCloudCanonicalChatThread(authority, { computerOnline: props.online });
   const { online, onAway, conversationId } = props;
+  const [opened, setOpened] = useState<{ artifact: ChatArtifact; gallery: readonly ChatArtifact[] | null } | null>(null);
+  const [composerReserve, setComposerReserve] = useState(0);
+  const openArtifact = useCallback(
+    (artifact: ChatArtifact, gallery?: readonly ChatArtifact[]) => setOpened({ artifact, gallery: gallery ?? null }),
+    [],
+  );
   // While this chat is open, the Drive files it links to open from the computer's own Drive.
   useEffect(
     () => openComputerDrive({ conversationId, resolve: (path) => computerDriveFile(conversationId, path) }),
@@ -263,38 +271,51 @@ function ComputerChatPane(props: {
     [send, online, onAway],
   );
   return (
-    <ChatPane
-      conversationId={thread.conversationId ?? null}
-      messages={thread.messages}
-      streaming={thread.sending}
-      workingIndicator={thread.workingIndicator}
-      emptyContent={<Text style={styles.emptyText}>{t("mobile.chat.emptyPrompt")}</Text>}
-      history={{
-        loading: !thread.storageLoaded,
-        hasOlder: thread.hasOlderMessages,
-        pageLoading: thread.historyPageLoading,
-        onLoadOlder: thread.loadOlderMessages,
-      }}
-      composer={{
-        draftStore: thread.draftStore,
-        enabled: props.enabled,
-        sendReady: thread.composerGate.kind === "ready",
-        onSubmit,
-        onStop: thread.stop,
-        placeholder: t("mobile.chat.composerPlaceholder"),
-        intervention: props.noticeFor(thread.heldForComputer === true),
-        modelPicker,
-      }}
-      attachments={{
-        items: thread.attachments,
-        onAdd: thread.addAttachments,
-        onRemove: thread.removeAttachment,
-        onRetry: thread.retryAttachment,
-        max: thread.maxAttachments,
-      }}
-      activityTasks={thread.conversationTasks}
-      catchingUp={thread.catchingUp}
-    />
+    <>
+      <ChatPane
+        conversationId={thread.conversationId ?? null}
+        messages={thread.messages}
+        streaming={thread.sending}
+        workingIndicator={thread.workingIndicator}
+        emptyContent={<Text style={styles.emptyText}>{t("mobile.chat.emptyPrompt")}</Text>}
+        history={{
+          loading: !thread.storageLoaded,
+          hasOlder: thread.hasOlderMessages,
+          pageLoading: thread.historyPageLoading,
+          onLoadOlder: thread.loadOlderMessages,
+        }}
+        composer={{
+          draftStore: thread.draftStore,
+          enabled: props.enabled,
+          sendReady: thread.composerGate.kind === "ready",
+          onSubmit,
+          onStop: thread.stop,
+          placeholder: t("mobile.chat.composerPlaceholder"),
+          intervention: props.noticeFor(thread.heldForComputer === true),
+          modelPicker,
+        }}
+        attachments={{
+          items: thread.attachments,
+          onAdd: thread.addAttachments,
+          onRemove: thread.removeAttachment,
+          onRetry: thread.retryAttachment,
+          max: thread.maxAttachments,
+        }}
+        activityTasks={thread.conversationTasks}
+        catchingUp={thread.catchingUp}
+        onOpenArtifact={openArtifact}
+        onFooterHeightChange={setComposerReserve}
+      />
+      <ArtifactViewer
+        visible={opened !== null}
+        artifact={opened?.artifact ?? null}
+        access={null}
+        onClose={() => setOpened(null)}
+        siblings={opened?.gallery ?? conversationArtifacts}
+        onNavigate={(artifact) => setOpened((current) => ({ artifact, gallery: current?.gallery ?? null }))}
+        bottomReserve={composerReserve}
+      />
+    </>
   );
 }
 

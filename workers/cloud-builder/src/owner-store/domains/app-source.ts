@@ -1,10 +1,12 @@
 import {
   UPDATE_PREPARER_STALE_MS,
   type AppSourceCalls,
+  type AppSourceForkRemote,
   type AppSourceRemote,
   type AppSourceUpdate,
   type AppSourceViews,
 } from "@stella/contracts/backend/app-source";
+import { log } from "../../build-session/shared/keys.js";
 import { array, empty, nullable, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
@@ -152,24 +154,53 @@ const ensureFork = async (ctx: OwnerContext): Promise<ForkRow> => {
   return readFork(ctx.db) ?? fork;
 };
 
-const access = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.access"]["result"]> => {
-  enforceOwnerRateLimit(ctx.db, ctx.now, "appSource.access", { count: 60, windowMs: 60_000 }, "Too many source requests. Please wait a moment.");
-  const artifacts = ctx.env.ARTIFACTS;
-  const fork = await ensureFork(ctx);
-  const forkToken = await withRepo(artifacts, fork.name, (repo) => mintToken(repo, "write"));
-  const upstream: AppSourceRemote = await withRepo(artifacts, UPSTREAM_REPO, async (repo) => ({
+const upstreamRemote = (artifacts: Artifacts): Promise<AppSourceRemote> =>
+  withRepo(artifacts, UPSTREAM_REPO, async (repo) => ({
     remote: (await repo.info()).remote,
     ...(await mintToken(repo, "read")),
   }));
-  return {
-    fork: {
-      name: fork.name,
-      remote: fork.remote,
-      defaultBranch: fork.default_branch,
-      ...forkToken,
-    },
-    upstream,
-  };
+
+// A write token for the owner's fork, or null when its repo is gone (deleted by a cleanup, or out of band): the row
+// is dropped then, so the next device that needs a fork makes a fresh one instead of every call failing NOT_FOUND.
+const forkToken = async (ctx: OwnerContext, fork: ForkRow) => {
+  try {
+    return await withRepo(ctx.env.ARTIFACTS, fork.name, (repo) => mintToken(repo, "write"));
+  } catch (error) {
+    if (artifactsCode(error) !== "NOT_FOUND") throw error;
+    log("info", "app_source_fork_missing", { fork: fork.name });
+    ctx.db.run("DELETE FROM app_source_fork WHERE id = 1 AND name = ?", fork.name);
+    return null;
+  }
+};
+
+const forkRemote = async (ctx: OwnerContext, create: boolean): Promise<AppSourceForkRemote | null> => {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const fork = create ? await ensureFork(ctx) : readFork(ctx.db);
+    if (!fork) return null;
+    const token = await forkToken(ctx, fork);
+    if (token) return { name: fork.name, remote: fork.remote, defaultBranch: fork.default_branch, ...token };
+    if (!create) return null;
+  }
+  throw unavailable("Your copy of Stella's source is still being prepared.");
+};
+
+const limitAccess = (ctx: OwnerContext) =>
+  enforceOwnerRateLimit(ctx.db, ctx.now, "appSource.access", { count: 60, windowMs: 60_000 }, "Too many source requests. Please wait a moment.");
+
+// Makes the owner's fork when there is none: a device calls this only when it has changes of its own to push (and
+// desktops from before appSource.remotes call it on every update check, so they keep getting the fork they expect).
+const access = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.access"]["result"]> => {
+  limitAccess(ctx);
+  const fork = await forkRemote(ctx, true);
+  if (!fork) throw unavailable("Your copy of Stella's source is still being prepared.");
+  return { fork, upstream: await upstreamRemote(ctx.env.ARTIFACTS) };
+};
+
+// What a device reads: published Stella, and the owner's fork only if one exists. Most owners never change Stella,
+// and every fork is billed as a full copy of the source, so reading never makes one.
+const remotes = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.remotes"]["result"]> => {
+  limitAccess(ctx);
+  return { fork: await forkRemote(ctx, false), upstream: await upstreamRemote(ctx.env.ARTIFACTS) };
 };
 
 const forkNameOf = (db: OwnerDbReader) =>
@@ -402,15 +433,22 @@ export const appSourceDomain = {
     "appSource.recordWebRenderer": recordWebRenderer,
   },
   purge: async (ctx: OwnerContext) => {
-    const fork = forkNameOf(ctx.db);
+    // The fork's name follows from the owner, so a fork whose row never landed is found (and deleted) too.
+    const fork = forkNameOf(ctx.db) ?? (await forkName(ctx.ownerId));
     ctx.db.run("DELETE FROM web_renderer");
     ctx.db.run("DELETE FROM app_source_fork_push");
     ctx.db.run("DELETE FROM app_source_update");
-    if (!fork) return { pending: false };
     const bucket = ctx.env.APP_BUILDS;
     const listing = await bucket.list({ prefix: webRendererPrefix(fork), limit: 1000 });
     if (listing.objects.length > 0) await bucket.delete(listing.objects.map((entry) => entry.key));
-    return { pending: listing.truncated };
+    if (listing.truncated) return { pending: true };
+    try {
+      await ctx.env.ARTIFACTS.delete(fork);
+    } catch (error) {
+      if (artifactsCode(error) !== "NOT_FOUND") throw error;
+    }
+    ctx.db.run("DELETE FROM app_source_fork");
+    return { pending: false };
   },
   calls: {
     "appSource.webRenderer": {
@@ -422,6 +460,11 @@ export const appSourceDomain = {
       scope: "owner",
       parse: empty(),
       handler: (ctx: OwnerContext) => access(ctx),
+    },
+    "appSource.remotes": {
+      scope: "owner",
+      parse: empty(),
+      handler: (ctx: OwnerContext) => remotes(ctx),
     },
     "appSource.forkPushed": {
       scope: "owner",

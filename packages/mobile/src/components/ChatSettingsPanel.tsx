@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { Text } from "./Text";
 import Animated, {
@@ -29,6 +29,7 @@ import { authClient } from "../lib/auth-client";
 import { useDrawerOpen, useDrawerSide } from "../lib/drawer";
 import { tapLight } from "../lib/haptics";
 import { useComputerControl } from "../lib/main-shell-store";
+import type { ModelSettings } from "../lib/use-cloud-model-settings";
 import { takeChatSettingsBrainRequest } from "../lib/connect-plan";
 import { useT } from "../i18n";
 import type { Colors } from "../theme/colors";
@@ -41,7 +42,18 @@ type Route =
   | { name: "accounts" }
   | { name: "brain"; id: string; from: "home" | "providers" };
 
-export function ChatSettingsPanel({ width }: { width: number }) {
+/**
+ * The chat's settings: where it runs, its model and reasoning, and the engine's account. A paired
+ * computer's own chat passes `computer`: its model is that computer's, and where it runs and its
+ * sign-ins are that computer's own, so those rows give way to what the chat adds (`extra`).
+ */
+export function ChatSettingsPanel({
+  width,
+  computer: computerChat,
+}: {
+  width: number;
+  computer?: { settings: ModelSettings; extra?: ReactNode };
+}) {
   const colors = useColors();
   const t = useT();
   const insets = useSafeAreaInsets();
@@ -51,7 +63,7 @@ export function ChatSettingsPanel({ width }: { width: number }) {
   const open = useDrawerOpen();
   const active = useDrawerSide() === "end" && open;
   const signedIn = Boolean(session.data?.user);
-  const showDestinations = computer !== null || signedIn;
+  const showDestinations = !computerChat && (computer !== null || signedIn);
   const contentWidth = width - KIT.gutter * 2;
   const [route, setRoute] = useState<Route>({ name: "home" });
   const [forward, setForward] = useState(true);
@@ -84,8 +96,8 @@ export function ChatSettingsPanel({ width }: { width: number }) {
     }
   };
 
-  const settings = computer?.model?.settings;
-  const accountsFor = settings ? accountsEngine(settings) : null;
+  const settings = computerChat ? computerChat.settings : computer?.model?.settings;
+  const accountsFor = settings && !computerChat ? accountsEngine(settings) : null;
   const title = t("mobile.nav.chatSettingsLabel");
   let i = 0;
 
@@ -152,6 +164,13 @@ export function ChatSettingsPanel({ width }: { width: number }) {
               </Rise>
             ) : null}
           </>
+        ) : null}
+
+        {computerChat?.extra ? (
+          <Rise i={i++}>
+            <Hairline space={14} />
+            {computerChat.extra}
+          </Rise>
         ) : null}
       </>
     ) : (

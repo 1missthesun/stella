@@ -4,7 +4,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createChatDraftStore } from "../../src/lib/chat-draft-store";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
+import Animated, { Extrapolation, interpolate, useAnimatedStyle } from "react-native-reanimated";
 import { StatusBar } from "expo-status-bar";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,6 +15,11 @@ import { AppBackdrop, TOP_BAR_BAR_HEIGHT } from "../../src/components/AppBackdro
 import { GlassIconButton } from "../../src/components/GlassIconButton";
 import { StellaActivityMenu } from "../../src/components/StellaActivityMenu";
 import { ComputerMemorySheet } from "../../src/components/ComputerMemorySheet";
+import { ChatSettingsPanel } from "../../src/components/ChatSettingsPanel";
+import { ChoiceRow } from "../../src/components/chat-settings/kit";
+import { Icon } from "../../src/components/Icon";
+import { DRAWER_CHEVRON_SIZE, DrawerStage } from "../../src/components/sidebar/DrawerStage";
+import { SIDEBAR_BRAND_CENTER } from "../../src/components/sidebar/SidebarPanel";
 import { ArtifactViewer } from "../../src/components/ArtifactViewer";
 import type { ChatArtifact } from "../../src/types";
 import { StellaStatusHeader } from "../../src/components/StellaStatusHeader";
@@ -37,7 +43,16 @@ import {
 } from "../../src/lib/use-cloud-canonical-chat-thread";
 import { openComputerDrive } from "../../src/lib/computer-drive-scope";
 import { composerModelPicker } from "../../src/lib/composer-model-picker";
-import { useCloudModelSettings } from "../../src/lib/use-cloud-model-settings";
+import { useCloudModelSettings, type ModelSettings } from "../../src/lib/use-cloud-model-settings";
+import {
+  closeDrawer,
+  drawerProgress,
+  isDrawerOpen,
+  openDrawer,
+  useDrawerLive,
+  useDrawerMetrics,
+  useDrawerSide,
+} from "../../src/lib/drawer";
 import { fonts } from "../../src/theme/fonts";
 import { fadeHex } from "../../src/theme/oklch";
 import { useColors, useTheme } from "../../src/theme/theme-context";
@@ -45,6 +60,7 @@ import { useT } from "../../src/i18n";
 
 const TOP_BAR_INSET = 10;
 const TOP_BAR_BUTTON = 40;
+const SETTINGS_ICON_SIZE = 19;
 
 export default function ComputerChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -67,6 +83,10 @@ function ComputerChatView({ computerId }: { computerId: string }) {
   const working = useActivityHubSelector(hasRunningTasks);
   const [menuRunning, setMenuRunning] = useState<readonly ActivityIndicatorEntry[] | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const { width } = useWindowDimensions();
+  const { travel } = useDrawerMetrics();
+  const drawerLive = useDrawerLive();
+  const drawerSide = useDrawerSide();
 
   useEffect(() => {
     void bootDeviceLink().catch(() => undefined);
@@ -89,6 +109,30 @@ function ComputerChatView({ computerId }: { computerId: string }) {
 
   const name = computer?.name ?? "";
   const cloudChats = Boolean(chat && !chat.conversationId && chat.signedIn);
+  const conversationId = chat?.conversationId ?? null;
+  // The chat's model is the computer's own: a pick here, in the composer or the chat's settings,
+  // sets the model that computer runs.
+  const store = useMemo(() => (conversationId ? computerStore(conversationId) : null), [conversationId]);
+  const modelComputer = useMemo(
+    () => (conversationId && store ? { key: conversationId, client: store, name } : null),
+    [conversationId, name, store],
+  );
+  const modelSettings = useCloudModelSettings(online && modelComputer !== null, modelComputer);
+  const settingsAvailable = online && modelComputer !== null;
+
+  useEffect(() => {
+    if (!settingsAvailable && isDrawerOpen("end")) closeDrawer();
+  }, [settingsAvailable]);
+  useEffect(
+    () => () => {
+      if (isDrawerOpen()) closeDrawer();
+    },
+    [],
+  );
+  const settingsHandedOff = drawerLive && drawerSide === "end";
+  const topBarFade = useAnimatedStyle(() => ({
+    opacity: interpolate(drawerProgress.value, [0, 0.22], [1, 0], Extrapolation.CLAMP),
+  }));
   /** Above the composer: the computer's state, and that a message waits while it's away. */
   const noticeFor = (held: boolean) => {
     const notice = !computer
@@ -121,98 +165,133 @@ function ComputerChatView({ computerId }: { computerId: string }) {
   };
 
   const barHeight = insets.top + TOP_BAR_BAR_HEIGHT;
+  const chevron = {
+    left: width - TOP_BAR_INSET - DRAWER_CHEVRON_SIZE,
+    top: barHeight - DRAWER_CHEVRON_SIZE,
+    openCenterY: insets.top + SIDEBAR_BRAND_CENTER,
+    openLabel: t("mobile.nav.chatSettingsLabel"),
+    closeLabel: t("mobile.nav.backToChat"),
+    icon: "chevron-right" as const,
+    restIcon: "settings" as const,
+    restIconSize: SETTINGS_ICON_SIZE,
+  };
+  const memoryRow = (
+    <ChoiceRow
+      label={t("settings.memory.title")}
+      leading={<Icon name="brain" size={19} color={colors.text} />}
+      trailing={<Icon name="chevron-right" size={14} color={colors.textWeaker} />}
+      onPress={() => {
+        tapLight();
+        closeDrawer();
+        setMemoryOpen(true);
+      }}
+    />
+  );
 
   return (
     <View style={styles.shell}>
       <StatusBar style={isDark ? "light" : "dark"} />
-      <AppBackdrop />
-      <View style={styles.pane}>
-        {chat?.conversationId ? (
-          <ComputerChatPane
-            key={chat.conversationId}
-            conversationId={chat.conversationId}
-            online={online}
-            enabled={link !== "revoked" && link !== "not_paired"}
-            noticeFor={noticeFor}
-            onAway={() => retryComputer(computerId)}
-          />
-        ) : (
-          <ChatPane
-            conversationId={null}
-            messages={[]}
-            streaming={false}
-            emptyContent={
-              chat || !online ? <Text style={styles.emptyText}>{t("mobile.chat.emptyPrompt")}</Text> : null
-            }
-            history={{ loading: online && !chat, hasOlder: false, pageLoading: false, onLoadOlder: () => undefined }}
-            composer={{
-              draftStore: emptyDraft,
-              enabled: false,
-              sendReady: false,
-              onSubmit: () => null,
-              onStop: () => undefined,
-              placeholder: t("mobile.chat.composerPlaceholder"),
-              intervention: noticeFor(false),
-            }}
-          />
-        )}
-      </View>
-      <View pointerEvents="box-none" style={[styles.topBar, { height: barHeight }]}>
-        {working ? (
-          <View pointerEvents="box-none" style={styles.statusLane}>
-            <StellaStatusHeader onPress={setMenuRunning} />
-          </View>
-        ) : (
-          <View pointerEvents="none" style={styles.titleLane}>
-            <Text
-              accessibilityRole="header"
-              style={styles.title}
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.3}
-              testID="p2p-chat-title"
-            >
-              {name ? t("devices.computerChat", { name }) : ""}
-            </Text>
-          </View>
-        )}
-        <View style={styles.topBarSide}>
-          <GlassIconButton
-            icon="chevron-left"
-            size={TOP_BAR_BUTTON}
-            iconSize={20}
-            accessibilityLabel={t("mobile.common.back")}
-            onPress={goBack}
-          />
+      <DrawerStage
+        start={{ enabled: false, panel: null, chevron }}
+        end={{
+          enabled: settingsAvailable,
+          panel: settingsAvailable ? (
+            <ChatSettingsPanel width={travel} computer={{ settings: modelSettings, extra: memoryRow }} />
+          ) : null,
+          chevron,
+        }}
+      >
+        <AppBackdrop />
+        <View style={styles.pane}>
+          {chat?.conversationId ? (
+            <ComputerChatPane
+              key={chat.conversationId}
+              conversationId={chat.conversationId}
+              modelSettings={modelComputer ? modelSettings : null}
+              online={online}
+              enabled={link !== "revoked" && link !== "not_paired"}
+              noticeFor={noticeFor}
+              onAway={() => retryComputer(computerId)}
+            />
+          ) : (
+            <ChatPane
+              conversationId={null}
+              messages={[]}
+              streaming={false}
+              emptyContent={
+                chat || !online ? <Text style={styles.emptyText}>{t("mobile.chat.emptyPrompt")}</Text> : null
+              }
+              history={{ loading: online && !chat, hasOlder: false, pageLoading: false, onLoadOlder: () => undefined }}
+              composer={{
+                draftStore: emptyDraft,
+                enabled: false,
+                sendReady: false,
+                onSubmit: () => null,
+                onStop: () => undefined,
+                placeholder: t("mobile.chat.composerPlaceholder"),
+                intervention: noticeFor(false),
+              }}
+            />
+          )}
         </View>
-        {online && chat?.conversationId ? (
-          <View style={[styles.topBarEnd, styles.topBarActions]}>
-            <View style={styles.topBarSide}>
-              <GlassIconButton
-                icon="apps"
-                size={TOP_BAR_BUTTON}
-                iconSize={19}
-                accessibilityLabel={t("devices.chat.appsTitle", { name })}
-                onPress={() => {
-                  tapLight();
-                  router.push(`/p2p/apps/${encodeURIComponent(computerId)}`);
-                }}
-              />
+        <Animated.View pointerEvents="box-none" style={[styles.topBar, { height: barHeight }, topBarFade]}>
+          {working ? (
+            <View pointerEvents="box-none" style={styles.statusLane}>
+              <StellaStatusHeader onPress={setMenuRunning} />
             </View>
-            <View style={styles.topBarSide}>
-              <GlassIconButton
-                icon="brain"
-                size={TOP_BAR_BUTTON}
-                iconSize={19}
-                accessibilityLabel={t("settings.memory.title")}
-                onPress={() => {
-                  tapLight();
-                  setMemoryOpen(true);
-                }}
-              />
+          ) : (
+            <View pointerEvents="none" style={styles.titleLane}>
+              <Text
+                accessibilityRole="header"
+                style={styles.title}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.3}
+                testID="p2p-chat-title"
+              >
+                {name ? t("devices.computerChat", { name }) : ""}
+              </Text>
             </View>
+          )}
+          <View style={styles.topBarSide}>
+            <GlassIconButton
+              icon="chevron-left"
+              size={TOP_BAR_BUTTON}
+              iconSize={20}
+              accessibilityLabel={t("mobile.common.back")}
+              onPress={goBack}
+            />
           </View>
-        ) : null}
-      </View>
+          {online && chat?.conversationId ? (
+            <View style={[styles.topBarEnd, styles.topBarActions]}>
+              <View style={styles.topBarSide}>
+                <GlassIconButton
+                  icon="apps"
+                  size={TOP_BAR_BUTTON}
+                  iconSize={19}
+                  accessibilityLabel={t("devices.chat.appsTitle", { name })}
+                  onPress={() => {
+                    tapLight();
+                    router.push(`/p2p/apps/${encodeURIComponent(computerId)}`);
+                  }}
+                />
+              </View>
+              <View
+                style={[styles.topBarSide, settingsHandedOff && styles.handedOff]}
+                pointerEvents={settingsHandedOff ? "none" : "auto"}
+                accessibilityElementsHidden={settingsHandedOff}
+              >
+                <GlassIconButton
+                  icon="settings"
+                  size={TOP_BAR_BUTTON}
+                  iconSize={SETTINGS_ICON_SIZE}
+                  accessibilityLabel={t("mobile.nav.chatSettingsLabel")}
+                  onPress={() => openDrawer("end")}
+                />
+              </View>
+            </View>
+          ) : null}
+        </Animated.View>
+      </DrawerStage>
       {chat?.conversationId ? (
         <ComputerMemorySheet
           conversationId={chat.conversationId}
@@ -238,6 +317,7 @@ const emptyDraft = createChatDraftStore();
 
 function ComputerChatPane(props: {
   conversationId: string;
+  modelSettings: ModelSettings | null;
   online: boolean;
   enabled: boolean;
   noticeFor: (held: boolean) => React.ReactNode;
@@ -260,13 +340,10 @@ function ComputerChatPane(props: {
     () => openComputerDrive({ conversationId, resolve: (path) => computerDriveFile(conversationId, path) }),
     [conversationId],
   );
-  // The composer's model is the computer's own: a pick here sets the model that computer runs.
-  const store = useMemo(() => computerStore(conversationId), [conversationId]);
-  const computer = useMemo(() => (store ? { key: conversationId, client: store } : null), [conversationId, store]);
-  const modelSettings = useCloudModelSettings(online && computer !== null, computer);
+  const { modelSettings } = props;
   const modelPicker = useMemo(
-    () => (computer ? composerModelPicker(modelSettings, true, t) : undefined),
-    [computer, modelSettings, t],
+    () => (modelSettings ? composerModelPicker(modelSettings, true, t) : undefined),
+    [modelSettings, t],
   );
   const { conversationTasks, conversationArtifacts } = thread;
   // The computer's tasks and files feed the same activity pill and menu as the account's chat. No
@@ -350,6 +427,7 @@ const makeStyles = (colors: ReturnType<typeof useColors>) =>
     topBarSide: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
     topBarEnd: { marginLeft: "auto" },
     topBarActions: { flexDirection: "row" },
+    handedOff: { opacity: 0 },
     statusLane: {
       bottom: 0,
       height: 44,

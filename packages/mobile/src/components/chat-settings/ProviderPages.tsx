@@ -167,6 +167,19 @@ export function BrainPage({
   const brain = settings.brains.find((entry) => entry.id === brainId);
   if (!brain) return <Note>This provider isn't available.</Note>;
 
+  // A computer's chat: its sign-ins and keys are managed on that computer; here are its models.
+  if (settings.onComputer && brain.kind !== "provider") {
+    return (
+      <ModelList
+        options={settings.modelsFor(brain.id)}
+        onPick={(model) =>
+          brain.kind === "engine"
+            ? settings.selectEngineModel(brain.engine, model)
+            : settings.selectProviderModel(brain.provider, model)
+        }
+      />
+    );
+  }
   if (brain.kind === "engine") {
     return (
       <View>
@@ -287,7 +300,7 @@ function AccountProviderPage({
         </View>
       ) : null}
 
-      {!connected || replacing ? (
+      {settings.onComputer ? null : !connected || replacing ? (
         <View style={pageStyles.connect}>
           <ProviderConnect provider={provider} onConnected={onConnected} />
           {replacing ? (

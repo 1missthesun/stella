@@ -1,4 +1,4 @@
-import { antigravityModelName } from "@stella/contracts/engine-model-catalog";
+import { antigravityModelName, CLAUDE_CODE_ALIAS_LABELS } from "@stella/contracts/engine-model-catalog";
 import { MODEL_SETTINGS_AGENTS } from "@stella/contracts/agent-runtime";
 import { STELLA_DEFAULT_MODEL } from "@/shared/stella-api";
 
@@ -101,18 +101,6 @@ export function getModelDisplayLabel(
 ): string {
   return modelNamesById.get(modelId) ?? modelId;
 }
-
-const CLAUDE_CODE_ALIAS_LABELS: Record<string, string> = {
-  default: "Default",
-  best: "Best",
-  fable: "Fable",
-  opus: "Opus",
-  sonnet: "Sonnet",
-  haiku: "Haiku",
-  opusplan: "Opus Plan",
-  "sonnet[1m]": "Sonnet · 1M",
-  "opus[1m]": "Opus · 1M",
-};
 
 export function getModelPickerDisplayLabel(
   modelId: string,

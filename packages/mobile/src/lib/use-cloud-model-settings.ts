@@ -6,6 +6,7 @@ import {
   antigravityModelInUse,
   antigravityModelName,
   antigravityModelOptions,
+  CLAUDE_CODE_ALIAS_LABELS,
   ENGINE_MODEL_CATALOG,
   type EngineModelCatalog,
   type EngineModelOption,
@@ -137,7 +138,8 @@ const defaultModelFor = (
       (engine === "anthropic" ? "default" : DEFAULT_CODEX_MODEL));
 
 /** A paired computer whose own chat model this picker shows and sets, through its store over the device link. */
-export type ModelComputer = { key: string; client: BackendClient };
+/** A paired computer whose own model a chat sets; `name` is what the phone calls it. */
+export type ModelComputer = { key: string; client: BackendClient; name: string };
 
 /** The computer's `engines.get`, live; null until it arrives. */
 const useComputerEngines = (computer: ModelComputer | null, active: boolean): EngineSettings | null => {
@@ -246,8 +248,16 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
     "devices.list",
     active && scope && !computer ? {} : "skip",
   );
+  const computerName = computer?.name;
   const computerSignIns = useMemo(() => {
     const signedIn: Record<string, string[]> = {};
+    // A computer's chat runs only there: its own Gemini sign-in is the one that counts.
+    if (computerName !== undefined) {
+      if (computerAntigravity !== null) {
+        for (const { provider } of COMPUTER_BRAINS) signedIn[provider] = [computerName];
+      }
+      return signedIn;
+    }
     for (const device of devices?.devices ?? []) {
       if (!device.online) continue;
       for (const { provider } of COMPUTER_BRAINS) {
@@ -256,7 +266,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       }
     }
     return signedIn;
-  }, [devices]);
+  }, [computerAntigravity, computerName, devices]);
   const antigravityModels = useMemo(
     () =>
       computerAntigravity ??
@@ -533,10 +543,18 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       return name;
     }
     if (execution.engine === "stella") return stellaModelLabel(catalog, execution.model);
-    const name =
+    if (execution.engine === "anthropic") {
+      const name =
+        CLAUDE_CODE_ALIAS_LABELS[execution.model] ??
+        engineModelList(engineModels, execution.engine).find((model) => model.id === execution.model)
+          ?.name ??
+        execution.model;
+      return `Claude Code · ${name}`;
+    }
+    return (
       engineModelList(engineModels, execution.engine).find((model) => model.id === execution.model)
-        ?.name ?? execution.model;
-    return execution.engine === "anthropic" ? `Claude Code · ${name}` : name;
+        ?.name ?? execution.model
+    );
   }, [antigravityModels, catalog, engineModels, execution, providerModels]);
 
   const models = useMemo(
@@ -575,6 +593,8 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       supportsEffortSelection,
       connectedProviders,
       computerSignIns,
+      /** Set in a computer's chat: its sign-ins and keys are managed on that computer, not here. */
+      onComputer,
       computerDefaultModel: computerDefaultModel(antigravityModels),
       models,
       modelsFor,
@@ -596,6 +616,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       supportsEffortSelection,
       connectedProviders,
       computerSignIns,
+      onComputer,
       antigravityModels,
       effort,
       engine,

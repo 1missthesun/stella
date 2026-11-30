@@ -113,6 +113,8 @@ type LoadedState = {
   engineModels: EngineModelCatalog;
   connectedProviders: string[];
   providers: AccountProvider[];
+  /** A computer's own Gemini models (its sign-in), or null when the account's devices say them. */
+  computerAntigravity: string[] | null;
 };
 
 const engineModelList = (
@@ -187,6 +189,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
   const engineModels = loaded?.engineModels ?? EMPTY_ENGINE_MODELS;
   const connectedProviders = loaded?.connectedProviders;
   const providers = loaded?.providers;
+  const computerAntigravity = loaded?.computerAntigravity ?? null;
 
   const refresh = useCallback(async () => {
     if (!scope || !active || writePending.current || (!computer && !owner)) return;
@@ -219,6 +222,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
               ? { ...ENGINE_MODEL_CATALOG, chatgpt: chatgptModels.models }
               : ENGINE_MODEL_CATALOG,
             catalog,
+            computerAntigravity: null,
           };
         },
       });
@@ -255,19 +259,18 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
   }, [devices]);
   const antigravityModels = useMemo(
     () =>
+      computerAntigravity ??
       (devices?.devices ?? []).flatMap((device) =>
         device.online && device.availability?.capabilities.includes("antigravity")
           ? (device.availability.antigravityModels ?? [])
           : [],
       ),
-    [devices],
+    [computerAntigravity, devices],
   );
   useEffect(() => {
     if (!liveEngines || writePending.current) return;
     const liveExecution = liveEngines.selection ?? liveEngines.execution;
-    const liveConnected = liveEngines.connections
-      .filter(isEngineConnectionUsable)
-      .map((row) => row.provider);
+    const liveConnected = connectedEngines(liveEngines, Boolean(computer));
     setState((current) =>
       current?.scope !== scope ||
       (JSON.stringify(current.execution) === JSON.stringify(liveExecution) &&
@@ -275,7 +278,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
         ? current
         : { ...current, execution: liveExecution, connectedProviders: liveConnected },
     );
-  }, [liveEngines, scope]);
+  }, [computer, liveEngines, scope]);
 
   const apply = useCallback((next: CloudExecutionSelection) => {
     if (!active || !scope || !loaded || (!computer && !owner)) return;
@@ -415,10 +418,14 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
     [apply, execution],
   );
 
+  const onComputer = Boolean(computer);
   const brains = useMemo((): Brain[] => {
-    const managed = currentServerFeatures().managedModels;
-    const builtIn: Brain[] = MODEL_ENGINE_OPTIONS.filter(
-      (option) => managed || option.id !== "stella",
+    // A computer offers the engines it is signed in to and its Gemini sign-in; it runs no Stella models signed out.
+    const managed = !onComputer && currentServerFeatures().managedModels;
+    const builtIn: Brain[] = MODEL_ENGINE_OPTIONS.filter((option) =>
+      onComputer
+        ? option.id !== "stella" && (connectedProviders ?? []).includes(option.id)
+        : managed || option.id !== "stella",
     ).map((option) => ({
       id: option.id,
       kind: "engine",
@@ -426,7 +433,9 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       label: option.label,
       mark: ENGINE_MARKS[option.id],
     }));
-    const computer: Brain[] = COMPUTER_BRAINS.map((brain) => ({
+    const computer: Brain[] = COMPUTER_BRAINS.filter(
+      (brain) => !onComputer || computerAntigravity !== null,
+    ).map((brain) => ({
       id: providerBrainId(brain.provider),
       kind: "computer",
       provider: brain.provider,
@@ -441,7 +450,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       mark: provider.id,
     }));
     return [...builtIn, ...computer, ...accounts];
-  }, [providers]);
+  }, [computerAntigravity, connectedProviders, onComputer, providers]);
 
   const providerModelState = useCallback(
     (provider: string): ProviderModelsState | undefined => providerModels[provider],
@@ -605,19 +614,49 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
 
 export type ModelSettings = ReturnType<typeof useCloudModelSettings>;
 
-/** A computer's chat model, from its own store; it holds no Stella catalog or account providers. */
+/**
+ * The engines signed in where the model runs. The account's Claude Code counts once it can run in
+ * the cloud; a computer's engines are its own sign-ins, active on it.
+ */
+const connectedEngines = (settings: EngineSettings, computer: boolean): string[] =>
+  settings.connections
+    .filter((row) => (computer ? row.active : isEngineConnectionUsable(row)))
+    .map((row) => row.provider);
+
+/**
+ * A computer's chat model and what it can run, from its own store: the engines it is signed in to
+ * and their models, its providers, and its Gemini models. It holds no Stella catalog.
+ */
 const readComputerModels = async (client: BackendClient): Promise<Omit<LoadedState, "scope">> => {
-  const [settings, chatgptModels] = await Promise.all([
+  const [settings, providerSettings] = await Promise.all([
     client.read("engines.get", {}, { timeoutMs: 15_000 }),
-    client.call("engines.listModels", { provider: "chatgpt" }).catch(() => null),
+    client.read("providers.get", {}, { timeoutMs: 15_000 }).catch(() => null),
+  ]);
+  const connected = connectedEngines(settings, true);
+  const signedInProviders = (providerSettings?.providers ?? []).filter(
+    (provider) => provider.connection?.status === "ok",
+  );
+  const engineModels = (provider: "anthropic" | "chatgpt") =>
+    connected.includes(provider)
+      ? client.call("engines.listModels", { provider }).then((result) => result?.models ?? [], () => [])
+      : Promise.resolve([]);
+  const [claude, chatgpt, antigravity] = await Promise.all([
+    engineModels("anthropic"),
+    engineModels("chatgpt"),
+    signedInProviders.some((provider) => isComputerOnlyProviderId(provider.id))
+      ? client
+          .call("providers.listModels", { provider: "antigravity" })
+          .then((result) => result.models.map((model) => model.id), () => [])
+      : Promise.resolve(null),
   ]);
   return {
     execution: settings.selection ?? settings.execution,
-    providers: [],
-    connectedProviders: settings.connections.filter(isEngineConnectionUsable).map((row) => row.provider),
-    engineModels: chatgptModels?.models.length
-      ? { ...ENGINE_MODEL_CATALOG, chatgpt: chatgptModels.models }
-      : ENGINE_MODEL_CATALOG,
+    providers: signedInProviders.filter(
+      (provider) => !ENGINE_OWNED_PROVIDERS.has(provider.id) && !isComputerOnlyProviderId(provider.id),
+    ),
+    connectedProviders: connected,
+    engineModels: { claude, chatgpt },
     catalog: EMPTY_CATALOG,
+    computerAntigravity: antigravity,
   };
 };

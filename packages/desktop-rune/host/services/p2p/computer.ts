@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, realpath, stat } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
+import { PAGE_PREVIEW_SHAPES, type PagePreviewShape } from "@stella/contracts/page-preview";
 import { serveJournalChannel, type JournalChannelSession, type JournalHubHead } from "@stella/contracts/conversation-channel";
 import type { JournalRecord, ServerFrame } from "@stella/contracts/conversation-protocol";
 import type { PiChatEventsPayload, PiChatRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
@@ -40,8 +41,8 @@ export type ComputerDeps = {
   owner?: {
     call(name: string, args: unknown): Promise<RpcResponse>;
     watch(view: string, args: unknown, send: (frame: P2pLiveFrame) => void): () => void;
-    /** Where a file of this computer's own Drive is on disk, by its Drive path. */
-    driveFile(path: string): Promise<{ path: string; contentType: string } | null>;
+    /** Where a file of this computer's own Drive is on disk, by its Drive path (or that page's preview). */
+    driveFile(path: string, preview?: PagePreviewShape): Promise<{ path: string; contentType: string } | null>;
   };
 };
 
@@ -234,7 +235,9 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         let mimeType: string | null = null;
         if ("drive" in body) {
           if (typeof body.drive !== "string" || !(await ownerOpen())) throw new Error("That file isn't in this computer's Drive.");
-          const file = await deps.owner!.driveFile(body.drive);
+          const preview = PAGE_PREVIEW_SHAPES.find((shape) => shape === body.preview);
+          if (body.preview !== undefined && !preview) throw new Error("That isn't a page preview.");
+          const file = await deps.owner!.driveFile(body.drive, preview);
           if (!file) throw new Error("That file isn't in this computer's Drive.");
           path = file.path;
           mimeType = file.contentType;

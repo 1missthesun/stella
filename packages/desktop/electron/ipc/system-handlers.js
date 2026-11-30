@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { app, BrowserWindow, contentTracing, dialog, powerSaveBlocker, shell } from "electron";
 import { spawn } from "node:child_process";
 import { copyFile, readdir, stat, unlink } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, watch } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getMainLogger } from "../observability/main-logger.js";
@@ -62,6 +62,7 @@ import {
   IPC_PREFERENCES_GET_LOCKED_COMPUTER_USE,
   IPC_PREFERENCES_GET_TELEMETRY,
   IPC_PREFERENCES_SET_MODELS,
+  IPC_PREFERENCES_LOCAL_MODELS_CHANGED,
   IPC_PREFERENCES_SET_ONBOARDING_COMPLETED,
   IPC_PREFERENCES_SET_PREVENT_SLEEP,
   IPC_PREFERENCES_SET_LOCKED_COMPUTER_USE,
@@ -370,6 +371,47 @@ const sanitizeOptionalHttpUrl = (value, fieldName) => {
     }
     return parsed.toString();
 };
+const LOCAL_PREFERENCES_FILE = "preferences.json";
+const readModelPreferencesStamp = (stellaAppDir) => {
+    try {
+        return JSON.stringify(getLocalModelPreferences(stellaAppDir));
+    }
+    catch {
+        return null;
+    }
+};
+/**
+ * Tells every window when this computer's model choices change, whoever changed them: another
+ * window, a paired device through this computer's store, or the runtime. Open pickers follow.
+ */
+const watchLocalModelPreferences = (stellaAppDir) => {
+    let stamp = readModelPreferencesStamp(stellaAppDir);
+    let timer = null;
+    const check = () => {
+        timer = null;
+        const next = readModelPreferencesStamp(stellaAppDir);
+        if (next === null || next === stamp)
+            return;
+        stamp = next;
+        for (const window of BrowserWindow.getAllWindows()) {
+            if (!window.isDestroyed()) {
+                window.webContents.send(IPC_PREFERENCES_LOCAL_MODELS_CHANGED);
+            }
+        }
+    };
+    try {
+        watch(stellaAppDir, { persistent: false }, (_event, name) => {
+            if (name !== LOCAL_PREFERENCES_FILE)
+                return;
+            if (timer)
+                clearTimeout(timer);
+            timer = setTimeout(check, 50);
+        });
+    }
+    catch (error) {
+        getMainLogger()?.error("preferences.watch_failed", { error: String(error) });
+    }
+};
 export const registerSystemHandlers = (options) => {
     const activeOAuthLogins = new Map();
     const refreshLocalLlmCredentials = () => {
@@ -378,6 +420,7 @@ export const registerSystemHandlers = (options) => {
     const stellaAppDir = options.getStellaAppDir();
     if (stellaAppDir) {
         cleanupRetiredLocalLlmOAuthCredentials(stellaAppDir);
+        watchLocalModelPreferences(stellaAppDir);
     }
     handleIpc(IPC_DEVICE_GET_ID, async (event) => {
         if (!options.externalLinkService.assertPrivilegedSender(event, IPC_DEVICE_GET_ID)) {

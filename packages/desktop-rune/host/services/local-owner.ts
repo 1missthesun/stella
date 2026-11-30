@@ -15,9 +15,11 @@ import { RPC_PATH_PREFIX, LIVE_PATH, LIVE_SUBPROTOCOL, LIVE_TOKEN_SUBPROTOCOL_PR
 import { LOCAL_OWNER_DIR, LOCAL_OWNER_ENDPOINT_FILE, type LocalOwnerEndpoint } from "@stella/contracts/local-owner";
 import { LocalOwnerStore, type LocalLiveFrame } from "@stella/owner-store/local";
 import { localOwnerDomains } from "@stella/owner-store/local-domains";
-import { localDriveBlobs, type LocalDriveServer } from "./local-drive-blobs";
+import type { PagePreviewShape } from "@stella/contracts/page-preview";
+import { localDriveBlobs, type LocalDriveServer, type PageDrawer } from "./local-drive-blobs";
 import { localMemorySource } from "./local-memory-source";
-import { localEngineSource, selectionOf, watchLocalPreferences } from "./local-engine-source";
+import { localEngineSource, localModelOffer, selectionOf, watchLocalPreferences } from "./local-engine-source";
+import { onStellaRunner } from "./stella-runner";
 
 export type LocalOwnerApi = {
   /** One backend call, as `POST /api/rpc/<name>` answers it. */
@@ -35,7 +37,13 @@ let store: LocalOwnerStore | null = null;
 let drive: LocalDriveServer | null = null;
 
 /** The Drive's bytes, at URLs on the loopback server (started on first use, so they always resolve). */
-const driveOf = (): LocalDriveServer => (drive ??= localDriveBlobs(join(dataDir(), "drive"), () => localOwnerBaseUrl()));
+/** A Drive page's preview, drawn in the hidden page the chat's page cards are drawn in. */
+const drawPage: PageDrawer = async (page, shape) => {
+  const { snapshotPage } = require("../../../desktop/electron/services/page-snapshot.ts") as typeof import("../../../desktop/electron/services/page-snapshot");
+  return await snapshotPage({ kind: "html", html: page.html, drivePath: page.path }, shape);
+};
+
+const driveOf = (): LocalDriveServer => (drive ??= localDriveBlobs(join(dataDir(), "drive"), () => localOwnerBaseUrl(), drawPage));
 
 const storeOf = (): LocalOwnerStore => {
   if (store) return store;
@@ -44,11 +52,56 @@ const storeOf = (): LocalOwnerStore => {
   const root = stellaDataDir();
   store = new LocalOwnerStore({ db, domains: localOwnerDomains({ drive: driveOf(), memory: localMemorySource(root), engines: localEngineSource(root) }) });
   const owned = store;
-  watchLocalPreferences(root, (preferences) => {
-    void owned.internal("memory.observe", { memoryEnabled: preferences.memoryEnabled });
-    void owned.internal("engines.observe", { selection: selectionOf(preferences) });
+  watchLocalPreferences(
+    root,
+    (preferences) => {
+      void owned.internal("memory.observe", { memoryEnabled: preferences.memoryEnabled });
+      void owned.internal("engines.observe", { selection: selectionOf(preferences) });
+    },
+    () => refreshOffer(true),
+  );
+  onStellaRunner((runner) => {
+    refreshOffer(true);
+    runner.onModelCatalogUpdated?.(() => refreshOffer(true));
   });
   return store;
+};
+
+/** How long what this computer can run is trusted before a picker opening looks again (Claude Code's and Gemini's sign-ins live outside Stella). */
+const OFFER_FRESH_MS = 30_000;
+const MODEL_VIEWS = new Set(["engines.get", "providers.get"]);
+let offerAt = 0;
+let offering = false;
+let offerAgain = false;
+
+/** Finds again what this computer can run, for its store's `engines.get` and `providers.get`. */
+const refreshOffer = (force: boolean): void => {
+  if (!store) return;
+  if (offering) {
+    offerAgain ||= force;
+    return;
+  }
+  if (!force && Date.now() - offerAt < OFFER_FRESH_MS) return;
+  offering = true;
+  offerAt = Date.now();
+  const owned = store;
+  void localModelOffer(stellaDataDir())
+    .then((offer) => owned.internal("engines.observeOffer", { offer }))
+    .catch((error) => console.error("[local-owner] couldn't read what this computer can run:", error))
+    .finally(() => {
+      offering = false;
+      if (offerAgain) {
+        offerAgain = false;
+        refreshOffer(true);
+      }
+    });
+};
+
+/** A live view of the store; a model picker opening finds again what this computer can run. */
+const watchStore = (view: string, args: unknown, send: (frame: LocalLiveFrame) => void): (() => void) => {
+  const release = storeOf().watch(view, args, send);
+  if (MODEL_VIEWS.has(view)) refreshOffer(false);
+  return release;
 };
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -82,7 +135,7 @@ const answerRpc = async (name: string, bodyText: string): Promise<Response> => {
 
 export const localOwnerApi = (): LocalOwnerApi => ({
   call: (name, args) => storeOf().call(name, args),
-  watch: (view, args, send) => storeOf().watch(view, args, send),
+  watch: watchStore,
   async fetch(url, init) {
     const name = callNameOf(new URL(url).pathname);
     if (!name) return new Response("Not found", { status: 404 });
@@ -109,9 +162,9 @@ export const localOwnerBaseUrl = (): string => {
   return endpoint!.baseUrl;
 };
 
-/** Where a file of this computer's own Drive is on disk, by its Drive path. */
-export const localDriveFile = async (path: string): Promise<{ path: string; contentType: string } | null> => {
-  const answer = await storeOf().call("drive.fileUrl", { path });
+/** Where a file of this computer's own Drive is on disk, by its Drive path; with `preview`, that page's preview. */
+export const localDriveFile = async (path: string, preview?: PagePreviewShape): Promise<{ path: string; contentType: string } | null> => {
+  const answer = preview ? await storeOf().call("drive.pagePreview", { path, shape: preview }) : await storeOf().call("drive.fileUrl", { path });
   return answer.ok ? driveOf().fileOf((answer.value as { url: string }).url) : null;
 };
 
@@ -193,7 +246,7 @@ export function startLocalOwner(): void {
           const id = frame.id;
           watches.set(
             id,
-            storeOf().watch(frame.view, frame.args, (live) =>
+            watchStore(frame.view, frame.args, (live) =>
               sendFrame(socket, live.t === "value" ? { t: "value", id, value: live.value } : { t: "error", id, error: live.error }),
             ),
           );

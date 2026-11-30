@@ -15,6 +15,7 @@ import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conve
 import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { getDeviceIdOrNull } from "@/platform/electron/device-id";
 import { useT } from "@/shared/i18n";
+import { useChatComputerLabel, useChatComputerModels } from "./chat-computer";
 import {
   conversationBrainAvailable,
   useConversationBrain,
@@ -40,6 +41,8 @@ export type ModelDestination =
       signedIn: readonly DeviceEngine[] | undefined;
       antigravityModels?: readonly string[];
       accountProviders: ReadonlySet<string> | undefined;
+      /** A computer this device reaches over the device link: its sign-ins are made on it, not from here. */
+      linked?: boolean;
     };
 
 export function useOtherComputers(): {
@@ -111,7 +114,21 @@ export function useModelDestination(): {
   const brainLabel = brain && !brain.here ? brain.label : undefined;
   const engines = useCloudEngines(target?.mode === "cloud");
   const providers = useAccountProviders(target !== undefined);
+  const computerLabel = useChatComputerLabel();
+  const computer = useChatComputerModels();
   const destination = useMemo((): ModelDestination => {
+    if (computerLabel !== null) {
+      const label = computerName(computerLabel) || t(`${C}.otherComputer`);
+      return {
+        kind: "device",
+        placeStart: label,
+        place: label,
+        signedIn: computer?.signedIn,
+        antigravityModels: computer?.antigravity,
+        accountProviders: computer ? new Set(computer.providers) : undefined,
+        linked: true,
+      };
+    }
     if (!target) return { kind: "here" };
     const accountProviders = providers
       ? new Set<string>(
@@ -142,7 +159,7 @@ export function useModelDestination(): {
       antigravityModels: antigravityModelsOf(target.deviceId),
       accountProviders,
     };
-  }, [antigravityModelsOf, brainLabel, engines, labelOf, providers, signInsOf, t, target]);
+  }, [antigravityModelsOf, brainLabel, computer, computerLabel, engines, labelOf, providers, signInsOf, t, target]);
   return { destination, computers };
 }
 

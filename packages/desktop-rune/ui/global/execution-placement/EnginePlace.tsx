@@ -55,7 +55,7 @@ export function EnginePlace({
                     })
               }`.trim()}
         </T>
-        {plan === "antigravity" || (plan === "chatgpt" && !inCloud) ? null : (
+        {plan === "antigravity" || (plan === "chatgpt" && !inCloud) || destination.linked ? null : (
           <Button variant="ghost" className="pill-btn" onClick={openAccounts}>
             {t(`${K}.signIn`)}
           </Button>

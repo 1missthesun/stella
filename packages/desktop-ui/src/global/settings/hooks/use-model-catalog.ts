@@ -27,6 +27,7 @@ import {
   createResourceStore,
   useResourceStore,
 } from "@/shared/lib/resource-cache";
+import { useChatComputerLabel, useChatComputerModels } from "@/features/execution-placement/chat-computer";
 
 type StellaCatalogPayload = {
   models: CatalogModel[];
@@ -218,19 +219,27 @@ export function useModelCatalog() {
   }, [accountProviders, sessionCacheScope]);
   const accountQuery = useResourceStore(accountModelsStore, accountModelsKey);
 
-  const stellaPayload = stellaQuery.data ?? EMPTY_STELLA;
+  // In another computer's chat, the models are that computer's: the providers it is signed in to
+  // and their models, never this computer's or Stella's (it runs no Stella models signed out).
+  const onComputer = useChatComputerLabel() !== null;
+  const computer = useChatComputerModels();
+
+  const stellaPayload = onComputer ? EMPTY_STELLA : (stellaQuery.data ?? EMPTY_STELLA);
   const managedPayload = managedQuery.data ?? EMPTY_MANAGED;
 
   const localModels = useMemo(() => isWebsiteHost() ? [] : listLocalCatalogModels(), []);
   const stellaModels = stellaPayload.models;
   const accountModels = accountQuery.data;
+  const computerModels = computer?.directModels;
   const directModels = useMemo(
     () =>
-      mergeCatalogModels(
-        mergeCatalogModels(localModels, managedPayload.directModels),
-        accountModels ?? [],
-      ),
-    [accountModels, managedPayload.directModels, localModels],
+      onComputer
+        ? mergeCatalogModels([], computerModels ?? [])
+        : mergeCatalogModels(
+            mergeCatalogModels(localModels, managedPayload.directModels),
+            accountModels ?? [],
+          ),
+    [accountModels, computerModels, managedPayload.directModels, localModels, onComputer],
   );
   const mergedModels = useMemo(
     () => mergeCatalogModels(stellaModels, directModels),
@@ -253,8 +262,9 @@ export function useModelCatalog() {
     ]);
   }, [accountQuery, managedQuery, stellaQuery]);
 
-  const errorMessage =
-    managedPayload.configError ??
+  const errorMessage = onComputer
+    ? null
+    : managedPayload.configError ??
     managedQuery.error?.message ??
     managedPayload.catalogError ??
     stellaQuery.error?.message ??
@@ -267,9 +277,10 @@ export function useModelCatalog() {
     allModels: mergedModels,
     defaults: stellaPayload.defaults,
     groups,
-    loading:
-      stellaCacheKey === null ||
-      (stellaQuery.isLoading && stellaPayload.models.length === 0),
+    loading: onComputer
+      ? computer === null
+      : stellaCacheKey === null ||
+        (stellaQuery.isLoading && stellaPayload.models.length === 0),
     error: errorMessage,
     searchModels,
     refresh,

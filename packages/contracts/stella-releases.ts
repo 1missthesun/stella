@@ -65,6 +65,7 @@ export const stellaReleases: readonly StellaRelease[] = [
       "Download Stella from a guide on stella.sh, and its first message starts on that job.",
       "Before you sign in, Stella can search the web and keep its board, and a message it couldn't send yet is still in the box after a restart.",
       "Long chats load their history much faster, and the phone reads back past 3,000 messages.",
+      "A long board scrolls in the activity menu, Delete data starts fresh without errors, and Stella says plainly when its free allowance is used up.",
     ],
   },
   {

@@ -2426,7 +2426,6 @@
       "local": {
         "hint": "Tout serveur local compatible OpenAI, comme Ollama.",
         "modelNameAriaLabel": "Nom du modèle local",
-        "none": "Aucun serveur de modèles ne tourne sur cet ordinateur. Ouvrez Ollama ou LM Studio avec un modèle téléchargé, ou ajoutez votre serveur dans Personnalisé.",
         "serverUrlAriaLabel": "URL du serveur local"
       },
       "openRouter": {

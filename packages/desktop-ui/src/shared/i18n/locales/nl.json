@@ -2416,7 +2416,6 @@
       "local": {
         "hint": "Elke lokale OpenAI-compatibele server, zoals Ollama.",
         "modelNameAriaLabel": "Naam lokaal model",
-        "none": "Er draait geen modelserver op deze computer. Open Ollama of LM Studio met een gedownload model, of voeg je server toe onder Aangepast.",
         "serverUrlAriaLabel": "URL lokale server"
       },
       "openRouter": {

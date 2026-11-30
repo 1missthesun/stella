@@ -2416,7 +2416,6 @@
       "local": {
         "hint": "Bármilyen helyi, OpenAI-kompatibilis szerver, például az Ollama.",
         "modelNameAriaLabel": "Helyi modell neve",
-        "none": "Ezen a számítógépen nem fut modellszerver. Nyisd meg az Ollamát vagy az LM Studiót egy letöltött modellel, vagy add hozzá a szerveredet az Egyéni részben.",
         "serverUrlAriaLabel": "Helyi kiszolgáló URL-je"
       },
       "openRouter": {

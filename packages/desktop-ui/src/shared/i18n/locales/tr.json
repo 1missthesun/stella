@@ -2416,7 +2416,6 @@
       "local": {
         "hint": "Ollama gibi, OpenAI uyumlu herhangi bir yerel sunucu.",
         "modelNameAriaLabel": "Yerel model adı",
-        "none": "Bu bilgisayarda çalışan bir model sunucusu yok. İndirilmiş bir modelle Ollama'yı veya LM Studio'yu açın ya da sunucunuzu Özel bölümüne ekleyin.",
         "serverUrlAriaLabel": "Yerel sunucu adresi"
       },
       "openRouter": {

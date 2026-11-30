@@ -2426,7 +2426,6 @@
       "local": {
         "hint": "כל שרת מקומי תואם OpenAI, כמו Ollama.",
         "modelNameAriaLabel": "שם המודל המקומי",
-        "none": "אין שרת מודלים שפועל במחשב הזה. פתחו את Ollama או LM Studio עם מודל שהורד, או הוסיפו את השרת שלכם תחת מותאם אישית.",
         "serverUrlAriaLabel": "כתובת השרת המקומי"
       },
       "openRouter": {

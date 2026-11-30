@@ -2416,7 +2416,6 @@
       "local": {
         "hint": "कोई भी लोकल OpenAI-संगत सर्वर, जैसे Ollama।",
         "modelNameAriaLabel": "स्थानीय मॉडल का नाम",
-        "none": "इस कंप्यूटर पर कोई मॉडल सर्वर नहीं चल रहा है। डाउनलोड किए गए मॉडल के साथ Ollama या LM Studio खोलें, या कस्टम में अपना सर्वर जोड़ें।",
         "serverUrlAriaLabel": "स्थानीय सर्वर URL"
       },
       "openRouter": {

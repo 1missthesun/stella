@@ -21,6 +21,7 @@ import { fontSize, look, mixOklch, useTokens } from "../../theme";
 import { panelSurface } from "../../chat/surfaces";
 import { useWindowKeys } from "../window-keys";
 import { useAuxWindow } from "../aux-window";
+import { useDictationToggleBridge } from "@/shell/root-chrome/use-dictation-toggle-bridge";
 import { CompanionComposer } from "./CompanionComposer";
 import { useCompanionState, useCompanionWindow, useMarkPress, useReadAloudEnabled } from "./use-companion";
 
@@ -145,7 +146,10 @@ export function CompanionPanelRoot() {
     }
   }, [api, messageStore, setMessage]);
 
-  const dictation = useDictation({ setMessage, commitOnShortcutStop: true, onCommit: sendCurrent });
+  // The panel is its own window: its shortcut toggles and recording state are its own, not the
+  // full window's (desktop-ui ran it in its own renderer).
+  useDictationToggleBridge({ api: api?.dictation, scope: snapshot.id });
+  const dictation = useDictation({ setMessage, commitOnShortcutStop: true, onCommit: sendCurrent, scope: snapshot.id, api: api?.dictation });
   const dictationActive = dictation.isRecording || dictation.isTranscribing;
   const dictationActiveRef = useRef(dictationActive);
   dictationActiveRef.current = dictationActive;

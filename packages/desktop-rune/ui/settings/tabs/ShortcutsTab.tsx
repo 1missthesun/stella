@@ -7,8 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { getSettingsErrorMessage } from "@/global/settings/tabs/shared";
 import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility";
-
-const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "Command"]);
+import { shortcutRecorderProps } from "../../shell/shortcut-recorder";
 
 function formatShortcutForDisplay(shortcut: string, offLabel: string): string[] {
   if (!shortcut) return [offLabel];
@@ -35,50 +34,6 @@ function formatShortcutForDisplay(shortcut: string, offLabel: string): string[] 
           return part.length === 1 ? part.toUpperCase() : part;
       }
     });
-}
-
-function keyToAcceleratorPart(event: KeyboardEvent): string | null {
-  if (MODIFIER_KEYS.has(event.key)) return null;
-  if (/^[a-z]$/i.test(event.key)) return event.key.toUpperCase();
-  if (/^[0-9]$/.test(event.key)) return event.key;
-
-  switch (event.key) {
-    case " ":
-    case "Spacebar":
-      return "Space";
-    case "Escape":
-      return "Escape";
-    case "Enter":
-      return "Enter";
-    case "Tab":
-      return "Tab";
-    case "Backspace":
-      return "Backspace";
-    case "Delete":
-      return "Delete";
-    case "ArrowUp":
-      return "Up";
-    case "ArrowDown":
-      return "Down";
-    case "ArrowLeft":
-      return "Left";
-    case "ArrowRight":
-      return "Right";
-    default:
-      return /^F\d{1,2}$/.test(event.key) ? event.key : null;
-  }
-}
-
-function keyboardEventToAccelerator(event: KeyboardEvent): string | null {
-  const key = keyToAcceleratorPart(event);
-  if (!key) return null;
-  const parts: string[] = [];
-  if (event.ctrlKey) parts.push("Control");
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
-  if (event.metaKey) parts.push("Command");
-  parts.push(key);
-  return parts.join("+");
 }
 
 type ShortcutAction = "dictation" | "voice";
@@ -205,36 +160,30 @@ export function ShortcutsTab() {
     [actionLabel, t],
   );
 
+  const setShortcutCaptureSuspended = useCallback(
+    (suspended: boolean) =>
+      window.electronAPI?.system?.setGlobalShortcutsSuspended?.(suspended) ??
+      Promise.resolve({ supported: false, suspended: false }),
+    [],
+  );
+
+  // The shortcuts being replaced mustn't fire while their keys are pressed here.
   useEffect(() => {
     if (!capturingShortcut) return;
-    const setShortcutCaptureSuspended = (suspended: boolean) =>
-      window.electronAPI?.system?.setGlobalShortcutsSuspended?.(suspended) ??
-      Promise.resolve({ supported: false, suspended: false });
     void setShortcutCaptureSuspended(true);
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-
-      if (event.key === "Escape") {
-        void setShortcutCaptureSuspended(false);
-        setCapturingShortcut(null);
-        return;
-      }
-
-      const accelerator = keyboardEventToAccelerator(event);
-      if (!accelerator) return;
-      void setShortcutCaptureSuspended(false).finally(() => {
-        void saveShortcut(capturingShortcut, accelerator);
-      });
-    };
-
-    window.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
       void setShortcutCaptureSuspended(false);
     };
-  }, [capturingShortcut, saveShortcut]);
+  }, [capturingShortcut, setShortcutCaptureSuspended]);
+
+  const recordShortcut = (accelerator: string) => {
+    const action = capturingShortcut;
+    if (!action) return;
+    setCapturingShortcut(null);
+    void setShortcutCaptureSuspended(false).finally(() => {
+      void saveShortcut(action, accelerator);
+    });
+  };
 
   const renderShortcutRow = (action: ShortcutAction, description: string) => (
     <SettingsRow>
@@ -247,13 +196,19 @@ export function ShortcutsTab() {
             shortcuts[action],
             t("settings.shortcuts.off"),
           )} />
-        <Button variant="ghost" className="pill-btn" disabled={
-            !loaded || savingShortcut !== null || capturingShortcut !== null
-          } onClick={() => setCapturingShortcut(action)}>
-          {capturingShortcut === action
-            ? t("settings.shortcuts.capturing")
-            : t("settings.shortcuts.change")}
-        </Button>
+        {capturingShortcut === action ? (
+          <row {...shortcutRecorderProps(recordShortcut, () => setCapturingShortcut(null))}>
+            <Button variant="ghost" className="pill-btn" disabled>
+              {t("settings.shortcuts.capturing")}
+            </Button>
+          </row>
+        ) : (
+          <Button variant="ghost" className="pill-btn" disabled={
+              !loaded || savingShortcut !== null || capturingShortcut !== null
+            } onClick={() => setCapturingShortcut(action)}>
+            {t("settings.shortcuts.change")}
+          </Button>
+        )}
         <Button variant="ghost" className="pill-btn" ml={sPill.pillBtnAfterPill.ml} disabled={
             !loaded ||
             savingShortcut !== null ||

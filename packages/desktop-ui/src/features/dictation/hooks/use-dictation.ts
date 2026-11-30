@@ -40,10 +40,23 @@ type DictationSurface = {
   toggle: (startId: string) => void;
 };
 
-const surfaces = new Set<DictationSurface>();
+type DictationApi = NonNullable<Window["electronAPI"]>["dictation"];
 
-const surfaceForShortcut = (): DictationSurface | undefined => {
-  const all = [...surfaces];
+/** The window a composer draws into. Electron runs each window in its own renderer, so this is
+ * always the one; Rune draws every window from one UI host, so a composer in another window (the
+ * companion panel) names its window and the shortcut toggle for that window reaches only it. */
+export const DEFAULT_DICTATION_SCOPE = "window";
+
+const dictationApiOf = (ref: RefObject<DictationApi | undefined>) =>
+  ref.current ?? window.electronAPI?.dictation;
+
+export type DictationToggleEventDetail = DictationToggle & { scope?: string };
+
+const surfaces = new Map<string, Set<DictationSurface>>();
+let surfaceCount = 0;
+
+const surfaceForShortcut = (scope: string): DictationSurface | undefined => {
+  const all = [...(surfaces.get(scope) ?? [])];
   const active = all.find((surface) => surface.isActive());
   if (active) return active;
   const usable = all.filter((surface) => surface.canStart());
@@ -51,19 +64,24 @@ const surfaceForShortcut = (): DictationSurface | undefined => {
 };
 
 const onToggleEvent = (event: Event): void => {
-  const detail = (event as CustomEvent<DictationToggle | undefined>).detail;
+  const detail = (event as CustomEvent<DictationToggleEventDetail | undefined>).detail;
   const startId = detail?.startId ?? crypto.randomUUID();
-  const surface = surfaceForShortcut();
+  const surface = surfaceForShortcut(detail?.scope ?? DEFAULT_DICTATION_SCOPE);
   if (surface) surface.toggle(startId);
   else discardNativeCapture(startId);
 };
 
-const registerSurface = (surface: DictationSurface): (() => void) => {
-  if (surfaces.size === 0) window.addEventListener(DICTATION_TOGGLE_EVENT, onToggleEvent);
-  surfaces.add(surface);
+const registerSurface = (scope: string, surface: DictationSurface): (() => void) => {
+  if (surfaceCount === 0) window.addEventListener(DICTATION_TOGGLE_EVENT, onToggleEvent);
+  surfaceCount += 1;
+  let set = surfaces.get(scope);
+  if (!set) surfaces.set(scope, (set = new Set()));
+  set.add(surface);
   return () => {
-    surfaces.delete(surface);
-    if (surfaces.size === 0) window.removeEventListener(DICTATION_TOGGLE_EVENT, onToggleEvent);
+    set.delete(surface);
+    if (set.size === 0 && surfaces.get(scope) === set) surfaces.delete(scope);
+    surfaceCount -= 1;
+    if (surfaceCount === 0) window.removeEventListener(DICTATION_TOGGLE_EVENT, onToggleEvent);
   };
 };
 
@@ -77,6 +95,10 @@ interface UseDictationOptions {
   onCommit?: () => void;
   commitOnShortcutStop?: boolean;
   surfaceRef?: RefObject<HTMLElement | null>;
+  /** The composer's window (`DEFAULT_DICTATION_SCOPE` unless it draws into another window). */
+  scope?: string;
+  /** That window's own `electronAPI.dictation`, so the host knows which window is recording. */
+  api?: DictationApi;
 }
 
 interface UseDictationResult {
@@ -110,6 +132,8 @@ export const useDictation = ({
   onCommit,
   commitOnShortcutStop = false,
   surfaceRef,
+  scope = DEFAULT_DICTATION_SCOPE,
+  api,
 }: UseDictationOptions): UseDictationResult => {
   const t = useT();
   const [state, setState] = useState<DictationSessionState>("idle");
@@ -119,6 +143,8 @@ export const useDictation = ({
   const [showRecordingBar, setShowRecordingBar] = useState(false);
 
   const sessionRef = useRef<DictationSession | null>(null);
+  const apiRef = useRef(api);
+  apiRef.current = api;
   const setMessageRef = useRef(setMessage);
   const onErrorRef = useRef(onError);
   const onTranscriptCommittedRef = useRef(onTranscriptCommitted);
@@ -221,13 +247,13 @@ export const useDictation = ({
         const pending = { stopRequested: false };
         pendingStartRef.current = pending;
         setState("starting");
-        window.electronAPI?.dictation?.activeChanged({ active: true });
+        dictationApiOf(apiRef)?.activeChanged({ active: true });
         const resolved = await resolveDictationRoute().catch(() => "needs-key" as const);
         pendingStartRef.current = null;
         if (pending.stopRequested || resolved === "needs-key") {
           discardNativeCapture(captureId);
           setState("idle");
-          window.electronAPI?.dictation?.activeChanged({ active: false });
+          dictationApiOf(apiRef)?.activeChanged({ active: false });
           fireCommitIfPending();
           if (!pending.stopRequested) showNeedsKey();
           return;
@@ -255,9 +281,9 @@ export const useDictation = ({
           onStateChange: (next, errMessage) => {
             setState(next);
             if (next === "listening") {
-              window.electronAPI?.dictation?.playSound({ sound: "startRecording" });
+              dictationApiOf(apiRef)?.playSound({ sound: "startRecording" });
             }
-            window.electronAPI?.dictation?.activeChanged({
+            dictationApiOf(apiRef)?.activeChanged({
               active: next !== "idle" && next !== "error",
             });
             if (next === "error" && errMessage) {
@@ -306,7 +332,7 @@ export const useDictation = ({
         const errMessage = (err as Error).message;
         setError(errMessage);
         onErrorRef.current?.(errMessage);
-        window.electronAPI?.dictation?.activeChanged({ active: false });
+        dictationApiOf(apiRef)?.activeChanged({ active: false });
         sessionRef.current = null;
         setShowControls(false);
         setShowRecordingBar(false);
@@ -329,7 +355,7 @@ export const useDictation = ({
     const current = stateRef.current;
     if (current === "listening" || current === "starting") {
       sendAfterCommitRef.current = false;
-      window.electronAPI?.dictation?.playSound({ sound: "stopRecording" });
+      dictationApiOf(apiRef)?.playSound({ sound: "stopRecording" });
       void stop();
     } else if (current === "transcribing") {
       return;
@@ -389,7 +415,7 @@ export const useDictation = ({
 
   useEffect(
     () =>
-      registerSurface({
+      registerSurface(scope, {
         isActive: () => {
           const current = stateRef.current;
           return current === "starting" || current === "listening" || current === "transcribing";
@@ -416,7 +442,7 @@ export const useDictation = ({
           }
         },
       }),
-    [disabled, start, stop, surfaceRef],
+    [disabled, scope, start, stop, surfaceRef],
   );
 
   useEffect(() => {
@@ -424,7 +450,7 @@ export const useDictation = ({
       if (pendingStartRef.current) pendingStartRef.current.stopRequested = true;
       const session = sessionRef.current;
       if (session) {
-        window.electronAPI?.dictation?.activeChanged({ active: false });
+        dictationApiOf(apiRef)?.activeChanged({ active: false });
         void session.cancel().catch(() => undefined);
         sessionRef.current = null;
       }

@@ -117,10 +117,38 @@ export const LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION = {
   statements: ["ALTER TABLE local_drive_files ADD COLUMN upload_id TEXT"],
 };
 
+/**
+ * A receipt names the content its upload installed (`upload_blob`, a blob name never used for any
+ * other content), not just the upload: it holds only while the file's content is still that blob.
+ * Any write that changes the content or the upload without naming the same blob as the receipt's
+ * (an older version of this app writing after a downgrade, which knows nothing of receipts or
+ * keeps the column as it was) drops the receipt, by trigger, so no later finalize can take bytes
+ * it didn't install as its own. Receipts written before this one can't be told apart from such
+ * stale ones and go too: a late retry of one of those uploads is asked to upload again.
+ */
+export const LOCAL_DRIVE_RECEIPT_BLOB_MIGRATION = {
+  id: "localDrive.4-receipt-blob",
+  statements: [
+    "ALTER TABLE local_drive_files ADD COLUMN upload_blob TEXT",
+    "UPDATE local_drive_files SET upload_id = NULL WHERE upload_id IS NOT NULL",
+    `CREATE TRIGGER local_drive_files_receipt_insert AFTER INSERT ON local_drive_files
+     WHEN NEW.upload_id IS NOT NULL AND NEW.upload_blob IS NOT NEW.blob
+     BEGIN
+       UPDATE local_drive_files SET upload_id = NULL, upload_blob = NULL WHERE path = NEW.path;
+     END`,
+    `CREATE TRIGGER local_drive_files_receipt_update AFTER UPDATE OF blob, upload_id, upload_blob ON local_drive_files
+     WHEN NEW.upload_id IS NOT NULL AND NEW.upload_blob IS NOT NEW.blob
+     BEGIN
+       UPDATE local_drive_files SET upload_id = NULL, upload_blob = NULL WHERE path = NEW.path;
+     END`,
+  ],
+};
+
 type FileRow = {
   path: string;
   blob: string;
   upload_id: string | null;
+  upload_blob: string | null;
   name: string;
   size_bytes: number;
   content_type: string;
@@ -218,15 +246,34 @@ const sweepUploads = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs): void => {
   }
 };
 
+/** Removes content once no file names it; decided under the writer lock, so no other connection is mid-way to naming it. */
 const releaseBlob = (ctx: OwnerCoreContext, blobs: LocalDriveBlobs, blob: string): void => {
-  if (!ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE blob = ?", blob)) blobs.remove(blob);
+  const release = () => {
+    if (!ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE blob = ?", blob)) blobs.remove(blob);
+  };
+  if (ctx.db.transaction) ctx.db.transaction(release);
+  else release();
 };
+
+/** Whether a file's current content is what `uploadId` installed: its receipt, and the blob it names still the file's. */
+const hasReceipt = (row: FileRow, uploadId: string): boolean =>
+  row.upload_id === uploadId && row.upload_blob !== null && row.upload_blob === row.blob;
+
+type FinalizeOutcome =
+  | { kind: "done"; record: DriveFinalizeResult; replaced: string | null }
+  | { kind: "kept"; record: DriveFinalizeResult; uploadId: string }
+  | { kind: "refused"; uploadId: string; error: RpcError };
 
 const pathArg = string({ min: 1, max: MAX_PATH_LENGTH * 4 });
 
 export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
   name: "localDrive",
-  migrations: [LOCAL_DRIVE_MIGRATION, LOCAL_DRIVE_FILE_IDENTITY_MIGRATION, LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION],
+  migrations: [
+    LOCAL_DRIVE_MIGRATION,
+    LOCAL_DRIVE_FILE_IDENTITY_MIGRATION,
+    LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION,
+    LOCAL_DRIVE_RECEIPT_BLOB_MIGRATION,
+  ],
   calls: {
     "drive.prepareUpload": {
       scope: "owner",
@@ -268,74 +315,89 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
       handler: (ctx, args): DriveFinalizeResult => {
         const path = normalizeLocalDrivePath(args.path);
         const uploadId = args.uploadId.trim();
-        const pending = ctx.db.one<UploadRow>("SELECT * FROM local_drive_uploads WHERE upload_id = ?", uploadId);
-        if (!pending) {
-          const installed = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
-          if (installed?.upload_id === uploadId) return recordOf(installed);
-          if (args.ifAbsent && installed) return { ...recordOf(installed), keptExisting: true };
-          throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", { reason: "upload_not_found" });
-        }
-        if (pending.path !== path) throw invalid("Upload id does not belong to that drive path.");
-        if (args.ifAbsent) {
-          const existing = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
-          if (existing) {
-            ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
-            blobs.discard(pending.upload_id);
-            return { ...recordOf(existing), keptExisting: true };
-          }
-        }
-        const staged = blobs.staged(pending.upload_id);
-        if (staged === null) throw new RpcError("NOT_FOUND", "That upload did not reach storage. Try uploading again.", { reason: "upload_not_found" });
-        if (staged !== pending.claimed_bytes) {
-          // Larger than it said, or cut short (a send that broke off): either way not the file it named.
-          ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
-          blobs.discard(pending.upload_id);
-          throw invalid(
-            staged > pending.claimed_bytes
-              ? "The upload is larger than it said it would be."
-              : "The upload didn't arrive whole. Start the upload again.",
-          );
-        }
-        const contentType = args.contentType ? normalizeContentType(args.contentType) : pending.content_type;
-        // The rows change and the bytes become the file's in one transaction. The bytes move last:
+        if (!ctx.db.transaction) throw new RpcError("UNAVAILABLE", "This store can't finalize uploads.");
+        // Everything finalize decides on (the pending upload, the receipt, the file it replaces)
+        // is read, and its answer returned, inside one write transaction, so another connection to
+        // this file can't change the rows between the check and the answer. The bytes move last:
         // a failure before that leaves the upload pending; the commit failing after it removes
-        // them, so no bytes are left that no file names.
-        const blob = blobs.name();
-        let moved = false;
-        const inTransaction = ctx.db.transaction ?? (<T,>(fn: () => T): T => fn());
-        let previous: FileRow | null;
+        // them, so no bytes are left that no file names. An upload refused for its size leaves
+        // its pending row in the transaction and its bytes after it commits.
+        let moved: string | null = null;
+        let outcome: FinalizeOutcome;
         try {
-          previous = inTransaction(() => {
-            const replaced = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+          outcome = ctx.db.transaction((): FinalizeOutcome => {
+            moved = null;
+            const installed = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+            const pending = ctx.db.one<UploadRow>("SELECT * FROM local_drive_uploads WHERE upload_id = ?", uploadId);
+            if (!pending) {
+              if (installed && hasReceipt(installed, uploadId)) return { kind: "done", record: recordOf(installed), replaced: null };
+              if (args.ifAbsent && installed) return { kind: "done", record: { ...recordOf(installed), keptExisting: true }, replaced: null };
+              throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", { reason: "upload_not_found" });
+            }
+            if (pending.path !== path) throw invalid("Upload id does not belong to that drive path.");
+            if (args.ifAbsent && installed) {
+              ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
+              return { kind: "kept", record: { ...recordOf(installed), keptExisting: true }, uploadId: pending.upload_id };
+            }
+            const staged = blobs.staged(pending.upload_id);
+            if (staged === null) throw new RpcError("NOT_FOUND", "That upload did not reach storage. Try uploading again.", { reason: "upload_not_found" });
+            if (staged !== pending.claimed_bytes) {
+              // Larger than it said, or cut short (a send that broke off): either way not the file it named.
+              ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
+              return {
+                kind: "refused",
+                uploadId: pending.upload_id,
+                error: invalid(
+                  staged > pending.claimed_bytes
+                    ? "The upload is larger than it said it would be."
+                    : "The upload didn't arrive whole. Start the upload again.",
+                ),
+              };
+            }
+            const contentType = args.contentType ? normalizeContentType(args.contentType) : pending.content_type;
+            const blob = blobs.name();
             const now = Date.now();
             ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
             ctx.db.run(
-              `INSERT INTO local_drive_files (path, file_id, blob, upload_id, name, size_bytes, content_type, source, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, upload_id = excluded.upload_id, name = excluded.name,
-                 size_bytes = excluded.size_bytes, content_type = excluded.content_type, source = excluded.source,
-                 updated_at = excluded.updated_at`,
+              `INSERT INTO local_drive_files (path, file_id, blob, upload_id, upload_blob, name, size_bytes, content_type, source, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, upload_id = excluded.upload_id, upload_blob = excluded.upload_blob,
+                 name = excluded.name, size_bytes = excluded.size_bytes, content_type = excluded.content_type,
+                 source = excluded.source, updated_at = excluded.updated_at`,
               path,
               crypto.randomUUID(),
               blob,
               pending.upload_id,
+              blob,
               nameOf(path),
               staged,
               contentType,
               args.source?.trim() || "upload",
-              replaced?.created_at ?? now,
+              installed?.created_at ?? now,
               now,
             );
+            const written = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+            if (!written || written.blob !== blob || !hasReceipt(written, pending.upload_id)) {
+              throw new RpcError("INTERNAL", "The upload couldn't be recorded as this file's content.");
+            }
             blobs.commit(pending.upload_id, blob);
-            moved = true;
-            return replaced;
+            moved = blob;
+            return { kind: "done", record: recordOf(written), replaced: installed && installed.blob !== blob ? installed.blob : null };
           });
         } catch (error) {
-          if (moved) blobs.remove(blob);
+          if (moved) blobs.remove(moved);
           throw error;
         }
-        if (previous && previous.blob !== blob) releaseBlob(ctx, blobs, previous.blob);
-        return recordOf(ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path)!);
+        if (outcome.kind === "refused") {
+          blobs.discard(outcome.uploadId);
+          throw outcome.error;
+        }
+        if (outcome.kind === "kept") {
+          blobs.discard(outcome.uploadId);
+          return outcome.record;
+        }
+        if (outcome.replaced) releaseBlob(ctx, blobs, outcome.replaced);
+        return outcome.record;
       },
     },
     "drive.fileUrl": {

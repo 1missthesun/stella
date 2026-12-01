@@ -4102,11 +4102,15 @@
       "online": "Verkossa",
       "onlineRelay": "Verkossa välityspalvelimen kautta",
       "offline": "Lepotilassa tai offline-tilassa",
+      "updateComputer": "Stella pitää päivittää",
+      "updateDevice": "Päivitä Stella täällä yhdistääksesi",
       "connecting": "Yhdistetään…",
       "unpaired": "Ei enää pariliitetty"
     },
     "chat": {
       "offline": "{name} on lepotilassa tai offline-tilassa. Yhdistää automaattisesti uudelleen.",
+      "updateComputer": "Päivitä Stella laitteessa {name}, jotta voit käyttää sen keskustelua edelleen.",
+      "updateDevice": "Laitteessa {name} on uudempi Stella. Päivitä Stella täällä, jotta voit käyttää sen keskustelua edelleen.",
       "held": "{name} on lepotilassa tai offline-tilassa. Viestisi lähtee, kun se palaa.",
       "dontSend": "Älä lähetä",
       "connecting": "Yhdistetään: {name}…",

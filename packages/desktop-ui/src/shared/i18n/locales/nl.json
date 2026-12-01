@@ -4102,11 +4102,15 @@
       "online": "Online",
       "onlineRelay": "Online via een relay",
       "offline": "In slaapstand of offline",
+      "updateComputer": "Stella moet worden bijgewerkt",
+      "updateDevice": "Werk Stella hier bij om te verbinden",
       "connecting": "Verbinden…",
       "unpaired": "Niet meer gekoppeld"
     },
     "chat": {
       "offline": "{name} is in slaapstand of offline. Maakt automatisch opnieuw verbinding.",
+      "updateComputer": "Werk Stella bij op {name} om de chat ervan te blijven gebruiken.",
+      "updateDevice": "{name} heeft een nieuwere Stella. Werk Stella hier bij om de chat ervan te blijven gebruiken.",
       "held": "{name} is in slaapstand of offline. Je bericht wordt verstuurd zodra hij terug is.",
       "dontSend": "Niet versturen",
       "connecting": "Verbinden met {name}…",

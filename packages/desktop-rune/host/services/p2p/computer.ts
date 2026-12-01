@@ -259,6 +259,11 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   };
 
   const handle = async (device: string, body: P2pRequest): Promise<unknown> => {
+    // Devices from before the link's chats moved to conv.* and turn.* (version 1) show this as is.
+    const method: unknown = (body as { m?: unknown } | null)?.m;
+    if (method === "pi" || method === "localChat") {
+      throw new Error("This computer's Stella is newer. Update Stella on this device to use it.");
+    }
     switch (body?.m) {
       case "hello": {
         const hello: P2pHello = {

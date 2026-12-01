@@ -293,7 +293,7 @@ export default function PairComputerScreen() {
                           rowStyles.dot,
                           {
                             backgroundColor:
-                              computer.link.state === "online"
+                              computer.link.state === "online" && !computer.update
                                 ? colors.ok
                                 : fadeHex(colors.textMuted, 0.35),
                           },

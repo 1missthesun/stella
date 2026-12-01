@@ -4102,11 +4102,15 @@
       "online": "Online",
       "onlineRelay": "Online, továbbítón keresztül",
       "offline": "Alvó módban vagy offline",
+      "updateComputer": "Frissíteni kell a Stellát",
+      "updateDevice": "A csatlakozáshoz frissítse itt a Stellát",
       "connecting": "Csatlakozás…",
       "unpaired": "Már nincs párosítva"
     },
     "chat": {
       "offline": "{name} alvó módban vagy offline. Automatikusan újracsatlakozik.",
+      "updateComputer": "Frissítse a Stellát ezen: {name}, hogy tovább használhassa a csevegését.",
+      "updateDevice": "Ezen: {name} újabb Stella fut. Frissítse itt a Stellát, hogy tovább használhassa a csevegését.",
       "held": "{name} alvó módban vagy offline. Az üzeneted elmegy, amint újra elérhető.",
       "dontSend": "Ne küldje el",
       "connecting": "Csatlakozás ehhez: {name}…",

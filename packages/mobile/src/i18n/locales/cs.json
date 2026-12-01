@@ -1428,11 +1428,15 @@
       "online": "Online",
       "onlineRelay": "Online přes relay",
       "offline": "V režimu spánku nebo offline",
+      "updateComputer": "Potřebuje aktualizovat Stellu",
+      "updateDevice": "Pro připojení aktualizujte Stellu zde",
       "connecting": "Připojování…",
       "unpaired": "Už není spárováno"
     },
     "chat": {
       "offline": "{name} je v režimu spánku nebo offline. Znovu se připojí automaticky.",
+      "updateComputer": "Aktualizujte Stellu na {name}, abyste mohli dál používat jeho chat.",
+      "updateDevice": "{name} má novější Stellu. Aktualizujte Stellu zde, abyste mohli dál používat jeho chat.",
       "held": "{name} je v režimu spánku nebo offline. Vaše zpráva se odešle, až bude zpět.",
       "connecting": "Připojování k {name}…",
       "unpaired": "{name} zrušil spárování s tímto zařízením.",

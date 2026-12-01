@@ -43,6 +43,7 @@ import {
   resolveJournalReplyRefs,
 } from "@stella/contracts/conversation-journal-projection";
 import { splitMessageReplyRefs, type ReplyRef } from "@stella/contracts/reply-refs";
+import { stellaUsageLimitOf } from "@stella/contracts/stella-usage-limit";
 import { freeAllowanceNoticeText } from "@/features/chat/connect-plan/free-allowance-notice-text";
 
 const userEventId = userMessageEventId;
@@ -286,6 +287,7 @@ const terminalNoticeEvent = (
 ): EventRecord | null => {
   const terminal = journalTerminalNotice(turnRecords);
   if (!terminal) return null;
+  if (stellaUsageLimitOf(terminal.notice)) return null;
   return {
     _id: `cloud:${turnId}:notice:${terminal.seq}`,
     timestamp: terminal.createdAtMs,

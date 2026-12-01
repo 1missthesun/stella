@@ -21,6 +21,7 @@ import { ServerSettingsCard } from "../../global/self-host/ServerSettingsCard";
 import { DevicesCard } from "../../global/devices/DevicesCard";
 import { useSelfHostedServer } from "@/platform/backend/server-discovery";
 import { useCurrentUser } from "@/global/auth/hooks/use-current-user";
+import { settingsDialog } from "@/shell/settings-dialog-store";
 
 type AccountDeleteAction = "data" | "account";
 
@@ -165,6 +166,23 @@ export function AccountTab({ onSignOut, onOpenLegal }: AccountTabProps) {
   return (
     <SettingsTabContent account>
       <SettingsTabHeader titleKey="settings.account.title" cardKey="settings.account.title" />
+      <SettingsCard>
+        <SettingsRow>
+          <col {...s.settingsRowInfo}>
+            <T w="full" {...s.settingsRowLabel}>
+              {t("settings.tabs.ai")}
+            </T>
+            <T w="full" {...s.settingsRowSublabel}>
+              Claude, ChatGPT, and Gemini
+            </T>
+          </col>
+          <row {...s.settingsRowControl}>
+            <Button variant="ghost" className="pill-btn" onClick={() => settingsDialog.openAt("ai")}>
+              Manage
+            </Button>
+          </row>
+        </SettingsRow>
+      </SettingsCard>
       <SettingsCard>
         <SettingsRow>
           <col {...s.settingsRowInfo}>

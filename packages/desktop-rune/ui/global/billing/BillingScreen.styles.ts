@@ -59,7 +59,6 @@ export const useBillingScreen = sheet((c) => {
     billingCallout: { w: "full", wrap: true, align: "center", justify: "between", rowGap: 12, gap: 18, mt: 14, pt: 12 + 1, pb: 12, border: line, borderSides: [1, 0, 0, 0] },
     billingCalloutText: { gap: 2, minW: 0, grow: 1, shrink: true, basis: 260, align: "stretch" },
     billingCalloutTitle: { color: c.textStrong, size: 14.5, weight: 600 },
-    billingCalloutTitleWarning: { color: c.destructive },
     billingCalloutBody: { color: c.textWeak, size: 13, lh: 1.45 },
     billingCalloutActions: { wrap: true, gap: 8 },
     billingRows: { w: "full", mt: 14, pt: 8 + 1, border: line, borderSides: [1, 0, 0, 0], align: "stretch" },

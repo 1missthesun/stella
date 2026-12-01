@@ -27,6 +27,7 @@ import {
   SubscriptionSection,
   SubscriptionSummaryCard,
 } from "./SubscriptionSection";
+import { EngineAccountsSections } from "./EngineAccountsSettings";
 import { FeedbackSheet } from "./FeedbackSheet";
 import { Dot, Hairline, SectionLabel } from "./chat-settings/kit";
 import { AppearanceSubView } from "./settings/AppearanceSubView";
@@ -84,6 +85,7 @@ import { useT } from "../i18n";
 
 type AccountSubpage =
   | "subscription"
+  | "ai-plans"
   | "appearance"
   | "notifications"
   | "saved-logins"
@@ -375,6 +377,8 @@ export function SettingsContent({
     const subpageTitle =
       subpage === "subscription"
         ? t("billing.mobile.sectionTitle")
+        : subpage === "ai-plans"
+          ? t("settings.tabs.ai")
         : subpage === "appearance"
           ? t("mobile.settings.appearanceSection")
           : subpage === "notifications"
@@ -411,6 +415,8 @@ export function SettingsContent({
           )}
 
           {subpage === "subscription" ? <SubscriptionSection embedded /> : null}
+
+          {subpage === "ai-plans" ? <EngineAccountsSections /> : null}
 
           {subpage === "appearance" ? (
             <AppearanceSubView styles={settingsStyles} />
@@ -559,6 +565,23 @@ export function SettingsContent({
             <SubscriptionSummaryCard
               onPress={() => openSubpage("subscription")}
             />
+          </StartRise>
+        ) : null}
+
+        {isSignedIn ? (
+          <StartRise i={riseIndex++} animated={inDrawer}>
+            <Hairline space={18} />
+            <View style={styles.navList}>
+              <AiryNavRow
+                testID="account-ai-plans-row"
+                label={t("settings.tabs.ai")}
+                trailing="Claude, ChatGPT"
+                accessibilityLabel={t("settings.tabs.ai")}
+                styles={styles}
+                colors={colors}
+                onPress={() => openSubpage("ai-plans")}
+              />
+            </View>
           </StartRise>
         ) : null}
 

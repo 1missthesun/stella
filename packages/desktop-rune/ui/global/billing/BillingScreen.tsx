@@ -88,21 +88,15 @@ export const planIncludesLines = (plan: BillingPlan, t: Translate): string[] => 
   const def = PLAN_CATALOG[plan];
   const drive = t("billing.v3.includes.drive", { size: formatStorageSize(def.limits.driveBytes) });
   if (plan === "free") {
-    return [t("billing.v3.includes.freeReach"), t("billing.v3.includes.voice"), t("billing.v3.includes.byok"), drive];
+    return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
   }
   if (plan === "plus") {
-    return [t("billing.v3.includes.plusReach"), t("billing.v3.includes.smarterChat"), t("billing.v3.includes.media"), drive];
+    return [t("billing.v3.includes.plusReach"), drive];
   }
   if (plan === "pro") {
-    return [
-      t("billing.v3.includes.proReach"),
-      t("billing.v3.includes.smarterEverywhere"),
-      t("billing.v3.includes.manyTasks"),
-      t("billing.v3.includes.media"),
-      drive,
-    ];
+    return [t("billing.v3.includes.proReach"), t("billing.v3.includes.manyTasks"), drive];
   }
-  return [t("billing.v3.includes.maxReach"), t("billing.v3.includes.smarterEverywhere"), t("billing.v3.includes.media"), drive];
+  return [t("billing.v3.includes.maxReach"), drive];
 };
 
 type Layout = { narrow: boolean };
@@ -459,13 +453,10 @@ function UsageSection({
       ) : null}
 
       {oneTime ? null : (
-        <>
-          <row {...s.billingWindows} {...(layout.narrow ? s.billingWindowsNarrow : null)} columns={layout.narrow ? 1 : 2}>
-            <UsageWindow label={rollingLabel} used={usage.rollingUsedUsd} limit={usage.rollingLimitUsd} resetsAt={usage.rollingResetsAt} f={f} t={t} resets={resets} />
-            <UsageWindow label={t("billing.v3.usage.weekly")} used={usage.weeklyUsedUsd} limit={usage.weeklyLimitUsd} resetsAt={usage.weeklyResetsAt} f={f} t={t} resets={resets} />
-          </row>
-          <T {...s.billingPlansNote}>{t("billing.v3.usage.pacingNote")}</T>
-        </>
+        <row {...s.billingWindows} {...(layout.narrow ? s.billingWindowsNarrow : null)} columns={layout.narrow ? 1 : 2}>
+          <UsageWindow label={rollingLabel} used={usage.rollingUsedUsd} limit={usage.rollingLimitUsd} resetsAt={usage.rollingResetsAt} f={f} t={t} resets={resets} />
+          <UsageWindow label={t("billing.v3.usage.weekly")} used={usage.weeklyUsedUsd} limit={usage.weeklyLimitUsd} resetsAt={usage.weeklyResetsAt} f={f} t={t} resets={resets} />
+        </row>
       )}
     </col>
   );
@@ -515,7 +506,7 @@ function PlanSection({
   };
 
   return (
-    <Section id="billing-plans" first={first} title={t("billing.v3.plan.heading")} lede={t("billing.v3.plan.lede")}>
+    <Section id="billing-plans" first={first} title={t("billing.v3.plan.heading")} lede={`${t("billing.v3.includes.media")} included on all paid plans.`}>
       <row {...s.billingPlans} columns={cols} role="list">
         {PLAN_ORDER.map((id, index) => {
           const def = PLAN_CATALOG[id];
@@ -566,13 +557,9 @@ function PlanSection({
           );
         })}
       </row>
-      <T {...s.billingPlansNote}>
-        {busy === "checkout" || busy === "portal"
-          ? t("billing.v3.opening")
-          : isPaid
-            ? t("billing.v3.plan.changeHint")
-            : t("billing.v3.plan.checkoutHint")}
-      </T>
+      {busy === "checkout" || busy === "portal" ? (
+        <T {...s.billingPlansNote}>{t("billing.v3.opening")}</T>
+      ) : null}
       {isPaid ? (
         <col {...s.billingRows}>
           <Row
@@ -695,7 +682,6 @@ function CreditSection({
             </BillingButton>
           </row>
           {inputError ? <T {...s.billingFieldError}>{inputError}</T> : null}
-          <T {...s.billingCreditHint}>{t("billing.v3.credit.addHint")}</T>
         </col>
       </row>
     </Section>

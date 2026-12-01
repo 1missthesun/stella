@@ -8,7 +8,7 @@ import {
   presentComposerNotice,
   type ComposerNoticeInput,
 } from "@/features/chat/composer-notice-store";
-import { notify, withdrawNotification } from "@/features/notifications/notification-store";
+import { withdrawNotification } from "@/features/notifications/notification-store";
 import { useLocale, useT } from "@/shared/i18n";
 import { uiState } from "@/platform/ui-state";
 import { useClaudeLocalAccounts } from "./use-claude-local-accounts";
@@ -98,14 +98,13 @@ export function useClaudeLoginHeadsUp(): void {
     if (attention.state === "unreachable") {
       const title = t("claudeLogin.keychainTitle");
       const description = t("claudeLogin.keychainDescription");
-      dismissComposerNotice(NOTICE_ID);
-      shownInBell = bellId;
-      notify({
-        id: bellId,
-        kind: "problem",
+      presentComposerNotice({
+        id: NOTICE_ID,
+        conversationId: null,
+        kind: "sign-in",
         title,
-        detail: description,
-        onDismiss: () => rememberClaudeHeadsUpDismissed(key),
+        description,
+        claudeSignIn: { dismissKey: key },
       });
       return;
     }
@@ -132,22 +131,7 @@ export function useClaudeLoginHeadsUp(): void {
         dismissKey: key,
       },
     } satisfies ComposerNoticeInput;
-    shownInBell = bellId;
-    notify({
-      id: bellId,
-      kind: "sign-in",
-      title: notice.title,
-      detail: notice.description,
-      actions: [
-        {
-          label: t("claudeLogin.signIn"),
-          primary: true,
-          keep: true,
-          run: () => presentComposerNotice(notice),
-        },
-      ],
-      onDismiss: () => rememberClaudeHeadsUpDismissed(key),
-    });
+    presentComposerNotice(notice);
   }, [attentionJson, locale, t]);
 }
 

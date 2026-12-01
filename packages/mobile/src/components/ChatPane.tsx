@@ -165,7 +165,6 @@ import {
 import { CONTENT_MAX_FONT_SCALE } from "../lib/font-scale";
 import { type Colors } from "../theme/colors";
 import { useColors } from "../theme/theme-context";
-import { UsageLimitChatCard } from "./chat/UsageLimitChatCard";
 import { SafeguardChatCard } from "./chat/SafeguardChatCard";
 import { fonts } from "../theme/fonts";
 import type {
@@ -1735,7 +1734,6 @@ export function ChatPane({
   const listFooter = useMemo(
     () => (
       <View style={styles.chatTail}>
-        <UsageLimitChatCard conversationId={conversationId} colors={colors} />
         <SafeguardChatCard
           conversationId={conversationId}
           replying={streaming}

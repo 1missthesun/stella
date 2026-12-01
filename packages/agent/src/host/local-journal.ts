@@ -216,8 +216,9 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
         const opened = book(conversationId);
         const known = opened.turns.get(turn.localTurnId);
         if (!known || known.ended || known.leaseToken !== turn.leaseToken) return;
-        known.ended = true;
-        opened.live.delete(known.turnId);
+        // The answer and its terminal are written first; only then is the turn over here. A write
+        // that fails leaves it live and unended, so finishing it again writes it again (and a
+        // restart rebuilds it the same way from the file).
         append(conversationId, [
           ...turn.records.map((record) => ({
             kind: "message" as const,
@@ -235,6 +236,8 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
             localTurnId: turn.localTurnId,
           },
         ]);
+        known.ended = true;
+        opened.live.delete(known.turnId);
       },
       finishOutcome: () => ({ s: "delivered" }),
       tools: (update) => {

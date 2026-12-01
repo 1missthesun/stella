@@ -184,6 +184,26 @@ const watchers = new Set<() => void>();
 const PAIRED_KEY = "stella-phone-p2p-paired";
 const markPaired = (paired: boolean) => (paired ? __native.storageSet(PAIRED_KEY, "1") : __native.storageRemove(PAIRED_KEY));
 
+/**
+ * Whether the phone has paired to a computer, from the link's own list (peers.json), read without
+ * starting the link. The flag is only a hint, for when that list can't be read: a pairing whose flag
+ * was never written (or a flag a forget left behind) mustn't decide whether the link comes back.
+ */
+const pairedOnDisk = (): boolean => {
+  const text = __native.readText(`${dataDir}/peers.json`);
+  if (text === null) return Boolean(__native.storageGet(PAIRED_KEY));
+  let paired: boolean;
+  try {
+    const peers = JSON.parse(text) as { computers?: unknown } | null;
+    paired = Array.isArray(peers?.computers) && peers.computers.length > 0;
+  } catch {
+    // Damaged: the link itself sets it aside and says what it kept.
+    paired = true;
+  }
+  markPaired(paired);
+  return paired;
+};
+
 /** Starts the link once: the paired computers load and each one connects. */
 function live() {
   if (store && chats) return { store, chats };
@@ -229,7 +249,7 @@ export const phoneP2p: P2pApi & { start(): void; resume(): void; loaded(): Promi
     return conversations!;
   },
   resume: () => {
-    if (__native.storageGet(PAIRED_KEY)) live();
+    if (pairedOnDisk()) live();
   },
   loaded: () => {
     live();
@@ -277,12 +297,17 @@ export const phoneP2p: P2pApi & { start(): void; resume(): void; loaded(): Promi
     const hello = await chats.hello(computer).catch(() => null);
     return { computer, conversationId: hello?.conversationId ? chats.conversationFor(computer.id) : null };
   },
+  // A forget that couldn't be saved throws with the computer kept (the link reconnects to it); the
+  // list is read again either way, so the screen shows what the link holds.
   async forgetComputer(id) {
     const { store, chats } = live();
-    await transport.command("computer.forget", { id });
-    await chats.forget(id);
-    await store.refresh();
-    if (!store.get().computers.length) markPaired(false);
+    try {
+      await transport.command("computer.forget", { id });
+      await chats.forget(id);
+    } finally {
+      await store.refresh();
+      if (!store.get().computers.length) markPaired(false);
+    }
   },
   async conversationFor(computerId) {
     const { store, chats } = live();

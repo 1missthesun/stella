@@ -9,7 +9,8 @@ import { useSettings } from "../../../../../../desktop-rune/ui/settings/settings
 import { SettingsCardTitle } from "../../../../../../desktop-rune/ui/settings/settings-card-targets";
 import { useState } from "react";
 import type { P2pComputer } from "@stella/contracts/p2p";
-import { useT } from "@/shared/i18n";
+import { localizeP2pError } from "@stella/contracts/p2p-errors";
+import { useT, useTPlural } from "@/shared/i18n";
 import { connectComputer } from "../../../../../ui/computer/ConnectComputer";
 import { computerMode } from "../../../../../ui/computer/computer-mode";
 import { phoneNav } from "../../../../../ui/phone/nav";
@@ -20,10 +21,17 @@ export function DevicesCard() {
   const s = useSelfHost();
   const sSettings = useSettings();
   const t = useT();
+  const tPlural = useTPlural();
   const { computers } = useDevices();
   const [menu, setMenu] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState<P2pComputer | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const ask = (computer: P2pComputer | null) => {
+    setFailure(null);
+    setForgetting(computer);
+  };
 
   const status = (computer: P2pComputer) => {
     switch (computer.link.state) {
@@ -44,15 +52,20 @@ export function DevicesCard() {
     void computerMode.enter(computer, null);
   };
 
+  // Closes only once the computer is forgotten for good (saved on this phone); a failure stays on
+  // screen with the computer kept, and the phone stays in its chat.
   const forget = async () => {
     if (!forgetting) return;
     setBusy(true);
+    setFailure(null);
     try {
-      if (computerMode.current() === forgetting.id) await computerMode.leave();
       await phoneP2p.forgetComputer(forgetting.id);
+      if (computerMode.current() === forgetting.id) await computerMode.leave();
+      setForgetting(null);
+    } catch (error) {
+      setFailure(localizeP2pError(error, { t, tPlural }));
     } finally {
       setBusy(false);
-      setForgetting(null);
     }
   };
 
@@ -86,7 +99,7 @@ export function DevicesCard() {
                   </Press>
                 )}
               >
-                <MenuItem onSelect={() => setForgetting(computer)}>{t("devices.forget")}</MenuItem>
+                <MenuItem onSelect={() => ask(computer)}>{t("devices.forget")}</MenuItem>
               </DropdownMenu>
             </row>
           );
@@ -111,7 +124,7 @@ export function DevicesCard() {
       <Dialog
         open={forgetting !== null}
         onOpenChange={(open) => {
-          if (!open && !busy) setForgetting(null);
+          if (!open && !busy) ask(null);
         }}
       >
         <DialogContent fit {...sSettings.settingsConfirmDialog}>
@@ -119,8 +132,13 @@ export function DevicesCard() {
             <DialogTitle>{forgetting ? t("devices.forgetTitle", { name: forgetting.name }) : null}</DialogTitle>
           </DialogHeader>
           <DialogDescription>{t("devices.forgetBody")}</DialogDescription>
+          {failure ? (
+            <T w="full" px={24} mt={12} {...s.selfHostDialogError} role="alert">
+              {failure}
+            </T>
+          ) : null}
           <row {...sSettings.settingsConfirmActions}>
-            <Button variant="ghost" size="large" className="pill-btn pill-btn--lg" onClick={() => setForgetting(null)} disabled={busy}>
+            <Button variant="ghost" size="large" className="pill-btn pill-btn--lg" onClick={() => ask(null)} disabled={busy}>
               {t("common.cancel")}
             </Button>
             <Button variant="primary" size="large" data-tone="destructive" className="pill-btn pill-btn--danger pill-btn--lg" onClick={() => void forget()} disabled={busy}>

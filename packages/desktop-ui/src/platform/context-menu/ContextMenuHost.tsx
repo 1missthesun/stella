@@ -1,10 +1,10 @@
 import { useEffect } from "react";
-import { useChatRuntime } from "@/context/use-chat-runtime";
+import { useChatComposer } from "@/context/use-chat-runtime";
 import { installContextMenus } from "./context-menu";
 import { registerSharedMenus, setContextMenuComposer } from "./menus";
 
 export function ContextMenuHost() {
-  const { composer } = useChatRuntime();
+  const composer = useChatComposer();
   const { setChatContext, setSelectedText, requestFocus } = composer;
 
   useEffect(() => {

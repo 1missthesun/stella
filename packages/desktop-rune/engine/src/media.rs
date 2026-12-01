@@ -20,8 +20,6 @@ thread_local! {
     static PARKED: RefCell<Vec<Parked>> = const { RefCell::new(Vec::new()) };
     /// `<vector svg>` rasters by node, with the hash of what they show.
     static RASTERS: RefCell<HashMap<u32, (u64, rune::Pixels)>> = RefCell::new(HashMap::new());
-    /// Small keyed vectors' rasters by drawing, so a pose drawn before shows without a raster.
-    static PICTURES: RefCell<HashMap<u32, Kept<(u32, u32, Arc<Vec<u8>>)>>> = RefCell::new(HashMap::new());
     /// `<vector paths>` shapes by node.
     static SHAPES: RefCell<HashMap<u32, rune::LiveShape>> = RefCell::new(HashMap::new());
     /// Nodes laid out from an image still decoding (an unsized `<image>`, a markdown picture):
@@ -421,19 +419,59 @@ pub fn keep_drawing(id: u32, key: u64, svg: Option<String>, edits: Option<(u64, 
     }
 }
 
-/// Rasterizes `svg` into `into`, or, for a small keyed vector, shows the raster of the same
-/// drawing at the same size from before.
-fn raster_kept(n: u32, svg: &str, px: u32, h: u64, keyed: bool, into: &rune::Pixels) {
-    if !keyed {
-        return raster_svg(n, svg, px, into);
+/// A drawing rasterized at one size: width, height and RGBA.
+type Raster = (u32, u32, Arc<Vec<u8>>);
+
+/// Rasters of `<vector svg>` drawings by drawing and size (`vector_raster_key`), shared by every
+/// node: a drawing shown before (a remounted mark, a pose it loops back to, the same picture in
+/// two places) shows without rasterizing again. Least recently used ones go past a byte budget.
+struct Rasters {
+    tick: u64,
+    bytes: usize,
+    items: HashMap<u64, (u64, Raster)>,
+}
+
+/// About three dozen of the mark's pose sheets at 3x.
+const RASTER_BYTES: usize = 24 << 20;
+
+static RASTER_CACHE: std::sync::Mutex<Option<Rasters>> = std::sync::Mutex::new(None);
+
+fn cached_raster(h: u64) -> Option<Raster> {
+    let mut c = RASTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let c = c.as_mut()?;
+    c.tick += 1;
+    let tick = c.tick;
+    c.items.get_mut(&h).map(|e| {
+        e.0 = tick;
+        e.1.clone()
+    })
+}
+
+fn keep_raster(h: u64, r: Raster) {
+    let mut c = RASTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let c = c.get_or_insert_with(|| Rasters { tick: 0, bytes: 0, items: HashMap::new() });
+    c.tick += 1;
+    c.bytes += r.2.len();
+    if let Some((_, old)) = c.items.insert(h, (c.tick, r)) {
+        c.bytes -= old.2.len();
     }
-    if let Some((w, ht, rgba)) = PICTURES.with(|m| m.borrow_mut().get_mut(&n).and_then(|k| k.get(h))) {
+    while c.bytes > RASTER_BYTES && c.items.len() > 1 {
+        let Some(old) = c.items.iter().filter(|(k, _)| **k != h).min_by_key(|(_, e)| e.0).map(|(k, _)| *k) else { break };
+        if let Some((_, r)) = c.items.remove(&old) {
+            c.bytes -= r.2.len();
+        }
+    }
+}
+
+/// Shows `svg` at `px` in `into`: the raster kept for drawing `h`, else a new one, kept.
+fn raster_kept(n: u32, svg: &str, px: u32, h: u64, into: &rune::Pixels) {
+    if let Some((w, ht, rgba)) = cached_raster(h) {
         into.set(w, ht, rgba.as_ref().clone());
         return;
     }
     match rune::image::svg_rgba(svg.as_bytes(), px) {
         Ok((w, ht, rgba)) => {
-            PICTURES.with(|m| m.borrow_mut().entry(n).or_insert_with(Kept::new).put(h, (w, ht, Arc::new(rgba.clone()))));
+            keep_raster(h, (w, ht, Arc::new(rgba.clone())));
             into.set(w, ht, rgba);
         }
         Err(e) => eprintln!("stella-engine: vector {n}: {}", e.0),
@@ -441,7 +479,8 @@ fn raster_kept(n: u32, svg: &str, px: u32, h: u64, keyed: bool, into: &rune::Pix
 }
 
 /// `<vector svg>`: a whole SVG document rasterized into the node's own pixels on each change
-/// (gradients, clip paths, transforms), replaced in place.
+/// (gradients, clip paths, transforms), replaced in place. Its key names the drawing at its
+/// size: a shared text by its id, an inline one by a hash of it.
 fn vector_raster_key(svg: &str, p: &Props) -> (u32, u64) {
     let side = |s: &Option<crate::props::Size>| match s {
         Some(crate::props::Size::Pt(v)) => *v,
@@ -451,7 +490,11 @@ fn vector_raster_key(svg: &str, p: &Props) -> (u32, u64) {
     let h = {
         use std::hash::{Hash, Hasher};
         let mut s = std::collections::hash_map::DefaultHasher::new();
-        svg.hash(&mut s);
+        if p.svg_text != 0 {
+            (u8::MAX, p.svg_text).hash(&mut s);
+        } else {
+            svg.hash(&mut s);
+        }
         px.hash(&mut s);
         s.finish()
     };
@@ -477,9 +520,9 @@ pub fn redraw_vector(n: u32, p: &Props) -> bool {
             if entry.0 != h {
                 entry.0 = h;
                 if px <= INLINE_RASTER_PX {
-                    raster_kept(n, svg, px, h, p.svg_key.is_some(), &entry.1);
+                    raster_kept(n, svg, px, h, &entry.1);
                 } else {
-                    raster_later(n, svg.to_owned(), px, entry.1.clone());
+                    raster_later(n, svg.to_owned(), px, h, entry.1.clone());
                 }
             }
             true
@@ -506,9 +549,9 @@ fn vector_svg(n: u32, svg: &str, p: &Props) -> El {
             // The first picture draws with the node; a change (an animated drawing's next pose)
             // rasterizes off the frame thread and lands on a later frame.
             if first || (p.svg_key.is_some() && px <= INLINE_RASTER_PX) {
-                raster_kept(n, svg, px, h, p.svg_key.is_some(), &entry.1);
+                raster_kept(n, svg, px, h, &entry.1);
             } else {
-                raster_later(n, svg.to_owned(), px, entry.1.clone());
+                raster_later(n, svg.to_owned(), px, h, entry.1.clone());
             }
         }
         entry.1.clone()
@@ -516,26 +559,22 @@ fn vector_svg(n: u32, svg: &str, p: &Props) -> El {
     el().pixels(&pixels)
 }
 
-fn raster_svg(n: u32, svg: &str, px: u32, into: &rune::Pixels) {
-    match rune::image::svg_rgba(svg.as_bytes(), px) {
-        Ok((w, h, rgba)) => into.set(w, h, rgba),
-        Err(e) => eprintln!("stella-engine: vector {n}: {}", e.0),
-    }
-}
-
 /// SVG changes waiting for the raster thread, latest per node.
 struct RasterQueue {
-    jobs: std::sync::Mutex<HashMap<u32, (String, u32, rune::Pixels)>>,
+    jobs: std::sync::Mutex<HashMap<u32, (String, u32, u64, rune::Pixels)>>,
     ready: std::sync::Condvar,
 }
 
-fn raster_later(n: u32, svg: String, px: u32, into: rune::Pixels) {
+fn raster_later(n: u32, svg: String, px: u32, h: u64, into: rune::Pixels) {
+    if let Some((w, ht, rgba)) = cached_raster(h) {
+        return into.set(w, ht, rgba.as_ref().clone());
+    }
     static QUEUE: std::sync::OnceLock<Option<Arc<RasterQueue>>> = std::sync::OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let q = Arc::new(RasterQueue { jobs: std::sync::Mutex::new(HashMap::new()), ready: std::sync::Condvar::new() });
         let worker = q.clone();
         let spawned = std::thread::Builder::new().name("stella-vector".into()).spawn(move || loop {
-            let (n, (svg, px, into)) = {
+            let (n, (svg, px, h, into)) = {
                 let mut jobs = worker.jobs.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
                     if let Some(&n) = jobs.keys().next() {
@@ -544,7 +583,7 @@ fn raster_later(n: u32, svg: String, px: u32, into: rune::Pixels) {
                     jobs = worker.ready.wait(jobs).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            raster_svg(n, &svg, px, &into);
+            raster_kept(n, &svg, px, h, &into);
         });
         match spawned {
             Ok(_) => Some(q),
@@ -554,8 +593,8 @@ fn raster_later(n: u32, svg: String, px: u32, into: rune::Pixels) {
             }
         }
     });
-    let Some(queue) = queue else { return raster_svg(n, &svg, px, &into) };
-    queue.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(n, (svg, px, into));
+    let Some(queue) = queue else { return raster_kept(n, &svg, px, h, &into) };
+    queue.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(n, (svg, px, h, into));
     queue.ready.notify_one();
 }
 
@@ -680,7 +719,6 @@ pub fn forget(n: u32) {
         });
     }
     RASTERS.with(|m| m.borrow_mut().remove(&n));
-    PICTURES.with(|m| m.borrow_mut().remove(&n));
     if let Some(d) = DRAWINGS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         d.remove(&n);
     }

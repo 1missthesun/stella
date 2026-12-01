@@ -24,6 +24,8 @@ class Instance {
   src?: string;
   /** The `<markdown images>` targets whose blobs it holds (`srcBlobs`). */
   images?: Set<string>;
+  /** The shared texts its props refer to (`texts`). */
+  texts?: string[];
   direct?: Direct;
   /** The size `onSize` last heard. */
   sized?: { w: number; h: number };
@@ -213,6 +215,81 @@ function resolveImages(inst: Instance, images: Record<string, unknown>): Record<
   return out;
 }
 
+/** A string prop at least this long goes to the engine once as a shared text. */
+const SHARED_TEXT_MIN = 4096;
+/** Object props that go as shared JSON once their JSON is `SHARED_TEXT_MIN` long: styles a component memoizes and every element of a kind repeats. */
+const SHARED_OBJECTS = new Set(["mdStyle"]);
+const objectJson = new WeakMap<object, string>();
+/** Unreferenced shared texts the engine keeps for a later mount, in UTF-16 units. */
+const UNHELD_TEXT_BUDGET = 8 << 20;
+
+/**
+ * Long strings (a `<vector>`'s drawing, a long markdown source) the engine keeps by content: each
+ * goes once as a text op, and every props object showing it sends `{"$text": id}` instead, so a
+ * remount, or a re-render that changes something else, sends a few bytes. A text no element
+ * refers to stays for the next one (the mark's sheets come back with every working indicator)
+ * until the unreferenced ones pass `UNHELD_TEXT_BUDGET`, oldest first.
+ */
+const texts = new Map<string, { id: number; holders: number }>();
+const unheldTexts = new Set<string>();
+let unheldUnits = 0;
+let nextText = ID_BASE;
+
+function holdText(s: string): number {
+  const entry = texts.get(s);
+  if (!entry) {
+    const id = nextText++;
+    ops.text(id, s);
+    texts.set(s, { id, holders: 1 });
+    return id;
+  }
+  if (entry.holders++ === 0) {
+    unheldTexts.delete(s);
+    unheldUnits -= s.length;
+  }
+  return entry.id;
+}
+
+function releaseTexts(inst: Instance) {
+  const held = inst.texts;
+  if (!held) return;
+  inst.texts = undefined;
+  for (const s of held) {
+    const entry = texts.get(s);
+    if (!entry || --entry.holders > 0) continue;
+    unheldTexts.add(s);
+    unheldUnits += s.length;
+  }
+  for (const s of unheldTexts) {
+    if (unheldUnits <= UNHELD_TEXT_BUDGET) break;
+    unheldTexts.delete(s);
+    unheldUnits -= s.length;
+    ops.freeText(texts.get(s)!.id);
+    texts.delete(s);
+  }
+}
+
+/** Replaces `out`'s long strings and large shared objects with references to shared texts, held by `inst` until its next props. */
+function shareTexts(inst: Instance, out: Record<string, unknown>) {
+  let held: string[] | undefined;
+  for (const k in out) {
+    const v = out[k];
+    if (typeof v === "string") {
+      if (v.length < SHARED_TEXT_MIN) continue;
+      out[k] = { $text: holdText(v) };
+      (held ??= []).push(v);
+    } else if (typeof v === "object" && v !== null && SHARED_OBJECTS.has(k)) {
+      let json = objectJson.get(v);
+      if (json === undefined) objectJson.set(v, (json = JSON.stringify(v)));
+      if (json.length < SHARED_TEXT_MIN) continue;
+      out[k] = { $json: holdText(json) };
+      (held ??= []).push(json);
+    }
+  }
+  releaseTexts(inst);
+  inst.texts = held;
+}
+
 /** Props where `false` differs from leaving them out. */
 const KEEPS_FALSE = new Set(["visible", "resizable", "spellcheck", "dark", "checked", "expanded", "selected", "growth"]);
 
@@ -260,6 +337,7 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
     if (out.images && typeof out.images === "object") out.images = resolveImages(inst, out.images as Record<string, unknown>);
     else if (inst.images) dropSrc(inst);
   }
+  shareTexts(inst, out);
   return JSON.stringify(out);
 }
 
@@ -409,6 +487,7 @@ function release(inst: Instance) {
   }
   instances.delete(inst.id);
   dropSrc(inst);
+  releaseTexts(inst);
 }
 
 let commitTrace: { start: number; ops: number; bytes: number } | null = null;
@@ -419,13 +498,38 @@ const isIgnored = (k: string, v: unknown) =>
 const isEventProp = (k: string, v: unknown): v is (...args: any[]) => void =>
   typeof v === "function" && k.length > 2 && k.startsWith("on") && k[2] === k[2].toUpperCase();
 
+/** Whether two prop values are the same plain data (arrays and plain objects compared by content), so they serialize the same. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameData(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const proto = Object.getPrototypeOf(a);
+  if ((proto !== Object.prototype && proto !== null) || Object.getPrototypeOf(b) !== proto) return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  let keys = 0;
+  for (const k in x) {
+    if (!(k in y) || !sameData(x[k], y[k])) return false;
+    keys++;
+  }
+  for (const _ in y) keys--;
+  return keys === 0;
+}
+
 /**
- * Fast path for `commitUpdate`: when React re-renders an element whose serialized props are
- * identical (e.g. parent re-rendered or only inline callback closures changed), refresh the
- * handler table in place without allocating an intermediate props object or running JSON.stringify.
+ * Fast path for `commitUpdate`: React hands every host element of a re-rendered component to
+ * `commitUpdate` (its props object is new each render), and most render the same data again in
+ * fresh object literals (`absolute={{ left: 0, top: 0 }}`, a loop's track) with new closures. When
+ * the data is the same, refresh the handler table in place without serializing. An `<image>` (and
+ * a markdown with pictures) serializes again so a failed load is tried again.
  */
 function samePropsFast(inst: Instance, prev: Record<string, any>, next: Record<string, any>): boolean {
-  if (inst.direct || inst.forced || inst.type === "image" || inst.type === "markdown") return false;
+  if (inst.direct || inst.forced || inst.type === "image" || (inst.type === "markdown" && (next.images || inst.images))) return false;
   if (typeof next.id === "string" && (typeof next.onSize === "function" || typeof prev.onSize === "function")) return false;
   if (inst.type === "text" && textOf(prev.children) !== textOf(next.children)) return false;
   let prevHandlerCount = 0;
@@ -438,7 +542,7 @@ function samePropsFast(inst: Instance, prev: Record<string, any>, next: Record<s
       prevHandlerCount++;
       continue;
     }
-    if (!Object.is(pv, nv)) return false;
+    if (!sameData(pv, nv)) return false;
   }
   let nextHandlerCount = 0;
   for (const k in next) {

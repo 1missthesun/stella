@@ -22,7 +22,10 @@ its own process group (Linux: it also dies with the engine); SIGTERM, SIGINT or 
 engine ends that whole group.
 
 Host → engine ops: `1 create(id, kind)`, `2 props(id, json)`, `4 append`, `5 insert`, `6 remove`,
-`9 commit(gen, ack, t0, kind)`, `10 cmd(json)`, `11 blob(id, bytes)`, `12 freeBlob(id)`.
+`9 commit(gen, ack, t0, kind)`, `10 cmd(json)`, `11 blob(id, bytes)`, `12 freeBlob(id)`,
+`13 text(id, utf8)`, `14 freeText(id)`. A long string prop (a `<vector>`'s `svg`, a long markdown
+source) goes once as a text and then as `{"$text": id}` in every props object that shows it; a
+large style object (`mdStyle`) goes the same way as JSON text, referred to as `{"$json": id}`.
 The reconciler (`host/reconciler.ts`) emits these; app code never does.
 
 Engine → host lines (`onEngineEvent(t, fn)` in `bridge.ts`):

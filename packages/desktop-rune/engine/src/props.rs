@@ -790,6 +790,10 @@ pub struct Props {
     /// `<vector>`: names its `svg`, so a drawing sent before comes back as its key alone
     /// (`media::keep_drawing`).
     pub svg_key: Option<u64>,
+    /// The shared text (`protocol::TEXTS`) `svg` came as, 0 when it came inline: two vectors
+    /// showing the same one show the same drawing.
+    #[serde(skip)]
+    pub svg_text: u32,
     /// For a `<vector>`, a hash of every prop but its drawing (`svg`, else `paths`) as the host
     /// sent them, so a set that changes only the drawing redraws it in place without rebuilding
     /// the window (`media::redraw_vector`). 0 when it has neither.

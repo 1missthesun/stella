@@ -36,6 +36,13 @@ export function installJsPerf() {
     }
     return props(id, json);
   };
+  const texts = new Map<string, number>();
+  const text = ops.text.bind(ops);
+  ops.text = (id: number, s: string) => {
+    const k = `${s.length}:${s.slice(0, 60)}…${s.slice(-40)}`;
+    texts.set(k, (texts.get(k) ?? 0) + 1);
+    return text(id, s);
+  };
   const rafBy = new Map<string, number>();
   const raf = g.requestAnimationFrame;
   g.requestAnimationFrame = (cb: (t: number) => void) => {
@@ -74,6 +81,8 @@ export function installJsPerf() {
     timers.clear();
     for (const [k, n] of big) console.info(`[jsperf] big props ${n} bytes: ${k}`);
     big.clear();
+    for (const [k, n] of texts) console.info(`[jsperf] text sent ${n}x: ${k}`);
+    texts.clear();
     for (const [k, e] of [...timerBy].sort((a, b) => b[1].ms - a[1].ms).slice(0, 4)) if (e.ms >= 2) console.info(`[jsperf] timer ${e.ms.toFixed(1)}ms/${e.n}: ${k}`);
     timerBy.clear();
     for (const [k, n] of rafBy) console.info(`[jsperf] raf ${n}x: ${k}`);

@@ -8,7 +8,7 @@ import type { P2pNodeEvent } from "@stella/contracts/p2p";
 
 export const now = () => performance.timeOrigin + performance.now();
 
-const OP = { CREATE: 1, PROPS: 2, APPEND: 4, INSERT: 5, REMOVE: 6, COMMIT: 9, CMD: 10, BLOB: 11, FREE_BLOB: 12 } as const;
+const OP = { CREATE: 1, PROPS: 2, APPEND: 4, INSERT: 5, REMOVE: 6, COMMIT: 9, CMD: 10, BLOB: 11, FREE_BLOB: 12, TEXT: 13, FREE_TEXT: 14 } as const;
 
 const enc = new TextEncoder();
 let buf = new Uint8Array(1 << 16);
@@ -56,6 +56,8 @@ export const ops = {
   cmd(v: unknown) { u8(OP.CMD); utf8U32(JSON.stringify(v)); stats.ops++; },
   blob(id: number, data: Uint8Array) { u8(OP.BLOB); u32(id); u32(data.length); bytes(data); stats.ops++; },
   freeBlob(id: number) { u8(OP.FREE_BLOB); u32(id); stats.ops++; },
+  text(id: number, s: string) { u8(OP.TEXT); u32(id); utf8U32(s); stats.ops++; },
+  freeText(id: number) { u8(OP.FREE_TEXT); u32(id); stats.ops++; },
 };
 
 /** What the next commit answers: which engine event (ack), when the work started (t0), and kind (1 = hot swap). */

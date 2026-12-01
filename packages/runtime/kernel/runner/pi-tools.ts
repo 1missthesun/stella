@@ -37,12 +37,6 @@ export type PiToolSpec = {
   parameters: Record<string, unknown>;
   replay?: "safe" | "keyed" | "unsafe";
   codeOnly?: { searchTerms?: readonly string[] };
-  /** With all tools in `code`: reached only there. */
-  allToolsCodeOnly?: boolean;
-  /** The runtime's copy of a tool the harness offers itself: never offered on its own, only inside all-tools `code`. */
-  harnessCopy?: boolean;
-  /** `code`'s description when all tools are in it. */
-  allToolsDescription?: string;
 };
 
 export type PiToolCall = {
@@ -54,8 +48,6 @@ export type PiToolCall = {
   agentId?: string;
   cwd?: string;
   withheld?: readonly string[];
-  /** The call runs on a model with every tool inside `code`. */
-  allTools?: boolean;
   signal?: AbortSignal;
   onHeld?: (held: boolean) => void;
 };
@@ -74,7 +66,6 @@ const offeredTools = (
   context: RunnerContext,
   agentType: PiToolAgentType,
   runnable = false,
-  allTools = false,
 ): ToolMetadata[] => {
   const allowed = new Set(resolveAgent(context, agentType)?.toolsAllowlist ?? []);
   const catalog = context.toolHost.getToolCatalog(agentType);
@@ -83,24 +74,16 @@ const offeredTools = (
   );
   return catalog.filter(
     (tool) =>
-      !harnessOwned(tool.name, allTools) &&
-      !(agentType === "general" && tool.name === "Read" && !runnable && !allTools) &&
+      !HARNESS_TOOL_NAMES.has(tool.name) &&
+      !(agentType === "general" && tool.name === "Read" && !runnable) &&
       (demoted.has(tool.name) || (!tool.demoted && allowed.has(tool.name))),
   );
 };
 
-/** Coding tools the harness offers on its own, which move into `code` when all tools are there. */
-const HARNESS_CODING_TOOL_NAMES = new Set(["exec_command", "apply_patch", "Write", "Edit", "Grep"]);
-
-const harnessOwned = (name: string, allTools: boolean): boolean =>
-  HARNESS_TOOL_NAMES.has(name) && !(allTools && HARNESS_CODING_TOOL_NAMES.has(name));
-
 const runIdFor = (owner: string) => `pi-${owner.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
-const codeOnly = (agentType: PiToolAgentType, tool: ToolMetadata, allTools = false): boolean =>
-  tool.name !== CODE_TOOL_NAME &&
-  (allTools ||
-    Boolean(tool.demoted || (agentType === "orchestrator" && ORCHESTRATOR_CODE_ONLY_TOOLS.has(tool.name)))) &&
+const codeOnly = (agentType: PiToolAgentType, tool: ToolMetadata): boolean =>
+  Boolean(tool.demoted || (agentType === "orchestrator" && ORCHESTRATOR_CODE_ONLY_TOOLS.has(tool.name))) &&
   !toolRequiresExplicitApproval(tool.approval);
 
 export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => ({
@@ -127,34 +110,24 @@ export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => ({
   releaseAgentComputerUse: async (agentId) => {
     await context.toolHost.releaseAgentComputerSessions(agentId);
   },
-  // Each spec says where its tool goes both ways, so the harness picks per request from the conversation's model:
-  // today's split (demoted tools inside `code`) or every tool inside `code`.
   specs: (agentType) => {
     const offered = offeredTools(context, agentType);
-    const offeredNames = new Set(offered.map((tool) => tool.name));
-    const all = offeredTools(context, agentType, false, true);
     const inCode = offered.filter((tool) => codeOnly(agentType, tool));
-    const inAllCode = all.filter((tool) => codeOnly(agentType, tool, true));
-    return all.map((tool) => {
-      const base = agentType === "orchestrator" ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION : tool.description;
-      return {
-        name: tool.name,
-        description: tool.name === CODE_TOOL_NAME ? `${base}${buildDemotedCodeSuffix(inCode)}` : tool.description,
-        parameters: tool.parameters,
-        ...(tool.replay ? { replay: tool.replay } : {}),
-        ...(codeOnly(agentType, tool)
-          ? { codeOnly: { ...(tool.demoted?.searchTerms ? { searchTerms: tool.demoted.searchTerms } : {}) } }
-          : {}),
-        ...(codeOnly(agentType, tool, true) ? { allToolsCodeOnly: true } : {}),
-        ...(offeredNames.has(tool.name) ? {} : { harnessCopy: true }),
-        ...(tool.name === CODE_TOOL_NAME
-          ? { allToolsDescription: `${base}${buildDemotedCodeSuffix(inAllCode, { allTools: true })}` }
-          : {}),
-      };
-    });
+    return offered.map((tool) => ({
+      name: tool.name,
+      description:
+        tool.name === CODE_TOOL_NAME
+          ? `${agentType === "orchestrator" ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION : tool.description}${buildDemotedCodeSuffix(inCode)}`
+          : tool.description,
+      parameters: tool.parameters,
+      ...(tool.replay ? { replay: tool.replay } : {}),
+      ...(codeOnly(agentType, tool)
+        ? { codeOnly: { ...(tool.demoted?.searchTerms ? { searchTerms: tool.demoted.searchTerms } : {}) } }
+        : {}),
+    }));
   },
   run: async (call) => {
-    const offered = offeredTools(context, call.agentType, true, call.allTools === true);
+    const offered = offeredTools(context, call.agentType, true);
     if (!offered.some((tool) => tool.name === call.name)) {
       return {
         content: [{ type: "text", text: `${call.name} is not available here.` }],

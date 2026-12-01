@@ -554,7 +554,6 @@ export const piChatsFor = (
             ...(call.threadId ? { agentId: call.threadId } : {}),
             ...(call.cwd ? { cwd: call.cwd } : {}),
             ...(call.withheld ? { withheld: call.withheld } : {}),
-            ...(call.allTools ? { allTools: true } : {}),
             ...(context.abortSignal ? { signal: context.abortSignal } : {}),
             ...(onHeld ? { onHeld } : {}),
           });

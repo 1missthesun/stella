@@ -1,20 +1,10 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { withAbortSignal, withoutAbortSignal } from "@earendil-works/chord/context";
-import type { ImageContent, Message, SystemMessage, TextContent } from "@earendil-works/pi-ai";
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import path from "node:path";
-import {
-  AgentDoc,
-  defineExtension,
-  GenerationTask,
-  hook,
-  type Extension,
-  type ToolRegistration,
-  type Wrap,
-  wrapTool,
-} from "@earendil-works/pi-durable";
-import { codeAllToolsFor } from "@stella/contracts/code-nested-tools";
+import { AgentDoc, defineExtension, type Extension, type ToolRegistration, type Wrap, wrapTool } from "@earendil-works/pi-durable";
 import {
   needsProviderToolSchemaNormalization,
   normalizeProviderToolInputSchema,
@@ -67,12 +57,6 @@ export type StellaToolSpec = {
   parameters: Record<string, unknown>;
   replay?: "safe" | "keyed" | "unsafe";
   codeOnly?: { searchTerms?: readonly string[] };
-  /** With all tools in `code` (models `codeAllToolsFor` names): reached only there. */
-  allToolsCodeOnly?: boolean;
-  /** The host's copy of a tool the harness offers itself: never registered, only called inside all-tools `code`. */
-  harnessCopy?: boolean;
-  /** `code`'s description when all tools are in it. */
-  allToolsDescription?: string;
 };
 
 export type StellaToolCall = {
@@ -83,8 +67,6 @@ export type StellaToolCall = {
   threadId?: string;
   cwd?: string;
   withheld?: readonly string[];
-  /** The conversation's model has every tool inside `code`. */
-  allTools?: boolean;
 };
 
 export type StellaToolOutcome = {
@@ -145,12 +127,10 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
   replay: spec.replay === "safe" || spec.replay === "keyed" ? "safe" : "unsafe",
   async execute(args, api, context) {
     const agent = role === "general" ? await api.snapshot(StellaAgentDoc, api.conversationId, context) : undefined;
-    const model =
+    const provider =
       spec.name === STELLA_CODE_TOOL_NAME || STELLA_MODEL_ONLY_TOOLS.has(spec.name)
-        ? (await api.snapshot(AgentDoc, api.conversationId, context).catch(() => undefined))?.model
+        ? (await api.snapshot(AgentDoc, api.conversationId, context).catch(() => undefined))?.model?.provider
         : undefined;
-    const provider = model?.provider;
-    const allTools = spec.allToolsDescription !== undefined && codeAllToolsFor(model);
     if (STELLA_MODEL_ONLY_TOOLS.has(spec.name) && provider && provider !== STELLA_PROVIDER_ID) {
       return {
         output: [{ type: "text", text: "You already run on the user's own AI plan; there is nothing to connect." }],
@@ -198,7 +178,6 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
           ...(agent?.threadId ? { threadId: agent.threadId } : {}),
           ...(api.env?.cwd ? { cwd: api.env.cwd } : {}),
           ...(withheld ? { withheld } : {}),
-          ...(allTools ? { allTools } : {}),
         },
         withAbortSignal(controller.signal, withoutAbortSignal(context)),
         onHeld,
@@ -279,52 +258,13 @@ const claudeTaskSteps = (host: StellaToolHost, name: string): Wrap =>
     },
   }));
 
-/**
- * On a model with every tool inside `code` (`codeAllToolsFor`), each request offers `code` with its all-tools
- * catalog and leaves out every tool `code` now reaches, the harness's own Bash/Read/Edit/Write included. The
- * tools stay registered, so a conversation that moves to another model gets today's split back on its next request.
- */
-const allToolsInCode = (messages: readonly Message[], specs: readonly StellaToolSpec[]): readonly Message[] => {
-  const code = specs.find((spec) => spec.name === STELLA_CODE_TOOL_NAME);
-  if (!code?.allToolsDescription) return messages;
-  const moved = new Set(specs.filter((spec) => spec.allToolsCodeOnly).map((spec) => spec.name));
-  let changed = false;
-  const out = messages.map((message) => {
-    if (message.role !== "system" || !message.toolsAdded?.length) return message;
-    const tools = message.toolsAdded
-      .filter((tool) => !moved.has(tool.name))
-      .map((tool) =>
-        tool.name === STELLA_CODE_TOOL_NAME && tool.description !== code.allToolsDescription
-          ? { ...tool, description: code.allToolsDescription! }
-          : tool,
-      );
-    if (tools.length === message.toolsAdded.length && tools.every((tool, index) => tool === message.toolsAdded![index])) {
-      return message;
-    }
-    changed = true;
-    return { ...message, toolsAdded: tools } satisfies SystemMessage;
-  });
-  return changed ? out : messages;
-};
-
 export function stellaToolExtensions(host: StellaToolHost | undefined): Extension[] {
   const build = (role: StellaToolRole, name: string) => {
     const specs = host?.specs(role) ?? [];
     const code = specs.some((spec) => spec.name === STELLA_CODE_TOOL_NAME);
-    const allToolsHook = hook(GenerationTask, {
-      beforeRequest: async (request, api, context) => {
-        const model = (await api.snapshot(AgentDoc, api.conversationId, context).catch(() => undefined))?.model;
-        if (!codeAllToolsFor(model)) return undefined;
-        const messages = allToolsInCode(request.messages, specs);
-        return messages === request.messages ? undefined : { messages };
-      },
-    });
     return defineExtension({
       name,
-      ...(code && specs.some((spec) => spec.allToolsDescription) ? { hooks: [allToolsHook] } : {}),
-      tools: host
-        ? specs.filter((spec) => !spec.harnessCopy && !(code && spec.codeOnly)).map((spec) => register(role, spec, host))
-        : [],
+      tools: host ? specs.filter((spec) => !(code && spec.codeOnly)).map((spec) => register(role, spec, host)) : [],
       ...(host && role === "general"
         ? {
             wraps: [

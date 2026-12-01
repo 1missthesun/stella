@@ -1,4 +1,3 @@
-import { CODE_PINNED_TOOLS } from "@stella/contracts/code-nested-tools";
 import { rankTools } from "./tool-search-rank.js";
 
 export type DemotedToolCatalogEntry = {
@@ -380,38 +379,12 @@ export const describeToolCatalogEntry = (
 export const DEMOTED_WORKFLOW_TEXT =
   'Some tools are callable only here, as tools.<name>(args); they are listed below. Do not guess tool names.';
 
-export const ALL_TOOLS_WORKFLOW_TEXT =
-  "Every tool runs inside this one, as JavaScript: await tools.<name>({ ...input }) with one object argument. Do several steps in one call (loops, Promise.all over independent calls) and return only what you need to see. Names and inputs are exactly as listed; a wrong one fails with the closest real tool and its signature.";
-
-/** Whether a `code` description carries every tool (the all-tools catalog), so a CLI engine needs none of its own. */
-export const codeCarriesAllTools = (description: string | undefined): boolean =>
-  typeof description === "string" && description.includes(`\n\n${ALL_TOOLS_WORKFLOW_TEXT}`);
-
-/** Each pinned tool in full: its whole description's first line and its complete signature. */
-const pinnedSection = (tools: readonly DemotedToolCatalogEntry[]): string =>
-  tools
-    .map((tool) => {
-      const comment = firstDescriptionLine(tool.description, 400);
-      return `${comment ? `// ${comment}\n` : ""}${renderToolSignature(tool)}`;
-    })
-    .join("\n");
-
 export const buildDemotedCodeSuffix = (
   demotedTools: readonly DemotedToolCatalogEntry[],
-  options: { allTools?: boolean } = {},
-): string => {
-  if (demotedTools.length === 0) return "";
-  if (!options.allTools) return `\n\n${DEMOTED_WORKFLOW_TEXT}\n\n${buildCatalogSection(demotedTools)}`;
-  const pinned = CODE_PINNED_TOOLS.flatMap((name) => demotedTools.filter((tool) => tool.name === name));
-  const rest = demotedTools.filter((tool) => !CODE_PINNED_TOOLS.includes(tool.name));
-  return [
-    `\n\n${ALL_TOOLS_WORKFLOW_TEXT}`,
-    pinned.length > 0 ? `## Core tools\n${pinnedSection(pinned)}` : "",
-    rest.length > 0 ? buildCatalogSection(rest).replace(/^## Demoted tools/, "## More tools") : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-};
+): string =>
+  demotedTools.length > 0
+    ? `\n\n${DEMOTED_WORKFLOW_TEXT}\n\n${buildCatalogSection(demotedTools)}`
+    : "";
 
 /** Claude Code cuts an MCP tool description off at 2048 characters. */
 const CLAUDE_CODE_DESCRIPTION_LIMIT = 2000;
@@ -430,10 +403,7 @@ export const fitCodeDescriptionForClaudeCode = <
     return { tools: [...tools], systemPrompt };
   }
   const full = code.description;
-  const catalogAt =
-    [DEMOTED_WORKFLOW_TEXT, ALL_TOOLS_WORKFLOW_TEXT]
-      .map((text) => full.indexOf(`\n\n${text}`))
-      .find((at) => at >= 0) ?? -1;
+  const catalogAt = full.indexOf(`\n\n${DEMOTED_WORKFLOW_TEXT}`);
   const contract = catalogAt >= 0 ? full.slice(0, catalogAt) : full;
   const contractFits =
     contract.length + CODE_PROMPT_POINTER.length + 2 <=

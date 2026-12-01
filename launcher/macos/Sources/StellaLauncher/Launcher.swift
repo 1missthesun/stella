@@ -118,6 +118,7 @@ final class Launcher {
         ui = LauncherWindow(logs: paths.logs, captureDir: options.captureDir)
         state = StateStore(LauncherState.load(paths))
         updater = LauncherUpdater(paths: paths, selfTest: options.selfTest)
+        UpstreamChannel.runeHere = { [weak self] in self?.followsRune ?? true }
     }
 
     func run() -> Int32 {
@@ -931,6 +932,20 @@ final class Launcher {
 
     private var loggedElectronFallback: String?
 
+    /// Whether this install follows rune, whose versions have no Electron (UpstreamChannel): only
+    /// where a version without Electron starts on Rune. Electron chosen by hand, a version that fell
+    /// back to Electron after stella-engine couldn't start it, or a source whose launcher.json has no
+    /// engine for this Mac keeps main, whose last version still runs on Electron. A source already
+    /// without Electron keeps rune: main has nothing newer for it.
+    var followsRune: Bool {
+        if sourceIsRuneOnly { return true }
+        if electronForced || onElectronFallback { return false }
+        if FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path) {
+            return Install.engineAvailable(paths: paths)
+        }
+        return true
+    }
+
     /// <root>/electron-fallback: the tree of a version stella-engine couldn't start
     /// (recoverStartFailure), which then runs on Electron.
     private var electronFallbackTree: String? {
@@ -1021,7 +1036,7 @@ final class Launcher {
         // hands over for launchers without this (launcher-handover.ts).
         env["STELLA_LAUNCHER_HANDOVER"] = "1"
         // Stella follows the branch this launcher follows (app-source-channel.ts).
-        env[UpstreamChannel.env] = UpstreamChannel.rune
+        if options.source == nil { env[UpstreamChannel.env] = UpstreamChannel.followed }
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_ID")
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_NAME")
         if options.backend == nil, let server = paths.server {

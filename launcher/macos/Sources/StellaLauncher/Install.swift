@@ -470,7 +470,7 @@ enum Install {
     }
 
     /// The upstream's remote and token, and the app bundle offered to a first install: the rune
-    /// channel's ("channels.rune.bundle"), else main's ("bundle").
+    /// channel's ("channels.rune.bundle") when rune is followed, else main's ("bundle").
     static func bootstrapAccess(backend: String) throws -> (remote: String, token: String, bundleManifest: String?) {
         let trimmed = backend.hasSuffix("/") ? String(backend.dropLast()) : backend
         guard let url = URL(string: "\(trimmed)/api/app-source/bootstrap") else {
@@ -491,7 +491,8 @@ enum Install {
         let bundleManifest = { (offer: Any?) in
             ((offer as? [String: Any])?["bundle"] as? [String: Any])?["manifest"] as? String
         }
-        let runeOffer = (json["channels"] as? [String: Any])?[UpstreamChannel.rune]
+        let runeOffer = UpstreamChannel.followed == UpstreamChannel.rune
+            ? (json["channels"] as? [String: Any])?[UpstreamChannel.rune] : nil
         let manifest = (bundleManifest(runeOffer).flatMap { $0.isEmpty ? nil : $0 })
             ?? (bundleManifest(json).flatMap { $0.isEmpty ? nil : $0 })
         let body = (json["upstream"] as? [String: Any]) ?? json

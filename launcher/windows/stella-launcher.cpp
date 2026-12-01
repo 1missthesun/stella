@@ -1325,6 +1325,8 @@ static Env baseEnvironment() {
 // packages come in behind it (hydrateMain).
 static std::atomic<bool> gBundleStage{false};
 
+static string followedUpstreamBranch();
+
 static Env electronEnvironment(const wstring &pipeName) {
     Env env = baseEnvironment();
     env[L"STELLA_LAUNCHER"] = L"1";
@@ -1342,7 +1344,7 @@ static Env electronEnvironment(const wstring &pipeName) {
     // hands over for launchers without this (launcher-handover.ts).
     env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";
     // Stella follows the branch this launcher follows (app-source-channel.ts).
-    env[kUpstreamBranchEnv] = wide(kRuneUpstreamBranch);
+    if (O.source.empty()) env[kUpstreamBranchEnv] = wide(followedUpstreamBranch());
     env.erase(L"STELLA_LAUNCHER_SERVER_ID");
     env.erase(L"STELLA_LAUNCHER_SERVER_NAME");
     if (!O.backendOverride && gHasServer) {
@@ -3032,13 +3034,36 @@ static DWORD parentProcessId(DWORD pid) {
 // "bundle" (main's).
 static string gBundleManifest;
 
-// The upstream branch followed: rune until the remote turns out not to have one.
-static std::mutex gUpstreamBranchLock;
-static string gUpstreamBranch = kRuneUpstreamBranch;
+static bool electronForced();
 
+// Whether this install follows rune, whose versions have no Electron: only where a version without
+// Electron starts on Rune. Electron chosen by hand, a version that fell back to Electron after
+// stella-engine couldn't start it, or a source whose launcher.json has no engine for this computer
+// keeps main, whose last version still runs on Electron, so no update leaves it on a version that
+// can't start here. A source already without Electron keeps rune: main has nothing newer for it.
+static bool followsRune() {
+    if (sourceIsRuneOnly()) return true;
+    if (electronForced() || onElectronFallback()) return false;
+    if (exists(P.app() + L"\\.git")) return engineAvailable();
+    return true;
+}
+
+// The remote turned out to have no rune branch: main is followed from then on.
+static std::mutex gUpstreamBranchLock;
+static bool gNoRuneBranch = false;
+
+// The upstream branch followed: rune where Stella runs without Electron here (followsRune) and the
+// remote has one, else main.
 static string followedUpstreamBranch() {
+    bool here = followsRune();
     std::lock_guard<std::mutex> lock(gUpstreamBranchLock);
-    return gUpstreamBranch;
+    static string logged;
+    string branch = !gNoRuneBranch && here ? kRuneUpstreamBranch : kLegacyUpstreamBranch;
+    if (logged != branch) {
+        LOG("upstream: following %s", branch.c_str());
+        logged = branch;
+    }
+    return branch;
 }
 
 static bool missingRemoteBranch(const string &message) {
@@ -3058,7 +3083,7 @@ template <typename Body> static void withUpstreamBranch(Body body) {
         LOG("upstream: no %s branch yet; following %s", branch.c_str(), kLegacyUpstreamBranch);
         {
             std::lock_guard<std::mutex> lock(gUpstreamBranchLock);
-            gUpstreamBranch = kLegacyUpstreamBranch;
+            gNoRuneBranch = true;
         }
         body(string(kLegacyUpstreamBranch));
     }
@@ -3075,7 +3100,9 @@ static void bootstrapAccess(string &remote, string &token) {
     if (!json) fail("The app source bootstrap returned an unexpected body.");
     {
         const char *manifest =
-            mj_get_string(mj_get(mj_get(mj_get(json, "channels"), kRuneUpstreamBranch), "bundle"), "manifest");
+            followedUpstreamBranch() == kRuneUpstreamBranch
+                ? mj_get_string(mj_get(mj_get(mj_get(json, "channels"), kRuneUpstreamBranch), "bundle"), "manifest")
+                : nullptr;
         if (!manifest || !*manifest) manifest = mj_get_string(mj_get(json, "bundle"), "manifest");
         gBundleManifest = manifest ? manifest : "";
     }

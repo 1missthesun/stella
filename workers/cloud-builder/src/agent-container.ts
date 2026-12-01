@@ -45,6 +45,7 @@ export const agentContainerHandle = (
   if (!namespace) throw new Error("Cloud containers are not configured.");
   return sandboxClient(namespace, target.sandboxId, {
     size: target.size,
+    minimumSize: target.size,
     workload: "world",
     ...(target.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: target.idleTimeoutMs }),
     ...(target.world ? { world: target.world } : {}),

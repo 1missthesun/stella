@@ -32,7 +32,7 @@ import {
 } from "./sandbox-code.js";
 import type { Env } from "./build-session/shared/env.js";
 import type { ContainerSnapshot } from "./world-store.js";
-import { diskClass, INSTANCE_TIERS, type InstanceSize } from "./instance-size.js";
+import { diskClass, INSTANCE_SIZES, INSTANCE_TIERS, type InstanceSize } from "./instance-size.js";
 import {
   CPU_READ_COMMAND,
   METER_SETTLE_EVERY_MS,
@@ -40,6 +40,7 @@ import {
   containerBudgetError,
   containerHold,
   meterInterval,
+  meterNeverStarted,
   meterReservationId,
   parseCpuUsec,
   refusalMessage,
@@ -70,6 +71,11 @@ export type SandboxBoot = {
    * deploy replaced in between is installed again.
    */
   spare?: true;
+  /**
+   * The smallest VM this caller may use. A running VM below it (one booted before its agent's workspace grew) is
+   * saved and stopped before the call attaches, and a VM of this size boots instead.
+   */
+  minimumSize?: SandboxInstanceSize;
 };
 
 export type SandboxExecRequest = {
@@ -138,6 +144,8 @@ const RELEASE_DUE_KEY = "releaseDueAt";
 const STOP_PENDING_KEY = "stopPending";
 const DEPENDENCY_BASELINE_KEY = "dependencyBaseline";
 const SPARE_KEY = "spare";
+/** Set from the start of a spare's handoff until its owner's meter is open or the VM is stopped. */
+const ADOPTING_KEY = "adopting";
 const STOP_DUE_KEY = "stopDueAt";
 const STOP_GENERATION_KEY = "stopGeneration";
 const SESSION_GENERATION_KEY = "sessionGeneration";
@@ -683,6 +691,8 @@ export class Sandbox extends DurableObject<Env> {
   }
 
   async #ensure(boot: SandboxBoot): Promise<void> {
+    // Checked before a pending stop is canceled: the stop may be the release that makes way for the larger VM.
+    if (boot.minimumSize && !boot.spare) await this.#replaceUndersized(boot.minimumSize);
     if (this.ctx.storage.kv.get<boolean>(STOP_PENDING_KEY)) this.#clearPendingStop();
     let joined: Promise<void> | null = null;
     while (true) {
@@ -694,9 +704,18 @@ export class Sandbox extends DurableObject<Env> {
       if (booting === this.#bootingSpare && !boot.spare) await booting.catch(() => undefined);
       else await booting;
     }
-    if (this.#container.running && !boot.spare && boot.owner && this.ctx.storage.kv.get<string>(SPARE_KEY) !== undefined) {
+    const kv = this.ctx.storage.kv;
+    if (this.#container.running && kv.get<string>(ADOPTING_KEY) !== undefined) {
+      // An earlier handoff stopped short with the VM still up: finish it for this owner, or stop the VM.
+      if (boot.spare || !boot.owner || (boot.world && kv.get<string>(WORLD_KEY) !== boot.world)) {
+        await this.#stopUnadopted();
+        if (this.#container.running) throw new Error("The cloud workspace is still being stopped. Try again shortly.");
+      } else {
+        await this.#adoptSpare(boot);
+      }
+    } else if (this.#container.running && !boot.spare && boot.owner && kv.get<string>(SPARE_KEY) !== undefined) {
       // A spare holds the world it booted into; work of any other world must never see those files.
-      if (boot.world && this.ctx.storage.kv.get<string>(WORLD_KEY) !== boot.world) await this.#discardSpare();
+      if (boot.world && kv.get<string>(WORLD_KEY) !== boot.world) await this.#discardSpare();
       else await this.#adoptSpare(boot);
     }
     if (this.#container.running) {
@@ -708,6 +727,7 @@ export class Sandbox extends DurableObject<Env> {
     const world = this.#withWorld(boot);
     const booting: Promise<void> = (async () => {
       this.ctx.storage.kv.delete(SPARE_KEY);
+      this.ctx.storage.kv.delete(ADOPTING_KEY);
       await this.#openMeter(world);
       try {
         await admitContainerStart(this.env, sandbox);
@@ -722,7 +742,7 @@ export class Sandbox extends DurableObject<Env> {
         throw error;
       }
       if (world.spare) this.ctx.storage.kv.put(SPARE_KEY, sandboxCode().sha256);
-      await this.#meterBaseline().catch(() => undefined);
+      await this.#freshBootBaseline().catch(() => undefined);
     })().finally(() => {
       if (this.#booting === booting) this.#booting = null;
       if (this.#bootingSpare === booting) this.#bootingSpare = null;
@@ -732,11 +752,53 @@ export class Sandbox extends DurableObject<Env> {
     await booting;
   }
 
+  #undersized(floor: SandboxInstanceSize): boolean {
+    const running = this.ctx.storage.kv.get<SandboxBoot>("boot");
+    return (
+      this.ctx.container?.running === true &&
+      running !== undefined &&
+      INSTANCE_SIZES.indexOf(running.size) < INSTANCE_SIZES.indexOf(floor)
+    );
+  }
+
+  // Saves and stops a running VM smaller than `floor`, as its release would have, so the caller boots one of that
+  // size instead of attaching to the old one. A save or stop that fails rejects the call and leaves the release owed.
+  async #replaceUndersized(floor: SandboxInstanceSize): Promise<void> {
+    await waitOut(() => this.#stopping);
+    await waitOut(() => this.#booting);
+    if (!this.#undersized(floor)) return;
+    const from = this.ctx.storage.kv.get<SandboxBoot>("boot")!.size;
+    const stopping: Promise<void> = (async () => {
+      await this.#snapshotReleased();
+      this.#clearPendingRelease();
+      await this.#stopContainer("released");
+      if (this.ctx.container?.running) {
+        throw new Error("The cloud workspace could not be moved to a larger machine yet. Try again shortly.");
+      }
+      this.#clearPendingStop();
+      console.log(
+        JSON.stringify({
+          level: "info",
+          event: "sandbox_resized",
+          sandbox: this.ctx.id.toString().slice(0, 12),
+          from,
+          to: floor,
+        }),
+      );
+    })().finally(() => {
+      if (this.#stopping === stopping) this.#stopping = null;
+    });
+    this.#stopping = stopping;
+    await stopping;
+  }
+
   // Hands a running spare to the owner whose agent turn named it. It shares the boot slot, so every other call waits
-  // until the owner's meter is open; a failure stops the container rather than leave it running unmetered.
+  // until the owner's meter is open. The handoff is marked before anything is awaited and stays marked until the
+  // owner's meter is open or the VM is stopped: a VM left running after a failed handoff is never reused unmetered.
   async #adoptSpare(boot: SandboxBoot): Promise<void> {
     const kv = this.ctx.storage.kv;
-    const installed = kv.get<string>(SPARE_KEY);
+    const installed = kv.get<string>(ADOPTING_KEY) ?? kv.get<string>(SPARE_KEY) ?? "";
+    kv.put(ADOPTING_KEY, installed);
     kv.delete(SPARE_KEY);
     const adopting: Promise<void> = (async () => {
       const stored = kv.get<SandboxBoot>("boot");
@@ -748,11 +810,14 @@ export class Sandbox extends DurableObject<Env> {
       kv.put("boot", { ...owned, idleTimeoutMs });
       try {
         await this.#container.setInactivityTimeout(idleTimeoutMs);
-        await this.#closeMeter(Date.now(), await this.#readCpu(), "succeeded");
+        // One reading ends the spare's interval and starts the owner's, so CPU the spare used is never the owner's.
+        const handoffCpuUsec = await this.#readCpu();
+        await this.#closeMeter(Date.now(), handoffCpuUsec, "succeeded");
         const reinstalled = installed !== sandboxCode().sha256 ? await this.#installCode(owned) : null;
         await this.#openMeter(owned);
         this.#meterStarting();
-        await this.#meterBaseline().catch(() => undefined);
+        this.#meterBaseline({ handoffCpuUsec });
+        kv.delete(ADOPTING_KEY);
         console.log(
           JSON.stringify({
             level: "info",
@@ -764,7 +829,7 @@ export class Sandbox extends DurableObject<Env> {
           }),
         );
       } catch (error) {
-        await this.#container.destroy().catch(() => undefined);
+        await this.#stopUnadopted();
         throw error;
       }
     })().finally(() => {
@@ -772,6 +837,31 @@ export class Sandbox extends DurableObject<Env> {
     });
     this.#booting = adopting;
     await adopting;
+  }
+
+  // Stops a VM whose handoff failed. Until the stop is confirmed the handoff stays marked: ensures retry the handoff
+  // and the meter tick retries the stop.
+  async #stopUnadopted(): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    if (kv.get<string>(ADOPTING_KEY) === undefined) return;
+    if (this.ctx.container?.running) {
+      const cpuUsec = await this.#readCpu();
+      const stopped = await this.#container.destroy().then(
+        () => true,
+        (error: unknown) => {
+          this.#meterLog("sandbox_unadopted_stop_failed", { message: errorText(error) });
+          return false;
+        },
+      );
+      if (!stopped) {
+        if (kv.get<number>(METER_DUE_KEY) === undefined) kv.put(METER_DUE_KEY, Date.now() + METER_TICK_MS);
+        await this.#armAlarm();
+        return;
+      }
+      await this.#closeMeter(Date.now(), cpuUsec, "failed");
+    }
+    kv.delete(ADOPTING_KEY);
+    await settleContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
   }
 
   // Stops a spare that was handed to work of another world, so the caller boots a clean container for its own world.
@@ -965,7 +1055,9 @@ export class Sandbox extends DurableObject<Env> {
     const steps = [
       releaseDue,
       stopDue === undefined ? undefined : Math.max(stopDue, releaseDue ?? stopDue),
-      kv.get<ContainerMeter>(METER_KEY) || kv.get<unknown[]>(METER_CLOSING_KEY)?.length
+      kv.get<ContainerMeter>(METER_KEY) ||
+      kv.get<unknown[]>(METER_CLOSING_KEY)?.length ||
+      kv.get<string>(ADOPTING_KEY) !== undefined
         ? kv.get<number>(METER_DUE_KEY) ?? Date.now() + METER_TICK_MS
         : undefined,
     ].filter((due): due is number => due !== undefined);
@@ -1114,20 +1206,30 @@ export class Sandbox extends DurableObject<Env> {
       await this.#armAlarm();
       return;
     }
-    const hold = await this.#gate(boot.owner).reserveSpend({
-      id: meterReservationId(meter),
-      ...containerHold(boot.size, now),
-      requireCloudSandbox: true,
-    });
+    // The run's id is stored and its alarm armed before the hold is asked for, so a hold whose answer is lost is
+    // canceled by that id (here, or by the meter tick after a restart) instead of staying held for no VM.
+    kv.put(METER_KEY, { ...meter, phase: "requesting" } satisfies ContainerMeter);
+    kv.put(METER_DUE_KEY, now + METER_TICK_MS);
+    await this.#armAlarm();
+    await this.ctx.storage.sync();
+    const hold = await this.#gate(boot.owner)
+      .reserveSpend({
+        id: meterReservationId(meter),
+        ...containerHold(boot.size, now),
+        requireCloudSandbox: true,
+      })
+      .catch(async (error: unknown) => {
+        await this.#closeMeter(now, undefined, "aborted");
+        throw error;
+      });
     if (!hold.reserved) {
+      await this.#closeMeter(now, undefined, "aborted");
       const message = refusalMessage(hold);
       this.#meterLog("container_start_refused", { instanceSize: boot.size, plan: hold.plan, message });
       throw containerBudgetError(message);
     }
     kv.delete(BUDGET_STOP_KEY);
     kv.put(METER_KEY, meter);
-    kv.put(METER_DUE_KEY, now + METER_TICK_MS);
-    await this.#armAlarm();
   }
 
   // Called as soon as the VM's start is issued, before any await, so a reserved meter never covers a VM that may run.
@@ -1140,10 +1242,10 @@ export class Sandbox extends DurableObject<Env> {
     kv.put(METER_KEY, { ...running, startedAt: now, settledThrough: now, lastSeenAt: now } satisfies ContainerMeter);
   }
 
-  // The VM's CPU counter starts at its boot.
-  async #meterBaseline(): Promise<void> {
-    const kv = this.ctx.storage.kv;
-    const meter = kv.get<ContainerMeter>(METER_KEY);
+  // A VM this object just started: its CPU counter began at that boot, which the meter's interval covers. A counter
+  // already past the meter's whole lifetime (a VM resumed with its counters) starts from its reading instead.
+  async #freshBootBaseline(): Promise<void> {
+    const meter = this.ctx.storage.kv.get<ContainerMeter>(METER_KEY);
     if (!meter) return;
     const reading = await this.#readCpu();
     if (reading === undefined) return;
@@ -1151,7 +1253,16 @@ export class Sandbox extends DurableObject<Env> {
       .then((result) => Number(result.stdout.trim().split(/\s+/u)[0]))
       .catch(() => Number.NaN);
     const freshBoot = Number.isFinite(uptime) && uptime <= (Date.now() - meter.startedAt) / 1000 + 30;
-    kv.put(METER_KEY, { ...meter, cpuUsec: freshBoot ? 0 : reading });
+    this.#meterBaseline({ handoffCpuUsec: freshBoot ? 0 : reading });
+  }
+
+  // Starts the live meter's CPU count at a reading taken at its billing boundary. Without one the meter estimates.
+  #meterBaseline(at: { handoffCpuUsec: number | undefined }): void {
+    const kv = this.ctx.storage.kv;
+    const meter = kv.get<ContainerMeter>(METER_KEY);
+    if (!meter) return;
+    const { cpuUsec: _previous, ...rest } = meter;
+    kv.put(METER_KEY, at.handoffCpuUsec === undefined ? rest : { ...rest, cpuUsec: at.handoffCpuUsec });
   }
 
   #meterLive(meter: ContainerMeter): boolean {
@@ -1172,7 +1283,7 @@ export class Sandbox extends DurableObject<Env> {
       METER_CLOSING_KEY,
     ) ?? [];
     closing.push(
-      meter.phase === "reserved"
+      meterNeverStarted(meter)
         ? { meter, until: meter.settledThrough, outcome: "aborted" }
         : { meter, until: Math.max(until, meter.settledThrough), ...(cpuUsec === undefined ? {} : { cpuUsec }), outcome },
     );
@@ -1191,15 +1302,11 @@ export class Sandbox extends DurableObject<Env> {
     for (const entry of closing) {
       const interval = meterInterval(entry.meter, entry.until, entry.cpuUsec, entry.outcome);
       try {
-        if (entry.meter.phase === "reserved") {
-          // No container started: release the hold with no charge and no cost line.
+        if (meterNeverStarted(entry.meter)) {
+          // No container started: cancel the run's hold with no charge and no cost line. Canceling also refuses a
+          // reserve under this id that is still on its way.
           if (!entry.meter.absorbed) {
-            await this.#gate(entry.meter.owner).settleSpend({
-              receiptId: interval.receiptId,
-              chargeMicroCents: 0,
-              reservationId: meterReservationId(entry.meter),
-              release: true,
-            });
+            await this.#gate(entry.meter.owner).cancelSpend(meterReservationId(entry.meter));
           }
           this.#meterLog("container_meter_released", { run: entry.meter.run, ...(entry.meter.absorbed ? { absorbed: true } : {}) });
           settled.add(entry.meter.run);
@@ -1239,7 +1346,10 @@ export class Sandbox extends DurableObject<Env> {
     await this.#flushClosing();
     if (this.#booting) await this.#booting.catch(() => undefined);
     const meter = kv.get<ContainerMeter>(METER_KEY);
-    if (!meter) return;
+    if (!meter) {
+      if (kv.get<string>(ADOPTING_KEY) !== undefined) await this.#stopUnadopted();
+      return;
+    }
     const now = Date.now();
     if (!this.ctx.container?.running) {
       await this.#closeMeter(this.#lostStopTime(meter), undefined, "succeeded");

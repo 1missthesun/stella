@@ -86,20 +86,43 @@ const settleRow = async (
   ]);
 };
 
+const concurrencyRefusal = (maxConcurrent: number): CloudAgentCapError =>
+  new CloudAgentCapError(
+    `This Stella server runs at most ${maxConcurrent} cloud containers at once, and that many are busy. Wait for one to finish, or run the agent on one of your computers. (The owner can raise STELLA_CLOUD_AGENT_MAX_CONCURRENT.)`,
+  );
+
+/**
+ * Books a slot for `sandbox` before its container starts. The capacity check
+ * and the booking are one conditional write, so two sandboxes starting at once
+ * can't both take the last slot; a sandbox that already holds a row keeps it.
+ */
 export const admitContainerStart = async (env: CapEnv, sandbox: string, now = Date.now()): Promise<void> => {
-  if (!(await checkContainerCaps(env, sandbox, now))) return;
-  await env.DB!
+  const caps = await readContainerCaps(env, sandbox, now);
+  if (!caps) return;
+  const booked = await env.DB!
     .prepare(
-      `INSERT INTO cloud_container_runs (sandbox, started_at, last_seen) VALUES (?, ?, ?)
+      `INSERT INTO cloud_container_runs (sandbox, started_at, last_seen)
+       SELECT ?, ?, ?
+       WHERE ? <= 0
+          OR EXISTS (SELECT 1 FROM cloud_container_runs WHERE sandbox = ?)
+          OR (SELECT COUNT(*) FROM cloud_container_runs WHERE sandbox != ?) < ?
        ON CONFLICT(sandbox) DO UPDATE SET last_seen = excluded.last_seen`,
     )
-    .bind(sandbox, now, now)
+    .bind(sandbox, now, now, caps.maxConcurrent, sandbox, sandbox, caps.maxConcurrent)
     .run();
+  if (booked.meta.changes === 0) throw concurrencyRefusal(caps.maxConcurrent);
 };
 
-export const checkContainerCaps = async (env: CapEnv, sandbox = "", now = Date.now()): Promise<boolean> => {
+export const checkContainerCaps = async (env: CapEnv, sandbox = "", now = Date.now()): Promise<boolean> =>
+  (await readContainerCaps(env, sandbox, now)) !== null;
+
+const readContainerCaps = async (
+  env: CapEnv,
+  sandbox: string,
+  now: number,
+): Promise<ReturnType<typeof cloudAgentCaps> | null> => {
   const caps = capsOf(env);
-  if (!caps || !env.DB) return false;
+  if (!caps || !env.DB) return null;
   const db = env.DB;
   await settleStale(db, env, now);
   const { results: running } = await db
@@ -107,9 +130,7 @@ export const checkContainerCaps = async (env: CapEnv, sandbox = "", now = Date.n
     .bind(sandbox)
     .all<{ sandbox: string; started_at: number }>();
   if (caps.maxConcurrent > 0 && running.length >= caps.maxConcurrent) {
-    throw new CloudAgentCapError(
-      `This Stella server runs at most ${caps.maxConcurrent} cloud containers at once, and that many are busy. Wait for one to finish, or run the agent on one of your computers. (The owner can raise STELLA_CLOUD_AGENT_MAX_CONCURRENT.)`,
-    );
+    throw concurrencyRefusal(caps.maxConcurrent);
   }
   if (caps.monthlyHours > 0) {
     const month = await db
@@ -126,7 +147,7 @@ export const checkContainerCaps = async (env: CapEnv, sandbox = "", now = Date.n
       );
     }
   }
-  return true;
+  return caps;
 };
 
 const lastTouch = new Map<string, number>();

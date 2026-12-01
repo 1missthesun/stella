@@ -26,13 +26,19 @@ export type ContainerMeter = {
   /** A spare nobody has adopted yet: Stella pays for it, recorded on the owner's ledger as `container_spare`. */
   absorbed?: true;
   /**
-   * "reserved": the allowance is held but no container has started, so closing it charges nothing. Chargeable time
-   * starts when the container's start begins (absent on records written before phases existed: running).
+   * "requesting": the hold under this run's id has been asked for and may or may not exist; closing it cancels the id
+   * so a late grant is refused. "reserved": the allowance is held but no container has started, so closing it charges
+   * nothing. Chargeable time starts when the container's start begins (absent on records written before phases
+   * existed: running).
    */
-  phase?: "reserved";
+  phase?: "requesting" | "reserved";
 };
 
 export const meterReservationId = (meter: Pick<ContainerMeter, "run">): string => `container:${meter.run}`;
+
+/** A meter whose VM never started: closing it charges nothing. */
+export const meterNeverStarted = (meter: Pick<ContainerMeter, "phase">): boolean =>
+  meter.phase === "requesting" || meter.phase === "reserved";
 
 const tier = (size: InstanceSize) => {
   const { memoryBytes, diskBytes, vCpu } = INSTANCE_TIERS[size];

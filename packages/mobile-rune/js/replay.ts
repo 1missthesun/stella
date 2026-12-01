@@ -9,7 +9,9 @@
 //   STELLA_REPLAY_START   how many of the records have "already happened" when the app opens (default: half)
 //   STELLA_REPLAY_SPEED   time compression for the rest (default 20)
 //   STELLA_REPLAY_MAX_GAP longest pause between two records, ms after compression (default 1500)
-//   STELLA_REPLAY_AGENTS  running background agents the chat reports (default 4)
+//   STELLA_REPLAY_AGENTS  running background agents the chat reports (default 4), also as the
+//                         backend's agent ledger (`agentThreads.running` / `.forConversation`), so
+//                         the activity menu lists them, titled like the recording's own agents
 //   STELLA_REPLAY_BACKFILL_MS how long a request for older records takes to answer (default 60)
 //   STELLA_REPLAY_WINDOW  how many of the newest records a fresh open gets (default 100, the hub's)
 // `globalThis.__stellaReplay` = { pause(), resume(), burst(n), state(), events() } for the debug driver.
@@ -49,12 +51,14 @@ export function installReplay() {
   const floor = records[0]!.seq;
   const bySeq = (from: number, to: number) => records.filter((r) => r.seq >= from && r.seq <= to && r.seq <= head());
 
+  const titles = agentTitles(records);
+  const agentsStartedAt = Date.now();
   const agents = () =>
     Array.from({ length: agentCount }, (_, i) => ({
       agentId: `replay-agent-${i + 1}`,
-      title: ["Mobile Rune scroll parity", "Stella release", "Neon perf pass", "Marketing", "League practice", "AnimeAPI"][i % 6],
+      title: titles[i % titles.length]!,
       status: "running",
-      createdAtMs: Date.now() - 3_600_000,
+      createdAtMs: agentsStartedAt - (agentCount - i) * 60_000,
       updatedAtMs: Date.now(),
     }));
 
@@ -173,9 +177,26 @@ export function installReplay() {
     dispatchEvent() { return true; }
   }
 
+  const ledgerThreads = (ownerId: string, conversationId: string) =>
+    agents().map((a) => ({
+      ownerId,
+      threadId: a.agentId,
+      conversationId,
+      description: a.title,
+      placement: "cloud",
+      agentType: "general",
+      status: "running",
+      attemptGeneration: 1,
+      createdAt: a.createdAtMs,
+      updatedAt: a.updatedAtMs,
+    }));
+  const ledgerValue = (view: string, ownerId: string, conversationId: string) =>
+    view === "agentThreads.running" ? ledgerThreads(ownerId, conversationId) : { threads: ledgerThreads(ownerId, conversationId), hasMore: false };
+
   g.WebSocket = function (url: string, protocols?: string | string[]) {
     return /\/conversations\/[^/]+\/socket/.test(String(url)) ? new ReplaySocket(String(url)) : new Real(url, protocols);
   };
+  if (agentCount > 0) answerLedgerViews(g, Real, ledgerValue);
   Object.assign(g.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
 
   g.__stellaReplay = {
@@ -195,4 +216,71 @@ export function installReplay() {
     events: () => events.splice(0),
   };
   console.info(`[replay] ${records.length} records, starting at ${next} (seq ${head()}), speed ${speed}`);
+}
+
+/** The recording's own agent titles, newest first. */
+function agentTitles(records: Rec[]): string[] {
+  const titles: string[] = [];
+  for (let i = records.length - 1; i >= 0; i--) {
+    const event = (records[i] as any).card?.event;
+    const title = event?.type === "agent-started" ? event.payload?.description : undefined;
+    if (typeof title === "string" && title && !titles.includes(title)) titles.push(title);
+  }
+  return titles.length > 0 ? titles : ["Background agent"];
+}
+
+/**
+ * The agent ledger views (`agentThreads.running` / `.forConversation`) the backend's live socket is
+ * asked for, answered by the replay. The backend client keeps the socket class it found at load,
+ * before the replay, so this works on that class (js/polyfills.ts) and on the native socket events.
+ * A thread belongs to the signed-in owner, which the socket's own values name (`ownerId`), so the
+ * replay's answer goes out again once that is known.
+ */
+function answerLedgerViews(g: any, Socket: any, value: (view: string, ownerId: string, conversationId: string) => unknown) {
+  const LEDGER = new Set(["agentThreads.running", "agentThreads.forConversation"]);
+  const subs = new Map<string, { socket: number; view: string; conversationId: string }>();
+  let ownerId: string | null = null;
+  const nativeEvent = g.__wsEvent;
+  const deliver = (key: string) => {
+    const sub = subs.get(key);
+    if (!sub || !ownerId) return;
+    const id = key.slice(key.indexOf(":") + 1);
+    nativeEvent(sub.socket, "message", JSON.stringify({ t: "value", id, value: value(sub.view, ownerId, sub.conversationId) }));
+  };
+  const send = Socket.prototype.send;
+  Socket.prototype.send = function (this: any, data: unknown) {
+    if (typeof data === "string" && /\/owners\/me\/live/.test(String(this.url))) {
+      let frame: any = null;
+      try { frame = JSON.parse(data); } catch {}
+      const key = `${this._id}:${frame?.id}`;
+      if (frame?.t === "sub" && LEDGER.has(frame.view)) {
+        subs.set(key, { socket: this._id, view: frame.view, conversationId: frame.args?.conversationId ?? "" });
+        setTimeout(() => deliver(key), 0);
+      }
+      if (frame?.t === "unsub") subs.delete(key);
+    }
+    return send.call(this, data);
+  };
+  g.__wsEvent = (id: number, kind: string, a?: any, b?: any) => {
+    if (kind === "message" && typeof a === "string") {
+      if (!ownerId) {
+        const owner = /"ownerId":"([^"]+)"/.exec(a)?.[1];
+        if (owner) {
+          ownerId = owner;
+          console.info(`[replay] agent ledger views answered for their owner (${subs.size} open)`);
+          setTimeout(() => subs.forEach((_, key) => deliver(key)), 0);
+        }
+      }
+      if (a.includes('"t":"value"')) {
+        let frame: any = null;
+        try { frame = JSON.parse(a); } catch {}
+        const key = `${id}:${frame?.id}`;
+        if (frame?.t === "value" && subs.has(key)) {
+          if (ownerId) deliver(key);
+          return;
+        }
+      }
+    }
+    return nativeEvent(id, kind, a, b);
+  };
 }

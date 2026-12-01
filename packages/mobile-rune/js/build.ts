@@ -8,6 +8,7 @@
 import type { BunPlugin } from "bun";
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { webBuildEnv } from "../../desktop/electron/source/build-web";
 import { replacementFor, resolveSpecifier, viteCompat } from "../../desktop-rune/host/vite-compat";
 
@@ -278,5 +279,35 @@ const entry = result.outputs.find((o) => o.kind === "entry-point")!;
     if (!m[2] && !has.has(m[1]!)) missing.add(m[1]!);
   }
   if (missing.size) throw new Error(`The phone bundle uses Bun.${[...missing].join(", Bun.")}, which js/bun-shim.ts doesn't have: give the phone a stand-in (js/replace) or add it to the shim.`);
+}
+// JavaScriptCore keeps a script's source for as long as it runs, one byte a character when every
+// character is Latin-1 and two when any is not: a few hundred ellipses and curly quotes in strings
+// doubled the bundle's 5.6 MB. They are written as \uXXXX escapes instead, which mean the same in
+// a string, a template, a regular expression and an identifier. A tagged template's raw text would
+// change, so the build stops if one holds such a character.
+{
+  const text = fs.readFileSync(entry.path, "utf8");
+  if (/[^\x00-\x7f]/.test(text)) {
+    const source = ts.createSourceFile("app.js", text, ts.ScriptTarget.ESNext, false, ts.ScriptKind.JS);
+    const tagged: [number, number][] = [];
+    const visit = (n: ts.Node) => {
+      if (ts.isTaggedTemplateExpression(n)) tagged.push([n.template.getStart(source), n.template.end]);
+      ts.forEachChild(n, visit);
+    };
+    visit(source);
+    let out = "";
+    let from = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c < 128) continue;
+      if (tagged.some(([a, b]) => i >= a && i < b)) throw new Error(`app.js: a tagged template holds a non-ASCII character at ${i}: ${JSON.stringify(text.slice(i - 30, i + 30))}`);
+      // After an odd run of backslashes the character is itself escaped: that backslash goes.
+      let slashes = 0;
+      while (text.charCodeAt(i - 1 - slashes) === 92) slashes++;
+      out += text.slice(from, i - (slashes % 2)) + "\\u" + c.toString(16).padStart(4, "0");
+      from = i + 1;
+    }
+    fs.writeFileSync(entry.path, out + text.slice(from));
+  }
 }
 console.log(`app.js ${(fs.statSync(entry.path).size / 1024).toFixed(0)} KB in ${Date.now() - startedAt} ms → ${outDir}`);

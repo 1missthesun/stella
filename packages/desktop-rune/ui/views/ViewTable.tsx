@@ -93,7 +93,7 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
                       color={paint("text")}
                       {...(column.align === "end" || typeof row[column.key] === "number" ? { features: "'tnum' 1" } : {})}
                       textAlign={column.align ?? "start"}
-                      maxLines={layout[c]!.compact ? 2 : 5}
+                      maxLines={layout[c]!.compact ? 4 : 5}
                       truncate
                     >
                       {tableCellText(row, column, layout[c]!.compact)}

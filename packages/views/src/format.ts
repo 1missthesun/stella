@@ -122,14 +122,11 @@ export function formatAxis(v: number, format: string | undefined, options: { cur
  */
 export function estimateTextWidth(text: string, size: number): number {
   let em = 0;
-  for (const ch of text) {
-    if (/[0-9]/u.test(ch)) em += 0.6;
-    else if (/[\s.,:;'|!il()[\]]/u.test(ch)) em += 0.3;
-    else if (/[A-Z@%&#€£$¥₹mwMW]/u.test(ch)) em += 0.7;
-    else em += 0.55;
-  }
+  for (const ch of text) em += charEm(ch);
   return em * size;
 }
+
+const charEm = (ch: string) => (/[0-9]/u.test(ch) ? 0.6 : /[\s.,:;'|!il()[\]]/u.test(ch) ? 0.3 : /[A-Z@%&#€£$¥₹mwMW]/u.test(ch) ? 0.7 : 0.55);
 
 /** A `<Table>` column as the devices draw it. */
 export type TableColumnSpec = { key: string; title: string; align?: "start" | "center" | "end"; width?: number | string; format?: string; currency?: string; sortable?: boolean };
@@ -188,6 +185,30 @@ const numericText = (v: string) => v.length <= 24 && /^[^\p{L}\d]{0,3}\d/u.test(
 const pieces = (text: string) => text.replace(/([-–—/])/gu, "$1\n").split(/[ \t\n]+/u);
 
 /**
+ * About the narrowest width (in ems) that sets `text` on at most two lines, breaking where text
+ * renderers do: at a space (not the no-break space that keeps a value with its unit), after an en
+ * or em dash, and after a hyphen or slash that isn't followed by a digit ("-20", "2026-11-30" and
+ * "1/2" stay whole). With no such place, the whole text on one line.
+ */
+function twoLineEm(text: string): number {
+  const chars = [...text];
+  const at = [0];
+  for (const ch of chars) at.push(at[at.length - 1]! + charEm(ch));
+  const span = (from: number, to: number) => {
+    while (from < to && chars[from] === " ") from++;
+    while (to > from && chars[to - 1] === " ") to--;
+    return at[to]! - at[from]!;
+  };
+  let best = span(0, chars.length);
+  for (let i = 1; i < chars.length; i++) {
+    const before = chars[i - 1]!;
+    const breaks = before === " " || before === "–" || before === "—" || ((before === "-" || before === "/") && /[\p{L}\d]/u.test(chars[i - 2] ?? "") && !/\d/u.test(chars[i]!));
+    if (breaks) best = Math.min(best, Math.max(span(0, i), span(i, chars.length)));
+  }
+  return best;
+}
+
+/**
  * Lays out a `<Table>`'s columns from their values, the same on every platform. Short values
  * (end- or center-aligned columns, numbers, amounts, ranges with units) get the width to sit on one
  * line, even past a `width` the view gave (a model's guess, usually too tight). Text columns keep a
@@ -214,12 +235,14 @@ export function tableLayout(columns: TableColumnSpec[], rows: Record<string, unk
       const value = tableCellText(row, column, compact[c]);
       // A per-character guess runs up to a tenth narrower than the real font; a short value is set on one line, so give it that.
       widest = Math.max(widest, estimateTextWidth(value, sizes.body) * (compact[c] ? 1.1 : 1));
-      for (const part of pieces(value)) piece = Math.max(piece, estimateTextWidth(part, sizes.body) * (compact[c] ? 1.1 : 1));
+      // A short value may take two lines when the table is narrow, never more: "-20 °C to 40 °C" breaks once, after "°C" or "to".
+      if (compact[c]) piece = Math.max(piece, twoLineEm(value) * sizes.body * 1.1);
+      else for (const part of pieces(value)) piece = Math.max(piece, estimateTextWidth(part, sizes.body));
     }
     const fit = Math.min(320, Math.max(48, Math.ceil(widest) + pad));
     const given = typeof column.width === "number" && column.width > 0 ? column.width : undefined;
     const w = given === undefined ? fit : compact[c] ? Math.max(given, fit) : given;
-    // A text column narrows to its longest word (120–200 points); a short value to its longest unbreakable part.
+    // A text column narrows to its longest word (120–200 points); a short value to where it still sets on two lines.
     const min = given !== undefined && !compact[c] ? w : Math.min(w, compact[c] ? Math.max(48, Math.ceil(piece) + pad) : Math.max(120, Math.min(200, Math.ceil(piece) + pad)));
     return { w, min, grow: c === flexible ? 1 : 0, compact: compact[c]! };
   });

@@ -544,11 +544,13 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
     run: async (_request, _url, env) => {
       const { testAccountsEnabled } = await import("../auth/auth.js");
       if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
-      await (await import("../auth/account-deletion.js")).runAccountDeletions(env as unknown as Cloudflare.Env);
+      const ran = await (await import("../auth/account-deletion.js")).runAccountDeletions(
+        env as unknown as Cloudflare.Env,
+      );
       const rows = await (env as unknown as Cloudflare.Env).DB?.prepare(
-        "SELECT user_id, email, status, requested_at, due_at, confirmation_sent_at, started_at, owner_closed_at, completed_at, attempts, last_error FROM account_deletions WHERE email IS NULL OR email LIKE '%@test.stella.local' ORDER BY requested_at DESC LIMIT 20",
+        "SELECT user_id, email, status, requested_at, due_at, confirmation_sent_at, started_at, owner_closed_at, completed_at, attempts, last_error, notice_state, notice_attempts FROM account_deletions WHERE email IS NULL OR email LIKE '%@test.stella.local' ORDER BY requested_at DESC LIMIT 20",
       ).all();
-      return json({ rows: rows?.results ?? [] });
+      return json({ ran, rows: rows?.results ?? [] });
     },
   },
   "/api/admin/test-accounts/conversation-restart": {

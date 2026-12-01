@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import { Icons } from "../kit";
-import { mixOklch, radius, useTokens, derive } from "../theme";
+import { mixOklch, useTokens, derive } from "../theme";
+import { chromeGlass, GlassSheen } from "./glass";
 import { GroupIcon } from "./topbar/chrome";
 
 const MAXIMIZE_STATE_SYNC_DELAY_MS = 50;
+const CAPSULE_H = 32;
 
-/** desktop-ui's `WindowControls` (`.shell-topbar-window-controls`, `.shell-topbar-wc-btn`). */
+/** Windows caption controls integrated into a floating Liquid Glass capsule matching the top bar. */
 export function WindowControls({ useWindowsIcons }: { useWindowsIcons: boolean }) {
   const t = useT();
   const tk = useTokens();
+  const m = chromeGlass(tk).controls;
   const [isMaximized, setIsMaximized] = useState(false);
   const look = derive(tk, "wc", (tk) => ({ hover: mixOklch(tk.c.foreground, 8, "transparent") }));
 
@@ -30,13 +33,13 @@ export function WindowControls({ useWindowsIcons }: { useWindowsIcons: boolean }
       titleSide="bottom"
       focusable
       noWindowDrag
-      w={24}
-      h={24}
+      w={26}
+      h={26}
       center
-      radius={radius.xs}
+      radius={13}
       hover={close ? tk.c.destructive : look.hover}
       hoverGroup
-      focusRing={{ width: 2, offset: 0, color: tk.c.ring }}
+      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 13 }}
       motion={{ dur: 0.12 }}
       onPress={onPress}
     >
@@ -48,7 +51,20 @@ export function WindowControls({ useWindowsIcons }: { useWindowsIcons: boolean }
   const maxIcon = useWindowsIcons ? (isMaximized ? Icons.window.WindowsRestoreIcon : Icons.window.WindowsMaximizeIcon) : isMaximized ? Icons.stella.Square : Icons.stella.Maximize2;
 
   return (
-    <row id="shell-topbar-window-controls" h="full" align="center" gap={2} px={8} noWindowDrag>
+    <row
+      id="shell-topbar-window-controls"
+      h={CAPSULE_H}
+      radius={CAPSULE_H / 2}
+      align="center"
+      gap={2}
+      px={3}
+      noWindowDrag
+      fx={m.fx}
+      fill={m.fill}
+      border={m.border}
+      shadows={m.shadows}
+    >
+      <GlassSheen radius={CAPSULE_H / 2} />
       {button("wc-minimize", t("shell.windowControls.minimize"), () => window.electronAPI?.window.minimize?.(), <GroupIcon icon={Icons.stella.Minus} size={13} strokeWidth={1.8} color={color} hoverColor={strong} />)}
       {button(
         "wc-maximize",

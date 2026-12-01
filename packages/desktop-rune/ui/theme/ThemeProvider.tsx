@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { defaultTheme, getThemeById, resolveThemeColors } from "@stella/theme";
 import { ThemeProvider as StellaThemeProvider, useTheme } from "@/context/theme-context";
 import { engine } from "../kit/engine";
@@ -8,6 +8,25 @@ import { useMaterialPrefs } from "./accessibility";
 
 const TokensContext = createContext<Tokens | null>(null);
 const AppTokensContext = createContext<Tokens | null>(null);
+
+let windowDarkMode: boolean | undefined;
+const windowDarkListeners = new Set<() => void>();
+const publishWindowDarkMode = (dark: boolean) => {
+  if (windowDarkMode === dark) return;
+  windowDarkMode = dark;
+  for (const listener of windowDarkListeners) listener();
+};
+
+/** The active resolved dark mode published by the window's `ThemeProvider` (for `Root` window chrome). */
+export function useWindowDarkMode(): boolean | undefined {
+  return useSyncExternalStore(
+    (cb) => {
+      windowDarkListeners.add(cb);
+      return () => windowDarkListeners.delete(cb);
+    },
+    () => windowDarkMode,
+  );
+}
 
 /** Seconds a theme or colour-mode switch springs its colours over. */
 export const THEME_SPRING = 0.3;
@@ -20,6 +39,9 @@ function useSpringOnChange(tokens: Tokens, windowRoot = false) {
     if (windowRoot && last.current?.dark !== tokens.dark) engine.webviewColorScheme(tokens.dark);
     last.current = tokens;
   }
+  useEffect(() => {
+    if (windowRoot) publishWindowDarkMode(tokens.dark);
+  }, [windowRoot, tokens.dark]);
 }
 
 function TokensFromTheme({ children }: { children: ReactNode }) {

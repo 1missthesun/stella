@@ -179,6 +179,55 @@ export function SendToComputer({ className, guide }: { className?: string; guide
   );
 }
 
+/**
+ * A /how guide read on a phone: the task runs on a computer, so the first offer is to send this
+ * guide there (the phone's own share sheet, or a copied link; nothing is collected). The phone app
+ * stays one tap away.
+ */
+function GuideToComputer({ guide }: { guide: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const platform = usePlatform();
+  const ios = platform === "ios";
+
+  async function send() {
+    const url = `${window.location.origin}${window.location.pathname}`;
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: document.title.replace(/ \| Stella$/, ""), url });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+    setTimeout(() => setState("idle"), 2500);
+  }
+
+  return (
+    <>
+      <button type="button" className="button button--primary button--download" onClick={send} data-guide={guide}>
+        {state === "copied" ? "Link copied" : state === "failed" ? "Copy failed" : "Send to my computer"}
+      </button>
+      <p className="download-handoff">
+        <span>Stella does this on your computer.</span>
+        <a
+          className="download-handoff__send"
+          href={ios ? APP_STORE_URL : PLAY_STORE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Get the phone app
+        </a>
+      </p>
+    </>
+  );
+}
+
 /** A download link that carries the stella.sh guide the visitor came from (`niche/slug`). */
 export const withGuide = (url: string, guide?: string): string => {
   if (!guide) return url;
@@ -267,6 +316,7 @@ export function DownloadButton({ guide: explicitGuide }: { guide?: string } = {}
   const guide = usePageGuide(explicitGuide);
 
   if (isPhonePlatform(platform)) {
+    if (explicitGuide) return <GuideToComputer guide={explicitGuide} />;
     const ios = platform === "ios";
     return (
       <>

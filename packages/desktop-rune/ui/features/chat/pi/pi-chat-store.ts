@@ -41,6 +41,8 @@ type Watched = {
   state: PiChatState;
   watchers: number;
   listeners: Set<() => void>;
+  /** Which watch owns `held` and may apply its snapshot; a newer watch, or the last unwatch, moves it on. */
+  generation: number;
   held?: PiChatEvent[][];
 };
 
@@ -59,7 +61,7 @@ const publish = (entry: Watched) => {
 const entryFor = (conversationId: string): Watched => {
   let entry = watched.get(conversationId);
   if (!entry) {
-    entry = { state: EMPTY, watchers: 0, listeners: new Set() };
+    entry = { state: EMPTY, watchers: 0, listeners: new Set(), generation: 0 };
     watched.set(conversationId, entry);
   }
   return entry;
@@ -68,17 +70,21 @@ const entryFor = (conversationId: string): Watched => {
 const attach = (conversationId: string, entry: Watched) => {
   const chat = api();
   if (!chat) return;
-  entry.held = [];
+  const generation = ++entry.generation;
+  const held: PiChatEvent[][] = [];
+  entry.held = held;
   void chat.request({ op: "watch", conversationId }).then(
     (result) => {
+      if (entry.generation !== generation) return;
       const { snapshot, hasOlder, remote } = result as PiChatWatchResult;
       let state = reducePiChat({ ...entry.state, hasOlder, remote: remote ?? [] }, [snapshot]);
-      for (const events of entry.held ?? []) state = reducePiChat(state, events);
+      for (const events of held) state = reducePiChat(state, events);
       entry.held = undefined;
       entry.state = state;
       publish(entry);
     },
     (error: unknown) => {
+      if (entry.generation !== generation) return;
       entry.held = undefined;
       entry.state = { ...entry.state, failure: error instanceof Error ? error.message : String(error) };
       publish(entry);
@@ -223,6 +229,8 @@ export const watchPiChat = (conversationId: string): (() => void) => {
   return () => {
     entry.watchers -= 1;
     if (entry.watchers > 0) return;
+    entry.generation += 1;
+    entry.held = undefined;
     void chat.request({ op: "unwatch", conversationId }).catch(() => undefined);
   };
 };

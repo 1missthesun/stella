@@ -311,8 +311,16 @@ const openSession = async (
     store: false,
   });
 
-  for (const lease of ctx.db.all<LeaseRow>("SELECT * FROM voice_leases WHERE status = 'open'")) {
-    await closeLease(ctx, lease.lease_id, "superseded", Date.now());
+  // Close every open lease, re-reading after each hang-up: another start can
+  // insert its lease while this one awaits a provider. The final "none open"
+  // check, the reservation and the insert below share one synchronous step,
+  // so at most one lease is ever open and the newest start wins.
+  for (
+    let open = ctx.db.one<LeaseRow>("SELECT * FROM voice_leases WHERE status = 'open' LIMIT 1");
+    open;
+    open = ctx.db.one<LeaseRow>("SELECT * FROM voice_leases WHERE status = 'open' LIMIT 1")
+  ) {
+    await closeLease(ctx, open.lease_id, "superseded", Date.now());
   }
   const now = Date.now();
   const leaseId = `voice_${crypto.randomUUID()}`;
@@ -402,7 +410,28 @@ const createCall = async (ctx: OwnerContext, raw: unknown): Promise<{ sdp: strin
   const created = await readLiveSession(response);
   const current = readLease(ctx, lease.lease_id);
   if (!created || current?.status !== "open") {
-    if (created) await closeLiveSession(ctx.env, created.sessionId);
+    if (created) {
+      // The lease closed (superseded) while the provider was creating its
+      // session. Record the session as owed a hang-up before trying one, so a
+      // failed hang-up is retried by the reaper instead of being forgotten.
+      // The customer never received it: clearing the call start keeps the
+      // reaper's hang-up settlement from charging for it.
+      ctx.db.run(
+        "UPDATE voice_leases SET call_id = ?, hangup_pending = 1, call_started_at = NULL WHERE lease_id = ? AND call_id IS NULL",
+        created.sessionId,
+        lease.lease_id,
+      );
+      if (await closeLiveSession(ctx.env, created.sessionId)) {
+        ctx.db.run(
+          "UPDATE voice_leases SET hangup_pending = 0 WHERE lease_id = ? AND call_id = ?",
+          lease.lease_id,
+          created.sessionId,
+        );
+        releaseSpend(ctx, voiceSpendId(lease.lease_id));
+      } else {
+        scheduleReap(ctx, Date.now() + 30_000);
+      }
+    }
     await closeLease(ctx, lease.lease_id, "openai_session_unbound", Date.now());
     throw new RpcError("CONFLICT", "The live voice session is no longer available.");
   }

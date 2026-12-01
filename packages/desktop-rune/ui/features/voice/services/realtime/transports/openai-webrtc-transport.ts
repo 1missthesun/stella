@@ -131,9 +131,10 @@ export class OpenAIWebRTCTransport implements RealtimeTransport {
     return this.media.getOutputAnalyser();
   }
 
-  interruptPlayback(): void {
+  interruptPlayback(): boolean {
     // WebRTC has no client-side queue to flush; remote playback stops as the
     // model stops sending audio frames.
+    return false;
   }
 
   async disconnect(): Promise<void> {

@@ -26,7 +26,8 @@ export interface RealtimeTransport {
 
   getOutputAnalyser(): AnalyserNode | null;
 
-  interruptPlayback(): void;
+  /** Stops locally queued assistant audio; true when there was a local queue to stop. */
+  interruptPlayback(): boolean;
 
   disconnect(): Promise<void>;
 }

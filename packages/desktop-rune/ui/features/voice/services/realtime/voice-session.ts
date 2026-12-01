@@ -227,6 +227,8 @@ export class RealtimeVoiceSession {
   private leaseHeartbeatInFlight = false;
   private authorityTerminationPromise: Promise<void> | null = null;
   private authorityTerminationError: string | null = null;
+  /** Why the transport closed while connect() was still setting it up. */
+  private connectionLostReason: string | null = null;
   private authorityLocalExpiresAt: number | null = null;
 
   private _state: VoiceSessionState = "idle";
@@ -354,6 +356,9 @@ export class RealtimeVoiceSession {
         onEvent: (event) => this.handleServerEvent(event),
         onClose: (reason) => {
           if (this._state === "connected" || this._state === "connecting") {
+            if (this._state === "connecting") {
+              this.connectionLostReason = reason || "Connection lost";
+            }
             const terminalRequest = this.claimTerminalLeaseRequest("lost");
             const transportClose = this.disconnectTransportImmediately();
             const finishClosure = this.finishVoiceClosure(
@@ -374,6 +379,8 @@ export class RealtimeVoiceSession {
         );
       }
 
+      this.assertStillConnecting(transport);
+
       await transport.setMicEnabled(this.inputActive);
       if (this.destroyed) {
         await transport.disconnect().catch(() => undefined);
@@ -382,6 +389,9 @@ export class RealtimeVoiceSession {
             "Realtime voice lease ended while connecting",
         );
       }
+      // The channel can close during any await above; its handler has already
+      // released the transport and the lease, so never publish "connected".
+      this.assertStillConnecting(transport);
 
       getVoiceRuntimeState().activeSession = this;
       this.setState("connected");
@@ -406,6 +416,22 @@ export class RealtimeVoiceSession {
       this.setState("error", (err as Error).message);
       throw err;
     }
+  }
+
+  private goodbyeCanEndVoice(): boolean {
+    return (
+      !this.destroyed &&
+      this.inputActive &&
+      this._state === "connected" &&
+      getVoiceRuntimeState().activeSession === this
+    );
+  }
+
+  private assertStillConnecting(transport: RealtimeTransport): void {
+    if (this._state === "connecting" && this.transport === transport) return;
+    throw new Error(
+      this.connectionLostReason ?? "Realtime voice connection lost while connecting",
+    );
   }
 
   async disconnect(): Promise<void> {
@@ -902,6 +928,10 @@ export class RealtimeVoiceSession {
         break;
 
       case "input_audio_buffer.speech_started":
+        // Barge-in: stop audio already queued locally for the interrupted
+        // response (xAI's WebSocket player; WebRTC transports have no local
+        // queue and treat this as a no-op).
+        if (this.transport?.interruptPlayback()) this.markAssistantIdle();
         this.markUserSpeaking();
         break;
 
@@ -972,16 +1002,20 @@ export class RealtimeVoiceSession {
       this.emit({ type: "user-speaking-end" });
     }
 
-    if (matchesGoodbye(turn.text)) {
+    // "Goodbye" ends voice; it is never a toggle, which would switch voice
+    // back on after a manual stop or an earlier goodbye. Only the session the
+    // user is speaking to, while their input is live, may end it.
+    if (matchesGoodbye(turn.text) && this.goodbyeCanEndVoice()) {
       queueMicrotask(() => {
-        try {
-          window.desktop?.voice?.toggleRtc?.();
-        } catch (err) {
-          console.debug(
-            "[realtime-voice] goodbye toggle failed:",
-            (err as Error).message,
-          );
-        }
+        if (!this.goodbyeCanEndVoice()) return;
+        void window.desktop?.ui
+          ?.setState({ isVoiceRtcActive: false })
+          .catch((err: unknown) => {
+            console.debug(
+              "[realtime-voice] goodbye end failed:",
+              (err as Error).message,
+            );
+          });
       });
     }
   }

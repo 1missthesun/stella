@@ -143,9 +143,10 @@ export class GptLiveWebRTCTransport implements RealtimeTransport {
     return this.media.getOutputAnalyser();
   }
 
-  interruptPlayback(): void {
+  interruptPlayback(): boolean {
     // WebRTC has no client-side playback queue. Barge-in is the provider's
     // own interruption policy; remote audio stops as it stops sending frames.
+    return false;
   }
 
   async disconnect(): Promise<void> {

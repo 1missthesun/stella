@@ -386,6 +386,9 @@ export class MobileRealtimeVoiceSession {
       // configuration above. Reassert Stella's assistant-style loudspeaker
       // route after the peer and microphone are both live.
       await this.ensureLoudspeakerRoute();
+      // A lease loss, connection failure or stop can tear the session down
+      // during the route change; never publish "listening" after that.
+      if (this.stopped) return;
       this.connectedAt = steadyNow();
       this.publish({
         phase: "listening",

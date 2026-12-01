@@ -87,6 +87,9 @@ export class XaiWebSocketTransport implements RealtimeTransport {
   private events: RealtimeTransportEvents | null = null;
   private inputAudioSecondsSinceLastResponse = 0;
   private outputAudioSecondsSinceLastResponse = 0;
+  /** The response whose audio barge-in stopped; its late deltas are dropped. */
+  private interruptedResponseId: string | null = null;
+  private playingResponseId: string | null = null;
   private textInputMessagesSinceLastResponse = 0;
 
   constructor(options: XaiWebSocketTransportOptions) {
@@ -264,8 +267,10 @@ export class XaiWebSocketTransport implements RealtimeTransport {
     return this.player.getAnalyser();
   }
 
-  interruptPlayback(): void {
+  interruptPlayback(): boolean {
     this.player.flush();
+    this.interruptedResponseId = this.playingResponseId;
+    return true;
   }
 
   async disconnect(): Promise<void> {
@@ -321,13 +326,20 @@ export class XaiWebSocketTransport implements RealtimeTransport {
 
     if (type === "response.output_audio.delta") {
       const audio = parsed.delta ?? parsed.audio;
-      if (typeof audio === "string" && audio.length > 0) {
-        this.outputAudioSecondsSinceLastResponse += estimateBase64Pcm16Seconds(
-          audio,
-          this.outputRate,
-        );
-        this.player.pushBase64Pcm16(audio);
+      if (typeof audio !== "string" || audio.length === 0) return;
+      this.outputAudioSecondsSinceLastResponse += estimateBase64Pcm16Seconds(
+        audio,
+        this.outputRate,
+      );
+      const responseId =
+        typeof parsed.response_id === "string" ? parsed.response_id : null;
+      if (responseId !== null) {
+        // Late audio from a response the user already talked over never
+        // plays; a newer response is never affected.
+        if (responseId === this.interruptedResponseId) return;
+        this.playingResponseId = responseId;
       }
+      this.player.pushBase64Pcm16(audio);
       return;
     }
 

@@ -705,6 +705,14 @@
       "description": "Nu ai nevoie de niciun abonament AI. Mesajul tău pleacă imediat ce te conectezi.",
       "signIn": "Conectează-te"
     },
+    "turnHold": {
+      "signIn": "Se așteaptă să te conectezi la {provider} pe {computer}",
+      "signInNoComputer": "Se așteaptă să te conectezi la {provider}",
+      "keychain": "Se așteaptă ca {computer} să găsească autentificarea ta {provider}",
+      "usageLimitUntil": "Întrerupt de limita de utilizare Claude până la {time}",
+      "usageLimit": "Întrerupt de limita de utilizare Claude",
+      "usageLimitMonthly": "Întrerupt de limita lunară de cheltuieli Claude"
+    },
     "connectPlan": {
       "outTitle": "Ai folosit utilizarea gratuită",
       "outBody": "Continuă gratuit cu abonamentul AI pe care îl ai deja.",

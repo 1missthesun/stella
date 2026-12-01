@@ -63,6 +63,7 @@ export type ConversationSocketEvent =
   | Extract<ServerFrame, { type: "tool" }>
   | Extract<ServerFrame, { type: "agents" }>
   | Extract<ServerFrame, { type: "brain" }>
+  | Extract<ServerFrame, { type: "hold" }>
   | SocketStatusEvent;
 
 export type ConversationSocketReadinessPhase =
@@ -666,6 +667,7 @@ export class ConversationSocket {
       case "tool":
       case "agents":
       case "brain":
+      case "hold":
         this.options.onEvent(frame);
         return;
       case "auth.expiring":

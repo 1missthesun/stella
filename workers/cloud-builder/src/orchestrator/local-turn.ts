@@ -47,6 +47,7 @@ import {
   parseLocalFinishRecords,
   parseLocalTerminalPhase,
   parseLocalTurnRenewal,
+  parseLocalTurnHold,
   parseLocalTurnTools,
 } from "../local-turn-protocol.js";
 import type {
@@ -1249,6 +1250,31 @@ export abstract class OrchestratorLocalTurn extends OrchestratorJournalWrites {
       }
       this.hub.broadcastTool({ turnId, ...tool });
     }
+    return json({ accepted: true });
+  }
+
+  protected async handleLocalTurnHold(request: Request): Promise<Response> {
+    const parsed = parseLocalTurnHold(await request.json().catch(() => null));
+    if (!parsed) {
+      return json({ code: "bad_request", message: "Malformed request." }, 400);
+    }
+    const caller = this.localTurnCaller(request);
+    if (caller instanceof Response) return caller;
+    const turnId = makeLocalTurnId(parsed.deviceId, parsed.localTurnId);
+    const lease =
+      await this.ctx.storage.get<LocalTurnLease>(LOCAL_TURN_LEASE_KEY);
+    if (
+      lease?.turnId !== turnId ||
+      lease.leaseToken !== parsed.leaseToken ||
+      lease.ownerId !== caller.ownerId ||
+      lease.finishFingerprint ||
+      this.live?.turnId !== turnId
+    ) {
+      return json({ accepted: false });
+    }
+    const { hold: _was, ...live } = this.live;
+    this.live = parsed.hold ? { ...live, hold: parsed.hold } : live;
+    this.hub.broadcastHold(turnId, parsed.hold);
     return json({ accepted: true });
   }
 

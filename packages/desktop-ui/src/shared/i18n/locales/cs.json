@@ -711,6 +711,14 @@
       "description": "Nepotřebujete žádné předplatné AI. Zpráva se odešle, jakmile se přihlásíte.",
       "signIn": "Přihlásit se"
     },
+    "turnHold": {
+      "signIn": "Čeká se, až se přihlásíte k {provider} na počítači {computer}",
+      "signInNoComputer": "Čeká se, až se přihlásíte k {provider}",
+      "keychain": "Čeká se, až {computer} najde vaše přihlášení k {provider}",
+      "usageLimitUntil": "Pozastaveno limitem využití Claude do {time}",
+      "usageLimit": "Pozastaveno limitem využití Claude",
+      "usageLimitMonthly": "Pozastaveno měsíčním limitem útraty Claude"
+    },
     "connectPlan": {
       "outTitle": "Bezplatné využití je vyčerpané",
       "outBody": "Pokračujte zdarma s předplatným AI, které už máte.",

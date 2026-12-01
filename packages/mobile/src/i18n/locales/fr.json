@@ -132,6 +132,14 @@
       "sheetTitle": "Ajouter au chat",
       "tooManyBody": "Vous pouvez joindre jusqu'à {count} fichiers à la fois.",
       "tooManyTitle": "Trop de fichiers"
+    },
+    "turnHold": {
+      "signIn": "En attente de votre connexion à {provider} sur {computer}",
+      "signInNoComputer": "En attente de votre connexion à {provider}",
+      "keychain": "En attente que {computer} retrouve votre connexion à {provider}",
+      "usageLimitUntil": "En pause à cause de la limite d’utilisation de Claude jusqu’à {time}",
+      "usageLimit": "En pause à cause de la limite d’utilisation de Claude",
+      "usageLimitMonthly": "En pause à cause de la limite de dépenses mensuelle de Claude"
     }
   },
   "cloudBrowser": {

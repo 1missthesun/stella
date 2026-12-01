@@ -699,6 +699,14 @@
       "description": "Du behöver ingen AI-prenumeration. Meddelandet skickas så fort du är inloggad.",
       "signIn": "Logga in"
     },
+    "turnHold": {
+      "signIn": "Väntar på att du loggar in på {provider} på {computer}",
+      "signInNoComputer": "Väntar på att du loggar in på {provider}",
+      "keychain": "Väntar på att {computer} hittar din {provider}-inloggning",
+      "usageLimitUntil": "Pausad av Claudes användningsgräns till {time}",
+      "usageLimit": "Pausad av Claudes användningsgräns",
+      "usageLimitMonthly": "Pausad av Claudes månatliga utgiftsgräns"
+    },
     "connectPlan": {
       "outTitle": "Du har använt din gratisanvändning",
       "outBody": "Fortsätt gratis med AI-abonnemanget du redan har.",

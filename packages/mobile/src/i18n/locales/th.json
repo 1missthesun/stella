@@ -130,6 +130,14 @@
       "sheetTitle": "เพิ่มลงในแชต",
       "tooManyBody": "คุณแนบไฟล์ได้สูงสุด {count} ไฟล์ต่อครั้ง",
       "tooManyTitle": "ไฟล์มากเกินไป"
+    },
+    "turnHold": {
+      "signIn": "กำลังรอให้คุณลงชื่อเข้าใช้ {provider} บน {computer}",
+      "signInNoComputer": "กำลังรอให้คุณลงชื่อเข้าใช้ {provider}",
+      "keychain": "กำลังรอให้ {computer} หาการลงชื่อเข้าใช้ {provider} ของคุณ",
+      "usageLimitUntil": "หยุดชั่วคราวเพราะถึงขีดจำกัดการใช้งาน Claude จนถึง {time}",
+      "usageLimit": "หยุดชั่วคราวเพราะถึงขีดจำกัดการใช้งาน Claude",
+      "usageLimitMonthly": "หยุดชั่วคราวเพราะถึงขีดจำกัดค่าใช้จ่ายรายเดือนของ Claude"
     }
   },
   "cloudBrowser": {

@@ -130,6 +130,14 @@
       "sheetTitle": "Tambahkan ke obrolan",
       "tooManyBody": "Kamu bisa melampirkan hingga {count} file sekaligus.",
       "tooManyTitle": "Terlalu banyak file"
+    },
+    "turnHold": {
+      "signIn": "Menunggu Anda masuk ke {provider} di {computer}",
+      "signInNoComputer": "Menunggu Anda masuk ke {provider}",
+      "keychain": "Menunggu {computer} menemukan proses masuk {provider} Anda",
+      "usageLimitUntil": "Dijeda oleh batas penggunaan Claude hingga {time}",
+      "usageLimit": "Dijeda oleh batas penggunaan Claude",
+      "usageLimitMonthly": "Dijeda oleh batas pengeluaran bulanan Claude"
     }
   },
   "cloudBrowser": {

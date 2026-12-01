@@ -21,6 +21,7 @@ import {
   initialConversationViewState,
   liveTurnAfterRecords,
   liveTurnFromReady,
+  liveTurnWithHold,
   liveTurnWithTool,
   olderRangeIsComplete,
   olderWouldExceedRetainedLimit,
@@ -111,6 +112,7 @@ class ConversationStore {
   private readBackHolds = 0;
   /** The oldest record held when the first of them began. */
   private readBackKeepFromSeq: number | null = null;
+  private liveAsOfSeq = -1;
 
   constructor(
     conversationId: string,
@@ -433,6 +435,7 @@ class ConversationStore {
             : {}),
           live: liveTurnFromReady(event.ready.live),
         });
+        this.liveAsOfSeq = event.ready.headSeq;
         return;
       }
       case "agents":
@@ -452,6 +455,7 @@ class ConversationStore {
         });
         return;
       case "reset":
+        this.liveAsOfSeq = -1;
         this.patch({
           records: EMPTY_RECORDS,
           live: null,
@@ -469,6 +473,9 @@ class ConversationStore {
       case "tool":
         this.patch({ live: liveTurnWithTool(this.state.live, event) });
         return;
+      case "hold":
+        this.patch({ live: liveTurnWithHold(this.state.live, event) });
+        return;
     }
   }
 
@@ -485,7 +492,7 @@ class ConversationStore {
     });
     if (!appended) return;
     const heldTurnId = this.turnEndHold ? this.state.live?.turnId ?? null : null;
-    const live = liveTurnAfterRecords(this.state.live, appended.fresh);
+    const live = liveTurnAfterRecords(this.state.live, appended.fresh, this.liveAsOfSeq);
     if (heldTurnId !== null && live?.turnId !== heldTurnId) {
       this.releaseTurnEndHold();
     }

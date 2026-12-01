@@ -699,6 +699,14 @@
       "description": "Geen AI-abonnement nodig. Je bericht wordt verstuurd zodra je bent ingelogd.",
       "signIn": "Inloggen"
     },
+    "turnHold": {
+      "signIn": "Wachten tot je inlogt bij {provider} op {computer}",
+      "signInNoComputer": "Wachten tot je inlogt bij {provider}",
+      "keychain": "Wachten tot {computer} je {provider}-aanmelding vindt",
+      "usageLimitUntil": "Gepauzeerd door de gebruikslimiet van Claude tot {time}",
+      "usageLimit": "Gepauzeerd door de gebruikslimiet van Claude",
+      "usageLimitMonthly": "Gepauzeerd door de maandelijkse uitgavenlimiet van Claude"
+    },
     "connectPlan": {
       "outTitle": "Je gratis gebruik is op",
       "outBody": "Ga gratis verder met het AI-abonnement dat je al hebt.",

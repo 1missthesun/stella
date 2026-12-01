@@ -699,6 +699,14 @@
       "description": "Yapay zekâ aboneliği gerekmez. Giriş yaptığın anda mesajın gönderilir.",
       "signIn": "Giriş yap"
     },
+    "turnHold": {
+      "signIn": "{computer} üzerinde {provider} oturumu açmanız bekleniyor",
+      "signInNoComputer": "{provider} oturumu açmanız bekleniyor",
+      "keychain": "{computer} cihazının {provider} oturumunuzu bulması bekleniyor",
+      "usageLimitUntil": "Claude kullanım sınırı nedeniyle {time} saatine kadar duraklatıldı",
+      "usageLimit": "Claude kullanım sınırı nedeniyle duraklatıldı",
+      "usageLimitMonthly": "Claude aylık harcama sınırı nedeniyle duraklatıldı"
+    },
     "connectPlan": {
       "outTitle": "Ücretsiz kullanımını bitirdin",
       "outBody": "Zaten sahip olduğun yapay zekâ planıyla ücretsiz devam et.",

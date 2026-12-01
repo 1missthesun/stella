@@ -15,6 +15,7 @@ import {
   initialConversationViewState,
   liveTurnAfterRecords,
   liveTurnFromReady,
+  liveTurnWithHold,
   liveTurnWithTool,
   olderRangeIsComplete,
   olderWouldExceedRetainedLimit,
@@ -83,6 +84,7 @@ class ConversationStore {
   private olderRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private teardownTimer: ReturnType<typeof setTimeout> | null = null;
   private catchUpSeq: number | null = null;
+  private liveAsOfSeq = -1;
   private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
   private authorityRetired = false;
   private paused = false;
@@ -557,6 +559,7 @@ class ConversationStore {
             : {}),
           live: liveTurnFromReady(event.ready.live),
         });
+        this.liveAsOfSeq = event.ready.headSeq;
         this.scheduleCacheWrite();
         conversationBrainChanged(this.conversationId);
         conversationJournalAdvanced(this.conversationId);
@@ -577,6 +580,7 @@ class ConversationStore {
         });
         return;
       case "reset":
+        this.liveAsOfSeq = -1;
         this.dropOlderPartial();
         this.purgeCache();
         this.endCatchUp();
@@ -597,6 +601,9 @@ class ConversationStore {
         return;
       case "tool":
         this.patch({ live: liveTurnWithTool(this.state.live, event) });
+        return;
+      case "hold":
+        this.patch({ live: liveTurnWithHold(this.state.live, event) });
         return;
     }
   }
@@ -626,7 +633,7 @@ class ConversationStore {
       records: appended.records,
       recordsSource: "canonical",
       hasOlder: appended.hasOlder,
-      live: liveTurnAfterRecords(this.state.live, appended.fresh),
+      live: liveTurnAfterRecords(this.state.live, appended.fresh, this.liveAsOfSeq),
       headSeq: appended.headSeq,
     };
     if (this.catchUpSeq !== null && (appended.records.at(-1)?.seq ?? -1) < this.catchUpSeq) {

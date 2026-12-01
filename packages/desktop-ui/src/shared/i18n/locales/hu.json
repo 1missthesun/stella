@@ -699,6 +699,14 @@
       "description": "Nincs szükség MI-előfizetésre. Az üzeneted elmegy, amint bejelentkeztél.",
       "signIn": "Bejelentkezés"
     },
+    "turnHold": {
+      "signIn": "Várakozás a(z) {provider}-bejelentkezésedre ezen: {computer}",
+      "signInNoComputer": "Várakozás a(z) {provider}-bejelentkezésedre",
+      "keychain": "Várakozás, hogy {computer} megtalálja a(z) {provider}-bejelentkezésedet",
+      "usageLimitUntil": "Szüneteltetve a Claude használati korlátja miatt eddig: {time}",
+      "usageLimit": "Szüneteltetve a Claude használati korlátja miatt",
+      "usageLimitMonthly": "Szüneteltetve a Claude havi költési korlátja miatt"
+    },
     "connectPlan": {
       "outTitle": "Elhasználtad az ingyenes keretet",
       "outBody": "Folytasd ingyen a már meglévő MI-előfizetéseddel.",

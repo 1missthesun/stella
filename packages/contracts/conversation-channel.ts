@@ -161,7 +161,7 @@ export function serveJournalChannel(
         else queued.push(record);
       }
     },
-    frame(frame: Extract<ServerFrame, { type: "tool" | "agents" }>) {
+    frame(frame: Extract<ServerFrame, { type: "tool" | "agents" | "hold" }>) {
       if (opened && !closed) send(frame);
     },
     close() {

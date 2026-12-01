@@ -25,6 +25,7 @@ export type InlineWorkingIndicatorProps = {
   compacting?: boolean;
   runningToolId?: string;
   status?: string | null;
+  waitingOn?: string;
   minimumVisibleMs?: number;
   onStop?: () => void;
 };
@@ -42,6 +43,7 @@ export function buildInlineWorkingIndicatorProps({
   activeToolName,
   activeToolCallId,
   runtimeStatusText,
+  heldStatusText,
   isCompacting,
   onStop,
 }: {
@@ -51,6 +53,7 @@ export function buildInlineWorkingIndicatorProps({
   activeToolName?: string | null;
   activeToolCallId?: string | null;
   runtimeStatusText?: string | null;
+  heldStatusText?: string | null;
   isCompacting?: boolean;
   onStop?: () => void;
 }): InlineWorkingIndicatorMountProps {
@@ -68,6 +71,7 @@ export function buildInlineWorkingIndicatorProps({
     runningTool: isToolActive ? (activeToolName ?? undefined) : undefined,
     runningToolId: isToolActive ? (activeToolCallId ?? undefined) : undefined,
     status: isThinking ? (runtimeStatusText ?? null) : null,
+    ...(isThinking && heldStatusText ? { waitingOn: heldStatusText } : {}),
     ...(isThinking && isCompacting ? { compacting: true } : {}),
     ...(active && onStop ? { onStop } : {}),
   };

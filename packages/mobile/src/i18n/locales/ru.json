@@ -133,6 +133,14 @@
       "sheetTitle": "Добавить в чат",
       "tooManyBody": "За один раз можно прикрепить не более {count} файлов.",
       "tooManyTitle": "Слишком много файлов"
+    },
+    "turnHold": {
+      "signIn": "Ожидаем, когда вы войдёте в {provider} на {computer}",
+      "signInNoComputer": "Ожидаем, когда вы войдёте в {provider}",
+      "keychain": "Ожидаем, пока {computer} найдёт ваш вход в {provider}",
+      "usageLimitUntil": "Приостановлено лимитом использования Claude до {time}",
+      "usageLimit": "Приостановлено лимитом использования Claude",
+      "usageLimitMonthly": "Приостановлено месячным лимитом расходов Claude"
     }
   },
   "cloudBrowser": {

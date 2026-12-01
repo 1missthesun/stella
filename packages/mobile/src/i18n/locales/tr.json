@@ -131,6 +131,14 @@
       "sheetTitle": "Sohbete ekle",
       "tooManyBody": "Bir kerede en fazla {count} dosya ekleyebilirsin.",
       "tooManyTitle": "Çok fazla dosya"
+    },
+    "turnHold": {
+      "signIn": "{computer} üzerinde {provider} oturumu açmanız bekleniyor",
+      "signInNoComputer": "{provider} oturumu açmanız bekleniyor",
+      "keychain": "{computer} cihazının {provider} oturumunuzu bulması bekleniyor",
+      "usageLimitUntil": "Claude kullanım sınırı nedeniyle {time} saatine kadar duraklatıldı",
+      "usageLimit": "Claude kullanım sınırı nedeniyle duraklatıldı",
+      "usageLimitMonthly": "Claude aylık harcama sınırı nedeniyle duraklatıldı"
     }
   },
   "cloudBrowser": {

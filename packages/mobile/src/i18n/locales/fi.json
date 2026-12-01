@@ -131,6 +131,14 @@
       "sheetTitle": "Lisää keskusteluun",
       "tooManyBody": "Voit liittää enintään {count} tiedostoa kerrallaan.",
       "tooManyTitle": "Liian monta tiedostoa"
+    },
+    "turnHold": {
+      "signIn": "Odotetaan, että kirjaudut palveluun {provider} laitteella {computer}",
+      "signInNoComputer": "Odotetaan, että kirjaudut palveluun {provider}",
+      "keychain": "Odotetaan, että {computer} löytää {provider}-kirjautumisesi",
+      "usageLimitUntil": "Keskeytetty Clauden käyttörajan vuoksi {time} asti",
+      "usageLimit": "Keskeytetty Clauden käyttörajan vuoksi",
+      "usageLimitMonthly": "Keskeytetty Clauden kuukausittaisen kulutusrajan vuoksi"
     }
   },
   "cloudBrowser": {

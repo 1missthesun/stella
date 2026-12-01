@@ -693,6 +693,14 @@
       "description": "AI のサブスクリプションは不要です。サインインするとすぐにメッセージが送信されます。",
       "signIn": "サインイン"
     },
+    "turnHold": {
+      "signIn": "{computer} で {provider} へのサインインを待っています",
+      "signInNoComputer": "{provider} へのサインインを待っています",
+      "keychain": "{computer} が {provider} のサインインを見つけるのを待っています",
+      "usageLimitUntil": "Claude の利用上限により {time} まで一時停止中",
+      "usageLimit": "Claude の利用上限により一時停止中",
+      "usageLimitMonthly": "Claude の月間支出上限により一時停止中"
+    },
     "connectPlan": {
       "outTitle": "無料枠を使い切りました",
       "outBody": "お持ちの AI プランで、引き続き無料で使えます。",

@@ -705,6 +705,14 @@
       "description": "לא צריך מינוי ל-AI. ההודעה תישלח מיד כשתתחברו.",
       "signIn": "התחברות"
     },
+    "turnHold": {
+      "signIn": "ממתין שתתחבר ל-{provider} ב-{computer}",
+      "signInNoComputer": "ממתין שתתחבר ל-{provider}",
+      "keychain": "ממתין ש-{computer} ימצא את ההתחברות שלך ל-{provider}",
+      "usageLimitUntil": "מושהה בגלל מגבלת השימוש של Claude עד {time}",
+      "usageLimit": "מושהה בגלל מגבלת השימוש של Claude",
+      "usageLimitMonthly": "מושהה בגלל מגבלת ההוצאה החודשית של Claude"
+    },
     "connectPlan": {
       "outTitle": "השתמשת בשימוש החינמי שלך",
       "outBody": "אפשר להמשיך בחינם עם מנוי ה-AI שכבר יש לך.",

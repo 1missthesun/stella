@@ -131,6 +131,14 @@
       "sheetTitle": "चैट में जोड़ें",
       "tooManyBody": "आप एक बार में {count} फ़ाइलें तक अटैच कर सकते हैं.",
       "tooManyTitle": "बहुत ज़्यादा फ़ाइलें"
+    },
+    "turnHold": {
+      "signIn": "{computer} पर आपके {provider} में साइन इन करने की प्रतीक्षा है",
+      "signInNoComputer": "आपके {provider} में साइन इन करने की प्रतीक्षा है",
+      "keychain": "{computer} के आपका {provider} साइन-इन ढूँढने की प्रतीक्षा है",
+      "usageLimitUntil": "Claude की उपयोग सीमा के कारण {time} तक रुका हुआ",
+      "usageLimit": "Claude की उपयोग सीमा के कारण रुका हुआ",
+      "usageLimitMonthly": "Claude की मासिक खर्च सीमा के कारण रुका हुआ"
     }
   },
   "cloudBrowser": {

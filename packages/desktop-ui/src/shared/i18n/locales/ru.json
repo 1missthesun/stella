@@ -711,6 +711,14 @@
       "description": "Подписка на ИИ не нужна. Сообщение отправится, как только вы войдёте.",
       "signIn": "Войти"
     },
+    "turnHold": {
+      "signIn": "Ожидаем, когда вы войдёте в {provider} на {computer}",
+      "signInNoComputer": "Ожидаем, когда вы войдёте в {provider}",
+      "keychain": "Ожидаем, пока {computer} найдёт ваш вход в {provider}",
+      "usageLimitUntil": "Приостановлено лимитом использования Claude до {time}",
+      "usageLimit": "Приостановлено лимитом использования Claude",
+      "usageLimitMonthly": "Приостановлено месячным лимитом расходов Claude"
+    },
     "connectPlan": {
       "outTitle": "Бесплатный лимит исчерпан",
       "outBody": "Продолжайте бесплатно с подпиской на ИИ, которая у вас уже есть.",

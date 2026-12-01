@@ -705,6 +705,14 @@
       "description": "Não precisa de nenhuma assinatura de IA. Sua mensagem é enviada assim que você entrar.",
       "signIn": "Entrar"
     },
+    "turnHold": {
+      "signIn": "Aguardando você entrar no {provider} em {computer}",
+      "signInNoComputer": "Aguardando você entrar no {provider}",
+      "keychain": "Aguardando {computer} encontrar seu login do {provider}",
+      "usageLimitUntil": "Pausado pelo limite de uso do Claude até {time}",
+      "usageLimit": "Pausado pelo limite de uso do Claude",
+      "usageLimitMonthly": "Pausado pelo limite de gastos mensal do Claude"
+    },
     "connectPlan": {
       "outTitle": "Você usou seu uso gratuito",
       "outBody": "Continue grátis com o plano de IA que você já tem.",

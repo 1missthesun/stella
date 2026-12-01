@@ -711,6 +711,14 @@
       "description": "Nie potrzebujesz subskrypcji AI. Wiadomość zostanie wysłana, gdy tylko się zalogujesz.",
       "signIn": "Zaloguj się"
     },
+    "turnHold": {
+      "signIn": "Czekamy, aż zalogujesz się do {provider} na komputerze {computer}",
+      "signInNoComputer": "Czekamy, aż zalogujesz się do {provider}",
+      "keychain": "Czekamy, aż {computer} znajdzie Twoje logowanie do {provider}",
+      "usageLimitUntil": "Wstrzymano przez limit użycia Claude do {time}",
+      "usageLimit": "Wstrzymano przez limit użycia Claude",
+      "usageLimitMonthly": "Wstrzymano przez miesięczny limit wydatków Claude"
+    },
     "connectPlan": {
       "outTitle": "Wykorzystano darmowy limit",
       "outBody": "Korzystaj dalej za darmo z planem AI, który już masz.",

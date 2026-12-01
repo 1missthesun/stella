@@ -699,6 +699,14 @@
       "description": "Du behøver ikke et AI-abonnement. Din besked sendes, så snart du er logget ind.",
       "signIn": "Log ind"
     },
+    "turnHold": {
+      "signIn": "Venter på, at du logger ind på {provider} på {computer}",
+      "signInNoComputer": "Venter på, at du logger ind på {provider}",
+      "keychain": "Venter på, at {computer} finder dit {provider}-login",
+      "usageLimitUntil": "Sat på pause af Claudes forbrugsgrænse indtil {time}",
+      "usageLimit": "Sat på pause af Claudes forbrugsgrænse",
+      "usageLimitMonthly": "Sat på pause af Claudes månedlige udgiftsgrænse"
+    },
     "connectPlan": {
       "outTitle": "Du har brugt dit gratis forbrug",
       "outBody": "Fortsæt gratis med det AI-abonnement, du allerede har.",

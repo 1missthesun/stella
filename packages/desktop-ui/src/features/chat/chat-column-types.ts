@@ -29,6 +29,8 @@ export type ChatColumnConversation = {
   streaming: {
     isStreaming: boolean;
     runtimeStatusText?: string | null;
+    /** What a turn on another computer waits on that only the person can give; it replaces the thinking text. */
+    heldStatusText?: string | null;
     activeToolCallId?: string | null;
     activeToolName?: string | null;
     latestCompletedTool?: {

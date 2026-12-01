@@ -699,6 +699,14 @@
       "description": "Et tarvitse tekoälytilausta. Viestisi lähtee heti, kun olet kirjautunut.",
       "signIn": "Kirjaudu"
     },
+    "turnHold": {
+      "signIn": "Odotetaan, että kirjaudut palveluun {provider} laitteella {computer}",
+      "signInNoComputer": "Odotetaan, että kirjaudut palveluun {provider}",
+      "keychain": "Odotetaan, että {computer} löytää {provider}-kirjautumisesi",
+      "usageLimitUntil": "Keskeytetty Clauden käyttörajan vuoksi {time} asti",
+      "usageLimit": "Keskeytetty Clauden käyttörajan vuoksi",
+      "usageLimitMonthly": "Keskeytetty Clauden kuukausittaisen kulutusrajan vuoksi"
+    },
     "connectPlan": {
       "outTitle": "Ilmainen käyttösi on käytetty",
       "outBody": "Jatka ilmaiseksi tekoälytilauksella, joka sinulla jo on.",

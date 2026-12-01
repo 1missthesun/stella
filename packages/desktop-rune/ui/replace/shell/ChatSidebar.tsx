@@ -49,6 +49,7 @@ type ChatPanelTabProps = {
   isStreaming: boolean;
   answerLanded?: boolean;
   runtimeStatusText?: string | null;
+  heldStatusText?: string | null;
   isCompacting?: boolean;
   activeToolCallId?: string | null;
   activeToolName?: string | null;
@@ -100,6 +101,7 @@ function AccountScopedChatPanelTab({
   isStreaming,
   answerLanded,
   runtimeStatusText,
+  heldStatusText,
   isCompacting,
   activeToolCallId,
   activeToolName,
@@ -171,10 +173,11 @@ function AccountScopedChatPanelTab({
         activeToolName,
         activeToolCallId,
         runtimeStatusText,
+        heldStatusText,
         isCompacting: Boolean(isCompacting),
         onStop: overdueStop,
       }),
-    [isStreaming, isToolActive, answerLanded, activeToolName, activeToolCallId, runtimeStatusText, isCompacting, overdueStop],
+    [isStreaming, isToolActive, answerLanded, activeToolName, activeToolCallId, runtimeStatusText, heldStatusText, isCompacting, overdueStop],
   );
 
   const { chatContext, setChatContext, selectedText, setSelectedText } = useCapturedChatContext();

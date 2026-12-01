@@ -693,6 +693,14 @@
       "description": "Tidak perlu langganan AI. Pesanmu terkirim begitu kamu masuk.",
       "signIn": "Masuk"
     },
+    "turnHold": {
+      "signIn": "Menunggu Anda masuk ke {provider} di {computer}",
+      "signInNoComputer": "Menunggu Anda masuk ke {provider}",
+      "keychain": "Menunggu {computer} menemukan proses masuk {provider} Anda",
+      "usageLimitUntil": "Dijeda oleh batas penggunaan Claude hingga {time}",
+      "usageLimit": "Dijeda oleh batas penggunaan Claude",
+      "usageLimitMonthly": "Dijeda oleh batas pengeluaran bulanan Claude"
+    },
     "connectPlan": {
       "outTitle": "Penggunaan gratismu sudah habis",
       "outBody": "Lanjutkan gratis dengan paket AI yang sudah kamu punya.",

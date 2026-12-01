@@ -133,6 +133,14 @@
       "sheetTitle": "Dodaj do czatu",
       "tooManyBody": "Jednorazowo możesz załączyć maksymalnie {count} plików.",
       "tooManyTitle": "Za dużo plików"
+    },
+    "turnHold": {
+      "signIn": "Czekamy, aż zalogujesz się do {provider} na komputerze {computer}",
+      "signInNoComputer": "Czekamy, aż zalogujesz się do {provider}",
+      "keychain": "Czekamy, aż {computer} znajdzie Twoje logowanie do {provider}",
+      "usageLimitUntil": "Wstrzymano przez limit użycia Claude do {time}",
+      "usageLimit": "Wstrzymano przez limit użycia Claude",
+      "usageLimitMonthly": "Wstrzymano przez miesięczny limit wydatków Claude"
     }
   },
   "cloudBrowser": {

@@ -43,6 +43,7 @@ import { useHasUnsentBrowserAttachments } from "@/features/cloud/browser-chat-at
 import { usePiChat } from "@/features/chat/pi/use-pi-chat";
 import { useDesktopSendOutbox } from "@/features/chat/pi/use-desktop-send-outbox";
 import { remoteTurnRunning } from "@/features/chat/pi/remote-turn-running";
+import { useTurnHoldStatus } from "@/features/chat/use-turn-hold-status";
 import {
   turnActivity,
   turnActivityBusy,
@@ -390,7 +391,7 @@ export function useFullShellChat({
         records: cloudChat.records,
         polled: piChat.remoteTurns,
         ownDeviceId,
-        deviceless: cloudChat.isWebShell,
+        deviceless: cloudChat.isWebShell || remoteChat,
       }),
     [
       cloudChat.conversation.state.live,
@@ -403,6 +404,9 @@ export function useFullShellChat({
       piChat.remoteTurns,
       remoteChat,
     ],
+  );
+  const heldStatusText = useTurnHoldStatus(
+    runningElsewhere && !piChat.isRunningHere ? cloudChat.conversation.state.live?.hold : null,
   );
   const awaitingTurnHandoff = useTurnHandoff({
     conversationId: activeConversationId,
@@ -763,6 +767,7 @@ export function useFullShellChat({
         isStreaming,
         answerLanded,
         runtimeStatusText,
+        heldStatusText,
         isCompacting,
         activeToolCallId,
         activeToolName,
@@ -809,6 +814,7 @@ export function useFullShellChat({
       pendingUserMessageId,
       persistedFiles,
       runtimeStatusText,
+      heldStatusText,
       isCompacting,
       isStreaming,
       answerLanded,

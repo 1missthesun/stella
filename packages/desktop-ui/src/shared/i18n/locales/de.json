@@ -699,6 +699,14 @@
       "description": "Kein KI-Abo nötig. Deine Nachricht wird gesendet, sobald du angemeldet bist.",
       "signIn": "Anmelden"
     },
+    "turnHold": {
+      "signIn": "Warten auf deine Anmeldung bei {provider} auf {computer}",
+      "signInNoComputer": "Warten auf deine Anmeldung bei {provider}",
+      "keychain": "Warten, bis {computer} deine {provider}-Anmeldung findet",
+      "usageLimitUntil": "Pausiert durch das Claude-Nutzungslimit bis {time}",
+      "usageLimit": "Pausiert durch das Claude-Nutzungslimit",
+      "usageLimitMonthly": "Pausiert durch das monatliche Ausgabenlimit von Claude"
+    },
     "connectPlan": {
       "outTitle": "Dein kostenloses Kontingent ist aufgebraucht",
       "outBody": "Mach kostenlos weiter mit dem KI-Abo, das du schon hast.",

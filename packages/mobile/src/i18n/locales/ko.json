@@ -130,6 +130,14 @@
       "sheetTitle": "채팅에 추가",
       "tooManyBody": "한 번에 최대 {count}개의 파일을 첨부할 수 있습니다.",
       "tooManyTitle": "파일이 너무 많습니다"
+    },
+    "turnHold": {
+      "signIn": "{computer}에서 {provider} 로그인을 기다리는 중",
+      "signInNoComputer": "{provider} 로그인을 기다리는 중",
+      "keychain": "{computer}이(가) {provider} 로그인을 찾기를 기다리는 중",
+      "usageLimitUntil": "Claude 사용 한도로 {time}까지 일시 중지됨",
+      "usageLimit": "Claude 사용 한도로 일시 중지됨",
+      "usageLimitMonthly": "Claude 월간 지출 한도로 일시 중지됨"
     }
   },
   "cloudBrowser": {

@@ -130,6 +130,14 @@
       "sheetTitle": "添加到聊天",
       "tooManyBody": "每次最多可添加 {count} 个文件。",
       "tooManyTitle": "文件过多"
+    },
+    "turnHold": {
+      "signIn": "正在等待你在 {computer} 上登录 {provider}",
+      "signInNoComputer": "正在等待你登录 {provider}",
+      "keychain": "正在等待 {computer} 找到你的 {provider} 登录",
+      "usageLimitUntil": "因 Claude 用量限制暂停，直到 {time}",
+      "usageLimit": "因 Claude 用量限制暂停",
+      "usageLimitMonthly": "因 Claude 每月支出上限暂停"
     }
   },
   "cloudBrowser": {

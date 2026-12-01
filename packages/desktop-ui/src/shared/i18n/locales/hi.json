@@ -699,6 +699,14 @@
       "description": "किसी AI सदस्यता की ज़रूरत नहीं। साइन इन करते ही आपका संदेश भेज दिया जाएगा।",
       "signIn": "साइन इन करें"
     },
+    "turnHold": {
+      "signIn": "{computer} पर आपके {provider} में साइन इन करने की प्रतीक्षा है",
+      "signInNoComputer": "आपके {provider} में साइन इन करने की प्रतीक्षा है",
+      "keychain": "{computer} के आपका {provider} साइन-इन ढूँढने की प्रतीक्षा है",
+      "usageLimitUntil": "Claude की उपयोग सीमा के कारण {time} तक रुका हुआ",
+      "usageLimit": "Claude की उपयोग सीमा के कारण रुका हुआ",
+      "usageLimitMonthly": "Claude की मासिक खर्च सीमा के कारण रुका हुआ"
+    },
     "connectPlan": {
       "outTitle": "आपका मुफ़्त इस्तेमाल पूरा हो गया",
       "outBody": "अपने मौजूदा AI प्लान के साथ मुफ़्त में जारी रखें।",

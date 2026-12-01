@@ -130,6 +130,14 @@
       "sheetTitle": "Thêm vào cuộc trò chuyện",
       "tooManyBody": "Bạn có thể đính kèm tối đa {count} tệp mỗi lần.",
       "tooManyTitle": "Quá nhiều tệp"
+    },
+    "turnHold": {
+      "signIn": "Đang chờ bạn đăng nhập {provider} trên {computer}",
+      "signInNoComputer": "Đang chờ bạn đăng nhập {provider}",
+      "keychain": "Đang chờ {computer} tìm thấy thông tin đăng nhập {provider} của bạn",
+      "usageLimitUntil": "Tạm dừng do giới hạn sử dụng Claude đến {time}",
+      "usageLimit": "Tạm dừng do giới hạn sử dụng Claude",
+      "usageLimitMonthly": "Tạm dừng do giới hạn chi tiêu hằng tháng của Claude"
     }
   },
   "cloudBrowser": {

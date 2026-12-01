@@ -132,6 +132,14 @@
       "sheetTitle": "Añadir al chat",
       "tooManyBody": "Puedes adjuntar hasta {count} archivos a la vez.",
       "tooManyTitle": "Demasiados archivos"
+    },
+    "turnHold": {
+      "signIn": "Esperando a que inicies sesión en {provider} en {computer}",
+      "signInNoComputer": "Esperando a que inicies sesión en {provider}",
+      "keychain": "Esperando a que {computer} encuentre tu inicio de sesión de {provider}",
+      "usageLimitUntil": "En pausa por el límite de uso de Claude hasta las {time}",
+      "usageLimit": "En pausa por el límite de uso de Claude",
+      "usageLimitMonthly": "En pausa por el límite de gasto mensual de Claude"
     }
   },
   "cloudBrowser": {

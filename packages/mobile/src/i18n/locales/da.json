@@ -131,6 +131,14 @@
       "sheetTitle": "Føj til chat",
       "tooManyBody": "Du kan vedhæfte op til {count} filer ad gangen.",
       "tooManyTitle": "For mange filer"
+    },
+    "turnHold": {
+      "signIn": "Venter på, at du logger ind på {provider} på {computer}",
+      "signInNoComputer": "Venter på, at du logger ind på {provider}",
+      "keychain": "Venter på, at {computer} finder dit {provider}-login",
+      "usageLimitUntil": "Sat på pause af Claudes forbrugsgrænse indtil {time}",
+      "usageLimit": "Sat på pause af Claudes forbrugsgrænse",
+      "usageLimitMonthly": "Sat på pause af Claudes månedlige udgiftsgrænse"
     }
   },
   "cloudBrowser": {

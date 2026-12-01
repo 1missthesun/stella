@@ -133,6 +133,14 @@
       "sheetTitle": "Přidat do chatu",
       "tooManyBody": "Najednou můžete přiložit nejvýše {count} souborů.",
       "tooManyTitle": "Příliš mnoho souborů"
+    },
+    "turnHold": {
+      "signIn": "Čeká se, až se přihlásíte k {provider} na počítači {computer}",
+      "signInNoComputer": "Čeká se, až se přihlásíte k {provider}",
+      "keychain": "Čeká se, až {computer} najde vaše přihlášení k {provider}",
+      "usageLimitUntil": "Pozastaveno limitem využití Claude do {time}",
+      "usageLimit": "Pozastaveno limitem využití Claude",
+      "usageLimitMonthly": "Pozastaveno měsíčním limitem útraty Claude"
     }
   },
   "cloudBrowser": {

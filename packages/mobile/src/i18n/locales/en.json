@@ -131,6 +131,14 @@
       "sheetTitle": "Add to chat",
       "tooManyBody": "You can attach up to {count} files at a time.",
       "tooManyTitle": "Too many files"
+    },
+    "turnHold": {
+      "signIn": "Waiting for you to sign in to {provider} on {computer}",
+      "signInNoComputer": "Waiting for you to sign in to {provider}",
+      "keychain": "Waiting for {computer} to find your {provider} sign-in",
+      "usageLimitUntil": "Paused by the Claude usage limit until {time}",
+      "usageLimit": "Paused by the Claude usage limit",
+      "usageLimitMonthly": "Paused by Claude's monthly spend limit"
     }
   },
   "cloudBrowser": {

@@ -25,6 +25,7 @@ import {
 } from "@stella/contracts/agent-directory";
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
 import type { LocalAgentPause } from "@stella/contracts/agent-pause";
+import type { TurnHold } from "@stella/contracts/turn-hold";
 import type { AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import { PLACED_AGENT_STOPPED, PLACED_CALL_PREFIX } from "../stella/agents.ts";
 import type { AgentMessageDelivery, AgentStopResult } from "@stella/contracts/backend/agent-threads";
@@ -742,6 +743,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       usageLimitEvent(conversationId) ??
       (ended ? { type: "engine_status", state: "usage-limit-end", text: ended.text, resumed: ended.resumed } : undefined);
     if (event) options.emit({ conversationId, events: [event] });
+    publishReplyHold(conversationId);
   };
   const holdSerial = new Map<string, number>();
   const startedAt = Date.now();
@@ -841,7 +843,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
     return { woken, cloud };
   };
-  const loginHolds = new Map<string, Map<string, { text: string; email?: string; cause?: "keychain" }>>();
+  const loginHolds = new Map<string, Map<string, { text: string; email?: string; cause?: "keychain"; reply: boolean }>>();
   const loginHoldEvent = (conversationId: string): PiChatEvent | undefined => {
     const first = loginHolds.get(conversationId)?.values().next().value;
     return first
@@ -924,6 +926,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         text: status.text,
         ...(status.email ? { email: status.email } : {}),
         ...(status.cause ? { cause: status.cause } : {}),
+        reply: !threadId,
       });
       if (!held) loginHeldSince.set(conversationId, (held = new Map()));
       let episode = loginEpisodes.get(conversationId);
@@ -965,6 +968,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         episode.end.unref?.();
       }
     }
+    if (!threadId) publishReplyHold(conversationId);
     const event: PiChatEvent | undefined =
       loginHoldEvent(conversationId) ??
       (status.state === "login-required-end"
@@ -976,6 +980,27 @@ export function desktopChats(options: DesktopChatsOptions) {
       ?.then((chat) => {
         if (chat.watchers > 0) options.emit({ conversationId, events: [event] });
       })
+      .catch(() => undefined);
+  };
+  const replyHold = (conversationId: string): TurnHold | null => {
+    const computer = options.computerName?.trim() ? { computer: options.computerName.trim() } : {};
+    const signIn = [...(loginHolds.get(conversationId)?.values() ?? [])].find((hold) => hold.reply);
+    if (signIn) return { reason: "sign-in", provider: "claude", ...computer, ...(signIn.cause ? { cause: signIn.cause } : {}) };
+    const paused = usageLimitPauses.get(conversationId)?.held.get("");
+    if (paused && (!paused.deviceId || paused.deviceId === options.deviceId)) {
+      return {
+        reason: "usage-limit",
+        ...(paused.until !== undefined ? { until: paused.until } : {}),
+        ...(paused.monthly ? { monthly: true as const } : {}),
+        ...computer,
+      };
+    }
+    return null;
+  };
+  const publishReplyHold = (conversationId: string) => {
+    void chats
+      .get(conversationId)
+      ?.then((chat) => chat.mirror?.hold(replyHold(conversationId)))
       .catch(() => undefined);
   };
   const usageLimitPaused = (conversationId: string, threadId: string): boolean =>

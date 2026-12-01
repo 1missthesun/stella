@@ -699,6 +699,14 @@
       "description": "Δεν χρειάζεστε συνδρομή σε AI. Το μήνυμά σας θα σταλεί μόλις συνδεθείτε.",
       "signIn": "Σύνδεση"
     },
+    "turnHold": {
+      "signIn": "Αναμονή για τη σύνδεσή σας στο {provider} στο {computer}",
+      "signInNoComputer": "Αναμονή για τη σύνδεσή σας στο {provider}",
+      "keychain": "Αναμονή να βρει το {computer} τη σύνδεσή σας στο {provider}",
+      "usageLimitUntil": "Σε παύση λόγω του ορίου χρήσης του Claude έως {time}",
+      "usageLimit": "Σε παύση λόγω του ορίου χρήσης του Claude",
+      "usageLimitMonthly": "Σε παύση λόγω του μηνιαίου ορίου δαπανών του Claude"
+    },
     "connectPlan": {
       "outTitle": "Χρησιμοποίησες τη δωρεάν χρήση σου",
       "outBody": "Συνέχισε δωρεάν με τη συνδρομή AI που ήδη έχεις.",

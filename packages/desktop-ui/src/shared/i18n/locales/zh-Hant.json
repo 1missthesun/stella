@@ -693,6 +693,14 @@
       "description": "不需要任何 AI 訂閱。登入後你的訊息會立即送出。",
       "signIn": "登入"
     },
+    "turnHold": {
+      "signIn": "正在等待你在 {computer} 上登入 {provider}",
+      "signInNoComputer": "正在等待你登入 {provider}",
+      "keychain": "正在等待 {computer} 找到你的 {provider} 登入",
+      "usageLimitUntil": "因 Claude 用量限制暫停，直到 {time}",
+      "usageLimit": "因 Claude 用量限制暫停",
+      "usageLimitMonthly": "因 Claude 每月支出上限暫停"
+    },
     "connectPlan": {
       "outTitle": "你的免費額度已用完",
       "outBody": "用你已有的 AI 訂閱繼續免費使用。",

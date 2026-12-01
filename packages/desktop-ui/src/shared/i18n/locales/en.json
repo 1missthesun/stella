@@ -699,6 +699,14 @@
       "description": "No AI subscription needed. Your message sends as soon as you're in.",
       "signIn": "Sign in"
     },
+    "turnHold": {
+      "signIn": "Waiting for you to sign in to {provider} on {computer}",
+      "signInNoComputer": "Waiting for you to sign in to {provider}",
+      "keychain": "Waiting for {computer} to find your {provider} sign-in",
+      "usageLimitUntil": "Paused by the Claude usage limit until {time}",
+      "usageLimit": "Paused by the Claude usage limit",
+      "usageLimitMonthly": "Paused by Claude's monthly spend limit"
+    },
     "connectPlan": {
       "outTitle": "You've used your free usage",
       "outBody": "Choose a Stella plan to keep going, or connect a ChatGPT, Claude or Gemini plan you already have.",

@@ -135,6 +135,14 @@
       "sheetTitle": "إضافة إلى المحادثة",
       "tooManyBody": "يمكنك إرفاق {count} ملفات كحد أقصى في المرة الواحدة.",
       "tooManyTitle": "عدد الملفات كبير جدًا"
+    },
+    "turnHold": {
+      "signIn": "في انتظار تسجيل دخولك إلى {provider} على {computer}",
+      "signInNoComputer": "في انتظار تسجيل دخولك إلى {provider}",
+      "keychain": "في انتظار أن يجد {computer} تسجيل دخولك إلى {provider}",
+      "usageLimitUntil": "متوقف بسبب حد استخدام Claude حتى {time}",
+      "usageLimit": "متوقف بسبب حد استخدام Claude",
+      "usageLimitMonthly": "متوقف بسبب حد الإنفاق الشهري في Claude"
     }
   },
   "cloudBrowser": {

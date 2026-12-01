@@ -705,6 +705,14 @@
       "description": "Non serve nessun abbonamento IA. Il tuo messaggio parte appena accedi.",
       "signIn": "Accedi"
     },
+    "turnHold": {
+      "signIn": "In attesa che tu acceda a {provider} su {computer}",
+      "signInNoComputer": "In attesa che tu acceda a {provider}",
+      "keychain": "In attesa che {computer} trovi il tuo accesso a {provider}",
+      "usageLimitUntil": "In pausa per il limite di utilizzo di Claude fino alle {time}",
+      "usageLimit": "In pausa per il limite di utilizzo di Claude",
+      "usageLimitMonthly": "In pausa per il limite di spesa mensile di Claude"
+    },
     "connectPlan": {
       "outTitle": "Hai esaurito l'uso gratuito",
       "outBody": "Continua gratis con il piano IA che hai già.",

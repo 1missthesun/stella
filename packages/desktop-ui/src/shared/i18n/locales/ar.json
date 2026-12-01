@@ -723,6 +723,14 @@
       "description": "لا حاجة إلى اشتراك في أي ذكاء اصطناعي. ستُرسل رسالتك فور تسجيل دخولك.",
       "signIn": "تسجيل الدخول"
     },
+    "turnHold": {
+      "signIn": "في انتظار تسجيل دخولك إلى {provider} على {computer}",
+      "signInNoComputer": "في انتظار تسجيل دخولك إلى {provider}",
+      "keychain": "في انتظار أن يجد {computer} تسجيل دخولك إلى {provider}",
+      "usageLimitUntil": "متوقف بسبب حد استخدام Claude حتى {time}",
+      "usageLimit": "متوقف بسبب حد استخدام Claude",
+      "usageLimitMonthly": "متوقف بسبب حد الإنفاق الشهري في Claude"
+    },
     "connectPlan": {
       "outTitle": "لقد استخدمت الاستخدام المجاني",
       "outBody": "تابع مجانًا مع اشتراك الذكاء الاصطناعي الذي لديك بالفعل.",

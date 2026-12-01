@@ -1,6 +1,7 @@
 import type { AgentActivityEntry } from "@stella/contracts/conversation-agent-activity";
 import type { CloudAgentLifecycleCard } from "@stella/contracts/cloud-agent-lifecycle";
 import type { SessionRevocations } from "./session-revocation.js";
+import type { TurnHold } from "@stella/contracts/turn-hold";
 import type {
   MessageRole,
   TurnPhase,
@@ -167,6 +168,7 @@ export type LiveTurnSnapshot = {
     phase: "start" | "end";
     isError?: boolean;
   }>;
+  hold?: TurnHold;
 };
 
 export type ConversationOwnerRecord = {
@@ -246,6 +248,7 @@ export interface ConversationHub {
   onError(ws: WebSocket, error: unknown): Promise<void>;
   broadcastRecord(record: JournalRecord): void;
   broadcastTool(tool: ToolInput): void;
+  broadcastHold(turnId: string, hold: TurnHold | null): void;
   agentsChanged(): void;
   broadcastPi(events: readonly unknown[]): void;
   broadcastBrain(record: import("@stella/contracts/turn-plane/pi-brain").PiBrainRecord | null): void;
@@ -302,6 +305,7 @@ export class NullConversationHub implements ConversationHub {
   async onError(): Promise<void> {}
   broadcastRecord(): void {}
   broadcastTool(): void {}
+  broadcastHold(): void {}
   agentsChanged(): void {}
   broadcastPi(): void {}
   broadcastBrain(): void {}

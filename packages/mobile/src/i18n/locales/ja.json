@@ -130,6 +130,14 @@
       "sheetTitle": "チャットに追加",
       "tooManyBody": "一度に添付できるファイルは {count} 件までです。",
       "tooManyTitle": "ファイルが多すぎます"
+    },
+    "turnHold": {
+      "signIn": "{computer} で {provider} へのサインインを待っています",
+      "signInNoComputer": "{provider} へのサインインを待っています",
+      "keychain": "{computer} が {provider} のサインインを見つけるのを待っています",
+      "usageLimitUntil": "Claude の利用上限により {time} まで一時停止中",
+      "usageLimit": "Claude の利用上限により一時停止中",
+      "usageLimitMonthly": "Claude の月間支出上限により一時停止中"
     }
   },
   "cloudBrowser": {

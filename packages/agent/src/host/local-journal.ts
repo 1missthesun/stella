@@ -33,7 +33,7 @@ type Book = {
 
 export type LocalJournalChange =
   | { conversationId: string; records: JournalRecord[] }
-  | { conversationId: string; frame: Extract<ServerFrame, { type: "tool" }> };
+  | { conversationId: string; frame: Extract<ServerFrame, { type: "tool" | "hold" }> };
 
 const READ_PAGE = 500;
 const LOCAL_GENERATION = "local";
@@ -215,6 +215,14 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
           });
         }
         opened.live.set(known.turnId, live);
+      },
+      hold: (update) => {
+        const opened = book(conversationId);
+        const known = opened.turns.get(update.localTurnId);
+        if (!known || known.ended || known.leaseToken !== update.leaseToken) return;
+        const { hold: _was, ...live } = opened.live.get(known.turnId) ?? { turnId: known.turnId, tools: [] };
+        opened.live.set(known.turnId, update.hold ? { ...live, hold: update.hold } : live);
+        emit({ conversationId, frame: { type: "hold", turnId: known.turnId, hold: update.hold } });
       },
       appendVoice: async (said) => {
         appendOnce(said.appendId, [

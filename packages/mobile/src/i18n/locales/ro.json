@@ -132,6 +132,14 @@
       "sheetTitle": "Adaugă în chat",
       "tooManyBody": "Poți atașa cel mult {count} fișiere odată.",
       "tooManyTitle": "Prea multe fișiere"
+    },
+    "turnHold": {
+      "signIn": "Se așteaptă să te conectezi la {provider} pe {computer}",
+      "signInNoComputer": "Se așteaptă să te conectezi la {provider}",
+      "keychain": "Se așteaptă ca {computer} să găsească autentificarea ta {provider}",
+      "usageLimitUntil": "Întrerupt de limita de utilizare Claude până la {time}",
+      "usageLimit": "Întrerupt de limita de utilizare Claude",
+      "usageLimitMonthly": "Întrerupt de limita lunară de cheltuieli Claude"
     }
   },
   "cloudBrowser": {

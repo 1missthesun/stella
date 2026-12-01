@@ -699,6 +699,14 @@
       "description": "Du trenger ikke et KI-abonnement. Meldingen sendes så snart du er logget inn.",
       "signIn": "Logg inn"
     },
+    "turnHold": {
+      "signIn": "Venter på at du logger på {provider} på {computer}",
+      "signInNoComputer": "Venter på at du logger på {provider}",
+      "keychain": "Venter på at {computer} finner {provider}-påloggingen din",
+      "usageLimitUntil": "Satt på pause av Claudes bruksgrense til {time}",
+      "usageLimit": "Satt på pause av Claudes bruksgrense",
+      "usageLimitMonthly": "Satt på pause av Claudes månedlige forbruksgrense"
+    },
     "connectPlan": {
       "outTitle": "Du har brukt opp gratisbruken din",
       "outBody": "Fortsett gratis med AI-abonnementet du allerede har.",

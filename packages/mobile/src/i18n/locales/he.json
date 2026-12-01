@@ -132,6 +132,14 @@
       "sheetTitle": "הוספה לצ׳אט",
       "tooManyBody": "אפשר לצרף עד {count} קבצים בכל פעם.",
       "tooManyTitle": "יותר מדי קבצים"
+    },
+    "turnHold": {
+      "signIn": "ממתין שתתחבר ל-{provider} ב-{computer}",
+      "signInNoComputer": "ממתין שתתחבר ל-{provider}",
+      "keychain": "ממתין ש-{computer} ימצא את ההתחברות שלך ל-{provider}",
+      "usageLimitUntil": "מושהה בגלל מגבלת השימוש של Claude עד {time}",
+      "usageLimit": "מושהה בגלל מגבלת השימוש של Claude",
+      "usageLimitMonthly": "מושהה בגלל מגבלת ההוצאה החודשית של Claude"
     }
   },
   "cloudBrowser": {

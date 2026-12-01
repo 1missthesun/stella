@@ -26,6 +26,8 @@ const INDICATOR_MARK_SIZE_PX = 24;
 
 interface WorkingIndicatorProps {
   status?: string;
+  /** What the turn waits on, shown in place of the thinking text. */
+  waitingOn?: string;
   toolName?: string;
   toolCallId?: string;
   compacting?: boolean;
@@ -56,6 +58,7 @@ function useStretchElapsedMs(stretch: string | null): number {
 /** desktop-ui's `WorkingIndicator`: Stella in the assistant bubble, with the current activity in shimmering text. */
 export function WorkingIndicator({
   status,
+  waitingOn,
   toolName,
   toolCallId,
   compacting,
@@ -76,7 +79,8 @@ export function WorkingIndicator({
   }, [animationPaused]);
   const previousPoseRef = useRef<WorkingIndicatorCharacterState | undefined>(undefined);
 
-  const thinking = !toolName && Boolean(isReasoning) && !compacting;
+  const waiting = !toolName && !compacting ? waitingOn : undefined;
+  const thinking = !toolName && Boolean(isReasoning) && !compacting && !waiting;
   const stretchMs = useStretchElapsedMs(toolName ? `tool:${toolCallId ?? toolName}` : thinking ? "thinking" : null);
   const thinkingText = thinking ? getWorkingIndicatorThinkingText(stretchMs) : "";
   const longTool = Boolean(toolName) && stretchMs >= WORKING_INDICATOR_LONG_TOOL_MS;
@@ -85,13 +89,13 @@ export function WorkingIndicator({
     const seed = `${toolCallId ?? reasoningSeed ?? ""}:${poseEpoch}`;
     const basePose = getWorkingIndicatorCharacterState({ toolName, isReasoning, seed, avoid: previousPoseRef.current });
     const reasoning = basePose === "thinking";
-    const characterState = reasoning && (thinkingText || compacting) ? pickWorkingIndicatorToolPose(seed, previousPoseRef.current) : basePose;
+    const characterState = reasoning && (thinkingText || compacting || waiting) ? pickWorkingIndicatorToolPose(seed, previousPoseRef.current) : basePose;
     return {
       reasoning,
-      status: reasoning ? thinkingText : longTool && toolName ? computeStillStatus(toolName) : getWorkingIndicatorDisplayStatus({ status, toolName, toolCallId }),
+      status: waiting ? waiting : reasoning ? thinkingText : longTool && toolName ? computeStillStatus(toolName) : getWorkingIndicatorDisplayStatus({ status, toolName, toolCallId }),
       characterState,
     };
-  }, [status, toolName, toolCallId, isReasoning, reasoningSeed, poseEpoch, thinkingText, compacting, longTool]);
+  }, [status, waiting, toolName, toolCallId, isReasoning, reasoningSeed, poseEpoch, thinkingText, compacting, longTool]);
   previousPoseRef.current = liveDisplay.characterState;
   const held = useMinimumVisibleValue(liveDisplay, liveDisplay.reasoning ? 0 : minimumVisibleMs, (a, b) => a.status === b.status && a.characterState === b.characterState);
   const dotsOnly = held.characterState === "thinking" && !held.status && !compacting;

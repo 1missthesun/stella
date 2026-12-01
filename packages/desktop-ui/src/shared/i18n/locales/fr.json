@@ -705,6 +705,14 @@
       "description": "Aucun abonnement IA nécessaire. Votre message part dès que vous êtes connecté.",
       "signIn": "Se connecter"
     },
+    "turnHold": {
+      "signIn": "En attente de votre connexion à {provider} sur {computer}",
+      "signInNoComputer": "En attente de votre connexion à {provider}",
+      "keychain": "En attente que {computer} retrouve votre connexion à {provider}",
+      "usageLimitUntil": "En pause à cause de la limite d’utilisation de Claude jusqu’à {time}",
+      "usageLimit": "En pause à cause de la limite d’utilisation de Claude",
+      "usageLimitMonthly": "En pause à cause de la limite de dépenses mensuelle de Claude"
+    },
     "connectPlan": {
       "outTitle": "Tu as utilisé ton usage gratuit",
       "outBody": "Continue gratuitement avec l'abonnement IA que tu as déjà.",

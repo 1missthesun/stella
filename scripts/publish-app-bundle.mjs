@@ -6,7 +6,7 @@
 //
 //   node scripts/publish-app-bundle.mjs build --namespace <ns> [--commit <sha>] [--out <dir>] [--upload] [--force]
 //   node scripts/publish-app-bundle.mjs upload --namespace <ns> --dir <dir>
-//   node scripts/publish-app-bundle.mjs assemble --namespace <ns> [--commit <sha>] [--out <dir>] [--force] [--force-history]
+//   node scripts/publish-app-bundle.mjs assemble --namespace <ns> [--commit <sha>] [--out <dir>] [--force] [--force-history] [--withdraw <platform,…>]
 //
 // --branch names the upstream branch (packages/contracts/app-source-channel.ts; default main, but
 // production must name it). A branch other than main has its own moving manifest,
@@ -20,8 +20,11 @@
 // upload: puts a build's <dir> in R2, archives before entries (a CI publish job).
 // assemble: gathers the published entries of <commit> (default: the upstream tip; --force takes an
 // older commit of the branch's history, a rollback, but never one outside it) into
-// <commit>/app-bundle.json and the namespace's app-bundle.json, the manifest the backend's
-// APP_BUNDLE_MANIFEST_URL names. A platform without an entry keeps the clone install. It also
+// <commit>/app-bundle-<sha256>.json (immutable, named by its content), <commit>/app-bundle.json (the
+// commit's current catalog, revalidated) and the namespace's app-bundle.json, the manifest the
+// backend's APP_BUNDLE_MANIFEST_URL names. A platform without an entry keeps the clone install. A
+// read that fails (timeout, 5xx) stops assemble with nothing moved; only a 404 means "not
+// published", and a platform this commit already offers leaves only through --withdraw. It also
 // publishes <commit>'s whole history as one git pack (history-<sha256>.pack, the manifest's
 // `history`), which hydration indexes instead of fetching it from the upstream: Artifacts serves
 // a fresh fetch at ~1.5 MB/s with barely any deltas (96 MB, ~50 s), the repacked history is
@@ -31,7 +34,8 @@
 // on that branch (its Stella-Source trailer; scripts/approve-release.mjs) and whose bundles carry the
 // approved stella-engine build.
 //
-// R2 keys: app-bundles/<ns>/<commit>/… (immutable) and app-bundles/<ns>/app-bundle.json (moves).
+// R2 keys: app-bundles/<ns>/<commit>/… (archives and app-bundle-<sha256>.json immutable; entries,
+// history.json and app-bundle.json revalidated) and app-bundles/<ns>/app-bundle.json (moves).
 // Uploads use `aws s3` when R2_ENDPOINT and R2_BUCKET are set (CI), else `wrangler r2`.
 // --base-url overrides where the archives are served from (a local test server; with --out,
 // assemble then reads the entries from <out> rather than the public URL); --source reads a git
@@ -96,9 +100,55 @@ const run = (command, commandArgs, options = {}) => {
   }
   return (result.stdout ?? "").trim();
 };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const READ_TRIES = 4;
+
+/**
+ * A published JSON file as one of three answers: { state: "present", value }, { state: "absent" }
+ * (the store says there is no such file: 404), or { state: "unknown", reason } (a timeout, a 5xx,
+ * a body that isn't JSON) after a few tries. Only "absent" may be read as "not published": an
+ * unknown read never drops a platform from a manifest or moves one.
+ */
+const readJsonState = async (url) => {
+  let reason = "";
+  for (let attempt = 1; attempt <= READ_TRIES; attempt++) {
+    if (attempt > 1) await sleep(1000 * 2 ** (attempt - 2));
+    const response = await fetch(`${url}?at=${Date.now()}`, { signal: AbortSignal.timeout(30_000) }).catch((error) => error);
+    if (!(response instanceof Response)) {
+      reason = response instanceof Error ? response.message : String(response);
+      continue;
+    }
+    if (response.status === 404) return { state: "absent" };
+    if (!response.ok) {
+      reason = `HTTP ${response.status}`;
+      continue;
+    }
+    try {
+      return { state: "present", value: await response.json() };
+    } catch (error) {
+      reason = `not JSON (${error instanceof Error ? error.message : String(error)})`;
+    }
+  }
+  return { state: "unknown", reason };
+};
+
+/** readJsonState for a file that decides what gets published: present → the value, absent → null, unknown → stop. */
 const getJson = async (url) => {
-  const response = await fetch(`${url}?at=${Date.now()}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
-  return response?.ok ? response.json() : null;
+  const read = await readJsonState(url);
+  if (read.state === "unknown") {
+    fail(`Could not read ${url} (${read.reason}); nothing was published. Run it again.`);
+  }
+  return read.state === "present" ? read.value : null;
+};
+
+/** HEAD with the same retries; null when it never answered. */
+const head = async (url) => {
+  for (let attempt = 1; attempt <= READ_TRIES; attempt++) {
+    if (attempt > 1) await sleep(1000 * 2 ** (attempt - 2));
+    const response = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (response && (response.ok || response.status === 404)) return response;
+  }
+  return null;
 };
 
 /** The namespace's upstream as the launchers reach it (or --source, a git remote for local checks); the token stays in git's environment. */
@@ -348,16 +398,36 @@ if (mode === "assemble") {
     log(`${commit.slice(0, 12)} is ${upstream.source.slice(0, 12)}, approved by ${approval.name}.`);
   }
   const local = option("out") ? path.resolve(option("out")) : null;
+  const withdrawn = new Set(option("withdraw").split(",").map((key) => key.trim()).filter(Boolean));
+  for (const key of withdrawn) if (!PLATFORMS.includes(key)) fail(`--withdraw names an unknown platform ${key}.`);
+  // What this commit already offers: its current catalog and, when it points here, the branch's
+  // moving manifest. A platform either lists may only leave through --withdraw.
+  const readLocal = (file) => (fs.existsSync(file) ? readJson(file) : null);
+  const offered = new Set();
+  for (const previous of local
+    ? [readLocal(path.join(local, commit, "app-bundle.json")), readLocal(path.join(local, MANIFEST))]
+    : [await getJson(`${baseUrl}/${commit}/app-bundle.json`), await getJson(`${baseUrl}/${MANIFEST}`)]) {
+    if (previous?.commit === commit) for (const key of Object.keys(previous.platforms ?? {})) offered.add(key);
+  }
   const platforms = {};
   for (const key of PLATFORMS) {
     const entry = local
       ? fs.existsSync(path.join(local, commit, `app-${key}.json`)) ? readJson(path.join(local, commit, `app-${key}.json`)) : null
       : await getJson(`${baseUrl}/${commit}/app-${key}.json`);
-    if (!entry) continue;
+    if (withdrawn.has(key)) {
+      log(`${key} withdrawn from ${commit.slice(0, 12)} (--withdraw)`);
+      continue;
+    }
+    if (!entry) {
+      if (offered.has(key)) {
+        fail(`${key} was offered for ${commit.slice(0, 12)} and its entry is gone; --withdraw ${key} drops it on purpose.`);
+      }
+      continue;
+    }
     if (!local) {
-      const head = await fetch(entry.url, { method: "HEAD", signal: AbortSignal.timeout(30_000) }).catch(() => null);
-      const bytes = Number(head?.headers.get("content-length"));
-      if (!head?.ok || (bytes && bytes !== entry.bytes)) fail(`${entry.url} isn't served as published (HTTP ${head?.status ?? "none"}, ${bytes} bytes).`);
+      const served = await head(entry.url);
+      const bytes = Number(served?.headers.get("content-length"));
+      if (!served?.ok || (bytes && bytes !== entry.bytes)) fail(`${entry.url} isn't served as published (HTTP ${served?.status ?? "none"}, ${bytes} bytes).`);
     }
     if (entry.backend.replace(/\/+$/, "") !== backend) fail(`The ${key} bundle is built for ${entry.backend}, not ${backend}.`);
     if (approval && (entry.engine?.version ?? null) !== approval.engine) {
@@ -377,8 +447,9 @@ if (mode === "assemble") {
       ? fs.existsSync(path.join(local, commit, "history.json")) ? readJson(path.join(local, commit, "history.json")) : null
       : await getJson(`${baseUrl}/${commit}/history.json`);
   if (history && !local) {
-    const head = await fetch(history.url, { method: "HEAD", signal: AbortSignal.timeout(30_000) }).catch(() => null);
-    if (!head?.ok || Number(head.headers.get("content-length")) !== history.bytes) history = null;
+    const served = await head(history.url);
+    if (!served) fail(`Could not reach ${history.url}; nothing was published. Run it again.`);
+    if (!served.ok || Number(served.headers.get("content-length")) !== history.bytes) history = null;
   }
   if (!history) {
     history = await buildHistory(commit, target);
@@ -389,10 +460,16 @@ if (mode === "assemble") {
   }
   const manifest = { format: 1, commit, history, platforms };
   const text = `${JSON.stringify(manifest, null, 2)}\n`;
+  // The immutable catalog is named by its own content: assembling the same commit again with
+  // another platform set makes a new file and never changes one a cache may keep for a year.
+  // <commit>/app-bundle.json is the commit's current catalog, revalidated on every read.
+  const catalog = `app-bundle-${createHash("sha256").update(text).digest("hex").slice(0, 16)}.json`;
+  fs.writeFileSync(path.join(target, commit, catalog), text);
   fs.writeFileSync(path.join(target, commit, "app-bundle.json"), text);
   fs.writeFileSync(path.join(target, MANIFEST), text);
   if (!local) {
-    r2Put(`${prefix}/${commit}/app-bundle.json`, path.join(target, commit, "app-bundle.json"), "application/json", IMMUTABLE);
+    r2Put(`${prefix}/${commit}/${catalog}`, path.join(target, commit, catalog), "application/json", IMMUTABLE);
+    r2Put(`${prefix}/${commit}/app-bundle.json`, path.join(target, commit, "app-bundle.json"), "application/json", "no-cache");
     r2Put(`${prefix}/${MANIFEST}`, path.join(target, MANIFEST), "application/json", "public, max-age=60");
     fs.rmSync(target, { recursive: true, force: true });
   }

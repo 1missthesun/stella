@@ -7,7 +7,8 @@ name: Publish App Bundles
 # APP_BUNDLE_MANIFEST_URL_RUNE) for rune, app-bundle.json (APP_BUNDLE_MANIFEST_URL, what launchers
 # from before the channel split read) for main (packages/contracts/app-source-channel.ts).
 # Platforms built elsewhere (`build --upload` on a machine of that platform) keep their entries:
-# assemble gathers every platform published for the commit.
+# assemble gathers every platform published for the commit, stops with nothing moved when a read
+# fails, and drops a platform the commit already offered only when `withdraw` names it.
 
 on:
   workflow_dispatch:
@@ -34,6 +35,10 @@ on:
         description: "Upload to R2 and move the branch's manifest (off: build only)"
         type: boolean
         default: false
+      withdraw:
+        description: "Platforms to drop from a commit that already offers them (comma-separated; empty: none)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -133,9 +138,10 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          WITHDRAW: ${{ inputs.withdraw }}
         run: |
           set -euo pipefail
           if [ -d out ] && [ -n "$(ls -A out)" ]; then
             node scripts/publish-app-bundle.mjs upload --namespace "${{ inputs.namespace }}" --dir out
           fi
-          node scripts/publish-app-bundle.mjs assemble --namespace "${{ inputs.namespace }}" --branch "${{ inputs.branch }}" --commit "${{ needs.plan.outputs.commit }}"
+          node scripts/publish-app-bundle.mjs assemble --namespace "${{ inputs.namespace }}" --branch "${{ inputs.branch }}" --commit "${{ needs.plan.outputs.commit }}" ${WITHDRAW:+--withdraw "$WITHDRAW"}

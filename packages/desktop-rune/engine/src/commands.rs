@@ -84,13 +84,23 @@ pub fn route(v: Value) {
             reply(rid, Ok(Value::Null));
         }
         "recStart" => {
-            crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).rec_start(v.get("label").and_then(|l| l.as_str()).unwrap_or("run"));
+            crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).rec_start(v.get("label").and_then(|l| l.as_str()).unwrap_or("run"), v.get("gpuLog").and_then(|l| l.as_bool()).unwrap_or(false));
             reply(rid, Ok(Value::Null));
         }
         "recStop" => {
             let out = crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).rec_stop(v.get("frames").and_then(|f| f.as_bool()).unwrap_or(false));
             engine::send(json!({ "t": "rec", "result": out }));
             reply(rid, Ok(out));
+        }
+        // The textures the engine holds now, largest first, and the bytes of its textures and
+        // buffers (`wgpu::hal::work`).
+        "gpuMemory" => {
+            let textures: Vec<Value> = wgpu::hal::work::textures().into_iter().map(|(what, bytes)| json!([what, bytes])).collect();
+            reply(rid, Ok(json!({
+                "texture_mb": wgpu::hal::work::texture_bytes() as f64 / 1048576.0,
+                "buffer_mb": wgpu::hal::work::buffer_bytes() as f64 / 1048576.0,
+                "textures": textures,
+            })));
         }
         "mark" => {
             crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).log(json!({ "mark": v.get("name"), "at": crate::metrics::epoch_ms() }));

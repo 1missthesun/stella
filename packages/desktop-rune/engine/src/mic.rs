@@ -3,7 +3,8 @@
 //! 16 kHz mono signed 16-bit PCM from the default input, lifted by the helper's makeup gain.
 //!
 //! - `mic.start {gen}`: opens the default input; any other capture stops first.
-//! - `mic.stop {gen}`: sends what is left, then `ended`.
+//! - `mic.stop {gen}`: keeps reading until the device has handed over what it captured before the
+//!   stop (its buffers hold the last ~25–100 ms), sends what is left, then `ended`.
 //!
 //! Events: `{t:"mic", gen, kind:"live", ms}` once audio flows (`ms` since `mic.start`),
 //! `{kind:"audio", pcm}` (base64, ~20 ms each), `{kind:"ended"}`, `{kind:"failed", message}`.
@@ -23,6 +24,7 @@ mod imp {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SampleFormat, SizedSample};
     use serde_json::{Value, json};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, RecvTimeoutError, Sender};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -31,6 +33,16 @@ mod imp {
     const CHUNK: Duration = Duration::from_millis(20);
     /// Ten seconds of audio: a host that stops reading doesn't grow the engine.
     const MAX_PENDING: usize = RATE as usize * 10;
+    /// The longest a stop waits for the device to hand over what it captured before the stop.
+    const MAX_DRAIN: Duration = Duration::from_millis(250);
+
+    /// When a stop was asked for, and whether the device has since delivered audio captured at or
+    /// after that moment (so nothing said before the stop is still in its buffers).
+    #[derive(Default)]
+    struct Drain {
+        stop_at: Mutex<Option<Instant>>,
+        caught_up: AtomicBool,
+    }
 
     static CURRENT: Mutex<Option<(u64, Sender<()>)>> = Mutex::new(None);
 
@@ -63,7 +75,8 @@ mod imp {
         let spawned = std::thread::Builder::new().name("stella-mic".into()).spawn(move || {
             let pending = Arc::new(Mutex::new(Vec::<f32>::new()));
             let failed = Arc::new(Mutex::new(None::<String>));
-            let stream = match open(pending.clone(), failed.clone()) {
+            let drain = Arc::new(Drain::default());
+            let stream = match open(pending.clone(), failed.clone(), drain.clone()) {
                 Ok(stream) => stream,
                 Err(message) => return emit(generation, json!({ "kind": "failed", "message": message })),
             };
@@ -80,13 +93,26 @@ mod imp {
                 }
                 emit(generation, json!({ "kind": "audio", "pcm": base64(&gain.process(&pcm)) }));
             };
+            let fail = |message: String| {
+                CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(g, _)| *g == generation);
+                emit(generation, json!({ "kind": "failed", "message": message }));
+            };
             while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(CHUNK) {
                 flush(&mut live);
                 if let Some(message) = failed.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     drop(stream);
-                    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(g, _)| *g == generation);
-                    return emit(generation, json!({ "kind": "failed", "message": message }));
+                    return fail(message);
                 }
+            }
+            // What was said up to the stop is still in the device's and the sound server's buffers;
+            // keep reading until a delivery reaches the stop moment.
+            let stop_at = Instant::now();
+            *drain.stop_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop_at);
+            while live && !drain.caught_up.load(Ordering::Acquire) && stop_at.elapsed() < MAX_DRAIN {
+                if failed.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
             }
             drop(stream);
             flush(&mut live);
@@ -97,17 +123,17 @@ mod imp {
         }
     }
 
-    fn open(pending: Arc<Mutex<Vec<f32>>>, failed: Arc<Mutex<Option<String>>>) -> Result<cpal::Stream, String> {
+    fn open(pending: Arc<Mutex<Vec<f32>>>, failed: Arc<Mutex<Option<String>>>, drain: Arc<Drain>) -> Result<cpal::Stream, String> {
         let device = cpal::default_host().default_input_device().ok_or("No microphone is connected.")?;
         let supported = device.default_input_config().map_err(|e| format!("The microphone could not be opened: {e}"))?;
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
         let stream = match format {
-            SampleFormat::F32 => build::<f32>(&device, &config, pending, failed),
-            SampleFormat::I16 => build::<i16>(&device, &config, pending, failed),
-            SampleFormat::U16 => build::<u16>(&device, &config, pending, failed),
-            SampleFormat::I32 => build::<i32>(&device, &config, pending, failed),
-            SampleFormat::U8 => build::<u8>(&device, &config, pending, failed),
+            SampleFormat::F32 => build::<f32>(&device, &config, pending, failed, drain),
+            SampleFormat::I16 => build::<i16>(&device, &config, pending, failed, drain),
+            SampleFormat::U16 => build::<u16>(&device, &config, pending, failed, drain),
+            SampleFormat::I32 => build::<i32>(&device, &config, pending, failed, drain),
+            SampleFormat::U8 => build::<u8>(&device, &config, pending, failed, drain),
             other => return Err(format!("The microphone's sample format {other} isn't supported.")),
         }
         .map_err(|e| format!("The microphone could not be opened: {e}"))?;
@@ -120,24 +146,41 @@ mod imp {
         config: &cpal::StreamConfig,
         pending: Arc<Mutex<Vec<f32>>>,
         failed: Arc<Mutex<Option<String>>>,
+        drain: Arc<Drain>,
     ) -> Result<cpal::Stream, cpal::BuildStreamError>
     where
         f32: FromSample<T>,
     {
         let channels = config.channels.max(1) as usize;
+        let rate = config.sample_rate.0.max(1);
         let mut down = Downsampler::new(config.sample_rate.0);
         let mut out = Vec::new();
         device.build_input_stream(
             config,
-            move |data: &[T], _: &cpal::InputCallbackInfo| {
+            move |data: &[T], info: &cpal::InputCallbackInfo| {
+                let arrived = Instant::now();
                 out.clear();
                 for frame in data.chunks(channels) {
                     let mono = frame.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / frame.len() as f32;
                     down.push(mono, &mut out);
                 }
-                let mut pending = pending.lock().unwrap_or_else(|e| e.into_inner());
-                if pending.len() + out.len() <= MAX_PENDING {
-                    pending.extend_from_slice(&out);
+                {
+                    let mut pending = pending.lock().unwrap_or_else(|e| e.into_inner());
+                    if pending.len() + out.len() <= MAX_PENDING {
+                        pending.extend_from_slice(&out);
+                    }
+                }
+                let stop_at = *drain.stop_at.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(stop_at) = stop_at {
+                    // `capture` is when this delivery's first frame was captured, so its last frame
+                    // is that plus its length: once that reaches the stop, the stop is covered.
+                    let stamp = info.timestamp();
+                    let age = stamp.callback.duration_since(&stamp.capture).unwrap_or_default();
+                    let length = Duration::from_secs_f64((data.len() / channels) as f64 / rate as f64);
+                    let newest = (arrived + length).checked_sub(age).unwrap_or(arrived);
+                    if newest >= stop_at {
+                        drain.caught_up.store(true, Ordering::Release);
+                    }
                 }
             },
             move |e| {

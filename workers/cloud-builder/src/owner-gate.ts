@@ -85,6 +85,7 @@ import {
   cloudSandboxAccess,
   recordBillingIdentity,
   releaseSpend,
+  cancelSpend,
   openHolderGrants,
   reserveSessionGrant,
   type ReplacedGrant,
@@ -909,6 +910,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   async releaseSpend(id: string): Promise<void> {
     await this.billingWrite((ctx) => releaseSpend(ctx, id));
+  }
+
+  async cancelSpend(id: string): Promise<void> {
+    await this.billingWrite((ctx) => cancelSpend(ctx, id));
   }
 
   async settleHosting(input: {

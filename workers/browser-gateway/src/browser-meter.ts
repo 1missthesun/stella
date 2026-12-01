@@ -30,8 +30,11 @@ type MeterRow = {
   closed_at: number | null;
 };
 
+type IntentRow = { run: string; owner_id: string; created_at: number };
+
 const SETTLE_EVERY_MS = 5 * 60_000;
 const EXPIRY_GRACE_MS = 30_000;
+const INTENT_RECHECK_MS = 60_000;
 
 export class BrowserSessionMeter {
   private pending: { run: string; ownerId: string } | null = null;
@@ -42,6 +45,7 @@ export class BrowserSessionMeter {
     private readonly billing: BrowserBilling | undefined,
     private readonly endpoint: BrowserWorker,
     private readonly keepAliveMs: number,
+    private readonly wake: () => Promise<void>,
     private readonly now: () => number = Date.now,
   ) {
     this.table();
@@ -58,6 +62,13 @@ export class BrowserSessionMeter {
       seq INTEGER NOT NULL DEFAULT 0,
       closed_at INTEGER
     )`);
+    // A hold asked of the owner but not yet tied to a browser session. It is written, with a wakeup, before the hold
+    // is asked for and kept until the session is metered or the owner acknowledges cancelling the hold.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS browser_meter_intent (
+      run TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`);
   }
 
   forOwner(ownerId: string): void {
@@ -67,9 +78,17 @@ export class BrowserSessionMeter {
   async admit(): Promise<void> {
     if (!this.billing || !this.owner) return;
     const run = crypto.randomUUID();
+    this.table();
+    this.sql.exec(
+      "INSERT INTO browser_meter_intent (run, owner_id, created_at) VALUES (?, ?, ?)",
+      run,
+      this.owner,
+      this.now(),
+    );
+    this.pending = { run, ownerId: this.owner };
+    await this.wake();
     const held = await this.billing.browserHold({ ownerId: this.owner, run });
     if (!held.ok) throw new GatewayError("budget_exhausted", 402, held.message);
-    this.pending = { run, ownerId: this.owner };
   }
 
   acquired(sessionId: string): void {
@@ -86,13 +105,37 @@ export class BrowserSessionMeter {
       at,
       at,
     );
+    this.sql.exec("DELETE FROM browser_meter_intent WHERE run = ?", this.pending.run);
     this.pending = null;
   }
 
+  // Cancels a hold that no session was metered under. The owner refuses any later hold under the same run, so a reply
+  // that was lost or a hold that lands late cannot revive it.
   async releasePending(): Promise<void> {
     const pending = this.pending;
     this.pending = null;
-    if (pending && this.billing) await this.billing.browserRelease(pending).catch(() => undefined);
+    if (pending) await this.cancelIntent({ run: pending.run, owner_id: pending.ownerId });
+  }
+
+  private async cancelIntent(intent: Pick<IntentRow, "run" | "owner_id">): Promise<void> {
+    if (!this.billing) return;
+    try {
+      await this.billing.browserRelease({ ownerId: intent.owner_id, run: intent.run });
+      this.sql.exec("DELETE FROM browser_meter_intent WHERE run = ?", intent.run);
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          service: "browser-gateway",
+          event: "browser_hold_cancel_failed",
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  }
+
+  private intents(): IntentRow[] {
+    this.table();
+    return this.sql.exec<IntentRow>("SELECT run, owner_id, created_at FROM browser_meter_intent").toArray();
   }
 
   used(sessionId: string | undefined): void {
@@ -116,7 +159,8 @@ export class BrowserSessionMeter {
 
   nextDue(): number | null {
     const rows = this.rows();
-    if (rows.length === 0) return null;
+    const intents = this.intents();
+    if (rows.length === 0 && intents.length === 0) return null;
     const now = this.now();
     return Math.max(
       now + 1_000,
@@ -126,6 +170,7 @@ export class BrowserSessionMeter {
             ? now
             : Math.min(row.settled_through + SETTLE_EVERY_MS, row.last_used_at + this.keepAliveMs + EXPIRY_GRACE_MS),
         ),
+        ...intents.map((intent) => intent.created_at + INTENT_RECHECK_MS),
       ),
     );
   }
@@ -134,7 +179,13 @@ export class BrowserSessionMeter {
     if (!this.billing) {
       this.table();
       this.sql.exec("DELETE FROM browser_meter");
+      this.sql.exec("DELETE FROM browser_meter_intent");
       return;
+    }
+    // Admission runs inside one exclusive request, so an intent that is not this instance's acquisition in progress
+    // was left by a request that a reset or a failed cancel cut short.
+    for (const intent of this.intents()) {
+      if (intent.run !== this.pending?.run) await this.cancelIntent(intent);
     }
     let closedByCloudflare: Map<string, number> | undefined;
     let live: Set<string> | undefined;

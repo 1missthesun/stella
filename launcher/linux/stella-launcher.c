@@ -4120,82 +4120,11 @@ out:
     free(tree); free(back); free(to);
 }
 
-/* known with HEAD's own changes since it applied again in order, each with its
- * message: the commits on HEAD's first-parent line after known that the
- * published history doesn't have (changes applied here, changes merged from
- * the user's other computers). known itself when there are none; NULL when
- * the published history isn't here to tell them apart, or one of them doesn't
- * apply cleanly onto known (or brings published commits newer than known). */
-static char *replay_own_changes(const char *known) {
-    char *published = ref_commit(PUBLISHED_REF), *range, *not_published, *list, *line, *save = NULL, *cur;
-    int count = 0;
-    if (!published) return NULL;
-    range = xasprintf("%s..HEAD", known);
-    not_published = xasprintf("^%s", published);
-    list = GIT("rev-list", "--first-parent", "--reverse", "--parents", range, not_published);
-    free(range);
-    free(not_published);
-    if (!list) { free(published); return NULL; }
-    cur = xstrdup(known);
-    for (line = strtok_r(list, "\n", &save); line && cur; line = strtok_r(NULL, "\n", &save)) {
-        char *fields = NULL, *commit = strtok_r(line, " ", &fields), *first = strtok_r(NULL, " ", &fields), *other;
-        char *message, *tree = NULL, *next = NULL;
-        if (!commit || !first) continue;
-        other = strtok_r(NULL, " ", &fields);
-        if (other && is_ancestor(other, published)) continue; /* an update */
-        if (other) {
-            /* A merge from elsewhere: merged again, unless it would bring published
-             * commits known doesn't have (the version being left). */
-            char *base = GIT("merge-base", other, published);
-            int newer = base && !is_ancestor(base, known);
-            free(base);
-            if (newer) { free(cur); cur = NULL; break; }
-            tree = clean_merge_tree(NULL, cur, other);
-        } else {
-            tree = clean_merge_tree(first, cur, commit);
-        }
-        message = tree ? GIT("log", "-1", "--format=%B", commit) : NULL;
-        if (message)
-            next = other ? git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-p", other, "-m", message, NULL},
-                                   P.app, IDENTITY_ENV)
-                         : git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-m", message, NULL}, P.app,
-                                   IDENTITY_ENV);
-        free(message);
-        free(tree);
-        free(cur);
-        cur = next;
-        count++;
-    }
-    free(list);
-    free(published);
-    if (cur && count) LOG("recovery: %d change(s) of this install's own go again onto %.12s", count, known);
-    return cur;
-}
-
-/* Back to the last working version. Automatic (a start that failed) only when
- * this install's own changes since then come along: 1, changing nothing, when
- * they wouldn't. Chosen in the recovery window, it goes back regardless; they
- * stay under RETURNED_FROM_REF. */
-static int return_to_known_good(int automatic) {
+static int return_to_known_good(void) {
     StrList dirty = {0};
-    char *head, *known_tree, *head_tree, *signed_head, *replayed = NULL;
+    char *head, *known_tree, *head_tree, *signed_head;
     if (!has_known_good()) return reinstall();
-    {
-        char *known = GIT("rev-parse", KNOWN_GOOD_REF "^{commit}"), *at = GIT("rev-parse", "HEAD");
-        if (known && at && strcmp(known, at) != 0 && is_ancestor(known, at)) {
-            replayed = replay_own_changes(known);
-            if (!replayed && automatic) {
-                LOG("recovery: this install's own changes since %.12s don't go again onto it; not going back by itself",
-                    known);
-                free(known);
-                free(at);
-                return 1;
-            }
-        }
-        free(known);
-        free(at);
-    }
-    if (changed_files(&dirty) != 0) { free(replayed); return -1; }
+    if (changed_files(&dirty) != 0) return -1;
     if (dirty.count) {
         char *stamp = iso_now(), *msg = xasprintf("Stella recovery %s", stamp);
         char *out = git_run((const char *const[]){"stash", "push", "--include-untracked", "-m", msg, NULL}, P.app,
@@ -4203,17 +4132,14 @@ static int return_to_known_good(int automatic) {
         free(stamp);
         free(msg);
         sl_free(&dirty);
-        if (!out) { free(replayed); return -1; }
+        if (!out) return -1;
         free(out);
         LOG("recovery: stashed uncommitted changes");
     }
     head = GIT("rev-parse", "HEAD");
     known_tree = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}");
     head_tree = GIT("rev-parse", "HEAD^{tree}");
-    if (!head || !known_tree || !head_tree) {
-        free(head); free(known_tree); free(head_tree); free(replayed);
-        return -1;
-    }
+    if (!head || !known_tree || !head_tree) { free(head); free(known_tree); free(head_tree); return -1; }
     if (strcmp(known_tree, head_tree) != 0) {
         char *known = GIT("rev-parse", KNOWN_GOOD_REF "^{commit}");
         if (known && is_ancestor(known, head)) {
@@ -4224,31 +4150,22 @@ static int return_to_known_good(int automatic) {
             char *saved = GIT("update-ref", RETURNED_FROM_REF, head);
             char *moved = saved ? GIT("reset", "--hard", "--quiet", known) : NULL;
             free(saved);
-            if (!moved) { free(known); free(head); free(known_tree); free(head_tree); free(replayed); return -1; }
+            if (!moved) { free(known); free(head); free(known_tree); free(head_tree); return -1; }
             LOG("recovery: went back from %.12s to the last working version %.12s", head, known);
             free(moved);
-            if (replayed && strcmp(replayed, known) != 0) {
-                char *on = GIT("merge", "--ff-only", "--quiet", replayed);
-                if (on) LOG("recovery: this install's own changes are back on top: %.12s", replayed);
-                else LOG("recovery: putting this install's own changes back failed: %s", last_error());
-                free(on);
-            }
         } else {
             char *commit = git_run((const char *const[]){"commit-tree", known_tree, "-p", head, "-m",
                                                          RETURN_SUBJECT, NULL},
                                    P.app, IDENTITY_ENV);
             char *merged = commit ? GIT("merge", "--ff-only", commit) : NULL;
-            if (!merged) {
-                free(commit); free(known); free(head); free(known_tree); free(head_tree); free(replayed);
-                return -1;
-            }
+            if (!merged) { free(commit); free(known); free(head); free(known_tree); free(head_tree); return -1; }
             LOG("recovery: returned to known-good tree %.12s as %.12s", known_tree, commit);
             free(merged);
             free(commit);
         }
         free(known);
     }
-    free(head); free(known_tree); free(head_tree); free(replayed);
+    free(head); free(known_tree); free(head_tree);
     forget_deps();
     signed_head = sign_head(NULL);
     if (!signed_head) return -1;
@@ -5010,8 +4927,7 @@ static int finish_setup_before_exit(void) {
     LOG("launcher: Stella quit during its first-install setup; finishing that before exiting");
     g_reopened = 0;
     g_finishing_setup = 1;
-    /* "Shut down" in the launcher window doesn't wait for it: the next launch resumes. */
-    while (hydration_running() && !g_reopened && !g_shutdown) usleep(200000);
+    while (hydration_running() && !g_reopened) usleep(200000);
     g_finishing_setup = 0;
     reopened = g_reopened;
     g_reopened = 0;
@@ -5487,13 +5403,6 @@ static char *prepare_for_launch_steps(void) {
         git_dir = xasprintf("%s/.git", P.app);
     }
     g_bundle_stage = 0;
-    /* Opening Stella again (or a restart) while hydration still installs the packages waits
-     * for it, rather than installing them a second time beside it in the same folder. */
-    if (hydration_running()) {
-        LOG("launcher: first-install setup is still running; waiting for it before starting Stella");
-        progress_show("Finishing setup…", 0.40, 0.90);
-        while (hydration_running()) usleep(250000);
-    }
     setup_step("git");
     if (ensure_git() != 0) { free(git_dir); return NULL; }
     if (!g_signer && !(g_signer = signer_create())) { free(git_dir); return NULL; }
@@ -5740,9 +5649,8 @@ static int fall_back_from_engine(const char *ran_engine) {
         LOG("recovery: stella-engine %s could not start; going back to the last working version (engine %s)",
             ran_engine, known_engine ? known_engine : "Electron");
         progress_show("Restoring the last working version…", 0, 0.30);
-        int rc = return_to_known_good(1);
-        if (rc == 0) go = 1;
-        else if (rc < 0) LOG("recovery: going back failed: %s", last_error());
+        if (return_to_known_good() == 0) go = 1;
+        else LOG("recovery: going back failed: %s", last_error());
     }
     free(list);
     free(list_path);
@@ -5823,7 +5731,7 @@ static int launcher_run(void) {
                 LOG("outside: accepting failed: %s", last_error());
         } else if (command == CMD_RETURN) {
             progress_show("Restoring the last working version…", 0, 0.30);
-            if (return_to_known_good(0) != 0) LOG("recovery: return failed: %s", last_error());
+            if (return_to_known_good() != 0) LOG("recovery: return failed: %s", last_error());
         } else if (command == CMD_REINSTALL) {
             progress_show("Reinstalling Stella…", 0, 0.15);
             if (reinstall() != 0) LOG("recovery: reinstall failed: %s", last_error());

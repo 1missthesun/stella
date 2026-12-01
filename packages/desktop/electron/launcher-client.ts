@@ -277,7 +277,7 @@ export const handOverToStagedLauncherAtStart = (): boolean => {
   if (!isLauncherPresent()) return false;
   const plan = findStagedLauncher(appDir);
   if (!plan || !startStagedLauncher(plan)) return false;
-  send({ op: "exiting", code: 0, expected: true });
+  send({ op: "exiting", code: 0 });
   return true;
 };
 

@@ -115,7 +115,7 @@ final class RuneView: UIView {
   func start(dark: Bool) {
     guard host == nil else { return }
     let size = bounds.size
-    let scale = Float(window?.screen.scale ?? UIScreen.main.scale)
+    let scale = Float(renderScale)
     let me = Unmanaged.passUnretained(self).toOpaque()
     host = sme_create(Unmanaged.passUnretained(layer).toOpaque(), Float(size.width), Float(size.height), scale, dark, { ctx in
       guard let ctx else { return }
@@ -126,6 +126,8 @@ final class RuneView: UIView {
     lastScale = CGFloat(scale)
     pushInsets()
     pushAccessibility()
+    // Posted on whichever thread noticed.
+    NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.thermalChanged() }
     for name in [UIAccessibility.reduceTransparencyStatusDidChangeNotification, UIAccessibility.darkerSystemColorsStatusDidChangeNotification, UIAccessibility.reduceMotionStatusDidChangeNotification] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.pushAccessibility() }
     }
@@ -177,7 +179,7 @@ final class RuneView: UIView {
     if let host {
       // Whatever changed while away (size, safe area, appearance) and a whole fresh frame.
       let size = bounds.size
-      let scale = window?.screen.scale ?? UIScreen.main.scale
+      let scale = renderScale
       lastSize = size
       lastScale = scale
       sme_resize(host, Float(size.width), Float(size.height), Float(scale))
@@ -205,7 +207,7 @@ final class RuneView: UIView {
     ticks += 1
     let began = CACurrentMediaTime()
     KeyboardWatch.shared.frameDuration = l.targetTimestamp - l.timestamp
-    KeyboardWatch.shared.frame(host, target: l.targetTimestamp, scale: window?.screen.scale ?? UIScreen.main.scale)
+    KeyboardWatch.shared.frame(host, target: l.targetTimestamp, scale: renderScale)
     // Step motion to when this frame reaches the screen, not to when this callback happened to run.
     let f = sme_frame_at(host, l.targetTimestamp - CACurrentMediaTime())
     if f.drew {
@@ -232,13 +234,14 @@ final class RuneView: UIView {
         #endif
       }
     }
+    pace(l, fast: !fingers.isEmpty || f.scrolling || KeyboardWatch.shared.moving)
     let rests = !f.animating && !KeyboardWatch.shared.moving && fingers.isEmpty
     LagRecorder.shared.hold(.keyboard, KeyboardWatch.shared.moving)
     if fingers.isEmpty && !f.animating {
       LagRecorder.shared.hold(.scroll, false)
       LagRecorder.shared.hold(.drag, false)
     }
-    LagRecorder.shared.tick(l, began: began, frame: f, touching: !fingers.isEmpty, keyboard: KeyboardWatch.shared.moving || KeyboardWatch.shared.liveValue > 0, continues: !rests)
+    LagRecorder.shared.tick(l, began: began, frame: f, touching: !fingers.isEmpty, keyboard: KeyboardWatch.shared.moving || KeyboardWatch.shared.liveValue > 0, continues: !rests, askedHz: paceTop)
     if rests {
       l.isPaused = true
       if f.wake_after >= 0 {
@@ -246,6 +249,23 @@ final class RuneView: UIView {
         wakeTimer = Timer.scheduledTimer(withTimeInterval: max(0.001, f.wake_after), repeats: false) { [weak self] _ in self?.wake() }
       }
     }
+  }
+
+  /// The highest rate the display link runs at now (`pace`).
+  private var paceTop: Float = 120
+
+  /// The display link's rate: 120 Hz only while something moves with the finger (a touch, the
+  /// scroll it threw, a glide, the keyboard), as UIKit's scroll views do; 60 for the app's own
+  /// motion (an indicator, a reply easing in, the dictation level); each halved while iOS reports
+  /// the phone hot, so a warm phone keeps pace rather than throttling into stutter. Motion steps
+  /// to each frame's target time, so it runs at the same speed at any rate.
+  private func pace(_ l: CADisplayLink, fast: Bool) {
+    guard #available(iOS 15.0, *) else { return }
+    let hot = Self.hot
+    let top: Float = fast ? (hot ? 60 : 120) : (hot ? 30 : 60)
+    guard top != paceTop else { return }
+    paceTop = top
+    l.preferredFrameRateRange = top == 120 ? CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120) : CAFrameRateRange(minimum: top, maximum: top, preferred: top)
   }
 
   func resetRecording() {
@@ -275,7 +295,7 @@ final class RuneView: UIView {
     super.layoutSubviews()
     statusBarTaps.fit(bounds)
     let size = bounds.size
-    let scale = window?.screen.scale ?? UIScreen.main.scale
+    let scale = renderScale
     (layer as! CAMetalLayer).drawableSize = CGSize(width: size.width * scale, height: size.height * scale)
     if let host, size != lastSize || scale != lastScale {
       lastSize = size
@@ -291,10 +311,40 @@ final class RuneView: UIView {
     pushInsets()
   }
 
-  /// Reduce Transparency turns Rune's glass solid; Increase Contrast strengthens its edges.
+  /// Whether iOS reports the phone hot (thermal state serious or critical): it is throttling the
+  /// processor and graphics, so the app halves its frame rate (`pace`), draws at 2x rather than 3x
+  /// (`renderScale`, under half the pixels to shade) and makes its glass solid (`pushAccessibility`),
+  /// and a hot phone stays smooth at the lower rate instead of missing frames at the higher one.
+  static var hot: Bool {
+    #if STELLA_DEV
+    if forcedHot { return true }
+    #endif
+    return ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+  }
+
+  #if STELLA_DEV
+  /// Dev launches can act hot on a cool phone (`STELLA_FORCE_HOT=1`).
+  private static let forcedHot = ProcessInfo.processInfo.environment["STELLA_FORCE_HOT"] == "1"
+  #endif
+
+  /// Device pixels per point the app draws at: the screen's, or at most 2 while the phone is hot
+  /// (`hot`); the layer scales the frame to the screen.
+  private var renderScale: CGFloat {
+    let screen = window?.screen.scale ?? UIScreen.main.scale
+    return Self.hot ? min(screen, 2) : screen
+  }
+
+  /// The phone got hot or cooled down: the scale and materials that suit it.
+  private func thermalChanged() {
+    setNeedsLayout()
+    pushAccessibility()
+  }
+
+  /// Reduce Transparency turns Rune's glass solid, as does a hot phone (`hot`); Increase Contrast
+  /// strengthens its edges.
   private func pushAccessibility() {
     guard let host else { return }
-    sme_accessibility(host, UIAccessibility.isReduceTransparencyEnabled, UIAccessibility.isDarkerSystemColorsEnabled, UIAccessibility.isReduceMotionEnabled)
+    sme_accessibility(host, UIAccessibility.isReduceTransparencyEnabled || Self.hot, UIAccessibility.isDarkerSystemColorsEnabled, UIAccessibility.isReduceMotionEnabled)
     wake()
   }
 

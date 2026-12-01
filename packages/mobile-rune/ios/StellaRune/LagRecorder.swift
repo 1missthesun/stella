@@ -35,6 +35,9 @@ final class LagRecorder {
     var gpuMs = 0.0
     var effects = 0, instances = 0, nodes = 0
     var touching = false, keyboard = false, fxMoving = false
+    /// The longest frame period the app asked the display link for in this second (`RuneView.pace`):
+    /// a second that asked for 60 Hz at all isn't held to 120.
+    var askedMs = 0.0
     /// The moments any of its ticks fell in (`Moment` bits).
     var moments = 0
   }
@@ -140,7 +143,7 @@ final class LagRecorder {
 
   /// One display-link tick: `began` when its callback started, `continues` whether it left the
   /// link running (so the next tick is due one period on).
-  func tick(_ l: CADisplayLink, began: Double, frame f: SmeFrame, touching: Bool, keyboard: Bool, continues: Bool) {
+  func tick(_ l: CADisplayLink, began: Double, frame f: SmeFrame, touching: Bool, keyboard: Bool, continues: Bool, askedHz: Float) {
     let now = CACurrentMediaTime()
     let period = l.targetTimestamp - l.timestamp
     let second = Int(now)
@@ -178,6 +181,7 @@ final class LagRecorder {
     bucket.lateInside += missed > 0 && lastTickMs > period * 1000 ? 1 : 0
     lastTickMs = tickMs
     bucket.periodMs = max(bucket.periodMs, period * 1000)
+    bucket.askedMs = max(bucket.askedMs, 1000 / Double(max(askedHz, 1)))
     bucket.gapMs = max(bucket.gapMs, gapMs)
     bucket.startLateMs = max(bucket.startLateMs, startLateMs)
     bucket.tickMs += tickMs
@@ -265,14 +269,15 @@ final class LagRecorder {
 
   // MARK: - episodes
 
-  /// The display is running below the 80 Hz floor the app asks for (the link's range is 80–120).
+  /// The display is running below the 80 Hz floor the app asks for while it asks for 120 (the link's
+  /// range is then 80–120; it asks for 60 or 30 itself when nothing moves with the finger, or when hot).
   private static let cappedPeriodMs = 13.0
   private let fast = UIScreen.main.maximumFramesPerSecond >= 100
 
   private func bad(_ b: Bucket) -> (late: Bool, capped: Bool) {
     guard b.ticks >= 20 else { return (false, false) }
     // A 60 Hz display (older phones, the simulator) is at its own rate, not held below one.
-    return (Double(b.lateTicks) / Double(b.ticks) >= 0.08, fast && b.periodMs >= Self.cappedPeriodMs)
+    return (Double(b.lateTicks) / Double(b.ticks) >= 0.08, fast && b.askedMs < Self.cappedPeriodMs && b.periodMs >= Self.cappedPeriodMs)
   }
 
   private func closed(_ b: Bucket, now: Double) {
@@ -330,7 +335,7 @@ final class LagRecorder {
     if let thermal = s["thermal"] as? String, thermal == "serious" || thermal == "critical" {
       return "The phone is hot (thermal state \(thermal)): iOS is throttling the processor, graphics and display."
     }
-    if n(d, "periodMs") >= Self.cappedPeriodMs, n(d, "latePct") < 8 {
+    if n(d, "periodMs") >= Self.cappedPeriodMs, n(d, "askedHz") > 1000 / Self.cappedPeriodMs, n(d, "latePct") < 8 {
       return "The display ran at \(Int((1000 / max(1, n(d, "periodMs"))).rounded())) Hz, below the 80–120 Hz the app asks for, with frames otherwise on time: a system limit (thermal state \(s["thermal"] ?? "?"))."
     }
     var out = "Frames arrived late (\(Int(n(d, "latePct")))% of them, \(Int(n(d, "missed"))) missed). "
@@ -394,6 +399,7 @@ final class LagRecorder {
       "lateInsidePct": r(100 * Double(bs.reduce(0) { $0 + $1.lateInside }) / Double(max(1, bs.reduce(0) { $0 + $1.lateTicks }))),
       "missed": bs.reduce(0) { $0 + $1.missed },
       "periodMs": r(periods[periods.count / 2]), "periodMaxMs": r(periods.last ?? 0),
+      "askedHz": Int((1000 / max(bs.map(\.askedMs).sorted()[bs.count / 2], 1)).rounded()),
       "gapMaxMs": r(top(\.gapMs)), "startLateMaxMs": r(top(\.startLateMs)),
       "tickMs": r(sum(\.tickMs) / Double(ticks)), "tickMaxMs": r(top(\.tickMaxMs)),
       "acquireMs": r(sum(\.acquireMs) / Double(drew)), "updateMs": r(sum(\.updateMs) / Double(drew)), "updateMaxMs": r(top(\.updateMaxMs)), "drainMs": r(sum(\.drainMs) / Double(drew)),

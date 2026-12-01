@@ -17,6 +17,7 @@ typedef struct {
   bool animating;
   double wake_after; // seconds; negative = none scheduled
   uint64_t cpu_us;
+  bool scrolling; // a finger, momentum or a glide moves a scroll viewport
 } SmeFrame;
 
 void sme_init(sme_event_cb events, sme_event_cb native, void *ctx);

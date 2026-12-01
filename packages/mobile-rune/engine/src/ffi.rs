@@ -97,6 +97,8 @@ pub struct SmeFrame {
     /// Seconds until the engine wants another frame (negative: none scheduled).
     pub wake_after: f64,
     pub cpu_us: u64,
+    /// A finger, momentum or a glide moves a scroll viewport: the display link's fast rate.
+    pub scrolling: bool,
 }
 
 /// Attaches the engine to `layer` (a `CAMetalLayer *`) at `w`×`h` points and `scale`.
@@ -233,7 +235,7 @@ pub extern "C" fn sme_frame(h: *mut Host) -> SmeFrame {
 /// the callback ran. Zero or negative steps to now.
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_frame_at(h: *mut Host, ahead: f64) -> SmeFrame {
-    let Some(h) = host(h) else { return SmeFrame { drew: false, animating: false, wake_after: -1.0, cpu_us: 0 } };
+    let Some(h) = host(h) else { return SmeFrame { drew: false, animating: false, wake_after: -1.0, cpu_us: 0, scrolling: false } };
     let t0 = crate::trace::begin();
     crate::stage::step();
     let t_frame = crate::trace::begin();
@@ -257,7 +259,8 @@ pub extern "C" fn sme_frame_at(h: *mut Host, ahead: f64) -> SmeFrame {
     for hp in haptics {
         crate::native::send(json!({ "t": "haptic", "kind": format!("{hp:?}") }));
     }
-    SmeFrame { drew: f.drew, animating: f.animating || crate::stage::moving(), wake_after: f.wake_after_secs.unwrap_or(-1.0), cpu_us: f.cpu_us }
+    let scrolling = h.host.runtime().scroll_active();
+    SmeFrame { drew: f.drew, animating: f.animating || crate::stage::moving(), wake_after: f.wake_after_secs.unwrap_or(-1.0), cpu_us: f.cpu_us, scrolling }
 }
 
 #[unsafe(no_mangle)]

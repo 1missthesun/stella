@@ -236,7 +236,7 @@ final class App {
     var gaps: [Double] = []
     for i in 1..<max(1, times.count) { gaps.append((times[i] - times[i - 1]) * 1000) }
     let cpu = r.frameCpuUs.map { Double($0) / 1000 }
-    var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "periodMs": r.framePeriods.map { $0 * 1000 }, "kb": r.frameKb, "rssMB": Memory.residentMB(), "wallMs": wallMs, "processCpuMs": Memory.cpuMs() - perfFrom.cpuMs, "gpuMs": Double(sme_gpu_busy_us() &- perfGpuFrom) / 1000]
+    var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "periodMs": r.framePeriods.map { $0 * 1000 }, "kb": r.frameKb, "rssMB": Memory.residentMB(), "wallMs": wallMs, "processCpuMs": Memory.cpuMs() - perfFrom.cpuMs, "gpuMs": Double(sme_gpu_busy_us() &- perfGpuFrom) / 1000, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "hot": RuneView.hot]
     #if STELLA_DEV
     obj["engine"] = Trace.stopEngine()
     obj["frameAt"] = times.map { ($0 - processStart) * 1000 }

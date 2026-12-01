@@ -58,8 +58,13 @@ export const gestureRefusal = (method: ViewCallMethod, rule: ViewGestureRule): s
 
 // ---------------------------------------------------------------- media an inline view shows
 
-/** A source an inline view may show: only what it carries itself (a data: URI). Renderers check it again before loading anything. */
-export const isContainedSource = (src: unknown): src is string => typeof src === "string" && /^\s*data:/iu.test(src);
+/**
+ * A source an inline view may show: only what it carries itself, a data: URI as the exact string, with no leading space and no
+ * control characters (so no loader can trim, split or reread it as something else). Renderers check each value again right
+ * before they hand it to a loader.
+ */
+// eslint-disable-next-line no-control-regex
+export const isContainedSource = (src: unknown): src is string => typeof src === "string" && /^data:[^\u0000-\u001f\u007f]*$/iu.test(src);
 const contained = isContainedSource;
 
 /** How deep containTree looks; anything deeper is removed, not trusted. */

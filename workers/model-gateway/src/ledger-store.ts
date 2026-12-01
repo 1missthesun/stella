@@ -81,6 +81,9 @@ type ResultRow = {
   created_at: number;
 };
 
+/** How many requests a capability carries at once before one has to wait for another to settle. */
+const CONCURRENT_HOLDS_PER_CAPABILITY = 4;
+
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ledger (
     jti TEXT PRIMARY KEY,
@@ -253,7 +256,11 @@ export class LedgerStore {
     const remaining = unlimited
       ? null
       : Math.max(0, row.budget - row.spent - row.reserved);
-    const held = remaining === null ? estimate : Math.min(estimate, remaining);
+    // One request holds at most its share of the capability (or its floor), so the
+    // requests a device runs at once (its chat and tasks) fit together; a hold
+    // of the whole capability sent the rest back to mint another.
+    const share = Math.max(floor, Math.floor(row.budget / CONCURRENT_HOLDS_PER_CAPABILITY));
+    const held = remaining === null ? estimate : Math.min(estimate, remaining, share);
     if (remaining !== null && (held < floor || (estimate > 0 && held <= 0))) {
       return { kind: "budget_exhausted", remainingMicroCents: remaining };
     }

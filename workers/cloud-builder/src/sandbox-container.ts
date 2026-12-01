@@ -1,4 +1,10 @@
-import { admitContainerStart, settleContainer, touchContainer } from "./container-cap.js";
+import {
+  CAP_RENEW_EVERY_MS,
+  admitContainerStart,
+  containerCapsEnabled,
+  renewContainerLease,
+  settleContainer,
+} from "./container-cap.js";
 import {
   DirectoryBackup,
   Files,
@@ -142,6 +148,9 @@ type ClosingMeter = { meter: ContainerMeter; until: number; cpuUsec?: number; ou
 const METER_CLOSING_KEY = "meterClosing";
 const METER_DUE_KEY = "meterDueAt";
 const LAST_ACTIVE_KEY = "lastActiveAt";
+/** The `started_at` of the cap lease this sandbox's running container holds. */
+const CAP_LEASE_KEY = "capLease";
+const CAP_DUE_KEY = "capDueAt";
 const BUDGET_STOP_KEY = "budgetStop";
 const LAST_ACTIVE_WRITE_EVERY_MS = 15_000;
 const RELEASE_DUE_KEY = "releaseDueAt";
@@ -723,7 +732,7 @@ export class Sandbox extends DurableObject<Env> {
       else await this.#adoptSpare(boot);
     }
     if (this.#container.running) {
-      if (!joined) await touchContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
+      await this.#scheduleCapRenewal();
       await this.#extendIdleTimeout(boot);
       return;
     }
@@ -734,14 +743,14 @@ export class Sandbox extends DurableObject<Env> {
       this.ctx.storage.kv.delete(ADOPTING_KEY);
       await this.#openMeter(world);
       try {
-        await admitContainerStart(this.env, sandbox);
+        await this.#admitCapLease(sandbox);
         await this.#start(world);
       } catch (error) {
         if (this.ctx.container?.running) await this.#container.destroy().catch(() => undefined);
         // A start that failed with its container still up stays on the running meter: the meter tick bills what runs
         // and stops it when idle, and the cap row stays until that stop settles it.
         if (this.ctx.container?.running) throw error;
-        await settleContainer(this.env, sandbox).catch(() => undefined);
+        await this.#settleCapLease();
         await this.#closeMeter(Date.now(), undefined, "failed");
         throw error;
       }
@@ -865,7 +874,7 @@ export class Sandbox extends DurableObject<Env> {
       await this.#closeMeter(Date.now(), cpuUsec, "failed");
     }
     kv.delete(ADOPTING_KEY);
-    await settleContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
+    await this.#settleCapLease();
   }
 
   // Stops a spare that was handed to work of another world, so the caller boots a clean container for its own world.
@@ -876,7 +885,7 @@ export class Sandbox extends DurableObject<Env> {
       await this.#container.destroy();
       await this.#closeMeter(Date.now(), cpuUsec, "succeeded");
       this.ctx.storage.kv.delete(SPARE_KEY);
-      await settleContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
+      await this.#settleCapLease();
       console.log(
         JSON.stringify({
           level: "warn",
@@ -961,7 +970,7 @@ export class Sandbox extends DurableObject<Env> {
     } else {
       await this.#closeMeter(Date.now(), undefined, "succeeded");
     }
-    await settleContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
+    await this.#settleCapLease();
   }
 
   async release(options: SandboxReleaseOptions = {}): Promise<void> {
@@ -1059,6 +1068,7 @@ export class Sandbox extends DurableObject<Env> {
     const steps = [
       releaseDue,
       stopDue === undefined ? undefined : Math.max(stopDue, releaseDue ?? stopDue),
+      kv.get<number>(CAP_DUE_KEY),
       kv.get<ContainerMeter>(METER_KEY) ||
       kv.get<unknown[]>(METER_CLOSING_KEY)?.length ||
       kv.get<string>(ADOPTING_KEY) !== undefined
@@ -1126,11 +1136,85 @@ export class Sandbox extends DurableObject<Env> {
         kv.put(METER_DUE_KEY, Date.now() + METER_TICK_MS);
       });
     }
+    const capDue = kv.get<number>(CAP_DUE_KEY);
+    if (capDue !== undefined && capDue <= Date.now()) {
+      await this.#capTick().catch((error: unknown) => {
+        console.log(
+          JSON.stringify({
+            level: "error",
+            event: "container_cap_renew_failed",
+            sandbox: this.ctx.id.toString().slice(0, 12),
+            message: errorText(error),
+          }),
+        );
+        kv.put(CAP_DUE_KEY, Date.now() + CAP_RENEW_EVERY_MS);
+      });
+    }
     if (!this.ctx.container?.running) {
       this.#clearPendingRelease();
       this.#clearPendingStop();
     }
     await this.#armAlarm();
+  }
+
+  async #admitCapLease(sandbox: string): Promise<void> {
+    const lease = await admitContainerStart(this.env, sandbox);
+    if (lease === null) return;
+    const kv = this.ctx.storage.kv;
+    kv.put(CAP_LEASE_KEY, lease);
+    kv.put(CAP_DUE_KEY, Date.now() + CAP_RENEW_EVERY_MS);
+    await this.#armAlarm();
+  }
+
+  async #scheduleCapRenewal(): Promise<void> {
+    if (!containerCapsEnabled(this.env)) return;
+    const kv = this.ctx.storage.kv;
+    if (kv.get<number>(CAP_DUE_KEY) !== undefined) return;
+    kv.put(CAP_DUE_KEY, Date.now());
+    await this.#armAlarm();
+  }
+
+  async #settleCapLease(): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    const lease = kv.get<number>(CAP_LEASE_KEY);
+    kv.delete(CAP_LEASE_KEY);
+    kv.delete(CAP_DUE_KEY);
+    await settleContainer(this.env, this.ctx.id.toString(), Date.now(), lease).catch(() => undefined);
+  }
+
+  // Renews the running container's cap lease on its own schedule, so work that outlasts the billing ticks (or runs
+  // with no meter at all) is never taken for a vacant slot. Alarms keep the container from the platform's
+  // inactivity stop, so this also stops a container that has idled past its timeout.
+  async #capTick(): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    kv.delete(CAP_DUE_KEY);
+    if (!containerCapsEnabled(this.env)) {
+      kv.delete(CAP_LEASE_KEY);
+      return;
+    }
+    await waitOut(() => this.#booting);
+    if (!this.ctx.container?.running) {
+      if (kv.get<number>(CAP_LEASE_KEY) !== undefined) await this.#settleCapLease();
+      return;
+    }
+    const boot = kv.get<SandboxBoot>("boot");
+    const idleMs = boot ? resolvedIdleTimeoutMs(boot) : DEFAULT_IDLE_TIMEOUT_MS;
+    if (this.#inflight === 0 && Date.now() - this.#lastActiveAt >= idleMs) {
+      await this.#stopReleased("idle");
+      if (!this.ctx.container?.running) return;
+    }
+    const sandbox = this.ctx.id.toString();
+    const lease = kv.get<number>(CAP_LEASE_KEY);
+    const held = await renewContainerLease(this.env, sandbox, lease);
+    if (held === null) return;
+    if (!this.ctx.container?.running) {
+      // Stopped while the renewal was on its way: a lease it booked again must not outlive the container.
+      if (kv.get<number>(CAP_LEASE_KEY) === lease) kv.delete(CAP_LEASE_KEY);
+      await settleContainer(this.env, sandbox, Date.now(), held);
+      return;
+    }
+    if (kv.get<number>(CAP_LEASE_KEY) === lease) kv.put(CAP_LEASE_KEY, held);
+    kv.put(CAP_DUE_KEY, Date.now() + CAP_RENEW_EVERY_MS);
   }
 
   async #active<T>(work: () => Promise<T>): Promise<T> {
@@ -1501,7 +1585,7 @@ export class Sandbox extends DurableObject<Env> {
       failure = errorText(error);
     });
     if (!failure) {
-      await settleContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
+      await this.#settleCapLease();
       await this.#closeMeter(Date.now(), cpuUsec, reason === "budget" ? "aborted" : "succeeded");
     }
     console.log(

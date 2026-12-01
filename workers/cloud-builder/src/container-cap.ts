@@ -1,7 +1,8 @@
 import { cloudAgentCaps } from "./selfhost/owner-mode.js";
 
 const DEFAULT_IDLE_MS = 10 * 60_000;
-const TOUCH_EVERY_MS = 60_000;
+/** How often a running container renews its lease; a lease left unrenewed past the idle window is settled as stale. */
+export const CAP_RENEW_EVERY_MS = 60_000;
 
 export class CloudAgentCapError extends Error {
   constructor(message: string) {
@@ -49,7 +50,7 @@ const capsOf = (env: CapEnv) => {
 };
 
 const settleStale = async (db: D1Database, env: CapEnv, now: number): Promise<void> => {
-  const cutoff = now - idleMs(env) - TOUCH_EVERY_MS;
+  const cutoff = now - idleMs(env) - CAP_RENEW_EVERY_MS;
   const { results } = await db
     .prepare("SELECT sandbox, started_at, last_seen FROM cloud_container_runs WHERE last_seen < ?")
     .bind(cutoff)
@@ -92,13 +93,13 @@ const concurrencyRefusal = (maxConcurrent: number): CloudAgentCapError =>
   );
 
 /**
- * Books a slot for `sandbox` before its container starts. The capacity check
- * and the booking are one conditional write, so two sandboxes starting at once
- * can't both take the last slot; a sandbox that already holds a row keeps it.
+ * Books a slot for `sandbox` before its container starts and returns the lease it holds (its run's `started_at`), or
+ * null when no caps apply. The capacity check and the booking are one conditional write, so two sandboxes starting at
+ * once can't both take the last slot; a sandbox that already holds a row keeps it.
  */
-export const admitContainerStart = async (env: CapEnv, sandbox: string, now = Date.now()): Promise<void> => {
+export const admitContainerStart = async (env: CapEnv, sandbox: string, now = Date.now()): Promise<number | null> => {
   const caps = await readContainerCaps(env, sandbox, now);
-  if (!caps) return;
+  if (!caps) return null;
   const booked = await env.DB!
     .prepare(
       `INSERT INTO cloud_container_runs (sandbox, started_at, last_seen)
@@ -106,11 +107,13 @@ export const admitContainerStart = async (env: CapEnv, sandbox: string, now = Da
        WHERE ? <= 0
           OR EXISTS (SELECT 1 FROM cloud_container_runs WHERE sandbox = ?)
           OR (SELECT COUNT(*) FROM cloud_container_runs WHERE sandbox != ?) < ?
-       ON CONFLICT(sandbox) DO UPDATE SET last_seen = excluded.last_seen`,
+       ON CONFLICT(sandbox) DO UPDATE SET last_seen = excluded.last_seen
+       RETURNING started_at`,
     )
     .bind(sandbox, now, now, caps.maxConcurrent, sandbox, sandbox, caps.maxConcurrent)
-    .run();
-  if (booked.meta.changes === 0) throw concurrencyRefusal(caps.maxConcurrent);
+    .first<{ started_at: number }>();
+  if (!booked) throw concurrencyRefusal(caps.maxConcurrent);
+  return booked.started_at;
 };
 
 export const checkContainerCaps = async (env: CapEnv, sandbox = "", now = Date.now()): Promise<boolean> =>
@@ -150,20 +153,51 @@ const readContainerCaps = async (
   return caps;
 };
 
-const lastTouch = new Map<string, number>();
+export const containerCapsEnabled = (env: CapEnv): boolean => capsOf(env) !== null && env.DB !== undefined;
 
-export const touchContainer = async (env: CapEnv, sandbox: string, now = Date.now()): Promise<void> => {
-  if (!capsOf(env) || !env.DB) return;
-  if (now - (lastTouch.get(sandbox) ?? 0) < TOUCH_EVERY_MS) return;
-  lastTouch.set(sandbox, now);
-  await env.DB.prepare("UPDATE cloud_container_runs SET last_seen = ? WHERE sandbox = ?").bind(now, sandbox).run();
+/**
+ * Renews the exact lease `lease` names for a container that is still running and returns the lease it now holds. A
+ * lease that is gone (settled as stale while the container ran on) is booked again from `now`, without a capacity
+ * check: the container is running, so it occupies a slot whether or not one was free. Returns null when no caps apply.
+ */
+export const renewContainerLease = async (
+  env: CapEnv,
+  sandbox: string,
+  lease: number | undefined,
+  now = Date.now(),
+): Promise<number | null> => {
+  if (!containerCapsEnabled(env)) return null;
+  const db = env.DB!;
+  if (lease !== undefined) {
+    const renewed = await db
+      .prepare("UPDATE cloud_container_runs SET last_seen = ? WHERE sandbox = ? AND started_at = ?")
+      .bind(now, sandbox, lease)
+      .run();
+    if (renewed.meta.changes > 0) return lease;
+  }
+  const held = await db
+    .prepare(
+      `INSERT INTO cloud_container_runs (sandbox, started_at, last_seen) VALUES (?, ?, ?)
+       ON CONFLICT(sandbox) DO UPDATE SET last_seen = excluded.last_seen
+       RETURNING started_at`,
+    )
+    .bind(sandbox, now, now)
+    .first<{ started_at: number }>();
+  return held?.started_at ?? null;
 };
 
-export const settleContainer = async (env: CapEnv, sandbox: string, now = Date.now()): Promise<void> => {
+/** Books the run of `sandbox` and frees its slot; with `lease`, only that exact run. */
+export const settleContainer = async (
+  env: CapEnv,
+  sandbox: string,
+  now = Date.now(),
+  lease?: number,
+): Promise<void> => {
   if (!capsOf(env) || !env.DB) return;
-  lastTouch.delete(sandbox);
   const row = await env.DB.prepare("SELECT started_at FROM cloud_container_runs WHERE sandbox = ?")
     .bind(sandbox)
     .first<{ started_at: number }>();
-  if (row) await settleRow(env.DB, { sandbox, started_at: row.started_at }, now);
+  if (row && (lease === undefined || row.started_at === lease)) {
+    await settleRow(env.DB, { sandbox, started_at: row.started_at }, now);
+  }
 };

@@ -35,7 +35,10 @@ export type ComputerDeps = {
   /** Fires when the runtime (re)starts. */
   onRuntimeReady(listener: () => void): () => void;
   conversationId(): Promise<string | null>;
-  signedIn(): Promise<boolean>;
+  /** Whether an account is signed in here, from what this computer has stored. */
+  signedIn(): boolean;
+  /** Fires when someone may have signed in or out here. */
+  onAccountChange(listener: () => void): () => void;
   inboxDir: string;
   /** This computer's own store (services/local-owner), served while no one is signed in here. */
   owner?: {
@@ -70,7 +73,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const channels = new Map<string, Channel>();
   const uploads = new Map<string, { path: string; size: number }>();
   /** Live views devices watch on this computer's store, by device and the device's id for each. */
-  const lives = new Map<string, { device: string; stop: () => void }>();
+  const lives = new Map<string, { device: string; id: string; stop: () => void }>();
 
   const inboxOf = (device: string) => join(deps.inboxDir, peerTag(device));
   const key = (device: string, ch: string) => `${device}\0${ch}`;
@@ -102,21 +105,40 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     }
   };
 
-  const ownerOpen = async (): Promise<boolean> => Boolean(deps.owner) && !(await deps.signedIn().catch(() => false));
+  /** Signed in here or not, failing closed: an error counts as signed in. */
+  const signedIn = (): boolean => {
+    try {
+      return deps.signedIn();
+    } catch {
+      return true;
+    }
+  };
+  const ownerOpen = (): boolean => Boolean(deps.owner) && !signedIn();
 
-  const watchLive = async (device: string, body: Extract<P2pRequest, { m: "live.sub" }>) => {
+  /** Someone signed in here: the store's live views close, and their devices hear why. */
+  const closeOwnerLives = () => {
+    for (const [liveKey, live] of [...lives]) {
+      lives.delete(liveKey);
+      live.stop();
+      emit(live.device, { t: "live", id: live.id, frame: { t: "error", error: ACCOUNT_OWNS } });
+    }
+  };
+
+  const watchLive = (device: string, body: Extract<P2pRequest, { m: "live.sub" }>) => {
     if (typeof body.id !== "string" || !/^[\w-]{1,64}$/.test(body.id) || typeof body.view !== "string") throw new Error("Bad live view.");
     stopLive(device, body.id);
     const send = (frame: P2pLiveFrame) => emit(device, { t: "live", id: body.id, frame });
-    if (!(await ownerOpen())) {
+    if (!ownerOpen()) {
       send({ t: "error", error: ACCOUNT_OWNS });
       return null;
     }
     if ([...lives.values()].filter((live) => live.device === device).length >= MAX_LIVE_PER_DEVICE) throw new Error("Too many live views.");
-    const entry: { device: string; stop: () => void } = { device, stop: () => undefined };
+    const entry = { device, id: body.id, stop: () => undefined as void };
     lives.set(key(device, body.id), entry);
     entry.stop = deps.owner!.watch(body.view, body.args ?? {}, (frame) => {
-      if (lives.get(key(device, body.id)) === entry) send(frame);
+      if (lives.get(key(device, body.id)) !== entry) return;
+      if (ownerOpen()) send(frame);
+      else closeOwnerLives();
     });
     return null;
   };
@@ -210,7 +232,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
           name: deps.name(),
           platform: deps.platform,
           conversationId: await deps.conversationId().catch(() => null),
-          signedIn: await deps.signedIn().catch(() => false),
+          signedIn: signedIn(),
           ...(deps.owner ? { owner: true } : {}),
         };
         return hello;
@@ -234,7 +256,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         let path: string | null = null;
         let mimeType: string | null = null;
         if ("drive" in body) {
-          if (typeof body.drive !== "string" || !(await ownerOpen())) throw new Error("That file isn't in this computer's Drive.");
+          if (typeof body.drive !== "string" || !ownerOpen()) throw new Error("That file isn't in this computer's Drive.");
           const preview = PAGE_PREVIEW_SHAPES.find((shape) => shape === body.preview);
           if (body.preview !== undefined && !preview) throw new Error("That isn't a page preview.");
           const file = await deps.owner!.driveFile(body.drive, preview);
@@ -290,11 +312,11 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       }
       case "rpc": {
         if (typeof body.name !== "string" || !body.name) throw new Error("Bad call.");
-        if (!(await ownerOpen())) return { ok: false, error: ACCOUNT_OWNS } satisfies RpcResponse;
+        if (!ownerOpen()) return { ok: false, error: ACCOUNT_OWNS } satisfies RpcResponse;
         return await deps.owner!.call(body.name, body.args ?? {});
       }
       case "live.sub":
-        return await watchLive(device, body);
+        return watchLive(device, body);
       case "live.unsub":
         stopLive(device, typeof body.id === "string" ? body.id : "");
         return null;
@@ -315,6 +337,9 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         for (const channel of channelsOf(event.id)) closeChannel(channel);
         stopLives(event.id);
       }
+    }),
+    deps.onAccountChange(() => {
+      if (!ownerOpen()) closeOwnerLives();
     }),
     deps.onPiChatEvents((payload) => {
       for (const journal of payload.events) {

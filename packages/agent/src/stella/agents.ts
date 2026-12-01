@@ -3976,8 +3976,15 @@ export function stellaAgents(host: StellaAgentsHost) {
       const directory = host.directory;
       const unanswered = await recentTeammates(store, agentConversationId, role, context).catch(() => [] as string[]);
       const helperIds = working.map(([threadId]) => threadId);
+      // A helper that ran here, or was stopped, is already settled by its record above: the directory's row for it can
+      // lag (its end is still queued for the account) and must not count it as at work again.
+      const settledHere = new Set(
+        Object.entries(helpers?.agents ?? {})
+          .filter(([, agent]) => wasStopped(agent) || (!runsElsewhere(agent) && agent.conversationId >= 0))
+          .map(([threadId]) => threadId),
+      );
       const teammates = unanswered.filter((threadId) => !(threadId in (helpers?.agents ?? {})));
-      const ids = [...new Set([...helperIds, ...teammates])].slice(0, DIRECTORY_THREAD_IDS_MAX);
+      const ids = [...new Set([...helperIds.filter((threadId) => !settledHere.has(threadId)), ...teammates])].slice(0, DIRECTORY_THREAD_IDS_MAX);
       const lists = await Promise.all([
         ids.length > 0 ? directory.list(context, { threadIds: ids }).catch(() => undefined) : undefined,
         directory.list(context).catch(() => undefined),
@@ -3985,7 +3992,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       const rows = new Map<string, AgentDirectoryAgentRow>();
       for (const listed of lists) for (const row of listed && !listed.unavailable ? listed.agents : []) rows.set(row.threadId, row);
       for (const row of rows.values()) {
-        if (row.threadId === role.threadId) continue;
+        if (row.threadId === role.threadId || settledHere.has(row.threadId)) continue;
         const atWork = isLiveAgentStatus(row.status) && row.status !== "waiting";
         if (row.parentThreadId === role.threadId || helperIds.includes(row.threadId)) {
           if (atWork) found.push(helperWaker(row.description));

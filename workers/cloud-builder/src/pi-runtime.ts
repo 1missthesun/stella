@@ -213,8 +213,6 @@ export type PiAuthority = {
   conversationId: string;
   audience: ManagedModelAudience;
   budgetMicroCents: number;
-  /** Near a paid limit: new conversations use the lighter model until then (ms). */
-  lighterUntil?: number;
   execution: PiExecution;
 };
 
@@ -744,7 +742,6 @@ export class PiConversationRuntime {
       execution,
       audience: authority.audience,
       budgetMicroCents: authority.budgetMicroCents,
-      ...(authority.lighterUntil !== undefined ? { lighterUntil: authority.lighterUntil } : {}),
       agentTypes: ["general"],
     });
     return { token: minted.token, expiresAt: minted.expiresAt };

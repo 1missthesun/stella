@@ -244,6 +244,8 @@ struct ShellResult {
     let code: Int32
     let stdout: String
     let stderr: String
+    /// stdout as it came, for output that isn't text (file content).
+    var stdoutBytes = Data()
 }
 
 enum Shell {
@@ -312,7 +314,8 @@ enum Shell {
         return ShellResult(
             code: process.terminationStatus,
             stdout: String(decoding: outData, as: UTF8.self),
-            stderr: String(decoding: errData, as: UTF8.self))
+            stderr: String(decoding: errData, as: UTF8.self),
+            stdoutBytes: outData)
     }
 
     final class Flag { var value = false }

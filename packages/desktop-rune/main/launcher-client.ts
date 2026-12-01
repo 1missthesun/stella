@@ -228,23 +228,37 @@ export const quitAsSecondInstance = async () => {
   app.quit();
 };
 
-export const signHead = async (cwd: string): Promise<void> => {
-  if (!isLauncherPresent()) return;
-  const commit = await git(cwd, ["rev-parse", "HEAD"]);
+const requestSignature = (op: "sign" | "sign-commit", commit: string): Promise<void> => {
   const id = nextSignId++;
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingSigns.delete(id);
       reject(new Error("The launcher did not answer the signing request."));
     }, SIGN_TIMEOUT_MS);
     timer.unref?.();
     pendingSigns.set(id, { resolve, reject, timer });
-    if (!send({ op: "sign", id, commit })) {
+    if (!send({ op, id, commit })) {
       clearTimeout(timer);
       pendingSigns.delete(id);
       reject(new Error("The launcher channel is closed."));
     }
   });
+};
+
+export const signHead = async (cwd: string): Promise<void> => {
+  if (!isLauncherPresent()) return;
+  await requestSignature("sign", await git(cwd, ["rev-parse", "HEAD"]));
+};
+
+/**
+ * Before a move of the checkout onto `commit` (app-source moveHead): the launcher signs it first, so HEAD is signed
+ * the moment the move lands, and a move cut short runs between two signed versions, which the launcher settles at
+ * its next start before it looks for changes made outside Stella. Only launchers that announce it
+ * (STELLA_LAUNCHER_SIGN_COMMIT) know the request; under older ones the move is signed after it lands, as before.
+ */
+export const signCommit = async (_cwd: string, commit: string): Promise<void> => {
+  if (!isLauncherPresent() || process.env.STELLA_LAUNCHER_SIGN_COMMIT !== "1") return;
+  await requestSignature("sign-commit", commit);
 };
 
 export const assertHeadSigned = async (cwd: string): Promise<void> => {

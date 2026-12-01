@@ -137,6 +137,12 @@ type AppSourceServiceOptions = {
   log: (event: string, data: Record<string, unknown>) => void;
   /** The fork holds this checkout's HEAD: just pushed there, or found there when the fork is fetched (at launch). */
   onForkCurrent?: (cwd: string) => void | Promise<void>;
+  /**
+   * Before the checkout moves onto `to` (before its journal is written): the launcher signs `to`, so the move's both
+   * ends are signed versions and a move cut short is settled by the launcher at its next start, never shown as a
+   * change made outside Stella. A failure stops the move.
+   */
+  beforeMove?: (cwd: string, to: string) => void | Promise<void>;
   afterApply?: (cwd: string) => void | Promise<void>;
   beforeAction?: (cwd: string) => void | Promise<void>;
   coverRenderer?: () => Promise<CoveredWindow | null>;
@@ -1866,6 +1872,9 @@ export class AppSourceService {
   private async moveHead(cwd: string, from: string, to: string, receipt?: Receipt) {
     this.refuseInCheckout();
     const dirty = await this.dirtyPaths(cwd, from, to);
+    // `to` signed first: once the branch is there it is a signed version, and the journal below only ever names a move
+    // between two signed versions, which the launcher can settle before Stella starts again.
+    await this.options.beforeMove?.(cwd, to);
     await this.beginApply(cwd, {
       from,
       to,
@@ -1983,13 +1992,15 @@ export class AppSourceService {
     }
     const ours: string[] = [];
     const theirs: string[] = [];
+    const written: string[] = [];
     for (const entry of entries) {
       if (entry.fromBlob === null && !indexed.has(entry.path) && !hashes.has(entry.path)) continue;
       const now = hashes.get(entry.path) ?? null;
       const owned = now === entry.fromBlob || now === entry.toBlob;
       if (entry.fromBlob === null && !indexed.has(entry.path)) {
-        // Only a file `to` adds, never indexed: git didn't get to it, so whatever is there isn't its doing.
-        if (now !== null) theirs.push(entry.path);
+        // Only a file `to` adds, never indexed. Holding exactly `to`'s content, git wrote it and was stopped before it
+        // wrote the index: it goes (its content stays in `to`). Anything else there isn't git's doing.
+        if (now !== null) (now === entry.toBlob ? written : theirs).push(entry.path);
         continue;
       }
       (owned ? ours : theirs).push(entry.path);
@@ -2014,6 +2025,7 @@ export class AppSourceService {
     };
     const failed = (await restore(ours, true)) ?? (await restore(theirs, false));
     if (failed) return failed;
+    for (const file of written) await fs.rm(path.join(cwd, file), { force: true });
     if (theirs.length > 0) {
       this.options.log("app-source.move-kept-edits", { files: theirs.slice(0, 10), count: theirs.length });
     }

@@ -61,7 +61,7 @@ import { AppSourceService } from "../services/app-source/app-source-service.js";
 import { noteRelaunchWindow, UpdateTransition } from "../services/app-source/update-transition.js";
 import { t } from "../services/i18n-service.js";
 import { buildAndUploadWebRenderer } from "../services/app-source/web-renderer.js";
-import { assertHeadSigned, signHead } from "../launcher-client.js";
+import { assertHeadSigned, signCommit, signHead } from "../launcher-client.js";
 import { getMainLogger } from "../observability/main-logger.js";
 import { buildBrowserExtensionClientsState, readBrowserExtensionRouting, saveBrowserExtensionRouting, } from "../services/browser-extension-routing-store.js";
 import { openDraftPreview } from "../../host/services/draft-preview.ts";
@@ -509,6 +509,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             onAccountChange: (listener) => services.authService.onAccountChange(listener),
             log: (event, data) => getMainLogger()?.process(event, data),
             beforeAction: assertHeadSigned,
+            beforeMove: signCommit,
             afterApply: signHead,
             onForkCurrent: (cwd) => buildAndUploadWebRenderer(cwd, {
                 getBackendUrl: () => services.authService.getBackendUrl(),

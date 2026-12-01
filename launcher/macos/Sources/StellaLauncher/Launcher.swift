@@ -624,6 +624,9 @@ final class Launcher {
             if !engineRequested { ElectronIdentity.prefetch(paths: paths, env: env) }
         }
 
+        // Stella's own move of the checkout, cut short, is settled first: never shown as a change made
+        // outside Stella, never kept as a mix of two versions.
+        InterruptedMove.settle(git: git, signer: signer, app: paths.app)
         if let changes = try signer.outsideChanges(git: git, app: paths.app) {
             log("verify: \(changes.files.count) file(s) changed outside Stella since the last signed version (HEAD \(changes.head.prefix(12)), tree \(changes.tree.prefix(12)))")
             throw OutsideChangesFound(changes: changes)
@@ -1075,6 +1078,9 @@ final class Launcher {
         // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
         // hands over for launchers without this (launcher-handover.ts).
         env["STELLA_LAUNCHER_HANDOVER"] = "1"
+        // Answers {"op":"sign-commit"}: Stella signs where it moves before moving (moveHead), and
+        // this launcher settles a move cut short before its outside-changes check.
+        env["STELLA_LAUNCHER_SIGN_COMMIT"] = "1"
         // Stella follows the branch this launcher follows (app-source-channel.ts).
         // The branch Stella can follow here; Stella itself falls back to main while the remote has none yet.
         if options.source == nil { env[UpstreamChannel.env] = UpstreamChannel.followable }
@@ -1192,7 +1198,9 @@ final class Launcher {
                 case "focused":
                     focusPending = false
                 case "sign":
-                    handleSign(message, process: process)
+                    handleSign(message, process: process, ahead: false)
+                case "sign-commit":
+                    handleSign(message, process: process, ahead: true)
                 case "prepared":
                     adoptPrepared(message)
                 case "hold":
@@ -1321,12 +1329,17 @@ final class Launcher {
         log("supervisor: Stella prepared \(noted.joined(separator: " and "))")
     }
 
-    private func handleSign(_ message: [String: Any], process: ElectronProcess) {
+    /// {"op":"sign"} signs HEAD (clean) after a move; {"op":"sign-commit"} signs `commit` ahead of
+    /// one (STELLA_LAUNCHER_SIGN_COMMIT), so HEAD is signed the moment the move lands.
+    private func handleSign(_ message: [String: Any], process: ElectronProcess, ahead: Bool) {
         let id = message["id"] ?? NSNull()
         do {
             guard let git, let signer else { throw LauncherError("git is not set up yet.") }
-            let head = try signer.signHead(git: git, app: paths.app, expected: message["commit"] as? String)
-            state.forgetDepsIfLockMoved(paths)
+            let commit = message["commit"] as? String
+            let head = ahead
+                ? try signer.signCommit(git: git, app: paths.app, commit: commit ?? "")
+                : try signer.signHead(git: git, app: paths.app, expected: commit)
+            if !ahead { state.forgetDepsIfLockMoved(paths) }
             process.send(["op": "sign-result", "id": id, "ok": true, "commit": head])
         } catch {
             log("signing: refused: \(error)")
@@ -1509,8 +1522,7 @@ final class Launcher {
                 return
             }
             status("Updating Stella…")
-            try git.run(["merge", "--ff-only", "--quiet", to], cwd: app)
-            try signer.signHead(git: git, app: app, expected: to)
+            try InterruptedMove.advance(git: git, signer: signer, app: app, to: to)
             log("engine-version: this version pins no engine and the published \(tip.prefix(12)) pins \(tipEngine); moved \(head.prefix(12)) to \(to.prefix(12))")
         } catch {
             log("engine-version: couldn't move to the published version: \(error)")
@@ -1795,8 +1807,7 @@ final class Launcher {
                 return false
             }
             status("Updating Stella…")
-            try git.run(["merge", "--ff-only", "--quiet", to], cwd: app)
-            try signer.signHead(git: git, app: app, expected: to)
+            try InterruptedMove.advance(git: git, signer: signer, app: app, to: to)
             log("start-failure: moved \(head.prefix(12)) to \(to.prefix(12)) (published \(tip.prefix(12))); starting that")
             return true
         } catch {
@@ -1878,8 +1889,7 @@ final class Launcher {
         commit += ["-m", "Bring back the version the return to the last working version took out"]
         let to = try git.run(commit, cwd: app, extraEnv: GitTool.identityEnv)
         status("Updating Stella…")
-        try git.run(["merge", "--ff-only", "--quiet", to], cwd: app)
-        try signer.signHead(git: git, app: app, expected: to)
+        try InterruptedMove.advance(git: git, signer: signer, app: app, to: to)
         log("heal: brought back what \(ret.prefix(12)) took out and took the published \(tip.prefix(12)): \(head.prefix(12)) -> \(to.prefix(12))")
     }
 

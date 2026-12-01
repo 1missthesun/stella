@@ -353,7 +353,8 @@ export type ChatComposerThread = {
   } | null;
   conversationTasks: MobileTask[];
   send: () => { userMessageId: string } | null;
-  sendPrompt?: (prompt: string) => { userMessageId: string } | null;
+  /** A prompt handed in; one waiting on AI consent resolves once consent is given or declined. */
+  sendPrompt?: (prompt: string) => { userMessageId: string } | null | Promise<{ userMessageId: string } | null>;
   stop: () => void;
   releaseSettledSend?: (userMessageId: string) => void;
 };

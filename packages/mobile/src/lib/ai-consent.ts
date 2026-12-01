@@ -6,8 +6,15 @@ const CONSENT_KEY = isSelfHostedLaunch
   : "stella-mobile_ai-data-consent-v5";
 
 let cached: boolean | null = null;
-/** What was waiting on consent (a send), done once it is given. */
-let afterGrant: (() => void) | null = null;
+/** What was waiting on consent (a send): `grant` once it is given, `drop` if it isn't. */
+let afterGrant: { grant: () => void; drop: () => void } | null = null;
+
+/** Ends what was waiting without doing it (declined, or a newer request took its place). */
+const dropWaiting = () => {
+  const waiting = afterGrant;
+  afterGrant = null;
+  waiting?.drop();
+};
 
 type Listener = () => void;
 const requestListeners = new Set<Listener>();
@@ -24,21 +31,25 @@ export async function grantAiConsent(): Promise<void> {
   await SecureStore.setItemAsync(CONSENT_KEY, "1");
   const next = afterGrant;
   afterGrant = null;
-  next?.();
+  next?.grant();
 }
 
 /** Consent was declined: what was waiting on it doesn't happen. */
 export function declineAiConsent(): void {
-  afterGrant = null;
+  dropWaiting();
 }
 
 export function hasAiConsent(): boolean {
   return cached === true;
 }
 
-/** Asks for consent; `then` runs once it is given (a declined or newer request drops it). */
-export function requestAiConsent(then?: () => void): void {
-  afterGrant = then ?? null;
+/**
+ * Asks for consent; `then` runs once it is given. A decline or a newer request drops it instead,
+ * and `dropped` says so, so a send waiting on it ends once, either sent or not.
+ */
+export function requestAiConsent(then?: () => void, dropped?: () => void): void {
+  dropWaiting();
+  afterGrant = then ? { grant: then, drop: dropped ?? (() => undefined) } : null;
   // Only the newest screen asking shows the sheet: a computer's chat opened over the account's
   // answers it alone, so no second sheet is left open underneath.
   [...requestListeners].at(-1)?.();
@@ -53,6 +64,6 @@ export function subscribeAiConsentRequested(listener: Listener): () => void {
 
 export function clearAiConsent(): void {
   cached = false;
-  afterGrant = null;
+  dropWaiting();
   void SecureStore.deleteItemAsync(CONSENT_KEY);
 }

@@ -1,3 +1,4 @@
+import { hasAiConsent, requestAiConsent } from "./ai-consent";
 import type { ChatThreadId } from "./offline-chat-storage";
 import { steadyNow } from "@stella/contracts/server-clock";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
@@ -1048,13 +1049,30 @@ export const useCloudCanonicalChatThread = (
     [replyHaptics, sendOpen, threadId],
   );
   const localSend = local.send;
-  const localSendPrompt = local.sendPrompt;
+  // The local thread's own sendPrompt answers at once; only this hook's waits on consent.
+  const localSendPrompt = local.sendPrompt as ((prompt: string) => { userMessageId: string } | null) | undefined;
   const localStop = local.stop;
   const send = useCallback(() => trackSend(localSend), [localSend, trackSend]);
-  const sendPrompt = useCallback(
+  const sendPromptNow = useCallback(
     (prompt: string) =>
       localSendPrompt ? trackSend(() => localSendPrompt(prompt)) : null,
     [localSendPrompt, trackSend],
+  );
+  const sendPromptNowRef = useRef(sendPromptNow);
+  sendPromptNowRef.current = sendPromptNow;
+  // A prompt handed in (a view's send to chat) before AI consent waits for it, so its caller
+  // learns once whether it went: sent when consent is given, not sent when it's declined.
+  const sendPrompt = useCallback(
+    (prompt: string): { userMessageId: string } | null | Promise<{ userMessageId: string } | null> =>
+      hasAiConsent()
+        ? sendPromptNow(prompt)
+        : new Promise((resolve) =>
+            requestAiConsent(
+              () => resolve(sendPromptNowRef.current(prompt)),
+              () => resolve(null),
+            ),
+          ),
+    [sendPromptNow],
   );
   const loadOlderMessages = useCallback(async () => {
     store.loadOlder();

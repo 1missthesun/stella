@@ -3460,7 +3460,7 @@ export class AppSourceService {
       const owed: Announce = { version, at: Date.now(), owner };
       if (
         await this.saveIntent((intent) => {
-          intent.announce = owed;
+          intent.announces = [...intent.announces.filter((entry) => entry.owner !== owner), owed];
         })
       ) {
         await this.flushAnnounce();
@@ -3479,16 +3479,22 @@ export class AppSourceService {
     this.announcing = true;
     try {
       for (;;) {
-        const owed = (await this.loadIntent()).announce;
-        if (!owed) return;
+        const owedAll = (await this.loadIntent()).announces;
+        if (owedAll.length === 0) return;
         const me = this.options.getDeviceId?.();
         const baseUrl = this.backendUrl();
         if (!me || !baseUrl || !this.options.hasConnectedAccount()) return this.announceLater();
+        const owner = await this.currentOwner().catch(() => null);
+        if (owner === null) return this.announceLater();
+        // Only the signed-in account's own request goes; the others wait for their account to sign in here again.
+        const owed = owedAll.find((entry) => entry.owner === owner);
+        if (!owed) return;
         const sent = await this.sendAnnounce(baseUrl, me, owed.version, owed.owner);
-        // Another account is signed in here: it stays owed by its own account, never sent under this one.
         if (sent !== "sent") return this.announceLater();
         const cleared = await this.saveIntent((intent) => {
-          if (intent.announce?.at === owed.at && intent.announce.version === owed.version) intent.announce = null;
+          intent.announces = intent.announces.filter(
+            (entry) => !(entry.owner === owed.owner && entry.at === owed.at && entry.version === owed.version),
+          );
         });
         if (!cleared) return this.announceLater();
       }

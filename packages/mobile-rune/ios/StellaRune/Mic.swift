@@ -34,6 +34,8 @@ final class Mic {
   // The generation tap frames belong to (0 drops them); the audio thread reads it.
   private let lock = NSLock()
   private var tapGen = 0
+  /// Host time of a `mic.stop` still waiting for the tap to deliver what was said before it (0: none).
+  private var stopAt: UInt64 = 0
   #if STELLA_DEV
   /// Dev builds can stand a recording in for the room (`STELLA_MIC_FILE`): the engine still
   /// captures, and its frames are swapped for the file's at the same pace.
@@ -167,8 +169,8 @@ final class Mic {
       throw NSError(domain: "StellaMic", code: 1, userInfo: [NSLocalizedDescriptionKey: "There's no microphone."])
     }
     converter = AVAudioConverter(from: format, to: target)
-    input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-      self?.frame(buffer)
+    input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
+      self?.frame(buffer, when: when)
     }
     #if STELLA_DEV
     stand = nil
@@ -210,6 +212,7 @@ final class Mic {
   private func setTapGen(_ g: Int) {
     lock.lock()
     tapGen = g
+    stopAt = 0
     lock.unlock()
   }
 
@@ -226,10 +229,24 @@ final class Mic {
   }
 
   /// One tap buffer → 16 kHz mono s16le → TS. Runs on the audio thread.
-  private func frame(_ buffer: AVAudioPCMBuffer) {
+  private func frame(_ buffer: AVAudioPCMBuffer, when: AVAudioTime) {
     lock.lock()
     let g = tapGen
+    let stopping = stopAt
     lock.unlock()
+    // Once a buffer reaches the stop, everything said before it is in hand: end after sending it.
+    let lastFrameAt = when.isHostTimeValid
+      ? when.hostTime + AVAudioTime.hostTime(forSeconds: Double(buffer.frameLength) / buffer.format.sampleRate)
+      : mach_absolute_time()
+    let covers = stopping != 0 && lastFrameAt >= stopping
+    defer {
+      if covers {
+        DispatchQueue.main.async {
+          guard self.running, g == self.gen else { return }
+          self.finish(reason: "ended")
+        }
+      }
+    }
     guard g != 0, let converter else { return }
     let ratio = target.sampleRate / buffer.format.sampleRate
     let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
@@ -265,9 +282,19 @@ final class Mic {
     }
   }
 
+  /// The tap still holds what was said just before the stop (it hands buffers over ~40–100 ms at a
+  /// time), so the capture ends with the first buffer that reaches the stop, or after 250 ms.
   private func stop(gen g: Int) {
     guard running, g == gen else { return }
-    finish(reason: "ended")
+    lock.lock()
+    let tapping = tapGen == g
+    if tapping, stopAt == 0 { stopAt = mach_absolute_time() }
+    lock.unlock()
+    guard tapping, live else { return finish(reason: "ended") }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+      guard self.running, g == self.gen else { return }
+      self.finish(reason: "ended")
+    }
   }
 
   private func finish(reason: String, message: String? = nil) {

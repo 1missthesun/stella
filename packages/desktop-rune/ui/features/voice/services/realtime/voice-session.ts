@@ -102,7 +102,14 @@ type VoiceEchoMetrics = {
   now?: number;
 };
 
-type VoiceLeaseRequest = { leaseId: string; event: VoiceLeaseEvent };
+type VoiceLeaseRequest = {
+  leaseId: string;
+  event: VoiceLeaseEvent;
+  attempt?: string;
+};
+
+/** How many heartbeat ticks the app keeps retrying its connection report (older backends refuse it). */
+const STELLA_VOICE_CONFIRM_TRIES = 12;
 
 const GOODBYE_PHRASES = [
   /^(?:hey\s+|ok(?:ay)?\s+|alright\s+)?(?:bye|goodbye|good\s*bye)(?:\s+stella)?[\s.!?,]*$/i,
@@ -225,6 +232,8 @@ export class RealtimeVoiceSession {
   private leaseTerminalReported = false;
   private leaseReportingGeneration = 0;
   private leaseHeartbeatInFlight = false;
+  private connectionConfirmTriesLeft = 0;
+  private connectionConfirmInFlight = false;
   private authorityTerminationPromise: Promise<void> | null = null;
   private authorityTerminationError: string | null = null;
   /** Why the transport closed while connect() was still setting it up. */
@@ -394,6 +403,10 @@ export class RealtimeVoiceSession {
       this.assertStillConnecting(transport);
 
       getVoiceRuntimeState().activeSession = this;
+      if (this.managedAuthority?.callAttempt) {
+        this.connectionConfirmTriesLeft = STELLA_VOICE_CONFIRM_TRIES;
+        void this.confirmConnection(this.leaseReportingGeneration);
+      }
       this.setState("connected");
       this.updateFeed?.start();
     } catch (err) {
@@ -640,7 +653,7 @@ export class RealtimeVoiceSession {
   }
 
   private claimTerminalLeaseRequest(
-    event: Exclude<VoiceLeaseEvent, "heartbeat">,
+    event: Exclude<VoiceLeaseEvent, "heartbeat" | "connected">,
   ): VoiceLeaseRequest | null {
     if (this.leaseTerminalReported) return null;
     const request = this.buildLeaseRequest(event);
@@ -692,6 +705,7 @@ export class RealtimeVoiceSession {
     this.stopLeaseReporting();
     this.leaseTerminalReported = false;
     this.leaseHeartbeatInFlight = false;
+    this.connectionConfirmTriesLeft = 0;
     this.authorityTerminationPromise = null;
     this.authorityTerminationError = null;
     this.updateLocalAuthorityExpiry(authority.leaseExpiresAt);
@@ -701,7 +715,50 @@ export class RealtimeVoiceSession {
     void this.pollLeaseAuthority(generation);
     this.leaseHeartbeatTimer = setInterval(() => {
       void this.pollLeaseAuthority(generation);
+      void this.confirmConnection(generation);
     }, STELLA_VOICE_LEASE_HEARTBEAT_MS);
+  }
+
+  /**
+   * Reports the call connected, with the attempt that created it; the call
+   * bills from this report. Retried each heartbeat until acknowledged.
+   */
+  private async confirmConnection(generation: number) {
+    const authority = this.managedAuthority;
+    if (
+      generation !== this.leaseReportingGeneration ||
+      this.leaseTerminalReported ||
+      this.connectionConfirmInFlight ||
+      this.connectionConfirmTriesLeft <= 0 ||
+      !authority?.callAttempt
+    ) {
+      return;
+    }
+    this.connectionConfirmTriesLeft -= 1;
+    this.connectionConfirmInFlight = true;
+    try {
+      const response = await this.postLeaseRequest({
+        leaseId: authority.leaseId,
+        event: "connected",
+        attempt: authority.callAttempt,
+      });
+      if (generation !== this.leaseReportingGeneration) return;
+      this.connectionConfirmTriesLeft = 0;
+      if (response.directive === "closed" && !this.leaseTerminalReported) {
+        this.leaseTerminalReported = true;
+        void this.terminateForAuthority(
+          null,
+          response.reason?.trim() || "Realtime voice session was closed",
+        );
+      }
+    } catch (err) {
+      console.debug(
+        "[realtime-voice] Failed to report the voice connection:",
+        (err as Error).message,
+      );
+    } finally {
+      this.connectionConfirmInFlight = false;
+    }
   }
 
   private stopLeaseReporting() {

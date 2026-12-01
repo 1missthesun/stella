@@ -46,6 +46,7 @@ export const stellaProvider: ProviderModule = {
       voice: session.voice,
       leaseId: session.leaseId,
       leaseExpiresAt: session.leaseExpiresAt,
+      callAttempt: crypto.randomUUID(),
     };
   },
 
@@ -55,7 +56,7 @@ export const stellaProvider: ProviderModule = {
     }
     return new GptLiveWebRTCTransport({
       model: token.model,
-      sdpFetch: stellaProxiedSdpFetcher(token.leaseId),
+      sdpFetch: stellaProxiedSdpFetcher(token.leaseId, token.callAttempt),
     });
   },
 };

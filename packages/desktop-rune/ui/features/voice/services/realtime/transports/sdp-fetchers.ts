@@ -1,4 +1,5 @@
 import {
+  VOICE_CALL_ATTEMPT_PARAM,
   VOICE_LEASE_HEADER,
   VOICE_LIVE_SDP_PATH,
 } from "@stella/contracts/backend/voice";
@@ -24,9 +25,12 @@ export const bearerSdpFetcher =
   };
 
 export const stellaProxiedSdpFetcher =
-  (leaseId: string): SdpAnswerFetcher =>
+  (leaseId: string, callAttempt?: string): SdpAnswerFetcher =>
   async (sdpOffer, signal) => {
-    const response = await voiceBackendFetch(VOICE_LIVE_SDP_PATH, {
+    const path = callAttempt
+      ? `${VOICE_LIVE_SDP_PATH}?${VOICE_CALL_ATTEMPT_PARAM}=${encodeURIComponent(callAttempt)}`
+      : VOICE_LIVE_SDP_PATH;
+    const response = await voiceBackendFetch(path, {
       body: sdpOffer,
       contentType: "application/sdp",
       headers: { [VOICE_LEASE_HEADER]: leaseId },

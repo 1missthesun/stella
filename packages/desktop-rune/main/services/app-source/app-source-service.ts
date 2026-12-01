@@ -184,7 +184,15 @@ type TakeSource = {
    * (`quietMoment`), "quiet" the interface draft's own (no input for a moment, or no Stella window in front).
    */
   recheck?: Recheck;
+  /**
+   * The change from another computer this try brings (`takeAccount`): kept with its merge task if it needs one, so
+   * the merge's result, whenever and however it goes in, names that change for Undo and nothing else.
+   */
+  change?: MergedChange;
 };
+
+/** The change from another of the account's computers that a merge task brings in, saved with that task. */
+type MergedChange = { named: string; summary: string; device: string; tip: string };
 
 type Recheck = "moment" | "quiet";
 
@@ -239,6 +247,9 @@ type Share =
   | { kind: "build" };
 const SKIPPED_FILE = "stella-updates-skipped.json";
 const APPLY_JOURNAL_FILE = "stella-apply-journal.json";
+/** One file per merge draft (`<draft name>`, MergedChange JSON): the change that task brings, kept until it goes in. */
+const MERGE_CHANGES_DIR = "stella-merge-changes";
+const MERGE_CHANGE_KEEP_MS = 7 * 24 * 60 * 60_000;
 const UPSTREAM_MERGE_SUBJECT = "Merge the published Stella update";
 const REMOTE_MERGE_SUBJECT = "Merge the changes from another computer";
 const CATCH_UP_SUBJECT = "Catch up with Stella on your other computers";
@@ -441,6 +452,12 @@ export class AppSourceService {
   private syncFailures = 0;
   /** Syncs in a row whose fetch from (or push to) the account's existing fork failed; spaces out the next try. */
   private forkFailures = 0;
+  /**
+   * A push of this checkout's accepted commit to the fork failed and the fork doesn't hold it yet: a sync (fetch, then
+   * push) is asked for until it does. Cleared only once the fork holds that commit. `pushFailures` spaces the tries.
+   */
+  private pushOwed = false;
+  private pushFailures = 0;
   /** Syncs that found the account's fork still being made; spaces out the next look. */
   private forkWaits = 0;
   private syncTimer: NodeJS.Timeout | null = null;
@@ -586,6 +603,8 @@ export class AppSourceService {
     const poll = setInterval(() => {
       if (this.options.isAnyWindowVisible()) void this.refresh();
       this.followAccount();
+      // A push still owed to the fork whose retry was dropped (a sync that held it while an apply was in flight, say).
+      if (this.pushOwed && !this.syncWanted && !this.disposed) this.wantSync("push-retry");
       this.retrySync();
     }, STATE_SAFETY_POLL_MS);
     poll.unref?.();
@@ -769,6 +788,7 @@ export class AppSourceService {
         // Only the commit that went in retires the branch: one that moved on meanwhile stays, with its agent, as a
         // draft still to take.
         const dropped = await this.dropDraftBranch(cwd, name, tip);
+        if (isRemoteMergeDraft(name)) await this.noteMergedChange(cwd, name, to);
         if (!isStellaDraft(name)) await this.rememberAgent(cwd, name, to, dropped);
         else if (agentId) await this.writeChange(cwd, to, agentId, false);
         await this.shareTaskMerge(name, to);
@@ -995,6 +1015,7 @@ export class AppSourceService {
       tip,
       approved,
       recheck: "moment",
+      change: { named: change.named, summary: change.summary, device: change.device, tip },
       emptyMessage: "Nothing new from your other computers.",
       subject: `${REMOTE_MERGE_SUBJECT} ${tip.slice(0, 12)}`,
       trustIdenticalTree: false,
@@ -1229,6 +1250,8 @@ export class AppSourceService {
           brief = { ...brief, description: `${brief.description} (${friendlyDeviceName(accountDeviceName())})` };
         }
       }
+      // Saved before the task starts: its draft names this change whenever it goes in (`noteMergedChange`).
+      if (source.kind === "remote" && source.change) await this.saveMergedChange(cwd, name, source.change);
       agent = await dispatch(brief);
       this.options.log("app-source.brief-dispatched", {
         from: source.kind,
@@ -3475,6 +3498,63 @@ export class AppSourceService {
     });
   }
 
+  private async mergeChangeFile(cwd: string, draft: string) {
+    return path.join(await this.commonDir(cwd), MERGE_CHANGES_DIR, draft);
+  }
+
+  /** Keeps the change a merge task brings with that task (and drops ones left behind by tasks long gone). */
+  private async saveMergedChange(cwd: string, draft: string, change: MergedChange) {
+    const file = await this.mergeChangeFile(cwd, draft);
+    const dir = path.dirname(file);
+    await fs.mkdir(dir, { recursive: true });
+    const staging = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(staging, JSON.stringify({ ...change, at: Date.now() }));
+    await fs.rename(staging, file);
+    for (const entry of await fs.readdir(dir).catch(() => [] as string[])) {
+      const other = path.join(dir, entry);
+      const stat = await fs.stat(other).catch(() => null);
+      if (stat && Date.now() - stat.mtimeMs > MERGE_CHANGE_KEEP_MS) await fs.rm(other, { force: true });
+    }
+  }
+
+  private async readMergedChange(cwd: string, draft: string): Promise<MergedChange | null> {
+    const text = await fs.readFile(await this.mergeChangeFile(cwd, draft), "utf8").catch(() => null);
+    if (text === null) return null;
+    try {
+      const value = JSON.parse(text) as Partial<MergedChange> | null;
+      const sha = (field: unknown) => typeof field === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(field);
+      if (!value || !sha(value.named) || !sha(value.tip)) return null;
+      return {
+        named: value.named!,
+        tip: value.tip!,
+        summary: typeof value.summary === "string" ? value.summary : "",
+        device: typeof value.device === "string" ? value.device : "",
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A merge task's draft for another computer's change went in as `to`: that change is what arrived, named by its own
+   * commit, once `to` is seen to hold both it and the fork tip it came with. Without that proof nothing is recorded
+   * (an Undo of the merge itself would take back more than the change).
+   */
+  private async noteMergedChange(cwd: string, draft: string, to: string) {
+    const change = await this.readMergedChange(cwd, draft);
+    if (change) {
+      const holds = (await isAncestor(cwd, change.named, to)) && (await isAncestor(cwd, change.tip, to));
+      if (holds) await this.noteChangeArrived(to, change);
+      this.options.log("app-source.merged-change-arrived", {
+        draft,
+        named: change.named.slice(0, 12),
+        to: to.slice(0, 12),
+        recorded: holds,
+      });
+    }
+    await fs.rm(await this.mergeChangeFile(cwd, draft), { force: true });
+  }
+
   private async draftTip(name: string) {
     const cwd = this.options.stellaAppDir;
     return (
@@ -4314,12 +4394,50 @@ export class AppSourceService {
       const fork = (await this.sourceAccess())?.fork;
       if (fork) await this.pushIfAhead(this.options.stellaAppDir, fork);
     })()
-      .catch((error) => {
-        this.options.log("app-source.fork-push-failed", {
-          message: errorMessage(error),
-        });
-      })
+      .catch((error) => this.owePush("app-source.fork-push-failed", error))
       .finally(() => void this.refresh());
+  }
+
+  /**
+   * A push to the fork failed (directly, or of the merge that shares this computer's changes): what was accepted here
+   * is still owed to the other computers, so a sync (fetch, then push) is asked for with its own backoff, and the safety
+   * poll asks again while it stays owed.
+   */
+  private owePush(event: string, error: unknown) {
+    this.options.log(event, { message: errorMessage(error) });
+    this.pushOwed = true;
+    if (this.disposed) return;
+    const wait = Math.min(SYNC_RETRY_MAX_MS, SYNC_RETRY_MS * 2 ** this.pushFailures);
+    this.pushFailures += 1;
+    this.syncNotBefore = Math.max(this.syncNotBefore, steadyNow() + wait);
+    this.wantSync("push-retry");
+  }
+
+  /** The fork holds this checkout's accepted commit: nothing is owed any more. */
+  private pushLanded() {
+    if (this.pushOwed) this.options.log("app-source.fork-push-landed", { tries: this.pushFailures });
+    this.pushOwed = false;
+    this.pushFailures = 0;
+  }
+
+  /** Pushes `commit` (the accepted HEAD, or a merge holding it) as the fork's branch; a failure leaves the push owed. */
+  private async pushForkCommit(cwd: string, fork: ForkAccess, commit: string, lease?: string) {
+    try {
+      await git(
+        cwd,
+        [
+          "push",
+          "--quiet",
+          ...(lease ? [`--force-with-lease=refs/heads/${fork.branch}:${lease}`] : []),
+          fork.remote,
+          `${commit}:refs/heads/${fork.branch}`,
+        ],
+        { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
+      );
+    } catch (error) {
+      this.pushOwed = true;
+      throw error;
+    }
   }
 
   /**
@@ -4338,6 +4456,7 @@ export class AppSourceService {
     let pushed = false;
     if (forkTip === head || (await isAncestor(cwd, head, forkTip))) {
       this.notShared = null;
+      this.pushLanded();
       if (forkTip === head) this.forkCurrent(cwd);
     } else if (!(await isAncestor(cwd, forkTip, head))) {
       if (await this.onlyPublished(cwd, forkTip)) {
@@ -4345,18 +4464,9 @@ export class AppSourceService {
         // so this computer's changes replace it instead of being merged with an update first. The lease keeps a
         // push another computer made in between.
         this.notShared = null;
-        await git(
-          cwd,
-          [
-            "push",
-            "--quiet",
-            `--force-with-lease=refs/heads/${fork.branch}:${forkTip}`,
-            fork.remote,
-            `${head}:refs/heads/${fork.branch}`,
-          ],
-          { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
-        );
+        await this.pushForkCommit(cwd, fork, head, forkTip);
         await git(cwd, ["update-ref", ref, head]);
+        this.pushLanded();
         pushed = true;
         this.forkCurrent(cwd);
       } else {
@@ -4364,12 +4474,9 @@ export class AppSourceService {
       }
     } else {
       this.notShared = null;
-      await git(
-        cwd,
-        ["push", "--quiet", fork.remote, `${head}:refs/heads/${fork.branch}`],
-        { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
-      );
+      await this.pushForkCommit(cwd, fork, head);
       await git(cwd, ["update-ref", ref, head]);
+      this.pushLanded();
       pushed = true;
       this.forkCurrent(cwd);
     }
@@ -4397,11 +4504,7 @@ export class AppSourceService {
     }
     this.sharing = true;
     void this.shareMerge(cwd, fork)
-      .catch((error) => {
-        this.options.log("app-source.fork-share-failed", {
-          message: errorMessage(error),
-        });
-      })
+      .catch((error) => this.owePush("app-source.fork-share-failed", error))
       .finally(() => {
         this.sharing = false;
         void this.refresh();
@@ -4420,13 +4523,12 @@ export class AppSourceService {
       git(cwd, ["rev-parse", "--verify", ref]),
     ]);
     if (!head) return;
-    if (
-      forkTip === head ||
-      (await isAncestor(cwd, head, forkTip)) ||
-      (await isAncestor(cwd, forkTip, head))
-    ) {
+    if (forkTip === head || (await isAncestor(cwd, head, forkTip))) {
+      this.pushLanded();
       return;
     }
+    // A fast-forward is pushIfAhead's to make.
+    if (await isAncestor(cwd, forkTip, head)) return;
     const key = `${forkTip}:${head}`;
     let share = this.shares.get(key);
     if (!share) {
@@ -4438,12 +4540,9 @@ export class AppSourceService {
       this.notShared = share.kind === "nothing" ? null : share.kind;
       return;
     }
-    await git(
-      cwd,
-      ["push", "--quiet", fork.remote, `${share.merge}:refs/heads/${fork.branch}`],
-      { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
-    );
+    await this.pushForkCommit(cwd, fork, share.merge);
     await git(cwd, ["update-ref", ref, share.merge, forkTip]);
+    this.pushLanded();
     this.notShared = null;
     this.options.log("app-source.fork-shared", { merge: share.merge, head });
     await this.pushChangeTags(cwd, fork, ref);

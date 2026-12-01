@@ -9,6 +9,7 @@
 // shows in a process list, and saves it in the default collection. Any other failure exits 1.
 
 import { Bus, sessionBusAddress, v } from "./dbus";
+import { forkDelayed } from "./effect-timers";
 
 export const SECRET_SERVICE_NOT_FOUND = 3;
 
@@ -22,10 +23,10 @@ const PROMPT_TIMEOUT_MS = 120_000;
 const prompt = async (bus: Bus, path: string): Promise<unknown> => {
   await bus.addMatch(`type='signal',interface='org.freedesktop.Secret.Prompt',member='Completed',path='${path}'`);
   const completed = new Promise<unknown>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("the keyring's prompt was not answered")), PROMPT_TIMEOUT_MS);
+    const cancelTimeout = forkDelayed(PROMPT_TIMEOUT_MS, () => reject(new Error("the keyring's prompt was not answered")));
     bus.onSignal((m) => {
       if (m.path !== path || m.member !== "Completed") return;
-      clearTimeout(timer);
+      cancelTimeout();
       const [dismissed, result] = m.body as [boolean, { value: unknown }];
       resolve(dismissed ? null : result.value);
     });

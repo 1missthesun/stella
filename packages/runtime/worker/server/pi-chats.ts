@@ -1,5 +1,4 @@
 import { steadyNow } from "@stella/contracts/server-clock";
-import { isRemoteConversationId } from "@stella/contracts/p2p";
 import { parseHandoffTokens } from "@stella/contracts/context-handoff";
 import { REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import { AGENT_REPORT_MAX_CHARS } from "@stella/contracts/backend/agent-reports";
@@ -1296,6 +1295,8 @@ export const piChatRequest = async (
   if (request.op !== "submit" || !request.send) return await chats.request(request);
   // A paired computer's chat (`local_p2p-…`) is only ever that computer's: one its device can no
   // longer reach (forgotten, say) must not start running here under its id instead.
+  // Loaded here rather than at boot: the device link's contracts stay off the runtime's start path.
+  const { isRemoteConversationId } = await import("@stella/contracts/p2p");
   if (isRemoteConversationId(request.conversationId)) {
     throw new Error("That chat is on another computer; it can't run on this one.");
   }

@@ -124,10 +124,11 @@ export type LocalCronOccurrence = {
 }
 
 /**
- * One run of a watch's check script. The script never touches the watch's baseline: it runs on this attempt's
- * own copy (its STELLA_SCHEDULE_SCRIPT_PATH points into the attempt's folder), so a script left running by a host
- * that died can only ever write a copy nobody will keep. `committed` is saved in the same write as the check's
- * outcome (its finding, or the job moving on); only then is the copy put in place as the new baseline.
+ * One run of a watch's check script. The script never touches the watch's baseline: it runs from a copy of
+ * itself in the attempt's own folder, beside a copy of its baseline, so whichever way it finds its state file
+ * (STELLA_SCHEDULE_SCRIPT_PATH or its own path), a script left running by a host that died can only ever write
+ * a copy nobody will keep. `committed` is saved in the same write as the check's outcome (its finding, or the job
+ * moving on); only then is the copy put in place as the new baseline, and only over the baseline it started from.
  */
 export type LocalWatchCheck = {
   /** Names the attempt's folder; never reused. */
@@ -135,6 +136,8 @@ export type LocalWatchCheck = {
   /** The script the attempt ran, whose baseline (`<scriptPath>.state.json`) the copy replaces once committed. */
   scriptPath: string
   startedAtMs: number
+  /** sha256 of the baseline when the attempt started (null: there was none). A baseline that changed since is kept. */
+  baseline: string | null
   committed?: boolean
 }
 

@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 
@@ -64,19 +65,81 @@ func syncFolder(_ folder: URL) {
     close(fd)
 }
 
+/// The stella:// links waiting for Stella, oldest first: ones the system opened the launcher with,
+/// or ones the launcher that started this one on trial passed on. They go one "focus" each once
+/// Stella is ready.
+enum OpenLinks {
+    private static let lock = NSLock()
+    private static var links: [String] = []
+    static let limit = 16
+
+    /// A stella:// link as the system passes it: the scheme, then printable characters only (never
+    /// written to the log: links carry one-time codes).
+    static func valid(_ link: String) -> Bool {
+        guard link.utf8.count >= 10, link.utf8.count <= 8192, link.lowercased().hasPrefix("stella://") else { return false }
+        return link.unicodeScalars.allSatisfy { $0.value > 0x20 && $0.value != 0x7f && $0 != "\"" }
+    }
+
+    static func add(_ link: String) {
+        guard valid(link) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if links.count >= limit {
+            log("launcher: \(links.count) stella:// links are waiting; dropping the oldest")
+            links.removeFirst()
+        }
+        links.append(link)
+    }
+
+    /// Back at the front, in order: links a launcher on trial had when it failed.
+    static func requeue(_ earlier: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        links = earlier.filter(valid) + links
+        if links.count > limit { links.removeFirst(links.count - limit) }
+    }
+
+    static func next() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return links.isEmpty ? nil : links.removeFirst()
+    }
+
+    static func takeAll() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        let all = links
+        links.removeAll()
+        return all
+    }
+
+    static var waiting: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !links.isEmpty
+    }
+}
+
 /// A launcher update started on trial by the installed launcher (LauncherUpdater.trial). It runs
 /// from the candidate bundle beside the installed one, holding the instance lock its parent
 /// handed it on fd 3 (STELLA_LAUNCHER_LOCK_FD), with a socket to its parent on fd 4
 /// (STELLA_LAUNCHER_TRIAL_FD) and the installed bundle's path (STELLA_LAUNCHER_TRIAL_INSTALLED).
-/// At Stella's first "ready" it takes the installed bundle's place and writes "ready" to the
-/// parent, which exits; until then the parent forwards "reopen" lines to it. If it stops first,
-/// the parent refuses its version and starts Stella itself.
+/// At Stella's first "ready" it writes "ready" to the parent; the parent exits when it accepts
+/// that ready within its trial time, and only then does this launcher take the installed bundle's
+/// place. A parent that refuses the trial stops this launcher before it closes the socket. Until
+/// then the parent forwards "reopen" and "link <url>" lines to it. If it stops first, the parent
+/// refuses its version and starts Stella itself.
 enum LauncherTrial {
     private static let guardLock = NSLock()
     private static var socket: Int32 = -1
     private static var installedBundle: URL?
+    private static var readySent = false
+    private static var parentGone = false
+    private static var onParentGone: (() -> Void)?
     /// Opening Stella again while the parent waits, forwarded here.
     static var onReopen: (() -> Void)?
+    /// A link the parent forwarded (already queued in OpenLinks).
+    static var onLink: (() -> Void)?
 
     static let lockVariable = "STELLA_LAUNCHER_LOCK_FD"
     static let socketVariable = "STELLA_LAUNCHER_TRIAL_FD"
@@ -133,7 +196,7 @@ enum LauncherTrial {
     }
 
     private static func readParent(_ fd: Int32) {
-        var buffer = [UInt8](repeating: 0, count: 256)
+        var buffer = [UInt8](repeating: 0, count: 4096)
         var pending = Data()
         while true {
             let count = read(fd, &buffer, buffer.count)
@@ -145,24 +208,106 @@ enum LauncherTrial {
                 pending.removeSubrange(pending.startIndex...newline)
                 if line == "reopen" {
                     DispatchQueue.main.async { onReopen?() }
+                } else if line.hasPrefix("link ") {
+                    OpenLinks.add(String(line.dropFirst(5)))
+                    DispatchQueue.main.async { onLink?() }
                 }
             }
+            if pending.count > 65536 { pending.removeAll() }
         }
-        // The parent exited (after "ready", or it was stopped): nothing more comes.
-        close(fd)
+        // The parent exited (after it accepted "ready", or it died): nothing more comes. The
+        // descriptor is closed by whichever of this and ready() comes second.
+        guardLock.lock()
+        parentGone = true
+        let sent = readySent
+        let promote = onParentGone
+        onParentGone = nil
+        guardLock.unlock()
+        if sent {
+            close(fd)
+            promote?()
+        }
     }
 
-    /// Tells the parent Stella is ready under this launcher; it exits.
-    static func ready() {
+    /// Tells the parent Stella is ready under this launcher; promote runs once the parent has exited
+    /// (it exits only when it accepts this ready). False when this launcher isn't on trial.
+    @discardableResult
+    static func ready(promote: @escaping () -> Void) -> Bool {
         guardLock.lock()
         let fd = socket
+        guard fd >= 0 else {
+            guardLock.unlock()
+            return false
+        }
         socket = -1
+        readySent = true
+        let gone = parentGone
+        if !gone { onParentGone = promote }
         guardLock.unlock()
-        guard fd >= 0 else { return }
+        if gone {
+            log("launcher: the launcher that started this one is gone; carrying on as the installed launcher")
+            close(fd)
+            promote()
+            return true
+        }
         let line = Array("ready\n".utf8)
         let written = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
         if written != line.count {
-            log("launcher: the launcher that started this one is gone (\(String(cString: strerror(errno)))); carrying on")
+            log("launcher: the launcher that started this one is going (\(String(cString: strerror(errno))))")
         }
+        return true
+    }
+}
+
+/// Launch Services opens stella:// links with any copy of this bundle id it knows: besides the
+/// installed launcher, the candidate staged beside it (.<name>-candidate.app). Opened directly
+/// (not on trial), a candidate passes its links to the installed launcher and exits.
+enum InstalledCopy {
+    static func of(_ bundle: URL) -> URL? {
+        let name = bundle.lastPathComponent
+        guard name.hasPrefix("."), name.hasSuffix("-candidate.app") else { return nil }
+        let installed = bundle.deletingLastPathComponent()
+            .appendingPathComponent(String(name.dropFirst().dropLast("-candidate.app".count)) + ".app")
+        return FileManager.default.fileExists(atPath: installed.path) ? installed : nil
+    }
+
+    /// An installed bundle, not one run from a disk image or a translocated copy.
+    static func registrable(_ bundle: URL) -> Bool {
+        let path = bundle.standardizedFileURL.path
+        return bundle.pathExtension == "app" && !path.hasPrefix("/Volumes/") && !path.contains("/AppTranslocation/")
+    }
+
+    private final class Forwarder: NSObject, NSApplicationDelegate {
+        let installed: URL
+        var urls: [URL] = []
+        init(_ installed: URL) { self.installed = installed }
+
+        func application(_ application: NSApplication, open urls: [URL]) {
+            self.urls += urls.filter { OpenLinks.valid($0.absoluteString) }
+        }
+
+        func applicationDidFinishLaunching(_ notification: Notification) {
+            log("launcher: opened from the staged candidate; passing \(urls.count) link(s) to \(installed.path)")
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = !urls.isEmpty
+            let done: (NSRunningApplication?, Error?) -> Void = { _, error in
+                if let error { log("launcher: could not open \(self.installed.path): \(error)") }
+                exit(0)
+            }
+            if urls.isEmpty {
+                NSWorkspace.shared.openApplication(at: installed, configuration: config, completionHandler: done)
+            } else {
+                NSWorkspace.shared.open(urls, withApplicationAt: installed, configuration: config, completionHandler: done)
+            }
+        }
+    }
+
+    static func forward(to installed: URL) -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let forwarder = Forwarder(installed)
+        app.delegate = forwarder
+        app.run()
+        exit(0)
     }
 }

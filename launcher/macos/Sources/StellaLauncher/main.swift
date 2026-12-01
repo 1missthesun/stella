@@ -87,6 +87,9 @@ var options = parseOptions()
 if !options.selfTest, !options.startNow, NSEvent.modifierFlags.contains(.option) { options.recovery = true }
 
 LauncherTrial.adopt(lockFile: paths.lockFile)
+if !LauncherTrial.pending, let installed = InstalledCopy.of(Bundle.main.bundleURL) {
+    InstalledCopy.forward(to: installed)
+}
 if !InstanceLock.acquire(paths.lockFile, wait: options.startNow ? 10 : 0) {
     log("launcher: another launcher owns \(paths.root.path); exiting")
     exit(options.selfTest ? 1 : 0)
@@ -97,6 +100,10 @@ DownloadSource.handOver(root: paths.root)
 
 let launcher = Launcher(options: options, paths: paths)
 LauncherTrial.onReopen = { launcher.reopened() }
+LauncherTrial.onLink = { launcher.linkWaiting() }
+if !LauncherTrial.pending, !options.selfTest, InstalledCopy.registrable(Bundle.main.bundleURL) {
+    DispatchQueue.global().async { LauncherUpdater.registerLinks(Bundle.main.bundleURL) }
+}
 
 var signalSources: [DispatchSourceSignal] = []
 for sig in [SIGTERM, SIGINT, SIGHUP] {
@@ -126,6 +133,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("launcher: reopened")
         launcher.reopened()
         return false
+    }
+
+    /// stella:// links (Info.plist CFBundleURLTypes): the ones a cold launch was opened with come
+    /// before applicationDidFinishLaunching, later ones while the launcher runs.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        launcher.opened(links: urls.map(\.absoluteString))
     }
 }
 

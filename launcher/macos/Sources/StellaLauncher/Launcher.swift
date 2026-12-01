@@ -252,6 +252,29 @@ final class Launcher {
         exit(3)
     }
 
+    /// stella:// links the system opened the launcher with: to the launcher on trial if one is,
+    /// else they wait for Stella, which gets them now if it is ready (the next start otherwise).
+    func opened(links: [String]) {
+        let links = links.filter(OpenLinks.valid)
+        guard !links.isEmpty else { return }
+        log("launcher: opened with \(links.count) stella:// link(s)")
+        var waiting = false
+        for link in links where !updater.forwardLink(link) {
+            OpenLinks.add(link)
+            waiting = true
+        }
+        if waiting { linkWaiting() }
+    }
+
+    /// A link waits: a ready Stella takes it with the focus, as a reopen.
+    func linkWaiting() {
+        guard let process = current else { return }
+        process.events.post(.timer("focus"))
+        if let app = NSRunningApplication(processIdentifier: process.pid) {
+            DispatchQueue.main.async { _ = app.activate(options: [.activateAllWindows]) }
+        }
+    }
+
     func reopened() {
         if updater.forwardReopen() {
             log("launcher: reopened while a launcher is on trial; passing it on")
@@ -1198,10 +1221,17 @@ final class Launcher {
                 switch message["op"] as? String {
                 case "ready":
                     guard readyAt == nil else { break }
+                    guard pending == nil, announcedExit == nil else {
+                        // Already given up on (the ready timeout, a reported failure) or on its way
+                        // out: this run failed or is ending, however its ready arrives.
+                        log("supervisor: \(child) reported ready after this run was ended; ignored")
+                        break
+                    }
                     readyAt = Date()
                     log("supervisor: ready")
-                    // Not a ready after the ready timeout gave up on it: that install failed.
-                    if pending == nil, setup.active(.install) {
+                    // Links that arrived while Stella started.
+                    if OpenLinks.waiting { process.events.post(.timer("focus")) }
+                    if setup.active(.install) {
                         setup.end(.install, "done")
                         setup.flushLater()
                     }
@@ -1271,11 +1301,17 @@ final class Launcher {
                     quitRequested = true
                     process.send(["op": "quit"])
                     process.after(30, "quit-timeout")
-                case "focus" where readyAt != nil:
-                    // The same path as opening a second instance: Stella shows and focuses its window.
+                case "focus" where readyAt != nil && pending == nil:
+                    // The same path as opening a second instance: Stella shows and focuses its window,
+                    // after handling the link it was opened with.
                     focusAsked += 1
                     focusPending = true
-                    process.send(["op": "focus"])
+                    if let link = OpenLinks.next() {
+                        process.send(["op": "focus", "url": link])
+                        if OpenLinks.waiting { process.events.post(.timer("focus")) }
+                    } else {
+                        process.send(["op": "focus"])
+                    }
                     process.after(1.5, "focus-timeout-\(focusAsked)")
                 case let name where name.hasPrefix("focus-timeout-"):
                     // Only the latest ask counts: an earlier one's answer may still be on its way.

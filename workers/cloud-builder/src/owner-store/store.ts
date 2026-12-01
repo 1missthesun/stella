@@ -101,6 +101,24 @@ const PLATFORM_DDL = [
    )`,
 ];
 
+/**
+ * A job's stamp names one scheduling of it: the runner settles a job only while its stamp is the one it
+ * read. Every write that reschedules a job must rotate it, including raw `INSERT INTO owner_jobs` writers in
+ * domains and workers that predate stamps (which run against the same database after a rollback), so the
+ * database rotates it itself: a row written without a stamp gets one, and any change to what or when a job runs
+ * that kept the old stamp gets a fresh one. Unstamped rows left by older writers are stamped here too, so
+ * `stamp IS ?` never matches across two schedulings.
+ */
+const OWNER_JOB_STAMP_DDL = [
+  `UPDATE owner_jobs SET stamp = lower(hex(randomblob(16))) WHERE stamp IS NULL`,
+  `CREATE TRIGGER IF NOT EXISTS owner_jobs_stamp_insert AFTER INSERT ON owner_jobs
+     WHEN NEW.stamp IS NULL
+     BEGIN UPDATE owner_jobs SET stamp = lower(hex(randomblob(16))) WHERE id = NEW.id; END`,
+  `CREATE TRIGGER IF NOT EXISTS owner_jobs_stamp_update AFTER UPDATE OF kind, run_at, payload, attempts ON owner_jobs
+     WHEN NEW.stamp IS OLD.stamp
+     BEGIN UPDATE owner_jobs SET stamp = lower(hex(randomblob(16))) WHERE id = NEW.id; END`,
+];
+
 type LiveAuth =
   | { phase: "authenticated" }
   | { phase: "reauth_requested"; attempt: number; askAgainAtMs: number };
@@ -276,6 +294,7 @@ export class OwnerStore {
     if (!jobColumns.some((column) => column.name === "stamp")) {
       this.sql.exec("ALTER TABLE owner_jobs ADD COLUMN stamp TEXT");
     }
+    for (const statement of OWNER_JOB_STAMP_DDL) this.sql.exec(statement);
     const ledger = this.sql
       .exec<{ id: string; contracts: number }>("SELECT id, contracts FROM _owner_migrations")
       .toArray();

@@ -54,6 +54,8 @@ export type ViewToolOptions = {
   setData?: ViewDataSetter;
   /** How long to wait for an open view to run the new source. */
   statusWaitMs?: number;
+  /** The chat this host's views belong to, when it isn't the caller's own (a cloud task runs as its own thread). */
+  conversationId?: string;
 };
 
 /** How long a new view may take to start and draw its first screen before the tool says it didn't. */
@@ -306,7 +308,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
     agentTypes: [AGENT_IDS.ORCHESTRATOR, AGENT_IDS.GENERAL],
     description: VIEW_TOOL_DESCRIPTION,
     parameters: VIEW_TOOL_PARAMETERS,
-    execute: async (rawArgs, context) => {
+    execute: async (rawArgs, callerContext) => {
+      const context = options.conversationId ? { ...callerContext, conversationId: options.conversationId } : callerContext;
       const task = context.agentType !== AGENT_IDS.ORCHESTRATOR;
       let args = rawArgs;
       let title = typeof args.title === "string" ? args.title.trim() : "";

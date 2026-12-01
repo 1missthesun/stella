@@ -8,7 +8,8 @@ const isRecord = (value: unknown): value is JsonObject =>
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
 const BODY_CHARS = 2_400;
-const HISTORY_PAGES = 5;
+const HISTORY_PAGE_SIZE = 200;
+const LIST_PAGE_SIZE = 100;
 const SENT_SCAN = 200;
 
 export type GmailAttachmentRef = { filename: string; mimeType: string; size: number; attachmentId: string };
@@ -79,47 +80,93 @@ export const gmailStopWatch = async (get: Fetcher): Promise<void> => {
   await get(`${GMAIL_API}/stop`, { method: "POST", body: {} }).catch(() => undefined);
 };
 
-export type GmailHistory = {
-  added: { id: string; labelIds: string[] }[];
-  historyId: string;
-  expired: boolean;
-};
+export type GmailHistoryPage =
+  | { expired: true }
+  | {
+      expired: false;
+      /** Messages the page says were added, or moved into the inbox; their full labels decide eligibility. */
+      candidates: string[];
+      /** Id of the newest history record on the page, when it has any. */
+      lastRecordId: string;
+      nextPageToken: string;
+      /** The mailbox's current history id. */
+      historyId: string;
+    };
 
-export const gmailHistorySince = async (get: Fetcher, startHistoryId: string): Promise<GmailHistory> => {
-  const added: { id: string; labelIds: string[] }[] = [];
-  let pageToken: string | undefined;
-  let historyId = startHistoryId;
+export class GmailPageTokenRejected extends Error {}
+
+const labelsOf = (value: unknown): string[] | null =>
+  Array.isArray(value) && value.length > 0 ? value.map(String) : null;
+
+/** History records are change hints: compact records carry only ids, and an inbox move lives on the outer `labelIds`. */
+export const gmailHistoryPage = async (get: Fetcher, startHistoryId: string, pageToken?: string): Promise<GmailHistoryPage> => {
+  const params = new URLSearchParams({ startHistoryId, maxResults: String(HISTORY_PAGE_SIZE) });
+  params.append("historyTypes", "messageAdded");
+  params.append("historyTypes", "labelAdded");
+  if (pageToken) params.set("pageToken", pageToken);
+  let answer: JsonObject;
   try {
-    for (let page = 0; page < HISTORY_PAGES; page += 1) {
-      const params = new URLSearchParams({ startHistoryId, maxResults: "200" });
-      params.append("historyTypes", "messageAdded");
-      params.append("historyTypes", "labelAdded");
-      if (pageToken) params.set("pageToken", pageToken);
-      const answer = (await get(`${GMAIL_API}/history?${params.toString()}`)) as JsonObject;
-      historyId = str(answer.historyId) || historyId;
-      for (const entry of Array.isArray(answer.history) ? answer.history : []) {
-        if (!isRecord(entry)) continue;
-        const movedIn = (Array.isArray(entry.labelsAdded) ? entry.labelsAdded : []).filter(
-          (labelEntry) => isRecord(labelEntry) && Array.isArray(labelEntry.labelIds) && labelEntry.labelIds.includes("INBOX"),
-        );
-        for (const addedEntry of [...(Array.isArray(entry.messagesAdded) ? entry.messagesAdded : []), ...movedIn]) {
-          const message = isRecord(addedEntry) && isRecord(addedEntry.message) ? addedEntry.message : null;
-          const id = message ? str(message.id) : "";
-          if (!id) continue;
-          const labelIds = Array.isArray(message!.labelIds) ? message!.labelIds.map(String) : [];
-          const known = added.find((entry) => entry.id === id);
-          if (known) known.labelIds = labelIds;
-          else added.push({ id, labelIds });
-        }
-      }
-      pageToken = str(answer.nextPageToken) || undefined;
-      if (!pageToken) break;
-    }
+    answer = (await get(`${GMAIL_API}/history?${params.toString()}`)) as JsonObject;
   } catch (error) {
-    if (error instanceof GoogleApiError && error.status === 404) return { added: [], historyId: "", expired: true };
+    if (error instanceof GoogleApiError && error.status === 404) return { expired: true };
+    if (pageToken && error instanceof GoogleApiError && error.status === 400) throw new GmailPageTokenRejected(error.message);
     throw error;
   }
-  return { added, historyId, expired: false };
+  const candidates = new Set<string>();
+  let lastRecordId = "";
+  for (const entry of Array.isArray(answer.history) ? answer.history : []) {
+    if (!isRecord(entry)) continue;
+    const recordId = str(entry.id);
+    if (recordId && (!lastRecordId || historyIdAfter(recordId, lastRecordId))) lastRecordId = recordId;
+    for (const added of Array.isArray(entry.messagesAdded) ? entry.messagesAdded : []) {
+      const message = isRecord(added) && isRecord(added.message) ? added.message : null;
+      const id = message ? str(message.id) : "";
+      if (!id) continue;
+      const embedded = labelsOf(message!.labelIds);
+      if (!embedded || embedded.includes("INBOX") || embedded.includes("SENT")) candidates.add(id);
+    }
+    for (const moved of Array.isArray(entry.labelsAdded) ? entry.labelsAdded : []) {
+      if (!isRecord(moved) || !isRecord(moved.message)) continue;
+      const id = str(moved.message.id);
+      if (id && (labelsOf(moved.labelIds) ?? []).includes("INBOX")) candidates.add(id);
+    }
+  }
+  return {
+    expired: false,
+    candidates: [...candidates],
+    lastRecordId,
+    nextPageToken: str(answer.nextPageToken),
+    historyId: str(answer.historyId),
+  };
+};
+
+/** Gmail history ids are decimal and only grow; they can exceed 2^53. */
+export const historyIdAfter = (a: string, b: string): boolean => {
+  if (!/^\d+$/u.test(a)) return false;
+  if (!/^\d+$/u.test(b)) return true;
+  return BigInt(a) > BigInt(b);
+};
+
+export const gmailListMessageIds = async (
+  get: Fetcher,
+  q: string,
+  pageToken?: string,
+): Promise<{ ids: string[]; nextPageToken: string }> => {
+  const params = new URLSearchParams({ q, maxResults: String(LIST_PAGE_SIZE) });
+  if (pageToken) params.set("pageToken", pageToken);
+  let answer: JsonObject;
+  try {
+    answer = (await get(`${GMAIL_API}/messages?${params.toString()}`)) as JsonObject;
+  } catch (error) {
+    if (pageToken && error instanceof GoogleApiError && error.status === 400) throw new GmailPageTokenRejected(error.message);
+    throw error;
+  }
+  return {
+    ids: (Array.isArray(answer.messages) ? answer.messages : []).flatMap((entry) =>
+      isRecord(entry) && str(entry.id) ? [str(entry.id)] : [],
+    ),
+    nextPageToken: str(answer.nextPageToken),
+  };
 };
 
 const plainText = (text: string): string =>
@@ -269,6 +316,7 @@ export type GmailThreadMessage = {
   text: string;
   attachments: string[];
   draft: boolean;
+  sent: boolean;
 };
 
 export const gmailReadThread = async (get: Fetcher, threadId: string): Promise<GmailThreadMessage[] | null> => {
@@ -302,6 +350,7 @@ export const gmailReadThread = async (get: Fetcher, threadId: string): Promise<G
         .slice(0, THREAD_TEXT_CHARS),
       attachments: body.attachments.map((entry) => str(entry.filename)).filter(Boolean),
       draft: Array.isArray(message.labelIds) && message.labelIds.map(String).includes("DRAFT"),
+      sent: Array.isArray(message.labelIds) && message.labelIds.map(String).includes("SENT"),
     };
   });
 };
@@ -315,4 +364,30 @@ export const gmailSetThreadInbox = async (get: Fetcher, threadId: string, inInbo
 
 export const gmailDeleteDraft = async (get: Fetcher, draftId: string): Promise<void> => {
   await get(`${GMAIL_API}/drafts/${encodeURIComponent(draftId)}`, { method: "DELETE", text: true });
+};
+
+export type GmailDraft = { id: string; messageId: string; threadId: string; text: string };
+
+export const gmailGetDraft = async (get: Fetcher, draftId: string): Promise<GmailDraft | null> => {
+  let draft: JsonObject;
+  try {
+    draft = (await get(`${GMAIL_API}/drafts/${encodeURIComponent(draftId)}?format=full`)) as JsonObject;
+  } catch (error) {
+    if (error instanceof GoogleApiError && error.status === 404) return null;
+    throw error;
+  }
+  const message = isRecord(draft.message) ? draft.message : {};
+  const body = gmailMessageText(isRecord(message.payload) ? message.payload : {});
+  return {
+    id: str(draft.id) || draftId,
+    messageId: str(message.id),
+    threadId: str(message.threadId),
+    text: body.text || str(message.snippet),
+  };
+};
+
+/** Gmail sends the draft as saved and removes it in the same operation, so a repeat finds no draft rather than sending again. */
+export const gmailSendDraft = async (get: Fetcher, draftId: string): Promise<{ id: string; threadId: string }> => {
+  const sent = (await get(`${GMAIL_API}/drafts/send`, { method: "POST", body: { id: draftId } })) as JsonObject;
+  return { id: str(sent.id), threadId: str(sent.threadId) };
 };

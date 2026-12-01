@@ -894,31 +894,52 @@ const notifySignIn = async (
   return { sent };
 };
 
-export const sendPushMessages = async (
+/**
+ * Per message: `accepted` once Expo took it (not proof the phone showed it), `failed` when it may succeed later,
+ * `rejected` or `unregistered` when it never will, `disabled` when this server sends no push.
+ */
+export type PushOutcome = "accepted" | "failed" | "rejected" | "unregistered" | "disabled";
+
+const PERMANENT_TICKET_ERRORS = new Set(["MessageTooBig", "InvalidProviderToken"]);
+
+export const sendPushTickets = async (
   ctx: OwnerContext,
   tokens: readonly LivePushToken[],
   messages: readonly Record<string, unknown>[],
-): Promise<boolean> => {
-  if (messages.length === 0 || !expoPushEnabled(ctx.env)) return true;
+): Promise<{ delivered: boolean; outcomes: PushOutcome[] }> => {
+  if (messages.length === 0) return { delivered: true, outcomes: [] };
+  if (!expoPushEnabled(ctx.env)) return { delivered: true, outcomes: messages.map(() => "disabled") };
   const response = await fetch(EXPO_PUSH_ENDPOINT, {
     method: "POST",
     headers: expoPushHeaders(ctx.env),
     body: JSON.stringify(messages),
     signal: AbortSignal.timeout(15_000),
   }).catch(() => null);
-  if (!response?.ok) return false;
+  if (!response?.ok) return { delivered: false, outcomes: messages.map(() => "failed") };
   const parsed = (await response.json().catch(() => null)) as {
     data?: Array<{ status?: string; details?: { error?: string } }>;
   } | null;
-  (parsed?.data ?? []).forEach((ticket, index) => {
+  const tickets = parsed?.data ?? [];
+  const outcomes = messages.map((_message, index): PushOutcome => {
+    const ticket = tickets[index];
+    if (ticket?.status === "ok") return "accepted";
     const error = ticket?.details?.error;
     const token = tokens[index]?.token;
-    if (token && ticket?.status === "error" && (error === "DeviceNotRegistered" || error === "InvalidCredentials")) {
-      ctx.db.run("DELETE FROM push_tokens WHERE token = ?", token);
+    if (ticket?.status === "error" && (error === "DeviceNotRegistered" || error === "InvalidCredentials")) {
+      if (token) ctx.db.run("DELETE FROM push_tokens WHERE token = ?", token);
+      return "unregistered";
     }
+    if (ticket?.status === "error" && error && PERMANENT_TICKET_ERRORS.has(error)) return "rejected";
+    return "failed";
   });
-  return true;
+  return { delivered: true, outcomes };
 };
+
+export const sendPushMessages = async (
+  ctx: OwnerContext,
+  tokens: readonly LivePushToken[],
+  messages: readonly Record<string, unknown>[],
+): Promise<boolean> => (await sendPushTickets(ctx, tokens, messages)).delivered;
 
 const sendPush = async (
   ctx: OwnerContext,

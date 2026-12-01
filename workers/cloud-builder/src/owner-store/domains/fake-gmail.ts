@@ -233,7 +233,8 @@ const matches = (row: Row, query: string, now: number): boolean => {
     const colon = /^(\w+):(.*)$/u.exec(body);
     const unquote = (value: string) => value.replace(/^["(]|[")]$/gu, "").toLowerCase();
     let result: boolean;
-    if (!colon) result = fields.text.includes(unquote(body));
+    if (body.startsWith("(") && body.endsWith(")")) result = matches(row, body.slice(1, -1), now);
+    else if (!colon) result = fields.text.includes(unquote(body));
     else {
       const [, key, rawValue] = colon;
       const value = unquote(rawValue!);
@@ -311,27 +312,39 @@ export const fakeGmailFetcher = (db: OwnerDb, inbox: string, clock: () => number
     if (path === "/stop") return {};
     if (path === "/history") {
       const start = Number(parsed.searchParams.get("startHistoryId") ?? 0);
+      const max = Math.min(Number(parsed.searchParams.get("maxResults") ?? 100) || 100, 500);
+      const offset = Number(parsed.searchParams.get("pageToken") ?? 0);
+      if (!Number.isInteger(offset) || offset < 0) throw new GoogleApiError(400, "Invalid pageToken.");
       const rows = db.all<Row>(
         "SELECT * FROM email_fake_messages WHERE inbox = ? AND history_id > ? ORDER BY history_id",
         inbox,
         start,
       );
+      const page = rows.slice(offset, offset + max);
+      // Like Gmail's own records, these carry only ids: the message's labels have to be read separately.
       return {
         historyId: historyNow(),
-        history: rows.map((entry) => ({
+        history: page.map((entry) => ({
           id: String(entry.history_id),
-          messagesAdded: [{ message: { id: entry.id, threadId: entry.thread_id, labelIds: labelsOf(entry) } }],
+          messagesAdded: [{ message: { id: entry.id, threadId: entry.thread_id } }],
         })),
+        ...(offset + max < rows.length ? { nextPageToken: String(offset + max) } : {}),
       };
     }
     if (path === "/messages" && method === "GET") {
       const q = parsed.searchParams.get("q") ?? "";
       const max = Math.min(Number(parsed.searchParams.get("maxResults") ?? 100) || 100, 500);
-      const found = db
+      const offset = Number(parsed.searchParams.get("pageToken") ?? 0);
+      if (!Number.isInteger(offset) || offset < 0) throw new GoogleApiError(400, "Invalid pageToken.");
+      const all = db
         .all<Row>("SELECT * FROM email_fake_messages WHERE inbox = ? ORDER BY internal_date DESC", inbox)
-        .filter((entry) => matches(entry, q, now))
-        .slice(0, max);
-      return { messages: found.map((entry) => ({ id: entry.id, threadId: entry.thread_id })), resultSizeEstimate: found.length };
+        .filter((entry) => matches(entry, q, now));
+      const found = all.slice(offset, offset + max);
+      return {
+        messages: found.map((entry) => ({ id: entry.id, threadId: entry.thread_id })),
+        resultSizeEstimate: all.length,
+        ...(offset + max < all.length ? { nextPageToken: String(offset + max) } : {}),
+      };
     }
     if (path === "/messages/import" || (path === "/messages" && method === "POST")) {
       const body = bodyOf(init);
@@ -391,6 +404,22 @@ export const fakeGmailFetcher = (db: OwnerDb, inbox: string, clock: () => number
         draftId,
       );
       return { id: draftId, message: { id: draft.id, threadId: draft.thread_id, labelIds: labelsOf(draft) } };
+    }
+    if (path === "/drafts/send" && method === "POST") {
+      const id = String(bodyOf(init).id ?? "");
+      const draft = db.one<Row>("SELECT * FROM email_fake_messages WHERE inbox = ? AND draft_id = ?", inbox, id) ?? notFound("Draft");
+      db.run(
+        "UPDATE email_fake_messages SET labels = ?, draft_id = NULL, history_id = ? WHERE id = ?",
+        JSON.stringify(["SENT"]),
+        bumpHistory(db, inbox),
+        draft.id,
+      );
+      return { id: draft.id, threadId: draft.thread_id, labelIds: ["SENT"] };
+    }
+    if ((match = /^\/drafts\/([^/]+)$/u.exec(path)) && method === "GET") {
+      const id = decodeURIComponent(match[1]!);
+      const draft = db.one<Row>("SELECT * FROM email_fake_messages WHERE inbox = ? AND draft_id = ?", inbox, id) ?? notFound("Draft");
+      return { id, message: messageJson(draft, parsed.searchParams.get("format") ?? "full") };
     }
     if ((match = /^\/drafts\/([^/]+)$/u.exec(path)) && method === "DELETE") {
       const id = decodeURIComponent(match[1]!);

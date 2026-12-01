@@ -964,6 +964,7 @@ export const runContainerAgentTurn = async (
         payload: {
           finalText: result.finalText ?? "",
           ...(result.waitingFor ? { waitingFor: result.waitingFor } : {}),
+          ...(result.finished === true && !result.waitingFor ? { finished: true } : {}),
           usage: result.usage,
           coldContainerStartMs,
           restoreMs,

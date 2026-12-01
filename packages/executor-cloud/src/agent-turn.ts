@@ -76,6 +76,7 @@ import {
 } from "./cloud-agent-message.js";
 import { starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
 import {
+  finishedBefore,
   IDLE_STOP_NUDGE,
   idleWaitingFor,
   STARTER_REPLY_WAKER,
@@ -155,6 +156,8 @@ export type AgentTurnTerminalResult = {
   finalText: string;
   error?: string;
   waitingFor?: string;
+  /** A finished task's quiet later turn: it stays finished and no report is filed (`finishedAgainResultJson`). */
+  finished?: true;
   checkpointPolicy?: "preserve_prior" | "builder_fallback";
   usage: { inputTokens: number; outputTokens: number; llmCalls: number };
   checkpointMs?: number;
@@ -177,6 +180,7 @@ export const createBuilderFallbackAgentTurnResult = (args: {
   notice?: string;
   error?: string;
   waitingFor?: string;
+  finished?: true;
   usage: AgentTurnTerminalResult["usage"];
   historyCursor: string;
   messages: NonNullable<AgentTurnTerminalResult["builderFallback"]>["messages"];
@@ -186,9 +190,10 @@ export const createBuilderFallbackAgentTurnResult = (args: {
 }): AgentTurnTerminalResult => ({
   ok: !args.error,
   finalText:
-    `${args.finalText || (args.error || args.waitingFor ? "" : "The agent finished without a report.")}${args.waitingFor ? "" : (args.notice ?? "")}`.trim(),
+    `${args.finalText || (args.error || args.waitingFor || args.finished ? "" : "The agent finished without a report.")}${args.waitingFor || args.finished ? "" : (args.notice ?? "")}`.trim(),
   ...(args.error ? { error: args.error } : {}),
   ...(!args.error && args.waitingFor ? { waitingFor: args.waitingFor } : {}),
+  ...(!args.error && args.finished ? { finished: true as const } : {}),
   checkpointPolicy: "builder_fallback",
   usage: args.usage,
   builderFallback: {
@@ -672,8 +677,18 @@ export const runAgentTurn = (
       // This turn's inputs and messages to other agents, in order, for finding unanswered teammates.
       const turnLog: unknown[] = [{ role: "user", content: input.prompt }];
       const messenger = createCloudAgentMessenger(postJson, input.turnId, turnLog);
+      // Earlier turns' transcript, newest message first.
+      const earlierHistory = (): unknown[] =>
+        (input.history ?? []).toReversed().flatMap((row) => {
+          try {
+            return [JSON.parse(row.payloadJson) as unknown];
+          } catch {
+            return [];
+          }
+        });
       let nudged = false;
       let wakers: string[] = [];
+      let finishedAgain = false;
       const handoff = createCloudAgentHandoff({
         model: nativeExecution.model,
         atTokens: input.handoffAtTokens ?? process.env.STELLA_HANDOFF_AT_TOKENS,
@@ -842,16 +857,15 @@ export const runAgentTurn = (
                 nudge: async (live) => {
                   if (nudged || messenger.report() !== undefined || messenger.sentToStarter()) return undefined;
                   if (live && !starterMessageSender(turnInputs)) return undefined;
+                  // Already finished (its report is in) and nothing from its starter or the user this run (a teammate's
+                  // note woke it): a quiet end owes nothing, and it stays finished, as on a computer.
+                  if (!live && finishedBefore([...turnLog].reverse().concat(earlierHistory()))) {
+                    finishedAgain = true;
+                    return undefined;
+                  }
                   // A helper of its own or a teammate it messaged that is still at work wakes it with their answer:
                   // that is waiting, not a silent end, so no reminder.
-                  const earlier = (input.history ?? []).toReversed().flatMap((row) => {
-                    try {
-                      return [JSON.parse(row.payloadJson) as unknown];
-                    } catch {
-                      return [];
-                    }
-                  });
-                  wakers = await messenger.wakers(unansweredTeammates([...turnLog].reverse().concat(earlier)));
+                  wakers = await messenger.wakers(unansweredTeammates([...turnLog].reverse().concat(earlierHistory())));
                   if (wakers.length > 0) return undefined;
                   nudged = true;
                   return IDLE_STOP_NUDGE;
@@ -1066,11 +1080,12 @@ export const runAgentTurn = (
         );
       });
 
-      const ending = (): { finalText: string; waitingFor?: string } =>
+      const ending = (): { finalText: string; waitingFor?: string; finished?: true } =>
         execution.errorMessage
           ? { finalText: execution.finalText }
           : explicitEnding({
               report: messenger.report(),
+              finishedAgain,
               nudged,
               sentToStarter: messenger.sentToStarter(),
               wakers,
@@ -1154,9 +1169,10 @@ export const runAgentTurn = (
       const ended = ending();
       return {
         ok: !error,
-        finalText: `${ended.finalText}${ended.waitingFor ? "" : outputs.notice}`.trim(),
+        finalText: `${ended.finalText}${ended.waitingFor || ended.finished ? "" : outputs.notice}`.trim(),
         ...(error ? { error } : {}),
         ...(ended.waitingFor ? { waitingFor: ended.waitingFor } : {}),
+        ...(!error && ended.finished ? { finished: true as const } : {}),
         usage: { inputTokens, outputTokens, llmCalls },
         checkpointMs,
         ...(turnStateCheckpoint ? { turnStateCheckpoint } : {}),
@@ -1166,12 +1182,15 @@ export const runAgentTurn = (
 
 export const explicitEnding = (turn: {
   report: string | undefined;
+  /** It had finished before this run, and this run's quiet end owes nothing: it stays finished, with no new report. */
+  finishedAgain?: boolean;
   nudged: boolean;
   sentToStarter: boolean;
   wakers?: readonly string[];
   lastWords: string;
-}): { finalText: string; waitingFor?: string } => {
+}): { finalText: string; waitingFor?: string; finished?: true } => {
   if (turn.report !== undefined) return { finalText: turn.report };
+  if (turn.finishedAgain) return { finalText: "", finished: true };
   if (turn.nudged && !turn.sentToStarter) return { finalText: silentEndReport(turn.lastWords) };
   return {
     finalText: turn.lastWords,

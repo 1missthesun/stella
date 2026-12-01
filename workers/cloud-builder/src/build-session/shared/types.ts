@@ -144,6 +144,8 @@ export type AgentExecutorResult = {
   finalText?: string;
   error?: string;
   waitingFor?: string;
+  /** A finished task's quiet later turn: it stays finished and no report is filed. */
+  finished?: true;
   usage?: Record<string, unknown>;
   checkpointPolicy?: "preserve_prior" | "builder_fallback";
   checkpointMs?: number;

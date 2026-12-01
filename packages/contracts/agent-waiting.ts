@@ -67,7 +67,7 @@ export const starterMessageSender = (texts: readonly string[]): { label: string;
 
 const AGENT_MESSAGE_SENDER_RE = /<agent-message from="[^"\n]*" thread_id="([^"\n]+)"/gu;
 
-const waitingMessageText = (message: { content?: unknown } | undefined): string =>
+export const transcriptMessageText = (message: { content?: unknown } | undefined): string =>
   typeof message?.content === "string"
     ? message.content
     : Array.isArray(message?.content)
@@ -84,7 +84,7 @@ export const unansweredTeammates = (newestFirst: Iterable<unknown>, starterThrea
   for (const raw of newestFirst) {
     const message = raw as { role?: string; content?: unknown } | undefined;
     if (message?.role === "user") {
-      for (const match of waitingMessageText(message).matchAll(AGENT_MESSAGE_SENDER_RE)) heardFrom.add(match[1]!);
+      for (const match of transcriptMessageText(message).matchAll(AGENT_MESSAGE_SENDER_RE)) heardFrom.add(match[1]!);
       continue;
     }
     if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;

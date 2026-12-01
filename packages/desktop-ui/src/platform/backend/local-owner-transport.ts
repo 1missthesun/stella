@@ -9,6 +9,14 @@ export type LocalOwnerHost = {
     args: unknown,
     send: (frame: { t: "value"; value: unknown } | { t: "error"; error: BackendError }) => void,
   ): () => void;
+  /** Which account took each item made while no one was signed in (`view:<id>`, `drive:<path>`). */
+  imports: {
+    list(): Promise<Array<{ item: string; subject: string; mark: string }>>;
+    /** False when another account took the item first. */
+    claim(item: string, subject: string, mark: string): Promise<boolean>;
+  };
+  /** A Drive file's content, read from disk as it is sent; null when it's gone. */
+  driveBlob(path: string): Promise<Blob | null>;
 };
 
 export const localOwnerHost = (): LocalOwnerHost | null =>

@@ -15,6 +15,7 @@ import { RPC_PATH_PREFIX, LIVE_PATH, LIVE_SUBPROTOCOL, LIVE_TOKEN_SUBPROTOCOL_PR
 import { LOCAL_OWNER_DIR, LOCAL_OWNER_ENDPOINT_FILE, type LocalOwnerEndpoint } from "@stella/contracts/local-owner";
 import { LocalOwnerStore, type LocalLiveFrame } from "@stella/owner-store/local";
 import { localOwnerDomains } from "@stella/owner-store/local-domains";
+import type { LocalImportClaim } from "@stella/owner-store/domains/local-imports";
 import type { PagePreviewShape } from "@stella/contracts/page-preview";
 import { localDriveBlobs, type LocalDriveServer, type PageDrawer } from "./local-drive-blobs";
 import { localMemorySource } from "./local-memory-source";
@@ -30,6 +31,14 @@ export type LocalOwnerApi = {
   watch(view: string, args: unknown, send: (frame: LocalLiveFrame) => void): () => void;
   /** A BackendClient's `fetch` answered here, without the network. */
   fetch(url: string, init: RequestInit): Promise<Response>;
+  /** Which account took each item at a sign-in (`@stella/owner-store/domains/local-imports`); this computer's own, never a device's. */
+  imports: {
+    list(): Promise<LocalImportClaim[]>;
+    /** False when another account took the item first. */
+    claim(item: string, subject: string, mark: string): Promise<boolean>;
+  };
+  /** A Drive file's content, read from disk as it is sent (never whole in memory); null when it's gone. */
+  driveBlob(path: string): Promise<Blob | null>;
 };
 
 const stellaDataDir = () => process.env.STELLA_DATA_DIR?.trim() || join(homedir(), ".stella");
@@ -206,6 +215,14 @@ export const localOwnerApi = (): LocalOwnerApi => ({
     if (!name) return new Response("Not found", { status: 404 });
     const body = typeof init.body === "string" ? init.body : "";
     return await answerRpc(name, body);
+  },
+  imports: {
+    list: async () => (await (await settledStore()).internal("imports.list", {})) as LocalImportClaim[],
+    claim: async (item, subject, mark) => (await (await settledStore()).internal("imports.claim", { item, subject, mark })) === true,
+  },
+  async driveBlob(path) {
+    const file = await localDriveFile(path);
+    return file ? Bun.file(file.path, { type: file.contentType }) : null;
   },
 });
 

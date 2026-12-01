@@ -121,22 +121,6 @@ export function ViewUndoMenuItem({ filePath, scope }: { filePath: string; scope:
   );
 }
 
-/** "Undo last change": brings back the version before an agent's latest edit (as a new version). */
-export function ViewUndoButton({ filePath, scope, compact = false }: { filePath: string; scope: string; compact?: boolean }) {
-  const t = useT();
-  const { versions, preview } = useViewHistory(filePath);
-  const target = preview ? null : undoTarget(versions);
-  if (!target) return null;
-  const onPress = () => void restore(t, filePath, target);
-  return compact ? (
-    <IconButton id={`${scope}-undo`} icon={Icons.stella.RotateCcw} label={t("shell.display.viewHistory.undo")} size={26} onPress={onPress} />
-  ) : (
-    <Button id={`${scope}-undo`} variant="ghost" icon={Icons.stella.RotateCcw} onPress={onPress}>
-      {t("shell.display.viewHistory.undo")}
-    </Button>
-  );
-}
-
 /**
  * Shown over a view while an older version is previewed: who made it and when, back to the
  * current one, and Restore. A version that can't run with the view's data as it is now (it fails

@@ -54,7 +54,8 @@ import { MapRouteCards } from "./cards/MapRouteCard";
 import { OfficePreviewCard } from "./cards/OfficePreviewCard";
 import { InlineGeneratedImageStrip } from "./cards/InlineGeneratedImageCard";
 import { SourceDiffEndResource } from "./cards/SourceDiffEndResource";
-import { ViewChatCard, isViewFile } from "../views/ViewTabContent";
+import { isViewFile } from "../views/ViewTabContent";
+import { ViewPreviewCard } from "../views/ViewPreviewCard";
 import { getDisplayPayloadTitle } from "@stella/contracts/desktop/display-payload";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { previewCard, pillColors } from "./surfaces";
@@ -445,12 +446,12 @@ export const AssistantMessageRow = memo(
     const linkTargets = hasText ? extractFileLinkTargets(text) : [];
     const resourcePayload = row.resourcePayload;
     const canvasPage = resourcePayload?.kind === "canvas-html" && isHtmlPagePath(resourcePayload.filePath) ? resourcePayload : null;
-    // Each view the reply made: a live card where this is the newest reply to touch it, a chip otherwise.
+    // Each view the reply made: a card with a still of it, like a file's, where this is the newest reply to touch it; a chip otherwise.
     const livePaths = new Set(liveViews ? liveViews.split("\n") : []);
     const views = rowViewPayloads(row).filter((payload): payload is Extract<DisplayPayload, { kind: "canvas-html" }> => payload.kind === "canvas-html");
-    const liveViewCards = globalThis.stella.views ? views.filter((payload) => !payload.driveBacked && livePaths.has(payload.filePath)) : [];
+    const viewCards = globalThis.stella.views ? views.filter((payload) => !payload.driveBacked && livePaths.has(payload.filePath)) : [];
     const viewChips: ConversationFileEntry[] = views
-      .filter((payload) => !liveViewCards.includes(payload))
+      .filter((payload) => !viewCards.includes(payload))
       .flatMap((payload) => {
         const path = localFilePathForPayload(payload);
         return path ? [{ path, timestamp: payload.createdAt ?? row.timestampMs ?? 0, payload } as ConversationFileEntry] : [];
@@ -546,9 +547,13 @@ export const AssistantMessageRow = memo(
               {!row.isIntraTurn ? <MessageActions text={copyText} messageKey={row.id} showReadAloud align="start" timestampMs={row.timestampMs} onReply={reply ?? undefined} /> : null}
             </row>
           ) : null}
-          {liveViewCards.map((payload) => (
-            <ViewChatCard key={`view:${payload.filePath}`} filePath={payload.filePath} title={getDisplayPayloadTitle(payload)} onOpen={() => openDisplayPayloadTab(payload)} />
-          ))}
+          {viewCards.length > 0 ? (
+            <row w="full" minW={0} wrap gap={10} mt={hasBody ? 6 : 0}>
+              {viewCards.map((payload) => (
+                <ViewPreviewCard key={`view:${payload.filePath}`} filePath={payload.filePath} title={getDisplayPayloadTitle(payload)} version={payload.createdAt ?? row.timestampMs ?? 0} onOpen={() => openDisplayPayloadTab(payload)} />
+              ))}
+            </row>
+          ) : null}
           {row.reminder ? <ReminderFireCard mark={row.reminder} text={text} firedAtMs={row.timestampMs} /> : null}
           {hasBody && (inlineImageStrip || hasMedia) ? (
             <col w="full" gap={PART_GAP}>

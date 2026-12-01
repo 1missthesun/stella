@@ -581,30 +581,6 @@ export const ViewShareBar = ({ filePath }: { filePath: string }) => {
   );
 };
 
-/** A view card's Share: an icon in its header opening the same link panel. */
-export function ViewShareButton({ filePath, renderTrigger }: { filePath: string; renderTrigger: (p: { id: string; open: boolean; toggle: () => void; label: string }) => ReactNode }) {
-  const t = useT();
-  const share = useCanvasShare();
-  const viewId = useViewId(filePath);
-  const [open, setOpen] = useState(false);
-  if (!share) return null;
-  const key = filePath.replace(/[^\w-]/gu, "_").slice(-60);
-  return (
-    <Popover
-      id={`view-card-share-${key}`}
-      open={open}
-      onOpenChange={setOpen}
-      side="bottom"
-      align="end"
-      sideOffset={6}
-      width={320}
-      trigger={({ id, open, toggle }) => renderTrigger({ id, open, toggle, label: t("shell.display.canvasShare.share") })}
-    >
-      {open ? <ViewLinkPanel viewId={viewId} /> : null}
-    </Popover>
-  );
-}
-
 // ------------------------------------------------------------------ The viewer header
 
 export type ShareTriggerProps = { id: string; open: boolean; toggle: () => void; label: string };

@@ -661,6 +661,8 @@ export function useFullShellChat({
     });
     return () => cancelAnimationFrame(frame);
   }, [activeConversationId, isPlacingInitialScroll, list.ref, releaseFollow, welcomeOnly]);
+  const isStreamingRef = useRef(isStreaming);
+  isStreamingRef.current = isStreaming;
   const handleSend = useCallback(async () => {
     // Only a reader at or near the end goes down with their send (`shouldFollowSend`); one scrolled up
     // is reading and stays put.
@@ -694,7 +696,7 @@ export function useFullShellChat({
         if (activeConversationIdRef.current !== submittedConversationId) return;
         if (shouldFollowSend) {
           followAfterSend();
-        } else if (!isStreaming) {
+        } else if (!isStreamingRef.current) {
           releaseFollow();
         }
       },
@@ -725,7 +727,6 @@ export function useFullShellChat({
     chatContext,
     getIsFollowing,
     getShouldFollowSend,
-    isStreaming,
     composerMessageStore,
     followAfterSend,
     releaseFollow,

@@ -6,7 +6,14 @@ export * from "@/features/cloud/use-cloud-chat-bridge";
 
 export function useCloudChatBridge(options: Parameters<typeof useDomCloudChatBridge>[0]): CloudChatBridge {
   const bridge = useDomCloudChatBridge(options);
-  const { conversation } = bridge;
-  const extraTail = useMemo<ReactNode>(() => (options.enabled ? <CloudConversationStatusTail conversation={conversation} /> : null), [conversation, options.enabled]);
+  const { status, statusMessage, statusRetryable } = bridge.conversation.state;
+  const { retryConnection } = bridge.conversation;
+  const extraTail = useMemo<ReactNode>(
+    () =>
+      options.enabled ? (
+        <CloudConversationStatusTail status={status} statusMessage={statusMessage} statusRetryable={statusRetryable} retryConnection={retryConnection} />
+      ) : null,
+    [options.enabled, retryConnection, status, statusMessage, statusRetryable],
+  );
   return { ...bridge, extraTail };
 }

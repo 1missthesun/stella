@@ -5,7 +5,7 @@ import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { isViewPath } from "@stella/views/paths";
 import { ViewKindMenuItem } from "../../apps/ViewKindMenuItem";
 import type { ChatContext } from "@/shared/types/electron";
-import { useChatRuntime } from "@/context/use-chat-runtime";
+import { useChatComposer } from "@/context/use-chat-runtime";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
 import { detachedWindows } from "../../replace/features/workspace-display/detached-windows";
 import { DOCKED, fileViewer, isExclusiveStageSection, useFileViewer, VIEWER_SELECTION_SURFACE, type FileViewerMode, type FileViewerRect, type ViewerSurface } from "@/features/workspace-display/file-viewer-store";
@@ -1138,10 +1138,10 @@ const withViewerSelection = (prev: ChatContext | null, itemId: string, selection
 };
 
 function useViewerChatAttachment(item: DisplayTab): { added: boolean; toggle: () => void } | null {
-  const chat = useChatRuntime();
+  const composer = useChatComposer();
   const { detail } = useViewerItem(item.id);
-  const setChatContext = chat.composer.setChatContext;
-  const added = getComposerAppSelections(chat.composer.chatContext).some((entry) => entry.surface === VIEWER_SELECTION_SURFACE && entry.anchor?.path === item.id);
+  const setChatContext = composer.setChatContext;
+  const added = getComposerAppSelections(composer.chatContext).some((entry) => entry.surface === VIEWER_SELECTION_SURFACE && entry.anchor?.path === item.id);
   const toggle = useCallback(() => {
     if (added) {
       setChatContext((prev) => withViewerSelection(prev, item.id, null));
@@ -1158,8 +1158,8 @@ function useViewerChatAttachment(item: DisplayTab): { added: boolean; toggle: ()
         anchor: { kind: VIEWER_SELECTION_SURFACE, path: item.id },
       }),
     );
-    chat.composer.requestFocus?.();
-  }, [added, chat.composer, detail, item, setChatContext]);
+    composer.requestFocus?.();
+  }, [added, composer, detail, item, setChatContext]);
   if (item.kind === "chat" || item.kind === "home") return null;
   return { added, toggle };
 }

@@ -22,6 +22,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -267,15 +268,20 @@ const useSustainedCloudOffline = (status: CloudSocketStatus): boolean => {
 };
 
 function CloudConversationStatusTail({
-  conversation,
+  status,
+  statusMessage,
+  statusRetryable,
+  retryConnection,
 }: {
-  conversation: CloudConversationView;
+  status: CloudConversationView["state"]["status"];
+  statusMessage: CloudConversationView["state"]["statusMessage"];
+  statusRetryable: CloudConversationView["state"]["statusRetryable"];
+  retryConnection: CloudConversationView["retryConnection"];
 }) {
-  const { state, retryConnection } = conversation;
-  const sustainedOffline = useSustainedCloudOffline(state.status);
+  const sustainedOffline = useSustainedCloudOffline(status);
   const showConnection =
-    state.status === "blocked" ||
-    (state.status === "offline" && sustainedOffline);
+    status === "blocked" ||
+    (status === "offline" && sustainedOffline);
   if (!showConnection) {
     return null;
   }
@@ -283,13 +289,13 @@ function CloudConversationStatusTail({
     <div className="cloud-chat-status-tail">
       <div
         className="cloud-chat-status-tail__notice"
-        data-status={state.status}
+        data-status={status}
         role="status"
       >
         <span>
-          {state.statusMessage ?? "Reconnecting to Stella's cloud…"}
+          {statusMessage ?? "Reconnecting to Stella's cloud…"}
         </span>
-        {state.status === "blocked" && state.statusRetryable ? (
+        {status === "blocked" && statusRetryable ? (
           <button type="button" onClick={retryConnection}>
             Retry
           </button>
@@ -557,6 +563,7 @@ export function useCloudChatBridge({
     !remoteAway &&
     conversation.pending.some((entry) => sendStateInFlight(entry.send));
 
+  const { send } = conversation;
   const sendMessage = useCallback(
     async (args: SendMessageArgs): Promise<boolean> => {
       if (!enabled || !sendsHere || !conversationId) return false;
@@ -571,16 +578,19 @@ export function useCloudChatBridge({
         });
         return false;
       }
-      void conversation.send(prompt, context, files);
+      void send(prompt, context, files);
       args.onClear();
       args.onOptimisticStart?.();
       return true;
     },
-    [conversation, conversationId, enabled, remote, sendsHere],
+    [conversationId, enabled, remote, send, sendsHere],
   );
 
+  const latestConversation = useRef(conversation);
+  latestConversation.current = conversation;
   const cancelCurrentStream = useCallback(() => {
     if (!enabled) return;
+    const conversation = latestConversation.current;
     const pendingEntry = conversation.pending.findLast((entry) =>
       sendStateInFlight(entry.send),
     );
@@ -601,7 +611,7 @@ export function useCloudChatBridge({
         variant: "error",
       });
     });
-  }, [conversation, enabled]);
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled || !conversationId) return;
@@ -629,12 +639,19 @@ export function useCloudChatBridge({
     tasks,
   ]);
 
+  const { status, statusMessage, statusRetryable } = conversation.state;
+  const { retryConnection } = conversation;
   const extraTail = useMemo<ReactNode>(
     () =>
       enabled ? (
-        <CloudConversationStatusTail conversation={conversation} />
+        <CloudConversationStatusTail
+          status={status}
+          statusMessage={statusMessage}
+          statusRetryable={statusRetryable}
+          retryConnection={retryConnection}
+        />
       ) : null,
-    [conversation, enabled],
+    [enabled, retryConnection, status, statusMessage, statusRetryable],
   );
   const pendingUserMessageId = latestInFlightCloudUserMessageId(
     conversation.pending,

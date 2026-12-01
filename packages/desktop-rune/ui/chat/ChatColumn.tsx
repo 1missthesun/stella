@@ -125,10 +125,10 @@ function useComposerAreaReport() {
 }
 
 /** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
-function ScrollToBottomSlot({ flags, hidden, bottom, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; bottom: number; onPress: () => void }) {
+const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, bottom, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; bottom: number; onPress: () => void }) {
   const show = useChatScrollFlag(flags, "showScrollButton");
   return <ScrollToBottomButton shown={show && !hidden} bottom={bottom} onPress={onPress} />;
-}
+});
 
 /**
  * The glass button that scrolls to the latest message. It rises out of the composer's glass, pinching
@@ -249,7 +249,7 @@ const PHONE_THUMB_FADE = { dur: 0.25, bounce: 0 };
  *  while the chat scrolls by hand, gone half a second after it rests, squeezed against the end a
  *  pull past it reaches by as much as it overshoots. The engine moves it from the scroll box
  *  itself (`scrollIndicator`), so scrolling sends this nothing; never touched. */
-function PhoneScrollIndicator({ scrollId, bottomInset }: { scrollId: string; bottomInset: number }) {
+const PhoneScrollIndicator = memo(function PhoneScrollIndicator({ scrollId, bottomInset }: { scrollId: string; bottomInset: number }) {
   const tokens = useTokens();
   const top = usePhoneSafeTop() + PHONE_TOPBAR_H + 4;
   const fill = derive(tokens, "phone-scroll-indicator", (k) => mix(k.c.foreground, 35, "transparent"));
@@ -262,7 +262,7 @@ function PhoneScrollIndicator({ scrollId, bottomInset }: { scrollId: string; bot
       scrollIndicator={{ of: scrollId, top, bottom: bottomInset, width: PHONE_THUMB_W, min: PHONE_THUMB_MIN, squeezed: PHONE_THUMB_SQUEEZED, hold: PHONE_THUMB_HOLD_S, fade: PHONE_THUMB_FADE, fill }}
     />
   );
-}
+});
 
 export const ChatColumn = memo(function ChatColumn({ conversation, composer, scroll, composerEntering, conversationId }: ChatColumnProps) {
   useStaticHomeLook(useTokens());
@@ -423,10 +423,11 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     );
   };
 
+  const jumpToBottom = useCallback(() => scrollToBottom("smooth"), [scrollToBottom]);
   const { visible: replyPeekVisible, previewText: replyPeekText, dismiss: dismissReplyPeek } = assistantReplyPeek;
   const chatReplyPeek = useMemo(
-    () => (replyPeekVisible ? { text: replyPeekText, onJumpToBottom: () => scrollToBottom("smooth"), onDismiss: dismissReplyPeek } : null),
-    [dismissReplyPeek, replyPeekText, replyPeekVisible, scrollToBottom],
+    () => (replyPeekVisible ? { text: replyPeekText, onJumpToBottom: jumpToBottom, onDismiss: dismissReplyPeek } : null),
+    [dismissReplyPeek, jumpToBottom, replyPeekText, replyPeekVisible],
   );
 
   const extraTail = conversation.extraTail;
@@ -471,7 +472,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                   />
                 </UnderGlassContext.Provider>
               </MessageReplyContext.Provider>
-              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} bottom={composerStackH + composerBottom} onPress={() => scrollToBottom("smooth")} />
+              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} bottom={composerStackH + composerBottom} onPress={jumpToBottom} />
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>

@@ -12,7 +12,14 @@ import {
  * How much history a chat holds at its end: once it holds more than `above` records, it may go back
  * to its newest `keep` (or a little more, to start where nothing near the end would change).
  */
-export type HistoryBound = { keep: number; above: number };
+export type HistoryBound = {
+  keep: number;
+  above: number;
+  /** Minimum records to release per trim (defaults to 200). */
+  minReleased?: number;
+  /** Records above the end considered settled for card-only turn cuts (defaults to 200). */
+  settled?: number;
+};
 
 /** A release lets go of at least a page of history, or none. */
 const MIN_RELEASED_RECORDS = 200;
@@ -47,8 +54,8 @@ const turnSpans = (records: readonly JournalRecord[]): Map<string, TurnSpan> => 
  * over the turns, so a long turn at the end of a long chat costs its length once, not once per start
  * it rules out.
  */
-const barredStarts = (spans: ReadonlyMap<string, TurnSpan>, length: number): Uint8Array => {
-  const settled = length - SETTLED_RECORDS;
+const barredStarts = (spans: ReadonlyMap<string, TurnSpan>, length: number, settledRecords: number): Uint8Array => {
+  const settled = length - settledRecords;
   // A turn bars the starts in (from, last]; `edges` counts those ranges opening and closing.
   const edges = new Int32Array(length + 2);
   for (const { indexes, cardOnly } of spans.values()) {
@@ -103,11 +110,13 @@ export const boundedHistoryRelease = (
   released: ReleasedJournalFacts | undefined,
 ): HistoryRelease | null => {
   if (records.length <= bound.above) return null;
+  const minReleased = bound.minReleased ?? MIN_RELEASED_RECORDS;
+  const settledRecords = bound.settled ?? SETTLED_RECORDS;
   const spans = turnSpans(records);
-  const barred = barredStarts(spans, records.length);
+  const barred = barredStarts(spans, records.length, settledRecords);
   let known: ReleasedJournalFacts | undefined;
   let tried = 0;
-  for (let start = records.length - bound.keep; start >= MIN_RELEASED_RECORDS && tried < MAX_STARTS_TRIED; start -= 1) {
+  for (let start = records.length - bound.keep; start >= minReleased && tried < MAX_STARTS_TRIED; start -= 1) {
     if (barred[start]) continue;
     const cut = turnsCutAt(spans, start);
     tried += 1;

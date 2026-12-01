@@ -5,8 +5,8 @@ import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import type { ChatColumnScroll } from "@/features/chat/chat-column-types";
 import { onPhone } from "../shell/phone";
 
-/** A phone at the chat's end holds about what a fresh open and two pages of history do. */
-const PHONE_HISTORY_BOUND: HistoryBound = { keep: 400, above: 800 };
+/** A phone at the chat's end keeps ~10-15 screens of instant scrollback and trims once grown past ~1.5x fresh open. */
+const PHONE_HISTORY_BOUND: HistoryBound = { keep: 160, above: 320, minReleased: 100, settled: 100 };
 /** How long the chat rests at its end (no finger, no fling, not rising) before older history goes. */
 const QUIET_MS = 1_500;
 

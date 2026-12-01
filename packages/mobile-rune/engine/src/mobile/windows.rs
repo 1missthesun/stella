@@ -467,11 +467,11 @@ fn sync_inputs(s: &mut Win) {
     let node = s.node;
     let fields: Vec<(u32, Option<String>)> = engine::read(|e| {
         e.tree
-            .nodes
+            .live
             .iter()
-            .filter(|(_, n)| n.kind == Kind::Input)
-            .filter(|(id, _)| e.tree.window_of(**id) == Some(node))
-            .map(|(id, n)| (*id, n.props.value.clone()))
+            .filter_map(|id| e.tree.nodes.get(id).filter(|n| n.kind == Kind::Input).map(|n| (*id, n)))
+            .filter(|(id, _)| e.tree.window_of(*id) == Some(node))
+            .map(|(id, n)| (id, n.props.value.clone()))
             .collect()
     });
     let live: std::collections::HashSet<u32> = fields.iter().map(|(id, _)| *id).collect();

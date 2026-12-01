@@ -329,16 +329,23 @@ final class RuneView: UIView {
 
   /// The highest rate the display link runs at now (`pace`).
   private var paceTop: Float = 120
+  /// Timestamp until which interactive motion keeps its fast refresh rate across consecutive
+  /// swipes/taps/transitions, preventing ProMotion mode-thrashing and hot-mode 30 Hz drops.
+  private var fastUntil: CFTimeInterval = 0
+  private static let interactiveTail: TimeInterval = 0.75
 
-  /// The display link's rate: 120 Hz only while something moves with the finger (a touch, the
-  /// scroll it threw, a glide, the keyboard), as UIKit's scroll views do; 60 for the app's own
-  /// motion (an indicator, a reply easing in, the dictation level); each halved while iOS reports
-  /// the phone hot, so a warm phone keeps pace rather than throttling into stutter. Motion steps
-  /// to each frame's target time, so it runs at the same speed at any rate.
+  /// The display link's rate: 120 Hz for interactive motion (touch, scroll/coast, drawer stage,
+  /// keyboard, and a short 0.75 s tail covering taps/menus/sheets/consecutive swipes); 60 Hz for
+  /// passive background loops (shimmer, mascot, dictation meter). While iOS reports the phone hot
+  /// (`Self.hot`), interactive motion keeps a hard 60 Hz floor (never 30 Hz) and only unattended
+  /// passive loops drop to 30 Hz. Motion steps to each frame's target time at any rate.
   private func pace(_ l: CADisplayLink, fast: Bool) {
     guard #available(iOS 15.0, *) else { return }
+    let now = CACurrentMediaTime()
+    if fast { fastUntil = max(fastUntil, now + Self.interactiveTail) }
+    let interactive = fast || now < fastUntil
     let hot = Self.hot
-    let top: Float = fast ? (hot ? 60 : 120) : (hot ? 30 : 60)
+    let top: Float = interactive ? (hot ? 60 : 120) : (hot ? 30 : 60)
     guard top != paceTop else { return }
     paceTop = top
     l.preferredFrameRateRange = top == 120 ? CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120) : CAFrameRateRange(minimum: top, maximum: top, preferred: top)
@@ -449,7 +456,7 @@ final class RuneView: UIView {
       dismissKeyboardOnCross(id, phase, p)
       sme_touch(host, id, phase, Float(p.x), Float(p.y), t.timestamp)
     }
-    if !fingers.isEmpty, let link { pace(link, fast: true) }
+    if let link { pace(link, fast: true) }
     wake()
   }
 
@@ -503,7 +510,7 @@ final class RuneView: UIView {
     track(id, phase, p)
     dismissKeyboardOnCross(id, phase, p)
     sme_touch(host, id, phase, Float(p.x), Float(p.y), time ?? CACurrentMediaTime())
-    if !fingers.isEmpty, let link { pace(link, fast: true) }
+    if let link { pace(link, fast: true) }
     wake()
   }
 

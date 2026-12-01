@@ -1982,7 +1982,14 @@ impl Compositor<Win> for Comp {
                     EffectPhase::Backdrop(enc) => {
                         if let Some(bd) = s.backdrop {
                             #[cfg(any(target_os = "ios", target_os = "android"))]
-                            fx.stage_blur(device, queue, enc, bd, s.frame, on.layer);
+                            fx.stage_blur_at(
+                                device,
+                                queue,
+                                enc,
+                                bd,
+                                s.frame.map(|f| (f, [s.origin[0].max(0.0) as u32, s.origin[1].max(0.0) as u32])),
+                                on.layer,
+                            );
                             #[cfg(not(any(target_os = "ios", target_os = "android")))]
                             fx.blur_backdrop(device, queue, enc, bd, on.layer);
                         }

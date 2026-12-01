@@ -84,7 +84,7 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
     <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={h} raise={SHEET_RAISE + 1} stage={{ ...base.stage, opacity: TOPBAR_FADE }} origin={base.origin} motion={INSTANT} fadeThrough hidden={covered || focused} inert={live}>
       <row absolute={{ left: EDGE + BUTTON + 8, right: EDGE + BUTTON + 8, bottom: 0 }} h={BUTTON} center>
         {tab === "chat" ? (
-          <StatusPill maxWidth={lane} />
+          <StatusPill maxWidth={lane} paused={covered || focused || live} />
         ) : (
           <text role="heading" {...TEXT.topTitle} color={c.text} maxLines={1}>
             {o.title ?? tr(TITLE_KEYS[tab])}
@@ -137,7 +137,7 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
   // transform too, and the bar trailed the page as a drawer shut). Only the full-bleed viewer's
   // immersive mode eases, on the fill inside, with the tabs landing at once.
   return (
-    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} motion={INSTANT} keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0 || chromeHidden}>
+    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} motion={INSTANT} fadeThrough keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0 || chromeHidden}>
       <col id="phone-bottom-bar-fill" w="full" h="full" pb={pad} opacity={chromeHidden ? 0 : 1} motion={IMMERSIVE_FADE} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }}>
       <row id="phone-bottom-bar" role="tablist" w="full" maxW={BAR_MAX_W} selfAlign="center" h={BAR_ROW} px={34} align="center" justify="center" instant>
         {PHONE_TABS.map((id) => {
@@ -313,10 +313,10 @@ function FloatingChevron({ side, insets }: { side: Exclude<PhoneDrawer, null>; i
       inert={!open}
     >
       <GlassCircle id={`phone-drawer-${sideOf(side)}-chevron-button`} label={open ? tr("mobile.common.back") : side === "account" ? tr("mobile.nav.account") : tr("mobile.nav.chatSettingsLabel")} onPress={() => phoneNav.closeDrawer()}>
-        <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center stage={{ rotate: held([[0, turn], [1, 0]]), opacity: held([[0.05, 0], [0.4, 1]]) }}>
+        <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center fadeThrough stage={{ rotate: held([[0, turn], [1, 0]]), opacity: held([[0.05, 0], [0.4, 1]]) }}>
           <Icon icon={glyph(sideOf(side) === "start" ? "chevron-left" : "chevron-right")} size={20} color={t.c.textStrong} />
         </box>
-        <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center stage={{ rotate: held([[0, 0], [1, -turn]]), opacity: held([[0, 1], [0.3, 0]]) }}>
+        <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center fadeThrough stage={{ rotate: held([[0, 0], [1, -turn]]), opacity: held([[0, 1], [0.3, 0]]) }}>
           <Icon icon={rest} size={20} color={t.c.textStrong} />
         </box>
       </GlassCircle>

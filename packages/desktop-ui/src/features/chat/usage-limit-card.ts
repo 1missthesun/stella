@@ -20,7 +20,7 @@ export type UsageLimitCardState = {
 const RESUMED_DISMISS_MS = 3_500;
 const resumedTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-let cards = new Map<string, UsageLimitCardState>();
+const cards = new Map<string, UsageLimitCardState>();
 const listeners = new Set<() => void>();
 
 const clearResumedTimer = (conversationId: string) => {

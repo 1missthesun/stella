@@ -39,6 +39,7 @@ export function TelemetrySettingsCard() {
     const accountEnabled = account?.telemetryEnabled;
     if (
       typeof accountEnabled !== "boolean" ||
+      account?.telemetrySet === false ||
       reconciledAccount.current === accountEnabled
     ) {
       return;
@@ -48,7 +49,7 @@ export function TelemetrySettingsCard() {
       ?.setTelemetryEnabled?.(accountEnabled, { mirrorAccount: true })
       .then((state) => setEnabled(state.enabled))
       .catch(() => undefined);
-  }, [account?.telemetryEnabled]);
+  }, [account?.telemetryEnabled, account?.telemetrySet]);
 
   const onChange = useCallback(
     (next: boolean) => {

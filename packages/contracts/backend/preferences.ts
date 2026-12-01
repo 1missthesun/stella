@@ -50,6 +50,8 @@ export type Preferences = {
   locale: PreferenceLocale | null;
   preferredBrowser: PreferredBrowser | null;
   telemetryEnabled: boolean;
+  /** Whether anyone ever set `telemetryEnabled` on this account; unset reads as on but isn't a choice to copy onto a computer. Older servers leave it out. */
+  telemetrySet?: boolean;
   /** Stella uses 7TV and BetterTTV emotes in place of emoji. Off unless turned on. */
   emotesEnabled: boolean;
   /** Whether this account may turn Emotes on at all (allowlisted accounts only; the toggle hides when false). */

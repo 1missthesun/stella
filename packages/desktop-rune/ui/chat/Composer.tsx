@@ -1,4 +1,3 @@
-import { chromeGlass, COMPOSER_GLASS_ID, composerGroupGlass } from "../shell/glass";
 import { memo, useCallback, useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { ChatContext } from "@/shared/types/electron";
 import { useComposerModelPinned } from "@/features/chat/composer-model-pin-store";
@@ -158,6 +157,7 @@ function ComposerImpl({
   const inputId = `composer-input:${useId()}`;
   const modelMentionMenuRef = useRef<ComposerModelMentionMenuHandle | null>(null);
   const [modelMentionTrigger, setModelMentionTrigger] = useState<ComposerModelMentionTrigger | null>(null);
+  const [focused, setFocused] = useState(false);
   const [narrow, setNarrow] = useState(false);
   const narrowWindow = useViewport((w) => w <= COMPOSER_NARROW_W);
   const caretRef = useRef<number | null>(null);
@@ -259,10 +259,9 @@ function ComposerImpl({
   const shellMaxW = capped ? COMPOSER_MAX_W : undefined;
   const column = sidebar
     ? { gap: 6, pt: 4, pb: 8, px: capped ? COMPOSER_CAPPED_PAD_X : narrowWindow ? 6 : 12 }
-    : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 4, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
+    : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : MIN_COMPOSER_SHELL_HEIGHT / 2;
-  const insetGlassAdd = !sidebar;
-  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} insetGlass={insetGlassAdd} />;
+  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} buttonHidden />;
   const field = (
     <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
@@ -329,18 +328,18 @@ function ComposerImpl({
     <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
       <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
       <col
-        id={sidebar ? undefined : COMPOSER_GLASS_ID}
         w="full"
         maxW={shellMaxW}
         minH={MIN_COMPOSER_SHELL_HEIGHT}
         pad={1}
         radius={radius}
-        fx={sidebar ? chromeGlass(tokens).composer.fx : composerGroupGlass(tokens)}
-        fill={chromeGlass(tokens).composer.fill}
-        border={isDragOver ? look.dragBorder : chromeGlass(tokens).composer.border}
-        shadows={isDragOver ? look.dragRing : undefined}
+        clip={radius}
+        gradient={look.gradient}
+        border={isDragOver ? look.dragBorder : focused ? look.focusBorder : look.border}
+        shadows={isDragOver ? [...look.shadows, ...look.dragRing] : look.shadows}
         motion={SHELL_SPRING}
         layout={SHELL_SPRING.dur}
+        onFocusWithin={setFocused}
       >
         {hasAttachedChips ? (
           <row w="full" wrap pt={8} px={14}>
@@ -349,15 +348,7 @@ function ComposerImpl({
         ) : null}
         <BrowserAttachmentTray />
         <col w="full" gap={isExpanded ? 8 : 0} role="form" label="chat-composer">
-          <row
-            w="full"
-            align="center"
-            gap={8}
-            minH={isExpanded ? undefined : 44}
-            py={isExpanded ? 0 : insetGlassAdd ? 5 : 6}
-            pl={isExpanded ? 0 : insetGlassAdd ? 5 : sidebar ? 6 : 8}
-            pr={isExpanded ? 0 : sidebar ? 6 : 8}
-          >
+          <row w="full" align="center" gap={8} minH={isExpanded ? undefined : 44} py={isExpanded ? 0 : 6} px={isExpanded ? 0 : sidebar ? 6 : 8}>
             {isExpanded ? hiddenFileInput : <box key="add">{addMenu}</box>}
             {field}
             {isExpanded ? null : hiddenFileInput}

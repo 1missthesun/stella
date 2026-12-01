@@ -323,12 +323,12 @@ export const UserMessageRow = memo(
     });
     const reaction = row.reaction;
     const freshReaction = Boolean(reaction && row.reactionAt && serverNow() - row.reactionAt < 10_000);
-    const userMenu = contextMenu(messageMenu({ text, messageKey: row.id, copyAttachment, onReply: reply, sendFailed: Boolean(row.sendFailed) }));
     return (
       <col
         w="full"
         gap={PART_GAP}
         hoverGroup
+        onContextMenu={contextMenu(messageMenu({ text, messageKey: row.id, copyAttachment, onReply: reply, sendFailed: Boolean(row.sendFailed) }))}
       >
         {chips.length > 0 ? <UserContextChips chips={chips} /> : null}
         <AttachmentTileRow items={tiles} align="end" maxW="85%" />
@@ -346,7 +346,6 @@ export const UserMessageRow = memo(
                 radius={surface.user.radius}
                 fill={tokens.c.chatUserBubbleFill}
                 loop={pop.loop}
-                onContextMenu={userMenu}
               >
                 {reaction ? (
                   <box
@@ -523,7 +522,7 @@ export const AssistantMessageRow = memo(
     if (!assistantRowHasVisibleContent(row)) return null;
     const menu = contextMenu(messageMenu({ text: hasBody ? copyText : "", messageKey: row.id, renderedText: () => (!hasBody ? null : shouldUseBoundedMarkdownPlaintext(prose.length) ? prose : markdownPlainText(prose)), onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }));
     return (
-      <col w="full" hoverGroup>
+      <col w="full" hoverGroup onContextMenu={menu}>
         <col w="full" gap={PART_GAP} loop={pop.loop}>
           {row.voiceSession ? <VoiceSessionCard durationMs={row.voiceSession.durationMs} /> : null}
           {conversationId && (pillRefs.length > 0 || pillCompletions.length > 0) ? <ReplyPreview refs={pillRefs} completions={pillCompletions} conversationId={conversationId} /> : null}
@@ -537,7 +536,7 @@ export const AssistantMessageRow = memo(
           {row.scheduleNotice ? <ScheduleNotices first={row.scheduleNotice} run={row.scheduleNoticeRun} /> : null}
           {hasBody ? (
             <row w="full" minW={0} align="start" gap={4} onSize={tableWidth.onSize}>
-              <col w={widgets ? "full" : "fit"} maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble} onContextMenu={menu}>
+              <col w={widgets ? "full" : "fit"} maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble}>
                 <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
                   {row.welcome ? <WelcomeMessage mark={row.welcome} conversationId={conversationId ?? null} /> : <ReplyBody text={bodyText} messageKey={row.sourceMessageId ?? row.id} cacheKey={row.cacheKey} hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
                   {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" /> : null}

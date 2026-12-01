@@ -235,6 +235,8 @@ export const IPC_PREFERENCES_GET_MODELS =
   "preferences:getLocalModelPreferences" as const;
 export const IPC_PREFERENCES_SET_MODELS =
   "preferences:setLocalModelPreferences" as const;
+export const IPC_PREFERENCES_SET_MODELS_AT =
+  "preferences:setLocalModelPreferencesAt" as const;
 export const IPC_PREFERENCES_LIST_MODELS = "preferences:listModels" as const;
 export const IPC_CHATGPT_LIST_MODELS = "chatgpt:listModels" as const;
 export const IPC_PREFERENCES_LIST_CLAUDE_CODE_MODELS =

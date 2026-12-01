@@ -30,6 +30,8 @@ export type EngineModel = { id: string; name: string; description?: string };
 export type LocalEngineSource = {
   /** Applies a choice to the computer's preferences; returns the choice they hold now. */
   setExecution(execution: CloudExecutionSelection): CloudExecutionSelection | null;
+  /** Changes only the effort of the choice the computer's preferences hold now; returns that choice, or null when it can't take it. */
+  setReasoningEffort(reasoningEffort: CloudExecutionSelection["reasoningEffort"]): CloudExecutionSelection | null;
   /** The models an engine offers on this computer (Claude Code's, or its ChatGPT plan's). */
   engineModels(provider: "chatgpt" | "anthropic"): Promise<EngineModel[]>;
   /** One provider's models in this computer's catalog. */
@@ -130,6 +132,22 @@ export const createLocalEngines = (source: LocalEngineSource): CoreDomain => ({
         enforceOwnerRateLimit(ctx.db, ctx.now, "engines.setExecution", { count: 60, windowMs: 60_000 }, "Too many model changes. Please wait a moment.");
         record(ctx.db, source.setExecution(args.execution), ctx.now);
         return null;
+      },
+    },
+    "engines.setReasoningEffort": {
+      scope: "owner",
+      parse: object({
+        reasoningEffort: (value: unknown, path?: string): CloudExecutionSelection["reasoningEffort"] => {
+          const raw = string({ min: 1, max: MAX_FIELD })(value, path);
+          return raw === "none" ? "none" : normalizeReasoningEffortLevel(raw);
+        },
+      }),
+      handler: (ctx, args) => {
+        enforceOwnerRateLimit(ctx.db, ctx.now, "engines.setExecution", { count: 60, windowMs: 60_000 }, "Too many model changes. Please wait a moment.");
+        const selection = source.setReasoningEffort(args.reasoningEffort);
+        if (!selection) throw new RpcError("CONFLICT", "This computer's model can't take an effort.");
+        record(ctx.db, selection, ctx.now);
+        return { selection };
       },
     },
     "engines.listModels": {

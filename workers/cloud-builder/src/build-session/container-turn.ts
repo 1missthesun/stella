@@ -1017,7 +1017,7 @@ const completeAgentTurn = async (
       kind: "completed",
       payload: {
         finalText: result.finalText ?? "",
-        ...(result.waitingFor ? { waitingFor: result.waitingFor } : {}),
+        ...(result.waitingFor ? { waitingFor: result.waitingFor, ...(result.wakers?.length ? { wakers: result.wakers } : {}) } : {}),
         ...(result.finished === true && !result.waitingFor ? { finished: true } : {}),
         usage: result.usage,
         coldContainerStartMs,
@@ -2032,7 +2032,7 @@ export const runAgentAttempt = async (
         },
         ...(claudeAccount ? { claudeAccount } : {}),
         ...(handoffAtTokens !== undefined ? { handoffAtTokens } : {}),
-        resultFields: ["finished"],
+        resultFields: ["finished", "wakers"],
         history: args.history,
         ...(cloudSkills ? { skills: cloudSkills } : {}),
         ...(turn.execution ? { execution: turn.execution } : {}),

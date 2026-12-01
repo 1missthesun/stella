@@ -74,7 +74,7 @@ import {
   cloudAgentMessageTool,
   createCloudAgentMessenger,
 } from "./cloud-agent-message.js";
-import { isTeammateWaker, starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
+import { WAKERS_MAX, isTeammateWaker, starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
 import {
   finishedBefore,
   IDLE_STOP_NUDGE,
@@ -167,6 +167,11 @@ export type AgentTurnTerminalResult = {
   finalText: string;
   error?: string;
   waitingFor?: string;
+  /**
+   * What can wake it while it waits (its `waitingFor`, as the list it was written from), so the account can tell a
+   * wait only on teammates' possible replies and wake it once none is at work. Sent only to a Worker that lists it.
+   */
+  wakers?: string[];
   /** A finished task's quiet later turn: it stays finished and no report is filed (`finishedAgainResultJson`). */
   finished?: true;
   checkpointPolicy?: "preserve_prior" | "builder_fallback";
@@ -1122,7 +1127,7 @@ export const runAgentTurn = (
         );
       });
 
-      const ending = (): { finalText: string; waitingFor?: string; finished?: true } =>
+      const ending = (): { finalText: string; waitingFor?: string; wakers?: string[]; finished?: true } =>
         execution.errorMessage
           ? { finalText: execution.finalText }
           : explicitEnding({
@@ -1214,6 +1219,7 @@ export const runAgentTurn = (
         finalText: `${ended.finalText}${ended.waitingFor || ended.finished ? "" : outputs.notice}`.trim(),
         ...(error ? { error } : {}),
         ...(ended.waitingFor ? { waitingFor: ended.waitingFor } : {}),
+        ...(ended.waitingFor && ended.wakers?.length && ended.wakers.length <= WAKERS_MAX && input.resultFields?.includes("wakers") === true ? { wakers: ended.wakers } : {}),
         ...(!error && ended.finished ? { finished: true as const } : {}),
         usage: { inputTokens, outputTokens, llmCalls },
         checkpointMs,
@@ -1230,15 +1236,13 @@ export const explicitEnding = (turn: {
   sentToStarter: boolean;
   wakers?: readonly string[];
   lastWords: string;
-}): { finalText: string; waitingFor?: string; finished?: true } => {
+}): { finalText: string; waitingFor?: string; wakers?: string[]; finished?: true } => {
   if (turn.report !== undefined) return { finalText: turn.report };
   if (turn.finishedAgain) return { finalText: "", finished: true };
   // Reminded, it still sent nothing, and nothing can wake it (a teammate it is waiting on can): a silent end.
   if (turn.nudged && !turn.sentToStarter && (turn.wakers?.length ?? 0) === 0) return { finalText: silentEndReport(turn.lastWords) };
-  return {
-    finalText: turn.lastWords,
-    waitingFor: idleWaitingFor([...(turn.sentToStarter ? [STARTER_REPLY_WAKER] : []), ...(turn.wakers ?? [])]),
-  };
+  const wakers = [...(turn.sentToStarter ? [STARTER_REPLY_WAKER] : []), ...(turn.wakers ?? [])];
+  return { finalText: turn.lastWords, waitingFor: idleWaitingFor(wakers), wakers };
 };
 
 

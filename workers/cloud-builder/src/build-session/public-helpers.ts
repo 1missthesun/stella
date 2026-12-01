@@ -1,4 +1,4 @@
-import { WAITING_FOR_MAX_CHARS } from "@stella/contracts/agent-waiting";
+import { WAITING_FOR_MAX_CHARS, WAKERS_MAX } from "@stella/contracts/agent-waiting";
 import type { TurnBrokerTurnStateCheckpointReceipt } from "@stella/contracts/turn-credential-broker";
 import type { AgentExecutorResult } from "./shared/types.js";
 import { parseTurnStateCheckpointRequest } from "../turn-state-checkpoint.js";
@@ -63,6 +63,7 @@ export const parseAgentExecutorResult = (
     "finalText",
     "error",
     "waitingFor",
+    "wakers",
     "finished",
     "waitingReply",
     "usage",
@@ -83,6 +84,10 @@ export const parseAgentExecutorResult = (
     (result.error !== undefined && !boundedOutput(result.error)) ||
     (result.waitingFor !== undefined &&
       (typeof result.waitingFor !== "string" || result.waitingFor.length > WAITING_FOR_MAX_CHARS)) ||
+    (result.wakers !== undefined &&
+      (!Array.isArray(result.wakers) ||
+        result.wakers.length > WAKERS_MAX ||
+        !result.wakers.every((waker) => typeof waker === "string" && waker.length <= WAITING_FOR_MAX_CHARS))) ||
     (result.finished !== undefined && result.finished !== true) ||
     (result.usage !== undefined &&
       (!result.usage ||

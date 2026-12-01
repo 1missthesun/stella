@@ -9,6 +9,7 @@ import {
   type EntryId,
   type EntryRecord,
   type Harness,
+  LiveDoc,
   ResetEntry,
 } from "@earendil-works/pi-durable";
 import { isContextHandoffText } from "@stella/contracts/context-handoff";
@@ -317,12 +318,22 @@ export async function alignJournalContext(
   }, context);
 }
 
+/**
+ * Takes another computer's checkpoint as this context's boundary: its summary, then everything this context holds past
+ * the checkpoint, from the first entry beyond it whatever its role. With nothing past it here yet, the boundary is only
+ * placed while the chat is idle, in the commit that checks it, so nothing that lands meanwhile falls before it.
+ */
 export async function adoptJournalCheckpoint(
   harness: Harness,
   root: Conversation,
   checkpoint: JournalCheckpoint,
   context: Context,
 ): Promise<boolean> {
+  const summary = () => ({
+    kind: CompactionEntry.kind,
+    model: [{ role: "user" as const, content: checkpoint.summary, timestamp: Date.now() }],
+    data: { reason: "threshold", journalCheckpoint: checkpoint.throughSeq },
+  });
   const plan = await harness.commit(async (tx) => {
     const doc = await tx.doc(JournalSyncDoc, root.id);
     if ((doc.adoptedCheckpoint ?? -1) >= checkpoint.throughSeq) return undefined;
@@ -348,29 +359,28 @@ export async function adoptJournalCheckpoint(
           covered = true;
           break;
         }
-        if (entry.kind === ENTRY_KIND.user) head = entry.id;
+        if (entry.model?.length) head = entry.id;
       }
       if (covered || (marker && page.items.some((entry) => entry.id < marker.head))) break;
       cursor = page.next;
     } while (cursor !== undefined);
     if (!covered) return undefined;
     if (marker && head !== undefined && head <= marker.head) return undefined;
+    if (head === undefined) {
+      if ((await tx.doc(LiveDoc, root.id)).run) return undefined;
+      await tx.appendEntry(root.id, { ...summary(), head: "self" });
+      doc.adoptedCheckpoint = Math.max(doc.adoptedCheckpoint ?? -1, checkpoint.throughSeq);
+      return { placed: true as const };
+    }
     return { head };
   }, context);
   if (!plan) return false;
-  await root.submit(
-    {
-      type: "write",
-      requestId: `journal-checkpoint:${checkpoint.throughSeq}`,
-      entry: {
-        kind: CompactionEntry.kind,
-        ...(plan.head === undefined ? { head: "self" as const } : { head: plan.head }),
-        model: [{ role: "user", content: checkpoint.summary, timestamp: Date.now() }],
-        data: { reason: "threshold", journalCheckpoint: checkpoint.throughSeq },
-      },
-    },
+  if ("placed" in plan) return true;
+  const submission = await root.submit(
+    { type: "write", requestId: `journal-checkpoint:${checkpoint.throughSeq}`, entry: { ...summary(), head: plan.head } },
     context,
   );
+  if ((await submission.status(context)).status !== "done") return true;
   await harness.commit(async (tx) => {
     const doc = await tx.doc(JournalSyncDoc, root.id);
     doc.adoptedCheckpoint = Math.max(doc.adoptedCheckpoint ?? -1, checkpoint.throughSeq);

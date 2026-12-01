@@ -466,10 +466,13 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
             }),
             // On a webview this takes the place of its slot's own layout handler (`webview::slot`).
             // One layout handler per element serves both `layout` (every rect change) and `size`
-            // (size changes only): a second `on_layout` would replace the first.
+            // (size changes only): a second `on_layout` would replace the first. A report only
+            // tells TS, whose answer comes back as ops (`live_only`): inside a scroll viewport
+            // it comes every frame, and the view would otherwise be built again each time.
             "layout" => {
                 let sized = p.on.iter().any(|h| h == "size");
-                e.on_layout(move |s: &mut Win, r: [f32; 4]| {
+                e.on_layout_tx(move |s: &mut Win, r: [f32; 4], tx: &mut Tx| {
+                    tx.live_only();
                     #[cfg(feature = "webview")]
                     crate::webview::laid_out(n, s.node, r);
                     #[cfg(not(feature = "webview"))]
@@ -481,7 +484,8 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                 })
             }
             "size" if p.on.iter().any(|h| h == "layout") => e,
-            "size" => e.on_layout(move |s: &mut Win, r: [f32; 4]| {
+            "size" => e.on_layout_tx(move |s: &mut Win, r: [f32; 4], tx: &mut Tx| {
+                tx.live_only();
                 #[cfg(feature = "webview")]
                 crate::webview::laid_out(n, s.node, r);
                 #[cfg(not(feature = "webview"))]

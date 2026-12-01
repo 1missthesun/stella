@@ -25,8 +25,11 @@ export type Arrived = {
   revert?: string;
 };
 
-/** Update pressed here, owed to the account until it acknowledges, so the other computers get it too. */
-export type Announce = { version: string; at: number; owner?: string };
+/**
+ * Update pressed here, owed to the account until it acknowledges, so the other computers get it too. Sent only under
+ * `owner` (the signed-in account's subject when it was pressed); an entry without one is never sent.
+ */
+export type Announce = { version: string; at: number; owner: string };
 
 export type UpdateIntent = {
   wanted: Wanted[];
@@ -56,7 +59,8 @@ const isAnnounce = (value: unknown): value is Announce => {
       typeof entry.version === "string" &&
       /^[0-9a-f]{40,64}$/.test(entry.version) &&
       typeof entry.at === "number" &&
-      (entry.owner === undefined || typeof entry.owner === "string"),
+      typeof entry.owner === "string" &&
+      entry.owner !== "",
   );
 };
 

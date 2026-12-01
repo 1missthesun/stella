@@ -100,6 +100,7 @@ import {
   readIntent,
   writeIntent,
   WANTED_MAX_AGE_MS,
+  type Announce,
   type UpdateIntent,
   type Wanted,
 } from "./update-intent.js";
@@ -620,6 +621,8 @@ export class AppSourceService {
   private requests: AppSourceUpdateRequest[] = [];
   private readonly unfetchedRequests = new Set<string>();
   private incoming: Promise<void> = Promise.resolve();
+  private incomingTimer: NodeJS.Timeout | null = null;
+  private incomingFailures = 0;
   private knownHead: string | null = null;
   private updateWatch: { baseUrl: string; stop: () => void } | null = null;
   private intent: UpdateIntent | null = null;
@@ -824,6 +827,8 @@ export class AppSourceService {
     this.autoTimer = null;
     if (this.announceTimer) clearTimeout(this.announceTimer);
     this.announceTimer = null;
+    if (this.incomingTimer) clearTimeout(this.incomingTimer);
+    this.incomingTimer = null;
     if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
     this.autoUpdateTimer = null;
     if (this.accountTimer) clearTimeout(this.accountTimer.timer);
@@ -1221,7 +1226,9 @@ export class AppSourceService {
     if (!prepared && found?.plan?.kind === "conflict") {
       const modelTried = found.resolve === "model" || Boolean(this.updates.get(version)?.unresolved);
       if (this.waitingOnOther(version, head) || (!modelTried && this.options.modelResolve)) {
-        await this.want(wanted);
+        if ((await this.want(wanted)) === "unsaved") {
+          throw new PlainFailure("not-ready", "Couldn't save this update on this computer.");
+        }
         this.options.log("app-source.update-wanted", { version: version.slice(0, 12), auto });
         return { background: true as const };
       }
@@ -2773,20 +2780,28 @@ export class AppSourceService {
     return await this.intentLoad;
   }
 
+  /**
+   * Applies `change` to a copy of the saved intent and keeps it only once that copy is on disk: what this computer acts
+   * on is always what a relaunch would read. False (nothing changed) when the write failed.
+   */
   private async saveIntent(change: (intent: UpdateIntent) => void) {
-    const intent = await this.loadIntent();
-    change(intent);
     const commonDir = await this.commonDir(this.options.stellaAppDir);
-    const write = this.intentWrites.then(() =>
-      writeIntent(commonDir, intent).then(
-        () => true,
-        (error: unknown) => {
-          this.options.log("app-source.intent-write-failed", { message: errorMessage(error) });
-          return false;
-        },
-      ),
+    const write = this.intentWrites.then(async () => {
+      const next = structuredClone(await this.loadIntent());
+      change(next);
+      try {
+        await writeIntent(commonDir, next);
+      } catch (error) {
+        this.options.log("app-source.intent-write-failed", { message: errorMessage(error) });
+        return false;
+      }
+      this.intent = next;
+      return true;
+    });
+    this.intentWrites = write.then(
+      () => undefined,
+      () => undefined,
     );
-    this.intentWrites = write.then(() => undefined);
     return await write;
   }
 
@@ -2794,15 +2809,16 @@ export class AppSourceService {
    * Saves `entry` in its slot (the version, or its draft) as a compare-and-set on what was there when it was checked.
    * A version entry only moves forward: asking for an ancestor of the version already wanted changes nothing. With
    * `replaces` (the saved entry this is an update of), it is saved only while that very entry is still the one
-   * pending: one retired, moved on or replaced meanwhile isn't brought back. False when nothing was saved.
+   * pending: one retired, moved on or replaced meanwhile isn't brought back. "skipped" when it wasn't for saving,
+   * "unsaved" when it was but couldn't be written (or kept racing other writers).
    */
-  private async want(entry: Wanted, replaces?: Wanted) {
+  private async want(entry: Wanted, replaces?: Wanted): Promise<"saved" | "skipped" | "unsaved"> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const seen = slotOf(await this.loadIntent(), entry);
-      if (replaces && !sameWanted(seen, replaces)) return false;
-      if (await this.movesBack(seen, entry)) return false;
+      if (replaces && !sameWanted(seen, replaces)) return "skipped";
+      if (await this.movesBack(seen, entry)) return "skipped";
       let raced = false;
-      await this.saveIntent((intent) => {
+      const saved = await this.saveIntent((intent) => {
         if (!sameWanted(slotOf(intent, entry), seen)) {
           raced = true;
           return;
@@ -2816,9 +2832,10 @@ export class AppSourceService {
           entry,
         ];
       });
-      if (!raced) return true;
+      if (!saved) return "unsaved";
+      if (!raced) return "saved";
     }
-    return false;
+    return "unsaved";
   }
 
   private async movesBack(pending: Wanted | null, entry: { kind: Wanted["kind"]; version?: string }) {
@@ -3246,6 +3263,16 @@ export class AppSourceService {
     return this.incoming;
   }
 
+  private takeIncomingLater() {
+    this.incomingFailures += 1;
+    if (this.incomingTimer || this.disposed) return;
+    this.incomingTimer = setTimeout(() => {
+      this.incomingTimer = null;
+      void this.takeIncoming(this.requests);
+    }, retryInMs(this.incomingFailures));
+    this.incomingTimer.unref?.();
+  }
+
   private async takeRequests(requests: AppSourceUpdateRequest[]) {
     const me = this.options.getDeviceId?.();
     if (!me) return;
@@ -3281,7 +3308,7 @@ export class AppSourceService {
     const wanted = take && !(await this.movesBack(seen, { kind: "version", version: take.version })) ? take : null;
     const upstream = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim();
     let raced = false;
-    await this.saveIntent((current) => {
+    const saved = await this.saveIntent((current) => {
       // Ordered against the entry seen above: if another changed it meanwhile, these requests are taken again.
       if (!sameWanted(pendingVersion(current), seen)) {
         raced = true;
@@ -3303,6 +3330,9 @@ export class AppSourceService {
         },
       ];
     });
+    // Not handled until that is on disk: the same requests are taken again.
+    if (!saved) return this.takeIncomingLater();
+    this.incomingFailures = 0;
     if (raced) {
       void this.takeIncoming(this.requests);
       return;
@@ -3314,16 +3344,30 @@ export class AppSourceService {
   }
 
   /**
-   * Update pressed here is for every computer on the account: it is saved as owed before this computer moves, and sent
-   * until the account has it, across failures and relaunches, so the others never miss one this computer took.
+   * Update pressed here is for every computer on the account. Before this computer moves, the request is either saved
+   * as owed by the signed-in account (sent until that account acknowledges it, across failures and relaunches) or
+   * acknowledged by the account now; with neither, nothing moves here.
    */
   private async announceApply(version: string) {
     if (!this.options.hasConnectedAccount()) return;
     const owner = await this.currentOwner().catch(() => null);
-    await this.saveIntent((intent) => {
-      intent.announce = { version, at: Date.now(), ...(owner ? { owner } : {}) };
-    });
-    await this.flushAnnounce();
+    if (owner === null && !this.options.hasConnectedAccount()) return;
+    if (owner) {
+      const owed: Announce = { version, at: Date.now(), owner };
+      if (
+        await this.saveIntent((intent) => {
+          intent.announce = owed;
+        })
+      ) {
+        await this.flushAnnounce();
+        return;
+      }
+    }
+    const me = this.options.getDeviceId?.();
+    const baseUrl = this.backendUrl();
+    if (!me || !baseUrl || (await this.sendAnnounce(baseUrl, me, version, owner || null)) !== "sent") {
+      throw new PlainFailure("not-ready", "Couldn't save or send this update for your other computers.");
+    }
   }
 
   private async flushAnnounce() {
@@ -3336,44 +3380,75 @@ export class AppSourceService {
         const me = this.options.getDeviceId?.();
         const baseUrl = this.backendUrl();
         if (!me || !baseUrl || !this.options.hasConnectedAccount()) return this.announceLater();
-        const owner = await this.currentOwner().catch(() => null);
-        if (owner === null) return this.announceLater();
-        if (owed.owner && owner && owner !== owed.owner) {
-          await this.saveIntent((intent) => {
-            if (intent.announce?.at === owed.at) intent.announce = null;
-          });
-          continue;
-        }
-        try {
-          const call = this.backendClient(baseUrl).call("appSource.applyUpdate", {
-            version: owed.version,
-            deviceId: me,
-            device: accountDeviceName(),
-            targets: null,
-          });
-          const { update } = await Promise.race([
-            call,
-            delay(APPLY_ANNOUNCE_TIMEOUT_MS).then(() => {
-              throw new Error("timed out");
-            }),
-          ]);
-          this.noteUpdate(update);
-          this.announceFailures = 0;
-          await this.saveIntent((intent) => {
-            if (intent.announce?.at === owed.at && intent.announce.version === owed.version) intent.announce = null;
-          });
-          this.options.log("app-source.update-announced", { version: owed.version.slice(0, 12) });
-        } catch (error) {
-          this.announceFailures += 1;
-          this.options.log("app-source.update-announce-failed", {
-            message: errorMessage(error),
-            failures: this.announceFailures,
-          });
-          return this.announceLater();
-        }
+        const sent = await this.sendAnnounce(baseUrl, me, owed.version, owed.owner);
+        // Another account is signed in here: it stays owed by its own account, never sent under this one.
+        if (sent !== "sent") return this.announceLater();
+        const cleared = await this.saveIntent((intent) => {
+          if (intent.announce?.at === owed.at && intent.announce.version === owed.version) intent.announce = null;
+        });
+        if (!cleared) return this.announceLater();
       }
     } finally {
       this.announcing = false;
+    }
+  }
+
+  /**
+   * Sends one Update request. With `owner`, every token the request carries is checked to be that account's, so an
+   * account switched meanwhile never receives it ("other-account"); without one, it goes under the account signed in
+   * now and only counts once acknowledged.
+   */
+  private async sendAnnounce(
+    baseUrl: string,
+    me: string,
+    version: string,
+    owner: string | null,
+  ): Promise<"sent" | "other-account" | "failed"> {
+    let otherAccount = false;
+    const client =
+      owner === null
+        ? this.backendClient(baseUrl)
+        : new BackendClient({
+            baseUrl,
+            getToken: async (request) => {
+              const token = await this.options.getAuthToken(request);
+              if (tokenSubject(token) !== owner) {
+                otherAccount = true;
+                throw new Error("Another account is signed in.");
+              }
+              return token;
+            },
+          });
+    try {
+      const call = client.call("appSource.applyUpdate", {
+        version,
+        deviceId: me,
+        device: accountDeviceName(),
+        targets: null,
+      });
+      const { update } = await Promise.race([
+        call,
+        delay(APPLY_ANNOUNCE_TIMEOUT_MS).then(() => {
+          throw new Error("timed out");
+        }),
+      ]);
+      this.noteUpdate(update);
+      this.announceFailures = 0;
+      this.options.log("app-source.update-announced", { version: version.slice(0, 12) });
+      return "sent";
+    } catch (error) {
+      if (otherAccount) {
+        this.options.log("app-source.update-announce-held", { version: version.slice(0, 12), reason: "other-account" });
+        return "other-account";
+      }
+      this.announceFailures += 1;
+      this.options.log("app-source.update-announce-failed", {
+        message: errorMessage(error),
+        failures: this.announceFailures,
+      });
+      return "failed";
+    } finally {
+      if (owner !== null) client.dispose();
     }
   }
 
@@ -3631,10 +3706,10 @@ export class AppSourceService {
     this.autoTaking = version;
     this.options.log("app-source.auto-merge", { version: version.slice(0, 12), draft: offer.draft ?? null });
     if (offer.draft) {
-      const saved = await this.want(entry).catch(() => false);
+      const saved = await this.want(entry).catch(() => "unsaved" as const);
       await this.settleAuto(
         version,
-        saved ? { ok: true } : { ok: false, reason: "in-progress", error: "Another update was wanted meanwhile." },
+        saved === "saved" ? { ok: true } : { ok: false, reason: "in-progress", error: "Another update was wanted meanwhile." },
       );
       void this.refresh();
       return;

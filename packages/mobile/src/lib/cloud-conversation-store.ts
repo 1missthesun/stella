@@ -23,6 +23,7 @@ import {
   liveTurnFromReady,
   liveTurnWithHold,
   liveTurnWithTool,
+  olderPageJoins,
   olderRangeIsComplete,
   olderWouldExceedRetainedLimit,
   prependOlderRecords,
@@ -520,6 +521,10 @@ class ConversationStore {
   ): void {
     if (this.olderTimer) clearTimeout(this.olderTimer);
     this.olderTimer = null;
+    if (!olderPageJoins(this.state, range)) {
+      this.patch({ loadingOlder: false });
+      return;
+    }
     if (!olderRangeIsComplete(incoming, range)) {
       this.patch({
         hasOlder: true,
@@ -529,7 +534,11 @@ class ConversationStore {
       return;
     }
     const prepended = prependOlderRecords(this.state, incoming);
-    if (!prepended) {
+    if (prepended.kind === "stale") {
+      this.patch({ loadingOlder: false });
+      return;
+    }
+    if (prepended.kind === "exhausted") {
       this.patch({
         hasOlder: false,
         loadingOlder: false,

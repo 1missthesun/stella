@@ -17,6 +17,7 @@ import {
   liveTurnFromReady,
   liveTurnWithHold,
   liveTurnWithTool,
+  olderPageJoins,
   olderRangeIsComplete,
   olderWouldExceedRetainedLimit,
   prependOlderRecords,
@@ -657,7 +658,7 @@ class ConversationStore {
     if (partial !== null && !continuesPartial) return;
     if (this.olderTimer) clearTimeout(this.olderTimer);
     this.olderTimer = null;
-    if (this.cacheContainsUnverifiedRecords) {
+    if (this.cacheContainsUnverifiedRecords || !olderPageJoins(this.state, range)) {
       this.dropOlderPartial();
       this.patch({ loadingOlder: false });
       return;
@@ -695,7 +696,11 @@ class ConversationStore {
       this.state,
       continuesPartial ? partial.records.concat(incoming) : incoming,
     );
-    if (!prepended) {
+    if (prepended.kind === "stale") {
+      this.patch({ loadingOlder: false });
+      return;
+    }
+    if (prepended.kind === "exhausted") {
       this.patch({
         hasOlder: false,
         loadingOlder: false,

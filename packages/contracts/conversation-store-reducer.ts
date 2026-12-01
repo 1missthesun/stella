@@ -214,15 +214,45 @@ export const trimRetainedRecords = (
   return { records, hasOlder: true };
 };
 
+/**
+ * Whether an older page was asked for right before the oldest record held. One that wasn't is a
+ * late or repeated answer for a window the chat has since moved past (trimmed, restarted or
+ * already read back): joining it would leave a hole, and its emptiness says nothing about history.
+ */
+export const olderPageJoins = (
+  view: Pick<ConversationViewState, "records">,
+  range?: { toSeq?: number },
+): boolean => {
+  const oldest = view.records[0]?.seq;
+  return oldest === undefined || range?.toSeq === undefined || range.toSeq === oldest - 1;
+};
+
+/**
+ * Joins an older page onto the records held. `stale`: it doesn't end right before the oldest
+ * record held, so it changes nothing. `exhausted`: nothing older, and the oldest record held is
+ * the floor.
+ */
 export const prependOlderRecords = (
   view: Pick<ConversationViewState, "records" | "floorSeq">,
   page: readonly JournalRecord[],
-): { records: readonly JournalRecord[]; hasOlder: boolean } | null => {
-  const oldest = view.records[0]?.seq ?? Number.POSITIVE_INFINITY;
+):
+  | { kind: "prepended"; records: readonly JournalRecord[]; hasOlder: boolean }
+  | { kind: "stale" }
+  | { kind: "exhausted" } => {
+  const oldest = view.records[0]?.seq;
   const older = page
-    .filter((record) => record.seq < oldest)
+    .filter((record) => oldest === undefined || record.seq < oldest)
     .sort((a, b) => a.seq - b.seq);
-  if (!older.length) return null;
+  if (!older.length) {
+    return oldest !== undefined && oldest > view.floorSeq
+      ? { kind: "stale" }
+      : { kind: "exhausted" };
+  }
+  if (oldest !== undefined && older.at(-1)!.seq !== oldest - 1) return { kind: "stale" };
   const records = older.concat(view.records);
-  return { records, hasOlder: (records[0]?.seq ?? 0) > view.floorSeq };
+  return {
+    kind: "prepended",
+    records,
+    hasOlder: (records[0]?.seq ?? 0) > view.floorSeq,
+  };
 };

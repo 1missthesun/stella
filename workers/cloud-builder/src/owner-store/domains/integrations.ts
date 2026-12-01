@@ -29,6 +29,8 @@ import {
 } from "../../integrations/composio.js";
 import {
   INTEGRATION_ACCOUNTS_MIGRATION,
+  INTEGRATION_ACCOUNT_PREFERENCE_MIGRATION,
+  defaultIntegrationAccount,
   ensureLinkSession,
   integrationAccounts,
   isMultiAccountIntegration,
@@ -38,6 +40,7 @@ import {
   resolveIntegrationAccount,
   setPrimaryIntegrationAccount,
   syncIntegrationAccounts,
+  unavailablePrimaryError,
   type IntegrationRef,
 } from "./integration-accounts.js";
 import {
@@ -285,7 +288,11 @@ const setGooglePrimaryChoice = (ctx: OwnerContext, integrationId: string, value:
     ctx.now,
   );
 
-type StellaRoutePrimary = { kind: "stella"; email?: string } | { kind: "composio"; id: string; ref: string } | null;
+type StellaRoutePrimary =
+  | { kind: "stella"; email?: string }
+  | { kind: "composio"; id: string; ref: string }
+  | { kind: "unavailable"; label: string }
+  | null;
 
 const composioRef = (account: IntegrationAccount): string => account.email ?? account.label;
 
@@ -302,13 +309,20 @@ const stellaRouteAccounts = async (
       )
     : [];
   const composio = all.filter((account) => !(account.email && stellaEmails.has(account.email.toLowerCase())));
-  const composioPrimary = all.find((account) => account.primary);
+  const composioDefault = connectionOf(ctx.db, integrationId)
+    ? defaultIntegrationAccount(ctx.db, integrationId)
+    : ({ kind: "none" } as const);
+  const composioPrimary =
+    composioDefault.kind === "account" ? all.find((account) => account.id === composioDefault.id) : undefined;
+  const preferredEmail = composioDefault.kind === "none" ? undefined : composioDefault.email;
   const choice = googlePrimaryChoice(ctx.db, integrationId);
   let primary: StellaRoutePrimary = null;
   if (choice !== "stella" && composioPrimary && composio.includes(composioPrimary)) {
     primary = { kind: "composio", id: composioPrimary.id, ref: composioRef(composioPrimary) };
-  } else if (choice !== "stella" && composioPrimary?.email && stellaEmails.has(composioPrimary.email.toLowerCase())) {
-    primary = { kind: "stella", email: composioPrimary.email.toLowerCase() };
+  } else if (choice !== "stella" && preferredEmail && stellaEmails.has(preferredEmail)) {
+    primary = { kind: "stella", email: preferredEmail };
+  } else if (choice !== "stella" && composioDefault.kind !== "none" && (stella.length > 0 || composio.length > 0)) {
+    primary = { kind: "unavailable", label: composioDefault.label };
   } else if (stella.length > 0) {
     primary = { kind: "stella" };
   } else if (composio[0]) {
@@ -339,6 +353,12 @@ const resolveStellaRouteAccount = async (
   const wanted = requested?.trim().toLowerCase();
   if (!wanted) {
     if (!state.primary) throw new RpcError("CONFLICT", "Connect this integration before using it.", { reason: "not_connected" });
+    if (state.primary.kind === "unavailable") {
+      throw unavailablePrimaryError(
+        state.primary.label,
+        state.accounts.map((account) => account.email ?? account.label),
+      );
+    }
     return state.primary.kind === "composio" ? { kind: "composio", ref: state.primary.ref } : state.primary;
   }
   const stella = stellaGoogleAccounts(ctx.db, integrationId).find(
@@ -1224,6 +1244,7 @@ export const integrationsDomain = {
     INTEGRATION_ACCOUNTS_MIGRATION,
     INTEGRATION_SETTINGS_MIGRATION,
     GOOGLE_ACCOUNTS_MIGRATION,
+    INTEGRATION_ACCOUNT_PREFERENCE_MIGRATION,
   ],
   calls: {
     "integrations.connections": {

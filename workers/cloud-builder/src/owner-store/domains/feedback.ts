@@ -1,11 +1,16 @@
 import {
   FEEDBACK_CONTACT_MAX_CHARS,
   FEEDBACK_MAX_CHARS,
+  RESPONSE_REPORT_ID_MAX_CHARS,
+  RESPONSE_REPORT_NOTE_MAX_CHARS,
+  RESPONSE_REPORT_REASONS,
+  RESPONSE_REPORT_TEXT_MAX_CHARS,
   type PreferenceCalls,
+  type ResponseReportReason,
 } from "@stella/contracts/backend/preferences";
 import { sendEmail } from "../../auth/config.js";
 import { rateKeyForIp } from "../../http/client-ip.js";
-import { object, optional, string } from "../args.js";
+import { literal, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import type { OwnerDomain, PublicContext } from "../registry.js";
 
@@ -21,9 +26,11 @@ const NOTIFY_RETRY_BATCH = 20;
 const EMAIL_SHAPE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 
 type FeedbackArgs = PreferenceCalls["feedback.submit"]["args"];
+type ReportArgs = PreferenceCalls["feedback.reportResponse"]["args"];
 
 type FeedbackRow = {
   id: string;
+  kind: "feedback" | "response_report";
   message: string;
   app_version: string | null;
   platform: string | null;
@@ -32,7 +39,30 @@ type FeedbackRow = {
   account_email: string | null;
   contact: string | null;
   notify_attempts: number;
+  conversation_id: string | null;
+  message_id: string | null;
+  reason: string | null;
+  reported_text: string | null;
 };
+
+const ROW_COLUMNS =
+  "id, kind, message, app_version, platform, created_at, owner_id, account_email, contact, notify_attempts, conversation_id, message_id, reason, reported_text";
+
+const REASON_LABELS: Record<ResponseReportReason, string> = {
+  offensive: "Hateful or offensive",
+  sexual: "Sexual content",
+  dangerous: "Violent or dangerous",
+  misleading: "False or misleading",
+  other: "Something else",
+};
+
+/** `local_p2p-…` names a chat kept on a paired computer, which the server can't open. */
+const chatPlace = (conversationId: string): string =>
+  conversationId.startsWith("local_p2p-")
+    ? "on a paired computer (only the reported text reached the server)"
+    : conversationId.startsWith("local_")
+      ? "on the person's own device (only the reported text reached the server)"
+      : "Stella's cloud";
 
 type Sender = { name: string | null; email: string | null };
 
@@ -94,7 +124,54 @@ const escapeHtml = (value: string): string =>
 const isProduction = (env: Cloudflare.Env): boolean =>
   (env as unknown as Record<string, unknown>).TELEMETRY_ENVIRONMENT === "production";
 
-const buildEmail = (env: Cloudflare.Env, row: FeedbackRow, sender: Sender) => {
+const buildEmail = (env: Cloudflare.Env, row: FeedbackRow, sender: Sender) =>
+  row.kind === "response_report" ? buildReportEmail(env, row, sender) : buildFeedbackEmail(env, row, sender);
+
+const factsTable = (facts: Array<[string, string]>): string =>
+  `<table style="font-size:13px;color:#555;border-collapse:collapse">${facts
+    .map(
+      ([label, value]) =>
+        `<tr><td style="padding:2px 12px 2px 0;vertical-align:top">${escapeHtml(label)}</td><td style="padding:2px 0">${escapeHtml(value)}</td></tr>`,
+    )
+    .join("")}</table>`;
+
+const buildReportEmail = (env: Cloudflare.Env, row: FeedbackRow, sender: Sender) => {
+  const signedIn = Boolean(row.owner_id && row.account_email);
+  const reason = row.reason && row.reason in REASON_LABELS ? REASON_LABELS[row.reason as ResponseReportReason] : "No reason given";
+  const subject = `${isProduction(env) ? "" : "[dev] "}Stella reply reported: ${reason}`;
+  const facts: Array<[string, string]> = [
+    ["Reason", reason],
+    ["Reported by", signedIn ? (sender.name ? `${sender.name} <${row.account_email}>` : row.account_email!) : "someone not signed in"],
+    ["Signed in", signedIn ? `yes (account ${row.owner_id})` : row.owner_id ? "no (guest session)" : "no"],
+    ["Chat", row.conversation_id ?? "not sent"],
+    ["Reply", row.message_id ?? "not sent"],
+    ["Chat kept", row.conversation_id ? chatPlace(row.conversation_id) : "unknown"],
+    ["Platform", row.platform ?? "not sent"],
+    ["App version", row.app_version ?? "not sent"],
+    ["Sent", new Date(row.created_at).toUTCString()],
+    ["Report id", row.id],
+  ];
+  const reported = row.reported_text ?? "";
+  const text = [
+    ...(row.message ? [`Their note: ${row.message}`, ""] : []),
+    "The reply as they saw it:",
+    "",
+    reported,
+    "",
+    "—",
+    ...facts.map(([label, value]) => `${label}: ${value}`),
+  ].join("\n");
+  const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">
+${row.message ? `<p><b>Their note:</b> ${escapeHtml(row.message)}</p>` : ""}
+<p style="font-size:13px;color:#555;margin-bottom:4px">The reply as they saw it:</p>
+<blockquote style="white-space:pre-wrap;margin:0;padding:8px 12px;border-left:3px solid #ddd">${escapeHtml(reported)}</blockquote>
+<hr style="border:none;border-top:1px solid #ddd;margin:20px 0">
+${factsTable(facts)}
+</div>`;
+  return { subject, text, html };
+};
+
+const buildFeedbackEmail = (env: Cloudflare.Env, row: FeedbackRow, sender: Sender) => {
   const replyTo = row.account_email ?? (row.contact && EMAIL_SHAPE.test(row.contact) ? row.contact : null);
   const signedIn = Boolean(row.owner_id && row.account_email);
   const who = signedIn
@@ -132,12 +209,7 @@ const buildEmail = (env: Cloudflare.Env, row: FeedbackRow, sender: Sender) => {
   const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">
 <div style="white-space:pre-wrap">${escapeHtml(row.message)}</div>
 <hr style="border:none;border-top:1px solid #ddd;margin:20px 0">
-<table style="font-size:13px;color:#555;border-collapse:collapse">${facts
-    .map(
-      ([label, value]) =>
-        `<tr><td style="padding:2px 12px 2px 0;vertical-align:top">${escapeHtml(label)}</td><td style="padding:2px 0">${escapeHtml(value)}</td></tr>`,
-    )
-    .join("")}</table>
+${factsTable(facts)}
 <p style="font-size:13px;color:#555">${escapeHtml(replyLine)}</p>
 </div>`;
   return { subject, text, html, ...(replyTo ? { replyTo } : {}) };
@@ -168,6 +240,58 @@ const notify = async (env: Cloudflare.Env, row: FeedbackRow, sender?: Sender): P
   }
 };
 
+type Admitted = { ownerId: string | null; sender: Sender; hashedIp: string | null };
+
+/** Who is sending, held to feedback's limits: per account when signed in, else per network. */
+const admit = async (ctx: PublicContext): Promise<Admitted> => {
+  const ownerId = ctx.caller?.ownerId ?? null;
+  const account = ownerId ? await readAccount(ctx.env, ownerId) : null;
+  if (ownerId && account) {
+    if ((await countSince(ctx.env, "owner_id = ?", [ownerId], ctx.now - HOUR_MS)) >= SIGNED_IN_PER_HOUR) {
+      throw limited("You've sent a lot of feedback in the last hour. Try again later.");
+    }
+    return { ownerId, sender: account, hashedIp: null };
+  }
+  const hashedIp = await ipHash(ctx.env, ctx.clientIp);
+  const [lastHour, lastDay, everyone] = await Promise.all([
+    countSince(ctx.env, "ip_hash = ?", [hashedIp], ctx.now - HOUR_MS),
+    countSince(ctx.env, "ip_hash = ?", [hashedIp], ctx.now - DAY_MS),
+    countSince(ctx.env, "owner_id IS NULL AND ip_hash IS NOT NULL", [], ctx.now - DAY_MS),
+  ]);
+  if (lastHour >= SIGNED_OUT_PER_HOUR || lastDay >= SIGNED_OUT_PER_DAY) {
+    throw limited("You've sent a lot of feedback from here recently. Try again later, or sign in to send more.");
+  }
+  if (everyone >= SIGNED_OUT_ALL_PER_DAY) {
+    throw limited("Feedback without an account is paused for today. Sign in to send it, or try again tomorrow.");
+  }
+  return { ownerId, sender: NO_SENDER, hashedIp };
+};
+
+const store = async (ctx: PublicContext, row: FeedbackRow, hashedIp: string | null): Promise<void> => {
+  await db(ctx.env)
+    .prepare(
+      `INSERT INTO feedback (id, kind, message, app_version, platform, created_at, owner_id, account_email, contact, ip_hash, conversation_id, message_id, reason, reported_text)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      row.id,
+      row.kind,
+      row.message,
+      row.app_version,
+      row.platform,
+      row.created_at,
+      row.owner_id,
+      row.account_email,
+      row.contact,
+      hashedIp,
+      row.conversation_id,
+      row.message_id,
+      row.reason,
+      row.reported_text,
+    )
+    .run();
+};
+
 const submitFeedback = async (ctx: PublicContext, args: FeedbackArgs): Promise<null> => {
   const message = args.message.trim();
   if (!message) throw new RpcError("BAD_REQUEST", "Feedback can't be empty.");
@@ -178,30 +302,10 @@ const submitFeedback = async (ctx: PublicContext, args: FeedbackArgs): Promise<n
   if (contact && contact.length > FEEDBACK_CONTACT_MAX_CHARS) {
     throw new RpcError("BAD_REQUEST", `Contact details are limited to ${FEEDBACK_CONTACT_MAX_CHARS} characters.`);
   }
-  const ownerId = ctx.caller?.ownerId ?? null;
-  const account = ownerId ? await readAccount(ctx.env, ownerId) : null;
-  let hashedIp: string | null = null;
-  if (ownerId && account) {
-    if ((await countSince(ctx.env, "owner_id = ?", [ownerId], ctx.now - HOUR_MS)) >= SIGNED_IN_PER_HOUR) {
-      throw limited("You've sent a lot of feedback in the last hour. Try again later.");
-    }
-  } else {
-    hashedIp = await ipHash(ctx.env, ctx.clientIp);
-    const [lastHour, lastDay, everyone] = await Promise.all([
-      countSince(ctx.env, "ip_hash = ?", [hashedIp], ctx.now - HOUR_MS),
-      countSince(ctx.env, "ip_hash = ?", [hashedIp], ctx.now - DAY_MS),
-      countSince(ctx.env, "owner_id IS NULL AND ip_hash IS NOT NULL", [], ctx.now - DAY_MS),
-    ]);
-    if (lastHour >= SIGNED_OUT_PER_HOUR || lastDay >= SIGNED_OUT_PER_DAY) {
-      throw limited("You've sent a lot of feedback from here recently. Try again later, or sign in to send more.");
-    }
-    if (everyone >= SIGNED_OUT_ALL_PER_DAY) {
-      throw limited("Feedback without an account is paused for today. Sign in to send it, or try again tomorrow.");
-    }
-  }
-  const sender = account ?? NO_SENDER;
+  const { ownerId, sender, hashedIp } = await admit(ctx);
   const row: FeedbackRow = {
     id: crypto.randomUUID(),
+    kind: "feedback",
     message,
     app_version: meta(args.appVersion),
     platform: meta(args.platform),
@@ -210,24 +314,41 @@ const submitFeedback = async (ctx: PublicContext, args: FeedbackArgs): Promise<n
     account_email: sender.email,
     contact,
     notify_attempts: 0,
+    conversation_id: null,
+    message_id: null,
+    reason: null,
+    reported_text: null,
   };
-  await db(ctx.env)
-    .prepare(
-      `INSERT INTO feedback (id, message, app_version, platform, created_at, owner_id, account_email, contact, ip_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      row.id,
-      row.message,
-      row.app_version,
-      row.platform,
-      row.created_at,
-      row.owner_id,
-      row.account_email,
-      row.contact,
-      hashedIp,
-    )
-    .run();
+  await store(ctx, row, hashedIp);
+  await notify(ctx.env, row, sender);
+  return null;
+};
+
+const reportResponse = async (ctx: PublicContext, args: ReportArgs): Promise<null> => {
+  const conversationId = args.conversationId.trim();
+  const messageId = args.messageId.trim();
+  if (!conversationId || !messageId) throw new RpcError("BAD_REQUEST", "Say which reply you're reporting.");
+  const response = args.response.trim().slice(0, RESPONSE_REPORT_TEXT_MAX_CHARS);
+  if (!response) throw new RpcError("BAD_REQUEST", "That reply has no text to report.");
+  const { ownerId, sender, hashedIp } = await admit(ctx);
+  const row: FeedbackRow = {
+    id: crypto.randomUUID(),
+    kind: "response_report",
+    message: args.note?.trim().slice(0, RESPONSE_REPORT_NOTE_MAX_CHARS) ?? "",
+    app_version: meta(args.appVersion),
+    platform: meta(args.platform),
+    created_at: ctx.now,
+    owner_id: ownerId,
+    account_email: sender.email,
+    contact: null,
+    notify_attempts: 0,
+    conversation_id: conversationId,
+    message_id: messageId,
+    reason: args.reason ?? null,
+    reported_text: response,
+  };
+  await store(ctx, row, hashedIp);
+  console.log(JSON.stringify({ event: "response_reported", id: row.id, reason: row.reason, signedIn: Boolean(ownerId) }));
   await notify(ctx.env, row, sender);
   return null;
 };
@@ -236,7 +357,7 @@ export const retryFeedbackEmails = async (env: Cloudflare.Env): Promise<void> =>
   if (!env.DB || !feedbackInbox(env)) return;
   const now = Date.now();
   const { results } = await env.DB.prepare(
-    `SELECT id, message, app_version, platform, created_at, owner_id, account_email, contact, notify_attempts
+    `SELECT ${ROW_COLUMNS}
        FROM feedback
       WHERE notified_at IS NULL AND notify_attempts < ? AND created_at BETWEEN ? AND ?
       ORDER BY created_at LIMIT ?`,
@@ -263,6 +384,19 @@ export const feedbackDomain = {
         platform: optional(string({ max: 1_000 })),
       }),
       handler: (ctx: PublicContext, args: FeedbackArgs) => submitFeedback(ctx, args),
+    },
+    "feedback.reportResponse": {
+      scope: "public",
+      parse: object({
+        conversationId: string({ max: RESPONSE_REPORT_ID_MAX_CHARS }),
+        messageId: string({ max: RESPONSE_REPORT_ID_MAX_CHARS }),
+        response: string({ max: RESPONSE_REPORT_TEXT_MAX_CHARS * 2 }),
+        reason: optional(literal(...RESPONSE_REPORT_REASONS)),
+        note: optional(string({ max: RESPONSE_REPORT_NOTE_MAX_CHARS * 2 })),
+        appVersion: optional(string({ max: 1_000 })),
+        platform: optional(string({ max: 1_000 })),
+      }),
+      handler: (ctx: PublicContext, args: ReportArgs) => reportResponse(ctx, args),
     },
   },
 } satisfies OwnerDomain;

@@ -1147,15 +1147,23 @@ const liveStripeSubscription = async (
   );
 };
 
+/**
+ * Apple allows the iOS app to link out to buying a plan only on the US storefront, so an iOS
+ * caller that names any other storefront, or none, is refused (checkout and the portal alike).
+ */
+const refuseOutsideUsStorefront = (source: string, appStoreCountry: string | undefined): void => {
+  if (source === "ios" && appStoreCountry?.trim().toUpperCase() !== "USA") {
+    throw new RpcError("FORBIDDEN", "In-app subscriptions aren't available in your App Store region.");
+  }
+};
+
 const checkout = async (
   ctx: OwnerContext,
   args: BillingCalls["billing.checkout"]["args"],
 ): Promise<{ url: string; sessionId: string }> => {
-  requireBilling(ctx.env);
   const source = args.source?.trim().toLowerCase() || "web";
-  if (source === "ios" && args.appStoreCountry?.trim().toUpperCase() !== "USA") {
-    throw new RpcError("FORBIDDEN", "In-app subscriptions aren't available in your App Store region.");
-  }
+  refuseOutsideUsStorefront(source, args.appStoreCountry);
+  requireBilling(ctx.env);
   enforceOwnerRateLimit(
     ctx.db,
     ctx.now,
@@ -1262,6 +1270,7 @@ const portal = async (
   ctx: OwnerContext,
   args: BillingCalls["billing.portal"]["args"],
 ): Promise<{ url: string }> => {
+  refuseOutsideUsStorefront(args.source?.trim().toLowerCase() || "web", args.appStoreCountry);
   const customer = readAccount(ctx.db, ctx.now).stripe_customer_id;
   if (!customer) throw new RpcError("NOT_FOUND", "There is no billing account to manage yet.");
   enforceOwnerRateLimit(
@@ -1277,8 +1286,10 @@ const portal = async (
       customer,
       return_url: normalizeReturnUrl(args.returnUrl),
     });
+    if (!session.url) throw new RpcError("UNAVAILABLE", "Billing is temporarily unavailable. Try again.");
     return { url: session.url };
   } catch (error) {
+    if (error instanceof RpcError) throw error;
     throw stripeUnavailable(error);
   }
 };
@@ -1548,7 +1559,11 @@ export const billingDomain = {
     },
     "billing.portal": {
       scope: "owner",
-      parse: object({ returnUrl: returnUrlArg }),
+      parse: object({
+        returnUrl: returnUrlArg,
+        source: optional(string({ max: 32 })),
+        appStoreCountry: optional(string({ max: 8 })),
+      }),
       handler: (ctx: OwnerContext, args: BillingCalls["billing.portal"]["args"]) => portal(ctx, args),
     },
   },

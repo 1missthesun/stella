@@ -17,6 +17,7 @@ import WebKit
 ///   type?text=                   text typed into the focused native field, as the keyboard does
 ///   key?name=return|backspace    a key in the focused native field
 ///   select?x=&y=&start=&end=     a UTF-16 range selected in the native text view at x,y
+///   storefront?c=USA|FRA|none|   the App Store storefront the app sees (empty: StoreKit's own again)
 ///   dark?on=0|1                  the app's appearance
 ///   menu?pick=n                  the open menu's, sheet's or alert's nth item (an alert past its last: Cancel)
 ///   perf?start=label | stop=label  frame recording (Documents/perf-<label>.json)
@@ -187,6 +188,8 @@ enum DebugDriver {
       NativeWebViews.shared.debugScroll(to: num("y", 0))
     case "/webjs":
       NativeWebViews.shared.debugEval(q["js"] ?? "")
+    case "/storefront":
+      Store.shared.debugStandIn(q["c"] ?? "")
     case "/dark":
       App.shared.window?.overrideUserInterfaceStyle = q["on"] == "1" ? .dark : .light
     case "/a11y":

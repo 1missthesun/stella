@@ -95,3 +95,33 @@ const subscribe = (l: () => void) => {
 const read = () => nav;
 
 export const usePhoneNav = () => useSyncExternalStore(subscribe, read, read);
+
+/** A page of the account drawer that something outside it asked for (the plans, from a usage-limit notice). */
+export type AccountPageRequest = "subscription";
+let accountPage: AccountPageRequest | null = null;
+const pageListeners = new Set<() => void>();
+const emitPage = () => pageListeners.forEach((l) => l());
+
+/** Opens the account drawer on one of its pages. */
+export function openAccountPage(page: AccountPageRequest) {
+  accountPage = page;
+  emitPage();
+  if (nav.drawer !== "account") open("account");
+}
+
+export function takeAccountPage(): AccountPageRequest | null {
+  const page = accountPage;
+  accountPage = null;
+  if (page) emitPage();
+  return page;
+}
+
+const subscribePage = (l: () => void) => {
+  pageListeners.add(l);
+  return () => {
+    pageListeners.delete(l);
+  };
+};
+const readPage = () => accountPage;
+
+export const useAccountPageRequest = () => useSyncExternalStore(subscribePage, readPage, readPage);

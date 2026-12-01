@@ -539,6 +539,7 @@
     "mobile": {
       "accessEnds": "Access ends {date}",
       "alreadySubscribedTitle": "You already have a subscription",
+      "checkoutFailed": "Checkout could not be started. Please try again.",
       "chooseHeading": "Choose your plan",
       "currentPlanLabel": "Current plan",
       "errorRetry": "Try again",
@@ -550,6 +551,7 @@
       "pendingTitle": "Finishing your purchase",
       "perMonth": "{price}/mo",
       "planValue": "Stella {plan}",
+      "portalFailed": "Couldn't open subscription management. Try again.",
       "renews": "Renews {date}",
       "sectionTitle": "Subscription",
       "signInToSubscribe": "Sign in to subscribe",
@@ -1803,6 +1805,26 @@
       "typeInstead": "Type a different one",
       "useSavedInstead": "Use the saved one instead",
       "needsFromYou": "Nothing is saved for this yet, so Stella needs it from you."
+    },
+    "reportResponse": {
+      "action": "Report response",
+      "failed": "Couldn't send the report",
+      "lede": "Stella's team will review this reply. Your report includes its text.",
+      "noteLabel": "Anything else",
+      "notePlaceholder": "Anything else we should know (optional)",
+      "reasonLabel": "What's wrong with it?",
+      "reasons": {
+        "dangerous": "Violent or dangerous",
+        "misleading": "False or misleading",
+        "offensive": "Hateful or offensive",
+        "other": "Something else",
+        "sexual": "Sexual content"
+      },
+      "send": "Report",
+      "sending": "Reporting…",
+      "sentBody": "Stella's team will review it.",
+      "sentTitle": "Thanks for reporting this",
+      "title": "Report response"
     },
     "savedLogins": {
       "allowTitle": "Allow {name}?",

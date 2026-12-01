@@ -267,7 +267,7 @@ export function BillingPanel() {
     [run],
   );
   const portal = useCallback(
-    () => void run("portal", (returnUrl) => backendClient.call("billing.portal", { returnUrl })),
+    () => void run("portal", async (returnUrl) => backendClient.call("billing.portal", { returnUrl, ...(await storeCheckoutFields()) })),
     [run],
   );
   const buyCredit = useCallback(

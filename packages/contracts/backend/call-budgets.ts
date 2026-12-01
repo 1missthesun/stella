@@ -21,6 +21,7 @@ const SLOW_CALLS = new Set<string>([
   "media.generate",
   "tts.prepare",
   "feedback.submit",
+  "feedback.reportResponse",
   "memory.startWipe",
   "account.reset",
   "claudeSessions.append",

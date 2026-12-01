@@ -92,7 +92,8 @@ export type BillingCalls = {
     result: { url: string; sessionId: string };
   };
   "billing.portal": {
-    args: { returnUrl: string };
+    /** Like checkout, an iOS app names its App Store storefront: the portal can change plans too. */
+    args: { returnUrl: string; source?: string; appStoreCountry?: string };
     result: { url: string };
   };
 };

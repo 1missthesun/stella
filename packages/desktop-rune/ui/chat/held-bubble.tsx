@@ -10,6 +10,8 @@ export type HeldMessage = {
   shown: string;
   onReply: ((text: string) => void) | null;
   readAloud: boolean;
+  /** Which reply this is, for the phone's Report response; null for anything that isn't one. */
+  report?: { conversationId: string; messageId: string } | null;
 };
 
 /**

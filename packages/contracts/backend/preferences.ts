@@ -46,6 +46,14 @@ export type PreferredBrowser = (typeof PREFERRED_BROWSERS)[number];
 export const FEEDBACK_MAX_CHARS = 32_000;
 export const FEEDBACK_CONTACT_MAX_CHARS = 200;
 
+/** Why someone reported one of Stella's replies (Google Play's AI-generated content policy). */
+export const RESPONSE_REPORT_REASONS = ["offensive", "sexual", "dangerous", "misleading", "other"] as const;
+export type ResponseReportReason = (typeof RESPONSE_REPORT_REASONS)[number];
+/** The reply as the person saw it; the rest of a longer one is cut off. */
+export const RESPONSE_REPORT_TEXT_MAX_CHARS = 32_000;
+export const RESPONSE_REPORT_NOTE_MAX_CHARS = 2_000;
+export const RESPONSE_REPORT_ID_MAX_CHARS = 200;
+
 export type Preferences = {
   locale: PreferenceLocale | null;
   preferredBrowser: PreferredBrowser | null;
@@ -75,6 +83,22 @@ export type PreferenceCalls = {
     args: {
       message: string;
       contact?: string;
+      appVersion?: string;
+      platform?: string;
+    };
+    result: null;
+  };
+  /**
+   * One of Stella's replies, reported for review. It names the reply in its chat and carries the
+   * text as shown, since a computer's chat never reaches the server.
+   */
+  "feedback.reportResponse": {
+    args: {
+      conversationId: string;
+      messageId: string;
+      response: string;
+      reason?: ResponseReportReason;
+      note?: string;
       appVersion?: string;
       platform?: string;
     };

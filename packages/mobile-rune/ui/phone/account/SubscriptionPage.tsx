@@ -15,7 +15,7 @@ import { openExternalUrl } from "@/platform/electron/open-external";
 import { useLocale, useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../desktop-rune/ui/theme";
-import { storefrontCountry } from "../../../js/replace/ui/global/billing/store-checkout";
+import { currentStorefront, isUsStorefront, refreshStorefront, useStorefront, US_STOREFRONT } from "../../../js/replace/ui/global/billing/store-checkout";
 import { glyph } from "../icons";
 import { Dot, Hairline, rt, SectionLabel, TextAction, useRn, type RnColors } from "../rn";
 import { LinkAction, PrimaryButton, Spinner, TNUM, tapLight } from "./kit";
@@ -48,7 +48,6 @@ const S = {
 } as const;
 
 const RECOMMENDED_PLAN: PaidBillingPlan = "pro";
-const US_STOREFRONT = "USA";
 const RETURN_URL = `${((import.meta.env.VITE_STELLA_WEB_URL as string | undefined)?.trim() || "https://stella.sh").replace(/\/+$/, "")}/billing`;
 
 const formatAmount = (dollars: number) => {
@@ -215,12 +214,18 @@ export function SubscriptionSummaryCard({ onPress }: { onPress: () => void }) {
 }
 
 type CheckoutPhase = "idle" | "starting" | "pending" | "error";
-type CheckoutError = { code: string | null; message: string };
+/** `from` places the error beside what failed: a plan's button, or Manage subscription at the end. */
+type CheckoutError = { code: string | null; message: string; from: "plans" | "manage" };
 
 const errorCode = (e: unknown): string | null => (e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string" ? (e as { code: string }).code : null);
 const errorMessage = (e: unknown, t: Translate): string => (e instanceof Error && e.message.trim() ? e.message.trim() : t("errors.generic"));
 
-/** useMobileCheckout: checkout and the billing portal open on the web; the page waits for the plan to change. */
+/**
+ * useMobileCheckout: checkout and the billing portal open on the web; the page waits for the plan
+ * to change. Each asks StoreKit for the storefront again first, and again before opening the page
+ * the backend answered with, so a storefront that left the US in between opens nothing (the page
+ * then shows the out-of-region state, since it follows the same storefront).
+ */
 function useCheckout(t: Translate) {
   const [phase, setPhase] = useState<CheckoutPhase>("idle");
   const [error, setError] = useState<CheckoutError | null>(null);
@@ -232,18 +237,21 @@ function useCheckout(t: Translate) {
   }, []);
 
   const startCheckout = useCallback(
-    async (plan: PaidBillingPlan, country: string | null) => {
+    async (plan: PaidBillingPlan) => {
       if (inFlight.current) return;
       inFlight.current = true;
       setError(null);
       setPhase("starting");
       try {
-        const result = await backendClient.call("billing.checkout", { plan, returnUrl: RETURN_URL, source: "ios", ...(country ? { appStoreCountry: country } : {}) });
-        if (!result?.url) throw new Error("Checkout could not be started. Please try again.");
+        const country = await refreshStorefront();
+        if (country !== US_STOREFRONT) return setPhase("idle");
+        const result = await backendClient.call("billing.checkout", { plan, returnUrl: RETURN_URL, source: "ios", appStoreCountry: country });
+        if (!result?.url) throw new Error(t("billing.mobile.checkoutFailed"));
+        if (!isUsStorefront(currentStorefront())) return setPhase("idle");
         setPhase("pending");
         openExternalUrl(result.url);
       } catch (e) {
-        setError({ code: errorCode(e), message: errorMessage(e, t) });
+        setError({ code: errorCode(e), message: errorMessage(e, t), from: "plans" });
         setPhase("error");
       } finally {
         inFlight.current = false;
@@ -252,38 +260,29 @@ function useCheckout(t: Translate) {
     [t],
   );
 
-  const openManage = useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    try {
-      const result = await backendClient.call("billing.portal", { returnUrl: RETURN_URL });
-      if (result?.url) openExternalUrl(result.url);
-    } catch (e) {
-      setError({ code: null, message: errorMessage(e, t) });
-      setPhase("error");
-    } finally {
-      inFlight.current = false;
-    }
-  }, [t]);
+  const openManage = useCallback(
+    async (from: CheckoutError["from"]) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      setError(null);
+      try {
+        const country = await refreshStorefront();
+        if (country !== US_STOREFRONT) return;
+        const result = await backendClient.call("billing.portal", { returnUrl: RETURN_URL, source: "ios", appStoreCountry: country });
+        if (!result?.url) throw new Error(t("billing.mobile.portalFailed"));
+        if (!isUsStorefront(currentStorefront())) return;
+        openExternalUrl(result.url);
+      } catch (e) {
+        setError({ code: null, message: errorMessage(e, t), from });
+        setPhase("error");
+      } finally {
+        inFlight.current = false;
+      }
+    },
+    [t],
+  );
 
   return { phase, error, startCheckout, openManage, reset };
-}
-
-type Storefront = { status: "loading" | "eligible" | "ineligible"; country: string | null };
-
-/** useStorefrontEligibility: subscribing here is offered only on a US App Store storefront. */
-function useStorefront(): Storefront {
-  const [state, setState] = useState<Storefront>({ status: "loading", country: null });
-  useEffect(() => {
-    let live = true;
-    void storefrontCountry().then((country) => {
-      if (live) setState({ status: country === US_STOREFRONT ? "eligible" : "ineligible", country });
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
-  return state;
 }
 
 /** SubscriptionSection embedded: the Subscription page's body. */
@@ -310,7 +309,8 @@ export function SubscriptionPage() {
   if (!signedInStatus(status)) return null;
 
   const isPaid = isPaidBillingPlan(plan);
-  const eligible = storefront.status === "eligible";
+  // Subscribing or changing plans here is offered only while the storefront is known to be the US one.
+  const eligible = isUsStorefront(storefront);
   const metrics = deriveUsageMetrics(status, plan);
   const renewalDate = isPaid && status.currentPeriodEnd ? formatDate(status.currentPeriodEnd) : "";
 
@@ -318,7 +318,7 @@ export function SubscriptionPage() {
     tapLight();
     startedPlan.current = normalizeBillingPlan(status.plan);
     setJustSubscribed(null);
-    void checkout.startCheckout(key, storefront.country);
+    void checkout.startCheckout(key);
   };
 
   const notice = (head: ReactNode, title: string, body: string, action?: ReactNode) => (
@@ -355,7 +355,7 @@ export function SubscriptionPage() {
     const onAction = () => {
       if (canSubscribe && isPaidBillingPlan(key)) return subscribe(key);
       tapLight();
-      void checkout.openManage();
+      void checkout.openManage("plans");
     };
     const details = [t(`billing.v3.tagline.${key}`), ...planIncludes(key, t)].join(" · ");
     return (
@@ -419,7 +419,7 @@ export function SubscriptionPage() {
         <text {...S.plansLede} color={c.textMuted} mt={2}>
           {t("billing.v3.plan.lede")}
         </text>
-        {checkout.phase === "error" && checkout.error
+        {checkout.phase === "error" && checkout.error?.from === "plans"
           ? notice(
               null,
               checkout.error.code === "CONFLICT" ? t("billing.mobile.alreadySubscribedTitle") : t("errors.generic"),
@@ -446,7 +446,7 @@ export function SubscriptionPage() {
   };
 
   const manage = () => {
-    if (storefront.status === "loading") return null;
+    if (storefront.status === "checking") return null;
     if (!eligible)
       return (
         <text {...S.footnote} color={c.textWeaker} mt={22}>
@@ -456,12 +456,13 @@ export function SubscriptionPage() {
     return (
       <col>
         <Hairline space={20} />
-        {checkout.error ? (
-          <text {...S.error} color={c.danger} mb={8}>
+        {checkout.error?.from === "manage" ? (
+          <text id="phone-account-manage-error" {...S.error} color={c.danger} mb={8}>
             {checkout.error.message}
           </text>
         ) : null}
         <row
+          id="phone-account-manage"
           role="button"
           label={t("billing.mobile.manage")}
           focusable
@@ -471,7 +472,7 @@ export function SubscriptionPage() {
           pressScale={0.985}
           onPress={() => {
             tapLight();
-            void checkout.openManage();
+            void checkout.openManage("manage");
           }}
         >
           <text {...S.manage} color={c.text}>

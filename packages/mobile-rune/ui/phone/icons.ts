@@ -63,7 +63,8 @@ export type GlyphName =
   | "crop"
   | "share"
   | "speaker-wave"
-  | "stop";
+  | "stop"
+  | "flag";
 
 const GLYPHS: Record<GlyphName, string> = {
   // person.crop.circle
@@ -128,6 +129,8 @@ const GLYPHS: Record<GlyphName, string> = {
   "speaker-wave": g(`<path d="M3.4 9.4v5.2c0 .6.4 1 1 1h2.7l4.3 3.6c.6.5 1.5.1 1.5-.7V5.5c0-.8-.9-1.2-1.5-.7L7.1 8.4H4.4c-.6 0-1 .4-1 1Z"/><path d="M16.1 9.1a4.1 4.1 0 0 1 0 5.8M18.8 6.4a8 8 0 0 1 0 11.2"/>`, 1.7),
   // stop.fill
   stop: `<rect x="5.2" y="5.2" width="13.6" height="13.6" rx="2.6" fill="currentColor"/>`,
+  // flag
+  flag: g(`<path d="M5 21.2V3.6"/><path d="M5 4.4c1.7-1 3.5-1.2 5.4-.5l1.9.7c1.9.7 3.9.6 5.7-.4v9.4c-1.8 1-3.8 1.1-5.7.4l-1.9-.7c-1.9-.7-3.7-.5-5.4.5"/>`, 1.7),
   // exclamationmark.circle
   "alert-circle": g(`<circle cx="12" cy="12" r="9"/><path d="M12 7.4v5.6"/><circle cx="12" cy="16.4" r="1.05" fill="currentColor" stroke="none"/>`, 1.7),
 };

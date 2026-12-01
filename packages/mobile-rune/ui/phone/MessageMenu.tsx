@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { BoxProps } from "rune-jsx/props";
 import { toggleManualReadAloud, useManualReadAloudStatus } from "@/features/voice/services/read-aloud/manual-read-aloud";
+import { useT } from "@/shared/i18n";
 import { Icon } from "../../../desktop-rune/ui/kit";
 import { alpha, layer, useTokens } from "../../../desktop-rune/ui/theme";
 import { rune } from "../../../desktop-rune/ui/chat/engine";
@@ -10,6 +11,7 @@ import { selectableMarkdownText } from "../../../desktop-rune/ui/chat/selectable
 import { rt, useRn } from "./rn";
 import { usePhoneInsets } from "./insets";
 import { useWindowSize } from "./stage";
+import { responseReport } from "./ReportResponseSheet";
 
 // packages/mobile's MessageContextMenu: the held bubble lifts over the dimmed chat with its
 // actions in a card under it; Select swaps the bubble for selectable text with a Reply pill.
@@ -47,13 +49,15 @@ const SELECT_TEXT = {
   user: { ...rt(17, 400, 0, 17 * 1.52), pt: 6, pb: 6 },
 } as const;
 
-type Action = { id: string; label: string; icon: GlyphName; run: () => void; selects?: boolean };
+/** `afterClose`: run only once the menu has faded out, for actions that open a layer of their own (a sheet). */
+type Action = { id: string; label: string; icon: GlyphName; run: () => void; selects?: boolean; afterClose?: boolean };
 
 const post = (m: Record<string, unknown>) => __native.post(JSON.stringify(m));
 export const tapMedium = () => post({ cmd: "haptic", kind: "medium" });
 const tapLight = () => post({ cmd: "haptic", kind: "light" });
 
 function useActions(message: HeldMessage): Action[] {
+  const t = useT();
   const speaking = useManualReadAloudStatus(message.messageKey);
   const text = message.text.trim();
   const actions: Action[] = [];
@@ -86,6 +90,16 @@ function useActions(message: HeldMessage): Action[] {
       run: () => (tapLight(), void toggleManualReadAloud(message.messageKey, message.text)),
     });
   }
+  if (message.role === "assistant" && message.report) {
+    const { conversationId, messageId } = message.report;
+    actions.push({
+      id: "report",
+      label: t("mobile.reportResponse.action"),
+      icon: "flag",
+      afterClose: true,
+      run: () => responseReport.open({ conversationId, messageId, text: message.text }),
+    });
+  }
   return actions;
 }
 
@@ -105,11 +119,14 @@ export function MessageMenu({ rect, message, bubble, children, onClose }: { rect
   const side = message.role === "user" ? "right" : "left";
   const id = `message-menu-${message.messageKey}`;
 
-  const close = (after?: () => void) => {
+  const close = (after?: () => void, afterClose = false) => {
     if (closing) return;
     setClosing(true);
-    after?.();
-    setTimeout(onClose, CLOSE_MS);
+    if (!afterClose) after?.();
+    setTimeout(() => {
+      onClose();
+      if (afterClose) after?.();
+    }, CLOSE_MS);
   };
 
   const top = insets.top + EDGE;
@@ -280,7 +297,10 @@ export function MessageMenu({ rect, message, bubble, children, onClose }: { rect
               if (action.selects) {
                 action.run();
                 setSelecting(true);
-              } else close(action.run);
+              } else {
+                if (action.afterClose) tapLight();
+                close(action.run, action.afterClose);
+              }
             }}
           >
             <box w={24} center>

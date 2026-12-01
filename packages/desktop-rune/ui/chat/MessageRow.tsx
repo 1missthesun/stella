@@ -549,7 +549,15 @@ export const AssistantMessageRow = memo(
           {hasBody ? (
             <row w="full" minW={0} align="start" gap={4} onSize={tableWidth.onSize}>
               <HeldBubble
-                message={{ role: "assistant", messageKey: row.id, text: copyText, shown: prose, onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }}
+                message={{
+                  role: "assistant",
+                  messageKey: row.id,
+                  text: copyText,
+                  shown: prose,
+                  onReply: row.isIntraTurn ? null : reply,
+                  readAloud: !row.isIntraTurn,
+                  report: conversationId && !row.welcome ? { conversationId, messageId: row.sourceMessageId ?? row.id } : null,
+                }}
                 bubble={{ w: widgets ? "full" : "fit", maxW: surface.assistant.maxW, minW: 0, py: surface.assistant.py, px: surface.assistant.px, radius: surface.assistant.radius, fill: tokens.c.chatAssistantBubbleFillTop, gradient: tokens.gradient.assistantBubble, onContextMenu: phone ? undefined : menu }}
               >
                 {(lifted) => (

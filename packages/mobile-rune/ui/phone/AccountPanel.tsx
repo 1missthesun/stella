@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { resolveThemeColors } from "../../../theme";
 import { useTheme } from "@/context/theme-context";
 import { useCloudBrowserActions } from "@/features/cloud/use-cloud-browser-interactions";
@@ -28,6 +28,7 @@ import { glyph } from "./icons";
 import type { PhoneInsets } from "./insets";
 import { DrawerTitle, Hairline, NavRow, PanelPageHeader, PRESS, SectionLabel, TEXT, Toggle, ToggleRow, useRn } from "./rn";
 import { useWarmMount } from "./stage";
+import { takeAccountPage, useAccountPageRequest } from "./nav";
 
 // packages/mobile's SettingsContent in the left drawer: who is signed in, the plan, the App,
 // Cloud Home and About sections, Sign out and Delete account, with each setting on its own page.
@@ -67,6 +68,15 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
   const { user, hasConnectedAccount } = useAuthSessionState();
   const signedIn = Boolean(user) && hasConnectedAccount;
   const escalation = useUserAskPolicy(signedIn, showing);
+
+  const asked = useAccountPageRequest();
+  useEffect(() => {
+    if (!asked || !showing) return;
+    const next = takeAccountPage();
+    if (!next) return;
+    setMoved(true);
+    setPage(next);
+  }, [asked, showing]);
 
   const go = (next: Page) => {
     tapLight();

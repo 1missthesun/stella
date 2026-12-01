@@ -11,6 +11,7 @@ import { usePhoneNav } from "./phone/nav";
 import { drawerTravel, noteWindowSize, pageCardTracks, pageTracks, setDrawerHost, useStageBackground, useWindowSize } from "./phone/stage";
 import { ConnectComputerLayer } from "./computer/ConnectComputer";
 import { ConnectServerLayer } from "./servers/ConnectServer";
+import { ReportResponseLayer } from "./phone/ReportResponseSheet";
 import { usePhoneOnboardingShown } from "./phone/onboarding/state";
 import { usePhoneFocusOpen } from "./phone/ConversationFocus";
 
@@ -99,6 +100,7 @@ export function PhoneRoot() {
       </col>
       <ConnectComputerLayer />
       <ConnectServerLayer />
+      <ReportResponseLayer />
     </window>
   );
 }

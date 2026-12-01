@@ -896,9 +896,10 @@ const notifySignIn = async (
 
 /**
  * Per message: `accepted` once Expo took it (not proof the phone showed it), `failed` when it may succeed later,
- * `rejected` or `unregistered` when it never will, `disabled` when this server sends no push.
+ * `rejected` or `unregistered` when it never will for that device, `misconfigured` when the push service's own
+ * credentials were refused (every device is affected, none is at fault), `disabled` when this server sends no push.
  */
-export type PushOutcome = "accepted" | "failed" | "rejected" | "unregistered" | "disabled";
+export type PushOutcome = "accepted" | "failed" | "rejected" | "unregistered" | "misconfigured" | "disabled";
 
 const PERMANENT_TICKET_ERRORS = new Set(["MessageTooBig", "InvalidProviderToken"]);
 
@@ -925,10 +926,12 @@ export const sendPushTickets = async (
     if (ticket?.status === "ok") return "accepted";
     const error = ticket?.details?.error;
     const token = tokens[index]?.token;
-    if (ticket?.status === "error" && (error === "DeviceNotRegistered" || error === "InvalidCredentials")) {
+    if (ticket?.status === "error" && error === "DeviceNotRegistered") {
       if (token) ctx.db.run("DELETE FROM push_tokens WHERE token = ?", token);
       return "unregistered";
     }
+    // A provider-wide credential problem (Expo's APNs/FCM keys) says nothing about this device: keep its registration.
+    if (ticket?.status === "error" && (error === "InvalidCredentials" || error === "MismatchSenderId")) return "misconfigured";
     if (ticket?.status === "error" && error && PERMANENT_TICKET_ERRORS.has(error)) return "rejected";
     return "failed";
   });

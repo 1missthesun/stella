@@ -41,8 +41,12 @@ export class WorkerLifecycleServer {
   private shuttingDown = false;
   private quitRequested = false;
   private workInterrupted = false;
-  private interrupting = false;
+  /** Interrupts in flight: an idle check and a quit can overlap, and work resumes only once none is. */
+  private interrupting = 0;
   private connects = 0;
+  /** Bumped by every attach, detach and relaunch notice: an idle check that began under an older one decides nothing. */
+  private idleEpoch = 0;
+  private evaluating = 0;
   private relaunchGraceUntil = 0;
   private readonly idleShutdownMs: number;
 
@@ -112,6 +116,7 @@ export class WorkerLifecycleServer {
   noteClientConnected() {
     this.clientCount += 1;
     this.connects += 1;
+    this.idleEpoch += 1;
     this.quitRequested = false;
     this.relaunchGraceUntil = 0;
     if (this.idleTimer) {
@@ -124,6 +129,7 @@ export class WorkerLifecycleServer {
 
   noteClientDisconnected() {
     this.clientCount = Math.max(0, this.clientCount - 1);
+    this.idleEpoch += 1;
     if (this.clientCount > 0) return;
     if (this.quitRequested) {
       this.idleTimer?.cancel();
@@ -137,6 +143,7 @@ export class WorkerLifecycleServer {
   noteRelaunching() {
     if (this.shuttingDown) return;
     this.quitRequested = false;
+    this.idleEpoch += 1;
     this.relaunchGraceUntil = steadyNow() + RELAUNCH_GRACE_MS;
     getFileLogger()?.process("worker.relaunch-announced", { graceMs: RELAUNCH_GRACE_MS });
   }
@@ -153,7 +160,7 @@ export class WorkerLifecycleServer {
   /** Undo an interrupt whose shutdown didn't happen, so the worker's work (Claude Code turns included) isn't left held for a quit. */
   private resumeWork() {
     // One still being interrupted is resumed when that ends (interruptWork), not mid-way.
-    if (!this.workInterrupted || this.shuttingDown || this.interrupting) return;
+    if (!this.workInterrupted || this.shuttingDown || this.interrupting > 0) return;
     this.workInterrupted = false;
     getFileLogger()?.process("worker.shutdown-abandoned", {});
     try {
@@ -169,12 +176,12 @@ export class WorkerLifecycleServer {
     const interrupt = this.options.interruptWork;
     if (!interrupt) return;
     this.workInterrupted = true;
-    this.interrupting = true;
+    this.interrupting += 1;
     const connects = this.connects;
     try {
       await this.interruptWithin(interrupt);
     } finally {
-      this.interrupting = false;
+      this.interrupting -= 1;
     }
     // An app attached while work was being interrupted: the shutdown is off.
     if (this.connects !== connects) this.resumeWork();
@@ -216,13 +223,30 @@ export class WorkerLifecycleServer {
 
   private async evaluateIdleShutdown() {
     if (this.shuttingDown || this.clientCount > 0) return;
+    const epoch = this.idleEpoch;
+    // Attached, detached or announced since this check began: the newest timer or grace decides, and
+    // the work this check interrupted runs again until then (a newer check still running owns it).
+    const superseded = () => {
+      if (this.idleEpoch === epoch) return false;
+      if (this.evaluating === 1) this.resumeWork();
+      return true;
+    };
+    this.evaluating += 1;
+    try {
+      await this.evaluateIdleShutdownAt(superseded);
+    } finally {
+      this.evaluating -= 1;
+    }
+  }
+
+  private async evaluateIdleShutdownAt(superseded: () => boolean) {
     const quit = this.quitRequested;
     if (!quit && this.relaunchGraceUntil > 0) {
       getFileLogger()?.process("worker.relaunch-not-back", { graceMs: RELAUNCH_GRACE_MS });
       this.relaunchGraceUntil = 0;
     }
     await this.interruptWork();
-    if (this.shuttingDown || this.clientCount > 0) return;
+    if (this.shuttingDown || superseded() || this.clientCount > 0) return;
     const keepAlive = await Promise.resolve(
       this.options.shouldKeepAlive?.() ?? false,
     ).catch((error) => {
@@ -231,8 +255,7 @@ export class WorkerLifecycleServer {
       );
       return true;
     });
-    // An app attached while the keep-alive check ran: the shutdown is off (connecting resumed the work).
-    if (this.shuttingDown || this.clientCount > 0) return;
+    if (this.shuttingDown || superseded() || this.clientCount > 0) return;
     if (keepAlive) {
       this.logStream?.write(
         `[${new Date().toISOString()}] worker has active work; delaying idle shutdown\n`,

@@ -206,7 +206,10 @@ enum DebugDriver {
         // GPU's part of it, and JavaScriptCore's own account of its heap by kind of object.
         var out: [String: Any] = ["footprintMB": Memory.residentMB(), "gpuMB": Memory.gpuMB()]
         if let stats = JSValue(jsValueRef: JSGetMemoryUsageStatistics(ctx.jsGlobalContextRef), in: ctx)?.toDictionary() { out["js"] = stats }
-        // The engine's own account (images kept, tree, textures) is read on the main thread.
+        // The shared texts are kept by this thread (the JS run's); the rest of the engine's own
+        // account (images kept, tree, textures) is read on the main thread.
+        var texts: UInt64 = 0, textBytes: UInt64 = 0
+        sme_kept_texts(&texts, &textBytes)
         let name = q["name"] ?? "0"
         DispatchQueue.main.async {
           final class Text { var json = "" }
@@ -217,7 +220,10 @@ enum DebugDriver {
               Unmanaged<Text>.fromOpaque(ctx).takeUnretainedValue().json = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
             }, Unmanaged.passUnretained(box).toOpaque())
           }
-          if let data = box.json.data(using: .utf8), let engine = try? JSONSerialization.jsonObject(with: data) { out["engine"] = engine }
+          var engine = (box.json.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+          engine["texts"] = texts
+          engine["textBytes"] = textBytes
+          out["engine"] = engine
           if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) {
             try? data.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mem-\(name).json"))
           }

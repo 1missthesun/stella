@@ -104,6 +104,21 @@ pub extern "C" fn sme_reset_tree() {
     }
 }
 
+/// The shared texts the engine keeps for the JS (`{"$text": id}`), and their UTF-8 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sme_kept_texts(count: *mut u64, bytes: *mut u64) {
+    let (n, b) = crate::protocol::kept_texts();
+    // SAFETY: the caller passes writable pointers or null.
+    unsafe {
+        if let Some(c) = count.as_mut() {
+            *c = n as u64;
+        }
+        if let Some(c) = bytes.as_mut() {
+            *c = b as u64;
+        }
+    }
+}
+
 /// One Metal layer (iOS) or `ANativeWindow` (Android) showing the main window.
 pub struct Host {
     host: LayerHost<Win>,

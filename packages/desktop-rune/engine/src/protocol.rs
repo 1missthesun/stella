@@ -16,6 +16,7 @@
 //! | 14 FREE_TEXT | id u32 |
 
 use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use rune::Waker;
@@ -72,11 +73,58 @@ impl Cur<'_> {
     }
 }
 
-/// Strings the host sends once and refers to from any number of props as `{"$text": id}` (a
-/// `<vector>`'s drawing, a long markdown source) or, when the text is JSON, as `{"$json": id}`
-/// (a markdown's style), by id. Frames decode in send order on the
-/// bridge thread, so a reference always finds its text here.
-static TEXTS: Mutex<Option<std::collections::HashMap<u32, Arc<str>>>> = Mutex::new(None);
+thread_local! {
+    /// Strings the host sends once and refers to from any number of props as `{"$text": id}` (a
+    /// `<vector>`'s drawing, a long markdown source) or, when the text is JSON, as `{"$json": id}`
+    /// (a markdown's style), by id. A host run decodes its frames in send order on one thread (the
+    /// desktop's bridge thread, a phone runtime's JS thread), and its texts are that thread's: a
+    /// reference always finds its text, and a phone reload's new runtime starts with none of the old
+    /// one's, which go when the old runtime's thread ends, after the last frame it sent.
+    static TEXTS: std::cell::RefCell<Texts> = std::cell::RefCell::new(Texts::default());
+}
+
+/// Shared texts by id, counted into `KEPT_TEXTS` and `KEPT_TEXT_BYTES` while they are kept.
+#[derive(Default)]
+struct Texts(std::collections::HashMap<u32, Arc<str>>);
+
+static KEPT_TEXTS: AtomicUsize = AtomicUsize::new(0);
+static KEPT_TEXT_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+impl Texts {
+    fn get(&self, id: &u32) -> Option<&Arc<str>> {
+        self.0.get(id)
+    }
+    fn insert(&mut self, id: u32, text: Arc<str>) {
+        KEPT_TEXTS.fetch_add(1, Ordering::Relaxed);
+        KEPT_TEXT_BYTES.fetch_add(text.len(), Ordering::Relaxed);
+        if let Some(old) = self.0.insert(id, text) {
+            uncount(&old);
+        }
+    }
+    fn remove(&mut self, id: &u32) {
+        if let Some(old) = self.0.remove(id) {
+            uncount(&old);
+        }
+    }
+}
+
+impl Drop for Texts {
+    fn drop(&mut self) {
+        for text in self.0.values() {
+            uncount(text);
+        }
+    }
+}
+
+fn uncount(text: &str) {
+    KEPT_TEXTS.fetch_sub(1, Ordering::Relaxed);
+    KEPT_TEXT_BYTES.fetch_sub(text.len(), Ordering::Relaxed);
+}
+
+/// How many shared texts the engine keeps, and their UTF-8 bytes.
+pub fn kept_texts() -> (usize, usize) {
+    (KEPT_TEXTS.load(Ordering::Relaxed), KEPT_TEXT_BYTES.load(Ordering::Relaxed))
+}
 
 const TEXT_REF: &[u8] = b"{\"$text\":";
 const JSON_REF: &[u8] = b"{\"$json\":";
@@ -87,7 +135,10 @@ fn splice_json(j: &[u8]) -> Option<Vec<u8>> {
     if !has(j, JSON_REF) {
         return None;
     }
-    let texts = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
+    TEXTS.with(|texts| Some(splice_with(j, &texts.borrow())))
+}
+
+fn splice_with(j: &[u8], texts: &Texts) -> Vec<u8> {
     let mut out = Vec::with_capacity(j.len());
     let mut i = 0;
     while i < j.len() {
@@ -95,7 +146,7 @@ fn splice_json(j: &[u8]) -> Option<Vec<u8>> {
             let digits = i + JSON_REF.len();
             let end = digits + j[digits..].iter().take_while(|b| b.is_ascii_digit()).count();
             let id = std::str::from_utf8(&j[digits..end]).ok().and_then(|d| d.parse::<u32>().ok());
-            let text = id.and_then(|id| texts.as_ref().and_then(|t| t.get(&id)));
+            let text = id.and_then(|id| texts.get(&id));
             if let (Some(text), Some(b'}')) = (text, j.get(end)) {
                 out.extend_from_slice(text.as_bytes());
                 i = end + 1;
@@ -106,7 +157,7 @@ fn splice_json(j: &[u8]) -> Option<Vec<u8>> {
         out.push(j[i]);
         i += 1;
     }
-    Some(out)
+    out
 }
 
 fn has(j: &[u8], needle: &[u8]) -> bool {
@@ -117,7 +168,7 @@ fn has(j: &[u8], needle: &[u8]) -> bool {
 fn shared_text(v: &serde_json::Value) -> Option<(u32, Arc<str>)> {
     let o = v.as_object().filter(|o| o.len() == 1)?;
     let id = o.get("$text")?.as_u64()? as u32;
-    let text = TEXTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|t| t.get(&id).cloned());
+    let text = TEXTS.with(|t| t.borrow().get(&id).cloned());
     if text.is_none() {
         eprintln!("stella-engine: text {id} isn't kept");
     }
@@ -296,14 +347,12 @@ fn decode(frame: &[u8]) -> Vec<Op> {
                 let (Some(id), Some(n)) = (c.u32(), c.u32()) else { break };
                 let Some(b) = c.bytes(n as usize) else { break };
                 let text: Arc<str> = Arc::from(String::from_utf8_lossy(b));
-                TEXTS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(id, text);
+                TEXTS.with(|t| t.borrow_mut().insert(id, text));
                 continue;
             }
             14 => {
                 let Some(id) = c.u32() else { break };
-                if let Some(t) = TEXTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                    t.remove(&id);
-                }
+                TEXTS.with(|t| t.borrow_mut().remove(&id));
                 continue;
             }
             other => {

@@ -8,21 +8,28 @@
 //   node scripts/publish-app-bundle.mjs upload --namespace <ns> --dir <dir>
 //   node scripts/publish-app-bundle.mjs assemble --namespace <ns> [--commit <sha>] [--out <dir>] [--force] [--force-history]
 //
-// --branch names the upstream branch (default main; packages/contracts/app-source-channel.ts). A
-// branch other than main has its own moving manifest, app-bundle-<branch>.json, which the
-// backend's APP_BUNDLE_MANIFEST_URL_<BRANCH> names; main's app-bundle.json is what older launchers read.
+// --branch names the upstream branch (packages/contracts/app-source-channel.ts; default main, but
+// production must name it). A branch other than main has its own moving manifest,
+// app-bundle-<branch>.json, which the backend's APP_BUNDLE_MANIFEST_URL_<BRANCH> names; main's
+// app-bundle.json is what older launchers read, so it only ever takes a commit of main's history
+// whose tree has the Electron app.
 //
 // build: fetches the namespace's upstream (the backend's bootstrap, as a launcher does) at its
 // tip or --commit and builds this platform's bundle into <out>/<commit>/: the archive, named by
 // its sha256, and app-<platform>.json, the platform's manifest entry. --upload puts both in R2.
 // upload: puts a build's <dir> in R2, archives before entries (a CI publish job).
-// assemble: gathers the published entries of <commit> (default: the upstream tip) into
+// assemble: gathers the published entries of <commit> (default: the upstream tip; --force takes an
+// older commit of the branch's history, a rollback, but never one outside it) into
 // <commit>/app-bundle.json and the namespace's app-bundle.json, the manifest the backend's
 // APP_BUNDLE_MANIFEST_URL names. A platform without an entry keeps the clone install. It also
 // publishes <commit>'s whole history as one git pack (history-<sha256>.pack, the manifest's
 // `history`), which hydration indexes instead of fetching it from the upstream: Artifacts serves
 // a fresh fetch at ~1.5 MB/s with barely any deltas (96 MB, ~50 s), the repacked history is
 // ~37 MB from the CDN. Built once per commit (<commit>/history.json), reused after that.
+//
+// In production, assemble moves the manifest only to a commit whose source is approved for release
+// on that branch (its Stella-Source trailer; scripts/approve-release.mjs) and whose bundles carry the
+// approved stella-engine build.
 //
 // R2 keys: app-bundles/<ns>/<commit>/… (immutable) and app-bundles/<ns>/app-bundle.json (moves).
 // Uploads use `aws s3` when R2_ENDPOINT and R2_BUCKET are set (CI), else `wrangler r2`.
@@ -36,6 +43,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ELECTRON_ENTRY, ENGINE_DIR, PRODUCTION_NAMESPACES, requireApproval } from "./lib/release-approval.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const [mode, ...args] = process.argv.slice(2);
@@ -66,6 +74,11 @@ if (!["build", "upload", "assemble"].includes(mode)) {
 const namespace = option("namespace") || fail("Pass --namespace (stella-app-dev or stella-app-prod).");
 const backend = (option("backend") || NAMESPACE_BACKENDS[namespace] || fail(`No backend known for ${namespace}; pass --backend.`)).replace(/\/+$/, "");
 const prefix = `app-bundles/${namespace}`;
+// Production: a write to the namespace's R2 manifests (with --out everything stays local).
+const production = PRODUCTION_NAMESPACES.has(namespace) && !has("out");
+// Production names its branch: defaulting to main once moved main's manifest, which every launcher
+// from before the channel split reads, to a rune-only rollback.
+if (production && !option("branch")) fail(`Pass --branch rune|main for ${namespace}.`);
 const branch = option("branch", "main");
 if (!/^[a-z][a-z0-9-]*$/.test(branch)) fail(`Bad --branch ${branch}.`);
 const MANIFEST = branch === "main" ? "app-bundle.json" : `app-bundle-${branch}.json`;
@@ -168,11 +181,50 @@ const checkoutUpstream = async (commit, dir) => {
   git(["fetch", "-q", "--depth", "1", "--no-tags", remote, commit ?? `refs/heads/${branch}`]);
   const fetched = git(["rev-parse", "FETCH_HEAD^{commit}"]);
   if (commit && fetched !== commit) fail(`Fetched ${fetched} for ${commit}.`);
+  // The engine source's git tree, which the pinned stella-engine build must be made from.
+  const engineTree = spawnSync("git", ["--git-dir", gitDir, "rev-parse", "--verify", "--quiet", `${fetched}:${ENGINE_DIR}`], { encoding: "utf8" }).stdout.trim();
   git(["-c", "core.autocrlf=false", "checkout", "-q", "--force", fetched]);
   // Its index, beside the tree: Windows bundles carry it (build-app-bundle.mjs --git-index).
   fs.copyFileSync(path.join(gitDir, "index"), `${dir}.git-index`);
   fs.rmSync(gitDir, { recursive: true, force: true });
-  return fetched;
+  return { commit: fetched, engineTree };
+};
+
+/**
+ * What assemble needs to know of an upstream `commit` against the branch `tip`: whether it is in
+ * the branch's history, whether its tree has the Electron app, and the source it was published
+ * from (its Stella-Source trailer). Only trees and commits are fetched where the upstream allows.
+ */
+const inspectUpstream = async (commit, tip) => {
+  const { remote, env } = await upstreamAccess();
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-inspect-"));
+  try {
+    const gitDir = path.join(work, "repo.git");
+    const git = (gitArgs) => spawnSync("git", ["--git-dir", gitDir, ...gitArgs], { encoding: "utf8", env, maxBuffer: 1 << 26 });
+    run("git", ["init", "-q", "--bare", gitDir]);
+    const branchRef = `+refs/heads/${branch}:refs/heads/${branch}`;
+    const fetchedTip = () => git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).stdout.trim();
+    // The tip itself needs only its last commit; anything else the branch's whole history
+    // (blobless where the upstream allows it), to place the commit in it.
+    const tipOnly = commit === tip && git(["fetch", "-q", "--no-tags", "--depth", "1", remote, branchRef]).status === 0 && fetchedTip() === commit;
+    if (!tipOnly) {
+      // After a depth-1 look at a tip that moved meanwhile, the history behind it is fetched too.
+      const deepen = fs.existsSync(path.join(gitDir, "shallow")) ? ["--unshallow"] : [];
+      if (git(["fetch", "-q", "--no-tags", ...deepen, "--filter=blob:none", remote, branchRef]).status !== 0 &&
+          git(["fetch", "-q", "--no-tags", ...deepen, remote, branchRef]).status !== 0) {
+        fail(`Could not fetch the upstream ${branch} branch.`);
+      }
+      if (git(["cat-file", "-e", `${commit}^{commit}`]).status !== 0 || git(["merge-base", "--is-ancestor", commit, fetchedTip()]).status !== 0) {
+        return { inBranch: false };
+      }
+    }
+    const electron = git(["ls-tree", "--name-only", commit, "--", ELECTRON_ENTRY]).stdout.trim() === ELECTRON_ENTRY;
+    const message = git(["log", "-1", "--format=%B", commit]).stdout;
+    const source = message.match(/^Stella-Source: ([0-9a-f]{40})$/m)?.[1] ?? null;
+    return { inBranch: true, electron, source };
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 };
 
 /** The Bun the launcher installs on this platform (launcher.json), checked against its sha256. */
@@ -234,13 +286,17 @@ if (mode === "build") {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-publish-"));
   try {
     const tree = path.join(work, "tree");
-    const commit = await checkoutUpstream(requested, tree);
+    const { commit, engineTree } = await checkoutUpstream(requested, tree);
     log(`${namespace} ${commit.slice(0, 12)} for ${platform}, backend ${backend}`);
     const bun = launcherBun(tree, work);
     const staged = path.join(work, "out");
     const built = spawnSync(
       bun,
-      [path.join(repoRoot, "scripts", "build-app-bundle.mjs"), "--tree", tree, "--commit", commit, "--out", staged, "--backend", backend, "--git-index", `${tree}.git-index`],
+      [
+        path.join(repoRoot, "scripts", "build-app-bundle.mjs"),
+        ...["--tree", tree, "--commit", commit, "--out", staged, "--backend", backend, "--git-index", `${tree}.git-index`],
+        ...(engineTree ? ["--engine-tree", engineTree] : []),
+      ],
       { stdio: "inherit", env: buildEnv() },
     );
     if (built.status !== 0) fail(`build-app-bundle.mjs exited ${built.status}`);
@@ -268,8 +324,26 @@ if (mode === "upload") {
 if (mode === "assemble") {
   const tip = await upstreamTip();
   const commit = option("commit") || tip;
+  if (!/^[0-9a-f]{40}$/.test(commit)) fail("--commit takes a full commit sha.");
   if (commit !== tip && !has("force")) {
     fail(`${commit.slice(0, 12)} is not the upstream tip (${tip.slice(0, 12)}): first installs would open an older Stella and update at once. --force assembles it anyway.`);
+  }
+  // --force waives freshness only: the commit must still be one of this branch's, and main's
+  // manifest (every launcher from before the channel split reads it) only takes a tree with Electron.
+  const upstream = await inspectUpstream(commit, tip);
+  if (!upstream.inBranch) fail(`${commit.slice(0, 12)} is not in the upstream ${branch} branch's history; its bundles can't go in ${MANIFEST}.`);
+  if (branch === "main" && !upstream.electron) {
+    fail(`${commit.slice(0, 12)} has no Electron app (${ELECTRON_ENTRY}): main's manifest is read by launchers that can't run it.`);
+  }
+  let approval = null;
+  if (production) {
+    if (!upstream.source) fail(`${commit.slice(0, 12)} names no Stella-Source, so no release approval can cover it.`);
+    try {
+      approval = requireApproval({ cwd: repoRoot, source: upstream.source, branch, label: option("approval") || undefined });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+    log(`${commit.slice(0, 12)} is ${upstream.source.slice(0, 12)}, approved by ${approval.name}.`);
   }
   const local = option("out") ? path.resolve(option("out")) : null;
   const platforms = {};
@@ -284,6 +358,9 @@ if (mode === "assemble") {
       if (!head?.ok || (bytes && bytes !== entry.bytes)) fail(`${entry.url} isn't served as published (HTTP ${head?.status ?? "none"}, ${bytes} bytes).`);
     }
     if (entry.backend.replace(/\/+$/, "") !== backend) fail(`The ${key} bundle is built for ${entry.backend}, not ${backend}.`);
+    if (approval && (entry.engine?.version ?? null) !== approval.engine) {
+      fail(`The ${key} bundle carries stella-engine ${entry.engine?.version ?? "none"}; ${approval.name} approved ${approval.engine ?? "none"}.`);
+    }
     platforms[key] = entry;
   }
   const found = Object.keys(platforms);

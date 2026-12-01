@@ -1272,11 +1272,13 @@ export class Sandbox extends DurableObject<Env> {
         if (!hold.reserved) {
           kv.put(BUDGET_STOP_KEY, refusalMessage(hold));
           this.#meterLog("container_budget_stop", { run: meter.run, plan: hold.plan, message: refusalMessage(hold) });
+          const owed = kv.get<number>(RELEASE_DUE_KEY);
           const saved = await this.#snapshotReleased().then(
             () => true,
             () => false,
           );
-          if (saved) this.#clearPendingRelease();
+          // Only the release this snapshot saved is settled; one that landed meanwhile still owes its own.
+          if (saved && owed !== undefined && kv.get<number>(RELEASE_DUE_KEY) === owed) this.#clearPendingRelease();
           await this.#stopReleased("budget");
           return;
         }
@@ -1337,8 +1339,11 @@ export class Sandbox extends DurableObject<Env> {
   }
 
   async #stopContainer(reason: "released" | "idle" | "budget"): Promise<void> {
+    const cpuUsec = await this.#readCpu();
+    if (reason === "idle" && this.#inflight > 0) return;
     // A snapshot still owed a retry holds every stop: the release alarm retries it and stops the container after it
-    // is saved or its retries are used up.
+    // is saved or its retries are used up. Nothing yields between this check and the destroy call below, so a release
+    // that registers new edits can't slip in between.
     if (this.ctx.storage.kv.get<number>(RELEASE_DUE_KEY) !== undefined) {
       console.log(
         JSON.stringify({
@@ -1351,8 +1356,6 @@ export class Sandbox extends DurableObject<Env> {
       await this.#armAlarm();
       return;
     }
-    const cpuUsec = await this.#readCpu();
-    if (reason === "idle" && this.#inflight > 0) return;
     let failure: string | undefined;
     await this.#container.destroy().catch((error: unknown) => {
       failure = errorText(error);

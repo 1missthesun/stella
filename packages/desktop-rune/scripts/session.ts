@@ -326,8 +326,14 @@ const privateDesktop = async (env: Record<string, string>, show: boolean) => {
   rmSync(runtime, { recursive: true, force: true });
   mkdirSync(runtime, { recursive: true, mode: 0o700 });
   const wayland = process.env.WAYLAND_DISPLAY ?? "";
-  const shared = ["pipewire-0", "pipewire-0-manager", "pulse", "systemd", ...(show ? ["hypr", ...(wayland && !wayland.includes("/") ? [wayland, `${wayland}.lock`] : [])] : [])];
+  const shared = ["pipewire-0", "pipewire-0-manager", "systemd", ...(show ? ["hypr", ...(wayland && !wayland.includes("/") ? [wayland, `${wayland}.lock`] : [])] : [])];
   if (real) for (const name of shared) if (existsSync(path.join(real, name))) symlinkSync(path.join(real, name), path.join(runtime, name));
+  // libpulse refuses a symlinked `pulse` folder ("Failed to create secure directory") and the copy then
+  // has no sound devices at all; a real folder with only the server's socket linked in works.
+  if (real && existsSync(path.join(real, "pulse", "native"))) {
+    mkdirSync(path.join(runtime, "pulse"), { mode: 0o700 });
+    symlinkSync(path.join(real, "pulse", "native"), path.join(runtime, "pulse", "native"));
+  }
   const socket = path.join(runtime, "bus");
   const conf = path.join(RUN_DIR, "dbus.conf");
   // No <servicedir>: nothing is activated on demand, so a name with no stand-in is simply absent.

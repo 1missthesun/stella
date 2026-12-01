@@ -55,6 +55,12 @@ export const runScheduleScript = (
   options?: {
     signal?: AbortSignal
     env?: Record<string, string>
+    /**
+     * What the script is told its path is (STELLA_SCHEDULE_SCRIPT_PATH), which places its baseline at
+     * `<that>.state.json`. A watch's check passes a path in its attempt's own folder, so the script works on
+     * that attempt's copy of the baseline. Defaults to the script's own path.
+     */
+    statePathBase?: string
   },
 ): Promise<ScriptRunResult> =>
   new Promise((resolve) => {
@@ -65,7 +71,7 @@ export const runScheduleScript = (
       env: {
         ...process.env,
         ...(options?.env ?? {}),
-        STELLA_SCHEDULE_SCRIPT_PATH: scriptPath,
+        STELLA_SCHEDULE_SCRIPT_PATH: options?.statePathBase ?? scriptPath,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,

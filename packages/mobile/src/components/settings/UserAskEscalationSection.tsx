@@ -56,7 +56,7 @@ export function UserAskEscalationSection({
   const t = useT();
   const local = useMemo(() => makeStyles(colors), [colors]);
   const owned = useUserAskEscalationPolicy(enabled && !view, active);
-  const { policy, loaded, available, failed, update } = view ?? owned;
+  const { policy, loaded, ready, available, failed, update } = view ?? owned;
 
   const levelOptions = useMemo(
     () =>
@@ -93,7 +93,7 @@ export function UserAskEscalationSection({
               </View>
               <LevelPicker
                 accessibilityLabel={t("mobile.settings.userAsk.ceiling")}
-                disabled={!available}
+                disabled={!available || !ready}
                 local={local}
                 options={levelOptions}
                 value={policy.ceiling}
@@ -115,7 +115,7 @@ export function UserAskEscalationSection({
               </View>
               <GlassToggle
                 accessibilityLabel={t("mobile.settings.userAsk.sound")}
-                disabled={!available}
+                disabled={!available || !ready}
                 onValueChange={(next) => {
                   tapLight();
                   update({ ...policy, soundEnabled: next });
@@ -138,7 +138,7 @@ export function UserAskEscalationSection({
               </View>
               <GlassToggle
                 accessibilityLabel={t("mobile.settings.userAsk.quietHours")}
-                disabled={!available}
+                disabled={!available || !ready}
                 onValueChange={(next) => {
                   tapLight();
                   update({
@@ -200,7 +200,7 @@ export function UserAskEscalationSection({
                     accessibilityLabel={t(
                       "mobile.settings.userAsk.quietCeiling",
                     )}
-                    disabled={!available}
+                    disabled={!available || !ready}
                     local={local}
                     options={levelOptions}
                     value={policy.quietHoursCeiling}

@@ -137,9 +137,13 @@ export function startP2p(api: ElectronApi): void {
     },
     // From the stored session, not a token fetch: one that fails (offline, an expired session) mustn't
     // open this computer's signed-out store to devices.
-    signedIn: async () => {
+    signedIn: () => {
       const auth = services().authService as { hasStoredAccount(): boolean } | undefined;
       return auth ? auth.hasStoredAccount() : true;
+    },
+    onAccountChange: (listener) => {
+      const auth = services().authService as { onAccountChange(listener: () => void): () => void } | undefined;
+      return auth?.onAccountChange(listener) ?? (() => undefined);
     },
     inboxDir: join(p2pDataDir(), "inbox"),
     owner: { ...localOwnerApi(), driveFile: localDriveFile },

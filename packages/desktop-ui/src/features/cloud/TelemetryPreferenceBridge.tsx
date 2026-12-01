@@ -13,7 +13,7 @@ export const wakeTelemetryAccountSync = (): void => {
 function AccountTelemetryBridge() {
   const account = useBackendValue("preferences.get", {});
   const accountEnabled = account?.telemetryEnabled;
-  const accountSet = account?.telemetrySet !== false;
+  const accountSet = account?.telemetrySet;
   const [wake, setWake] = useState(0);
 
   useEffect(() => {
@@ -31,7 +31,7 @@ function AccountTelemetryBridge() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const apply = async () => {
       try {
-        if (!accountSet) {
+        if (accountSet === false) {
           // The account never chose, so its "on" is only the default: this computer keeps its own
           // choice, and a computer that was turned off makes the account off too.
           const local = await system?.getTelemetryEnabled?.();
@@ -39,9 +39,10 @@ function AccountTelemetryBridge() {
           await backendClient.call("preferences.set", { telemetryEnabled: false });
           return;
         }
-        const state = await system?.setTelemetryEnabled?.(accountEnabled, {
-          mirrorAccount: true,
-        });
+        const state =
+          accountEnabled === false || accountSet === true
+            ? await system?.setTelemetryEnabled?.(accountEnabled, { mirrorAccount: true })
+            : await system?.getTelemetryEnabled?.();
         if (cancelled || !state?.accountOffPending) return;
         await backendClient.call("preferences.set", {
           telemetryEnabled: false,

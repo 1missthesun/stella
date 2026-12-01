@@ -95,6 +95,8 @@ const STELLA_CREDENTIAL_FILES = [
   "config.json",
   "preferences.json",
   "connectors/.credentials.json",
+  "connectors/.credentials.json.lock",
+  "connectors/.credentials.json.lock.sqlite",
 ];
 
 const normalizePath = (filePath: string): string => {

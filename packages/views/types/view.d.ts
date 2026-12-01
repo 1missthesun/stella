@@ -210,7 +210,11 @@ declare module "@stella/view" {
     key: keyof Row & string;
     title: string;
     align?: "start" | "center" | "end";
-    /** Points, or a share of the free width ("2fr"). */
+    /**
+     * Points, or a share of the free width ("2fr"). Usually best left out: columns fit their values.
+     * A column of short values (numbers, amounts, ranges with units, or `align` end or center) is
+     * never narrower than its values on one line, whatever width it is given.
+     */
     width?: number | `${number}fr`;
     format?: "number" | "currency" | "percent" | "date";
     /** ISO 4217 code for `format: "currency"` ("EUR", "JPY"); the user's local currency when left out. */

@@ -2,7 +2,7 @@
 // header, sorting on sortable columns, striping, and rows that press.
 import { useMemo, useState, type ReactNode } from "react";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
-import { estimateTextWidth, formatValue, tableColumns, type TableColumnSpec as Column } from "@stella/views/format";
+import { TABLE_CELL_PAD_X, tableCellText, tableColumnWidths, tableColumns, tableLayout } from "@stella/views/format";
 import { Icon, Icons } from "../kit";
 import { font, fontSize, look, mix, useTokens } from "../theme";
 import type { Paint } from "./ViewRenderer";
@@ -10,8 +10,6 @@ import type { Paint } from "./ViewRenderer";
 
 const BODY = look(fontSize.base, 400, { lh: 1.45 });
 const HEAD = look(fontSize.sm, font.emphasisWeight, { lh: 1.4 });
-
-const cellText = (row: Record<string, unknown>, column: Column) => formatValue(row[column.key], column.format, { currency: column.currency });
 
 export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: string; node: ViewNode; paint: Paint; onRowPress?: (v: unknown) => void; renderSlot: (nodes: ViewChild[], key: string) => ReactNode }) {
   const t = useTokens();
@@ -34,19 +32,13 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
     });
   }, [rows, sort]);
 
-  // Auto columns fit their longest value; the first text column (or the first column) takes the spare width.
-  const widths = useMemo(() => {
-    const anyFr = columns.some((column) => typeof column.width === "string" && column.width.endsWith("fr"));
-    const flexible = anyFr ? -1 : Math.max(0, columns.findIndex((column) => column.width === undefined && column.align !== "end" && rows.every((row) => typeof row[column.key] !== "number")));
-    return columns.map((column, index): { w?: number; basis?: number; grow?: number } => {
-      if (typeof column.width === "number") return { w: column.width };
-      if (typeof column.width === "string" && column.width.endsWith("fr")) return { basis: 0, grow: Number.parseFloat(column.width) || 1 };
-      let widest = estimateTextWidth(column.title, fontSize.sm) + (column.sortable ? 18 : 0);
-      for (const row of rows.slice(0, 200)) widest = Math.max(widest, estimateTextWidth(cellText(row, column), fontSize.base));
-      const fit = Math.min(320, Math.max(48, Math.ceil(widest) + 28));
-      return index === flexible ? { basis: fit, grow: 1 } : { w: fit };
-    });
-  }, [columns, rows]);
+  // Short values (numbers, amounts, ranges with units) get the width to sit on one line. Spare width goes to fr
+  // columns or the first text column; when the table is narrow, text columns wrap first, then short values.
+  const [room, setRoom] = useState(0);
+  const layout = useMemo(() => tableLayout(columns, rows, { head: fontSize.sm, body: fontSize.base }), [columns, rows]);
+  const widths = useMemo(() => tableColumnWidths(layout, room), [layout, room]);
+  // Until the table's width is measured (its first frame), growing columns take the spare width as flex items.
+  const box = (c: number) => (room === 0 && layout[c]!.grow > 0 ? { basis: layout[c]!.w, grow: layout[c]!.grow } : { w: widths[c] });
   const stripe = mix(t.c.foreground, 3, "transparent");
   const headFill = t.c.background;
   const justify = (a?: string) => (a === "end" ? "end" : a === "center" ? "center" : "start");
@@ -59,7 +51,7 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
           ? () => setSort(active ? (sort!.direction === "asc" ? { key: column.key, direction: "desc" } : null) : { key: column.key, direction: "asc" })
           : undefined;
         return (
-          <row key={column.key} {...widths[c]} shrink={false} px={12} py={8} gap={4} justify={justify(column.align)} {...(press ? { onPress: press, cursor: "pointer", hoverFill: mix(t.c.foreground, 4, "transparent") } : {})}>
+          <row key={column.key} {...box(c)} shrink={false} px={TABLE_CELL_PAD_X} py={8} gap={4} justify={justify(column.align)} {...(press ? { onPress: press, cursor: "pointer", hoverFill: mix(t.c.foreground, 4, "transparent") } : {})}>
             <text {...HEAD} color={t.c.textWeak} nowrap>
               {column.title}
             </text>
@@ -75,7 +67,7 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
   );
 
   return (
-    <col id={id} w="full" scrollX {...(p.maxHeight !== undefined ? { maxH: p.maxHeight as number, scrollY: true } : {})} radius={8} border={t.c.border} borderWidth={1} clip={8}>
+    <col id={id} w="full" onSize={(size) => setRoom(Math.floor(size.w))} scrollX {...(p.maxHeight !== undefined ? { maxH: p.maxHeight as number, scrollY: true } : {})} radius={8} border={t.c.border} borderWidth={1} clip={8}>
       <col minW="full" w="fit">
       {header}
       {order.map((r, position) => {
@@ -92,12 +84,19 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
             {columns.map((column, c) => {
               const custom = cells?.[r]?.[c];
               return (
-                <row key={column.key} {...widths[c]} shrink={false} px={12} py={8} justify={justify(column.align)} align="center">
+                <row key={column.key} {...box(c)} shrink={false} px={TABLE_CELL_PAD_X} py={8} justify={justify(column.align)} align="center">
                   {custom ? (
                     renderSlot(custom, `c${r}.${c}`)
                   ) : (
-                    <text {...BODY} color={paint("text")} {...(column.align === "end" || typeof row[column.key] === "number" ? { features: "'tnum' 1" } : {})} maxLines={2} truncate>
-                      {cellText(row, column)}
+                    <text
+                      {...BODY}
+                      color={paint("text")}
+                      {...(column.align === "end" || typeof row[column.key] === "number" ? { features: "'tnum' 1" } : {})}
+                      textAlign={column.align ?? "start"}
+                      maxLines={layout[c]!.compact ? 2 : 5}
+                      truncate
+                    >
+                      {tableCellText(row, column, layout[c]!.compact)}
                     </text>
                   )}
                 </row>

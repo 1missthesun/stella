@@ -9,7 +9,8 @@ export type StellaAgentRole = {
   threadId?: string;
   parentConversationId?: number;
   startedBy?: { threadId: string; label: string };
-  moving?: { deviceId: string; name: string; brief: string; key: string; model?: string };
+  /** switch_to to another place: taken when this turn ends. `sent` once a request may have reached Stella's cloud. */
+  moving?: { deviceId: string; name: string; brief: string; key: string; model?: string; sent?: true };
   /** switch_to with only a model: applied when this turn ends, and the task carries on from the brief. */
   switching?: { runsOn: SwitchedRunsOn; label: string; brief: string; key: string };
   /** Model switches that interrupted a run: a run that ends aborted after one was switched, not stopped. */

@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel, Models } from "@earendil-works/pi-ai";
 import type { AgentLineage } from "@stella/contracts/agent-depth";
-import type { AgentStopResult } from "@stella/contracts/backend/agent-threads";
+import type { AgentStopMiss, AgentStopResult } from "@stella/contracts/backend/agent-threads";
 import {
   createRegistry,
   Harness,
@@ -103,7 +103,7 @@ export type OpenStellaHarness = {
     context: Context,
   ): Promise<{ threadId: string; existing: boolean }>;
   markCatchUp(threadId: string, context: Context): Promise<void>;
-  stopAgent(threadId: string, context: Context): Promise<{ local: string[]; elsewhere: AgentStopResult[] } | undefined>;
+  stopAgent(threadId: string, context: Context): Promise<{ local: string[]; elsewhere: AgentStopResult[]; missed: AgentStopMiss[] } | undefined>;
   agentStanding(
     threadId: string,
     context: Context,

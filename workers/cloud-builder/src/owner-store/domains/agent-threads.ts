@@ -59,6 +59,7 @@ import {
 import {
   agentMessageDelivery,
   AGENT_PROMPT_MAX_CHARS,
+  AGENT_REQUEST_ID_USED,
   RUNNING_AGENT_THREADS_LIMIT,
   CONVERSATION_AGENT_THREADS_MAX,
   type AgentTaskMessageResult,
@@ -1276,12 +1277,13 @@ const replayAttempt = (
 ): AgentThreadControl | null => {
   const turn = db.one<TurnRow>("SELECT * FROM agent_turns WHERE client_msg_id = ?", clientMsgId);
   if (!turn) return null;
-  if (
-    turn.spawn_fingerprint !== fingerprint ||
-    turn.owner_generation !== ownerGeneration ||
-    !turn.thread_id
-  ) {
+  if (turn.owner_generation !== ownerGeneration || !turn.thread_id) {
     throw new RpcError("CONFLICT", "That request id was already used for a different agent request.");
+  }
+  if (turn.spawn_fingerprint !== fingerprint) {
+    throw new RpcError("CONFLICT", "That request id was already used for a different agent request.", {
+      reason: AGENT_REQUEST_ID_USED,
+    });
   }
   const thread = readThread(db, turn.thread_id);
   if (!thread || thread.owner_generation !== ownerGeneration) {
@@ -4124,18 +4126,17 @@ const stoppableDescendants = (db: OwnerDbReader, threadId: string): ThreadRow[] 
 const stopTree = async (
   ctx: OwnerContext,
   input: Omit<ControlInput, "kind">,
-): Promise<{ result: AgentControlResult; descendants: AgentControlResult[] }> => {
-  const descendants: AgentControlResult[] = [];
+): Promise<{ result: AgentControlResult }> => {
   for (const child of stoppableDescendants(ctx.db, input.thread.thread_id)) {
     try {
-      const { result } = await controlAgent(ctx, {
+      // Its outcome is read back from its command row (stopsBelow), the same for the first answer and a replay.
+      await controlAgent(ctx, {
         ...input,
         kind: "stop",
         commandId: `${input.commandId}>${child.thread_id}`,
         thread: child,
         detail: { ...input.detail, under: input.thread.thread_id },
       });
-      descendants.push(result);
     } catch (error) {
       logCommand(ctx, child.thread_id, "command_dropped", `command_dropped:${input.commandId}>${child.thread_id}`, input.source, {
         commandId: `${input.commandId}>${child.thread_id}`,
@@ -4145,7 +4146,7 @@ const stopTree = async (
     }
   }
   const { result } = await controlAgent(ctx, { ...input, kind: "stop" });
-  return { result, descendants };
+  return { result };
 };
 
 const startedBy = (db: OwnerDbReader, thread: ThreadRow, ancestor: string): boolean => {
@@ -4189,7 +4190,7 @@ const stopAgent = async (ctx: OwnerContext, args: StopArgs): Promise<StopResult>
     );
   }
   const source = `${ctx.caller ? "client" : "cloud"}:${args.conversationId}`;
-  const { result, descendants } = await stopTree(ctx, {
+  const { result } = await stopTree(ctx, {
     commandId,
     thread,
     ownerGeneration: args.ownerGeneration,
@@ -4208,12 +4209,7 @@ const stopAgent = async (ctx: OwnerContext, args: StopArgs): Promise<StopResult>
         : { threadId: args.conversationId, label: "Stella" },
     });
   }
-  return {
-    ...stopResult(result),
-    ...(descendants.length
-      ? { descendants: descendants.map((below) => { const { threadId, outcome, where } = stopResult(below); return { threadId, outcome, where }; }) }
-      : {}),
-  };
+  return { ...stopResult(result), ...stopsBelow(ctx.db, commandId) };
 };
 
 const stopResult = (result: AgentControlResult): StopResult => ({
@@ -4223,10 +4219,47 @@ const stopResult = (result: AgentControlResult): StopResult => ({
   ...(result.note ? { note: result.note } : {}),
 });
 
+/**
+ * What became of the stops a subtree stop sent its descendants, read from their own command rows (keyed under the
+ * stop's id), so a first answer and every replay of it report the same agents, each as it stands now.
+ */
+const stopsBelow = (db: OwnerDbReader, commandId: string): Pick<StopResult, "descendants" | "missed"> => {
+  // Every descendant's command id is `${commandId}>${threadId}`: the range holds exactly those ('?' follows '>').
+  const rows = db.all<CommandRow>(
+    "SELECT * FROM agent_commands WHERE command_id > ? AND command_id < ? ORDER BY created_at, command_id",
+    `${commandId}>`,
+    `${commandId}?`,
+  );
+  const descendants: NonNullable<StopResult["descendants"]> = [];
+  const missed: NonNullable<StopResult["missed"]> = [];
+  for (const row of rows) {
+    if (row.kind !== "stop" || row.state === "superseded") continue;
+    const recorded = row.result_json ? stopResult(JSON.parse(row.result_json) as AgentControlResult) : undefined;
+    const where = recorded?.where ?? "in Stella's cloud";
+    if (row.state === "failed" || row.state === "dropped") {
+      missed.push({ threadId: row.thread_id, sent: "refused" });
+    } else if (row.state === "delivered") {
+      descendants.push({ threadId: row.thread_id, outcome: recorded?.outcome === "not_running" ? "not_running" : "stopped", where });
+    } else {
+      descendants.push({ threadId: row.thread_id, outcome: recorded?.outcome === "stopped" ? "stopped" : "held", where });
+    }
+  }
+  const failedBefore = db.all<{ thread_id: string }>(
+    `SELECT DISTINCT thread_id FROM agent_events WHERE event_key > ? AND event_key < ? AND thread_id NOT IN
+       (SELECT thread_id FROM agent_commands WHERE command_id > ? AND command_id < ?)`,
+    `command_dropped:${commandId}>`,
+    `command_dropped:${commandId}?`,
+    `${commandId}>`,
+    `${commandId}?`,
+  );
+  for (const row of failedBefore) missed.push({ threadId: row.thread_id, sent: "refused" });
+  return { ...(descendants.length ? { descendants } : {}), ...(missed.length ? { missed } : {}) };
+};
+
 const stopReplay = (db: OwnerDbReader, commandId: string): StopResult | null => {
   const command = readCommand(db, commandId);
   if (command?.result_json && command.state !== "failed") {
-    return stopResult(JSON.parse(command.result_json) as AgentControlResult);
+    return { ...stopResult(JSON.parse(command.result_json) as AgentControlResult), ...stopsBelow(db, commandId) };
   }
   const receipt = db.one<{ result_json: string }>(
     "SELECT result_json FROM agent_cancel_receipts WHERE cancel_request_id = ?",

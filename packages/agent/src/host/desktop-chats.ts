@@ -1,4 +1,5 @@
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
+import { BackendRequestError } from "@stella/contracts/backend/client";
 import {
   applyUsageLimitCard,
   dropStaleUsageLimitPauses,
@@ -28,7 +29,7 @@ import type { LocalAgentPause } from "@stella/contracts/agent-pause";
 import type { TurnHold } from "@stella/contracts/turn-hold";
 import type { AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import { PLACED_AGENT_STOPPED, PLACED_CALL_PREFIX } from "../stella/agents.ts";
-import type { AgentMessageDelivery, AgentStopResult } from "@stella/contracts/backend/agent-threads";
+import type { AgentMessageDelivery, AgentStopMiss, AgentStopResult } from "@stella/contracts/backend/agent-threads";
 import { agentReportReceipt, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import { agentInputAction, agentInputSender, isAutomaticInputId, isOwnWakeId, type AgentInputSender } from "@stella/contracts/agent-rules";
 import { deviceEngineSignIns, deviceModelRefusal, type ExecutionContextSnapshot, type ExecutionDestination } from "@stella/contracts/execution-context";
@@ -1458,7 +1459,8 @@ export function desktopChats(options: DesktopChatsOptions) {
     return Promise.race([
       work,
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), ms);
+        // Unanswered is not refused: the request may still have been carried out.
+        timer = setTimeout(() => reject(new BackendRequestError({ code: "UNAVAILABLE", message, retryable: true, reason: "timeout" })), ms);
       }),
     ]).finally(() => clearTimeout(timer));
   };
@@ -1545,7 +1547,13 @@ export function desktopChats(options: DesktopChatsOptions) {
         if (!requesterThreadId && !elsewhere) {
           const here = await stopLocalAgent(threadId);
           if (here !== "not_found") {
-            return { threadId, outcome: "stopped", where: "on this computer", ...(here.elsewhere.length ? { descendants: here.elsewhere } : {}) };
+            return {
+              threadId,
+              outcome: "stopped",
+              where: "on this computer",
+              ...(here.elsewhere.length ? { descendants: here.elsewhere } : {}),
+              ...(here.missed.length ? { missed: here.missed } : {}),
+            };
           }
         }
         if (!cloud) {
@@ -1597,14 +1605,14 @@ export function desktopChats(options: DesktopChatsOptions) {
     return undefined;
   };
 
-  const stopLocalAgent = async (threadId: string): Promise<{ elsewhere: AgentStopResult[] } | "not_found"> => {
+  const stopLocalAgent = async (threadId: string): Promise<{ elsewhere: AgentStopResult[]; missed: AgentStopMiss[] } | "not_found"> => {
     const conversationId = await chatOfTask(threadId);
     if (!conversationId) return "not_found";
     const chat = await ready(conversationId);
     const stopped = await chat.stopAgent(threadId, context);
     if (!stopped) return "not_found";
     for (const local of stopped.local) for (const engine of cliEngines) engine.stop(conversationId, local);
-    return { elsewhere: stopped.elsewhere };
+    return { elsewhere: stopped.elsewhere, missed: stopped.missed };
   };
 
   const appendHiddenNote = async (chat: Chat, conversationId: string, appendId: string, text: string, at: number) => {

@@ -32,7 +32,30 @@ export type AgentStopResult = {
   where: string;
   note?: string;
   descendants?: Array<{ threadId: string; outcome: "stopped" | "held" | "not_running"; where: string }>;
+  /** Agents below whose stop was never sent, refused, or not answered: none of them is known to have stopped. */
+  missed?: AgentStopMiss[];
 };
+
+export type AgentStopMiss = { threadId: string; sent: "no" | "refused" | "unconfirmed"; detail?: string };
+
+export const agentStopMissText = (missed: readonly AgentStopMiss[]): string =>
+  missed.length === 0
+    ? ""
+    : `Not known to have stopped: ${missed
+        .map(
+          (miss) =>
+            `${miss.threadId} (${
+              miss.sent === "no"
+                ? "its stop was never sent"
+                : miss.sent === "refused"
+                  ? "its stop was refused"
+                  : "its stop got no answer, so it may still be running"
+            }${miss.detail ? `: ${miss.detail}` : ""})`,
+        )
+        .join("; ")}. Check agent_status, then stop it again.`;
+
+/** The cloud already holds an attempt under this request id: the request it names was carried out. */
+export const AGENT_REQUEST_ID_USED = "agent_request_id_used";
 
 export const readAgentStopResult = (result: AgentStopResult | (Omit<AgentStopResult, "outcome"> & { outcome: string })): AgentStopResult => ({
   ...result,
@@ -52,6 +75,7 @@ export const agentStopText = (raw: AgentStopResult): string => {
     head,
     result.note,
     below.length ? `Stopped with it: ${below.map((agent) => `${agent.threadId} (${agent.where}${agent.outcome === "held" ? ", once it reconnects" : ""})`).join(", ")}.` : "",
+    agentStopMissText(result.missed ?? []),
     "Each keeps its history; send_message resumes it.",
   ]
     .filter(Boolean)

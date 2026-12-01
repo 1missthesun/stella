@@ -1,4 +1,5 @@
 import { computerOnlyProviderOf } from "@stella/contracts/backend/providers";
+import { BackendRequestError } from "@stella/contracts/backend/client";
 import { readAgentMessageDelivery, readAgentStopResult } from "@stella/contracts/backend/agent-threads";
 import { takeEndedCommands, writeBackgroundExitLog } from "./runner/background-exit-wake.js";
 import {
@@ -46,7 +47,11 @@ import type {
 const AGENT_CONTROL_TIMEOUT_MS = 20_000;
 
 const withinAgentControlTimeout = <A>(call: Promise<A>, message: string): Promise<A> =>
-  raceWithTimeoutError(call, AGENT_CONTROL_TIMEOUT_MS, () => new Error(message));
+  raceWithTimeoutError(
+    call,
+    AGENT_CONTROL_TIMEOUT_MS,
+    () => new BackendRequestError({ code: "UNAVAILABLE", message, retryable: true, reason: "timeout" }),
+  );
 
 export type { StellaHostRunnerOptions } from "./runner/types.js";
 

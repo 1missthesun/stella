@@ -4,7 +4,7 @@ import {
   type ManagedGatewayProvider,
   type ManagedProtocol,
 } from "./managed-gateway";
-import { MANAGED_MODEL_OPENROUTER_ROUTING, META_NATIVE_MODEL_IDS } from "./model";
+import { MANAGED_MODEL_OPENROUTER_ROUTING, META_NATIVE_MODEL_IDS, type OpenRouterProviderRouting } from "./model";
 import {
   REASONING_EFFORT_LEVELS,
   nearestReasoningEffortLevel,

@@ -65,8 +65,9 @@ export type SandboxBoot = {
   world?: string;
   owner?: string;
   /**
-   * Boots a world container ahead of the owner's next agent thread, unmetered. The first call that names an owner
-   * adopts it: the owner's meter opens then, and a code bundle a deploy replaced in between is installed again.
+   * Boots a world container ahead of `owner`'s next agent thread. Until adopted it runs on Stella's own meter (no charge
+   * to the owner). The first call that names an owner adopts it: the owner's meter opens then, and a code bundle a
+   * deploy replaced in between is installed again.
    */
   spare?: true;
 };
@@ -740,6 +741,7 @@ export class Sandbox extends DurableObject<Env> {
       kv.put("boot", { ...owned, idleTimeoutMs });
       try {
         await this.#container.setInactivityTimeout(idleTimeoutMs);
+        await this.#closeMeter(Date.now(), await this.#readCpu(), "succeeded");
         const reinstalled = installed !== sandboxCode().sha256 ? await this.#installCode(owned) : null;
         await this.#openMeter(owned);
         await this.#meterBaseline().catch(() => undefined);
@@ -767,9 +769,11 @@ export class Sandbox extends DurableObject<Env> {
   #withWorld(input: SandboxBoot): SandboxBoot {
     const kv = this.ctx.storage.kv;
     let boot = input;
-    if (boot.owner) {
+    if (boot.spare) {
+      // The spare's owner is not billed until adoption, so later calls must not inherit it.
+    } else if (boot.owner) {
       if (kv.get<string>(OWNER_KEY) !== boot.owner) kv.put(OWNER_KEY, boot.owner);
-    } else if (!boot.spare) {
+    } else {
       const owner = kv.get<string>(OWNER_KEY);
       if (owner) boot = { ...boot, owner };
     }
@@ -1064,7 +1068,14 @@ export class Sandbox extends DurableObject<Env> {
       settledThrough: now,
       seq: 0,
       lastSeenAt: now,
+      ...(boot.spare ? { absorbed: true as const } : {}),
     };
+    if (meter.absorbed) {
+      kv.put(METER_KEY, meter);
+      kv.put(METER_DUE_KEY, now + METER_TICK_MS);
+      await this.#armAlarm();
+      return;
+    }
     const hold = await this.#gate(boot.owner).reserveSpend({
       id: meterReservationId(meter),
       ...containerHold(boot.size, now),
@@ -1128,13 +1139,12 @@ export class Sandbox extends DurableObject<Env> {
     for (const entry of closing) {
       const interval = meterInterval(entry.meter, entry.until, entry.cpuUsec, entry.outcome);
       try {
-        await this.#gate(entry.meter.owner).settleSpend({
-          ...interval,
-          reservationId: meterReservationId(entry.meter),
-          release: true,
-        });
+        await this.#gate(entry.meter.owner).settleSpend(
+          entry.meter.absorbed ? interval : { ...interval, reservationId: meterReservationId(entry.meter), release: true },
+        );
         this.#meterLog("container_meter_closed", {
           run: entry.meter.run,
+          ...(entry.meter.absorbed ? { absorbed: true } : {}),
           instanceType: interval.cost.sku,
           ranSeconds: Math.round((entry.until - entry.meter.startedAt) / 1000),
           intervalSeconds: interval.cost.quantity?.seconds,
@@ -1181,23 +1191,25 @@ export class Sandbox extends DurableObject<Env> {
       const cpuUsec = await this.#readCpu();
       const interval = meterInterval(meter, now, cpuUsec, "succeeded");
       const gate = this.#gate(meter.owner);
-      await gate.settleSpend({ ...interval, reservationId: meterReservationId(meter) });
+      await gate.settleSpend(meter.absorbed ? interval : { ...interval, reservationId: meterReservationId(meter) });
       if (!this.#meterLive(meter)) return;
       const { cpuUsec: _previous, ...rest } = current;
       current = { ...rest, settledThrough: now, seq: meter.seq + 1, ...(cpuUsec === undefined ? {} : { cpuUsec }) };
       kv.put(METER_KEY, current);
-      const hold = await gate.reserveSpend({
-        id: meterReservationId(meter),
-        ...containerHold(meter.size, now),
-        requireCloudSandbox: true,
-      });
-      if (!this.#meterLive(current)) return;
-      if (!hold.reserved) {
-        kv.put(BUDGET_STOP_KEY, refusalMessage(hold));
-        this.#meterLog("container_budget_stop", { run: meter.run, plan: hold.plan, message: refusalMessage(hold) });
-        await this.#snapshotReleased().catch(() => undefined);
-        await this.#stopReleased("budget");
-        return;
+      if (!current.absorbed) {
+        const hold = await gate.reserveSpend({
+          id: meterReservationId(meter),
+          ...containerHold(meter.size, now),
+          requireCloudSandbox: true,
+        });
+        if (!this.#meterLive(current)) return;
+        if (!hold.reserved) {
+          kv.put(BUDGET_STOP_KEY, refusalMessage(hold));
+          this.#meterLog("container_budget_stop", { run: meter.run, plan: hold.plan, message: refusalMessage(hold) });
+          await this.#snapshotReleased().catch(() => undefined);
+          await this.#stopReleased("budget");
+          return;
+        }
       }
     } else {
       kv.put(METER_KEY, current);

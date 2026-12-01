@@ -189,7 +189,7 @@ const agentSpareSleepAfterMs = (env: Pick<Env, "AGENT_SPARE_IDLE_TIMEOUT_MS">): 
 
 /**
  * Boots (or keeps awake) the owner's spare agent container, so the next new agent thread starts in a running one
- * instead of waiting for Cloudflare to place, pull and boot a container. It runs unmetered until a thread adopts it.
+ * instead of waiting for Cloudflare to place, pull and boot a container. Stella pays for it until a thread adopts it.
  */
 export const prepareAgentSpare = async (env: Env, ownerId: string): Promise<void> => {
   if (env.AGENT_SPARES !== "1") return;
@@ -202,6 +202,7 @@ export const prepareAgentSpare = async (env: Env, ownerId: string): Promise<void
     workload: "world",
     idleTimeoutMs: agentSpareSleepAfterMs(env),
     world: await worldName(ownerId),
+    owner: ownerId,
     spare: true,
   });
   const started = performance.now();

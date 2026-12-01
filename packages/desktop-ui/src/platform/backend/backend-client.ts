@@ -1,4 +1,4 @@
-import { BackendClient } from "@stella/contracts/backend/client";
+import { BackendClient, backendTokenSubject } from "@stella/contracts/backend/client";
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { backendUrl } from "./backend-url";
 import { createMainLiveTransport } from "./main-live-transport";
@@ -27,7 +27,7 @@ let accountSubject: string | null = null;
 
 let localOwnerMode = false;
 /** What this computer kept while no one was signed in, on its way into the signed-in account. */
-let localOwnerImport: { subject: string; stop: () => void } | null = null;
+let localOwnerImport: { epoch: number; stop: () => void } | null = null;
 
 const getToken = (options?: { force?: boolean }) =>
   getAuthToken(options?.force ? { forceRefresh: true } : {});
@@ -81,25 +81,34 @@ export const setBackendAccount = (
  */
 const syncLocalOwnerImport = (): void => {
   const subject = accountKey && !localOwnerMode ? accountSubject : null;
-  if (localOwnerImport?.subject === subject) return;
+  if (localOwnerImport && subject && localOwnerImport.epoch === accountEpoch) return;
   localOwnerImport?.stop();
   localOwnerImport = null;
   if (!subject) return;
-  const current = () => accountSubject === subject && accountKey !== null && !localOwnerMode;
+  const epoch = accountEpoch;
+  const current = () => accountEpoch === epoch && accountSubject === subject && accountKey !== null && !localOwnerMode;
+  const changed = () => new Error("The account changed.");
+  // Every request is sent only with a token that is this account's own, checked after it resolves
+  // (a lookup begun before another account signed in can return that account's token) and again on
+  // every retry; requests still out when the account changes are cancelled.
+  const ownToken = async (options?: { force?: boolean }) => {
+    if (!current()) throw changed();
+    const token = await getToken(options);
+    if (!current() || backendTokenSubject(token) !== subject) throw changed();
+    return token;
+  };
   localOwnerImport = {
-    subject,
+    epoch,
     stop: startLocalOwnerImport({
       owner: localOwnerHost,
       subject,
       current,
-      // Its own client, which never reaches this computer's store and stops sending once the account changes.
+      // Its own client, which never reaches this computer's store.
       client: () =>
         new BackendClient({
           baseUrl,
-          getToken: async (options) => {
-            if (!current()) throw new Error("The account changed.");
-            return await getToken(options);
-          },
+          getToken: ownToken,
+          fetch: (input: string, init: RequestInit) => (current() ? fetch(input, init) : Promise.reject(changed())),
         }),
     }),
   };

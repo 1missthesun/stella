@@ -81,24 +81,31 @@ export const localImportsDomain: CoreDomain = {
   internal: {
     "imports.list": (ctx): LocalImportClaim[] => claimsOf(ctx.db),
     /**
-     * `subject` signed in: it takes every item no account has taken yet, all at once, before
-     * anything is copied. Returns every claim.
+     * `subject` signed in (at `asOf`, when its taking comes later): it takes every item no account
+     * has taken yet and that was made by then, all at once, before anything is copied. Returns every claim.
      */
     "imports.reserve": (ctx, args): LocalImportClaim[] => {
-      const subject = field((args as Record<string, unknown>).subject, "subject");
+      const input = args as Record<string, unknown>;
+      const subject = field(input.subject, "subject");
+      if (input.asOf !== undefined && !(typeof input.asOf === "number" && Number.isFinite(input.asOf))) {
+        throw new RpcError("BAD_REQUEST", "asOf must be a time.");
+      }
+      const asOf = typeof input.asOf === "number" ? input.asOf : Number.MAX_SAFE_INTEGER;
       return inTransaction(ctx, () => {
         ctx.db.run(
           `INSERT OR IGNORE INTO local_owner_imports (item, subject, mark, updated_at)
-           SELECT 'view:' || id, ?, '', ? FROM view_index`,
+           SELECT 'view:' || id, ?, '', ? FROM view_index WHERE created_at <= ?`,
           subject,
           ctx.now,
+          asOf,
         );
         if (hasDrive(ctx.db)) {
           ctx.db.run(
             `INSERT OR IGNORE INTO local_owner_imports (item, subject, mark, updated_at)
-             SELECT 'file:' || file_id, ?, '', ? FROM local_drive_files`,
+             SELECT 'file:' || file_id, ?, '', ? FROM local_drive_files WHERE created_at <= ?`,
             subject,
             ctx.now,
+            asOf,
           );
         }
         return claimsOf(ctx.db);

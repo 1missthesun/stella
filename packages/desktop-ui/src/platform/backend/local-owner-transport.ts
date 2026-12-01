@@ -7,8 +7,11 @@ export type LocalOwnerImports = {
   list(): Promise<LocalOwnerClaim[]>;
   /** False when another account took the item first. */
   claim(item: string, subject: string, mark: string): Promise<boolean>;
-  /** `subject` takes every item no account has yet, at once; every claim. A host older than this UI lacks it. */
-  reserve?(subject: string): Promise<LocalOwnerClaim[]>;
+  /**
+   * `subject` takes every item no account has yet (made by `asOf`, when given), at once; every
+   * claim. A host older than this UI lacks it; one older still than `asOf` takes every such item.
+   */
+  reserve?(subject: string, asOf?: number): Promise<LocalOwnerClaim[]>;
   /** False unless `subject` took the item. */
   checkpoint?(item: string, subject: string, mark: string): Promise<boolean>;
   driveFiles?(): Promise<Array<{ item: string; path: string; version: string; contentType: string; source: string }>>;

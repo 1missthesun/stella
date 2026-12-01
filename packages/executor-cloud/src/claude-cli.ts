@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
+import { setPriority } from "node:os";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Effect } from "effect";
@@ -151,13 +152,24 @@ export const refreshCloudClaudeCli = async (
   }
 };
 
-const startRefreshHoldingLock = (): void => {
+/**
+ * `behindTurn`: a turn is running on the image's copy meanwhile, so the install (download, unpack, check) runs at the
+ * lowest CPU priority and leaves the container's one vCPU to that turn's Claude Code.
+ */
+const startRefreshHoldingLock = (options: { behindTurn?: boolean } = {}): void => {
   const release = () => void rm(LOCK_DIR, { recursive: true, force: true });
   const child = spawn(EXECUTOR, [CLAUDE_CLI_REFRESH_FLAG, CLAUDE_CLI_LOCK_HELD_FLAG], {
     detached: true,
     stdio: "ignore",
   });
   child.on("error", release);
+  if (options.behindTurn && child.pid !== undefined) {
+    try {
+      setPriority(child.pid, 19);
+    } catch {
+      // The install still runs, at normal priority.
+    }
+  }
   child.unref();
 };
 
@@ -198,14 +210,14 @@ export const prepareCloudClaudeCli = async (): Promise<void> => {
   if (!existsSync(EXECUTOR) || (await pointAtNativeCli())) return;
   if (isExecutable(NATIVE_CLI)) {
     console.error(JSON.stringify({ event: "claude_cli_native_unusable", last: await readStatus() }));
-    if (await takeRefreshLock()) startRefreshHoldingLock();
+    if (await takeRefreshLock()) startRefreshHoldingLock({ behindTurn: true });
     return;
   }
   // A container's first turn starts at once on the image's copy while the
   // current release installs beside it; the turns after it run that release.
   const imageVersion = await imageCliVersion();
   if (imageVersion && meetsImageFloor(imageVersion)) {
-    if (await takeRefreshLock()) startRefreshHoldingLock();
+    if (await takeRefreshLock()) startRefreshHoldingLock({ behindTurn: true });
     markTurnStep("claudeCliImageFirst");
     console.error(
       JSON.stringify({ event: "claude_cli_image_first", imageVersion }),

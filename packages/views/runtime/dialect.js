@@ -1449,27 +1449,32 @@ function themeColor(kind, color) {
     return out || props;
   }
 
-  const spelled = new WeakMap();
+  /**
+   * Remembers `made` on the element `node` itself, as a hidden property. The VM traces a WeakMap like a Map, so a
+   * WeakMap keyed by elements kept every element ever rendered until the view ran out of memory; on the element,
+   * the cache goes when the element does.
+   */
+  function remember(node, name, made) {
+    if (Object.isExtensible(node)) Object.defineProperty(node, name, { value: made, writable: true, configurable: true });
+    return made;
+  }
+
   /** The kit element with its web spellings as the kit's own (cached per element, so memoized trees stay cached). */
   function kitElement(node) {
     const props = node.props ? kitSpellings(node.type.$$host, node.props) : node.props;
     if (props === node.props) return node;
-    const hit = spelled.get(node);
+    const hit = node.$$spelled;
     if (hit !== undefined) return hit;
-    const made = { $$v: 1, type: node.type, props, key: node.key };
-    spelled.set(node, made);
-    return made;
+    return remember(node, "$$spelled", { $$v: 1, type: node.type, props, key: node.key });
   }
 
-  const mappedDom = new WeakMap();
   /** The kit element an element written the web's way stands for (cached per element, so memoized trees stay cached). */
   function adaptElement(node) {
     const shared = formStack.length === 0 && textStack.length === 0;
-    const hit = shared ? mappedDom.get(node) : undefined;
+    const hit = shared ? node.$$dom : undefined;
     if (hit !== undefined) return hit;
     const made = typeof node.type === "string" ? fromDom(node) : adaptHost(node);
-    if (shared) mappedDom.set(node, made);
-    return made;
+    return shared ? remember(node, "$$dom", made) : made;
   }
 
   // ---------------------------------------------------------------- browser globals

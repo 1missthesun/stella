@@ -17,6 +17,8 @@ import {
   AgentContainerRefusedError,
   agentContainerRunning,
   agentContainerSize,
+  agentContainerState,
+  type AgentContainerState,
   releaseAgentContainer,
 } from "../agent-container.js";
 import { sandboxClient } from "../sandbox-client.js";
@@ -620,6 +622,11 @@ export const sandboxContainerRunning = async (
   _host: SessionSandboxHost,
   sandbox: ReturnType<BuildSessionInternals["sandbox"]>,
 ): Promise<boolean> => await agentContainerRunning(sandbox, log);
+
+export const sandboxContainerState = async (
+  _host: SessionSandboxHost,
+  sandbox: ReturnType<BuildSessionInternals["sandbox"]>,
+): Promise<AgentContainerState> => await agentContainerState(sandbox, log);
 
 export const destroySandboxDurably = async (
   host: SessionSandboxHost,

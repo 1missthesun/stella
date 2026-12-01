@@ -207,8 +207,6 @@ const FORK_CHANGES_PREFIX = "refs/stella/fork-changes/";
 const BOOTSTRAP_PATH = "/api/app-source/bootstrap";
 const RESULT_REF = "refs/stella/update-result";
 const INCOMING_REF = "refs/stella/incoming";
-/** Where the launcher went back from after a version couldn't start (launcher's RETURNED_FROM_REF). */
-const RETURNED_FROM_REF = "refs/stella/returned-from";
 const CLAIM_RETRY_MS = 5 * 60_000;
 const PLAN_TTL_MS = 10 * 60_000;
 const APPLY_ANNOUNCE_TIMEOUT_MS = 8_000;
@@ -2668,14 +2666,6 @@ export class AppSourceService {
       await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
     ).stdout.trim();
     if (!tip || tip === head || (await isAncestor(cwd, tip, head))) return null;
-    // The launcher went back from this version because it couldn't start here: not offered
-    // or taken again until a newer one is published, as the launcher itself does.
-    if (ref === UPSTREAM_REF) {
-      const fled = (
-        await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{commit}`])
-      ).stdout.trim();
-      if (fled && (await isAncestor(cwd, tip, fled))) return null;
-    }
     const tipOf = async (name: string) =>
       (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]))
         .stdout.trim();

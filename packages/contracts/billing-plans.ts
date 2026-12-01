@@ -209,7 +209,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Try Stella",
     includes: [
-      "One-time trial, with ~10 min live voice",
+      "One-time trial of Stella's models",
       "Dictation and read-aloud",
       "Bring your own models and keys",
       driveLine("free"),

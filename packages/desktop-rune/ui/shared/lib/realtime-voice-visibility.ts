@@ -1,21 +1,27 @@
 import { useEffect, useState } from "react";
+import { isPaidBillingPlan } from "@stella/contracts/billing-plans";
 import {
   isRealtimeVoiceEnabled,
   type RealtimeVoicePreferences,
+  type RealtimeVoiceProvider,
 } from "@stella/contracts/local-preferences";
+import { useAuthState } from "@/global/auth/BackendAuthProvider";
 import { platformCapabilities } from "@/platform/capabilities";
+import { useBackendValue } from "@/platform/backend/use-backend-view";
 
 const PREFERENCES_CHANGED_EVENT = "stella:local-model-preferences-changed";
 
 let cachedEnabled = false;
+let cachedProvider: RealtimeVoiceProvider = "stella";
 let loaded = false;
 let inFlight: Promise<boolean> | null = null;
 
 const listeners = new Set<(enabled: boolean) => void>();
 
-const publish = (enabled: boolean) => {
-  const changed = cachedEnabled !== enabled || !loaded;
+const publish = (enabled: boolean, provider: RealtimeVoiceProvider = cachedProvider) => {
+  const changed = cachedEnabled !== enabled || cachedProvider !== provider || !loaded;
   cachedEnabled = enabled;
+  cachedProvider = provider;
   loaded = true;
   if (!changed) return;
   for (const listener of listeners) listener(enabled);
@@ -28,7 +34,7 @@ const readFromDisk = (): Promise<boolean> => {
   )
     .then((preferences) => {
       const enabled = isRealtimeVoiceEnabled(preferences?.realtimeVoice);
-      publish(enabled);
+      publish(enabled, preferences?.realtimeVoice?.provider ?? "stella");
       return enabled;
     })
     .catch(() => {
@@ -91,4 +97,44 @@ export const useRealtimeVoiceVisible = (): boolean => {
   }, []);
 
   return platformCapabilities.realtimeVoice && enabled;
+};
+
+/**
+ * Stella's own live voice is a paid-plan feature: the backend refuses Free.
+ * True while the signed-in account is on Plus, Pro or Max (a self-hosted
+ * backend without billing reports Max).
+ */
+export const useStellaLiveVoicePlan = (): boolean => {
+  const { isAuthenticated } = useAuthState();
+  const billing = useBackendValue(
+    "billing.status",
+    isAuthenticated && platformCapabilities.realtimeVoice ? {} : "skip",
+  );
+  return Boolean(billing && isPaidBillingPlan(billing.plan));
+};
+
+const useRealtimeVoiceProvider = (): RealtimeVoiceProvider => {
+  const [provider, setProvider] = useState(() => cachedProvider);
+  useEffect(() => {
+    if (!platformCapabilities.realtimeVoice) return;
+    const listener = () => setProvider(cachedProvider);
+    listeners.add(listener);
+    setProvider(cachedProvider);
+    return () => {
+      listeners.delete(listener);
+    };
+  }, []);
+  return provider;
+};
+
+/**
+ * Whether to offer a live voice conversation (composer and companion buttons,
+ * its shortcut and wake word): voice is turned on, and it runs on the user's
+ * own OpenAI or xAI key, or on Stella's voice with a paid plan.
+ */
+export const useRealtimeVoiceOffered = (): boolean => {
+  const visible = useRealtimeVoiceVisible();
+  const provider = useRealtimeVoiceProvider();
+  const paid = useStellaLiveVoicePlan();
+  return visible && (provider !== "stella" || paid);
 };

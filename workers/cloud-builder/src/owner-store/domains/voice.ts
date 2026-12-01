@@ -1,5 +1,5 @@
 import { inlineViewsAsText } from "@stella/contracts/inline-views";
-import { PLAN_CATALOG } from "@stella/contracts/billing-plans";
+import { isPaidBillingPlan, PLAN_CATALOG } from "@stella/contracts/billing-plans";
 import {
   DICTATION_TARIFF,
   MAPS_TARIFF,
@@ -118,8 +118,8 @@ export const VOICE_CALL_ATTEMPT_MIGRATION = {
 
 /**
  * `max_ms`: how long this session may run, set when it opens from what the
- * owner's allowance could hold (at most SESSION_MAX_MS). A Free or nearly
- * spent account gets a shorter session instead of a refusal. Null (leases
+ * owner's allowance could hold (at most SESSION_MAX_MS). A paid account near
+ * its limit gets a shorter session instead of a refusal. Null (leases
  * from before this column) means SESSION_MAX_MS.
  */
 export const VOICE_LEASE_LIMIT_MIGRATION = {
@@ -374,9 +374,12 @@ const openSession = async (
   },
 ): Promise<VoiceSession> => {
   enforceOwnerRateLimit(ctx.db, ctx.now, "voice.session", VOICE_SESSION_RATE, "Too many voice sessions. Try again in a minute.");
-  // Every plan may talk (Free's allowance includes live voice); what a session
-  // may cost is bounded below by the allowance it can hold.
+  // Live voice is a paid-plan feature (Free doesn't include it). A paid
+  // session is sized to the allowance it can hold, below.
   const access = billingAccess(ctx);
+  if (!isPaidBillingPlan(access.plan)) {
+    throw new RpcError("FORBIDDEN", "Realtime voice needs a paid plan.", { reason: "capability_required" });
+  }
   const outOfBudget = (message: string) =>
     new RpcError("FORBIDDEN", access.message || message, {
       reason: "usage_limit_reached",

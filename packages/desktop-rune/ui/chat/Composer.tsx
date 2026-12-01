@@ -15,7 +15,7 @@ import { MiniModelPicker } from "./MiniModelPicker";
 import { useUiState } from "@/context/ui-state";
 import { useStellaModelsSignIn } from "@/global/auth/hooks/use-stella-models-sign-in";
 import { platformCapabilities } from "@/platform/capabilities";
-import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility";
+import { useRealtimeVoiceOffered } from "@/shared/lib/realtime-voice-visibility";
 import { useT } from "@/shared/i18n";
 import type { InputKeyEvent } from "../../host/rune-jsx/props";
 import { derive, fontSize, mixOklch, useTokens } from "../theme";
@@ -145,7 +145,7 @@ function ComposerImpl({
   const t = useT();
   const tokens = useTokens();
   const { state: uiState } = useUiState();
-  const voiceVisible = useRealtimeVoiceVisible();
+  const voiceVisible = useRealtimeVoiceOffered();
   const inputId = `composer-input:${useId()}`;
   const modelMentionMenuRef = useRef<ComposerModelMentionMenuHandle | null>(null);
   const [modelMentionTrigger, setModelMentionTrigger] = useState<ComposerModelMentionTrigger | null>(null);

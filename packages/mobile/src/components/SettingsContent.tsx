@@ -70,6 +70,7 @@ import {
   useSavedValuesTrust,
 } from "../lib/saved-values-trust";
 import { useServerFeatures } from "../lib/server-features";
+import { useLiveVoicePlan } from "../lib/live-voice-plan";
 import { isSelfHostedLaunch, launchServer } from "../lib/server-registry";
 import { useUserAskEscalationPolicy } from "../lib/user-ask-policy";
 import { userFacingError } from "../lib/user-facing-error";
@@ -145,6 +146,7 @@ export function SettingsContent({
   const scrollRef = useRef<ScrollView>(null);
   const session = authClient.useSession();
   const features = useServerFeatures();
+  const livePlanVoice = useLiveVoicePlan();
   const savedLoginsTrust = useSavedValuesTrust();
   const [subpage, setSubpage] = useState<AccountSubpage | null>(null);
   const [moved, setMoved] = useState(false);
@@ -625,7 +627,7 @@ export function SettingsContent({
               />
             ) : null}
 
-            {features.realtimeVoice ? (
+            {features.realtimeVoice && livePlanVoice ? (
               <View style={styles.toggleRow}>
                 <View style={settingsStyles.rowCopy}>
                   <Text

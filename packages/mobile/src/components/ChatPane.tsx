@@ -144,6 +144,7 @@ import {
 } from "./reply-handoff";
 import { useDictation } from "../lib/dictation";
 import { useServerFeatures } from "../lib/server-features";
+import { useLiveVoicePlan } from "../lib/live-voice-plan";
 import { hasAiConsent, requestAiConsent } from "../lib/ai-consent";
 import type { RealtimeVoiceActionDispatch } from "../lib/realtime-voice-protocol";
 import type { StoredPhoneAccess } from "../lib/phone-access";
@@ -623,6 +624,7 @@ export function ChatPane({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const t = useT();
   const serverFeatures = useServerFeatures();
+  const livePlanVoice = useLiveVoicePlan();
   const readAloudPreference = useReadAloudPreference();
   const readAloud = serverFeatures.readAloud
     ? readAloudPreference
@@ -1830,6 +1832,7 @@ export function ChatPane({
   const showRealtimeVoice = Boolean(
     voiceEnabled &&
       serverFeatures.realtimeVoice &&
+      livePlanVoice &&
       realtimeVoiceConversationId &&
       (onRealtimeVoiceAction || realtimeVoiceDesktopAccess) &&
       composerEnabled &&

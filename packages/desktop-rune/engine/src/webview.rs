@@ -343,11 +343,13 @@ fn shape(n: u32, window: u32, r: [f32; 4]) -> Option<Shape> {
     let chain = engine::read(|e| e.tree.clip_of.get(&n).cloned()).unwrap_or_default();
     let (vis, round) = clipped(r, &chain)?;
     let build = build_of(window);
+    let keys: Vec<u32> = OVER.with(|o| o.borrow().iter().filter(|(_, x)| x.window == window && x.build == build).map(|(k, _)| *k).collect());
+    let under = beneath(n, keys);
     let mut all: Vec<(Cut, bool)> = OVER.with(|o| {
         o.borrow()
-            .values()
-            .filter(|x| x.window == window && x.build == build)
-            .filter_map(|x| {
+            .iter()
+            .filter(|(k, x)| x.window == window && x.build == build && !under.contains(k))
+            .filter_map(|(_, x)| {
                 let rect = x.rect?;
                 let inside = intersect(rect, vis)?;
                 Some((if contains(vis, rect) { (rect, x.corners) } else { (inside, [0.0; 4]) }, x.paints && x.shows))
@@ -480,6 +482,38 @@ pub fn forget_overlay(n: u32) {
     }
 }
 
+/// Of elements `keys`, those drawn under webview `n`, which never cover, back or cut it: the ones
+/// holding it, and those in a layer painted below its own (a dialog's scrim, for a page in the
+/// dialog). A page in the window's base layer has every layer over it.
+fn beneath(n: u32, keys: impl IntoIterator<Item = u32>) -> std::collections::HashSet<u32> {
+    engine::read(|e| {
+        let tree = &e.tree;
+        let mut holders = std::collections::HashSet::new();
+        let mut at = n;
+        while let Some(node) = tree.get(at) {
+            if node.parent == 0 || !holders.insert(node.parent) {
+                break;
+            }
+            at = node.parent;
+        }
+        let layer = |mut at: u32| -> Option<(i16, u32)> {
+            for _ in 0..4096 {
+                let node = tree.get(at)?;
+                if tree.lifted.contains(&at) {
+                    return Some((crate::view::paint_order(&node.props), at));
+                }
+                if node.parent == 0 || node.parent == at {
+                    return None;
+                }
+                at = node.parent;
+            }
+            None
+        };
+        let own = layer(n);
+        keys.into_iter().filter(|k| holders.contains(k) || own.is_some_and(|o| layer(*k).is_none_or(|l| l < o))).collect()
+    })
+}
+
 fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3] && a[2] > 0.0 && a[3] > 0.0 && b[2] > 0.0 && b[3] > 0.0
 }
@@ -487,15 +521,15 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 /// Covers each of `window`'s webviews an overlay overlaps, backs the live ones a layer that
 /// leaves pages live overlaps, and uncovers the rest.
 fn reconcile(window: u32) {
-    let overlays: Vec<[f32; 4]> = OVERLAYS.with(|o| o.borrow().values().filter(|(w, _)| *w == window).map(|(_, r)| *r).collect());
+    let overlays: Vec<(u32, [f32; 4])> = OVERLAYS.with(|o| o.borrow().iter().filter(|(_, (w, _))| *w == window).map(|(n, (_, r))| (*n, *r)).collect());
     let build = build_of(window);
-    let backers: Vec<[f32; 4]> = BACKERS.with(|b| {
+    let backers: Vec<(u32, [f32; 4])> = BACKERS.with(|b| {
         let b = b.borrow();
         OVER.with(|o| {
             o.borrow()
                 .iter()
                 .filter(|(n, x)| x.window == window && (b.contains(n) || (x.sees && x.shows && x.build == build)))
-                .filter_map(|(_, x)| x.rect)
+                .filter_map(|(n, x)| Some((*n, x.rect?)))
                 .collect()
         })
     });
@@ -504,8 +538,10 @@ fn reconcile(window: u32) {
             .iter()
             .filter(|(_, x)| x.window == window)
             .filter_map(|(n, x)| {
-                let covered = overlays.iter().any(|o| overlaps(*o, x.rect));
-                let backed = !covered && backers.iter().any(|o| overlaps(*o, x.rect));
+                let under = beneath(*n, overlays.iter().chain(&backers).map(|(k, _)| *k));
+                let over = |(k, r): &(u32, [f32; 4])| !under.contains(k) && overlaps(*r, x.rect);
+                let covered = overlays.iter().any(over);
+                let backed = !covered && backers.iter().any(over);
                 (covered != x.covered || backed != x.backed).then_some((*n, covered, backed))
             })
             .collect()
@@ -2911,9 +2947,10 @@ pub fn command(cmd: &str, n: u32, v: &serde_json::Value, blobs: &HashMap<u32, st
                 .into_iter()
                 .map(|c| json!({ "node": c, "rect": CLIPS.with(|m| m.borrow().get(&c).map(|x| x.0)), "radius": CLIPS.with(|m| m.borrow().get(&c).map(|x| x.1)) }))
                 .collect();
+            let under = beneath(n, OVERLAYS.with(|o| o.borrow().keys().copied().collect::<Vec<_>>()));
             return with_view(n, |w| {
                 let covering: Vec<serde_json::Value> = OVERLAYS.with(|o| {
-                    o.borrow().iter().filter(|(_, (win, r))| *win == w.window && overlaps(*r, w.rect)).map(|(k, (_, r))| json!({ "node": k, "rect": r })).collect()
+                    o.borrow().iter().filter(|(k, (win, r))| *win == w.window && !under.contains(k) && overlaps(*r, w.rect)).map(|(k, (_, r))| json!({ "node": k, "rect": r })).collect()
                 });
                 json!({ "rect": w.rect, "shown": w.visible, "covered": w.covered, "covering": covering, "fits": fits(n, w.rect), "clip": clip, "shape": w.applied.as_ref().map(|a| json!({ "vis": a.0.vis, "round": a.0.round, "cuts": a.0.cuts, "hits": a.0.hits })) })
             });

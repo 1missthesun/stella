@@ -241,6 +241,10 @@ fn pinned_bun(root: &str) -> Option<String> {
     bin.is_file().then(|| bin.to_string_lossy().into_owned())
 }
 
+/// `layer-pages`: a webview in a raised layer (a dialog) shows, over what that layer and the ones
+/// below it draw.
+const ENGINE_FEATURES: &str = "layer-pages";
+
 fn spawn_ts() -> Boot {
     let root = std::env::var("STELLA_RUNE_ROOT").unwrap_or_else(|_| {
         let exe = std::env::current_exe().ok();
@@ -250,6 +254,8 @@ fn spawn_ts() -> Boot {
     let host = format!("{root}/host/main.tsx");
     let mut cmd = Command::new(&bun);
     cmd.arg(&host).args(std::env::args_os().skip(1)).current_dir(&root).stderr(Stdio::inherit());
+    // What the UI may rely on that an older engine lacks, for source run on an older pinned engine.
+    cmd.env("STELLA_RUNE_ENGINE_FEATURES", ENGINE_FEATURES);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

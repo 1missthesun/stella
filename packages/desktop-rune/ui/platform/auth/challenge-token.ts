@@ -141,7 +141,7 @@ const INLINE_READY_MS = 8_000;
 
 let inline: InlineChallenge | null = null;
 let inlineSettle: ((result: { token: string } | { error: Error } | { fallback: true }) => void) | null = null;
-const inlineSlots: { dark: boolean }[] = [];
+const inlineSlots: { dark: () => boolean }[] = [];
 const inlineListeners = new Set<() => void>();
 
 const setInline = (next: InlineChallenge | null) => {
@@ -156,8 +156,8 @@ export const subscribeInlineChallenge = (listener: () => void): (() => void) => 
 
 export const readInlineChallenge = (): InlineChallenge | null => inline;
 
-/** A mounted sign-in dialog offers its slot; the last one mounted draws the check. */
-export const registerInlineChallengeSlot = (dark: boolean): (() => void) => {
+/** A mounted sign-in dialog offers its slot; the last one mounted draws the check, in the theme it has when the check starts. */
+export const registerInlineChallengeSlot = (dark: () => boolean): (() => void) => {
   const slot = { dark };
   inlineSlots.push(slot);
   return () => {
@@ -226,6 +226,9 @@ const getDesktopInlineChallengeToken = async (
   });
 };
 
+/** The engine draws a page inside the dialog holding it; an older one hides it under the dialog, so the check opens its own window there. */
+const pagesInDialogs = () => (process.env.STELLA_RUNE_ENGINE_FEATURES ?? "").split(",").includes("layer-pages");
+
 export const getPlatformChallengeToken = async (): Promise<
   string | undefined
 > => {
@@ -233,8 +236,8 @@ export const getPlatformChallengeToken = async (): Promise<
   if (!siteKey) return undefined;
   if (window.desktop) {
     const slot = inlineSlots.at(-1);
-    if (slot) {
-      const result = await getDesktopInlineChallengeToken(slot.dark);
+    if (slot && pagesInDialogs()) {
+      const result = await getDesktopInlineChallengeToken(slot.dark());
       if (typeof result === "string") return result;
     }
     return await window.desktop.system.getChallengeToken();

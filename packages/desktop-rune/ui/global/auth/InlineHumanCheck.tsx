@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { AUTH_CHALLENGE_INLINE_PROTOCOL, isAuthChallengeEmbedMessage } from "@stella/contracts/auth-challenge";
 import type { WebviewMessage, WebviewRequest } from "../../../host/rune-jsx/props";
 import {
@@ -17,7 +17,9 @@ const WIDGET_H = 65;
 /** Cloudflare's human check, drawn in the sign-in dialog when it needs a click; it stays out of sight while it solves on its own. */
 export function InlineHumanCheck() {
   const tokens = useTokens();
-  useEffect(() => registerInlineChallengeSlot(tokens.dark), [tokens.dark]);
+  const dark = useRef(tokens.dark);
+  dark.current = tokens.dark;
+  useEffect(() => registerInlineChallengeSlot(() => dark.current), []);
   const check = useSyncExternalStore(subscribeInlineChallenge, readInlineChallenge, readInlineChallenge);
   const state = check?.state ?? null;
 
@@ -37,7 +39,8 @@ export function InlineHumanCheck() {
   if (!check) return null;
   const shown = check.phase === "interactive";
   return (
-    <col w="full" align="center" h={shown ? WIDGET_H : 0} mt={shown ? 4 : 0} clip={0} layout={0.24} inert={!shown}>
+    // Rune creates a page only in a non-empty rect: one point of it runs the check out of sight.
+    <col w="full" align="center" h={shown ? WIDGET_H : 1} mt={shown ? 4 : 0} clip={0} layout={0.24} inert={!shown}>
       <webview
         id={`human-check-${check.state}`}
         url={check.url}

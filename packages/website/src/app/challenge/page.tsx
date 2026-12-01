@@ -142,8 +142,11 @@ export default function ChallengePage() {
       };
       if (embed) {
         setEmbedded(true);
-        document.documentElement.style.background = "transparent";
-        document.body.style.background = "transparent";
+        const { documentElement: html, body } = document;
+        html.style.background = "transparent";
+        html.style.overflow = "hidden";
+        body.style.background = "transparent";
+        body.style.minWidth = "0";
       }
       if (
         !client ||

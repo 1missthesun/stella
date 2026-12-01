@@ -102,7 +102,7 @@ pub fn build_over(s: &Win, eng: &Engine, id: u32) -> El {
     e
 }
 
-fn paint_order(p: &Props) -> i16 {
+pub fn paint_order(p: &Props) -> i16 {
     match p.raise {
         Some(crate::props::RaiseP::Order(n)) => n,
         _ => 0,

@@ -437,7 +437,7 @@ const accessFor = (
   const freeAllowance = current === "free";
   const message = freeAllowance
     ? STELLA_USAGE_LIMIT_MESSAGES.free_allowance
-    : `You've used this period's ${label} budget. Add credit or upgrade to keep going, or wait until it resets.`;
+    : `You've reached your ${label} plan's usage limit for now. Add credit or upgrade to keep going, or wait until it resets.`;
   return {
     ...base,
     allowed: false,

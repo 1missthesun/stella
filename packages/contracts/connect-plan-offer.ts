@@ -11,5 +11,10 @@ export const CONNECT_PLAN_COPY = {
 
 export const CONNECT_PLAN_NEAR_SHARE = 0.8;
 
+/**
+ * Says "free Stella allowance": desktops and phones from before 2026-12-01
+ * recognise running out of the free allowance only by that phrase (or
+ * "free allowance"), and otherwise show a plan limit that "resets".
+ */
 export const CONNECT_PLAN_FREE_ALLOWANCE_MESSAGE =
   "You've used your free Stella allowance. Connect your ChatGPT, Claude or Gemini plan to keep going free, or get Stella Plus.";

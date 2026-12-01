@@ -72,7 +72,7 @@ import {
   verifySessionDpop,
   type AuthenticatedCapability,
 } from "./capability.js";
-import { getGatewayConfig, type GatewayConfigStorage } from "./config-cache.js";
+import { gatewayConfigPricing, getGatewayConfig, type GatewayConfigStorage } from "./config-cache.js";
 import { billingGatewayConfig } from "./billing-control.js";
 import {
   GatewayError,
@@ -149,6 +149,8 @@ const MAX_UPSTREAM_STREAM_BYTES = 64 * 1024 * 1024;
 
 const ASSUMED_MAX_OUTPUT_TOKENS = 64_000;
 const MIN_AFFORDABLE_OUTPUT_TOKENS = 1_024;
+/** Output (reasoning included) a request sharing its capability with others in flight is still given room for. */
+const USABLE_REPLY_OUTPUT_TOKENS = 16_384;
 
 const assemblerFor = (protocol: GatewayProtocol): Assembler => {
   switch (protocol) {
@@ -778,7 +780,13 @@ export const handleManagedRelay = async (args: {
     }
     const configResult = await configWork;
     if (!configResult.ok) throw configResult.error;
-    const config = configResult.value;
+    const config = await gatewayConfigPricing(
+      configResult.value,
+      route.resolvedModel,
+      billingGatewayConfig(env),
+      deps.now,
+      args.configStorage,
+    );
     const price = config.priceFor(route.resolvedModel);
     if (!price) {
       throw new GatewayError(
@@ -860,6 +868,9 @@ export const handleManagedRelay = async (args: {
             minimumMicroCents: costWithOutput(
               Math.min(maxOutputTokens, MIN_AFFORDABLE_OUTPUT_TOKENS),
             ),
+            usableMicroCents: costWithOutput(
+              Math.min(maxOutputTokens, USABLE_REPLY_OUTPUT_TOKENS),
+            ),
           }),
       );
       switch (reservation.kind) {
@@ -894,10 +905,14 @@ export const handleManagedRelay = async (args: {
             { retryable: true },
           );
         case "budget_exhausted":
+          // Clients re-mint on this code. If that doesn't help, the account's
+          // other requests are holding what's left; "too many model requests"
+          // makes every client (including ones already installed) say to wait
+          // a minute, where "spending budget" read as Stella being down.
           throw new GatewayError(
             402,
             "budget_exhausted",
-            "This capability's spending budget is exhausted.",
+            "This account has too many model requests in flight for what this capability has left. Wait a moment and try again.",
             quotaErrorOptions({ scope: "capability", now: deps.now() }),
           );
         case "request_limit":

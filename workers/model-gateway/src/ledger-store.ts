@@ -20,6 +20,8 @@ export type LedgerReserveArgs = {
   requestId: string;
   estimatedMicroCents: number;
   minimumMicroCents?: number;
+  /** What a usable reply costs; a request sharing the capability is never held below it while there's room. */
+  usableMicroCents?: number;
 };
 
 export type LedgerReserveResult =
@@ -217,6 +219,12 @@ export class LedgerStore {
       );
       row = this.ledgerRow(args.jti);
       if (!row) throw new Error("ledger row vanished after insert");
+    } else if (Math.round(args.expiresAt) > row.expires_at) {
+      // A capability re-issued under the same jti (an anonymous trial's) keeps
+      // the row alive: had it lapsed between capabilities, the next one would
+      // open a fresh row from its own budget, which can't know what this row
+      // spent after that capability was minted.
+      this.storage.sql.exec("UPDATE ledger SET expires_at = ? WHERE jti = ?", Math.round(args.expiresAt), args.jti);
     }
 
     const existing = this.storage.sql
@@ -256,11 +264,21 @@ export class LedgerStore {
     const remaining = unlimited
       ? null
       : Math.max(0, row.budget - row.spent - row.reserved);
-    // One request holds at most its share of the capability (or its floor), so the
-    // requests a device runs at once (its chat and tasks) fit together; a hold
-    // of the whole capability sent the rest back to mint another.
-    const share = Math.max(floor, Math.floor(row.budget / CONCURRENT_HOLDS_PER_CAPABILITY));
-    const held = remaining === null ? estimate : Math.min(estimate, remaining, share);
+    // A request leaves room for the others a device runs at once (its chat and
+    // tasks) to get a usable reply each, so the first doesn't take the whole
+    // capability and send the rest to mint another; but it is never held below
+    // a usable reply itself (nor its share) while the capability has that much.
+    // Holding only a quarter cut replies near a limit to the floor's 1,024 tokens.
+    const usable = Math.max(floor, Math.min(estimate, clampMicroCents(args.usableMicroCents ?? floor)));
+    const share = Math.floor(row.budget / CONCURRENT_HOLDS_PER_CAPABILITY);
+    const held =
+      remaining === null
+        ? estimate
+        : Math.min(
+            estimate,
+            remaining,
+            Math.max(usable, share, remaining - (CONCURRENT_HOLDS_PER_CAPABILITY - 1) * usable),
+          );
     if (remaining !== null && (held < floor || (estimate > 0 && held <= 0))) {
       return { kind: "budget_exhausted", remainingMicroCents: remaining };
     }

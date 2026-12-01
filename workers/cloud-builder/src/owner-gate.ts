@@ -267,6 +267,21 @@ const CLOSE_CAPABILITY_TIMEOUT_MS = 2_000;
 
 export class OwnerGate extends OwnerGateCloudDispatch {
   private testClaudeChecked = false;
+  private readonly holderTurns = new Map<string, Promise<unknown>>();
+
+  /** Runs `work` after any earlier work for the same holder in this object has finished. */
+  private async serialByHolder<T>(holder: string, work: () => Promise<T>): Promise<T> {
+    if (!holder) return await work();
+    const before = this.holderTurns.get(holder) ?? Promise.resolve();
+    const turn = before.catch(() => undefined).then(work);
+    const settled = turn.catch(() => undefined);
+    this.holderTurns.set(holder, settled);
+    try {
+      return await turn;
+    } finally {
+      if (this.holderTurns.get(holder) === settled) this.holderTurns.delete(holder);
+    }
+  }
 
   private async ensureTestClaude(): Promise<void> {
     if (this.testClaudeChecked) return;
@@ -724,10 +739,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         Math.ceil(GATEWAY_SESSION_CAPABILITY_TTL_MS / 1000)) *
       1000;
     const holder = request.deviceKeyHash;
-    const replaced = await this.closeReplacedCapabilities(holder, ownerGeneration, now);
-    const grant = await this.billingWrite((ctx) => {
-      recordBillingIdentity(ctx, { identityLevel });
-      return reserveSessionGrant(ctx, { jti, expiresAt, holder, replaced });
+    // One device's mints take turns, so each closes the capability the one
+    // before it granted; run side by side, both would close only the older one
+    // and leave each other's open.
+    const grant = await this.serialByHolder(holder, async () => {
+      const replaced = await this.closeReplacedCapabilities(holder, ownerGeneration, now);
+      return await this.billingWrite((ctx) => {
+        recordBillingIdentity(ctx, { identityLevel });
+        return reserveSessionGrant(ctx, { jti, expiresAt, holder, replaced });
+      });
     });
     const signed = await signCapability(
       {

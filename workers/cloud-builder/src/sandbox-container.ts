@@ -655,6 +655,7 @@ export class Sandbox extends DurableObject<Env> {
         ...(this.ctx.id.name ? { sandbox: this.ctx.id.name.slice(0, 16) } : {}),
       },
     } as ContainerStartupOptions);
+    this.#meterStarting();
     this.ctx.storage.kv.put("boot", boot);
     if (egress) this.ctx.storage.kv.put(BOOTED_EGRESS_KEY, egress);
     else this.ctx.storage.kv.delete(BOOTED_EGRESS_KEY);
@@ -710,7 +711,6 @@ export class Sandbox extends DurableObject<Env> {
       await this.#openMeter(world);
       try {
         await admitContainerStart(this.env, sandbox);
-        this.#meterStarting();
         await this.#start(world);
       } catch (error) {
         if (this.ctx.container?.running) await this.#container.destroy().catch(() => undefined);
@@ -1130,7 +1130,7 @@ export class Sandbox extends DurableObject<Env> {
     await this.#armAlarm();
   }
 
-  // Written before the container's start begins, so a container that may be running is never on a reserved meter.
+  // Called as soon as the VM's start is issued, before any await, so a reserved meter never covers a VM that may run.
   #meterStarting(): void {
     const kv = this.ctx.storage.kv;
     const meter = kv.get<ContainerMeter>(METER_KEY);
@@ -1272,7 +1272,11 @@ export class Sandbox extends DurableObject<Env> {
         if (!hold.reserved) {
           kv.put(BUDGET_STOP_KEY, refusalMessage(hold));
           this.#meterLog("container_budget_stop", { run: meter.run, plan: hold.plan, message: refusalMessage(hold) });
-          await this.#snapshotReleased().catch(() => undefined);
+          const saved = await this.#snapshotReleased().then(
+            () => true,
+            () => false,
+          );
+          if (saved) this.#clearPendingRelease();
           await this.#stopReleased("budget");
           return;
         }
@@ -1333,6 +1337,20 @@ export class Sandbox extends DurableObject<Env> {
   }
 
   async #stopContainer(reason: "released" | "idle" | "budget"): Promise<void> {
+    // A snapshot still owed a retry holds every stop: the release alarm retries it and stops the container after it
+    // is saved or its retries are used up.
+    if (this.ctx.storage.kv.get<number>(RELEASE_DUE_KEY) !== undefined) {
+      console.log(
+        JSON.stringify({
+          level: "info",
+          event: "sandbox_stop_waits_for_snapshot",
+          sandbox: this.ctx.id.toString().slice(0, 12),
+          reason,
+        }),
+      );
+      await this.#armAlarm();
+      return;
+    }
     const cpuUsec = await this.#readCpu();
     if (reason === "idle" && this.#inflight > 0) return;
     let failure: string | undefined;

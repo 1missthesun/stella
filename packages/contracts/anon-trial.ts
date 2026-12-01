@@ -81,9 +81,10 @@ export const isAnonTrialSubject = (subject: string): boolean =>
   subject.startsWith(ANON_TRIAL_SUBJECT_PREFIX);
 
 /**
- * One id per trial and allowance. The gateway fixes a ledger's limits on its
- * first request, so a changed allowance moves running trials to a fresh
- * ledger (opened with what the backend says is left) instead of the old one.
+ * One id per trial and allowance, shared by every device key of the trial's
+ * computer. The gateway fixes a ledger's limits on its first request, so a
+ * changed allowance moves running trials to a fresh ledger (opened with what
+ * the backend says is left) instead of the old one.
  */
-export const anonTrialJti = (deviceKeyHash: string, startedAt: number): string =>
-  `trial-${deviceKeyHash}-${startedAt.toString(36)}-${Math.round(ANON_TRIAL_BUDGET_USD * 100).toString(36)}`;
+export const anonTrialJti = (trialKey: string, startedAt: number): string =>
+  `trial-${trialKey}-${startedAt.toString(36)}-${Math.round(ANON_TRIAL_BUDGET_USD * 100).toString(36)}`;

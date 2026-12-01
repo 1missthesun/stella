@@ -890,15 +890,20 @@ export class ConversationSocket {
 
   /**
    * After a gap page settles (even one that brought only records already held), the stream is
-   * checked against the head the server announced: still behind it with nothing asked for and no
-   * resume timer due, the next page is asked for from the records actually held. Otherwise a resume
-   * timer that fired while this page was pending, and a page of duplicates, would both leave the
-   * rest unasked for until another record or reconnect.
+   * checked against what it holds: records still buffered past a hole ask for the earliest hole at
+   * once; otherwise, still behind the head the server announced with nothing asked for and no resume
+   * timer due, the next page is asked for from the records actually held. Otherwise a gap that opened
+   * while this page was pending, a resume timer that fired meanwhile, and a page of duplicates would
+   * each leave the rest unasked for until another record or reconnect.
    */
   private continueToHead(): void {
-    if (this.gapPending || this.resumeTimer) return;
+    if (this.gapPending) return;
+    if (this.ahead.size) {
+      if (!this.requestEarliestGap()) this.armResumeGrace();
+      return;
+    }
+    if (this.resumeTimer) return;
     if (this.headSeq < 0 || this.lastSeq < 0 || this.lastSeq >= this.headSeq) return;
-    if (this.ahead.size) return;
     if (this.requestGap(this.headSeq)) return;
     // Out of backfill budget for now: the resume timer asks again.
     this.armResumeGrace();
@@ -943,6 +948,7 @@ export class ConversationSocket {
         return;
       }
       this.ahead.set(record.seq, record);
+      this.headSeq = Math.max(this.headSeq, record.seq);
       this.requestGap(record.seq - 1);
       return;
     }
@@ -961,7 +967,14 @@ export class ConversationSocket {
     if (!applied.length) return;
     this.headSeq = Math.max(this.headSeq, this.lastSeq);
     this.options.onEvent({ type: "records", records: applied });
+    this.requestEarliestGap();
     this.armResumeGrace();
+  }
+
+  /** The hole before the earliest record still buffered, asked for unless a page is already on its way. */
+  private requestEarliestGap(): boolean {
+    if (!this.ahead.size) return true;
+    return this.requestGap(Math.min(...this.ahead.keys()) - 1);
   }
 
   private requestGap(throughSeq: number): boolean {

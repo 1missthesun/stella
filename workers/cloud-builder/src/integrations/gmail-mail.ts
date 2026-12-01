@@ -362,8 +362,17 @@ export const gmailSetThreadInbox = async (get: Fetcher, threadId: string, inInbo
   });
 };
 
-export const gmailDeleteDraft = async (get: Fetcher, draftId: string): Promise<void> => {
-  await get(`${GMAIL_API}/drafts/${encodeURIComponent(draftId)}`, { method: "DELETE", text: true });
+/**
+ * Moves one exact draft revision to Trash. Gmail has no conditional draft delete, but every edit replaces a draft's
+ * message, so naming the revision is the precondition: a draft edited since then is untouched (Gmail answers 404).
+ * The revision may have been sent from Gmail in between; that message is put back and `trashed` is false.
+ */
+export const gmailTrashDraftRevision = async (get: Fetcher, revision: string): Promise<{ trashed: boolean }> => {
+  const answer = (await get(`${GMAIL_API}/messages/${encodeURIComponent(revision)}/trash`, { method: "POST" })) as JsonObject;
+  const labels = Array.isArray(answer.labelIds) ? answer.labelIds.map(String) : [];
+  if (labels.includes("DRAFT") && !labels.includes("SENT")) return { trashed: true };
+  await get(`${GMAIL_API}/messages/${encodeURIComponent(revision)}/untrash`, { method: "POST" });
+  return { trashed: false };
 };
 
 export type GmailDraft = {

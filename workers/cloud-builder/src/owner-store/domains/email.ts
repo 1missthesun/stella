@@ -24,7 +24,7 @@ import {
   parseAddress,
   parseEnvelope,
   gmailCreateReplyDraft,
-  gmailDeleteDraft,
+  gmailTrashDraftRevision,
   gmailFindSent,
   gmailGetDraft,
   gmailHistoryPage,
@@ -2895,8 +2895,9 @@ const queueDraftCleanup = (ctx: OwnerContext, before: EmailPage, after: EmailPag
 type CleanupRow = { account: string; draft_id: string; state: string; attempts: number; claim: string | null; updated_at: number };
 
 /**
- * Deletes only a draft Stella saved, and only while Gmail still holds the exact revision Stella recorded: a draft
- * edited in Gmail, or one Stella has no record of, is kept. Each deletion is claimed, and only its own claim settles.
+ * Removes only a draft Stella saved, and only the exact revision Stella recorded: it is moved to Trash by that
+ * revision's message id, so a draft edited in Gmail at any point, even after it was checked, is kept, as is one Stella
+ * has no record of. Each removal is claimed, and only its own claim settles.
  */
 const runDraftCleanup = async (ctx: OwnerContext): Promise<void> => {
   const fence = admit(ctx.db);
@@ -2971,7 +2972,19 @@ const runDraftCleanup = async (ctx: OwnerContext): Promise<void> => {
         continue;
       }
       if (!ours()) continue;
-      await gmailDeleteDraft(get, row.draft_id);
+      let trashed: boolean;
+      try {
+        trashed = (await gmailTrashDraftRevision(get, made.message_id)).trashed;
+      } catch (error) {
+        if (!(error instanceof GoogleApiError && error.status === 404)) throw error;
+        trashed = false;
+      }
+      if (!trashed) {
+        settle("kept", false);
+        log("draft_kept", { owner: ctx.ownerId.slice(0, 12), reason: "revision_gone" });
+        continue;
+      }
+      ctx.db.run("DELETE FROM email_drafts WHERE account = ? AND draft_id = ? AND message_id = ?", row.account, row.draft_id, made.message_id);
       settle("deleted", false);
     } catch (error) {
       if (error instanceof GoogleApiError && error.status === 404) {

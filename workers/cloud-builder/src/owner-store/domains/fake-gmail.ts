@@ -377,6 +377,12 @@ export const fakeGmailFetcher = (db: OwnerDb, inbox: string, clock: () => number
       modify(db, target, strings(body.addLabelIds), strings(body.removeLabelIds));
       return messageJson(row(match[1]!), "minimal");
     }
+    if ((match = /^\/messages\/([^/]+)\/(trash|untrash)$/u.exec(path)) && method === "POST") {
+      const target = row(match[1]!);
+      if (match[2] === "trash") modify(db, target, ["TRASH"], ["INBOX", "UNREAD"]);
+      else modify(db, target, [], ["TRASH"]);
+      return messageJson(row(match[1]!), "minimal");
+    }
     if ((match = /^\/messages\/([^/]+)\/attachments\/[^/]+$/u.exec(path))) return notFound("Attachment");
     if ((match = /^\/messages\/([^/]+)$/u.exec(path)) && method === "GET") {
       return messageJson(row(match[1]!), parsed.searchParams.get("format") ?? "full");

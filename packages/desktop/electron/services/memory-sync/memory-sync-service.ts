@@ -549,6 +549,8 @@ export class MemorySyncService {
       this.publish({ phase: "held", heldReason: "other_account" });
       return;
     }
+    const recovered = await this.local.recover();
+    if (recovered > 0) this.log("memory_sync.recovered_interrupted", { files: recovered });
     let scanned;
     try {
       scanned = await this.local.scan();

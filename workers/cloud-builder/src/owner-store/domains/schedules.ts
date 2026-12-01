@@ -19,6 +19,7 @@ import {
   REMINDER_MAX_SNOOZE_MINUTES,
   REMINDER_PUSH_CATEGORY,
   REMINDER_PUSH_KIND,
+  type ReminderActionResult,
   type ReminderCard,
   type ReminderFire,
   type ReminderFireState,
@@ -37,7 +38,7 @@ import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDb, OwnerDbReader, OwnerDomain, ScheduledTurnStarted } from "../registry.js";
 import { ScheduledTurnError } from "../scheduled-turn.js";
 import { billingAccess, cloudSandboxAccess } from "./billing.js";
-import { livePushTokens, resolveCurrentDeviceId, sendPushMessages } from "./devices.js";
+import { livePushTokens, resolveCurrentDeviceId, sendPushMessages, sendPushTickets } from "./devices.js";
 import { queueAgentNote, queueStellaNote, tellWaitingScheduleGone } from "./agent-reports.js";
 import { agentReportReceipt } from "@stella/contracts/backend/agent-reports";
 import { deliverScheduledMessage, scheduleTargetThread } from "./agent-threads.js";
@@ -296,6 +297,38 @@ export const SCHEDULES_FIRE_CLAIMS_MIGRATION = {
          FROM schedules s
         WHERE (s.status = 'active' OR (s.run_state = 'firing' AND s.active_fire_id IS NOT NULL))
           AND NOT EXISTS (SELECT 1 FROM owner_jobs j WHERE j.id = 'schedule:' || s.schedule_id)`,
+  ],
+};
+
+/**
+ * Done and Snooze carry a request id and the time they were tapped, so a retried or queued action replays its
+ * first result instead of moving a snooze later, and an older tap never overrides a newer one (`action_at` is the
+ * tap time of the action that last changed the row). Return pushes are tracked per phone, so a retry re-sends
+ * only to the phones that have not taken it yet.
+ */
+export const SCHEDULES_REMINDER_ACTIONS_MIGRATION = {
+  id: "schedules.15-reminder-actions",
+  statements: [
+    `ALTER TABLE reminder_fires ADD COLUMN action_at INTEGER`,
+    `UPDATE reminder_fires SET action_at = updated_at WHERE state != 'open'`,
+    `CREATE TABLE reminder_action_receipts (
+       request_id TEXT PRIMARY KEY,
+       fire_id TEXT NOT NULL,
+       action TEXT NOT NULL,
+       result_json TEXT NOT NULL,
+       created_at INTEGER NOT NULL
+     )`,
+    `CREATE INDEX reminder_action_receipts_created ON reminder_action_receipts (created_at)`,
+    `CREATE TABLE reminder_push_deliveries (
+       fire_id TEXT NOT NULL,
+       token TEXT NOT NULL,
+       outcome TEXT NOT NULL,
+       attempts INTEGER NOT NULL DEFAULT 0,
+       unknown_sends INTEGER NOT NULL DEFAULT 0,
+       updated_at INTEGER NOT NULL,
+       PRIMARY KEY (fire_id, token)
+     )`,
+    `CREATE INDEX reminder_push_deliveries_updated ON reminder_push_deliveries (updated_at)`,
   ],
 };
 
@@ -1298,6 +1331,7 @@ type FireRow = {
   snoozed_until: number | null;
   pushed_at: number | null;
   due_at: number | null;
+  action_at: number | null;
   updated_at: number;
 };
 
@@ -1352,6 +1386,7 @@ const recordFire = (
     ctx.now - REMINDER_KEEP_MS,
     ctx.now,
   );
+  ctx.db.run("DELETE FROM reminder_push_deliveries WHERE updated_at < ?", ctx.now - REMINDER_KEEP_MS);
   return readFire(ctx.db, fire.fireId)!;
 };
 
@@ -1387,17 +1422,69 @@ const fireClosed = (ctx: OwnerContext, fireId: string): boolean => {
   return !current || toFireState(current.state) !== "open";
 };
 
+type ReminderPushDelivery = { token: string; outcome: string; unknown_sends: number };
+
+/** A phone that took the push, or never will, is done; `failed` and `misconfigured` may work on a later try. */
+const REMINDER_PUSH_FINAL = new Set<string>(["accepted", "rejected", "unregistered", "disabled"]);
+/** A batch whose reply was lost may have reached Expo: send it once more, since a duplicate collapses but a miss is silent. */
+const REMINDER_PUSH_UNKNOWN_SENDS = 2;
+
+const reminderPushSettled = (row: ReminderPushDelivery | undefined): boolean =>
+  !!row &&
+  (REMINDER_PUSH_FINAL.has(row.outcome) || (row.outcome === "unknown" && row.unknown_sends >= REMINDER_PUSH_UNKNOWN_SENDS));
+
+const reminderPushDeliveries = (ctx: OwnerContext, fireId: string): Map<string, ReminderPushDelivery> =>
+  new Map(
+    ctx.db
+      .all<ReminderPushDelivery>(
+        "SELECT token, outcome, unknown_sends FROM reminder_push_deliveries WHERE fire_id = ?",
+        fireId,
+      )
+      .map((row) => [row.token, row]),
+  );
+
+/**
+ * Sends the reminder to each phone that has not settled yet and records each phone's outcome, so a retry never
+ * re-sends to a phone that already took it. `pushed_at` is set once every live phone has settled.
+ */
+const pushReminder = async (ctx: OwnerContext, fire: FireRow): Promise<boolean> => {
+  const { tokens, messages } = reminderPushMessages(ctx, fire);
+  const before = reminderPushDeliveries(ctx, fire.fire_id);
+  const due = tokens.flatMap((entry, index) => (reminderPushSettled(before.get(entry.token)) ? [] : [index]));
+  if (due.length > 0) {
+    const sent = await sendPushTickets(
+      ctx,
+      due.map((index) => tokens[index]!),
+      due.map((index) => messages[index]!),
+    );
+    const at = ctx.now;
+    due.forEach((index, position) => {
+      const outcome = sent.replyLost ? "unknown" : (sent.outcomes[position] ?? "failed");
+      ctx.db.run(
+        `INSERT INTO reminder_push_deliveries (fire_id, token, outcome, attempts, unknown_sends, updated_at)
+         VALUES (?, ?, ?, 1, ?, ?)
+         ON CONFLICT (fire_id, token) DO UPDATE SET outcome = excluded.outcome,
+           attempts = reminder_push_deliveries.attempts + 1,
+           unknown_sends = reminder_push_deliveries.unknown_sends + excluded.unknown_sends,
+           updated_at = excluded.updated_at`,
+        fire.fire_id,
+        tokens[index]!.token,
+        outcome,
+        outcome === "unknown" ? 1 : 0,
+        at,
+      );
+    });
+  }
+  const after = reminderPushDeliveries(ctx, fire.fire_id);
+  if (!livePushTokens(ctx).every((entry) => reminderPushSettled(after.get(entry.token)))) return false;
+  ctx.db.run("UPDATE reminder_fires SET pushed_at = ? WHERE fire_id = ? AND pushed_at IS NULL", ctx.now, fire.fire_id);
+  return true;
+};
+
 const deliverReminder = async (ctx: OwnerContext, ownerGeneration: string, fire: FireRow): Promise<boolean> => {
   if (fireClosed(ctx, fire.fire_id)) return true;
   let delivered = true;
-  if (fire.pushed_at === null) {
-    const { tokens, messages } = reminderPushMessages(ctx, fire);
-    if (await sendPushMessages(ctx, tokens, messages)) {
-      ctx.db.run("UPDATE reminder_fires SET pushed_at = ? WHERE fire_id = ?", ctx.now, fire.fire_id);
-    } else {
-      delivered = false;
-    }
-  }
+  if (fire.pushed_at === null && !(await pushReminder(ctx, fire))) delivered = false;
   const conversationId = fire.conversation_id;
   if (conversationId && !conversationId.startsWith("local_") && !fireClosed(ctx, fire.fire_id)) {
     const card: ReminderCard = {
@@ -1418,12 +1505,42 @@ const deliverReminder = async (ctx: OwnerContext, ownerGeneration: string, fire:
   return delivered;
 };
 
+type ReminderNext = { state: "done" } | { state: "snoozed"; minutes: number };
+type ReminderRequest = { requestId: string; tappedAt?: number };
+
+const REMINDER_RECEIPT_TTL_MS = 7 * DAY_MS;
+const REMINDER_MIN_SNOOZE_MS = 60_000;
+
+const writeReminderState = (
+  ctx: OwnerContext,
+  fireId: string,
+  state: "done" | "snoozed",
+  snoozedUntil: number | null,
+  actionAt: number,
+): void => {
+  ctx.db.run(
+    "UPDATE reminder_fires SET state = ?, snoozed_until = ?, action_at = ?, updated_at = ? WHERE fire_id = ?",
+    state,
+    snoozedUntil,
+    actionAt,
+    ctx.now,
+    fireId,
+  );
+  if (snoozedUntil !== null) {
+    ctx.jobs.schedule(REMINDER_RETURN_JOB, snoozedUntil, { fireId }, { id: reminderReturnJobId(fireId) });
+  } else {
+    ctx.jobs.cancel(reminderReturnJobId(fireId));
+  }
+};
+
 const setReminderState = (
   ctx: OwnerContext,
   fireId: string,
-  next: { state: "done" } | { state: "snoozed"; minutes: number },
-): ReminderFire => {
+  next: ReminderNext,
+  request?: ReminderRequest,
+): ReminderActionResult => {
   enforceOwnerRateLimit(ctx.db, ctx.now, "schedules.reminder", { count: 60, windowMs: 60_000 }, "Slow down a moment and try again.");
+  if (request) return applyReminderRequest(ctx, fireId, next, request);
   let row = readFire(ctx.db, fireId);
   while (row?.state === "snoozed" && row.snoozed_until !== null && row.snoozed_until <= ctx.now) {
     const returned = readFire(ctx.db, returnedFireId(row));
@@ -1433,26 +1550,91 @@ const setReminderState = (
   }
   if (!row) throw new RpcError("NOT_FOUND", "That reminder is gone.");
   const snoozedUntil = next.state === "snoozed" ? ctx.now + Math.round(next.minutes) * 60_000 : null;
-  ctx.db.run(
-    "UPDATE reminder_fires SET state = ?, snoozed_until = ?, updated_at = ? WHERE fire_id = ?",
-    next.state,
-    snoozedUntil,
-    ctx.now,
-    fireId,
-  );
-  if (snoozedUntil !== null) {
-    ctx.jobs.schedule(REMINDER_RETURN_JOB, snoozedUntil, { fireId }, { id: reminderReturnJobId(fireId) });
-  } else {
-    ctx.jobs.cancel(reminderReturnJobId(fireId));
-  }
+  writeReminderState(ctx, fireId, next.state, snoozedUntil, ctx.now);
   return toReminderFire(readFire(ctx.db, fireId)!);
+};
+
+/**
+ * Done or Snooze sent with a request id may arrive late (queued on a phone that was offline) or more than once
+ * (a retry after a lost reply). Each request applies at most once and its first result replays; it acts on the
+ * fire as of the tap: a snooze counts from the tap, a tap older than the action that last changed the fire is
+ * stale, and a tap made before a snoozed fire came back never lands on the returned fire.
+ */
+const applyReminderRequest = (
+  ctx: OwnerContext,
+  fireId: string,
+  next: ReminderNext,
+  request: ReminderRequest,
+): ReminderActionResult => {
+  const action = next.state === "done" ? "done" : `snooze:${Math.round(next.minutes)}`;
+  const receipt = ctx.db.one<{ fire_id: string; action: string; result_json: string }>(
+    "SELECT fire_id, action, result_json FROM reminder_action_receipts WHERE request_id = ?",
+    request.requestId,
+  );
+  if (receipt) {
+    if (receipt.fire_id !== fireId || receipt.action !== action) {
+      throw new RpcError("CONFLICT", "Reminder request id was already used for a different action.");
+    }
+    return { ...(JSON.parse(receipt.result_json) as ReminderFire), outcome: "replayed" };
+  }
+  const tappedAt = Math.min(
+    ctx.now,
+    Math.max(ctx.now - REMINDER_MAX_SNOOZE_MINUTES * 60_000, Math.round(request.tappedAt ?? ctx.now)),
+  );
+  let row = readFire(ctx.db, fireId);
+  if (!row) throw new RpcError("NOT_FOUND", "That reminder is gone.");
+  let stale = false;
+  while (row.state === "snoozed" && row.snoozed_until !== null && row.snoozed_until <= ctx.now) {
+    const returned = readFire(ctx.db, returnedFireId(row));
+    if (!returned) break;
+    row = returned;
+    if (tappedAt < returned.fired_at) {
+      stale = true;
+      break;
+    }
+  }
+  if (!stale && row.action_at !== null && row.action_at > tappedAt) stale = true;
+  if (!stale) {
+    const snoozedUntil =
+      next.state === "snoozed"
+        ? Math.max(ctx.now + REMINDER_MIN_SNOOZE_MS, tappedAt + Math.round(next.minutes) * 60_000)
+        : null;
+    writeReminderState(ctx, row.fire_id, next.state, snoozedUntil, tappedAt);
+  }
+  const result = toReminderFire(readFire(ctx.db, row.fire_id)!);
+  ctx.db.run("DELETE FROM reminder_action_receipts WHERE created_at < ?", ctx.now - REMINDER_RECEIPT_TTL_MS);
+  ctx.db.run(
+    `INSERT INTO reminder_action_receipts (request_id, fire_id, action, result_json, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    request.requestId,
+    fireId,
+    action,
+    JSON.stringify(result),
+    ctx.now,
+  );
+  return { ...result, outcome: stale ? "stale" : "applied" };
 };
 
 const returnedFireId = (snoozed: FireRow): string =>
   `${snoozed.fire_id.slice(0, 64)}.${(snoozed.snoozed_until ?? 0).toString(36)}`;
 
+const reminderRequestOf = (args: { requestId?: string; tappedAt?: number }): ReminderRequest | undefined =>
+  args.requestId
+    ? { requestId: args.requestId, ...(args.tappedAt !== undefined ? { tappedAt: args.tappedAt } : {}) }
+    : undefined;
+
+const REMINDER_RETURN_RETRY_BASE_MS = 5_000;
+const REMINDER_RETURN_RETRY_MAX_MS = 60 * 60_000;
+/** A returned reminder keeps trying to reach the user this long past its snooze time before it is left in the list. */
+const REMINDER_RETURN_DEADLINE_MS = DAY_MS;
+
+const reminderReturnPayload = object({
+  fireId: string({ max: 128 }),
+  attempt: optional(number({ int: true, min: 0, max: 10_000 })),
+});
+
 const reminderReturn = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
-  const { fireId } = object({ fireId: string({ max: 128 }) })(payload);
+  const { fireId, attempt = 0 } = reminderReturnPayload(payload);
   const old = readFire(ctx.db, fireId);
   if (!old || old.state !== "snoozed" || old.snoozed_until === null) return;
   if (old.snoozed_until > ctx.now) {
@@ -1461,15 +1643,32 @@ const reminderReturn = async (ctx: OwnerContext, payload: unknown): Promise<void
   }
   const snapshot = await ctx.host.snapshot();
   if (!snapshot.writable) return;
+  // A Done or a new Snooze that landed while this waited wins; a new Snooze already armed its own return.
+  const current = readFire(ctx.db, fireId);
+  if (!current || current.state !== "snoozed" || current.snoozed_until !== old.snoozed_until) return;
   const fresh = recordFire(ctx, {
     fireId: returnedFireId(old),
     scheduleId: old.schedule_id,
     conversationId: old.conversation_id,
     text: old.text,
   });
-  if (!(await deliverReminder(ctx, snapshot.ownerGeneration, fresh))) {
-    throw new Error("The snoozed reminder could not be delivered yet.");
+  let delivered = false;
+  try {
+    delivered = await deliverReminder(ctx, snapshot.ownerGeneration, fresh);
+  } catch (error) {
+    log("error", "reminder_return_delivery_failed", {
+      fireId,
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
+  if (delivered || fireClosed(ctx, fresh.fire_id)) return;
+  // Keep trying on a deadline rather than a fixed count, so a push outage of minutes can't drop the return.
+  const retryAt = ctx.now + Math.min(REMINDER_RETURN_RETRY_MAX_MS, REMINDER_RETURN_RETRY_BASE_MS * 2 ** Math.min(attempt, 20));
+  if (retryAt > old.snoozed_until + REMINDER_RETURN_DEADLINE_MS) {
+    log("error", "reminder_return_undelivered", { fireId, returnedFireId: fresh.fire_id, attempts: attempt + 1 });
+    return;
+  }
+  ctx.jobs.schedule(REMINDER_RETURN_JOB, retryAt, { fireId, attempt: attempt + 1 }, { id: reminderReturnJobId(fireId) });
 };
 
 const firePayload = object({
@@ -2686,6 +2885,7 @@ export const schedulesDomain = {
     SCHEDULES_CLOUD_RUNS_MIGRATION,
     SCHEDULES_REVISION_MIGRATION,
     SCHEDULES_FIRE_CLAIMS_MIGRATION,
+    SCHEDULES_REMINDER_ACTIONS_MIGRATION,
   ],
   views: {
     "schedules.list": {
@@ -2726,18 +2926,24 @@ export const schedulesDomain = {
     },
     "schedules.reminderDone": {
       scope: "owner",
-      parse: object({ fireId: string({ max: 128, pattern: ID_PATTERN }) }),
+      parse: object({
+        fireId: string({ max: 128, pattern: ID_PATTERN }),
+        requestId: optional(string({ max: 128, pattern: REQUEST_ID_PATTERN })),
+        tappedAt: optional(number({ int: true, min: 0 })),
+      }),
       handler: (ctx: OwnerContext, args: ScheduleCalls["schedules.reminderDone"]["args"]) =>
-        setReminderState(ctx, args.fireId, { state: "done" }),
+        setReminderState(ctx, args.fireId, { state: "done" }, reminderRequestOf(args)),
     },
     "schedules.reminderSnooze": {
       scope: "owner",
       parse: object({
         fireId: string({ max: 128, pattern: ID_PATTERN }),
         minutes: number({ min: 1, max: REMINDER_MAX_SNOOZE_MINUTES }),
+        requestId: optional(string({ max: 128, pattern: REQUEST_ID_PATTERN })),
+        tappedAt: optional(number({ int: true, min: 0 })),
       }),
       handler: (ctx: OwnerContext, args: ScheduleCalls["schedules.reminderSnooze"]["args"]) =>
-        setReminderState(ctx, args.fireId, { state: "snoozed", minutes: args.minutes }),
+        setReminderState(ctx, args.fireId, { state: "snoozed", minutes: args.minutes }, reminderRequestOf(args)),
     },
     "schedules.reportZone": {
       scope: "owner",
@@ -2795,6 +3001,8 @@ export const schedulesDomain = {
     ctx.db.run("DELETE FROM schedule_runs");
     ctx.db.run("DELETE FROM schedule_receipts");
     ctx.db.run("DELETE FROM reminder_fires");
+    ctx.db.run("DELETE FROM reminder_action_receipts");
+    ctx.db.run("DELETE FROM reminder_push_deliveries");
     ctx.db.run("DELETE FROM schedule_zone");
     return { pending: false };
   },

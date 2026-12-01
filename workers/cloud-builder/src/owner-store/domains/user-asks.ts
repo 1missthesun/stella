@@ -49,7 +49,7 @@ import {
   type UserAskUrgencyLevel,
   USER_ASK_CLOUD_ORIGIN_DEVICE_ID,
 } from "@stella/contracts/user-ask";
-import { EXPO_PUSH_ENDPOINT, expoPushEnabled, expoPushHeaders } from "../../push-expo.js";
+import { expoPushEnabled } from "../../push-expo.js";
 import {
   USER_ASK_NOTIFICATION_THREAD,
   USER_ASK_PUSH_CAPABILITY,
@@ -85,7 +85,7 @@ import type {
   OwnerDomain,
 } from "../registry.js";
 import { deliverLateAskAnswer } from "./agent-threads.js";
-import { livePushTokens, type LivePushToken } from "./devices.js";
+import { livePushTokens, sendPushTickets, type LivePushToken } from "./devices.js";
 import { signUserAskReplyRoute } from "../../user-asks/reply-route-signature.js";
 
 const MAX_OPEN_ASKS = 32;
@@ -988,28 +988,14 @@ const sendAskPush = async (
     reply: await replyAccess(ctx, row),
     coalesce: otherAskPushedRecently(ctx, row.ask_id),
   });
-  const response = await fetch(EXPO_PUSH_ENDPOINT, {
-    method: "POST",
-    headers: expoPushHeaders(ctx.env),
-    body: JSON.stringify(messages),
-    signal: AbortSignal.timeout(15_000),
-  }).catch(() => null);
-  if (!response?.ok) {
+  // The shared sender classifies tickets the same way for every push: only a
+  // device's own terminal rejection forgets its token; a provider credential
+  // incident (InvalidCredentials) says nothing about the device and keeps it.
+  const { delivered } = await sendPushTickets(ctx, tokens, messages);
+  if (!delivered) {
     log("error", "user_ask_push_failed", { askId: row.ask_id, level });
     return "send_failed";
   }
-  const parsed = (await response.json().catch(() => null)) as {
-    data?: Array<{ status?: string; details?: { error?: string } }>;
-  } | null;
-  (parsed?.data ?? []).forEach((ticket, index) => {
-    const error = ticket?.details?.error;
-    if (
-      ticket?.status === "error" &&
-      (error === "DeviceNotRegistered" || error === "InvalidCredentials")
-    ) {
-      ctx.db.run("DELETE FROM push_tokens WHERE token = ?", tokens[index]!.token);
-    }
-  });
   recordPush(ctx, row, level);
   return "sent";
 };

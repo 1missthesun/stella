@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import {
   REMINDER_DEFAULT_SNOOZE_MINUTES,
+  type ReminderActionResult,
   type ReminderFire,
 } from "@stella/contracts/reminders";
 import { backendClient } from "@/platform/backend/backend-client";
@@ -19,11 +20,18 @@ export const useReminderFires = (): ReadonlyMap<string, ReminderFire> | undefine
   );
 };
 
-export const markReminderDone = (fireId: string): Promise<ReminderFire> =>
-  backendClient.call("schedules.reminderDone", { fireId });
+/** Each tap gets its own request id and tap time, so a client retry replays instead of applying twice. */
+const reminderActionRequest = () => ({ requestId: crypto.randomUUID(), tappedAt: Date.now() });
+
+export const markReminderDone = (fireId: string): Promise<ReminderActionResult> =>
+  backendClient.call("schedules.reminderDone", { fireId, ...reminderActionRequest() });
 
 export const snoozeReminder = (
   fireId: string,
   minutes: number = REMINDER_DEFAULT_SNOOZE_MINUTES,
-): Promise<ReminderFire> =>
-  backendClient.call("schedules.reminderSnooze", { fireId, minutes: Math.max(1, Math.round(minutes)) });
+): Promise<ReminderActionResult> =>
+  backendClient.call("schedules.reminderSnooze", {
+    fireId,
+    minutes: Math.max(1, Math.round(minutes)),
+    ...reminderActionRequest(),
+  });

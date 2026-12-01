@@ -907,7 +907,7 @@ export const sendPushTickets = async (
   ctx: OwnerContext,
   tokens: readonly LivePushToken[],
   messages: readonly Record<string, unknown>[],
-): Promise<{ delivered: boolean; outcomes: PushOutcome[] }> => {
+): Promise<{ delivered: boolean; outcomes: PushOutcome[]; replyLost?: boolean }> => {
   if (messages.length === 0) return { delivered: true, outcomes: [] };
   if (!expoPushEnabled(ctx.env)) return { delivered: true, outcomes: messages.map(() => "disabled") };
   const response = await fetch(EXPO_PUSH_ENDPOINT, {
@@ -916,10 +916,13 @@ export const sendPushTickets = async (
     body: JSON.stringify(messages),
     signal: AbortSignal.timeout(15_000),
   }).catch(() => null);
-  if (!response?.ok) return { delivered: false, outcomes: messages.map(() => "failed") };
+  // No reply at all (timeout, reset) leaves it unknown whether Expo took the batch; an HTTP error is a refusal.
+  if (!response) return { delivered: false, outcomes: messages.map(() => "failed"), replyLost: true };
+  if (!response.ok) return { delivered: false, outcomes: messages.map(() => "failed") };
   const parsed = (await response.json().catch(() => null)) as {
     data?: Array<{ status?: string; details?: { error?: string } }>;
   } | null;
+  if (!parsed) return { delivered: true, outcomes: messages.map(() => "failed"), replyLost: true };
   const tickets = parsed?.data ?? [];
   const outcomes = messages.map((_message, index): PushOutcome => {
     const ticket = tickets[index];

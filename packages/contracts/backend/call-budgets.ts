@@ -30,6 +30,9 @@ const SLOW_CALLS = new Set<string>([
   "drive.finalizeUpload",
   "drive.pagePreview",
   "skills.heads",
+  // Safe to resend only because clients always attach a request id (the server replays its receipt).
+  "schedules.reminderDone",
+  "schedules.reminderSnooze",
 ]);
 
 const LOOKUP_SUFFIXES = [

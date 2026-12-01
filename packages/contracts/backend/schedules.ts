@@ -1,5 +1,5 @@
 import type { LocalCronSchedule } from "../scheduling.js";
-import type { ReminderFire } from "../reminders.js";
+import type { ReminderActionResult, ReminderFire } from "../reminders.js";
 import type { ScheduleZone, ScheduleZoneSource } from "../schedule-zone.js";
 
 export type ScheduleStatus = "active" | "paused" | "done";
@@ -92,10 +92,17 @@ export type ScheduleCalls = {
     result: null;
   };
   "schedules.runNow": { args: { scheduleId: string }; result: null };
-  "schedules.reminderDone": { args: { fireId: string }; result: ReminderFire };
+  /**
+   * With `requestId` (8-128 of `A-Za-z0-9._:-`) the action applies at most once and replays its first result;
+   * `tappedAt` (ms) orders it against other actions on the fire and starts a snooze from the tap.
+   */
+  "schedules.reminderDone": {
+    args: { fireId: string; requestId?: string; tappedAt?: number };
+    result: ReminderActionResult;
+  };
   "schedules.reminderSnooze": {
-    args: { fireId: string; minutes: number };
-    result: ReminderFire;
+    args: { fireId: string; minutes: number; requestId?: string; tappedAt?: number };
+    result: ReminderActionResult;
   };
   "schedules.reportZone": {
     args: { timeZone: string; source: ScheduleZoneSource };

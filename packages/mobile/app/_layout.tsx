@@ -29,6 +29,7 @@ import {
   setPushDeliveryOwner,
 } from "../src/lib/notifications";
 import { selfHostServersAvailable } from "../src/lib/native-capabilities";
+import { flushReminderActions } from "../src/lib/reminder-notification-actions";
 import { isSelfHostedLaunch } from "../src/lib/server-registry";
 import { currentServerFeatures } from "../src/lib/server-features";
 import { ServerStatusGate } from "../src/components/self-host/ServerStatusGate";
@@ -317,7 +318,10 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
       const subject = signedInSession.user?.id ?? "";
       const pushOwner = currentServerFeatures().push ? subject : "";
       setPushDeliveryOwner(pushOwner || null);
-      if (pushOwner) void registerForPushNotifications(pushOwner);
+      if (pushOwner) {
+        void registerForPushNotifications(pushOwner);
+        void flushReminderActions();
+      }
       if (!hasSeenOnboarding()) {
         router.replace("/onboarding");
         return;

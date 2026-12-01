@@ -1,4 +1,4 @@
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { isPhoneInForeground } from "../carplay/native";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
@@ -17,9 +17,11 @@ import {
   parseReminderPushData,
 } from "@stella/contracts/reminders";
 import {
+  flushReminderActions,
   handleReminderActionResponse,
   isReminderActionId,
 } from "./reminder-notification-actions";
+import { clearReminderOutbox } from "./reminder-action-outbox";
 import { backendOrigin, postJson } from "./http";
 import { getOrCreateMobileDeviceId } from "./phone-access";
 import { getNotificationsMuted } from "./notifications-prefs";
@@ -301,8 +303,37 @@ export function pushDeliveryEnabled(): boolean {
   return !deliveryBlocked;
 }
 
+const PUSH_REVALIDATE_MS = 5 * 60_000;
+let pushOwnerSubject: string | null = null;
+let lastRegisteredAt = 0;
+let revalidationInstalled = false;
+
+// The server forgets a token when Expo reports it unregistered or the OS rotates
+// it, so the memo of "already registered" must not outlive the app session: an
+// app coming back to the foreground, or a new token from the OS, registers again.
+export function revalidatePushRegistration(force = false): void {
+  const subject = pushOwnerSubject;
+  if (!subject || deliveryBlocked) return;
+  if (!force && Date.now() - lastRegisteredAt < PUSH_REVALIDATE_MS) return;
+  if (registeredSubject === subject) registeredSubject = null;
+  void registerForPushNotifications(subject);
+}
+
+function installPushRevalidation(): void {
+  if (revalidationInstalled) return;
+  revalidationInstalled = true;
+  AppState.addEventListener("change", (state) => {
+    if (state === "active") revalidatePushRegistration();
+  });
+  try {
+    Notifications.addPushTokenListener(() => revalidatePushRegistration(true));
+  } catch {}
+}
+
 export function registerForPushNotifications(subject: string): Promise<void> {
   if (!subject) return Promise.resolve();
+  pushOwnerSubject = subject;
+  installPushRevalidation();
   if (registeredSubject === subject) return Promise.resolve();
   if (registering?.subject === subject) return registering.done;
   const done = registerOnce(subject).finally(() => {
@@ -326,13 +357,19 @@ async function registerOnce(subject: string): Promise<void> {
       mobileDeviceId,
       capabilities,
     }, { origin: backendOrigin() });
-    if (generation === registrationGeneration) registeredSubject = subject;
+    if (generation === registrationGeneration) {
+      registeredSubject = subject;
+      lastRegisteredAt = Date.now();
+    }
   } catch {}
 }
 
 export async function tearDownPushNotifications(): Promise<void> {
   registrationGeneration += 1;
   registeredSubject = null;
+  pushOwnerSubject = null;
+  lastRegisteredAt = 0;
+  clearReminderOutbox();
   const inFlight = registering?.done;
   registering = null;
   deliveryBlocked = true;
@@ -374,17 +411,20 @@ const readLaunchResponse = (): Notifications.NotificationResponse | null => {
 const handleNotificationResponse = (
   response: Notifications.NotificationResponse,
 ): void => {
+  const reminder = parseReminderPushData(response.notification.request.content.data);
+  if (reminder && isReminderActionId(response.actionIdentifier)) {
+    // Reminder actions dedupe in their own claim layer, which lets a tap that failed be tapped again.
+    clearLaunchResponse();
+    if (!pushDeliveryEnabled()) return;
+    void handleReminderActionResponse(response).catch(() => undefined);
+    return;
+  }
   const key = `${response.notification.request.identifier}:${response.actionIdentifier}`;
   if (handledResponses.has(key)) return;
   handledResponses.add(key);
   clearLaunchResponse();
   if (!pushDeliveryEnabled()) return;
-  const reminder = parseReminderPushData(response.notification.request.content.data);
   if (reminder) {
-    if (isReminderActionId(response.actionIdentifier)) {
-      void handleReminderActionResponse(response).catch(() => undefined);
-      return;
-    }
     requestMainChat();
     return;
   }
@@ -419,6 +459,10 @@ export async function installNotificationCategoriesAndListeners(): Promise<() =>
   );
   const launchResponse = readLaunchResponse();
   if (launchResponse) handleNotificationResponse(launchResponse);
+  void flushReminderActions();
+  const foreground = AppState.addEventListener("change", (state) => {
+    if (state === "active" && pushDeliveryEnabled()) void flushReminderActions();
+  });
   const stopWatchingAsks = subscribeOpenUserAsks((asks, loaded) => {
     if (!loaded) return;
     void dismissResolvedAskNotifications(new Set(asks.map((ask) => ask.askId)));
@@ -447,6 +491,7 @@ export async function installNotificationCategoriesAndListeners(): Promise<() =>
 
   return () => {
     subscription.remove();
+    foreground.remove();
     stopWatchingAsks();
   };
 }

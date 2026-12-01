@@ -84,6 +84,20 @@ object SecureValues {
     }
   }
 
+  /** The value as stored on disk, decrypted afresh (not from this run's cache); null when absent or unreadable. Changes nothing. */
+  fun readStored(name: String): String? {
+    val parts = prefs.getString(name, null)?.split(':') ?: return null
+    if (parts.size != 3 || parts[0] != VERSION) return null
+    return try {
+      val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+      cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, Base64.decode(parts[1], Base64.NO_WRAP)))
+      cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+      String(cipher.doFinal(Base64.decode(parts[2], Base64.NO_WRAP)), Charsets.UTF_8)
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
   /** True once the value is on disk, encrypted. */
   fun set(name: String, value: String): Boolean = try {
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")

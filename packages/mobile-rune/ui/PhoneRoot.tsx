@@ -12,6 +12,7 @@ import { drawerTravel, noteWindowSize, pageCardTracks, pageTracks, setDrawerHost
 import { ConnectComputerLayer } from "./computer/ConnectComputer";
 import { ConnectServerLayer } from "./servers/ConnectServer";
 import { ReportResponseLayer } from "./phone/ReportResponseSheet";
+import { LegacyUnsentLayer } from "./phone/LegacyUnsentNotice";
 import { AiConsentLayer } from "./phone/ai-consent/AiConsentLayer";
 import "./phone/attachment-files";
 import { ViewLocationLayer } from "./phone/view-location/ViewLocationLayer";
@@ -104,6 +105,7 @@ export function PhoneRoot() {
       <ConnectComputerLayer />
       <ConnectServerLayer />
       <ReportResponseLayer />
+      <LegacyUnsentLayer />
       <AiConsentLayer />
       <ViewLocationLayer />
     </window>

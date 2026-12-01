@@ -41,9 +41,17 @@ fn size_event(n: u32, r: [f32; 4]) {
     }
 }
 
+/// Whether `n`'s build is reused while its version holds. An element with an `id`, and any
+/// element holding others: the 200 rows of a chat view rebuilt every frame cost the window more
+/// than everything else in it. Text stays out unless it has an id: it takes its style from its
+/// parent, which can change without it. A bare leaf builds about as fast as it would look up.
+fn memoized(n: &Node) -> bool {
+    n.props.id.is_some() || (!n.children.is_empty() && n.kind != Kind::Text)
+}
+
 pub fn build(s: &Win, eng: &Engine, id: u32) -> El {
     let Some(n) = eng.tree.get(id) else { return el() };
-    if !OVER.get() && n.props.id.is_some() && !eng.tree.live_above.contains(&id) && !matches!(n.kind, Kind::Input | Kind::Video | Kind::Audio | Kind::Webview) {
+    if !OVER.get() && memoized(n) && !eng.tree.live_above.contains(&id) && !matches!(n.kind, Kind::Input | Kind::Video | Kind::Audio | Kind::Webview) {
         let key = rune_key(id, &n.props);
         let hash = if WHOLE.get() { n.ver ^ (1 << 63) } else { n.ver };
         return rune::memo::memo_with_hash(key, hash, || build_node(s, eng, id, n));

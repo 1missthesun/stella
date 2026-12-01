@@ -2,7 +2,9 @@
 // view's first screen with its title under it, opening the whole view where the live card's
 // expand button opens it. The still is the view's own tree, drawn once at the live card's size and
 // scaled down: the card runs the view only until its first screen settles, keeps that tree, and
-// lets the run go, so a chat full of views costs what a chat full of pictures does. Views written
+// lets the run go, so a chat full of views costs what a chat full of pictures does. While the view
+// is open, its panel hands each new screen here (noteViewScreen), so the card shows what the user
+// left it at rather than its first screen. Views written
 // inside a reply (```view blocks, InlineView.tsx) stay live in the bubble.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ViewChild } from "@stella/views/protocol";
@@ -28,20 +30,42 @@ const NOOP = () => undefined;
 /** The still is a picture: nothing in it opens a dialog, takes focus or plays. */
 const STILL = { still: true } as const;
 
-/** Each view's still by version and theme: a card that scrolls back in draws it without a run. */
-const stills = new Map<string, ViewChild>();
-function keepStill(key: string, tree: ViewChild): void {
+/** The open view's newest screen reaches an on-screen card at most this often. */
+const FOLLOW_MS = 250;
+
+/** Each view's newest still by theme, with when it was taken: a card that scrolls back in draws it without a run. */
+type Still = { tree: ViewChild; at: number };
+const stills = new Map<string, Still>();
+const stillListeners = new Map<string, Set<() => void>>();
+const stillKey = (filePath: string, dark: boolean) => `${filePath}\n${dark ? "dark" : "light"}`;
+function keepStill(key: string, tree: ViewChild, version = 0): void {
   stills.delete(key);
-  stills.set(key, tree);
+  stills.set(key, { tree, at: Math.max(Date.now(), version) });
   if (stills.size > STILLS_MAX) stills.delete(stills.keys().next().value!);
+  for (const listener of stillListeners.get(key) ?? []) listener();
 }
+function onStill(key: string, listener: () => void): () => void {
+  let set = stillListeners.get(key);
+  if (!set) stillListeners.set(key, (set = new Set()));
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) stillListeners.delete(key);
+  };
+}
+/** A screen of the live view from the surface showing it, so its chat card keeps up. */
+export function noteViewScreen(filePath: string, dark: boolean, tree: ViewChild): void {
+  keepStill(stillKey(filePath, dark), tree);
+}
+/** A still taken before the card's version was written shows older code: the card runs the view again. */
+const current = (still: Still | undefined, version: number): ViewChild | null => (still && still.at >= version ? still.tree : null);
 
 export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, version, onOpen }: { filePath: string; title: string; version: number; onOpen: () => void }) {
   const t = useT();
   const tk = useTokens();
   const views = globalThis.stella.views;
-  const key = `${filePath}\n${version}\n${tk.dark ? "dark" : "light"}`;
-  const [still, setStill] = useState<ViewChild | null>(() => stills.get(key) ?? null);
+  const key = stillKey(filePath, tk.dark);
+  const [still, setStill] = useState<ViewChild | null>(() => current(stills.get(key), version) ?? stills.get(key)?.tree ?? null);
   const [failed, setFailed] = useState(false);
   const theme = useMemo(() => ({ dark: tk.dark, accent: tk.c.interactive, platform: "desktop" as const }), [tk]);
   const themeRef = useRef(theme);
@@ -51,11 +75,28 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
   const covered = useSurfaceCovered();
   const inViewport = useChatRowVisible();
   const onScreen = active && !covered && inViewport;
-  const kept = stills.get(key) ?? null;
+  const kept = current(stills.get(key), version);
   useEffect(() => {
-    setStill(stills.get(key) ?? null);
+    setStill(current(stills.get(key), version) ?? stills.get(key)?.tree ?? null);
     setFailed(false);
-  }, [key]);
+  }, [key, version]);
+  useEffect(() => {
+    if (!onScreen) return;
+    let timer: number | null = null;
+    const show = () => {
+      timer = null;
+      const latest = current(stills.get(key), version);
+      if (latest) setStill(latest);
+    };
+    show();
+    const stop = onStill(key, () => {
+      timer ??= window.setTimeout(show, FOLLOW_MS);
+    });
+    return () => {
+      stop();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [key, version, onScreen]);
   useEffect(() => {
     if (!views || kept || !onScreen) return;
     let firstAt: number | null = null;
@@ -64,7 +105,7 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
     let timer: ReturnType<typeof setTimeout> | null = null;
     const finish = () => {
       timer = null;
-      if (last) keepStill(key, last);
+      if (last) keepStill(key, last, version);
       release?.();
       release = null;
     };
@@ -87,7 +128,7 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
       if (timer) clearTimeout(timer);
       release?.();
     };
-  }, [views, filePath, key, kept, onScreen]);
+  }, [views, filePath, key, version, kept, onScreen]);
 
   const hover = derive(tk, "view-preview-card", (k) => ({ hover: mixOklch(k.c.foreground, 5, "transparent"), title: k.c.textStrong }));
   const [width, setWidth] = useState(VIEW_PREVIEW_W);

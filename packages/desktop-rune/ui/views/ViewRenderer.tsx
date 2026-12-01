@@ -1105,7 +1105,7 @@ export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = tru
       <TextScale.Provider value={textScale}>
         <ListFront.Provider value={front}>
           {/* The room the view has (its `useViewport`), not its content's height. */}
-          <col id={`${scope}-root`} {...sizing} w="full" scrollY scrollFade={ROOT_FADE} {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
+          <col id={`${scope}-root`} {...sizing} w="full" scrollY {...(still ? {} : { scrollFade: ROOT_FADE })} {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
             {shown === null ? null : (
               <ViewDrawBoundary tree={shown}>
                 <ViewNodeView node={shown} path="" />

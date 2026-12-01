@@ -16,6 +16,7 @@ import { useRegisterViewerShare } from "../shell/workspace-stage/viewer-share";
 import { ViewShareBar } from "../shell/display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
 import { ViewRoot } from "./ViewRenderer";
+import { noteViewScreen } from "./ViewPreviewCard";
 import { useViewFront } from "./view-front";
 
 const PROBLEM = look(fontSize.sm, 400, { lh: 1.5, em: 0, family: font.mono });
@@ -51,7 +52,10 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
   const previewHold = useRef<ViewRelease | null>(null);
   useEffect(() => {
     if (!views) return;
-    const hold = views.subscribe(filePath, themeRef.current, setLive);
+    const hold = views.subscribe(filePath, themeRef.current, (snapshot) => {
+      setLive(snapshot);
+      if (snapshot.tree) noteViewScreen(filePath, themeRef.current.dark, snapshot.tree);
+    });
     if (!shownRef.current.live) hold.setShown?.(false);
     liveHold.current = hold;
     return () => {

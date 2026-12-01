@@ -31,7 +31,12 @@ const main = async () => {
   bootstrapMainProcess();
 };
 
-void main().catch((error) => {
+void main().catch(async (error) => {
   console.error(error);
+  try {
+    const { reportStartupFailure } = await import("./launcher-client.js");
+    const message = error instanceof Error ? error.message : String(error);
+    await reportStartupFailure(message.split("\n")[0] || "Stella hit an error while starting.");
+  } catch {}
   app.exit(1);
 });

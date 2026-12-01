@@ -32,6 +32,7 @@ import {
 import {
   connectLauncher,
   handOverToStagedLauncherAtStart,
+  quitAsSecondInstance,
 } from "./launcher-client.js";
 import { startLinuxRealtimeLimitCheck } from "./linux-realtime-limit.js";
 import { applyDesktopIdentityEnv } from "@stella/node-shared/renderer/env.js";
@@ -101,7 +102,7 @@ const installBrokenPipeGuards = () => {
 
 export const bootstrapMainProcess = () => {
   if (!app.requestSingleInstanceLock()) {
-    app.quit();
+    void quitAsSecondInstance();
     return;
   }
 

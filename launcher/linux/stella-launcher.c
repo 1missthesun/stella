@@ -3563,6 +3563,8 @@ static Outcome supervise(const char *electron_bin) {
     double ready_at = 0, now;
     char *pending_reason = NULL;
     int quit_requested = 0, announced = 0, announced_code = 0, exited = 0;
+    /* Stella said its exit before ready is meant (a second launch it handed to the Stella already running). */
+    int expected_exit = 0;
 
     memset(&result, 0, sizeof(result));
     const char *child = g_engine_bin && !strcmp(electron_bin, g_engine_bin) ? "stella-engine" : "Electron";
@@ -3640,6 +3642,10 @@ static Outcome supervise(const char *electron_bin) {
                     } else if (op && !strcmp(op, "exiting")) {
                         double code = 0;
                         mj_get_number(msg, "code", &code);
+                        {
+                            const mj_value *expected = mj_get(msg, "expected");
+                            if (expected && expected->type == MJ_BOOL && expected->boolean) expected_exit = 1;
+                        }
                         announced = 1;
                         announced_code = (int)code;
                         LOG("supervisor: %s is exiting with %d", child, announced_code);
@@ -3774,9 +3780,10 @@ static Outcome supervise(const char *electron_bin) {
             } else {
                 result.kind = OUT_QUIT;
                 /* Quitting before it was ready when nobody asked: a version that
-                 * can't start can look like this (launcher_run checks for a newer
-                 * published version first). */
-                if (ready_at == 0 && !quit_requested) result.reason = xstrdup("Stella quit before it finished starting.");
+                 * can't start looks like this (launcher_run tries the last working
+                 * engine and a newer published version, then shows the failure). */
+                if (ready_at == 0 && !quit_requested && !expected_exit)
+                    result.reason = xstrdup("Stella quit before it finished starting.");
             }
             goto done;
         }
@@ -5678,6 +5685,7 @@ static int launcher_run(void) {
     }
     for (;;) {
         char *electron;
+        int tried_pull_forward = 0;
         if (command == CMD_NONE) {
             if (!reason && !g_outside.head) {
                 ui_set(PHASE_IDLE, NULL);
@@ -5774,7 +5782,14 @@ static int launcher_run(void) {
                         command = CMD_START;
                         continue;
                     }
-                    free(outcome.reason);
+                    /* Nobody asked it to quit and nothing else can be tried: a Stella that
+                     * can't start. Exiting here left nothing on screen at all, so it is a
+                     * failure: the window says what happened, with Stella's last output. */
+                    reason = outcome.reason;
+                    output = outcome.output;
+                    free(outcome.detail);
+                    tried_pull_forward = 1;
+                    break;
                 }
                 if (finish_setup_before_exit()) {
                     sl_free(&outcome.output);
@@ -5860,7 +5875,7 @@ static int launcher_run(void) {
         }
 
         LOG("launcher: failure: %s", reason);
-        if (pull_forward_after_failure()) {
+        if (!tried_pull_forward && pull_forward_after_failure()) {
             free(reason);
             reason = NULL;
             sl_free(&output);

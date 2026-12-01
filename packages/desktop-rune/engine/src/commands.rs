@@ -130,7 +130,9 @@ pub fn route(v: Value) {
         "app.setBadge" => reply(rid, crate::services::badge(&v)),
         "tray.create" | "tray.setMenu" | "tray.setTooltip" | "tray.setIcon" | "tray.destroy" => reply(rid, crate::services::tray(&cmd, &v)),
         "shortcut.register" | "shortcut.unregister" | "shortcut.unregisterAll" => reply(rid, crate::services::shortcut(&cmd, &v)),
-        "quit" => quit(),
+        // The host's exit code: main failing at startup quits with a nonzero one, which the
+        // launcher must see as a failure rather than a person quitting.
+        "quit" => quit(v.get("code").and_then(Value::as_i64).map_or(0, |c| c as i32)),
         "swapfx.begin" => engine::with(crate::swapfx::begin),
         "swapfx.cancel" => engine::with(crate::swapfx::cancel),
         "swapfx.warm" => engine::with(crate::swapfx::warm),
@@ -155,12 +157,12 @@ pub fn route(v: Value) {
     }
 }
 
-pub fn quit() {
+pub fn quit(code: i32) {
     if let Some(mut c) = engine::with(|e| e.child.take()) {
         let _ = c.kill();
         let _ = c.wait();
     }
-    std::process::exit(0);
+    std::process::exit(code);
 }
 
 fn fonts(v: &Value) -> Result<Value, String> {

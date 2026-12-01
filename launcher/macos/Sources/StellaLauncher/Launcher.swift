@@ -404,13 +404,16 @@ final class Launcher {
                 switch supervise(electronApp: electronApp.app) {
                 case .quit:
                     return nil
-                case .quitBeforeReady:
+                case let .quitBeforeReady(output):
                     log("launcher: Stella quit before it finished starting.")
                     guard fallBackFromEngine() || pullForwardAfterFailure() else {
                         if setup.active(.install) {
                             setup.end(.install, "failed", failure: "Stella quit before it finished starting.")
                         }
-                        return nil
+                        // Nobody asked it to quit and nothing else can be tried: a Stella that
+                        // can't start. Exiting here left nothing on screen at all, so it is a
+                        // failure: the window says what happened, with Stella's last output.
+                        return ("Stella quit before it finished starting.", output, .start)
                     }
                     crashTimes = []
                 case .relaunch:
@@ -1013,8 +1016,8 @@ final class Launcher {
 
     enum Outcome {
         case quit
-        /// Stella exited 0 before it was ready without being asked to quit.
-        case quitBeforeReady
+        /// Stella exited 0 before it was ready without being asked to quit (with its last output).
+        case quitBeforeReady([String])
         case relaunch
         case crashed(sinceReady: TimeInterval, detail: String, output: [String])
         case failed(String, [String])
@@ -1063,6 +1066,8 @@ final class Launcher {
         lastHold = nil
         var quitRequested = false
         var announcedExit: Int32?
+        // Stella said its exit before ready is meant (a second launch it handed to the Stella already running).
+        var expectedExit = false
         var teardownForced = false
         var focusAsked = 0
         var focusPending = false
@@ -1106,6 +1111,7 @@ final class Launcher {
                 case "exiting":
                     let code = (message["code"] as? NSNumber)?.int32Value ?? 0
                     announcedExit = code
+                    if (message["expected"] as? Bool) == true { expectedExit = true }
                     log("supervisor: \(child) is exiting with \(code)")
                     process.after(10, "exit-grace")
                 case "failed":
@@ -1184,8 +1190,9 @@ final class Launcher {
                         return .failed("Stella quit before it finished starting.", output)
                     }
                     // Quitting before it was ready when nobody asked: a version that can't start
-                    // can look like this (launch() checks for a newer published version first).
-                    if readyAt == nil && !quitRequested { return .quitBeforeReady }
+                    // looks like this (launch() tries the last working engine and a newer
+                    // published version, then shows the failure).
+                    if readyAt == nil && !quitRequested && !expectedExit { return .quitBeforeReady(output) }
                     return .quit
                 }
                 guard let readyAt else {

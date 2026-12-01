@@ -16,12 +16,15 @@ export const SCRIPT_RUN_TIMEOUT_MS = 30_000
 
 /*
  * A watch's check (and ScriptDraft's dry run) runs from a folder of its own, an attempt folder at
- * `<script's folder>/.watch-checks/<job>/<attempt>/`: a copy of the script and of its baseline, with everything
- * else beside the script (files and folders) linked in. The copy is what runs, so whichever way it finds its
- * state file (STELLA_SCHEDULE_SCRIPT_PATH, import.meta.path, __filename) it writes the attempt's copy, and a
- * script that outlives its host can never write the real baseline. Being under the script's folder, the copy
- * resolves packages (node_modules, package.json, tsconfig) through the same folders, and through the links it
- * finds what the original would by a relative path (`./lib/x.ts`, a file it reads).
+ * `<scripts folder>/.watch-checks/<job>/<attempt>/` that mirrors the scripts folder down to the script: a copy of
+ * the script at the same relative path (`<attempt>/tasks/poll.ts`) with a copy of its baseline beside it, and at
+ * every level from the top down to the script's folder, everything else there (files and folders) linked in. The
+ * copy is what runs, so whichever way it finds its state file (STELLA_SCHEDULE_SCRIPT_PATH, import.meta.path,
+ * __filename) it writes the attempt's copy, and a script that outlives its host can never write the real
+ * baseline. Through the mirror it finds what the original would by any relative path inside the scripts folder
+ * (`./x.ts`, `./sub/x.ts`, `../lib/x.ts`), and being under the scripts folder it resolves packages
+ * (node_modules, package.json, tsconfig) through the same folders. A script outside the scripts folder is
+ * mirrored from its own folder instead.
  *
  * Every attempt folder holds a marker naming it. Stella only ever removes a folder under `.watch-checks` that
  * holds a marker naming it, and a job folder only once it is empty: anything else there is left alone.
@@ -44,17 +47,25 @@ export const readFileIfPresent = (filePath: string): Buffer | null => {
   }
 }
 
-/** The folder holding one job's attempts (a watch's checks, or ScriptDraft's dry runs), beside its script. */
-export const scriptAttemptsDir = (scriptPath: string, key: string) =>
+/** The folder an attempt mirrors: the scripts folder holding the script, else the script's own folder. */
+const scriptAnchor = (scriptPath: string, scriptsRoot: string) => {
+  const rel = path.relative(path.resolve(scriptsRoot), path.resolve(scriptPath))
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel)
+    ? path.resolve(scriptsRoot)
+    : path.dirname(path.resolve(scriptPath))
+}
+
+/** The folder holding one job's attempts (a watch's checks, or ScriptDraft's dry runs). */
+export const scriptAttemptsDir = (scriptPath: string, scriptsRoot: string, key: string) =>
   path.join(
-    path.dirname(scriptPath),
+    scriptAnchor(scriptPath, scriptsRoot),
     WATCH_CHECKS_DIRNAME,
     crypto.createHash('sha256').update(key).digest('hex').slice(0, 16),
   )
 
 /** The attempt's copy of the script, which is what runs; its baseline copy is `<that>.state.json`. */
-export const stagedScriptPath = (attemptDir: string, scriptPath: string) =>
-  path.join(attemptDir, path.basename(scriptPath))
+export const stagedScriptPath = (attemptDir: string, scriptPath: string, scriptsRoot: string) =>
+  path.join(attemptDir, path.relative(scriptAnchor(scriptPath, scriptsRoot), path.resolve(scriptPath)))
 
 const isRealDir = (dir: string) => {
   try {
@@ -78,21 +89,21 @@ const attemptKind = (dir: string): ScriptAttemptKind | null => {
   }
 }
 
-/** Links everything else beside the script into its attempt folder, best effort; a file falls back to a hard link. */
-const linkScriptNeighbours = (scriptPath: string, attemptDir: string) => {
-  const scriptDir = path.dirname(scriptPath)
-  const own = path.basename(scriptPath)
-  const skip = new Set([own, scriptBaselinePath(own), WATCH_CHECKS_DIRNAME, ATTEMPT_MARKER])
+/**
+ * Links what is in one folder of the mirror into the attempt's copy of it, but for the names in `skip`; best
+ * effort, a file falls back to a hard link.
+ */
+const linkFolderEntries = (sourceDir: string, mirrorDir: string, skip: Set<string>) => {
   let names: string[]
   try {
-    names = fs.readdirSync(scriptDir)
+    names = fs.readdirSync(sourceDir)
   } catch {
     return
   }
   for (const name of names) {
-    if (skip.has(name)) continue
-    const target = path.join(scriptDir, name)
-    const link = path.join(attemptDir, name)
+    if (skip.has(name) || name === WATCH_CHECKS_DIRNAME || name === ATTEMPT_MARKER) continue
+    const target = path.join(sourceDir, name)
+    const link = path.join(mirrorDir, name)
     let isDir = false
     try {
       isDir = fs.statSync(target).isDirectory()
@@ -113,12 +124,31 @@ const linkScriptNeighbours = (scriptPath: string, attemptDir: string) => {
 }
 
 /**
- * Makes an attempt folder for a script: its marker first, then the copy of the script, the links to what is
- * beside it, and the copy of its baseline. Returns the copy to run and the sha256 of the baseline it started
+ * Builds the mirror from the anchor down to the script's folder: each folder on the way is a real folder in the
+ * attempt, and everything else at each level is linked in.
+ */
+const linkScriptNeighbours = (scriptPath: string, anchor: string, attemptDir: string) => {
+  const parts = path.relative(anchor, path.dirname(path.resolve(scriptPath))).split(path.sep).filter(Boolean)
+  for (let depth = 0; depth <= parts.length; depth++) {
+    const sourceDir = path.join(anchor, ...parts.slice(0, depth))
+    const mirrorDir = path.join(attemptDir, ...parts.slice(0, depth))
+    if (depth < parts.length) {
+      linkFolderEntries(sourceDir, mirrorDir, new Set([parts[depth]]))
+    } else {
+      const own = path.basename(scriptPath)
+      linkFolderEntries(sourceDir, mirrorDir, new Set([own, scriptBaselinePath(own)]))
+    }
+  }
+}
+
+/**
+ * Makes an attempt folder for a script: its marker first, then the copy of the script (at its path relative to
+ * the anchor), the links around it, and the copy of its baseline. Returns the copy to run and the sha256 of the baseline it started
  * from (null: none). Throws when any copy can't be made; the caller removes the folder then.
  */
 export const stageScheduleScript = (
   scriptPath: string,
+  scriptsRoot: string,
   attemptDir: string,
   kind: ScriptAttemptKind,
 ): { stagedPath: string; baseline: string | null } => {
@@ -128,9 +158,9 @@ export const stageScheduleScript = (
       path.join(attemptDir, ATTEMPT_MARKER),
       JSON.stringify({ stella: 'watch-check', id: path.basename(attemptDir), kind }),
     )
-    const stagedPath = stagedScriptPath(attemptDir, scriptPath)
+    const stagedPath = stagedScriptPath(attemptDir, scriptPath, scriptsRoot)
     writePrivateFileSync(stagedPath, fs.readFileSync(scriptPath))
-    linkScriptNeighbours(scriptPath, attemptDir)
+    linkScriptNeighbours(scriptPath, scriptAnchor(scriptPath, scriptsRoot), attemptDir)
     const baseline = readFileIfPresent(scriptBaselinePath(scriptPath))
     if (baseline) writePrivateFileSync(scriptBaselinePath(stagedPath), baseline)
     return { stagedPath, baseline: baseline ? sha256Hex(baseline) : null }
@@ -150,6 +180,7 @@ export const stageScheduleScript = (
  */
 export const promoteStagedBaseline = (
   scriptPath: string,
+  scriptsRoot: string,
   attemptDir: string,
   startedFrom: string | null,
 ): 'promoted' | 'kept-newer' | 'gone' => {
@@ -157,7 +188,7 @@ export const promoteStagedBaseline = (
   const baselinePath = scriptBaselinePath(scriptPath)
   const current = readFileIfPresent(baselinePath)
   if ((current ? sha256Hex(current) : null) !== startedFrom) return 'kept-newer'
-  const copy = readFileIfPresent(scriptBaselinePath(stagedScriptPath(attemptDir, scriptPath)))
+  const copy = readFileIfPresent(scriptBaselinePath(stagedScriptPath(attemptDir, scriptPath, scriptsRoot)))
   if (copy) {
     writePrivateFileSync(baselinePath, copy)
   } else {

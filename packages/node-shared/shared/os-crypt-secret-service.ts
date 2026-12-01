@@ -8,8 +8,9 @@
 // new key never replaces one the user didn't unlock. store reads the secret from stdin, so it never
 // shows in a process list, and saves it in the default collection. Any other failure exits 1.
 
-import { Bus, sessionBusAddress, v } from "./dbus";
-import { forkDelayed } from "./effect-timers";
+// Package-free on purpose: os-crypt.ts runs this file with Bun before the app's packages are
+// installed (a fresh Linux install), so it and dbus.ts import only node: modules.
+import { afterDelay, Bus, sessionBusAddress, v } from "./dbus";
 
 export const SECRET_SERVICE_NOT_FOUND = 3;
 
@@ -23,7 +24,7 @@ const PROMPT_TIMEOUT_MS = 120_000;
 const prompt = async (bus: Bus, path: string): Promise<unknown> => {
   await bus.addMatch(`type='signal',interface='org.freedesktop.Secret.Prompt',member='Completed',path='${path}'`);
   const completed = new Promise<unknown>((resolve, reject) => {
-    const cancelTimeout = forkDelayed(PROMPT_TIMEOUT_MS, () => reject(new Error("the keyring's prompt was not answered")));
+    const cancelTimeout = afterDelay(PROMPT_TIMEOUT_MS, () => reject(new Error("the keyring's prompt was not answered")));
     bus.onSignal((m) => {
       if (m.path !== path || m.member !== "Completed") return;
       cancelTimeout();

@@ -36,10 +36,11 @@ const r2 = (n) => (n == null || !Number.isFinite(n) ? null : Math.round(n * 100)
 // ---------------------------------------------------------------- the app's processes, per system
 // Every process under the engine: { pid, cmd, cpuMs, wakes, pss, anon } (MB; null where a system doesn't say).
 const roleOf = (c) => {
+  c = c.replaceAll("\\", "/");
   if (c.includes("runtime/worker/entry") || c.includes("runtime-bytecode")) return "runtime";
   if (/stella-engine(\.exe)?/.test(c) && !c.startsWith("bwrap")) return "engine";
   if (/WebKit(Web|Network|GPU)Process|msedgewebview2|com\.apple\.WebKit/.test(c)) return "webview";
-  if (/^bun(\.exe)?$/.test(path.basename((c.match(/^"([^"]+)"/)?.[1] ?? c.split(" ")[0] ?? "").replaceAll("\\", "/")))) return "host";
+  if (/^bun(\.exe)?$/i.test(path.posix.basename(c.match(/^"([^"]+)"/)?.[1] ?? c.split(" ")[0] ?? ""))) return "host";
   return "other";
 };
 const under = (all, root) => { const out = []; const walk = (pid) => { const p = all.get(pid); if (!p || out.includes(p)) return; out.push(p); for (const q of all.values()) if (q.ppid === pid) walk(q.pid); }; walk(root); return out; };
@@ -129,9 +130,11 @@ const win = {
 };
 const system = process.platform === "linux" ? linux : process.platform === "darwin" ? mac : win;
 const procs = (withMemory = false) => system.list(withMemory).map((p) => ({ ...p, role: roleOf(p.cmd) }));
+const pidRoles = new Map(); // the Windows GPU sampler attributes GPU time by pid
 // Counters per process, so a process that comes or goes during a scenario doesn't move its
 // role's total (a child that exits takes its time with it; one that starts counts from zero).
-const snapshot = () => { const out = new Map(); for (const p of procs()) out.set(p.pid, { role: p.role, cpu: p.cpuMs, wakes: p.wakes, idleWakes: p.idleWakes ?? null, gpuMs: p.gpuMs ?? null }); if (process.platform === "darwin") out.set("windowserver", { role: "windowserver", cpu: 0, wakes: null, idleWakes: null, gpuMs: windowServerGpuMs() }); return out; };
+// `at` is the middle of the reading (on Windows a reading takes a second or so of its own).
+const snapshot = () => { const t0 = Date.now(); const out = new Map(); for (const p of procs()) { pidRoles.set(p.pid, p.role); out.set(p.pid, { role: p.role, cpu: p.cpuMs, wakes: p.wakes, idleWakes: p.idleWakes ?? null, gpuMs: p.gpuMs ?? null }); } if (process.platform === "darwin") out.set("windowserver", { role: "windowserver", cpu: 0, wakes: null, idleWakes: null, gpuMs: windowServerGpuMs() }); out.at = (t0 + Date.now()) / 2; return out; };
 const memory = () => { const out = {}; for (const p of procs(true)) { const o = (out[p.role] ??= { pss: 0, anon: null, rss: null }); o.pss += p.pss ?? 0; if (p.anon != null) o.anon = (o.anon ?? 0) + p.anon; if (p.rss != null) o.rss = (o.rss ?? 0) + p.rss; } for (const k in out) { out[k].pss = r2(out[k].pss); out[k].anon = r2(out[k].anon); out[k].rss = r2(out[k].rss); } return out; };
 
 // ---------------------------------------------------------------- the real GPU, sampled 5 times a second (GPU=1)
@@ -156,12 +159,67 @@ if (process.env.GPU === "1" && process.platform === "darwin") {
     for (const l of lines) { try { const j = JSON.parse(l); gpuSamples.push([Date.now(), j.gpu_active_ratio * 100, j.gpu_power, null, j.cpu_power, j.all_power, j.sys_power ?? null]); } catch {} }
   });
 }
-const gpuOver = (t0, t1) => {
+const gpuOverSamples = (t0, t1) => {
   // A sample covers the 200 ms before it lands, so take those that end inside the scenario.
   const s = gpuSamples.filter((x) => x[0] > t0 + 150 && x[0] <= t1 + 50); if (!s.length) return undefined;
   const avg = (i) => { const v = s.map((x) => x[i]).filter((x) => x != null); return v.length ? r2(v.reduce((a, x) => a + x, 0) / v.length) : null; };
   return { util_pct: avg(1), watts: avg(2), ...(s[0].length > 4 ? { cpu_watts: avg(4), soc_watts: avg(5), sys_watts: avg(6) } : {}), n: s.length };
 };
+// Windows: one long-lived PowerShell reads the GPU Engine counters (per process, engine and engine
+// type), RAPL package power (\Energy Meter, mW) and the battery about once a second, and prints a
+// JSON line per sample: { t, g: [[pid, engine, engine type, %]…] (non-zero only), e: { instance: mW },
+// b: [on AC, discharge mW, mWh left] }. Instances are expanded again every sample, so processes that
+// start later are counted too.
+let winSamples = [];
+const WIN_SAMPLER = String.raw`$ErrorActionPreference = 'SilentlyContinue'
+$paths = @('\GPU Engine(*)\Utilization Percentage', '\Energy Meter(*)\Power')
+while ($true) {
+  $s = Get-Counter -Counter $paths -SampleInterval 1 -MaxSamples 1
+  $g = @(); $e = @{}
+  foreach ($c in $s.CounterSamples) {
+    if ($c.Path -like '*\energy meter(*') { $e[$c.InstanceName] = [math]::Round($c.CookedValue, 1) }
+    elseif ($c.CookedValue -gt 0.01 -and $c.InstanceName -match '^pid_(\d+)_.*_eng_(\d+)_engtype_(.*)$') { $g += ,@([int]$matches[1], [int]$matches[2], $matches[3], [math]::Round($c.CookedValue, 2)) }
+  }
+  $b = Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus | Select-Object -First 1
+  [Console]::Out.WriteLine((@{ t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); g = $g; e = $e; b = @($b.PowerOnline, $b.DischargeRate, $b.RemainingCapacity) } | ConvertTo-Json -Compress -Depth 4))
+}`;
+if (process.env.GPU === "1" && process.platform === "win32") {
+  sampler = spawn("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(WIN_SAMPLER, "utf16le").toString("base64")], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  let buf = "";
+  sampler.stdout.on("data", (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      try { const x = JSON.parse(line); x.g = !x.g ? [] : Array.isArray(x.g[0]) ? x.g : [x.g]; winSamples.push(x); } catch {}
+    }
+  });
+}
+// A sample covers the second before its time stamp: keep those at least mostly inside the scenario.
+const winGpuOver = (t0, t1) => {
+  const s = winSamples.filter((x) => Math.min(x.t, t1) - Math.max(x.t - 1000, t0) >= 600);
+  if (!s.length) return undefined;
+  const avg = (f) => { const v = s.map(f).filter((x) => x != null && Number.isFinite(x)); return v.length ? r2(v.reduce((a, x) => a + x, 0) / v.length) : null; };
+  const role = (pid) => pidRoles.get(pid) ?? "machine";
+  const byType = (x, want) => { const o = {}; for (const [pid, , type, v] of x.g) if (want(pid)) o[(type || "other").toLowerCase()] = (o[(type || "other").toLowerCase()] ?? 0) + v; return o; };
+  const types = new Set(s.flatMap((x) => x.g.map((g) => (g[2] || "other").toLowerCase())));
+  const typeAvg = (want) => { const o = {}; for (const t of types) { const a = avg((x) => byType(x, want)[t] ?? 0); if (a) o[t] = a; } return o; };
+  // Task Manager's GPU %: the busiest engine, every process on it summed.
+  const busiest = (x) => { const per = {}; for (const [, eng, , v] of x.g) per[eng] = (per[eng] ?? 0) + v; return Math.max(0, ...Object.values(per)); };
+  const onAc = s.every((x) => x.b?.[0] === true);
+  return {
+    util_pct: avg((x) => byType(x, (p) => role(p) === "engine")["3d"] ?? 0),
+    engine_by_type: typeAvg((p) => role(p) === "engine"),
+    app_by_type: typeAvg((p) => role(p) !== "machine"),
+    total_3d_pct: avg((x) => byType(x, () => true)["3d"] ?? 0),
+    busiest_engine_pct: avg(busiest),
+    pkg_watts: avg((x) => (x.e?.rapl_package0_pkg ?? NaN) / 1000),
+    cores_watts: avg((x) => (x.e?.rapl_package0_pp0 ?? NaN) / 1000),
+    watts: onAc ? null : avg((x) => (x.b?.[1] ?? NaN) / 1000),
+    on_ac: onAc, battery_mwh: s.at(-1)?.b?.[2] ?? null, n: s.length,
+  };
+};
+const gpuOver = (t0, t1) => process.platform === "win32" ? winGpuOver(t0, t1) : gpuOverSamples(t0, t1);
 const vramOfEngine = () => {
   if (process.env.GPU !== "1" || process.platform !== "linux") return undefined;
   try { const out = spawnSync("nvidia-smi", ["--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], { encoding: "utf8" }).stdout; const pids = new Set(procs().map((p) => p.pid)); let mb = 0; for (const l of out.split("\n")) { const [pid, m] = l.split(",").map((x) => Number(x)); if (pids.has(pid)) mb += m; } return mb; } catch { return undefined; }
@@ -183,6 +241,8 @@ async function scenario(name, during, { gpuLog = false } = {}) {
   const stats1 = await get("/stats").catch(() => ({}));
   const secs = (t1 - t0) / 1000;
   const procsOut = {};
+  // CPU per role over the time between the two readings.
+  const span = before.at && after.at ? Math.max(0.001, (after.at - before.at) / 1000) : secs;
   const sum = {};
   for (const [pid, a] of after) {
     const b = before.get(pid);
@@ -191,8 +251,8 @@ async function scenario(name, during, { gpuLog = false } = {}) {
     o.cpu += d("cpu"); if (o.wakes != null && a.wakes != null) o.wakes += d("wakes"); if (o.idleWakes != null) o.idleWakes += d("idleWakes"); if (o.gpuMs != null && a.gpuMs != null) o.gpuMs += d("gpuMs");
   }
   for (const [k, o] of Object.entries(sum)) {
-    procsOut[k] = { cpu_ms: r2(o.cpu), cpu_pct: r2(o.cpu / 10 / secs), wakes_per_s: o.wakes == null ? null : r2(o.wakes / secs),
-      ...(o.idleWakes != null ? { idle_wakes_per_s: r2(o.idleWakes / secs) } : {}), ...(o.gpuMs != null ? { gpu_ms: r2(o.gpuMs), gpu_pct: r2(o.gpuMs / 10 / secs) } : {}) };
+    procsOut[k] = { cpu_ms: r2(o.cpu), cpu_pct: r2(o.cpu / 10 / span), wakes_per_s: o.wakes == null ? null : r2(o.wakes / span),
+      ...(o.idleWakes != null ? { idle_wakes_per_s: r2(o.idleWakes / span) } : {}), ...(o.gpuMs != null ? { gpu_ms: r2(o.gpuMs), gpu_pct: r2(o.gpuMs / 10 / span) } : {}) };
   }
   if (procsOut.windowserver) { delete procsOut.windowserver.cpu_ms; delete procsOut.windowserver.cpu_pct; delete procsOut.windowserver.wakes_per_s; }
   // The engine's own reading of its CPU time over the recording is exact on every system.
@@ -208,7 +268,7 @@ async function scenario(name, during, { gpuLog = false } = {}) {
     ...(log ? { gpu_log: log } : {}), ...(extra && typeof extra === "object" ? { extra } : {}),
   };
   const s = results.scenarios[name];
-  console.error(`[${name}] ${s.frames} frames ${s.fps} fps, engine ${procsOut.engine?.cpu_pct}% (${s.engine_cpu_ms_per_frame} ms/frame), host ${procsOut.host?.cpu_pct}%, passes/frame ${r2(rec.gpu?.per_frame?.passes)}, copy ${r2(rec.gpu?.per_frame?.copy_mpx)} Mpx/frame, load+clear ${r2((rec.gpu?.per_frame?.load_mpx ?? 0) + (rec.gpu?.per_frame?.clear_mpx ?? 0))} Mpx/frame, submits/frame ${r2(rec.gpu?.per_frame?.submits)}${s.real_gpu ? `, GPU ${s.real_gpu.util_pct}% ${s.real_gpu.watts} W${s.real_gpu.soc_watts != null ? `, CPU ${s.real_gpu.cpu_watts} W, SoC ${s.real_gpu.soc_watts} W, system ${s.real_gpu.sys_watts} W` : ""}` : ""}, drew ${JSON.stringify(rec.gpu?.drew ?? {})}`);
+  console.error(`[${name}] ${s.frames} frames ${s.fps} fps, engine ${procsOut.engine?.cpu_pct}% (${s.engine_cpu_ms_per_frame} ms/frame), host ${procsOut.host?.cpu_pct}%, passes/frame ${r2(rec.gpu?.per_frame?.passes)}, copy ${r2(rec.gpu?.per_frame?.copy_mpx)} Mpx/frame, load+clear ${r2((rec.gpu?.per_frame?.load_mpx ?? 0) + (rec.gpu?.per_frame?.clear_mpx ?? 0))} Mpx/frame, submits/frame ${r2(rec.gpu?.per_frame?.submits)}${s.real_gpu ? `, GPU ${s.real_gpu.util_pct}% ${s.real_gpu.watts} W${s.real_gpu.soc_watts != null ? `, CPU ${s.real_gpu.cpu_watts} W, SoC ${s.real_gpu.soc_watts} W, system ${s.real_gpu.sys_watts} W` : ""}` : ""}${s.real_gpu?.total_3d_pct != null ? ` (engine ${JSON.stringify(s.real_gpu.engine_by_type)}, machine 3D ${s.real_gpu.total_3d_pct}%, busiest ${s.real_gpu.busiest_engine_pct}%, package ${s.real_gpu.pkg_watts} W${s.real_gpu.on_ac ? ", on AC" : ""})` : ""}, drew ${JSON.stringify(rec.gpu?.drew ?? {})}`);
 }
 
 const chatScroll = async () => (await find((e) => /^chat-scroll/.test(e.key ?? "")))?.key;

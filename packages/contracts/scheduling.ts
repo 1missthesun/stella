@@ -118,6 +118,8 @@ export type LocalCronJobRecord = {
 export type LocalCronOccurrence = {
   key: number
   dueAtMs: number
+  /** For a cron that follows the computer's zone: the zone `dueAtMs` was planned in, so the run after it follows its civil day. */
+  zone?: string
   /** Tries that ended without an answer (the worker went away or could not start). */
   attempts: number
   retryAtMs?: number

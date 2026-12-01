@@ -186,11 +186,13 @@ const normalizeOccurrence = (job: LocalCronJobRecord): LocalCronJobRecord => {
   const dueAtMs = finiteNumber(raw?.dueAtMs)
   if (raw && typeof raw === 'object' && key !== undefined && dueAtMs !== undefined) {
     const retryAtMs = finiteNumber(raw.retryAtMs)
+    const zone = typeof raw.zone === 'string' && raw.zone.trim() ? raw.zone.trim() : undefined
     job.occurrence = {
       key: Math.floor(key),
       dueAtMs,
       attempts: Math.max(0, Math.floor(finiteNumber(raw.attempts) ?? 0)),
       ...(retryAtMs !== undefined ? { retryAtMs } : {}),
+      ...(zone ? { zone } : {}),
     }
   }
   const lastKey = finiteNumber(job.lastOccurrenceKey)
@@ -448,6 +450,54 @@ const computeNextRunAtMs = (
     throw new Error('Unable to compute next run for cron expression.')
   }
   return next
+}
+
+const HOUR_MS = 60 * 60_000
+// Windows looked back through for the run before an instant, smallest first, so a frequent cron scans few runs.
+const PREVIOUS_RUN_WINDOWS_MS = [2 * HOUR_MS, 26 * HOUR_MS, 8 * 24 * HOUR_MS, 32 * 24 * HOUR_MS]
+const PREVIOUS_RUN_MAX_STEPS = 400
+
+/** A cron's last run strictly before `beforeMs` in `zone`, looked for up to a month back. */
+const previousCronRun = (schedule: Extract<LocalCronSchedule, { kind: 'cron' }>, beforeMs: number, zone: string) => {
+  const cron = new Cron(schedule.expr, { timezone: zone, catch: false })
+  for (const windowMs of PREVIOUS_RUN_WINDOWS_MS) {
+    let at = nextCronRunAfter(cron, beforeMs - windowMs - 1, zone)
+    if (at === null || at >= beforeMs) continue
+    for (let step = 0; step < PREVIOUS_RUN_MAX_STEPS; step += 1) {
+      const next = nextCronRunAfter(cron, at, zone)
+      if (next === null || next >= beforeMs) break
+      at = next
+    }
+    return at
+  }
+  return null
+}
+
+/** The instant in `zone` with the wall-clock time `atMs` had in `plannedIn`. */
+const sameCivilTime = (atMs: number, plannedIn: string, zone: string) =>
+  plannedIn === zone ? atMs : instantOfWallClock(wallClockOf(atMs, plannedIn), zone)
+
+/**
+ * Where a floating cron's pending run, planned for `atMs`, falls once the computer's zone is `zone`: the same
+ * civil slot (09:00 on its day) there. With the zone it was planned in, that is exact; a run asked for at a time
+ * that is not one of the cron's (Run now) keeps its instant. A run saved before runs carried their zone is taken
+ * as the run in `zone` nearest the instant it was planned for: it is its own run when the zone did not change, and
+ * for a zone change of under half the cron's period it is the same civil slot.
+ */
+const civilRunIn = (
+  schedule: Extract<LocalCronSchedule, { kind: 'cron' }>,
+  atMs: number,
+  plannedIn: string | undefined,
+  zone: string,
+) => {
+  if (plannedIn) {
+    if (computeNextRunAtMs(schedule, atMs - 1, plannedIn) !== atMs) return atMs
+    return computeNextRunAtMs(schedule, sameCivilTime(atMs, plannedIn, zone) - 1, zone)
+  }
+  const next = computeNextRunAtMs(schedule, atMs - 1, zone)
+  if (next === atMs) return atMs
+  const previous = previousCronRun(schedule, atMs, zone)
+  return previous !== null && atMs - previous < next - atMs ? previous : next
 }
 
 /** Sets a job's next run, and for a cron that follows this computer's zone, the zone that run was worked out in. */
@@ -1547,23 +1597,30 @@ export class LocalSchedulerService {
 
   /**
    * A cron that follows this computer's zone keeps the civil time it was planned for (09:00 on its day) when the
-   * computer's zone changes: an unclaimed run still ahead moves to that time in the new zone, and one whose time
-   * has already passed there runs once now. Pinned zones, other kinds and claimed runs keep their instant.
+   * computer's zone changes. Its pending run is first moved to that civil time in the new zone, and only then is
+   * it due or not: still ahead there, it waits for it (a 09:00 whose old-zone time just passed rings at 09:00 in
+   * the new zone, not at once); passed there too, it runs once now, in place of any it missed. A run saved without
+   * its zone (from before runs carried one) is placed the same way, at the new zone's run nearest its planned
+   * instant (see `civilRunIn`). A claimed run keeps its instant and remembers its zone, and the run after it is
+   * planned past its civil time (`advanceCronAfterRun`), so one civil day never rings twice. Pinned zones and other
+   * kinds keep their instant.
    */
   private followZoneChange(now: number) {
     const zone = deviceTimeZone()
     if (!zone) return
     let moved = false
     for (const job of this.state.cronJobs) {
-      if (job.schedule.kind !== 'cron' || job.schedule.tz?.trim() || job.zone === zone) continue
+      const schedule = job.schedule
+      if (schedule.kind !== 'cron' || schedule.tz?.trim() || job.zone === zone) continue
       const plannedIn = job.zone
       job.zone = zone
       moved = true
-      if (!plannedIn || !job.enabled || job.runningAtMs !== undefined || job.occurrence || job.nextRunAtMs <= now) {
+      if (job.runningAtMs !== undefined || job.occurrence) {
+        if (job.occurrence && !job.occurrence.zone && plannedIn) job.occurrence.zone = plannedIn
         continue
       }
-      const slot = instantOfWallClock(wallClockOf(job.nextRunAtMs, plannedIn), zone)
-      job.nextRunAtMs = computeNextRunAtMs(job.schedule, slot - 1, zone)
+      if (!job.enabled) continue
+      job.nextRunAtMs = civilRunIn(schedule, job.nextRunAtMs, plannedIn, zone)
       job.updatedAt = now
     }
     if (!moved) return
@@ -1659,8 +1716,8 @@ export class LocalSchedulerService {
           return Effect.void
         }
         const now = Date.now()
-        this.rescheduleAfterClockChange(now)
         this.followZoneChange(now)
+        this.rescheduleAfterClockChange(now)
         const dueItem = this.getNextDueItem(now)
         if (!dueItem) {
           return Effect.void
@@ -1770,6 +1827,8 @@ export class LocalSchedulerService {
   ): boolean {
     // The firing reached its outcome: the next one gets a key of its own, and comes after it.
     const dueAtMs = active.occurrence?.dueAtMs ?? 0
+    // Occurrences claimed before they carried their zone were planned in the job's zone.
+    const dueZone = active.occurrence ? (active.occurrence.zone ?? active.zone) : undefined
     active.occurrence = undefined
     if (active.schedule.kind === 'at') {
       if (failed) {
@@ -1792,7 +1851,11 @@ export class LocalSchedulerService {
       active.enabled = false
       return true
     }
-    planNextRun(active, Math.max(finishedAt, dueAtMs))
+    // A floating cron's next run comes after this one's civil time in today's zone: a 09:00 that rang at 06:00
+    // here (claimed before the zone changed) does not ring again at 09:00 the same day.
+    const zone = floatingZone(active.schedule)
+    const civilDue = zone && dueZone && dueAtMs > 0 ? sameCivilTime(dueAtMs, dueZone, zone) : dueAtMs
+    planNextRun(active, Math.max(finishedAt, dueAtMs, civilDue))
     return true
   }
 
@@ -1827,7 +1890,7 @@ export class LocalSchedulerService {
       return job.occurrence
     }
     const key = Math.max(Math.floor(job.nextRunAtMs), Math.floor(job.lastOccurrenceKey ?? 0) + 1)
-    job.occurrence = { key, dueAtMs: job.nextRunAtMs, attempts: 0 }
+    job.occurrence = { key, dueAtMs: job.nextRunAtMs, attempts: 0, ...(job.zone ? { zone: job.zone } : {}) }
     job.lastOccurrenceKey = key
     return job.occurrence
   }

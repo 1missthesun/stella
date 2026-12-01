@@ -39,12 +39,15 @@ import {
   METER_TICK_MS,
   containerBudgetError,
   containerHold,
-  meterInterval,
+  advancedMeter,
+  chargeRequest,
+  journalCharge,
   meterNeverStarted,
   meterReservationId,
   parseCpuUsec,
   refusalMessage,
   type ContainerMeter,
+  type MeterCharge,
 } from "./container-meter.js";
 import { ownerGateStub } from "./rpc-release.js";
 import type { CostOutcome } from "@stella/contracts/billing-tariffs";
@@ -135,6 +138,7 @@ const PROCESS_ROOT = "/run/stella-processes";
 const WORLD_KEY = "world";
 const OWNER_KEY = "billTo";
 const METER_KEY = "meter";
+type ClosingMeter = { meter: ContainerMeter; until: number; cpuUsec?: number; outcome: CostOutcome };
 const METER_CLOSING_KEY = "meterClosing";
 const METER_DUE_KEY = "meterDueAt";
 const LAST_ACTIVE_KEY = "lastActiveAt";
@@ -1279,28 +1283,34 @@ export class Sandbox extends DurableObject<Env> {
     const kv = this.ctx.storage.kv;
     const meter = kv.get<ContainerMeter>(METER_KEY);
     if (!meter) return;
-    const closing = kv.get<Array<{ meter: ContainerMeter; until: number; cpuUsec?: number; outcome: CostOutcome }>>(
-      METER_CLOSING_KEY,
-    ) ?? [];
+    const closing = kv.get<ClosingMeter[]>(METER_CLOSING_KEY) ?? [];
+    const sentThrough = meter.pending?.through ?? meter.settledThrough;
     closing.push(
       meterNeverStarted(meter)
         ? { meter, until: meter.settledThrough, outcome: "aborted" }
-        : { meter, until: Math.max(until, meter.settledThrough), ...(cpuUsec === undefined ? {} : { cpuUsec }), outcome },
+        : { meter, until: Math.max(until, sentThrough), ...(cpuUsec === undefined ? {} : { cpuUsec }), outcome },
     );
     kv.put(METER_CLOSING_KEY, closing);
     kv.delete(METER_KEY);
     await this.#flushClosing();
   }
 
+  #replaceClosing(entry: ClosingMeter): void {
+    const kv = this.ctx.storage.kv;
+    const closing = kv.get<ClosingMeter[]>(METER_CLOSING_KEY) ?? [];
+    const at = closing.findIndex((candidate) => candidate.meter.run === entry.meter.run);
+    if (at < 0) return;
+    closing[at] = entry;
+    kv.put(METER_CLOSING_KEY, closing);
+  }
+
   async #flushClosing(): Promise<void> {
     const kv = this.ctx.storage.kv;
-    const closing = kv.get<Array<{ meter: ContainerMeter; until: number; cpuUsec?: number; outcome: CostOutcome }>>(
-      METER_CLOSING_KEY,
-    );
+    const closing = kv.get<ClosingMeter[]>(METER_CLOSING_KEY);
     if (!closing?.length) return;
     const settled = new Set<string>();
-    for (const entry of closing) {
-      const interval = meterInterval(entry.meter, entry.until, entry.cpuUsec, entry.outcome);
+    for (const listed of closing) {
+      let entry = listed;
       try {
         if (meterNeverStarted(entry.meter)) {
           // No container started: cancel the run's hold with no charge and no cost line. Canceling also refuses a
@@ -1312,26 +1322,39 @@ export class Sandbox extends DurableObject<Env> {
           settled.add(entry.meter.run);
           continue;
         }
-        await this.#gate(entry.meter.owner).settleSpend(
-          entry.meter.absorbed ? interval : { ...interval, reservationId: meterReservationId(entry.meter), release: true },
-        );
+        // An interval still owed from before the close goes first, unchanged; the final one starts where it ends.
+        let charge: MeterCharge;
+        while (true) {
+          if (entry.meter.pending) {
+            charge = entry.meter.pending;
+          } else {
+            charge = journalCharge(entry.meter, entry.until, entry.cpuUsec, entry.outcome, true);
+            entry = { ...entry, meter: { ...entry.meter, pending: charge } };
+            this.#replaceClosing(entry);
+            await this.ctx.storage.sync();
+          }
+          await this.#gate(entry.meter.owner).settleSpend(chargeRequest(entry.meter, charge));
+          if (charge.final) break;
+          entry = { ...entry, meter: advancedMeter(entry.meter, charge) };
+          this.#replaceClosing(entry);
+        }
         this.#meterLog("container_meter_closed", {
           run: entry.meter.run,
           ...(entry.meter.absorbed ? { absorbed: true } : {}),
-          instanceType: interval.cost.sku,
-          ranSeconds: Math.round((entry.until - entry.meter.startedAt) / 1000),
-          intervalSeconds: interval.cost.quantity?.seconds,
-          cpuSeconds: interval.cost.quantity?.cpuSeconds,
-          basis: interval.cost.basis,
-          chargedMicroCents: interval.chargeMicroCents,
-          outcome: entry.outcome,
+          instanceType: charge.cost.sku,
+          ranSeconds: Math.round((charge.through - entry.meter.startedAt) / 1000),
+          intervalSeconds: charge.cost.quantity?.seconds,
+          cpuSeconds: charge.cost.quantity?.cpuSeconds,
+          basis: charge.cost.basis,
+          chargedMicroCents: charge.chargeMicroCents,
+          outcome: charge.outcome,
         });
         settled.add(entry.meter.run);
       } catch (error) {
         this.#meterLog("container_meter_settle_failed", { run: entry.meter.run, message: errorText(error) });
       }
     }
-    const left = (kv.get<typeof closing>(METER_CLOSING_KEY) ?? []).filter((entry) => !settled.has(entry.meter.run));
+    const left = (kv.get<ClosingMeter[]>(METER_CLOSING_KEY) ?? []).filter((entry) => !settled.has(entry.meter.run));
     if (left.length) {
       kv.put(METER_CLOSING_KEY, left);
       if (kv.get<number>(METER_DUE_KEY) === undefined) kv.put(METER_DUE_KEY, Date.now() + METER_TICK_MS);
@@ -1363,14 +1386,21 @@ export class Sandbox extends DurableObject<Env> {
       return;
     }
     let current: ContainerMeter = { ...meter, lastSeenAt: now };
-    if (now - meter.settledThrough >= METER_SETTLE_EVERY_MS) {
-      const cpuUsec = await this.#readCpu();
-      const interval = meterInterval(meter, now, cpuUsec, "succeeded");
+    if (meter.pending || now - meter.settledThrough >= METER_SETTLE_EVERY_MS) {
+      // An interval the owner never answered is resent exactly as stored; a new one is stored before it is sent.
+      let charge = meter.pending;
+      if (!charge) {
+        const cpuUsec = await this.#readCpu();
+        if (!this.#meterLive(meter)) return;
+        charge = journalCharge(meter, now, cpuUsec, "succeeded", false);
+        current = { ...current, pending: charge };
+        kv.put(METER_KEY, current);
+        await this.ctx.storage.sync();
+      }
       const gate = this.#gate(meter.owner);
-      await gate.settleSpend(meter.absorbed ? interval : { ...interval, reservationId: meterReservationId(meter) });
-      if (!this.#meterLive(meter)) return;
-      const { cpuUsec: _previous, ...rest } = current;
-      current = { ...rest, settledThrough: now, seq: meter.seq + 1, ...(cpuUsec === undefined ? {} : { cpuUsec }) };
+      await gate.settleSpend(chargeRequest(meter, charge));
+      if (!this.#meterLive(current)) return;
+      current = { ...advancedMeter(current, charge), lastSeenAt: now };
       kv.put(METER_KEY, current);
       if (!current.absorbed) {
         const hold = await gate.reserveSpend({

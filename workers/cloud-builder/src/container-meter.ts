@@ -14,6 +14,20 @@ const HOLD_MS = 15 * 60_000;
 const MINIMUM_HOLD_MS = 2 * 60_000;
 const HOLD_TTL_MS = 20 * 60_000;
 
+/**
+ * One interval exactly as it is sent to the owner's ledger. It is stored before it is sent and resent unchanged
+ * under its receipt until the owner answers; only then does the meter advance, to its `through`.
+ */
+export type MeterCharge = {
+  through: number;
+  cpuUsec?: number;
+  final: boolean;
+  outcome: CostOutcome;
+  receiptId: string;
+  chargeMicroCents: number;
+  cost: CostEntry;
+};
+
 export type ContainerMeter = {
   owner: string;
   size: InstanceSize;
@@ -32,6 +46,8 @@ export type ContainerMeter = {
    * existed: running).
    */
   phase?: "requesting" | "reserved";
+  /** The interval under `seq` that was sent and not yet answered (absent on records written before the journal). */
+  pending?: MeterCharge;
 };
 
 export const meterReservationId = (meter: Pick<ContainerMeter, "run">): string => `container:${meter.run}`;
@@ -57,7 +73,7 @@ export const containerHold = (size: InstanceSize, now: number) => {
   };
 };
 
-export const meterInterval = (
+const meterInterval = (
   meter: ContainerMeter,
   until: number,
   cpuUsec: number | undefined,
@@ -93,6 +109,36 @@ export const meterInterval = (
     },
   };
 };
+
+export const journalCharge = (
+  meter: ContainerMeter,
+  through: number,
+  cpuUsec: number | undefined,
+  outcome: CostOutcome,
+  final: boolean,
+): MeterCharge => {
+  const until = Math.max(meter.settledThrough, through);
+  const { receiptId, chargeMicroCents, cost } = meterInterval(meter, until, cpuUsec, outcome);
+  return { through: until, ...(cpuUsec === undefined ? {} : { cpuUsec }), final, outcome, receiptId, chargeMicroCents, cost };
+};
+
+/** The meter after the owner answered its pending interval: the next interval starts where that one ended. */
+export const advancedMeter = (meter: ContainerMeter, charge: MeterCharge): ContainerMeter => {
+  const { pending: _answered, cpuUsec: _previous, ...rest } = meter;
+  return {
+    ...rest,
+    settledThrough: charge.through,
+    seq: meter.seq + 1,
+    ...(charge.cpuUsec === undefined ? {} : { cpuUsec: charge.cpuUsec }),
+  };
+};
+
+export const chargeRequest = (meter: ContainerMeter, charge: MeterCharge) => ({
+  receiptId: charge.receiptId,
+  chargeMicroCents: charge.chargeMicroCents,
+  cost: charge.cost,
+  ...(meter.absorbed ? {} : { reservationId: meterReservationId(meter), ...(charge.final ? { release: true } : {}) }),
+});
 
 // Busy CPU of the container's VM since boot, from the first line of
 // /proc/stat (user nice system idle iowait irq softirq steal ...), in USER_HZ

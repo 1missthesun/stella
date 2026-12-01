@@ -12,6 +12,7 @@ import {
   ANON_TRIAL_SPEND_ALERT_USD,
   ANON_TRIAL_SUBJECT_PREFIX,
   anonTrialJti,
+  isAnonTrialMachine,
   type AnonTrialRefusal,
   type AnonTrialRefusalBody,
 } from "@stella/contracts/anon-trial";
@@ -86,7 +87,7 @@ const refuse = (reason: AnonTrialRefusal): Response => {
 const badRequest = (code: "bad_request" | "dpop_invalid"): Response =>
   json(400, { error: { code, message: code === "dpop_invalid" ? "The device key proof is invalid." : "Bad request." } });
 
-const hashIp = async (env: Cloudflare.Env, ip: string): Promise<string> => {
+const keyedHash = async (env: Cloudflare.Env, value: string): Promise<string> => {
   const secret = envValue(env, "BETTER_AUTH_SECRET") ?? "stella-anon-trial";
   const key = await crypto.subtle.importKey(
     "raw",
@@ -95,9 +96,12 @@ const hashIp = async (env: Cloudflare.Env, ip: string): Promise<string> => {
     false,
     ["sign"],
   );
-  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`anon-trial-ip:${rateKeyForIp(ip)}`));
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
   return Array.from(new Uint8Array(mac).slice(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
 };
+
+const hashIp = async (env: Cloudflare.Env, ip: string): Promise<string> =>
+  await keyedHash(env, `anon-trial-ip:${rateKeyForIp(ip)}`);
 
 const readTrial = async (db: D1Database, deviceKeyHash: string): Promise<TrialRow | null> =>
   await db
@@ -114,18 +118,36 @@ const finished = (row: TrialRow, now: number): boolean =>
 const startTrial = async (
   env: Cloudflare.Env,
   db: D1Database,
-  args: { deviceKeyHash: string; request: Request; now: number },
+  args: { deviceKeyHash: string; machine: string | undefined; request: Request; now: number },
 ): Promise<TrialRow | AnonTrialRefusal> => {
   const networkClass = await classifyNetwork(args.request, env.ASN_POLICY);
   if (networkClass === "hosting") return "unavailable";
   const ipHash = await hashIp(env, clientIp(args.request));
+  const machineHash = args.machine ? await keyedHash(env, `anon-trial-machine:${args.machine}`) : null;
+  if (machineHash) {
+    // A computer that had a trial under another device key (a reinstall) carries
+    // on that allowance: what it spent and when it lapses.
+    const carried = await db
+      .prepare(
+        `INSERT INTO anon_trials (device_key_hash, started_at, expires_at, ip_hash, network_class, spent_micro_cents, machine_hash)
+         SELECT ?, ?, MIN(expires_at), ?, ?, MAX(spent_micro_cents), machine_hash
+         FROM anon_trials WHERE machine_hash = ? GROUP BY machine_hash
+         ON CONFLICT(device_key_hash) DO NOTHING`,
+      )
+      .bind(args.deviceKeyHash, args.now, ipHash, networkClass, machineHash)
+      .run();
+    if (carried.meta.changes > 0) {
+      console.log(JSON.stringify({ event: "anon_trial_carried", networkClass }));
+      return (await readTrial(db, args.deviceKeyHash)) ?? "unavailable";
+    }
+  }
   // The per-network count and the insert are one statement, so parallel starts
   // from one address (device keys cost nothing to make) can't all pass the
   // count before any of them is inserted.
   const inserted = await db
     .prepare(
-      `INSERT INTO anon_trials (device_key_hash, started_at, expires_at, ip_hash, network_class)
-       SELECT ?, ?, ?, ?, ?
+      `INSERT INTO anon_trials (device_key_hash, started_at, expires_at, ip_hash, network_class, machine_hash)
+       SELECT ?, ?, ?, ?, ?, ?
        WHERE (SELECT COUNT(*) FROM anon_trials WHERE ip_hash = ? AND started_at > ?) < ?
        ON CONFLICT(device_key_hash) DO NOTHING`,
     )
@@ -135,6 +157,7 @@ const startTrial = async (
       args.now + ANON_TRIAL_LIFETIME_MS,
       ipHash,
       networkClass,
+      machineHash,
       ipHash,
       args.now - DAY_MS,
       ANON_TRIAL_NEW_PER_IP_PER_DAY,
@@ -204,7 +227,7 @@ export async function handleAnonTrialCapabilityRoute(
   const db = env.DB;
   try {
     const existing = await readTrial(db, verified.deviceKeyHash);
-    const trial = existing ?? (await startTrial(env, db, { deviceKeyHash: verified.deviceKeyHash, request, now }));
+    const trial = existing ?? (await startTrial(env, db, { deviceKeyHash: verified.deviceKeyHash, machine: isAnonTrialMachine(body.machine) ? body.machine : undefined, request, now }));
     if (typeof trial === "string") return refuse(trial);
     if (finished(trial, now)) return refuse("finished");
 
@@ -276,7 +299,7 @@ export async function handleAnonTrialSearchRoute(
   const db = env.DB;
   try {
     const existing = await readTrial(db, verified.deviceKeyHash);
-    const trial = existing ?? (await startTrial(env, db, { deviceKeyHash: verified.deviceKeyHash, request, now }));
+    const trial = existing ?? (await startTrial(env, db, { deviceKeyHash: verified.deviceKeyHash, machine: isAnonTrialMachine(body.machine) ? body.machine : undefined, request, now }));
     if (typeof trial === "string") return refuse(trial);
     if (finished(trial, now) || BUDGET_MICRO_CENTS - trial.spent_micro_cents < webSearchMaxCostMicroCents(env)) {
       return refuse("finished");

@@ -27,6 +27,7 @@ import {
 } from "@stella/contracts/anon-trial";
 import type { DeviceSigner } from "@stella/node-shared/home/device.js";
 import { sleep } from "@stella/node-shared/shared/effect-timers.js";
+import { trialMachineId } from "./trial-machine.js";
 
 export const GATEWAY_SESSION_CAPABILITY_REFRESH_SKEW_MS = 60_000;
 const GATEWAY_SESSION_EXCHANGE_TIMEOUT_MS = 15_000;
@@ -412,6 +413,7 @@ const trialExchangeOnce = async (args: {
   fetchImpl: typeof fetch;
   now: () => number;
 }): Promise<CapabilityCacheEntry> => {
+  const machine = await trialMachineId();
   const body: AnonTrialCapabilityRequest = {
     deviceKey: await deviceKeyProofForSigner({
       signer: args.signer,
@@ -419,6 +421,7 @@ const trialExchangeOnce = async (args: {
       gatewayOrigin: new URL(args.gatewayOrigin).origin,
       now: args.now(),
     }),
+    ...(machine ? { machine } : {}),
   };
   const sentAt = steadyNow();
   const response = await args.fetchImpl(

@@ -109,7 +109,15 @@ class App extends EventEmitter {
     }
   }
 
-  setPath(name: string, value: string) { this.paths.set(name, value); }
+  setPath(name: string, value: string) {
+    this.paths.set(name, value);
+    // WebView2 keeps its pages' storage under userData, read once when its environment starts
+    // (a second after the first window commits): it follows userData as soon as main settles it,
+    // so a launcher's isolated root (STELLA_LAUNCHER_USER_DATA_DIR) keeps its pages' data too.
+    if (name === "userData" && process.platform === "win32") {
+      void engine()?.webview.dataDir(path.join(value, "WebView2")).catch(() => {});
+    }
+  }
 
   isReady() { return this.ready; }
   whenReady(): Promise<void> {

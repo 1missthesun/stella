@@ -46,9 +46,6 @@ export async function bootMain(options: MainBootOptions): Promise<void> {
   bootMark("engine-settled");
   await import("../../main/main.ts");
   bootMark("main-entry-imported");
-  // Main has settled userData by now; WebView2 would otherwise keep page data beside the engine
-  // binary, which every engine update replaces.
-  if (live && process.platform === "win32") void live.webview.dataDir(path.join(app.getPath("userData"), "WebView2")).catch(() => {});
   await new Promise((resolve) => setImmediate(resolve));
   app.markReady();
   console.error(`[host] main evaluated in ${(performance.now() - started).toFixed(0)} ms`);

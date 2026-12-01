@@ -114,6 +114,11 @@ class NavigationHistory {
   replace(entries: string[], index: number) { this.entries.splice(0, this.entries.length, ...entries); this.index = index; }
 }
 
+/**
+ * Electron's events, plus `page-loaded`: a page itself finished loading (the engine's WebView or
+ * Chromium said so; a load that failed may count). A WebView-backed `loadURL` reports
+ * `did-finish-load` as soon as it commits the URL, before the page has reached its server.
+ */
 export class WebContents extends EventEmitter {
   static host: WebContentsHost = {};
 
@@ -257,6 +262,7 @@ export class WebContents extends EventEmitter {
     page.on("loaded", () => {
       this.emit("did-frame-finish-load", {}, true, process.pid, this.id);
       this.emit("did-finish-load");
+      this.emit("page-loaded");
     });
     page.on("loadStop", () => {
       if (!this.loading) return;
@@ -472,10 +478,11 @@ export class WebContents extends EventEmitter {
     this.emit("did-navigate", { url }, url, 200, "OK");
   }
 
-  /** The page's own load finished (web contents). */
-  markLoaded() {
+  /** The page's own load finished (web contents), at `url`; a WebView's first, blank document reports none. */
+  markLoaded(url?: string) {
     if (this.destroyed) return;
     this.emit("did-finish-load");
+    if (url && url !== "about:blank") this.emit("page-loaded");
   }
 
   private finishLoad() {

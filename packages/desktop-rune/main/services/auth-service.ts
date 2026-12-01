@@ -189,6 +189,8 @@ const DESKTOP_AUTH_ORIGIN = "http://127.0.0.1:57314";
 const DEFAULT_STELLA_WEB_URL = "https://stella.sh";
 const CHALLENGE_INTERACTION_DELAY_MS = 3_000;
 const CHALLENGE_TIMEOUT_MS = 90_000;
+/** A verification page that hasn't loaded by now won't: say so instead of waiting out the timeout. */
+const CHALLENGE_LOAD_TIMEOUT_MS = 20_000;
 const TURNSTILE_TOKEN_MAX_LENGTH = 4096;
 
 type PendingChallenge = {
@@ -718,8 +720,19 @@ export class AuthService {
           ),
         );
       }, CHALLENGE_TIMEOUT_MS);
+      const loadTimer = setTimeout(() => {
+        finishWithError(
+          new Error(
+            "Human verification could not load. Check your connection and try again.",
+          ),
+        );
+      }, CHALLENGE_LOAD_TIMEOUT_MS);
       interactionTimer.unref?.();
       timeoutTimer.unref?.();
+      loadTimer.unref?.();
+      challengeWindow.webContents.once("page-loaded", () =>
+        clearTimeout(loadTimer),
+      );
       this.pendingChallenges.set(state, {
         window: challengeWindow,
         resolve: (token) => {
@@ -760,6 +773,7 @@ export class AuthService {
         },
       );
       challengeWindow.on("closed", () => {
+        clearTimeout(loadTimer);
         if (!settled) {
           finishWithError(
             new Error("Human verification was closed before it finished."),

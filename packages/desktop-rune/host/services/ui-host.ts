@@ -311,7 +311,7 @@ export function createUiHost(): UiHost {
         viewAppeared(contentsId);
         if (kept) return;
         if (phase === "started" && url) contentsById(contentsId)?.markNavigated(url);
-        if (phase === "finished") contentsById(contentsId)?.markLoaded();
+        if (phase === "finished") contentsById(contentsId)?.markLoaded(url);
       },
       message(_contentsId, data) {
         let parsed: unknown = data;

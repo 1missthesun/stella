@@ -186,6 +186,10 @@ dumps. An element with an `id` is memoized: it rebuilds only when it or somethin
 - `farFromBottom` (default 180) with `onFarFromBottom(far)`: fires when the viewport crosses that
   distance from its end.
 - `sticky` (`"top"` | `"bottom"`) with `stickyInset`.
+- `scrollIndicator={{of, top, bottom, width, min, squeezed, hold, fade, fill}}`: a scroll
+  indicator for the scroll box with id `of`, drawn at this box's left edge in a track `top`/`bottom`
+  in from its ends. The engine moves and fades it from that box's scroll in the frame it draws,
+  without scroll events or commits.
 - `selectionGroup`: one selection across the texts inside. Read it with `engine.selection.get()`.
 
 **Accessibility (AccessKit).** `role`, `label`, `checked`, `expanded`, `selected`. A `text` is

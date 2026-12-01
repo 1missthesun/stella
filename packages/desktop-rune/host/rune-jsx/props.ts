@@ -236,6 +236,14 @@ export type BoxProps = {
   /** A list row whose content arrives complete (a sent message): its height glides on the growth spring alone. */
   arrivesWhole?: boolean;
   sticky?: "top" | "bottom"; stickyInset?: number;
+  /**
+   * A scroll indicator for the scroll box whose `id` is `of`, as UIScrollView's: a bar of `width`
+   * at this box's left edge, in a track `top` below its top and `bottom` above its bottom, at
+   * least `min` long and squeezed down to `squeezed` by a pull past an end. It shows while that
+   * box scrolls (not while content grows it) and fades on `fade` `hold` seconds after it rests.
+   * The engine moves it from the scroll itself, frame by frame, with no scroll events or commits.
+   */
+  scrollIndicator?: { of: string; top: number; bottom: number; width: number; min: number; squeezed: number; hold: number; fade: { dur?: number; bounce?: number }; fill: string };
   /** Selectable texts inside select as one (drag across paragraphs, Cmd+A). */
   selectionGroup?: boolean;
   // Accessibility

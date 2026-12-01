@@ -42,8 +42,6 @@ const PHONE_HISTORY_FILL_TRIES = 4;
 const SCROLL_BUTTON_THRESHOLD = 180;
 const THUMB_MIN_HEIGHT = 24;
 const THUMB_FADE_MS = 1200;
-/** A phone's indicator goes soon after the scroll rests, as UIScrollView's does. */
-const PHONE_THUMB_FADE_MS = 500;
 const MANUAL_SCROLL_SETTLE_MS = 140;
 const FOLLOW_REARM_THRESHOLD_PX = 24;
 const GESTURE_IDLE_MS = 160;
@@ -62,8 +60,8 @@ let nextListId = 0;
 /** A phone's scroll asks for earlier messages as often as it nears them; a wheel's asks once. */
 const newOlderGate = () => new ChatHistoryPaginationGate("start", { oncePerAction: !onPhone() });
 
-/** The thumb, and the scroll it stands for (`metrics`; a phone's indicator lays itself out from them, past the ends included). */
-export type ChatScrollThumb = { top: number; height: number; visible: boolean; metrics?: { y: number; maxY: number; viewport: number } };
+/** The desktop's overlay thumb. A phone's indicator is the engine's (`scrollIndicator` in ChatColumn). */
+export type ChatScrollThumb = { top: number; height: number; visible: boolean };
 export type ChatScrollThumbHandle = (thumb: ChatScrollThumb) => void;
 
 /** A row the list can bring into view without it being built: `scroll_key_to` in the engine. */
@@ -238,7 +236,7 @@ export function useChatScrollManagement({
     thumbRef.current?.({ top: 0, height: 0, visible: false });
   }, []);
   const fadeThumb = useCallback(() => {
-    const left = (onPhone() ? PHONE_THUMB_FADE_MS : THUMB_FADE_MS) - (performance.now() - thumbShownAtRef.current);
+    const left = THUMB_FADE_MS - (performance.now() - thumbShownAtRef.current);
     if (left > 1) {
       thumbFadeRef.current = setTimeout(fadeThumb, left);
       return;
@@ -247,22 +245,18 @@ export function useChatScrollManagement({
     hideThumb();
   }, [hideThumb]);
 
-  /** `show`: whether this move brings the thumb up; one that doesn't (a phone's content growing
-   *  under it) only moves a thumb already showing. */
   const updateThumb = useCallback(
-    ({ y, maxY, viewport }: Metrics, show = true) => {
+    ({ y, maxY, viewport }: Metrics) => {
       const handle = thumbRef.current;
       if (!handle) return;
       const content = maxY + viewport;
       if (maxY <= 0 || viewport <= 0) return hideThumb();
-      if (!show && !thumbVisibleRef.current) return;
       const thumbHeight = Math.max(THUMB_MIN_HEIGHT, (viewport / content) * viewport);
       const progress = Math.max(0, Math.min(1, y / Math.max(1, maxY)));
       thumbVisibleRef.current = true;
-      handle({ top: progress * Math.max(0, viewport - thumbHeight), height: thumbHeight, visible: true, metrics: { y, maxY, viewport } });
-      if (!show) return;
+      handle({ top: progress * Math.max(0, viewport - thumbHeight), height: thumbHeight, visible: true });
       thumbShownAtRef.current = performance.now();
-      if (!thumbFadeRef.current) thumbFadeRef.current = setTimeout(fadeThumb, onPhone() ? PHONE_THUMB_FADE_MS : THUMB_FADE_MS);
+      if (!thumbFadeRef.current) thumbFadeRef.current = setTimeout(fadeThumb, THUMB_FADE_MS);
     },
     [fadeThumb, hideThumb],
   );
@@ -425,8 +419,7 @@ export function useChatScrollManagement({
           programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
           void engine().scroll.to(scrollId, "end", { animate: true, ease: PHONE_FOLLOW_EASE });
         }
-        // A phone's indicator shows for scrolling, not for a reply growing the list under it (UIKit's).
-        if (raw !== 0 || shifted !== 0) updateThumb(next, !((byContent || rising) && phone));
+        if (raw !== 0 || shifted !== 0) updateThumb(next);
         if (byUser) {
           noteManualScroll();
           jumpToLatestPendingRef.current = false;

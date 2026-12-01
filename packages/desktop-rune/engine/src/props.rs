@@ -727,6 +727,7 @@ pub struct Props {
     pub far_from_bottom: Option<f32>,
     pub sticky: Option<String>,
     pub sticky_inset: Option<f32>,
+    pub scroll_indicator: Option<crate::scroll_indicator::ScrollIndicatorP>,
 
     // Accessibility
     pub role: Option<String>,

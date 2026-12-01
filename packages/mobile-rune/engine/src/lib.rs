@@ -39,6 +39,8 @@ mod p2p;
 mod props;
 #[path = "../../../desktop-rune/engine/src/protocol.rs"]
 mod protocol;
+#[path = "../../../desktop-rune/engine/src/scroll_indicator.rs"]
+mod scroll_indicator;
 #[path = "../../../desktop-rune/engine/src/style.rs"]
 mod style;
 #[path = "../../../desktop-rune/engine/src/surface.rs"]

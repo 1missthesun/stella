@@ -38,7 +38,7 @@ import { reportComposerArea } from "../replace/shell/workspace-stage/viewer-geom
 import { reportChatColumnEdges } from "../shell/chat-column-edges";
 import type { Layout } from "../../host/rune-jsx/props";
 import type { HostElement } from "../../host/reconciler";
-import type { ChatScrollThumb, ChatScrollThumbHandle } from "./use-chat-scroll-management";
+import type { ChatListBinding as RuneChatListBinding, ChatScrollThumb, ChatScrollThumbHandle } from "./use-chat-scroll-management";
 import { useStaticHomeLook } from "./static-home";
 import { ComposerActivityRow } from "./ComposerActivityRow";
 import { ComposerStackPeek } from "./ComposerLeadRow";
@@ -241,48 +241,26 @@ const PHONE_THUMB_INSET = 3;
 const PHONE_THUMB_MIN = 36;
 /** How short a pull past an end squeezes it. */
 const PHONE_THUMB_SQUEEZED = 7;
+/** It goes soon after the scroll rests, as UIScrollView's does. */
+const PHONE_THUMB_HOLD_S = 0.5;
+const PHONE_THUMB_FADE = { dur: 0.25, bounce: 0 };
 
 /** A phone's scroll indicator, as UIScrollView's: a thin bar between the top bar and the composer
  *  while the chat scrolls by hand, gone half a second after it rests, squeezed against the end a
- *  pull past it reaches by as much as it overshoots. Laid out from the scroll itself (`metrics`)
- *  through direct updates, like the desktop thumb; never touched. */
-function PhoneScrollIndicator({ bind, bottomInset }: { bind: (handle: ChatScrollThumbHandle | null) => void; bottomInset: number }) {
+ *  pull past it reaches by as much as it overshoots. The engine moves it from the scroll box
+ *  itself (`scrollIndicator`), so scrolling sends this nothing; never touched. */
+function PhoneScrollIndicator({ scrollId, bottomInset }: { scrollId: string; bottomInset: number }) {
   const tokens = useTokens();
   const top = usePhoneSafeTop() + PHONE_TOPBAR_H + 4;
-  const fadeEl = useRef<HostElement | null>(null);
-  const barEl = useRef<HostElement | null>(null);
-  const thumb = useRef<ChatScrollThumb>({ top: 0, height: 0, visible: false });
-  const insets = useRef({ top, bottom: bottomInset });
-  insets.current = { top, bottom: bottomInset };
-  const place = useCallback(() => {
-    const { visible, metrics: m } = thumb.current;
-    fadeEl.current?.set({ opacity: visible && m ? 1 : 0 });
-    if (!m) return;
-    const track = Math.max(0, m.viewport - insets.current.top - insets.current.bottom);
-    let len = Math.min(track, Math.max(PHONE_THUMB_MIN, (track * m.viewport) / Math.max(1, m.maxY + m.viewport)));
-    let at = (m.maxY > 0 ? Math.max(0, Math.min(1, m.y / m.maxY)) : 0) * (track - len);
-    if (m.y < 0) {
-      len = Math.max(PHONE_THUMB_SQUEEZED, len + m.y);
-      at = 0;
-    } else if (m.y > m.maxY) {
-      len = Math.max(PHONE_THUMB_SQUEEZED, len - (m.y - m.maxY));
-      at = track - len;
-    }
-    barEl.current?.set({ absolute: { top: insets.current.top + at, right: PHONE_THUMB_INSET }, h: len });
-  }, []);
-  useEffect(() => {
-    bind((next) => {
-      thumb.current = next;
-      place();
-    });
-    return () => bind(null);
-  }, [bind, place]);
-  useLayoutEffect(place, [place, top, bottomInset]);
   const fill = derive(tokens, "phone-scroll-indicator", (k) => mix(k.c.foreground, 35, "transparent"));
   return (
-    <box ref={fadeEl} absolute={{ top: 0, right: 0, bottom: 0 }} w={PHONE_THUMB_W + PHONE_THUMB_INSET} raise={15} inert opacity={0} motion={{ dur: 0.25, bounce: 0 }}>
-      <box ref={barEl} absolute={{ top, right: PHONE_THUMB_INSET }} w={PHONE_THUMB_W} h={PHONE_THUMB_MIN} radius={999} fill={fill} />
-    </box>
+    <box
+      absolute={{ top: 0, right: 0, bottom: 0 }}
+      w={PHONE_THUMB_W + PHONE_THUMB_INSET}
+      raise={15}
+      inert
+      scrollIndicator={{ of: scrollId, top, bottom: bottomInset, width: PHONE_THUMB_W, min: PHONE_THUMB_MIN, squeezed: PHONE_THUMB_SQUEEZED, hold: PHONE_THUMB_HOLD_S, fade: PHONE_THUMB_FADE, fill }}
+    />
   );
 }
 
@@ -524,7 +502,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             </col>
           </col>
         </col>
-        {onPhone() ? <PhoneScrollIndicator bind={bindThumb} bottomInset={composerStackH} /> : <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />}
+        {onPhone() ? <PhoneScrollIndicator scrollId={(list as unknown as RuneChatListBinding).scrollId} bottomInset={composerStackH} /> : <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />}
       </row>
     </row>
   );

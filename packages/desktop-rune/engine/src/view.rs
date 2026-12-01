@@ -325,6 +325,9 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
         style::apply(e, p)
     };
     let mut e = handlers(e, id, p, false);
+    if let Some(indicator) = &p.scroll_indicator {
+        e = crate::scroll_indicator::attach(e, id, indicator);
+    }
     #[cfg(any(target_os = "ios", target_os = "android"))]
     if marks {
         e = crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]));
@@ -554,7 +557,9 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
         let listens = p.listens("scroll");
         let key = rune_key(n, p);
         let last = std::cell::Cell::new([f32::NAN; 4]);
+        let follow = p.stick_bottom;
         e = e.on_scroll_offset(move |pos: rune::ScrollPos| {
+            crate::scroll_indicator::scrolled(&key, &pos, follow);
             let now = [pos.offset[0], pos.offset[1], pos.max[0], pos.max[1]];
             if now == last.get() {
                 return;

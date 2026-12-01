@@ -59,8 +59,9 @@
 .sd .event-list-working-indicator:has(.inline-working-indicator--vacated) { display: none; }
 .sd .inline-working-indicator--vacated { animation: none; }
 .sd .inline-working-indicator__indicator { animation: none; }
-.sd .inline-working-indicator__stop { margin-left: 4px; padding: 4px 10px; border: none; border-radius: var(--radius-3xl); background: transparent; color: var(--text-weak); font: inherit; font-size: var(--font-size-sm); cursor: pointer; pointer-events: auto; animation: sd-stream-fade-in 0.4s ease-out both; }
-.sd .inline-working-indicator__stop:hover { color: var(--text-strong); }
+.sd .inline-working-indicator__stop { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; margin-left: 4px; padding: 0; border: none; border-radius: 999px; background: transparent; color: var(--text-weak); cursor: pointer; pointer-events: auto; transition: background-color 120ms ease, color 120ms ease, transform 120ms ease; animation: sd-stream-fade-in 0.4s ease-out both; }
+.sd .inline-working-indicator__stop:hover { background: color-mix(in oklch, var(--foreground) 6%, transparent); color: var(--text-strong); }
+.sd .inline-working-indicator__stop:active { background: color-mix(in oklch, var(--foreground) 10%, transparent); transform: scale(0.9); }
 .sd .inline-working-indicator__stop:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .sd .inline-working-indicator--leaving { animation: sd-inline-indicator-out 220ms cubic-bezier(0.4, 0, 0.7, 1) both; transform-origin: left top; overflow: hidden; }
 .sd .inline-working-indicator--leaving.inline-working-indicator--handoff { animation: sd-inline-indicator-handoff-out 240ms cubic-bezier(0.4, 0, 0.7, 1) both; transform-origin: left center; overflow: visible; }

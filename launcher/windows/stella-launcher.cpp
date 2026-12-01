@@ -4319,8 +4319,6 @@ static Outcome supervise(const wstring &electron) {
     ULONGLONG readyAt = 0;
     string pendingReason;
     bool pending = false, quitRequested = false, announced = false, teardownForced = false, focusPending = false;
-    // Stella said its exit before ready is meant (a second launch it handed to the Stella already running).
-    bool expectedExit = false;
     DWORD announcedCode = 0;
     for (;;) {
         Event event = process->events.next();
@@ -4353,8 +4351,6 @@ static Outcome supervise(const wstring &electron) {
             } else if (op && !strcmp(op, "exiting")) {
                 double code = 0;
                 mj_get_number(message, "code", &code);
-                const mj_value *expected = mj_get(message, "expected");
-                if (expected && expected->type == MJ_BOOL && expected->boolean) expectedExit = true;
                 announced = true;
                 announcedCode = (DWORD)code;
                 LOG("supervisor: %s is exiting with %lu", child, announcedCode);
@@ -4428,9 +4424,8 @@ static Outcome supervise(const wstring &electron) {
                 if (!ready && O.selfTest)
                     return {OutcomeKind::Failed, 0, detail, "Stella quit before it finished starting.", output};
                 // Quitting before it was ready when nobody asked: a version that can't start
-                // looks like this (run() tries the last working engine and a newer published
-                // version, then shows the failure).
-                if (!ready && !quitRequested && !expectedExit)
+                // can look like this (run() checks for a newer published version first).
+                if (!ready && !quitRequested)
                     return {OutcomeKind::Quit, 0, detail, "Stella quit before it finished starting.", output};
                 return {OutcomeKind::Quit, 0, detail, string(), output};
             }
@@ -5794,7 +5789,7 @@ static int run() {
     string lastReason;
     vector<string> lastOutput;
     for (;;) {
-        bool failed = false, triedPullForward = false;
+        bool failed = false;
         string reason;
         vector<string> output;
         // Not after a recovery choice in the window: what was chosen runs here.
@@ -5855,15 +5850,6 @@ static int run() {
                         crashTimes.clear();
                         continue;
                     }
-                    // Nobody asked it to quit and nothing else can be tried: a Stella that can't
-                    // start. Exiting here left the person with nothing on screen at all (a blank
-                    // window for a moment, then no Stella and no launcher), so it is a failure:
-                    // the window says what happened, with Stella's last output, and offers recovery.
-                    failed = true;
-                    triedPullForward = true;
-                    reason = outcome.reason;
-                    output = outcome.output;
-                    break;
                 }
                 if (finishSetupBeforeExit()) {
                     next = Choice::Retry;
@@ -5925,7 +5911,7 @@ static int run() {
         }
         if (!failed) continue;
         LOG("launcher: failure: %s", reason.c_str());
-        if (!triedPullForward && pullForwardAfterFailure()) {
+        if (pullForwardAfterFailure()) {
             crashTimes.clear();
             next = Choice::Retry;
             checkUpdate = false;

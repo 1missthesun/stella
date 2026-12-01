@@ -3,7 +3,6 @@
 
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -72,12 +71,6 @@ class App extends EventEmitter {
   private quitting = false;
   private relaunchRequest: { args?: string[]; execPath?: string } | null = null;
   private lockServer: net.Server | null = null;
-  /**
-   * Windows, after requestSingleInstanceLock() returned false: whether the Stella holding the lock
-   * answered ("answered": it took the command line and shows itself) or never did ("silent").
-   * Not an Electron API: bootstrap reads it to tell a second launch from one that can't start.
-   */
-  singleInstanceHolder: "answered" | "silent" | null = null;
   private singleton: ProcessSingleton | null = null;
   private appPath = process.cwd();
   private version = "0.0.0";
@@ -199,46 +192,25 @@ class App extends EventEmitter {
       this.singleton = singleton;
       return true;
     }
-    // One pipe per user data folder. The name once took only the path's last 20 bytes
-    // ("pData\\Roaming\\Stella" for every Windows user), so one Stella anywhere on the computer,
-    // another account's or a leftover test copy, made every other one quit at start.
-    const lockPath = `\\\\.\\pipe\\stella-rune-${createHash("sha256").update(path.resolve(userData).toLowerCase()).digest("hex").slice(0, 40)}`;
+    const lockPath = `\\\\.\\pipe\\stella-rune-${Buffer.from(userData).toString("hex").slice(-40)}`;
     const message = JSON.stringify({ argv: process.argv, cwd: process.cwd(), data: additionalData ?? null });
-    // The holder answers "ACK" once it has taken the message (exit 0). A holder that accepts the
-    // connection but never answers (stuck, or a host whose engine is gone) is exit 2: this
-    // instance can't start either, and says so (bootstrap reports it to the launcher).
     const probe = Bun.spawnSync([process.execPath, "-e", `
-      let connected = false, got = "";
       const s = require("node:net").connect(${JSON.stringify(lockPath)});
-      s.setEncoding("utf8");
-      s.on("connect", () => { connected = true; s.write(${JSON.stringify(`${message}\n`)}); });
-      s.on("data", (d) => { got += d; if (got.includes("ACK")) process.exit(0); });
-      s.on("error", () => process.exit(connected ? 2 : 1));
-      s.on("close", () => process.exit(connected ? 2 : 1));
-      setTimeout(() => process.exit(connected ? 2 : 1), 4000);
+      s.on("connect", () => { s.end(${JSON.stringify(message)}); setTimeout(() => process.exit(0), 50); });
+      s.on("error", () => process.exit(1));
+      setTimeout(() => process.exit(1), 1500);
     `], { stdout: "ignore", stderr: "ignore", env: process.env });
-    if (probe.exitCode === 0 || probe.exitCode === 2) {
-      this.singleInstanceHolder = probe.exitCode === 0 ? "answered" : "silent";
-      return false;
-    }
+    if (probe.exitCode === 0) return false;
     const server = net.createServer((socket) => {
       let body = "";
-      let taken = false;
       socket.setEncoding("utf8");
-      const take = () => {
-        if (taken) return;
-        taken = true;
+      socket.on("data", (chunk) => { body += chunk; });
+      socket.on("end", () => {
         try {
-          const parsed = JSON.parse(body.split("\n")[0]!) as { argv: string[]; cwd: string; data: unknown };
+          const parsed = JSON.parse(body) as { argv: string[]; cwd: string; data: unknown };
           this.emit("second-instance", preventable(), parsed.argv, parsed.cwd, parsed.data);
         } catch {}
-        socket.end("ACK\n");
-      };
-      socket.on("data", (chunk) => {
-        body += chunk;
-        if (body.includes("\n")) take();
       });
-      socket.on("end", take);
       socket.on("error", () => {});
     });
     server.on("error", (error) => console.error("[app] single-instance listener failed:", error));

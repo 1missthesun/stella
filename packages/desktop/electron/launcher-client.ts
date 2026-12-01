@@ -151,51 +151,6 @@ export const reportFailed = (reason: string) => {
   send({ op: "failed", reason: reason.slice(0, 4_000) });
 };
 
-// Connects if it hasn't yet (an exit before main got that far) and resolves once the line is
-// written, or after 2 s.
-const sendNow = (message: Record<string, unknown>): Promise<void> => {
-  connectLauncher();
-  const socket = channel;
-  if (!socket || socket.destroyed) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, 2_000);
-    socket.write(`${JSON.stringify(message)}\n`, () => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-};
-
-/**
- * Stella can't start: tells the launcher why before it exits. Under Rune the engine exits 0 whatever
- * code main exits with, and launchers took an exit 0 before ready for a quit, so without this a
- * Stella that failed at startup vanished without a word. The launcher shows the reason (and Stella's
- * last output) with its recovery choices.
- */
-export const reportStartupFailure = (reason: string): Promise<void> =>
-  sendNow({ op: "failed", reason: reason.slice(0, 4_000) });
-
-/**
- * Another Stella holds the single-instance lock. One that answered has taken this launch and shows
- * itself: this one quits, telling the launcher that this quit before ready is expected. One that
- * never answered (Rune on Windows: stuck, or left behind by an earlier run) means Stella can't
- * start, and the launcher shows that.
- */
-export const quitAsSecondInstance = async () => {
-  const holder = (app as { singleInstanceHolder?: "answered" | "silent" | null }).singleInstanceHolder;
-  if (holder === "silent") {
-    console.error("[startup] another Stella holds the single-instance lock and doesn't answer");
-    await reportStartupFailure(
-      "Another copy of Stella is still running on this computer and isn't responding. Restarting the computer ends it.",
-    );
-    app.exit(1);
-    return;
-  }
-  console.log("[startup] Stella is already running; handed this launch to it");
-  await sendNow({ op: "exiting", code: 0, expected: true });
-  app.quit();
-};
-
 export const signHead = async (cwd: string): Promise<void> => {
   if (!isLauncherPresent()) return;
   const commit = await git(cwd, ["rev-parse", "HEAD"]);

@@ -54,6 +54,9 @@ pub struct Metrics {
     first_content: bool,
     commits_seen: u32,
     rec: Option<(String, Vec<FrameRow>)>,
+    /// The GPU work totals when the recording began (`wgpu::hal::work`), and whether it keeps
+    /// the list of passes and copies.
+    rec_work: Option<(wgpu::hal::work::Work, bool)>,
     frames_total: u64,
     unchanged: u64,
     skipped: u64,
@@ -74,6 +77,7 @@ impl Metrics {
             first_content: false,
             commits_seen: 0,
             rec: None,
+            rec_work: None,
             frames_total: 0,
             unchanged: 0,
             skipped: 0,
@@ -187,8 +191,11 @@ impl Metrics {
         self.log(v);
     }
 
-    pub fn rec_start(&mut self, label: &str) {
+    /// `gpu_log` also keeps one line per pass, copy and submission for `rec_stop` to return.
+    pub fn rec_start(&mut self, label: &str, gpu_log: bool) {
         self.rec = Some((label.to_owned(), Vec::with_capacity(4096)));
+        if gpu_log { wgpu::hal::work::log(true); }
+        self.rec_work = Some((wgpu::hal::work::totals(), gpu_log));
         self.unchanged = 0;
         self.skipped = 0;
     }
@@ -203,6 +210,10 @@ impl Metrics {
             (Some(a), Some(b)) => b.0 - a.0,
             _ => 0.0,
         };
+        let mut update: Vec<f64> = frames.iter().map(|f| f.1).collect();
+        let mut encode: Vec<f64> = frames.iter().map(|f| f.2).collect();
+        update.sort_by(|a, b| a.total_cmp(b));
+        encode.sort_by(|a, b| a.total_cmp(b));
         gaps.sort_by(|a, b| a.total_cmp(b));
         cpu.sort_by(|a, b| a.total_cmp(b));
         let q = |v: &Vec<f64>, p: f64| if v.is_empty() { 0.0 } else { v[((v.len() - 1) as f64 * p).round() as usize] };
@@ -213,10 +224,56 @@ impl Metrics {
             "interval_max_ms": gaps.last().copied().unwrap_or(0.0),
             "over_8_3ms": gaps.iter().filter(|g| **g > 8.34 * 1.5).count(),
             "unchanged": self.unchanged, "skipped": self.skipped,
+            "update_p50_ms": q(&update, 0.5), "encode_p50_ms": q(&encode, 0.5),
+            "frame_cpu_sum_ms": cpu.iter().sum::<f64>(),
             "frame_cpu_p50_ms": q(&cpu, 0.5), "frame_cpu_p95_ms": q(&cpu, 0.95), "frame_cpu_max_ms": cpu.last().copied().unwrap_or(0.0),
         });
         self.say(v.clone());
         let mut v = v;
+        // What the GPU was asked to do over the recording, in all and per drawn frame: work that
+        // reads the same whatever clock the GPU ran at.
+        if let Some((before, logged)) = self.rec_work.take() {
+            let now = wgpu::hal::work::totals();
+            let n = frames.len().max(1) as f64;
+            let mpx = |a: u64, b: u64| (a - b) as f64 / 1e6;
+            v["gpu"] = serde_json::json!({
+                "submits": now.submits - before.submits,
+                "command_buffers": now.command_buffers - before.command_buffers,
+                "presents": now.presents - before.presents,
+                "passes": now.passes - before.passes,
+                "compute_passes": now.compute_passes - before.compute_passes,
+                "draws": now.draws - before.draws,
+                "instances": now.instances - before.instances,
+                "pipelines": now.pipelines - before.pipelines,
+                "dispatches": now.dispatches - before.dispatches,
+                "load_mpx": mpx(now.load_px, before.load_px),
+                "clear_mpx": mpx(now.clear_px, before.clear_px),
+                "store_mpx": mpx(now.store_px, before.store_px),
+                "copy_mpx": mpx(now.copy_px, before.copy_px),
+                "upload_mpx": mpx(now.upload_px, before.upload_px),
+                "textures_made": now.textures_made - before.textures_made,
+                "textures_gone": now.textures_gone - before.textures_gone,
+                "buffers_made": now.buffers_made - before.buffers_made,
+                "per_frame": {
+                    "submits": (now.submits - before.submits) as f64 / n,
+                    "command_buffers": (now.command_buffers - before.command_buffers) as f64 / n,
+                    "passes": (now.passes - before.passes) as f64 / n,
+                    "draws": (now.draws - before.draws) as f64 / n,
+                    "instances": (now.instances - before.instances) as f64 / n,
+                    "load_mpx": mpx(now.load_px, before.load_px) / n,
+                    "clear_mpx": mpx(now.clear_px, before.clear_px) / n,
+                    "store_mpx": mpx(now.store_px, before.store_px) / n,
+                    "copy_mpx": mpx(now.copy_px, before.copy_px) / n,
+                    "upload_mpx": mpx(now.upload_px, before.upload_px) / n,
+                },
+                "texture_mb": wgpu::hal::work::texture_bytes() as f64 / 1048576.0,
+                "buffer_mb": wgpu::hal::work::buffer_bytes() as f64 / 1048576.0,
+            });
+            if logged {
+                v["gpu_log"] = serde_json::json!(wgpu::hal::work::take_log());
+                wgpu::hal::work::log(false);
+            }
+        }
         if let Some(list) = listed {
             v["frame_list"] = list;
         }

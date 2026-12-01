@@ -220,15 +220,26 @@ const renewRunningAgentCredentials = async (
   });
 };
 
+/**
+ * What a lost turn last wrote. Only a reply that ended the model's work (no tool
+ * call after it) is a finished report; anything earlier is a progress update.
+ */
+type RecoveredText = { text: string; finished: boolean };
+
+const recoveredLead = (recovered: RecoveredText): string =>
+  recovered.finished
+    ? "this is the report it had finished"
+    : "this is its last update, so the work may be incomplete";
+
 const stalledText = (
   turn: Pick<TurnRequest, "watchdogMs">,
-  report: string | null,
+  recovered: RecoveredText | null,
 ): { message: string; threadError: string } => {
   const minutes = Math.round(agentLivenessWindowMs(turn) / 60_000);
   const stopped = `The agent made no progress for ${minutes} minutes, so Stella stopped it.`;
   return {
-    message: report
-      ? `${stopped} Its workspace changes were saved, and this is the last report it had produced:\n\n${report}`
+    message: recovered
+      ? `${stopped} Its workspace changes were saved, and ${recoveredLead(recovered)}:\n\n${recovered.text}`
       : `${stopped} Its workspace changes were saved. Try again.`,
     threadError: stopped,
   };
@@ -540,20 +551,26 @@ export const runAlarm = async (
 const recoveredAgentReport = (
   host: AlarmsRecoveryHost,
   turn: TurnRequest,
-): string | null => {
+): RecoveredText | null => {
   let rows: AgentHistoryRow[];
   try {
     rows = host.fetchCanonicalAgentHistory(turn, { excludeCurrentTurn: false });
   } catch {
     return null;
   }
+  let workAfter = false;
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index];
-    if (!row || row.turnId !== turn.turnId || row.role !== "assistant") continue;
+    if (!row || row.turnId !== turn.turnId) continue;
+    if (row.role !== "assistant") {
+      workAfter = true;
+      continue;
+    }
     let payload: unknown;
     try {
       payload = JSON.parse(row.payloadJson);
     } catch {
+      workAfter = true;
       continue;
     }
     const content = (payload as { content?: unknown })?.content;
@@ -569,19 +586,23 @@ const recoveredAgentReport = (
       })
       .join("\n\n")
       .trim();
-    if (text) return text;
+    if (text) {
+      return { text, finished: !workAfter && (payload as { stopReason?: unknown }).stopReason === "stop" };
+    }
+    workAfter = true;
   }
   return null;
 };
 
 const executorLossText = (
-  report: string | null,
+  recovered: RecoveredText | null,
 ): { message: string; threadError: string } =>
-  report
+  recovered
     ? {
-        message: `The agent stopped unexpectedly before it could publish its report. Its workspace changes were saved, and this is the last report it had produced:\n\n${report}`,
-        threadError:
-          "The agent stopped unexpectedly after saving its workspace changes. Its last report was recovered from its transcript.",
+        message: `The agent stopped unexpectedly before it could publish its report. Its workspace changes were saved, and ${recoveredLead(recovered)}:\n\n${recovered.text}`,
+        threadError: recovered.finished
+          ? "The agent stopped unexpectedly after saving its workspace changes. Its finished report was recovered from its transcript."
+          : "The agent stopped unexpectedly after saving its workspace changes, before it finished; its last update was recovered from its transcript.",
       }
     : {
         message:

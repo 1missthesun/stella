@@ -34,9 +34,11 @@ import {
 } from "./shared/errors.js";
 import {
   builderFallbackTranscriptKey,
+  errorMessage,
   HEADER_BUILD_SESSION_NAME,
   HEADER_TURN_BROKER_ENDPOINT,
   json,
+  log,
   turnDispatchIdentity,
 } from "./shared/keys.js";
 import type {
@@ -55,17 +57,24 @@ import { handleTurnBroker } from "./turn-broker.js";
 
 export class BuildSessionObject extends DurableObject<Env> {
   private readonly host: BuildSessionInternals;
+  private readonly adoption: Promise<void>;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     configureThreadTranscriptCrypto(ctx.storage.sql, storageKeks(env));
     this.host = createBuildSessionHost(ctx, env);
-    void ctx.blockConcurrencyWhile(async () => {
-      await adoptRunningAgentTurn(this.host);
+    this.adoption = adoptRunningAgentTurn(this.host).catch((error) => {
+      log("error", "agent_turn_adoption_check_failed", {
+        message: errorMessage(error),
+      });
     });
+    // Measured on dev: the alarm that wakes a restarted instance can run before the
+    // constructor's blockConcurrencyWhile callback, so every entry point also awaits it.
+    void ctx.blockConcurrencyWhile(() => this.adoption);
   }
 
   async alarm(): Promise<void> {
+    await this.adoption;
     await retryDueSandboxDestroyDebts(this.host);
     await retryOwnerFenceLeaseRetirements(this.host);
     await retryOwnerEventDebt(this.host);
@@ -77,6 +86,7 @@ export class BuildSessionObject extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    await this.adoption;
     const url = new URL(request.url);
     if (url.pathname === "/turn-broker") {
       return await handleTurnBroker(this.host, request);

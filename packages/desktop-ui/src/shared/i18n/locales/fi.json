@@ -2805,6 +2805,7 @@
         "gone": "Tämä muutos ei ole enää saatavilla.",
         "wouldNotStart": "Stella ei käynnistyisi tämän muutoksen kanssa, joten sitä ei otettu käyttöön.",
         "takenBack": "Tämä muutos esti Stellaa näkymästä, joten se peruttiin.",
+        "takeBackIncomplete": "Tämä muutos esti Stellaa näkymästä, eikä sen peruminen valmistunut. Sulje Stella ja avaa se uudelleen palauttaaksesi sen.",
         "unexpected": "Jokin meni pieleen, kun muutosta otettiin käyttöön tällä tietokoneella. Yritä uudelleen tai pyydä Stellaa selvittämään asia."
       },
       "files": {

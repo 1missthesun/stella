@@ -2805,6 +2805,7 @@
         "gone": "Den endringen er ikke tilgjengelig lenger.",
         "wouldNotStart": "Stella ville ikke startet med denne endringen, så den ble ikke tatt i bruk.",
         "takenBack": "Denne endringen hindret Stella i å vises, så den ble tatt tilbake.",
+        "takeBackIncomplete": "Denne endringen gjorde at Stella sluttet å vises, og angringen ble ikke fullført. Avslutt Stella og åpne den igjen for å gjenopprette.",
         "unexpected": "Noe gikk galt da den skulle tas i bruk på denne datamaskinen. Prøv igjen, eller be Stella se på det."
       },
       "files": {

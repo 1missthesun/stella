@@ -67,6 +67,7 @@ const FAILURE_KEYS = {
   gone: "shell.appSource.failure.gone",
   "would-not-start": "shell.appSource.failure.wouldNotStart",
   "taken-back": "shell.appSource.failure.takenBack",
+  "take-back-incomplete": "shell.appSource.failure.takeBackIncomplete",
   unexpected: "shell.appSource.failure.unexpected",
 } as const satisfies Record<AppSourceFailure, string>;
 

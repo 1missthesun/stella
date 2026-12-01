@@ -2795,6 +2795,7 @@
         "gone": "这项更改已不可用。",
         "wouldNotStart": "应用这项更改后 Stella 将无法启动，所以没有应用。",
         "takenBack": "这项更改导致 Stella 无法显示，所以已撤回。",
+        "takeBackIncomplete": "此更改导致 Stella 无法显示，且撤销未能完成。请退出并重新打开 Stella 以恢复。",
         "unexpected": "在这台电脑上应用时出了问题。请重试，或让 Stella 查看一下。"
       },
       "files": {

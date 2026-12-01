@@ -2825,6 +2825,7 @@
         "gone": "Tahle změna už není k dispozici.",
         "wouldNotStart": "Stella by se s touto změnou nespustila, takže nebyla použita.",
         "takenBack": "Kvůli této změně se Stella nezobrazovala, takže byla vrácena zpět.",
+        "takeBackIncomplete": "Kvůli této změně se Stella přestala zobrazovat a její vrácení se nedokončilo. Ukončete Stellu a znovu ji otevřete.",
         "unexpected": "Při použití na tomto počítači se něco pokazilo. Zkus to znovu nebo požádej Stellu, ať se na to podívá."
       },
       "files": {

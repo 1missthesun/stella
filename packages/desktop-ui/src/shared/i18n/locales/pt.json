@@ -2815,6 +2815,7 @@
         "gone": "Essa alteração não está mais disponível.",
         "wouldNotStart": "A Stella não iniciaria com esta alteração, então ela não foi aplicada.",
         "takenBack": "Esta alteração impedia a Stella de aparecer, então ela foi desfeita.",
+        "takeBackIncomplete": "Esta alteração impediu que a Stella aparecesse, e não foi possível concluir a reversão. Feche e abra a Stella novamente para recuperar.",
         "unexpected": "Algo deu errado ao aplicá-la neste computador. Tente de novo ou peça à Stella para verificar."
       },
       "files": {

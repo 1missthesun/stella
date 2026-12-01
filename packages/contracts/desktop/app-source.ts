@@ -109,6 +109,7 @@ export type AppSourceFailure =
   | "gone"
   | "would-not-start"
   | "taken-back"
+  | "take-back-incomplete"
   | "unexpected";
 
 export type AppSourceActionResult =

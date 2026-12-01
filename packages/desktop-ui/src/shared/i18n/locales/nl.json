@@ -2805,6 +2805,7 @@
         "gone": "Die wijziging is niet meer beschikbaar.",
         "wouldNotStart": "Stella zou met deze wijziging niet starten, dus die is niet toegepast.",
         "takenBack": "Door deze wijziging werd Stella niet meer getoond, dus die is teruggedraaid.",
+        "takeBackIncomplete": "Door deze wijziging werd Stella niet meer getoond, en het terugdraaien is niet voltooid. Sluit Stella af en open het opnieuw om te herstellen.",
         "unexpected": "Er ging iets mis bij het toepassen op deze computer. Probeer het opnieuw of vraag Stella om ernaar te kijken."
       },
       "files": {

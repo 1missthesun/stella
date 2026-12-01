@@ -2805,6 +2805,7 @@
         "gone": "Diese Änderung ist nicht mehr verfügbar.",
         "wouldNotStart": "Mit dieser Änderung würde Stella nicht starten, deshalb wurde sie nicht übernommen.",
         "takenBack": "Durch diese Änderung wurde Stella nicht mehr angezeigt, deshalb wurde sie zurückgenommen.",
+        "takeBackIncomplete": "Durch diese Änderung wurde Stella nicht mehr angezeigt, und das Zurücknehmen wurde nicht abgeschlossen. Beende Stella und öffne es erneut, um es wiederherzustellen.",
         "unexpected": "Beim Übernehmen auf diesem Computer ist etwas schiefgelaufen. Versuch es noch einmal oder bitte Stella, sich das anzusehen."
       },
       "files": {

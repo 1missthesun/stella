@@ -2825,6 +2825,7 @@
         "gone": "Ta zmiana nie jest już dostępna.",
         "wouldNotStart": "Stella nie uruchomiłaby się z tą zmianą, więc nie została zastosowana.",
         "takenBack": "Ta zmiana sprawiała, że Stella się nie wyświetlała, więc została cofnięta.",
+        "takeBackIncomplete": "Ta zmiana sprawiła, że Stella przestała się wyświetlać, a jej cofnięcie nie zostało dokończone. Zamknij i ponownie otwórz Stellę, aby ją przywrócić.",
         "unexpected": "Coś poszło nie tak podczas stosowania jej na tym komputerze. Spróbuj ponownie lub poproś Stellę, żeby to sprawdziła."
       },
       "files": {

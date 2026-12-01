@@ -2815,6 +2815,7 @@
         "gone": "Ese cambio ya no está disponible.",
         "wouldNotStart": "Stella no se iniciaría con este cambio, así que no se aplicó.",
         "takenBack": "Este cambio impedía que Stella se mostrara, así que se deshizo.",
+        "takeBackIncomplete": "Este cambio impidió que Stella se mostrara y no se terminó de deshacer. Cierra Stella y vuelve a abrirlo para recuperarlo.",
         "unexpected": "Algo salió mal al aplicarlo en este ordenador. Vuelve a intentarlo o pídele a Stella que lo revise."
       },
       "files": {

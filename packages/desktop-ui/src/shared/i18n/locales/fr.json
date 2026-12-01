@@ -2815,6 +2815,7 @@
         "gone": "Cette modification n'est plus disponible.",
         "wouldNotStart": "Stella ne démarrerait pas avec cette modification, elle n'a donc pas été appliquée.",
         "takenBack": "Cette modification empêchait Stella de s'afficher, elle a donc été annulée.",
+        "takeBackIncomplete": "Cette modification a empêché Stella de s’afficher, et son annulation n’a pas abouti. Quittez Stella puis rouvrez-le pour le rétablir.",
         "unexpected": "Un problème est survenu en l'appliquant sur cet ordinateur. Réessaie, ou demande à Stella de s'en occuper."
       },
       "files": {

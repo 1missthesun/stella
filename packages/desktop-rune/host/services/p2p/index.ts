@@ -146,6 +146,7 @@ export function startP2p(api: ElectronApi): void {
       return auth?.onAccountChange(listener) ?? (() => undefined);
     },
     inboxDir: join(p2pDataDir(), "inbox"),
+    stagingDir: join(p2pDataDir(), "incoming"),
     owner: { ...localOwnerApi(), driveFile: localDriveFile },
   });
 

@@ -7,6 +7,7 @@ import { viewStorageDomain } from "./domains/view-storage.js";
 import { createLocalDrive, type LocalDriveBlobs } from "./domains/local-drive.js";
 import { createLocalMemory, type LocalMemorySource } from "./domains/local-memory.js";
 import { createLocalEngines, type LocalEngineSource } from "./domains/local-engines.js";
+import { localImportsDomain } from "./domains/local-imports.js";
 
 /**
  * The computer's chats as the domains join them (a view's chat title, a deleted chat's views leave
@@ -37,6 +38,7 @@ export const localOwnerDomains = (options: { drive?: LocalDriveBlobs; memory?: L
   createViewIndex().domain,
   viewStorageDomain,
   createActivityDomain(),
+  localImportsDomain,
   ...(options.drive ? [createLocalDrive(options.drive)] : []),
   ...(options.memory ? [createLocalMemory(options.memory)] : []),
   ...(options.engines ? [createLocalEngines(options.engines)] : []),

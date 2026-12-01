@@ -2,7 +2,7 @@ import { BackendClient } from "@stella/contracts/backend/client";
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { backendUrl } from "./backend-url";
 import { createMainLiveTransport } from "./main-live-transport";
-import { importLocalOwnerDrive, importLocalOwnerViews } from "./local-owner-import";
+import { startLocalOwnerImport } from "./local-owner-import";
 import {
   localOwnerHost,
   routeLiveTransport,
@@ -26,8 +26,8 @@ let accountKey: string | null = null;
 let accountSubject: string | null = null;
 
 let localOwnerMode = false;
-/** Signed out with this computer's own store, then on the way to an account: its views go along once it lands. */
-let leftLocalOwner = false;
+/** What this computer kept while no one was signed in, on its way into the signed-in account. */
+let localOwnerImport: { subject: string; stop: () => void } | null = null;
 
 const getToken = (options?: { force?: boolean }) =>
   getAuthToken(options?.force ? { forceRefresh: true } : {});
@@ -66,24 +66,43 @@ export const setBackendAccount = (
 ): void => {
   const local = signedOut && key === null && localOwnerHost() !== null;
   if (key === accountKey && local === localOwnerMode) return;
-  if (local) leftLocalOwner = false;
-  else if (localOwnerMode) leftLocalOwner = true;
   accountKey = key;
   accountSubject = subject;
   localOwnerMode = local;
   accountEpoch += 1;
   backendClient.reconnect();
   for (const listener of epochListeners) listener();
-  const owner = localOwnerHost();
-  if (leftLocalOwner && key && subject && owner) {
-    leftLocalOwner = false;
-    void importLocalOwnerViews(owner, backendClient, subject).catch((error: unknown) =>
-      console.warn("[views] Views made while signed out didn't reach the account yet", error),
-    );
-    void importLocalOwnerDrive(owner, backendClient, subject).catch((error: unknown) =>
-      console.warn("[drive] Drive files kept while signed out didn't reach the account yet", error),
-    );
-  }
+  syncLocalOwnerImport();
+};
+
+/**
+ * On every signed-in start, and at each sign-in, what this computer kept while no one was signed
+ * in goes into the account that took it (local-owner-import.ts); it stops when that account leaves.
+ */
+const syncLocalOwnerImport = (): void => {
+  const subject = accountKey && !localOwnerMode ? accountSubject : null;
+  if (localOwnerImport?.subject === subject) return;
+  localOwnerImport?.stop();
+  localOwnerImport = null;
+  if (!subject) return;
+  const current = () => accountSubject === subject && accountKey !== null && !localOwnerMode;
+  localOwnerImport = {
+    subject,
+    stop: startLocalOwnerImport({
+      owner: localOwnerHost,
+      subject,
+      current,
+      // Its own client, which never reaches this computer's store and stops sending once the account changes.
+      client: () =>
+        new BackendClient({
+          baseUrl,
+          getToken: async (options) => {
+            if (!current()) throw new Error("The account changed.");
+            return await getToken(options);
+          },
+        }),
+    }),
+  };
 };
 
 export const subscribeBackendAccount = (listener: () => void): (() => void) => {

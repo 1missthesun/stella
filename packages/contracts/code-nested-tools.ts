@@ -14,38 +14,6 @@ export const ORCHESTRATOR_CODE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "view",
 ]);
 
-/**
- * Models that reach every tool inside `code` (OpenCode-style all-tools codemode): every tool except `code`, the agent
- * harness's own (messages, agents, moves) and ones needing explicit approval is called there as `tools.<name>(...)`.
- * Coding tools (Bash, Read, Edit, Write, Grep, Glob, web) move there too, and a CLI engine keeps none of its own tools
- * but Claude's step checklist. The 2026-12-01 A/B (5 models, 360 runs) found it cut input tokens and round trips for
- * every model; Claude Opus and Sonnet and Gemini Neon gain most. It is held off for every model until it ships:
- * `STELLA_CODE_ALL_TOOLS=1` turns it on for every model, `models` for the models above only.
- */
-const ALL_TOOLS_MODEL = /(?:^|[/:._-])(?:opus|sonnet|gemini-4-neon)(?:$|[/:._[-])/i;
-
-export const codeAllToolsFor = (model: { provider?: string; modelId?: string } | string | undefined): boolean => {
-  const forced = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
-    ?.STELLA_CODE_ALL_TOOLS;
-  if (forced === "1") return true;
-  if (forced !== "models") return false;
-  const id = typeof model === "string" ? model : model?.modelId;
-  return typeof id === "string" && ALL_TOOLS_MODEL.test(id);
-};
-
-/** Tools the `code` catalog always lists in full, before every other tool, when all tools are in `code`. */
-export const CODE_PINNED_TOOLS: readonly string[] = [
-  "Bash",
-  "exec_command",
-  "Read",
-  "Edit",
-  "apply_patch",
-  "Write",
-  "Grep",
-  "Glob",
-  "web",
-];
-
 /** Tools whose call the chat shows (an image, a canvas, a view). A call to one inside `code` shows as its own call. */
 export const CHAT_SHOWN_TOOLS: ReadonlySet<string> = new Set(["html", "image_gen", "video_gen", "view"]);
 

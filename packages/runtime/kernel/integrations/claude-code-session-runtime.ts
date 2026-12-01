@@ -1487,7 +1487,6 @@ const nativeToolUses = (enabled: readonly string[]): string => {
     enabled.includes("WebSearch") || enabled.includes("WebFetch")
       ? "the web (WebSearch to search, WebFetch to read a page)"
       : "",
-    enabled.some((name) => ["TaskCreate", "TaskUpdate", "TodoWrite"].includes(name)) ? "your step checklist" : "",
   ].filter(Boolean);
   return uses.length > 1
     ? `${uses.slice(0, -1).join(", ")} and ${uses.at(-1)}`

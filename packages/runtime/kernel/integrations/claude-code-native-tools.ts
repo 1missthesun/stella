@@ -86,14 +86,9 @@ const STELLA_TOOLS_GRANTING_NATIVE: Readonly<
 export const resolveClaudeCodeNativeTools = (
   role: ClaudeCodeNativeToolRole,
   toolsAllowlist?: readonly string[],
-  allTools = false,
 ): readonly string[] => {
-  const roleTools = allTools
-    ? // All tools in `code`: Stella's own Read/Edit/Bash/... run there; Claude keeps only its step checklist.
-      role === "orchestrator"
-      ? []
-      : CLAUDE_CODE_TASK_TOOLS
-    : role === "orchestrator"
+  const roleTools =
+    role === "orchestrator"
       ? CLAUDE_CODE_ORCHESTRATOR_NATIVE_TOOLS
       : CLAUDE_CODE_WORKER_NATIVE_TOOLS;
   if (!Array.isArray(toolsAllowlist) || toolsAllowlist.length === 0) {
@@ -133,14 +128,11 @@ export const resolveClaudeCodeToolSet = <
   toolsAllowlist?: readonly string[];
   catalog: readonly T[];
   builtinsOff: boolean;
-  /** `code` carries every tool: Claude keeps only its step checklist. */
-  allTools?: boolean;
 }): { nativeTools: readonly string[]; tools: T[] } => {
   const offersWeb = args.catalog.some((tool) => tool.name === "web");
   const nativeTools = resolveClaudeCodeNativeTools(
     args.role,
     args.toolsAllowlist,
-    args.allTools === true,
   ).filter((name) =>
     CLAUDE_CODE_WEB_NATIVE_TOOLS.includes(name) ? offersWeb : !args.builtinsOff,
   );

@@ -55,7 +55,7 @@ import { createHash } from "node:crypto";
 import { ANTIGRAVITY_NATIVE_TOOLS, resolveAntigravityToolSet } from "@stella/runtime/kernel/integrations/antigravity-native-tools";
 import { resolveClaudeCodeToolSet } from "@stella/runtime/kernel/integrations/claude-code-native-tools";
 import type { ClaudeCodeCompaction } from "@stella/runtime/kernel/integrations/claude-code-compaction";
-import { codeCarriesAllTools, fitCodeDescriptionForClaudeCode } from "@stella/runtime/kernel/tools/code-catalog";
+import { fitCodeDescriptionForClaudeCode } from "@stella/runtime/kernel/tools/code-catalog";
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { residentContextAsOf, residentContextKind, withResidentContext } from "../stella/resident-context.ts";
 import { claudeCodeTranscript, type ClaudeCodeTranscriptMeta } from "@stella/runtime/kernel/integrations/claude-code-transcript";
@@ -116,7 +116,7 @@ export type CliEngineFlavor = {
   builtinTools: readonly string[];
   webTools: readonly string[];
   contextWindow(model: string): number;
-  toolSet(args: { role: ClaudeCodeRole; catalog: ClaudeCodeToolSpec[]; builtinsOff: boolean; allTools: boolean }): {
+  toolSet(args: { role: ClaudeCodeRole; catalog: ClaudeCodeToolSpec[]; builtinsOff: boolean }): {
     tools: ClaudeCodeToolSpec[];
     nativeTools: readonly string[];
   };
@@ -133,7 +133,7 @@ export const CLAUDE_CODE_FLAVOR: CliEngineFlavor = {
   builtinTools: CLAUDE_CODE_BUILTIN_TOOLS,
   webTools: CLI_WEB_TOOLS,
   contextWindow: claudeCodeContextWindow,
-  toolSet: ({ role, catalog, builtinsOff, allTools }) => resolveClaudeCodeToolSet({ role, catalog, builtinsOff, allTools }),
+  toolSet: ({ role, catalog, builtinsOff }) => resolveClaudeCodeToolSet({ role, catalog, builtinsOff }),
 };
 
 export const ANTIGRAVITY_CLI_API = "antigravity-cli-acp";
@@ -1086,9 +1086,6 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       role: binding.session.role,
       catalog,
       builtinsOff: binding.builtinsOff,
-      // On a model with every tool inside `code`, the harness already left the moved tools out and sent `code`'s
-      // all-tools catalog; the engine's own tools would only duplicate them.
-      allTools: codeCarriesAllTools(catalog.find((tool) => tool.name === "code")?.description),
     });
     const nativeTools = flavor === CLAUDE_CODE_FLAVOR ? set.nativeTools.filter((name) => offered.has(name)) : set.nativeTools;
     return { tools: set.tools, nativeTools };

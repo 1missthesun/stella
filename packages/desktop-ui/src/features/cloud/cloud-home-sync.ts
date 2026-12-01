@@ -689,9 +689,20 @@ export const runCloudHomeSync = async (
       SKILL_SCAN_INCOMPLETE_CODES.has(warning.code),
     )
   ) {
+    const deletionsToRetry = new Set<string>();
     for (const cloud of skillsBySlug.values()) {
       if (options.signal?.aborted) return interrupted();
       if (deviceSlugs.has(cloud.slug)) continue;
+      // Only a skill this computer synced, unchanged since, and gone from it now was deleted here.
+      // A skill another computer brought, or changed since, isn't this computer's to remove.
+      const known = cursor.skills[cloud.slug];
+      if (
+        !known ||
+        known.cloudRevision !== cloud.revision ||
+        known.cloudVersionId !== cloud.versionId
+      ) {
+        continue;
+      }
       let deletion: CloudSkillMirrorDeletion | null = null;
       try {
         deletion = await awaitBounded({
@@ -707,6 +718,7 @@ export const runCloudHomeSync = async (
         if (options.signal?.aborted) return interrupted();
       }
       if (deletion?.status === "deleted") continue;
+      if (deletion?.status !== "conflict") deletionsToRetry.add(cloud.slug);
       status =
         deletion?.status === "conflict"
           ? {
@@ -735,7 +747,9 @@ export const runCloudHomeSync = async (
       publishStatus();
     }
     for (const slug of Object.keys(cursor.skills)) {
-      if (!deviceSlugs.has(slug)) delete cursor.skills[slug];
+      if (!deviceSlugs.has(slug) && !deletionsToRetry.has(slug)) {
+        delete cursor.skills[slug];
+      }
     }
     persistCursor();
   }

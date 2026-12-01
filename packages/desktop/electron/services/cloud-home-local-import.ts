@@ -490,7 +490,15 @@ export const scanLocalCloudHome = async (
   );
   const skillEntries = await fs
     .readdir(skillsRoot, { withFileTypes: true })
-    .catch(() => []);
+    .catch(() => {
+      // Stella always keeps a skills folder, so one that is gone or unreadable was lost, not
+      // emptied: the scan says so, which keeps the sync from deleting cloud skills.
+      pushWarning(warnings, "skills", {
+        code: "read_failed",
+        message: "The skills folder could not be read.",
+      });
+      return [];
+    });
   const skillSlugs = skillEntries
     .filter(
       (entry) =>

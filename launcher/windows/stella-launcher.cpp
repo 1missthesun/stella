@@ -534,11 +534,21 @@ static wstring backendURL() {
     return gHasServer ? wide(gServer.origin) : kDefaultBackendURL;
 }
 
+static bool hydrationRunning();
+static void hydrationRetire();
+
 static void followServerFile() {
     if (O.backendOverride) return;
     Server next;
     bool has = loadServer(next);
     if (has == gHasServer && (!has || next == gServer)) return;
+    // A first-install hydration works in this install's folder, state and signing: it finishes here
+    // before anything names the other install, and its finished job goes with this install.
+    if (hydrationRunning()) {
+        LOG("server: first-install setup of %s is still running; switching once it has finished", utf8(P.app()).c_str());
+        while (hydrationRunning()) Sleep(250);
+    }
+    hydrationRetire();
     LOG("server: %s -> %s", gHasServer ? gServer.origin.c_str() : "default", has ? next.origin.c_str() : "default");
     gHasServer = has;
     gServer = has ? next : Server{};
@@ -5811,7 +5821,21 @@ static void hydrateMain() {
 
 static bool hydrationRunning() { return gHydrating && !gHydrateFinished; }
 
+// Forgets a finished hydration job, so the next app bundle (another install's, or this one's after a
+// reinstall) hydrates instead of reading as already done.
+static void hydrationRetire() {
+    if (!gHydrating || !gHydrateFinished) return;
+    {
+        std::lock_guard<std::mutex> lock(gHydrationLock);
+        gHydrateStep = "pending";
+    }
+    gHydrateFinished = false;
+    gHydrating = false;
+}
+
 static void hydrateStart() {
+    if (hydrationRunning()) return;
+    hydrationRetire();
     if (gHydrating.exchange(true)) return;
     std::thread(hydrateMain).detach();
 }
@@ -5827,17 +5851,19 @@ static bool electronForced() {
 
 static wstring prepareForLaunch() {
     for (auto &dir : {P.root, P.logs(), P.runtimes()}) mkdirs(dir);
-    if (!exists(P.app() + L"\\.git")) startBunPrefetch();
-    followServerFile();
     // Opening Stella again (or a restart) while hydration still installs the packages waits
     // for it, rather than installing them a second time beside it in the same folder. First:
     // until hydration places .git the app folder still reads as the bundle, and Stella started
-    // from it then finds the half-installed packages and fails.
+    // from it then finds the half-installed packages and fails. Before the server file is read:
+    // a switch to another install (a self-hosted server) must not start while this install's
+    // hydration still signs, saves and installs in it.
     if (hydrationRunning()) {
         LOG("launcher: first-install setup is still running; waiting for it before starting Stella");
         progress("Finishing setup…", 0.40, 0.90);
         while (hydrationRunning()) Sleep(250);
     }
+    followServerFile();
+    if (!exists(P.app() + L"\\.git")) startBunPrefetch();
     {
         // Hydration moves its checkout into place, then signs it and only then forgets the
         // bundle's commit: a launcher stopped in between (killed, signed out, shut down)

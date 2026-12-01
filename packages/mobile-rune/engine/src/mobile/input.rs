@@ -170,5 +170,5 @@ fn standin(n: u32, p: &Props, value: &str) -> El {
         ..p.clone()
     };
     let len = content.len();
-    text::apply(rune::text(content), &look, len).w_full().inert().live_opacity(&native::standin(n))
+    text::apply(rune::text(content), &look, len).key(native::STANDIN_KEY).w_full().inert().live_opacity(&native::standin(n))
 }

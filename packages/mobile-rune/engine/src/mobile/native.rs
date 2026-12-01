@@ -26,17 +26,16 @@ thread_local! {
     static KEYS: RefCell<HashMap<u32, (u32, String)>> = RefCell::new(HashMap::new());
     /// Fields hidden because something Rune draws covers them (a page, a drawer, a dialog).
     static COVERED: RefCell<std::collections::HashSet<u32>> = RefCell::new(Default::default());
-    /// Fields whose rect changed since the last cover check: a pick reads the last presented
-    /// frame, where a field that just moved wasn't yet, so they wait a frame.
-    static MOVED: RefCell<std::collections::HashSet<u32>> = RefCell::new(Default::default());
     /// Each field's top-level layer (the window root's child it's drawn in) as a pick last found
-    /// it. Only another layer covers a field (a page, a drawer, a dialog, the launch splash):
-    /// within its own layer a pick can land on its parent while it grows or moves.
+    /// it. Only another layer covers a field (a page, a drawer, a menu, a sheet, the launch
+    /// splash): within its own layer an element over the field's box is part of the same
+    /// surface (an invisible full-window box, a container), not something drawn over its text.
     static PATHS: RefCell<HashMap<u32, String>> = RefCell::new(HashMap::new());
-    /// Consecutive cover checks that found each field covered; it hides at two.
-    static VOTES: RefCell<HashMap<u32, u8>> = RefCell::new(HashMap::new());
-    /// Frames left to re-check covers after a commit, since a pick reads the last presented frame.
-    static RECHECK: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// Covered fields the last frame found uncovered, and since when (seconds): they show again
+    /// once the screen settles, or after [`UNCOVER_WAIT`] if it keeps moving.
+    static CLEARING: RefCell<HashMap<u32, f64>> = RefCell::new(HashMap::new());
+    /// The clock [`CLEARING`] counts on.
+    static EPOCH: std::time::Instant = std::time::Instant::now();
     /// The placed views that are web views (`webview.rs`) rather than text fields.
     static WEBS: RefCell<std::collections::HashSet<u32>> = RefCell::new(Default::default());
     /// Web views whose box doesn't show (a hidden ancestor, clipped away): hidden whatever covers them.
@@ -52,11 +51,19 @@ thread_local! {
     static HANDOFFS: RefCell<Vec<(u64, Handoff)>> = const { RefCell::new(Vec::new()) };
     /// Frames synced so far.
     static SYNCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Covered text fields whose text view waits for its stand-in to be drawn before it hides,
+    /// and the sync it began waiting at.
+    static HIDING: RefCell<HashMap<u32, u64>> = RefCell::new(HashMap::new());
 }
 
+/// The stand-in's key within its field (`input::build`).
+pub const STANDIN_KEY: &str = "standin";
+
+/// Syncs a covered text view waits at most for its stand-in to be drawn (one that isn't, under a
+/// page faded out, say, still hides).
+const HIDE_WAIT: u64 = 3;
+
 enum Handoff {
-    /// Hide the text view: its stand-in has been drawn since.
-    Hide(u32),
     /// Drop the stand-in: the text view has shown since.
     Standin(u32),
 }
@@ -67,10 +74,10 @@ pub fn standin(n: u32) -> rune::Live<f32> {
 }
 
 fn hand_off(h: Handoff) {
-    // Two syncs on: the sync ending the frame after the one this change can first be drawn in.
+    // Two syncs on: made before this frame's sync, the change is first drawn in the next frame,
+    // whose sync is the second from now.
     let at = SYNCS.with(|c| c.get()) + 2;
     HANDOFFS.with(|q| q.borrow_mut().push((at, h)));
-    RECHECK.with(|c| c.set(c.get().max(3)));
 }
 
 fn run_handoffs() {
@@ -86,12 +93,6 @@ fn run_handoffs() {
     });
     for h in due {
         match h {
-            // Still covered (an uncover since would have dropped it): hide the text view.
-            Handoff::Hide(n) => {
-                if COVERED.with(|c| c.borrow().contains(&n)) {
-                    send(json!({ "t": "hideField", "n": n }));
-                }
-            }
             Handoff::Standin(n) => {
                 if !COVERED.with(|c| c.borrow().contains(&n)) {
                     STANDINS.with(|m| {
@@ -307,18 +308,37 @@ pub fn place(window: u32, n: u32, key: &str, r: [f32; 4]) {
         let old = m.insert(n, r);
         old.is_none_or(|o| o.iter().zip(r.iter()).any(|(a, b)| (a - b).abs() > 0.01))
     });
-    if moved {
-        MOVED.with(|m| m.borrow_mut().insert(n));
-        if !COVERED.with(|c| c.borrow().contains(&n)) && !UNSEEN.with(|u| u.borrow().contains(&n)) {
-            send(json!({ "t": verb(n, "place"), "n": n, "window": window, "rect": r }));
-        }
-        note_commit();
+    // A covered field stays put, hidden, except while it waits to hide (still showing, over its
+    // stand-in): it moves with the stand-in, so the two stay one.
+    let shows = !COVERED.with(|c| c.borrow().contains(&n)) || hiding(n);
+    if moved && shows && !UNSEEN.with(|u| u.borrow().contains(&n)) {
+        send(json!({ "t": verb(n, "place"), "n": n, "window": window, "rect": r }));
     }
 }
 
-/// Something changed on screen: check the fields' covers over the next few frames.
-pub fn note_commit() {
-    RECHECK.with(|c| c.set(3));
+/// Field `n`'s text view waits for its stand-in to show before it hides.
+fn hiding(n: u32) -> bool {
+    HIDING.with(|h| h.borrow().contains_key(&n))
+}
+
+/// Hides the covered text views whose stand-ins the frame just drawn shows (or that waited
+/// [`HIDE_WAIT`] syncs): made before this frame's sync, the hide lands with this frame, so the
+/// field's text is on screen throughout, the text view's or the stand-in's.
+fn finish_hides<S: 'static>(rt: &rune::Runtime<S>) {
+    let syncs = SYNCS.with(|c| c.get());
+    let waiting: Vec<(u32, u64)> = HIDING.with(|h| h.borrow().iter().map(|(n, at)| (*n, *at)).collect());
+    for (n, since) in waiting {
+        let key = KEYS.with(|k| k.borrow().get(&n).map(|(_, key)| key.clone()));
+        if !COVERED.with(|c| c.borrow().contains(&n)) || key.is_none() {
+            HIDING.with(|h| h.borrow_mut().remove(&n));
+            continue;
+        }
+        let drawn = key.and_then(|k| rt.presented(&format!("{k}/{STANDIN_KEY}"))).is_some_and(|(_, opacity)| opacity > 0.0);
+        if drawn || syncs >= since + HIDE_WAIT {
+            HIDING.with(|h| h.borrow_mut().remove(&n));
+            send(json!({ "t": "hideField", "n": n }));
+        }
+    }
 }
 
 fn picked_is(p: &rune::Picked, key: &str) -> bool {
@@ -333,78 +353,101 @@ fn picked_is(p: &rune::Picked, key: &str) -> bool {
     })
 }
 
-/// A UIKit text view sits above everything Rune draws, so a field Rune covers (a page or a
-/// drawer slid over it, a dialog) is hidden until it's uncovered: each frame after a change,
-/// the topmost element at the field's centre must be the field.
-pub fn check_covers<S: 'static>(tx: &mut rune::Tx) {
-    let left = RECHECK.with(|c| c.get());
-    if left == 0 {
-        return;
-    }
-    RECHECK.with(|c| c.set(left - 1));
-    tx.wake_after(std::time::Duration::from_millis(16));
-    let moved: std::collections::HashSet<u32> = MOVED.with(|m| std::mem::take(&mut *m.borrow_mut()));
-    if !moved.is_empty() {
-        RECHECK.with(|c| c.set(c.get().max(2)));
-    }
-    let fields: Vec<(u32, u32, String, [f32; 4])> = KEYS.with(|k| {
-        let k = k.borrow();
-        RECTS.with(|r| r.borrow().iter().filter(|(n, _)| !moved.contains(n)).filter_map(|(n, rect)| k.get(n).map(|(w, key)| (*n, *w, key.clone(), *rect))).collect())
-    });
+/// How long a covered field waits, once nothing covers it, for the screen to settle before its
+/// text view shows again (seconds). What closes over it (a menu, a sheet, the drawer's veil)
+/// leaves with an exit animation that picks no longer find, so the text view, which sits above
+/// everything Rune draws, would show through it; the stand-in draws the text under it meanwhile.
+const UNCOVER_WAIT: f64 = 0.4;
+
+/// A frame's wait (seconds), for a hand-off that needs the next frames drawn.
+const FRAME: f64 = 0.016;
+
+/// Where a field is probed for covers, as fractions of its drawn box: its middle and, just inside
+/// them, its four corners, so a menu or a sheet over part of it counts.
+const PROBES: [[f32; 2]; 5] = [[0.5, 0.5], [0.08, 0.2], [0.92, 0.2], [0.08, 0.8], [0.92, 0.8]];
+
+/// A native view (a UIKit/Android text view, a web view) sits above everything Rune draws, so one
+/// that Rune draws something over (a page or a drawer slid over it, a menu, a sheet) is hidden
+/// while it's covered, its stand-in drawing its text in its place under the cover. Run right after
+/// each frame (`sme_frame_at`), before [`sync`] places the views: the picks and the field rects
+/// both come from the frame just drawn, so the view hides with the very frame that covers it,
+/// while it moves too (a drawer sliding the page aside), rather than frames later. Returns how
+/// soon (seconds) to check again when a field waits to show again and nothing else will draw.
+pub fn check_covers<S: 'static>(rt: &rune::Runtime<S>, drew: bool, animating: bool) -> Option<f64> {
+    let fields: Vec<(u32, u32, String, [f32; 4])> = DRAWN.with(|d| d.borrow().iter().map(|(n, (w, k, r))| (*n, *w, k.clone(), r.get())).collect());
+    let now = EPOCH.with(|e| e.elapsed().as_secs_f64());
+    let mut wake: Option<f64> = None;
+    let layer = |p: &rune::Picked| p.path().split('/').nth(1).unwrap_or("").to_owned();
+    finish_hides(rt);
     for (n, window, key, r) in fields {
-        tx.element_at(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, move |_s: &mut S, picked: Option<rune::Picked>, _tx: &mut rune::Tx| {
-            // The pick answers after the next layout: a field that moved meanwhile (the composer
-            // riding up on the keyboard) was asked about where it no longer is. Ask again.
-            if RECTS.with(|m| m.borrow().get(&n).copied()) != Some(r) {
-                RECHECK.with(|c| c.set(c.get().max(2)));
-                return;
-            }
-            let own = picked.as_ref().is_some_and(|p| picked_is(p, &key));
-            let layer = |p: &rune::Picked| p.path().split('/').nth(1).unwrap_or("").to_owned();
-            if let Some(p) = picked.as_ref().filter(|_| own) {
+        if !KEYS.with(|k| k.borrow().contains_key(&n)) {
+            continue;
+        }
+        let was = COVERED.with(|c| c.borrow().contains(&n));
+        let covered = if !drew || (r[2] <= 0.0 && r[3] <= 0.0) {
+            // Nothing new drawn (or the field wasn't, being out of sight): as the last frame found
+            // it, a field waiting to show again still waiting.
+            was && !CLEARING.with(|c| c.borrow().contains_key(&n))
+        } else {
+            let picks: Vec<rune::Picked> = PROBES.iter().filter_map(|[fx, fy]| rt.element_at(r[0] + r[2] * fx, r[1] + r[3] * fy)).collect();
+            if let Some(p) = picks.iter().find(|p| picked_is(p, &key)) {
                 PATHS.with(|m| m.borrow_mut().insert(n, layer(p)));
             }
-            let same_layer = picked.as_ref().is_some_and(|p| PATHS.with(|m| m.borrow().get(&n).is_some_and(|l| *l == layer(p))));
-            let hit = !own && !same_layer;
-            let votes = VOTES.with(|v| {
-                let mut v = v.borrow_mut();
-                let e = v.entry(n).or_insert(0);
-                *e = if hit { e.saturating_add(1) } else { 0 };
-                *e
-            });
-            let was_covered = COVERED.with(|c| c.borrow().contains(&n));
-            if hit && votes < 2 && !was_covered {
-                RECHECK.with(|c| c.set(c.get().max(1)));
-                return;
+            let own_layer = PATHS.with(|m| m.borrow().get(&n).cloned());
+            let covered = picks.iter().any(|p| !picked_is(p, &key) && own_layer.as_deref() != Some(layer(p).as_str()));
+            if covered && std::env::var_os("STELLA_DEBUG_COVERS").is_some() && !was {
+                let by = picks.iter().find(|p| !picked_is(p, &key)).map(|p| p.path().to_owned());
+                eprintln!("stella-engine: field {n} ({key}) covered by {by:?}");
             }
-            let covered = hit;
-            let was = COVERED.with(|c| if covered { !c.borrow_mut().insert(n) } else { c.borrow_mut().remove(&n) });
-            if covered == was {
-                return;
+            covered
+        };
+        let web = WEBS.with(|w| w.borrow().contains(&n));
+        if covered {
+            CLEARING.with(|c| c.borrow_mut().remove(&n));
+            if was {
+                continue;
             }
-            if std::env::var_os("STELLA_DEBUG_COVERS").is_some() {
-                eprintln!("stella-engine: field {n} ({key}) covered={covered} by {:?}", picked.as_ref().map(|p| (p.key().map(str::to_owned), p.path().to_owned())));
-            }
-            let web = WEBS.with(|w| w.borrow().contains(&n));
-            if covered && !web {
+            COVERED.with(|c| c.borrow_mut().insert(n));
+            if web {
+                send(json!({ "t": verb(n, "hideField"), "n": n }));
+            } else {
                 // The stand-in takes over under whatever covers the field (it slides, blurs and
-                // fades with the page), and the text view hides once it's drawn.
+                // fades with the page); the text view hides with the first frame that draws it
+                // (`finish_hides`), so the text never blinks out.
                 standin(n).set(1.0);
                 rebuild(n);
-                hand_off(Handoff::Hide(n));
-                _tx.wake_after(std::time::Duration::from_millis(16));
-            } else if covered {
-                send(json!({ "t": verb(n, "hideField"), "n": n }));
-            } else if UNSEEN.with(|u| u.borrow().contains(&n)) {
-            } else if let Some(rect) = RECTS.with(|m| m.borrow().get(&n).copied()) {
-                send(json!({ "t": verb(n, "place"), "n": n, "window": window, "rect": rect }));
-                if !web {
-                    hand_off(Handoff::Standin(n));
-                    _tx.wake_after(std::time::Duration::from_millis(16));
-                }
+                HIDING.with(|h| h.borrow_mut().insert(n, SYNCS.with(|c| c.get())));
             }
-        });
+            continue;
+        }
+        if !was {
+            continue;
+        }
+        let since = CLEARING.with(|c| *c.borrow_mut().entry(n).or_insert(now));
+        let waited = now - since;
+        if animating && waited < UNCOVER_WAIT {
+            let left = UNCOVER_WAIT - waited;
+            wake = Some(wake.map_or(left, |w: f64| w.min(left)));
+            continue;
+        }
+        CLEARING.with(|c| c.borrow_mut().remove(&n));
+        COVERED.with(|c| c.borrow_mut().remove(&n));
+        if std::env::var_os("STELLA_DEBUG_COVERS").is_some() {
+            eprintln!("stella-engine: field {n} ({key}) uncovered");
+        }
+        if UNSEEN.with(|u| u.borrow().contains(&n)) {
+        } else if let Some(rect) = RECTS.with(|m| m.borrow().get(&n).copied()) {
+            send(json!({ "t": verb(n, "place"), "n": n, "window": window, "rect": rect }));
+            if !web {
+                hand_off(Handoff::Standin(n));
+            }
+        }
     }
+    if !HANDOFFS.with(|q| q.borrow().is_empty()) || !HIDING.with(|h| h.borrow().is_empty()) {
+        // A hand-off or a hide waits for the next frames.
+        wake = Some(wake.map_or(FRAME, |w: f64| w.min(FRAME)));
+    }
+    wake
 }
 
 pub fn webs() -> Vec<u32> {
@@ -451,9 +494,9 @@ pub fn forget(n: u32) {
     KEYS.with(|k| k.borrow_mut().remove(&n));
     COVERED.with(|c| c.borrow_mut().remove(&n));
     UNSEEN.with(|u| u.borrow_mut().remove(&n));
-    VOTES.with(|v| v.borrow_mut().remove(&n));
     PATHS.with(|m| m.borrow_mut().remove(&n));
-    MOVED.with(|m| m.borrow_mut().remove(&n));
+    CLEARING.with(|c| c.borrow_mut().remove(&n));
+    HIDING.with(|h| h.borrow_mut().remove(&n));
     DRAWN.with(|d| d.borrow_mut().remove(&n));
     STANDINS.with(|m| m.borrow_mut().remove(&n));
     if had {

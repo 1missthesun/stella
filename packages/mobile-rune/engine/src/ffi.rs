@@ -296,6 +296,8 @@ pub extern "C" fn sme_frame_at(h: *mut Host, ahead: f64) -> SmeFrame {
     let t_sync = crate::trace::begin();
     #[cfg(any(target_os = "ios", target_os = "android"))]
     crate::webview::check_seen();
+    // Before the views are placed: one this frame covers hides with it.
+    let covers_wake = crate::native::check_covers(h.host.runtime(), f.drew, f.animating || crate::stage::moving());
     crate::native::sync();
     #[cfg(any(target_os = "ios", target_os = "android"))]
     crate::webview::sync();
@@ -316,7 +318,11 @@ pub extern "C" fn sme_frame_at(h: *mut Host, ahead: f64) -> SmeFrame {
         crate::native::send(json!({ "t": "haptic", "kind": format!("{hp:?}") }));
     }
     let scrolling = h.host.runtime().scroll_active();
-    SmeFrame { drew: f.drew, animating: f.animating || crate::stage::moving(), wake_after: f.wake_after_secs.unwrap_or(-1.0), cpu_us: f.cpu_us, scrolling }
+    let wake_after = match (f.wake_after_secs, covers_wake) {
+        (Some(a), Some(b)) => a.min(b),
+        (a, b) => a.or(b).unwrap_or(-1.0),
+    };
+    SmeFrame { drew: f.drew, animating: f.animating || crate::stage::moving(), wake_after, cpu_us: f.cpu_us, scrolling }
 }
 
 #[unsafe(no_mangle)]

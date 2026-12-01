@@ -12,6 +12,7 @@ import {
   sandboxLifecycleFailureFields,
 } from "../sandbox-lifecycle.js";
 import type { AgentHistoryRow } from "@stella/executor-cloud/agent-history";
+import { acquireAgentContainerSlot } from "../agent-container.js";
 import type { BuildSessionInternals } from "./host.js";
 import { retireLegacyAppTurn } from "./session-core.js";
 import { validBuilderFallbackMessages } from "./public-helpers.js";
@@ -21,9 +22,17 @@ import {
   OwnerPurgeFenceError,
 } from "./shared/errors.js";
 import {
+  TURN_BROKER_MAX_TTL_MS,
+  renewTurnBrokerCredential,
+  turnBrokerStorageKey,
+  type TurnBrokerRecord,
+} from "../turn-credential-broker.js";
+import {
   AGENT_RECOVERY_PENDING_KEY,
+  AGENT_STALLED_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
+  agentLivenessWindowMs,
   BUILDER_FALLBACK_MAX_RETRIES,
   OWNER_FENCE_LEASE_RETRY_MS,
   agentExecutionMarkerKey,
@@ -105,6 +114,7 @@ export const runScheduledTurnAlarm = async (
       Number.isFinite(watchdogDeadlineAt) &&
       watchdogDeadlineAt > Date.now()
     ) {
+      await renewRunningAgentCredentials(host, turn);
       // setAlarm() can race an alarm delivery that Cloudflare has already begun.
       await host.setExactTurnAlarm(
         turn,
@@ -129,8 +139,9 @@ export const runScheduledTurnAlarm = async (
         threadId: turn.threadId,
         watchdogDeadlineAt,
       });
+      await host.ctx.storage.put(AGENT_STALLED_KEY, agentRecoveryIdentity(turn));
       await running
-        .interrupt(new Error("The agent ran out of time and was stopped."))
+        .interrupt(new Error(stalledText(turn, null).threadError))
         .catch((error) => {
           log("error", "agent_watchdog_hung_execution_interrupt_failed", {
             turnId: turn.turnId,
@@ -144,6 +155,83 @@ export const runScheduledTurnAlarm = async (
   }
   const alarmTurn = { ...turn };
   await host.trackTurn(turn.turnId, host.runAlarmWithLease(alarmTurn));
+};
+
+// Every 10 minutes, inside the owner gate's agent-container prune horizon (TURN_TIMEOUT_MS + 1 minute).
+const CREDENTIAL_RENEW_MARGIN_MS = 20 * 60_000;
+
+/**
+ * A running turn's broker credential and owner-fence lease are each bounded to
+ * 30 minutes, and its owner-gate container hold is pruned once it looks stale;
+ * the heartbeat renews all three while the turn is live, so none needs a
+ * lifetime as long as the turn's.
+ */
+const renewRunningAgentCredentials = async (
+  host: AlarmsRecoveryHost,
+  turn: TurnRequest,
+): Promise<void> => {
+  if (!Number.isSafeInteger(turn.attemptGeneration)) return;
+  const key = turnBrokerStorageKey({
+    turnId: turn.turnId,
+    attemptGeneration: turn.attemptGeneration!,
+  });
+  const record = await host.ctx.storage.get<TurnBrokerRecord>(key);
+  if (
+    !record ||
+    record.state !== "active" ||
+    record.expiresAt - Date.now() > CREDENTIAL_RENEW_MARGIN_MS
+  ) {
+    return;
+  }
+  try {
+    const leased = { ...turn };
+    leased.ownerPurgeGeneration = await host.registerTurn(leased);
+    await host.assertTurnWritable(leased);
+    const sandboxId = await host.ctx.storage.get<string>("sandboxId");
+    if (sandboxId && turn.agentRole !== "orchestrator") {
+      await acquireAgentContainerSlot(host.env, turn.ownerId, sandboxId);
+    }
+  } catch (error) {
+    log("error", "agent_turn_lease_renewal_failed", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      message: errorMessage(error),
+    });
+    return;
+  }
+  const renewed = await host.ctx.storage.transaction(async (txn) => {
+    const current = await txn.get<TurnBrokerRecord>(key);
+    if (!current || current.capabilityHash !== record.capabilityHash) {
+      return null;
+    }
+    const next = renewTurnBrokerCredential(
+      current,
+      Date.now(),
+      TURN_BROKER_MAX_TTL_MS,
+    );
+    if (next) await txn.put(key, next);
+    return next;
+  });
+  log(renewed ? "info" : "error", "agent_turn_credentials_renewed", {
+    turnId: turn.turnId,
+    threadId: turn.threadId,
+    renewed: Boolean(renewed),
+    ...(renewed ? { brokerExpiresAt: renewed.expiresAt } : {}),
+  });
+};
+
+const stalledText = (
+  turn: Pick<TurnRequest, "watchdogMs">,
+  report: string | null,
+): { message: string; threadError: string } => {
+  const minutes = Math.round(agentLivenessWindowMs(turn) / 60_000);
+  const stopped = `The agent made no progress for ${minutes} minutes, so Stella stopped it.`;
+  return {
+    message: report
+      ? `${stopped} Its workspace changes were saved, and this is the last report it had produced:\n\n${report}`
+      : `${stopped} Its workspace changes were saved. Try again.`,
+    threadError: stopped,
+  };
 };
 
 export const runAlarmWithLease = async (
@@ -335,9 +423,13 @@ export const runAlarm = async (
     await host.setExactTurnAlarm(turn, Date.now() + 30_000);
     return;
   }
+  const stalled =
+    (await host.ctx.storage.get<string>(AGENT_STALLED_KEY)) ===
+    agentRecoveryIdentity(turn);
   if (marker) {
-    const lost =
-      "The agent stopped unexpectedly. Its workspace changes were saved, but its report could not be recovered.";
+    const lost = stalled
+      ? stalledText(turn, null).threadError
+      : "The agent stopped unexpectedly. Its workspace changes were saved, but its report could not be recovered.";
     try {
       await host.recoverAgentTurnAfterExecutorLoss(
         turn,
@@ -373,7 +465,9 @@ export const runAlarm = async (
       turn,
       residentLeftover
         ? STOPPED_BY_UPDATE
-        : executorLossText(recoveredAgentReport(host, turn)),
+        : stalled
+          ? stalledText(turn, recoveredAgentReport(host, turn))
+          : executorLossText(recoveredAgentReport(host, turn)),
     );
     return;
   }
@@ -392,10 +486,14 @@ export const runAlarm = async (
     attemptGeneration: turn.attemptGeneration!,
     kind: "failed",
     payload: {
-      message: "This took longer than expected, so Stella stopped. Try again.",
+      message: stalled
+        ? `${stalledText(turn, null).threadError} Try again.`
+        : "The agent couldn't get started, so Stella stopped it. Try again.",
       reason: "timeout",
     },
-    threadError: "The agent ran out of time and was stopped.",
+    threadError: stalled
+      ? stalledText(turn, null).threadError
+      : "The agent couldn't get started.",
     terminateSandbox: true,
   };
   if (!(await host.claimTerminalDecision(turn, timeoutPending))) {

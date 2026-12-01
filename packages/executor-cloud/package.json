@@ -13,6 +13,7 @@
     "./cloud-agent-message-protocol": "./src/cloud-agent-message-protocol.ts",
     "./cloud-view-protocol": "./src/cloud-view-protocol.ts",
     "./cloud-activity-protocol": "./src/cloud-activity-protocol.ts",
+    "./cloud-world-capability-protocol": "./src/cloud-world-capability-protocol.ts",
     "./cloud-code-connect-protocol": "./src/cloud-code-connect-protocol.ts",
     "./cloud-browser-broker-protocol": "./src/cloud-browser-broker-protocol.ts",
     "./claude-login-protocol": "./src/claude-login-protocol.ts"

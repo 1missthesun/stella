@@ -90,8 +90,14 @@ import {
 import {
   pullWorldProjection,
   pushWorldProjection,
+  renewableWorldAccess,
   type WorldSyncAccess,
 } from "./world-sync.js";
+import {
+  CLOUD_WORLD_CAPABILITY_PATH,
+  type CloudWorldCapabilityRequest,
+  type CloudWorldCapabilityResponse,
+} from "./cloud-world-capability-protocol.js";
 import {
   cloudAgentProgressFromStream,
   cloudClaudeRoleProfile,
@@ -436,6 +442,19 @@ export const runAgentTurn = (
       const workspaceStateDir = toolStateDir(workspaceRoot);
       const driveWorkspace = worldDriveWorkspace(workspaceRoot);
       const toolHome = CLOUD_TOOL_HOME;
+      const world = renewableWorldAccess(input.world, async () => {
+        const response = await broker.postJson(CLOUD_WORLD_CAPABILITY_PATH, {
+          turnId: input.turnId,
+        } satisfies CloudWorldCapabilityRequest);
+        if (!response.ok) {
+          throw new Error(`the broker answered ${response.status}`);
+        }
+        const body = (await response.json()) as Partial<CloudWorldCapabilityResponse>;
+        if (typeof body.capability !== "string" || !body.capability) {
+          throw new Error("the broker returned no capability");
+        }
+        return body.capability;
+      });
       markTurnStep("worldPullStarted");
       yield* Effect.tryPromise({
         try: () =>
@@ -930,7 +949,7 @@ export const runAgentTurn = (
         try {
           await pushWorldProjection({
             root: workspaceRoot,
-            access: input.world,
+            access: await world.fresh(),
           });
           return undefined;
         } catch (error) {
@@ -1073,7 +1092,9 @@ export const runAgentTurn = (
         const results = await Promise.allSettled([
           toolHost.shutdown(),
           claudeToolMcpHost?.close() ?? Promise.resolve(),
-          pushWorldProjection({ root: workspaceRoot, access: input.world }),
+          world.fresh().then((access) =>
+            pushWorldProjection({ root: workspaceRoot, access }),
+          ),
         ]);
         return results.flatMap((result) =>
           result.status === "rejected" ? [asError(result.reason)] : [],

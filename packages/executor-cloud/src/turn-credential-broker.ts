@@ -516,11 +516,6 @@ export class TurnCredentialBrokerClient {
   ): Promise<T> {
     const run = this.#tail.then(async () => {
       if (this.#closedReason) throw this.#closedReason;
-      if (Date.now() >= this.identity.expiresAt) {
-        const expired = new Error("Turn credential broker capability expired.");
-        this.close(expired);
-        throw expired;
-      }
 
       const method = init.method;
       const pathValue = targetPath(target);

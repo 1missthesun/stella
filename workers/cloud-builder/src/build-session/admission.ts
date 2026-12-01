@@ -33,6 +33,7 @@ import {
   AGENT_THREAD_SANDBOX_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
+  agentLivenessWindowMs,
   agentRecoveryIdentity,
   CLOUD_TURN_SOURCES,
   OWNER_GATE_REFUSAL_STATUS,
@@ -629,7 +630,7 @@ export const acceptAgentTurn = async (
     );
   }
   const watchdogDeadlineAt =
-    Date.now() + Math.max(1_000, turn.watchdogMs ?? 15 * 60_000);
+    Date.now() + agentLivenessWindowMs(turn);
   await host.mutateExactTurn(turn, async (txn) => {
     await txn.put(AGENT_WATCHDOG_DEADLINE_KEY, watchdogDeadlineAt);
     await txn.setAlarm(

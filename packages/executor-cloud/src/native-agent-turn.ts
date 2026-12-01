@@ -1104,16 +1104,15 @@ export const runCloudClaude = async (options: {
       backgroundHoldTimer?.interruptUnsafe();
       backgroundHoldTimer = undefined;
     };
-    const backgroundHoldUntil = performance.timeOrigin + CLOUD_CLAUDE_BACKGROUND_HOLD_LIMIT_MS;
     const backgroundHoldable = (): boolean =>
       options.quietEnd !== undefined &&
       !options.quietEnd.done() &&
-      liveBackgroundTasks > 0 &&
-      Date.now() < backgroundHoldUntil;
+      liveBackgroundTasks > 0;
     const holdForBackground = (): boolean => {
-      const until = backgroundHoldUntil;
       if (!backgroundHoldable()) return false;
       if (heldForBackground) return true;
+      // A hold is silent toward the broker, so it must end well inside the session's liveness window.
+      const until = Date.now() + CLOUD_CLAUDE_BACKGROUND_HOLD_LIMIT_MS;
       heldForBackground = true;
       markTurnStep("claudeHeldForBackground");
       backgroundHoldTimer = Effect.runFork(

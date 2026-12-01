@@ -60,7 +60,10 @@ import {
   WORLD_ROOT,
   worldName,
 } from "../workspace.js";
-import { issueWorldCapability } from "../world-capability.js";
+import {
+  issueWorldCapability,
+  WORLD_CAPABILITY_TTL_MS,
+} from "../world-capability.js";
 import { conversationWorldName } from "../slack/scope.js";
 import {
   SANDBOX_EXECUTOR,
@@ -90,6 +93,7 @@ import {
   AGENT_RECOVERY_PENDING_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
+  agentLivenessWindowMs,
   agentExecutionMarkerKey,
   BUILD_SESSION_CONTAINER_SIZE_KEYS,
   agentRecoveryIdentity,
@@ -695,7 +699,7 @@ export const runContainerAgentTurn = async (
       execution.assertActive();
       await host.assertAgentExecutionActive(turn, execution);
       const watchdogDeadlineAt =
-        Date.now() + Math.max(1_000, turn.watchdogMs ?? 15 * 60_000);
+        Date.now() + agentLivenessWindowMs(turn);
       await host.ctx.storage.put(
         AGENT_WATCHDOG_DEADLINE_KEY,
         watchdogDeadlineAt,
@@ -1804,7 +1808,7 @@ export const runAgentAttempt = async (
     identity: brokerIdentity,
     endpoint: turn.turnBrokerRoute.endpoint,
     now: Date.now(),
-    ttlMs: Math.max(1, Math.min(TURN_BROKER_MAX_TTL_MS, args.commandTimeoutMs)),
+    ttlMs: TURN_BROKER_MAX_TTL_MS,
   });
   const brokerRecordKey = turnBrokerStorageKey(brokerIdentity);
   await host.ctx.storage.put(brokerRecordKey, issuedBroker.record);
@@ -1931,7 +1935,7 @@ export const runAgentAttempt = async (
             turnId: turn.turnId,
             attemptGeneration: turn.attemptGeneration!,
             now: Date.now(),
-            ttlMs: Math.max(1, Math.min(30 * 60_000, args.commandTimeoutMs)),
+            ttlMs: WORLD_CAPABILITY_TTL_MS,
           }),
         },
         ...(claudeAccount ? { claudeAccount } : {}),
@@ -1970,7 +1974,8 @@ export const runAgentAttempt = async (
         CLOUD_TURN_ATTEMPT_DIRECTORY_FLAG,
         attemptPaths.directory,
       ],
-      args.commandTimeoutMs,
+      // No fixed length: the session's liveness watchdog ends a turn that stops making progress.
+      null,
       {
         cwd: "/opt/stella",
         env: executorSessionEnvironment(),

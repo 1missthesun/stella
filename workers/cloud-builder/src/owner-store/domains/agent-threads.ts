@@ -2025,6 +2025,55 @@ const messageAgent = async (ctx: OwnerContext, args: MessageArgs): Promise<Messa
 
 const messageDelivery = (result: AgentControlResult): MessageDelivery => agentMessageDelivery(result);
 
+/**
+ * A cloud chat's Stella messaging an agent it started in a container. The message goes through the command outbox like
+ * any other, so it stays owed until that agent's attempt admits it into its model, or is offered again to the next
+ * attempt. Its text is delivered as given: framed by Stella already, or the user's own words typed to that agent.
+ */
+const chatMessage = async (ctx: OwnerContext, raw: unknown): Promise<AgentControlResult> => {
+  const args = object({
+    ownerGeneration: generation,
+    conversationId: id(256),
+    messageId: id(),
+    threadId: id(256),
+    text: string({ max: AGENT_MESSAGE_MAX_CHARS * 2 }),
+  })(raw);
+  if (!CONTROL_REQUEST_ID_PATTERN.test(args.messageId)) {
+    throw new RpcError("BAD_REQUEST", "That message could not be sent. Try again.");
+  }
+  const prior = readCommand(ctx.db, args.messageId);
+  if (prior?.result_json && prior.state !== "failed") return JSON.parse(prior.result_json) as AgentControlResult;
+  const text = args.text.trim();
+  if (!text || text.length > AGENT_MESSAGE_MAX_CHARS) {
+    throw new RpcError("BAD_REQUEST", `A message must be 1 to ${AGENT_MESSAGE_MAX_CHARS} characters.`);
+  }
+  const thread = readConversationThread(ctx.db, args.conversationId, args.threadId);
+  if (
+    !thread ||
+    (thread.conversation_id !== args.conversationId && thread.origin_conversation_id !== args.conversationId)
+  ) {
+    throw new RpcError("NOT_FOUND", `No agent ${args.threadId} here.`, { reason: "message_target_not_found" });
+  }
+  await assertGeneration(ctx, args.ownerGeneration);
+  enforceOwnerRateLimit(
+    ctx.db,
+    ctx.now,
+    "agentThreads.message",
+    { count: 120, windowMs: 10 * 60_000 },
+    "Too many agent messages at once. Wait a moment and try again.",
+  );
+  return await deliverAgentMessage(ctx, {
+    ownerGeneration: args.ownerGeneration,
+    commandId: args.messageId,
+    to: thread.thread_id,
+    text,
+    framed: true,
+    from: { threadId: args.conversationId, label: "Stella" },
+    kind: "message",
+    source: `cloud:${args.conversationId}`,
+  });
+};
+
 const conversationOfThread = (ctx: OwnerContext, threadId: string): string | null => {
   const direct = ctx.db.one<{ conversation_id: string }>(
     "SELECT conversation_id FROM conversations WHERE conversation_id = ?",
@@ -6221,6 +6270,7 @@ export const agentThreadsDomain = {
     "agentThreads.cancelOnDevice": cancelDeviceForCloud,
     "agentThreads.deviceSettled": deviceSettled,
     "agentThreads.admitted": admitCommands,
+    "agentThreads.chatMessage": chatMessage,
     "agentThreads.switchOwnModel": switchOwnModel,
     "agentThreads.invariants": (ctx, raw) =>
       agentInvariants(ctx.db, ctx.now, object({ days: optional(number({ int: true, min: 1, max: 90 })) })(raw ?? {}).days ?? 7),

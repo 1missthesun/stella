@@ -64,7 +64,6 @@ import {
   agentLifecycleReport,
   dispatchCloudAgentTurn,
   isCloudAgentControlActive,
-  steerContainerAgent,
   toolScopedId,
   type CloudAgentAttemptProbe,
   type CloudAgentAttemptState,
@@ -756,15 +755,19 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
             messageId: await scopedId(authority, parentTurnId, "message", args.key),
             text: args.message,
           };
-          const piSteered = await this.steerPiThread(steer);
-          const steered =
-            piSteered.accepted || piSteered.reason === "not_running"
-              ? piSteered
-              : await steerContainerAgent({ ...steer, env: this.env });
-          if (!steered.accepted && steered.reason === "busy") {
-            throw new Error(
-              `${prior.threadId} is starting up or just finishing in its container. Send the message again in a moment.`,
-            );
+          const steered = await this.steerPiThread(steer);
+          if (!steered.accepted && steered.reason === "unknown") {
+            // An agent in its own container. The owner's command outbox delivers the message and keeps it owed until
+            // the agent's attempt admits it into its model (or offers it to the next attempt), and holds it while the
+            // container is starting or finishing.
+            await this.piOwnerCaller(authority).ownerInternal("agentThreads.chatMessage", {
+              ownerGeneration: authority.ownerGeneration,
+              conversationId: authority.conversationId,
+              messageId: steer.messageId,
+              threadId: prior.threadId,
+              text: args.message,
+            });
+            return;
           }
           if (steered.accepted) {
             await this.rememberCloudAgentControlReceipt({

@@ -594,6 +594,11 @@ export const piChatsFor = (
           if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to move agents to the cloud or your other computers.");
           return await runner.agentThreads.move(args);
         },
+        settleMove: async (args) => {
+          const runner = session.runnerCell.get();
+          if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to settle an agent's move.");
+          return await runner.agentThreads.settleMove(args);
+        },
       },
       usageLimits: {
         note: async (args) => {
@@ -641,6 +646,11 @@ export const piChatsFor = (
         const runner = session.runnerCell.get();
         if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to move agents to your other computers.");
         return await runner.agentThreads.handoff(args);
+      },
+      agentSettleMove: async (args) => {
+        const runner = session.runnerCell.get();
+        if (!runner?.getStellaSiteAuth()) throw new Error("Sign in to Stella to settle an agent's move.");
+        return await runner.agentThreads.settleMove(args);
       },
       flushClaudeSessions: async () => {
         await session.runnerCell.get()?.flushClaudeSessionSync(15_000);

@@ -54,6 +54,12 @@ export const agentStopMissText = (missed: readonly AgentStopMiss[]): string =>
         )
         .join("; ")}. Check agent_status, then stop it again.`;
 
+/** What Stella's cloud says of a move id: carried out (`where` it runs now), or never and now never will be. */
+export type AgentMoveSettlement = { outcome: "moved"; where: string } | { outcome: "refused"; reason: string };
+
+/** A move id Stella's cloud fenced when asked to settle it: no request under it is carried out any more. */
+export const AGENT_MOVE_FENCED = "agent_move_fenced";
+
 /** The cloud already holds an attempt under this request id: the request it names was carried out. */
 export const AGENT_REQUEST_ID_USED = "agent_request_id_used";
 
@@ -299,6 +305,15 @@ export type AgentThreadCalls = {
       execution?: CloudExecutionSelection;
     };
     result: AgentThreadControl & { where: string };
+  };
+  /**
+   * Settles a move whose answer was lost: whether the move under `moveId` (a handoff's `handoffId` or an outside
+   * move's `moveId`) was carried out, and if it was not, fences that id so no copy of the request still on its way
+   * can carry it out later. Either answer is final for that id.
+   */
+  "agentThreads.settleMove": {
+    args: { ownerGeneration: string; moveId: string; threadId: string };
+    result: AgentMoveSettlement;
   };
   "agentThreads.move": {
     args: {

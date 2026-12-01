@@ -296,6 +296,9 @@ export type DesktopChatsOptions = {
   agentHandoff?(
     args: Omit<AgentThreadCalls["agentThreads.handoff"]["args"], "ownerGeneration" | "fromDeviceId">,
   ): Promise<{ where: string }>;
+  agentSettleMove?(
+    args: Omit<AgentThreadCalls["agentThreads.settleMove"]["args"], "ownerGeneration">,
+  ): Promise<AgentThreadCalls["agentThreads.settleMove"]["result"]>;
   flushClaudeSessions?(): Promise<void>;
   brain?(conversationId: string): DesktopBrain | undefined;
   localSessions?(): Array<{ conversationId: string; title: string; updatedAt: number }>;
@@ -310,6 +313,9 @@ export type DesktopChatsOptions = {
     move?(
       args: Omit<AgentThreadCalls["agentThreads.move"]["args"], "ownerGeneration" | "execution">,
     ): Promise<AgentThreadCalls["agentThreads.move"]["result"]>;
+    settleMove?(
+      args: Omit<AgentThreadCalls["agentThreads.settleMove"]["args"], "ownerGeneration">,
+    ): Promise<AgentThreadCalls["agentThreads.settleMove"]["result"]>;
   };
   agentStarted?(agent: {
     conversationId: string;
@@ -1467,6 +1473,8 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   const directoryFor = (conversationId: string): AgentDirectoryHost => {
     const cloud = conversationId.startsWith("local_") ? undefined : options.agentThreads;
+    const outsideMoveId = (key: string) =>
+      `pi-move:${createHash("sha256").update(`${options.deviceId ?? ""}\0${conversationId}\0${key}`).digest("hex").slice(0, 48)}`;
     const localSessions = (): AgentDirectorySessionRow[] =>
       (options.localSessions?.() ?? []).map((row) => ({
         ...row,
@@ -1570,15 +1578,24 @@ export function desktopChats(options: DesktopChatsOptions) {
           "Stella's cloud did not answer, so the stop may not have reached the agent. Check agent_status.",
         );
       },
+      ...(cloud?.settleMove
+        ? {
+            settleMove: async ({ key, threadId }) =>
+              await within(
+                cloud.settleMove!({ moveId: outsideMoveId(key), threadId }),
+                AGENT_MOVE_TIMEOUT_MS,
+                "Stella's cloud did not answer, so the move is still unsettled.",
+              ),
+          }
+        : {}),
       ...(cloud?.move
         ? {
             move: async ({ key, threadId, to, message, requesterThreadId, model }) => {
-              const id = createHash("sha256").update(`${options.deviceId ?? ""}\0${conversationId}\0${key}`).digest("hex").slice(0, 48);
               return await within(
                 cloud.move!({
                   conversationId,
                   threadId,
-                  moveId: `pi-move:${id}`,
+                  moveId: outsideMoveId(key),
                   targetDeviceId: to,
                   prompt: message,
                   ...(requesterThreadId ? { requesterThreadId } : {}),
@@ -1719,6 +1736,8 @@ export function desktopChats(options: DesktopChatsOptions) {
             })
           : undefined;
         const handoff = options.agentHandoff;
+        const handoffIdOf = (move: Pick<AgentMove, "threadId" | "key">) =>
+          `move:${createHash("sha256").update(`${conversationId}\0${move.threadId}\0${move.key}`).digest("hex").slice(0, 40)}`;
         const moveAgent =
           agentLog && handoff
             ? async (move: AgentMove): Promise<{ where: string } | { error: string }> => {
@@ -1736,7 +1755,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                 const model = move.pick ?? agentMoveModel(move.model, move.thinkingLevel);
                 if (move.inPlace && (!options.deviceId || !model)) return { error: "this computer can't record your new model in Stella's cloud." };
                 const moved = await handoff({
-                  handoffId: `move:${createHash("sha256").update(`${conversationId}\0${move.threadId}\0${move.key}`).digest("hex").slice(0, 40)}`,
+                  handoffId: handoffIdOf(move),
                   threadId: move.threadId,
                   conversationId,
                   targetDeviceId: move.inPlace ? options.deviceId! : move.deviceId,
@@ -1746,6 +1765,11 @@ export function desktopChats(options: DesktopChatsOptions) {
                 });
                 return { where: moved.where };
               }
+            : undefined;
+        const settleHandoff = options.agentSettleMove;
+        const settleMove =
+          moveAgent && settleHandoff
+            ? async (move: Pick<AgentMove, "threadId" | "key">) => await settleHandoff({ moveId: handoffIdOf(move), threadId: move.threadId })
             : undefined;
         const turnEnded = async () => {
           const deadline = performance.now() + BRAIN_HANDOFF_WAIT_MS;
@@ -1768,7 +1792,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           return { label };
         };
         const execution = desktopExecution({
-          ...(moveAgent ? { moveAgent, leftBehind: workLeftBehind } : {}),
+          ...(moveAgent ? { moveAgent, leftBehind: workLeftBehind, ...(settleMove ? { settleMove } : {}) } : {}),
           switchBrainModel: (requested, brief, _context, callKey) => switchBrainModel(requested, brief, callKey),
           ...(options.deviceId ? { deviceId: options.deviceId } : {}),
           localOnly: conversationId.startsWith("local_"),

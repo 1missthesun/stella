@@ -576,13 +576,24 @@ export const createStellaHostRunner = (
           args.targetDeviceId === "cloud"
             ? await context.piCloudAgentThreads.execution(computerOnlyProviderOf(args.model) ? undefined : args.model)
             : undefined;
-        return await context.backend.require().call("agentThreads.handoff", {
-          ...args,
-          ...(execution ? { execution } : {}),
-          fromDeviceId: context.deviceId,
-          ownerGeneration: await context.cloudOwnerGeneration(),
-        });
+        // One copy per call: a lost answer is the mover's to settle (agentThreads.settleMove), so a refusal it sees is
+        // the cloud's answer to the only copy it sent, never one that follows a copy lost on the way.
+        return await context.backend.require().call(
+          "agentThreads.handoff",
+          {
+            ...args,
+            ...(execution ? { execution } : {}),
+            fromDeviceId: context.deviceId,
+            ownerGeneration: await context.cloudOwnerGeneration(),
+          },
+          { idempotent: false },
+        );
       },
+      settleMove: async (args) =>
+        await context.backend.require().call("agentThreads.settleMove", {
+          ...args,
+          ownerGeneration: await context.cloudOwnerGeneration(),
+        }),
     },
     agentLogs: {
       append: async (args) => await context.backend.require().call("agentLogs.append", args),

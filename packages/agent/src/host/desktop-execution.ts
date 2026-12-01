@@ -53,6 +53,7 @@ export function desktopExecution(options: {
   turnEnded?(): Promise<void>;
   brainMoved?(record: PiBrainRecord): void;
   moveAgent?: StellaExecutionHost["moveAgent"];
+  settleMove?: StellaExecutionHost["settleMove"];
   leftBehind?: StellaExecutionHost["leftBehind"];
   switchBrainModel?: StellaExecutionHost["switchBrainModel"];
   report(error: unknown): void;
@@ -128,7 +129,12 @@ export function desktopExecution(options: {
     },
     ...(options.switchBrainModel ? { switchBrainModel: options.switchBrainModel } : {}),
     ...(options.moveAgent && options.devices && !options.localOnly
-      ? { agentTarget, moveAgent: options.moveAgent, ...(options.leftBehind ? { leftBehind: options.leftBehind } : {}) }
+      ? {
+          agentTarget,
+          moveAgent: options.moveAgent,
+          ...(options.settleMove ? { settleMove: options.settleMove } : {}),
+          ...(options.leftBehind ? { leftBehind: options.leftBehind } : {}),
+        }
       : {}),
     ...(options.brain && !options.localOnly
       ? {

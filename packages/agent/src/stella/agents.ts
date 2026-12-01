@@ -23,6 +23,7 @@ import {
   agentStopText,
   type AgentMessageDelivery,
   type AgentMoveResult,
+  type AgentMoveSettlement,
   type AgentStopMiss,
   type AgentStopResult,
 } from "@stella/contracts/backend/agent-threads";
@@ -514,6 +515,8 @@ export type AgentDirectoryHost = {
     args: { key: string; threadId: string; to: string; message: string; requesterThreadId?: string; model?: string },
     context: Context,
   ): Promise<AgentMoveResult>;
+  /** The cloud's final answer for the outside move sent under `key` (see `agentThreads.settleMove`). */
+  settleMove?(args: { key: string; threadId: string }, context: Context): Promise<AgentMoveSettlement>;
 };
 
 const slug = (text: string): string =>
@@ -1018,6 +1021,7 @@ const relationOf = (row: { threadId: string; parentThreadId?: string }, self: { 
       : "teammate";
 
 const MOVE_RETRY_BASE_MS = 2_000;
+const MOVE_WAIT_POLL_MS = 1_000;
 const MOVE_RETRY_MAX_MS = 60_000;
 
 const abortableDelay = (ms: number, context: Context): Promise<void> =>
@@ -1167,12 +1171,21 @@ export function stellaAgents(host: StellaAgentsHost) {
           return;
         }
         let moveFailed: string | undefined;
-        if ((await runtime.snapshot(StellaAgentDoc, agentConversationId, context))?.moving?.sent) {
-          // Its move may already be Stella's cloud's: settle it under its id before anything runs here.
+        // A move it asked for (switch_to) is settled before anything runs here: while its run that asked is still on, the
+        // move can't go yet, so this input waits for it to end; then the move goes (or is settled under its id, when it
+        // may already be Stella's cloud's) and the input follows the agent wherever that leaves it.
+        for (;;) {
+          const moving = (await runtime.snapshot(StellaAgentDoc, agentConversationId, context))?.moving;
+          if (!moving) break;
+          if (!moving.sent && (await runtime.snapshot(LiveDoc, agentConversationId, context))?.run !== undefined) {
+            await abortableDelay(MOVE_WAIT_POLL_MS, context);
+            continue;
+          }
           const move = await takeMove(runtime, agentConversationId, context, (tx, moved) =>
             markMovedAway(tx, runtime.conversationId, threadId, reporter.input.conversationId, moved),
           );
           if (move && "failed" in move) moveFailed = moveFailedText(move.failed);
+          break;
         }
         const current = (await runtime.snapshot(StellaAgentsDoc, runtime.conversationId, context))?.agents[threadId];
         if (current?.moved) {
@@ -1215,6 +1228,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         let submitted = false;
         let ownSubmission: unknown;
         let switchesAtSubmit = 0;
+        let placementChanged = false;
         try {
           try {
             await host.beginAgentRun?.(run, context);
@@ -1238,6 +1252,13 @@ export function stellaAgents(host: StellaAgentsHost) {
             let heldByStop = false;
             await runtime.commit(async (tx) => {
               const current = (await tx.doc(StellaAgentsDoc, runtime.conversationId)).agents[threadId];
+              // Its placement, read in the commit that would admit the input: a move that settled (or was asked for)
+              // since the checks above means this computer no longer runs it, so the input goes round again and
+              // follows the move instead of starting a run here.
+              if (current?.moved || (execution?.moveAgent && (await tx.doc(StellaAgentDoc, agentConversationId)).moving !== undefined)) {
+                placementChanged = true;
+                return { status: "running", checkpoint: { phase: "deliver", carried: [...(moveFailed ? [moveFailed] : []), ...carried] } };
+              }
               if (current && wasStopped(current)) {
                 heldByStop = true;
                 if (reporter.input.report || reporter.input.note) {
@@ -1255,6 +1276,7 @@ export function stellaAgents(host: StellaAgentsHost) {
               });
               return undefined;
             }, context);
+            if (placementChanged) return;
             if (heldByStop) {
               end = { aborted: true };
               return;
@@ -1490,7 +1512,8 @@ export function stellaAgents(host: StellaAgentsHost) {
           }, context);
         } finally {
           host.agentLog?.kick(agentConversationId);
-          await host.endAgentRun?.(run, context, end);
+          // Not admitted because it no longer runs here: this delivery goes round again, so no run of it ended.
+          if (!placementChanged) await host.endAgentRun?.(run, context, end);
         }
       },
       report: async (reporter, runtime, context) => {
@@ -4107,6 +4130,17 @@ export function stellaAgents(host: StellaAgentsHost) {
     };
   };
 
+  /** Moves being settled, by agent conversation and move key: every caller in this process waits on the one settling. */
+  const movesSettling = new Map<string, Promise<{ moved: string; deviceId: string } | { failed: string } | undefined>>();
+
+  /**
+   * Settles the agent's pending move (`switch_to`) by the cloud's answer to its stable id, and records it moved in the
+   * commit that settles it. A move that may have reached the cloud (a copy went before, from this run or one before a
+   * restart, or one went and its answer was lost) is settled only by the cloud's own word on that id: carried out, or
+   * refused under `settleMove`'s fence. A local failure (nothing could be sent) or a refusal of a later copy is no such
+   * word, so until one comes the agent runs nowhere here and the move is asked again. Only a move that never left this
+   * computer, or whose only copy the cloud refused, fails at once.
+   */
   const takeMove = async (
     store: Pick<ToolExecutionApi, "snapshot"> & { commit(change: (tx: Tx) => Promise<undefined>, context: Context): Promise<unknown> },
     agentConversationId: ConversationId,
@@ -4116,16 +4150,46 @@ export function stellaAgents(host: StellaAgentsHost) {
     const role = await store.snapshot(StellaAgentDoc, agentConversationId, context);
     const move = role?.moving;
     if (!move || !role.threadId || !execution?.moveAgent) return undefined;
-    if (!move.sent) {
-      await store.commit(async (tx) => {
-        const current = (await tx.doc(StellaAgentDoc, agentConversationId)).moving;
-        if (current?.key === move.key) current.sent = true;
-        return undefined;
-      }, context);
+    const flight = `${agentConversationId}\0${move.key}`;
+    const running = movesSettling.get(flight);
+    if (running) {
+      const outcome = await running;
+      return outcome;
     }
+    const settling = settleMoveOnce(store, agentConversationId, role.threadId, move, context, onMoved);
+    movesSettling.set(flight, settling);
+    try {
+      return await settling;
+    } finally {
+      if (movesSettling.get(flight) === settling) movesSettling.delete(flight);
+    }
+  };
+
+  const settleMoveOnce = async (
+    store: Pick<ToolExecutionApi, "snapshot"> & { commit(change: (tx: Tx) => Promise<undefined>, context: Context): Promise<unknown> },
+    agentConversationId: ConversationId,
+    threadId: string,
+    move: NonNullable<StellaAgentRole["moving"]>,
+    context: Context,
+    onMoved?: (tx: Tx, moved: { moved: string; deviceId: string }) => Promise<void>,
+  ): Promise<{ moved: string; deviceId: string } | { failed: string } | undefined> => {
+    const moveAgent = execution!.moveAgent!;
+    // Whether a copy may already have gone is read in the commit that marks this one as going, so a restart (or a
+    // second settler) never takes an earlier copy for one that never left.
+    let possiblySent = true;
+    let current = false;
+    await store.commit(async (tx) => {
+      const pending = (await tx.doc(StellaAgentDoc, agentConversationId)).moving;
+      if (pending?.key !== move.key) return undefined;
+      current = true;
+      possiblySent = pending.sent === true;
+      pending.sent = true;
+      return undefined;
+    }, context);
+    if (!current) return undefined;
     const agent = await store.snapshot(AgentDoc, agentConversationId, context);
     const request = {
-      threadId: role.threadId,
+      threadId,
       agentConversationId,
       deviceId: move.deviceId,
       name: move.name,
@@ -4136,24 +4200,51 @@ export function stellaAgents(host: StellaAgentsHost) {
       ...(move.model ? { pick: move.model } : {}),
       ...(agent?.cwd ? { cwd: agent.cwd } : {}),
     };
-    let outcome: { moved: string; deviceId: string } | { failed: string } | undefined;
-    // The move is settled only by the cloud's answer to its stable id: until then the task runs nowhere else here,
-    // and an unanswered request is sent again under the same id, which the cloud answers without moving twice.
-    for (let attempt = 0; outcome === undefined; attempt += 1) {
+    const movedThere = (where?: string) => ({
+      moved: where ?? (move.deviceId === AGENT_MOVE_CLOUD ? "in Stella's cloud" : `on ${move.name}`),
+      deviceId: move.deviceId,
+    });
+    let lastRefusal: string | undefined;
+    // The cloud's final word on a move that may have reached it, or nothing when it can't be had now.
+    const askCloud = async (): Promise<{ moved: string; deviceId: string } | { failed: string } | undefined> => {
+      if (!execution?.settleMove) return undefined;
       try {
-        const done = await execution.moveAgent(request, context);
-        outcome = "error" in done ? { failed: done.error } : { moved: done.where, deviceId: move.deviceId };
+        const settled = await execution.settleMove({ threadId, agentConversationId, key: move.key }, context);
+        return settled.outcome === "moved" ? movedThere(settled.where) : { failed: lastRefusal ?? "the move did not happen." };
       } catch (error) {
         if (context.abortSignal?.aborted) throw error;
-        const answer = cloudAnswer(error);
-        if (answer === "carried_out") {
-          outcome = { moved: move.deviceId === AGENT_MOVE_CLOUD ? "in Stella's cloud" : `on ${move.name}`, deviceId: move.deviceId };
-        } else if (answer === "refused" || (answer === "not_sent" && !move.sent && attempt === 0)) {
-          outcome = { failed: error instanceof Error ? error.message : String(error) };
-        } else {
-          await abortableDelay(Math.min(MOVE_RETRY_MAX_MS, MOVE_RETRY_BASE_MS * 2 ** Math.min(attempt, 6)), context);
-        }
+        console.warn("[stella-agents] settling a move failed", { threadId, error });
+        return undefined;
       }
+    };
+    let outcome: { moved: string; deviceId: string } | { failed: string } | undefined;
+    for (let attempt = 0; outcome === undefined; attempt += 1) {
+      if (attempt > 0) await abortableDelay(Math.min(MOVE_RETRY_MAX_MS, MOVE_RETRY_BASE_MS * 2 ** Math.min(attempt - 1, 6)), context);
+      let done: { where: string } | { error: string } | undefined;
+      let failure: unknown;
+      try {
+        done = await moveAgent(request, context);
+      } catch (error) {
+        if (context.abortSignal?.aborted) throw error;
+        failure = error;
+      }
+      if (done && "where" in done) {
+        outcome = movedThere(done.where);
+        continue;
+      }
+      const answer = done ? "not_sent" : cloudAnswer(failure);
+      if (answer === "carried_out") {
+        outcome = movedThere();
+        continue;
+      }
+      if (answer !== "unknown") lastRefusal = done && "error" in done ? done.error : failure instanceof Error ? failure.message : String(failure);
+      if (!possiblySent && (answer === "not_sent" || answer === "refused")) {
+        // Nothing left before this attempt, and this one either never left or its only copy was refused.
+        outcome = { failed: lastRefusal ?? "the move did not happen." };
+        continue;
+      }
+      if (answer === "unknown" || answer === "refused") possiblySent = true;
+      outcome = await askCloud();
     }
     const settled = outcome;
     await store.commit(async (tx) => {

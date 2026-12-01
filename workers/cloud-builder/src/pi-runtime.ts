@@ -1510,6 +1510,14 @@ export class PiConversationRuntime {
         return { deviceId: device.deviceId, name };
       },
       moveAgent: async (move) => await this.#moveAgent(move),
+      settleMove: async (move) => {
+        const { authority } = await this.#agentState();
+        return await this.#ownerCallSent<AgentThreadCalls["agentThreads.settleMove"]["result"]>(authority, "agentThreads.cloudSettleMove", {
+          ownerGeneration: authority.ownerGeneration,
+          moveId: await this.#handoffId(authority, move),
+          threadId: move.threadId,
+        });
+      },
       standing: async (deviceId) => {
         const { authority } = await this.#agentState();
         const listed = await this.#gate(authority)
@@ -1562,8 +1570,20 @@ export class PiConversationRuntime {
       args,
       ownerGeneration: authority.ownerGeneration,
     })) as RpcResponse<T>;
-    if (!response.ok) throw Object.assign(new Error(response.error.message), { reason: response.error.reason });
+    if (!response.ok) {
+      throw Object.assign(new Error(response.error.message), { code: response.error.code, reason: response.error.reason });
+    }
     return response.value;
+  }
+
+  /** An owner call whose request may have reached the owner store: a failure with no answer from it is of unknown fate. */
+  async #ownerCallSent<T>(authority: PiAuthority, name: string, args: unknown): Promise<T> {
+    try {
+      return await this.#ownerCall<T>(authority, name, args);
+    } catch (error) {
+      if (typeof (error as { code?: unknown } | null)?.code === "string") throw error;
+      throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), { code: "UNAVAILABLE" });
+    }
   }
 
   #agentLogTransport(): AgentLogTransport | undefined {
@@ -1582,6 +1602,10 @@ export class PiConversationRuntime {
     };
   }
 
+  async #handoffId(authority: PiAuthority, move: Pick<AgentMove, "threadId" | "key">): Promise<string> {
+    return `move:${(await sha256Hex(`${authority.conversationId}\0${move.threadId}\0${move.key}`)).slice(0, 40)}`;
+  }
+
   async #moveAgent(move: AgentMove): Promise<{ where: string } | { error: string }> {
     if (move.deviceId === AGENT_MOVE_CLOUD) return { error: "You already run in the cloud." };
     try {
@@ -1592,8 +1616,8 @@ export class PiConversationRuntime {
     const { authority } = await this.#agentState();
     const brief = move.brief.length > 6_000 ? `${move.brief.slice(0, 6_000)}\n[brief cut]` : move.brief;
     const model = agentMoveModel(move.model, move.thinkingLevel);
-    const handoffId = `move:${(await sha256Hex(`${authority.conversationId}\0${move.threadId}\0${move.key}`)).slice(0, 40)}`;
-    const moved = await this.#ownerCall<AgentThreadCalls["agentThreads.handoff"]["result"]>(authority, "agentThreads.cloudHandoff", {
+    const handoffId = await this.#handoffId(authority, move);
+    const moved = await this.#ownerCallSent<AgentThreadCalls["agentThreads.handoff"]["result"]>(authority, "agentThreads.cloudHandoff", {
       ownerGeneration: authority.ownerGeneration,
       handoffId,
       threadId: move.threadId,

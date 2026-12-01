@@ -59,10 +59,12 @@ import {
 import {
   agentMessageDelivery,
   AGENT_PROMPT_MAX_CHARS,
+  AGENT_MOVE_FENCED,
   AGENT_REQUEST_ID_USED,
   RUNNING_AGENT_THREADS_LIMIT,
   CONVERSATION_AGENT_THREADS_MAX,
   type AgentTaskMessageResult,
+  type AgentMoveSettlement,
   type AgentTaskWakersResult,
 } from "@stella/contracts/backend/agent-threads";
 import { completedResultJson, DONE_ACCEPTED_TEXT, doneNotToStarterText, doneWhileHelpersWorkText, finishedAgainResultJson, helperWait } from "@stella/contracts/agent-messaging";
@@ -1459,6 +1461,59 @@ type MoveInput = Omit<HandoffArgs, "fromDeviceId"> & {
 
 const CLOUD_DESTINATION = "cloud";
 
+const moveFenced = (db: OwnerDbReader, moveId: string): boolean =>
+  db.one<{ found: number }>("SELECT 1 AS found FROM agent_move_fences WHERE move_id = ?", moveId) !== null;
+
+const assertMoveUnfenced = (db: OwnerDbReader, moveId: string): void => {
+  if (moveFenced(db, moveId)) {
+    throw new RpcError("CONFLICT", "This move was settled as not carried out, so nothing moved.", { reason: AGENT_MOVE_FENCED });
+  }
+};
+
+type SettleMoveArgs = AgentThreadCalls["agentThreads.settleMove"]["args"];
+
+/**
+ * The authoritative answer for a move whose sender lost the answer: carried out (an attempt holds its id), or not, in
+ * which case its id is fenced in the same synchronous step, so the answer can't change after it is given.
+ */
+const settleMove = async (ctx: OwnerContext, args: SettleMoveArgs): Promise<AgentMoveSettlement> => {
+  if (!CONTROL_REQUEST_ID_PATTERN.test(args.moveId)) {
+    throw new RpcError("BAD_REQUEST", "That move id is not valid.");
+  }
+  await assertGeneration(ctx, args.ownerGeneration);
+  const labels = await deviceLabels(ctx);
+  const turn = ctx.db.one<TurnRow>("SELECT * FROM agent_turns WHERE client_msg_id = ?", args.moveId);
+  if (turn) {
+    if (turn.owner_generation !== args.ownerGeneration || turn.thread_id !== args.threadId) {
+      throw new RpcError("CONFLICT", "That request id was already used for a different agent request.");
+    }
+    const event = ctx.db.one<{ detail: string | null }>(
+      "SELECT detail FROM agent_events WHERE turn_id = ? AND kind IN ('attempt_started', 'resumed') ORDER BY seq ASC LIMIT 1",
+      turn.turn_id,
+    );
+    const detail = event?.detail ? (JSON.parse(event.detail) as { moved?: { to?: unknown }; outside?: { where?: unknown } }) : undefined;
+    const to = typeof detail?.moved?.to === "string" ? detail.moved.to : undefined;
+    const where =
+      typeof detail?.outside?.where === "string"
+        ? detail.outside.where
+        : to === CLOUD_DESTINATION
+          ? "in Stella's cloud"
+          : to
+            ? `on ${labels.get(to) ?? "another computer"}`
+            : "where it was moved";
+    return { outcome: "moved", where };
+  }
+  ctx.db.run(
+    "INSERT INTO agent_move_fences (move_id, thread_id, created_at) VALUES (?, ?, ?) ON CONFLICT (move_id) DO NOTHING",
+    args.moveId,
+    args.threadId,
+    ctx.now,
+  );
+  ctx.db.run("DELETE FROM agent_move_fences WHERE created_at < ?", ctx.now - COMMAND_TTL_MS);
+  console.log(JSON.stringify({ event: "agent_move_fenced", threadId: args.threadId, moveId: args.moveId }));
+  return { outcome: "refused", reason: AGENT_MOVE_FENCED };
+};
+
 const moveThread = async (ctx: OwnerContext, args: MoveInput): Promise<HandoffResult> => {
   if (!CONTROL_REQUEST_ID_PATTERN.test(args.handoffId)) {
     throw new RpcError("BAD_REQUEST", "That move could not be sent. Try again.");
@@ -1482,6 +1537,7 @@ const moveThread = async (ctx: OwnerContext, args: MoveInput): Promise<HandoffRe
     deviceId === CLOUD_DESTINATION ? "in Stella's cloud" : `on ${labels.get(deviceId) ?? "another computer"}`;
   const replay = replayAttempt(ctx.db, args.handoffId, fingerprint, args.ownerGeneration);
   if (replay) return { ...replay, where: whereOf(toCloud ? CLOUD_DESTINATION : args.targetDeviceId) };
+  assertMoveUnfenced(ctx.db, args.handoffId);
   await assertGeneration(ctx, args.ownerGeneration);
   const thread = readThread(ctx.db, args.threadId);
   if (
@@ -1561,6 +1617,9 @@ const moveThread = async (ctx: OwnerContext, args: MoveInput): Promise<HandoffRe
   }
   const raced = replayAttempt(ctx.db, args.handoffId, fingerprint, args.ownerGeneration);
   if (raced) return { ...raced, where: target.where };
+  // From here to the attempt's commit nothing awaits: a settleMove that fenced this id meanwhile is seen here, so a
+  // copy of the request still on its way when its sender settled it as never carried out can't carry it out now.
+  assertMoveUnfenced(ctx.db, args.handoffId);
   const current = readThread(ctx.db, thread.thread_id);
   if (!current || current.attempt_generation !== thread.attempt_generation || current.status !== thread.status) {
     throw threadChanged(thread.thread_id);
@@ -5983,6 +6042,7 @@ const cloudHandoffParser = object({
   model: optional(string({ max: 256 })),
   cwd: optional(string({ max: 4_096 })),
 });
+const settleMoveParser = object({ ownerGeneration: generation, moveId: id(), threadId: id(256) });
 const moveParser = object({
   ownerGeneration: generation,
   moveId: id(),
@@ -6214,6 +6274,20 @@ export const agentThreadsDomain = {
         "CREATE INDEX agent_commands_offered ON agent_commands (thread_id) WHERE state = 'offered'",
       ],
     },
+    {
+      // A move id settled as never carried out (agentThreads.settleMove): no request under it moves anything after.
+      id: "agent-threads.21-move-fences",
+      // A worker older than the fence would carry out a move its id was settled against, so it refuses this owner.
+      writerFloor: 1,
+      statements: [
+        `CREATE TABLE agent_move_fences (
+           move_id TEXT PRIMARY KEY,
+           thread_id TEXT NOT NULL,
+           created_at INTEGER NOT NULL
+         )`,
+        "CREATE INDEX agent_move_fences_created ON agent_move_fences (created_at)",
+      ],
+    },
   ],
   calls: {
     "agentThreads.directory": {
@@ -6281,6 +6355,11 @@ export const agentThreadsDomain = {
       scope: "owner",
       parse: moveParser,
       handler: moveFromOutside,
+    },
+    "agentThreads.settleMove": {
+      scope: "owner",
+      parse: settleMoveParser,
+      handler: settleMove,
     },
     "agentThreads.cancel": {
       scope: "owner",
@@ -6465,6 +6544,7 @@ export const agentThreadsDomain = {
       agentInvariants(ctx.db, ctx.now, object({ days: optional(number({ int: true, min: 1, max: 90 })) })(raw ?? {}).days ?? 7),
     "agentThreads.cloudHandoff": async (ctx, raw) =>
       await moveThread(ctx, { ...cloudHandoffParser(raw), from: { kind: "cloud" } }),
+    "agentThreads.cloudSettleMove": async (ctx, raw) => await settleMove(ctx, settleMoveParser(raw)),
     "agentThreads.directory": async (ctx, raw) =>
       await agentDirectory(
         ctx,

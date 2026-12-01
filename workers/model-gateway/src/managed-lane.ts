@@ -735,20 +735,23 @@ type ManagedRelayArgs = {
  * A caller that asks for `stream: true` gets the provider's SSE frames as they
  * arrive, answered once the provider has accepted the request; refusals before
  * that keep their status codes. Everything else gets the complete object.
+ * `settled` resolves once the provider request has ended and been billed,
+ * which for a stream is after the response is returned.
  */
-export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Response> => {
+export const handleManagedRelay = async (
+  args: ManagedRelayArgs,
+): Promise<{ response: Response; settled: Promise<void> }> => {
   let opened: ((response: Response) => void) | undefined;
   const streaming = new Promise<Response>((resolve) => {
     opened = resolve;
   });
-  let streamed = false;
-  const work = relayManaged(args, (response) => {
-    streamed = true;
-    opened!(response);
-  });
-  const first = await Promise.race([work, streaming]);
-  if (streamed) args.deps.waitUntil(work.then(() => undefined, () => undefined));
-  return first;
+  const work = relayManaged(args, (response) => opened!(response));
+  const settled = work.then(
+    () => undefined,
+    () => undefined,
+  );
+  args.deps.waitUntil(settled);
+  return { response: await Promise.race([work, streaming]), settled };
 };
 
 const relayManaged = async (
@@ -1609,16 +1612,58 @@ const relayManaged = async (
         };
       } else {
         if (streamsToCaller) {
-          clientStream = openClientStream(protocol, traceId);
+          clientStream = openClientStream({
+            protocol,
+            traceId,
+            onGone: () => controller.abort("client"),
+          });
           openStream(clientStream.response);
         }
         const reader = upstream.body.getReader();
+        const stopReading = (): void => {
+          void reader.cancel(controller.signal.reason).catch(() => undefined);
+        };
+        controller.signal.addEventListener("abort", stopReading, { once: true });
         const decoder = new TextDecoder();
         const sse = createSseParser();
+        const overBudget = (): AttemptCost | null => {
+          const partialUsage = usageParser.current();
+          const outputTokens = Math.max(
+            partialUsage?.outputTokens ?? 0,
+            Math.ceil(streamedOutputChars / 4),
+          );
+          const runningCost = runningCostFor(outputTokens);
+          if (
+            capabilityHardLimitMicroCents === null ||
+            runningCost <= capabilityHardLimitMicroCents
+          ) {
+            return null;
+          }
+          const partial = costOf(partialUsage, false);
+          return {
+            ...partial,
+            chargedMicroCents: Math.max(partial.chargedMicroCents, runningCost),
+          };
+        };
+        // Frames reach the caller only once their cost fits the budget.
+        const take = (frames: readonly SseFrame[]): AttemptCost | null => {
+          for (const frame of frames) {
+            streamedOutputChars += outputTextLengthInFrame(protocol, frame);
+            assembler.push(frame);
+          }
+          const stop = overBudget();
+          if (!stop) clientStream?.send(frames);
+          return stop;
+        };
         let received = 0;
         try {
           while (true) {
+            if (clientStream && !(await clientStream.drained())) {
+              controller.abort("client");
+            }
+            controller.signal.throwIfAborted();
             const { done, value } = await reader.read();
+            controller.signal.throwIfAborted();
             if (done) {
               timing.mark("upstreamBodyComplete");
               break;
@@ -1638,46 +1683,25 @@ const relayManaged = async (
             }
             const text = decoder.decode(value, { stream: true });
             usageParser.pushText(text);
-            for (const frame of sse.push(text)) {
-              streamedOutputChars += outputTextLengthInFrame(protocol, frame);
-              assembler.push(frame);
-              clientStream?.send(frame);
-            }
-            const partialUsage = usageParser.current();
-            const outputTokens = Math.max(
-              partialUsage?.outputTokens ?? 0,
-              Math.ceil(streamedOutputChars / 4),
-            );
-            const runningCost = runningCostFor(outputTokens);
-            if (
-              capabilityHardLimitMicroCents !== null &&
-              runningCost > capabilityHardLimitMicroCents
-            ) {
-              await reader.cancel("budget_exhausted");
+            const stop = take(sse.push(text));
+            if (stop) {
+              budgetStop = stop;
               controller.abort("budget");
-              const partial = costOf(partialUsage, false);
-              budgetStop = {
-                ...partial,
-                chargedMicroCents: Math.max(partial.chargedMicroCents, runningCost),
-              };
               break;
             }
           }
         } finally {
+          controller.signal.removeEventListener("abort", stopReading);
           reader.releaseLock();
         }
         if (!budgetStop) {
           const tail = decoder.decode();
-          const pushTail = (frame: SseFrame) => {
-            assembler.push(frame);
-            clientStream?.send(frame);
-          };
-          if (tail) {
-            usageParser.pushText(tail);
-            for (const frame of sse.push(tail)) pushTail(frame);
-          }
-          for (const frame of sse.finish()) pushTail(frame);
-          if (!assemblyFailure) {
+          if (tail) usageParser.pushText(tail);
+          const stop = take([...(tail ? sse.push(tail) : []), ...sse.finish()]);
+          if (stop) {
+            budgetStop = stop;
+            controller.abort("budget");
+          } else if (!assemblyFailure) {
             const outcome = assembler.finish();
             if (outcome.ok) assembled = outcome.body;
             else {
@@ -1752,7 +1776,7 @@ const relayManaged = async (
     console.log(
       `[model-gateway] trace=${traceId} agent=${agentType} requested=${route.requestedModel} resolved=${route.resolvedModel} provider=${served.provider}${fellBackFrom ? ` fallback_from=${fellBackFrom}` : ""} protocol=${protocol} status=${upstream.status} ratelimit=${upstreamRateLimit(upstream.headers)} charged=${cost.chargedMicroCents} basis=${cost.basis} attempt=${attemptNumber} max_output=${upstreamMaxOutputTokens ?? "-"} held=${heldMicroCents} reported=${usage ? 1 : 0} ledger_settled=${settlement ? (settlement.ok ? 1 : 0) : "-"} ledger_spent=${settlement?.spentMicroCents ?? "-"} ledger_reserved=${settlement?.reservedMicroCents ?? "-"} ms=${deps.now() - startedAt}`,
     );
-    clientStream?.close();
+    clientStream?.succeed();
     return new Response(bodyText, {
       status: upstream.status,
       headers: {

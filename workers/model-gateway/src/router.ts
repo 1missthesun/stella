@@ -89,47 +89,6 @@ export type LocalOwnerRelay = {
   };
 };
 
-const releaseAfterBody = (
-  response: Response,
-  release: () => void,
-): Response => {
-  if (!response.body) {
-    release();
-    return response;
-  }
-  const reader = response.body.getReader();
-  let released = false;
-  const finish = (): void => {
-    if (released) return;
-    released = true;
-    release();
-  };
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const part = await reader.read();
-        if (part.done) {
-          finish();
-          controller.close();
-        } else {
-          controller.enqueue(part.value);
-        }
-      } catch (error) {
-        finish();
-        controller.error(error);
-      }
-    },
-    async cancel(reason) {
-      try {
-        await reader.cancel(reason);
-      } finally {
-        finish();
-      }
-    },
-  });
-  return new Response(body, response);
-};
-
 const AGENT_TYPE_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/u;
 const MAX_DEVICE_PUBLIC_KEY_CHARS = 128;
 const MAX_DEVICE_SIGNATURE_CHARS = 256;
@@ -543,7 +502,7 @@ const handleRelay = async (
     if (!protocol) {
       throw new GatewayError(404, "bad_request", "Unknown relay path.");
     }
-    const response = await handleManagedRelay({
+    const { response, settled } = await handleManagedRelay({
       request,
       env,
       deps,
@@ -560,9 +519,7 @@ const handleRelay = async (
     if (cancellationKey && localOwner?.cancellation) {
       const key = cancellationKey;
       cancellationKey = undefined;
-      return releaseAfterBody(response, () =>
-        localOwner.cancellation?.release(key),
-      );
+      void settled.then(() => localOwner.cancellation?.release(key));
     }
     return response;
   } catch (error) {

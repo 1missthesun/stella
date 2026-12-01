@@ -33,6 +33,7 @@ import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, phoneBottomBarBase
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { chromeGlass, composerGroupGlass, GlassSheen } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
+import { usePhoneHistoryBound } from "./use-phone-history-bound";
 import { COMPOSER_GAP, COMPOSER_NARROW_W, COMPOSER_PAD_TOP, composerShellMaxW } from "./Composer";
 import { reportComposerArea } from "../replace/shell/workspace-stage/viewer-geometry";
 import { reportChatColumnEdges } from "../shell/chat-column-edges";
@@ -301,6 +302,13 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
       if (flags.get().isAtBottom) releaseOlder();
     });
   }, [flags, releaseOlder]);
+  usePhoneHistoryBound({
+    bound: conversation.history.bound,
+    flags,
+    list,
+    streaming: Boolean(conversation.streaming.isStreaming),
+    loadingOlder: conversation.history.isLoadingOlder,
+  });
 
   const liveMessages = useChatMessages();
   // The conversation names its views (their storage syncs as `<conversationId>/<slug>`), and where a

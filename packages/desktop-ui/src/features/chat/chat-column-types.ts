@@ -1,3 +1,4 @@
+import type { HistoryBound } from "@/features/cloud/history-bound";
 import type { ChatListBinding } from "@/shell/use-chat-scroll-management";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type {
@@ -55,6 +56,8 @@ export type ChatColumnConversation = {
     notice?: string | null;
     /** The chat is back at its latest message: drop what was read back past the usual window. */
     releaseOlder?: () => void;
+    /** At the chat's end: let go of the oldest history held past `bound`, where nothing shown would change. */
+    bound?: (bound: HistoryBound) => void;
   };
 };
 

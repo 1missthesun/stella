@@ -2,6 +2,7 @@ import type { TaskLifecycleStatus } from "./agent-runtime";
 import { agentTaskStatus } from "./agent-ledger";
 import { isAgentAttemptOutcome } from "./agent-status";
 import { wakePromptOf } from "./agent-wake-prompt";
+import { appendedFrom } from "./journal-append";
 
 export type AgentTitleRecord = {
   kind: string;
@@ -281,81 +282,126 @@ const readAgentFacts = (record: AgentTitleRecord): readonly AgentFact[] => {
   return facts;
 };
 
-export const journalAgents = (
-  records: readonly AgentTitleRecord[],
-): Map<string, JournalAgent> => {
-  const agents = new Map<string, JournalAgent>();
-  const hinted = new Map<string, string>();
-  const spawnDescriptions = new Map<string, string>();
-  const messageTargets = new Map<string, string>();
-  const followUps = new Map<string, Set<string>>();
-  const agentFor = (threadId: string): JournalAgent => {
-    let agent = agents.get(threadId);
-    if (!agent) {
-      agent = {};
-      agents.set(threadId, agent);
-    }
-    return agent;
-  };
+type JournalAgentsFold = {
+  agents: Map<string, JournalAgent>;
+  hinted: Map<string, string>;
+  spawnDescriptions: Map<string, string>;
+  messageTargets: Map<string, string>;
+  followUps: Map<string, Set<string>>;
+};
+
+const emptyAgentsFold = (): JournalAgentsFold => ({
+  agents: new Map(),
+  hinted: new Map(),
+  spawnDescriptions: new Map(),
+  messageTargets: new Map(),
+  followUps: new Map(),
+});
+
+const agentIn = (agents: Map<string, JournalAgent>, threadId: string): JournalAgent => {
+  let agent = agents.get(threadId);
+  if (!agent) {
+    agent = {};
+    agents.set(threadId, agent);
+  }
+  return agent;
+};
+
+const foldAgentRecord = (fold: JournalAgentsFold, record: AgentTitleRecord): void => {
+  const { agents, hinted, spawnDescriptions, messageTargets, followUps } = fold;
   const name = (threadId: string, title: string | undefined) => {
-    if (title) agentFor(threadId).title = title;
+    if (title) agentIn(agents, threadId).title = title;
   };
   const hint = (threadId: string, title: string | undefined) => {
     if (title && !hinted.has(threadId)) hinted.set(threadId, title);
   };
   const settle = (threadId: string, status: TaskLifecycleStatus | undefined) => {
-    if (status) agentFor(threadId).status = status;
+    if (status) agentIn(agents, threadId).status = status;
   };
-  for (const record of records) {
-    for (const fact of agentFacts(record)) {
-      switch (fact.kind) {
-        case "named":
-          name(fact.threadId, fact.title);
-          settle(fact.threadId, fact.status);
-          break;
-        case "spawn-call":
-          spawnDescriptions.set(fact.callId, fact.description);
-          break;
-        case "message-call": {
-          messageTargets.set(fact.callId, fact.target);
-          if (fact.followUp === undefined) break;
-          const labels = followUps.get(fact.target) ?? new Set<string>();
-          labels.add(fact.followUp);
-          followUps.set(fact.target, labels);
-          break;
-        }
-        case "result": {
-          const threadId =
-            fact.threadId ?? (fact.targetCallId ? messageTargets.get(fact.targetCallId) : undefined);
-          if (!threadId) break;
-          name(
-            threadId,
-            fact.description ?? (fact.spawnCallId ? spawnDescriptions.get(fact.spawnCallId) : undefined),
-          );
-          settle(threadId, fact.status);
-          break;
-        }
-        case "wake":
-          if (!followUps.get(fact.threadId)?.has(fact.title ?? "")) hint(fact.threadId, fact.title);
-          settle(fact.threadId, fact.status);
-          break;
-        case "note":
-          hint(fact.threadId, fact.title);
-          settle(fact.threadId, "running");
-          break;
+  for (const fact of agentFacts(record)) {
+    switch (fact.kind) {
+      case "named":
+        name(fact.threadId, fact.title);
+        settle(fact.threadId, fact.status);
+        break;
+      case "spawn-call":
+        spawnDescriptions.set(fact.callId, fact.description);
+        break;
+      case "message-call": {
+        messageTargets.set(fact.callId, fact.target);
+        if (fact.followUp === undefined) break;
+        const labels = followUps.get(fact.target) ?? new Set<string>();
+        labels.add(fact.followUp);
+        followUps.set(fact.target, labels);
+        break;
       }
+      case "result": {
+        const threadId =
+          fact.threadId ?? (fact.targetCallId ? messageTargets.get(fact.targetCallId) : undefined);
+        if (!threadId) break;
+        name(
+          threadId,
+          fact.description ?? (fact.spawnCallId ? spawnDescriptions.get(fact.spawnCallId) : undefined),
+        );
+        settle(threadId, fact.status);
+        break;
+      }
+      case "wake":
+        if (!followUps.get(fact.threadId)?.has(fact.title ?? "")) hint(fact.threadId, fact.title);
+        settle(fact.threadId, fact.status);
+        break;
+      case "note":
+        hint(fact.threadId, fact.title);
+        settle(fact.threadId, "running");
+        break;
     }
   }
+};
+
+/** The agents a fold has met, with follow-up labels and hinted titles applied; the fold is left as it is. */
+const foldedAgents = ({ agents: folded, hinted, followUps }: JournalAgentsFold): Map<string, JournalAgent> => {
+  const agents = new Map<string, JournalAgent>();
+  for (const [threadId, agent] of folded) agents.set(threadId, { ...agent });
   for (const [threadId, labels] of followUps) {
-    const agent = agentFor(threadId);
+    const agent = agentIn(agents, threadId);
     agent.followUpTitles = [...labels];
     if (agent.title && labels.has(agent.title)) delete agent.title;
   }
   for (const [threadId, title] of hinted) {
-    const agent = agentFor(threadId);
+    const agent = agentIn(agents, threadId);
     if (!agent.title && !followUps.get(threadId)?.has(title)) agent.title = title;
   }
   return agents;
+};
+
+export const journalAgents = (
+  records: readonly AgentTitleRecord[],
+): Map<string, JournalAgent> => {
+  const fold = emptyAgentsFold();
+  for (const record of records) foldAgentRecord(fold, record);
+  return foldedAgents(fold);
+};
+
+/**
+ * `journalAgents` for a window that mostly grows at its end: each call folds only the records added
+ * since the last one, and starts over when anything before them changed.
+ */
+export const createJournalAgentsFold = (): ((records: readonly AgentTitleRecord[]) => Map<string, JournalAgent>) => {
+  let fold = emptyAgentsFold();
+  let seen: readonly AgentTitleRecord[] = [];
+  let agents: Map<string, JournalAgent> | null = null;
+  return (records) => {
+    let from = appendedFrom(records, seen);
+    if (from === null) {
+      fold = emptyAgentsFold();
+      from = 0;
+      agents = null;
+    }
+    for (let index = from; index < records.length; index += 1) foldAgentRecord(fold, records[index]!);
+    if (!agents || records.length !== from) agents = foldedAgents(fold);
+    seen = records;
+    return agents;
+  };
 };
 
 export const journalAgentTitles = (

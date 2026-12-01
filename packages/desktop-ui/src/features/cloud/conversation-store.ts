@@ -376,6 +376,34 @@ class ConversationStore {
     this.patch({ ...trimmed, olderNotice: null });
   }
 
+  /**
+   * Lets go of every record before `fromSeq`, as if it had never been read back: the chat holds
+   * what a fresh open plus its later pages would, says it has older history, and pages it in again
+   * as the reader scrolls up. The cache follows. Refused while anything reads or fetches history,
+   * or the window can't be paged back right now.
+   */
+  releaseBefore(fromSeq: number): boolean {
+    if (
+      this.readBackHolds > 0 ||
+      this.state.loadingOlder ||
+      this.olderPartial ||
+      this.cacheContainsUnverifiedRecords ||
+      this.state.status !== "live" ||
+      this.state.recordsSource !== "canonical"
+    ) {
+      return false;
+    }
+    const start = this.state.records.findIndex((record) => record.seq >= fromSeq);
+    if (start <= 0) return false;
+    this.patch({
+      records: this.state.records.slice(start),
+      hasOlder: true,
+      olderNotice: null,
+    });
+    this.scheduleCacheWrite();
+    return true;
+  }
+
   private armOlderTimer(): void {
     if (this.olderTimer) clearTimeout(this.olderTimer);
     this.olderTimer = setTimeout(() => {

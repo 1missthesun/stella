@@ -175,12 +175,9 @@ export const journalRecordsToCloudActivityEvents = (
   return events;
 };
 
-export const journalRecordsToCloudFileEvents = (
-  records: readonly JournalRecord[],
-): EventRecord[] =>
-  journalRecordsToCloudActivityEvents(records).filter(
-    (event) => event.type === "cloud_files" && eventContributesFiles(event),
-  );
+/** The file events among a conversation's activity events (`journalRecordsToCloudActivityEvents`). */
+export const cloudFileEvents = (activities: readonly EventRecord[]): EventRecord[] =>
+  activities.filter((event) => event.type === "cloud_files" && eventContributesFiles(event));
 
 const logicalEventKey = (event: EventRecord): string | null =>
   event.requestId ? `${event.type}\u001f${event.requestId}` : null;

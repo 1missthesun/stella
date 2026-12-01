@@ -556,6 +556,7 @@ export function useFullShellChat({
   const releaseOlderMessages = isPrivateChat
     ? undefined
     : cloudChat.conversation.releaseReadBack;
+  const boundHistory = isPrivateChat ? undefined : cloudChat.boundHistory;
   const loadNewerMessages = isPrivateChat
     ? localMessageFeed.loadNewer
     : NO_NEWER_CLOUD_MESSAGES;
@@ -813,6 +814,7 @@ export function useFullShellChat({
         loadOlder: loadOlderMessages,
         notice: historyNotice,
         releaseOlder: releaseOlderMessages,
+        bound: boundHistory,
       },
     }),
     [
@@ -839,6 +841,7 @@ export function useFullShellChat({
       loadOlderMessages,
       historyNotice,
       releaseOlderMessages,
+      boundHistory,
       pendingUserMessageId,
       persistedFiles,
       runtimeStatusText,

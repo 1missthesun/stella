@@ -150,6 +150,8 @@ export type CloudConversationView = {
   holdReadBack: () => () => void;
   /** Drops records read back past the usual window (the chat is back at its latest message). */
   releaseReadBack: () => void;
+  /** Lets go of the records before `fromSeq` (they page in again); false when that can't happen now. */
+  releaseBefore: (fromSeq: number) => boolean;
   retryConnection: () => void;
 };
 
@@ -907,6 +909,7 @@ export const useConversation = (
   const loadOlder = useCallback(() => store?.loadOlder() ?? false, [store]);
   const holdReadBack = useCallback(() => store?.holdReadBack() ?? noRelease, [store]);
   const releaseReadBack = useCallback(() => store?.releaseReadBack(), [store]);
+  const releaseBefore = useCallback((fromSeq: number) => store?.releaseBefore(fromSeq) ?? false, [store]);
   const retryConnection = useCallback(() => store?.retry(), [store]);
 
   return {
@@ -921,6 +924,7 @@ export const useConversation = (
     loadOlder,
     holdReadBack,
     releaseReadBack,
+    releaseBefore,
     retryConnection,
   };
 };

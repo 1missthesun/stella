@@ -10,7 +10,7 @@ import {
   type CloudSocketStatus,
 } from "@stella/contracts/cloud-connection-notice";
 import { journalWorkingActivity } from "@stella/contracts/journal-working-activity";
-import { journalAgents } from "@stella/contracts/agent-titles";
+import { createJournalAgentsFold } from "@stella/contracts/agent-titles";
 import { publishJournalAgents } from "./journal-agent-store";
 import {
   presentLatestTurnUsageLimit,
@@ -48,15 +48,17 @@ import {
   type CloudAttachment,
 } from "./cloud-composer-store";
 import {
-  activeCloudUserMessageIds,
+  createActiveCloudUserMessageIds,
   createJournalMessageProjection,
   mergeCanonicalMessagesWithLocalCache,
+  withReleasedAgents,
+  type ReleasedJournalFacts,
 } from "./journal-message-records";
 import { completeJournalWindowRecords } from "@stella/contracts/conversation-journal-projection";
 import { provideLineageSource } from "@/features/chat/services/lineage-messages-store";
 import {
   journalRecordsToCloudActivityEvents,
-  journalRecordsToCloudFileEvents,
+  cloudFileEvents,
   mergeCanonicalCloudEventsWithLocalOverlay,
   nextLocalCloudEventOverlayExpiry,
 } from "./journal-activity-files";
@@ -82,10 +84,24 @@ import {
   type BrowserAttachmentUpload,
 } from "./browser-chat-attachments";
 import { provideCloudSendRecovery } from "./cloud-send-recovery";
+import { boundedHistoryRelease, type HistoryBound } from "./history-bound";
 
 const EMPTY_EVENTS: EventRecord[] = [];
 const EMPTY_MESSAGES: MessageRecord[] = [];
 const EMPTY_TASKS: TaskItem[] = [];
+/** After no start could be found, how many more records arrive before the bound is looked at again. */
+const HISTORY_BOUND_RETRY_RECORDS = 100;
+
+/** What the chat let go of, read on while it shows the same conversation's same journal. */
+type ReleasedHistory = { conversationId: string; epoch: number | null; facts: ReleasedJournalFacts };
+
+const releasedFactsOf = (
+  released: ReleasedHistory | null,
+  state: { conversationId: string | null; epoch: number | null },
+): ReleasedJournalFacts | undefined =>
+  released && released.conversationId === state.conversationId && released.epoch === state.epoch
+    ? released.facts
+    : undefined;
 export const LOCAL_CLOUD_TASK_OVERLAY_TTL_MS = 10 * 60_000;
 
 const pendingAttachments = (
@@ -357,6 +373,8 @@ export type CloudChatBridge = {
   isInitialLoading: boolean;
   sendMessage: (args: SendMessageArgs) => Promise<boolean>;
   cancelCurrentStream: () => void;
+  /** Lets go of the oldest history held past `bound` where nothing the chat shows would change. */
+  boundHistory: (bound: HistoryBound) => void;
   extraTail: ReactNode;
 };
 
@@ -418,21 +436,28 @@ export function useCloudChatBridge({
     [conversation.state.hasOlder, conversation.state.records],
   );
   const [projectMessages] = useState(createJournalMessageProjection);
+  const releasedHistory = useRef<ReleasedHistory | null>(null);
+  const released = releasedFactsOf(releasedHistory.current, conversation.state);
   const canonicalMessages = useMemo(
-    () => projectMessages(completeRecords),
-    [completeRecords, projectMessages],
+    () => projectMessages(completeRecords, released),
+    [completeRecords, projectMessages, released],
   );
   const journalConversationId = conversation.state.conversationId;
+  const [journalAgentsOf] = useState(createJournalAgentsFold);
   useEffect(() => {
     if (!enabled || !journalConversationId) return;
-    publishJournalAgents(journalConversationId, journalAgents(completeRecords));
+    publishJournalAgents(
+      journalConversationId,
+      withReleasedAgents(journalAgentsOf(completeRecords), released?.agents),
+    );
     presentLatestTurnUsageLimit(journalConversationId, completeRecords);
     if (webShell) presentUsageLimitPauses(journalConversationId, completeRecords);
     if (webShell) presentSafeguardBlocks(journalConversationId, completeRecords);
-  }, [completeRecords, enabled, journalConversationId, webShell]);
+  }, [completeRecords, enabled, journalAgentsOf, journalConversationId, released, webShell]);
+  const [activeUserIdsOf] = useState(createActiveCloudUserMessageIds);
   const activeUserIds = useMemo(
-    () => activeCloudUserMessageIds(completeRecords),
-    [completeRecords],
+    () => activeUserIdsOf(completeRecords),
+    [activeUserIdsOf, completeRecords],
   );
   const mayUseLocalOverlay = shouldUseLocalCloudOverlay(
     conversation.state.status,
@@ -460,8 +485,8 @@ export function useCloudChatBridge({
     [completeRecords],
   );
   const canonicalFiles = useMemo(
-    () => journalRecordsToCloudFileEvents(completeRecords),
-    [completeRecords],
+    () => cloudFileEvents(canonicalActivities),
+    [canonicalActivities],
   );
   const overlayNowMs = useLocalOverlayClock(
     localActivities,
@@ -613,6 +638,35 @@ export function useCloudChatBridge({
     });
   }, [enabled]);
 
+  const boundRetryAt = useRef(0);
+  const boundHistory = useCallback(
+    (bound: HistoryBound) => {
+      const { state, releaseBefore } = latestConversation.current;
+      const held = state.records.length;
+      if (!state.conversationId || held <= bound.above || held < boundRetryAt.current) return;
+      const release = boundedHistoryRelease(
+        state.records,
+        state.hasOlder,
+        bound,
+        projectMessages,
+        releasedFactsOf(releasedHistory.current, state),
+      );
+      if (!release) {
+        boundRetryAt.current = held + HISTORY_BOUND_RETRY_RECORDS;
+        return;
+      }
+      const before = releasedHistory.current;
+      releasedHistory.current = {
+        conversationId: state.conversationId,
+        epoch: state.epoch,
+        facts: release.released,
+      };
+      if (releaseBefore(release.fromSeq)) boundRetryAt.current = 0;
+      else releasedHistory.current = before;
+    },
+    [projectMessages],
+  );
+
   useEffect(() => {
     if (!enabled || !conversationId) return;
     provideLineageSource(conversationId, {
@@ -693,6 +747,7 @@ export function useCloudChatBridge({
     isInitialLoading: isAwaitingFirstHistory,
     sendMessage,
     cancelCurrentStream,
+    boundHistory,
     extraTail,
   };
 }

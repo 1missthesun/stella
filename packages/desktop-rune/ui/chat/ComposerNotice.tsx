@@ -150,7 +150,12 @@ function NoticeActions({ compact, children, wide }: { compact: boolean; children
 
 const PILL_STYLE = { h: 28 } as const;
 
-export const ComposerNotice = ({ compact = false, conversationId }: { compact?: boolean; conversationId?: string | null }) => {
+/**
+ * `quietHidden` fades out the quiet line (it has no backing of its own): the phone's chat scrolls
+ * behind the composer's stack, so away from the chat's end the line would sit on the text passing
+ * under it. It keeps its room, so the stack and the list's end don't move as it goes.
+ */
+export const ComposerNotice = ({ compact = false, conversationId, quietHidden = false }: { compact?: boolean; conversationId?: string | null; quietHidden?: boolean }) => {
   const t = useT();
   const tokens = useTokens();
   const notice = useComposerNotice(conversationId);
@@ -160,7 +165,7 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
   useClaudeLoginHeadsUp();
 
   if (!notice) {
-    return compact ? null : <ComposerQuietLine conversationId={conversationId ?? null} />;
+    return compact ? null : <ComposerQuietLine conversationId={conversationId ?? null} hidden={quietHidden} />;
   }
   if (notice.connectPlan) return <ConnectPlanNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
   if (notice.foundVia) return <FoundViaNotice key={notice.id} compact={compact} onClose={() => dismissComposerNotice(notice.id)} />;
@@ -472,31 +477,33 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
   );
 }
 
-function ComposerQuietLine({ conversationId }: { conversationId: string | null }) {
+const QUIET_FADE = { dur: 0.15, bounce: 0 };
+
+function ComposerQuietLine({ conversationId, hidden }: { conversationId: string | null; hidden: boolean }) {
   const tokens = useTokens();
   const lighterText = useLighterModelNotice();
   const [narrow, setNarrow] = useState(false);
   if (lighterText) {
     return (
-      <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} onSize={(r) => setNarrow(r.w < NARROW_W)}>
+      <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} opacity={hidden ? 0 : 1} motion={QUIET_FADE} inert={hidden} onSize={(r) => setNarrow(r.w < NARROW_W)}>
         <text role="status" maxW={800} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeak} align="center">
           {lighterText}
         </text>
       </row>
     );
   }
-  return <ConnectPlanPill conversationId={conversationId} />;
+  return <ConnectPlanPill conversationId={conversationId} hidden={hidden} />;
 }
 
 /** `.connect-plan-pill`: one quiet line over the composer while the chat runs on Stella's own AI. */
-function ConnectPlanPill({ conversationId }: { conversationId: string | null }) {
+function ConnectPlanPill({ conversationId, hidden }: { conversationId: string | null; hidden: boolean }) {
   const tokens = useTokens();
   const l = useNoticeLook();
   const pill = useConnectPlanPill(conversationId);
   const [narrow, setNarrow] = useState(false);
   if (!pill) return null;
   return (
-    <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} onSize={(r) => setNarrow(r.w < NARROW_W)}>
+    <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} opacity={hidden ? 0 : 1} motion={QUIET_FADE} inert={hidden} onSize={(r) => setNarrow(r.w < NARROW_W)}>
       <row role="note" maxW={800} align="center" justify="center" wrap gap={6} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
         <text size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker}>
           {pill.lead}

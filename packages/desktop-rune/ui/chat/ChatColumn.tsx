@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { ConnectorConnectCard } from "@/app/chat/ConnectorConnectCard";
 import { UsageLimitChatCard } from "@/features/chat/UsageLimitChatCard";
 import { SafeguardChatCard } from "@/features/chat/SafeguardChatCard";
-import { ComposerNotice } from "@/app/chat/ComposerNotice";
+import { ComposerNotice } from "./ComposerNotice";
 import { ComputerLinkNotice } from "./ComputerLinkNotice";
 import { SavedLoginsChatCards } from "./SavedLoginsChatCards";
 import { CloudBrowserInterventionCard } from "@/features/cloud/CloudBrowserInterventionCard";
@@ -86,7 +86,9 @@ const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, su
   );
 });
 
-const AboveComposerCards = memo(function AboveComposerCards({ conversationId }: { conversationId: string | null }) {
+const AboveComposerCards = memo(function AboveComposerCards({ conversationId, flags }: { conversationId: string | null; flags: ChatScrollFlagStore }) {
+  // The phone's chat scrolls behind this stack: its quiet line shows only at the chat's end.
+  const away = useChatScrollFlag(flags, "showScrollButton") && onPhone();
   return (
     <col w="full">
       <ComputerLinkNotice conversationId={conversationId} />
@@ -95,7 +97,7 @@ const AboveComposerCards = memo(function AboveComposerCards({ conversationId }: 
       <CloudConnectorConnectCard conversationId={conversationId} />
       <CloudBrowserInterventionCard conversationId={conversationId} />
       <UserAskList conversationId={conversationId} />
-      <ComposerNotice conversationId={conversationId} />
+      <ComposerNotice conversationId={conversationId} quietHidden={away} />
     </col>
   );
 });
@@ -496,7 +498,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
           >
             <col w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
-              <AboveComposerCards conversationId={conversationId} />
+              <AboveComposerCards conversationId={conversationId} flags={flags} />
               {onPhone() ? null : (
                 <ComposerActivityRow
                   indicator={indicatorProps}

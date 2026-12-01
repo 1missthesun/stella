@@ -98,6 +98,16 @@ const safeElement = (raw: RawElement): SafeElement => {
   };
 };
 
+const shutDownBrowser = async (browser: Browser): Promise<void> => {
+  try {
+    const cdp = await browser.newBrowserCDPSession();
+    await cdp.send("Browser.close");
+  } catch {
+    // Browser.close normally races the connection shutdown.
+  }
+  await browser.close().catch(() => undefined);
+};
+
 const base64 = (bytes: Uint8Array): string => {
   let binary = "";
   for (let index = 0; index < bytes.length; index += 0x8000) {
@@ -785,32 +795,38 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
   }
 
   async closeRemote(sessionId?: string): Promise<RemoteCloseOutcome> {
-    await this.closeContext();
-    if (!this.browser && sessionId) {
-      try {
-        this.browser = await connect(this.endpoint, sessionId);
-        this.currentSessionId = sessionId;
-      } catch {
+    if (
+      sessionId !== undefined &&
+      (sessionId !== this.currentSessionId || !this.browser)
+    ) {
+      if (!this.browser) await this.closeContext();
+      const outcome = await this.closeRemoteById(sessionId);
+      if (!this.browser && sessionId === this.currentSessionId) {
         this.currentSessionId = undefined;
         this.currentPolicyDigest = undefined;
-        return (await this.remoteSessionIsActive(sessionId))
-          ? "pending"
-          : "closed";
       }
+      return outcome;
     }
+    await this.closeContext();
     if (this.browser) {
-      try {
-        const cdp = await this.browser.newBrowserCDPSession();
-        await cdp.send("Browser.close");
-      } catch {
-        // Browser.close normally races the connection shutdown.
-      }
-      await this.browser.close().catch(() => undefined);
+      await shutDownBrowser(this.browser);
       this.browser = undefined;
     }
     this.currentSessionId = undefined;
     this.currentPolicyDigest = undefined;
     return "closed";
+  }
+
+  // Closes a session other than the attached one on its own connection, so an old close can never reach a replacement.
+  private async closeRemoteById(sessionId: string): Promise<RemoteCloseOutcome> {
+    let target: Browser;
+    try {
+      target = await connect(this.endpoint, sessionId);
+    } catch {
+      return (await this.remoteSessionIsActive(sessionId)) ? "pending" : "closed";
+    }
+    await shutDownBrowser(target);
+    return (await this.remoteSessionIsActive(sessionId)) ? "pending" : "closed";
   }
 
   private async remoteSessionIsActive(sessionId: string): Promise<boolean> {

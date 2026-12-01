@@ -307,12 +307,21 @@ const settleRenewal = async (post: Ask, directory: string, pending: PendingRenew
     return { kind: "settled" };
   }
   const committed = await post({ action: "commit", key: pending.key, lease: pending.lease, credentials });
-  if (passing(committed)) return { kind: "kept", credentials };
-  await rm(directory, { recursive: true, force: true });
-  if (committed.ok && "file" in committed) return { kind: "committed", answer: committed };
-  note("commit_refused", { reason: committed.ok ? "unreadable" : committed.reason });
-  markTurnStep("claudeLoginCommitRefused");
-  return { kind: "settled" };
+  if (committed.ok && "file" in committed) {
+    await rm(directory, { recursive: true, force: true });
+    return { kind: "committed", answer: committed };
+  }
+  // Only the store's own word ends a renewal: it took the file (`ended` is
+  // its answer for a login Claude Code found ended) or already holds this
+  // renewal or a later one (`lost`). Anything else, such as a broker that
+  // no longer serves a stopped turn, leaves it for a turn that can ask.
+  if (!committed.ok && (committed.reason === "lost" || committed.reason === "ended")) {
+    await rm(directory, { recursive: true, force: true });
+    note("commit_refused", { reason: committed.reason });
+    markTurnStep("claudeLoginCommitRefused");
+    return { kind: "settled" };
+  }
+  return { kind: "kept", credentials };
 };
 
 /** Renewals this executor is in the middle of; every other one found on disk is a leftover. */
@@ -353,22 +362,26 @@ const settleLeftovers = async (
       await rm(directory, { recursive: true, force: true });
       continue;
     }
-    if (pending.executor && pending.executor !== self && (await running(pending.executor))) {
-      left = true;
-      continue;
-    }
-    if (await running(pending.claude)) {
+    const busy = async () =>
+      (await running(pending.claude)) ||
+      (pending.executor !== null && pending.executor !== self && (await running(pending.executor)));
+    if (await busy()) {
       if (pending.key !== waitFor) {
         left = true;
         continue;
       }
+      // This login's renewal is still in another turn's hands (or its Claude
+      // Code is still writing). Renewing the stored copy meanwhile would spend
+      // a refresh token Anthropic may already have replaced, so wait for it;
+      // past the wait, a stopped turn's executor can't hand it in anyway.
       markTurnStep("claudeLoginLeftoverWait");
       const until = Date.now() + WAIT_FOR_LEFTOVER_MS;
-      while (Date.now() < until && (await running(pending.claude))) await sleep(500);
+      while (Date.now() < until && (await busy()) && (await readPending(directory))) await sleep(500);
       if (await running(pending.claude)) {
         left = true;
         continue;
       }
+      if (!(await readPending(directory))) continue;
     }
     const settled = await settleRenewal(post, directory, pending);
     note("leftover", { key: pending.key.slice(0, 8), outcome: settled.kind });
@@ -522,6 +535,10 @@ export const openCloudClaudeLoginSync = async (options: {
   };
 
   const renew = async (): Promise<void> => {
+    if (unsettled) {
+      await handIn();
+      if (!due()) return;
+    }
     const until = Date.now() + WAIT_FOR_RENEWAL_MS;
     let waited = false;
     let storeAttempt = 0;

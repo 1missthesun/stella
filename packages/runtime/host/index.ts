@@ -110,6 +110,7 @@ import type {
   DispatchSummary,
 } from "@stella/contracts/turn-plane/placement";
 import { SqliteConnection, type SqliteDatabase } from "@stella/node-shared/storage/shared.js";
+import { checkpointConnectionOffThread } from "@stella/node-shared/storage/wal-checkpoints.js";
 import type { CloudSchedules } from "./cloud-schedules.js";
 import type { RuntimeHostHandler } from "./client-protocol.js";
 import type {
@@ -2255,12 +2256,13 @@ export class StellaRuntimeHost {
     this.deviceIdentity = await this.options.hostHandlers.getDeviceIdentity();
     const dbStartedAt = performance.now();
     const HostDatabase = loadSqliteDatabaseCtorSync();
-    const hostDatabase = new SqliteConnection(
-      new HostDatabase(
-        getDesktopDatabasePath(this.options.initializeParams.stellaDataDirPath),
-      ),
+    const hostDatabasePath = getDesktopDatabasePath(
+      this.options.initializeParams.stellaDataDirPath,
     );
+    const hostDatabase = new SqliteConnection(new HostDatabase(hostDatabasePath));
     const dbInit = initializeDesktopDatabase(hostDatabase);
+    // Claims and schedules commit here on the host's only thread; a checkpoint's fsync must not.
+    checkpointConnectionOffThread(hostDatabase, hostDatabasePath);
     getFileLogger()?.process("host.services-init.timing", {
       deviceIdentityMs: Math.round(dbStartedAt - identityStartedAt),
       dbInitMs: Math.round(performance.now() - dbStartedAt),

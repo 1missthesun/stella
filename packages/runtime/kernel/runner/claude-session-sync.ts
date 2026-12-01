@@ -36,12 +36,14 @@ import type {
   ClaudeSessionSyncSink,
   RestoredClaudeSession,
 } from "../integrations/claude-code-session-sync-sink.js";
-import type { SqliteDatabase } from "@stella/node-shared/storage/shared.js";
+import type { SqliteDatabase, SqliteStatement } from "@stella/node-shared/storage/shared.js";
 import { forkDelayedCall, raceWithTimeoutError } from "./cloud-effect-runtime.js";
 import { resolveJwtOwnerScope } from "@stella/node-shared/shared/jwt-owner-scope.js";
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const STEP_BATCH_MS = 5_000;
+/** How long checkpoints collect in memory before they are written together. */
+const CHECKPOINT_WRITE_MS = 1_000;
 const SHUTDOWN_FLUSH_MS = 5_000;
 const FINAL_RECHECK_MS = 1_500;
 const NO_AUTH_RETRY_MS = 5_000;
@@ -159,15 +161,26 @@ const SESSION_COLUMNS = `
   next_attempt_at AS nextAttemptAt`;
 
 class ClaudeSessionSyncRepo {
+  /** Prepared once: `noteCheckpoint` runs on every line a Claude Code task streams. */
+  private readonly statements = new Map<string, SqliteStatement>();
+
   constructor(private readonly db: SqliteDatabase) {}
+
+  private statement(sql: string): SqliteStatement {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      this.statements.set(sql, statement);
+    }
+    return statement;
+  }
 
   noteCheckpoint(
     checkpoint: ClaudeSessionCheckpoint,
     ownerScope: string,
     now: number,
   ): void {
-    this.db
-      .prepare(
+    this.statement(
         `INSERT INTO claude_session_sync_sessions (
            thread_id, session_id, conversation_id, engine, config_dir, cwd,
            owner_scope, journal_cursor, journal_seq, lease_epoch, state, dirty,
@@ -211,10 +224,26 @@ class ClaudeSessionSyncRepo {
       );
   }
 
+  /** Many checkpoints in one transaction: one WAL commit for every task's latest line. */
+  noteCheckpoints(
+    batch: ReadonlyArray<{ checkpoint: ClaudeSessionCheckpoint; ownerScope: string }>,
+    now: number,
+  ): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const { checkpoint, ownerScope } of batch) this.noteCheckpoint(checkpoint, ownerScope, now);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
+  }
+
   listPending(ownerScope: string, limit: number): SessionRow[] {
     return (
-      this.db
-        .prepare(
+      this.statement(
           `SELECT ${SESSION_COLUMNS} FROM claude_session_sync_sessions
             WHERE owner_scope = ? AND state = 'active' AND (dirty > 0 OR tag_dirty > 0)
             ORDER BY next_attempt_at ASC, updated_at ASC
@@ -226,8 +255,7 @@ class ClaudeSessionSyncRepo {
 
   olderSessions(threadId: string, sessionId: string, limit: number): string[] {
     return (
-      this.db
-        .prepare(
+      this.statement(
           `SELECT older.session_id AS sessionId FROM claude_session_sync_sessions older
              JOIN claude_session_sync_sessions current
                ON current.thread_id = older.thread_id AND current.session_id = ?
@@ -241,8 +269,7 @@ class ClaudeSessionSyncRepo {
   }
 
   countPending(): number {
-    const row = this.db
-      .prepare(
+    const row = this.statement(
         `SELECT COUNT(*) AS count FROM claude_session_sync_sessions
           WHERE state = 'active' AND (dirty > 0 OR tag_dirty > 0)`,
       )
@@ -251,8 +278,7 @@ class ClaudeSessionSyncRepo {
   }
 
   markSynced(row: SessionRow, now: number): void {
-    this.db
-      .prepare(
+    this.statement(
         `UPDATE claude_session_sync_sessions
             SET dirty = CASE WHEN dirty = ? THEN 0 ELSE dirty END,
                 tag_dirty = CASE WHEN tag_dirty = ? THEN 0 ELSE tag_dirty END,
@@ -266,8 +292,7 @@ class ClaudeSessionSyncRepo {
   }
 
   markRetry(row: SessionRow, error: string, nextAttemptAt: number, now: number): void {
-    this.db
-      .prepare(
+    this.statement(
         `UPDATE claude_session_sync_sessions
             SET attempts = attempts + 1,
                 last_error = ?,
@@ -287,8 +312,7 @@ class ClaudeSessionSyncRepo {
   }
 
   markLeaseLost(row: SessionRow, error: string, now: number): void {
-    this.db
-      .prepare(
+    this.statement(
         `UPDATE claude_session_sync_sessions
             SET dirty = CASE WHEN dirty = ? THEN 0 ELSE dirty END,
                 tag_dirty = CASE WHEN tag_dirty = ? THEN 0 ELSE tag_dirty END,
@@ -301,8 +325,7 @@ class ClaudeSessionSyncRepo {
   }
 
   markDiverged(row: SessionRow, error: string, now: number): void {
-    this.db
-      .prepare(
+    this.statement(
         `UPDATE claude_session_sync_sessions
             SET state = 'diverged', last_error = ?, updated_at = ?
           WHERE thread_id = ? AND session_id = ?`,
@@ -311,8 +334,7 @@ class ClaudeSessionSyncRepo {
   }
 
   resumeScope(ownerScope: string, now: number): void {
-    this.db
-      .prepare(
+    this.statement(
         `UPDATE claude_session_sync_sessions
             SET state = CASE WHEN state = 'parked' THEN 'active' ELSE state END,
                 attempts = CASE WHEN state = 'parked' THEN 0 ELSE attempts END,
@@ -323,8 +345,7 @@ class ClaudeSessionSyncRepo {
   }
 
   getFile(threadId: string, sessionId: string, path: string): FileState | null {
-    const row = this.db
-      .prepare(
+    const row = this.statement(
         `SELECT generation, acked_length AS ackedLength, acked_chain AS ackedChain,
                 content_sha256 AS contentSha256, pending_end AS pendingEnd
            FROM claude_session_sync_files
@@ -335,8 +356,7 @@ class ClaudeSessionSyncRepo {
   }
 
   putFile(threadId: string, sessionId: string, path: string, state: FileState): void {
-    this.db
-      .prepare(
+    this.statement(
         `INSERT INTO claude_session_sync_files (
            thread_id, session_id, path, generation, acked_length, acked_chain,
            content_sha256, pending_end, updated_at
@@ -372,8 +392,7 @@ class ClaudeSessionSyncRepo {
     now: number;
   }): void {
     const { manifest } = args;
-    this.db
-      .prepare(
+    this.statement(
         `INSERT INTO claude_session_sync_sessions (
            thread_id, session_id, conversation_id, engine, config_dir, cwd,
            owner_scope, journal_cursor, journal_seq, lease_epoch, state, dirty,
@@ -422,8 +441,7 @@ class ClaudeSessionSyncRepo {
     threadId: string,
     engine: ClaudeSessionEngine,
   ): (RestoreRecord & { sessionId: string; cwd: string }) | null {
-    const row = this.db
-      .prepare(
+    const row = this.statement(
         `SELECT session_id AS sessionId, cwd, reply_hashes_json AS recordJson
            FROM claude_session_sync_sessions
           WHERE thread_id = ? AND engine = ? AND resume_pending = 1
@@ -453,8 +471,7 @@ class ClaudeSessionSyncRepo {
     threadId: string,
     engine: ClaudeSessionEngine,
   ): { sessionId: string; configDir: string | null; cwd: string } | null {
-    const row = this.db
-      .prepare(
+    const row = this.statement(
         `SELECT session_id AS sessionId, config_dir AS configDir, cwd
            FROM claude_session_sync_sessions
           WHERE thread_id = ? AND engine = ? AND state <> 'diverged'
@@ -468,8 +485,7 @@ class ClaudeSessionSyncRepo {
   }
 
   localJournalSeq(threadId: string, sessionId: string): number | null {
-    const row = this.db
-      .prepare(
+    const row = this.statement(
         `SELECT journal_seq AS journalSeq FROM claude_session_sync_sessions
           WHERE thread_id = ? AND session_id = ?`,
       )
@@ -478,8 +494,7 @@ class ClaudeSessionSyncRepo {
   }
 
   markLocalResume(threadId: string, sessionId: string, record: RestoreRecord): void {
-    this.db
-      .prepare(
+    this.statement(
         `UPDATE claude_session_sync_sessions
             SET resume_pending = 1, reply_hashes_json = ?, updated_at = ?
           WHERE thread_id = ? AND session_id = ?`,
@@ -488,8 +503,7 @@ class ClaudeSessionSyncRepo {
   }
 
   consumeRestored(threadId: string, sessionId: string): void {
-    this.db
-      .prepare(
+    this.statement(
         `UPDATE claude_session_sync_sessions
             SET resume_pending = 0, updated_at = ?
           WHERE thread_id = ? AND session_id = ?`,
@@ -735,6 +749,7 @@ export const createClaudeSessionSync = (options: {
   };
 
   const runDrain = async (): Promise<void> => {
+    writeCheckpoints();
     while (!stopped) {
       const scope = ownerScope();
       const backend = options.getBackend();
@@ -816,16 +831,31 @@ export const createClaudeSessionSync = (options: {
     return running;
   };
 
+  // A Claude Code task checkpoints on every line it streams. Written one by one, that was a
+  // stella.sqlite commit per line per task on the runtime's thread, growing with the number of
+  // tasks; collected here, each session's latest checkpoint lands in one commit a second.
+  const unwritten = new Map<string, { checkpoint: ClaudeSessionCheckpoint; ownerScope: string }>();
+  let cancelWrite: (() => void) | null = null;
+  const writeCheckpoints = (): void => {
+    cancelWrite?.();
+    cancelWrite = null;
+    if (unwritten.size === 0) return;
+    const batch = [...unwritten.values()];
+    unwritten.clear();
+    try {
+      repo.noteCheckpoints(batch, Date.now());
+    } catch (error) {
+      logger.warn("claude-session-sync.note-failed", { error: errorMessage(error), sessions: batch.length });
+    }
+  };
+
   const noteCheckpoint = (checkpoint: ClaudeSessionCheckpoint, recheck = false): void => {
     if (stopped || !isClaudeSessionId(checkpoint.sessionId)) return;
     const scope = ownerScope();
     if (!scope) return;
-    try {
-      repo.noteCheckpoint(checkpoint, scope, Date.now());
-    } catch (error) {
-      logger.warn("claude-session-sync.note-failed", { error: errorMessage(error) });
-      return;
-    }
+    unwritten.set(`${checkpoint.threadId}\u0000${checkpoint.sessionId}`, { checkpoint, ownerScope: scope });
+    if (checkpoint.final || recheck) writeCheckpoints();
+    else cancelWrite ??= forkDelayedCall(CHECKPOINT_WRITE_MS, writeCheckpoints);
     scheduleDrain(checkpoint.final || recheck ? 0 : STEP_BATCH_MS);
     if (checkpoint.final) {
       forkDelayedCall(FINAL_RECHECK_MS, () =>
@@ -1110,6 +1140,7 @@ export const createClaudeSessionSync = (options: {
   };
 
   const pendingCount = (): number => {
+    writeCheckpoints();
     try {
       return repo.countPending();
     } catch {
@@ -1161,6 +1192,7 @@ export const createClaudeSessionSync = (options: {
     },
     wake: () => scheduleDrain(0),
     stop: () => {
+      writeCheckpoints();
       stopped = true;
       cancelScheduled?.();
       cancelScheduled = null;

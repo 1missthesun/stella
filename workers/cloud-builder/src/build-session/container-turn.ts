@@ -474,7 +474,7 @@ const resizeAfterOutOfMemory = async (
     return null;
   }
   await host.ctx.storage.delete(agentExecutionMarkerKey(turn.turnId, turn.attemptGeneration!));
-  await host.destroySandboxDurably({ sandboxId, size, workload: "world" }, "agent_oom_resize");
+  await host.destroySandboxDurably({ sandboxId, size, workload: "world" }, "agent_oom_resize", true);
   execution.assertActive();
   await host.ctx.storage.put({
     sandboxId,

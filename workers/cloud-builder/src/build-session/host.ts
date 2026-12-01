@@ -294,7 +294,7 @@ export interface BuildSessionInternals {
   sandboxContainerState(
     sandbox: ReturnType<BuildSessionInternals["sandbox"]>,
   ): Promise<AgentContainerState>;
-  destroySandboxDurably(target: SandboxTarget, event: string): Promise<void>;
+  destroySandboxDurably(target: SandboxTarget, event: string, keepSnapshot: boolean): Promise<void>;
   deliverExecutorLossTerminal(
     turn: TurnRequest,
     text: { message: string; threadError: string },

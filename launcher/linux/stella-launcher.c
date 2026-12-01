@@ -5570,6 +5570,15 @@ static char *prepare_for_launch_steps(void) {
     mkdirs(P.runtimes, 0755);
     start_bun_prefetch();
     follow_server_file();
+    /* Opening Stella again (or a restart) while hydration still installs the packages waits
+     * for it, rather than installing them a second time beside it in the same folder. First:
+     * until hydration places .git the app folder still reads as the bundle, and Stella started
+     * from it then finds the half-installed packages and fails. */
+    if (hydration_running()) {
+        LOG("launcher: first-install setup is still running; waiting for it before starting Stella");
+        progress_show("Finishing setup…", 0.40, 0.90);
+        while (hydration_running()) usleep(250000);
+    }
 
     git_dir = xasprintf("%s/.git", P.app);
     /* Hydration moves its checkout into place, then signs it and only then forgets the
@@ -5628,13 +5637,6 @@ static char *prepare_for_launch_steps(void) {
         git_dir = xasprintf("%s/.git", P.app);
     }
     g_bundle_stage = 0;
-    /* Opening Stella again (or a restart) while hydration still installs the packages waits
-     * for it, rather than installing them a second time beside it in the same folder. */
-    if (hydration_running()) {
-        LOG("launcher: first-install setup is still running; waiting for it before starting Stella");
-        progress_show("Finishing setup…", 0.40, 0.90);
-        while (hydration_running()) usleep(250000);
-    }
     setup_step("git");
     if (ensure_git() != 0) { free(git_dir); return NULL; }
     if (!g_signer && !(g_signer = signer_create())) { free(git_dir); return NULL; }

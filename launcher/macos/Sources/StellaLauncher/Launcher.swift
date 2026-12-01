@@ -503,6 +503,13 @@ final class Launcher {
     private func prepareForLaunch() throws -> ElectronIdentity.Resolved {
         let fm = FileManager.default
         followServerFile()
+        // A relaunch while hydration still installs the packages waits for it, rather than
+        // installing them beside it. First: until hydration places .git the app folder still
+        // reads as the bundle, and Stella started from it then finds the half-installed packages.
+        if hydrationRunning {
+            log("launcher: first-install setup is still running; waiting for it before starting Stella")
+            while hydrationRunning { Thread.sleep(forTimeInterval: 0.25) }
+        }
         let gitDir = paths.app.appendingPathComponent(".git")
         // Hydration moves its checkout into place, then signs it and only then forgets the
         // bundle's commit: a launcher stopped in between (killed, logged out, shut down) leaves a
@@ -583,9 +590,6 @@ final class Launcher {
             try hydrate(rune: false)
         }
         bundleStage = false
-        // A relaunch while hydration still installs the packages waits for it, rather than
-        // installing them beside it.
-        while hydrationRunning { Thread.sleep(forTimeInterval: 0.25) }
 
         setup.step("git")
         let (git, signer) = try tools()

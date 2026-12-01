@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
 
@@ -65,10 +65,22 @@ export class FileChangedError extends Error {
   }
 }
 
+const sha256 = (bytes: Uint8Array): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * Replaces a file's contents only while it still holds what the caller expects: `expected` text, or the
+ * `expectedSha` of its bytes (null for either: only while absent). Callers hold `withFileWriteLock` for the
+ * path, so every writer in this process compares and commits as one step.
+ */
 export const replaceFileText = async (
   filePath: string,
-  content: string,
-  options: { expected?: string | null; exclusive?: boolean } = {},
+  content: string | Uint8Array,
+  options: {
+    expected?: string | null;
+    expectedSha?: string | null;
+    exclusive?: boolean;
+  } = {},
 ): Promise<void> => {
   const target = await canonicalPath(filePath);
   await fs.mkdir(path.dirname(target), { recursive: true });
@@ -81,7 +93,7 @@ export const replaceFileText = async (
     `.${path.basename(target)}.${randomUUID()}.tmp`,
   );
   await fs.writeFile(temporary, content, {
-    encoding: "utf-8",
+    ...(typeof content === "string" ? { encoding: "utf-8" as const } : {}),
     flag: "wx",
     ...(existing ? { mode: existing.mode & 0o7777 } : {}),
   });
@@ -98,6 +110,14 @@ export const replaceFileText = async (
           throw error;
         });
       if (current !== options.expected) throw new FileChangedError(filePath);
+    }
+    if (options.expectedSha !== undefined) {
+      const current = await fs.readFile(target).catch((error: unknown) => {
+        if (errorCode(error) === "ENOENT") return null;
+        throw error;
+      });
+      const currentSha = current === null ? null : sha256(current);
+      if (currentSha !== options.expectedSha) throw new FileChangedError(filePath);
     }
     await fs.rename(temporary, target);
   } finally {

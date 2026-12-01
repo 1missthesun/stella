@@ -42,6 +42,7 @@ import { queueAgentNote, queueStellaNote, tellWaitingScheduleGone } from "./agen
 import { agentReportReceipt } from "@stella/contracts/backend/agent-reports";
 import { deliverScheduledMessage, scheduleTargetThread } from "./agent-threads.js";
 import { agentChangeHooks } from "./agent-events.js";
+import { isMemoryUpkeepJob, memoryUpkeepSettled } from "./memory-upkeep.js";
 import { isAgentStopReason } from "@stella/contracts/agent-status";
 import type { OwnerEvent } from "@stella/contracts/turn-plane/owner-events";
 import {
@@ -1649,6 +1650,10 @@ const runSettledArgs = object({
 
 const runSettled = (ctx: OwnerContext, raw: unknown): { known: boolean } => {
   const args = runSettledArgs(raw);
+  if (isMemoryUpkeepJob(args.clientMsgId)) {
+    memoryUpkeepSettled(ctx, args.clientMsgId, args.state);
+    return { known: true };
+  }
   const fireId = args.clientMsgId.startsWith("schedule:") ? args.clientMsgId.slice("schedule:".length) : "";
   const run = fireId ? readRun(ctx.db, fireId) : null;
   if (!run) {

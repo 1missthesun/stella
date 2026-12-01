@@ -4,6 +4,10 @@ import path from "node:path";
 import { isBlockedPath } from "./command-safety.js";
 import type { ToolContext, ToolResult } from "./types.js";
 import { memorySyncNoteForFile } from "../memory/memory-sync-note.js";
+import {
+  assertMemoryWithinLimit,
+  recordMemoryWrite,
+} from "./memory-read-ledger.js";
 import { expandHomePath, toolContextHome } from "./utils.js";
 import {
   replaceFileText,
@@ -560,6 +564,8 @@ const writePatchText = async (
   options: { exclusive?: boolean; expected?: string } = {},
 ): Promise<void> => {
   const exclusive = options.exclusive ?? false;
+  const before = options.expected ?? null;
+  assertMemoryWithinLimit(context, filePath, before, content);
   const workspaceRoot = scopedWorkspaceRoot(context);
   if (workspaceRoot) {
     await writeWorkspaceFileNoFollow(filePath, workspaceRoot, content, {
@@ -568,9 +574,12 @@ const writePatchText = async (
         ? { owner: context.toolProcessIdentity }
         : {}),
     });
-    return;
+  } else {
+    await replaceFileText(filePath, content, options);
   }
-  await replaceFileText(filePath, content, options);
+  if (exclusive || options.expected !== undefined) {
+    recordMemoryWrite(context, filePath, before, content);
+  }
 };
 
 const deletePatchFile = async (

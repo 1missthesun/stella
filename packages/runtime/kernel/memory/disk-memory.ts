@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
@@ -11,6 +11,12 @@ import {
   type MemoryFileStore,
 } from "@stella/node-shared/memory/memory-client.js";
 import { MEMORIES_DIR } from "@stella/node-shared/memory/memory-layout.js";
+
+import {
+  FileChangedError,
+  replaceFileText,
+  withFileWriteLock,
+} from "../tools/file-write-lock.js";
 
 const MAX_WALK_ENTRIES = 5_000;
 
@@ -38,16 +44,6 @@ const createDiskMemoryStore = (stellaDataDir: string): MemoryFileStore => {
     }
   };
 
-  let writes: Promise<unknown> = Promise.resolve();
-  const oneAtATime = <T>(work: () => Promise<T>): Promise<T> => {
-    const run = writes.then(work, work);
-    writes = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  };
-
   const info = async (relative: string): Promise<MemoryFileInfo | null> => {
     const file = absolute(relative);
     const stat = await fs.stat(file).catch(() => null);
@@ -64,33 +60,25 @@ const createDiskMemoryStore = (stellaDataDir: string): MemoryFileStore => {
 
   return {
     read: readBytes,
-    write: (relative, bytes, sha, expectSha) =>
-      oneAtATime(async () => {
-        const file = absolute(relative);
+    write: (relative, bytes, sha, expectSha) => {
+      const file = absolute(relative);
+      return withFileWriteLock(file, async () => {
         const current = await readBytes(relative);
         const currentSha = current ? sha256(current) : null;
         if (expectSha !== undefined && currentSha !== expectSha) {
           return { ok: false as const, actualSha: currentSha };
         }
         if (currentSha === sha) return { ok: true as const };
-        const directory = path.dirname(file);
-        await fs.mkdir(directory, { recursive: true });
-        const mode = current
-          ? ((await fs.stat(file).catch(() => null))?.mode ?? 0o644) & 0o777
-          : 0o644;
-        const temporary = path.join(
-          directory,
-          `.${path.basename(file)}.${randomUUID()}.tmp`,
-        );
         try {
-          await fs.writeFile(temporary, bytes, { mode });
-          await fs.rename(temporary, file);
+          await replaceFileText(file, bytes, { expectedSha: currentSha });
         } catch (error) {
-          await fs.rm(temporary, { force: true }).catch(() => undefined);
-          throw error;
+          if (!(error instanceof FileChangedError)) throw error;
+          const now = await readBytes(relative);
+          return { ok: false as const, actualSha: now ? sha256(now) : null };
         }
         return { ok: true as const };
-      }),
+      });
+    },
     list: async () => {
       const relatives: string[] = [];
       let visited = 0;

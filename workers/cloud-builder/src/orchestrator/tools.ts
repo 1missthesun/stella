@@ -68,6 +68,7 @@ export abstract class OrchestratorTools extends OrchestratorPi {
     agentHome: AgentHome,
     skillCatalog: CloudSkillCatalogSnapshot,
     memoryEnabled: boolean,
+    memoryEpoch: string,
   ): Promise<{
     catalog: readonly CloudCodeSourceAgentTool[];
   }> {
@@ -289,6 +290,7 @@ export abstract class OrchestratorTools extends OrchestratorPi {
         ? createWorldMemory(
             () => ownerMemoryWorld(worldBinding, turn.ownerId),
             agentHome.memoryEpochFence(),
+            memoryEpoch,
           )
         : undefined;
     const codeTool = await createCloudCodeAgentTool({

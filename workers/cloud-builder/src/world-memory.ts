@@ -111,12 +111,13 @@ const removeIfUnchanged = async (
 const createWorldMemoryStore = (
   world: () => Promise<MemoryWorld>,
   fence?: MemoryEpochFence,
+  turnEpoch?: string,
 ): MemoryFileStore => ({
   read: async (relative) => (await world()).readFile(worldStellaPath(relative)),
   write: async (relative, bytes, sha, expectSha) => {
     const store = await world();
     const path = worldStellaPath(relative);
-    let epoch: string | undefined;
+    let epoch = turnEpoch;
     for (let attempt = 0; attempt < COMMIT_ATTEMPTS; attempt += 1) {
       const { revision } = await store.head();
       if (fence) {
@@ -196,10 +197,16 @@ const listWorldMemoryFiles = async (
   };
 };
 
+/**
+ * `turnEpoch` is the memory epoch the turn started in: every write must still find it open, so a turn that
+ * began before an erase can never write what it read before it into the new, empty memory.
+ */
 export const createWorldMemory = (
   world: () => Promise<MemoryWorld>,
   fence?: MemoryEpochFence,
-): MemoryClient => createMemoryClient(createWorldMemoryStore(world, fence));
+  turnEpoch?: string,
+): MemoryClient =>
+  createMemoryClient(createWorldMemoryStore(world, fence, turnEpoch));
 
 export const createWorldMemoryFile = async (
   world: () => Promise<MemoryWorld>,

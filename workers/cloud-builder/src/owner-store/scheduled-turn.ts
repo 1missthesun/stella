@@ -156,7 +156,7 @@ const startInCloud = async (
   );
 };
 
-const scheduledAgentThreadId = (clientMsgId: string): string =>
+export const scheduledAgentThreadId = (clientMsgId: string): string =>
   `thr-${clientMsgId.replace(/[^A-Za-z0-9]/g, "").slice(-24)}`;
 
 export const startScheduledTurn = async (

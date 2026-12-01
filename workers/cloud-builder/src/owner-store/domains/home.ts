@@ -41,6 +41,7 @@ import { RpcError } from "../errors.js";
 import {
   MEMORY_UPKEEP_JOB,
   MEMORY_UPKEEP_MIGRATION,
+  MEMORY_UPKEEP_PENDING_MIGRATION,
   MEMORY_UPKEEP_TABLES,
   noteMemoryActivity,
   runMemoryUpkeepCheck,
@@ -1283,7 +1284,7 @@ const epochRequest = object({
 
 export const homeDomain = {
   name: "home",
-  migrations: [HOME_MIGRATION, HOME_CONNECTOR_SKILL_SWEEP_MIGRATION, MEMORY_UPKEEP_MIGRATION],
+  migrations: [HOME_MIGRATION, HOME_CONNECTOR_SKILL_SWEEP_MIGRATION, MEMORY_UPKEEP_MIGRATION, MEMORY_UPKEEP_PENDING_MIGRATION],
   calls: {
     "memory.setEnabled": {
       scope: "owner",

@@ -1057,6 +1057,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
             this.cloudAgentHome(turn),
             skillCatalog,
             home.memoryPreference.memoryEnabled,
+            home.memoryPreference.memoryEpoch,
           )
         ).catalog,
       sources,

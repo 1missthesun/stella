@@ -160,6 +160,23 @@ const expectShaOption = (options: unknown): string | null | undefined => {
 const shortSha = (sha: string | null): string =>
   sha ? visibleSha(sha) : "no file";
 
+/**
+ * The memory API's size limit for a write made some other way (a file tool): it refuses growing a capped file
+ * past its limit, and lets a file that is already over it shrink, so curation never needs one rewrite.
+ */
+export const memoryFileLimitError = (
+  path: string,
+  before: string | null,
+  after: string,
+): string | undefined => {
+  if (path === MAIN_MEMORY_RELATIVE_PATH || !isMemoryPath(path)) return undefined;
+  const maxChars = memoryFileMaxChars(path);
+  const chars = codePoints(redactMemoryText(after));
+  if (chars <= maxChars) return undefined;
+  if (before !== null && chars <= codePoints(redactMemoryText(before))) return undefined;
+  return `${path} would be ${chars.toLocaleString("en-US")} characters; its limit is ${maxChars.toLocaleString("en-US")}, and past it the rest is cut from context. Nothing was written. Curate it down (rewrite stale lines, or move area detail into its area file under memories/areas/) and write again.`;
+};
+
 export const prepareMemoryWrite = async (
   path: string,
   content: string,

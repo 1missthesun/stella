@@ -23,6 +23,12 @@ import {
 import { isBlockedPath } from "./command-safety.js";
 import { sanitizeToolVisibleText } from "./safety.js";
 import { replaceFileText, withFileWriteLock } from "./file-write-lock.js";
+import {
+  assertMemoryRewriteFresh,
+  assertMemoryWithinLimit,
+  recordMemoryRead,
+  recordMemoryWrite,
+} from "./memory-read-ledger.js";
 import { memorySyncNoteForFile } from "../memory/memory-sync-note.js";
 import {
   imageMimeTypeFromPath,
@@ -97,6 +103,7 @@ const writeToolFile = async (
   context: ToolContext | undefined,
   expected: string | null,
 ): Promise<void> => {
+  assertMemoryWithinLimit(context, filePath, expected, content);
   const scopedRoot = context?.toolWorkspaceRoot?.trim();
   if (scopedRoot) {
     await writeWorkspaceFileNoFollow(
@@ -105,9 +112,10 @@ const writeToolFile = async (
       content,
       context?.toolProcessIdentity ? { owner: context.toolProcessIdentity } : {},
     );
-    return;
+  } else {
+    await replaceFileText(filePath, content, { expected });
   }
-  await replaceFileText(filePath, content, { expected });
+  recordMemoryWrite(context, filePath, expected, content);
 };
 
 export const writeTextFile = async (
@@ -128,6 +136,7 @@ export const writeTextFile = async (
     } catch {
       previous = null;
     }
+    assertMemoryRewriteFresh(context, filePath, previous);
 
     const finalContent =
       previous === null
@@ -381,6 +390,7 @@ export const handleRead = async (
 
     const textFilePath = opened.path;
     const content = opened.bytes.toString("utf8");
+    recordMemoryRead(context, textFilePath, content);
     const offset = Number(args.offset ?? 1);
     const limit = Number(args.limit ?? 2000);
     const rawLines = normalizeToLF(content).split("\n");

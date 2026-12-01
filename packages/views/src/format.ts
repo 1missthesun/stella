@@ -3,13 +3,17 @@
 // else the one of the user's region. Pure JavaScript with Intl, which Bun, browsers and Hermes have;
 // every Intl call has a plain fallback for engines with a partial Intl.
 
-/** The device's locale ("en-GB", "pt-PT"). */
+let locale: string | null = null;
+
+/** The device's locale ("en-GB", "pt-PT"), read once: a table formats every cell with it on every render, and building an Intl formatter to read it costs more than the formatting. */
 export const viewLocale = (): string => {
+  if (locale !== null) return locale;
   try {
-    return Intl.DateTimeFormat().resolvedOptions().locale || "en-US";
+    locale = Intl.DateTimeFormat().resolvedOptions().locale || "en-US";
   } catch {
-    return "en-US";
+    locale = "en-US";
   }
+  return locale;
 };
 
 const EURO = "AT BE CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK AD MC SM VA ME XK";

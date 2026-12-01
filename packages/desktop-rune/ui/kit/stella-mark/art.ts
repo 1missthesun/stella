@@ -62,7 +62,6 @@ export function lookSvg(look: Look, ink: Ink, id: string, parts: Parts = ALL, gl
   }
   if (parts.decor) {
     let decor = "";
-    for (const s of look.sparks) decor += sparkSvg(s.x, s.y, (s.rotate * 180) / Math.PI, s.scale, s.opacity);
     const ringColor = ink.stops[2]?.[0] ?? "#4878db";
     for (const r of look.rings) decor += `<circle cx="${n(C)}" cy="${n(C)}" r="${n(r.r, 1)}" fill="none" stroke="${ringColor}" stroke-width="${n(r.strokeWidth)}" opacity="${n(r.opacity, 3)}"/>`;
     if (look.arc) decor += arcSvg(look.arc, ringColor);

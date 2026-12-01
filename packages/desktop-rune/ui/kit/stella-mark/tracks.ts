@@ -46,6 +46,10 @@ const F32_ULP_NEAR_1 = 2 ** -24;
  * it asks for a frame only when the value changes. Repeating loops wrap to the first value;
  * one-shots hold the last. Nothing moves when every value is the same: `null`, and the caller
  * shows `values[0]` as plain props.
+ *
+ * Each hold is two equal beats (so the engine sleeps through it) and a tiny jump to the next.
+ * The engine wakes exactly where a hold ends, so its frame samples inside the jump: the jump
+ * steps rather than slides, or a flip sheet's offset would land between two cells for a frame.
  */
 export function steppedLoop(values: readonly Pose[], stepMs: number, opts: { repeat: boolean; origin?: [number, number] }): Loop | null {
   if (!values.length) return null;
@@ -71,5 +75,5 @@ export function steppedLoop(values: readonly Pose[], stepMs: number, opts: { rep
     push(start, run.v);
     push(i + 1 < runs.length ? end - jump : 1, run.v);
   });
-  return { kind: "sequence", period, ease: "linear", ...(opts.repeat ? {} : { times: 1 }), ...(opts.origin ? { origin: opts.origin } : {}), frames };
+  return { kind: "sequence", period, ease: "step", ...(opts.repeat ? {} : { times: 1 }), ...(opts.origin ? { origin: opts.origin } : {}), frames };
 }

@@ -19,12 +19,14 @@ import {
   POSE_EVERY,
   POSES,
   RIG_SPRINGS,
+  SCAN_MS,
   SQ_CYCLE,
   SQ_FACE_GIVE,
   SQ_LEAD,
   SQ_SIGMA,
   STATE_POSE_MS,
   SUBSTEP,
+  TURN_MS,
   ambientTargets,
   buildActivityRing,
   easeInOutCubic,
@@ -33,12 +35,15 @@ import {
   posePickMs,
   progressArc,
   radarRings,
+  scanAt,
   sideDots,
   smallness,
   spring,
   squeezeBand,
   squeezeWarp,
   stepSpring,
+  turnAt,
+  turnRing,
   type Activity,
   type Spring,
   type StellaCharacterShape,
@@ -52,11 +57,8 @@ export const TRANSITION_MS = 1000;
 /** How long the eyes take to settle on a new state's first pose. */
 export const EYE_INTRO_MS = 400;
 
-export const SPARK_COUNT = 5;
-/** One orbit of the sparkles (the rig's 0.0016 rad/ms, on the 30 and 60 fps grids). */
-export const SPARK_PERIOD = 3933 + 1 / 3;
-/** Each sparkle turns this far per orbit, a whole number of its quarter-turn symmetry. */
-const SPARK_TURN = (3 * Math.PI) / 2;
+/** One dimming breath while standing by (the rig's 0.0016 rad/ms, on the 30 and 60 fps grids). */
+export const STANDBY_BREATH_MS = 3933 + 1 / 3;
 const SQUEEZE_PERIOD = SQ_CYCLE;
 export const TWINKLE_MS = 1900;
 export const PROGRESS_MS = 2600;
@@ -67,11 +69,12 @@ export const RADAR_IMAGE_MS = 500;
 export const TIMING: Record<Activity, { period: number; pulse: number; sway: number }> = {
   dots: { period: WORKING_DOTS_CYCLE_MS, pulse: 0, sway: 0 },
   twinkle: { period: TWINKLE_MS * 3, pulse: TWINKLE_MS * 3, sway: 0 },
-  orbit: { period: SPARK_PERIOD * 6, pulse: SPARK_PERIOD * 1.5, sway: SPARK_PERIOD * 2 },
+  scan: { period: SCAN_MS * 2, pulse: SCAN_MS * 2, sway: 0 },
+  turn: { period: TURN_MS * 2, pulse: TURN_MS * 2, sway: 0 },
   radar: { period: 5500, pulse: 5500, sway: 0 },
   progress: { period: PROGRESS_MS * 6, pulse: PROGRESS_MS * 2, sway: PROGRESS_MS * 3 },
   squeeze: { period: SQUEEZE_PERIOD * 4, pulse: SQUEEZE_PERIOD * 4, sway: 0 },
-  standby: { period: SPARK_PERIOD * 3, pulse: SPARK_PERIOD * 1.5, sway: 0 },
+  standby: { period: STANDBY_BREATH_MS * 3, pulse: STANDBY_BREATH_MS * 1.5, sway: 0 },
 };
 
 /** The glow's slow pulse and the body's sway, each over its own period. */
@@ -135,7 +138,6 @@ export type Look = {
   /** The working dots' bounce per slot (left dot, body and glow, right dot). */
   bounce: [Bounce, Bounce, Bounce] | null;
   dots: (ReturnType<typeof sideDots>[number])[];
-  sparks: { x: number; y: number; rotate: number; scale: number; opacity: number }[];
   rings: ReturnType<typeof radarRings>;
   arc: ReturnType<typeof progressArc> | null;
   ring: Point[];
@@ -145,19 +147,6 @@ export type Look = {
 };
 
 export type EyeState = { from: readonly Point[]; to: readonly Point[]; mix: number; blink: number };
-
-/** Sparkle `i` at `tau` into the orbit (`w` the orbit weight). */
-export function sparkAt(i: number, tau: number, w: number) {
-  const a = (tau / SPARK_PERIOD) * TAU + (i * TAU) / SPARK_COUNT;
-  const front = 0.5 + 0.5 * clamp(Math.cos(a), 0, 1);
-  return {
-    opacity: clamp((Math.cos(a) + 0.5) / 0.7, 0.2, 1) * w,
-    x: C + C * 1.02 * Math.sin(a),
-    y: C - C * 0.42 * Math.cos(a),
-    rotate: (a / TAU) * SPARK_TURN,
-    scale: 17 * front * w,
-  };
-}
 
 export function bounceAt(slot: number, local: number): WorkingDotsFrame | null {
   const delay = BOUNCE_ENTRY_MS + slot * WORKING_DOTS_STAGGER * WORKING_DOTS_CYCLE_MS;
@@ -458,7 +447,8 @@ export class MarkSim {
     const w = (a: Activity) => this.weightOf(a);
     const wDots = w("dots"),
       wTwinkle = w("twinkle"),
-      wOrbit = w("orbit"),
+      wScan = w("scan"),
+      wTurn = w("turn"),
       wRadar = w("radar"),
       wProgress = w("progress"),
       wSqueeze = w("squeeze"),
@@ -486,7 +476,9 @@ export class MarkSim {
     );
     const morph = clamp(wDots / MORPH_END, 0, 1);
     const layoutRing = morph <= 0 ? ring : morph >= 1 ? ORB_RING : lerpRing(ring, ORB_RING, easeInOutCubic(morph));
-    const finalRing = warp ? layoutRing.map(([x, y]) => warp!(x, y)) : layoutRing;
+    const turn = wTurn > 0.004 ? turnAt(this.clockOf("turn", t)) : null;
+    const bodyRing = turn && turn.angle ? turnRing(layoutRing, turn.angle * wTurn, layoutRing.map((): Point => [0, 0])) : layoutRing;
+    const finalRing = warp ? bodyRing.map(([x, y]) => warp!(x, y)) : bodyRing;
 
     const radiusOf = (a: Activity | null) => (a ? BODY_R[a] : C);
     const f = clamp(this.fade.x, 0, 1);
@@ -495,10 +487,27 @@ export class MarkSim {
     const scale = rest * ambient.breathe + (bodyR / C) * act;
     let sx = scale,
       sy = scale;
-    const tx = C + ambient.bobX * rest;
+    let tx = C + ambient.bobX * rest;
     let ty = C + ambient.bobY * rest;
     let rot = 0;
     let alpha = 1;
+    let gazeX = 0,
+      gazeY = 0,
+      eyeLift = ambient.bobY * rest * 0.25;
+    if (turn) {
+      const k = 1 + (turn.scale - 1) * wTurn;
+      sx *= k;
+      sy *= k;
+      eyeLift += turn.eyeLift * wTurn;
+    }
+    if (wScan > 0.004) {
+      const scan = scanAt(this.clockOf("scan", t));
+      tx += scan.tx * wScan;
+      ty += scan.ty * wScan;
+      rot += scan.rotDeg * wScan;
+      gazeX = scan.gazeX * wScan;
+      gazeY = scan.gazeY * wScan;
+    }
     if (wSqueeze > 0.004) {
       const inside = Math.exp(-(band * band) / (2 * 0.72 * 0.72));
       sy *= 1 + 0.04 * inside * wSqueeze;
@@ -506,10 +515,7 @@ export class MarkSim {
       ty -= C * 0.01 * inside * wSqueeze;
     }
     if (wStandby > 0.004) alpha *= standbyAt(this.clockOf("standby", t), wStandby);
-    for (const a of ["orbit", "progress"] as const) {
-      const wa = w(a);
-      if (wa > 0.004) rot += swayAt(this.clockOf(a, t), TIMING[a].sway) * wa;
-    }
+    if (wProgress > 0.004) rot += swayAt(this.clockOf("progress", t), TIMING.progress.sway) * wProgress;
 
     let pulse = 0;
     let pulseW = 0;
@@ -531,9 +537,9 @@ export class MarkSim {
         eyeLayout(this.shape.face, this.state, 1, eye.blink),
         eye.pts,
         layoutRing,
-        0,
-        0,
-        ambient.bobY * rest * 0.25,
+        gazeX,
+        gazeY,
+        eyeLift,
         faceWarp,
         [0, 1].map(() => Array.from({ length: eye.pts.length }, (): Point => [0, 0])),
       );
@@ -545,7 +551,6 @@ export class MarkSim {
       glow: { tx, ty, scale: (rest * ambient.breathe + act * (bodyR / C)) * pulse, alpha: 0.55 + 0.45 * wTwinkle },
       bounce: bouncing ? ([0, 1, 2].map((s) => this.bounceAt(s, t)) as [Bounce, Bounce, Bounce]) : null,
       dots: wDots > 0.004 ? sideDots(wDots) : [],
-      sparks: wOrbit > 0.004 ? Array.from({ length: SPARK_COUNT }, (_, i) => sparkAt(i, this.clockOf("orbit", t), wOrbit)) : [],
       rings: wRadar > 0.004 ? radarRings(wRadar, this.clockOf("radar", t), bodyR) : [],
       arc: wProgress > 0.004 ? progressArc(wProgress, this.clockOf("progress", t), 0) : null,
       ring: finalRing,

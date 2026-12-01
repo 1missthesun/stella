@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, type MutableRefObject, type ReactNode } from "react";
 import type { StellaCharacterShape, StellaCharacterState } from "@/ui/stella-character/rig-model";
-import { SPARKLE_PATH } from "@/ui/stella-character/shapes";
 import { GLOW_STOPS } from "./stella-mark/art";
 import { MarkDirector } from "./stella-mark/director";
 import type { MarkNode, MarkScene } from "./stella-mark/scene";
@@ -29,9 +28,6 @@ export type StellaMarkHandle = {
   pause(): void;
   resume(): void;
 };
-
-/** The sparkle (drawn in -1..1) moved into a 2×2 viewBox. */
-const SPARK_D = SPARKLE_PATH.replace(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g, (_m, x: string, y: string) => `${(Number(x) + 1).toFixed(3)} ${(Number(y) + 1).toFixed(3)}`);
 
 const hexAlpha = (o: number) => Math.round(o * 255).toString(16).padStart(2, "0");
 const GLOW = GLOW_STOPS.map(([color, opacity, offset]) => [offset, `${color}${hexAlpha(opacity)}`] as [number, string]);
@@ -81,20 +77,6 @@ function renderNode(node: MarkNode, scene: MarkScene, px: number): ReactNode {
           enter="none"
           exit="none"
           {...(node.loop ? { loop: node.loop } : still({ ...node.still, opacity: node.opacity }))}
-        />
-      );
-    case "spark":
-      return (
-        <vector
-          key={node.key}
-          absolute={{ left: node.x, top: node.y }}
-          w={node.d}
-          h={node.d}
-          viewBox={[2, 2]}
-          paths={[{ d: SPARK_D, fill: node.color }]}
-          enter="none"
-          exit="none"
-          {...(node.loop ? { loop: node.loop } : still(node.still))}
         />
       );
   }

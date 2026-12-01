@@ -860,7 +860,9 @@ export class MobileRealtimeVoiceSession {
       error:
         reason === "session_expired"
           ? "This voice session expired. Start a new one to keep talking."
-          : "This voice session was closed by Stella. Start a new one to keep talking.",
+          : reason === "allowance_reached"
+            ? "This voice session used the rest of your Stella allowance."
+            : "This voice session was closed by Stella. Start a new one to keep talking.",
     });
     await this.releaseConnection();
   }

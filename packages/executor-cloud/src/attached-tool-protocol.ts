@@ -79,6 +79,45 @@ export const attachedToolPathsForDirectory = (
   };
 };
 
+export type AttachedToolExchangePaths = Readonly<{
+  request: string;
+  result: string;
+}>;
+
+const ATTACHED_TOOL_EXCHANGE_ID = /^[A-Za-z0-9-]{8,64}$/u;
+
+/**
+ * One request/result pair per bridge exchange. Every call (and every control
+ * frame) gets its own files inside the root-only daemon directory, so calls
+ * that run at the same time can never read each other's request or result.
+ * The shared `paths.request`/`paths.result` names are kept only for older
+ * builders that still use them.
+ */
+export const attachedToolExchangePaths = (
+  paths: AttachedToolPaths,
+  exchangeId: string,
+): AttachedToolExchangePaths => {
+  if (!ATTACHED_TOOL_EXCHANGE_ID.test(exchangeId)) {
+    throw new TypeError("Attached tool exchange id must be exact.");
+  }
+  return {
+    request: `${paths.directory}/exchange-${exchangeId}.request.json`,
+    result: `${paths.directory}/exchange-${exchangeId}.result.json`,
+  };
+};
+
+/**
+ * A response belongs to a request only when both its call id and the
+ * fingerprint of the exact tool name + params match. Anything else is another
+ * call's answer and must never be delivered as this call's result.
+ */
+export const attachedToolResponseMatches = (
+  request: Pick<AttachedToolRequest, "toolCallId" | "fingerprint">,
+  response: Pick<AttachedToolResponse, "toolCallId" | "fingerprint">,
+): boolean =>
+  response.toolCallId === request.toolCallId &&
+  response.fingerprint === request.fingerprint;
+
 export const ATTACHED_TOOL_REQUEST_MAX_BYTES = 1024 * 1024;
 
 export const ATTACHED_TOOL_IMAGE_MAX_BYTES = 5 * 1024 * 1024;

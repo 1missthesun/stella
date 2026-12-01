@@ -205,6 +205,38 @@ export const BILLING_SUBSCRIPTION_REFRESH_MIGRATION = {
   ],
 };
 
+const CHECKOUT_REPAIR_JOB = "billing.checkout-repair";
+
+/**
+ * Every Checkout Session this Stella opens is recorded before the buyer sees it, so a missed or
+ * unowned webhook can't strand a payment: the repair job reads each open one back from Stripe and
+ * fulfills, syncs or closes it. A credit purchase also keeps its PaymentIntent and how much of it
+ * refunds and disputes have taken back, so a reversal applies once.
+ */
+export const BILLING_CHECKOUT_MIGRATION = {
+  id: "billing.7-checkouts",
+  statements: [
+    `CREATE TABLE billing_checkouts (
+       session_id TEXT PRIMARY KEY,
+       kind TEXT NOT NULL,
+       plan TEXT,
+       amount_cents INTEGER,
+       url TEXT,
+       state TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       expires_at INTEGER NOT NULL,
+       resolved_at INTEGER
+     )`,
+    "CREATE INDEX billing_checkouts_open ON billing_checkouts (state, kind, created_at)",
+    "ALTER TABLE billing_credit_purchases ADD COLUMN payment_intent TEXT",
+    "ALTER TABLE billing_credit_purchases ADD COLUMN reversed INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE billing_credit_purchases ADD COLUMN disputed INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE billing_credit_purchases ADD COLUMN dispute_taken INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE billing_credit_purchases ADD COLUMN unrecovered INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX billing_credit_purchases_intent ON billing_credit_purchases (payment_intent)",
+  ],
+};
+
 type AccountRow = {
   plan: string;
   usage_mode: string;
@@ -349,6 +381,13 @@ type UsageSnapshot = {
   >;
 };
 
+/**
+ * Spend the included allowance has paid for, ever. Prepaid credit pays for the
+ * rest of `total_used`, so it never counts against an included limit.
+ */
+const includedLifetimeUsed = (row: AccountRow): number =>
+  Math.max(0, row.total_used - Math.max(0, row.credit_consumed));
+
 const usageSnapshot = (config: BillingConfig, row: AccountRow, now: number): UsageSnapshot => {
   const current = plan(row);
   const planConfig = config.plans[current];
@@ -381,7 +420,7 @@ const usageSnapshot = (config: BillingConfig, row: AccountRow, now: number): Usa
     lifetime:
       planConfig.lifetimeLimitUsd === undefined
         ? null
-        : window(row.total_used, limit(planConfig.lifetimeLimitUsd), now + LIFETIME_RETRY_AFTER_MS),
+        : window(includedLifetimeUsed(row), limit(planConfig.lifetimeLimitUsd), now + LIFETIME_RETRY_AFTER_MS),
     normalized: {
       rolling_used: rollingUsed,
       rolling_started_at: rollingStart,
@@ -507,13 +546,22 @@ const reservedGrants = (db: OwnerDbReader, now: number): number =>
     now,
   )?.reserved ?? 0;
 
-const capabilityBudget = (access: BillingAccess, reserved: number): number => {
+/**
+ * A session gets a quarter of what's left (at least the plan's floor), capped
+ * by the plan's chunk. `minimum` is what one of the device's requests needs
+ * held at once (the gateway's `requiredMicroCents`): a long conversation's
+ * input can exceed a quarter of a small remaining allowance, and the gateway
+ * then refused it as "too many requests in flight" while the allowance could
+ * cover it. The grant grows to fit that request, never past what is
+ * available or the chunk.
+ */
+const capabilityBudget = (access: BillingAccess, reserved: number, minimum = 0): number => {
   if (access.remainingMicroCents === null) return GATEWAY_BUDGET_UNLIMITED;
   const plan = limitsAudienceFor(access.audience);
   const chunk = GATEWAY_SESSION_BUDGET_CHUNK_MICRO_CENTS[plan];
   const floor = Math.round(PLAN_CATALOG[plan].limits.modelHoldFloorUsd * MICRO_CENTS_PER_USD);
   const available = Math.max(0, Math.floor(access.remainingMicroCents - reserved));
-  const share = Math.max(Math.floor(available / 4), Math.min(available, floor));
+  const share = Math.max(Math.floor(available / 4), Math.min(available, floor), Math.max(0, Math.ceil(minimum)));
   return Math.min(available, share, chunk);
 };
 
@@ -627,7 +675,13 @@ export type ReplacedGrant = { jti: string; keepMicroCents: number };
  */
 export const reserveSessionGrant = (
   ctx: OwnerContext,
-  input: { jti: string; expiresAt: number; holder?: string; replaced?: readonly ReplacedGrant[] },
+  input: {
+    jti: string;
+    expiresAt: number;
+    holder?: string;
+    replaced?: readonly ReplacedGrant[];
+    minimumMicroCents?: number;
+  },
 ): BillingAccess & { budgetMicroCents: number } => {
   ctx.db.run(
     "DELETE FROM billing_grants WHERE expires_at + ? < ?",
@@ -644,7 +698,7 @@ export const reserveSessionGrant = (
     );
   }
   const access = modelAccess(ctx);
-  const budgetMicroCents = capabilityBudget(access, reservedGrants(ctx.db, ctx.now));
+  const budgetMicroCents = capabilityBudget(access, reservedGrants(ctx.db, ctx.now), input.minimumMicroCents);
   if (budgetMicroCents !== GATEWAY_BUDGET_UNLIMITED) {
     ctx.db.run(
       "INSERT INTO billing_grants (jti, budget, settled, expires_at, holder) VALUES (?, ?, 0, ?, ?)",
@@ -732,7 +786,14 @@ export const cancelSpend = (ctx: OwnerContext, id: string): void => {
   claimReceipt(ctx, cancelledSpendReceipt(id), 0);
 };
 
-/** Charges the account and returns the part of it paid from prepaid credit. */
+/**
+ * Charges the account and returns the part of it paid from prepaid credit.
+ * The included allowance pays first; what it can't cover comes from credit.
+ * Only the included part advances the 5-hour, weekly and monthly meters:
+ * credit-funded use must not eat into later included use (on Plus, $3 of
+ * included use plus $4 of credit used to leave the weekly meter at $7).
+ * `total_used` keeps the full charge for reporting.
+ */
 const charge = (ctx: OwnerContext, costMicroCents: number): number => {
   const cost = Math.max(0, Math.floor(costMicroCents));
   const row = ensureAccount(ctx.db, ctx.now);
@@ -741,11 +802,12 @@ const charge = (ctx: OwnerContext, costMicroCents: number): number => {
     row.usage_mode === "unlimited"
       ? 0
       : Math.min(Math.max(0, row.credit_balance), Math.max(0, cost - includedHeadroom(snapshot)));
+  const included = cost - fromCredit;
   updateAccount(ctx.db, {
     ...snapshot.normalized,
-    rolling_used: snapshot.normalized.rolling_used + cost,
-    weekly_used: snapshot.normalized.weekly_used + cost,
-    monthly_used: snapshot.normalized.monthly_used + cost,
+    rolling_used: snapshot.normalized.rolling_used + included,
+    weekly_used: snapshot.normalized.weekly_used + included,
+    monthly_used: snapshot.normalized.monthly_used + included,
     total_used: row.total_used + cost,
     total_requests: row.total_requests + 1,
     credit_balance: row.credit_balance - fromCredit,
@@ -1186,13 +1248,247 @@ const liveStripeSubscription = async (
     limit: 10,
     expand: ["data.default_payment_method"],
   });
-  return (
-    list.data?.find(
-      (subscription) =>
-        subscription.status !== "complimentary" && ACTIVE_SUBSCRIPTION_STATUSES.has(subscription.status),
-    ) ?? null
+  const active = (list.data ?? []).filter(
+    (subscription) => subscription.status !== "complimentary" && ACTIVE_SUBSCRIPTION_STATUSES.has(subscription.status),
+  );
+  if (active.length > 1) {
+    // More than one live subscription can't be represented by one account; flag it for a person
+    // to resolve (refund or cancel the extra one) rather than silently tracking one of them.
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "billing_duplicate_subscriptions",
+        ownerId: ctx.ownerId,
+        subscriptionIds: active.map((subscription) => subscription.id),
+      }),
+    );
+  }
+  const tracked = readAccount(ctx.db, ctx.now).stripe_subscription_id;
+  return active.find((subscription) => subscription.id === tracked) ?? active[0] ?? null;
+};
+
+type CheckoutKind = "subscription" | "credit";
+
+type CheckoutRow = {
+  session_id: string;
+  kind: CheckoutKind;
+  plan: string | null;
+  amount_cents: number | null;
+  url: string | null;
+  state: "open" | "fulfilled" | "expired";
+  created_at: number;
+  expires_at: number;
+};
+
+type StripeCheckoutSession = {
+  id: string;
+  status?: "open" | "complete" | "expired" | null;
+  url?: string | null;
+  mode?: string;
+  payment_status?: string;
+  subscription?: string | { id?: string } | null;
+  payment_intent?: string | { id?: string } | null;
+  metadata?: Record<string, string> | null;
+  amount_subtotal?: number | null;
+};
+
+/** Stripe allows 30 minutes to 24 hours; two hours bounds how long an open checkout can linger. */
+const CHECKOUT_LIFETIME_MS = 2 * 60 * 60 * 1000;
+/** A completed checkout the webhook hasn't posted by then is read back from Stripe. */
+const CHECKOUT_REPAIR_DELAY_MS = 15 * 60 * 1000;
+/** Delayed payment methods can settle days after the session completes. */
+const CHECKOUT_REPAIR_HORIZON_MS = 8 * 24 * 60 * 60 * 1000;
+
+const idOf = (value: unknown): string | null =>
+  typeof value === "string"
+    ? value
+    : value && typeof value === "object" && typeof (value as { id?: unknown }).id === "string"
+      ? (value as { id: string }).id
+      : null;
+
+const recordCheckout = (
+  ctx: OwnerContext,
+  session: { id: string; url: string },
+  kind: CheckoutKind,
+  details: { plan?: string; amountCents?: number },
+): void => {
+  ctx.db.run(
+    `INSERT INTO billing_checkouts (session_id, kind, plan, amount_cents, url, state, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, 'open', ?, ?)
+     ON CONFLICT(session_id) DO NOTHING`,
+    session.id,
+    kind,
+    details.plan ?? null,
+    details.amountCents ?? null,
+    session.url,
+    ctx.now,
+    ctx.now + CHECKOUT_LIFETIME_MS,
+  );
+  scheduleCheckoutRepair(ctx, ctx.now + CHECKOUT_REPAIR_DELAY_MS);
+};
+
+const resolveCheckout = (ctx: OwnerContext, sessionId: string, state: "fulfilled" | "expired"): void => {
+  ctx.db.run(
+    "UPDATE billing_checkouts SET state = ?, url = NULL, resolved_at = ? WHERE session_id = ? AND state = 'open'",
+    state,
+    ctx.now,
+    sessionId,
   );
 };
+
+const scheduleCheckoutRepair = (ctx: OwnerContext, runAt: number): void => {
+  const pending = ctx.db.one<{ run_at: number }>("SELECT run_at FROM owner_jobs WHERE id = ?", CHECKOUT_REPAIR_JOB);
+  if (pending && pending.run_at <= runAt) return;
+  ctx.jobs.schedule(CHECKOUT_REPAIR_JOB, runAt, null, { id: CHECKOUT_REPAIR_JOB });
+};
+
+const fetchCheckoutSession = async (ctx: OwnerContext, id: string): Promise<StripeCheckoutSession> => {
+  const { stripeRequest } = await loadStripe();
+  return await stripeRequest<StripeCheckoutSession>(ctx.env, "GET", `/checkout/sessions/${encodeURIComponent(id)}`);
+};
+
+/** Posts a paid credit checkout once, keyed by its Checkout Session. */
+const fulfillCredit = (ctx: OwnerContext, session: StripeCheckoutSession): void => {
+  const metadata = session.metadata ?? {};
+  const chosen = Number(metadata.amountCents);
+  const cents = Number.isSafeInteger(chosen) && chosen > 0
+    ? chosen
+    : Math.max(0, Math.floor(Number(session.amount_subtotal ?? 0)));
+  const paymentIntent = idOf(session.payment_intent);
+  const known = ctx.db.one<{ payment_intent: string | null }>(
+    "SELECT payment_intent FROM billing_credit_purchases WHERE checkout_session_id = ?",
+    session.id,
+  );
+  if (known) {
+    if (!known.payment_intent && paymentIntent) {
+      ctx.db.run(
+        "UPDATE billing_credit_purchases SET payment_intent = ? WHERE checkout_session_id = ?",
+        paymentIntent,
+        session.id,
+      );
+    }
+    resolveCheckout(ctx, session.id, "fulfilled");
+    return;
+  }
+  const amount = cents * 1_000_000;
+  ctx.db.run(
+    "INSERT INTO billing_credit_purchases (checkout_session_id, amount, created_at, payment_intent) VALUES (?, ?, ?, ?)",
+    session.id,
+    amount,
+    ctx.now,
+    paymentIntent,
+  );
+  const row = ensureAccount(ctx.db, ctx.now);
+  updateAccount(ctx.db, {
+    credit_balance: row.credit_balance + amount,
+    credit_purchased: row.credit_purchased + amount,
+    updated_at: ctx.now,
+  });
+  resolveCheckout(ctx, session.id, "fulfilled");
+  scheduleCostExport(ctx);
+};
+
+/**
+ * Applies what Stripe says about one of this owner's checkouts: a paid credit
+ * purchase is posted, a completed subscription checkout imports the
+ * subscription, an expired one is closed. Anything else stays open.
+ */
+const settleCheckoutSession = async (ctx: OwnerContext, session: StripeCheckoutSession): Promise<void> => {
+  const metadata = session.metadata ?? {};
+  if (session.mode === "payment" && metadata.purpose === "usage_credit") {
+    if (session.status === "complete" && session.payment_status === "paid") fulfillCredit(ctx, session);
+    else if (session.status === "expired") resolveCheckout(ctx, session.id, "expired");
+    return;
+  }
+  if (session.mode === "subscription") {
+    const subscriptionId = idOf(session.subscription);
+    if (session.status === "complete" && subscriptionId) {
+      syncSubscription(ctx, await fetchSubscription(ctx, subscriptionId));
+      resolveCheckout(ctx, session.id, "fulfilled");
+    } else if (session.status === "expired") {
+      resolveCheckout(ctx, session.id, "expired");
+    }
+  }
+};
+
+/** Reads every open checkout back from Stripe; reschedules itself while any is still open. */
+const repairCheckouts = (ctx: OwnerContext): Promise<void> =>
+  inStripeOrder(ctx, async () => {
+    ctx.db.run(
+      "UPDATE billing_checkouts SET state = 'expired', url = NULL, resolved_at = ? WHERE state = 'open' AND created_at < ?",
+      ctx.now,
+      ctx.now - CHECKOUT_REPAIR_HORIZON_MS,
+    );
+    const open = ctx.db.all<CheckoutRow>(
+      "SELECT * FROM billing_checkouts WHERE state = 'open' ORDER BY created_at LIMIT 25",
+    );
+    const { StripeError } = await loadStripe();
+    for (const row of open) {
+      let session: StripeCheckoutSession;
+      try {
+        session = await fetchCheckoutSession(ctx, row.session_id);
+      } catch (error) {
+        if (error instanceof StripeError && error.status === 404) {
+          resolveCheckout(ctx, row.session_id, "expired");
+          continue;
+        }
+        throw error;
+      }
+      await settleCheckoutSession(ctx, session);
+    }
+    const left = ctx.db.one<{ count: number }>("SELECT COUNT(*) AS count FROM billing_checkouts WHERE state = 'open'");
+    if ((left?.count ?? 0) > 0) {
+      ctx.jobs.schedule(CHECKOUT_REPAIR_JOB, ctx.now + CHECKOUT_REPAIR_DELAY_MS, null, { id: CHECKOUT_REPAIR_JOB });
+    }
+  });
+
+/**
+ * At most one subscription checkout is open per account. A second request for
+ * the same plan gets the same checkout back; one for another plan expires the
+ * open one first. Two devices could otherwise each open a checkout and both be
+ * paid, leaving two subscriptions that one local subscription id can't track.
+ */
+const reuseOpenSubscriptionCheckout = async (
+  ctx: OwnerContext,
+  wanted: string,
+): Promise<{ url: string; sessionId: string } | null> => {
+  const open = ctx.db.all<CheckoutRow>(
+    "SELECT * FROM billing_checkouts WHERE state = 'open' AND kind = 'subscription' ORDER BY created_at DESC",
+  );
+  const { stripeRequest, StripeError } = await loadStripe();
+  for (const row of open) {
+    let session: StripeCheckoutSession;
+    try {
+      session = await fetchCheckoutSession(ctx, row.session_id);
+    } catch (error) {
+      if (error instanceof StripeError && error.status === 404) {
+        resolveCheckout(ctx, row.session_id, "expired");
+        continue;
+      }
+      throw error;
+    }
+    if (session.status !== "open") {
+      await settleCheckoutSession(ctx, session);
+      if (session.status === "complete") throw new RpcError("CONFLICT", ALREADY_SUBSCRIBED);
+      continue;
+    }
+    if (row.plan === wanted && session.url) return { url: session.url, sessionId: session.id };
+    try {
+      await stripeRequest(ctx.env, "POST", `/checkout/sessions/${encodeURIComponent(session.id)}/expire`);
+    } catch (error) {
+      // It may have completed in the meantime: read it again and settle that instead.
+      const again = await fetchCheckoutSession(ctx, session.id);
+      if (again.status === "open") throw error;
+      await settleCheckoutSession(ctx, again);
+      if (again.status === "complete") throw new RpcError("CONFLICT", ALREADY_SUBSCRIBED);
+      continue;
+    }
+    resolveCheckout(ctx, session.id, "expired");
+  }
+  return null;
+};
+
+const checkoutExpiry = (ctx: OwnerContext): number => Math.floor((ctx.now + CHECKOUT_LIFETIME_MS) / 1000);
 
 const checkout = async (
   ctx: OwnerContext,
@@ -1215,35 +1511,39 @@ const checkout = async (
   refuseSecondSubscription(ensureAccount(ctx.db, ctx.now));
   try {
     const customer = await ensureCustomer(ctx);
-    const live = await inStripeOrder(ctx, async () => {
-      const found = await liveStripeSubscription(ctx, customer);
-      if (found) syncSubscription(ctx, found);
-      return found;
+    // One checkout decision at a time per account, in the same order as Stripe imports.
+    return await inStripeOrder(ctx, async () => {
+      const live = await liveStripeSubscription(ctx, customer);
+      if (live) {
+        syncSubscription(ctx, live);
+        refuseSecondSubscription(ensureAccount(ctx.db, ctx.now));
+        throw new RpcError("CONFLICT", ALREADY_SUBSCRIBED);
+      }
+      const reused = await reuseOpenSubscriptionCheckout(ctx, args.plan);
+      if (reused) return reused;
+      const metadata = { ownerId: ctx.ownerId, plan: args.plan, source };
+      const { stripeRequest, StripeError } = await loadStripe();
+      const priceId = await verifyStripePrice(ctx.env, config, args.plan);
+      const session = await stripeRequest<{ id: string; url: string | null }>(ctx.env, "POST", "/checkout/sessions", {
+        mode: "subscription",
+        ui_mode: "hosted_page",
+        customer,
+        client_reference_id: ctx.ownerId,
+        line_items: [{ price: priceId, quantity: 1 }],
+        allow_promotion_codes: true,
+        success_url: withCheckoutStatus(returnUrl, "success"),
+        cancel_url: withCheckoutStatus(returnUrl, "cancel"),
+        managed_payments: { enabled: true },
+        billing_address_collection: "auto",
+        customer_update: { address: "auto", name: "auto" },
+        expires_at: checkoutExpiry(ctx),
+        metadata,
+        subscription_data: { metadata },
+      });
+      if (!session.url) throw new StripeError(502, "Stripe returned no checkout URL.");
+      recordCheckout(ctx, { id: session.id, url: session.url }, "subscription", { plan: args.plan });
+      return { url: session.url, sessionId: session.id };
     });
-    if (live) {
-      refuseSecondSubscription(ensureAccount(ctx.db, ctx.now));
-      throw new RpcError("CONFLICT", ALREADY_SUBSCRIBED);
-    }
-    const metadata = { ownerId: ctx.ownerId, plan: args.plan, source };
-    const { stripeRequest, StripeError } = await loadStripe();
-    const priceId = await verifyStripePrice(ctx.env, config, args.plan);
-    const session = await stripeRequest<{ id: string; url: string | null }>(ctx.env, "POST", "/checkout/sessions", {
-      mode: "subscription",
-      ui_mode: "hosted_page",
-      customer,
-      client_reference_id: ctx.ownerId,
-      line_items: [{ price: priceId, quantity: 1 }],
-      allow_promotion_codes: true,
-      success_url: withCheckoutStatus(returnUrl, "success"),
-      cancel_url: withCheckoutStatus(returnUrl, "cancel"),
-      managed_payments: { enabled: true },
-      billing_address_collection: "auto",
-      customer_update: { address: "auto", name: "auto" },
-      metadata,
-      subscription_data: { metadata },
-    });
-    if (!session.url) throw new StripeError(502, "Stripe returned no checkout URL.");
-    return { url: session.url, sessionId: session.id };
   } catch (error) {
     if (error instanceof RpcError) throw error;
     if (error instanceof StripePriceMismatchError) {
@@ -1297,10 +1597,12 @@ const creditCheckout = async (
       managed_payments: { enabled: true },
       billing_address_collection: "auto",
       customer_update: { address: "auto", name: "auto" },
+      expires_at: checkoutExpiry(ctx),
       metadata,
       payment_intent_data: { metadata },
     });
     if (!session.url) throw new StripeError(502, "Stripe returned no checkout URL.");
+    recordCheckout(ctx, { id: session.id, url: session.url }, "credit", { amountCents });
     return { url: session.url, sessionId: session.id };
   } catch (error) {
     if (error instanceof RpcError) throw error;
@@ -1346,10 +1648,27 @@ const syncSubscription = (ctx: OwnerContext, subscription: StripeSubscription): 
     console.error(JSON.stringify({ event: "billing_subscription_price_mismatch", plan: mapped, priceId, mismatch }));
   }
   const paid = mismatch ? null : mapped;
-  const nextPlan: BillingPlan =
-    subscription.status !== "complimentary" && ACTIVE_SUBSCRIPTION_STATUSES.has(subscription.status) && paid
-      ? paid
-      : "free";
+  const live = subscription.status !== "complimentary" && ACTIVE_SUBSCRIPTION_STATUSES.has(subscription.status);
+  // A live subscription on a price this Stella can't map (a legacy, archived or
+  // misconfigured price) is quarantined, not demoted: an account already on a
+  // paid plan from this same subscription keeps it until someone resolves the
+  // price. Only a subscription that never mapped stays on Free, and it is logged.
+  const quarantined = live && !paid;
+  const keepsPlan =
+    quarantined && row.stripe_subscription_id === subscription.id && plan(row) !== "free" ? plan(row) : null;
+  if (quarantined) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "billing_subscription_unmapped_price",
+        ownerId: ctx.ownerId,
+        subscriptionId: subscription.id,
+        priceId,
+        keptPlan: keepsPlan,
+      }),
+    );
+  }
+  const nextPlan: BillingPlan = live && paid ? paid : (keepsPlan ?? "free");
   if (row.subscription_status === "complimentary" && subscription.id !== row.stripe_subscription_id) return;
   if (
     row.stripe_subscription_id &&
@@ -1366,20 +1685,26 @@ const syncSubscription = (ctx: OwnerContext, subscription: StripeSubscription): 
     typeof subscription.default_payment_method === "object" && subscription.default_payment_method
       ? subscription.default_payment_method.card
       : undefined;
+  // Meters start over only when a Free account starts paying. A change between
+  // tiers (or back to Free) keeps the use already incurred in the current
+  // windows, measured against the new plan's limits; the monthly window still
+  // restarts on its own when Stripe starts a new billing period.
+  const startsPaying = plan(row) === "free" && nextPlan !== "free";
   updateAccount(ctx.db, {
     plan: nextPlan,
     usage_mode: nextPlan === plan(row) ? row.usage_mode : "default",
     subscription_status: subscription.status,
     stripe_customer_id: subscription.customer,
     stripe_subscription_id: subscription.id,
-    stripe_price_id: nextPlan === "free" ? null : priceId,
+    stripe_price_id: nextPlan === "free" ? null : (keepsPlan ? row.stripe_price_id : priceId),
     current_period_end: periodEnd,
     cancel_at_period_end: subscription.cancel_at_period_end ? 1 : 0,
     ...(card ? { payment_method_brand: card.brand ?? null, payment_method_last4: card.last4 ?? null } : {}),
     monthly_anchor_at: anchor,
-    ...(nextPlan !== plan(row) ? resetWindows(ctx.now, anchor) : {}),
+    ...(startsPaying ? resetWindows(ctx.now, anchor) : {}),
     updated_at: ctx.now,
   });
+  if (nextPlan !== plan(row)) scheduleCostExport(ctx);
 };
 
 const fetchSubscription = async (ctx: OwnerContext, id: string) => {
@@ -1434,41 +1759,211 @@ const refreshSubscription = (ctx: OwnerContext): Promise<void> =>
     syncSubscription(ctx, subscription);
   });
 
+type CreditPurchaseRow = {
+  checkout_session_id: string;
+  amount: number;
+  payment_intent: string | null;
+  reversed: number;
+  disputed: number;
+  dispute_taken: number;
+  unrecovered: number;
+};
+
+/** The credit purchase a payment funded: by its PaymentIntent, else via the Checkout Session that took it. */
+const creditPurchaseForPayment = async (
+  ctx: OwnerContext,
+  paymentIntent: string | null,
+): Promise<CreditPurchaseRow | null> => {
+  if (!paymentIntent) return null;
+  const direct = ctx.db.one<CreditPurchaseRow>(
+    "SELECT * FROM billing_credit_purchases WHERE payment_intent = ?",
+    paymentIntent,
+  );
+  if (direct) return direct;
+  const { stripeRequest } = await loadStripe();
+  const list = await stripeRequest<{ data?: Array<{ id?: string }> }>(ctx.env, "GET", "/checkout/sessions", {
+    payment_intent: paymentIntent,
+    limit: 1,
+  });
+  const sessionId = list.data?.[0]?.id;
+  if (!sessionId) return null;
+  const row = ctx.db.one<CreditPurchaseRow>(
+    "SELECT * FROM billing_credit_purchases WHERE checkout_session_id = ?",
+    sessionId,
+  );
+  if (!row) return null;
+  ctx.db.run(
+    "UPDATE billing_credit_purchases SET payment_intent = ? WHERE checkout_session_id = ?",
+    paymentIntent,
+    sessionId,
+  );
+  return { ...row, payment_intent: paymentIntent };
+};
+
+/**
+ * Takes credit back from the balance, never below zero. What was already spent
+ * can't be taken back here; it is recorded on the purchase and logged for a
+ * person to settle, never turned into a debt that blocks the account.
+ */
+const takeBackCredit = (
+  ctx: OwnerContext,
+  purchase: CreditPurchaseRow,
+  amount: number,
+  reason: "refund" | "dispute",
+): number => {
+  const row = ensureAccount(ctx.db, ctx.now);
+  const taken = Math.min(amount, Math.max(0, row.credit_balance));
+  const unrecovered = amount - taken;
+  updateAccount(ctx.db, { credit_balance: row.credit_balance - taken, updated_at: ctx.now });
+  if (unrecovered > 0) {
+    ctx.db.run(
+      "UPDATE billing_credit_purchases SET unrecovered = unrecovered + ? WHERE checkout_session_id = ?",
+      unrecovered,
+      purchase.checkout_session_id,
+    );
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "billing_credit_reversal_unrecovered",
+        reason,
+        ownerId: ctx.ownerId,
+        checkoutSessionId: purchase.checkout_session_id,
+        unrecoveredUsd: usd(unrecovered),
+      }),
+    );
+  }
+  scheduleCostExport(ctx);
+  return taken;
+};
+
+const reduceCreditPurchased = (ctx: OwnerContext, amount: number): void => {
+  const row = ensureAccount(ctx.db, ctx.now);
+  updateAccount(ctx.db, { credit_purchased: Math.max(0, row.credit_purchased - amount), updated_at: ctx.now });
+};
+
+/** A refunded credit purchase gives back its share of credit once; `amount_refunded` is cumulative. */
+const reverseRefundedCredit = async (ctx: OwnerContext, charge: Record<string, unknown>): Promise<void> => {
+  const purchase = await creditPurchaseForPayment(ctx, idOf(charge.payment_intent));
+  if (!purchase) return;
+  const paid = Number(charge.amount);
+  const refunded = Number(charge.amount_refunded);
+  if (!Number.isFinite(paid) || paid <= 0 || !Number.isFinite(refunded) || refunded <= 0) return;
+  const target = Math.min(purchase.amount, Math.floor((purchase.amount * Math.min(refunded, paid)) / paid));
+  const delta = target - purchase.reversed;
+  if (delta <= 0) return;
+  ctx.db.run(
+    "UPDATE billing_credit_purchases SET reversed = reversed + ? WHERE checkout_session_id = ?",
+    delta,
+    purchase.checkout_session_id,
+  );
+  takeBackCredit(ctx, purchase, delta, "refund");
+  reduceCreditPurchased(ctx, delta);
+};
+
+const disputedPurchase = async (
+  ctx: OwnerContext,
+  dispute: Record<string, unknown>,
+): Promise<{ purchase: CreditPurchaseRow; chargeAmount: number | null } | null> => {
+  let paymentIntent = idOf(dispute.payment_intent);
+  let chargeAmount: number | null = null;
+  const chargeId = idOf(dispute.charge);
+  if (chargeId) {
+    const { stripeRequest } = await loadStripe();
+    const charge = await stripeRequest<{ amount?: number; payment_intent?: unknown }>(
+      ctx.env,
+      "GET",
+      `/charges/${encodeURIComponent(chargeId)}`,
+    );
+    chargeAmount = typeof charge.amount === "number" && charge.amount > 0 ? charge.amount : null;
+    paymentIntent ??= idOf(charge.payment_intent);
+  }
+  const purchase = await creditPurchaseForPayment(ctx, paymentIntent);
+  return purchase ? { purchase, chargeAmount } : null;
+};
+
+/** An open dispute holds back the disputed share of the purchase's credit while it is decided. */
+const holdDisputedCredit = async (ctx: OwnerContext, dispute: Record<string, unknown>): Promise<void> => {
+  const found = await disputedPurchase(ctx, dispute);
+  if (!found || found.purchase.disputed > 0) return;
+  const { purchase, chargeAmount } = found;
+  const disputedCents = Number(dispute.amount);
+  const share =
+    chargeAmount && Number.isFinite(disputedCents) && disputedCents > 0
+      ? Math.floor((purchase.amount * Math.min(disputedCents, chargeAmount)) / chargeAmount)
+      : purchase.amount;
+  const held = Math.min(share, purchase.amount - purchase.reversed);
+  if (held <= 0) return;
+  const taken = takeBackCredit(ctx, purchase, held, "dispute");
+  ctx.db.run(
+    "UPDATE billing_credit_purchases SET disputed = ?, dispute_taken = ? WHERE checkout_session_id = ?",
+    held,
+    taken,
+    purchase.checkout_session_id,
+  );
+};
+
+/** A won dispute returns what it held; a lost one makes the hold a reversal. */
+const closeDisputedCredit = async (ctx: OwnerContext, dispute: Record<string, unknown>): Promise<void> => {
+  const found = await disputedPurchase(ctx, dispute);
+  if (!found || found.purchase.disputed <= 0) return;
+  const { purchase } = found;
+  const won = dispute.status === "won" || dispute.status === "warning_closed";
+  if (won) {
+    const row = ensureAccount(ctx.db, ctx.now);
+    updateAccount(ctx.db, { credit_balance: row.credit_balance + purchase.dispute_taken, updated_at: ctx.now });
+    ctx.db.run(
+      `UPDATE billing_credit_purchases
+          SET unrecovered = MAX(0, unrecovered - ?), disputed = 0, dispute_taken = 0
+        WHERE checkout_session_id = ?`,
+      purchase.disputed - purchase.dispute_taken,
+      purchase.checkout_session_id,
+    );
+    scheduleCostExport(ctx);
+    return;
+  }
+  if (dispute.status !== "lost") return;
+  ctx.db.run(
+    "UPDATE billing_credit_purchases SET reversed = reversed + disputed, disputed = 0, dispute_taken = 0 WHERE checkout_session_id = ?",
+    purchase.checkout_session_id,
+  );
+  reduceCreditPurchased(ctx, purchase.disputed);
+  scheduleCostExport(ctx);
+};
+
 const applyStripeEventInOrder = async (ctx: OwnerContext, event: StripeEvent): Promise<void> => {
   if (ctx.db.one("SELECT 1 AS seen FROM billing_stripe_events WHERE id = ?", event.id)) return;
   const object = event.data.object;
   switch (event.type) {
     case "checkout.session.completed":
-    case "checkout.session.async_payment_succeeded": {
-      const metadata = (object.metadata ?? {}) as Record<string, string>;
-      if (object.mode === "payment" && metadata.purpose === "usage_credit") {
-        if (object.payment_status !== "paid") break;
-        const sessionId = String(object.id);
-        const chosen = Number(metadata.amountCents);
-        const cents = Number.isSafeInteger(chosen) && chosen > 0
-          ? chosen
-          : Math.max(0, Math.floor(Number(object.amount_subtotal ?? 0)));
-        if (ctx.db.one("SELECT 1 AS seen FROM billing_credit_purchases WHERE checkout_session_id = ?", sessionId)) break;
-        const amount = cents * 1_000_000;
-        ctx.db.run(
-          "INSERT INTO billing_credit_purchases (checkout_session_id, amount, created_at) VALUES (?, ?, ?)",
-          sessionId,
-          amount,
-          ctx.now,
-        );
-        const row = ensureAccount(ctx.db, ctx.now);
-        updateAccount(ctx.db, {
-          credit_balance: row.credit_balance + amount,
-          credit_purchased: row.credit_purchased + amount,
-          updated_at: ctx.now,
-        });
-        scheduleCostExport(ctx);
+    case "checkout.session.async_payment_succeeded":
+    case "checkout.session.expired": {
+      const session = object as unknown as StripeCheckoutSession;
+      const metadata = session.metadata ?? {};
+      if (session.mode === "payment" && metadata.purpose === "usage_credit") {
+        await settleCheckoutSession(ctx, session);
+        break;
+      }
+      if (event.type === "checkout.session.expired") {
+        resolveCheckout(ctx, String(session.id), "expired");
         break;
       }
       const subscriptionId = subscriptionIdOf(object);
-      if (subscriptionId) syncSubscription(ctx, await fetchSubscription(ctx, subscriptionId));
+      if (subscriptionId) {
+        syncSubscription(ctx, await fetchSubscription(ctx, subscriptionId));
+        resolveCheckout(ctx, String(session.id), "fulfilled");
+      }
       break;
     }
+    case "charge.refunded":
+      await reverseRefundedCredit(ctx, object);
+      break;
+    case "charge.dispute.created":
+    case "charge.dispute.funds_withdrawn":
+      await holdDisputedCredit(ctx, object);
+      break;
+    case "charge.dispute.closed":
+      await closeDisputedCredit(ctx, object);
+      break;
     case "customer.subscription.created":
     case "customer.subscription.updated":
     case "customer.subscription.deleted":
@@ -1562,7 +2057,7 @@ const status = (ctx: {
       weeklyLimitUsd: usd(snapshot.weekly.limit),
       monthlyUsedUsd: usd(snapshot.monthly.used),
       monthlyLimitUsd: usd(snapshot.monthly.limit),
-      lifetimeUsedUsd: usd(row.total_used),
+      lifetimeUsedUsd: usd(includedLifetimeUsed(row)),
       lifetimeLimitUsd: snapshot.lifetime ? usd(snapshot.lifetime.limit) : null,
       rollingResetsAt: snapshot.rolling.resetAt,
       weeklyResetsAt: snapshot.weekly.resetAt,
@@ -1585,6 +2080,13 @@ const status = (ctx: {
       maxAmountCents: CREDIT_MAX_CENTS,
       presetAmountCents: [...CREDIT_PRESET_CENTS],
     },
+    checkouts: {
+      confirming:
+        ctx.db.one<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM billing_checkouts WHERE state = 'open' AND expires_at > ?",
+          ctx.now,
+        )?.count ?? 0,
+    },
   };
 };
 
@@ -1599,6 +2101,7 @@ export const billingDomain = {
     BILLING_COST_CREDIT_MIGRATION,
     BILLING_GRANT_HOLDER_MIGRATION,
     BILLING_SUBSCRIPTION_REFRESH_MIGRATION,
+    BILLING_CHECKOUT_MIGRATION,
   ],
   calls: {
     "billing.checkout": {
@@ -1635,6 +2138,7 @@ export const billingDomain = {
   jobs: {
     ...costExportJobs,
     [SUBSCRIPTION_REFRESH_JOB]: { run: (ctx: OwnerContext) => refreshSubscription(ctx), maxAttempts: 8 },
+    [CHECKOUT_REPAIR_JOB]: { run: (ctx: OwnerContext) => repairCheckouts(ctx), maxAttempts: 12 },
   },
   purge: purgeCostExport,
 } satisfies OwnerDomain;

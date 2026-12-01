@@ -341,6 +341,7 @@ const exchangeOnce = async (args: {
   fetchImpl: typeof fetch;
   now: () => number;
   turnstileToken?: string;
+  minimumMicroCents?: number;
 }): Promise<CapabilityCacheEntry> => {
   const ownerId = ownerIdFromBetterAuthToken(args.authToken);
   if (!ownerId) {
@@ -354,6 +355,9 @@ const exchangeOnce = async (args: {
   });
   const body: GatewaySessionCapabilityRequest = {
     deviceKey,
+    ...(args.minimumMicroCents !== undefined
+      ? { minimumMicroCents: args.minimumMicroCents }
+      : {}),
     ...(args.turnstileToken
       ? { turnstileToken: args.turnstileToken }
       : {}),
@@ -455,7 +459,14 @@ export type GatewaySessionClientArgs = {
 
 export type GatewaySessionClient = {
   getCapability(): Promise<string | undefined>;
-  refreshCapability(rejected?: string): Promise<string | undefined>;
+  /**
+   * `minimumMicroCents`: a request was refused because it alone needs more
+   * held than the capability had; the next one is minted to fit it.
+   */
+  refreshCapability(
+    rejected?: string,
+    options?: { minimumMicroCents?: number },
+  ): Promise<string | undefined>;
   invalidate(): Promise<void>;
   getDeviceSigner(): Promise<DeviceSigner>;
 };
@@ -487,6 +498,7 @@ export const createGatewaySessionClient = (
   const exchange = async (
     gatewayOrigin: string,
     credential: SessionCredential,
+    minimumMicroCents?: number,
   ): Promise<CapabilityCacheEntry> => {
     const signer = await getDeviceSigner();
     const key = cacheKey({
@@ -521,6 +533,7 @@ export const createGatewaySessionClient = (
             fetchImpl,
             now: () => clock(gatewayOrigin),
             turnstileToken,
+            ...(minimumMicroCents !== undefined ? { minimumMicroCents } : {}),
           });
         } catch (error) {
           if (error instanceof GatewayDeviceProofRefused) {
@@ -601,6 +614,7 @@ export const createGatewaySessionClient = (
   const getCapability = async (
     forceRefresh: boolean,
     rejected?: string,
+    minimumMicroCents?: number,
   ): Promise<string | undefined> => {
     const gatewayOrigin = requireOrigin();
     const credential = await currentCredential();
@@ -635,12 +649,13 @@ export const createGatewaySessionClient = (
       }
       capabilityCache.delete(key);
     }
-    return (await exchange(gatewayOrigin, credential)).capability;
+    return (await exchange(gatewayOrigin, credential, minimumMicroCents)).capability;
   };
 
   return {
     getCapability: () => getCapability(false),
-    refreshCapability: (rejected) => getCapability(true, rejected?.trim() || undefined),
+    refreshCapability: (rejected, options) =>
+      getCapability(true, rejected?.trim() || undefined, options?.minimumMicroCents),
     getDeviceSigner,
     invalidate: async () => {
       const gatewayOrigin = args.gatewayOrigin();

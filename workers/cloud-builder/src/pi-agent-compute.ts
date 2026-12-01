@@ -88,6 +88,10 @@ export const piComputeKey = (agentConversationId: number) => `piCompute:${agentC
 
 const CREDENTIAL_TTL_MS = Math.min(TURN_BROKER_MAX_TTL_MS, 30 * 60_000);
 const COMMAND_TIMEOUT_MS = 15 * 60_000;
+// A duplicate delivery joins the original call for at most as long as that
+// call may run, polling its stored outcome.
+const PENDING_JOIN_MS = COMMAND_TIMEOUT_MS + 60_000;
+const PENDING_POLL_MS = 1_000;
 
 const hex = async (value: string): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))]
@@ -394,19 +398,29 @@ export const openPiComputeLease = async (
       if (!isAttachedToolName(toolName)) return failure(`${toolName} is not a tool the workspace can run.`);
       await ready;
       context.assertActive();
-      const response = await attachment.callTool({
-        sandboxId: record.sandboxId,
-        request: {
-          version: ATTACHED_TOOL_PROTOCOL_VERSION,
-          ...identity,
-          toolCallId,
-          fingerprint: await attachedToolFingerprint({ toolName, params }),
-          toolName,
-          params,
-        },
-      });
-      if (response.status === "pending") {
-        return failure("That command is still running in the workspace. Wait for it before trying again.");
+      const request = {
+        version: ATTACHED_TOOL_PROTOCOL_VERSION,
+        ...identity,
+        toolCallId,
+        fingerprint: await attachedToolFingerprint({ toolName, params }),
+        toolName,
+        params,
+      } as const;
+      let response = await attachment.callTool({ sandboxId: record.sandboxId, request });
+      // "pending" means this exact call (same id and fingerprint) was already
+      // delivered and is still running. Join it: asking again with the same key
+      // never starts it twice; the daemon answers pending until it finishes,
+      // then the stored result.
+      const joinUntil = Date.now() + PENDING_JOIN_MS;
+      while (response.status === "pending") {
+        if (Date.now() >= joinUntil) {
+          return failure(
+            "That call is still running in the workspace from an earlier delivery and its result did not arrive in time. It was not run again; check its effects before repeating it.",
+          );
+        }
+        await context.cancellation.sleep(PENDING_POLL_MS);
+        context.assertActive();
+        response = await attachment.callTool({ sandboxId: record.sandboxId, request });
       }
       if (response.status !== "completed") return failure(response.error);
       const result = response.result;

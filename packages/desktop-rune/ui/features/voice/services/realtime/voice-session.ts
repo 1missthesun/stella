@@ -781,9 +781,12 @@ export class RealtimeVoiceSession {
 
       if (response.directive === "closed" || response.leaseExpiresAt === null) {
         this.leaseTerminalReported = true;
+        const reason = response.reason?.trim();
         void this.terminateForAuthority(
           null,
-          response.reason?.trim() || "Realtime voice session was closed",
+          reason === "allowance_reached"
+            ? "This voice session used the rest of your Stella allowance."
+            : reason || "Realtime voice session was closed",
         );
         return;
       }

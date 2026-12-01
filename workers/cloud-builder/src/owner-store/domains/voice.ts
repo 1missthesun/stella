@@ -1,5 +1,5 @@
 import { inlineViewsAsText } from "@stella/contracts/inline-views";
-import { isPaidBillingPlan, PLAN_CATALOG } from "@stella/contracts/billing-plans";
+import { PLAN_CATALOG } from "@stella/contracts/billing-plans";
 import {
   DICTATION_TARIFF,
   MAPS_TARIFF,
@@ -42,6 +42,8 @@ const CLOSED_LEASE_RETENTION_MS = 24 * 60 * 60_000;
 const ENVELOPE_MICRO_CENTS_PER_SECOND = Math.round(usdToMicroCents(REALTIME_VOICE_TARIFF.gptLiveUsdPerMinute) / 60);
 const SESSION_CHARGE_CAP = (SESSION_MAX_MS / 1_000) * ENVELOPE_MICRO_CENTS_PER_SECOND;
 const MIN_BILLED_SECONDS = REALTIME_VOICE_TARIFF.minimumBilledSeconds;
+/** The least a session may be admitted with: the provider's up-front 15 seconds. */
+const SESSION_MIN_CHARGE = MIN_BILLED_SECONDS * ENVELOPE_MICRO_CENTS_PER_SECOND;
 const VOICE_RESERVATION_MS = SESSION_MAX_MS + 2 * IDLE_REAP_MS + 30 * 60_000;
 const voiceSpendId = (leaseId: string) => `voice:${leaseId}`;
 
@@ -114,6 +116,17 @@ export const VOICE_CALL_ATTEMPT_MIGRATION = {
   statements: ["ALTER TABLE voice_leases ADD COLUMN call_attempt TEXT"],
 };
 
+/**
+ * `max_ms`: how long this session may run, set when it opens from what the
+ * owner's allowance could hold (at most SESSION_MAX_MS). A Free or nearly
+ * spent account gets a shorter session instead of a refusal. Null (leases
+ * from before this column) means SESSION_MAX_MS.
+ */
+export const VOICE_LEASE_LIMIT_MIGRATION = {
+  id: "voice.4-lease-limit",
+  statements: ["ALTER TABLE voice_leases ADD COLUMN max_ms INTEGER"],
+};
+
 type LeaseRow = {
   lease_id: string;
   model: string;
@@ -130,7 +143,15 @@ type LeaseRow = {
   hangup_pending: number;
   /** The one create-call attempt allowed to bind a provider call to this lease. */
   call_attempt: string | null;
+  max_ms: number | null;
 };
+
+const leaseMaxMs = (lease: Pick<LeaseRow, "max_ms">): number =>
+  Math.min(SESSION_MAX_MS, lease.max_ms ?? SESSION_MAX_MS);
+const leaseDeadline = (lease: Pick<LeaseRow, "created_at" | "max_ms">): number => lease.created_at + leaseMaxMs(lease);
+/** Why a session ended at its deadline: its own allowance-bounded length, or the usual cap. */
+const deadlineReason = (lease: Pick<LeaseRow, "max_ms">): string =>
+  leaseMaxMs(lease) < SESSION_MAX_MS ? "allowance_reached" : "session_expired";
 
 const secret = (env: Cloudflare.Env, name: string): string | null => {
   const value = (env as unknown as Record<string, unknown>)[name];
@@ -215,7 +236,9 @@ const deliveredCall = (lease: LeaseRow): boolean => lease.call_started_at !== nu
 const voiceEnvelope = (lease: LeaseRow, until: number): number => {
   if (!deliveredCall(lease)) return 0;
   const seconds = Math.max(MIN_BILLED_SECONDS, Math.ceil(Math.max(0, until - lease.call_started_at!) / 1_000));
-  return Math.min(SESSION_CHARGE_CAP, seconds * ENVELOPE_MICRO_CENTS_PER_SECOND);
+  // Never past what the session was admitted with (its max_ms was sized to the hold).
+  const cap = Math.min(SESSION_CHARGE_CAP, Math.floor(leaseMaxMs(lease) / 1_000) * ENVELOPE_MICRO_CENTS_PER_SECOND);
+  return Math.min(cap, seconds * ENVELOPE_MICRO_CENTS_PER_SECOND);
 };
 
 const chargeLease = (
@@ -351,10 +374,9 @@ const openSession = async (
   },
 ): Promise<VoiceSession> => {
   enforceOwnerRateLimit(ctx.db, ctx.now, "voice.session", VOICE_SESSION_RATE, "Too many voice sessions. Try again in a minute.");
+  // Every plan may talk (Free's allowance includes live voice); what a session
+  // may cost is bounded below by the allowance it can hold.
   const access = billingAccess(ctx);
-  if (!isPaidBillingPlan(access.plan)) {
-    throw new RpcError("FORBIDDEN", "Realtime voice needs a paid plan.", { reason: "capability_required" });
-  }
   const outOfBudget = (message: string) =>
     new RpcError("FORBIDDEN", access.message || message, {
       reason: "usage_limit_reached",
@@ -383,6 +405,7 @@ const openSession = async (
   // Superseded provider calls are hung up after the step.
   const now = Date.now();
   const leaseId = `voice_${crypto.randomUUID()}`;
+  let maxMs = SESSION_MAX_MS;
   const start = (): Array<{ leaseId: string; callId: string }> => {
     const owed: Array<{ leaseId: string; callId: string }> = [];
     for (const open of ctx.db.all<LeaseRow>("SELECT * FROM voice_leases WHERE status = 'open'")) {
@@ -390,28 +413,42 @@ const openSession = async (
       const callId = closeLeaseNow(ctx, open, "superseded", now, true);
       if (callId) owed.push({ leaseId: open.lease_id, callId });
     }
+    // Hold up to the full five minutes; with less allowance left, hold what
+    // is there (at least the provider's 15 billed seconds) and end the session
+    // when that is spent, rather than refusing a call the owner can afford.
     const hold = reserveSpend(
       { ...ctx, now },
-      { id: voiceSpendId(leaseId), microCents: SESSION_CHARGE_CAP, expiresAt: now + VOICE_RESERVATION_MS, category: "voice" },
+      {
+        id: voiceSpendId(leaseId),
+        microCents: SESSION_CHARGE_CAP,
+        minimumMicroCents: SESSION_MIN_CHARGE,
+        expiresAt: now + VOICE_RESERVATION_MS,
+        category: "voice",
+      },
     );
     if (!hold.reserved) throw outOfBudget("Realtime voice needs more usage allowance than you have left.");
+    maxMs = Math.min(
+      SESSION_MAX_MS,
+      Math.max(MIN_BILLED_SECONDS, Math.floor(hold.reservedMicroCents / ENVELOPE_MICRO_CENTS_PER_SECOND)) * 1_000,
+    );
     ctx.db.run(
-      `INSERT INTO voice_leases (lease_id, model, voice, session_config, status, created_at, last_seen_at)
-       VALUES (?, ?, ?, ?, 'open', ?, ?)`,
+      `INSERT INTO voice_leases (lease_id, model, voice, session_config, status, created_at, last_seen_at, max_ms)
+       VALUES (?, ?, ?, ?, 'open', ?, ?, ?)`,
       leaseId,
       model,
       voice,
       sessionConfig,
       now,
       now,
+      maxMs,
     );
     return owed;
   };
   const owed = ctx.db.transaction ? ctx.db.transaction(start) : start();
   scheduleReap(ctx, now + IDLE_REAP_MS + 1_000);
-  log("info", "voice_session_opened", { leaseId, model, superseded: owed.length });
+  log("info", "voice_session_opened", { leaseId, model, superseded: owed.length, maxMs });
   await Promise.all(owed.map((call) => hangUp(ctx, call.leaseId, call.callId)));
-  return { leaseId, model, voice, leaseExpiresAt: now + LEASE_TTL_MS };
+  return { leaseId, model, voice, leaseExpiresAt: now + Math.min(LEASE_TTL_MS, maxMs) };
 };
 
 const leaseEvent = async (
@@ -421,14 +458,14 @@ const leaseEvent = async (
   const lease = readLease(ctx, args.leaseId);
   if (!lease) return closedLease("unknown_session");
   if (lease.status !== "open") return closedLease(lease.close_reason);
-  const deadline = lease.created_at + SESSION_MAX_MS;
+  const deadline = leaseDeadline(lease);
   if (args.event !== "heartbeat") {
     await closeLease(ctx, lease.lease_id, args.event, Math.min(ctx.now, deadline));
     return closedLease(args.event);
   }
   const renewable = lease.last_seen_at + LEASE_TTL_MS;
   if (ctx.now >= deadline || ctx.now > renewable) {
-    const reason = ctx.now >= deadline ? "session_expired" : "lease_expired";
+    const reason = ctx.now >= deadline ? deadlineReason(lease) : "lease_expired";
     await closeLease(ctx, lease.lease_id, reason, Math.min(deadline, renewable));
     return closedLease(reason);
   }
@@ -529,11 +566,11 @@ const readLiveSession = async (response: Response): Promise<{ sessionId: string;
 const reap = async (ctx: OwnerContext): Promise<void> => {
   const now = Date.now();
   for (const lease of ctx.db.all<LeaseRow>("SELECT * FROM voice_leases WHERE status = 'open'")) {
-    const deadline = lease.created_at + SESSION_MAX_MS;
+    const deadline = leaseDeadline(lease);
     if (now - lease.last_seen_at > IDLE_REAP_MS) {
       await closeLease(ctx, lease.lease_id, "idle", Math.min(lease.last_seen_at + LEASE_TTL_MS, deadline));
     } else if (now >= deadline + IDLE_REAP_MS) {
-      await closeLease(ctx, lease.lease_id, "session_expired", deadline);
+      await closeLease(ctx, lease.lease_id, deadlineReason(lease), deadline);
     }
   }
   for (const lease of ctx.db.all<LeaseRow>("SELECT * FROM voice_leases WHERE hangup_pending = 1 AND call_id IS NOT NULL")) {
@@ -1013,7 +1050,7 @@ const historyArg: Parser<VoiceHistoryMessage> = object({
 
 export const voiceDomain = {
   name: "voice",
-  migrations: [VOICE_MIGRATION, DICTATION_SESSIONS_MIGRATION, VOICE_CALL_ATTEMPT_MIGRATION],
+  migrations: [VOICE_MIGRATION, DICTATION_SESSIONS_MIGRATION, VOICE_CALL_ATTEMPT_MIGRATION, VOICE_LEASE_LIMIT_MIGRATION],
   calls: {
     "voice.session": {
       scope: "owner",

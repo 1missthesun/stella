@@ -34,7 +34,14 @@ export type LedgerReserveResult =
     }
   | { kind: "replay"; status: number; body: string }
   | { kind: "in_flight" }
-  | { kind: "budget_exhausted"; remainingMicroCents: number }
+  | {
+      kind: "budget_exhausted";
+      remainingMicroCents: number;
+      /** The least this request needs held: its input estimate plus a minimum reply. */
+      requiredMicroCents?: number;
+      /** What the capability's other requests hold right now; 0 means this request was alone. */
+      othersHeldMicroCents?: number;
+    }
   | { kind: "request_limit"; maxRequests: number }
   | { kind: "closed" };
 
@@ -303,7 +310,12 @@ export class LedgerStore {
             Math.max(share, alone ? usable : 0, remaining - (CONCURRENT_HOLDS_PER_CAPABILITY - 1) * usable),
           );
     if (remaining !== null && (held < floor || (estimate > 0 && held <= 0))) {
-      return { kind: "budget_exhausted", remainingMicroCents: remaining };
+      return {
+        kind: "budget_exhausted",
+        remainingMicroCents: remaining,
+        requiredMicroCents: floor,
+        othersHeldMicroCents: Math.max(0, row.reserved),
+      };
     }
 
     const attempt = crypto.randomUUID();

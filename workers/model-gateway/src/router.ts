@@ -17,6 +17,7 @@ import {
   GATEWAY_VALIDATED_RELAY_PREFIX,
   type GatewayProtocol,
   type GatewayResolveRequest,
+  parseMinimumGrantHint,
 } from "@stella/contracts/gateway/api";
 import {
   isDpopAlgorithm,
@@ -238,6 +239,7 @@ const handleSessionCapability = async (
       "turnstileToken must be a string of at most 4096 characters.",
     );
   }
+  const minimumMicroCents = parseMinimumGrantHint(body.minimumMicroCents);
   const ownerId = verified.token.ownerId;
   const deviceProof = await verifyDeviceKeyProof({
     proof: deviceKey,
@@ -296,6 +298,7 @@ const handleSessionCapability = async (
             deviceKey,
             ipHash,
             networkClass,
+            ...(minimumMicroCents !== undefined ? { minimumMicroCents } : {}),
             ...(rawTurnstileToken !== undefined
               ? { turnstileToken: rawTurnstileToken }
               : {}),
@@ -310,6 +313,7 @@ const handleSessionCapability = async (
           ipHash,
           networkClass,
           deviceKeyHash: deviceProof.deviceKeyHash,
+          ...(minimumMicroCents !== undefined ? { minimumMicroCents } : {}),
           ...(rawTurnstileToken !== undefined
             ? { turnstileToken: rawTurnstileToken }
             : {}),

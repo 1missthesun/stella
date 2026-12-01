@@ -4,6 +4,7 @@ import {
   GATEWAY_RESOLVE_PATH,
   gatewayRelayBaseUrl,
   type GatewayModelResolution,
+  budgetRequiredMicroCents,
 } from "@stella/contracts/gateway/api";
 import {
   createGatewaySessionClient,
@@ -120,7 +121,13 @@ export function desktopGatewayAccess(options: DesktopGatewayOptions): StellaGate
     const trial = isTrialSessionCapability(capability);
     let fresh: string | undefined;
     try {
-      fresh = (await session.refreshCapability(capability))?.trim();
+      let required: number | undefined;
+      if (response.status === 402) {
+        required = budgetRequiredMicroCents(await response.clone().json().catch(() => null));
+      }
+      fresh = (
+        await session.refreshCapability(capability, required === undefined ? {} : { minimumMicroCents: required })
+      )?.trim();
     } catch (error) {
       if (trial && error instanceof GatewaySessionExchangeError && error.code === "sign_in_required") {
         return trialSignInRequiredResponse();

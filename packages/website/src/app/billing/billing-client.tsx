@@ -272,13 +272,22 @@ function Account({ boot, status, user }: { boot: Boot; status: BillingStatus; us
 
   const plan = normalizeBillingPlan(status.plan);
   const isPaid = isPaidBillingPlan(plan);
+  // A returned checkout reads "confirming" until the account itself shows no
+  // checkout still waiting on Stripe (billing.status is live).
+  const confirming = (status.checkouts?.confirming ?? 0) > 0;
   const [notice, setNotice] = useState<string | null>(() =>
     boot.checkout === "success"
-      ? "Payment received. Your plan updates here in a moment."
+      ? "checkout-success"
       : boot.checkout === "cancel"
         ? "Checkout cancelled. Nothing changed."
         : null,
   );
+  const shownNotice =
+    notice === "checkout-success"
+      ? confirming
+        ? "Confirming your payment. Your plan and credit update here once Stripe confirms it."
+        : "Payment confirmed."
+      : notice;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"checkout" | "portal" | "credit" | null>(null);
 
@@ -322,9 +331,9 @@ function Account({ boot, status, user }: { boot: Boot; status: BillingStatus; us
           {error}
         </p>
       ) : null}
-      {notice ? (
+      {shownNotice ? (
         <p className="billing-banner" role="status">
-          {notice}
+          {shownNotice}
         </p>
       ) : null}
       <div className="billing-layout">

@@ -1108,17 +1108,32 @@ const relayManaged = async (
             `Request "${requestId}" is still in flight; retry after it completes.`,
             { retryable: true },
           );
-        case "budget_exhausted":
-          // Clients re-mint on this code. If that doesn't help, the account's
-          // other requests are holding what's left; "too many model requests"
-          // makes every client (including ones already installed) say to wait
-          // a minute, where "spending budget" read as Stella being down.
+        case "budget_exhausted": {
+          // Clients re-mint on this code. Two different causes share it:
+          // other requests on this capability hold what's left (wait a moment),
+          // or this request alone needs more than the whole capability was
+          // granted (a long conversation's input). The second is not "too many
+          // requests": the amount it needs goes back so the client's re-mint
+          // asks for a grant that fits it.
+          const options = quotaErrorOptions({ scope: "capability", now: deps.now() });
+          const alone = reservation.othersHeldMicroCents === 0;
           throw new GatewayError(
             402,
             "budget_exhausted",
-            "This account has too many model requests in flight for what this capability has left. Wait a moment and try again.",
-            quotaErrorOptions({ scope: "capability", now: deps.now() }),
+            alone
+              ? "This conversation needs more of your allowance at once than this session was given. Stella asks for a larger share; if your allowance can't cover it, start a new conversation or wait for your limit to reset."
+              : "This account has too many model requests in flight for what this capability has left. Wait a moment and try again.",
+            {
+              ...options,
+              quota: {
+                ...options.quota,
+                ...(reservation.requiredMicroCents !== undefined
+                  ? { requiredMicroCents: reservation.requiredMicroCents }
+                  : {}),
+              },
+            },
           );
+        }
         case "request_limit":
           throw new GatewayError(
             429,

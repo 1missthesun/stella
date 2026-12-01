@@ -4,7 +4,9 @@ import { runToolEffect } from "@stella/runtime/kernel/tools/effect-runtime.js";
 import {
   ATTACHED_TOOL_PROTOCOL_VERSION,
   ATTACHED_TOOL_RESPONSE_MAX_BYTES,
+  attachedToolExchangePaths,
   attachedToolPathsForDirectory,
+  attachedToolResponseMatches,
   decodeAttachedToolFrame,
   encodeAttachedToolFrame,
   parseAttachedToolControlResponse,
@@ -15,6 +17,7 @@ import {
   type AttachedToolResponse,
 } from "@stella/executor-cloud/attached-tool-protocol";
 import { SANDBOX_EXECUTOR } from "./sandbox-code.js";
+import { BridgeLaneRefusedError, createBridgeLane } from "./bridge-lane.js";
 import type { TurnExecutionContext } from "./turn-cancellation.js";
 import type { InstanceSize } from "./instance-size.js";
 
@@ -64,6 +67,17 @@ const READINESS_ATTEMPTS = 240;
 
 
 const DAEMON_STDERR_EXCERPT_CHARS = 400;
+
+// Per-workspace bridge lane: independent calls run side by side up to this
+// many; more wait in arrival order, each for at most BRIDGE_QUEUE_WAIT_MS.
+const BRIDGE_PARALLEL_EXCHANGES = 8;
+const BRIDGE_QUEUED_EXCHANGES = 64;
+const BRIDGE_QUEUE_WAIT_MS = 10 * 60_000;
+// How long quiesce waits for calls already admitted before it syncs back.
+const BRIDGE_FENCE_WAIT_MS = 60_000;
+
+const OUTCOME_UNKNOWN =
+  "The workspace did not return a verified result for that call, so whether it ran is unknown. It was not run again; check its effects before repeating it.";
 
 const DAEMON_TERMINAL_STATUSES: ReadonlySet<string> = new Set([
   "completed",
@@ -223,6 +237,9 @@ export const createAgentSandboxAttachment = (
   let daemon: Process | undefined;
   let daemonDirectory: string | undefined;
   let daemonLossReported = false;
+  // Set once the daemon stops answering. The lease is then unhealthy: later
+  // calls throw so the runtime replaces the lease instead of reusing it.
+  let daemonLost = false;
 
   const requireSession = (): ExecutionSession => {
     if (!attached) {
@@ -247,6 +264,14 @@ export const createAgentSandboxAttachment = (
     }
   };
 
+  // Each exchange has its own files; the lane bounds how many run and wait
+  // at once on this workspace, and quiesce fences it.
+  const lane = createBridgeLane({
+    parallel: BRIDGE_PARALLEL_EXCHANGES,
+    queued: BRIDGE_QUEUED_EXCHANGES,
+    waitMs: BRIDGE_QUEUE_WAIT_MS,
+  });
+
   const roundTrip = async (
     frame: AttachedToolRequest | AttachedToolControlRequest,
   ): Promise<unknown> => {
@@ -257,55 +282,74 @@ export const createAgentSandboxAttachment = (
       );
     }
     const paths = attachedToolPathsForDirectory(daemonDirectory);
+    const exchange = attachedToolExchangePaths(paths, crypto.randomUUID());
     deps.context.assertActive();
-    await session.deleteFile(paths.result).catch(() => undefined);
-    await writeProtected(
-      session,
-      paths.request,
-      encodeAttachedToolFrame(frame),
-    );
-    deps.context.assertActive();
-    const call = await session.exec(
-      quoted([
-        ...CLIENT_ARGV,
-        "--socket",
-        paths.socket,
-        "--request",
-        paths.request,
-        "--result",
-        paths.result,
-      ]),
-      {
-        cwd: EXECUTOR_ROOT,
-      },
-    );
-    if (!call.success) {
-      throw new AttachedToolHostUnavailableError(
-        "The workspace could not run that call.",
+    try {
+      await writeProtected(
+        session,
+        exchange.request,
+        encodeAttachedToolFrame(frame),
       );
+      deps.context.assertActive();
+      const call = await session.exec(
+        quoted([
+          ...CLIENT_ARGV,
+          "--socket",
+          paths.socket,
+          "--request",
+          exchange.request,
+          "--result",
+          exchange.result,
+        ]),
+        {
+          cwd: EXECUTOR_ROOT,
+        },
+      );
+      if (!call.success) {
+        throw new AttachedToolHostUnavailableError(
+          "The workspace could not run that call.",
+        );
+      }
+      return await readBoundedFrame(session, exchange.result);
+    } finally {
+      await session
+        .exec(`rm -f ${quoted([exchange.request, exchange.result])}`)
+        .catch(() => undefined);
     }
-    deps.context.assertActive();
-    return await readBoundedFrame(session, paths.result);
   };
 
   const reportDaemonLoss = async (
     response: AttachedToolResponse | AttachedToolControlResponse,
   ): Promise<void> => {
     if (
-      daemonLossReported ||
+      daemonLost ||
       response.status !== "failed" ||
       !DAEMON_UNREACHABLE.test(response.error)
     ) {
       return;
     }
-    daemonLossReported = true;
     const paths = daemonDirectory
       ? attachedToolPathsForDirectory(daemonDirectory)
       : undefined;
+    // The error text alone can't tell a dead bridge from a tool error that
+    // mentions ENOENT; the daemon's process and its socket decide.
+    const status = await bounded(daemon?.getStatus?.(), "unknown");
+    const socketGone = paths
+      ? await (attached?.exec(`test -S ${quoted([paths.socket])}`) ??
+          Promise.resolve({ success: false })).then(
+          (probe) => !probe.success,
+          () => false,
+        )
+      : false;
+    if (!DAEMON_TERMINAL_STATUSES.has(status) && !socketGone) return;
+    daemonLost = true;
+    if (daemonLossReported) return;
+    daemonLossReported = true;
     const described = await describeDaemon(
       daemon,
       paths?.daemonStderr,
       attached,
+      status,
     );
     const inspect = async (command: string): Promise<string> => {
       const result = await attached?.exec(command).catch(() => null);
@@ -425,6 +469,7 @@ export const createAgentSandboxAttachment = (
         processId,
       });
       daemonLossReported = false;
+      daemonLost = false;
       await waitForDaemon(world.session, daemon, paths.socket);
       return {
         coldStartMs: world.coldContainerStartMs,
@@ -433,12 +478,64 @@ export const createAgentSandboxAttachment = (
     },
 
     callTool: async (args): Promise<AttachedToolResponse> => {
-      const response = parseAttachedToolResponse(await roundTrip(args.request));
-      await reportDaemonLoss(response);
-      return response;
+      const { request } = args;
+      const failed = (error: string): AttachedToolResponse => ({
+        version: ATTACHED_TOOL_PROTOCOL_VERSION,
+        status: "failed",
+        toolCallId: request.toolCallId,
+        fingerprint: request.fingerprint,
+        error,
+      });
+      if (daemonLost) {
+        throw new AttachedToolHostUnavailableError(
+          "The workspace bridge stopped answering, so that call did not run.",
+        );
+      }
+      let leave: () => void;
+      try {
+        leave = await lane.enter();
+      } catch (error) {
+        // Refused before it reached the workspace: nothing ran.
+        if (error instanceof BridgeLaneRefusedError) return failed(error.message);
+        throw error;
+      }
+      try {
+        let response: AttachedToolResponse;
+        try {
+          response = parseAttachedToolResponse(await roundTrip(request));
+        } catch (error) {
+          deps.context.assertActive();
+          if (daemonLost) throw error;
+          // The request may have reached the daemon; never report success or
+          // re-run it, and keep the lease for sibling calls.
+          deps.emitEvent?.("attached_exchange_unverified", {
+            toolCallId: request.toolCallId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return failed(OUTCOME_UNKNOWN);
+        }
+        if (!attachedToolResponseMatches(request, response)) {
+          deps.emitEvent?.("attached_exchange_mismatch", {
+            toolCallId: request.toolCallId,
+            answeredFor: response.toolCallId,
+            sameFingerprint: response.fingerprint === request.fingerprint,
+          });
+          return failed(OUTCOME_UNKNOWN);
+        }
+        await reportDaemonLoss(response);
+        if (daemonLost) {
+          throw new AttachedToolHostUnavailableError(
+            `The workspace bridge stopped answering: ${response.status === "failed" ? response.error : "unreachable"}`,
+          );
+        }
+        return response;
+      } finally {
+        leave();
+      }
     },
 
     control: async (args): Promise<AttachedToolControlResponse> => {
+      if (args.control === "quiesce") await lane.fence(BRIDGE_FENCE_WAIT_MS);
       const response = parseAttachedToolControlResponse(
         await roundTrip(
           args.control === "quiesce"

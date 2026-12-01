@@ -772,7 +772,13 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       const replaced = await this.closeReplacedCapabilities(holder, ownerGeneration, now);
       return await this.billingWrite((ctx) => {
         recordBillingIdentity(ctx, { identityLevel });
-        return reserveSessionGrant(ctx, { jti, expiresAt, holder, replaced });
+        return reserveSessionGrant(ctx, {
+          jti,
+          expiresAt,
+          holder,
+          replaced,
+          ...(request.minimumMicroCents !== undefined ? { minimumMicroCents: request.minimumMicroCents } : {}),
+        });
       });
     });
     const signed = await signCapability(

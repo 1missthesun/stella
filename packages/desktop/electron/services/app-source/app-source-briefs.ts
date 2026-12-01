@@ -32,11 +32,15 @@ ${gateOutput ?? "(not captured)"}
 const state = (
   plan: Extract<UpdatePlan, { kind: "clean" | "conflict" }>,
   head: string,
-  theirs: { label: string; ref: string },
+  theirs: { label: string; ref: string; pinned?: true },
 ) => `State the app established, so you do not have to:
 
 - ${theirs.label}: \`${plan.tip}\` — "${plan.subject}"
-- Ref to merge: \`${theirs.ref}\` (already fetched; never fetch or pull yourself)
+${
+  theirs.pinned
+    ? `- Commit to merge: \`${plan.tip}\`, exactly (already fetched; never fetch or pull yourself). It came from \`${theirs.ref}\`, which may have moved on since: merge this commit, not the ref.`
+    : `- Ref to merge: \`${theirs.ref}\` (already fetched; never fetch or pull yourself)`
+}
 - This checkout's HEAD: \`${head}\`
 - Commit the two sides last shared (the merge base): \`${plan.base}\`
 - Commits that side has that this checkout lacks: ${plan.count}
@@ -59,6 +63,7 @@ ${reason(plan, gateOutput, "an update")}
 ${state(plan, head, {
   label: "Published version (upstream)",
   ref: "refs/remotes/stella-upstream/main",
+  pinned: true,
 })}
 
 Resolve every conflict by keeping the user's changes: take the new version's code, then carry the user's changes onto it so both work. ${KEEP_MERGE}
@@ -84,6 +89,7 @@ ${reason(plan, gateOutput, "a change from another computer")}
 ${state(plan, head, {
   label: "The other computer's version (the fork)",
   ref: forkRef,
+  pinned: true,
 })}
 
 Both sides are the user's own work, so neither wins by default: keep what each one was for. ${KEEP_MERGE}`,

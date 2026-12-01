@@ -60,6 +60,7 @@ import {
   agentMessageDelivery,
   AGENT_PROMPT_MAX_CHARS,
   AGENT_MOVE_FENCED,
+  AGENT_REQUEST_ID_MISMATCH,
   AGENT_REQUEST_ID_USED,
   RUNNING_AGENT_THREADS_LIMIT,
   CONVERSATION_AGENT_THREADS_MAX,
@@ -1664,17 +1665,30 @@ type MoveReceipt = MoveFacts & Pick<MoveResult, "where" | "to">;
 
 const MOVED_TURN_CANCEL_JOB = "agentThreads.cancelMovedTurn";
 
-const moveReplay = (ctx: OwnerContext, args: MoveArgs): MoveResult | null => {
+/** What an outside move asked for: a retry under its id must ask the same, or it is not the move that was carried out. */
+const outsideMoveRequest = async (args: MoveArgs): Promise<string> =>
+  await sha256Hex(
+    JSON.stringify(["agent-move/v1", args.threadId.trim(), args.targetDeviceId.trim(), args.prompt, args.model?.trim() || null]),
+  );
+
+const moveReplay = (ctx: OwnerContext, args: MoveArgs, request: string): MoveResult | null => {
   const turn = ctx.db.one<TurnRow>("SELECT * FROM agent_turns WHERE client_msg_id = ?", args.moveId);
   if (!turn) return null;
   const event = ctx.db.one<{ detail: string | null }>(
     "SELECT detail FROM agent_events WHERE turn_id = ? AND kind IN ('attempt_started', 'resumed') ORDER BY seq ASC LIMIT 1",
     turn.turn_id,
   );
-  const detail = event?.detail ? (JSON.parse(event.detail) as { outside?: MoveReceipt }) : undefined;
+  const detail = event?.detail ? (JSON.parse(event.detail) as { outside?: MoveReceipt; request?: unknown }) : undefined;
   const thread = turn.thread_id ? readThread(ctx.db, turn.thread_id) : null;
   if (!detail?.outside || !thread || thread.owner_generation !== args.ownerGeneration || thread.thread_id !== turn.thread_id) {
     throw new RpcError("CONFLICT", "That request id was already used for a different agent request.");
+  }
+  // The receipt is this request's only when it asked the same: messages added since went with no move, so its sender
+  // must keep them (moves recorded before the request was kept carry no `request` and replay as they did).
+  if (typeof detail.request === "string" && detail.request !== request) {
+    throw new RpcError("CONFLICT", "That move id was already used for a move with other messages; these messages did not go with it.", {
+      reason: AGENT_REQUEST_ID_MISMATCH,
+    });
   }
   return {
     threadId: thread.thread_id,
@@ -1731,7 +1745,8 @@ const moveFromOutside = async (ctx: OwnerContext, args: MoveArgs): Promise<MoveR
   if (!CONTROL_REQUEST_ID_PATTERN.test(args.moveId)) {
     throw new RpcError("BAD_REQUEST", "That move could not be sent. Try again.");
   }
-  const replay = moveReplay(ctx, args);
+  const request = await outsideMoveRequest(args);
+  const replay = moveReplay(ctx, args, request);
   if (replay) return replay;
   await assertGeneration(ctx, args.ownerGeneration);
   enforceOwnerRateLimit(
@@ -1833,7 +1848,7 @@ const moveFromOutside = async (ctx: OwnerContext, args: MoveArgs): Promise<MoveR
     from: { kind: "device", deviceId: executor.deviceId },
     notRunning: "continue",
     source: `${ctx.caller ? "client" : "cloud"}:${args.conversationId}`,
-    detail: { via: "agentThreads.move", requester: args.requesterThreadId ?? args.conversationId, outside: receipt },
+    detail: { via: "agentThreads.move", requester: args.requesterThreadId ?? args.conversationId, outside: receipt, request },
   });
   supersedeHeldStops(ctx, thread.thread_id, args.moveId);
   let rerouted = 0;

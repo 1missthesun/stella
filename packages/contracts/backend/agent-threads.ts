@@ -60,6 +60,9 @@ export type AgentMoveSettlement = { outcome: "moved"; where: string } | { outcom
 /** A move id Stella's cloud fenced when asked to settle it: no request under it is carried out any more. */
 export const AGENT_MOVE_FENCED = "agent_move_fenced";
 
+/** The id was used before for a request with other content: that earlier one was carried out, not this one. */
+export const AGENT_REQUEST_ID_MISMATCH = "agent_request_id_mismatch";
+
 /** The cloud already holds an attempt under this request id: the request it names was carried out. */
 export const AGENT_REQUEST_ID_USED = "agent_request_id_used";
 

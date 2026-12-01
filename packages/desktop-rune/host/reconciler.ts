@@ -6,7 +6,7 @@ import Reconciler from "react-reconciler";
 import { ConcurrentRoot, ContinuousEventPriority, DefaultEventPriority, DiscreteEventPriority } from "react-reconciler/constants";
 import { createContext, type ReactNode } from "react";
 import { blob, command, commitCtx, currentGeneration, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./bridge";
-import { naturalImageSize } from "./electron/encoded-image-size";
+import { naturalImageSize } from "./platform/encoded-image-size";
 import { TRACE, instrumentReact, traceCommitted, traceCreated, traceRenders, traceSpan, traceUpdate } from "./services/trace";
 
 type Handlers = Record<string, (...args: any[]) => void>;

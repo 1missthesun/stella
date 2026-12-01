@@ -63,6 +63,7 @@ import {
 } from "@stella/contracts/user-ask-notification";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { PI_LATE_ANSWER_PREFIX } from "@stella/contracts/pi-chat";
+import { AGENT_MESSAGE_MAX_CHARS } from "@stella/contracts/agent-directory";
 import {
   array,
   boolean,
@@ -83,6 +84,7 @@ import type {
   OwnerDbReader,
   OwnerDomain,
 } from "../registry.js";
+import { deliverLateAskAnswer } from "./agent-threads.js";
 import { livePushTokens, type LivePushToken } from "./devices.js";
 import { signUserAskReplyRoute } from "../../user-asks/reply-route-signature.js";
 
@@ -208,6 +210,21 @@ export const USER_ASKS_CLOSE_REASON_MIGRATION = {
   statements: [`ALTER TABLE user_asks ADD COLUMN close_reason TEXT`],
 };
 
+export const USER_ASKS_TURN_ATTEMPT_MIGRATION = {
+  id: "userAsks.8-turn-attempt",
+  statements: [
+    `ALTER TABLE user_asks ADD COLUMN turn_attempt TEXT`,
+    `CREATE INDEX IF NOT EXISTS user_asks_turn_attempt ON user_asks (turn_attempt)
+       WHERE turn_attempt IS NOT NULL`,
+    `CREATE TABLE IF NOT EXISTS user_ask_retired_turns (
+       turn_attempt TEXT PRIMARY KEY,
+       retired_at INTEGER NOT NULL
+     )`,
+  ],
+};
+
+const TURN_STOPPED_REASON = "The task that asked this stopped before it was answered.";
+
 type AskRow = {
   ask_id: string;
   kind: string;
@@ -229,6 +246,7 @@ type AskRow = {
   recipient_key: string | null;
   reply_secret: string | null;
   close_reason?: string | null;
+  turn_attempt?: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -1045,7 +1063,11 @@ const resolvedView = (db: OwnerDbReader, row: AskRow) => {
   };
 };
 
-const registerAsk = (ctx: OwnerContext, args: RegisterArgs) => {
+const registerAsk = (
+  ctx: OwnerContext,
+  args: RegisterArgs,
+  turnAttempt: string | null = null,
+) => {
   enforceOwnerRateLimit(
     ctx.db,
     ctx.now,
@@ -1088,8 +1110,8 @@ const registerAsk = (ctx: OwnerContext, args: RegisterArgs) => {
        (ask_id, kind, conversation_id, thread_id, tool_call_id, agent_label, origin_device_id,
         state, urgency, escalation_level, blocking, deadline_at, expires_at, revision,
         next_escalation_at, local_offset_minutes, detail, recipient_key, reply_secret,
-        created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 1, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, ?)`,
+        turn_attempt, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 1, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, ?)`,
     args.askId,
     args.kind,
     args.conversationId,
@@ -1105,6 +1127,7 @@ const registerAsk = (ctx: OwnerContext, args: RegisterArgs) => {
     JSON.stringify(detail),
     args.recipientKey ? JSON.stringify(args.recipientKey) : null,
     newReplySecret(),
+    turnAttempt,
     ctx.now,
     ctx.now,
   );
@@ -1129,6 +1152,25 @@ const registerAsk = (ctx: OwnerContext, args: RegisterArgs) => {
   }
   scheduleSweep(ctx);
   return { ask: askView(readRow(ctx.db, args.askId)!), created: true };
+};
+
+/** The owner's deadline is the only one: past it, a default-able ask has defaulted whether or not its job ran yet. */
+const defaultIsDue = (ctx: OwnerContext, row: AskRow): boolean =>
+  row.state === "pending" &&
+  row.blocking === 0 &&
+  row.deadline_at !== null &&
+  row.deadline_at <= ctx.now &&
+  userAskHasDefaults(parseDetail(row));
+
+const markDefaulted = (ctx: OwnerContext, row: AskRow): void => {
+  ctx.db.run(
+    `UPDATE user_asks SET state = 'defaulted', revision = revision + 1,
+       next_escalation_at = NULL, updated_at = ? WHERE ask_id = ? AND state = 'pending'`,
+    ctx.now,
+    row.ask_id,
+  );
+  ctx.jobs.cancel(defaultJobId(row.ask_id));
+  ctx.jobs.cancel(repeatJobId(row.ask_id));
 };
 
 const answerAsk = (ctx: OwnerContext, askId: string, answer: UserAskAnswer) => {
@@ -1166,7 +1208,7 @@ const answerAsk = (ctx: OwnerContext, askId: string, answer: UserAskAnswer) => {
   }
   const ask = rowToAsk(row);
   const responses = validateAnswer(ask, answer);
-  const late = state === "defaulted";
+  const late = state === "defaulted" || defaultIsDue(ctx, row);
   ctx.db.run(
     `INSERT INTO user_ask_answers
        (ask_id, answer_kind, choice_id, answer_text, fields, answered_on_device_id, late,
@@ -1188,11 +1230,7 @@ const answerAsk = (ctx: OwnerContext, askId: string, answer: UserAskAnswer) => {
       : null,
   );
   const closed = closeAsk(ctx, row, late ? "answered_late" : "answered");
-  if (
-    isCloudOrigin(row.origin_device_id) &&
-    row.thread_id === CLOUD_ORCHESTRATOR_ASK_THREAD_ID &&
-    (late || (row.deadline_at !== null && ctx.now >= row.deadline_at))
-  ) {
+  if (isCloudOrigin(row.origin_device_id) && late) {
     ctx.jobs.schedule(USER_ASKS_DELIVER_LATE_JOB, ctx.now, { askId }, {
       id: deliverLateJobId(askId),
     });
@@ -1296,12 +1334,23 @@ const turnRegisterParser = object({
   timeoutMs: optional(number({ int: true, min: 0, max: USER_ASK_BLOCKING_TTL_MS })),
   detail: json({ maxBytes: 32 * 1024 }),
   recipientKey: optional(recipientKeyParser),
+  turnAttempt: optional(string({ min: 1, max: 200 })),
 });
 
 const turnAskParser = object({ askId: string({ min: 1, max: 128 }) });
+const turnRetireParser = object({ turnAttempt: string({ min: 1, max: 200 }) });
+
+const turnRetired = (db: OwnerDbReader, turnAttempt: string): boolean =>
+  db.one<{ n: number }>(
+    "SELECT 1 AS n FROM user_ask_retired_turns WHERE turn_attempt = ?",
+    turnAttempt,
+  ) !== null;
 
 const registerTurnAsk = (ctx: OwnerContext, args: unknown) => {
-  const parsed = turnRegisterParser(args, "args");
+  const { turnAttempt, ...parsed } = turnRegisterParser(args, "args");
+  if (turnAttempt && turnRetired(ctx.db, turnAttempt)) {
+    throw new RpcError("CONFLICT", "The task that asked this has already stopped.");
+  }
   if (parsed.kind === "secure_input" && !parsed.recipientKey) {
     const detail = secureInputDetailParser(parsed.detail, "detail");
     if (detail.fields.some((field) => field.sensitive || field.type === "secret")) {
@@ -1311,21 +1360,20 @@ const registerTurnAsk = (ctx: OwnerContext, args: unknown) => {
       );
     }
   }
-  return registerAsk(ctx, {
-    ...parsed,
-    originDeviceId: USER_ASK_CLOUD_ORIGIN_DEVICE_ID,
-  });
+  return registerAsk(
+    ctx,
+    { ...parsed, originDeviceId: USER_ASK_CLOUD_ORIGIN_DEVICE_ID },
+    turnAttempt ?? null,
+  );
 };
 
-const readTurnAskAnswer = (ctx: OwnerContext, args: unknown) => {
-  const { askId } = turnAskParser(args, "args");
-  const row = readRow(ctx.db, askId);
-  if (!row) throw new RpcError("NOT_FOUND", "That question is no longer available.");
-  const stored = readAnswer(ctx.db, askId);
+const turnAskRead = (db: OwnerDbReader, row: AskRow) => {
+  const stored = readAnswer(db, row.ask_id);
   return {
-    askId,
+    askId: row.ask_id,
     state: row.state as UserAskState,
     revision: row.revision,
+    ...(row.deadline_at === null ? {} : { deadlineAt: row.deadline_at }),
     ...(row.close_reason ? { reason: row.close_reason } : {}),
     ...(stored
       ? {
@@ -1335,6 +1383,46 @@ const readTurnAskAnswer = (ctx: OwnerContext, args: unknown) => {
         }
       : {}),
   };
+};
+
+const readTurnAskAnswer = (ctx: OwnerContext, args: unknown) => {
+  const { askId } = turnAskParser(args, "args");
+  const row = readRow(ctx.db, askId);
+  if (!row) throw new RpcError("NOT_FOUND", "That question is no longer available.");
+  return turnAskRead(ctx.db, row);
+};
+
+/** Settles an ask whose deadline has passed: an answer recorded before it wins, otherwise the default does, once. */
+const resolveTurnAsk = (ctx: OwnerContext, args: unknown) => {
+  const { askId } = turnAskParser(args, "args");
+  const row = readRow(ctx.db, askId);
+  if (!row) throw new RpcError("NOT_FOUND", "That question is no longer available.");
+  if (!defaultIsDue(ctx, row) || readAnswer(ctx.db, askId)) {
+    return turnAskRead(ctx.db, row);
+  }
+  markDefaulted(ctx, row);
+  return turnAskRead(ctx.db, readRow(ctx.db, askId)!);
+};
+
+/** A finished turn attempt can no longer take answers: close what it left waiting and refuse its late registrations. */
+const retireTurnAsks = (ctx: OwnerContext, args: unknown) => {
+  const { turnAttempt } = turnRetireParser(args, "args");
+  ctx.db.run(
+    `INSERT INTO user_ask_retired_turns (turn_attempt, retired_at) VALUES (?, ?)
+     ON CONFLICT (turn_attempt) DO NOTHING`,
+    turnAttempt,
+    ctx.now,
+  );
+  let canceled = 0;
+  for (const row of ctx.db.all<AskRow>(
+    "SELECT * FROM user_asks WHERE turn_attempt = ? AND state = 'pending'",
+    turnAttempt,
+  )) {
+    closeAsk(ctx, row, "canceled", TURN_STOPPED_REASON);
+    canceled += 1;
+  }
+  scheduleSweep(ctx);
+  return { canceled };
 };
 
 const cancelTurnAsk = (ctx: OwnerContext, args: unknown) => {
@@ -1729,16 +1817,31 @@ const deliverLateAnswer = async (
     askId,
     answers: userAskReadableAnswers(userAskQuestionsOf(detail), stored.answer.responses),
   };
+  const prompt = [
+    `${PI_LATE_ANSWER_PREFIX} A late answer arrived for the ask you already continued past: "${userAskTitleOf(detail)}".`,
+    "Adapt if it changes what you were doing, and say so plainly if it is too late to change.",
+    JSON.stringify(body),
+  ].join("\n");
   const { ownerGeneration } = await ctx.host.snapshot();
+  if (row.thread_id !== CLOUD_ORCHESTRATOR_ASK_THREAD_ID) {
+    try {
+      await deliverLateAskAnswer(ctx, {
+        askId,
+        ownerGeneration,
+        threadId: row.thread_id,
+        text: prompt.slice(0, AGENT_MESSAGE_MAX_CHARS),
+      });
+    } catch (caught) {
+      if (!(caught instanceof RpcError) || caught.code !== "NOT_FOUND") throw caught;
+      log("info", "user_ask_late_answer_thread_gone", { askId, threadId: row.thread_id });
+    }
+    return;
+  }
   await ctx.host.startAgentMessageTurn({
     ownerGeneration,
     conversationId: row.conversation_id,
     clientMsgId: `ask-late:${askId}`.slice(0, 64),
-    prompt: [
-      `${PI_LATE_ANSWER_PREFIX} A late answer arrived for the ask you already continued past: "${userAskTitleOf(detail)}".`,
-      "Adapt if it changes what you were doing, and say so plainly if it is too late to change.",
-      JSON.stringify(body),
-    ].join("\n"),
+    prompt,
   });
 };
 
@@ -1748,15 +1851,8 @@ const defaultAsk = (ctx: OwnerContext, payload: unknown): void => {
   const row = readRow(ctx.db, askId);
   if (!row || row.state !== "pending") return;
   if (row.deadline_at !== null && row.deadline_at > ctx.now) return;
-  const detail = parseDetail(row);
-  if (!userAskHasDefaults(detail)) return;
-  ctx.db.run(
-    `UPDATE user_asks SET state = 'defaulted', revision = revision + 1,
-       next_escalation_at = NULL, updated_at = ? WHERE ask_id = ?`,
-    ctx.now,
-    askId,
-  );
-  ctx.jobs.cancel(repeatJobId(askId));
+  if (!userAskHasDefaults(parseDetail(row))) return;
+  markDefaulted(ctx, row);
 };
 
 const expireAsk = (ctx: OwnerContext, payload: unknown): void => {
@@ -1787,8 +1883,13 @@ const sweep = (ctx: OwnerContext): void => {
     "DELETE FROM user_ask_pushes WHERE sent_at < ?",
     ctx.now - PUSH_RETENTION_MS,
   );
+  ctx.db.run(
+    "DELETE FROM user_ask_retired_turns WHERE retired_at < ?",
+    ctx.now - RETENTION_MS,
+  );
   const remaining = ctx.db.one<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM user_asks",
+    `SELECT (SELECT COUNT(*) FROM user_asks)
+       + (SELECT COUNT(*) FROM user_ask_retired_turns) AS n`,
   )?.n ?? 0;
   if (remaining > 0) scheduleSweep(ctx);
 };
@@ -1948,6 +2049,7 @@ export const userAsksDomain = {
     USER_ASKS_REPLY_TOKEN_MIGRATION,
     USER_ASKS_CLOSE_REASON_MIGRATION,
     USER_ASKS_ANSWER_REMEMBER_MIGRATION,
+    USER_ASKS_TURN_ATTEMPT_MIGRATION,
   ],
   calls: {
     "userAsks.policy": {
@@ -1966,6 +2068,8 @@ export const userAsksDomain = {
     "userAsks.turnRegister": registerTurnAsk,
     "userAsks.turnAnswer": readTurnAskAnswer,
     "userAsks.turnCancel": cancelTurnAsk,
+    "userAsks.turnResolve": resolveTurnAsk,
+    "userAsks.turnRetire": retireTurnAsks,
   },
   jobs: {
     [USER_ASKS_DEFAULT_JOB]: { run: defaultAsk, maxAttempts: 5 },
@@ -1991,6 +2095,7 @@ export const userAsksDomain = {
     ctx.db.run("DELETE FROM user_ask_answers");
     ctx.db.run("DELETE FROM user_ask_pushes");
     ctx.db.run("DELETE FROM user_ask_policy");
+    ctx.db.run("DELETE FROM user_ask_retired_turns");
     ctx.db.run("DELETE FROM user_asks");
     return { pending: false };
   },

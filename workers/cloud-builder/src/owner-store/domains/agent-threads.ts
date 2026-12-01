@@ -2458,6 +2458,22 @@ export const deliverScheduledMessage = async (
     source: `schedule:${args.scheduleId}`,
   });
 
+/** A user's answer to a question a task already continued past, owed to that task like any other message. */
+export const deliverLateAskAnswer = async (
+  ctx: OwnerContext,
+  args: { askId: string; ownerGeneration: string; threadId: string; text: string },
+): Promise<AgentControlResult> =>
+  await deliverAgentMessage(ctx, {
+    ownerGeneration: args.ownerGeneration,
+    commandId: `ask-late:${args.askId}`,
+    to: args.threadId,
+    text: args.text,
+    framed: true,
+    from: { threadId: `ask:${args.askId}`, label: "the user" },
+    kind: "message",
+    source: `ask:${args.askId}`,
+  });
+
 type ControlKind = AgentControlCommand["kind"];
 
 type CommandRow = {

@@ -27,6 +27,9 @@ import {
   purgeThreadTranscript,
 } from "../thread-transcript.js";
 import type { BuildSessionInternals } from "./host.js";
+import { ownerGateStub } from "../rpc-release.js";
+import type { RpcResponse } from "@stella/contracts/backend/protocol";
+import { userAskTurnAttempt } from "./turn-broker.js";
 import { retireLegacyAppTurn } from "./session-core.js";
 import {
   AGENT_WATCHDOG_DEADLINE_KEY,
@@ -105,6 +108,20 @@ export const claimTerminalDecision = async (
   });
 };
 
+const retireTurnAsks = async (
+  host: Pick<TerminalDeliveryHost, "env">,
+  turn: TurnRequest,
+): Promise<void> => {
+  const response = (await ownerGateStub(host.env.OWNER_GATES, turn.ownerId).ownerInternal({
+    name: "userAsks.turnRetire",
+    args: { turnAttempt: userAskTurnAttempt(turn) },
+    ownerGeneration: turn.ownerGeneration,
+  })) as RpcResponse;
+  if (!response.ok && response.error.reason !== "owner_generation_stale") {
+    throw new Error(`The turn's open questions could not be closed: ${response.error.message}`);
+  }
+};
+
 export const deliverTerminal = async (
   host: TerminalDeliveryHost,
   turn: TurnRequest,
@@ -149,6 +166,7 @@ export const deliverTerminal = async (
     }
   }
   try {
+    await retireTurnAsks(host, turn);
     await host.event(
       turn,
       pending.eventSeq ?? "auto",

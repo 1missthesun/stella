@@ -721,6 +721,10 @@ export const serveTurnSearchRequest = async (
   return driveJson(response.value);
 };
 
+export const userAskTurnAttempt = (
+  turn: Pick<TurnRequest, "turnId" | "attemptGeneration">,
+): string => `${turn.turnId}:${turn.attemptGeneration ?? 1}`;
+
 export const serveTurnUserAskRequest = async (
   env: Pick<Cloudflare.Env, "OWNER_GATES">,
   turn: Pick<
@@ -731,6 +735,8 @@ export const serveTurnUserAskRequest = async (
     | "originConversationId"
     | "threadId"
     | "description"
+    | "turnId"
+    | "attemptGeneration"
   >,
   body: Record<string, unknown>,
 ): Promise<Response> => {
@@ -738,6 +744,7 @@ export const serveTurnUserAskRequest = async (
   if (
     operation !== "register" &&
     operation !== "answer" &&
+    operation !== "resolve" &&
     operation !== "cancel" &&
     operation !== "release"
   ) {
@@ -785,7 +792,9 @@ export const serveTurnUserAskRequest = async (
       ? "userAsks.turnRegister"
       : operation === "answer"
         ? "userAsks.turnAnswer"
-        : "userAsks.turnCancel";
+        : operation === "resolve"
+          ? "userAsks.turnResolve"
+          : "userAsks.turnCancel";
   const args =
     operation === "register"
       ? {
@@ -806,6 +815,7 @@ export const serveTurnUserAskRequest = async (
           ...(body.recipientKey === undefined || body.recipientKey === null
             ? {}
             : { recipientKey: body.recipientKey }),
+          turnAttempt: userAskTurnAttempt(turn),
         }
       : { askId: body.askId };
   const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({

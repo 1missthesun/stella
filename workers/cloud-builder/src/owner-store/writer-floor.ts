@@ -12,8 +12,9 @@ import type { Migration } from "./registry.js";
  * writes unsafe (a receipt, a revision or a grant an older writer would ignore or overwrite).
  *
  * 1: Round 4 (email reliability, connector receipts, Google grant ids, Drive write receipts, schedule
- *    revisions): older code sends without receipts, settles edited schedules and lets a stale refresh
- *    overwrite a relinked Google account.
+ *    revisions, share links bound to their page): older code sends without receipts, settles edited
+ *    schedules, lets a stale refresh overwrite a relinked Google account and changes a page's link by
+ *    its file's name.
  */
 export const OWNER_WRITER_GENERATION = 1;
 

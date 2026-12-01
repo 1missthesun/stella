@@ -97,10 +97,12 @@ export const SHARES_VIEWS_MIGRATION = {
  * with one name (two folders', the account's and a paired computer's) each have their own link.
  * Rows from before have no `document`; one is a page's only once it is shown to hold that page.
  * `canvas` stays only as older clients' lookup key: on a page's row it is the html tool canvas's
- * slug, and null on every other page's.
+ * slug, and null on every other page's. An older worker would look links up and change them by name
+ * again, so it must refuse the owner once this is applied (writer floor 1).
  */
 export const SHARES_DOCUMENT_MIGRATION = {
   id: "shares.6-document-identity",
+  writerFloor: 1,
   statements: [
     "ALTER TABLE shares ADD COLUMN document TEXT",
     "CREATE UNIQUE INDEX shares_by_document ON shares (document) WHERE document IS NOT NULL",

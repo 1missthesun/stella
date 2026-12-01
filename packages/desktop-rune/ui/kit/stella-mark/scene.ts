@@ -53,6 +53,9 @@ export type MarkConfig = {
   dpr: number;
 };
 
+/** A drawing or a sheet of them (`flip`). */
+type Drawing = Extract<MarkNode, { kind: "flip" | "image" }>;
+
 /** What the engine draws, in points from the mark's top left. */
 export type MarkNode =
   | { kind: "group"; key: string; loop: Loop | null; still: Pose; origin?: [number, number]; children: MarkNode[] }
@@ -98,7 +101,7 @@ const box = (c: Ctx, r: Rect) => ({ ...at(c, r.x, r.y), w: r.w * c.u, h: r.h * c
 const steps = (c: Ctx, periodMs: number) => Math.max(1, Math.round(periodMs / c.stepMs));
 
 /** Cells of one drawing per step, deduplicated, as a sheet flipped by an engine loop. */
-function flip(c: Ctx, key: string, cells: string[], crop: Rect, repeat: boolean): MarkNode {
+function flip(c: Ctx, key: string, cells: string[], crop: Rect, repeat: boolean): Drawing {
   const unique: string[] = [];
   const index = new Map<string, number>();
   const order = cells.map((cell) => {
@@ -152,19 +155,29 @@ const sample = (sim: MarkSim, from: number, n: number, stepMs: number, opts?: { 
   return out;
 };
 
-/** The whole mark at each step from `sim`'s current time, until it settles: one strip played once. */
+/** Transition strips by what they show, so a mark entering the way one did before (every freshly mounted working mark) reuses its drawing. */
+const STRIPS = new Map<string, Drawing>();
+
+/** The whole mark at each step from `sim`'s current time, until it settles: one strip played once, under a key of its own so it plays again. */
 export function transitionLayers(cfg: MarkConfig, sim: MarkSim, epoch: number): MarkNode[] {
-  const c = ctxOf(cfg);
-  const s = sim.clone();
-  const n = steps(c, TRANSITION_MS) + 1;
-  const cells = sample(s, sim.time, n, c.stepMs).map((look, k) => lookSvg(look, c.ink, String(k), undefined, c.glow));
-  return [flip(c, `t${epoch}`, cells, VIEW, false)];
+  const s = sim.rebased();
+  const id = JSON.stringify(cfg) + s.signature();
+  let strip = STRIPS.get(id);
+  if (!strip) {
+    const c = ctxOf(cfg);
+    const n = steps(c, TRANSITION_MS) + 1;
+    const cells = sample(s, 0, n, c.stepMs).map((look, k) => lookSvg(look, c.ink, String(k), undefined, c.glow));
+    strip = flip(c, "", cells, VIEW, false);
+    STRIPS.set(id, strip);
+    if (STRIPS.size > 8) STRIPS.delete(STRIPS.keys().next().value!);
+  }
+  return [{ ...strip, key: `t${epoch}` }];
 }
 
 /** The mark at `sim`'s current time, still. */
 export function stillLayers(cfg: MarkConfig, sim: MarkSim, epoch: number): MarkNode[] {
   const c = ctxOf(cfg);
-  return [{ kind: "image", key: `p${epoch}`, ...box(c, VIEW), svg: singleSvg(lookSvg(sim.clone().look(sim.time), c.ink, "0", undefined, c.glow), VIEW, c.defs) }];
+  return [{ kind: "image", key: `p${epoch}`, ...box(c, VIEW), svg: singleSvg(lookSvg(sim.rebased().look(0), c.ink, "0", undefined, c.glow), VIEW, c.defs) }];
 }
 
 const bodyScale = (a: Activity | null) => (a ? BODY_R[a] : C) / C;

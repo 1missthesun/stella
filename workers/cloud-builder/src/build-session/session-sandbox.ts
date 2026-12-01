@@ -297,7 +297,11 @@ export const claimOrchestratorSpare = async (
   turn: Pick<TurnRequest, "ownerId" | "threadId" | "conversationId" | "originConversationId"> & { turnId?: string },
   current: string,
 ): Promise<string | null> => {
-  if (host.env.AGENT_SPARES !== "1" || !(await turnWorkIsSpareWorld(host.env, turn))) return null;
+  if (host.env.AGENT_SPARES !== "1") return null;
+  if (!(await turnWorkIsSpareWorld(host.env, turn))) {
+    log("info", "orchestrator_spare_skipped", { threadId: turn.threadId, reason: "other_world" });
+    return null;
+  }
   const size = await agentContainerSize(
     host.ctx.storage,
     BUILD_SESSION_CONTAINER_SIZE_KEYS,
@@ -389,7 +393,11 @@ export const claimAgentSpare = async (
     BUILD_SESSION_CONTAINER_SIZE_KEYS,
     initialInstanceSize({}),
   );
-  if (size !== initialInstanceSize({}) || !(await turnWorkIsSpareWorld(host.env, turn))) return null;
+  if (size !== initialInstanceSize({})) return null;
+  if (!(await turnWorkIsSpareWorld(host.env, turn))) {
+    log("info", "agent_spare_skipped", { turnId: turn.turnId, threadId: turn.threadId, reason: "other_world" });
+    return null;
+  }
   // A thread that already ran (before threads were pinned on their first turn) keeps its own warm container.
   const own = await agentSandboxId(turn.ownerId, turn.threadId);
   if (await agentContainerRunning(sandboxClient(host.env.Sandbox, own, { size, workload: "world" }), log)) {

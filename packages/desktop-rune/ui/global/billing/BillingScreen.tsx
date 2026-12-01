@@ -19,7 +19,6 @@ import { useLocale, useT } from "@/shared/i18n";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { openExternalUrl } from "@/platform/electron/open-external";
 import { planUsageDialog } from "@/global/billing/plan-usage-dialog-store";
-import { useTopInset } from "../../shell/top-inset";
 import {
   connectPlanActionLabel,
   connectPlanCopy,
@@ -684,11 +683,10 @@ function CreditSection({
 
 export function BillingScreen() {
   const s = useBillingScreen();
-  const inset = useTopInset();
   return (
     <col w="full" h="full">
       <col w="full" grow={1} shrink minH={0}>
-        <col w="full" {...s.billingScreenScroll} pt={(s.billingScreenScroll.py ?? 0) + inset}>
+        <col w="full" {...s.billingScreenScroll}>
           <BillingPanel />
         </col>
       </col>

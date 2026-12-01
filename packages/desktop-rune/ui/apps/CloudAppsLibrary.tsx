@@ -5,16 +5,14 @@ import { contextMenu } from "@/platform/context-menu";
 import { translateNow } from "@/shared/i18n";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import type { CloudAppsState } from "@/features/cloud/use-cloud-apps";
-import { useTopInset } from "../shell/top-inset";
 
 export function CloudAppsLibrary({ state, heading = "Apps" }: { state: CloudAppsState; heading?: string }) {
   const s = useAppsSection();
   const sPrimitives = usePrimitives();
-  const inset = useTopInset();
   if (state.phase === "disabled") return null;
   if (state.phase === "loading") {
     return (
-      <row {...s.cloudAppsLibraryStatus} mt={inset} role="status">
+      <row {...s.cloudAppsLibraryStatus} role="status">
         <LoaderCircle {...sPrimitives.stellaLoaderCircle} size={15} strokeWidth={2} color={sPrimitives.stellaLoaderCircle.color} />
         <T {...tx(s.cloudAppsLibraryStatus)}>Loading apps…</T>
       </row>
@@ -22,7 +20,7 @@ export function CloudAppsLibrary({ state, heading = "Apps" }: { state: CloudApps
   }
   if (state.phase === "error") {
     return (
-      <T w="full" {...s.cloudAppsLibraryStatus} mt={inset} role="alert">
+      <T w="full" {...s.cloudAppsLibraryStatus} role="alert">
         {state.error}
       </T>
     );
@@ -30,7 +28,7 @@ export function CloudAppsLibrary({ state, heading = "Apps" }: { state: CloudApps
   if (state.apps.length === 0) return null;
 
   return (
-    <col w="full" {...s.cloudAppsLibrary} pt={(s.cloudAppsLibrary.pt ?? 0) + inset}>
+    <col w="full" {...s.cloudAppsLibrary}>
       <row {...s.cloudAppsLibraryHeading}>
         <T {...tx(s.cloudAppsLibraryHeading)} id="cloud-apps-title">{heading}</T>
         <T {...tx(s.cloudAppsLibraryHeading)}>{state.apps.length}</T>

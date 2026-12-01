@@ -2,8 +2,7 @@ import { SettingsScreenScope } from "../../global/shared/pill.styles";
 import { Children, cloneElement, createContext, isValidElement, useContext, useId, useState, type ReactElement, type ReactNode } from "react";
 import { Scrim } from "../Dialog";
 import { menuSurface, useMenuEntryFocus } from "../Menu";
-import { AppModeScope, font, fontSize, layer, look, mix, radius, useTokens, type Style } from "../../theme";
-import { menuGlass, POPOVER_GLASS_RADIUS } from "../menu-glass";
+import { font, fontSize, layer, look, mix, radius, useTokens, type Style } from "../../theme";
 import { useT } from "../../i18n";
 import { Icon, Icons } from "../icons";
 import { Press, type DomEvent } from "./press";
@@ -234,11 +233,9 @@ export function DropdownMenuContent({ side = "bottom", align = "center", sideOff
   const { open } = useFloating();
   if (!open) return null;
   return (
-    <AppModeScope>
-      <FloatingMenu side={side} align={align} sideOffset={sideOffset} label={label} style={style}>
-        {children}
-      </FloatingMenu>
-    </AppModeScope>
+    <FloatingMenu side={side} align={align} sideOffset={sideOffset} label={label} style={style}>
+      {children}
+    </FloatingMenu>
   );
 }
 
@@ -258,33 +255,23 @@ function FloatingMenu({ side, align, sideOffset, label, style, children }: { sid
       focusGroup
       {...entry}
       minW={180}
+      scrollY
       pad={6 + 1}
       {...menuSurface(t)}
       {...style}
     >
-      <col w="full" minH={0} shrink scrollY>
-        <DismissLayer.Provider value={() => setOpen(false)}>
-          <TextScope base={BODY_TEXT}>{children}</TextScope>
-        </DismissLayer.Provider>
-      </col>
+      <DismissLayer.Provider value={() => setOpen(false)}>
+        <TextScope base={BODY_TEXT}>{children}</TextScope>
+      </DismissLayer.Provider>
     </col>
   );
 }
 
 /** desktop-ui's `PopoverContent`: an anchored overlay-surface panel; `PopoverBody` pads it. */
-export function PopoverContent(props: FloatingContentProps) {
-  const { open } = useFloating();
+export function PopoverContent({ side = "bottom", align = "center", sideOffset = 4, anchorTo, children, className: _c, collisionPadding: _p, forceMount: _f, onOpenAutoFocus: _o, onCloseAutoFocus: _cl, onEscapeKeyDown: _e, onInteractOutside: _i, avoidCollisions: _a, "aria-label": label, ...style }: FloatingContentProps) {
+  const t = useTokens();
+  const { open, setOpen, id } = useFloating();
   if (!open) return null;
-  return (
-    <AppModeScope>
-      <PopoverGlass {...props} />
-    </AppModeScope>
-  );
-}
-
-function PopoverGlass({ side = "bottom", align = "center", sideOffset = 4, anchorTo, children, className: _c, collisionPadding: _p, forceMount: _f, onOpenAutoFocus: _o, onCloseAutoFocus: _cl, onEscapeKeyDown: _e, onInteractOutside: _i, avoidCollisions: _a, "aria-label": label, ...style }: FloatingContentProps) {
-  const g = menuGlass(useTokens());
-  const { setOpen, id } = useFloating();
   return (
     <col
       id={`fl${id}-content`}
@@ -296,12 +283,11 @@ function PopoverGlass({ side = "bottom", align = "center", sideOffset = 4, ancho
       onDismiss={() => setOpen(false)}
       minW={200}
       maxW={320}
-      radius={POPOVER_GLASS_RADIUS}
-      border={g.border}
-      fx={g.morph}
-      fill={g.fill}
-      enter={g.morph ? undefined : g.enter}
-      shadows={g.shadows}
+      radius={radius.lg}
+      border={t.c.borderBase}
+      fill={t.c.overlayTop}
+      gradient={t.gradient.overlay}
+      shadows={t.shadow.overlay}
       pad={1}
       {...style}
     >

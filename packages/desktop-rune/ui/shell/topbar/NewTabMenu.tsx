@@ -96,13 +96,13 @@ export const NewTabMenu = memo(function NewTabMenu({ open, onOpenChange, anchorF
         noWindowDrag
         w={26}
         h={26}
-        radius={13}
+        radius={7}
         center
         shrink={false}
         fill={open ? anchorFill.newOpen : undefined}
         hover={open ? anchorFill.newOpen : anchorFill.newHover}
         hoverGroup
-        focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 13 }}
+        focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 7 }}
         onPress={() => onOpenChange(!open)}
       >
         <box>
@@ -110,7 +110,7 @@ export const NewTabMenu = memo(function NewTabMenu({ open, onOpenChange, anchorF
           {emailDot ? dot("email") : null}
         </box>
       </box>
-      <Panel id="new-tab-menu-popover" anchor="topbar-tabs-new" open={open} onClose={() => onOpenChange(false)} side="bottom" align="start" w={panelW} label="Open">
+      <Panel id="new-tab-menu-popover" anchor="topbar-tabs-new" open={open} onClose={() => onOpenChange(false)} side="bottom" align="start" w={panelW} radius={14} label="Open">
         <col id="new-tab-menu" w="full" maxH={listMaxH}>
           <WorkList section="home" embedded onPick={() => onOpenChange(false)} idleContent={<PlaceTiles onPick={() => onOpenChange(false)} />} />
         </col>

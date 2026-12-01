@@ -179,6 +179,11 @@ export type EmptyStateAction = { label: string; onClick: () => void; icon?: Icon
 /** desktop-ui's `EmptyState`: the motif's art around Stella's mark, then the copy and actions. */
 export function EmptyState({ id = "empty-state", motif, title, body, detail, action, secondaryAction, size = "regular", live = true }: { id?: string; motif: EmptyStateMotif; title: string; body?: string; detail?: string; action?: EmptyStateAction; secondaryAction?: EmptyStateAction; size?: "regular" | "compact"; live?: boolean }) {
   const t = useTokens();
+  // Its art moves only where someone can see it: a hidden retained surface (the tab stage's sections
+  // kept mounted) or a covered one would otherwise redraw its layers every frame for nobody.
+  const shown = useRetainedSurfaceActive();
+  const covered = useSurfaceCovered();
+  const animate = live && shown && !covered;
   const compact = size === "compact";
   const art = compact ? 104 : 148;
   const mark = (compact ? 40 : 58) * (motif === "search" ? 0.8 : 1);
@@ -187,17 +192,17 @@ export function EmptyState({ id = "empty-state", motif, title, body, detail, act
   return (
     <col id={id} role="status" grow={1} minH={0} align="center" justify="center" pt={compact ? 20 : 32} px={compact ? 16 : 24} pb={compact ? 24 : 40} enter={{ opacity: 0, y: 6, dur: 0.42 }}>
       <box w={art} h={art} shrink={false}>
-        <MotifArt id={`${id}-back`} motif={motif} layer="back" art={art} live={live} />
+        <MotifArt id={`${id}-back`} motif={motif} layer="back" art={art} live={animate} />
         <box
           absolute={{ left: (art * spot[0]) / 100, top: (art * spot[1]) / 100 }}
           w={art}
           h={art}
           center
-          loop={live && motif === "search" ? MARK_SWEEP : undefined}
+          loop={animate && motif === "search" ? MARK_SWEEP : undefined}
         >
           <StellaMark size={mark} />
         </box>
-        <MotifArt id={`${id}-front`} motif={motif} layer="front" art={art} live={live} />
+        <MotifArt id={`${id}-front`} motif={motif} layer="front" art={art} live={animate} />
       </box>
       <col align="center" gap={compact ? 4 : 6} maxW="100%" mt={compact ? 12 : 18}>
         <text {...look(compact ? fontSize.lg : fontSize.xl, 600, { lh: 1.25, em: -0.015 })} color={t.c.textStrong} textAlign="center" balance>

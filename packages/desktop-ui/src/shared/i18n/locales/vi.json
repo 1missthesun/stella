@@ -160,8 +160,7 @@
       "endResource": {
         "fileChangeCount": {
           "other": "{count} thay đổi tệp"
-        },
-        "openInPanel": "Mở trong bảng"
+        }
       },
       "fileCategory": {
         "archive": "Tệp nén",
@@ -200,7 +199,6 @@
         "hostRequired": "Xem trước hình ảnh cần môi trường chạy Electron.",
         "image": "Hình ảnh",
         "loadFailed": "Không tải được hình ảnh",
-        "openInPanel": "Mở trong bảng",
         "stripLabel": "Hình ảnh đã tạo"
       },
       "mapCard": {
@@ -2184,7 +2182,7 @@
       "title": "Nhà cung cấp đã kết nối"
     },
     "developerPreviews": {
-      "description": "Hiển thị thay đổi mã trong trò chuyện và mở chúng trong bảng bên.",
+      "description": "Hiển thị thay đổi mã trong trò chuyện.",
       "title": "Xem trước tệp dành cho nhà phát triển"
     },
     "engineAccounts": {

@@ -165,8 +165,7 @@
         "fileChangeCount": {
           "one": "{count} dosya değişikliği",
           "other": "{count} dosya değişikliği"
-        },
-        "openInPanel": "Panelde aç"
+        }
       },
       "fileCategory": {
         "archive": "Arşiv",
@@ -205,7 +204,6 @@
         "hostRequired": "Görsel önizlemesi Electron ana çalışma ortamını gerektirir.",
         "image": "Görsel",
         "loadFailed": "Görsel yüklenemedi",
-        "openInPanel": "Panelde aç",
         "stripLabel": "Oluşturulan görseller"
       },
       "mapCard": {
@@ -2194,7 +2192,7 @@
       "title": "Bağlı sağlayıcılar"
     },
     "developerPreviews": {
-      "description": "Kod değişikliklerini sohbette gösterir ve yan panelde açar.",
+      "description": "Kod değişikliklerini sohbette gösterir.",
       "title": "Geliştirici dosya önizlemeleri"
     },
     "engineAccounts": {

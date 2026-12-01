@@ -185,8 +185,7 @@
           "other": "{count} تغيير في الملفات",
           "two": "{count} تغييران في الملفات",
           "zero": "{count} تغيير في الملفات"
-        },
-        "openInPanel": "افتح في اللوحة"
+        }
       },
       "fileCategory": {
         "archive": "أرشيف",
@@ -225,7 +224,6 @@
         "hostRequired": "تتطلب معاينة الصور بيئة تشغيل Electron المضيفة.",
         "image": "صورة",
         "loadFailed": "تعذّر تحميل الصورة",
-        "openInPanel": "افتح في اللوحة",
         "stripLabel": "الصور المولّدة"
       },
       "mapCard": {
@@ -2234,7 +2232,7 @@
       "title": "المزوّدون المتصلون"
     },
     "developerPreviews": {
-      "description": "إظهار تغييرات الكود في المحادثة وفتحها في اللوحة الجانبية.",
+      "description": "إظهار تغييرات الكود في المحادثة.",
       "title": "معاينات ملفات المطوّرين"
     },
     "engineAccounts": {

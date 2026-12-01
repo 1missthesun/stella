@@ -165,8 +165,7 @@
         "fileChangeCount": {
           "one": "{count} filändring",
           "other": "{count} filändringar"
-        },
-        "openInPanel": "Öppna i panel"
+        }
       },
       "fileCategory": {
         "archive": "Arkiv",
@@ -205,7 +204,6 @@
         "hostRequired": "Bildförhandsvisning kräver Electron-värdmiljön.",
         "image": "Bild",
         "loadFailed": "Det gick inte att läsa in bilden",
-        "openInPanel": "Öppna i panel",
         "stripLabel": "Genererade bilder"
       },
       "mapCard": {
@@ -2194,7 +2192,7 @@
       "title": "Anslutna leverantörer"
     },
     "developerPreviews": {
-      "description": "Visa kodändringar i chatten och öppna dem i sidopanelen.",
+      "description": "Visa kodändringar i chatten.",
       "title": "Filförhandsvisningar för utvecklare"
     },
     "engineAccounts": {

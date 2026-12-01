@@ -370,9 +370,7 @@ export const InlineGeneratedImageCardFrame = ({
         { claims: ["image"] },
       )}
       title={
-        jobFailed
-          ? t("app.chat.generatedImage.generationFailed")
-          : t("app.chat.generatedImage.openInPanel")
+        jobFailed ? t("app.chat.generatedImage.generationFailed") : undefined
       }
       aria-label={
         sharedStripPending

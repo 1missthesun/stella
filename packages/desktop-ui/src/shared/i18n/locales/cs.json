@@ -175,8 +175,7 @@
           "many": "{count} změny souborů",
           "one": "{count} změna souboru",
           "other": "{count} změn souborů"
-        },
-        "openInPanel": "Otevřít v panelu"
+        }
       },
       "fileCategory": {
         "archive": "Archiv",
@@ -215,7 +214,6 @@
         "hostRequired": "Náhled obrázku vyžaduje hostitelské prostředí Electron.",
         "image": "Obrázek",
         "loadFailed": "Obrázek se nepodařilo načíst",
-        "openInPanel": "Otevřít v panelu",
         "stripLabel": "Vygenerované obrázky"
       },
       "mapCard": {
@@ -2214,7 +2212,7 @@
       "title": "Připojení poskytovatelé"
     },
     "developerPreviews": {
-      "description": "Zobrazí změny kódu v chatu a otevře je v bočním panelu.",
+      "description": "Zobrazí změny kódu v chatu.",
       "title": "Náhledy souborů pro vývojáře"
     },
     "engineAccounts": {

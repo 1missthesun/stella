@@ -160,8 +160,7 @@
       "endResource": {
         "fileChangeCount": {
           "other": "การเปลี่ยนแปลงไฟล์ {count} รายการ"
-        },
-        "openInPanel": "เปิดในแผง"
+        }
       },
       "fileCategory": {
         "archive": "ไฟล์บีบอัด",
@@ -200,7 +199,6 @@
         "hostRequired": "การแสดงตัวอย่างรูปภาพต้องใช้รันไทม์โฮสต์ Electron",
         "image": "รูปภาพ",
         "loadFailed": "โหลดรูปภาพไม่ได้",
-        "openInPanel": "เปิดในแผง",
         "stripLabel": "รูปภาพที่สร้างขึ้น"
       },
       "mapCard": {
@@ -2184,7 +2182,7 @@
       "title": "ผู้ให้บริการที่เชื่อมต่อ"
     },
     "developerPreviews": {
-      "description": "แสดงการเปลี่ยนแปลงโค้ดในแชทและเปิดในแผงด้านข้าง",
+      "description": "แสดงการเปลี่ยนแปลงโค้ดในแชท",
       "title": "ตัวอย่างไฟล์สำหรับนักพัฒนา"
     },
     "engineAccounts": {

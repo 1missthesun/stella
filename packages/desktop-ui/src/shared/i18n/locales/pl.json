@@ -175,8 +175,7 @@
           "many": "{count} zmian w plikach",
           "one": "{count} zmiana w plikach",
           "other": "{count} zmiany w plikach"
-        },
-        "openInPanel": "Otwórz w panelu"
+        }
       },
       "fileCategory": {
         "archive": "Archiwum",
@@ -215,7 +214,6 @@
         "hostRequired": "Podgląd obrazu wymaga środowiska hosta Electron.",
         "image": "Obraz",
         "loadFailed": "Nie udało się wczytać obrazu",
-        "openInPanel": "Otwórz w panelu",
         "stripLabel": "Wygenerowane obrazy"
       },
       "mapCard": {
@@ -2214,7 +2212,7 @@
       "title": "Połączeni dostawcy"
     },
     "developerPreviews": {
-      "description": "Pokazuje zmiany w kodzie na czacie i otwiera je w panelu bocznym.",
+      "description": "Pokazuje zmiany w kodzie na czacie.",
       "title": "Podglądy plików dla deweloperów"
     },
     "engineAccounts": {

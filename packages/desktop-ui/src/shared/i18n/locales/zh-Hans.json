@@ -160,8 +160,7 @@
       "endResource": {
         "fileChangeCount": {
           "other": "{count} 处文件更改"
-        },
-        "openInPanel": "在面板中打开"
+        }
       },
       "fileCategory": {
         "archive": "压缩包",
@@ -200,7 +199,6 @@
         "hostRequired": "图像预览需要 Electron 宿主运行时。",
         "image": "图像",
         "loadFailed": "无法加载图像",
-        "openInPanel": "在面板中打开",
         "stripLabel": "生成的图像"
       },
       "mapCard": {
@@ -2184,7 +2182,7 @@
       "title": "已连接的提供商"
     },
     "developerPreviews": {
-      "description": "在聊天中显示代码更改，并在侧边面板中打开它们。",
+      "description": "在聊天中显示代码更改。",
       "title": "开发者文件预览"
     },
     "engineAccounts": {

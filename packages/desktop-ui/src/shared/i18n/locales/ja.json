@@ -160,8 +160,7 @@
       "endResource": {
         "fileChangeCount": {
           "other": "{count} 件のファイル変更"
-        },
-        "openInPanel": "パネルで開く"
+        }
       },
       "fileCategory": {
         "archive": "アーカイブ",
@@ -200,7 +199,6 @@
         "hostRequired": "画像プレビューには Electron のホストランタイムが必要です。",
         "image": "画像",
         "loadFailed": "画像を読み込めませんでした",
-        "openInPanel": "パネルで開く",
         "stripLabel": "生成された画像"
       },
       "mapCard": {
@@ -2184,7 +2182,7 @@
       "title": "接続済みプロバイダ"
     },
     "developerPreviews": {
-      "description": "コードの変更をチャットに表示し、サイドパネルで開きます。",
+      "description": "コードの変更をチャットに表示します。",
       "title": "開発者向けファイルプレビュー"
     },
     "engineAccounts": {

@@ -165,8 +165,7 @@
         "fileChangeCount": {
           "one": "{count} filendring",
           "other": "{count} filendringer"
-        },
-        "openInPanel": "Åpne i panel"
+        }
       },
       "fileCategory": {
         "archive": "Arkiv",
@@ -205,7 +204,6 @@
         "hostRequired": "Forhåndsvisning av bilder krever Electron-vertsmiljøet.",
         "image": "Bilde",
         "loadFailed": "Kunne ikke laste inn bildet",
-        "openInPanel": "Åpne i panel",
         "stripLabel": "Genererte bilder"
       },
       "mapCard": {
@@ -2194,7 +2192,7 @@
       "title": "Tilkoblede leverandører"
     },
     "developerPreviews": {
-      "description": "Vis kodeendringer i chatten og åpne dem i sidepanelet.",
+      "description": "Vis kodeendringer i chatten.",
       "title": "Filforhåndsvisninger for utviklere"
     },
     "engineAccounts": {

@@ -165,8 +165,7 @@
         "fileChangeCount": {
           "one": "{count} fájlmódosítás",
           "other": "{count} fájlmódosítás"
-        },
-        "openInPanel": "Megnyitás panelen"
+        }
       },
       "fileCategory": {
         "archive": "Archívum",
@@ -205,7 +204,6 @@
         "hostRequired": "A képelőnézethez az Electron gazdakörnyezet szükséges.",
         "image": "Kép",
         "loadFailed": "Nem sikerült betölteni a képet",
-        "openInPanel": "Megnyitás panelen",
         "stripLabel": "Generált képek"
       },
       "mapCard": {
@@ -2194,7 +2192,7 @@
       "title": "Csatlakoztatott szolgáltatók"
     },
     "developerPreviews": {
-      "description": "Megjeleníti a kódmódosításokat a csevegésben, és megnyitja őket az oldalsó panelen.",
+      "description": "Megjeleníti a kódmódosításokat a csevegésben.",
       "title": "Fejlesztői fájl-előnézetek"
     },
     "engineAccounts": {

@@ -276,19 +276,24 @@ fn spawn_ts() -> Boot {
 
 /// The main window comes on screen with the host's first content, which shows it
 /// (`apply_window_props`), not with the empty frame before it; or a second after launch when
-/// the host has sent none.
-#[cfg(target_os = "macos")]
+/// the host has sent none. On Windows Rune keeps a shown window cloaked until that frame lands,
+/// so it appears with the launch screen instead of the engine's empty dark frame. Linux windows
+/// map with their first buffer, which is the host's when it is ready in time. That first show is
+/// the launch's open, so it takes the focus as a window opened visible would.
+#[cfg(any(target_os = "macos", windows))]
 fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> rune::WindowOptions {
     if p.visible.is_some() {
         return options;
     }
     options.visible = false;
+    windows::OPENS_ON_CONTENT.store(true, std::sync::atomic::Ordering::Release);
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(1));
         if !windows::MAIN_BOUND.load(std::sync::atomic::Ordering::Acquire)
+            && windows::OPENS_ON_CONTENT.swap(false, std::sync::atomic::Ordering::AcqRel)
             && let Some(app) = services::APP.get()
         {
-            app.show();
+            if windows::opens_inactive() { app.show() } else { app.open() }
         }
     });
     options
@@ -379,7 +384,7 @@ fn main() {
         options.position = Some(at);
         options.logical_position = None;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let options = hidden_until_content(options, &p);
     let app = windows::decorate_main(app, &p).window_options(options);
     #[cfg(target_os = "linux")]

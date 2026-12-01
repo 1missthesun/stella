@@ -239,6 +239,14 @@ fn size_of(p: &Props) -> (f32, f32) {
 
 /// Whether the host's tree has a main window yet.
 pub static MAIN_BOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The main window opened hidden and waits for the host's first content to come on screen
+/// (`hidden_until_content`); cleared by the show that opens it.
+pub static OPENS_ON_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A tool's launch (`RUNE_OPEN_INACTIVE`, `RUNE_UNSEEN`) leaves the user's focus where it is.
+pub fn opens_inactive() -> bool {
+    std::env::var_os("RUNE_OPEN_INACTIVE").is_some() || std::env::var_os("RUNE_UNSEEN").is_some()
+}
 
 pub fn options(p: &Props) -> WindowOptions {
     let overlay = p.kind.as_deref() == Some("overlay");
@@ -819,7 +827,15 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
     if let Some(h) = &handle {
         let visible = Some(opens(&p));
         if visible != applied.visible {
-            h.set_visible(visible == Some(true));
+            let opening = visible == Some(true)
+                && engine::read(|e| e.main_node == Some(node))
+                && OPENS_ON_CONTENT.swap(false, std::sync::atomic::Ordering::AcqRel);
+            if opening && !opens_inactive() {
+                // The launch's open, held for the first content: show and take the focus.
+                h.open();
+            } else {
+                h.set_visible(visible == Some(true));
+            }
             if visible == Some(true) && applied.visible.is_some() && !is_background(&p) {
                 h.focus();
             }

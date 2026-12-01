@@ -263,8 +263,10 @@ const reconcile = async (
     known.add(account.id);
   }
 
+  let lostPrimaryEmail: string | null = null;
   for (const row of accountRowsOf(ctx.db, integration.id)) {
     if (row.account_id === LEGACY_ACCOUNT_ID || remoteById.has(row.account_id)) continue;
+    if (row.is_primary === 1 && row.email) lostPrimaryEmail = row.email.toLowerCase();
     ctx.db.run(
       "DELETE FROM integration_accounts WHERE integration_id = ? AND account_id = ?",
       integration.id,
@@ -285,6 +287,19 @@ const reconcile = async (
         email,
         integration.id,
         row.account_id,
+      );
+    }
+  }
+  if (lostPrimaryEmail) {
+    // A reconnect gives the primary account a new id: the same mailbox stays the user's primary,
+    // rather than whichever account is oldest.
+    const rows = accountRowsOf(ctx.db, integration.id);
+    const same = rows.find((row) => row.email?.toLowerCase() === lostPrimaryEmail);
+    if (same && !rows.some((row) => row.is_primary === 1)) {
+      ctx.db.run(
+        "UPDATE integration_accounts SET is_primary = CASE WHEN account_id = ? THEN 1 ELSE 0 END WHERE integration_id = ?",
+        same.account_id,
+        integration.id,
       );
     }
   }

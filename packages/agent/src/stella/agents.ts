@@ -133,7 +133,15 @@ type AgentRecord = {
   origin?: AgentOrigin;
   held?: string[];
   /** An outside move under way: the held messages it carries are taken out of `held` until the cloud answers. */
-  relocating?: { key: string; to: string; message: string; reserved: string[]; requesterThreadId?: string; model?: string };
+  relocating?: {
+    key: string;
+    to: string;
+    message: string;
+    reserved: string[];
+    requesterThreadId?: string;
+    model?: string;
+    dispatched?: number;
+  };
   /**
    * Messages on their way to it where it runs now, by delivery id: each holds the call that sent it and the held
    * messages it carries, taken out of `held` in the commit that made it, until where it runs answers. An answer that
@@ -253,7 +261,8 @@ type StellaAgents = {
 /** A plain copy of a document value read in a commit, to keep after it (a commit's values are its own drafts). */
 const detached = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-type AwaySend = { callKey: string; text: string; reserved: string[]; model?: string };
+/** `dispatched` counts the sends of it that may have left (written before each goes out). */
+type AwaySend = { callKey: string; text: string; reserved: string[]; model?: string; dispatched?: number };
 
 type StopMember = { stop: number; threadId?: string; callKey?: string; missed?: true };
 
@@ -2644,8 +2653,9 @@ export function stellaAgents(host: StellaAgentsHost) {
     const framed = formatAgentMessage(senderOf(self, conversation ?? STELLA_MESSAGE_TARGET), message, { starter: true });
     type Relocation = NonNullable<AgentRecord["relocating"]>;
     // The held messages a move carries are reserved for it in one commit, so no other delivery sends them too;
-    // its outcome retires or releases only that reservation, and an unanswered one is asked again under its id.
-    const settleRelocation = async (relocation: Relocation, moved: AgentMoveResult | undefined) =>
+    // its outcome retires or releases only that reservation, and an unanswered one is asked again under its id. Once
+    // a copy may have left, only the cloud's fenced answer for that id (settleMove) releases them.
+    const settleRelocation = async (relocation: Relocation, moved: Pick<AgentMoveResult, "to"> | undefined) =>
       await api.commit(async (tx) => {
         const state = await tx.doc(StellaAgentsDoc, api.conversationId);
         const agent = state.agents[threadId];
@@ -2664,7 +2674,15 @@ export function stellaAgents(host: StellaAgentsHost) {
         if (!state.calls[asked]) state.calls[asked] = { threadId, reporter: -1 };
         noteRemote(state, threadId, { kind: "messaged" });
       }, context);
-    const send = async (relocation: Relocation): Promise<AgentMoveResult> => {
+    const send = async (relocation: Relocation): Promise<string> => {
+      const earlier = await api.commit(async (tx) => {
+        const agent = (await tx.doc(StellaAgentsDoc, api.conversationId)).agents[threadId];
+        if (!agent?.relocating || agent.relocating.key !== relocation.key) return undefined;
+        const dispatched = agent.relocating.dispatched ?? 0;
+        agent.relocating = { ...detached(agent.relocating), dispatched: dispatched + 1 };
+        return dispatched;
+      }, context);
+      if (earlier === undefined) throw new Error(`The move of ${threadId} under ${relocation.key} is no longer waiting.`);
       let moved: AgentMoveResult;
       try {
         moved = await move(
@@ -2680,11 +2698,21 @@ export function stellaAgents(host: StellaAgentsHost) {
         );
       } catch (error) {
         const answer = context.abortSignal?.aborted ? "unknown" : cloudAnswer(error);
-        if (answer === "refused" || answer === "not_sent") await settleRelocation(relocation, undefined);
-        throw error;
+        if (answer !== "refused" && answer !== "not_sent") throw error;
+        if (earlier === 0) {
+          await settleRelocation(relocation, undefined);
+          throw error;
+        }
+        const settled = await host.directory?.settleMove?.({ key: relocation.key, threadId }, context).catch(() => undefined);
+        if (settled?.outcome === "refused") await settleRelocation(relocation, undefined);
+        if (settled?.outcome !== "moved") throw error;
+        await settleRelocation(relocation, {
+          to: relocation.to === AGENT_MOVE_CLOUD ? { kind: "cloud" } : { kind: "device", deviceId: relocation.to },
+        });
+        return `Moved ${threadId} ${settled.where}. It continues there with your message as its instruction, and its report comes back to you as usual.`;
       }
       await settleRelocation(relocation, moved);
-      return moved;
+      return agentMoveText(moved);
     };
     await reconcileAway(api, api.conversationId, threadId, undefined, context);
     const earlier = known.relocating;
@@ -2720,8 +2748,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       }
       return { output: [{ type: "text" as const, text: `${threadId} was already moved by this call.` }] };
     }
-    const moved = await send(relocation);
-    return { output: [{ type: "text" as const, text: agentMoveText(moved) }] };
+    return { output: [{ type: "text" as const, text: await send(relocation) }] };
   };
 
   const expectRemoteReport = (
@@ -3107,8 +3134,9 @@ export function stellaAgents(host: StellaAgentsHost) {
 
   /**
    * Sends one delivery of messages to an agent that moved away, under its own id: an answer that it arrived retires
-   * that delivery alone and completes the call that made it, whoever sends it; a refusal or a send that never left
-   * puts its held messages back first in line; no answer keeps it, to be sent again under the same id.
+   * that delivery alone and completes the call that made it, whoever sends it. A refusal or a send that never left puts
+   * its held messages back first in line only when no earlier send under its id may have arrived; otherwise, as with no
+   * answer, it keeps them, to be sent again under the same id.
    */
   const deliverAway = async (
     api: ToolExecutionApi,
@@ -3138,6 +3166,15 @@ export function stellaAgents(host: StellaAgentsHost) {
     const record = (await api.snapshot(StellaAgentsDoc, home, context))?.agents[threadId];
     if (!record) throw new Error(`No agent ${threadId} here. agent_status lists the ones you started.`);
     const remote = remoteHostOf(record);
+    const earlier = await api.commit(async (tx) => {
+      const agent = (await tx.doc(StellaAgentsDoc, home)).agents[threadId];
+      const mine = agent?.sending?.[deliveryKey];
+      if (!agent || !mine || mine.callKey !== pending.callKey) return undefined;
+      const dispatched = mine.dispatched ?? 0;
+      agent.sending = { ...agent.sending, [deliveryKey]: { ...detached(mine), dispatched: dispatched + 1 } };
+      return dispatched;
+    }, context);
+    if (earlier === undefined) throw new Error(`No message to ${threadId} is waiting under ${deliveryKey}.`);
     let delivery: AgentMessageDelivery | void;
     try {
       delivery = await whileDeviceOffline(
@@ -3162,11 +3199,11 @@ export function stellaAgents(host: StellaAgentsHost) {
         await settle(true);
         return { threadId };
       }
-      if (answer === "refused" || answer === "not_sent") await settle(false);
+      if ((answer === "refused" || answer === "not_sent") && earlier === 0) await settle(false);
       throw error;
     }
     if (!remote && !delivery) {
-      await settle(false);
+      if (earlier === 0) await settle(false);
       throw new Error(`${threadId} runs where this conversation cannot reach it now.`);
     }
     await settle(true);

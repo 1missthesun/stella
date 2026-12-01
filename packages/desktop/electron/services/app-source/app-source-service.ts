@@ -26,6 +26,8 @@ import {
   updateResultTag,
   type AppSourceRemote,
   type AppSourceUpdate,
+  type AppSourceUpdateRequest,
+  type AppSourceViews,
 } from "@stella/contracts/backend/app-source";
 import type {
   AppSourceActionResult,
@@ -221,6 +223,8 @@ const CLAIM_RETRY_MS = 5 * 60_000;
 const PLAN_TTL_MS = 10 * 60_000;
 const APPLY_ANNOUNCE_TIMEOUT_MS = 8_000;
 const ACCESS_ATTEMPTS = 5;
+
+const requestKey = (request: AppSourceUpdateRequest) => `${request.version}:${request.at}`;
 
 const isRetryableUnavailable = (error: unknown): error is BackendRequestError =>
   error instanceof BackendRequestError && error.code === "UNAVAILABLE" && error.retryable === true;
@@ -425,7 +429,8 @@ export class AppSourceService {
   private readonly disruptions = new Map<string, boolean>();
   private reloadTimer: NodeJS.Timeout | null = null;
   private readonly preparer: UpdatePreparer;
-  private update: AppSourceUpdate | null = null;
+  /** The account's preparation of each version still being prepared, and its live Update request. */
+  private readonly updates = new Map<string, AppSourceUpdate>();
   private knownHead: string | null = null;
   private updateWatch: { baseUrl: string; stop: () => void } | null = null;
   private intent: UpdateIntent | null = null;
@@ -816,7 +821,7 @@ export class AppSourceService {
     const found = prepared ?? (await this.preparer.peek(head, target.tip));
     const wanted: Wanted = { kind: "version", version, from: null, at: Date.now(), ...(auto ? { auto: true as const } : {}) };
     if (!prepared && found?.plan?.kind === "conflict") {
-      const modelTried = found.resolve === "model" || Boolean(this.update?.version === version && this.update.unresolved);
+      const modelTried = found.resolve === "model" || Boolean(this.updates.get(version)?.unresolved);
       if (this.waitingOnOther(version, head) || (!modelTried && this.options.modelResolve)) {
         await this.want(wanted);
         this.options.log("app-source.update-wanted", { version: version.slice(0, 12), auto });
@@ -922,13 +927,13 @@ export class AppSourceService {
         device: accountDeviceName(),
         base: head,
       });
-      this.update = update;
+      this.noteUpdate(update);
     } catch (error) {
       this.options.log("app-source.merge-claim-failed", { message: errorMessage(error) });
       return "none";
     }
     let owner = this.mergeFor(version, head);
-    const result = this.update?.version === version ? this.update.result : null;
+    const result = this.updates.get(version)?.result ?? null;
     if (owner === "shared" && result) {
       const fetched = (await gitRaw(cwd, ["cat-file", "-e", `${result.sha}^{commit}`])).code === 0;
       if (fetched) owner = "none";
@@ -1954,7 +1959,7 @@ export class AppSourceService {
   }
 
   private async updateTarget(cwd: string, head: string, version: string) {
-    const result = this.update?.version === version ? this.update.result : null;
+    const result = this.updates.get(version)?.result ?? null;
     const own = result ? await this.preparer.peek(head, version) : null;
     if (result && own?.to !== result.sha) {
       const known = (await gitRaw(cwd, ["cat-file", "-e", `${result.sha}^{commit}`])).code === 0;
@@ -2021,7 +2026,7 @@ export class AppSourceService {
       record?.plan?.kind === "conflict" && !record.to && record.resolve !== undefined && record.resolve !== "none";
     if (!rerereFailed || !this.options.modelResolve) return "rerere";
     if (this.waitingOnOther(version, head)) return "rerere";
-    const update = this.update?.version === version ? this.update : null;
+    const update = this.updates.get(version) ?? null;
     const me = this.options.getDeviceId?.();
     if (update?.unresolved && update.preparer && update.preparer.deviceId !== me && update.preparer.base === head) {
       return "rerere";
@@ -2049,9 +2054,9 @@ export class AppSourceService {
 
   private ownsMerge(version: string) {
     const me = this.options.getDeviceId?.();
-    const update = this.update;
+    const update = this.updates.get(version);
     return Boolean(
-      me && update?.version === version && update.preparer?.deviceId === me && !update.result && !update.unresolved,
+      me && update && update.preparer?.deviceId === me && !update.result && !update.unresolved,
     );
   }
 
@@ -2064,7 +2069,7 @@ export class AppSourceService {
    */
   private mergeFor(version: string, head: string | null): "none" | "mine" | "shared" | "own" {
     const me = this.options.getDeviceId?.();
-    const update = this.update?.version === version ? this.update : null;
+    const update = this.updates.get(version) ?? null;
     const preparer = update?.preparer;
     if (!update || !preparer) return "none";
     if (preparer.deviceId === me) return "mine";
@@ -2074,7 +2079,7 @@ export class AppSourceService {
   }
 
   private waitingOnOther(version: string, head: string | null = this.knownHead) {
-    const update = this.update?.version === version ? this.update : null;
+    const update = this.updates.get(version) ?? null;
     return !update?.result && this.mergeFor(version, head) === "shared";
   }
 
@@ -2084,7 +2089,7 @@ export class AppSourceService {
     if (!me || !baseUrl || !this.options.hasConnectedAccount()) return false;
     if ((await this.paidPlan()) !== true) return false;
     if (this.ownsMerge(version) || this.mergeFor(version, head) === "own") return true;
-    const update = this.update?.version === version ? this.update : null;
+    const update = this.updates.get(version) ?? null;
     if (update?.result || update?.unresolved || this.waitingOnOther(version, head)) return false;
     const last = this.claimTried.get(version) ?? 0;
     if (steadyNow() - last < CLAIM_RETRY_MS) return false;
@@ -2096,7 +2101,7 @@ export class AppSourceService {
         device: accountDeviceName(),
         base: head,
       });
-      this.update = claimed;
+      this.noteUpdate(claimed);
       const owner = this.mergeFor(version, head);
       const mine = this.ownsMerge(version) || owner === "own";
       this.options.log("app-source.merge-claimed", { version: version.slice(0, 12), mine, owner });
@@ -2111,7 +2116,7 @@ export class AppSourceService {
     const files = record.unresolved ?? [];
     if (record.resolve === "model") return { files, why: "unsure" };
     if (this.waitingOnOther(version) || this.ownsMerge(version)) return undefined;
-    const update = this.update?.version === version ? this.update : null;
+    const update = this.updates.get(version) ?? null;
     if (update?.unresolved && this.mergeFor(version, this.knownHead) !== "own") {
       return { files: files.length ? files : update.unresolved, why: "unsure" };
     }
@@ -2132,7 +2137,7 @@ export class AppSourceService {
     if (!merged && !gaveUp) return;
     const key = `${version}:${record.to ?? "unresolved"}`;
     if (this.reported.has(key)) return;
-    const update = this.update?.version === version ? this.update : null;
+    const update = this.updates.get(version) ?? null;
     if ((update?.result && !this.recordedAsMine(update.result, record.to)) || (gaveUp && !this.ownsMerge(version))) return;
     this.reported.add(key);
     if (!(await this.publishResult(version, head, merged ? record.to : null, record.unresolved))) {
@@ -2164,7 +2169,7 @@ export class AppSourceService {
           ...(to ? {} : { unresolved: (unresolved ?? []).slice(0, 200) }),
         });
       const { update: next } = await record();
-      this.update = next;
+      this.noteUpdate(next);
       if (to) {
         // The backend records one result, for the claim's holder: only a merge it took as the account's is published,
         // so a computer whose claim passed on (it went quiet past the claim's limit) never replaces the tag of the
@@ -2181,7 +2186,7 @@ export class AppSourceService {
           { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
         );
         // Recorded again now the tag is there, so a computer that looked for it in between fetches it on this change.
-        this.update = (await record()).update;
+        this.noteUpdate((await record()).update);
       }
       this.options.log("app-source.update-shared", { version: version.slice(0, 12), merged: Boolean(to) });
       return true;
@@ -2196,55 +2201,76 @@ export class AppSourceService {
     const cwd = this.options.stellaAppDir;
     const version = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim();
     if (!version || mergeDraftName(version) !== name || !(await isAncestor(cwd, version, to))) return;
-    const update = this.update?.version === version ? this.update : null;
+    const update = this.updates.get(version) ?? null;
     if (update?.result && !this.recordedAsMine(update.result, to)) return;
     const base = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${to}^1`])).stdout.trim();
     if (!base) return;
     await Promise.race([this.publishResult(version, base, to), delay(6_000)]);
   }
 
-  private onUpdate(update: AppSourceUpdate | null, autoUpdate: boolean | null | undefined) {
-    // A backend from before automatic updates were the account's sends no `autoUpdate`: this computer's own holds.
-    if (autoUpdate !== undefined) this.onAccountAutoUpdate(autoUpdate);
-    const before = JSON.stringify(this.update);
-    this.update = update;
-    void this.takeIncoming(update).catch((error: unknown) =>
-      this.options.log("app-source.incoming-failed", { message: errorMessage(error) }),
-    );
-    if (before !== JSON.stringify(update)) void this.refresh();
+  private noteUpdate(update: AppSourceUpdate) {
+    this.updates.set(update.version, update);
   }
 
-  private async takeIncoming(update: AppSourceUpdate | null) {
-    const apply = update?.apply;
+  private onUpdate(view: AppSourceViews["appSource.update"]["result"]) {
+    // A backend from before automatic updates were the account's sends no `autoUpdate`: this computer's own holds.
+    if (view.autoUpdate !== undefined) this.onAccountAutoUpdate(view.autoUpdate);
+    const before = JSON.stringify([...this.updates.values()]);
+    // A backend from before per-version preparation keeps one version, and its one request in `apply`.
+    const updates = view.updates ?? (view.update ? [view.update] : []);
+    const requests =
+      view.requests ??
+      (view.update?.apply ? [{ version: view.update.version, ...view.update.apply }] : []);
+    this.updates.clear();
+    for (const update of updates) this.noteUpdate(update);
+    void this.takeIncoming(requests).catch((error: unknown) =>
+      this.options.log("app-source.incoming-failed", { message: errorMessage(error) }),
+    );
+    if (before !== JSON.stringify([...this.updates.values()])) void this.refresh();
+  }
+
+  /**
+   * Update pressed on any computer of the account is for all of them (older desktops sent a choice; it's ignored).
+   * Each request (`version` at `at`) is acted on once here, and every one still live is seen, so a computer that was
+   * offline takes what was asked while it was away, whatever else was claimed or asked for since.
+   */
+  private async takeIncoming(requests: AppSourceUpdateRequest[]) {
     const me = this.options.getDeviceId?.();
-    // Update pressed on any computer of the account is for all of them (older desktops sent a choice; it's ignored).
-    if (!update || !apply || !me || apply.deviceId === me) return;
-    const key = `${update.version}:${apply.at}`;
+    if (!me) return;
     const intent = await this.loadIntent();
-    if (intent.handled.includes(key)) return;
+    const fresh = requests.filter(
+      (request) => request.deviceId !== me && !intent.handled.includes(requestKey(request)),
+    );
+    if (fresh.length === 0) return;
     const cwd = this.options.stellaAppDir;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
-    const fresh = serverNow() - apply.at < WANTED_MAX_AGE_MS;
-    const already = await isAncestor(cwd, update.version, head);
+    let take: AppSourceUpdateRequest | null = null;
+    for (const request of [...fresh].sort((a, b) => a.at - b.at)) {
+      const live = serverNow() - request.at < WANTED_MAX_AGE_MS;
+      const taken = live && !(await isAncestor(cwd, request.version, head));
+      this.options.log("app-source.update-requested-elsewhere", { version: request.version.slice(0, 12), taken });
+      if (!taken) continue;
+      // Each published version holds the ones before it, so the newest asked for stands for them all.
+      if (!take || !(await isAncestor(cwd, request.version, take.version))) take = request;
+    }
+    const wanted = take;
     await this.saveIntent((current) => {
-      current.handled = [...current.handled, key];
-      if (fresh && !already) {
-        current.wanted = [
-          ...current.wanted.filter((entry) => entry.kind !== "version"),
-          {
-            kind: "version",
-            version: update.version,
-            from: { deviceId: apply.deviceId, device: apply.device },
-            at: Date.now(),
-          },
-        ];
-      }
+      current.handled = [...current.handled.filter((key) => !fresh.some((r) => requestKey(r) === key)), ...fresh.map(requestKey)];
+      const pending = current.wanted.find(
+        (entry): entry is Extract<Wanted, { kind: "version" }> => entry.kind === "version",
+      );
+      if (!wanted || pending?.version === wanted.version) return;
+      current.wanted = [
+        ...current.wanted.filter((entry) => entry.kind !== "version"),
+        {
+          kind: "version",
+          version: wanted.version,
+          from: { deviceId: wanted.deviceId, device: wanted.device },
+          at: Date.now(),
+        },
+      ];
     });
-    this.options.log("app-source.update-requested-elsewhere", {
-      version: update.version.slice(0, 12),
-      taken: fresh && !already,
-    });
-    if (fresh && !already) {
+    if (wanted) {
       this.wantSync("update");
       void this.refresh();
     }
@@ -2267,7 +2293,7 @@ export class AppSourceService {
           throw new Error("timed out");
         }),
       ]);
-      this.update = update;
+      this.noteUpdate(update);
       this.options.log("app-source.update-announced", { version: version.slice(0, 12) });
     } catch (error) {
       this.options.log("app-source.update-announce-failed", { message: errorMessage(error) });
@@ -2376,7 +2402,7 @@ export class AppSourceService {
 
   private versionNeedsTask(entry: Extract<Wanted, { kind: "version" }>) {
     if (this.versionConflicts?.why !== "unsure" || this.waitingOnOther(entry.version)) return false;
-    const update = this.update?.version === entry.version ? this.update : null;
+    const update = this.updates.get(entry.version) ?? null;
     const waited = savedAgeMs(entry.at) >= MERGE_WAIT_MS;
     if (entry.from && !update?.result && !waited) return false;
     if (update?.result && this.resultUnusable !== update.result.sha && !waited) return false;
@@ -3088,14 +3114,14 @@ export class AppSourceService {
     if (this.updateWatch?.baseUrl === baseUrl) return;
     this.updateWatch?.stop();
     this.updateWatch = null;
-    this.update = null;
+    this.updates.clear();
     this.accountAutoUpdate = undefined;
     this.autoUpdateSeeded = false;
     if (!baseUrl) return;
     const stop = this.backendClient(baseUrl).watch(
       "appSource.update",
       {},
-      (value) => this.onUpdate(value.update, value.autoUpdate),
+      (value) => this.onUpdate(value),
       (error) =>
         this.options.log("app-source.update-watch-failed", {
           message: errorMessage(error),
@@ -3133,7 +3159,7 @@ export class AppSourceService {
     this.forkWatch = null;
     this.updateWatch?.stop();
     this.updateWatch = null;
-    this.update = null;
+    this.updates.clear();
     this.followBackend();
   }
 

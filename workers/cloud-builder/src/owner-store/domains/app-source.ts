@@ -1,9 +1,11 @@
 import {
   UPDATE_PREPARER_STALE_MS,
+  UPDATE_REQUEST_TTL_MS,
   type AppSourceCalls,
   type AppSourceForkRemote,
   type AppSourceRemote,
   type AppSourceUpdate,
+  type AppSourceUpdateRequest,
   type AppSourceViews,
 } from "@stella/contracts/backend/app-source";
 import { log } from "../../build-session/shared/keys.js";
@@ -17,6 +19,10 @@ const TOKEN_TTL_SECONDS = 60 * 60;
 const FORK_RETRY_MS = 2_000;
 // Artifacts takes minutes to make a fork (2-4 seen in prod), so asking again every couple of seconds only adds load.
 const FORK_PREPARING_RETRY_MS = 15_000;
+const PREP_KEEP = 16;
+const PREP_KEEP_MS = 14 * 24 * 60 * 60_000;
+// Far more than one account's live requests in a day; the cap only bounds what a misbehaving device can add.
+const REQUESTS_KEEP = 32;
 
 export const APP_SOURCE_MIGRATION = {
   id: "app-source.1-fork",
@@ -89,6 +95,42 @@ export const APP_SOURCE_ACCOUNT_WIDE_MIGRATION = {
        auto_update INTEGER NOT NULL,
        updated_at INTEGER NOT NULL
      )`,
+  ],
+};
+
+// Preparing a version (merge claim and result) and delivering an Update are separate: one row per version for each,
+// so a claim or result for one release, or a later request for another, can't wipe a request an offline computer has
+// yet to see.
+export const APP_SOURCE_UPDATE_DELIVERY_MIGRATION = {
+  id: "app-source.6-update-delivery",
+  statements: [
+    `CREATE TABLE app_source_update_prep (
+       version TEXT PRIMARY KEY,
+       preparer_device_id TEXT,
+       preparer_device TEXT,
+       preparer_base TEXT,
+       preparer_at INTEGER,
+       result_sha TEXT,
+       result_base TEXT,
+       result_device_id TEXT,
+       result_device TEXT,
+       unresolved TEXT,
+       updated_at INTEGER NOT NULL
+     )`,
+    `INSERT INTO app_source_update_prep (version, preparer_device_id, preparer_device, preparer_base, preparer_at,
+       result_sha, result_base, result_device_id, result_device, unresolved, updated_at)
+     SELECT version, preparer_device_id, preparer_device, preparer_base, preparer_at,
+       result_sha, result_base, result_device_id, result_device, unresolved, updated_at FROM app_source_update`,
+    `CREATE TABLE app_source_update_request (
+       version TEXT PRIMARY KEY,
+       device_id TEXT NOT NULL,
+       device TEXT NOT NULL,
+       requested_at INTEGER NOT NULL
+     )`,
+    `INSERT INTO app_source_update_request (version, device_id, device, requested_at)
+     SELECT version, apply_device_id, COALESCE(apply_device, ''), apply_at FROM app_source_update
+     WHERE apply_device_id IS NOT NULL AND apply_at IS NOT NULL`,
+    "DROP TABLE app_source_update",
   ],
 };
 
@@ -294,7 +336,7 @@ const forkPush = (db: OwnerDbReader): AppSourceViews["appSource.fork"]["result"]
   return { tip: row?.tip ?? null, pushedAt: row?.pushed_at ?? null };
 };
 
-type UpdateRow = {
+type PrepRow = {
   version: string;
   preparer_device_id: string | null;
   preparer_device: string | null;
@@ -305,11 +347,10 @@ type UpdateRow = {
   result_device_id: string | null;
   result_device: string | null;
   unresolved: string | null;
-  apply_device_id: string | null;
-  apply_device: string | null;
-  apply_at: number | null;
   updated_at: number;
 };
+
+type RequestRow = { version: string; device_id: string; device: string; requested_at: number };
 
 const parseList = (text: string | null): string[] | null => {
   if (text === null) return null;
@@ -321,68 +362,99 @@ const parseList = (text: string | null): string[] | null => {
   }
 };
 
-const updateOf = (row: UpdateRow | null): AppSourceUpdate | null =>
-  row
-    ? {
-        version: row.version,
-        preparer:
-          row.preparer_device_id && row.preparer_base
-            ? {
-                deviceId: row.preparer_device_id,
-                device: row.preparer_device ?? "",
-                base: row.preparer_base,
-                at: row.preparer_at ?? row.updated_at,
-              }
-            : null,
-        result:
-          row.result_sha && row.result_base && row.result_device_id
-            ? {
-                sha: row.result_sha,
-                base: row.result_base,
-                deviceId: row.result_device_id,
-                device: row.result_device ?? "",
-              }
-            : null,
-        unresolved: parseList(row.unresolved),
-        apply:
-          row.apply_at !== null && row.apply_device_id
-            ? {
-                deviceId: row.apply_device_id,
-                device: row.apply_device ?? "",
-                at: row.apply_at,
-              }
-            : null,
-        updatedAt: row.updated_at,
-      }
-    : null;
+const requestOf = (row: RequestRow): AppSourceUpdateRequest => ({
+  version: row.version,
+  deviceId: row.device_id,
+  device: row.device,
+  at: row.requested_at,
+});
 
-const readUpdateRow = (db: OwnerDbReader) =>
-  db.one<UpdateRow>("SELECT * FROM app_source_update WHERE id = 1");
+const updateOf = (version: string, row: PrepRow | null, request: RequestRow | null): AppSourceUpdate => ({
+  version,
+  preparer:
+    row?.preparer_device_id && row.preparer_base
+      ? {
+          deviceId: row.preparer_device_id,
+          device: row.preparer_device ?? "",
+          base: row.preparer_base,
+          at: row.preparer_at ?? row.updated_at,
+        }
+      : null,
+  result:
+    row?.result_sha && row.result_base && row.result_device_id
+      ? {
+          sha: row.result_sha,
+          base: row.result_base,
+          deviceId: row.result_device_id,
+          device: row.result_device ?? "",
+        }
+      : null,
+  unresolved: parseList(row?.unresolved ?? null),
+  apply: request ? { deviceId: request.device_id, device: request.device, at: request.requested_at } : null,
+  updatedAt: Math.max(row?.updated_at ?? 0, request?.requested_at ?? 0),
+});
 
-const updateRowFor = (ctx: OwnerContext, version: string): UpdateRow => {
-  const row = readUpdateRow(ctx.db);
-  if (row?.version === version) return row;
+const readPrepRow = (db: OwnerDbReader, version: string) =>
+  db.one<PrepRow>("SELECT * FROM app_source_update_prep WHERE version = ?", version);
+
+const liveRequests = (db: OwnerDbReader, now: number) =>
+  db.all<RequestRow>(
+    "SELECT * FROM app_source_update_request WHERE requested_at > ? ORDER BY requested_at",
+    now - UPDATE_REQUEST_TTL_MS,
+  );
+
+const liveRequestFor = (db: OwnerDbReader, now: number, version: string) =>
+  db.one<RequestRow>(
+    "SELECT * FROM app_source_update_request WHERE version = ? AND requested_at > ?",
+    version,
+    now - UPDATE_REQUEST_TTL_MS,
+  );
+
+const updateFor = (db: OwnerDbReader, now: number, version: string) =>
+  updateOf(version, readPrepRow(db, version), liveRequestFor(db, now, version));
+
+const updateView = (db: OwnerDbReader, now: number) => {
+  const prepared = db.all<PrepRow>("SELECT * FROM app_source_update_prep ORDER BY updated_at");
+  const requests = liveRequests(db, now);
+  const requestOfVersion = new Map(requests.map((row) => [row.version, row]));
+  const updates = prepared.map((row) => updateOf(row.version, row, requestOfVersion.get(row.version) ?? null));
+  for (const request of requests) {
+    if (!prepared.some((row) => row.version === request.version)) updates.push(updateOf(request.version, null, request));
+  }
+  // Desktops from before per-version preparation read one row: the most recently touched version, as it was.
+  const latest = updates.reduce<AppSourceUpdate | null>(
+    (best, update) => (!best || update.updatedAt >= best.updatedAt ? update : best),
+    null,
+  );
+  return { update: latest, updates, requests: requests.map(requestOf) };
+};
+
+// Preparation is per version, so a merge claim or result for one release never touches another's (or any Update
+// request). Old versions' rows go once nobody has touched them for a while.
+const prepRowFor = (ctx: OwnerContext, version: string): PrepRow => {
   ctx.db.run(
-    `INSERT INTO app_source_update (id, version, updated_at) VALUES (1, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET version = excluded.version,
-       preparer_device_id = NULL, preparer_device = NULL, preparer_base = NULL, preparer_at = NULL,
-       result_sha = NULL, result_base = NULL, result_device_id = NULL, result_device = NULL,
-       unresolved = NULL, apply_device_id = NULL, apply_device = NULL,
-       apply_at = NULL, updated_at = excluded.updated_at`,
+    "INSERT OR IGNORE INTO app_source_update_prep (version, updated_at) VALUES (?, ?)",
     version,
     ctx.now,
   );
-  return readUpdateRow(ctx.db)!;
+  ctx.db.run(
+    `DELETE FROM app_source_update_prep WHERE version != ? AND (updated_at <= ? OR version NOT IN
+       (SELECT version FROM app_source_update_prep ORDER BY updated_at DESC LIMIT ?))`,
+    version,
+    ctx.now - PREP_KEEP_MS,
+    PREP_KEEP,
+  );
+  return readPrepRow(ctx.db, version)!;
 };
 
-const updateResult = (ctx: OwnerContext) => ({ update: updateOf(readUpdateRow(ctx.db))! });
+const updateResult = (ctx: OwnerContext, version: string) => ({ update: updateFor(ctx.db, ctx.now, version) });
 
 const limitUpdates = (ctx: OwnerContext, name: string) =>
   enforceOwnerRateLimit(ctx.db, ctx.now, name, { count: 60, windowMs: 60_000 }, "Too many update requests. Please wait a moment.");
 
 const claimUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.claimUpdate"]["args"]) => {
   limitUpdates(ctx, "appSource.claimUpdate");
-  const row = updateRowFor(ctx, args.version);
+  const row = prepRowFor(ctx, args.version);
   const stale = ctx.now - (row.preparer_at ?? 0) >= UPDATE_PREPARER_STALE_MS;
   const held = row.preparer_device_id !== null && row.preparer_device_id !== args.deviceId && !stale;
   // A claim whose computer went quiet passes on, even after its model merge
@@ -391,23 +463,24 @@ const claimUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.claimUpd
   // same starting point.
   if (row.result_sha === null && !held && (row.unresolved === null || stale)) {
     ctx.db.run(
-      `UPDATE app_source_update SET preparer_device_id = ?, preparer_device = ?, preparer_base = ?,
+      `UPDATE app_source_update_prep SET preparer_device_id = ?, preparer_device = ?, preparer_base = ?,
          preparer_at = ?, unresolved = CASE WHEN preparer_base = ? THEN unresolved ELSE NULL END,
-         updated_at = ? WHERE id = 1`,
+         updated_at = ? WHERE version = ?`,
       args.deviceId,
       args.device,
       args.base,
       ctx.now,
       args.base,
       ctx.now,
+      args.version,
     );
   }
-  return updateResult(ctx);
+  return updateResult(ctx, args.version);
 };
 
 const updatePrepared = (ctx: OwnerContext, args: AppSourceCalls["appSource.updatePrepared"]["args"]) => {
   limitUpdates(ctx, "appSource.updatePrepared");
-  const row = updateRowFor(ctx, args.version);
+  const row = prepRowFor(ctx, args.version);
   if (args.result) {
     // The one result is the claim holder's (or anyone's while no claim is live), so a computer whose claim passed on
     // can't record over, or publish against, the merge of the computer that took it. Recording it again is harmless.
@@ -417,13 +490,14 @@ const updatePrepared = (ctx: OwnerContext, args: AppSourceCalls["appSource.updat
       ctx.now - (row.preparer_at ?? 0) >= UPDATE_PREPARER_STALE_MS;
     if ((row.result_sha === null && open) || row.result_device_id === args.deviceId) {
       ctx.db.run(
-        `UPDATE app_source_update SET result_sha = ?, result_base = ?, result_device_id = ?,
-           result_device = ?, unresolved = NULL, updated_at = ? WHERE id = 1`,
+        `UPDATE app_source_update_prep SET result_sha = ?, result_base = ?, result_device_id = ?,
+           result_device = ?, unresolved = NULL, updated_at = ? WHERE version = ?`,
         args.result,
         args.base,
         args.deviceId,
         args.device,
         ctx.now,
+        args.version,
       );
     }
   } else if (row.result_sha === null && row.preparer_device_id === args.deviceId) {
@@ -432,26 +506,39 @@ const updatePrepared = (ctx: OwnerContext, args: AppSourceCalls["appSource.updat
     // instead of waiting on this one, which may itself be waiting on that computer's update.
     ctx.db.run(
       // preparer_at 0: no live claim (as a missing one reads), however the computers' clocks differ.
-      "UPDATE app_source_update SET unresolved = ?, preparer_at = 0, updated_at = ? WHERE id = 1",
+      "UPDATE app_source_update_prep SET unresolved = ?, preparer_at = 0, updated_at = ? WHERE version = ?",
       JSON.stringify(args.unresolved ?? []),
       ctx.now,
+      args.version,
     );
   }
-  return updateResult(ctx);
+  return updateResult(ctx, args.version);
 };
 
 const applyUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.applyUpdate"]["args"]) => {
   limitUpdates(ctx, "appSource.applyUpdate");
-  updateRowFor(ctx, args.version);
+  // Strictly increasing per version, so pressing it again is a new delivery every computer acts on once.
+  const last = ctx.db.one<{ requested_at: number }>(
+    "SELECT requested_at FROM app_source_update_request WHERE version = ?",
+    args.version,
+  );
+  const at = Math.max(ctx.now, (last?.requested_at ?? 0) + 1);
   ctx.db.run(
-    `UPDATE app_source_update SET apply_device_id = ?, apply_device = ?,
-       apply_at = ?, updated_at = ? WHERE id = 1`,
+    `INSERT INTO app_source_update_request (version, device_id, device, requested_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (version) DO UPDATE SET device_id = excluded.device_id, device = excluded.device,
+       requested_at = excluded.requested_at`,
+    args.version,
     args.deviceId,
     args.device,
-    ctx.now,
-    ctx.now,
+    at,
   );
-  return updateResult(ctx);
+  ctx.db.run(
+    `DELETE FROM app_source_update_request WHERE requested_at <= ? OR version NOT IN
+       (SELECT version FROM app_source_update_request ORDER BY requested_at DESC LIMIT ?)`,
+    ctx.now - UPDATE_REQUEST_TTL_MS,
+    REQUESTS_KEEP,
+  );
+  return updateResult(ctx, args.version);
 };
 
 const readAutoUpdate = (db: OwnerDbReader): boolean | null => {
@@ -489,6 +576,7 @@ export const appSourceDomain = {
     APP_SOURCE_FORK_PUSH_MIGRATION,
     APP_SOURCE_UPDATE_MIGRATION,
     APP_SOURCE_ACCOUNT_WIDE_MIGRATION,
+    APP_SOURCE_UPDATE_DELIVERY_MIGRATION,
   ],
   internal: {
     "appSource.webRendererFork": (ctx: OwnerContext) => ({ forkName: forkNameOf(ctx.db) }),
@@ -499,7 +587,8 @@ export const appSourceDomain = {
     const fork = forkNameOf(ctx.db) ?? (await forkName(ctx.ownerId));
     ctx.db.run("DELETE FROM web_renderer");
     ctx.db.run("DELETE FROM app_source_fork_push");
-    ctx.db.run("DELETE FROM app_source_update");
+    ctx.db.run("DELETE FROM app_source_update_prep");
+    ctx.db.run("DELETE FROM app_source_update_request");
     ctx.db.run("DELETE FROM app_source_settings");
     const bucket = ctx.env.APP_BUILDS;
     const listing = await bucket.list({ prefix: webRendererPrefix(fork), limit: 1000 });
@@ -572,7 +661,7 @@ export const appSourceDomain = {
     },
     "appSource.update": {
       parse: empty(),
-      read: (ctx) => ({ update: updateOf(readUpdateRow(ctx.db)), autoUpdate: readAutoUpdate(ctx.db) }),
+      read: (ctx) => ({ ...updateView(ctx.db, ctx.now), autoUpdate: readAutoUpdate(ctx.db) }),
     },
   },
 } satisfies OwnerDomain;

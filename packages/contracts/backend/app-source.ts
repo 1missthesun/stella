@@ -9,7 +9,7 @@ export type AppSourceUpdate = {
   preparer: { deviceId: string; device: string; base: string; at: number } | null;
   result: { sha: string; base: string; deviceId: string; device: string } | null;
   unresolved: string[] | null;
-  /** The last Update pressed on any of the account's computers: every computer takes that version. */
+  /** The live Update request for this version (see AppSourceUpdateRequest); desktops before the request log read it. */
   apply: {
     deviceId: string;
     device: string;
@@ -17,6 +17,20 @@ export type AppSourceUpdate = {
   } | null;
   updatedAt: number;
 };
+
+/**
+ * Update pressed on one computer, delivered to every other computer on the account. The account keeps one live
+ * request per version (pressing it again refreshes `at` and who asked) until UPDATE_REQUEST_TTL_MS after `at`; a
+ * computer acts on each `version`+`at` once, so one that was offline takes every request still live when it is back.
+ */
+export type AppSourceUpdateRequest = {
+  version: string;
+  deviceId: string;
+  device: string;
+  at: number;
+};
+
+export const UPDATE_REQUEST_TTL_MS = 24 * 60 * 60_000;
 
 export const UPDATE_RESULT_TAG_PREFIX = "stella-update/";
 
@@ -87,8 +101,17 @@ export type AppSourceViews = {
   };
   "appSource.update": {
     args: Record<string, never>;
-    /** `autoUpdate` is null until someone on the account sets it (on by default). */
-    result: { update: AppSourceUpdate | null; autoUpdate: boolean | null };
+    /**
+     * `autoUpdate` is null until someone on the account sets it (on by default). `update` is the most recently
+     * touched version, for desktops from before per-version preparation; `updates` holds every version still being
+     * prepared and `requests` every live Update request (both missing from older backends).
+     */
+    result: {
+      update: AppSourceUpdate | null;
+      autoUpdate: boolean | null;
+      updates?: AppSourceUpdate[];
+      requests?: AppSourceUpdateRequest[];
+    };
   };
 };
 

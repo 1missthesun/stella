@@ -77,6 +77,7 @@ import {
   teachArgumentError,
   unknownCodeToolMessage,
 } from "../tools/code-call-guide.js";
+import { cellDeclarationsAsVar } from "../tools/code-cell-source.js";
 import { ensureBrowserWorkerApiSource } from "../browser-use/worker-api-source.js";
 import {
   TASK_TABS_FIRST_SWEEP_DELAY_MS,
@@ -370,6 +371,8 @@ const deserializeError = (error: SerializedError): Error => {
 
 type ActiveEvaluation = {
   id: number;
+  /** The cell's source, for hints about errors it raised on its own. */
+  code: string;
   controller: AbortController;
   cancelTimeout: () => void;
   timeoutMs: number;
@@ -1127,6 +1130,7 @@ class NodeReplKernel {
       const controller = new AbortController();
       const active: ActiveEvaluation = {
         id,
+        code,
         controller,
         cancelTimeout: () => {},
         timeoutMs,
@@ -1172,7 +1176,8 @@ class NodeReplKernel {
         this.post({
           type: "evaluate",
           evaluationId: id,
-          code,
+          // Models write each cell as a fresh program; its top-level const/let may name what an earlier cell did.
+          code: cellDeclarationsAsVar(code),
           toolNames: [
             ...new Set([
               ...replToolNamesForContext(context),
@@ -1352,10 +1357,16 @@ class NodeReplKernel {
         return;
       }
       const error = deserializeError(typed.error);
+      // The REPL's and the worker's own stack frames bury the message; the cell's own frames (stella-code) stay.
+      error.message = error.message
+        .split("\n")
+        .filter((line) => !/^\s+at /.test(line) || /\bstella-code\b/.test(line))
+        .join("\n");
       // A bare ReferenceError/TypeError otherwise gets a blind retry: say what fixes it.
       const hint = codeRuntimeErrorHint(
         error.message,
         new Set([...(active.context.allowedToolNames ?? []), ...active.connectorToolNames]),
+        active.code,
       );
       if (hint) {
         void logCodeWrongCall(this.wrongCallLogPath, {
@@ -2671,12 +2682,15 @@ class NodeReplKernel {
 
   private postToolError(callId: number, error: unknown) {
     if (this.closed) return;
+    // A tool's failure reaches the cell as its name and message: the kernel's stack frames mean nothing to the code
+    // and bury the message the model needs.
+    const serialized = serializeError(error);
     try {
       this.post({
         type: "tool-result",
         callId,
         ok: false,
-        error: serializeError(error),
+        error: { ...serialized, stack: `${serialized.name}: ${serialized.message}` },
       });
     } catch (postError) {
       this.handleWorkerFailure(

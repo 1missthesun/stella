@@ -86,6 +86,38 @@ const renderSchema = (schema: unknown, depth: number): string => {
     : Array.isArray(record.oneOf)
       ? record.oneOf
       : null;
+  // An object whose variants only pick required fields (web: exactly one of query or url) renders as one
+  // object type per variant, each with the shared properties and that variant's required and forbidden keys.
+  if (variants && record.properties && typeof record.properties === "object") {
+    const { anyOf: _anyOf, oneOf: _oneOf, ...base } = record;
+    const baseProperties = record.properties as Record<string, unknown>;
+    const baseRequired = Array.isArray(record.required) ? record.required : [];
+    return dedupeUnion(
+      variants.map((variant) => {
+        const part =
+          variant && typeof variant === "object" && !Array.isArray(variant)
+            ? (variant as Record<string, unknown>)
+            : {};
+        const not = part.not as { required?: unknown } | undefined;
+        const forbidden = new Set(Array.isArray(not?.required) ? not.required : []);
+        const properties = Object.fromEntries(
+          Object.entries({
+            ...baseProperties,
+            ...((part.properties as Record<string, unknown> | undefined) ?? {}),
+          }).filter(([key]) => !forbidden.has(key)),
+        );
+        return schemaToTs(
+          {
+            ...base,
+            type: "object",
+            properties,
+            required: [...baseRequired, ...(Array.isArray(part.required) ? part.required : [])],
+          },
+          depth + 1,
+        );
+      }),
+    );
+  }
   if (variants) {
     return dedupeUnion(
       variants.map((variant) => schemaToTs(variant, depth + 1)),

@@ -613,6 +613,24 @@ const nodeReplWorkerMain = async (
   ]);
   // A name that isn't a tool is still callable: the parent runs it as the tool it clearly means (another
   // harness's name for it) or fails with the nearest real tools and their signatures, and logs the guess.
+  // A tool whose result is JSON text hands code the value it describes, as models expect; String(value), a template
+  // literal and JSON.parse(value) still give the original text. (Defined here: this function ships as source.)
+  const asCodeValue = (value: unknown): unknown => {
+    if (typeof value !== "string") return value;
+    const text = value.trim();
+    const first = text[0];
+    const last = text[text.length - 1];
+    if (!((first === "{" && last === "}") || (first === "[" && last === "]"))) return value;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return value;
+    }
+    if (!parsed || typeof parsed !== "object") return value;
+    Object.defineProperty(parsed, "toString", { value: () => value, enumerable: false, configurable: true, writable: true });
+    return parsed;
+  };
   const guessedTools = new Map<string, (args?: unknown) => Promise<unknown>>();
   const guessedTool = (property: string) => {
     let call = guessedTools.get(property);
@@ -818,7 +836,7 @@ const nodeReplWorkerMain = async (
   const help = (topic?: string) => {
     const entries = {
       bindings:
-        "Bindings persist within one kernel generation. Use var for names you may redeclare. let and const cannot be redeclared in a later cell.",
+        "Bindings persist within one kernel generation. A cell's top-level const and let declare like var, so a later cell may declare the same name again.",
       images: workerData.deviceControl
         ? "Browser screenshots attach automatically and return a receipt whose path stays on disk for later tool calls (kept 7 days under the Stella data folder's media/screenshots; tab.screenshot({ path }) saves to a path you choose). Call codeRuntime.emitImage(path, { mimeType, detail }) only for an absolute local path or file:// URL you created yourself; emitAudio(path, { mimeType }) records typed audio output."
         : "Call codeRuntime.emitImage(path, { mimeType, detail }) with an absolute local path or file:// URL to see an image; emitAudio(path, { mimeType }) records typed audio output.",
@@ -1261,7 +1279,7 @@ const nodeReplWorkerMain = async (
       const pending = pendingToolCalls.get(message.callId);
       if (!pending) return;
       pendingToolCalls.delete(message.callId);
-      if (message.ok) pending.resolve(message.value);
+      if (message.ok) pending.resolve(asCodeValue(message.value));
       else {
         const error = new Error(message.error.message);
         error.name = message.error.name;

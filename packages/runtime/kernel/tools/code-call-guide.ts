@@ -435,15 +435,44 @@ const GLOBAL_HINTS: Readonly<Record<string, string>> = {
  * A hint for an error a cell threw on its own (a bare ReferenceError or TypeError), which otherwise gets a blind
  * retry. Tool names used as globals point at `tools.<name>`.
  */
-export const codeRuntimeErrorHint = (message: string, available: ReadonlySet<string>): string | undefined => {
-  const notDefined = /^(\S+) is not defined$/.exec(message.trim())?.[1];
+export const codeRuntimeErrorHint = (
+  message: string,
+  available: ReadonlySet<string>,
+  code = "",
+): string | undefined => {
+  // The REPL renders a cell's error as "Uncaught ReferenceError: x is not defined" and its stack; the first line says it.
+  const line = message
+    .replace(/^\s*Uncaught\s*:?\s*/i, "")
+    .replace(/^(?:Error \[)?\w*Error\]?:\s*/, "")
+    .split("\n")[0]!
+    .trim();
+  const notDefined = /^(\S+) is not defined\.?$/.exec(line)?.[1];
   if (notDefined) {
     if (GLOBAL_HINTS[notDefined]) return GLOBAL_HINTS[notDefined];
     const tool = resolveCodeToolName(notDefined, available);
     if (tool) return `Tools are on the tools object: await ${codeToolAccess(tool.name)}({ … }).`;
     return undefined;
   }
-  if (/is not a function|is not iterable|Cannot read properties of (undefined|null)/.test(message)) {
+  // V8: "Identifier 'x' has already been declared"; JavaScriptCore (Bun): "Cannot declare a const variable twice: 'x'."
+  const redeclared = /Identifier '([^']+)' has already been declared|Cannot declare an? (?:const|let|class) variable twice: '([^']+)'/.exec(message);
+  if (redeclared) {
+    return `Cells share one scope and ${redeclared[1] ?? redeclared[2]} already exists from an earlier cell: reuse it, or pick a new name.`;
+  }
+  // JSON.parse on a tool's display text: Read and Bash return text for reading, not raw file or stdout.
+  if (/is not valid JSON|Unexpected token .* in JSON|JSON Parse error|JSON\.parse/.test(message)) {
+    return /tools\.(Read|Bash|exec_command)\b/.test(code)
+      ? "tools.Read returns the file under a header with LINE#HASH prefixes, and tools.Bash puts its wall time and exit code before Output:, so neither is raw JSON. To parse a file, use require('node:fs').readFileSync(path, 'utf8')."
+      : "That text isn't JSON. Log the first part of it, e.g. console.log(String(text).slice(0, 300)), before parsing.";
+  }
+  // A shell or Python script inside a template literal: its `${…}` is read as JavaScript interpolation.
+  if (
+    /Unexpected token|Invalid or unexpected token|Unexpected identifier|Unexpected string|Unexpected number|Unterminated template|Unexpected end of|missing \) after|Expected an? /.test(message) &&
+    /`[^`]*\$\{[^`]*`/.test(code)
+  ) {
+    return "If this cell puts a shell or Python script in a template literal, `${` there starts JavaScript interpolation: write it as \\${, or save the script with tools.Write and run the file.";
+  }
+  // V8: "Cannot read properties of undefined"; JavaScriptCore: "undefined is not an object (evaluating 'x.y')".
+  if (/is not a function|is not iterable|Cannot read properties of (undefined|null)|(?:undefined|null) is not an object/.test(message)) {
     return "A value isn't the shape this code assumed (often a tool result). Log it first, e.g. console.log(JSON.stringify(result).slice(0, 800)), then use the fields it really has.";
   }
   return undefined;

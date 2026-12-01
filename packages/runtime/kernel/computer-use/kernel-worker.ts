@@ -65,6 +65,9 @@ const nodeReplWorkerMain = async (
   const { formatWithOptions, inspect } = (await dynamicImport(
     "node:util",
   )) as typeof import("node:util");
+  const { AsyncLocalStorage } = (await dynamicImport(
+    "node:async_hooks",
+  )) as typeof import("node:async_hooks");
 
   if (!parentPort || !workerData) {
     throw new Error("Code worker requires a parent transport and data.");
@@ -211,6 +214,15 @@ const nodeReplWorkerMain = async (
     parentPort.postMessage(message);
 
   let activeEvaluationId: number | null = null;
+  // Each cell runs inside its own frozen scope, which its timers and callbacks keep after it finishes. Output and
+  // host calls count only from the scope of the cell that is running now, never from a finished one's leftovers.
+  type EvaluationScope = Readonly<{ evaluationId: number }>;
+  const evaluationScopes = new AsyncLocalStorage<EvaluationScope>();
+  let activeScope: EvaluationScope | null = null;
+  const currentEvaluationId = (): number | null => {
+    const scope = evaluationScopes.getStore();
+    return scope !== undefined && scope === activeScope ? scope.evaluationId : null;
+  };
   let content: NodeReplContentItem[] | null = null;
   let contentBytes = 0;
   let contentCursor = 0;
@@ -253,7 +265,8 @@ const nodeReplWorkerMain = async (
   const pendingToolSettlements = new Set<Promise<ToolCallSettlement>>();
 
   const callSky = (method: SkyMethod, args: unknown[]): Promise<unknown> => {
-    if (activeEvaluationId === null) {
+    const evaluationId = currentEvaluationId();
+    if (evaluationId === null) {
       return Promise.reject(
         new Error("sky methods may only be called during code evaluation."),
       );
@@ -273,7 +286,7 @@ const nodeReplWorkerMain = async (
       try {
         post({
           type: "sky-call",
-          evaluationId: activeEvaluationId!,
+          evaluationId,
           callId,
           method,
           args,
@@ -295,7 +308,8 @@ const nodeReplWorkerMain = async (
     method: BrowserMethod,
     args: readonly unknown[],
   ): Promise<unknown> => {
-    if (activeEvaluationId === null) {
+    const evaluationId = currentEvaluationId();
+    if (evaluationId === null) {
       return Promise.reject(
         new Error("browser methods may only be called during code evaluation."),
       );
@@ -323,7 +337,7 @@ const nodeReplWorkerMain = async (
       try {
         post({
           type: "browser-call",
-          evaluationId: activeEvaluationId!,
+          evaluationId,
           callId,
           method,
           args: [...args],
@@ -340,7 +354,8 @@ const nodeReplWorkerMain = async (
     method: ConnectMethod,
     args: readonly unknown[],
   ): Promise<unknown> => {
-    if (activeEvaluationId === null) {
+    const evaluationId = currentEvaluationId();
+    if (evaluationId === null) {
       return Promise.reject(
         new Error("connect methods may only be called during code evaluation."),
       );
@@ -360,7 +375,7 @@ const nodeReplWorkerMain = async (
       try {
         post({
           type: "connect-call",
-          evaluationId: activeEvaluationId!,
+          evaluationId,
           callId,
           method,
           args: [...args],
@@ -377,7 +392,8 @@ const nodeReplWorkerMain = async (
     method: string,
     args: readonly unknown[],
   ): Promise<unknown> => {
-    if (activeEvaluationId === null) {
+    const evaluationId = currentEvaluationId();
+    if (evaluationId === null) {
       return Promise.reject(
         new Error("browser methods may only be called during code evaluation."),
       );
@@ -396,7 +412,7 @@ const nodeReplWorkerMain = async (
       try {
         post({
           type: "cloud-browser-call",
-          evaluationId: activeEvaluationId!,
+          evaluationId,
           callId,
           method,
           args: [...args],
@@ -432,7 +448,8 @@ const nodeReplWorkerMain = async (
           : toolName.startsWith("$")
             ? (given as Record<string, unknown>)
             : { $positional: given };
-    if (activeEvaluationId === null) {
+    const evaluationId = currentEvaluationId();
+    if (evaluationId === null) {
       return Promise.reject(
         new Error("tools may only be called during code evaluation."),
       );
@@ -462,7 +479,7 @@ const nodeReplWorkerMain = async (
       try {
         post({
           type: "tool-call",
-          evaluationId: activeEvaluationId!,
+          evaluationId,
           callId,
           toolName,
           args,
@@ -677,7 +694,8 @@ const nodeReplWorkerMain = async (
   });
 
   const appendContent = (item: NodeReplContentItem) => {
-    if (!content) {
+    const evaluationId = currentEvaluationId();
+    if (!content || evaluationId === null) {
       throw new Error(
         "codeRuntime.write may only be called during evaluation.",
       );
@@ -697,7 +715,7 @@ const nodeReplWorkerMain = async (
       contentCursor += 1;
       post({
         type: "evaluation-content",
-        evaluationId: activeEvaluationId!,
+        evaluationId,
         cursor: contentCursor,
         item,
       });
@@ -713,7 +731,7 @@ const nodeReplWorkerMain = async (
     contentCursor += 1;
     post({
       type: "evaluation-content",
-      evaluationId: activeEvaluationId!,
+      evaluationId,
       cursor: contentCursor,
       item: boundedItem,
     });
@@ -723,7 +741,7 @@ const nodeReplWorkerMain = async (
     appendContent({ type: "text", text: rendered });
   };
   const consoleWrite = (...values: unknown[]) => {
-    if (content) write(...values);
+    if (content && currentEvaluationId() !== null) write(...values);
   };
   const mediaPath = (value: unknown, helper: "emitImage" | "emitAudio") => {
     if (typeof value !== "string") {
@@ -815,7 +833,8 @@ const nodeReplWorkerMain = async (
       activeEvaluationId,
     });
   const reset = () => {
-    if (activeEvaluationId === null) {
+    const evaluationId = currentEvaluationId();
+    if (evaluationId === null) {
       throw new Error(
         "codeRuntime.reset may only be called during evaluation.",
       );
@@ -823,7 +842,7 @@ const nodeReplWorkerMain = async (
     const requestedAt = Date.now();
     post({
       type: "reset-request",
-      evaluationId: activeEvaluationId,
+      evaluationId,
       requestedAt,
     });
     return Object.freeze({
@@ -1048,6 +1067,7 @@ const nodeReplWorkerMain = async (
 
   const finishEvaluation = () => {
     activeEvaluationId = null;
+    activeScope = null;
     pendingSkyCalls.clear();
     pendingBrowserCalls.clear();
     pendingConnectCalls.clear();
@@ -1166,10 +1186,16 @@ const nodeReplWorkerMain = async (
     }
 
     activeEvaluationId = evaluationId;
+    const scope: EvaluationScope = Object.freeze({ evaluationId });
+    activeScope = scope;
     content = [];
     contentBytes = 0;
     contentCursor = 0;
     outputBuffer = "";
+    await evaluationScopes.run(scope, () => runEvaluation(evaluationId, code));
+  };
+
+  const runEvaluation = async (evaluationId: number, code: string) => {
     try {
       let rendered: string;
       try {

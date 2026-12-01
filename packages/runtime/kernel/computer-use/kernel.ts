@@ -3225,6 +3225,8 @@ export class NodeReplKernelRegistry {
   private readonly disposedKernels = new WeakSet<NodeReplKernel>();
   private readonly cells = new Map<string, NodeReplCellRecord>();
   private cellCounter = 0;
+  // Cell ids outlive this registry in a model's context; this keeps an old id from naming a cell of a later one.
+  private readonly cellIncarnation = randomUUID().replaceAll("-", "").slice(0, 16);
   private readonly runningCellByOwner = new Map<string, string>();
   private readonly nativeUseEpochs = new Map<string, number>();
   private readonly sessionIdsByAgent = new Map<string, Set<string>>();
@@ -3365,7 +3367,7 @@ export class NodeReplKernelRegistry {
         `Code already has a running cell for this session: ${existingCellId}. Wait for or terminate that cell before starting another.`,
       );
     }
-    const cellId = `c${++this.cellCounter}${randomUUID().slice(0, 4)}`;
+    const cellId = `c${++this.cellCounter}-${this.cellIncarnation}`;
     const cell: NodeReplCellRecord = {
       cellId,
       ownerId: id,
@@ -3478,6 +3480,11 @@ export class NodeReplKernelRegistry {
     const id = getStellaComputerSessionId(context);
     if (!id) {
       throw new Error("code requires a stable Stella agent/session identity.");
+    }
+    if (!cellId.endsWith(`-${this.cellIncarnation}`)) {
+      throw new Error(
+        `Code cell ${cellId} belongs to an earlier code session and is no longer running.`,
+      );
     }
     const cell = this.cells.get(cellId);
     if (!cell || cell.ownerId !== id) {

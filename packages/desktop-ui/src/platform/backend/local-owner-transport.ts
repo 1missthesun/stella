@@ -1,6 +1,19 @@
 import type { BackendClient, BackendLiveTransport } from "@stella/contracts/backend/client";
 import type { BackendError } from "@stella/contracts/backend/protocol";
 
+export type LocalOwnerClaim = { item: string; subject: string; mark: string };
+
+export type LocalOwnerImports = {
+  list(): Promise<LocalOwnerClaim[]>;
+  /** False when another account took the item first. */
+  claim(item: string, subject: string, mark: string): Promise<boolean>;
+  /** `subject` takes every item no account has yet, at once; every claim. A host older than this UI lacks it. */
+  reserve?(subject: string): Promise<LocalOwnerClaim[]>;
+  /** False unless `subject` took the item. */
+  checkpoint?(item: string, subject: string, mark: string): Promise<boolean>;
+  driveFiles?(): Promise<Array<{ item: string; path: string; version: string; contentType: string; source: string }>>;
+};
+
 /** A computer's own owner store, as its host offers it in process (Rune: `stella.host.localOwner`). */
 export type LocalOwnerHost = {
   fetch(url: string, init: RequestInit): Promise<Response>;
@@ -9,14 +22,10 @@ export type LocalOwnerHost = {
     args: unknown,
     send: (frame: { t: "value"; value: unknown } | { t: "error"; error: BackendError }) => void,
   ): () => void;
-  /** Which account took each item made while no one was signed in (`view:<id>`, `drive:<path>`). */
-  imports: {
-    list(): Promise<Array<{ item: string; subject: string; mark: string }>>;
-    /** False when another account took the item first. */
-    claim(item: string, subject: string, mark: string): Promise<boolean>;
-  };
-  /** A Drive file's content, read from disk as it is sent; null when it's gone. */
-  driveBlob(path: string): Promise<Blob | null>;
+  /** Which account took each item made while no one was signed in (`view:<id>`, `file:<fileId>`). */
+  imports: LocalOwnerImports;
+  /** A Drive file's content, read from disk as it is sent; null when it's gone or no longer `version`. */
+  driveBlob(path: string, version?: string): Promise<Blob | null>;
 };
 
 export const localOwnerHost = (): LocalOwnerHost | null =>

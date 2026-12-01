@@ -1,4 +1,5 @@
 import {
+  DISPATCH_BUSY_COMPUTER_GRACE_MS,
   PLACEMENT_PROTOCOL,
   type DispatchPayload,
   type DispatchSubmitRequest,
@@ -107,6 +108,9 @@ export type BrowserExecutionWaitResult =
 
 const COMPUTER_STATES = new Set(["computer_claimed", "computer_accepted", "computer_running"]);
 const COMPUTER_POLL_MS = 2_000;
+const OFFERING_FAST_POLLS = 20;
+const OFFERING_SLOW_POLL_MS = 1_000;
+const OFFERING_SLOW_POLLS = Math.ceil((DISPATCH_BUSY_COMPUTER_GRACE_MS + 15_000) / OFFERING_SLOW_POLL_MS);
 const COMPUTER_POLLS = 300;
 
 export const waitForBrowserExecutionTurn = async (args: {
@@ -121,7 +125,8 @@ export const waitForBrowserExecutionTurn = async (args: {
     ((milliseconds: number) =>
       new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds)));
   const attempts = Math.max(1, args.attempts ?? 240);
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+  let offeringPolls = 0;
+  for (let attempt = 0; attempt < attempts; ) {
     if (!args.isCurrentAccount()) return { status: "stale" };
     const dispatch = await args.queryStatus(args.dispatchId);
     if (!args.isCurrentAccount()) return { status: "stale" };
@@ -141,7 +146,15 @@ export const waitForBrowserExecutionTurn = async (args: {
     if (dispatch.placement === "computer" && COMPUTER_STATES.has(dispatch.state)) {
       return await waitForComputerExecution(args, dispatch, delay);
     }
-    if (attempt + 1 < attempts) await delay(250);
+    // Still offered to a computer that is online but slow to take it: Stella keeps offering it for
+    // DISPATCH_BUSY_COMPUTER_GRACE_MS, so keep watching, more slowly, instead of calling it stuck.
+    if (dispatch.state === "offering" && attempt >= OFFERING_FAST_POLLS && offeringPolls < OFFERING_SLOW_POLLS) {
+      offeringPolls += 1;
+      await delay(OFFERING_SLOW_POLL_MS);
+      continue;
+    }
+    attempt += 1;
+    if (attempt < attempts) await delay(250);
   }
   throw new BrowserExecutionStillStartingError();
 };

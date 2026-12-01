@@ -119,16 +119,33 @@ export const connectLauncher = (options: { appDir?: string } = {}) => {
   app.on("browser-window-created", (_event, window: BrowserWindow) => {
     if (readySent) return;
     const ready = () => {
-      if (readySent || window.isDestroyed() || !window.isVisible()) return;
+      if (readySent || window.isDestroyed() || (!window.isVisible() && !readyWhileHidden)) return;
       readySent = true;
+      paintedHidden = null;
       send({ op: "ready" });
     };
     // The full window is shown only once its page has painted, right after this fires.
     window.once("ready-to-show", () => {
-      if (window.isVisible()) ready();
-      else window.once("show", ready);
+      if (window.isVisible() || readyWhileHidden) ready();
+      else {
+        paintedHidden = ready;
+        window.once("show", ready);
+      }
     });
   });
+};
+
+// A start that keeps the window hidden on purpose (an update applied while Stella was hidden, as in
+// the tray) is ready once a window has painted: waiting for one to show would run into the
+// launcher's ready timeout, which takes the version for one that can't start and goes back.
+let readyWhileHidden = false;
+let paintedHidden: (() => void) | null = null;
+
+export const reportReadyWhileHidden = () => {
+  readyWhileHidden = true;
+  const ready = paintedHidden;
+  paintedHidden = null;
+  ready?.();
 };
 
 export const holdForRelaunch = (hold: {

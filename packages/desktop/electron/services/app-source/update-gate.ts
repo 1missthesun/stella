@@ -3,7 +3,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DirectoryLinkError, linkDirectory, removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
 import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
-import { RUNE_UPSTREAM_BRANCH, upstreamBranchFromEnv, LEGACY_UPSTREAM_BRANCH } from "@stella/contracts/app-source-channel";
+import {
+  RUNE_UPSTREAM_BRANCH,
+  UPSTREAM_BRANCH_ENV,
+  upstreamBranchFromEnv,
+  LEGACY_UPSTREAM_BRANCH,
+} from "@stella/contracts/app-source-channel";
 
 export type GateResult = { ok: true } | { ok: false; output: string };
 
@@ -49,6 +54,10 @@ const runsOnlyOnRune = async (cwd: string, commit: string) =>
 const launcherFollowsRune = () => upstreamBranchFromEnv(process.env, LEGACY_UPSTREAM_BRANCH) === RUNE_UPSTREAM_BRANCH;
 export const NEEDS_NEWER_LAUNCHER =
   "This version of Stella needs a newer Stella launcher. It installs once Stella has restarted on the new launcher.";
+// A launcher that names a branch and still keeps main: it can't start Stella's own engine here.
+const CANNOT_RUN_HERE =
+  "This version of Stella runs only on Stella's own engine, which can't start on this computer, so this computer stays on the current version.";
+const refusalForRuneOnly = () => (process.env[UPSTREAM_BRANCH_ENV]?.trim() ? CANNOT_RUN_HERE : NEEDS_NEWER_LAUNCHER);
 
 const BUILD_ROOTS = [
   "scripts/lib/",
@@ -245,7 +254,7 @@ export const buildOnScratch = async (args: {
   const { cwd, commit, scratch } = args;
   const startedAt = Date.now();
   const runeOnly = await runsOnlyOnRune(cwd, commit);
-  if (runeOnly && !launcherFollowsRune()) return { ok: false, ms: 0, output: NEEDS_NEWER_LAUNCHER };
+  if (runeOnly && !launcherFollowsRune()) return { ok: false, ms: 0, output: refusalForRuneOnly() };
   // A version that runs only on Rune is checked the way Rune builds it, with the launcher's Bun when
   // this Stella runs on Electron.
   const rune = runsOnRune() || runeOnly;
@@ -316,7 +325,7 @@ export const checkMergedUpdate = async (
 ): Promise<GateResult> => {
   if (!launcherFollowsRune() && (await runsOnlyOnRune(cwd, commit))) {
     log("app-source.update-gate", { code: 1, ms: 0, refused: "needs a launcher that follows rune" });
-    return { ok: false, output: NEEDS_NEWER_LAUNCHER };
+    return { ok: false, output: refusalForRuneOnly() };
   }
   const files = await changedFiles(cwd, "HEAD", commit);
   const keep = runsOnRune() ? undefined : options.keep;

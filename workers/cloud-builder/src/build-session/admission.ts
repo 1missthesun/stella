@@ -75,6 +75,7 @@ export type AdmissionHost = Pick<
   | "redeliverOrphan"
   | "releaseOwnerGate"
   | "runAdoptedAgentTurn"
+  | "runRestartedAgentTurn"
   | "runAgentTurn"
   | "runContainerAgentTurn"
   | "startAgentTurn"
@@ -205,14 +206,20 @@ export const adoptRunningAgentTurn = async (
     ) {
       return;
     }
-    // The executor never started, so no model work ran: set the turn up again.
+    // No executor was recorded. The session may have restarted between starting it
+    // and recording it, so the restart takes back one that is running and sets the
+    // turn up again only when none started.
     log("info", "agent_turn_setup_restarted", {
       turnId: turn.turnId,
       threadId: turn.threadId,
       attemptGeneration: turn.attemptGeneration,
     });
+    const restarted = startTurnExecution({
+      work: (context) => host.runRestartedAgentTurn(turn, sandboxId, context),
+      ...executionHooks(host, turn),
+    });
     host.ctx.waitUntil(
-      host.startAgentTurn(turn, sandboxId).catch(() => undefined),
+      trackAgentExecution(host, turn, restarted).catch(() => undefined),
     );
     return;
   }

@@ -455,6 +455,55 @@ export const steerContainerAgent = async (
   });
 };
 
+/**
+ * After an attempt ran out of memory: drops the attempt's container and raises the thread to the next size, so the
+ * turn can run again from its start. Null when there is no larger size or the turn is no longer this session's.
+ */
+const resizeAfterOutOfMemory = async (
+  host: ContainerTurnHost,
+  {
+    turn,
+    execution,
+    sandboxId,
+    size,
+  }: { turn: TurnRequest; execution: TurnExecutionContext; sandboxId: string; size: InstanceSize },
+): Promise<InstanceSize | null> => {
+  const larger = sizeAfterOutOfMemory(size);
+  if (!larger || !(await host.ownsExactTurn(turn)) || (await host.ctx.storage.get<boolean>("terminal"))) {
+    return null;
+  }
+  await host.ctx.storage.delete(agentExecutionMarkerKey(turn.turnId, turn.attemptGeneration!));
+  await host.destroySandboxDurably({ sandboxId, size, workload: "world" }, "agent_oom_resize");
+  execution.assertActive();
+  await host.ctx.storage.put({
+    sandboxId,
+    sandboxSize: larger,
+    [AGENT_CONTAINER_SIZE_KEY]: larger,
+  });
+  execution.assertActive();
+  await host.assertAgentExecutionActive(turn, execution);
+  const watchdogDeadlineAt = Date.now() + agentLivenessWindowMs(turn);
+  await host.ctx.storage.put(AGENT_WATCHDOG_DEADLINE_KEY, watchdogDeadlineAt);
+  await host.ctx.storage.setAlarm(Math.min(watchdogDeadlineAt, Date.now() + AGENT_TURN_HEARTBEAT_MS));
+  execution.assertActive();
+  log("info", "agent_turn_resized", {
+    turnId: turn.turnId,
+    threadId: turn.threadId,
+    instanceType: INSTANCE_TIERS[larger].instanceType,
+  });
+  await host
+    .event(
+      turn,
+      "auto",
+      "resized",
+      { reason: "out_of_memory", instanceType: INSTANCE_TIERS[larger].instanceType },
+      false,
+      execution.signal,
+    )
+    .catch(() => undefined);
+  return larger;
+};
+
 export const runContainerAgentTurn = async (
   host: ContainerTurnHost,
   turn: TurnRequest,
@@ -671,57 +720,11 @@ export const runContainerAgentTurn = async (
     }
     execution.assertActive();
 
-    const sizeAfterOom = sizeAfterOutOfMemory(size);
-    if (
-      attempt.oom &&
-      sizeAfterOom &&
-      (await host.ownsExactTurn(turn)) &&
-      !(await host.ctx.storage.get<boolean>("terminal"))
-    ) {
-      await host.ctx.storage.delete(
-        agentExecutionMarkerKey(turn.turnId, turn.attemptGeneration!),
-      );
-      await host.destroySandboxDurably(
-        { sandboxId, size, workload: "world" },
-        "agent_oom_resize",
-      );
-      execution.assertActive();
-      size = sizeAfterOom;
-      await host.ctx.storage.put({
-        sandboxId,
-        sandboxSize: size,
-        [AGENT_CONTAINER_SIZE_KEY]: size,
-      });
-      execution.assertActive();
-      await host.assertAgentExecutionActive(turn, execution);
-      const watchdogDeadlineAt =
-        Date.now() + agentLivenessWindowMs(turn);
-      await host.ctx.storage.put(
-        AGENT_WATCHDOG_DEADLINE_KEY,
-        watchdogDeadlineAt,
-      );
-      await host.ctx.storage.setAlarm(
-        Math.min(watchdogDeadlineAt, Date.now() + AGENT_TURN_HEARTBEAT_MS),
-      );
-      execution.assertActive();
-      log("info", "agent_turn_resized", {
-        turnId: turn.turnId,
-        threadId: turn.threadId,
-        instanceType: INSTANCE_TIERS[size].instanceType,
-      });
-      await host
-        .event(
-          turn,
-          "auto",
-          "resized",
-          {
-            reason: "out_of_memory",
-            instanceType: INSTANCE_TIERS[size].instanceType,
-          },
-          false,
-          execution.signal,
-        )
-        .catch(() => undefined);
+    const resized = attempt.oom
+      ? await resizeAfterOutOfMemory(host, { turn, execution, sandboxId, size })
+      : null;
+    if (resized) {
+      size = resized;
       execution.assertActive();
       sandbox = host.sandbox(sandboxId, size, "world", ownerWorld, idleTimeoutMs, turn.ownerId);
       attempt = await host.runAgentAttempt({
@@ -1454,6 +1457,7 @@ export const runAdoptedAgentTurn = async (
     attemptGeneration: turn.attemptGeneration!,
   }).directory;
   const { sandboxId, size } = marker;
+  let handedOff = false;
   try {
     while (true) {
       try {
@@ -1494,6 +1498,12 @@ export const runAdoptedAgentTurn = async (
       size,
     });
     execution.assertActive();
+    // An adopted attempt that ran out of memory runs the turn again in a larger container, as a fresh one would.
+    if (attempt.oom && (await resizeAfterOutOfMemory(host, { turn, execution, sandboxId, size }))) {
+      handedOff = true;
+      await runContainerAgentTurn(host, turn, sandboxId, execution);
+      return;
+    }
     await completeAgentTurn(host, {
       turn,
       execution,
@@ -1507,10 +1517,81 @@ export const runAdoptedAgentTurn = async (
       turnStartedAt,
     });
   } catch (error) {
+    if (handedOff) throw error;
     await failAgentTurn(host, turn, error);
   } finally {
-    await host.unregisterTurn(turn);
+    // A turn handed to a fresh run is unregistered by that run.
+    if (!handedOff) await host.unregisterTurn(turn);
   }
+};
+
+/**
+ * A session that restarted after a turn's executor started but before it recorded that holds no marker, though the
+ * executor may be running. Takes that executor back when it exists; sets the turn up again only when it never started.
+ */
+export const runRestartedAgentTurn = async (
+  host: ContainerTurnHost,
+  turn: TurnRequest,
+  sandboxId: string,
+  execution: TurnExecutionContext,
+): Promise<void> => {
+  const marker = await startedExecutorMarker(host, turn, sandboxId);
+  if (marker) {
+    log("info", "agent_turn_unrecorded_executor_adopted", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      attemptGeneration: turn.attemptGeneration,
+    });
+    await runAdoptedAgentTurn(host, turn, marker, execution);
+    return;
+  }
+  await runContainerAgentTurn(host, turn, sandboxId, execution);
+};
+
+const startedExecutorMarker = async (
+  host: ContainerTurnHost,
+  turn: TurnRequest,
+  sandboxId: string,
+): Promise<AgentExecutionMarker | undefined> => {
+  const size = await host.ctx.storage.get<InstanceSize>("sandboxSize");
+  if (!size) return undefined;
+  const sandbox = host.sandbox(
+    sandboxId,
+    size,
+    "world",
+    await turnWorldName(host.env, turn),
+    turnSleepAfterMs(host.env, turn),
+    turn.ownerId,
+  );
+  // Any call into a stopped container starts a fresh one, which holds no executor.
+  if (!(await host.sandboxContainerRunning(sandbox))) return undefined;
+  const executorProcessId = sessionName(`agent-executor-${turn.turnId}-${turn.attemptGeneration}`);
+  let process: Awaited<ReturnType<typeof sandbox.getProcess>> | undefined;
+  for (let read = 0; read < 3 && process === undefined; read += 1) {
+    if (read > 0) await Effect.runPromise(Effect.sleep(2_000));
+    process = await withInfrastructureDeadline(
+      sandbox.getProcess(executorProcessId),
+      20_000,
+      "Agent executor status did not settle.",
+    ).catch(() => undefined);
+  }
+  if (!process) return undefined;
+  const markerKey = agentExecutionMarkerKey(turn.turnId, turn.attemptGeneration!);
+  return await host.ctx.storage.transaction(async (transaction) => {
+    if (!exactTurnIdentityMatches(await transaction.get<TurnRequest>("turn"), turn)) return undefined;
+    const recorded = await transaction.get<AgentExecutionMarker>(markerKey);
+    if (recorded) return recorded;
+    const value: AgentExecutionMarker = {
+      schemaVersion: 1,
+      turnId: turn.turnId,
+      attemptGeneration: turn.attemptGeneration!,
+      sandboxId,
+      size,
+      startedAt: Date.now(),
+    };
+    await transaction.put(markerKey, value);
+    return value;
+  });
 };
 
 export const attachAgentWorld = async (

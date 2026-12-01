@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { ConnectorConnectCard } from "@/app/chat/ConnectorConnectCard";
+import { UsageLimitChatCard } from "@/features/chat/UsageLimitChatCard";
 import { SafeguardChatCard } from "@/features/chat/SafeguardChatCard";
 import { ComposerNotice } from "@/app/chat/ComposerNotice";
 import { ComputerLinkNotice } from "./ComputerLinkNotice";
@@ -325,6 +326,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     () => (
       <>
         {extraTail}
+        <UsageLimitChatCard conversationId={conversationId} />
         <SafeguardChatCard conversationId={conversationId} replying={replying} />
         <WaitingMessages />
       </>

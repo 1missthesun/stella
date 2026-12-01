@@ -18,11 +18,7 @@ import {
   STELLA_USAGE_LIMIT_MESSAGES,
   type StellaUsageLimit,
 } from "@stella/contracts/stella-usage-limit";
-import {
-  LIGHTER_MODEL_AT_USED_SHARE,
-  PLAN_CATALOG,
-  normalizeBillingPlan,
-} from "@stella/contracts/billing-plans";
+import { normalizeBillingPlan } from "@stella/contracts/billing-plans";
 import {
   FIXED_INFRA_TARIFF,
   TARIFF_VERSION,
@@ -65,8 +61,7 @@ const CREDIT_TAX_CODE = "txcd_10103000";
 const CREDIT_PRESET_CENTS = [500, 1_000, 2_500, 5_000];
 const STRIPE_RATE_LIMIT = { count: 10, windowMs: 60_000 };
 const COST_LEDGER_RETENTION_MS = 120 * 24 * 60 * 60 * 1000;
-/** Less than one small model request left counts as used up. */
-const MIN_MODEL_REQUEST_MICRO_CENTS = 2_000_000;
+const MIN_MODEL_HOLD_MICRO_CENTS = 2_000_000;
 
 export const BILLING_MIGRATION = {
   id: "billing.1-ledger",
@@ -443,23 +438,6 @@ const includedHeadroom = (snapshot: UsageSnapshot): number =>
     ),
   );
 
-/**
- * Paid plans past LIGHTER_MODEL_AT_USED_SHARE of a limit: new conversations use
- * the lighter model until every limit past it resets. Credit and unlimited
- * accounts never switch.
- */
-const lighterModelUntil = (
-  current: BillingPlan,
-  snapshot: UsageSnapshot,
-  row: AccountRow,
-): number | null => {
-  if (current === "free" || row.usage_mode === "unlimited" || row.credit_balance > 0) return null;
-  const near = [snapshot.rolling, snapshot.weekly, snapshot.monthly].filter(
-    (window) => window.limit > 0 && window.used >= window.limit * LIGHTER_MODEL_AT_USED_SHARE,
-  );
-  return near.length > 0 ? Math.max(...near.map((window) => window.resetAt)) : null;
-};
-
 export type BillingAccess = {
   plan: BillingPlan;
   identityLevel: IdentityLevel;
@@ -473,7 +451,6 @@ export type BillingAccess = {
   availableMicroCents: number | null;
   reservedMicroCents: number;
   usageLimit?: StellaUsageLimit;
-  lighterModelUntil: number | null;
 };
 
 const audienceFor = (current: BillingPlan): ManagedModelAudience => current;
@@ -497,7 +474,6 @@ const accessFor = (
     remainingMicroCents: unlimited ? null : remaining,
     availableMicroCents: unlimited ? null : Math.max(0, remaining - reserved),
     reservedMicroCents: reserved,
-    lighterModelUntil: unlimited ? null : lighterModelUntil(current, snapshot, row),
   };
   const blocks = (window: Window) => {
     const left = Math.max(0, window.limit - window.used) + credit;
@@ -547,7 +523,7 @@ const reservedGrants = (db: OwnerDbReader, now: number): number =>
   )?.reserved ?? 0;
 
 /**
- * A session gets a quarter of what's left (at least the plan's floor), capped
+ * A session gets a quarter of what's left (at least the model hold floor), capped
  * by the plan's chunk. `minimum` is what one of the device's requests needs
  * held at once (the gateway's `requiredMicroCents`): a long conversation's
  * input can exceed a quarter of a small remaining allowance, and the gateway
@@ -557,11 +533,9 @@ const reservedGrants = (db: OwnerDbReader, now: number): number =>
  */
 const capabilityBudget = (access: BillingAccess, reserved: number, minimum = 0): number => {
   if (access.remainingMicroCents === null) return GATEWAY_BUDGET_UNLIMITED;
-  const plan = limitsAudienceFor(access.audience);
-  const chunk = GATEWAY_SESSION_BUDGET_CHUNK_MICRO_CENTS[plan];
-  const floor = Math.round(PLAN_CATALOG[plan].limits.modelHoldFloorUsd * MICRO_CENTS_PER_USD);
+  const chunk = GATEWAY_SESSION_BUDGET_CHUNK_MICRO_CENTS[limitsAudienceFor(access.audience)];
   const available = Math.max(0, Math.floor(access.remainingMicroCents - reserved));
-  const share = Math.max(Math.floor(available / 4), Math.min(available, floor), Math.max(0, Math.ceil(minimum)));
+  const share = Math.max(Math.floor(available / 4), Math.min(available, MIN_MODEL_HOLD_MICRO_CENTS), Math.max(0, Math.ceil(minimum)));
   return Math.min(available, share, chunk);
 };
 
@@ -611,7 +585,7 @@ const modelAccess = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number 
     readAccount(ctx.db, ctx.now),
     ctx.now,
     reservedGrants(ctx.db, ctx.now),
-    MIN_MODEL_REQUEST_MICRO_CENTS,
+    MIN_MODEL_HOLD_MICRO_CENTS,
   );
 
 const subscribedPlan = (row: AccountRow): BillingPlan =>
@@ -643,7 +617,6 @@ export const turnAllowance = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now
     allowance: {
       audience: access.audience,
       budgetMicroCents: capabilityBudget(access, reservedGrants(ctx.db, ctx.now)),
-      ...(access.lighterModelUntil !== null ? { lighterUntil: access.lighterModelUntil } : {}),
     },
   };
 };
@@ -2039,7 +2012,7 @@ const status = (ctx: {
   const config = billingConfig(ctx.env);
   const row = readAccount(ctx.db, ctx.now);
   const snapshot = usageSnapshot(config, row, ctx.now);
-  const access = accessFor(config, row, ctx.now, reservedGrants(ctx.db, ctx.now), MIN_MODEL_REQUEST_MICRO_CENTS);
+  const access = accessFor(config, row, ctx.now, reservedGrants(ctx.db, ctx.now), MIN_MODEL_HOLD_MICRO_CENTS);
   return {
     authenticated: true,
     isAnonymous: false,
@@ -2064,7 +2037,6 @@ const status = (ctx: {
       monthlyResetsAt: snapshot.monthly.resetAt,
       reservedUsd: usd(access.reservedMicroCents),
       availableUsd: access.availableMicroCents === null ? null : usd(access.availableMicroCents),
-      lighterModelUntil: access.lighterModelUntil,
     },
     usagePolicy: { kind: "managed_cost" },
     plans: config.plans,

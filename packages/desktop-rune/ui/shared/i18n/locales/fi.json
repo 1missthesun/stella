@@ -260,8 +260,7 @@
         "reasoningUpdateFailed": "Päättelyn tason päivitys epäonnistui.",
         "triggerLabel": "Malli: {model}",
         "unavailable": "Ei käytettävissä",
-        "updateFailedTitle": "Malliasetuksia ei voitu päivittää",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Malliasetuksia ei voitu päivittää"
       },
       "modelMention": {
         "enginesLabel": "Moottorit",
@@ -584,14 +583,14 @@
         "oneTimeNote": "Kertaluonteinen, ei nollaudu",
         "used": "Käytetty",
         "held": "Käynnissä olevan työn varaama",
-        "rolling": "{hours} tunnin raja",
-        "weekly": "Viikkoraja",
+        "rolling": "Seuraavat {hours} tuntia",
+        "weekly": "Tämä viikko",
         "resets": "Nollautuu {date}",
         "startsNext": "Alkaa seuraavasta käytöstä",
         "credit": "Lisäsaldo",
         "creditHint": "Käytetään, kun tilauksesi budjetti loppuu.",
         "outTitle": "Käyttösi on toistaiseksi lopussa",
-        "outBody": "Se nollautuu {date}. Lisää saldoa tai päivitä tilaus jatkaaksesi heti.",
+        "outBody": "Budjettisi nollautuu {date}. Lisää saldoa tai päivitä tilaus jatkaaksesi heti.",
         "outBodyNoDate": "Lisää saldoa tai päivitä tilaus jatkaaksesi heti.",
         "freeOutTitle": "Olet käyttänyt ilmaisen käyttösi",
         "freeOutBody": "Valitse tilaus tai lisää saldoa jatkaaksesi.",
@@ -602,18 +601,7 @@
         "usedMonth": "käytetty tässä kuussa",
         "usedOneTime": "ilmaisesta käytöstäsi käytetty",
         "rollingNote": "Jakaa käyttösi, jotta yksi kiireinen jakso ei kuluta koko viikkoa.",
-        "weeklyNote": "Jakaa käyttösi, jotta yksi viikko ei kuluta koko kuukautta.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Olet käyttänyt {percent} {hours} tunnin rajastasi, joten uudet keskustelut käyttävät kevyempää mallia {date} asti.",
-          "weekly": "Olet käyttänyt {percent} viikkorajastasi, joten uudet keskustelut käyttävät kevyempää mallia {date} asti.",
-          "monthly": "Olet käyttänyt {percent} tämän kuun käyttövarastasi, joten uudet keskustelut käyttävät kevyempää mallia {date} asti."
-        },
-        "outLimit": {
-          "rolling": "Olet käyttänyt koko {hours} tunnin rajasi",
-          "weekly": "Olet käyttänyt koko viikkorajasi",
-          "monthly": "Olet käyttänyt koko tämän kuun käyttövarasi"
-        }
+        "weeklyNote": "Jakaa käyttösi, jotta yksi viikko ei kuluta koko kuukautta."
       },
       "plan": {
         "title": "Tilaus",
@@ -640,13 +628,7 @@
         "media": "Kuvat, video, musiikki ja 3D",
         "voice": "Sanelu ja ääneen luku",
         "drive": "{size} Drive-tallennustilaa",
-        "byok": "Omat mallit ja avaimet",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Omat mallit ja avaimet"
       },
       "credit": {
         "title": "Lisäsaldo",
@@ -737,11 +719,7 @@
       "pillLeadChatGpt": "Onko sinulla ChatGPT?",
       "pillLeadClaudeChatGpt": "Onko sinulla Claude tai ChatGPT?",
       "pillAction": "Yhdistä tilauksesi",
-      "continue": "Yhdistin {plan}. Jatka.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "Yhdistin {plan}. Jatka."
     }
   },
   "cloudBrowser": {

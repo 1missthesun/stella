@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { lighterModelLine } from "@stella/contracts/billing-usage-copy";
 import { Text } from "./Text";
 import { useRouter } from "expo-router";
 import {
@@ -8,24 +7,21 @@ import {
   useComposerNotice,
   type ComposerNoticeKind,
 } from "../lib/composer-notice";
-import { useLocale, useT } from "../i18n";
+import { useT } from "../i18n";
 import { CONNECT_PLAN_COPY } from "@stella/contracts/connect-plan-offer";
 import { startConnectPlan } from "../lib/connect-plan";
 import { useOpenAccount } from "../lib/use-open-account";
 import { useServerFeatures } from "../lib/server-features";
 import { isSelfHostedLaunch } from "../lib/server-registry";
-import { useBackendView } from "../lib/backend";
-import { authClient } from "../lib/auth-client";
 import { useColors } from "../theme/theme-context";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { Icon, type IconName } from "./Icon";
-import { ProviderMark } from "./chat-settings/ProviderMark";
 
 const KIND_ICON: Record<ComposerNoticeKind, IconName> = {
   "sign-in": "user",
   upgrade: "arrow-up-circle",
-  limit: "clock",
+  limit: "alert-circle",
   provider: "alert-circle",
   server: "refresh-cw",
   "send-failed": "alert-circle",
@@ -38,39 +34,13 @@ export function ComposerNotice({
 }) {
   const colors = useColors();
   const t = useT();
-  const locale = useLocale();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const openAccount = useOpenAccount();
   const notice = useComposerNotice(conversationId);
   const features = useServerFeatures();
-  const session = authClient.useSession();
-  const signedIn = Boolean(session.data?.user);
-  const billingStatus = useBackendView("billing.status", signedIn && !isSelfHostedLaunch ? {} : "skip").value;
-  const lighterUntil = billingStatus?.usage?.lighterModelUntil ?? null;
-  const [now, setNow] = useState(() => Date.now());
 
-  useEffect(() => {
-    if (typeof lighterUntil !== "number" || lighterUntil <= Date.now()) return;
-    setNow(Date.now());
-    const delay = Math.min(60 * 60 * 1000, Math.max(1000, lighterUntil - Date.now() + 500));
-    const timer = setTimeout(() => setNow(Date.now()), delay);
-    return () => clearTimeout(timer);
-  }, [lighterUntil]);
-
-  const lighterText = useMemo(
-    () => lighterModelLine(billingStatus, now, locale, t),
-    [billingStatus, locale, now, t],
-  );
-
-  if (!notice) {
-    if (!lighterText) return null;
-    return (
-      <View style={styles.lighterLine} accessibilityRole="summary" testID="lighter-model-notice">
-        <Text style={styles.lighterText}>{lighterText}</Text>
-      </View>
-    );
-  }
+  if (!notice) return null;
 
   const dismiss = () => dismissComposerNotice(notice.id);
   const title =
@@ -78,22 +48,14 @@ export function ComposerNotice({
   const description =
     notice.kind === "server" ? t("mobile.selfHost.behindBody") : notice.description;
   const primary =
-    notice.connectPlan && features.billing
+    notice.connectPlan
       ? {
-          label: CONNECT_PLAN_COPY.plans,
+          label: CONNECT_PLAN_COPY.connectChatGpt,
           onPress: () => {
             dismiss();
-            openAccount();
+            startConnectPlan(notice.conversationId);
           },
         }
-      : notice.connectPlan
-        ? {
-            label: CONNECT_PLAN_COPY.connectChatGpt,
-            onPress: () => {
-              dismiss();
-              startConnectPlan(notice.conversationId);
-            },
-          }
       : notice.kind === "sign-in"
       ? {
           label: "Sign in",
@@ -108,7 +70,7 @@ export function ComposerNotice({
         }
       : notice.kind === "upgrade" && features.billing
         ? {
-            label: CONNECT_PLAN_COPY.plans,
+            label: "Upgrade",
             onPress: () => {
               dismiss();
               openAccount();
@@ -127,11 +89,10 @@ export function ComposerNotice({
   const secondary =
     notice.connectPlan && features.billing
       ? {
-          label: CONNECT_PLAN_COPY.connectChatGpt,
-          brand: "chatgpt",
+          label: CONNECT_PLAN_COPY.plans,
           onPress: () => {
             dismiss();
-            startConnectPlan(notice.conversationId);
+            openAccount();
           },
         }
       : null;
@@ -150,13 +111,12 @@ export function ComposerNotice({
       <Text style={styles.primaryText}>{action.label}</Text>
     </Pressable>
   );
-  const secondaryButton = (action: { label: string; onPress: () => void; brand?: string }) => (
+  const secondaryButton = (action: { label: string; onPress: () => void }) => (
     <Pressable
       accessibilityRole="button"
       onPress={action.onPress}
       style={({ pressed }) => [styles.secondaryButton, pressed && styles.secondaryButtonPressed]}
     >
-      {action.brand ? <ProviderMark provider={action.brand} size={15} /> : null}
       <Text style={styles.secondaryText}>{action.label}</Text>
     </Pressable>
   );
@@ -263,19 +223,16 @@ const makeStyles = (colors: Colors) =>
     },
     secondaryButton: {
       alignItems: "center",
-      backgroundColor: colors.muted,
       borderColor: colors.border,
       borderRadius: 999,
       borderWidth: StyleSheet.hairlineWidth,
-      flexDirection: "row",
-      gap: 6,
       paddingHorizontal: 14,
       paddingVertical: 8,
     },
-    secondaryButtonPressed: { opacity: 0.75 },
+    secondaryButtonPressed: { backgroundColor: colors.muted },
     secondaryText: {
       color: colors.text,
-      fontFamily: fonts.sans.semiBold,
+      fontFamily: fonts.sans.medium,
       fontSize: 13,
     },
     primaryButton: {
@@ -293,17 +250,5 @@ const makeStyles = (colors: Colors) =>
       color: colors.accentForeground,
       fontFamily: fonts.sans.semiBold,
       fontSize: 13,
-    },
-    lighterLine: {
-      alignSelf: "stretch",
-      paddingHorizontal: 8,
-      paddingVertical: 2,
-    },
-    lighterText: {
-      color: colors.textMuted,
-      fontFamily: fonts.sans.regular,
-      fontSize: 12,
-      lineHeight: 16,
-      textAlign: "center",
     },
   });

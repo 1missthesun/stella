@@ -59,35 +59,21 @@
     },
     "v3": {
       "usage": {
-        "title": "Használat",
         "oneTimeNote": "Egyszeri, nem újul meg",
-        "rolling": "{hours} órás korlát",
-        "weekly": "Heti korlát",
         "resets": "Megújul: {date}",
-        "startsNext": "A következő használattal indul",
         "credit": "Extra kredit",
         "outTitle": "Egyelőre elfogyott a kereted",
-        "outBody": "{date} nullázódik. Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
+        "outBody": "A kereted megújul: {date}. Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
         "outBodyNoDate": "Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
         "freeOutTitle": "Elhasználtad az ingyenes keretet",
         "freeOutBody": "Válassz csomagot vagy adj hozzá kreditet a folytatáshoz.",
         "creditTitle": "Extra kreditből fut",
         "creditBody": "A csomagod korlátja {date}-ig elfogyott. Addig a kredit fedezi, amit a Stella csinál.",
         "upgradeTo": "Váltás erre: {plan}",
-        "percentUsed": "{percent} felhasználva",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "A {hours} órás korlátod {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják.",
-          "weekly": "A heti korlátod {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják.",
-          "monthly": "Az e havi keret {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják."
-        },
-        "outLimit": {
-          "rolling": "Felhasználtad a teljes {hours} órás korlátodat",
-          "weekly": "Felhasználtad a teljes heti korlátodat",
-          "monthly": "Felhasználtad a teljes e havi keretet"
-        }
+        "percentUsed": "{percent} felhasználva"
       },
       "plan": {
+        "lede": "Ugyanaz a Stella minden csomagban. A nagyobb csomagok több használatot adnak.",
         "heading": "Válassz csomagot",
         "recommended": "Ajánlott",
         "currentPlan": "Jelenlegi csomag",
@@ -99,11 +85,7 @@
       "includes": {
         "media": "Kép, videó, zene és 3D",
         "voice": "Diktálás és felolvasás",
-        "byok": "Saját modellek és kulcsok",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Saját modellek és kulcsok"
       },
       "mobile": {
         "usageRow": "Ebben a hónapban",
@@ -1013,9 +995,6 @@
       "max": "Max",
       "medium": "Közepes",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "AI-csomagok"
     },
     "voiceAgent": {
       "description": "Hang- és hívásvezérlők megjelenítése. A diktálás mindenképp működik.",

@@ -58,35 +58,21 @@
     },
     "v3": {
       "usage": {
-        "title": "利用状況",
         "oneTimeNote": "1回限り・リセットされません",
-        "rolling": "{hours}時間の上限",
-        "weekly": "週間の上限",
         "resets": "{date} にリセット",
-        "startsNext": "次に使ったときから始まります",
         "credit": "追加クレジット",
         "outTitle": "利用枠を使い切りました",
-        "outBody": "{date}にリセットされます。今すぐ続けるには、クレジットを追加するかアップグレードしてください。",
+        "outBody": "予算は {date} にリセットされます。今すぐ続けるにはクレジットを追加するかアップグレードしてください。",
         "outBodyNoDate": "今すぐ続けるにはクレジットを追加するかアップグレードしてください。",
         "freeOutTitle": "無料の利用枠を使い切りました",
         "freeOutBody": "続けるにはプランを選ぶかクレジットを追加してください。",
         "creditTitle": "追加クレジットで稼働中",
         "creditBody": "プランの上限は {date} まで使い切っています。それまでの Stella の作業はクレジットでまかないます。",
         "upgradeTo": "{plan} にアップグレード",
-        "percentUsed": "{percent} 使用済み",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "{hours}時間の上限の{percent}を使用したため、{date}まで新しいチャットは軽量モデルを使います。",
-          "weekly": "週間の上限の{percent}を使用したため、{date}まで新しいチャットは軽量モデルを使います。",
-          "monthly": "今月の利用枠の{percent}を使用したため、{date}まで新しいチャットは軽量モデルを使います。"
-        },
-        "outLimit": {
-          "rolling": "{hours}時間の上限をすべて使用しました",
-          "weekly": "週間の上限をすべて使用しました",
-          "monthly": "今月の利用枠をすべて使用しました"
-        }
+        "percentUsed": "{percent} 使用済み"
       },
       "plan": {
+        "lede": "どのプランでも同じ Stella。上位プランほど利用量が増えます。",
         "heading": "プランを選択",
         "recommended": "おすすめ",
         "currentPlan": "現在のプラン",
@@ -98,11 +84,7 @@
       "includes": {
         "media": "画像・動画・音楽・3D",
         "voice": "音声入力と読み上げ",
-        "byok": "自分のモデルとキーを使用",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "byok": "自分のモデルとキーを使用"
       },
       "mobile": {
         "usageRow": "今月",
@@ -1012,9 +994,6 @@
       "max": "最大",
       "medium": "中",
       "xhigh": "特大"
-    },
-    "tabs": {
-      "ai": "AI プラン"
     },
     "voiceAgent": {
       "description": "音声と通話のコントロールを表示します。音声入力はどちらでも使えます。",

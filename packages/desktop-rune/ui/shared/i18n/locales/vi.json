@@ -254,8 +254,7 @@
         "reasoningUpdateFailed": "Không cập nhật được mức độ suy luận.",
         "triggerLabel": "Mô hình: {model}",
         "unavailable": "Không khả dụng",
-        "updateFailedTitle": "Không cập nhật được cài đặt mô hình",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Không cập nhật được cài đặt mô hình"
       },
       "modelMention": {
         "enginesLabel": "Engine",
@@ -578,14 +577,14 @@
         "oneTimeNote": "Một lần, không đặt lại",
         "used": "Đã dùng",
         "held": "Giữ cho công việc đang chạy",
-        "rolling": "Giới hạn {hours} giờ",
-        "weekly": "Giới hạn hằng tuần",
+        "rolling": "{hours} giờ tới",
+        "weekly": "Tuần này",
         "resets": "Đặt lại {date}",
         "startsNext": "Bắt đầu khi bạn dùng lần tới",
         "credit": "Tín dụng bổ sung",
         "creditHint": "Được dùng khi ngân sách của gói hết.",
         "outTitle": "Tạm thời bạn đã hết mức sử dụng",
-        "outBody": "Giới hạn sẽ đặt lại {date}. Thêm tín dụng hoặc nâng cấp để tiếp tục ngay.",
+        "outBody": "Ngân sách của bạn đặt lại {date}. Thêm tín dụng hoặc nâng cấp để tiếp tục ngay.",
         "outBodyNoDate": "Thêm tín dụng hoặc nâng cấp để tiếp tục ngay.",
         "freeOutTitle": "Bạn đã dùng hết mức miễn phí",
         "freeOutBody": "Chọn một gói hoặc thêm tín dụng để tiếp tục.",
@@ -596,18 +595,7 @@
         "usedMonth": "đã dùng tháng này",
         "usedOneTime": "mức dùng miễn phí đã dùng",
         "rollingNote": "Phân bổ mức dùng để một lúc bận rộn không dùng hết cả tuần.",
-        "weeklyNote": "Phân bổ mức dùng để một tuần không dùng hết cả tháng.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Bạn đã dùng {percent} giới hạn {hours} giờ, nên các cuộc trò chuyện mới dùng mô hình nhẹ hơn đến {date}.",
-          "weekly": "Bạn đã dùng {percent} giới hạn hằng tuần, nên các cuộc trò chuyện mới dùng mô hình nhẹ hơn đến {date}.",
-          "monthly": "Bạn đã dùng {percent} hạn mức tháng này, nên các cuộc trò chuyện mới dùng mô hình nhẹ hơn đến {date}."
-        },
-        "outLimit": {
-          "rolling": "Bạn đã dùng hết giới hạn {hours} giờ",
-          "weekly": "Bạn đã dùng hết giới hạn hằng tuần",
-          "monthly": "Bạn đã dùng hết hạn mức tháng này"
-        }
+        "weeklyNote": "Phân bổ mức dùng để một tuần không dùng hết cả tháng."
       },
       "plan": {
         "title": "Gói",
@@ -634,13 +622,7 @@
         "media": "Hình ảnh, video, nhạc và 3D",
         "voice": "Đọc chính tả và đọc to",
         "drive": "{size} dung lượng Drive",
-        "byok": "Dùng mô hình và khóa của riêng bạn",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Dùng mô hình và khóa của riêng bạn"
       },
       "credit": {
         "title": "Tín dụng bổ sung",
@@ -731,11 +713,7 @@
       "pillLeadChatGpt": "Bạn có ChatGPT?",
       "pillLeadClaudeChatGpt": "Bạn có Claude hoặc ChatGPT?",
       "pillAction": "Kết nối gói của bạn",
-      "continue": "Mình đã kết nối {plan}. Tiếp tục nhé.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "Mình đã kết nối {plan}. Tiếp tục nhé."
     }
   },
   "cloudBrowser": {

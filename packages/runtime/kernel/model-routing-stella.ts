@@ -3,7 +3,6 @@ import { fetchWithInactivity, REQUEST_BUDGET_MS } from "@stella/contracts/reques
 import {
   STELLA_DEEPSEEK_V4_FLASH_UPSTREAM_MODEL,
   STELLA_DEFAULT_UPSTREAM_MODEL,
-  STELLA_MUSE_EMBER_UPSTREAM_MODEL,
 } from "@stella/contracts/stella-api";
 import { Buffer } from "node:buffer";
 import * as Effect from "effect/Effect";
@@ -82,8 +81,7 @@ export const inferManagedGatewayProviderFromModel = (
 ): ManagedGatewayProvider => {
   if (
     model === STELLA_DEEPSEEK_V4_FLASH_UPSTREAM_MODEL ||
-    model === STELLA_DEFAULT_UPSTREAM_MODEL ||
-    model === STELLA_MUSE_EMBER_UPSTREAM_MODEL
+    model === STELLA_DEFAULT_UPSTREAM_MODEL
   ) {
     return "openrouter";
   }

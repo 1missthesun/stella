@@ -254,8 +254,7 @@
         "reasoningUpdateFailed": "推論の強度を更新できませんでした。",
         "triggerLabel": "モデル: {model}",
         "unavailable": "利用不可",
-        "updateFailedTitle": "モデル設定を更新できませんでした",
-        "planSuffix": "plan"
+        "updateFailedTitle": "モデル設定を更新できませんでした"
       },
       "modelMention": {
         "enginesLabel": "エンジン",
@@ -578,14 +577,14 @@
         "oneTimeNote": "1回限り・リセットされません",
         "used": "使用済み",
         "held": "実行中の作業で確保中",
-        "rolling": "{hours}時間の上限",
-        "weekly": "週間の上限",
+        "rolling": "次の {hours} 時間",
+        "weekly": "今週",
         "resets": "{date} にリセット",
         "startsNext": "次に使ったときから始まります",
         "credit": "追加クレジット",
         "creditHint": "プランの予算を使い切ると使われます。",
         "outTitle": "利用枠を使い切りました",
-        "outBody": "{date}にリセットされます。今すぐ続けるには、クレジットを追加するかアップグレードしてください。",
+        "outBody": "予算は {date} にリセットされます。今すぐ続けるにはクレジットを追加するかアップグレードしてください。",
         "outBodyNoDate": "今すぐ続けるにはクレジットを追加するかアップグレードしてください。",
         "freeOutTitle": "無料の利用枠を使い切りました",
         "freeOutBody": "続けるにはプランを選ぶかクレジットを追加してください。",
@@ -596,18 +595,7 @@
         "usedMonth": "今月の使用量",
         "usedOneTime": "無料利用分の使用量",
         "rollingNote": "忙しい時間帯だけで1週間分を使い切らないよう利用を分散します。",
-        "weeklyNote": "1週間だけで1か月分を使い切らないよう利用を分散します。",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "{hours}時間の上限の{percent}を使用したため、{date}まで新しいチャットは軽量モデルを使います。",
-          "weekly": "週間の上限の{percent}を使用したため、{date}まで新しいチャットは軽量モデルを使います。",
-          "monthly": "今月の利用枠の{percent}を使用したため、{date}まで新しいチャットは軽量モデルを使います。"
-        },
-        "outLimit": {
-          "rolling": "{hours}時間の上限をすべて使用しました",
-          "weekly": "週間の上限をすべて使用しました",
-          "monthly": "今月の利用枠をすべて使用しました"
-        }
+        "weeklyNote": "1週間だけで1か月分を使い切らないよう利用を分散します。"
       },
       "plan": {
         "title": "プラン",
@@ -634,13 +622,7 @@
         "media": "画像・動画・音楽・3D",
         "voice": "音声入力と読み上げ",
         "drive": "{size} の Drive ストレージ",
-        "byok": "自分のモデルとキーを使用",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "自分のモデルとキーを使用"
       },
       "credit": {
         "title": "追加クレジット",
@@ -731,11 +713,7 @@
       "pillLeadChatGpt": "ChatGPT をお持ちですか？",
       "pillLeadClaudeChatGpt": "Claude または ChatGPT をお持ちですか？",
       "pillAction": "プランを接続",
-      "continue": "{plan}を接続しました。続けてください。",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "{plan}を接続しました。続けてください。"
     }
   },
   "cloudBrowser": {

@@ -60,35 +60,21 @@
     },
     "v3": {
       "usage": {
-        "title": "Uso",
         "oneTimeNote": "Único, não é renovado",
-        "rolling": "Limite de {hours} horas",
-        "weekly": "Limite semanal",
         "resets": "Renova: {date}",
-        "startsNext": "Começa no seu próximo uso",
         "credit": "Crédito extra",
         "outTitle": "Seu uso acabou por enquanto",
-        "outBody": "Ele é redefinido {date}. Adicione crédito ou faça upgrade para continuar agora.",
+        "outBody": "Seu orçamento renova: {date}. Adicione crédito ou faça upgrade para continuar agora.",
         "outBodyNoDate": "Adicione crédito ou faça upgrade para continuar agora.",
         "freeOutTitle": "Você usou seu uso gratuito",
         "freeOutBody": "Escolha um plano ou adicione crédito para continuar.",
         "creditTitle": "Usando crédito extra",
         "creditBody": "O limite do seu plano está esgotado até {date}. O crédito cobre o que a Stella fizer até lá.",
         "upgradeTo": "Fazer upgrade para {plan}",
-        "percentUsed": "{percent} usado",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Você usou {percent} do seu limite de {hours} horas, então novos chats usam o modelo mais leve até {date}.",
-          "weekly": "Você usou {percent} do seu limite semanal, então novos chats usam o modelo mais leve até {date}.",
-          "monthly": "Você usou {percent} da franquia deste mês, então novos chats usam o modelo mais leve até {date}."
-        },
-        "outLimit": {
-          "rolling": "Você usou todo o seu limite de {hours} horas",
-          "weekly": "Você usou todo o seu limite semanal",
-          "monthly": "Você usou toda a franquia deste mês"
-        }
+        "percentUsed": "{percent} usado"
       },
       "plan": {
+        "lede": "O mesmo Stella em todos os planos. Planos maiores dão mais uso.",
         "heading": "Escolha seu plano",
         "recommended": "Recomendado",
         "currentPlan": "Plano atual",
@@ -100,11 +86,7 @@
       "includes": {
         "media": "Imagem, vídeo, música e 3D",
         "voice": "Ditado e leitura em voz alta",
-        "byok": "Use seus próprios modelos e chaves",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Use seus próprios modelos e chaves"
       },
       "mobile": {
         "usageRow": "Este mês",
@@ -1014,9 +996,6 @@
       "max": "Máximo",
       "medium": "Médio",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "Planos de IA"
     },
     "voiceAgent": {
       "description": "Mostra controles de voz e chamada. O ditado funciona de qualquer forma.",

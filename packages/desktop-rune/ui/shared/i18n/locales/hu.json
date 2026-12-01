@@ -260,8 +260,7 @@
         "reasoningUpdateFailed": "A gondolkodási erőfeszítés frissítése sikertelen.",
         "triggerLabel": "Modell: {model}",
         "unavailable": "Nem érhető el",
-        "updateFailedTitle": "Nem sikerült frissíteni a modellbeállításokat",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Nem sikerült frissíteni a modellbeállításokat"
       },
       "modelMention": {
         "enginesLabel": "Motorok",
@@ -584,14 +583,14 @@
         "oneTimeNote": "Egyszeri, nem újul meg",
         "used": "Felhasznált",
         "held": "Futó munkára lefoglalva",
-        "rolling": "{hours} órás korlát",
-        "weekly": "Heti korlát",
+        "rolling": "Következő {hours} óra",
+        "weekly": "Ezen a héten",
         "resets": "Megújul: {date}",
         "startsNext": "A következő használattal indul",
         "credit": "Extra kredit",
         "creditHint": "Akkor használódik, amikor a csomagod kerete elfogy.",
         "outTitle": "Egyelőre elfogyott a kereted",
-        "outBody": "{date} nullázódik. Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
+        "outBody": "A kereted megújul: {date}. Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
         "outBodyNoDate": "Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
         "freeOutTitle": "Elhasználtad az ingyenes keretet",
         "freeOutBody": "Válassz csomagot vagy adj hozzá kreditet a folytatáshoz.",
@@ -602,18 +601,7 @@
         "usedMonth": "felhasználva ebben a hónapban",
         "usedOneTime": "az ingyenes keretedből felhasználva",
         "rollingNote": "Elosztja a használatot, hogy egy sűrű időszak ne merítse ki az egész hetet.",
-        "weeklyNote": "Elosztja a használatot, hogy egy hét ne merítse ki az egész hónapot.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "A {hours} órás korlátod {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják.",
-          "weekly": "A heti korlátod {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják.",
-          "monthly": "Az e havi keret {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják."
-        },
-        "outLimit": {
-          "rolling": "Felhasználtad a teljes {hours} órás korlátodat",
-          "weekly": "Felhasználtad a teljes heti korlátodat",
-          "monthly": "Felhasználtad a teljes e havi keretet"
-        }
+        "weeklyNote": "Elosztja a használatot, hogy egy hét ne merítse ki az egész hónapot."
       },
       "plan": {
         "title": "Csomag",
@@ -640,13 +628,7 @@
         "media": "Kép, videó, zene és 3D",
         "voice": "Diktálás és felolvasás",
         "drive": "{size} Drive-tárhely",
-        "byok": "Saját modellek és kulcsok",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Saját modellek és kulcsok"
       },
       "credit": {
         "title": "Extra kredit",
@@ -737,11 +719,7 @@
       "pillLeadChatGpt": "Van ChatGPT-d?",
       "pillLeadClaudeChatGpt": "Van Claude vagy ChatGPT előfizetésed?",
       "pillAction": "Csatlakoztasd az előfizetésed",
-      "continue": "Csatlakoztattam: {plan}. Folytasd.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "Csatlakoztattam: {plan}. Folytasd."
     }
   },
   "cloudBrowser": {

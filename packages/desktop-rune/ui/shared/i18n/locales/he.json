@@ -266,8 +266,7 @@
         "reasoningUpdateFailed": "עדכון עומק החשיבה נכשל.",
         "triggerLabel": "מודל: {model}",
         "unavailable": "לא זמין",
-        "updateFailedTitle": "לא ניתן היה לעדכן את הגדרות המודל",
-        "planSuffix": "plan"
+        "updateFailedTitle": "לא ניתן היה לעדכן את הגדרות המודל"
       },
       "modelMention": {
         "enginesLabel": "מנועים",
@@ -590,14 +589,14 @@
         "oneTimeNote": "חד-פעמי, לא מתאפס",
         "used": "נוצל",
         "held": "שמור לעבודה פעילה",
-        "rolling": "מגבלת {hours} שעות",
-        "weekly": "מגבלה שבועית",
+        "rolling": "{hours} השעות הבאות",
+        "weekly": "השבוע",
         "resets": "מתאפס {date}",
         "startsNext": "מתחיל בשימוש הבא שלך",
         "credit": "קרדיט נוסף",
         "creditHint": "בשימוש כשתקציב התוכנית שלך נגמר.",
         "outTitle": "השימוש שלך נגמר לעת עתה",
-        "outBody": "היא מתאפסת {date}. הוסף קרדיט או שדרג כדי להמשיך עכשיו.",
+        "outBody": "התקציב שלך מתאפס {date}. הוסף קרדיט או שדרג כדי להמשיך עכשיו.",
         "outBodyNoDate": "הוסף קרדיט או שדרג כדי להמשיך עכשיו.",
         "freeOutTitle": "ניצלת את השימוש החינמי שלך",
         "freeOutBody": "בחר תוכנית או הוסף קרדיט כדי להמשיך.",
@@ -608,18 +607,7 @@
         "usedMonth": "נוצל החודש",
         "usedOneTime": "מהשימוש החינמי שלך נוצל",
         "rollingNote": "מפזר את השימוש כך שתקופה עמוסה אחת לא תנצל את כל השבוע.",
-        "weeklyNote": "מפזר את השימוש כך ששבוע אחד לא ינצל את כל החודש.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "השתמשת ב-{percent} ממגבלת {hours} השעות, לכן צ'אטים חדשים משתמשים במודל הקל יותר עד {date}.",
-          "weekly": "השתמשת ב-{percent} מהמגבלה השבועית, לכן צ'אטים חדשים משתמשים במודל הקל יותר עד {date}.",
-          "monthly": "השתמשת ב-{percent} מההקצבה של החודש, לכן צ'אטים חדשים משתמשים במודל הקל יותר עד {date}."
-        },
-        "outLimit": {
-          "rolling": "השתמשת בכל מגבלת {hours} השעות",
-          "weekly": "השתמשת בכל המגבלה השבועית",
-          "monthly": "השתמשת בכל ההקצבה של החודש"
-        }
+        "weeklyNote": "מפזר את השימוש כך ששבוע אחד לא ינצל את כל החודש."
       },
       "plan": {
         "title": "תוכנית",
@@ -646,13 +634,7 @@
         "media": "תמונות, וידאו, מוזיקה ותלת-ממד",
         "voice": "הכתבה והקראה",
         "drive": "{size} אחסון ב-Drive",
-        "byok": "השתמשו במודלים ובמפתחות שלכם",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "השתמשו במודלים ובמפתחות שלכם"
       },
       "credit": {
         "title": "קרדיט נוסף",
@@ -743,11 +725,7 @@
       "pillLeadChatGpt": "יש לך ChatGPT?",
       "pillLeadClaudeChatGpt": "יש לך Claude או ChatGPT?",
       "pillAction": "חבר את התוכנית שלך",
-      "continue": "חיברתי את {plan}. אפשר להמשיך.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "חיברתי את {plan}. אפשר להמשיך."
     }
   },
   "cloudBrowser": {

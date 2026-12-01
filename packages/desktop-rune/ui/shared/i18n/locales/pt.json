@@ -266,8 +266,7 @@
         "reasoningUpdateFailed": "Não foi possível atualizar o esforço de raciocínio.",
         "triggerLabel": "Modelo: {model}",
         "unavailable": "Indisponível",
-        "updateFailedTitle": "Não foi possível atualizar as configurações de modelos",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Não foi possível atualizar as configurações de modelos"
       },
       "modelMention": {
         "enginesLabel": "Motores",
@@ -590,14 +589,14 @@
         "oneTimeNote": "Único, não é renovado",
         "used": "Usado",
         "held": "Reservado por trabalho em andamento",
-        "rolling": "Limite de {hours} horas",
-        "weekly": "Limite semanal",
+        "rolling": "Próximas {hours} horas",
+        "weekly": "Esta semana",
         "resets": "Renova: {date}",
         "startsNext": "Começa no seu próximo uso",
         "credit": "Crédito extra",
         "creditHint": "Usado quando o orçamento do seu plano acaba.",
         "outTitle": "Seu uso acabou por enquanto",
-        "outBody": "Ele é redefinido {date}. Adicione crédito ou faça upgrade para continuar agora.",
+        "outBody": "Seu orçamento renova: {date}. Adicione crédito ou faça upgrade para continuar agora.",
         "outBodyNoDate": "Adicione crédito ou faça upgrade para continuar agora.",
         "freeOutTitle": "Você usou seu uso gratuito",
         "freeOutBody": "Escolha um plano ou adicione crédito para continuar.",
@@ -608,18 +607,7 @@
         "usedMonth": "usado este mês",
         "usedOneTime": "do seu uso gratuito usado",
         "rollingNote": "Distribui seu uso para que um período intenso não esgote a semana.",
-        "weeklyNote": "Distribui seu uso para que uma semana não esgote o mês.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Você usou {percent} do seu limite de {hours} horas, então novos chats usam o modelo mais leve até {date}.",
-          "weekly": "Você usou {percent} do seu limite semanal, então novos chats usam o modelo mais leve até {date}.",
-          "monthly": "Você usou {percent} da franquia deste mês, então novos chats usam o modelo mais leve até {date}."
-        },
-        "outLimit": {
-          "rolling": "Você usou todo o seu limite de {hours} horas",
-          "weekly": "Você usou todo o seu limite semanal",
-          "monthly": "Você usou toda a franquia deste mês"
-        }
+        "weeklyNote": "Distribui seu uso para que uma semana não esgote o mês."
       },
       "plan": {
         "title": "Plano",
@@ -646,13 +634,7 @@
         "media": "Imagem, vídeo, música e 3D",
         "voice": "Ditado e leitura em voz alta",
         "drive": "{size} de armazenamento no Drive",
-        "byok": "Use seus próprios modelos e chaves",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Use seus próprios modelos e chaves"
       },
       "credit": {
         "title": "Crédito extra",
@@ -743,11 +725,7 @@
       "pillLeadChatGpt": "Tem ChatGPT?",
       "pillLeadClaudeChatGpt": "Tem Claude ou ChatGPT?",
       "pillAction": "Conecte seu plano",
-      "continue": "Conectei o {plan}. Pode continuar.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "Conectei o {plan}. Pode continuar."
     }
   },
   "cloudBrowser": {

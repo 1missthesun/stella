@@ -260,8 +260,7 @@
         "reasoningUpdateFailed": "Redeneerinspanning bijwerken mislukt.",
         "triggerLabel": "Model: {model}",
         "unavailable": "Niet beschikbaar",
-        "updateFailedTitle": "Kon modelinstellingen niet bijwerken",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Kon modelinstellingen niet bijwerken"
       },
       "modelMention": {
         "enginesLabel": "Engines",
@@ -584,14 +583,14 @@
         "oneTimeNote": "Eenmalig, wordt niet gereset",
         "used": "Gebruikt",
         "held": "Gereserveerd door lopend werk",
-        "rolling": "Limiet van {hours} uur",
-        "weekly": "Weeklimiet",
+        "rolling": "Komende {hours} uur",
+        "weekly": "Deze week",
         "resets": "Reset: {date}",
         "startsNext": "Begint bij je volgende gebruik",
         "credit": "Extra tegoed",
         "creditHint": "Gebruikt zodra het budget van je abonnement op is.",
         "outTitle": "Je gebruik is voorlopig op",
-        "outBody": "Hij wordt {date} gereset. Voeg tegoed toe of upgrade om nu verder te gaan.",
+        "outBody": "Je budget wordt gereset: {date}. Voeg tegoed toe of upgrade om nu door te gaan.",
         "outBodyNoDate": "Voeg tegoed toe of upgrade om nu door te gaan.",
         "freeOutTitle": "Je hebt je gratis gebruik opgebruikt",
         "freeOutBody": "Kies een abonnement of voeg tegoed toe om door te gaan.",
@@ -602,18 +601,7 @@
         "usedMonth": "gebruikt deze maand",
         "usedOneTime": "van je gratis gebruik gebruikt",
         "rollingNote": "Spreidt je gebruik zodat één drukke periode niet de hele week opmaakt.",
-        "weeklyNote": "Spreidt je gebruik zodat één week niet de hele maand opmaakt.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Je hebt {percent} van je limiet van {hours} uur gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model.",
-          "weekly": "Je hebt {percent} van je weeklimiet gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model.",
-          "monthly": "Je hebt {percent} van het tegoed van deze maand gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model."
-        },
-        "outLimit": {
-          "rolling": "Je hebt je hele limiet van {hours} uur gebruikt",
-          "weekly": "Je hebt je hele weeklimiet gebruikt",
-          "monthly": "Je hebt het hele tegoed van deze maand gebruikt"
-        }
+        "weeklyNote": "Spreidt je gebruik zodat één week niet de hele maand opmaakt."
       },
       "plan": {
         "title": "Abonnement",
@@ -640,13 +628,7 @@
         "media": "Afbeelding, video, muziek en 3D",
         "voice": "Dicteren en voorlezen",
         "drive": "{size} Drive-opslag",
-        "byok": "Gebruik je eigen modellen en sleutels",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Gebruik je eigen modellen en sleutels"
       },
       "credit": {
         "title": "Extra tegoed",
@@ -737,11 +719,7 @@
       "pillLeadChatGpt": "Heb je ChatGPT?",
       "pillLeadClaudeChatGpt": "Heb je Claude of ChatGPT?",
       "pillAction": "Koppel je abonnement",
-      "continue": "Ik heb {plan} gekoppeld. Ga verder.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "Ik heb {plan} gekoppeld. Ga verder."
     }
   },
   "cloudBrowser": {

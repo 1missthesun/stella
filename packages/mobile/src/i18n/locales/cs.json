@@ -61,35 +61,21 @@
     },
     "v3": {
       "usage": {
-        "title": "Využití",
         "oneTimeNote": "Jednorázové, neobnovuje se",
-        "rolling": "Limit na {hours} hodin",
-        "weekly": "Týdenní limit",
         "resets": "Obnoví se {date}",
-        "startsNext": "Začne při dalším použití",
         "credit": "Kredit navíc",
         "outTitle": "Využití ti zatím došlo",
-        "outBody": "Obnoví se {date}. Chcete-li pokračovat hned, přidejte kredit nebo přejděte na vyšší tarif.",
+        "outBody": "Rozpočet se obnoví {date}. Přidej kredit nebo přejdi na vyšší plán a pokračuj hned.",
         "outBodyNoDate": "Přidej kredit nebo přejdi na vyšší plán a pokračuj hned.",
         "freeOutTitle": "Vyčerpal(a) jsi bezplatné využití",
         "freeOutBody": "Vyber plán nebo přidej kredit a pokračuj.",
         "creditTitle": "Běží na kreditu navíc",
         "creditBody": "Limit tvého plánu je vyčerpán do {date}. Kredit do té doby pokryje práci Stelly.",
         "upgradeTo": "Přejít na {plan}",
-        "percentUsed": "Využito {percent}",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Využili jste {percent} limitu na {hours} hodin, takže nové chaty používají lehčí model až do {date}.",
-          "weekly": "Využili jste {percent} týdenního limitu, takže nové chaty používají lehčí model až do {date}.",
-          "monthly": "Využili jste {percent} příspěvku na tento měsíc, takže nové chaty používají lehčí model až do {date}."
-        },
-        "outLimit": {
-          "rolling": "Vyčerpali jste celý limit na {hours} hodin",
-          "weekly": "Vyčerpali jste celý týdenní limit",
-          "monthly": "Vyčerpali jste celý příspěvek na tento měsíc"
-        }
+        "percentUsed": "Využito {percent}"
       },
       "plan": {
+        "lede": "Stejná Stella v každém tarifu. Větší tarify dávají více využití.",
         "heading": "Vyberte si tarif",
         "recommended": "Doporučeno",
         "currentPlan": "Aktuální tarif",
@@ -101,11 +87,7 @@
       "includes": {
         "media": "Obrázky, video, hudba a 3D",
         "voice": "Diktování a předčítání",
-        "byok": "Vlastní modely a klíče",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Vlastní modely a klíče"
       },
       "mobile": {
         "usageRow": "Tento měsíc",
@@ -1015,9 +997,6 @@
       "max": "Maximální",
       "medium": "Střední",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "Tarify AI"
     },
     "voiceAgent": {
       "description": "Zobrazí ovládání hlasu a hovorů. Diktování funguje tak jako tak.",

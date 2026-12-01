@@ -59,35 +59,21 @@
     },
     "v3": {
       "usage": {
-        "title": "Usage",
         "oneTimeNote": "One-time, doesn't reset",
-        "rolling": "{hours}-hour limit",
-        "weekly": "Weekly limit",
         "resets": "Resets {date}",
-        "startsNext": "Starts with your next use",
         "credit": "Extra credit",
-        "outTitle": "You've reached your limit for now",
-        "outBody": "It resets {date}. Add credit or upgrade to keep going now.",
+        "outTitle": "You're out of usage for now",
+        "outBody": "Your budget resets {date}. Add credit or upgrade to keep going now.",
         "outBodyNoDate": "Add credit or upgrade to keep going now.",
         "freeOutTitle": "You've used your free usage",
         "freeOutBody": "Choose a plan or add credit to keep going.",
         "creditTitle": "Running on extra credit",
         "creditBody": "Your plan's limit is used up until {date}. Credit covers what Stella does until then.",
         "upgradeTo": "Upgrade to {plan}",
-        "percentUsed": "{percent} used",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "You've used {percent} of your {hours}-hour limit, so new chats use the lighter model until {date}.",
-          "weekly": "You've used {percent} of your weekly limit, so new chats use the lighter model until {date}.",
-          "monthly": "You've used {percent} of this month's allowance, so new chats use the lighter model until {date}."
-        },
-        "outLimit": {
-          "rolling": "You've used all of your {hours}-hour limit",
-          "weekly": "You've used all of your weekly limit",
-          "monthly": "You've used all of this month's allowance"
-        }
+        "percentUsed": "{percent} used"
       },
       "plan": {
+        "lede": "Same Stella on every plan. Bigger plans give you more usage.",
         "heading": "Choose your plan",
         "recommended": "Recommended",
         "currentPlan": "Current plan",
@@ -99,11 +85,7 @@
       "includes": {
         "media": "Image, video, music and 3D",
         "voice": "Dictation and read-aloud",
-        "byok": "Bring your own models and keys",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Bring your own models and keys"
       },
       "mobile": {
         "usageRow": "This month",
@@ -111,9 +93,9 @@
       },
       "tagline": {
         "free": "Try Stella",
-        "plus": "Smarter Stella",
-        "pro": "Smarter Stella, more use",
-        "max": "Smarter Stella, highest use"
+        "plus": "More usage",
+        "pro": "Higher usage",
+        "max": "Highest usage"
       }
     }
   },
@@ -1013,9 +995,6 @@
       "max": "Max",
       "medium": "Medium",
       "xhigh": "XHigh"
-    },
-    "tabs": {
-      "ai": "AI plans"
     },
     "voiceAgent": {
       "description": "Show voice and call controls. Dictation works either way.",

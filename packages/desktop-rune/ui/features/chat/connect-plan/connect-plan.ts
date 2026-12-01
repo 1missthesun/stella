@@ -32,10 +32,9 @@ export const connectPlanCopy = (
       description: translateNow(`${K}.chooseBodyNoResend`),
     };
   }
-  // The plans and the "connect a plan you already have" row below say the rest.
   return {
     title: translateNow(`${K}.outTitle`),
-    description: chatGptOnly ? translateNow(`${K}.outBodyChatGpt`) : "",
+    description: translateNow(chatGptOnly ? `${K}.outBodyChatGpt` : `${K}.outBody`),
   };
 };
 
@@ -68,15 +67,12 @@ export const openConnectPlan = (input: OpenConnectPlanInput): void => {
   const fallback: ToastOptions = {
     title,
     description,
-    variant: "default",
+    variant: input.reason === "allowance-near" ? "default" : "error",
     duration: 10000,
-    action:
-      input.reason === "no-engine" || input.reason === "stronger-model"
-        ? { label: connectPlanActionLabel(), onClick: openEngineConnectFallback }
-        : { label: translateNow(`${K}.plans`), onClick: openPlans },
+    action: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback },
     ...(input.reason === "no-engine" || input.reason === "stronger-model"
       ? {}
-      : { secondaryAction: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback } }),
+      : { secondaryAction: { label: translateNow(`${K}.plans`), onClick: openPlans } }),
   };
   presentComposerNotice(
     {

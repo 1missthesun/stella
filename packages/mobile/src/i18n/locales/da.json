@@ -59,35 +59,21 @@
     },
     "v3": {
       "usage": {
-        "title": "Forbrug",
         "oneTimeNote": "Engangs, nulstilles ikke",
-        "rolling": "{hours}-timersgrænse",
-        "weekly": "Ugentlig grænse",
         "resets": "Nulstilles {date}",
-        "startsNext": "Starter ved din næste brug",
         "credit": "Ekstra kredit",
         "outTitle": "Dit forbrug er opbrugt for nu",
-        "outBody": "Den nulstilles {date}. Tilføj kredit eller opgrader for at fortsætte nu.",
+        "outBody": "Dit budget nulstilles {date}. Tilføj kredit eller opgrader for at fortsætte nu.",
         "outBodyNoDate": "Tilføj kredit eller opgrader for at fortsætte nu.",
         "freeOutTitle": "Du har brugt dit gratis forbrug",
         "freeOutBody": "Vælg et abonnement eller tilføj kredit for at fortsætte.",
         "creditTitle": "Kører på ekstra kredit",
         "creditBody": "Dit abonnements grænse er opbrugt indtil {date}. Kreditten dækker, hvad Stella laver indtil da.",
         "upgradeTo": "Opgrader til {plan}",
-        "percentUsed": "{percent} brugt",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Du har brugt {percent} af din {hours}-timersgrænse, så nye chats bruger den lettere model indtil {date}.",
-          "weekly": "Du har brugt {percent} af din ugentlige grænse, så nye chats bruger den lettere model indtil {date}.",
-          "monthly": "Du har brugt {percent} af denne måneds forbrug, så nye chats bruger den lettere model indtil {date}."
-        },
-        "outLimit": {
-          "rolling": "Du har brugt hele din {hours}-timersgrænse",
-          "weekly": "Du har brugt hele din ugentlige grænse",
-          "monthly": "Du har brugt hele denne måneds forbrug"
-        }
+        "percentUsed": "{percent} brugt"
       },
       "plan": {
+        "lede": "Den samme Stella på alle abonnementer. Større abonnementer giver mere forbrug.",
         "heading": "Vælg dit abonnement",
         "recommended": "Anbefalet",
         "currentPlan": "Nuværende abonnement",
@@ -99,11 +85,7 @@
       "includes": {
         "media": "Billede, video, musik og 3D",
         "voice": "Diktering og oplæsning",
-        "byok": "Brug dine egne modeller og nøgler",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Brug dine egne modeller og nøgler"
       },
       "mobile": {
         "usageRow": "Denne måned",
@@ -1013,9 +995,6 @@
       "max": "Maks.",
       "medium": "Mellem",
       "xhigh": "Ekstra"
-    },
-    "tabs": {
-      "ai": "AI-abonnementer"
     },
     "voiceAgent": {
       "description": "Vis stemme- og opkaldsknapper. Diktering virker uanset hvad.",

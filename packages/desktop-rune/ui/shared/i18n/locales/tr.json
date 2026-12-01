@@ -260,8 +260,7 @@
         "reasoningUpdateFailed": "Akıl yürütme düzeyi güncellenemedi.",
         "triggerLabel": "Model: {model}",
         "unavailable": "Kullanılamıyor",
-        "updateFailedTitle": "Model ayarları güncellenemedi",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Model ayarları güncellenemedi"
       },
       "modelMention": {
         "enginesLabel": "Motorlar",
@@ -584,14 +583,14 @@
         "oneTimeNote": "Tek seferlik, sıfırlanmaz",
         "used": "Kullanılan",
         "held": "Süren işler için ayrıldı",
-        "rolling": "{hours} saatlik limit",
-        "weekly": "Haftalık limit",
+        "rolling": "Sonraki {hours} saat",
+        "weekly": "Bu hafta",
         "resets": "Sıfırlanma: {date}",
         "startsNext": "Bir sonraki kullanımınla başlar",
         "credit": "Ek kredi",
         "creditHint": "Planının bütçesi bittiğinde kullanılır.",
         "outTitle": "Şimdilik kullanımın bitti",
-        "outBody": "{date} sıfırlanır. Hemen devam etmek için kredi ekleyin veya planınızı yükseltin.",
+        "outBody": "Bütçen sıfırlanma tarihi: {date}. Hemen devam etmek için kredi ekle veya yükselt.",
         "outBodyNoDate": "Hemen devam etmek için kredi ekle veya yükselt.",
         "freeOutTitle": "Ücretsiz kullanımını bitirdin",
         "freeOutBody": "Devam etmek için bir plan seç veya kredi ekle.",
@@ -602,18 +601,7 @@
         "usedMonth": "bu ay kullanıldı",
         "usedOneTime": "ücretsiz kullanımınızdan kullanıldı",
         "rollingNote": "Kullanımınızı yayar; yoğun bir dönem tüm haftayı tüketmez.",
-        "weeklyNote": "Kullanımınızı yayar; bir hafta tüm ayı tüketmez.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "{hours} saatlik limitinizin {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır.",
-          "weekly": "Haftalık limitinizin {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır.",
-          "monthly": "Bu ayki kullanım hakkınızın {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır."
-        },
-        "outLimit": {
-          "rolling": "{hours} saatlik limitinizin tamamını kullandınız",
-          "weekly": "Haftalık limitinizin tamamını kullandınız",
-          "monthly": "Bu ayki kullanım hakkınızın tamamını kullandınız"
-        }
+        "weeklyNote": "Kullanımınızı yayar; bir hafta tüm ayı tüketmez."
       },
       "plan": {
         "title": "Plan",
@@ -640,13 +628,7 @@
         "media": "Görsel, video, müzik ve 3D",
         "voice": "Dikte ve sesli okuma",
         "drive": "{size} Drive depolama",
-        "byok": "Kendi modellerinizi ve anahtarlarınızı kullanın",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Kendi modellerinizi ve anahtarlarınızı kullanın"
       },
       "credit": {
         "title": "Ek kredi",
@@ -737,11 +719,7 @@
       "pillLeadChatGpt": "ChatGPT'n mi var?",
       "pillLeadClaudeChatGpt": "Claude veya ChatGPT'n mi var?",
       "pillAction": "Planını bağla",
-      "continue": "{plan} bağladım. Devam et.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "{plan} bağladım. Devam et."
     }
   },
   "cloudBrowser": {

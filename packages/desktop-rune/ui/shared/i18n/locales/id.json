@@ -254,8 +254,7 @@
         "reasoningUpdateFailed": "Gagal memperbarui upaya penalaran.",
         "triggerLabel": "Model: {model}",
         "unavailable": "Tidak tersedia",
-        "updateFailedTitle": "Tidak dapat memperbarui pengaturan model",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Tidak dapat memperbarui pengaturan model"
       },
       "modelMention": {
         "enginesLabel": "Mesin",
@@ -578,14 +577,14 @@
         "oneTimeNote": "Sekali saja, tidak direset",
         "used": "Terpakai",
         "held": "Ditahan oleh pekerjaan berjalan",
-        "rolling": "Batas {hours} jam",
-        "weekly": "Batas mingguan",
+        "rolling": "{hours} jam ke depan",
+        "weekly": "Minggu ini",
         "resets": "Direset {date}",
         "startsNext": "Dimulai saat kamu menggunakan lagi",
         "credit": "Kredit tambahan",
         "creditHint": "Dipakai saat anggaran paketmu habis.",
         "outTitle": "Penggunaanmu habis untuk sementara",
-        "outBody": "Batas direset {date}. Tambah kredit atau tingkatkan paket untuk lanjut sekarang.",
+        "outBody": "Anggaranmu direset {date}. Tambahkan kredit atau upgrade untuk lanjut sekarang.",
         "outBodyNoDate": "Tambahkan kredit atau upgrade untuk lanjut sekarang.",
         "freeOutTitle": "Penggunaan gratismu sudah habis",
         "freeOutBody": "Pilih paket atau tambahkan kredit untuk melanjutkan.",
@@ -596,18 +595,7 @@
         "usedMonth": "terpakai bulan ini",
         "usedOneTime": "dari penggunaan gratis Anda terpakai",
         "rollingNote": "Membagi penggunaan Anda agar satu periode sibuk tidak menghabiskan seminggu.",
-        "weeklyNote": "Membagi penggunaan Anda agar satu minggu tidak menghabiskan sebulan.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Kamu sudah memakai {percent} dari batas {hours} jam, jadi chat baru memakai model yang lebih ringan sampai {date}.",
-          "weekly": "Kamu sudah memakai {percent} dari batas mingguan, jadi chat baru memakai model yang lebih ringan sampai {date}.",
-          "monthly": "Kamu sudah memakai {percent} dari jatah bulan ini, jadi chat baru memakai model yang lebih ringan sampai {date}."
-        },
-        "outLimit": {
-          "rolling": "Kamu sudah memakai seluruh batas {hours} jam",
-          "weekly": "Kamu sudah memakai seluruh batas mingguan",
-          "monthly": "Kamu sudah memakai seluruh jatah bulan ini"
-        }
+        "weeklyNote": "Membagi penggunaan Anda agar satu minggu tidak menghabiskan sebulan."
       },
       "plan": {
         "title": "Paket",
@@ -634,13 +622,7 @@
         "media": "Gambar, video, musik, dan 3D",
         "voice": "Dikte dan bacakan",
         "drive": "Penyimpanan Drive {size}",
-        "byok": "Gunakan model dan kunci Anda sendiri",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Gunakan model dan kunci Anda sendiri"
       },
       "credit": {
         "title": "Kredit tambahan",
@@ -731,11 +713,7 @@
       "pillLeadChatGpt": "Punya ChatGPT?",
       "pillLeadClaudeChatGpt": "Punya Claude atau ChatGPT?",
       "pillAction": "Hubungkan paket Anda",
-      "continue": "Aku sudah menghubungkan {plan}. Lanjutkan.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "Aku sudah menghubungkan {plan}. Lanjutkan."
     }
   },
   "cloudBrowser": {

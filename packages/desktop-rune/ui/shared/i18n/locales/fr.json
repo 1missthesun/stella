@@ -266,8 +266,7 @@
         "reasoningUpdateFailed": "Échec de la mise à jour de l’effort de raisonnement.",
         "triggerLabel": "Modèle : {model}",
         "unavailable": "Indisponible",
-        "updateFailedTitle": "Impossible de mettre à jour les réglages de modèle",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Impossible de mettre à jour les réglages de modèle"
       },
       "modelMention": {
         "enginesLabel": "Moteurs",
@@ -590,14 +589,14 @@
         "oneTimeNote": "Unique, ne se renouvelle pas",
         "used": "Utilisé",
         "held": "Réservé par le travail en cours",
-        "rolling": "Limite de {hours} heures",
-        "weekly": "Limite hebdomadaire",
+        "rolling": "{hours} prochaines heures",
+        "weekly": "Cette semaine",
         "resets": "Réinitialisation : {date}",
         "startsNext": "Commence à ta prochaine utilisation",
         "credit": "Crédit supplémentaire",
         "creditHint": "Utilisé une fois le budget de ton forfait épuisé.",
         "outTitle": "Tu n'as plus d'utilisation pour l'instant",
-        "outBody": "Elle se réinitialise {date}. Ajoutez du crédit ou passez à une offre supérieure pour continuer maintenant.",
+        "outBody": "Ton budget se réinitialise : {date}. Ajoute du crédit ou passe à un forfait supérieur pour continuer maintenant.",
         "outBodyNoDate": "Ajoute du crédit ou passe à un forfait supérieur pour continuer maintenant.",
         "freeOutTitle": "Tu as utilisé ton utilisation gratuite",
         "freeOutBody": "Choisis un forfait ou ajoute du crédit pour continuer.",
@@ -608,18 +607,7 @@
         "usedMonth": "utilisé ce mois-ci",
         "usedOneTime": "de votre utilisation gratuite utilisé",
         "rollingNote": "Répartit votre utilisation pour qu'une période chargée n'épuise pas la semaine.",
-        "weeklyNote": "Répartit votre utilisation pour qu'une semaine n'épuise pas le mois.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Vous avez utilisé {percent} de votre limite de {hours} heures, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}.",
-          "weekly": "Vous avez utilisé {percent} de votre limite hebdomadaire, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}.",
-          "monthly": "Vous avez utilisé {percent} de l'allocation de ce mois, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}."
-        },
-        "outLimit": {
-          "rolling": "Vous avez utilisé toute votre limite de {hours} heures",
-          "weekly": "Vous avez utilisé toute votre limite hebdomadaire",
-          "monthly": "Vous avez utilisé toute l'allocation de ce mois"
-        }
+        "weeklyNote": "Répartit votre utilisation pour qu'une semaine n'épuise pas le mois."
       },
       "plan": {
         "title": "Forfait",
@@ -646,13 +634,7 @@
         "media": "Image, vidéo, musique et 3D",
         "voice": "Dictée et lecture à voix haute",
         "drive": "{size} de stockage Drive",
-        "byok": "Vos propres modèles et clés",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Vos propres modèles et clés"
       },
       "credit": {
         "title": "Crédit supplémentaire",
@@ -743,11 +725,7 @@
       "pillLeadChatGpt": "Vous avez ChatGPT ?",
       "pillLeadClaudeChatGpt": "Vous avez Claude ou ChatGPT ?",
       "pillAction": "Connectez votre forfait",
-      "continue": "J'ai connecté {plan}. Vas-y.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "J'ai connecté {plan}. Vas-y."
     }
   },
   "cloudBrowser": {

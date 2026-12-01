@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
 import { isEngineConnectionUsable } from "@stella/contracts/backend/engines";
-import { isPaidBillingPlan, PAID_BILLING_PLANS, PLAN_CATALOG, type PaidBillingPlan } from "@stella/contracts/billing-plans";
+import { isPaidBillingPlan, PLAN_CATALOG } from "@stella/contracts/billing-plans";
 import { DEFAULT_REASONING_EFFORT } from "@stella/contracts/reasoning-effort";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { showToast } from "@/ui/toast";
@@ -26,7 +26,7 @@ import { cloudSendRecovery } from "@/features/cloud/cloud-send-recovery";
 import { useEngineConnect } from "@/features/cloud/use-engine-connect";
 import { switchEngine } from "@/global/settings/lib/switch-engine";
 import { STELLA_SEND_MESSAGE_EVENT } from "@/shared/lib/stella-send-message";
-import { connectPlanChatGptOnly, openOtherModels, openPlans } from "./connect-plan";
+import { connectPlanChatGptOnly, openOtherModels } from "./connect-plan";
 import { geminiAssistantModel, routeAssistantToModel } from "./route-assistant";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
 import type { ConnectPlanOptionId } from "./connect-plan-types";
@@ -41,17 +41,6 @@ export type ConnectPlanOption = {
   brand: "openai" | "anthropic" | "antigravity";
   pending: boolean;
   disabled: boolean;
-};
-
-export type PaidPlanOffer = {
-  id: PaidBillingPlan;
-  label: string;
-  price: string;
-  tagline: string;
-  recommended: boolean;
-  pending: boolean;
-  disabled: boolean;
-  start: () => void;
 };
 
 export type ConnectPlanFlow =
@@ -106,8 +95,7 @@ export function useConnectPlan({
   const claudeLocal = useClaudeLocalAccounts();
   const antigravity = useAntigravity();
   const connect = useEngineConnect();
-  const [pending, setPending] = useState<ConnectPlanOptionId | PaidBillingPlan | null>(null);
-  const [selectedPaidPlan, setSelectedPaidPlan] = useState<PaidBillingPlan>("plus");
+  const [pending, setPending] = useState<ConnectPlanOptionId | "plus" | null>(null);
   const [geminiStarted, setGeminiStarted] = useState(false);
   const [checkoutOpened, setCheckoutOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,17 +120,21 @@ export function useConnectPlan({
       if (state.resend) state.resend();
       else if (message) sendKept(message);
       const resending = Boolean(state.resend || message);
-      const planLabel = PLAN_CATALOG[selectedPaidPlan].label;
       showToast({
-        title:
+        title: t(
           doneTitleKey === "plusReady"
-            ? t(resending ? `${K}.planSending` : `${K}.planReady`, { plan: planLabel })
-            : t(resending ? `${K}.sending` : `${K}.connected`),
+            ? resending
+              ? `${K}.plusSending`
+              : `${K}.plusReady`
+            : resending
+              ? `${K}.sending`
+              : `${K}.connected`,
+        ),
         variant: "success",
         duration: 4000,
       });
     },
-    [onDismiss, selectedPaidPlan, state, t],
+    [onDismiss, state, t],
   );
   const done = useCallback(() => finish("connected"), [finish]);
 
@@ -335,95 +327,44 @@ export function useConnectPlan({
               ? "waiting"
               : null;
 
-  const formatMonthlyPrice = useCallback(
-    (id: PaidBillingPlan) =>
+  const plusPrice = useMemo(
+    () =>
       new Intl.NumberFormat(locale, {
         style: "currency",
-        currency: PLAN_CATALOG[id].currency.toUpperCase(),
+        currency: PLAN_CATALOG.plus.currency.toUpperCase(),
         maximumFractionDigits: 0,
-      }).format(PLAN_CATALOG[id].monthlyPriceCents / 100),
+      }).format(PLAN_CATALOG.plus.monthlyPriceCents / 100),
     [locale],
   );
 
-  const startPaidPlan = useCallback(
-    async (planId: PaidBillingPlan) => {
-      if (busy) return;
-      setError(null);
-      setPending(planId);
-      setSelectedPaidPlan(planId);
-      try {
-        const session = await backendClient.call("billing.checkout", {
-          plan: planId,
-          returnUrl: await getBillingReturnUrl(),
-        });
-        openExternalUrl(session.url);
-        setCheckoutOpened(true);
-      } catch (caught) {
-        setError(errorText(caught, t("billing.v3.notice.checkoutFailed")));
-      } finally {
-        setPending(null);
-      }
-    },
-    [busy, t],
-  );
-
-  const leadWithPaidPlans =
-    (state.reason === "allowance" || state.reason === "allowance-near") &&
-    isAuthenticated &&
-    !isSelfHostedServer();
-
-  const paidPlans = useMemo<PaidPlanOffer[]>(() => {
-    if (!leadWithPaidPlans) return [];
-    return PAID_BILLING_PLANS.map((id) => ({
-      id,
-      label: PLAN_CATALOG[id].label,
-      price: t("billing.v3.plan.perMonth", { price: formatMonthlyPrice(id) }),
-      tagline: t(`billing.v3.tagline.${id}`),
-      recommended: id === "pro",
-      pending: pending === id,
-      disabled: busy && pending !== id,
-      start: () => void startPaidPlan(id),
-    }));
-  }, [busy, formatMonthlyPrice, leadWithPaidPlans, pending, startPaidPlan, t]);
-
-  const stella =
-    !leadWithPaidPlans && !isSelfHostedServer()
-      ? {
-          label: "Stella",
-          open: () => {
-            close();
-            if (isAuthenticated) {
-              openPlans();
-              return;
-            }
-            void import("@/router").then(({ router }) => {
-              void router.navigate({
-                to: ".",
-                search: (prev: { dialog?: "auth" | "connect" }) => ({ ...prev, dialog: "auth" as const }),
-              });
-            });
-          },
-        }
-      : null;
+  const startPlus = useCallback(async () => {
+    if (pending) return;
+    setError(null);
+    setPending("plus");
+    try {
+      const session = await backendClient.call("billing.checkout", {
+        plan: "plus",
+        returnUrl: await getBillingReturnUrl(),
+      });
+      openExternalUrl(session.url);
+      setCheckoutOpened(true);
+    } catch (caught) {
+      setError(errorText(caught, t("billing.v3.notice.checkoutFailed")));
+    } finally {
+      setPending(null);
+    }
+  }, [pending, t]);
 
   const plus =
-    !leadWithPaidPlans &&
-    state.reason !== "no-engine" &&
-    state.reason !== "stronger-model" &&
-    isAuthenticated &&
-    !isSelfHostedServer()
+    state.reason !== "no-engine" && state.reason !== "stronger-model" && isAuthenticated && !isSelfHostedServer()
       ? {
           lead: t(`${K}.noPlan`),
-          label: t(`${K}.plus`, { price: formatMonthlyPrice("plus") }),
+          label: t(`${K}.plus`, { price: plusPrice }),
           busy: pending === "plus",
           opened: checkoutOpened,
-          start: () => void startPaidPlan("plus"),
+          start: () => void startPlus(),
         }
       : null;
-
-  const connectLead = leadWithPaidPlans
-    ? t(chatGptOnly ? `${K}.orConnectChatGpt` : `${K}.orConnect`)
-    : null;
 
   const other = chatGptOnly
     ? null
@@ -440,9 +381,6 @@ export function useConnectPlan({
     reason: state.reason,
     title: notice.title,
     description: notice.description,
-    leadWithPaidPlans,
-    paidPlans,
-    connectLead,
     options,
     run: (id: ConnectPlanOptionId) => void run(id),
     flow,
@@ -454,7 +392,6 @@ export function useConnectPlan({
     retryGemini: () => void startGemini(),
     cancel,
     close,
-    stella,
     plus,
     other,
     fine: checkoutOpened ? t("billing.v3.notice.checkoutOpened") : null,

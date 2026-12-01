@@ -272,8 +272,7 @@
         "reasoningUpdateFailed": "Не удалось обновить глубину рассуждений.",
         "triggerLabel": "Модель: {model}",
         "unavailable": "Недоступно",
-        "updateFailedTitle": "Не удалось обновить настройки моделей",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Не удалось обновить настройки моделей"
       },
       "modelMention": {
         "enginesLabel": "Движки",
@@ -596,14 +595,14 @@
         "oneTimeNote": "Разово, не обновляется",
         "used": "Израсходовано",
         "held": "Зарезервировано текущей работой",
-        "rolling": "Лимит на {hours} ч",
-        "weekly": "Недельный лимит",
+        "rolling": "Следующие {hours} ч",
+        "weekly": "Эта неделя",
         "resets": "Обновится {date}",
         "startsNext": "Начнётся при следующем использовании",
         "credit": "Дополнительный баланс",
         "creditHint": "Используется, когда бюджет тарифа закончился.",
         "outTitle": "Лимит пока исчерпан",
-        "outBody": "Он обновится {date}. Пополните баланс или перейдите на другой тариф, чтобы продолжить сейчас.",
+        "outBody": "Бюджет обновится {date}. Пополните баланс или перейдите на тариф выше, чтобы продолжить сейчас.",
         "outBodyNoDate": "Пополните баланс или перейдите на тариф выше, чтобы продолжить сейчас.",
         "freeOutTitle": "Бесплатный лимит израсходован",
         "freeOutBody": "Выберите тариф или пополните баланс, чтобы продолжить.",
@@ -614,18 +613,7 @@
         "usedMonth": "использовано в этом месяце",
         "usedOneTime": "бесплатного объёма использовано",
         "rollingNote": "Распределяет использование, чтобы один загруженный период не исчерпал всю неделю.",
-        "weeklyNote": "Распределяет использование, чтобы одна неделя не исчерпала весь месяц.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Вы использовали {percent} лимита на {hours} ч, поэтому новые чаты используют более лёгкую модель до {date}.",
-          "weekly": "Вы использовали {percent} недельного лимита, поэтому новые чаты используют более лёгкую модель до {date}.",
-          "monthly": "Вы использовали {percent} месячного объёма, поэтому новые чаты используют более лёгкую модель до {date}."
-        },
-        "outLimit": {
-          "rolling": "Вы использовали весь лимит на {hours} ч",
-          "weekly": "Вы использовали весь недельный лимит",
-          "monthly": "Вы использовали весь объём на этот месяц"
-        }
+        "weeklyNote": "Распределяет использование, чтобы одна неделя не исчерпала весь месяц."
       },
       "plan": {
         "title": "Тариф",
@@ -652,13 +640,7 @@
         "media": "Изображения, видео, музыка и 3D",
         "voice": "Диктовка и чтение вслух",
         "drive": "{size} в Drive",
-        "byok": "Свои модели и ключи",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Свои модели и ключи"
       },
       "credit": {
         "title": "Дополнительный баланс",
@@ -749,11 +731,7 @@
       "pillLeadChatGpt": "Есть ChatGPT?",
       "pillLeadClaudeChatGpt": "Есть Claude или ChatGPT?",
       "pillAction": "Подключите свой тариф",
-      "continue": "Я подключил {plan}. Продолжай.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "Я подключил {plan}. Продолжай."
     }
   },
   "cloudBrowser": {

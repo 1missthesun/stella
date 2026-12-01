@@ -284,8 +284,7 @@
         "reasoningUpdateFailed": "تعذّر تحديث مستوى التفكير.",
         "triggerLabel": "النموذج: {model}",
         "unavailable": "غير متاح",
-        "updateFailedTitle": "تعذّر تحديث إعدادات النموذج",
-        "planSuffix": "plan"
+        "updateFailedTitle": "تعذّر تحديث إعدادات النموذج"
       },
       "modelMention": {
         "enginesLabel": "المحرّكات",
@@ -608,14 +607,14 @@
         "oneTimeNote": "لمرة واحدة، لا تتجدد",
         "used": "المستخدَم",
         "held": "محجوز للعمل الجاري",
-        "rolling": "حد {hours} ساعات",
-        "weekly": "الحد الأسبوعي",
+        "rolling": "الساعات الـ{hours} القادمة",
+        "weekly": "هذا الأسبوع",
         "resets": "تتجدد {date}",
         "startsNext": "تبدأ مع استخدامك التالي",
         "credit": "رصيد إضافي",
         "creditHint": "يُستخدم عند نفاد ميزانية خطتك.",
         "outTitle": "نفد استخدامك حاليًا",
-        "outBody": "يُعاد ضبطه {date}. أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
+        "outBody": "تتجدد ميزانيتك {date}. أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
         "outBodyNoDate": "أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
         "freeOutTitle": "لقد استخدمت استخدامك المجاني",
         "freeOutBody": "اختر خطة أو أضف رصيدًا للمتابعة.",
@@ -626,18 +625,7 @@
         "usedMonth": "مستخدم هذا الشهر",
         "usedOneTime": "من استخدامك المجاني مستخدم",
         "rollingNote": "يوزّع استخدامك حتى لا تستهلك فترة مزدحمة واحدة الأسبوع كله.",
-        "weeklyNote": "يوزّع استخدامك حتى لا يستهلك أسبوع واحد الشهر كله.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "استخدمت {percent} من حد {hours} ساعات، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}.",
-          "weekly": "استخدمت {percent} من حدك الأسبوعي، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}.",
-          "monthly": "استخدمت {percent} من رصيد هذا الشهر، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}."
-        },
-        "outLimit": {
-          "rolling": "استخدمت حد {hours} ساعات بالكامل",
-          "weekly": "استخدمت حدك الأسبوعي بالكامل",
-          "monthly": "استخدمت رصيد هذا الشهر بالكامل"
-        }
+        "weeklyNote": "يوزّع استخدامك حتى لا يستهلك أسبوع واحد الشهر كله."
       },
       "plan": {
         "title": "الخطة",
@@ -664,13 +652,7 @@
         "media": "صور وفيديو وموسيقى وثلاثي الأبعاد",
         "voice": "الإملاء والقراءة بصوت عالٍ",
         "drive": "{size} من مساحة Drive",
-        "byok": "استخدم نماذجك ومفاتيحك الخاصة",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "استخدم نماذجك ومفاتيحك الخاصة"
       },
       "credit": {
         "title": "رصيد إضافي",
@@ -761,11 +743,7 @@
       "pillLeadChatGpt": "لديك ChatGPT؟",
       "pillLeadClaudeChatGpt": "لديك Claude أو ChatGPT؟",
       "pillAction": "اربط خطتك",
-      "continue": "وصّلت {plan}. تابع.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "وصّلت {plan}. تابع."
     }
   },
   "cloudBrowser": {

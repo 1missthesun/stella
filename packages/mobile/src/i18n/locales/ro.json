@@ -60,35 +60,21 @@
     },
     "v3": {
       "usage": {
-        "title": "Utilizare",
         "oneTimeNote": "O singură dată, nu se resetează",
-        "rolling": "Limită de {hours} ore",
-        "weekly": "Limită săptămânală",
         "resets": "Se resetează {date}",
-        "startsNext": "Începe la următoarea utilizare",
         "credit": "Credit suplimentar",
         "outTitle": "Ai epuizat utilizarea deocamdată",
-        "outBody": "Se resetează {date}. Adaugă credit sau fă upgrade ca să continui acum.",
+        "outBody": "Bugetul tău se resetează {date}. Adaugă credit sau treci la un plan superior ca să continui acum.",
         "outBodyNoDate": "Adaugă credit sau treci la un plan superior ca să continui acum.",
         "freeOutTitle": "Ai folosit utilizarea gratuită",
         "freeOutBody": "Alege un plan sau adaugă credit ca să continui.",
         "creditTitle": "Funcționează pe credit suplimentar",
         "creditBody": "Limita planului tău este atinsă până la {date}. Creditul acoperă ce face Stella până atunci.",
         "upgradeTo": "Treci la {plan}",
-        "percentUsed": "{percent} folosit",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Ai folosit {percent} din limita de {hours} ore, așa că chaturile noi folosesc modelul mai ușor până la {date}.",
-          "weekly": "Ai folosit {percent} din limita săptămânală, așa că chaturile noi folosesc modelul mai ușor până la {date}.",
-          "monthly": "Ai folosit {percent} din alocarea acestei luni, așa că chaturile noi folosesc modelul mai ușor până la {date}."
-        },
-        "outLimit": {
-          "rolling": "Ai folosit toată limita de {hours} ore",
-          "weekly": "Ai folosit toată limita săptămânală",
-          "monthly": "Ai folosit toată alocarea acestei luni"
-        }
+        "percentUsed": "{percent} folosit"
       },
       "plan": {
+        "lede": "Aceeași Stella în fiecare plan. Planurile mai mari oferă mai multă utilizare.",
         "heading": "Alege-ți planul",
         "recommended": "Recomandat",
         "currentPlan": "Planul actual",
@@ -100,11 +86,7 @@
       "includes": {
         "media": "Imagine, video, muzică și 3D",
         "voice": "Dictare și citire cu voce tare",
-        "byok": "Folosește propriile modele și chei",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Folosește propriile modele și chei"
       },
       "mobile": {
         "usageRow": "Luna aceasta",
@@ -1014,9 +996,6 @@
       "max": "Maxim",
       "medium": "Mediu",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "Abonamente AI"
     },
     "voiceAgent": {
       "description": "Afișează comenzile de voce și apel. Dictarea funcționează oricum.",

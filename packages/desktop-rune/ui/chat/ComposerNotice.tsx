@@ -12,7 +12,6 @@ import { ClaudeSignInNotice } from "@/features/claude/ClaudeSignInNotice";
 import { useConnectPlanHeadsUp } from "@/features/chat/connect-plan/use-connect-plan-heads-up";
 import { useConnectPlan } from "@/features/chat/connect-plan/use-connect-plan";
 import { useConnectPlanPill } from "@/features/chat/connect-plan/use-connect-plan-pill";
-import { useLighterModelNotice } from "@/features/chat/connect-plan/use-lighter-model-notice";
 import { useClaudeLoginHeadsUp } from "@/features/claude/use-claude-login-heads-up";
 import { AntigravitySignInPrompt } from "@/features/antigravity/AntigravitySignInPrompt";
 import { ClaudeLoginPrompt } from "@/features/claude/ClaudeLoginPrompt";
@@ -24,8 +23,8 @@ import { derive, mixOklch, radius, useTokens } from "../theme";
 
 const KIND_ICON: Record<ComposerNoticeKind, IconData> = {
   "sign-in": Icons.stella.LogIn,
-  upgrade: Icons.stella.Sparkles,
-  limit: Icons.stella.Clock,
+  upgrade: Icons.stella.Lock,
+  limit: Icons.stella.AlertCircle,
   provider: Icons.stella.KeyRound,
 };
 
@@ -38,9 +37,6 @@ function useNoticeLook() {
     dismissHover: mixOklch(k.c.foreground, 8, "transparent"),
     planFill: mixOklch(k.c.foreground, 3, "transparent"),
     planHover: mixOklch(k.c.foreground, 8, "transparent"),
-    primaryHover: mixOklch(k.c.primary, 88, k.c.foreground),
-    primarySoft: mixOklch(k.c.primary, 10, "transparent"),
-    primarySoftHover: mixOklch(k.c.primary, 16, "transparent"),
     pill: mixOklch(k.c.foreground, 12, "transparent"),
     pillHover: mixOklch(k.c.foreground, 24, "transparent"),
     pillHoverFill: mixOklch(k.c.foreground, 4, "transparent"),
@@ -91,7 +87,7 @@ function NoticeFrame({
           {children}
         </col>
       ) : (
-        <row w="full" align={alignStart ? "start" : "center"} gap={compact ? 9 : 12} rowGap={10} wrap={(compact || narrow) && !alignStart}>
+        <row w="full" align={alignStart ? "start" : "center"} gap={compact ? 9 : 12} wrap={compact && !alignStart}>
           {children}
         </row>
       )}
@@ -151,15 +147,14 @@ const PILL_STYLE = { h: 28 } as const;
 
 export const ComposerNotice = ({ compact = false, conversationId }: { compact?: boolean; conversationId?: string | null }) => {
   const t = useT();
+  const tokens = useTokens();
   const notice = useComposerNotice(conversationId);
 
   useEffect(() => registerComposerNoticeSurface(), []);
   useConnectPlanHeadsUp(conversationId ?? null);
   useClaudeLoginHeadsUp();
 
-  if (!notice) {
-    return compact ? null : <ComposerQuietLine conversationId={conversationId ?? null} />;
-  }
+  if (!notice) return compact ? null : <ConnectPlanPill conversationId={conversationId ?? null} />;
   if (notice.connectPlan) return <ConnectPlanNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
   if (notice.claudeSignIn) return <ClaudeSignInNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
 
@@ -167,9 +162,10 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
     dismissComposerNotice(notice.id);
     action.onClick();
   };
+  const inline = notice.kind === "limit";
   const actions =
     notice.action || notice.secondaryAction ? (
-      <NoticeActions compact={compact} wide>
+      <NoticeActions compact={compact} wide={!inline}>
         {notice.secondaryAction ? (
           <Button variant="ghost" className="pill-btn composer-notice__secondary" {...PILL_STYLE} onClick={() => run(notice.secondaryAction!)}>
             {notice.secondaryAction.label}
@@ -186,6 +182,8 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
   return (
     <NoticeFrame
       compact={compact}
+      alignStart={inline}
+      pad={inline ? { y: 9, compactY: 7 } : undefined}
       label={notice.title}
       dismiss={{
         label: t("common.close"),
@@ -193,19 +191,26 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
           dismissComposerNotice(notice.id);
           notice.onClose?.();
         },
-        inset: compact ? 6 : 8,
+        inset: inline ? (compact ? 4 : 6) : compact ? 6 : 8,
       }}
     >
-      <NoticeTile icon={KIND_ICON[notice.kind]} compact={compact} />
-      <col grow={1} basis={180} minW={0}>
-        <NoticeTitle compact={compact}>
+      <NoticeTile icon={KIND_ICON[notice.kind]} compact={compact} color={inline ? tokens.colors.warning : undefined} />
+      <col grow={1} minW={0}>
+        <NoticeTitle compact={compact} lineHeight={inline ? (compact ? 17 : 18) : undefined}>
           {notice.title}
         </NoticeTitle>
-        {notice.description ? (
+        {inline ? (
+          <row align="center" gap={10} mt={compact ? 6 : 8} mr={compact ? -23 : -29}>
+            <NoticeSub compact={compact} mt={0} grow>
+              {notice.description ?? ""}
+            </NoticeSub>
+            {actions}
+          </row>
+        ) : notice.description ? (
           <NoticeSub compact={compact}>{notice.description}</NoticeSub>
         ) : null}
       </col>
-      {actions}
+      {inline ? null : actions}
     </NoticeFrame>
   );
 };
@@ -216,131 +221,53 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
   const plan = useConnectPlan({ notice, onDismiss });
   const { t } = plan;
   const fine = { size: 12, lineHeight: 17, color: tokens.c.textWeak } as const;
-  const connectButtons = (
-    <row w="full" gap={8} mr={-28} role="group" label={t("chat.connectPlan.chooseTitle")}>
-      {plan.options.map((option) => (
-        <row
-          key={option.id}
-          role="button"
-          focusable={!option.disabled}
-          disabled={option.disabled}
-          label={option.pending ? `${option.label}, ${t("common.loading")}` : option.label}
-          grow={1}
-          basis={0}
-          minW={0}
-          h={compact ? 36 : 40}
-          px={12}
-          align="center"
-          justify="center"
-          gap={8}
-          radius={radius.lg}
-          border={tokens.c.border}
-          fill={l.planFill}
-          hoverFill={option.disabled ? undefined : l.planHover}
-          focusFill={l.planHover}
-          opacity={option.disabled ? 0.55 : 1}
-          cursor={option.disabled || option.pending ? undefined : "pointer"}
-          onPress={option.disabled || option.pending ? undefined : () => plan.run(option.id)}
-        >
-          {option.pending ? (
-            <Icon icon={Icons.stella.LoaderCircle} size={16} strokeWidth={2} color={tokens.c.primary} spin={0.8} />
-          ) : (
-            <BrandIcon brand={option.brand} size={18} />
-          )}
-          <text size={compact ? 12.5 : 13} weight={600} color={tokens.c.textStrong} maxLines={1} truncate>
-            {option.label}
-          </text>
-        </row>
-      ))}
-      {plan.stella && !plan.plus ? (
-        <row
-          role="button"
-          focusable
-          label={plan.stella.label}
-          grow={1}
-          basis={0}
-          minW={0}
-          h={compact ? 36 : 40}
-          px={12}
-          align="center"
-          justify="center"
-          gap={8}
-          radius={radius.lg}
-          border={tokens.c.primary}
-          fill={tokens.c.primary}
-          hoverFill={l.primaryHover}
-          focusFill={l.primaryHover}
-          cursor="pointer"
-          onPress={plan.stella.open}
-        >
-          <BrandIcon brand="stella" size={18} />
-          <text size={compact ? 12.5 : 13} weight={600} color={tokens.c.primaryForeground} maxLines={1} truncate>
-            {plan.stella.label}
-          </text>
-        </row>
-      ) : null}
-    </row>
-  );
 
   return (
     <NoticeFrame compact={compact} column label={plan.title} dismiss={{ label: t("common.close"), onPress: plan.close, inset: compact ? 6 : 8 }}>
       <row w="full" align="center" gap={compact ? 9 : 12} minW={0}>
-        <NoticeTile icon={plan.reason === "no-engine" || plan.reason === "stronger-model" ? Icons.stella.Plug : Icons.stella.Sparkles} compact={compact} />
+        <NoticeTile icon={plan.reason === "no-engine" || plan.reason === "stronger-model" ? Icons.stella.Plug : Icons.stella.Lock} compact={compact} />
         <col grow={1} minW={0}>
           <NoticeTitle compact={compact}>{plan.title}</NoticeTitle>
           {plan.description ? <NoticeSub compact={compact}>{plan.description}</NoticeSub> : null}
         </col>
       </row>
 
-      {plan.leadWithPaidPlans ? (
-        <row w="full" gap={8} mr={-28} role="group" label={t("billing.v3.plan.heading")}>
-          {plan.paidPlans.map((tier) => (
-            <col
-              key={tier.id}
-              role="button"
-              focusable={!tier.disabled}
-              disabled={tier.disabled}
-              label={`${tier.label}, ${tier.price}, ${tier.tagline}`}
-              grow={1}
-              basis={0}
-              minW={0}
-              py={compact ? 8 : 10}
-              px={compact ? 10 : 12}
-              gap={3}
-              align="stretch"
-              radius={radius.lg}
-              border={tier.recommended ? tokens.c.primary : tokens.c.border}
-              fill={tier.recommended ? l.primarySoft : l.planFill}
-              hoverFill={tier.disabled ? undefined : tier.recommended ? l.primarySoftHover : l.planHover}
-              focusFill={tier.recommended ? l.primarySoftHover : l.planHover}
-              opacity={tier.disabled ? 0.55 : 1}
-              cursor={tier.disabled || tier.pending ? undefined : "pointer"}
-              onPress={tier.disabled || tier.pending ? undefined : tier.start}
-            >
-              <row w="full" align="center" justify="between" gap={6}>
-                <row align="center" gap={5} minW={0}>
-                  {tier.pending ? (
-                    <Icon icon={Icons.stella.LoaderCircle} size={13} strokeWidth={2} color={tokens.c.primary} spin={0.8} />
-                  ) : tier.recommended ? (
-                    <box w={6} h={6} radius={radius.full} fill={tokens.c.primary} shrink={false} />
-                  ) : null}
-                  <text size={compact ? 12.5 : 13.5} weight={600} color={tokens.c.textStrong} maxLines={1} truncate>
-                    {tier.label}
-                  </text>
-                </row>
-                <text size={compact ? 11.5 : 12} weight={600} color={tokens.c.textWeak} nowrap>
-                  {tier.price}
-                </text>
-              </row>
-              <text size={compact ? 11.5 : 12} weight={500} color={tokens.c.textBase} maxLines={1} truncate>
-                {tier.tagline}
-              </text>
-            </col>
-          ))}
-        </row>
-      ) : (
-        connectButtons
-      )}
+      <row w="full" gap={8} mr={-28} role="group" label={t("chat.connectPlan.chooseTitle")}>
+        {plan.options.map((option) => (
+          <row
+            key={option.id}
+            role="button"
+            focusable={!option.disabled}
+            disabled={option.disabled}
+            label={option.pending ? `${option.label}, ${t("common.loading")}` : option.label}
+            grow={1}
+            basis={0}
+            minW={0}
+            h={compact ? 36 : 40}
+            px={12}
+            align="center"
+            justify="center"
+            gap={8}
+            radius={radius.lg}
+            border={tokens.c.border}
+            fill={l.planFill}
+            hoverFill={option.disabled ? undefined : l.planHover}
+            focusFill={l.planHover}
+            opacity={option.disabled ? 0.55 : 1}
+            cursor={option.disabled || option.pending ? undefined : "pointer"}
+            onPress={option.disabled || option.pending ? undefined : () => plan.run(option.id)}
+          >
+            {option.pending ? (
+              <Icon icon={Icons.stella.LoaderCircle} size={16} strokeWidth={2} color={tokens.c.primary} spin={0.8} />
+            ) : (
+              <BrandIcon brand={option.brand} size={18} />
+            )}
+            <text size={compact ? 12.5 : 13} weight={600} color={tokens.c.textStrong} maxLines={1} truncate>
+              {option.label}
+            </text>
+          </row>
+        ))}
+      </row>
 
       {plan.flow === "claude-install" ? (
         <col w="full" mr={-28}>
@@ -377,60 +304,14 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
         <text {...fine}>{plan.fine}</text>
       ) : null}
 
-      {plan.leadWithPaidPlans ? (
-        <row w="full" mr={-28} align="center" justify="between" wrap gap={8} minW={0}>
-          <row align="center" wrap gap={6} minW={0}>
-            {plan.connectLead ? (
-              <text size={12} color={tokens.c.textWeaker}>
-                {plan.connectLead}
-              </text>
-            ) : null}
-            {plan.options.map((option) => (
-              <row
-                key={option.id}
-                role="button"
-                focusable={!option.disabled}
-                disabled={option.disabled}
-                label={option.pending ? `${option.label}, ${t("common.loading")}` : option.label}
-                h={26}
-                px={9}
-                align="center"
-                gap={5}
-                radius={radius.full}
-                border={tokens.c.border}
-                hoverFill={option.disabled ? undefined : l.planHover}
-                focusFill={l.planHover}
-                opacity={option.disabled ? 0.55 : 1}
-                cursor={option.disabled || option.pending ? undefined : "pointer"}
-                onPress={option.disabled || option.pending ? undefined : () => plan.run(option.id)}
-              >
-                {option.pending ? (
-                  <Icon icon={Icons.stella.LoaderCircle} size={12} strokeWidth={2} color={tokens.c.primary} spin={0.8} />
-                ) : (
-                  <BrandIcon brand={option.brand} size={13} />
-                )}
-                <text size={12} weight={500} color={tokens.c.textBase} nowrap>
-                  {option.label}
-                </text>
-              </row>
-            ))}
-          </row>
-          {plan.other ? (
-            <box role="button" focusable cursor="pointer" onPress={plan.other.open}>
-              <text size={12} color={tokens.c.textWeaker} hoverColor={tokens.c.textStrong}>
-                {plan.other.label}
-              </text>
-            </box>
-          ) : null}
-        </row>
-      ) : plan.plus || plan.other ? (
+      {plan.plus || plan.other ? (
         <row w="full" mr={-28} align="center" justify="between" wrap gap={6} minW={0}>
           {plan.plus ? (
             <row align="center" gap={8} minW={0}>
               <text size={12.5} color={tokens.c.textWeak}>
                 {plan.plus.lead}
               </text>
-              <Button variant="primary" className="pill-btn pill-btn--primary composer-notice__primary" {...PILL_STYLE} disabled={plan.plus.busy} onClick={plan.plus.start}>
+              <Button variant="ghost" className="pill-btn composer-notice__secondary" {...PILL_STYLE} disabled={plan.plus.busy} onClick={plan.plus.start}>
                 {plan.plus.label}
               </Button>
             </row>
@@ -448,22 +329,6 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
   );
 }
 
-function ComposerQuietLine({ conversationId }: { conversationId: string | null }) {
-  const tokens = useTokens();
-  const lighterText = useLighterModelNotice();
-  const [narrow, setNarrow] = useState(false);
-  if (lighterText) {
-    return (
-      <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} onSize={(r) => setNarrow(r.w < NARROW_W)}>
-        <text role="status" maxW={800} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeak} align="center">
-          {lighterText}
-        </text>
-      </row>
-    );
-  }
-  return <ConnectPlanPill conversationId={conversationId} />;
-}
-
 /** `.connect-plan-pill`: one quiet line over the composer while the chat runs on Stella's own AI. */
 function ConnectPlanPill({ conversationId }: { conversationId: string | null }) {
   const tokens = useTokens();
@@ -477,29 +342,11 @@ function ConnectPlanPill({ conversationId }: { conversationId: string | null }) 
         <text size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker}>
           {pill.lead}
         </text>
-        <row
-          role="button"
-          focusable
-          hoverGroup
-          cursor="pointer"
-          label={pill.action}
-          focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
-          h={26}
-          px={10}
-          align="center"
-          gap={5}
-          radius={radius.full}
-          border={l.pill}
-          fill={l.planFill}
-          hoverBorder={l.pillHover}
-          hoverFill={l.planHover}
-          onPress={pill.open}
-        >
-          <Icon icon={Icons.stella.Plug} size={12} color={tokens.c.textStrong} />
-          <text size={12} lineHeight={16} weight={500} tracking={APP_TRACKING} color={tokens.c.textStrong}>
+        <box role="button" focusable hoverGroup cursor="pointer" focusRing={{ width: 2, offset: 0, color: tokens.c.ring }} onPress={pill.open}>
+          <text size={12.5} lineHeight={17} weight={500} tracking={APP_TRACKING} color={tokens.c.textStrong} hoverColor={tokens.c.primary}>
             {pill.action}
           </text>
-        </row>
+        </box>
         <box w={18} h={18} ml={2} center radius={radius.full} hoverFill={l.dismissHover} hoverGroup role="button" focusable cursor="pointer" label={pill.dismissLabel} onPress={pill.dismiss}>
           <icon svg={Icons.stella.X.body} name={Icons.stella.X.name} view={Icons.stella.X.view} size={12} color={tokens.c.textWeaker} hoverColor={tokens.c.textStrong} />
         </box>

@@ -59,35 +59,21 @@
     },
     "v3": {
       "usage": {
-        "title": "Gebruik",
         "oneTimeNote": "Eenmalig, wordt niet gereset",
-        "rolling": "Limiet van {hours} uur",
-        "weekly": "Weeklimiet",
         "resets": "Reset: {date}",
-        "startsNext": "Begint bij je volgende gebruik",
         "credit": "Extra tegoed",
         "outTitle": "Je gebruik is voorlopig op",
-        "outBody": "Hij wordt {date} gereset. Voeg tegoed toe of upgrade om nu verder te gaan.",
+        "outBody": "Je budget wordt gereset: {date}. Voeg tegoed toe of upgrade om nu door te gaan.",
         "outBodyNoDate": "Voeg tegoed toe of upgrade om nu door te gaan.",
         "freeOutTitle": "Je hebt je gratis gebruik opgebruikt",
         "freeOutBody": "Kies een abonnement of voeg tegoed toe om door te gaan.",
         "creditTitle": "Draait op extra tegoed",
         "creditBody": "De limiet van je abonnement is op tot {date}. Je tegoed dekt wat Stella tot dan doet.",
         "upgradeTo": "Upgrade naar {plan}",
-        "percentUsed": "{percent} gebruikt",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Je hebt {percent} van je limiet van {hours} uur gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model.",
-          "weekly": "Je hebt {percent} van je weeklimiet gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model.",
-          "monthly": "Je hebt {percent} van het tegoed van deze maand gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model."
-        },
-        "outLimit": {
-          "rolling": "Je hebt je hele limiet van {hours} uur gebruikt",
-          "weekly": "Je hebt je hele weeklimiet gebruikt",
-          "monthly": "Je hebt het hele tegoed van deze maand gebruikt"
-        }
+        "percentUsed": "{percent} gebruikt"
       },
       "plan": {
+        "lede": "Dezelfde Stella in elk abonnement. Grotere abonnementen geven meer gebruik.",
         "heading": "Kies je abonnement",
         "recommended": "Aanbevolen",
         "currentPlan": "Huidig abonnement",
@@ -99,11 +85,7 @@
       "includes": {
         "media": "Afbeelding, video, muziek en 3D",
         "voice": "Dicteren en voorlezen",
-        "byok": "Gebruik je eigen modellen en sleutels",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Gebruik je eigen modellen en sleutels"
       },
       "mobile": {
         "usageRow": "Deze maand",
@@ -1013,9 +995,6 @@
       "max": "Max",
       "medium": "Gemiddeld",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "AI-abonnementen"
     },
     "voiceAgent": {
       "description": "Toon spraak- en belknoppen. Dicteren werkt hoe dan ook.",

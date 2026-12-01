@@ -260,8 +260,7 @@
         "reasoningUpdateFailed": "Det gick inte att uppdatera resonemangsnivån.",
         "triggerLabel": "Modell: {model}",
         "unavailable": "Otillgänglig",
-        "updateFailedTitle": "Det gick inte att uppdatera modellinställningarna",
-        "planSuffix": "plan"
+        "updateFailedTitle": "Det gick inte att uppdatera modellinställningarna"
       },
       "modelMention": {
         "enginesLabel": "Motorer",
@@ -584,14 +583,14 @@
         "oneTimeNote": "Engångs, återställs inte",
         "used": "Använt",
         "held": "Reserverat av pågående arbete",
-        "rolling": "{hours}-timmarsgräns",
-        "weekly": "Veckogräns",
+        "rolling": "Kommande {hours} timmar",
+        "weekly": "Den här veckan",
         "resets": "Återställs {date}",
         "startsNext": "Börjar vid din nästa användning",
         "credit": "Extra saldo",
         "creditHint": "Används när din plans budget är slut.",
         "outTitle": "Din användning är slut för tillfället",
-        "outBody": "Den återställs {date}. Lägg till kredit eller uppgradera för att fortsätta nu.",
+        "outBody": "Din budget återställs {date}. Fyll på saldo eller uppgradera för att fortsätta nu.",
         "outBodyNoDate": "Fyll på saldo eller uppgradera för att fortsätta nu.",
         "freeOutTitle": "Du har använt din gratisanvändning",
         "freeOutBody": "Välj en plan eller fyll på saldo för att fortsätta.",
@@ -602,18 +601,7 @@
         "usedMonth": "använt denna månad",
         "usedOneTime": "av din gratisanvändning använt",
         "rollingNote": "Fördelar din användning så att en intensiv period inte förbrukar hela veckan.",
-        "weeklyNote": "Fördelar din användning så att en vecka inte förbrukar hela månaden.",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Du har använt {percent} av din {hours}-timmarsgräns, så nya chattar använder den lättare modellen till {date}.",
-          "weekly": "Du har använt {percent} av din veckogräns, så nya chattar använder den lättare modellen till {date}.",
-          "monthly": "Du har använt {percent} av månadens utrymme, så nya chattar använder den lättare modellen till {date}."
-        },
-        "outLimit": {
-          "rolling": "Du har använt hela din {hours}-timmarsgräns",
-          "weekly": "Du har använt hela din veckogräns",
-          "monthly": "Du har använt hela månadens utrymme"
-        }
+        "weeklyNote": "Fördelar din användning så att en vecka inte förbrukar hela månaden."
       },
       "plan": {
         "title": "Plan",
@@ -640,13 +628,7 @@
         "media": "Bild, video, musik och 3D",
         "voice": "Diktering och uppläsning",
         "drive": "{size} Drive-lagring",
-        "byok": "Använd egna modeller och nycklar",
-        "freeReach": "One-time trial, with ~10 min live voice",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Använd egna modeller och nycklar"
       },
       "credit": {
         "title": "Extra saldo",
@@ -737,11 +719,7 @@
       "pillLeadChatGpt": "Har du ChatGPT?",
       "pillLeadClaudeChatGpt": "Har du Claude eller ChatGPT?",
       "pillAction": "Anslut din plan",
-      "continue": "Jag har anslutit {plan}. Fortsätt.",
-      "orConnect": "Or connect a plan you already have",
-      "orConnectChatGpt": "Or connect your ChatGPT plan",
-      "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "continue": "Jag har anslutit {plan}. Fortsätt."
     }
   },
   "cloudBrowser": {

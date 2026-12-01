@@ -2930,8 +2930,9 @@ const sendReply = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => 
 };
 
 /**
- * Old intents age out with Stella's record of the draft they sent, so neither can approve a send again; a try
- * handed to Gmail that nobody came back for becomes unknown. Unsent drafts' envelopes age out the same way.
+ * A draft send ages out with Stella's record of the draft, so neither can approve it again. A direct reply has no
+ * such record: its settled intent, already only an identity and thread, stays as the tombstone that refuses the same
+ * reply later. A try handed to Gmail that nobody came back for becomes unknown. Unsent drafts' envelopes age out.
  */
 const pruneSends = (ctx: OwnerContext): void => {
   const now = Date.now();
@@ -2955,7 +2956,10 @@ const pruneSends = (ctx: OwnerContext): void => {
        AND s.draft_id = email_drafts.draft_id AND s.state IN ('sent', 'unknown') AND COALESCE(s.finished_at, s.started_at) < ?)`,
     old,
   );
-  ctx.db.run("DELETE FROM email_sends WHERE state IN ('sent', 'unknown') AND COALESCE(finished_at, started_at) < ?", old);
+  ctx.db.run(
+    "DELETE FROM email_sends WHERE draft_id IS NOT NULL AND state IN ('sent', 'unknown') AND COALESCE(finished_at, started_at) < ?",
+    old,
+  );
   ctx.db.run(
     `DELETE FROM email_drafts WHERE created_at < ?
        AND NOT EXISTS (SELECT 1 FROM email_sends s WHERE s.account = email_drafts.account AND s.draft_id = email_drafts.draft_id)

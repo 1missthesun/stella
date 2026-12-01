@@ -26,7 +26,7 @@ import { cloudSendRecovery } from "@/features/cloud/cloud-send-recovery";
 import { useEngineConnect } from "@/features/cloud/use-engine-connect";
 import { switchEngine } from "@/global/settings/lib/switch-engine";
 import { STELLA_SEND_MESSAGE_EVENT } from "@/shared/lib/stella-send-message";
-import { connectPlanChatGptOnly, openOtherModels, openPlans } from "./connect-plan";
+import { connectPlanChatGptOnly, openOtherModels } from "./connect-plan";
 import { geminiAssistantModel, routeAssistantToModel } from "./route-assistant";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
 import type { ConnectPlanOptionId } from "./connect-plan-types";
@@ -386,26 +386,6 @@ export function useConnectPlan({
     }));
   }, [busy, formatMonthlyPrice, leadWithPaidPlans, pending, startPaidPlan, t]);
 
-  const stella =
-    !leadWithPaidPlans && !isSelfHostedServer()
-      ? {
-          label: "Stella",
-          open: () => {
-            close();
-            if (isAuthenticated) {
-              openPlans();
-              return;
-            }
-            void import("@/router").then(({ router }) => {
-              void router.navigate({
-                to: ".",
-                search: (prev: { dialog?: "auth" | "connect" }) => ({ ...prev, dialog: "auth" as const }),
-              });
-            });
-          },
-        }
-      : null;
-
   const plus =
     !leadWithPaidPlans &&
     state.reason !== "no-engine" &&
@@ -454,7 +434,6 @@ export function useConnectPlan({
     retryGemini: () => void startGemini(),
     cancel,
     close,
-    stella,
     plus,
     other,
     fine: checkoutOpened ? t("billing.v3.notice.checkoutOpened") : null,

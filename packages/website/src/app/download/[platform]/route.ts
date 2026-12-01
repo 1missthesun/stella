@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { INSTALL_GUIDE_PATTERN } from "@stella/contracts/install-source";
-import { RELEASE_ASSETS } from "@/lib/downloads";
+import { LATER_ASSETS, RELEASE_ASSETS } from "@/lib/downloads";
 
 const ASSETS: Record<string, string> = {
   ...RELEASE_ASSETS,
@@ -19,6 +19,10 @@ export async function GET(
 
   if (!target) {
     return NextResponse.redirect(new URL("/download", request.url), 302);
+  }
+  if (LATER_ASSETS.has(target)) {
+    const published = await fetch(target, { method: "HEAD" }).then((response) => response.ok, () => false);
+    if (!published) return NextResponse.redirect(new URL("/download#linux", request.url), 302);
   }
 
   // The guide the visitor was reading rides on the launcher's URL; the browser

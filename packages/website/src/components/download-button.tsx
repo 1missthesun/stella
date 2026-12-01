@@ -67,7 +67,12 @@ const DOWNLOADS = {
   windows: "/download/windows",
   linux: "/download/linux",
   linuxArm64: "/download/linux-arm64",
+  linuxDeb: "/download/linux-deb",
+  linuxDebArm64: "/download/linux-deb-arm64",
 } as const;
+
+/** Whether this Linux browser runs on arm64; its user agent says so (`Linux aarch64`). */
+const linuxArm = (): boolean => typeof navigator !== "undefined" && /aarch64|arm64/i.test(navigator.userAgent);
 
 export const APP_STORE_URL = "https://apps.apple.com/us/app/stella-your-ai/id6761148311";
 export const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.fromyou.stella";
@@ -201,8 +206,21 @@ export function LinuxInstallOptions({
     }
   }
 
+  const deb = linuxArm() ? DOWNLOADS.linuxDebArm64 : DOWNLOADS.linuxDeb;
   return (
     <>
+      <a
+        className="download-menu__option"
+        href={deb}
+        onClick={(event) => {
+          event.preventDefault();
+          onSelectAsset?.(deb);
+        }}
+      >
+        <strong>Ubuntu, Debian, Mint</strong>
+        <span>Open the download to install it in App Center</span>
+      </a>
+
       <div className="download-menu__install">
         <strong>One-line install</strong>
         <span>Installs the launcher and adds Stella to your app menu.</span>

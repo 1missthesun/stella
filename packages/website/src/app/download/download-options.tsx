@@ -91,15 +91,15 @@ export function DownloadOptions() {
     {
       id: "linux",
       name: "Linux",
-      detail: "One-line install, adds Stella to your app menu",
+      detail: "The .deb for Ubuntu, Debian and Mint; the one-line install for the rest",
       platforms: ["linux"],
       desktop: true,
       action: phone ? (
         <span className={d.later}>On your computer</span>
       ) : (
         <span className={d.actions}>
-          <DesktopLink href="/download/linux" label="x64" phone={false} />
-          <DesktopLink href="/download/linux-arm64" label="arm64" phone={false} />
+          <DesktopLink href="/download/linux-deb" label=".deb x64" phone={false} />
+          <DesktopLink href="/download/linux-deb-arm64" label=".deb arm64" phone={false} />
         </span>
       ),
     },

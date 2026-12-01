@@ -419,11 +419,20 @@ jobs:
       - name: Name the binary
         run: cp launcher/linux/build/stella-launcher "$RUNNER_TEMP/stella-launcher-linux-${{ matrix.arch }}"
 
+      - name: Package the .deb
+        run: |
+          packaging/deb/build-deb.sh "$RUNNER_TEMP/stella-launcher-linux-${{ matrix.arch }}" "${{ github.run_number }}" \
+            "${{ matrix.arch }}" "$RUNNER_TEMP/Stella-linux-${{ matrix.arch }}.deb"
+          dpkg-deb --info "$RUNNER_TEMP/Stella-linux-${{ matrix.arch }}.deb"
+          dpkg-deb --contents "$RUNNER_TEMP/Stella-linux-${{ matrix.arch }}.deb"
+
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
         with:
           name: launcher-linux-${{ matrix.arch }}
-          path: ${{ runner.temp }}/stella-launcher-linux-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/stella-launcher-linux-${{ matrix.arch }}
+            ${{ runner.temp }}/Stella-linux-${{ matrix.arch }}.deb
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
@@ -456,7 +465,7 @@ jobs:
       - name: Checksums
         run: |
           rm -rf launchers/*evidence* 2>/dev/null || true
-          cd launchers && ls -la && sha256sum Stella-macos.dmg Stella-macos.zip Stella.exe stella-launcher-linux-* | tee SHA256SUMS
+          cd launchers && ls -la && sha256sum Stella-macos.dmg Stella-macos.zip Stella.exe stella-launcher-linux-* Stella-linux-*.deb | tee SHA256SUMS
           echo "${{ github.run_number }}" > VERSION
 
       - name: Sign the Linux update metadata
@@ -511,7 +520,7 @@ jobs:
           export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
           export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
           export AWS_DEFAULT_REGION="auto"
-          files="Stella-macos.dmg Stella-macos.zip Stella.exe stella-launcher-linux-x64 stella-launcher-linux-arm64 SHA256SUMS SHA256SUMS.sig VERSION"
+          files="Stella-macos.dmg Stella-macos.zip Stella.exe stella-launcher-linux-x64 stella-launcher-linux-arm64 Stella-linux-x64.deb Stella-linux-arm64.deb SHA256SUMS SHA256SUMS.sig VERSION"
           # AUR stella-desktop-bin and winget FROMYOU.Stella pin these URLs and checksums.
           for file in $files; do
             aws s3 cp "launchers/$file" "s3://${R2_BUCKET}/launcher/releases/${{ github.run_number }}/$file" \

@@ -6,8 +6,28 @@ export const orchestratorCliThreadId = (conversationId: string): string =>
 export const orchestratorCliCompactThreadId = (conversationId: string): string =>
   `orch:${conversationId}:compact`;
 
-export const isOrchestratorCliThreadId = (conversationId: string, threadId: string): boolean =>
-  threadId === orchestratorCliThreadId(conversationId) || threadId === orchestratorCliCompactThreadId(conversationId);
+const CLI_AGENT_THREAD = /^[A-Za-z0-9._-]{1,128}$/u;
+
+/**
+ * The CLI thread of one of Stella's agents whose turns run on pi (a Crew conversation's Claude Code agents): its CLI
+ * runs with no built-ins in a container of its own, and every tool call comes back to the conversation.
+ */
+export const orchestratorCliAgentThreadId = (conversationId: string, agentThreadId: string): string =>
+  `orch:${conversationId}:agent:${agentThreadId}`;
+
+export const orchestratorCliAgentCompactThreadId = (conversationId: string, agentThreadId: string): string =>
+  `${orchestratorCliAgentThreadId(conversationId, agentThreadId)}:compact`;
+
+export const isOrchestratorCliThreadId = (conversationId: string, threadId: string): boolean => {
+  if (threadId === orchestratorCliThreadId(conversationId) || threadId === orchestratorCliCompactThreadId(conversationId)) {
+    return true;
+  }
+  const prefix = `orch:${conversationId}:agent:`;
+  if (!threadId.startsWith(prefix)) return false;
+  const rest = threadId.slice(prefix.length);
+  const agent = rest.endsWith(":compact") ? rest.slice(0, -":compact".length) : rest;
+  return CLI_AGENT_THREAD.test(agent);
+};
 
 export const CLOUD_CLI_SESSION_LOST_MARK = "[claude-code/session-lost]";
 

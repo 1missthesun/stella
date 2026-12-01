@@ -655,6 +655,24 @@ export class PiConversationRuntime {
     return await this.#turn(signal);
   }
 
+  /**
+   * The admitted run of agent `threadId`, which a Claude Code agent's CLI turn runs under. Only where Claude Code agents
+   * run here on pi (a Crew conversation, which has no agent threads of its own); elsewhere they run in containers.
+   */
+  agentRunBinding(threadId: string): { turnId: string; authority: PiAuthority } {
+    if (this.#options.threadAgents) {
+      throw new Error("In the cloud, Claude Code runs only Stella's own turns; her agents run in containers of their own.");
+    }
+    let latest: ActiveRun | undefined;
+    for (const runs of this.#runs.values()) {
+      for (const active of runs) {
+        if (active.run.threadId === threadId && (!latest || active.startedAt >= latest.startedAt)) latest = active;
+      }
+    }
+    if (!latest) throw new Error("This agent has no admitted run to carry its Claude Code turn.");
+    return { turnId: latest.turnId, authority: latest.authority };
+  }
+
   stopClaudeCode(): void {
     this.#claudeCode?.abort(CLAUDE_CODE_SCOPE, { agents: true });
   }
@@ -716,7 +734,8 @@ export class PiConversationRuntime {
 
   async #mint(authority: PiAuthority, turnId: string): Promise<{ token: string; expiresAt: number }> {
     const execution = authority.execution;
-    if (execution.engine === "anthropic") throw new Error("Agents of a Claude Code turn run in containers of their own.");
+    // A Claude Code agent's model requests go through its CLI, never the gateway, so it holds no gateway capability.
+    if (execution.engine === "anthropic") return { token: "", expiresAt: Number.MAX_SAFE_INTEGER };
     const minted = await mintTurnCapability(this.#options.env, {
       ownerId: authority.ownerId,
       ownerGeneration: authority.ownerGeneration,
@@ -736,6 +755,9 @@ export class PiConversationRuntime {
     const gateway = env.MODEL_GATEWAY;
     const control = env.MODEL_GATEWAY_CONTROL;
     if (!gateway || !control) throw new Error("Model gateway is not configured.");
+    if (active.authority.execution.engine === "anthropic") {
+      throw new Error("A Claude Code agent sends no model request through the gateway.");
+    }
     const capability = await this.#runCapability(active);
     const send = (value: Request) => (active.guard ? active.guard.fetch(value) : gateway.fetch(value));
     if (active.authority.execution.engine !== "stella") return await send(withBearer(request, capability));
@@ -1080,11 +1102,28 @@ export class PiConversationRuntime {
           };
         }
         const threads = this.#options.threadAgents;
-        if (!threads) throw new Error(`Agents here can't run on "${requested}". Omit model to use the configured one.`);
+        if (!threads) {
+          // Without agent threads (a Crew conversation), a Claude Code turn's agents run here on pi, each through its
+          // own Claude Code CLI, with every tool in this conversation's own places.
+          const claude = /^claude-code(?:\/([^:]+))?(?::(low|medium|high|xhigh|max))?$/.exec(requested);
+          if (claude && caller.model?.provider === CLAUDE_CODE_PROVIDER_ID && this.#claudeCode) {
+            const thinkingLevel = (claude[2] as ModelThinkingLevel | undefined) ?? caller.thinkingLevel;
+            return {
+              runsOn: {
+                model: this.#claudeCode.ensureModel(claude[1] ?? caller.model.modelId),
+                ...(thinkingLevel ? { thinkingLevel } : {}),
+              },
+            };
+          }
+          throw new Error(`Agents here can't run on "${requested}". Omit model to use the configured one.`);
+        }
         threads.check(requested, (await this.#agentState()).authority);
         return { engine: THREAD_AGENT_ENGINE };
       },
-      defaultAgentModel: (caller) => (caller.model?.provider === CLAUDE_CODE_PROVIDER_ID ? "default" : undefined),
+      // A Claude Code turn's agents run as agent threads in containers of their own where this conversation has them;
+      // a Crew conversation has none, so its agents run here on pi like the turn itself.
+      defaultAgentModel: (caller) =>
+        caller.model?.provider === CLAUDE_CODE_PROVIDER_ID && this.#options.threadAgents ? "default" : undefined,
       engine: (id) => (id === THREAD_AGENT_ENGINE ? this.#threadAgentHost() : undefined),
       execution: this.#execution(),
       agentLog: {

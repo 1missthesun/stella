@@ -85,6 +85,25 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
           execution,
         };
       },
+      agentTurn: async (threadId) => {
+        const runtime = this.piRuntime;
+        if (!runtime) throw new Error("No Stella turn is running to carry this Claude Code turn.");
+        const { turnId, authority } = (await runtime).agentRunBinding(threadId);
+        const execution = authority.execution;
+        if (execution.engine !== "anthropic") {
+          throw new Error("This conversation's agents do not run on Claude Code.");
+        }
+        return {
+          turnId,
+          ownerId: authority.ownerId,
+          ownerGeneration: authority.ownerGeneration,
+          conversationId: authority.conversationId,
+          audience: authority.audience,
+          budgetMicroCents: authority.budgetMicroCents,
+          ...(authority.lighterUntil !== undefined ? { lighterUntil: authority.lighterUntil } : {}),
+          execution,
+        };
+      },
       nextAttempt: async () => {
         const next = ((await this.ctx.storage.get<number>(CLAUDE_CODE_ATTEMPT_KEY)) ?? 0) + 1;
         await this.ctx.storage.put(CLAUDE_CODE_ATTEMPT_KEY, next);

@@ -735,6 +735,7 @@
       "bubble": "आपका मुफ़्त Stella इस्तेमाल पूरा हो गया। मुफ़्त में जारी रखने के लिए अपना ChatGPT, Claude या Gemini प्लान कनेक्ट करें, या Stella Plus लें।",
       "pillLead": "क्या आपके पास Claude, ChatGPT या Gemini है?",
       "pillLeadChatGpt": "क्या आपके पास ChatGPT है?",
+      "pillLeadClaudeChatGpt": "क्या आपके पास Claude या ChatGPT है?",
       "pillAction": "अपना प्लान जोड़ें",
       "continue": "मैंने {plan} जोड़ दिया। आगे बढ़ो।",
       "orConnect": "Or connect a plan you already have",
@@ -1887,9 +1888,6 @@
         "signin": "नमस्ते, मैं Stella हूँ। आप अभी चैट शुरू कर सकते हैं।"
       },
       "progress": "सेटअप की प्रगति",
-      "replies": {
-        "signinDone": "हो गया।"
-      },
       "send": "Send",
       "signin": {
         "body": "शुरू करना मुफ़्त है, कोई सदस्यता ज़रूरी नहीं।",

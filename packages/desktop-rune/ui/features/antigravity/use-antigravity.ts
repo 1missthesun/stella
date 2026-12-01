@@ -14,6 +14,8 @@ export type AntigravitySignIn =
   | { state: "running"; progress: AntigravitySignInProgress; submitting: boolean }
   | { state: "failed"; message: string };
 
+const STATUS_RETRY_MS = 2_000;
+
 const IDLE: AntigravitySignIn = { state: "idle" };
 // @reloadable a sign-in under way in the host; a reload only loses this view of it
 let current: AntigravitySignIn = IDLE;
@@ -33,8 +35,15 @@ const messageOf = (error: unknown): string =>
   (error instanceof Error ? error.message : "").replace(/^Error invoking remote method '[^']*': (?:Error: )?/u, "");
 
 export function useAntigravity() {
-  const { data: status, refresh } = useResourceStore(statusStore, KEY);
+  const { data: status, error, refresh } = useResourceStore(statusStore, KEY);
   const signIn = useSyncExternalStore(subscribe, () => current, () => current);
+  const available = Boolean(window.desktop?.system?.signInAntigravity);
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = window.setTimeout(() => void refresh(), STATUS_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [error, refresh]);
 
   useEffect(() => {
     const onFocus = () => void refresh();
@@ -84,7 +93,7 @@ export function useAntigravity() {
     if (next) statusStore.set(KEY, next);
   }, []);
 
-  return { status: status ?? null, signIn, start, submit, cancel, signOut };
+  return { available, status: status ?? null, signIn, start, submit, cancel, signOut };
 }
 
 export type Antigravity = ReturnType<typeof useAntigravity>;

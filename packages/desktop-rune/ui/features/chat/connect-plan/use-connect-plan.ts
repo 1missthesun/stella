@@ -316,11 +316,11 @@ export function useConnectPlan({
     return [
       entry("chatgpt", "ChatGPT", "openai", pending === "chatgpt"),
       entry("claude", "Claude", "anthropic", claudeBusy),
-      ...(antigravity.status
+      ...(antigravity.available
         ? [entry("gemini", "Gemini", "antigravity", geminiStarted && geminiRunning)]
         : []),
     ];
-  }, [antigravity.status, busy, chatGptOnly, claudeBusy, connect.flow, geminiRunning, geminiStarted, pending, t]);
+  }, [antigravity.available, busy, chatGptOnly, claudeBusy, connect.flow, geminiRunning, geminiStarted, pending, t]);
 
   const flow: ConnectPlanFlow =
     claudeInstall.state.status === "installing" || claudeInstall.state.status === "error"

@@ -116,7 +116,8 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
         <row {...s.obcSigninLens} {...(lens ? { y: lens.top, h: lens.height } : null)} {...(lens ? s.obcSigninLensVisible : null)} />
         {card.stellaOption ? renderRow(card.stellaOption) : null}
         <T w="full" {...s.obcSigninLead}>
-          {t("chat.connectPlan.pillLead")} {t("chat.connectPlan.pillAction")}
+          {t(card.options.some((option) => option.id === "gemini") ? "chat.connectPlan.pillLead" : "chat.connectPlan.pillLeadClaudeChatGpt")}{" "}
+          {t("chat.connectPlan.pillAction")}
         </T>
         {card.options.map(renderRow)}
       </col>
@@ -160,7 +161,7 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
       ) : null}
 
       <row {...s.obcActions}>
-        <Button variant="primary" disabled={!active || busyOption !== null} onClick={card.handleContinue}>
+        <Button variant="primary" size="large" disabled={!active || busyOption !== null} onClick={card.handleContinue}>
           {t("common.continue")}
         </Button>
         <row {...s.obcActionsSpacer} />

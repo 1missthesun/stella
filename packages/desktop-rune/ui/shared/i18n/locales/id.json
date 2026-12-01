@@ -729,6 +729,7 @@
       "bubble": "Penggunaan gratis Stella-mu sudah habis. Hubungkan paket ChatGPT, Claude, atau Gemini-mu untuk lanjut gratis, atau ambil Stella Plus.",
       "pillLead": "Punya Claude, ChatGPT, atau Gemini?",
       "pillLeadChatGpt": "Punya ChatGPT?",
+      "pillLeadClaudeChatGpt": "Punya Claude atau ChatGPT?",
       "pillAction": "Hubungkan paket Anda",
       "continue": "Aku sudah menghubungkan {plan}. Lanjutkan.",
       "orConnect": "Or connect a plan you already have",
@@ -1877,9 +1878,6 @@
         "signin": "Hai, saya Stella. Anda bisa langsung mulai mengobrol."
       },
       "progress": "Kemajuan penyiapan",
-      "replies": {
-        "signinDone": "Selesai."
-      },
       "send": "Send",
       "signin": {
         "body": "Gratis untuk memulai, tanpa langganan.",

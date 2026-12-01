@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WORKING_INDICATOR_HANDOFF_MS } from "@/features/chat/working-indicator-state";
-import { useT } from "@/shared/i18n";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
 import {
   clearOnboardingChatProgress,
@@ -14,14 +13,12 @@ import {
 } from "./onboarding-chat-flow";
 import type { PendingComposerDraft } from "./pending-handoff";
 
-export type OnboardingChatEntry =
-  | {
-      kind: "assistant";
-      id: string;
-      step: OnboardingChatStep;
-      fresh: boolean;
-    }
-  | { kind: "user"; id: string; text: string; fresh: boolean };
+export type OnboardingChatEntry = {
+  kind: "assistant";
+  id: string;
+  step: OnboardingChatStep;
+  fresh: boolean;
+};
 
 export type OnboardingChatHandoff = {
   composerDraft?: PendingComposerDraft;
@@ -40,16 +37,6 @@ const prefersReducedMotion = () =>
   typeof window.matchMedia === "function" &&
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const ANSWER_TEXT_KEYS: Record<
-  OnboardingChatStep,
-  Partial<Record<OnboardingChatAnswer, string>>
-> = {
-  signin: {
-    done: "onboarding.chat.replies.signinDone",
-  },
-  extras: {},
-};
-
 const assistantEntry = (
   step: OnboardingChatStep,
   fresh: boolean,
@@ -62,37 +49,24 @@ const assistantEntry = (
 
 const buildResumedEntries = (
   progress: OnboardingChatProgress,
-  t: (key: string) => string,
   resumed: boolean,
 ): OnboardingChatEntry[] => {
   const entries: OnboardingChatEntry[] = [];
   for (const step of ONBOARDING_CHAT_STEPS) {
     if (step === progress.step) break;
-    const answer = progress.answers[step];
-    if (!answer) continue;
-    entries.push(assistantEntry(step, false));
-    const textKey = ANSWER_TEXT_KEYS[step][answer];
-    if (textKey) {
-      entries.push({
-        kind: "user",
-        id: `user:${step}`,
-        text: t(textKey),
-        fresh: false,
-      });
-    }
+    if (progress.answers[step]) entries.push(assistantEntry(step, false));
   }
   entries.push(assistantEntry(progress.step, !resumed));
   return entries;
 };
 
 export function useOnboardingChat({ onFinished }: UseOnboardingChatArgs) {
-  const t = useT();
   const [progress, setProgress] = useState<OnboardingChatProgress>(
     () => readOnboardingChatProgress() ?? { step: "signin", answers: {} },
   );
   const resumedRef = useRef(readOnboardingChatProgress() !== null);
   const [entries, setEntries] = useState<OnboardingChatEntry[]>(() =>
-    buildResumedEntries(progress, t, resumedRef.current),
+    buildResumedEntries(progress, resumedRef.current),
   );
   const [typing, setTyping] = useState(false);
   const [handoff, setHandoff] = useState(false);
@@ -145,13 +119,6 @@ export function useOnboardingChat({ onFinished }: UseOnboardingChatArgs) {
       if (busyRef.current || finishedRef.current) return;
       if (progress.step !== step) return;
       const next = nextOnboardingChatStep(steps, step);
-      const textKey = ANSWER_TEXT_KEYS[step][kind];
-      if (textKey) {
-        setEntries((prev) => [
-          ...prev,
-          { kind: "user", id: `user:${step}`, text: t(textKey), fresh: true },
-        ]);
-      }
       const answers = { ...progress.answers, [step]: kind };
       if (!next) {
         finish();
@@ -181,7 +148,7 @@ export function useOnboardingChat({ onFinished }: UseOnboardingChatArgs) {
         reveal,
       );
     },
-    [finish, progress, schedule, steps, t],
+    [finish, progress, schedule, steps],
   );
 
   const indicator = useMemo(

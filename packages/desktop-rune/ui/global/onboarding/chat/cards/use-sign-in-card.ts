@@ -153,8 +153,8 @@ export function useSignInCard({
 
   const options = useMemo<SignInOption[]>(
     () =>
-      PLAN_OPTIONS.filter((option) => option.id !== "gemini" || antigravity.status !== null),
-    [antigravity.status],
+      PLAN_OPTIONS.filter((option) => option.id !== "gemini" || antigravity.available),
+    [antigravity.available],
   );
 
   const connectedApiKeyProvider =

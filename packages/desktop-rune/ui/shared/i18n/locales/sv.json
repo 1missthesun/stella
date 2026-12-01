@@ -735,6 +735,7 @@
       "bubble": "Du har använt din gratisanvändning av Stella. Anslut ditt ChatGPT-, Claude- eller Gemini-abonnemang för att fortsätta gratis, eller skaffa Stella Plus.",
       "pillLead": "Har du Claude, ChatGPT eller Gemini?",
       "pillLeadChatGpt": "Har du ChatGPT?",
+      "pillLeadClaudeChatGpt": "Har du Claude eller ChatGPT?",
       "pillAction": "Anslut din plan",
       "continue": "Jag har anslutit {plan}. Fortsätt.",
       "orConnect": "Or connect a plan you already have",
@@ -1887,9 +1888,6 @@
         "signin": "Hej, jag är Stella. Du kan börja chatta direkt."
       },
       "progress": "Installationsförlopp",
-      "replies": {
-        "signinDone": "Klart."
-      },
       "send": "Send",
       "signin": {
         "body": "Gratis att börja, ingen prenumeration behövs.",

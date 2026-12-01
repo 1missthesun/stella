@@ -747,6 +747,7 @@
       "bubble": "Bezplatné využití Stelly je vyčerpané. Připojte své předplatné ChatGPT, Claude nebo Gemini a pokračujte zdarma, nebo si pořiďte Stella Plus.",
       "pillLead": "Máte Claude, ChatGPT nebo Gemini?",
       "pillLeadChatGpt": "Máte ChatGPT?",
+      "pillLeadClaudeChatGpt": "Máte Claude nebo ChatGPT?",
       "pillAction": "Připojte svůj tarif",
       "continue": "Připojil jsem {plan}. Pokračuj.",
       "orConnect": "Or connect a plan you already have",
@@ -1907,9 +1908,6 @@
         "signin": "Ahoj, jsem Stella. Můžete hned začít psát."
       },
       "progress": "Průběh nastavení",
-      "replies": {
-        "signinDone": "Hotovo."
-      },
       "send": "Send",
       "signin": {
         "body": "Zdarma na začátek, bez předplatného.",

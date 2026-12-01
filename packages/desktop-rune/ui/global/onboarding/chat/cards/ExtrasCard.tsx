@@ -247,7 +247,7 @@ export function ExtrasCard({ active, answered, canConnectGmail, onAnswer }: Extr
       ) : null}
 
       <row {...s.obcActions}>
-        <Button variant="primary" disabled={!active} onClick={() => onAnswer("done")}>
+        <Button variant="primary" size="large" disabled={!active} onClick={() => onAnswer("done")}>
           {t("onboarding.chat.extras.start")}
         </Button>
         <row {...s.obcActionsSpacer} />

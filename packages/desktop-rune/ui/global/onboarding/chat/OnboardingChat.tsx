@@ -232,27 +232,13 @@ export function OnboardingChat({ isAuthenticated, onComplete }: OnboardingChatPr
     }
   };
 
-  const rowGap = (index: number, kind: OnboardingChatEntry["kind"]) => {
-    const previous = entries[index - 1];
-    if (!previous) return null;
-    if (previous.kind === kind) return kind === "assistant" ? s.obcRowAfterAssistant : s.obcRowAfterUser;
-    return s.obcRowAfter;
-  };
+  const rowGap = (index: number) => (index > 0 ? s.obcRowAfter : null);
 
   const renderEntry = (entry: OnboardingChatEntry, index: number) => {
     const enter = entry.fresh ? { opacity: 0, y: 14, scale: 0.84, dur: 0.36, bounce: 0.25 } : undefined;
-    if (entry.kind === "user") {
-      return (
-        <col id={entryElementId(entry.id)} {...s.obcRow} {...rowGap(index, "user")} key={entry.id} onLayout={noteRow(entry.id)}>
-          <col {...s.obcItemUser} enter={enter}>
-            <T w="full" {...s.obcUserText}>{entry.text}</T>
-          </col>
-        </col>
-      );
-    }
     const isFirst = index === 0;
     return (
-      <col id={entryElementId(entry.id)} {...s.obcRow} {...rowGap(index, "assistant")} key={entry.id} onLayout={noteRow(entry.id)}>
+      <col id={entryElementId(entry.id)} {...s.obcRow} {...rowGap(index)} key={entry.id} onLayout={noteRow(entry.id)}>
         <col {...s.obcItemAssistant} enter={enter}>
           <col {...sFullShellChat.assistantMessageText}>
             <Markdown text={proseFor(entry.step)} cacheKey={`onboarding:${entry.step}`} hideHorizontalRules />

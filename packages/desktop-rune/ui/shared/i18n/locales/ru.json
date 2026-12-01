@@ -747,6 +747,7 @@
       "bubble": "Бесплатный лимит Stella исчерпан. Подключите подписку ChatGPT, Claude или Gemini, чтобы продолжить бесплатно, или оформите Stella Plus.",
       "pillLead": "Есть Claude, ChatGPT или Gemini?",
       "pillLeadChatGpt": "Есть ChatGPT?",
+      "pillLeadClaudeChatGpt": "Есть Claude или ChatGPT?",
       "pillAction": "Подключите свой тариф",
       "continue": "Я подключил {plan}. Продолжай.",
       "orConnect": "Or connect a plan you already have",
@@ -1907,9 +1908,6 @@
         "signin": "Привет, я Stella. Можно сразу начинать общаться."
       },
       "progress": "Ход настройки",
-      "replies": {
-        "signinDone": "Готово."
-      },
       "send": "Send",
       "signin": {
         "body": "Бесплатно для начала, без подписки.",

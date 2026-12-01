@@ -729,6 +729,7 @@
       "bubble": "Bạn đã dùng hết lượt Stella miễn phí. Kết nối gói ChatGPT, Claude hoặc Gemini để tiếp tục miễn phí, hoặc dùng Stella Plus.",
       "pillLead": "Bạn có Claude, ChatGPT hoặc Gemini?",
       "pillLeadChatGpt": "Bạn có ChatGPT?",
+      "pillLeadClaudeChatGpt": "Bạn có Claude hoặc ChatGPT?",
       "pillAction": "Kết nối gói của bạn",
       "continue": "Mình đã kết nối {plan}. Tiếp tục nhé.",
       "orConnect": "Or connect a plan you already have",
@@ -1877,9 +1878,6 @@
         "signin": "Xin chào, tôi là Stella. Bạn có thể bắt đầu trò chuyện ngay."
       },
       "progress": "Tiến trình thiết lập",
-      "replies": {
-        "signinDone": "Xong."
-      },
       "send": "Send",
       "signin": {
         "body": "Miễn phí để bắt đầu, không cần đăng ký gói.",

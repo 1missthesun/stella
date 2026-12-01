@@ -735,6 +735,7 @@
       "bubble": "Χρησιμοποίησες τη δωρεάν χρήση της Stella. Σύνδεσε τη συνδρομή ChatGPT, Claude ή Gemini για να συνεχίσεις δωρεάν, ή απόκτησε Stella Plus.",
       "pillLead": "Έχεις Claude, ChatGPT ή Gemini;",
       "pillLeadChatGpt": "Έχεις ChatGPT;",
+      "pillLeadClaudeChatGpt": "Έχεις Claude ή ChatGPT;",
       "pillAction": "Σύνδεσε το πρόγραμμά σου",
       "continue": "Σύνδεσα το {plan}. Συνέχισε.",
       "orConnect": "Or connect a plan you already have",
@@ -1887,9 +1888,6 @@
         "signin": "Γεια, είμαι η Stella. Μπορείς να ξεκινήσεις τη συζήτηση αμέσως."
       },
       "progress": "Πρόοδος ρύθμισης",
-      "replies": {
-        "signinDone": "Έγινε."
-      },
       "send": "Send",
       "signin": {
         "body": "Δωρεάν για αρχή, χωρίς συνδρομή.",

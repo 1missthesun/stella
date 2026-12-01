@@ -735,6 +735,7 @@
       "bubble": "You've used your free Stella usage. Choose a Stella plan to keep going, or connect your ChatGPT, Claude or Gemini plan.",
       "pillLead": "Have Claude, ChatGPT, or Gemini?",
       "pillLeadChatGpt": "Have ChatGPT?",
+      "pillLeadClaudeChatGpt": "Have Claude or ChatGPT?",
       "pillAction": "Connect your plan",
       "continue": "I connected {plan}. Go ahead.",
       "orConnect": "Or connect a plan you already have",
@@ -1887,9 +1888,6 @@
         "signin": "Hi, I'm Stella. You can start chatting right away."
       },
       "progress": "Setup progress",
-      "replies": {
-        "signinDone": "Done."
-      },
       "send": "Send",
       "signin": {
         "body": "Free to start, no subscription needed.",

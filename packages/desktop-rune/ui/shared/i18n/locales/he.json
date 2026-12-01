@@ -741,6 +741,7 @@
       "bubble": "השתמשת בשימוש החינמי שלך ב-Stella. אפשר לחבר את מנוי ה-ChatGPT, Claude או Gemini שלך כדי להמשיך בחינם, או לעבור ל-Stella Plus.",
       "pillLead": "יש לך Claude,‏ ChatGPT או Gemini?",
       "pillLeadChatGpt": "יש לך ChatGPT?",
+      "pillLeadClaudeChatGpt": "יש לך Claude או ChatGPT?",
       "pillAction": "חבר את התוכנית שלך",
       "continue": "חיברתי את {plan}. אפשר להמשיך.",
       "orConnect": "Or connect a plan you already have",
@@ -1897,9 +1898,6 @@
         "signin": "היי, אני Stella. אפשר להתחיל לשוחח מיד."
       },
       "progress": "התקדמות ההגדרה",
-      "replies": {
-        "signinDone": "בוצע."
-      },
       "send": "Send",
       "signin": {
         "body": "חינם להתחלה, בלי מנוי.",

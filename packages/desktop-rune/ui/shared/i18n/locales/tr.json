@@ -735,6 +735,7 @@
       "bubble": "Stella'daki ücretsiz kullanımını bitirdin. Ücretsiz devam etmek için ChatGPT, Claude veya Gemini planını bağla ya da Stella Plus al.",
       "pillLead": "Claude, ChatGPT veya Gemini'n mi var?",
       "pillLeadChatGpt": "ChatGPT'n mi var?",
+      "pillLeadClaudeChatGpt": "Claude veya ChatGPT'n mi var?",
       "pillAction": "Planını bağla",
       "continue": "{plan} bağladım. Devam et.",
       "orConnect": "Or connect a plan you already have",
@@ -1887,9 +1888,6 @@
         "signin": "Merhaba, ben Stella. Hemen sohbete başlayabilirsin."
       },
       "progress": "Kurulum ilerlemesi",
-      "replies": {
-        "signinDone": "Tamam."
-      },
       "send": "Send",
       "signin": {
         "body": "Başlamak ücretsiz, abonelik gerekmez.",

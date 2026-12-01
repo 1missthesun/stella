@@ -729,6 +729,7 @@
       "bubble": "你的 Stella 免費額度已用完。連結你的 ChatGPT、Claude 或 Gemini 訂閱即可繼續免費使用，或升級 Stella Plus。",
       "pillLead": "有 Claude、ChatGPT 或 Gemini？",
       "pillLeadChatGpt": "有 ChatGPT？",
+      "pillLeadClaudeChatGpt": "有 Claude 或 ChatGPT？",
       "pillAction": "連結你的方案",
       "continue": "我已連接 {plan}，繼續吧。",
       "orConnect": "Or connect a plan you already have",
@@ -1877,9 +1878,6 @@
         "signin": "你好，我是 Stella。現在就可以開始聊天。"
       },
       "progress": "設定進度",
-      "replies": {
-        "signinDone": "好了。"
-      },
       "send": "Send",
       "signin": {
         "body": "免費開始，無需訂閱。",

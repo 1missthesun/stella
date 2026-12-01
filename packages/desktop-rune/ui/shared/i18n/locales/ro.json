@@ -741,6 +741,7 @@
       "bubble": "Ai folosit utilizarea gratuită Stella. Conectează abonamentul ChatGPT, Claude sau Gemini ca să continui gratuit, sau ia Stella Plus.",
       "pillLead": "Ai Claude, ChatGPT sau Gemini?",
       "pillLeadChatGpt": "Ai ChatGPT?",
+      "pillLeadClaudeChatGpt": "Ai Claude sau ChatGPT?",
       "pillAction": "Conectează-ți planul",
       "continue": "Am conectat {plan}. Continuă.",
       "orConnect": "Or connect a plan you already have",
@@ -1897,9 +1898,6 @@
         "signin": "Bună, sunt Stella. Poți începe să conversezi imediat."
       },
       "progress": "Progresul configurării",
-      "replies": {
-        "signinDone": "Gata."
-      },
       "send": "Send",
       "signin": {
         "body": "Gratuit la început, fără abonament.",

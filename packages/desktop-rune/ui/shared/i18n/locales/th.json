@@ -729,6 +729,7 @@
       "bubble": "คุณใช้สิทธิ์ใช้งาน Stella ฟรีหมดแล้ว เชื่อมต่อแพ็กเกจ ChatGPT, Claude หรือ Gemini เพื่อใช้งานต่อฟรี หรือสมัคร Stella Plus",
       "pillLead": "มี Claude, ChatGPT หรือ Gemini ไหม",
       "pillLeadChatGpt": "มี ChatGPT ไหม",
+      "pillLeadClaudeChatGpt": "มี Claude หรือ ChatGPT ไหม",
       "pillAction": "เชื่อมต่อแพ็กเกจของคุณ",
       "continue": "เชื่อมต่อ {plan} แล้ว ทำต่อได้เลย",
       "orConnect": "Or connect a plan you already have",
@@ -1877,9 +1878,6 @@
         "signin": "สวัสดี ฉันคือ Stella เริ่มแชตได้ทันที"
       },
       "progress": "ความคืบหน้าการตั้งค่า",
-      "replies": {
-        "signinDone": "เรียบร้อย"
-      },
       "send": "Send",
       "signin": {
         "body": "เริ่มใช้ฟรี ไม่ต้องสมัครสมาชิก",

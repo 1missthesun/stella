@@ -741,6 +741,7 @@
       "bubble": "Hai esaurito l'uso gratuito di Stella. Collega il tuo piano ChatGPT, Claude o Gemini per continuare gratis, oppure passa a Stella Plus.",
       "pillLead": "Hai Claude, ChatGPT o Gemini?",
       "pillLeadChatGpt": "Hai ChatGPT?",
+      "pillLeadClaudeChatGpt": "Hai Claude o ChatGPT?",
       "pillAction": "Collega il tuo piano",
       "continue": "Ho collegato {plan}. Vai avanti.",
       "orConnect": "Or connect a plan you already have",
@@ -1897,9 +1898,6 @@
         "signin": "Ciao, sono Stella. Puoi iniziare a chattare subito."
       },
       "progress": "Avanzamento della configurazione",
-      "replies": {
-        "signinDone": "Fatto."
-      },
       "send": "Send",
       "signin": {
         "body": "Gratis per iniziare, nessun abbonamento.",

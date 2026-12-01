@@ -735,6 +735,7 @@
       "bubble": "Ilmainen Stella-käyttösi on käytetty. Yhdistä ChatGPT-, Claude- tai Gemini-tilauksesi jatkaaksesi ilmaiseksi, tai hanki Stella Plus.",
       "pillLead": "Onko sinulla Claude, ChatGPT tai Gemini?",
       "pillLeadChatGpt": "Onko sinulla ChatGPT?",
+      "pillLeadClaudeChatGpt": "Onko sinulla Claude tai ChatGPT?",
       "pillAction": "Yhdistä tilauksesi",
       "continue": "Yhdistin {plan}. Jatka.",
       "orConnect": "Or connect a plan you already have",
@@ -1887,9 +1888,6 @@
         "signin": "Hei, olen Stella. Voit aloittaa keskustelun heti."
       },
       "progress": "Käyttöönoton eteneminen",
-      "replies": {
-        "signinDone": "Valmis."
-      },
       "send": "Send",
       "signin": {
         "body": "Ilmainen aloittaa, ei tilausta.",

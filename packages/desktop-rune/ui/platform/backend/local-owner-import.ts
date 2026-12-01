@@ -268,7 +268,8 @@ const importDrive = async (pass: Pass): Promise<void> => {
           stillCurrent(pass);
           const prepared = await cloud.call(
             "drive.prepareUpload",
-            { path: file.path, sizeBytes: body.size, contentType: file.contentType },
+            // Create-only from prepare on: the server holds this upload to it whatever happens later.
+            { path: file.path, sizeBytes: body.size, contentType: file.contentType, ifAbsent: true },
             { signal },
           );
           stillCurrent(pass);

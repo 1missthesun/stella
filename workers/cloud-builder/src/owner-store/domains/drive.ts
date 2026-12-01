@@ -366,6 +366,89 @@ export const DRIVE_WRITE_RECEIPTS_MIGRATION = {
   ],
 };
 
+const nowMsSql = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+const versionFloorOf = (row: "NEW" | "OLD") =>
+  `(SELECT stamp FROM drive_version_floor WHERE space = ${row}.space AND path = ${row}.path)`;
+const raiseVersionFloor = (row: "NEW" | "OLD") =>
+  `INSERT INTO drive_version_floor (space, path, stamp) VALUES (${row}.space, ${row}.path, ${row}.updated_at)
+       ON CONFLICT (space, path) DO UPDATE SET stamp = MAX(stamp, excluded.stamp);`;
+
+/**
+ * Every version stamp (`updated_at`) a path ever showed, kept past the file's deletion and its move
+ * into a Crew space: `drive_version_floor` holds the highest per (space, path), and a new version of
+ * that path must stamp above it. A turn's `knownUpdatedAt` therefore names one content revision
+ * forever; a same-millisecond delete and recreate, or the clock going back, can't make another row
+ * look like the one it read. Triggers keep the floor and refuse a reused stamp, so the rule holds
+ * for every writer, including code that predates it.
+ *
+ * Uploads record whether they create (`create_only`): one prepared while its path was empty, or
+ * asked to (`ifAbsent` at prepare), never replaces a file that appeared there since, whatever the
+ * finalize says, so a signing-in import (of any client version) keeps the account's file.
+ *
+ * The write keys old workers committed with (stamped on their rows, with no receipt) are kept as of
+ * this cutover (`drive_legacy_write_keys`), so a retry of a batch an old worker committed is told
+ * apart from a new batch even after its file was since deleted or replaced.
+ */
+export const DRIVE_REVISION_FLOOR_MIGRATION = {
+  id: "drive.8-revision-floor",
+  writerFloor: 1,
+  statements: [
+    `CREATE TABLE drive_version_floor (
+       space TEXT NOT NULL,
+       path TEXT NOT NULL,
+       stamp INTEGER NOT NULL,
+       PRIMARY KEY (space, path)
+     )`,
+    `INSERT INTO drive_version_floor (space, path, stamp)
+     SELECT space, path, MAX(stamp) FROM (
+       SELECT space, path, updated_at AS stamp FROM drive_files
+       UNION ALL SELECT space, path, deleted_at AS stamp FROM drive_deletions
+     ) GROUP BY space, path`,
+    `CREATE TRIGGER drive_version_reuse_insert BEFORE INSERT ON drive_files
+     WHEN NEW.updated_at <= COALESCE(${versionFloorOf("NEW")}, NEW.updated_at - 1)
+     BEGIN
+       SELECT RAISE(ABORT, 'drive version stamp reused');
+     END`,
+    `CREATE TRIGGER drive_version_reuse_update BEFORE UPDATE OF space, path, r2_key, updated_at ON drive_files
+     WHEN (NEW.space IS NOT OLD.space OR NEW.path IS NOT OLD.path OR NEW.r2_key IS NOT OLD.r2_key
+           OR NEW.updated_at IS NOT OLD.updated_at)
+       AND NEW.updated_at <= COALESCE(${versionFloorOf("NEW")}, NEW.updated_at - 1)
+     BEGIN
+       SELECT RAISE(ABORT, 'drive version stamp reused');
+     END`,
+    `CREATE TRIGGER drive_version_floor_insert AFTER INSERT ON drive_files
+     BEGIN
+       ${raiseVersionFloor("NEW")}
+     END`,
+    `CREATE TRIGGER drive_version_floor_update AFTER UPDATE OF space, path, updated_at ON drive_files
+     BEGIN
+       ${raiseVersionFloor("OLD")}
+       ${raiseVersionFloor("NEW")}
+     END`,
+    `CREATE TRIGGER drive_version_floor_delete AFTER DELETE ON drive_files
+     BEGIN
+       ${raiseVersionFloor("OLD")}
+     END`,
+    `ALTER TABLE drive_uploads ADD COLUMN create_only INTEGER NOT NULL DEFAULT 0`,
+    `UPDATE drive_uploads SET create_only = 1
+     WHERE status = 'pending' AND NOT EXISTS (
+       SELECT 1 FROM drive_files f WHERE f.space = drive_uploads.space AND f.path = drive_uploads.path
+     )`,
+    `CREATE TABLE drive_legacy_write_keys (
+       space TEXT NOT NULL,
+       write_key TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       PRIMARY KEY (space, write_key)
+     )`,
+    `INSERT OR IGNORE INTO drive_legacy_write_keys (space, write_key, created_at)
+     SELECT DISTINCT f.space, f.write_key, ${nowMsSql} FROM drive_files f
+      WHERE f.write_key IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM drive_write_receipts r WHERE r.space = f.space AND r.write_key = f.write_key
+      )`,
+    `CREATE INDEX drive_legacy_write_keys_created_at ON drive_legacy_write_keys (created_at)`,
+  ],
+};
+
 export const PERSONAL_DRIVE_SPACE = "";
 
 const spaceOf = (ctx: Pick<OwnerContext, "crew">): string => ctx.crew?.space ?? PERSONAL_DRIVE_SPACE;
@@ -412,6 +495,8 @@ type UploadRow = {
   expires_at: number;
   lease_id: string | null;
   lease_expires_at: number | null;
+  /** 1: finalize keeps a file that appeared at the path after prepare (see drive.8). */
+  create_only: number;
 };
 
 const invalid = (message: string) => new RpcError("BAD_REQUEST", message);
@@ -621,9 +706,11 @@ const recordTombstone = (ctx: OwnerContext, space: string, path: string, deleted
 };
 
 /**
- * The updated_at a write installs at path: later than the version it
- * replaces and than the path's last deletion, so a version a client read
- * never compares equal to one it didn't.
+ * The updated_at a write installs at path: later than every version the
+ * path ever had (its floor, kept through deletion and adoption) and than its
+ * last deletion, so a version a client read never compares equal to one it
+ * didn't, even after a same-millisecond delete and recreate or a clock that
+ * went back.
  */
 const nextVersionStamp = (db: OwnerDbReader, space: string, path: string, now: number): number => {
   const current = getFile(db, space, path)?.updated_at;
@@ -632,7 +719,23 @@ const nextVersionStamp = (db: OwnerDbReader, space: string, path: string, now: n
     space,
     path,
   )?.deleted_at;
-  return Math.max(now, current === undefined ? now : current + 1, deleted === undefined ? now : deleted + 1);
+  const floor = db.one<{ stamp: number }>(
+    "SELECT stamp FROM drive_version_floor WHERE space = ? AND path = ?",
+    space,
+    path,
+  )?.stamp;
+  return Math.max(
+    now,
+    current === undefined ? now : current + 1,
+    deleted === undefined ? now : deleted + 1,
+    floor === undefined ? now : floor + 1,
+  );
+};
+
+/** Runs `fn` as one SQLite transaction: a failure part-way leaves none of its writes. */
+const atomically = <T>(ctx: Pick<OwnerContext, "db">, fn: () => T): T => {
+  if (!ctx.db.transaction) throw new RpcError("UNAVAILABLE", "Drive writes need a transactional store.", { retryAfterMs: 5_000 });
+  return ctx.db.transaction(fn);
 };
 
 const deleteFileRow = (
@@ -742,7 +845,7 @@ const sendableWithoutSaving = (contentType: string, sizeBytes: number): boolean 
 
 const prepareUpload = async (
   ctx: OwnerContext,
-  args: { path: string; sizeBytes: number; contentType?: string; sendWithoutSavingIfFull?: boolean },
+  args: { path: string; sizeBytes: number; contentType?: string; sendWithoutSavingIfFull?: boolean; ifAbsent?: boolean },
 ) => {
   enforceOwnerRateLimit(
     ctx.db,
@@ -771,9 +874,14 @@ const prepareUpload = async (
     expiresInSeconds: UPLOAD_URL_EXPIRES_SECONDS,
   });
   const now = Date.now();
+  // An upload creates when asked to, or when its path is empty as it's prepared: either way the
+  // finalize keeps a file that appeared there meanwhile, whatever that finalize asks. A signing-in
+  // import only uploads to paths the account lacks, so even an import from a version that never
+  // says `ifAbsent` can't replace a file another device saved there mid-import.
+  const createOnly = args.ifAbsent === true || getFile(ctx.db, spaceOf(ctx), path) === null;
   ctx.db.run(
-    `INSERT INTO drive_uploads (upload_id, space, path, r2_key, status, claimed_bytes, created_at, expires_at)
-     VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`,
+    `INSERT INTO drive_uploads (upload_id, space, path, r2_key, status, claimed_bytes, created_at, expires_at, create_only)
+     VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
     uploadId,
     spaceOf(ctx),
     path,
@@ -781,6 +889,7 @@ const prepareUpload = async (
     sizeBytes,
     now,
     now + PENDING_UPLOAD_TTL_MS,
+    createOnly ? 1 : 0,
   );
   armJob(ctx, DRIVE_CLEANUP_JOB, now + PENDING_UPLOAD_TTL_MS);
   return { path, uploadId, uploadUrl, contentType };
@@ -924,17 +1033,22 @@ const finalizeUpload = async (
   const pendingRow = (): UploadRow | null =>
     ctx.db.one<UploadRow>("SELECT * FROM drive_uploads WHERE upload_id = ?", uploadId);
   const space = spaceOf(ctx);
+  /** Create-only by the finalize's word or by what prepare recorded (drive.8). */
+  const createOnly = (row: UploadRow | null): boolean => args.ifAbsent === true || row?.create_only === 1;
   const replayOrMissing = (): DriveFinalizeResult => {
     const installed = getFile(ctx.db, space, path);
     if (installed?.upload_id === uploadId) return fileRecord(installed);
-    if (args.ifAbsent && installed) return { ...fileRecord(installed), keptExisting: true };
+    const row = pendingRow();
+    if (installed && createOnly(row?.path === path && row.space === space ? row : null)) {
+      return { ...fileRecord(installed), keptExisting: true };
+    }
     throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", {
       reason: "upload_not_found",
     });
   };
   /** A create-only finalize whose path is taken keeps that file and lets this upload go. */
   const keepExisting = (current: UploadRow, now: number): DriveFinalizeResult | null => {
-    if (!args.ifAbsent) return null;
+    if (!createOnly(current)) return null;
     const existing = getFile(ctx.db, space, path);
     if (!existing || existing.upload_id === uploadId) return null;
     retirePendingUpload(ctx, current, now);
@@ -988,71 +1102,81 @@ const finalizeUpload = async (
     throw new RpcError("UNAVAILABLE", "Storage changed while the upload was being finalized. Retry it.");
   }
 
-  const finishedAt = Date.now();
-  const current = pendingRow();
-  if (!current || current.status !== "pending") {
-    ctx.db.run("UPDATE drive_uploads SET expires_at = ? WHERE upload_id = ?", finishedAt, debtId);
-    armJob(ctx, DRIVE_CLEANUP_JOB, finishedAt);
-    return replayOrMissing();
-  }
-  const kept = keepExisting(current, finishedAt);
-  if (kept) {
-    ctx.db.run("UPDATE drive_uploads SET expires_at = ? WHERE upload_id = ?", finishedAt, debtId);
-    armJob(ctx, DRIVE_CLEANUP_JOB, finishedAt);
-    return kept;
-  }
-  const now = nextVersionStamp(ctx.db, space, path, finishedAt);
-  const verdict = partitionWrite({ db: ctx.db, env: ctx.env, now, crew: ctx.crew }, [{ path, sizeBytes: stagedBytes }]);
-  if (verdict.accepted.length === 0) {
-    refuse(quotaExceeded(verdict.skipped[0]?.reason ?? "Drive quota exceeded."));
-  }
+  // From here to the answer no await: the decision (pending, create-only, quota) and every write
+  // (the file, the copy's cleanup debt, the upload's retirement) commit together or not at all.
   const contentType = normalizeContentType(args.contentType ?? copied.httpMetadata?.contentType);
   const source = args.source === "agent" ? "agent" : "upload";
   const name = fileNameFromPath(path);
-  const existing = getFile(ctx.db, space, path);
-  if (existing) {
-    ctx.db.run(
-      `UPDATE drive_files SET r2_key = ?, name = ?, size_bytes = ?, content_type = ?, source = ?,
-         origin = ?, upload_id = ?, write_key = NULL, updated_at = ?
-       WHERE space = ? AND path = ?`,
-      finalKey,
-      name,
-      stagedBytes,
-      contentType,
-      source,
-      source === "upload" ? "upload" : existing.origin,
-      uploadId,
-      now,
-      space,
-      path,
-    );
-    if (existing.r2_key !== finalKey) {
-      queueCleanup(ctx, { path, r2Key: existing.r2_key, notBefore: now + REPLACEMENT_GRACE_MS });
+  const outcome = atomically(ctx, (): { result: DriveFinalizeResult; installed: boolean } | { refused: RpcError } => {
+    const finishedAt = Date.now();
+    const releaseCopy = () => {
+      ctx.db.run("UPDATE drive_uploads SET expires_at = ? WHERE upload_id = ?", finishedAt, debtId);
+      armJob(ctx, DRIVE_CLEANUP_JOB, finishedAt);
+    };
+    const current = pendingRow();
+    if (!current || current.status !== "pending") {
+      releaseCopy();
+      return { result: replayOrMissing(), installed: false };
     }
-  } else {
-    ctx.db.run(
-      `INSERT INTO drive_files (space, path, r2_key, name, size_bytes, content_type, source, origin,
-         write_key, upload_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
-      space,
-      path,
-      finalKey,
-      name,
-      stagedBytes,
-      contentType,
-      source,
-      source,
-      uploadId,
-      now,
-      now,
-    );
-  }
-  ctx.db.run("DELETE FROM drive_uploads WHERE upload_id = ?", debtId);
-  retirePendingUpload(ctx, current, now);
-  if (contentType.toLowerCase().startsWith("image/") && CHAT_UPLOAD_SOURCES.has(args.source ?? "")) {
+    const kept = keepExisting(current, finishedAt);
+    if (kept) {
+      releaseCopy();
+      return { result: kept, installed: false };
+    }
+    const now = nextVersionStamp(ctx.db, space, path, finishedAt);
+    const verdict = partitionWrite({ db: ctx.db, env: ctx.env, now, crew: ctx.crew }, [{ path, sizeBytes: stagedBytes }]);
+    if (verdict.accepted.length === 0) {
+      releaseCopy();
+      retirePendingUpload(ctx, current, finishedAt);
+      return { refused: quotaExceeded(verdict.skipped[0]?.reason ?? "Drive quota exceeded.") };
+    }
+    const existing = getFile(ctx.db, space, path);
+    if (existing) {
+      ctx.db.run(
+        `UPDATE drive_files SET r2_key = ?, name = ?, size_bytes = ?, content_type = ?, source = ?,
+           origin = ?, upload_id = ?, write_key = NULL, updated_at = ?
+         WHERE space = ? AND path = ?`,
+        finalKey,
+        name,
+        stagedBytes,
+        contentType,
+        source,
+        source === "upload" ? "upload" : existing.origin,
+        uploadId,
+        now,
+        space,
+        path,
+      );
+      if (existing.r2_key !== finalKey) {
+        queueCleanup(ctx, { path, r2Key: existing.r2_key, notBefore: now + REPLACEMENT_GRACE_MS });
+      }
+    } else {
+      ctx.db.run(
+        `INSERT INTO drive_files (space, path, r2_key, name, size_bytes, content_type, source, origin,
+           write_key, upload_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+        space,
+        path,
+        finalKey,
+        name,
+        stagedBytes,
+        contentType,
+        source,
+        source,
+        uploadId,
+        now,
+        now,
+      );
+    }
+    ctx.db.run("DELETE FROM drive_uploads WHERE upload_id = ?", debtId);
+    retirePendingUpload(ctx, current, now);
+    return { result: { path, name, sizeBytes: stagedBytes, contentType, updatedAt: now }, installed: true };
+  });
+  if ("refused" in outcome) throw outcome.refused;
+  if (outcome.installed && contentType.toLowerCase().startsWith("image/") && CHAT_UPLOAD_SOURCES.has(args.source ?? "")) {
     void prepareChatImage(ctx, { r2Key: finalKey, contentType, sizeBytes: stagedBytes });
   }
-  return { path, name, sizeBytes: stagedBytes, contentType, updatedAt: now };
+  return outcome.result;
 };
 
 const fileVersion = (r2Key: string): string =>
@@ -1479,6 +1603,47 @@ type ReceiptVerdict =
   | { kind: "replay"; file: DriveFileRecord & { stored: boolean }; renamed?: DriveRename }
   | { kind: "conflict"; skipped: DriveSkip };
 
+/**
+ * A batch with no receipt that an old worker (before receipts) committed: its rows carry its write
+ * key, and the keys old workers left were kept at cutover (drive.8). The file still holding the key
+ * at the reported path or its agent-copy path is that commit, replayed as it stands. A key from
+ * before cutover with no such row is a batch whose file was deleted or replaced since: writing it
+ * again would bring back or clobber what came after, so it isn't saved. Old workers can't commit new
+ * batches once the owner's writer floor is raised, so every key without a receipt that isn't in
+ * that set is a new batch.
+ */
+const legacyVerdict = (
+  db: OwnerDbReader,
+  space: string,
+  writeKey: string,
+  file: Pick<NormalizedReport, "reportedPath">,
+): ReceiptVerdict => {
+  const legacy = db.one<{ found: number }>(
+    "SELECT 1 AS found FROM drive_legacy_write_keys WHERE space = ? AND write_key = ?",
+    space,
+    writeKey,
+  );
+  if (!legacy) return { kind: "none" };
+  for (const path of [file.reportedPath, driveRevisionPath(file.reportedPath)]) {
+    const row = getFile(db, space, path);
+    if (row?.write_key !== writeKey) continue;
+    return {
+      kind: "replay",
+      file: { ...fileRecord(row), stored: true },
+      ...(path !== file.reportedPath
+        ? { renamed: { from: file.reportedPath, to: path, reason: renamedReason(file.reportedPath, path) } }
+        : {}),
+    };
+  }
+  return {
+    kind: "conflict",
+    skipped: {
+      path: file.reportedPath,
+      reason: `${file.reportedPath} was saved by this same write before an update and has changed or been deleted since, so it was not saved again.`,
+    },
+  };
+};
+
 /** What an earlier delivery of this same batch already committed for the file, if anything. */
 const receiptVerdict = (
   db: OwnerDbReader,
@@ -1494,7 +1659,7 @@ const receiptVerdict = (
     writeKey,
     file.reportedPath,
   );
-  if (!receipt) return { kind: "none" };
+  if (!receipt) return legacyVerdict(db, space, writeKey, file);
   if (receipt.payload !== file.payload) {
     return {
       kind: "conflict",
@@ -1593,12 +1758,24 @@ const resolveStagedWrites = async (
 type StoredEntry = NormalizedReport & { r2Key: string; debtId: string };
 
 /**
- * The commit of a turn's stored bytes, with no await anywhere in it: from the
- * rows as they are after the last storage write, it settles replays from this
- * batch's receipts, decides each file's destination again, checks the quota
- * for those destinations, then publishes them with their receipts.
+ * The commit of a turn's stored bytes, as one SQLite transaction with no await
+ * in it: from the rows as they are after the last storage write, it settles
+ * replays from this batch's receipts, decides each file's destination again,
+ * checks the quota for those destinations, then publishes them with their
+ * receipts and settles the copies' cleanup debt. A failure part-way (a SQL
+ * error the caller catches) leaves none of it, so no file is ever published
+ * without its receipt or with its bytes still queued for deletion.
+ *
+ * Receipts outlive every retry of a batch: a batch is sent while its turn runs
+ * (TURN_TIMEOUT_MS, with one immediate resend), far inside WRITE_RECEIPT_TTL_MS.
  */
 const commitTurnWrites = (
+  ctx: OwnerContext,
+  entries: StoredEntry[],
+  options: { writeKey: string | undefined; source: string; hydratesDrive: boolean; batchPaths: ReadonlySet<string> },
+): ReturnType<typeof commitTurnWritesIn> => atomically(ctx, () => commitTurnWritesIn(ctx, entries, options));
+
+const commitTurnWritesIn = (
   ctx: OwnerContext,
   entries: StoredEntry[],
   options: { writeKey: string | undefined; source: string; hydratesDrive: boolean; batchPaths: ReadonlySet<string> },
@@ -2194,6 +2371,16 @@ export const adoptCrewSpace = (
     home,
   );
   if (done) return { moved: 0, adopted: false };
+  return atomically(ctx, () => adoptRows(ctx, crew.space, home));
+};
+
+/**
+ * Moves the personal files under `home` into the Crew space. A moved file keeps its version stamp
+ * unless that stamp isn't above every version the Crew path already had, when it takes a new one,
+ * so a turn in the Crew space that read an earlier file at that path never mistakes it for this.
+ */
+const adoptRows = (ctx: OwnerContext, space: string, home: string): { moved: number; adopted: boolean } => {
+  const crew = { space };
   const now = Date.now();
   const rows = ctx.db.all<FileRow>(
     "SELECT * FROM drive_files WHERE space = ? AND path >= ? AND path < ?",
@@ -2207,9 +2394,16 @@ export const adoptCrewSpace = (
       ctx.db.run("DELETE FROM drive_files WHERE space = ? AND path = ?", PERSONAL_DRIVE_SPACE, row.path);
       queueCleanup(ctx, { path: row.path, r2Key: row.r2_key, notBefore: now + REPLACEMENT_GRACE_MS });
     } else {
-      ctx.db.run(
-        "UPDATE drive_files SET space = ? WHERE space = ? AND path = ?",
+      const floor = ctx.db.one<{ stamp: number }>(
+        "SELECT stamp FROM drive_version_floor WHERE space = ? AND path = ?",
         crew.space,
+        row.path,
+      )?.stamp;
+      const stamp = floor === undefined || row.updated_at > floor ? row.updated_at : nextVersionStamp(ctx.db, crew.space, row.path, now);
+      ctx.db.run(
+        "UPDATE drive_files SET space = ?, updated_at = ? WHERE space = ? AND path = ?",
+        crew.space,
+        stamp,
         PERSONAL_DRIVE_SPACE,
         row.path,
       );
@@ -2375,6 +2569,17 @@ const pruneTombstones = (ctx: OwnerContext): void => {
   const now = ctx.now;
   ctx.db.run("DELETE FROM drive_deletions WHERE deleted_at < ?", now - TOMBSTONE_TTL_MS);
   ctx.db.run("DELETE FROM drive_write_receipts WHERE created_at < ?", now - WRITE_RECEIPT_TTL_MS);
+  ctx.db.run("DELETE FROM drive_legacy_write_keys WHERE created_at < ?", now - WRITE_RECEIPT_TTL_MS);
+  // A path's floor goes once nothing holds it and it is older than any version a turn could still
+  // hold: a later file there stamps from the clock, far above it.
+  ctx.db.run(
+    `DELETE FROM drive_version_floor WHERE stamp < ? AND NOT EXISTS (
+       SELECT 1 FROM drive_files f WHERE f.space = drive_version_floor.space AND f.path = drive_version_floor.path
+     ) AND NOT EXISTS (
+       SELECT 1 FROM drive_deletions d WHERE d.space = drive_version_floor.space AND d.path = drive_version_floor.path
+     )`,
+    now - TOMBSTONE_TTL_MS,
+  );
   const oldestTombstone = ctx.db.one<{ at: number | null }>("SELECT MIN(deleted_at) AS at FROM drive_deletions")?.at;
   const oldestReceipt = ctx.db.one<{ at: number | null }>("SELECT MIN(created_at) AS at FROM drive_write_receipts")?.at;
   const due = [
@@ -2396,6 +2601,8 @@ const purgeDrive = async (ctx: OwnerContext): Promise<{ pending: boolean }> => {
   ctx.db.run("DELETE FROM drive_uploads");
   ctx.db.run("DELETE FROM drive_deletions");
   ctx.db.run("DELETE FROM drive_write_receipts");
+  ctx.db.run("DELETE FROM drive_legacy_write_keys");
+  ctx.db.run("DELETE FROM drive_version_floor");
   ctx.db.run("DELETE FROM drive_device_files");
   ctx.jobs.cancel(DRIVE_CLEANUP_JOB);
   ctx.jobs.cancel(DRIVE_PRUNE_JOB);
@@ -2419,6 +2626,7 @@ export const driveDomain = {
     DRIVE_ATTACHMENTS_MIGRATION,
     DRIVE_SINGLE_POOL_MIGRATION,
     DRIVE_WRITE_RECEIPTS_MIGRATION,
+    DRIVE_REVISION_FLOOR_MIGRATION,
   ],
   calls: {
     "drive.prepareUpload": {
@@ -2428,6 +2636,7 @@ export const driveDomain = {
         sizeBytes: number({ min: 0 }),
         contentType: optional(string({ max: 1_000 })),
         sendWithoutSavingIfFull: optional(boolean()),
+        ifAbsent: optional(boolean()),
       }),
       handler: prepareUpload,
     },

@@ -65,15 +65,22 @@ export type DriveCalls = {
      * sendWithoutSavingIfFull: a chat image the full Drive can't take is
      * staged for the model instead, under a server-chosen path in
      * UNSAVED_ATTACHMENT_ROOT (result savedToDrive false). Finalize it the same way.
+     *
+     * ifAbsent: create-only, kept with the upload so its finalize is create-only
+     * whatever it sends. An upload prepared while its path is empty is
+     * create-only too: a file that appears at the path before it finalizes stays
+     * (finalize answers keptExisting). Servers that predate this refuse the
+     * argument, so a client that needs it fails closed against them.
      */
-    args: { path: string; sizeBytes: number; contentType?: string; sendWithoutSavingIfFull?: boolean };
+    args: { path: string; sizeBytes: number; contentType?: string; sendWithoutSavingIfFull?: boolean; ifAbsent?: boolean };
     result: { path: string; uploadId: string; uploadUrl: string; contentType: string; savedToDrive?: false };
   };
   "drive.finalizeUpload": {
     /**
      * ifAbsent: create-only. When the path already holds another file at the
      * final commit, that file stays, this upload is discarded, and the result
-     * is the kept file with keptExisting true.
+     * is the kept file with keptExisting true. An upload prepared create-only
+     * (see drive.prepareUpload) finalizes this way even without it.
      */
     args: { path: string; uploadId: string; contentType?: string; source?: string; ifAbsent?: boolean };
     result: DriveFinalizeResult;

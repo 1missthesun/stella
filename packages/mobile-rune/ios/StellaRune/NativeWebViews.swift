@@ -69,6 +69,9 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     for n in Array(pages.keys) { handle(["t": "webGone", "n": NSNumber(value: n)]) }
   }
 
+  /// The view showing page `n`, if any.
+  func view(_ n: UInt32) -> UIView? { pages[n]?.view }
+
   func handle(_ m: [String: Any]) {
     guard let t = m["t"] as? String else { return }
     let n = (m["n"] as? NSNumber)?.uint32Value ?? 0

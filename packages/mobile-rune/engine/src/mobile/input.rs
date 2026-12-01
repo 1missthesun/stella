@@ -103,7 +103,28 @@ fn centred(p: &Props) -> Option<Props> {
     Some(Props { py: Some(pad), ..p.clone() })
 }
 
+/// A field whose text grew past its fixed height with the system's text size keeps that height
+/// as its least and grows to fit its line, with the room around the line it was designed with.
+fn outgrown(p: &Props) -> Option<Props> {
+    let Some(crate::props::Size::Pt(h)) = p.h else { return None };
+    if text::scale() <= 1.0 {
+        return None;
+    }
+    let line = text::style_of(p).line_px();
+    if line + 8.0 <= h {
+        return None;
+    }
+    let designed = line / text::scale();
+    let room = ((h - designed) / 2.0).clamp(4.0, 16.0);
+    let [pt, _, pb, _] = native::pads(p);
+    let fixed_pads = p.multiline || p.py.is_some() || p.pt.is_some() || p.pb.is_some() || p.pad.is_some();
+    let (top, bottom) = if fixed_pads { (pt, pb) } else { (room, room) };
+    Some(Props { h: None, min_h: Some(crate::props::Size::Pt(h)), pt: Some(top), pb: Some(bottom), ..p.clone() })
+}
+
 pub fn build(s: &Win, n: u32, p: &Props) -> El {
+    let outgrown = outgrown(p);
+    let p = outgrown.as_ref().unwrap_or(p);
     let centred = centred(p);
     let p = centred.as_ref().unwrap_or(p);
     let value = s.inputs.get(&n).map(|st| st.edit.text.clone()).or_else(|| p.value.clone()).unwrap_or_default();

@@ -25,6 +25,7 @@ import java.io.File
  *   settext?x=&y=&text=          set the text of the field there without focusing it
  *   snapfield[?x=&y=]            draw the focused field (or the one there) alone to files/field.png
  *   js?code=                     run JavaScript in the app's runtime (results go to the log)
+ *   a11y?press=label             the accessibility click TalkBack's double tap sends, on the element so named
  */
 object DebugDriver {
   private val main = Handler(Looper.getMainLooper())
@@ -57,6 +58,10 @@ object DebugDriver {
     val app = App.rune ?: return true
     fun num(k: String, d: Double) = u.getQueryParameter(k)?.toDoubleOrNull() ?: d
     when (u.path) {
+      "/a11y" -> {
+        val label = u.getQueryParameter("press") ?: return true
+        AppLog.write("info", "a11y press '$label': ${app.accessibility.press(label)}")
+      }
       "/tap" -> {
         val x = num("x", 0.0).toFloat()
         val y = num("y", 0.0).toFloat()

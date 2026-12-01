@@ -19,6 +19,8 @@ import { signInAgainAfterUpdate } from "../../../../../../js/migration";
 const LegalDialog = lazy(() => import("../../../../../../../desktop-rune/ui/global/legal/LegalDialog").then((m) => ({ default: m.LegalDialog })));
 
 const SIDE = 28;
+/** How far the screen's text follows a larger system text size. */
+const TEXT_SCALE = 1.6;
 const CONTROL_H = 54;
 const CONTROL_RADIUS = 14;
 
@@ -85,9 +87,9 @@ function HostedSignIn() {
   const bottom = insets.bottom + 16;
 
   return (
-    <col id="phone-sign-in" fixed inset={0} fill={tokens.c.background} pt={insets.top} pb={bottom} keyboard={{ pad: [insets.bottom, 16] }} px={SIDE}>
+    <col id="phone-sign-in" fixed inset={0} fill={tokens.c.background} pt={insets.top} pb={bottom} keyboard={{ pad: [insets.bottom, 16] }} px={SIDE} textScale={TEXT_SCALE}>
       <col w="full" grow={1} minH={180} justify="center" gap={14} py={24}>
-        <text role="heading" {...look(36, 600, { lh: 42 / 36, em: -2 / 36, family: font.display })} color={tokens.c.textStrong}>
+        <text role="heading" textScale={1} {...look(36, 600, { lh: 42 / 36, em: -2 / 36, family: font.display })} color={tokens.c.textStrong}>
           {t("mobile.login.heroTitle")}
         </text>
         <text {...look(17, 400, { lh: 24 / 17, em: -0.3 / 17 })} color={muted}>

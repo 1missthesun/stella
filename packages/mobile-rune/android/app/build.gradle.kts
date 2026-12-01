@@ -146,6 +146,8 @@ dependencies {
   implementation("androidx.activity:activity:1.13.0")
   implementation("androidx.browser:browser:1.10.0")
   implementation("androidx.core:core:1.19.1")
+  // ExploreByTouchHelper: TalkBack's virtual views inside RuneView (Accessibility.kt).
+  implementation("androidx.customview:customview:1.2.0")
   // Scanning a computer's pairing QR code: Google's code scanner (Play services' own camera UI).
   implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
   // Play services brings Fragment 1.0.0, which predates result launchers and can deliver a picker's

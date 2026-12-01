@@ -34,14 +34,15 @@ fn font(v: &Value, base: TextStyle) -> TextStyle {
     p.family = v.get("family").and_then(|f| f.as_str()).map(str::to_owned);
     p.features = v.get("features").and_then(|f| f.as_str()).map(str::to_owned);
     let mut s = crate::text::style_of(&p);
+    let k = crate::text::scale();
     if p.size.is_none() {
-        s.size = base.size;
+        s.size = base.size * k;
     }
     if p.weight.is_none() {
         s.weight = base.weight;
     }
     if p.line_height.is_none() {
-        s.line_height = base.line_height;
+        s.line_height = base.line_height * k;
     }
     s
 }
@@ -241,7 +242,7 @@ fn style(v: &Value) -> MarkdownStyle {
         s = s.table_full_width(on);
     }
     if let Some(size) = num(v, "inlineCodeSize") {
-        s = s.inline_code_size(Some(size));
+        s = s.inline_code_size(Some(size * crate::text::scale()));
     }
     if let Some(t) = v.get("taskCheckbox")
         && let (Some(size), Some(fill_on), Some(mark), Some(fill_off), Some(border_off)) = (num(t, "size"), col(t, "fillOn"), col(t, "mark"), col(t, "fillOff"), col(t, "borderOff"))
@@ -278,6 +279,7 @@ fn style_for(v: Option<&Value>) -> MarkdownStyle {
         use std::hash::{Hash, Hasher};
         let mut s = std::collections::hash_map::DefaultHasher::new();
         v.to_string().hash(&mut s);
+        crate::text::scale().to_bits().hash(&mut s);
         s.finish()
     };
     STYLES.with(|m| {

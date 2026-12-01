@@ -43,6 +43,15 @@ void sme_keyboard(SmeHost *h, float height);
 void sme_keyboard_frame(SmeHost *h, float height);
 /** Reduce Transparency (glass turns solid), Increase Contrast, Reduce Motion. */
 void sme_accessibility(SmeHost *h, bool reduce_transparency, bool increase_contrast, bool reduce_motion);
+/// A screen reader started or stopped asking for the app's elements (mobile/a11y.rs).
+void sme_a11y_active(SmeHost *h, bool on);
+/// The list a screen reader moves through, as one JSON object handed to `out`.
+void sme_a11y_elements(SmeHost *h, sme_event_cb out, void *ctx);
+/// What a reader asks of item `id`: 0 activate, 1 increment, 2 decrement, 3 scroll into view,
+/// 4 scroll its list forward, 5 back, 6 focus. False when it can't.
+bool sme_a11y_action(SmeHost *h, uint64_t id, uint32_t action);
+/// The system's text size as a factor of the default (Android's font scale; iOS needs none).
+void sme_text_scale(SmeHost *h, float scale);
 /// The app has been left alone for a while (`all` false), or left the screen (`all` true): the
 /// engine gives back the GPU textures and caches its next frames can make again.
 void sme_rest(SmeHost *h, bool all);

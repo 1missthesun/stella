@@ -7,6 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -46,9 +48,31 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
   val frameTimes = ArrayList<Double>()
   var recording = false
 
+  /** What TalkBack and other accessibility services find inside the frame (Accessibility.kt). */
+  val accessibility = RuneAccessibility(this)
+
   init {
     holder.addCallback(this)
     isFocusable = false
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    androidx.core.view.ViewCompat.setAccessibilityDelegate(this, accessibility)
+  }
+
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+    accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+    accessibility.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+
+  override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+    super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+    accessibility.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+  }
+
+  override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean = when (action) {
+    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> accessibility.scroll(true)
+    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> accessibility.scroll(false)
+    else -> super.performAccessibilityAction(action, arguments)
   }
 
   // MARK: surface

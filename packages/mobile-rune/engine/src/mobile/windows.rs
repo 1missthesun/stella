@@ -64,6 +64,7 @@ fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     crate::webview::begin_build(node);
     let safe = cx.safe_area();
+    crate::text::set_system_scale(cx.system_text_scale());
     let root = engine::read(|eng| {
         let mut root = col().key("stella-root").w_full().h_full().fill(s.bg.unwrap_or_else(|| bg(eng, node)));
         if let Some(n) = eng.tree.get(node).filter(|_| node != 0) {
@@ -140,6 +141,7 @@ thread_local! {
     /// Elements with a `keyboard` prop, rebuilt whenever the live keyboard moves.
     static RIDERS: std::cell::RefCell<std::collections::HashSet<u32>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static A11Y: std::cell::Cell<[bool; 3]> = const { std::cell::Cell::new([false; 3]) };
+    static TEXT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
 pub fn system_dark() -> Option<bool> {
@@ -158,13 +160,16 @@ pub fn appearance() -> serde_json::Value {
         "forcedColors": forced_colors,
         "safeArea": { "top": t, "right": r, "bottom": b, "left": l },
         "keyboard": KEYBOARD.with(|k| k.get()),
+        "textScale": crate::text::system_scale(),
     })
 }
 
 fn note_state(_node: u32, dark: bool, safe: [f32; 4], a11y: [bool; 3]) {
     let safe_changed = SAFE.with(|s| s.replace(safe)) != safe;
     let a11y_changed = A11Y.with(|a| a.replace(a11y)) != a11y;
-    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || safe_changed || a11y_changed {
+    let scale = crate::text::system_scale();
+    let scale_changed = TEXT_SCALE.with(|k| k.replace(scale)) != scale;
+    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || safe_changed || a11y_changed || scale_changed {
         let mut ev = appearance();
         ev["t"] = json!("appearance");
         engine::send(ev);

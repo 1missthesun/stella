@@ -10,6 +10,53 @@ use crate::props::{Props, Run, TruncateP};
 
 thread_local! {
     static FAMILIES: RefCell<HashMap<String, &'static str>> = RefCell::new(HashMap::new());
+    /// The system's text size preference as a factor of the default (iOS Dynamic Type, Android
+    /// font scale), set by the host each build; 1 where none applies.
+    static SYSTEM_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+    /// The factor text built now is drawn at: 1 except under an element with `textScale`.
+    static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+#[allow(dead_code, reason = "only the phone engine follows a system text size")]
+pub fn set_system_scale(k: f32) {
+    SYSTEM_SCALE.with(|s| s.set(if k.is_finite() && k > 0.0 { k } else { 1.0 }));
+}
+
+pub fn system_scale() -> f32 {
+    SYSTEM_SCALE.with(|s| s.get())
+}
+
+/// The factor an element with `textScale: max` draws its text at: the system's, down to a
+/// little smaller than the default and up to `max`.
+pub fn follow(max: f32) -> f32 {
+    system_scale().clamp(0.85, max.max(1.0))
+}
+
+/// The factor text under `p` draws at.
+pub fn scale_under(p: &Props) -> f32 {
+    p.text_scale.map(follow).unwrap_or_else(scale)
+}
+
+pub fn scale() -> f32 {
+    SCALE.with(|s| s.get())
+}
+
+/// Builds under `p`'s text scale; returns the one to put back after.
+pub fn enter(p: &Props) -> f32 {
+    let k = scale_under(p);
+    SCALE.with(|s| s.replace(k))
+}
+
+pub fn leave(prev: f32) {
+    SCALE.with(|s| s.set(prev));
+}
+
+/// Runs `f` at text scale `k` (a part built later than its parent, as a list's rows are).
+pub fn with_scale<T>(k: f32, f: impl FnOnce() -> T) -> T {
+    let prev = SCALE.with(|s| s.replace(k));
+    let out = f();
+    SCALE.with(|s| s.set(prev));
+    out
 }
 
 /// Rune keeps family names as `&'static str`; each distinct name is leaked once.
@@ -30,6 +77,12 @@ pub fn style_of(p: &Props) -> TextStyle {
     }
     if let Some(v) = p.tracking {
         s.tracking = v;
+    }
+    let k = scale();
+    if k != 1.0 {
+        s.size *= k;
+        s.line_height *= k;
+        s.tracking *= k;
     }
     if let Some(f) = &p.features {
         s.features = family_name(f);
@@ -171,7 +224,7 @@ pub fn rich(runs: &[Run], whole: &Props) -> Rich {
         s.weight = r.w;
         s.color = r.c.map(|c| c.0);
         s.mono = r.m;
-        s.size = r.s;
+        s.size = r.s.map(|v| v * scale());
         if let Some(bg) = r.bg.filter(|_| !boxed) {
             s.bg = Some(bg.0);
             s.bg_pad = 3.0;

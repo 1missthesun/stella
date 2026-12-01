@@ -48,6 +48,9 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     byView.removeAll()
   }
 
+  /// The view showing field `n`, if any.
+  func view(_ n: UInt32) -> UIView? { fields[n]?.view }
+
   func handle(_ m: [String: Any]) {
     guard let t = m["t"] as? String else { return }
     let n = (m["n"] as? NSNumber)?.uint32Value ?? 0
@@ -242,6 +245,9 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     field.placeholder.font = font
     field.placeholder.textColor = placeholderColor
     field.placeholder.attributedText = (m["placeholder"] as? String).map { NSAttributedString(string: $0, attributes: placeholderAttrs) }
+    // VoiceOver names the field by its label, else by what its placeholder asks for (it reads no placeholder of its own on a text view).
+    field.view.accessibilityLabel = [m["label"] as? String, m["placeholder"] as? String].compactMap { $0?.isEmpty == false ? $0 : nil }.first
+    field.placeholder.isAccessibilityElement = false
     refreshPlaceholder(field)
     layoutPlaceholder(field)
     reportHeight(field)

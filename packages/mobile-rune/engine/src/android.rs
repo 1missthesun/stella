@@ -279,6 +279,28 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeAccessibility(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeA11yActive(_env: JNIEnv, _class: JClass, h: jlong, on: jboolean) {
+    ffi::sme_a11y_active(host(h), on != 0);
+}
+
+/// The list TalkBack moves through (`a11y::elements`), as UTF-8 JSON.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeA11yElements<'l>(env: JNIEnv<'l>, _class: JClass, h: jlong) -> JByteArray<'l> {
+    let v = ffi::a11y_elements(host(h));
+    env.byte_array_from_slice(v.as_bytes()).unwrap_or_default()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeA11yAction(_env: JNIEnv, _class: JClass, h: jlong, id: jlong, action: jint) -> jboolean {
+    ffi::sme_a11y_action(host(h), id as u64, action as u32) as jboolean
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeTextScale(_env: JNIEnv, _class: JClass, h: jlong, scale: jfloat) {
+    ffi::sme_text_scale(host(h), scale);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_stella_rune_Engine_nativeTouch(
     _env: JNIEnv,
     _class: JClass,

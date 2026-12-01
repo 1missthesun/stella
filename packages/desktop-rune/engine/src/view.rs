@@ -54,6 +54,8 @@ pub fn build(s: &Win, eng: &Engine, id: u32) -> El {
     if !OVER.get() && memoized(n) && !eng.tree.live_above.contains(&id) && !matches!(n.kind, Kind::Input | Kind::Video | Kind::Audio | Kind::Webview) {
         let key = rune_key(id, &n.props);
         let hash = if WHOLE.get() { n.ver ^ (1 << 63) } else { n.ver };
+        // What it builds depends on the text scale it builds under, too.
+        let hash = hash ^ ((text::scale_under(&n.props).to_bits() as u64) << 31);
         return rune::memo::memo_with_hash(key, hash, || build_node(s, eng, id, n));
     }
     build_node(s, eng, id, n)
@@ -282,6 +284,13 @@ fn absorbed_props(p: &crate::props::Props) -> crate::props::Props {
 }
 
 fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
+    let prev = text::enter(&n.props);
+    let e = build_node_scaled(s, eng, id, n);
+    text::leave(prev);
+    e
+}
+
+fn build_node_scaled(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     let held;
     let closing = eng.tree.closing.contains_key(&id);
     let absorbed = !closing && eng.tree.morph_absorbed.contains(&id);
@@ -390,6 +399,8 @@ fn build_kind(s: &Win, eng: &Engine, id: u32, n: &Node, p: &Props) -> El {
 fn list(id: u32, n: &Node) -> El {
     let count = n.children.len();
     let est = n.props.estimate.unwrap_or(64.0);
+    // Rows are built later, when they scroll into view, at the text scale the list is under.
+    let scale = text::scale();
     let mut e = col();
     match &n.props.growth {
         Some(crate::props::GrowthP::On(false)) => e = e.growth(GrowthSpec { spring: crate::style::spring(0.0, 0.0), edge: rune::edge::NO_MASK }),
@@ -409,7 +420,7 @@ fn list(id: u32, n: &Node) -> El {
         move |s: &Win, i| {
             crate::engine::read(|eng| {
                 let child = eng.tree.get(id).and_then(|l| l.children.get(i).copied()).unwrap_or(0);
-                build(s, eng, child)
+                text::with_scale(scale, || build(s, eng, child))
             })
         },
     );
@@ -422,7 +433,7 @@ fn list(id: u32, n: &Node) -> El {
             false
         });
     }
-    e.virtual_rows_version(n.ver)
+    e.virtual_rows_version(n.ver ^ ((scale.to_bits() as u64) << 31))
 }
 
 fn growth_spec(g: &crate::props::GrowthSpecP) -> GrowthSpec {

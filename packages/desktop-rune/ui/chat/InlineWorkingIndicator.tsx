@@ -26,7 +26,8 @@ const SHOW_DELAY_MS = INLINE_WORKING_INDICATOR_SHOW_DELAY_MS;
 const STOP_TARGET = 28;
 const STOP_ICON_SIZE = 10;
 // The phone matches packages/mobile's late Stop: an 11 pt square in a round 32 pt target.
-const PHONE_STOP_TARGET = 32;
+/** Apple's smallest comfortable touch target; the stop square inside stays small. */
+const PHONE_STOP_TARGET = 44;
 const PHONE_STOP_ICON_SIZE = 11;
 
 function newReasoningSeed(): string {

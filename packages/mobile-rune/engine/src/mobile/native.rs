@@ -258,11 +258,11 @@ pub fn describe(n: u32, p: &Props, value: &str) {
         "placeholderColor": hex(p.placeholder_color),
         "color": hex(p.color),
         "caret": hex(p.caret_color),
-        "size": p.size.unwrap_or(style.size),
+        "size": style.size,
         "weight": p.weight,
         "family": p.family,
         "lineHeight": style.line_px(),
-        "tracking": p.tracking,
+        "tracking": p.tracking.map(|t| t * crate::text::scale()),
         "pad": pads(p),
         "multiline": p.multiline,
         "secure": p.secure,
@@ -480,4 +480,15 @@ pub fn set_text(n: u32, v: &str) {
     if n != 0 {
         send(json!({ "t": "setText", "n": n, "value": v }));
     }
+}
+
+/// The native view (a text field or a web view) placed over the element keyed `key`, for the
+/// screen reader's list (`a11y`): its number, whether it is a web view, and whether it shows now
+/// (something Rune draws may cover it, or its box may be out of sight).
+pub fn native_for_key(key: &str) -> Option<(u32, bool, bool)> {
+    let n = KEYS.with(|k| k.borrow().iter().find(|(_, (_, k))| k == key).map(|(n, _)| *n))
+        .or_else(|| DRAWN.with(|d| d.borrow().iter().find(|(_, (_, k, _))| k == key).map(|(n, _)| *n)))?;
+    let web = WEBS.with(|w| w.borrow().contains(&n));
+    let shows = !COVERED.with(|c| c.borrow().contains(&n)) && !UNSEEN.with(|u| u.borrow().contains(&n));
+    Some((n, web, shows))
 }

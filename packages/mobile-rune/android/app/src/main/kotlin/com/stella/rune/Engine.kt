@@ -45,6 +45,14 @@ object Engine {
   @JvmStatic external fun nativeSetDark(host: Long, dark: Boolean)
   @JvmStatic external fun nativeKeyboard(host: Long, height: Float)
   @JvmStatic external fun nativeAccessibility(host: Long, reduceTransparency: Boolean, increaseContrast: Boolean, reduceMotion: Boolean)
+  /** A screen reader or another accessibility service started or stopped (mobile/a11y.rs). */
+  @JvmStatic external fun nativeA11yActive(host: Long, on: Boolean)
+  /** The list a screen reader moves through, as UTF-8 JSON. */
+  @JvmStatic external fun nativeA11yElements(host: Long): ByteArray
+  /** 0 activate, 1 increment, 2 decrement, 3 scroll into view, 4 scroll forward, 5 back, 6 focus. */
+  @JvmStatic external fun nativeA11yAction(host: Long, id: Long, action: Int): Boolean
+  /** The system's font scale (Settings › Display › Font size). */
+  @JvmStatic external fun nativeTextScale(host: Long, scale: Float)
   /** phase 0 began, 1 moved, 2 ended, 3 cancelled; x, y in dp; time in seconds. */
   @JvmStatic external fun nativeTouch(host: Long, id: Long, phase: Int, x: Float, y: Float, time: Double)
   @JvmStatic external fun nativeFieldEvent(node: Int, json: ByteArray)

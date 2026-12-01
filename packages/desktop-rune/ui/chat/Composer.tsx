@@ -43,6 +43,8 @@ const MemoComposerSubmitButton = memo(ComposerSubmitButton);
 export const COMPOSER_MAX_W = 800;
 export const MIN_COMPOSER_SHELL_HEIGHT = 46;
 const PHONE_PILL_H = 56;
+/** How far the phone's composer text follows a larger system text size. */
+const PHONE_TEXT_SCALE = 1.6;
 const EXPANDED_RADIUS = 20;
 const SHELL_SPRING = { dur: 0.35, bounce: 0 };
 const LINE = fontSize.md * 1.5;
@@ -379,7 +381,7 @@ function ComposerImpl({
   );
 
   return (
-    <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
+    <col w="full" shrink={false} align="center" justify="end" {...column} textScale={PHONE_TEXT_SCALE} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
       <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
       <col
         id={viewer ? "viewer-composer-glass" : sidebar ? undefined : COMPOSER_GLASS_ID}

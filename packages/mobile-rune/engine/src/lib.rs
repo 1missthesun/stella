@@ -62,6 +62,8 @@ mod view;
 #[path = "../../../desktop-rune/engine/src/views.rs"]
 mod views;
 
+#[path = "mobile/a11y.rs"]
+mod a11y;
 #[path = "mobile/commands.rs"]
 mod commands;
 #[path = "mobile/control.rs"]

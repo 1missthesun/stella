@@ -163,6 +163,8 @@ export type BoxProps = {
   disabled?: boolean;
   /** Laid out but not drawn, hit-tested or announced (visibility:hidden). */
   hidden?: boolean;
+  /** Text inside follows the system's text size (iOS Dynamic Type, Android font scale), up to this factor. Phone only. */
+  textScale?: number;
   // Transform and motion
   x?: number; y?: number; scale?: number; origin?: [number, number];
   /** Radians, clockwise; `Frame.rotate` too. */

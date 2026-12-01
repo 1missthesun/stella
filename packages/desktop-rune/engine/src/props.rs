@@ -738,6 +738,9 @@ pub struct Props {
     /// Laid out but not drawn, hit-tested or announced (visibility:hidden).
     pub hidden: bool,
     pub a11y_hidden: bool,
+    /// Text inside follows the system's text size (iOS Dynamic Type, Android font scale) up to
+    /// this factor (`text::follow`).
+    pub text_scale: Option<f32>,
 
     // Overlays
     pub anchor: Option<AnchorP>,

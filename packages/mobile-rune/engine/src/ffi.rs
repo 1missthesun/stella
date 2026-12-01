@@ -308,6 +308,9 @@ pub extern "C" fn sme_frame_at(h: *mut Host, ahead: f64) -> SmeFrame {
         crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).forget_pending();
     }
     crate::view_frames::after_frame();
+    if f.drew && crate::a11y::active() {
+        crate::a11y::update(h.host.runtime_mut());
+    }
     let haptics = h.host.take_haptics();
     for hp in haptics {
         crate::native::send(json!({ "t": "haptic", "kind": format!("{hp:?}") }));
@@ -478,6 +481,45 @@ pub extern "C" fn sme_accessibility(h: *mut Host, reduce_transparency: bool, inc
         rt.set_system_reduced_transparency(reduce_transparency);
         rt.set_system_increased_contrast(increase_contrast);
         rt.set_system_reduced_motion(reduce_motion);
+        windows::wake_all();
+    }
+}
+
+/// A screen reader (VoiceOver, TalkBack, Switch Control, Voice Control) started or stopped
+/// asking for the app's elements: while one does, each frame keeps the accessibility tree
+/// (`mobile/a11y.rs`) and the app hears `a11yDirty` when it changed. Main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_a11y_active(h: *mut Host, on: bool) {
+    if let Some(h) = host(h) {
+        crate::a11y::set_active(h.host.runtime_mut(), on);
+        windows::wake_all();
+    }
+}
+
+/// The list a screen reader moves through (`a11y::elements`), as one JSON object handed to
+/// `out`. Main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_a11y_elements(h: *mut Host, out: EventCb, ctx: *mut c_void) {
+    let v = a11y_elements(h);
+    out(ctx, v.as_ptr(), v.len());
+}
+
+pub(crate) fn a11y_elements(h: *mut Host) -> String {
+    host(h).map_or_else(String::new, |h| crate::a11y::elements(h.host.runtime_mut()).to_string())
+}
+
+/// Runs what a screen reader asks of item `id` (`a11y::act`); false when it can't. Main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_a11y_action(h: *mut Host, id: u64, action: u32) -> bool {
+    host(h).is_some_and(|h| crate::a11y::act(h.host.runtime_mut(), id, action))
+}
+
+/// The system's text size as a factor of the default (Android's font scale). iOS Dynamic Type
+/// reaches the runtime by itself. Main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_text_scale(h: *mut Host, scale: f32) {
+    if let Some(h) = host(h) {
+        h.host.runtime_mut().set_system_text_scale(scale);
         windows::wake_all();
     }
 }

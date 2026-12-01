@@ -69,6 +69,9 @@ object NativeFields {
   private val fields = HashMap<Int, Field>()
   private val density get() = container?.resources?.displayMetrics?.density ?: 1f
 
+  /** The EditText showing field `n`, if it shows. */
+  fun view(n: Int): View? = fields[n]?.view?.takeIf { it.visibility == View.VISIBLE }
+
   fun handle(m: JSONObject) {
     val t = m.optString("t")
     val n = m.optInt("n", 0)

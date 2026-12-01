@@ -119,6 +119,8 @@ final class App {
       NativeFields.shared.handle(m)
     case "web", "webPlace", "webHide", "webCuts", "webGone", "webEval", "webLoad":
       NativeWebViews.shared.handle(m)
+    case "a11yDirty":
+      rune?.accessibility.dirty()
     case "haptic":
       Haptics.play(m["kind"] as? String ?? "")
     case "cmd":

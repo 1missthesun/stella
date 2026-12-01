@@ -189,6 +189,8 @@ object App : Engine.Callbacks {
     if (h == 0L) return
     val scale = Settings.Global.getFloat(a.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
     Engine.nativeAccessibility(h, false, false, scale == 0f)
+    Engine.nativeTextScale(h, a.resources.configuration.fontScale)
+    rune?.accessibility?.sync()
     rune?.wake()
   }
 
@@ -198,6 +200,7 @@ object App : Engine.Callbacks {
     when (m.optString("t")) {
       "field", "place", "hideField", "fieldGone", "setText", "select", "focusField", "blurField" -> NativeFields.handle(m)
       "haptic" -> haptic(m.optString("kind"))
+      "a11yDirty" -> rune?.accessibility?.dirty()
       "cmd" -> command(m)
       "colorScheme" -> {
         val a = activity ?: return
@@ -401,6 +404,7 @@ class MainActivity : ComponentActivity() {
       if (rune.host != 0L) Engine.nativeSetDark(rune.host, d)
       rune.wake()
     }
+    App.pushAccessibility()
   }
 
   override fun onStart() {

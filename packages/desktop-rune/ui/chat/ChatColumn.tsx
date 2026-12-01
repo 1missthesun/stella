@@ -67,6 +67,8 @@ const reportColumn = (r: Layout) => {
   reportChatColumnEdges({ left, right: left + w });
 };
 const COMPOSER_OVERLAP = 12;
+/** How far the phone's replies follow a larger system text size. */
+const READING_TEXT_SCALE = 2;
 /** How close to its end the chat counts as showing its latest message when the composer grows. */
 const KEEP_END_PX = 24;
 const COMPOSER_BOTTOM = 10;
@@ -461,7 +463,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
           <col absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 }} raise={2}>
             <SessionPausedBanner />
           </col>
-          <box grow={1} minH={0} w="full" clip={0} hidden={timelineAway} onLayout={reportColumn}>
+          <box grow={1} minH={0} w="full" clip={0} hidden={timelineAway} textScale={READING_TEXT_SCALE} onLayout={reportColumn}>
             <box w="full" h="full" hidden={scroll.isOpeningScroll} inert={Boolean(focus)}>
               <MessageReplyContext.Provider value={handleReplyToMessage}>
                 <UnderGlassContext.Provider value>

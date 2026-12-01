@@ -79,6 +79,24 @@ final class RuneView: UIView {
 
   required init?(coder: NSCoder) { fatalError() }
 
+  // MARK: accessibility
+
+  /// What VoiceOver finds inside the frame (Accessibility.swift).
+  private(set) lazy var accessibility = RuneAccessibility(view: self)
+
+  override var isAccessibilityElement: Bool {
+    get { false }
+    set {}
+  }
+
+  override var accessibilityElements: [Any]? {
+    get {
+      accessibility.start()
+      return accessibility.elements
+    }
+    set {}
+  }
+
   /// UIKit hands a status-bar tap (`scrollsToTop`) to a scroll view, and Rune's viewports aren't
   /// UIKit's: this one, never seen and letting every touch through, takes the tap and passes it
   /// on, and Rune glides the content under the screen's middle back to its top. Text views turn
@@ -141,7 +159,7 @@ final class RuneView: UIView {
     pushAccessibility()
     // Posted on whichever thread noticed.
     NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.thermalChanged() }
-    for name in [UIAccessibility.reduceTransparencyStatusDidChangeNotification, UIAccessibility.darkerSystemColorsStatusDidChangeNotification, UIAccessibility.reduceMotionStatusDidChangeNotification] {
+    for name in [UIAccessibility.reduceTransparencyStatusDidChangeNotification, UIAccessibility.darkerSystemColorsStatusDidChangeNotification, UIAccessibility.reduceMotionStatusDidChangeNotification, UIContentSizeCategory.didChangeNotification] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.pushAccessibility() }
     }
     let link = CADisplayLink(target: self, selector: #selector(tick))
@@ -402,6 +420,7 @@ final class RuneView: UIView {
   private func pushAccessibility() {
     guard let host else { return }
     sme_accessibility(host, UIAccessibility.isReduceTransparencyEnabled, UIAccessibility.isDarkerSystemColorsEnabled, UIAccessibility.isReduceMotionEnabled)
+    accessibility.sync()
     wake()
   }
 

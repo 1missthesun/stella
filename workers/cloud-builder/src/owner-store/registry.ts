@@ -154,7 +154,8 @@ export type ScheduledTurnStart = {
   title: string;
   targetDeviceId?: string;
   computerOnly?: { ownDevice: boolean };
-  agent?: { description: string };
+  /** `ownPlan`: a built-in upkeep task; a computer runs it only on the user's own plan. */
+  agent?: { description: string; ownPlan?: true };
 };
 
 export type ScheduledTurnStarted = {

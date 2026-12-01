@@ -297,6 +297,7 @@ export const runsHandlers: WorkerRpcHandlers = {
         key: payload.threadId || crypto.randomUUID(),
         description: payload.description,
         prompt: payload.prompt,
+        ...(payload.ownPlan ? { ownPlan: true as const } : {}),
       },
     );
   },

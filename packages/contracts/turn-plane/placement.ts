@@ -114,6 +114,7 @@ export const EXECUTION_CAPABILITIES = [
   "email-page",
   "chat-failover",
   "agent-model-switch",
+  "upkeep",
 ] as const;
 export type ExecutionCapability = (typeof EXECUTION_CAPABILITIES)[number];
 
@@ -197,7 +198,8 @@ export type DispatchPayload = {
   model?: string;
   lineage?: AgentLineage;
   handoff?: true;
-  scheduledAgent?: { description: string };
+  /** `ownPlan`: a built-in upkeep task, which runs only on the user's own plan (capability `upkeep`). */
+  scheduledAgent?: { description: string; ownPlan?: true };
 };
 
 export type DispatchSubmitRequest = {

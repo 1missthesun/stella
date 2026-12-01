@@ -195,6 +195,11 @@ const IMPORT_RECORD_MAX_BYTES = 1024 * 1024;
 export type ResumedTask = { threadId: string; description: string; startedBy?: AgentMessageSender };
 export type ResumedChat = { conversationId: string; agents: ResumedTask[] };
 
+/** A built-in upkeep task wasn't started: Stella isn't on the user's own plan on this computer. */
+export class OwnPlanRefused extends Error {
+  override readonly name = "OwnPlanRefused";
+}
+
 export const restartNoteText = (
   computer: { name: string; deviceId?: string },
   at: number,
@@ -1210,6 +1215,21 @@ export function desktopChats(options: DesktopChatsOptions) {
       return await modelOfPick(standIn, "orchestrator");
     }
     return await modelOfPick(pick, "orchestrator");
+  };
+
+  /**
+   * The model a built-in upkeep task runs on: the user's own Claude, ChatGPT or Gemini plan Stella is on here. It never
+   * stands in with another model, so upkeep costs the user nothing on Stella's models.
+   */
+  const ownPlanModel = async (): Promise<{ model: ModelRef } | { refused: string }> => {
+    const pick = parseModelPick(options.stellaModel?.());
+    const ownPlan =
+      pick?.kind === "engine" ||
+      (pick?.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID && !(await hasOwnKey(pick.provider, pick.modelId)));
+    if (!pick || !ownPlan) return { refused: "Stella isn't on the user's own Claude, ChatGPT or Gemini plan on this computer." };
+    const problem = await pickProblem(pick);
+    if (problem) return { refused: problem };
+    return { model: await modelOfPick(pick, "general") };
   };
 
   const agentModel = async (
@@ -2937,11 +2957,19 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   const startAgent = async (
     conversationId: string,
-    agent: { key: string; description: string; prompt: string },
+    agent: { key: string; description: string; prompt: string; ownPlan?: true },
   ): Promise<{ threadId: string }> => {
+    const { ownPlan, ...start } = agent;
+    const plan = ownPlan ? await ownPlanModel() : undefined;
+    if (plan && "refused" in plan) throw new OwnPlanRefused(plan.refused);
     const chat = await ready(conversationId);
-    const { threadId } = await chat.startAgent(agent, context);
+    const { threadId } = await chat.startAgent({ ...start, ...(plan ? { model: plan.model } : {}) }, context);
     return { threadId };
+  };
+
+  const ownPlanProblem = async (): Promise<string | undefined> => {
+    const plan = await ownPlanModel().catch((error: unknown) => ({ refused: error instanceof Error ? error.message : String(error) }));
+    return "refused" in plan ? plan.refused : undefined;
   };
 
   const agents = async (conversationId: string): Promise<PiChatAgentsResult> => {
@@ -3133,6 +3161,8 @@ export function desktopChats(options: DesktopChatsOptions) {
     automation,
     resumeUsageLimit,
     startAgent,
+    ownPlanProblem,
+    agents,
     messageAgent,
     runPlacedAgent,
     steerPlacedAgent,

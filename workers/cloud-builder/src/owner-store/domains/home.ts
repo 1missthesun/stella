@@ -17,6 +17,7 @@ import type {
 import {
   MEMORY_SYNC_MAX_BYTES,
   isSyncedMemoryPath,
+  type MemoryFileInfo,
 } from "@stella/node-shared/memory/memory-client.js";
 import { sha256BytesHex, sha256Hex } from "../../hash.js";
 import {
@@ -37,6 +38,13 @@ import {
   string,
 } from "../args.js";
 import { RpcError } from "../errors.js";
+import {
+  MEMORY_UPKEEP_JOB,
+  MEMORY_UPKEEP_MIGRATION,
+  MEMORY_UPKEEP_TABLES,
+  noteMemoryActivity,
+  runMemoryUpkeepCheck,
+} from "./memory-upkeep.js";
 import type {
   InternalDef,
   OwnerContext,
@@ -194,6 +202,7 @@ const HOME_TABLES = [
   "skill_versions",
   "skill_files",
   "skill_write_intents",
+  ...MEMORY_UPKEEP_TABLES,
 ] as const;
 
 const conflict = (reason: string, message: string) =>
@@ -600,6 +609,13 @@ const memorySync = (ctx: OwnerContext, expectedEpoch?: string) =>
     () => ownerMemoryWorld(ctx.env.WORLDS, ctx.ownerId),
     async () => assertSyncOpen(ctx.db, expectedEpoch).memory_epoch,
   );
+
+/** The account's memory files, or null while memory is off, being erased or unreadable (no upkeep then). */
+const upkeepMemoryFiles = async (ctx: OwnerContext): Promise<MemoryFileInfo[] | null> => {
+  const state = readState(ctx.db);
+  if (state.memory_state !== "open" || state.memory_enabled !== 1) return null;
+  return await memorySync(ctx).list().catch(() => null);
+};
 
 const fileRefusal = async <T>(work: () => Promise<T>): Promise<T> => {
   try {
@@ -1267,7 +1283,7 @@ const epochRequest = object({
 
 export const homeDomain = {
   name: "home",
-  migrations: [HOME_MIGRATION, HOME_CONNECTOR_SKILL_SWEEP_MIGRATION],
+  migrations: [HOME_MIGRATION, HOME_CONNECTOR_SKILL_SWEEP_MIGRATION, MEMORY_UPKEEP_MIGRATION],
   calls: {
     "memory.setEnabled": {
       scope: "owner",
@@ -1365,9 +1381,11 @@ export const homeDomain = {
         if (args.importing && state.import_disposition === "explicit_required") {
           throw reimportRequired();
         }
-        return await fileRefusal(() =>
+        const written = await fileRefusal(() =>
           memorySync(ctx, args.expectedMemoryEpoch).write(args.path, args.content, args.expectSha),
         );
+        noteMemoryActivity(ctx);
+        return written;
       },
     },
     "memory.files.delete": {
@@ -1379,9 +1397,11 @@ export const homeDomain = {
       }),
       handler: async (ctx: OwnerContext, args: HomeCalls["memory.files.delete"]["args"]) => {
         assertSyncOpen(ctx.db, args.expectedMemoryEpoch);
-        return await fileRefusal(() =>
+        const removed = await fileRefusal(() =>
           memorySync(ctx, args.expectedMemoryEpoch).remove(args.path, args.expectSha),
         );
+        noteMemoryActivity(ctx);
+        return removed;
       },
     },
     "skills.deleteMirrored": {
@@ -1412,6 +1432,7 @@ export const homeDomain = {
   jobs: {
     [WIPE_JOB]: { run: runMemoryWipe, maxAttempts: 50 },
     [INTENT_SWEEP_JOB]: { run: (ctx) => runIntentSweep(ctx), maxAttempts: 50 },
+    [MEMORY_UPKEEP_JOB]: { run: async (ctx) => await runMemoryUpkeepCheck(ctx, await upkeepMemoryFiles(ctx)), maxAttempts: 3 },
   },
   internal,
   purge: (ctx) => {

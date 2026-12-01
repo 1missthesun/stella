@@ -398,6 +398,8 @@ export type RuntimeLocalAgentRequest = {
   requestedModel?: string;
   attachments?: RuntimeAttachmentRef[];
   inputId?: string;
+  /** A built-in upkeep task: it runs only on the user's own plan, never on a Stella model. */
+  ownPlan?: true;
 };
 
 export type RuntimeLocalAgentSteerRequest = {

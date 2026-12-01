@@ -532,3 +532,70 @@ export const pruneTaskProcessLedgers = async (stellaDataDir: string): Promise<vo
     } catch {}
   }
 };
+
+export type LeftoverTaskProcess = { pid: number; startedAt: number; command: string };
+
+const ownerEnvironments = (rows: readonly ProcessRow[]): Map<number, string> => {
+  const owners = new Map<number, string>();
+  if (process.platform !== "linux") return owners;
+  const prefix = `${TASK_PROCESS_OWNER_ENV}=`;
+  for (const row of rows) {
+    try {
+      const environ = `\0${readFileSync(`/proc/${row.pid}/environ`, "utf8")}`;
+      const at = environ.indexOf(`\0${prefix}`);
+      if (at < 0) continue;
+      const start = at + 1 + prefix.length;
+      const end = environ.indexOf("\0", start);
+      owners.set(row.pid, environ.slice(start, end < 0 ? undefined : end));
+    } catch {}
+  }
+  return owners;
+};
+
+/**
+ * What is still running for each task that recorded processes in this Stella's data (the same processes stopping that
+ * task would end), read in one pass. Empty on Windows, which records no groups.
+ */
+export const leftoverTaskProcesses = async (stellaDataDir: string): Promise<Map<string, LeftoverTaskProcess[]>> => {
+  const found = new Map<string, LeftoverTaskProcess[]>();
+  if (process.platform === "win32") return found;
+  const root = path.join(path.resolve(stellaDataDir), LEDGER_DIRECTORY);
+  const [rows, commandList] = await Promise.all([
+    listPosix(),
+    run("ps", ["-ww", "-A", "-o", "pid=", "-o", "command="]),
+  ]);
+  if (!rows) return found;
+  const commands = new Map<number, string>();
+  for (const line of (commandList ?? "").split("\n")) {
+    const match = /^\s*(\d+) (.*)$/.exec(line);
+    if (match) commands.set(Number(match[1]), match[2]!.slice(0, 300));
+  }
+  const kept = protectedPids(rows);
+  const ownGroup = rows.find((row) => row.pid === process.pid)?.pgid;
+  const add = (owner: string, row: ProcessRow) => {
+    if (kept.has(row.pid) || row.pgid === ownGroup) return;
+    const list = found.get(owner) ?? [];
+    if (list.some((item) => item.pid === row.pid)) return;
+    list.push({ pid: row.pid, startedAt: row.startedMs, command: commands.get(row.pid) ?? "" });
+    found.set(owner, list);
+  };
+  let owners: string[] = [];
+  try {
+    owners = readdirSync(root).filter((name) => name !== BASH_HOOK_FILE && name !== CLAUDE_HOOK_FILE && !name.endsWith(".tmp"));
+  } catch {}
+  for (const owner of owners) {
+    for (const entry of readLedger(path.join(root, owner))) {
+      for (const row of entryHolds(entry, rows, true)) {
+        if (row.pid === entry.pgid) {
+          for (const member of rows) if (member.pgid === entry.pgid) add(owner, member);
+        } else add(owner, row);
+      }
+    }
+  }
+  const ownersHere = new Set(owners);
+  for (const [pid, owner] of ownerEnvironments(rows)) {
+    const row = ownersHere.has(owner) ? rows.find((candidate) => candidate.pid === pid) : undefined;
+    if (row) add(owner, row);
+  }
+  return found;
+};

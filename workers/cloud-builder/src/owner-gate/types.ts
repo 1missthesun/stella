@@ -178,6 +178,12 @@ export type OwnerGateCancelInput = {
   now?: number;
 };
 
+export type OwnerGateWithdrawKeyInput = {
+  idempotencyKey: string;
+  conversationId: string;
+  now?: number;
+};
+
 export type OwnerGateDispatchResult =
   | { ok: true; response: DispatchSubmitResponse }
   | { ok: false; error: DispatchError["error"] };

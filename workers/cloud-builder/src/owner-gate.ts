@@ -197,6 +197,7 @@ import type {
   DispatchRow,
   OwnerGateSubmitInput,
   OwnerGateCancelInput,
+  OwnerGateWithdrawKeyInput,
   OwnerGateDispatchResult,
   OwnerGateStatusResult,
   AgentSpareClaim,
@@ -241,6 +242,9 @@ import {
 } from "./owner-gate/support.js";
 import { OwnerGateCloudDispatch } from "./owner-gate/cloud-dispatch.js";
 
+/** Marks a canceled record that only holds a withdrawn send's idempotency key. */
+const WITHDRAWN_KEY_FINGERPRINT = "withdrawn-key";
+
 export type {
   OwnerGateAdmitInput,
   OwnerGateRefusalCode,
@@ -250,6 +254,7 @@ export type {
   OwnerGateSnapshotWithLease,
   OwnerGateSubmitInput,
   OwnerGateCancelInput,
+  OwnerGateWithdrawKeyInput,
   OwnerGateDispatchResult,
   OwnerGateStatusResult,
 } from "./owner-gate/types.js";
@@ -1960,6 +1965,16 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         request.idempotencyKey,
       )
       .toArray()[0];
+    if (existing?.routing_fingerprint === WITHDRAWN_KEY_FINGERPRINT) {
+      return {
+        ok: true,
+        response: {
+          protocol: PLACEMENT_PROTOCOL,
+          dispatch: dispatchSummary(existing),
+          replayed: true,
+        },
+      };
+    }
     if (existing) {
       const legacyJson = legacyDispatchPayloadJson(request.payload);
       const legacy = legacyJson ? fingerprintOf(await sha256Hex(legacyJson)) : undefined;
@@ -2230,6 +2245,20 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       );
     }
 
+    const withdrawn = this.ctx.storage.sql
+      .exec<DispatchRow>(
+        `SELECT * FROM dispatches WHERE idempotency_key = ? AND routing_fingerprint = ?`,
+        request.idempotencyKey,
+        WITHDRAWN_KEY_FINGERPRINT,
+      )
+      .toArray()[0];
+    if (withdrawn) {
+      if (gateHeld) await this.release({ turnId: dispatchId });
+      return {
+        ok: true,
+        response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(withdrawn), replayed: true },
+      };
+    }
     const terminal = state === "blocked";
     const keepsPayload = !terminal && state !== "computer_accepted";
     this.ctx.storage.sql.exec(
@@ -2510,6 +2539,59 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       ownerGeneration: input.ownerGeneration,
     });
     return { outcome: await acknowledged };
+  }
+
+  /**
+   * The dispatch stored under a send's idempotency key, or, when none is, a canceled record holding the key so a
+   * submit that arrives later replays as canceled instead of running.
+   */
+  async withdrawDispatchKey(
+    input: OwnerGateWithdrawKeyInput,
+  ): Promise<OwnerGateStatusResult> {
+    this.ensureSchema();
+    const now = input.now ?? Date.now();
+    const idempotencyKey = input.idempotencyKey.trim();
+    const conversationId = input.conversationId.trim();
+    if (!idempotencyKey || idempotencyKey.length > 128 || !conversationId || conversationId.length > 512) {
+      return fail("bad_request", "idempotencyKey and conversationId are required.", false);
+    }
+    const stored = () =>
+      this.ctx.storage.sql
+        .exec<DispatchRow>(`SELECT * FROM dispatches WHERE idempotency_key = ?`, idempotencyKey)
+        .toArray()[0];
+    const found = stored();
+    if (found) {
+      return { ok: true, response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(found) } };
+    }
+    const resolved = await this.submitSnapshot(undefined, now);
+    if (!resolved.ok) return resolved;
+    const raced = stored();
+    if (raced) {
+      return { ok: true, response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(raced) } };
+    }
+    const dispatchId = `dsp:${crypto.randomUUID()}`;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO dispatches (
+         dispatch_id, idempotency_key, owner_generation, kind, ingress, subject,
+         conversation_id, required_capabilities, routing_fingerprint, state,
+         on_no_eligible_computer, revision, cancel_request_id, cancel_reason,
+         payload_hash, gate_held, created_at, updated_at
+       ) VALUES (?, ?, ?, 'chat', 'browser', 'cloud', ?, '[]', ?, 'canceled',
+                 'blocked', 1, ?, ?, '', 0, ?, ?)`,
+      dispatchId,
+      idempotencyKey,
+      resolved.snapshot.ownerGeneration,
+      conversationId,
+      WITHDRAWN_KEY_FINGERPRINT,
+      `withdraw:${idempotencyKey}`,
+      "Canceled by the user before Stella answered the send.",
+      now,
+      now,
+    );
+    return {
+      ok: true,
+      response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(this.dispatchRow(dispatchId)!) },
+    };
   }
 
   async cancelDispatch(

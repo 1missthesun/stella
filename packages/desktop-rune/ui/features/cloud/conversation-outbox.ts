@@ -91,6 +91,13 @@ const parsePersistedSend = (value: unknown): SendState | null => {
   switch (candidate.kind) {
     case "queued":
     case "admitting":
+      return typeof candidate.cancelRequested === "boolean"
+        ? {
+            kind: candidate.kind,
+            cancelRequested: candidate.cancelRequested,
+            ...(candidate.offered === true ? { offered: true as const } : {}),
+          }
+        : null;
     case "dispatched":
       return typeof candidate.cancelRequested === "boolean"
         ? { kind: candidate.kind, cancelRequested: candidate.cancelRequested }
@@ -103,6 +110,7 @@ const parsePersistedSend = (value: unknown): SendState | null => {
             kind: "not_sent",
             reason: candidate.reason as NotSentReason,
             message: candidate.message,
+            ...(candidate.offered === true ? { offered: true as const } : {}),
           }
         : null;
     default:

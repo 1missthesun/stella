@@ -30,6 +30,7 @@ import {
   browserExecutionCancelArgs,
   browserExecutionSubmitArgs,
   BrowserExecutionStillStartingError,
+  type BrowserExecutionDispatch,
   sha256Hex,
   waitForBrowserExecutionTurn,
 } from "./browser-execution-placement";
@@ -39,7 +40,9 @@ import {
   PlacementClientError,
   PlacementTransportError,
   submitDispatch,
+  withdrawDispatchKey,
 } from "./placement-client";
+import { TERMINAL_DISPATCH_STATES } from "@stella/contracts/turn-plane/placement";
 import type { ConversationState } from "./conversation-store";
 import {
   activateCloudConversationClientAuthority,
@@ -320,6 +323,8 @@ const admissionOrder = (authorityKey: string) => {
   return { previous, release };
 };
 
+const WITHDRAW_RETRY_MS = 5_000;
+
 export const useConversation = (
   conversationId: string | null,
   decoratePrompt: (
@@ -477,7 +482,8 @@ export const useConversation = (
         await turnOrder.previous;
         if (!isCurrentAuthority()) return;
         const claimed = pendingPrompts.find(sendAuthority, clientMsgId)?.send;
-        if (claimed?.kind === "admitting" && claimed.cancelRequested) {
+        const stopping = claimed?.kind === "admitting" && claimed.cancelRequested;
+        if (stopping && !claimed.offered) {
           pendingPrompts.drop(sendAuthority, clientMsgId);
           return;
         }
@@ -495,57 +501,85 @@ export const useConversation = (
             "Stella's cloud isn't reachable yet. Try again in a moment.",
           );
         }
-        const submitArgs = await browserExecutionSubmitArgs({
-          clientMsgId,
-          conversationId: requestedConversationId,
-          submission,
-        });
-        if (!isCurrentAuthority()) return;
-        const renderedAcceptanceBarrier =
-          import.meta.env.DEV && typeof window !== "undefined"
-            ? window.__STELLA_RENDERED_ACCEPTANCE_BEFORE_BROWSER_DISPATCH__
-            : undefined;
-        if (renderedAcceptanceBarrier) {
-          await waitForRenderedAcceptanceBrowserDispatch(
-            entry,
-            renderedAcceptanceBarrier,
-          );
-        }
-        const mutationOutcome = await (async () => {
+        let result: BrowserExecutionDispatch;
+        if (stopping) {
+          // Its submit may have reached Stella before the page lost the answer: settle that send there instead of
+          // forgetting the stop, and keep the stop until Stella answers.
           try {
-            return {
-              accepted: true as const,
-              result: await submitDispatch({
-                httpOrigin: placementOrigin,
-                request: submitArgs,
-                getToken: (options) => getAuthToken(options ?? {}),
-              }),
-            };
-          } catch (error) {
-            return { accepted: false as const, error };
+            result = await withdrawDispatchKey({
+              httpOrigin: placementOrigin,
+              idempotencyKey: clientMsgId,
+              conversationId: requestedConversationId,
+              getToken: (options) => getAuthToken(options ?? {}),
+            });
+          } catch {
+            await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
+            return;
           }
-        })();
-        const renderedAcceptanceOutcome =
-          import.meta.env.DEV && typeof window !== "undefined"
-            ? window.__STELLA_RENDERED_ACCEPTANCE_AFTER_BROWSER_DISPATCH__
-            : undefined;
-        if (renderedAcceptanceOutcome) {
-          const receipt = mutationOutcome.accepted
-            ? {
-                clientMsgIdSha256: await sha256Hex(entry.clientMsgId),
-                outcome: "accepted" as const,
-                errorCodeSha256: await sha256Hex("<accepted>"),
-              }
-            : await browserDispatchRejectionReceipt(
-                entry,
-                mutationOutcome.error,
-              );
-          try {
-            renderedAcceptanceOutcome(Object.freeze(receipt));
-          } catch {}
+          if (!isCurrentAuthority()) return;
+          if (TERMINAL_DISPATCH_STATES.includes(result.state)) {
+            pendingPrompts.drop(sendAuthority, clientMsgId);
+            return;
+          }
+        } else {
+          if (
+            claimed?.kind === "admitting" &&
+            pendingPrompts.transition(sendAuthority, clientMsgId, { type: "offered" })?.send.kind !== "admitting"
+          ) {
+            return;
+          }
+          const submitArgs = await browserExecutionSubmitArgs({
+            clientMsgId,
+            conversationId: requestedConversationId,
+            submission,
+          });
+          if (!isCurrentAuthority()) return;
+          const renderedAcceptanceBarrier =
+            import.meta.env.DEV && typeof window !== "undefined"
+              ? window.__STELLA_RENDERED_ACCEPTANCE_BEFORE_BROWSER_DISPATCH__
+              : undefined;
+          if (renderedAcceptanceBarrier) {
+            await waitForRenderedAcceptanceBrowserDispatch(
+              entry,
+              renderedAcceptanceBarrier,
+            );
+          }
+          const mutationOutcome = await (async () => {
+            try {
+              return {
+                accepted: true as const,
+                result: await submitDispatch({
+                  httpOrigin: placementOrigin,
+                  request: submitArgs,
+                  getToken: (options) => getAuthToken(options ?? {}),
+                }),
+              };
+            } catch (error) {
+              return { accepted: false as const, error };
+            }
+          })();
+          const renderedAcceptanceOutcome =
+            import.meta.env.DEV && typeof window !== "undefined"
+              ? window.__STELLA_RENDERED_ACCEPTANCE_AFTER_BROWSER_DISPATCH__
+              : undefined;
+          if (renderedAcceptanceOutcome) {
+            const receipt = mutationOutcome.accepted
+              ? {
+                  clientMsgIdSha256: await sha256Hex(entry.clientMsgId),
+                  outcome: "accepted" as const,
+                  errorCodeSha256: await sha256Hex("<accepted>"),
+                }
+              : await browserDispatchRejectionReceipt(
+                  entry,
+                  mutationOutcome.error,
+                );
+            try {
+              renderedAcceptanceOutcome(Object.freeze(receipt));
+            } catch {}
+          }
+          if (!mutationOutcome.accepted) throw mutationOutcome.error;
+          result = mutationOutcome.result;
         }
-        if (!mutationOutcome.accepted) throw mutationOutcome.error;
-        const result = mutationOutcome.result;
         if (!isCurrentAuthority()) return;
         pendingPrompts.transition(
           sendAuthority,
@@ -554,7 +588,7 @@ export const useConversation = (
           { dispatchId: result.dispatchId },
         );
         turnOrder.release();
-        onSent(submission.attachments);
+        if (!stopping) onSent(submission.attachments);
 
         const current = pendingPrompts.find(sendAuthority, clientMsgId)?.send;
         if (current?.kind === "dispatched" && current.cancelRequested) {
@@ -776,7 +810,7 @@ export const useConversation = (
       if (!authority) return false;
       const entry = queue.find(authority, clientMsgId);
       if (!entry) return false;
-      if (entry.send.kind === "queued") {
+      if (entry.send.kind === "queued" && !entry.send.offered) {
         queue.drop(authority, clientMsgId);
         return true;
       }

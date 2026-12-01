@@ -13,6 +13,16 @@ export const dispatchPath = (dispatchId: string): string =>
   `${DISPATCH_SUBMIT_PATH}/${encodeURIComponent(dispatchId)}`;
 export const dispatchCancelPath = (dispatchId: string): string =>
   `${dispatchPath(dispatchId)}/cancel`;
+/**
+ * Settles a send whose submit may have reached the gate without its answer reaching the sender: the dispatch already
+ * stored under the key, or a canceled record that keeps the key, so a submit arriving later is answered canceled.
+ */
+export const dispatchKeyWithdrawPath = (idempotencyKey: string): string =>
+  `${DISPATCH_SUBMIT_PATH}/keys/${encodeURIComponent(idempotencyKey)}/withdraw`;
+export type DispatchKeyWithdrawRequest = {
+  protocol: typeof PLACEMENT_PROTOCOL;
+  conversationId: string;
+};
 export const devicePresencePath = (deviceId: string): string =>
   `/owners/me/devices/${encodeURIComponent(deviceId)}/presence`;
 export const DEVICES_PATH = "/owners/me/devices" as const;

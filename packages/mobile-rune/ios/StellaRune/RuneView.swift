@@ -312,9 +312,9 @@ final class RuneView: UIView {
   }
 
   /// Whether iOS reports the phone hot (thermal state serious or critical): it is throttling the
-  /// processor and graphics, so the app halves its frame rate (`pace`), draws at 2x rather than 3x
-  /// (`renderScale`, under half the pixels to shade) and makes its glass solid (`pushAccessibility`),
-  /// and a hot phone stays smooth at the lower rate instead of missing frames at the higher one.
+  /// processor and graphics, so the app halves its frame rate (`pace`) and draws at 2x rather than 3x
+  /// (`renderScale`, under half the pixels to shade), and a hot phone stays smooth at the lower rate
+  /// instead of missing frames at the higher one. Its glass stays glass, as iOS's own does when hot.
   static var hot: Bool {
     #if STELLA_DEV
     if forcedHot { return true }
@@ -334,17 +334,16 @@ final class RuneView: UIView {
     return Self.hot ? min(screen, 2) : screen
   }
 
-  /// The phone got hot or cooled down: the scale and materials that suit it.
+  /// The phone got hot or cooled down: the scale that suits it.
   private func thermalChanged() {
     setNeedsLayout()
-    pushAccessibility()
+    wake()
   }
 
-  /// Reduce Transparency turns Rune's glass solid, as does a hot phone (`hot`); Increase Contrast
-  /// strengthens its edges.
+  /// Reduce Transparency turns Rune's glass solid; Increase Contrast strengthens its edges.
   private func pushAccessibility() {
     guard let host else { return }
-    sme_accessibility(host, UIAccessibility.isReduceTransparencyEnabled || Self.hot, UIAccessibility.isDarkerSystemColorsEnabled, UIAccessibility.isReduceMotionEnabled)
+    sme_accessibility(host, UIAccessibility.isReduceTransparencyEnabled, UIAccessibility.isDarkerSystemColorsEnabled, UIAccessibility.isReduceMotionEnabled)
     wake()
   }
 

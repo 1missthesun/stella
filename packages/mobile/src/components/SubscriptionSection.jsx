@@ -24,16 +24,10 @@ import {
   PLAN_CATALOG,
   PLAN_ORDER,
   isPaidBillingPlan,
-  mostUsedUsageLimit,
   normalizeBillingPlan,
   planLabel as catalogPlanLabel,
 } from "@stella/contracts/billing-plans";
-import {
-  formatResetWhen,
-  formatUsedShare,
-  lighterModelLine,
-  outLimitCopy,
-} from "@stella/contracts/billing-usage-copy";
+import { lighterModelLine, outLimitCopy } from "@stella/contracts/billing-usage-copy";
 import { tapLight } from "../lib/haptics";
 import { UsageLimitBars } from "./UsageLimitBars";
 
@@ -45,6 +39,12 @@ function formatAmount(dollars) {
 
 function formatUsd(dollars) {
   return `$${Math.max(0, dollars || 0).toFixed(2)}`;
+}
+
+function usedPercent(used, limit) {
+  if (!(limit > 0) || !(used > 0)) return 0;
+  if (used >= limit) return 100;
+  return Math.min(99, Math.max(1, Math.floor((used / limit) * 100)));
 }
 
 const RECOMMENDED_PLAN = "pro";
@@ -140,25 +140,12 @@ export function SubscriptionSummaryCard({ onPress }) {
   const isPaid = isPaidBillingPlan(plan);
   const metrics = deriveUsageMetrics(status, plan, t);
   const renewalDate = isPaid && status.currentPeriodEnd ? formatDate(status.currentPeriodEnd) : "";
-  // One bar stands in for all three limits here, so it shows the most used one.
-  const shown = metrics ? mostUsedUsageLimit(metrics.usage) : null;
-  const shownLabel = !shown
-    ? ""
-    : shown.kind === "monthly"
-      ? t("billing.v3.mobile.usageRow")
-      : shown.kind === "rolling"
-        ? t("billing.v3.usage.rolling", { hours: PLAN_CATALOG[plan].budget.rollingWindowHours })
-        : shown.kind === "weekly"
-          ? t("billing.v3.usage.weekly")
-          : "";
-  const shownPercent = shown ? Math.min(100, Math.max(0, shown.share * 100)) : 0;
-  const heldPercent = shown && (shown.kind === "monthly" || shown.kind === "lifetime") ? metrics.heldPercent : 0;
-  const resetText = shown
-    ? shown.kind === "lifetime"
+  const resetText = metrics
+    ? metrics.oneTime
       ? t("billing.v3.usage.oneTimeNote")
-      : typeof shown.resetsAt === "number" && shown.resetsAt > 0
-        ? t("billing.v3.usage.resets", { date: formatResetWhen(shown.resetsAt, Date.now(), locale) })
-        : ""
+      : t("billing.v3.usage.resets", {
+          date: formatReset(metrics.usage.monthlyResetsAt, locale),
+        })
     : renewalDate
       ? status.cancelAtPeriodEnd
         ? t("billing.mobile.accessEnds", { date: renewalDate })
@@ -166,11 +153,12 @@ export function SubscriptionSummaryCard({ onPress }) {
       : "";
 
   const planTitle = t("billing.mobile.planValue", { plan: catalogPlanLabel(plan) });
-  const percentText = shown
-    ? t("billing.v3.usage.percentUsed", { percent: formatUsedShare(shown.share, locale) })
+  const percentText = metrics
+    ? t("billing.v3.usage.percentUsed", {
+        percent: `${usedPercent(metrics.used, metrics.limit)}%`,
+      })
     : "";
   const metaLine = [
-    shownLabel,
     percentText,
     resetText,
     metrics && metrics.credit > 0
@@ -192,7 +180,7 @@ export function SubscriptionSummaryCard({ onPress }) {
         accessibilityRole="button"
         accessibilityLabel={
           percentText
-            ? `${t("billing.mobile.sectionTitle")}, ${planTitle}, ${[shownLabel, percentText].filter(Boolean).join(" ")}`
+            ? `${t("billing.mobile.sectionTitle")}, ${planTitle}, ${percentText}`
             : `${t("billing.mobile.sectionTitle")}, ${planTitle}`
         }
         style={({ pressed }) => [styles.heroRow, pressed && styles.rowPressed]}
@@ -217,17 +205,17 @@ export function SubscriptionSummaryCard({ onPress }) {
           <View
             style={styles.heroTrack}
             accessibilityRole="progressbar"
-            accessibilityValue={{ min: 0, max: 100, now: Math.round(shownPercent) }}
+            accessibilityValue={{ min: 0, max: 100, now: Math.round(metrics.percent) }}
           >
             <View
               style={[
                 styles.fill,
-                (shownPercent >= 100 || metrics.blocked) && styles.fillFull,
-                { width: `${shownPercent}%` },
+                (metrics.percent >= 100 || metrics.blocked) && styles.fillFull,
+                { width: `${metrics.percent}%` },
               ]}
             />
-            {heldPercent > 0 ? (
-              <View style={[styles.held, { width: `${Math.min(100 - shownPercent, heldPercent)}%` }]} />
+            {metrics.heldPercent > 0 ? (
+              <View style={[styles.held, { width: `${metrics.heldPercent}%` }]} />
             ) : null}
           </View>
         ) : null}

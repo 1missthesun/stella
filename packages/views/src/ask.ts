@@ -6,17 +6,18 @@ import {
   VIEW_ASK_IMAGE_LIMITS,
   VIEW_ASK_LIMITS,
   VIEW_ASK_PATH,
+  viewDrivePath,
   type ViewAskEvent,
   type ViewAskImage,
   type ViewAskRequest,
 } from "@stella/contracts/backend/views";
 import { base64Size, base64ToBytes, bytesToBase64, dataUrlParts } from "./picked-files";
-import { DRIVE_LINK_SCHEME } from "@stella/contracts/cloud-world-paths";
+import { DRIVE_LINK_SCHEME, driveLinkPath } from "@stella/contracts/cloud-world-paths";
 
 /** A JSON Schema, as much of it as `ask` checks: type, properties, required, items, enum, const, anyOf/oneOf, bounds. */
 export type AskSchema = { [key: string]: unknown };
 
-/** An image the model looks at: bytes the view has, or a URL the host reads (https, or a file the user kept in Drive). */
+/** An image the model looks at: bytes the view has, or a URL the host reads (https, or a file a view kept in Drive's `Views/`). */
 export type AskImage = { kind: "data"; mimeType: string; base64: string } | { kind: "url"; url: string } | { kind: "drive"; src: string };
 
 /** One `stella.ask` call, checked. */
@@ -77,7 +78,13 @@ function askImageOf(raw: unknown, index: number): AskImage {
     }
     return { kind: "data", mimeType: type, base64: parts.base64 };
   }
-  if (value.toLowerCase().startsWith(DRIVE_LINK_SCHEME)) return { kind: "drive", src: value };
+  if (value.toLowerCase().startsWith(DRIVE_LINK_SCHEME)) {
+    // Only files views kept (`Views/…`): a view never shows the model the user's other Drive files.
+    const path = driveLinkPath(value);
+    const kept = path ? viewDrivePath(path) : null;
+    if (!kept) throw new Error(`ask's image ${index + 1} isn't a file a view kept: ask reads Drive images from keepFile (in Views/), not other Drive files`);
+    return { kind: "drive", src: `${DRIVE_LINK_SCHEME}${kept.split("/").map(encodeURIComponent).join("/")}` };
+  }
   let url: URL;
   try {
     url = new URL(value);

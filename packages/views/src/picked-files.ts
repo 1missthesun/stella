@@ -4,6 +4,7 @@
 import { contentTypeFromName } from "@stella/contracts/attachment-content-type";
 import { DRIVE_LINK_SCHEME, driveLinkPath, safeDriveRelativePath } from "@stella/contracts/cloud-world-paths";
 import type { BackendClient } from "@stella/contracts/backend/client";
+import { VIEW_DRIVE_ROOT, viewDrivePath } from "@stella/contracts/backend/views";
 import { putSignedUpload } from "@stella/contracts/request-deadline";
 
 export const VIEW_FILE_LIMITS = {
@@ -312,7 +313,7 @@ export const base64Size = (base64: string): number => {
 };
 
 /** Where kept files live in the user's Drive. */
-export const KEPT_FILE_ROOT = "Views";
+export const KEPT_FILE_ROOT = VIEW_DRIVE_ROOT;
 
 const safeSegment = (value: string, fallback: string): string => {
   const cleaned = Array.from(value, (c) => (c.charCodeAt(0) < 0x20 || c === "/" || c === "\\" || c === ":" ? " " : c))
@@ -354,8 +355,8 @@ export function driveImagePath(src: string): string | null {
 /** The Drive path `removeFile(src)` may delete: only files views kept. */
 export function keptFileDrivePath(src: unknown): string {
   const path = typeof src === "string" ? driveImagePath(src) : null;
-  const safe = path ? safeDriveRelativePath(path) : null;
-  if (!safe || !safe.startsWith(`${KEPT_FILE_ROOT}/`)) throw new Error("removeFile takes the src keepFile gave");
+  const safe = path && safeDriveRelativePath(path) ? viewDrivePath(path) : null;
+  if (!safe) throw new Error("removeFile takes the src keepFile gave");
   return safe;
 }
 

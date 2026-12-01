@@ -139,9 +139,18 @@ const shortHash = (value: string): string => {
   return (h >>> 0).toString(36);
 };
 
+const INLINE_VIEW_ROOT = "/stella-inline-views/";
+
 /**
  * Where a views host keeps an inline view's run: a path no file is at, so the host runs the source
  * the reply carries, one run per reply and block. It isn't in a chat's views folder, so it never
  * joins the chat's views, their history, or the Apps list, and its saved values stay on the device.
  */
-export const inlineViewPath = (messageKey: string, index: number, title: string): string => `/stella-inline-views/${shortHash(messageKey)}-${index}/${slugOf(title)}.view.tsx`;
+export const inlineViewPath = (messageKey: string, index: number, title: string): string => `${INLINE_VIEW_ROOT}${shortHash(messageKey)}-${index}/${slugOf(title)}.view.tsx`;
+
+/**
+ * Whether a views host's path is an inline view's run. Hosts run those contained
+ * (`ViewSessionOptions.inline`): a reply's block draws and answers presses, and reaches no network,
+ * model, Drive, clipboard, location or notifications.
+ */
+export const isInlineViewPath = (filePath: string): boolean => filePath.startsWith(INLINE_VIEW_ROOT);

@@ -5,6 +5,7 @@
 // from it, so the view keeps what the user did.
 import { compileView, describeError, withPosition, type CompiledView } from "./compile";
 import { shareTree } from "./share";
+import { GESTURE_MS, INLINE_VIEW_METHODS, VIEW_GESTURE_RULES, containCanvasCommands, containTree, gestureRefusal, inlineViewRefusal } from "./call-policy";
 import {
   VIEW_LIMITS,
   VIEW_PROTOCOL,
@@ -56,27 +57,37 @@ export type ViewCallContext = {
   progress?: (value: unknown) => void;
 };
 
-/**
- * Calls that act as the user (a chat turn): each needs a press, submit or key the user made in the
- * view within the last few seconds, takes that gesture, and is rate-limited per view, so a view
- * can't make them as it opens or in a loop.
- */
-const GESTURE_METHODS: ReadonlySet<ViewCallMethod> = new Set<ViewCallMethod>(["send"]);
+/** Events that are the user's own gesture in the view (what `VIEW_GESTURE_RULES` calls need), with keys. */
 const GESTURE_EVENTS: ReadonlySet<string> = new Set(["onPress", "onDoublePress", "onLongPress", "onSubmit", "onRowPress"]);
-const GESTURE_MS = 10_000;
-const GESTURE_CALLS_PER_MINUTE = 6;
+/** Inputs whose `onChange` is a click or tap (a toggle, a choice), so a gesture too; typing and dragging aren't. */
+const GESTURE_CHANGES: ReadonlySet<string> = new Set(["Checkbox", "Switch", "Select", "Segmented", "Tabs", "DatePicker"]);
 
-/** The event name of each handler id in a tree (`h: { onPress: 3 }` gives 3 → "onPress"). */
-const handlerNames = (tree: ViewChild | null): Map<number, string> => {
-  const names = new Map<number, string>();
-  const stack: ViewChild[] = tree ? [tree] : [];
+/** Each handler id in a tree that is a gesture (`h: { onPress: 3 }` on any node, `onChange` on a Switch…), wherever the node sits (children, List rows, Table cells). */
+const gestureHandlers = (tree: ViewChild | null): Set<number> => {
+  const ids = new Set<number>();
+  const stack: unknown[] = tree ? [tree] : [];
   while (stack.length) {
-    const node = stack.pop()!;
-    if (typeof node === "string") continue;
-    if (node.h) for (const [name, id] of Object.entries(node.h)) names.set(id, name);
-    if (node.c) stack.push(...node.c);
+    const value = stack.pop();
+    if (value === null || typeof value !== "object") continue;
+    if (Array.isArray(value)) {
+      if (typeof value[0] !== "number") stack.push(...value);
+      continue;
+    }
+    const node = value as Partial<ViewNode>;
+    if (typeof node.t !== "string") continue;
+    if (node.h) {
+      for (const [name, id] of Object.entries(node.h)) {
+        if (GESTURE_EVENTS.has(name) || (name === "onChange" && GESTURE_CHANGES.has(node.t))) ids.add(id);
+      }
+    }
+    if (node.c) stack.push(node.c);
+    const p = node.p;
+    if (p) {
+      if (Array.isArray(p.rows)) stack.push(p.rows);
+      if (Array.isArray(p.cells)) stack.push(p.cells);
+    }
   }
-  return names;
+  return ids;
 };
 export type ViewCapability = (args: unknown[], context: ViewCallContext) => Promise<unknown>;
 export type ViewCapabilities = Partial<Record<ViewCallMethod, ViewCapability>>;
@@ -309,6 +320,11 @@ export type ViewSessionOptions = {
   data?: unknown;
   /** What this platform's renderer can do beyond the basics (see VIEW_HOST_FEATURES). */
   features?: ViewHostFeature[];
+  /**
+   * An inline view (a ```view block in a reply, `isInlineViewPath`): it only draws and answers presses.
+   * Calls outside `INLINE_VIEW_METHODS` are refused and its tree shows no media from elsewhere (call-policy.ts).
+   */
+  inline?: boolean;
   /** The platform's frame clock: calls `fn` once on the next display frame. */
   requestFrame: (fn: (time: number) => void) => void;
   now: () => number;
@@ -354,10 +370,13 @@ export class ViewSession {
   private storageWhileStarting = new Map<string, unknown>();
   /** The run started from the last one's state, and should start fresh instead if that state breaks it. */
   private freshIfStateBreaks = false;
-  /** When the user last pressed, submitted or keyed in the view, until a gesture-gated call takes it. */
+  /** When the user last pressed, submitted or keyed in the view (null before their first). */
   private gestureAt: number | null = null;
-  private gestureCalls: number[] = [];
-  private names: { tree: ViewChild | null; map: Map<number, string> } | null = null;
+  /** The gesture-gated calls the latest gesture already made: each takes it once. */
+  private gestureUsed = new Set<ViewCallMethod>();
+  /** Recent gesture-gated calls by method, for their rate limits. */
+  private gestureCalls = new Map<ViewCallMethod, number[]>();
+  private gestures: { tree: ViewChild | null; ids: Set<number> } | null = null;
   readonly logs: ViewLog[] = [];
 
   constructor(options: ViewSessionOptions) {
@@ -581,6 +600,7 @@ export class ViewSession {
         this.materializeCanvas();
         this.cancelCanvasSettle();
         const resolved = resolveNodeRefs(post.tree, this.refMap);
+        if (this.options.inline) containTree(resolved);
         if (Array.isArray(post.drop)) {
           for (let i = 0; i < post.drop.length; i++) this.refMap.delete(post.drop[i]!);
         }
@@ -605,7 +625,8 @@ export class ViewSession {
         const uiCount = this.listeners.size;
         let allDirect = true;
         for (let i = 0; i < patches.length; i++) {
-          const [cid, commands] = patches[i]!;
+          const [cid, raw] = patches[i]!;
+          const commands = this.options.inline ? containCanvasCommands(raw) : raw;
           this.latestCanvas.set(cid, commands);
           if (!allDirect || uiCount === 0) continue;
           const set = this.canvasListeners.get(cid);
@@ -720,9 +741,10 @@ export class ViewSession {
         this.storageCache = {};
         value = await storage.clear();
       } else {
+        if (this.options.inline && !INLINE_VIEW_METHODS.has(method)) throw new Error(inlineViewRefusal(method));
         const capability = this.options.capabilities[method];
         if (!capability) throw new Error(`${method} isn't available here`);
-        if (GESTURE_METHODS.has(method)) this.takeGesture(method);
+        this.takeGesture(method);
         value = await capability(args, context);
       }
       this.deliver({ t: "reply", id, ok: true, v: value === undefined ? null : value });
@@ -737,21 +759,27 @@ export class ViewSession {
 
   private grantGesture() {
     this.gestureAt = this.options.now();
+    this.gestureUsed.clear();
   }
 
+  /** Lets a call through only as its gesture rule allows (call-policy.ts), and counts it. Throws what the view sees. */
   private takeGesture(method: ViewCallMethod) {
+    const rule = VIEW_GESTURE_RULES[method];
+    if (!rule) return;
     const at = this.options.now();
-    if (this.gestureAt === null || at - this.gestureAt > GESTURE_MS) throw new Error(`${method} works only right after the user presses something in the view`);
-    this.gestureCalls = this.gestureCalls.filter((t) => at - t < 60_000);
-    if (this.gestureCalls.length >= GESTURE_CALLS_PER_MINUTE) throw new Error(`${method} is limited to ${GESTURE_CALLS_PER_MINUTE} calls a minute per view`);
-    this.gestureAt = null;
-    this.gestureCalls.push(at);
+    if (this.gestureAt === null) throw new Error(gestureRefusal(method, rule));
+    if (rule.needs === "press" && (at - this.gestureAt > (rule.withinMs ?? GESTURE_MS) || this.gestureUsed.has(method))) throw new Error(gestureRefusal(method, rule));
+    const recent = (this.gestureCalls.get(method) ?? []).filter((t) => at - t < 60_000);
+    if (recent.length >= rule.perMinute) throw new Error(`${method} is limited to ${rule.perMinute} calls a minute per view`);
+    recent.push(at);
+    this.gestureCalls.set(method, recent);
+    if (rule.needs === "press") this.gestureUsed.add(method);
   }
 
-  private handlerName(handler: number): string | undefined {
+  private isGesture(handler: number): boolean {
     const tree = this.snapshot.tree;
-    if (this.names?.tree !== tree) this.names = { tree, map: handlerNames(tree) };
-    return this.names.map.get(handler);
+    if (this.gestures?.tree !== tree) this.gestures = { tree, ids: gestureHandlers(tree) };
+    return this.gestures.ids.has(handler);
   }
 
   /** A problem the host found (the file went away, it can't be read). */
@@ -761,8 +789,7 @@ export class ViewSession {
 
   /** A handler id from the tree fired (a press, a change). */
   dispatch(handler: number, value?: unknown) {
-    const name = this.handlerName(handler);
-    if (name && GESTURE_EVENTS.has(name)) this.grantGesture();
+    if (this.isGesture(handler)) this.grantGesture();
     this.deliver(value === undefined ? { t: "event", h: handler } : { t: "event", h: handler, v: value });
   }
 

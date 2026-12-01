@@ -21,7 +21,25 @@ export const VIEW_ASK_IMAGE_LIMITS = {
  */
 export const VIEW_ASK_PATH = "/api/views/ask";
 
-/** An image the backend reads for an ask: bytes the device has, or a URL (https, or a `stella://drive/…` file the user kept). */
+/**
+ * The Drive folder views keep files in (`stella.keepFile` writes `Views/<view>/…`). It is the only
+ * part of the Drive a view reaches: `ask` shows the model images from it and `removeFile` deletes
+ * from it, never the user's other Drive files.
+ */
+export const VIEW_DRIVE_ROOT = "Views";
+
+/**
+ * A Drive path inside `Views/`, normalised as the Drive normalises paths (backslashes, empty
+ * segments), or null for any path outside it (or with `.`/`..`), so both ends agree on what's in.
+ */
+export const viewDrivePath = (path: string): string | null => {
+  const segments = path.trim().replaceAll("\\", "/").split("/").filter(Boolean);
+  if (segments.length < 2 || segments[0] !== VIEW_DRIVE_ROOT) return null;
+  if (segments.some((segment) => segment === "." || segment === ".." || segment === ".stella")) return null;
+  return segments.join("/");
+};
+
+/** An image the backend reads for an ask: bytes the device has, or a URL (https, or a `stella://drive/Views/…` file a view kept). */
 export type ViewAskImage = { data: string; mimeType: string } | { url: string };
 
 export type ViewAskRequest = { prompt: string; system?: string; images?: ViewAskImage[] };

@@ -1,12 +1,13 @@
 // `stella.ask` from a view in a browser or on a phone (`VIEW_ASK_PATH`): the owner's store counts the
 // ask and grants its model call, the images it looks at are read here (bytes it was sent, a public
-// https URL, or a file the user kept in their Drive), and the reply streams back as it is written,
+// https URL, or a file a view kept in the Drive's `Views/`), and the reply streams back as it is written,
 // one JSON event a line.
 import {
   VIEW_ASK_IMAGE_LIMITS,
   VIEW_ASK_LIMITS,
   VIEW_ASK_MAX_BODY_BYTES,
   VIEW_ASK_PATH,
+  viewDrivePath,
   type ViewAskEvent,
 } from "@stella/contracts/backend/views";
 import { DRIVE_LINK_SCHEME, driveLinkPath } from "@stella/contracts/cloud-world-paths";
@@ -83,8 +84,10 @@ async function readImages(
       if (typeof image.url !== "string") throw new RpcError("BAD_REQUEST", `${where} must be { data, mimeType } or { url }.`);
       const url = image.url.trim();
       if (url.toLowerCase().startsWith(DRIVE_LINK_SCHEME)) {
-        const path = driveLinkPath(url);
-        if (!path) throw new RpcError("BAD_REQUEST", `${where} isn't a Drive file.`);
+        const linked = driveLinkPath(url);
+        // A view reaches only the files views kept (`Views/…`), never the user's other Drive files.
+        const path = linked ? viewDrivePath(linked) : null;
+        if (!path) throw new RpcError("BAD_REQUEST", `${where} isn't a file a view kept: ask reads Drive images in Views/ only.`);
         const file = await call<{ sizeBytes?: number; contentType?: string; bytes: Uint8Array }>("drive.turnRead", { path, length: VIEW_ASK_IMAGE_LIMITS.maxImageBytes });
         if (typeof file.sizeBytes === "number" && file.sizeBytes > VIEW_ASK_IMAGE_LIMITS.maxImageBytes) throw tooBig();
         return fromBytes(new Uint8Array(file.bytes), file.contentType?.split(";")[0]?.trim().toLowerCase(), where);

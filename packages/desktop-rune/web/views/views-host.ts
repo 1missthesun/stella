@@ -18,6 +18,7 @@ import { browserStorage, browserSyncedDisk, legacyBrowserStorage } from "./stora
 import { ViewHistory, previewStorage, restoreCardArgs, restoredVersion, viewPreviewKey, type ViewPublishBackend, type ViewVersion } from "@stella/views/history";
 import { createWasmVm, preloadViews } from "./wasm-vm";
 import { ViewLiveDataSync, newestViewData, type TimedViewData, type ViewDataBackend } from "@stella/views/live-data";
+import { isInlineViewPath } from "@stella/contracts/inline-views";
 
 const KEEP_ALIVE_MS = 60_000;
 /** How long an open view waits for its source to arrive with the conversation before it says so. */
@@ -173,6 +174,8 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
       features: [...VIEW_HOST_FEATURES],
       storage,
       capabilities: caps,
+      // A reply's ```view block only draws and answers presses (@stella/views/call-policy).
+      inline: isInlineViewPath(filePath),
       theme: asWeb(theme),
       data: startData?.data ?? null,
       requestFrame,

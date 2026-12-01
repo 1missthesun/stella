@@ -64,18 +64,17 @@ export default function App() {
   - Also useViewport, useTheme, `useFrame((dt) => …)`, `useInterval(fn, ms)` and `useKey("mod+k", fn)`.
 - **`stella`:**
   - `fetch(url, init)` (or the global `fetch`) reaches any public http(s) URL on every device, including sites that send no CORS headers (the web chat relays those through Stella). Not on a shared link: visitors fetch from their own browser, so only CORS-enabled sites work there.
-  - `clipboard.writeText` / `readText`.
-  - `openUrl(url)`.
-  - `notify(title, { body })`.
+  - From a press only (call them in `onPress`, `onSubmit` or a key handler, never on mount or in an effect; they reject otherwise): `clipboard.readText()` and `location()` (within 10 s of the press), `openUrl(url)` and `share(...)` (one per press), `clipboard.writeText` (within a minute of it, so a copy can wait on an `ask`).
+  - `notify(title, { body })` works once the user has pressed something in the view (a timer they started can notify when it ends), up to 6 a minute.
   - `pickFile({ accept, imageSize })` resolves one file or null; `pickFiles(...)` an array (up to 30). `accept` takes `"images"`, MIME types or extensions (images open the photo library on phones). A file has `name`, `type`, `size`, `text` (text files up to 4 MB), and for images `width`, `height` and `dataUrl`, a preview whose long edge is `imageSize` (default 1024); `await file.bytes()` / `base64()` read the whole file (up to 16 MB). `<input type="file">` works too.
   - `saveFile(name, content)` exports text, JSON, a data: URL, a `Uint8Array` or a picked file.
   - To keep photos, store `const { src } = await stella.keepFile(file, { imageSize: 1600 })` in `useStorage` and show `<Image src={src} />`: it lives in the user's Drive (not on a shared link); `removeFile(src)` deletes it. Never store `dataUrl`s or bytes in `useStorage`.
   - `sound(name)` plays a tone made on the device, no file: `"chime"`, `"bell"`, `"click"`, `"tap"`, `"tick"`, `"pop"`, `"success"`, `"complete"`, `"notify"`, `"error"`, `"warning"`, `"alarm"`, `"start"`, `"stop"`; a note (`"A4"`, `440`), `{ note, duration, wave, volume, to }`, or an array of those as a tune. Silent with the phone's ringer off and never throws, so call it straight from handlers.
   - `ask(prompt, { system, images, schema, onStream })` asks Stella's model and resolves with its reply text.
     - `schema` makes it resolve with parsed, checked JSON instead (it retries once when the reply doesn't fit, then throws). It takes a shape, e.g. `{ merchant: "string", total: "number", date: "string?", items: [{ name: "string", price: "number" }], category: ["food", "travel", "other"] }`, or a JSON Schema. In a shape, `"?"` marks a field that may be missing, a list of strings is a choice of one, and any other string describes a text field.
-    - `images` (up to 6, 5 MB each) lets it see: a picked file (its `dataUrl`; pick with `imageSize: 2048` for small print such as receipts), a `keepFile` `src`, a data: URI or an https URL.
+    - `images` (up to 6, 5 MB each) lets it see: a picked file (its `dataUrl`; pick with `imageSize: 2048` for small print such as receipts), a `keepFile` `src` (only files views kept; other Drive files are refused), a data: URI or an https URL.
     - `onStream(text, delta, partial)` gets the reply as it is written; with a schema, `partial` is the JSON so far, so a form can fill in live. `await stella.ask(prompt)` alone still returns a string.
-  - `location()` resolves where the user is (`{ latitude, longitude, accuracy }`), or null; pass it to a Map's `userLocation`.
+  - `location()` resolves where the user is (`{ latitude, longitude, accuracy }`), or null; pass it to a Map's `userLocation`. Ask for it from a "Use my location" button, not as the view opens.
   - `send(text)` posts to the chat, marked as from the view. Only from a press, submit or key handler (one message per press, within 10 s); never on mount or in an effect.
 - Every prop and type is in `$STELLA_APP_DIR/packages/views/types/view.d.ts` on a desktop, with worked examples in `$STELLA_APP_DIR/packages/desktop-rune/demo/view-samples/`. Open them only for something this list doesn't cover.
 

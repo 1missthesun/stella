@@ -1929,6 +1929,9 @@ impl Compositor<Win> for Comp {
             let steady = !self.animating && !swapping && !swap_busy && lights.is_empty();
             if steady {
                 f.ui.set_effect_damage(changed);
+                // Glass whose blur and statistics are still in rune-fx's atlas may draw from them
+                // where nothing below it changed, so a mark animating over it redraws only itself.
+                f.ui.set_effect_held(shown.iter().filter(|o| gpu.fx.holds(o.layer)).map(|o| o.instance));
             }
         }
         f.prepare_ui();
@@ -1976,7 +1979,15 @@ impl Compositor<Win> for Comp {
                             fx.blur_backdrop(device, queue, enc, bd, on.layer);
                         }
                     }
-                    EffectPhase::Draw(pass) => fx.draw_layer_in(pass, s.format, s.origin, on.layer),
+                    EffectPhase::Draw(pass) => {
+                        // Held: no backdrop phase this frame, so it binds the backdrop its last one copied.
+                        if s.held
+                            && let Some(bd) = s.backdrop
+                        {
+                            fx.set_layer_backdrop(device, bd, on.layer);
+                        }
+                        fx.draw_layer_in(pass, s.format, s.origin, on.layer)
+                    }
                     #[cfg(any(target_os = "ios", target_os = "android"))]
                     EffectPhase::BackdropsDone(_) => {}
                 }

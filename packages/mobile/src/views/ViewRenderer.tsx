@@ -13,7 +13,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, {
   Easing,
   FadeIn,
@@ -49,6 +49,8 @@ import { SideScroller } from "../components/SideScroller";
 import { Text } from "../components/Text";
 import { VideoPlayerView } from "../components/VideoPlayerView";
 import { ZoomableImageView } from "../components/ZoomableImageView";
+import { Icon } from "../components/Icon";
+import { useT } from "../i18n";
 import { openWebLink } from "../lib/open-web-link";
 import { useCloudDriveFileUri } from "../lib/use-cloud-drive-file-uri";
 import type { Colors } from "../theme/colors";
@@ -542,12 +544,43 @@ function ViewImage({ p }: { p: Record<string, unknown> }) {
       <Pressable onPress={() => setOpen(true)} accessibilityRole="imagebutton">
         {image}
       </Pressable>
-      <Modal visible={open} animationType="fade" presentationStyle="overFullScreen" transparent onRequestClose={() => setOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: "#000" }}>
-          <ZoomableImageView uri={src} accessibilityLabel={typeof p.alt === "string" ? p.alt : "Image"} onDismiss={() => setOpen(false)} />
-        </View>
+      <Modal visible={open} animationType="fade" presentationStyle="overFullScreen" transparent statusBarTranslucent onRequestClose={() => setOpen(false)}>
+        <EnlargedImage uri={src} alt={typeof p.alt === "string" ? p.alt : "Image"} onClose={() => setOpen(false)} />
       </Modal>
     </>
+  );
+}
+
+/**
+ * An enlarged View image. A Modal is its own native root, so the viewer's pinch, pan and
+ * swipe-down need their own gesture-handler root; the close button works without gestures.
+ */
+function EnlargedImage({ uri, alt, onClose }: { uri: string; alt: string; onClose: () => void }) {
+  const t = useT();
+  const insets = useSafeAreaInsets();
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: "#000" }}>
+      <ZoomableImageView uri={uri} accessibilityLabel={alt} onDismiss={onClose} />
+      <Pressable
+        onPress={onClose}
+        hitSlop={12}
+        accessibilityRole="button"
+        accessibilityLabel={t("common.close")}
+        style={({ pressed }) => ({
+          position: "absolute",
+          top: insets.top + 8,
+          right: 12,
+          width: 36,
+          height: 36,
+          borderRadius: 18,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: pressed ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.16)",
+        })}
+      >
+        <Icon name="x" size={17} color="#fff" weight="semibold" />
+      </Pressable>
+    </GestureHandlerRootView>
   );
 }
 

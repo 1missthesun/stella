@@ -497,7 +497,7 @@ export function ViewCanvas({
       usedDirect.current = true;
       direct.current = { base: cur.base, commands };
       lastDirectPaths.current = next.paths;
-      vec.set({ paths: next.paths });
+      vec.set({ paths: next.paths, cache: false });
       return true;
     });
   }, [subscribeCanvas, cid]);

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  boardTaskFinished,
   mergeBoardTaskStatus,
   presentBoard,
+  settleFinishedSteps,
   type ActivitySnapshot,
   type BoardTaskStatus,
   type PresentedBoard,
@@ -60,7 +62,9 @@ export function useActivityBoard(): MobileActivityBoard {
     for (const task of tasks) known[task.id] = mergeBoardTaskStatus(snapshot.tasks[task.id], boardTaskStatus(task));
     const board = presentBoard(snapshot.items, known, Math.max(now, Date.now()), snapshot.steps);
     const steps: Record<string, readonly TaskStep[]> = {};
-    for (const [id, entry] of Object.entries(snapshot.steps)) if (entry.steps.length > 0) steps[id] = entry.steps;
+    // A finished task's checklist never spins on a step it left marked running.
+    for (const [id, entry] of Object.entries(snapshot.steps))
+      if (entry.steps.length > 0) steps[id] = boardTaskFinished(known[id]) ? settleFinishedSteps(entry.steps) : entry.steps;
     const linked = new Set<string>();
     for (const item of [...board.needsYou, ...board.working, ...board.done]) for (const id of item.tasks ?? []) linked.add(id);
     const unlinkedRunning = tasks.filter((task) => task.status === "running" && !task.parentAgentId && !linked.has(task.id));

@@ -46,3 +46,19 @@ export const STATUS_GLYPHS = {
     body: '<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"></circle><path d="M12 8.25V12l2.5 1.5"></path></g>',
   },
 } as const satisfies Record<string, IconData>;
+
+/** A board row's own controls, drawn like the status glyphs. */
+export const ROW_GLYPHS = {
+  /** Opens the row's task or message in focus. */
+  open: {
+    name: "activity/open",
+    view: 24,
+    body: '<g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.75 16.25 16 8M9.25 7.75h6.75v6.75"></path></g>',
+  },
+  /** Clears the row off the board. */
+  dismiss: {
+    name: "activity/dismiss",
+    view: 24,
+    body: '<g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m8.25 8.25 7.5 7.5M15.75 8.25l-7.5 7.5"></path></g>',
+  },
+} as const satisfies Record<string, IconData>;

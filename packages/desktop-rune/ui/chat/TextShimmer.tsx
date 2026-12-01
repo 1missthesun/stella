@@ -49,15 +49,17 @@ export function TextShimmer({ text, look, active = true, durationMs, exclusiveGr
     return { window: { kind: "sequence" as const, period, ease: "linear" as const, frames: window }, inner: { kind: "sequence" as const, period, ease: "linear" as const, frames: inner } };
   }, [duration, width]);
   return (
-    <box onSize={(r) => setWidth(Math.round(r.w))} maxW="full" clip={0}>
-      <text {...look} color={base} nowrap truncate>
+    <box onSize={(r) => setWidth(Math.round(r.w))} maxW="full" minW={0} clip={0}>
+      {/* Shrinks below its own width (an ellipsis rather than a hard cut) where its row is narrower. */}
+      <text {...look} color={base} nowrap truncate minW={0}>
         {text}
       </text>
       {active && shouldAnimate && loops ? (
-        // The lighter copy keeps the whole text's width inside the narrower window (it would shrink
-        // to the window, and be culled once the window moved past that box).
+        // The lighter copy keeps the text's own width (and its ellipsis, where the text is cut)
+        // inside the narrower window (it would shrink to the window, and be culled once the window
+        // moved past that box).
         <box absolute={{ left: 0, top: 0, bottom: 0 }} w={width * SHIMMER_WINDOW_FRACTION} clipFade={[feather, 0, feather, 0]} loop={loops.window} inert>
-          <text {...look} color={t.c.textWeaker} nowrap w={width} minW={width} loop={loops.inner}>
+          <text {...look} color={t.c.textWeaker} nowrap truncate w={width} minW={width} loop={loops.inner}>
             {text}
           </text>
         </box>

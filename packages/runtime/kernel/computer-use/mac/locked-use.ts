@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { resolveStatePath } from "@stella/node-shared/cli/shared.js";
+import { tryHoldKernelLock } from "@stella/node-shared/shared/kernel-lock.js";
 import {
   resolveNativeHelperPath,
   runNativeHelper,
@@ -11,7 +12,6 @@ import {
   updateLocalPreferences,
 } from "@stella/node-shared/preferences/local-preferences.js";
 import { forkCancelableTimeout } from "../effect-runtime.js";
-import { openSqliteConnection } from "../../storage/database.js";
 import {
   abortableComputerDelay,
   getComputerExecutionEnv,
@@ -145,51 +145,16 @@ const getLockTimeoutMs = () => {
 
 const sleep = abortableComputerDelay;
 
-const sqliteBusy = (error: unknown): boolean => {
-  const failure = error as { errcode?: unknown; errno?: unknown; code?: unknown; message?: unknown };
-  return (
-    failure?.errcode === 5 ||
-    failure?.errno === 5 ||
-    failure?.code === "SQLITE_BUSY" ||
-    /database is locked/i.test(String(failure?.message ?? ""))
-  );
-};
-
-// The lock is SQLite's exclusive OS lock on a lock file that is never removed: the open connection holds it, closing
-// releases it, and the kernel drops it when the holding process dies, so no process ever judges or evicts another's.
-const tryHoldLock = (lockFile: string): (() => void) | null => {
-  const connection = openSqliteConnection(lockFile);
-  try {
-    connection.exec("PRAGMA busy_timeout = 0");
-    connection.exec("BEGIN EXCLUSIVE");
-  } catch (error) {
-    connection.close();
-    if (sqliteBusy(error)) return null;
-    throw error;
-  }
-  let held = true;
-  return () => {
-    if (!held) return;
-    held = false;
-    try {
-      connection.exec("ROLLBACK");
-    } finally {
-      connection.close();
-    }
-  };
-};
-
+// Each key is an OS-held claim on a lock file that is never removed: it ends when the command releases it or its
+// process dies, so no process ever judges another's lock stale or evicts it.
 const acquireLock = async (key: string) => {
   fs.mkdirSync(locksDir(), { recursive: true });
-  const lockFile = path.join(
-    locksDir(),
-    `${normalizeTargetKey(key) || "lock"}.lock`,
-  );
+  const lockFile = path.join(locksDir(), normalizeTargetKey(key) || "lock");
   const deadlineAt = performance.now() + getLockTimeoutMs();
 
   while (performance.now() <= deadlineAt) {
-    const release = tryHoldLock(lockFile);
-    if (release) return release;
+    const hold = tryHoldKernelLock(lockFile);
+    if (hold) return hold.release;
     await sleep(lockPollIntervalMs);
   }
 

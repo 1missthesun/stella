@@ -1602,6 +1602,17 @@ fn keys_end(n: u32) {
     }
 }
 
+/// The app focused one of its own elements in `window` (`focus`, with no press on Rune's surface
+/// to end the redirect): the view holding the window's keys gives them back.
+pub fn keys_to_window(window: u32) {
+    #[cfg(target_os = "linux")]
+    if let Some(n) = KEYS.with(|k| k.borrow().get(&window).copied()) {
+        keys_end(n);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
+}
+
 /// What GTK would do through its own windows on Wayland, done through the engine's: a click
 /// gives the view the keys, `<select>` lists and the context menu open as the engine's native
 /// menus, and tooltips (which GTK can't place beside a subsurface) don't open.

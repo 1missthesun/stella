@@ -345,7 +345,10 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
             "scrollKeyTo" => tx.scroll_key_to(v.get("key").and_then(|k| k.as_str()).ok_or("scrollKeyTo: needs a key")?, f(&v, "at").unwrap_or(0.0)),
             "keepOnScreen" => tx.keep_on_screen(v.get("key").and_then(|k| k.as_str()).ok_or("keepOnScreen: needs a key")?),
             "focus" => match tkey.clone() {
-                Some(key) => tx.focus(key, v.get("ring").and_then(|r| r.as_bool()).unwrap_or(false)),
+                Some(key) => {
+                    crate::webview::keys_to_window(window_node(st));
+                    tx.focus(key, v.get("ring").and_then(|r| r.as_bool()).unwrap_or(false));
+                }
                 None => return Ok(json!(false)),
             },
             "view.restore" => crate::swap_view::arm(st, tx),

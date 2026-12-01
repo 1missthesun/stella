@@ -502,7 +502,7 @@ const handleRelay = async (
     if (!protocol) {
       throw new GatewayError(404, "bad_request", "Unknown relay path.");
     }
-    const { response, settled } = await handleManagedRelay({
+    const response = await handleManagedRelay({
       request,
       env,
       deps,
@@ -519,7 +519,7 @@ const handleRelay = async (
     if (cancellationKey && localOwner?.cancellation) {
       const key = cancellationKey;
       cancellationKey = undefined;
-      void settled.then(() => localOwner.cancellation?.release(key));
+      localOwner.cancellation?.release(key);
     }
     return response;
   } catch (error) {

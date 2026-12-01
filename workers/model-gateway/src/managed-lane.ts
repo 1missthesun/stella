@@ -77,7 +77,6 @@ import {
 } from "./assemble/openai-responses.js";
 import { createSseParser, frameJson, type SseFrame } from "./assemble/sse.js";
 import type { Assembler } from "./assemble/types.js";
-import { openClientStream, type ClientStream } from "./client-stream.js";
 import {
   verifySessionDpop,
   type AuthenticatedCapability,
@@ -703,32 +702,10 @@ type ManagedRelayArgs = {
 };
 
 /**
- * A caller that asks for `stream: true` gets the provider's SSE frames as they
- * arrive, answered once the provider has accepted the request; refusals before
- * that keep their status codes. Everything else gets the complete object.
- * `settled` resolves once the provider request has ended and been billed,
- * which for a stream is after the response is returned.
+ * The managed lane is request/response: the provider request has ended and
+ * been billed by the time the complete object is returned.
  */
-export const handleManagedRelay = async (
-  args: ManagedRelayArgs,
-): Promise<{ response: Response; settled: Promise<void> }> => {
-  let opened: ((response: Response) => void) | undefined;
-  const streaming = new Promise<Response>((resolve) => {
-    opened = resolve;
-  });
-  const work = relayManaged(args, (response) => opened!(response));
-  const settled = work.then(
-    () => undefined,
-    () => undefined,
-  );
-  args.deps.waitUntil(settled);
-  return { response: await Promise.race([work, streaming]), settled };
-};
-
-const relayManaged = async (
-  args: ManagedRelayArgs,
-  openStream: (response: Response) => void,
-): Promise<Response> => {
+export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Response> => {
   const { request, env, deps, traceId, protocol, timing } = args;
   const { claims, probe } = args.auth;
   const startedAt = deps.now();
@@ -894,7 +871,6 @@ const relayManaged = async (
   // The settlement computed for this attempt's outcome; cleanup retries exactly this, never a zero release.
   let terminalSettlement: RelaySettlement | null = null;
   let firstUpstreamByte = false;
-  let clientStream: ClientStream | null = null;
 
   try {
     const agentType = agentTypeFrom(request);
@@ -907,12 +883,14 @@ const relayManaged = async (
     }
     assertAgentTypeAllowed(claims, agentType);
 
-    const {
-      stream: callerStream,
-      stream_options: _streamOptions,
-      ...requestJson
-    } = predictedRequestJson ?? (await readJsonObject(request));
-    const streamsToCaller = callerStream === true && protocol !== "google-generative-ai";
+    const requestJson = predictedRequestJson ?? (await readJsonObject(request));
+    if (requestJson.stream === true) {
+      throw new GatewayError(
+        400,
+        "stream_unsupported",
+        "The managed lane is request/response; send stream: false and receive the complete object.",
+      );
+    }
 
     let requestedModel =
       typeof requestJson.model === "string" ? requestJson.model : undefined;
@@ -1570,14 +1548,6 @@ const relayManaged = async (
           message: "The model provider returned an empty stream.",
         };
       } else {
-        if (streamsToCaller) {
-          clientStream = openClientStream({
-            protocol,
-            traceId,
-            onGone: () => controller.abort("client"),
-          });
-          openStream(clientStream.response);
-        }
         const reader = upstream.body.getReader();
         const stopReading = (): void => {
           void reader.cancel(controller.signal.reason).catch(() => undefined);
@@ -1604,22 +1574,16 @@ const relayManaged = async (
             chargedMicroCents: Math.max(partial.chargedMicroCents, runningCost),
           };
         };
-        // Frames reach the caller only once their cost fits the budget.
         const take = (frames: readonly SseFrame[]): AttemptCost | null => {
           for (const frame of frames) {
             streamedOutputChars += outputTextLengthInFrame(protocol, frame);
             assembler.push(frame);
           }
-          const stop = overBudget();
-          if (!stop) clientStream?.send(frames);
-          return stop;
+          return overBudget();
         };
         let received = 0;
         try {
           while (true) {
-            if (clientStream && !(await clientStream.drained())) {
-              controller.abort("client");
-            }
             controller.signal.throwIfAborted();
             const { done, value } = await reader.read();
             controller.signal.throwIfAborted();
@@ -1736,7 +1700,6 @@ const relayManaged = async (
     console.log(
       `[model-gateway] trace=${traceId} agent=${agentType} requested=${route.requestedModel} resolved=${route.resolvedModel} provider=${served.provider}${fellBackFrom ? ` fallback_from=${fellBackFrom}` : ""} protocol=${protocol} status=${upstream.status} ratelimit=${upstreamRateLimit(upstream.headers)} charged=${cost.chargedMicroCents} basis=${cost.basis} attempt=${attemptNumber} max_output=${upstreamMaxOutputTokens ?? "-"} held=${heldMicroCents} reported=${usage ? 1 : 0} ledger_settled=${settlement ? (settlement.ok ? 1 : 0) : "-"} ledger_spent=${settlement?.spentMicroCents ?? "-"} ledger_reserved=${settlement?.reservedMicroCents ?? "-"} ms=${deps.now() - startedAt}`,
     );
-    clientStream?.succeed();
     return new Response(bodyText, {
       status: upstream.status,
       headers: {
@@ -1745,9 +1708,6 @@ const relayManaged = async (
         [GATEWAY_TRACE_HEADER]: traceId,
       },
     });
-  } catch (error) {
-    clientStream?.fail(error);
-    throw error;
   } finally {
     if (held && !heldSettled) {
       const reservation = held;

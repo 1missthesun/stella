@@ -2,7 +2,7 @@
 
 Cloudflare Worker in front of the model providers. It exchanges Better Auth
 sign-ins for session capabilities, resolves model aliases, and relays model
-requests on two lanes: the managed lane (Stella-billed, streamed or whole,
+requests on two lanes: the managed lane (Stella-billed, request/response,
 priced and metered here) and the native lane (forwarded byte-for-byte with the
 owner's connected subscription credential). Per-owner `OwnerRelayGate` Durable
 Objects hold admission, enforcement state and managed cancellation; usage
@@ -45,19 +45,12 @@ Pricing comes from cloud-builder's `BillingControl.gatewayConfig()`, cached per 
 snapshot to `CONFIG_SNAPSHOT` KV, and owner objects keep the same record in
 their own storage, so a cold owner serves warm pricing without a control-plane call.
 
-## Managed streams and Stop
+## Managed Stop
 
-A managed request with `stream: true` gets the provider's SSE as it arrives,
-but the ending is the gateway's: the frame that finishes the reply (Completions
-`finish_reason`/`[DONE]`, Anthropic `message_delta`/`message_stop`, Responses
-terminal events) is held until the whole stream is assembled, within budget
-and billed, and a failure replaces it with one error event. Frames are
-forwarded only after their cost is checked against the budget. The caller's
-queue is bounded (`client-stream.ts`): the gateway stops reading the provider
-while the caller is behind and treats a caller that reads nothing for two
-minutes as gone.
+The managed lane answers with the complete object and refuses `stream: true`
+(`stream_unsupported`); Stella's chat shows whole replies, not word-by-word text.
 
-A caller that stops (Stop, a closed stream, a dropped JSON request) ends the
+A caller that stops (Stop or a dropped request) ends the
 provider request and bills what was produced: `enable_request_signal` makes
 `request.signal` fire, including in the owner object the request was forwarded
 to. Cloud-builder also sends `ModelGatewayControl.cancelManagedRequest`; the

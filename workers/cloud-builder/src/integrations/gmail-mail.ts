@@ -366,7 +366,17 @@ export const gmailDeleteDraft = async (get: Fetcher, draftId: string): Promise<v
   await get(`${GMAIL_API}/drafts/${encodeURIComponent(draftId)}`, { method: "DELETE", text: true });
 };
 
-export type GmailDraft = { id: string; messageId: string; threadId: string; text: string };
+export type GmailDraft = {
+  id: string;
+  messageId: string;
+  threadId: string;
+  text: string;
+  to: string;
+  cc: string;
+  subject: string;
+  inReplyTo: string;
+  references: string;
+};
 
 export const gmailGetDraft = async (get: Fetcher, draftId: string): Promise<GmailDraft | null> => {
   let draft: JsonObject;
@@ -377,17 +387,193 @@ export const gmailGetDraft = async (get: Fetcher, draftId: string): Promise<Gmai
     throw error;
   }
   const message = isRecord(draft.message) ? draft.message : {};
-  const body = gmailMessageText(isRecord(message.payload) ? message.payload : {});
+  const payload = isRecord(message.payload) ? message.payload : {};
+  const body = gmailMessageText(payload);
   return {
     id: str(draft.id) || draftId,
     messageId: str(message.id),
     threadId: str(message.threadId),
     text: body.text || str(message.snippet),
+    to: gmailHeader(payload.headers, "To") ?? "",
+    cc: gmailHeader(payload.headers, "Cc") ?? "",
+    subject: gmailHeader(payload.headers, "Subject") ?? "",
+    inReplyTo: gmailHeader(payload.headers, "In-Reply-To") ?? "",
+    references: gmailHeader(payload.headers, "References") ?? "",
   };
 };
 
-/** Gmail sends the draft as saved and removes it in the same operation, so a repeat finds no draft rather than sending again. */
-export const gmailSendDraft = async (get: Fetcher, draftId: string): Promise<{ id: string; threadId: string }> => {
-  const sent = (await get(`${GMAIL_API}/drafts/send`, { method: "POST", body: { id: draftId } })) as JsonObject;
+/**
+ * What the user approved for one reply: account-bound thread, recipients, subject and text. Stella sends exactly
+ * these bytes, never whatever an editable Gmail draft holds by the time it is sent.
+ */
+export type ReplyEnvelope = {
+  v: 1;
+  threadId: string;
+  /** Gmail id of the message this answers. */
+  replyTo: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  inReplyTo: string;
+  references: string;
+};
+
+/** The send's own identity, fixed before the first try and reused by every retry of the same intent. */
+export type SendIdentity = { messageId: string; sendKey: string };
+
+export const SEND_KEY_HEADER = "X-Stella-Send";
+
+export const sendIdentity = (): SendIdentity => {
+  const sendKey = crypto.randomUUID().replace(/-/gu, "");
+  return { sendKey, messageId: `<stella.${sendKey}@stella.sh>` };
+};
+
+export const parseEnvelope = (value: unknown): ReplyEnvelope | null => {
+  if (typeof value !== "string" || !value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<ReplyEnvelope>;
+    if (
+      parsed.v !== 1 ||
+      typeof parsed.threadId !== "string" ||
+      typeof parsed.replyTo !== "string" ||
+      !Array.isArray(parsed.to) ||
+      parsed.to.length === 0 ||
+      !Array.isArray(parsed.cc) ||
+      typeof parsed.subject !== "string" ||
+      typeof parsed.body !== "string" ||
+      typeof parsed.inReplyTo !== "string" ||
+      typeof parsed.references !== "string"
+    ) {
+      return null;
+    }
+    return {
+      v: 1,
+      threadId: parsed.threadId,
+      replyTo: parsed.replyTo,
+      to: parsed.to.map(String),
+      cc: parsed.cc.map(String),
+      subject: parsed.subject,
+      body: parsed.body,
+      inReplyTo: parsed.inReplyTo,
+      references: parsed.references,
+    };
+  } catch {
+    return null;
+  }
+};
+
+/** Splits an address header into its entries, display names kept. */
+export const addressEntries = (value: string): string[] =>
+  value
+    .split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/u)
+    .map((entry) => entry.trim())
+    .filter((entry) => parseAddress(entry).address.includes("@"));
+
+const oneLine = (value: string): string => value.replace(/[\r\n]+/gu, " ").trim();
+
+const utf8Base64 = (text: string): string => {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+};
+
+const headerWord = (value: string): string => (/^[\x20-\x7e]*$/u.test(value) ? value : `=?UTF-8?B?${utf8Base64(value)}?=`);
+
+/** The reply as a MIME message; with an identity it carries Stella's own Message-ID and send key. */
+export const replyMime = (envelope: ReplyEnvelope, identity: SendIdentity | null): string => {
+  const encoded = utf8Base64(envelope.body.replace(/\r?\n/gu, "\r\n"));
+  const lines = [
+    `To: ${oneLine(envelope.to.join(", "))}`,
+    ...(envelope.cc.length > 0 ? [`Cc: ${oneLine(envelope.cc.join(", "))}`] : []),
+    `Subject: ${headerWord(oneLine(envelope.subject))}`,
+    ...(envelope.inReplyTo ? [`In-Reply-To: ${oneLine(envelope.inReplyTo)}`] : []),
+    ...(envelope.references ? [`References: ${oneLine(envelope.references)}`] : []),
+    ...(identity ? [`Message-ID: ${identity.messageId}`, `${SEND_KEY_HEADER}: ${identity.sendKey}`] : []),
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    ...(encoded.match(/.{1,76}/gu) ?? [""]),
+  ];
+  return lines.join("\r\n");
+};
+
+const base64Url = (text: string): string => utf8Base64(text).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
+
+/** Saves the approved envelope as a Gmail draft; the draft's message id is the revision Stella approved. */
+export const gmailCreateReplyDraft = async (
+  get: Fetcher,
+  envelope: ReplyEnvelope,
+): Promise<{ draftId: string; messageId: string }> => {
+  const answer = (await get(`${GMAIL_API}/drafts`, {
+    method: "POST",
+    body: { message: { raw: base64Url(replyMime(envelope, null)), ...(envelope.threadId ? { threadId: envelope.threadId } : {}) } },
+  })) as JsonObject;
+  const message = isRecord(answer.message) ? answer.message : {};
+  return { draftId: str(answer.id), messageId: str(message.id) };
+};
+
+/** Sends exactly the approved envelope under its fixed identity; editable drafts are never what goes out. */
+export const gmailSendEnvelope = async (
+  get: Fetcher,
+  envelope: ReplyEnvelope,
+  identity: SendIdentity,
+): Promise<{ id: string; threadId: string }> => {
+  const sent = (await get(`${GMAIL_API}/messages/send`, {
+    method: "POST",
+    body: { raw: base64Url(replyMime(envelope, identity)), ...(envelope.threadId ? { threadId: envelope.threadId } : {}) },
+  })) as JsonObject;
   return { id: str(sent.id), threadId: str(sent.threadId) };
+};
+
+const SENT_SCAN_FOR_KEY = 40;
+
+const carriesIdentity = (message: JsonObject, identity: SendIdentity): boolean => {
+  const labels = Array.isArray(message.labelIds) ? message.labelIds.map(String) : [];
+  if (!labels.includes("SENT") || labels.includes("DRAFT")) return false;
+  const headers = isRecord(message.payload) ? message.payload.headers : undefined;
+  const key = (gmailHeader(headers, SEND_KEY_HEADER) ?? "").trim();
+  const id = (gmailHeader(headers, "Message-ID") ?? "").trim();
+  const original = (gmailHeader(headers, "X-Google-Original-Message-ID") ?? "").trim();
+  return key === identity.sendKey || id === identity.messageId || original === identity.messageId;
+};
+
+const IDENTITY_HEADERS = `metadataHeaders=Message-ID&metadataHeaders=${SEND_KEY_HEADER}&metadataHeaders=X-Google-Original-Message-ID`;
+
+/**
+ * Finds a send by its own identity, never by its text: the thread first (Gmail's record, not its search index),
+ * then a Message-ID search, then recent sent mail by send key.
+ */
+export const gmailFindSent = async (get: Fetcher, threadId: string, identity: SendIdentity): Promise<string | null> => {
+  if (threadId) {
+    try {
+      const thread = (await get(`${GMAIL_API}/threads/${encodeURIComponent(threadId)}?format=metadata&${IDENTITY_HEADERS}`)) as JsonObject;
+      const found = (Array.isArray(thread.messages) ? thread.messages : []).filter(isRecord).find((message) => carriesIdentity(message, identity));
+      if (found) return str(found.id) || threadId;
+    } catch (error) {
+      if (!(error instanceof GoogleApiError && error.status === 404)) throw error;
+    }
+  }
+  const byId = await gmailListMessageIds(get, `rfc822msgid:${identity.messageId.replace(/^<|>$/gu, "")}`);
+  if (byId.ids.length > 0) return byId.ids[0]!;
+  const recent = (await get(
+    `${GMAIL_API}/messages?${new URLSearchParams({ q: "in:sent newer_than:3d", maxResults: String(SENT_SCAN_FOR_KEY) }).toString()}`,
+  )) as JsonObject;
+  const ids = (Array.isArray(recent.messages) ? recent.messages : []).flatMap((entry) => (isRecord(entry) && str(entry.id) ? [str(entry.id)] : []));
+  for (let index = 0; index < ids.length; index += 10) {
+    const batch = await Promise.all(
+      ids.slice(index, index + 10).map(async (id) => {
+        try {
+          return (await get(`${GMAIL_API}/messages/${encodeURIComponent(id)}?format=metadata&${IDENTITY_HEADERS}`)) as JsonObject;
+        } catch (error) {
+          if (error instanceof GoogleApiError && error.status === 404) return null;
+          throw error;
+        }
+      }),
+    );
+    const found = batch.find((message) => message && carriesIdentity(message, identity));
+    if (found) return str(found.id);
+  }
+  return null;
 };

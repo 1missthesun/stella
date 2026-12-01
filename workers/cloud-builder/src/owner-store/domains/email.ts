@@ -17,11 +17,15 @@ import {
 } from "@stella/contracts/email-page";
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
 import { emailFeatureOnFor } from "@stella/contracts/email-feature";
-import { GoogleApiError, gmailFetcher, runGoogleAction, type Fetcher } from "../../integrations/google.js";
+import { GoogleApiError, gmailFetcher, type Fetcher } from "../../integrations/google.js";
 import {
+  addressEntries,
   addressesIn,
   parseAddress,
+  parseEnvelope,
+  gmailCreateReplyDraft,
   gmailDeleteDraft,
+  gmailFindSent,
   gmailGetDraft,
   gmailHistoryPage,
   gmailListMessageIds,
@@ -29,14 +33,17 @@ import {
   gmailReadMail,
   gmailReadThread,
   gmailSearch,
-  gmailSendDraft,
+  gmailSendEnvelope,
   gmailSentPeople,
   gmailSetThreadInbox,
   gmailStopWatch,
   gmailWatch,
   GmailPageTokenRejected,
   historyIdAfter,
+  sendIdentity,
   type GmailMail,
+  type ReplyEnvelope,
+  type SendIdentity,
 } from "../../integrations/gmail-mail.js";
 import {
   DECISION_INPUT_USD_PER_M,
@@ -47,7 +54,7 @@ import {
   type WakeInput,
 } from "../../integrations/email-sorter.js";
 import { sha256Hex } from "../../hash.js";
-import { ScheduledTurnError } from "../scheduled-turn.js";
+import { ScheduledTurnError, type ScheduledTurnAdmission } from "../scheduled-turn.js";
 import { boolean, empty, json, object } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
@@ -80,6 +87,8 @@ const WAKE_JOB = "email.wake";
 const GATE_JOB = "email.gate";
 const PUSH_JOB = "email.push";
 const DRAFTS_JOB = "email.drafts";
+/** Not cancelled by turning Email off: it is what stops the watches then. */
+const WATCH_JOB = "email.watch";
 const RETIRED_JOBS = ["email.summary", "email.summary:now", "email.note", "email.lead", "email.later"];
 
 const MIN = 60_000;
@@ -109,7 +118,14 @@ const PUSH_RETRY_MS = [30_000, 2 * MIN, 8 * MIN, 30 * MIN] as const;
 const DRAFT_DELETE_ATTEMPTS = 3;
 const DRAFT_TOMBSTONE_MS = 14 * DAY;
 const SEND_LEASE_MS = 2 * MIN;
+/** After this long, a handed-over send Gmail doesn't show under its own identity never went out. */
+const SEND_SETTLE_MS = 10 * MIN;
 const SEND_KEEP_MS = 30 * DAY;
+const QUEUE_PARK_MS = [30 * MIN, 2 * HOUR, 6 * HOUR] as const;
+const QUEUE_KEEP_MS = 2 * DAY;
+const DRAFT_DELETE_LEASE_MS = 5 * MIN;
+const WATCH_LEASE_MS = 2 * MIN;
+const GATE_HOLD_KEEP_MS = 2 * DAY;
 
 const READ_HOURS = { free: [9], paid: [8, 13, 18] } as const;
 const WAKES_PER_DAY = { free: 2, paid: 6 } as const;
@@ -468,6 +484,59 @@ export const EMAIL_RELIABILITY_MIGRATION = {
   ],
 };
 
+/**
+ * Round 4 follow-up. Replaces the full gate index with one over retry rows only; keeps send envelopes and their own
+ * identity, durable gate holds, wake destinations and watch serialization. Upgrade reconciliation: a send left
+ * mid-flight before this has no identity to check, so it becomes "unknown" (never retried blindly); a wake retried
+ * before this kept no destination, so its mail waits for the next read; every account re-lists its recent mail once.
+ */
+export const EMAIL_SEND_ENVELOPE_MIGRATION = {
+  id: "email.11-send-envelope",
+  writerFloor: 1,
+  statements: [
+    "DROP INDEX IF EXISTS email_mail_gate",
+    "CREATE INDEX IF NOT EXISTS email_mail_gate_retry ON email_mail (gate_next_at) WHERE gate = 'retry'",
+    "ALTER TABLE email_sync_queue ADD COLUMN next_at INTEGER",
+    "ALTER TABLE email_sync_queue ADD COLUMN parked INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE email_drafts ADD COLUMN envelope TEXT",
+    "ALTER TABLE email_sends ADD COLUMN envelope TEXT",
+    "ALTER TABLE email_sends ADD COLUMN claim TEXT",
+    "ALTER TABLE email_sends ADD COLUMN dispatched_at INTEGER",
+    "UPDATE email_sends SET state = 'unknown', finished_at = COALESCE(finished_at, started_at) WHERE state = 'sending'",
+    `CREATE TABLE email_gate_holds (
+       claim_id TEXT PRIMARY KEY,
+       account TEXT NOT NULL,
+       message_id TEXT NOT NULL,
+       est_tokens INTEGER NOT NULL,
+       payer TEXT NOT NULL,
+       day TEXT NOT NULL,
+       month TEXT NOT NULL,
+       lease_until INTEGER NOT NULL,
+       created_at INTEGER NOT NULL
+     )`,
+    "CREATE INDEX email_gate_holds_message ON email_gate_holds (account, message_id)",
+    "ALTER TABLE email_wakes ADD COLUMN conversation_id TEXT",
+    "ALTER TABLE email_wakes ADD COLUMN target_device_id TEXT",
+    "ALTER TABLE email_wakes ADD COLUMN prompt TEXT",
+    "ALTER TABLE email_wakes ADD COLUMN title TEXT",
+    "ALTER TABLE email_wakes ADD COLUMN uncertain INTEGER NOT NULL DEFAULT 0",
+    `UPDATE email_mail SET woke = CASE WHEN woke = 1 THEN 3 ELSE woke END, wake_id = NULL
+      WHERE wake_id IN (SELECT wake_id FROM email_wakes WHERE attempts > 0)`,
+    "DELETE FROM email_wakes WHERE attempts > 0",
+    "ALTER TABLE email_draft_cleanup ADD COLUMN claim TEXT",
+    `CREATE TABLE email_watches (
+       account TEXT PRIMARY KEY,
+       state TEXT NOT NULL,
+       generation INTEGER NOT NULL,
+       claim TEXT,
+       lease_until INTEGER,
+       updated_at INTEGER NOT NULL
+     )`,
+    `UPDATE email_accounts SET resync_state = 'needed', resync_baseline = NULL, resync_page_token = NULL,
+       history_page_token = NULL WHERE resync_state IS NULL AND history_id IS NOT NULL`,
+  ],
+};
+
 type StateRow = {
   enabled: number;
   note: string;
@@ -697,23 +766,35 @@ const payerOf = (ctx: Reader): "stella" | "own_key" | "server" => {
   return refusedAt !== null && refusedAt >= key.updated_at && ctx.now - refusedAt < OWN_KEY_RETRY_MS ? "stella" : "own_key";
 };
 
-/** Decisions already under way hold their share of the caps until they settle or their lease lapses. */
-const gateCapped = (ctx: Reader, plan: "free" | "paid", zone: string, at: number): boolean => {
+type Payer = "stella" | "own_key" | "server";
+
+/** Which budget a decision is charged to: Stella's caps, or the owner's own key's daily count. */
+const payerClass = (payer: Payer): "stella" | "own" => (payer === "stella" ? "stella" : "own");
+
+/**
+ * Decisions already under way hold their share of the caps, in their own payer's budget period, until they settle or
+ * their lease lapses; the decision being admitted counts too, so the cap is never crossed by its own cost.
+ */
+const gateCapped = (ctx: Reader, plan: "free" | "paid", zone: string, at: number, prospectiveTokens: number): boolean => {
   const state = stateOf(ctx.db);
   const { month, day } = localParts(ctx.now, zone);
   const sameMonth = state?.month === month;
-  const own = payerOf(ctx) !== "stella";
+  const own = payerClass(payerOf(ctx)) === "own";
   const held = ctx.db.one<{ count: number; tokens: number }>(
-    "SELECT COUNT(*) AS count, COALESCE(SUM(est_tokens), 0) AS tokens FROM email_gate_claims WHERE lease_until > ?",
+    `SELECT COUNT(*) AS count, COALESCE(SUM(CASE WHEN month = ? THEN est_tokens ELSE 0 END), 0) AS tokens
+       FROM email_gate_holds WHERE lease_until > ? AND day = ? AND (payer = 'stella') = ?`,
+    month,
     at,
+    day,
+    own ? 0 : 1,
   ) ?? { count: 0, tokens: 0 };
   const costUsd = own
     ? 0
-    : (((sameMonth ? state.month_tokens : 0) + held.tokens) / 1_000_000) * DECISION_INPUT_USD_PER_M +
+    : (((sameMonth ? state.month_tokens : 0) + held.tokens + prospectiveTokens) / 1_000_000) * DECISION_INPUT_USD_PER_M +
       (sameMonth ? state.month_line_usd : 0);
   const caps = own ? { perDay: OWN_KEY_PER_DAY, usdPerMonth: Number.POSITIVE_INFINITY } : CAPS[plan];
-  const today = (state?.sort_day === day ? state.sorted_today : 0) + held.count;
-  return costUsd >= caps.usdPerMonth || today >= caps.perDay;
+  const today = (state?.sort_day === day ? state.sorted_today : 0) + held.count + 1;
+  return costUsd > caps.usdPerMonth || today > caps.perDay;
 };
 
 const ownKeyRefused = (ctx: OwnerContext, message: string): void => {
@@ -726,9 +807,12 @@ const ownKeyRefused = (ctx: OwnerContext, message: string): void => {
   log("own_key_refused", { owner: ctx.ownerId.slice(0, 12), message: message.slice(0, 200) });
 };
 
-const recordGate = (ctx: OwnerContext, zone: string, inputTokens: number): void => {
-  const { month, day } = localParts(ctx.now, zone);
-  const own = payerOf(ctx) !== "stella";
+type GateHold = { claim_id: string; payer: Payer; day: string; month: string };
+
+/** Charges one settled decision to the payer and period it was admitted under. */
+const recordGate = (ctx: OwnerContext, hold: GateHold, inputTokens: number): void => {
+  const { month, day } = hold;
+  const own = payerClass(hold.payer) === "own";
   const tokens = own ? 0 : inputTokens;
   const ownUsd = own ? (inputTokens / 1_000_000) * DECISION_INPUT_USD_PER_M : 0;
   ctx.db.run(
@@ -738,10 +822,8 @@ const recordGate = (ctx: OwnerContext, zone: string, inputTokens: number): void 
        month_line_usd = CASE WHEN month = ? THEN month_line_usd ELSE 0 END,
        month_own_usd = CASE WHEN month = ? THEN month_own_usd + ? ELSE ? END,
        month = ?,
-       sorted_today = CASE WHEN sort_day = ? THEN sorted_today + 1 ELSE 1 END,
-       sort_day = ?,
        updated_at = ?
-     WHERE id = 1`,
+     WHERE id = 1 AND (month IS NULL OR month <= ?)`,
     month,
     month,
     tokens,
@@ -751,10 +833,24 @@ const recordGate = (ctx: OwnerContext, zone: string, inputTokens: number): void 
     ownUsd,
     ownUsd,
     month,
+    ctx.now,
+    month,
+  );
+  ctx.db.run(
+    `UPDATE email_state SET sorted_today = CASE WHEN sort_day = ? THEN sorted_today + 1 ELSE 1 END, sort_day = ?, updated_at = ?
+      WHERE id = 1 AND (sort_day IS NULL OR sort_day <= ?)`,
     day,
     day,
     ctx.now,
+    day,
   );
+};
+
+/** Settles a hold by its own id, once: an older run can't settle, or charge for, a newer claim on the same message. */
+const settleGateHold = (ctx: OwnerContext, hold: GateHold, inputTokens: number | null): void => {
+  if (!ctx.db.one("SELECT 1 AS held FROM email_gate_holds WHERE claim_id = ?", hold.claim_id)) return;
+  ctx.db.run("DELETE FROM email_gate_holds WHERE claim_id = ?", hold.claim_id);
+  if (inputTokens !== null) recordGate(ctx, hold, inputTokens);
 };
 
 const accessOf = (ctx: OwnerContext, snapshot: OwnerSnapshot): SorterAccess => ({
@@ -825,7 +921,11 @@ const estimatedTokens = (input: WakeInput): number =>
       input.rules.reduce((sum, rule) => sum + rule.when.length / 4 + 8, 0),
   ) + 400;
 
-/** Claims the decision for this message and its share of the caps before calling out; one decision per message at a time. */
+/**
+ * Claims the decision for this message and its share of the caps before calling out; one decision per message at a
+ * time. The hold keeps its id, payer and budget period across Email off/on, and only that hold's own settlement
+ * charges for it.
+ */
 const gateOne = async (
   ctx: OwnerContext,
   snapshot: OwnerSnapshot,
@@ -835,11 +935,17 @@ const gateOne = async (
 ): Promise<GateOutcome> => {
   if (gateSwitchedOff(ctx)) return { state: "off" };
   const claimedAt = Date.now();
-  ctx.db.run("DELETE FROM email_gate_claims WHERE lease_until <= ?", claimedAt);
-  if (ctx.db.one("SELECT 1 AS held FROM email_gate_claims WHERE account = ? AND message_id = ?", account, mail.id)) {
+  ctx.db.run("DELETE FROM email_gate_holds WHERE lease_until <= ?", claimedAt - GATE_HOLD_KEEP_MS);
+  if (
+    ctx.db.one(
+      "SELECT 1 AS held FROM email_gate_holds WHERE account = ? AND message_id = ? AND lease_until > ?",
+      account,
+      mail.id,
+      claimedAt,
+    )
+  ) {
     return { state: "busy" };
   }
-  if (gateCapped(ctx, planOf(ctx, snapshot), zone, claimedAt)) return { state: "capped" };
   const wakeRules = rulesOf(ctx.db).filter((rule) => kindOf(rule.action) !== "ignore");
   const input: WakeInput = {
     note: stateOf(ctx.db)?.note ?? "",
@@ -854,59 +960,86 @@ const gateOne = async (
     wroteToSender: wroteTo(ctx.db, mail.fromAddress),
     rules: wakeRules.map((rule) => ({ ruleId: rule.rule_id, when: rule.match_text })),
   };
+  const estimate = estimatedTokens(input);
+  if (gateCapped(ctx, planOf(ctx, snapshot), zone, claimedAt, estimate)) return { state: "capped" };
+  const { day, month } = localParts(ctx.now, zone);
+  const hold: GateHold = { claim_id: crypto.randomUUID(), payer: payerOf(ctx), day, month };
   ctx.db.run(
-    "INSERT INTO email_gate_claims (account, message_id, est_tokens, lease_until) VALUES (?, ?, ?, ?)",
+    `INSERT INTO email_gate_holds (claim_id, account, message_id, est_tokens, payer, day, month, lease_until, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    hold.claim_id,
     account,
     mail.id,
-    estimatedTokens(input),
+    estimate,
+    hold.payer,
+    day,
+    month,
     claimedAt + GATE_LEASE_MS,
+    claimedAt,
   );
+  let inputTokens: number | null = null;
   try {
     const verdict = await checkWake(accessOf(ctx, snapshot), input);
-    recordGate(ctx, zone, verdict.inputTokens);
+    inputTokens = verdict.inputTokens;
     return { state: "done", urgentP: verdict.urgentP, ...(verdict.ruleId ? { ruleId: verdict.ruleId } : {}) };
   } catch (error) {
     if (error instanceof DecisionRefused) return { state: "denied" };
     log("gate_failed", { message: errorText(error) });
     return { state: "retry" };
   } finally {
-    ctx.db.run("DELETE FROM email_gate_claims WHERE account = ? AND message_id = ?", account, mail.id);
+    settleGateHold(ctx, hold, inputTokens);
   }
 };
 
 const wantsWake = (gate: GateOutcome): gate is { state: "done"; urgentP: number; ruleId?: string } =>
   gate.state === "done" && (gate.ruleId !== undefined || gate.urgentP >= WAKE_THRESHOLD);
 
-type TurnOutcome = { kind: "started" } | { kind: "retry"; definite: boolean } | { kind: "refused" };
+type TurnOutcome =
+  | { kind: "started" }
+  | { kind: "retry"; admission: ScheduledTurnAdmission }
+  | { kind: "refused"; admission: ScheduledTurnAdmission };
 
+/** Where a Stella turn starts: the main conversation, on the computer that reports to it when it can show Email. */
+type TurnDestination = { conversationId: string; targetDeviceId: string | null };
+
+const resolveDestination = async (ctx: OwnerContext): Promise<TurnDestination | null> => {
+  const conversationId = readMainConversationId(ctx.db);
+  if (!conversationId) return null;
+  const snapshot = await ctx.host.snapshot();
+  const target = await ctx.host
+    .agentReportTarget({ conversationId, ownerGeneration: snapshot.ownerGeneration })
+    .catch(() => null);
+  const deviceId = target?.kind === "device" ? resolveCurrentDeviceId(ctx.db, target.deviceId) : undefined;
+  const targetDeviceId = snapshot.devices?.find((device) => device.deviceId === deviceId)?.capabilities?.includes("email-page")
+    ? (deviceId ?? null)
+    : null;
+  return { conversationId, targetDeviceId };
+};
+
+/** With a destination, every try of one clientMsgId goes to the same place, so its admission receipt can answer a replay. */
 const startStellaTurn = async (
   ctx: OwnerContext,
-  input: { clientMsgId: string; prompt: string; title: string },
+  input: { clientMsgId: string; prompt: string; title: string; destination?: TurnDestination },
 ): Promise<TurnOutcome> => {
-  const conversationId = readMainConversationId(ctx.db);
-  if (!conversationId) return { kind: "refused" };
   try {
+    const destination = input.destination ?? (await resolveDestination(ctx));
+    if (!destination) return { kind: "refused", admission: "never" };
     const snapshot = await ctx.host.snapshot();
-    const target = await ctx.host
-      .agentReportTarget({ conversationId, ownerGeneration: snapshot.ownerGeneration })
-      .catch(() => null);
-    const deviceId = target?.kind === "device" ? resolveCurrentDeviceId(ctx.db, target.deviceId) : undefined;
-    const targetDeviceId = snapshot.devices?.find((device) => device.deviceId === deviceId)?.capabilities?.includes("email-page")
-      ? deviceId
-      : undefined;
     await ctx.host.startScheduledTurn({
       ownerGeneration: snapshot.ownerGeneration,
-      conversationId,
+      conversationId: destination.conversationId,
       clientMsgId: input.clientMsgId,
       prompt: input.prompt,
       title: input.title,
-      ...(targetDeviceId ? { targetDeviceId } : {}),
+      ...(destination.targetDeviceId ? { targetDeviceId: destination.targetDeviceId } : {}),
     });
     return { kind: "started" };
   } catch (error) {
     log("turn_failed", { owner: ctx.ownerId.slice(0, 12), message: errorText(error) });
-    if (error instanceof ScheduledTurnError) return error.retryable ? { kind: "retry", definite: true } : { kind: "refused" };
-    return { kind: "retry", definite: false };
+    if (error instanceof ScheduledTurnError) {
+      return error.retryable ? { kind: "retry", admission: error.admission } : { kind: "refused", admission: error.admission };
+    }
+    return { kind: "retry", admission: "unknown" };
   }
 };
 
@@ -972,6 +1105,11 @@ type WakeRow = {
   attempts: number;
   next_at: number;
   created_at: number;
+  conversation_id: string | null;
+  target_device_id: string | null;
+  prompt: string | null;
+  title: string | null;
+  uncertain: number;
 };
 
 const idList = (json: string): string[] => {
@@ -1013,6 +1151,11 @@ const openWake = (ctx: OwnerContext, plan: "free" | "paid", zone: string): WakeR
     attempts: 0,
     next_at: ctx.now,
     created_at: ctx.now,
+    conversation_id: null,
+    target_device_id: null,
+    prompt: null,
+    title: null,
+    uncertain: 0,
   };
   ctx.db.run(
     "INSERT INTO email_wakes (wake_id, client_msg_id, rule_ids, wake_day, attempts, next_at, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)",
@@ -1061,29 +1204,60 @@ const runWake = async (ctx: OwnerContext): Promise<void> => {
   if (!batch) return;
   const rows = ctx.db.all<MailRow>("SELECT * FROM email_mail WHERE wake_id = ? AND read_at IS NULL ORDER BY received_at ASC", batch.wake_id);
   if (rows.length === 0) {
-    closeWake(ctx, batch, true);
+    closeWake(ctx, batch, batch.uncertain === 0);
     scheduleWakeIfWaiting(ctx, ctx.now + WAKE_DEBOUNCE_MS);
     return;
   }
   const rules = new Map(rulesOf(ctx.db).map((rule) => [rule.rule_id, rule] as const));
   const matched = idList(batch.rule_ids).flatMap((id) => (rules.get(id) ? [rules.get(id)!] : []));
-  const about = rows
-    .slice(0, 5)
-    .map((row) => `${row.from_name || row.from_address}, "${row.subject}" (${row.account})`)
-    .join("; ");
-  const ruleLines = [...new Set(matched.map((rule) => rule.action === "act" ? `Their instruction: "${rule.text}"` : `They asked to hear about it at once ("${rule.text}"): if it matches, mark its page item urgent so it reaches their phone.`))];
-  const outcome = await startStellaTurn(ctx, {
-    clientMsgId: batch.client_msg_id,
-    title: "Email",
-    prompt: [
+  if (batch.prompt === null || batch.conversation_id === null) {
+    // The first try under a key fixes its prompt and destination; every replay of that key repeats them exactly.
+    const about = rows
+      .slice(0, 5)
+      .map((row) => `${row.from_name || row.from_address}, "${row.subject}" (${row.account})`)
+      .join("; ");
+    const ruleLines = [...new Set(matched.map((rule) => rule.action === "act" ? `Their instruction: "${rule.text}"` : `They asked to hear about it at once ("${rule.text}"): if it matches, mark its page item urgent so it reaches their phone.`))];
+    const prompt = [
       `Email that may not wait: ${rows.length === 1 ? "an email" : `${rows.length} emails`} just arrived that ${matched.length > 0 ? "match the user's email rules" : "the gate thinks shouldn't wait for your next read"}: ${about}.`,
       ...ruleLines,
       "Read the new mail with the email tool's inbox and decide.",
-    ].join("\n"),
+    ].join("\n");
+    const destination = await resolveDestination(ctx).catch(() => undefined);
+    hold(ctx, fence);
+    const fresh = ctx.db.one<WakeRow>("SELECT * FROM email_wakes WHERE wake_id = ?", batch.wake_id);
+    if (!fresh) return;
+    if (destination === null) {
+      closeWake(ctx, fresh, true);
+      log("wake_given_up", { owner: ctx.ownerId.slice(0, 12), count: rows.length, attempts: fresh.attempts });
+      return;
+    }
+    if (destination === undefined) {
+      const nextAt = Date.now() + (WAKE_RETRY_MS[0] ?? MIN);
+      ctx.db.run("UPDATE email_wakes SET next_at = ? WHERE wake_id = ?", nextAt, fresh.wake_id);
+      ctx.jobs.schedule(WAKE_JOB, nextAt, {}, { id: WAKE_JOB });
+      return;
+    }
+    ctx.db.run(
+      `UPDATE email_wakes SET conversation_id = ?, target_device_id = ?, prompt = ?, title = 'Email'
+        WHERE wake_id = ? AND client_msg_id = ? AND prompt IS NULL`,
+      destination.conversationId,
+      destination.targetDeviceId,
+      prompt,
+      fresh.wake_id,
+      fresh.client_msg_id,
+    );
+    batch = ctx.db.one<WakeRow>("SELECT * FROM email_wakes WHERE wake_id = ?", batch.wake_id);
+    if (!batch?.prompt || !batch.conversation_id) return;
+  }
+  const outcome = await startStellaTurn(ctx, {
+    clientMsgId: batch.client_msg_id,
+    title: batch.title ?? "Email",
+    prompt: batch.prompt,
+    destination: { conversationId: batch.conversation_id, targetDeviceId: batch.target_device_id },
   });
   hold(ctx, fence);
   const current = ctx.db.one<WakeRow>("SELECT * FROM email_wakes WHERE wake_id = ?", batch.wake_id);
-  if (!current) return;
+  if (!current || current.client_msg_id !== batch.client_msg_id) return;
   if (outcome.kind === "started") {
     ctx.db.run("UPDATE email_mail SET woke = 2, wake_id = NULL WHERE wake_id = ?", batch.wake_id);
     for (const rule of matched) {
@@ -1094,24 +1268,42 @@ const runWake = async (ctx: OwnerContext): Promise<void> => {
     log("woke", { owner: ctx.ownerId.slice(0, 12), count: rows.length, attempts: current.attempts + 1 });
     return;
   }
-  const delay = outcome.kind === "retry" ? WAKE_RETRY_MS[current.attempts] : undefined;
-  if (delay === undefined) {
-    closeWake(ctx, current, true);
+  // A key is replaced only once it is proven not to have started anything; an unanswered try keeps the key and its
+  // destination, so the cloud's admission receipt (or the dispatch for that key) settles it on the next try.
+  const uncertain = current.uncertain === 1 || outcome.admission === "unknown";
+  const rotate = outcome.admission === "never" || (current.uncertain === 0 && (outcome.admission === "refused" || outcome.admission === "ended"));
+  const delay = WAKE_RETRY_MS[current.attempts];
+  const mayHaveRun = current.uncertain === 1 && outcome.admission === "ended";
+  if (outcome.kind === "refused" || delay === undefined || mayHaveRun) {
+    closeWake(ctx, current, !uncertain);
     scheduleWakeIfWaiting(ctx, ctx.now + WAKE_DEBOUNCE_MS);
-    log("wake_given_up", { owner: ctx.ownerId.slice(0, 12), count: rows.length, attempts: current.attempts + 1 });
+    log("wake_given_up", { owner: ctx.ownerId.slice(0, 12), count: rows.length, attempts: current.attempts + 1, uncertain });
     return;
   }
   const attempts = current.attempts + 1;
   const nextAt = Date.now() + delay;
-  ctx.db.run(
-    "UPDATE email_wakes SET attempts = ?, next_at = ?, client_msg_id = ? WHERE wake_id = ?",
-    attempts,
-    nextAt,
-    outcome.kind === "retry" && outcome.definite ? `email-wake:${current.wake_id}:${attempts}` : current.client_msg_id,
-    current.wake_id,
-  );
+  if (rotate) {
+    ctx.db.run(
+      `UPDATE email_wakes SET attempts = ?, next_at = ?, client_msg_id = ?, conversation_id = NULL, target_device_id = NULL,
+         prompt = NULL, title = NULL, uncertain = 0 WHERE wake_id = ? AND client_msg_id = ?`,
+      attempts,
+      nextAt,
+      `email-wake:${current.wake_id}:${attempts}`,
+      current.wake_id,
+      current.client_msg_id,
+    );
+  } else {
+    ctx.db.run(
+      "UPDATE email_wakes SET attempts = ?, next_at = ?, uncertain = ? WHERE wake_id = ? AND client_msg_id = ?",
+      attempts,
+      nextAt,
+      uncertain ? 1 : 0,
+      current.wake_id,
+      current.client_msg_id,
+    );
+  }
   ctx.jobs.schedule(WAKE_JOB, nextAt, {}, { id: WAKE_JOB });
-  log("wake_retry", { owner: ctx.ownerId.slice(0, 12), attempts });
+  log("wake_retry", { owner: ctx.ownerId.slice(0, 12), attempts, rotate });
 };
 
 const isIncoming = (labels: string[]): boolean =>
@@ -1221,10 +1413,11 @@ const enqueue = (ctx: OwnerContext, account: string, ids: readonly string[], sou
   });
 };
 
-const queued = (db: OwnerDbReader, account: string): boolean =>
-  Boolean(db.one("SELECT 1 AS present FROM email_sync_queue WHERE account = ? LIMIT 1", account));
-
-/** Every queued message leaves the queue once it is stored or deliberately skipped, so each continuation moves forward. */
+/**
+ * Every queued message leaves the queue once it is stored or deliberately skipped, so each continuation moves forward.
+ * A message that keeps failing is never dropped while it can still matter: it backs off, then is parked and retried
+ * on a slow schedule until it is older than anything sync would keep.
+ */
 const drainQueue = async (
   ctx: OwnerContext,
   fence: Fence,
@@ -1235,14 +1428,16 @@ const drainQueue = async (
 ): Promise<boolean> => {
   for (let index = 0; index < MAX_PER_SYNC; index += 1) {
     const now = Date.now();
-    const next = ctx.db.one<{ message_id: string; source: QueueSource; attempts: number }>(
-      `SELECT message_id, source, attempts FROM email_sync_queue
-        WHERE account = ? AND (lease_until IS NULL OR lease_until <= ?)
+    const next = ctx.db.one<{ message_id: string; source: QueueSource; attempts: number; parked: number }>(
+      `SELECT message_id, source, attempts, parked FROM email_sync_queue
+        WHERE account = ? AND (lease_until IS NULL OR lease_until <= ?) AND (next_at IS NULL OR next_at <= ?)
         ORDER BY discovered_at ASC, message_id ASC LIMIT 1`,
       account,
       now,
+      now,
     );
     if (!next) break;
+    hold(ctx, fence);
     ctx.db.run(
       "UPDATE email_sync_queue SET lease_until = ? WHERE account = ? AND message_id = ?",
       now + QUEUE_LEASE_MS,
@@ -1255,16 +1450,22 @@ const drainQueue = async (
     } catch (error) {
       if (error instanceof StaleEmailRun) throw error;
       hold(ctx, fence);
-      if (next.attempts + 1 >= QUEUE_MAX_ATTEMPTS) {
-        ctx.db.run("DELETE FROM email_sync_queue WHERE account = ? AND message_id = ?", account, next.message_id);
-        log("queue_dropped", { owner: ctx.ownerId.slice(0, 12), message: errorText(error) });
-      } else {
-        ctx.db.run(
-          "UPDATE email_sync_queue SET attempts = attempts + 1, lease_until = NULL WHERE account = ? AND message_id = ?",
-          account,
-          next.message_id,
-        );
-      }
+      const attempts = next.attempts + 1;
+      const parked = attempts >= QUEUE_MAX_ATTEMPTS;
+      const delay = parked
+        ? QUEUE_PARK_MS[Math.min(attempts - QUEUE_MAX_ATTEMPTS, QUEUE_PARK_MS.length - 1)]!
+        : SYNC_RETRY_MS * 2 ** (attempts - 1);
+      ctx.db.run(
+        `UPDATE email_sync_queue SET attempts = ?, lease_until = NULL, next_at = ?, parked = ?
+          WHERE account = ? AND message_id = ?`,
+        attempts,
+        Date.now() + delay,
+        parked ? 1 : 0,
+        account,
+        next.message_id,
+      );
+      if (parked && !next.parked) log("queue_parked", { owner: ctx.ownerId.slice(0, 12), message: errorText(error) });
+      scheduleQueueRetry(ctx, account);
       throw error;
     }
     if (outcome === "later") {
@@ -1273,7 +1474,26 @@ const drainQueue = async (
     }
     ctx.db.run("DELETE FROM email_sync_queue WHERE account = ? AND message_id = ?", account, next.message_id);
   }
-  return queued(ctx.db, account);
+  return dueQueued(ctx.db, account, Date.now());
+};
+
+const dueQueued = (db: OwnerDbReader, account: string, now: number): boolean =>
+  Boolean(
+    db.one(
+      "SELECT 1 AS present FROM email_sync_queue WHERE account = ? AND (next_at IS NULL OR next_at <= ?) LIMIT 1",
+      account,
+      now,
+    ),
+  );
+
+/** Arms the account's sync for its earliest waiting message, so parked work keeps a durable job. */
+const scheduleQueueRetry = (ctx: OwnerContext, account: string): void => {
+  const at = ctx.db.one<{ at: number | null }>(
+    "SELECT MIN(COALESCE(next_at, 0)) AS at FROM email_sync_queue WHERE account = ?",
+    account,
+  )?.at;
+  if (at === null || at === undefined) return;
+  ctx.jobs.schedule(SYNC_JOB, Math.max(at, Date.now() + SYNC_RETRY_MS), { account }, { id: `${SYNC_JOB}:${account}` });
 };
 
 const setCursor = (ctx: OwnerContext, email: string, historyId: string, pageToken: string | null): void => {
@@ -1417,15 +1637,16 @@ const runSync = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
     try {
       const more = await syncAccount(ctx, fence, snapshot, zone, account);
       if (more) ctx.jobs.schedule(SYNC_JOB, Date.now() + 2_000, { account: account.email }, { id: `${SYNC_JOB}:${account.email}` });
+      else scheduleQueueRetry(ctx, account.email);
     } catch (error) {
       if (error instanceof StaleEmailRun) throw error;
       hold(ctx, fence);
       log("sync_failed", { owner: ctx.ownerId.slice(0, 12), message: errorText(error) });
       markSynced(ctx, account.email, errorText(error));
       const row = accountRow(ctx.db, account.email);
-      if (row && (row.resync_state || row.history_page_token || queued(ctx.db, account.email))) {
+      if (row && (row.resync_state || row.history_page_token)) {
         ctx.jobs.schedule(SYNC_JOB, Date.now() + SYNC_RETRY_MS, { account: account.email }, { id: `${SYNC_JOB}:${account.email}` });
-      }
+      } else if (row) scheduleQueueRetry(ctx, account.email);
     }
   }
 };
@@ -1515,19 +1736,104 @@ const watchedElsewhere = async (ctx: OwnerContext, address: string): Promise<boo
   return Boolean(row);
 };
 
-const watchAccount = async (ctx: OwnerContext, fence: Fence, account: LiveAccount): Promise<void> => {
-  const topic = pushTopic(ctx);
-  if (!topic) return;
+type WatchRow = { account: string; state: string; generation: number; claim: string | null; lease_until: number | null };
+
+const watchRow = (db: OwnerDbReader, account: string): WatchRow | null =>
+  db.one<WatchRow>("SELECT account, state, generation, claim, lease_until FROM email_watches WHERE account = ?", account);
+
+const watchWanted = (ctx: OwnerContext, account: string): boolean =>
+  enabled(ctx.db) && Boolean(pushTopic(ctx)) && !account.endsWith(`@${FAKE_GMAIL_DOMAIN}`) && accountRow(ctx.db, account) !== null;
+
+type WatchOutcome = "done" | "busy" | "stale" | { failed: unknown };
+
+/**
+ * One provider watch or stop per account at a time, under a lease and stamped with the Email generation it serves.
+ * An operation that ends after Email was turned off or on again, or after its lease was taken over, commits nothing
+ * and re-arms reconciliation, so an old stop can't silently cancel a newer watch, nor an old watch outlive a stop.
+ */
+const syncWatch = async (ctx: OwnerContext, account: LiveAccount): Promise<WatchOutcome> => {
   const get = await account.get();
-  const watch = await gmailWatch(get, topic);
-  hold(ctx, fence);
+  const now = Date.now();
+  const generation = generationOf(ctx.db);
+  const on = watchWanted(ctx, account.email);
+  const row = watchRow(ctx.db, account.email);
+  if (row?.claim && (row.lease_until ?? 0) > now) {
+    ctx.jobs.schedule(WATCH_JOB, row.lease_until ?? now + WATCH_LEASE_MS, {}, { id: WATCH_JOB });
+    return "busy";
+  }
+  if (on) {
+    const expires = accountRow(ctx.db, account.email)?.watch_expires_at ?? null;
+    if (row?.state === "on" && row.generation === generation && expires && expires - ctx.now >= 7 * DAY - WATCH_RENEW_MS) return "done";
+  } else if (row?.state === "off") return "done";
+  const claim = crypto.randomUUID();
   ctx.db.run(
-    "UPDATE email_accounts SET watch_expires_at = ?, history_id = COALESCE(history_id, ?) WHERE email = ?",
-    watch.expiration || ctx.now + 7 * DAY,
-    watch.historyId,
+    `INSERT INTO email_watches (account, state, generation, claim, lease_until, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (account) DO UPDATE SET state = excluded.state, generation = excluded.generation, claim = excluded.claim,
+       lease_until = excluded.lease_until, updated_at = excluded.updated_at`,
     account.email,
+    on ? "starting" : "stopping",
+    generation,
+    claim,
+    now + WATCH_LEASE_MS,
+    now,
   );
-  await indexWatch(ctx, account.email, true);
+  // If this run dies mid-operation, the job finds the lapsed lease and reconciles.
+  ctx.jobs.schedule(WATCH_JOB, now + WATCH_LEASE_MS, {}, { id: WATCH_JOB });
+  const current = (): boolean => {
+    const latest = watchRow(ctx.db, account.email);
+    return latest?.claim === claim && latest.state === (on ? "starting" : "stopping") && generationOf(ctx.db) === generation && watchWanted(ctx, account.email) === on;
+  };
+  const abandon = (): "stale" => {
+    ctx.db.run("UPDATE email_watches SET state = 'unknown', updated_at = ? WHERE account = ?", Date.now(), account.email);
+    ctx.db.run("UPDATE email_watches SET claim = NULL, lease_until = NULL WHERE account = ? AND claim = ?", account.email, claim);
+    ctx.jobs.schedule(WATCH_JOB, Date.now(), {}, { id: WATCH_JOB });
+    return "stale";
+  };
+  try {
+    if (on) {
+      const watch = await gmailWatch(get, pushTopic(ctx));
+      if (!current()) return abandon();
+      ctx.db.run(
+        "UPDATE email_accounts SET watch_expires_at = ?, history_id = COALESCE(history_id, ?) WHERE email = ?",
+        watch.expiration || ctx.now + 7 * DAY,
+        watch.historyId,
+        account.email,
+      );
+      await indexWatch(ctx, account.email, true);
+    } else {
+      await indexWatch(ctx, account.email, false);
+      const elsewhere = await watchedElsewhere(ctx, account.email);
+      if (!current()) return abandon();
+      if (!elsewhere) await gmailStopWatch(get);
+    }
+  } catch (error) {
+    if (!current()) return abandon();
+    ctx.db.run(
+      "UPDATE email_watches SET state = 'unknown', claim = NULL, lease_until = NULL, updated_at = ? WHERE account = ? AND claim = ?",
+      Date.now(),
+      account.email,
+      claim,
+    );
+    return { failed: error };
+  }
+  if (!current()) return abandon();
+  ctx.db.run(
+    "UPDATE email_watches SET state = ?, claim = NULL, lease_until = NULL, updated_at = ? WHERE account = ? AND claim = ?",
+    on ? "on" : "off",
+    Date.now(),
+    account.email,
+    claim,
+  );
+  return "done";
+};
+
+/** Brings every account's Gmail watch to what Email's current state wants; runs whether Email is on or off. */
+const runWatches = async (ctx: OwnerContext): Promise<void> => {
+  const accounts = await liveAccounts(ctx).catch(() => [] as LiveAccount[]);
+  for (const account of accounts) {
+    const outcome = await syncWatch(ctx, account).catch((error: unknown) => ({ failed: error }));
+    if (typeof outcome === "object") log("watch_failed", { owner: ctx.ownerId.slice(0, 12), message: errorText(outcome.failed) });
+  }
 };
 
 const forgetAccount = (ctx: OwnerContext, email: string): void => {
@@ -1541,6 +1847,7 @@ const reconcileAccounts = async (ctx: OwnerContext, fence: Fence, options: { bac
   const known = ctx.db.all<AccountRow>("SELECT * FROM email_accounts");
   for (const row of known) {
     if (live.some((account) => account.email === row.email)) continue;
+    hold(ctx, fence);
     forgetAccount(ctx, row.email);
     await indexWatch(ctx, row.email, false).catch(() => undefined);
   }
@@ -1548,6 +1855,7 @@ const reconcileAccounts = async (ctx: OwnerContext, fence: Fence, options: { bac
   for (const account of live) {
     const row = known.find((entry) => entry.email === account.email);
     if (!row) {
+      hold(ctx, fence);
       ctx.db.run("INSERT INTO email_accounts (email, created_at) VALUES (?, ?) ON CONFLICT (email) DO NOTHING", account.email, ctx.now);
       try {
         const get = await account.get();
@@ -1579,14 +1887,13 @@ const reconcileAccounts = async (ctx: OwnerContext, fence: Fence, options: { bac
         markSynced(ctx, account.email, errorText(error));
       }
     }
-    const current = accountRow(ctx.db, account.email);
-    if (pushTopic(ctx) && !account.email.endsWith(`@${FAKE_GMAIL_DOMAIN}`) && (!current?.watch_expires_at || current.watch_expires_at - ctx.now < 7 * DAY - WATCH_RENEW_MS)) {
-      await watchAccount(ctx, fence, account).catch((error: unknown) => {
-        if (error instanceof StaleEmailRun) throw error;
-        hold(ctx, fence);
-        log("watch_failed", { owner: ctx.ownerId.slice(0, 12), message: errorText(error) });
-        markSynced(ctx, account.email, `Live updates are off: ${errorText(error)}`);
-      });
+    hold(ctx, fence);
+    if (!watchWanted(ctx, account.email)) continue;
+    const outcome = await syncWatch(ctx, account).catch((error: unknown) => ({ failed: error }));
+    hold(ctx, fence);
+    if (typeof outcome === "object") {
+      log("watch_failed", { owner: ctx.ownerId.slice(0, 12), message: errorText(outcome.failed) });
+      markSynced(ctx, account.email, `Live updates are off: ${errorText(outcome.failed)}`);
     }
   }
   return live;
@@ -1599,6 +1906,29 @@ const scheduleTick = (ctx: OwnerContext, delay?: number): void => {
 
 const pageNeverWritten = (db: OwnerDbReader): boolean => !db.one("SELECT 1 AS present FROM email_page WHERE id = 1");
 
+/**
+ * Every tick re-arms the durable work whose own job may have been lost to an interruption or an exhausted job budget:
+ * parked or waiting sync messages, gate retries, pending pushes and draft deletions. Parked messages too old for
+ * sync to keep are let go here, logged.
+ */
+const sweepDurableWork = (ctx: OwnerContext): void => {
+  const expired = ctx.db.one<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM email_sync_queue WHERE parked = 1 AND discovered_at < ?",
+    ctx.now - QUEUE_KEEP_MS,
+  )?.count ?? 0;
+  if (expired > 0) {
+    ctx.db.run("DELETE FROM email_sync_queue WHERE parked = 1 AND discovered_at < ?", ctx.now - QUEUE_KEEP_MS);
+    log("queue_expired", { owner: ctx.ownerId.slice(0, 12), count: expired });
+  }
+  for (const { account } of ctx.db.all<{ account: string }>("SELECT DISTINCT account FROM email_sync_queue")) {
+    if (accountRow(ctx.db, account)) scheduleQueueRetry(ctx, account);
+  }
+  scheduleGateRetry(ctx);
+  const push = ctx.db.one<{ at: number | null }>("SELECT MIN(next_at) AS at FROM email_push_outbox WHERE state = 'pending'")?.at;
+  if (push) ctx.jobs.schedule(PUSH_JOB, Math.max(push, Date.now() + 1_000), {}, { id: PUSH_JOB });
+  scheduleDraftCleanup(ctx, Date.now() + 1_000);
+};
+
 const runTick = async (ctx: OwnerContext): Promise<void> => {
   const fence = admit(ctx.db);
   if (!fence) return;
@@ -1610,9 +1940,11 @@ const runTick = async (ctx: OwnerContext): Promise<void> => {
       ctx.db.run("DELETE FROM email_sync_queue");
     }
     await reconcileAccounts(ctx, fence, { backfill: first });
+    hold(ctx, fence);
     ctx.db.run("DELETE FROM email_mail WHERE received_at < ?", ctx.now - MAIL_RETENTION_MS);
-    ctx.db.run("DELETE FROM email_draft_cleanup WHERE state != 'pending' AND updated_at < ?", ctx.now - DRAFT_TOMBSTONE_MS);
+    ctx.db.run("DELETE FROM email_draft_cleanup WHERE state IN ('deleted', 'kept') AND updated_at < ?", ctx.now - DRAFT_TOMBSTONE_MS);
     ctx.db.run("DELETE FROM email_push_outbox WHERE state != 'pending' AND updated_at < ?", ctx.now - DAY);
+    sweepDurableWork(ctx);
     await runSync(ctx, {});
     hold(ctx, fence);
     const state = stateOf(ctx.db);
@@ -1669,9 +2001,13 @@ type PushRow = {
 
 type PushState = "pending" | "accepted" | "no_phone" | "failed" | "canceled" | "disabled";
 
-/** Recorded with the page change that made the item urgent, so the push outlives a failed send. */
+/**
+ * Recorded with the page change that made the item urgent, and armed in the same synchronous step, so an
+ * interruption before the first send still leaves a job that delivers it.
+ */
 const queueUrgentPush = (ctx: OwnerContext, item: EmailPageItem): string => {
   const pushId = `${item.id}:${ctx.now}`;
+  ctx.jobs.schedule(PUSH_JOB, ctx.now + PUSH_RETRY_MS[0], {}, { id: PUSH_JOB });
   ctx.db.run(
     `INSERT INTO email_push_outbox (push_id, item_id, title, body, state, next_at, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?) ON CONFLICT (push_id) DO NOTHING`,
@@ -1737,7 +2073,8 @@ const deliverPush = async (ctx: OwnerContext, pushId: string): Promise<PushState
     })),
   );
   const nowAccepted = [...accepted, ...tokens.filter((_token, index) => outcomes[index] === "accepted").map((token) => token.token)];
-  const retrying = outcomes.some((outcome) => outcome === "failed");
+  if (outcomes.includes("misconfigured")) log("push_misconfigured", { owner: ctx.ownerId.slice(0, 12) });
+  const retrying = outcomes.some((outcome) => outcome === "failed" || outcome === "misconfigured");
   const attempts = row.attempts + 1;
   const delay = PUSH_RETRY_MS[row.attempts];
   const state: PushState = outcomes.every((outcome) => outcome === "disabled")
@@ -1852,7 +2189,7 @@ const inbox = (ctx: OwnerContext, zone: string, full = false): string => {
     const key = `${row.account}\u0000${row.from_address}`;
     bySender.set(key, [...(bySender.get(key) ?? []), row]);
   }
-  const blocks: { at: number; text: string }[] = [];
+  const blocks: { at: number; text: string; ids: string[] }[] = [];
   const threadRows = new Map<string, MailRow[]>();
   for (const group of bySender.values()) {
     const bulk = group.filter((row) => row.bulk === 1);
@@ -1862,6 +2199,7 @@ const inbox = (ctx: OwnerContext, zone: string, full = false): string => {
       blocks.push({
         at: latest.received_at,
         text: `- ${latest.from_name || latest.from_address} <${latest.from_address}> ×${bulk.length} (mailing list${multi ? `, ${latest.account}` : ""}) — ${subjects.join(", ")}; latest ${clock(latest.received_at, zone, false)}, thread ${latest.thread_id}`,
+        ids: bulk.map((row) => row.mail_id),
       });
       for (const row of group.filter((entry) => entry.bulk !== 1)) threadRows.set(`${row.account}\u0000${row.thread_id}`, [...(threadRows.get(`${row.account}\u0000${row.thread_id}`) ?? []), row]);
     } else {
@@ -1885,15 +2223,17 @@ const inbox = (ctx: OwnerContext, zone: string, full = false): string => {
         `  account ${latest.account} · thread ${latest.thread_id} · message ${latest.message_id}`,
         `  ${latest.snippet ? `"${latest.snippet}"` : "(no text)"}${files.length ? ` · attachments: ${files.join(", ")}` : ""}`,
       ].join("\n"),
+      ids: thread.map((row) => row.mail_id),
     });
   }
   blocks.sort((a, b) => b.at - a.at);
   const shown = blocks.slice(0, INBOX_THREADS_SHOWN);
   if (shown.length > 0) lines.push("", ...shown.map((block) => block.text));
   if (blocks.length > shown.length) lines.push(`(${blocks.length - shown.length} more older threads not listed; search finds them.)`);
+  const sentShown = sent.slice(-30);
   if (sent.length > 0) {
     lines.push("", "The user sent:");
-    for (const row of sent.slice(-30).reverse()) {
+    for (const row of [...sentShown].reverse()) {
       lines.push(`- ${clock(row.received_at, zone, true)} to ${row.to_line.slice(0, 160)} · "${row.subject}" · account ${row.account} · thread ${row.thread_id}`);
     }
   }
@@ -1905,8 +2245,9 @@ const inbox = (ctx: OwnerContext, zone: string, full = false): string => {
     lines.push("", `The Email page and the user's email rules are as at your last read (${pageCounts(page)}); email \`page\` with nothing to change shows them.`);
   }
   const readAt = Date.now();
-  if (rows.length > 0) {
-    const ids = rows.map((row) => row.mail_id);
+  // Only what this answer showed is acknowledged; anything left out stays unread for the next inbox.
+  const ids = [...shown.flatMap((block) => block.ids), ...sentShown.map((row) => row.mail_id)];
+  if (ids.length > 0) {
     for (let index = 0; index < ids.length; index += 200) {
       const chunk = ids.slice(index, index + 200);
       ctx.db.run(`UPDATE email_mail SET read_at = ? WHERE read_at IS NULL AND mail_id IN (${placeholders(chunk.length)})`, readAt, ...chunk);
@@ -2011,11 +2352,19 @@ const header = (headers: unknown, name: string): string => {
 
 const sameText = (text: string): string => text.replace(/\r/gu, "").replace(/\s+/gu, " ").trim();
 
-type ReplyTarget = { sender: string; others: string[]; subject: string; threadId: string };
+type ReplyTarget = {
+  sender: string;
+  others: string[];
+  subject: string;
+  threadId: string;
+  /** The answered message's own RFC Message-ID and References, for threading. */
+  rfcId: string;
+  references: string;
+};
 
 const replyTarget = async (get: Fetcher, account: string, messageId: string, all: boolean): Promise<ReplyTarget> => {
   const original = (await get(
-    `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}?format=metadata&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject`,
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}?format=metadata&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=References`,
   )) as Record<string, unknown>;
   const headers = original.payload && typeof original.payload === "object" ? (original.payload as Record<string, unknown>).headers : undefined;
   const sender = header(headers, "Reply-To") || header(headers, "From");
@@ -2024,16 +2373,32 @@ const replyTarget = async (get: Fetcher, account: string, messageId: string, all
         (address) => address !== account && address !== parseAddress(sender).address,
       )
     : [];
-  return { sender, others, subject: header(headers, "Subject"), threadId: typeof original.threadId === "string" ? original.threadId : "" };
+  return {
+    sender,
+    others,
+    subject: header(headers, "Subject"),
+    threadId: typeof original.threadId === "string" ? original.threadId : "",
+    rfcId: header(headers, "Message-ID").trim(),
+    references: header(headers, "References").trim(),
+  };
 };
 
-const replyInput = (target: ReplyTarget, body: string, messageId: string): Record<string, unknown> => ({
-  to: [target.sender],
-  ...(target.others.length ? { cc: target.others } : {}),
-  subject: /^re:/iu.test(target.subject.trim()) ? target.subject : `Re: ${target.subject}`,
-  body,
-  reply_to_message_id: messageId,
-});
+const envelopeFor = (target: ReplyTarget, body: string, messageId: string): ReplyEnvelope => {
+  if (!target.sender.trim()) throw new RpcError("NOT_FOUND", "That email has no sender to answer.");
+  return {
+    v: 1,
+    threadId: target.threadId,
+    replyTo: messageId,
+    to: addressEntries(target.sender).length > 0 ? addressEntries(target.sender) : [target.sender.trim()],
+    cc: target.others,
+    subject: /^re:/iu.test(target.subject.trim()) ? target.subject.trim() : `Re: ${target.subject.trim()}`,
+    body,
+    inReplyTo: target.rfcId,
+    references: target.rfcId ? (target.references ? `${target.references} ${target.rfcId}` : target.rfcId) : target.references,
+  };
+};
+
+const recipientsOf = (envelope: ReplyEnvelope): string => [...envelope.to, ...envelope.cc].join(", ");
 
 const replyArgs = (args: ToolArgs, mode: "send" | "draft"): { messageId: string; body: string } => {
   const messageId = text(args, "message", 128);
@@ -2042,101 +2407,177 @@ const replyArgs = (args: ToolArgs, mode: "send" | "draft"): { messageId: string;
   return { messageId, body };
 };
 
+/** The draft's envelope is recorded with its revision (Gmail's message id), which changes whenever it is edited. */
 const draftReply = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => {
   const { messageId, body } = replyArgs(args, "draft");
   enforceOwnerRateLimit(ctx.db, ctx.now, "email.mail.reply", { count: 30, windowMs: HOUR }, "Too many emails sent. Try again later.");
   const account = await accountFor(ctx, text(args, "account", 320));
   const get = await account.get();
   try {
-    const target = await replyTarget(get, account.email, messageId, args.all === true);
-    const result = (await runGoogleAction(get, "gmail", "GMAIL_CREATE_DRAFT", replyInput(target, body, messageId))) as Record<string, unknown>;
-    const draftId = typeof result.id === "string" ? result.id : "";
-    const message = result.message && typeof result.message === "object" ? (result.message as Record<string, unknown>) : {};
-    if (draftId && typeof message.id === "string") {
-      ctx.db.run(
-        `INSERT INTO email_drafts (account, draft_id, message_id, body_hash, created_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (account, draft_id) DO UPDATE SET message_id = excluded.message_id, body_hash = excluded.body_hash`,
-        account.email,
-        draftId,
-        message.id,
-        await sha256Hex(sameText(body)),
-        ctx.now,
-      );
-    }
+    const envelope = envelopeFor(await replyTarget(get, account.email, messageId, args.all === true), body, messageId);
+    const created = await gmailCreateReplyDraft(get, envelope);
+    if (!created.draftId || !created.messageId) throw new RpcError("UNAVAILABLE", "Gmail saved the draft without telling Stella its id.");
+    ctx.db.run(
+      `INSERT INTO email_drafts (account, draft_id, message_id, body_hash, envelope, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (account, draft_id) DO UPDATE SET message_id = excluded.message_id, body_hash = excluded.body_hash,
+         envelope = excluded.envelope`,
+      account.email,
+      created.draftId,
+      created.messageId,
+      await sha256Hex(sameText(body)),
+      JSON.stringify(envelope),
+      ctx.now,
+    );
     log("drafted", { owner: ctx.ownerId.slice(0, 12) });
-    return `Saved a draft in ${account.email} to ${[target.sender, ...target.others].join(", ")}, in the thread (draft ${draftId}).`;
+    return `Saved a draft in ${account.email} to ${recipientsOf(envelope)}, in the thread (draft ${created.draftId}).`;
   } catch (error) {
+    if (error instanceof RpcError) throw error;
     return googleFailure(error);
   }
 };
 
-type SendClaim =
-  | { kind: "claimed"; startedAt: number; uncertain: boolean; ownDraft: string }
-  | { kind: "sent"; at: number }
-  | { kind: "unknown" }
-  | { kind: "busy" };
-
-/**
- * One send per approved reply. Every send goes out with drafts.send, so after an unconfirmed try the draft says
- * what happened: still there means not sent.
- */
-const claimSend = (ctx: OwnerContext, intent: { id: string; account: string; messageId: string; draftId: string }): SendClaim => {
-  const now = Date.now();
-  ctx.db.run("DELETE FROM email_sends WHERE started_at < ?", now - SEND_KEEP_MS);
-  const row = ctx.db.one<{ state: string; started_at: number; finished_at: number | null; draft_id: string | null }>(
-    "SELECT state, started_at, finished_at, draft_id FROM email_sends WHERE intent_id = ?",
-    intent.id,
-  );
-  if (row?.state === "sent") return { kind: "sent", at: row.finished_at ?? row.started_at };
-  if (row?.state === "unknown") return { kind: "unknown" };
-  if (row && now - row.started_at < SEND_LEASE_MS) return { kind: "busy" };
-  if (row) {
-    ctx.db.run("UPDATE email_sends SET started_at = ? WHERE intent_id = ?", now, intent.id);
-    return { kind: "claimed", startedAt: now, uncertain: true, ownDraft: intent.draftId ? "" : (row.draft_id ?? "") };
-  }
-  ctx.db.run(
-    "INSERT INTO email_sends (intent_id, account, message_id, draft_id, state, started_at) VALUES (?, ?, ?, ?, 'sending', ?)",
-    intent.id,
-    intent.account,
-    intent.messageId,
-    intent.draftId || null,
-    now,
-  );
-  return { kind: "claimed", startedAt: now, uncertain: false, ownDraft: "" };
+type SendRow = {
+  intent_id: string;
+  account: string;
+  message_id: string;
+  draft_id: string | null;
+  state: string;
+  started_at: number;
+  finished_at: number | null;
+  sent_id: string | null;
+  envelope: string | null;
+  claim: string | null;
+  dispatched_at: number | null;
 };
 
-const settleSend = (ctx: OwnerContext, intentId: string, startedAt: number, state: "sent" | "unknown", sentId = ""): void => {
+/** The stored plan of one send intent: the approved envelope and the identity every try of it carries. */
+type SendPlan = { envelope: ReplyEnvelope; identity: SendIdentity };
+
+const sendRow = (db: OwnerDbReader, intentId: string): SendRow | null =>
+  db.one<SendRow>("SELECT * FROM email_sends WHERE intent_id = ?", intentId);
+
+const parsePlan = (value: string | null): SendPlan | null => {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as { envelope?: unknown; identity?: Partial<SendIdentity> };
+    const envelope = parseEnvelope(JSON.stringify(parsed.envelope ?? null));
+    const identity = parsed.identity;
+    if (!envelope || typeof identity?.messageId !== "string" || typeof identity.sendKey !== "string") return null;
+    return { envelope, identity: { messageId: identity.messageId, sendKey: identity.sendKey } };
+  } catch {
+    return null;
+  }
+};
+
+const UNKNOWN_SEND =
+  "Not sent again: an earlier try of this reply may have gone out and Gmail can't confirm it either way. Check the thread with the user; to send it anyway, draft it again and send that new draft.";
+
+const busySend = (): never => {
+  throw new RpcError("CONFLICT", "This reply is being sent right now; it is not sent twice. Check the thread in a minute.");
+};
+
+/** What an existing intent already settles, before anything is read or sent. */
+const settledSend = (row: SendRow | null, account: string, now: number): string | null => {
+  if (!row) return null;
+  if (row.state === "sent") {
+    return `Already sent from ${account} (${new Date(row.finished_at ?? row.started_at).toISOString()}); not sent again.`;
+  }
+  if (row.state === "unknown") return UNKNOWN_SEND;
+  if (now - row.started_at < SEND_LEASE_MS) busySend();
+  return null;
+};
+
+const settleSend = (ctx: OwnerContext, intentId: string, claim: string, state: "sent" | "unknown", sentId = ""): void => {
   ctx.db.run(
-    "UPDATE email_sends SET state = ?, finished_at = ?, sent_id = ? WHERE intent_id = ? AND started_at = ?",
+    "UPDATE email_sends SET state = ?, finished_at = ?, sent_id = ?, claim = NULL WHERE intent_id = ? AND claim = ?",
     state,
     Date.now(),
     sentId || null,
     intentId,
-    startedAt,
+    claim,
   );
 };
 
-const releaseSend = (ctx: OwnerContext, intentId: string, startedAt: number): void => {
-  ctx.db.run("DELETE FROM email_sends WHERE intent_id = ? AND started_at = ? AND state = 'sending'", intentId, startedAt);
+/** Gives the lease back while keeping the intent and its identity, so the next try reconciles at once. */
+const pauseSend = (ctx: OwnerContext, intentId: string, claim: string): void => {
+  ctx.db.run("UPDATE email_sends SET started_at = 0, claim = NULL WHERE intent_id = ? AND claim = ? AND state = 'sending'", intentId, claim);
 };
 
-/** Whether the thread holds this reply as sent mail. */
-const sentInThread = async (get: Fetcher, threadId: string, body: string): Promise<boolean> => {
-  if (!threadId) return false;
-  const wanted = sameText(body).slice(0, 500);
-  const messages = (await gmailReadThread(get, threadId)) ?? [];
-  return messages.some((message) => message.sent && !message.draft && sameText(message.text).startsWith(wanted));
+const releaseSend = (ctx: OwnerContext, intentId: string, claim: string): void => {
+  ctx.db.run("DELETE FROM email_sends WHERE intent_id = ? AND claim = ? AND state = 'sending'", intentId, claim);
 };
 
 const definitelyRejected = (error: unknown): boolean =>
   error instanceof GoogleApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
 
-const createDraft = async (get: Fetcher, input: Record<string, unknown>): Promise<{ draftId: string; messageId: string }> => {
-  const result = (await runGoogleAction(get, "gmail", "GMAIL_CREATE_DRAFT", input)) as Record<string, unknown>;
-  const message = result.message && typeof result.message === "object" ? (result.message as Record<string, unknown>) : {};
-  return { draftId: typeof result.id === "string" ? result.id : "", messageId: typeof message.id === "string" ? message.id : "" };
+type Approval = { envelope: ReplyEnvelope } | { refusal: string };
+
+/**
+ * Turns what the user approved into one envelope. A named draft counts only when it is still the exact revision Stella
+ * saved with that envelope; a draft saved before envelopes were recorded counts only when its revision, text and
+ * Stella's own record of it all still agree, and otherwise needs approving again.
+ */
+const approvedEnvelope = async (
+  ctx: OwnerContext,
+  get: Fetcher,
+  account: string,
+  input: { messageId: string; body: string; bodyHash: string; draftId: string; all: boolean },
+): Promise<Approval> => {
+  if (!input.draftId) return { envelope: envelopeFor(await replyTarget(get, account, input.messageId, input.all), input.body, input.messageId) };
+  const made = ctx.db.one<{ message_id: string; body_hash: string; envelope: string | null }>(
+    "SELECT message_id, body_hash, envelope FROM email_drafts WHERE account = ? AND draft_id = ?",
+    account,
+    input.draftId,
+  );
+  const draft = await gmailGetDraft(get, input.draftId);
+  if (!draft) {
+    return {
+      refusal: `Nothing was sent: draft ${input.draftId} isn't in ${account} anymore (sent or deleted in Gmail). Check the thread, and draft the reply again if it still needs one.`,
+    };
+  }
+  const changed = (): Approval => ({
+    refusal: [
+      `Nothing was sent: Gmail draft ${input.draftId} no longer matches the reply the user approved (it was changed in Gmail, or the text differs). It stays in Gmail as it is. It now reads:`,
+      sameText(draft.text).slice(0, 2_000) || "(empty)",
+      "Ask the user which version to send.",
+    ].join("\n"),
+  });
+  if (!made) {
+    return {
+      refusal: `Nothing was sent: draft ${input.draftId} wasn't saved by Stella with the reply the user approved, so it isn't sent from here. Draft the reply again and send that draft once the user approves it, or the user sends it from Gmail.`,
+    };
+  }
+  const saved = parseEnvelope(made.envelope);
+  if (saved) {
+    if (saved.replyTo !== input.messageId) {
+      return { refusal: `Nothing was sent: draft ${input.draftId} answers message ${saved.replyTo}, not ${input.messageId}.` };
+    }
+    if (sameText(saved.body) !== sameText(input.body) || draft.messageId !== made.message_id) return changed();
+    return { envelope: saved };
+  }
+  if (made.message_id !== draft.messageId || made.body_hash !== input.bodyHash || sameText(draft.text) !== sameText(input.body)) return changed();
+  const to = addressEntries(draft.to);
+  if (to.length === 0) return changed();
+  return {
+    envelope: {
+      v: 1,
+      threadId: draft.threadId,
+      replyTo: input.messageId,
+      to,
+      cc: addressEntries(draft.cc),
+      subject: draft.subject.trim(),
+      body: input.body,
+      inReplyTo: draft.inReplyTo.trim(),
+      references: draft.references.trim(),
+    },
+  };
 };
 
+/**
+ * One send per approved reply, carrying exactly the approved envelope. The intent stores the envelope and the send's
+ * own Message-ID before Gmail is called; the claim is checked right before dispatch; a try that may have gone out is
+ * settled by finding that identity in Gmail, never by matching text. Editable drafts are left as they are.
+ */
 const sendReply = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => {
   const { messageId, body } = replyArgs(args, "send");
   enforceOwnerRateLimit(ctx.db, ctx.now, "email.mail.reply", { count: 30, windowMs: HOUR }, "Too many emails sent. Try again later.");
@@ -2146,87 +2587,106 @@ const sendReply = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => 
   const bodyHash = await sha256Hex(sameText(body));
   const intentId = await sha256Hex(JSON.stringify([account.email, messageId, draftId, bodyHash, all]));
   const get = await account.get();
-  const claim = claimSend(ctx, { id: intentId, account: account.email, messageId, draftId });
-  if (claim.kind === "sent") {
-    return `Already sent from ${account.email} (${new Date(claim.at).toISOString()}); not sent again.`;
-  }
-  if (claim.kind === "unknown") {
-    return "Not sent again: an earlier try of this reply may have gone out and Gmail can't confirm it either way. Check the thread with the user; to send it anyway, draft it and send that draft.";
-  }
-  if (claim.kind === "busy") {
-    throw new RpcError("CONFLICT", "This reply is being sent right now; it is not sent twice. Check the thread in a minute.");
-  }
-  let ownDraft = claim.ownDraft;
-  try {
-    const target = await replyTarget(get, account.email, messageId, all);
-    const recipients = [target.sender, ...target.others].join(", ");
-    const sendingDraft = draftId || ownDraft;
-    if (sendingDraft) {
-      const draft = await gmailGetDraft(get, sendingDraft);
-      if (!draft) {
-        if (await sentInThread(get, target.threadId, body)) {
-          settleSend(ctx, intentId, claim.startedAt, "sent");
-          return `Already sent from ${account.email} to ${recipients}; the earlier try went through, so it was not sent again.`;
-        }
-        if (draftId) {
-          releaseSend(ctx, intentId, claim.startedAt);
-          return `Nothing was sent: draft ${draftId} isn't in ${account.email} anymore (sent or deleted in Gmail). Check the thread, and draft the reply again if it still needs one.`;
-        }
-        settleSend(ctx, intentId, claim.startedAt, "unknown");
-        return "Not sent again: an earlier try of this reply may have gone out (its draft left Gmail) and the thread doesn't show it yet. Check the thread with the user before sending anything.";
-      }
-      if (draftId) {
-        const made = ctx.db.one<{ message_id: string; body_hash: string }>(
-          "SELECT message_id, body_hash FROM email_drafts WHERE account = ? AND draft_id = ?",
-          account.email,
-          draftId,
-        );
-        const unchanged =
-          (!made || (made.message_id === draft.messageId && made.body_hash === bodyHash)) && sameText(draft.text) === sameText(body);
-        if (!unchanged) {
-          releaseSend(ctx, intentId, claim.startedAt);
-          return [
-            `Nothing was sent: Gmail draft ${draftId} no longer matches the reply the user approved (it was changed in Gmail, or the text differs). It stays in Gmail as it is. It now reads:`,
-            sameText(draft.text).slice(0, 2_000) || "(empty)",
-            "Ask the user which version to send.",
-          ].join("\n");
-        }
-      }
-    } else {
-      const created = await createDraft(get, replyInput(target, body, messageId));
-      if (!created.draftId) throw new Error("Gmail saved the reply without a draft id.");
-      ownDraft = created.draftId;
-      ctx.db.run(
-        "UPDATE email_sends SET draft_id = ? WHERE intent_id = ? AND started_at = ?",
-        ownDraft,
-        intentId,
-        claim.startedAt,
-      );
+  const settled = settledSend(sendRow(ctx.db, intentId), account.email, Date.now());
+  if (settled) return settled;
+
+  let plan: SendPlan;
+  let claim = crypto.randomUUID();
+  let earlier: number | null = null;
+  const existing = sendRow(ctx.db, intentId);
+  if (existing) {
+    const stored = parsePlan(existing.envelope);
+    if (!stored) {
+      ctx.db.run("UPDATE email_sends SET state = 'unknown', finished_at = ? WHERE intent_id = ? AND state = 'sending'", Date.now(), intentId);
+      return UNKNOWN_SEND;
     }
-    let sentId: string;
+    ctx.db.run(
+      "UPDATE email_sends SET claim = ?, started_at = ? WHERE intent_id = ? AND state = 'sending' AND claim IS ? AND started_at = ?",
+      claim,
+      Date.now(),
+      intentId,
+      existing.claim,
+      existing.started_at,
+    );
+    if (sendRow(ctx.db, intentId)?.claim !== claim) busySend();
+    plan = stored;
+    earlier = existing.dispatched_at;
+  } else {
+    let approval: Approval;
     try {
-      sentId = (await gmailSendDraft(get, draftId || ownDraft)).id;
+      approval = await approvedEnvelope(ctx, get, account.email, { messageId, body, bodyHash, draftId, all });
     } catch (error) {
-      if (!draftId || !(error instanceof GoogleApiError) || error.status !== 404) throw error;
-      releaseSend(ctx, intentId, claim.startedAt);
-      return `Nothing was sent: draft ${draftId} left ${account.email} just now (sent or deleted in Gmail). Check the thread.`;
-    }
-    if (draftId) ctx.db.run("DELETE FROM email_drafts WHERE account = ? AND draft_id = ?", account.email, draftId);
-    settleSend(ctx, intentId, claim.startedAt, "sent", sentId);
-    log("sent", { owner: ctx.ownerId.slice(0, 12) });
-    return `Sent from ${account.email} to ${recipients}, in the thread.`;
-  } catch (error) {
-    if (definitelyRejected(error)) {
-      if (ownDraft) await gmailDeleteDraft(get, ownDraft).catch(() => undefined);
-      releaseSend(ctx, intentId, claim.startedAt);
+      if (error instanceof RpcError) throw error;
       return googleFailure(error);
     }
+    if ("refusal" in approval) return approval.refusal;
+    const raced = settledSend(sendRow(ctx.db, intentId), account.email, Date.now());
+    if (raced) return raced;
+    if (sendRow(ctx.db, intentId)) busySend();
+    plan = { envelope: approval.envelope, identity: sendIdentity() };
+    claim = crypto.randomUUID();
+    ctx.db.run(
+      `INSERT INTO email_sends (intent_id, account, message_id, draft_id, state, started_at, envelope, claim)
+       VALUES (?, ?, ?, ?, 'sending', ?, ?, ?)`,
+      intentId,
+      account.email,
+      messageId,
+      draftId || null,
+      Date.now(),
+      JSON.stringify(plan),
+      claim,
+    );
+  }
+  const recipients = recipientsOf(plan.envelope);
+  const keptDraft = draftId
+    ? ` Gmail still lists draft ${draftId}; Stella removes it once the Email page lets go of it, unless it was edited in Gmail.`
+    : "";
+
+  if (earlier !== null) {
+    let found: string | null;
+    try {
+      found = await gmailFindSent(get, plan.envelope.threadId, plan.identity);
+    } catch (error) {
+      pauseSend(ctx, intentId, claim);
+      log("send_reconcile_failed", { owner: ctx.ownerId.slice(0, 12), message: errorText(error) });
+      throw new RpcError("UNAVAILABLE", "Gmail couldn't be checked for the earlier try of this reply; nothing was sent again. Try again shortly.");
+    }
+    if (found) {
+      settleSend(ctx, intentId, claim, "sent", found);
+      return `Already sent from ${account.email} to ${recipients}; the earlier try went through, so it was not sent again.${keptDraft}`;
+    }
+    if (Date.now() - earlier < SEND_SETTLE_MS) {
+      pauseSend(ctx, intentId, claim);
+      throw new RpcError(
+        "UNAVAILABLE",
+        "An earlier try of this reply was handed to Gmail moments ago and Gmail doesn't show it yet; nothing was sent again. Try again in a few minutes.",
+      );
+    }
+  }
+
+  // The fence: nothing awaits between this check, the dispatch stamp and the call to Gmail.
+  const current = sendRow(ctx.db, intentId);
+  if (current?.state !== "sending" || current.claim !== claim) busySend();
+  ctx.db.run("UPDATE email_sends SET dispatched_at = ? WHERE intent_id = ? AND claim = ?", Date.now(), intentId, claim);
+  let sentId: string;
+  try {
+    sentId = (await gmailSendEnvelope(get, plan.envelope, plan.identity)).id;
+  } catch (error) {
+    if (definitelyRejected(error)) {
+      if (earlier !== null) settleSend(ctx, intentId, claim, "unknown");
+      else releaseSend(ctx, intentId, claim);
+      return googleFailure(error);
+    }
+    pauseSend(ctx, intentId, claim);
     log("send_uncertain", { owner: ctx.ownerId.slice(0, 12), message: errorText(error) });
     throw new RpcError(
       "UNAVAILABLE",
-      "Gmail didn't confirm the send, so it may or may not have gone out. Sending the same reply again checks Gmail first and never sends it twice.",
+      "Gmail didn't confirm the send, so it may or may not have gone out. Sending the same reply again checks Gmail for this exact reply first and never sends it twice.",
     );
   }
+  settleSend(ctx, intentId, claim, "sent", sentId);
+  log("sent", { owner: ctx.ownerId.slice(0, 12) });
+  return `Sent from ${account.email} to ${recipients}, in the thread.${keptDraft}`;
 };
 
 const archive = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => {
@@ -2272,8 +2732,9 @@ const referenced = (page: EmailPage, account: string, draftId: string): boolean 
   draftRefs(page).some((ref) => ref.draftId === draftId && sharesAccount(ref.accounts, [account]));
 
 /**
- * A draft that is already being deleted, or was, can't come back onto the page; one still only queued for
- * deletion is kept instead.
+ * A draft that is being deleted, was deleted, or was kept because it changed in Gmail can't come back onto the page;
+ * one still only queued for deletion is kept instead. Deletion records survive Email off/on, so a reattached draft
+ * is always checked against any deletion still outstanding.
  */
 const reattachDrafts = (ctx: OwnerContext, before: EmailPage, update: EmailPageUpdate): string[] => {
   const problems: string[] = [];
@@ -2295,13 +2756,24 @@ const reattachDrafts = (ctx: OwnerContext, before: EmailPage, update: EmailPageU
     const rows = ctx.db
       .all<{ account: string; state: string }>("SELECT account, state FROM email_draft_cleanup WHERE draft_id = ?", draftId)
       .filter((row) => accounts.length === 0 || accounts.includes(row.account));
-    if (rows.some((row) => row.state !== "pending")) {
+    const blocking = rows.find((row) => row.state === "deleting" || row.state === "deleted");
+    if (blocking) {
       record.draftId = null;
       record.draft = null;
-      problems.push(`Draft ${draftId} was already deleted from Gmail, so item ${String(record.id)} no longer offers it; draft the reply again if it still needs one.`);
+      problems.push(
+        blocking.state === "deleting"
+          ? `Draft ${draftId} is being deleted from Gmail right now, so item ${String(record.id)} doesn't offer it; draft the reply again if it still needs one.`
+          : `Draft ${draftId} was already deleted from Gmail, so item ${String(record.id)} no longer offers it; draft the reply again if it still needs one.`,
+      );
       continue;
     }
-    for (const row of rows) ctx.db.run("DELETE FROM email_draft_cleanup WHERE account = ? AND draft_id = ?", row.account, draftId);
+    for (const row of rows) {
+      ctx.db.run(
+        "DELETE FROM email_draft_cleanup WHERE account = ? AND draft_id = ? AND state IN ('pending', 'kept')",
+        row.account,
+        draftId,
+      );
+    }
   }
   return problems;
 };
@@ -2322,57 +2794,102 @@ const queueDraftCleanup = (ctx: OwnerContext, before: EmailPage, after: EmailPag
   }
 };
 
+type CleanupRow = { account: string; draft_id: string; state: string; attempts: number; claim: string | null; updated_at: number };
+
+/**
+ * Deletes only a draft Stella saved, and only while Gmail still holds the exact revision Stella recorded: a draft
+ * edited in Gmail, or one Stella has no record of, is kept. Each deletion is claimed, and only its own claim settles.
+ */
 const runDraftCleanup = async (ctx: OwnerContext): Promise<void> => {
   const fence = admit(ctx.db);
   if (!fence) return;
-  const pending = ctx.db.all<{ account: string; draft_id: string; attempts: number }>(
-    "SELECT account, draft_id, attempts FROM email_draft_cleanup WHERE state = 'pending' ORDER BY updated_at ASC LIMIT 20",
+  // A deletion whose run died is still owned by its record: it stays "deleting" (so nothing reattaches the draft)
+  // until a later run has checked Gmail and settled it.
+  const abandoned = Date.now() - DRAFT_DELETE_LEASE_MS;
+  const pending = ctx.db.all<CleanupRow>(
+    `SELECT account, draft_id, state, attempts, claim, updated_at FROM email_draft_cleanup
+      WHERE state = 'pending' OR (state = 'deleting' AND updated_at < ?) ORDER BY updated_at ASC LIMIT 20`,
+    abandoned,
   );
   if (pending.length === 0) return;
   const live = await liveAccounts(ctx).catch(() => [] as LiveAccount[]);
   for (const row of pending) {
     if (!holds(ctx.db, fence)) return;
-    const claimed = ctx.db.one<{ state: string }>(
-      "SELECT state FROM email_draft_cleanup WHERE account = ? AND draft_id = ?",
+    const now = ctx.db.one<{ state: string; updated_at: number }>(
+      "SELECT state, updated_at FROM email_draft_cleanup WHERE account = ? AND draft_id = ?",
       row.account,
       row.draft_id,
     );
-    if (claimed?.state !== "pending") continue;
+    const resuming = now?.state === "deleting" && now.updated_at < abandoned;
+    if (now?.state !== "pending" && !resuming) continue;
     const account = live.find((entry) => entry.email === row.account);
-    if (!account || referenced(readPage(ctx.db, ctx.now), row.account, row.draft_id)) {
-      ctx.db.run("DELETE FROM email_draft_cleanup WHERE account = ? AND draft_id = ?", row.account, row.draft_id);
+    if (!resuming && (!account || referenced(readPage(ctx.db, ctx.now), row.account, row.draft_id))) {
+      ctx.db.run("DELETE FROM email_draft_cleanup WHERE account = ? AND draft_id = ? AND state = 'pending'", row.account, row.draft_id);
       continue;
     }
+    if (!account) continue;
+    const claim = crypto.randomUUID();
     ctx.db.run(
-      "UPDATE email_draft_cleanup SET state = 'deleting', updated_at = ? WHERE account = ? AND draft_id = ?",
+      `UPDATE email_draft_cleanup SET state = 'deleting', claim = ?, updated_at = ?
+        WHERE account = ? AND draft_id = ? AND state = ? AND updated_at = ?`,
+      claim,
       Date.now(),
       row.account,
       row.draft_id,
+      now.state,
+      now.updated_at,
     );
-    let state: "deleted" | "pending" | "dropped" = "deleted";
-    try {
-      await gmailDeleteDraft(await account.get(), row.draft_id);
-    } catch (error) {
-      if (!(error instanceof GoogleApiError && error.status === 404)) {
-        state = row.attempts + 1 >= DRAFT_DELETE_ATTEMPTS ? "dropped" : "pending";
-        log("draft_delete_failed", { message: errorText(error) });
-      }
-    }
-    if (state === "dropped") {
-      ctx.db.run("DELETE FROM email_draft_cleanup WHERE account = ? AND draft_id = ?", row.account, row.draft_id);
-    } else {
+    const ours = (): boolean =>
+      ctx.db.one<{ claim: string | null }>("SELECT claim FROM email_draft_cleanup WHERE account = ? AND draft_id = ?", row.account, row.draft_id)
+        ?.claim === claim;
+    if (!ours()) continue;
+    const settle = (state: "deleted" | "kept" | "pending", failed: boolean): void => {
       ctx.db.run(
-        "UPDATE email_draft_cleanup SET state = ?, attempts = attempts + ?, updated_at = ? WHERE account = ? AND draft_id = ?",
+        `UPDATE email_draft_cleanup SET state = ?, claim = NULL, attempts = attempts + ?, updated_at = ?
+          WHERE account = ? AND draft_id = ? AND claim = ?`,
         state,
-        state === "pending" ? 1 : 0,
+        failed ? 1 : 0,
         Date.now(),
         row.account,
         row.draft_id,
+        claim,
       );
+    };
+    try {
+      const get = await account.get();
+      const made = ctx.db.one<{ message_id: string }>(
+        "SELECT message_id FROM email_drafts WHERE account = ? AND draft_id = ?",
+        row.account,
+        row.draft_id,
+      );
+      const draft = await gmailGetDraft(get, row.draft_id);
+      if (!draft) {
+        settle("deleted", false);
+        continue;
+      }
+      if (!made || made.message_id !== draft.messageId) {
+        settle("kept", false);
+        log("draft_kept", { owner: ctx.ownerId.slice(0, 12), reason: made ? "edited" : "unrecorded" });
+        continue;
+      }
+      if (!ours()) continue;
+      await gmailDeleteDraft(get, row.draft_id);
+      settle("deleted", false);
+    } catch (error) {
+      if (error instanceof GoogleApiError && error.status === 404) {
+        settle("deleted", false);
+        continue;
+      }
+      log("draft_delete_failed", { message: errorText(error) });
+      settle(row.attempts + 1 >= DRAFT_DELETE_ATTEMPTS ? "kept" : "pending", true);
     }
   }
-  if (holds(ctx.db, fence) && ctx.db.one("SELECT 1 AS waiting FROM email_draft_cleanup WHERE state = 'pending' LIMIT 1")) {
-    ctx.jobs.schedule(DRAFTS_JOB, Date.now() + 5 * MIN, {}, { id: DRAFTS_JOB });
+  if (holds(ctx.db, fence)) scheduleDraftCleanup(ctx, Date.now() + 5 * MIN);
+};
+
+const scheduleDraftCleanup = (ctx: OwnerContext, at: number): void => {
+  if (ctx.db.one("SELECT 1 AS waiting FROM email_draft_cleanup WHERE state IN ('pending', 'deleting') LIMIT 1")) {
+    ctx.jobs.schedule(DRAFTS_JOB, at, {}, { id: DRAFTS_JOB });
   }
 };
 
@@ -2524,10 +3041,8 @@ const PROJECTION_TABLES = [
   "email_matters",
   "email_log",
   "email_sync_queue",
-  "email_gate_claims",
   "email_wakes",
   "email_push_outbox",
-  "email_draft_cleanup",
 ];
 
 const setEnabled = async (ctx: OwnerContext, args: { enabled: boolean }): Promise<EmailPageState> => {
@@ -2542,13 +3057,8 @@ const setEnabled = async (ctx: OwnerContext, args: { enabled: boolean }): Promis
     );
     for (const job of [...OWN_JOBS, ...accountJobs]) ctx.jobs.cancel(job);
     for (const table of PROJECTION_TABLES) ctx.db.run(`DELETE FROM ${table}`);
-    const off = generationOf(ctx.db);
-    const accounts = await liveAccounts(ctx).catch(() => []);
-    for (const account of accounts) {
-      if (enabled(ctx.db) || generationOf(ctx.db) !== off) break;
-      await indexWatch(ctx, account.email, false).catch(() => undefined);
-      if (!(await watchedElsewhere(ctx, account.email))) await gmailStopWatch(await account.get()).catch(() => undefined);
-    }
+    ctx.jobs.schedule(WATCH_JOB, ctx.now, {}, { id: WATCH_JOB });
+    await runWatches(ctx).catch((error: unknown) => log("watch_failed", { message: errorText(error) }));
     return pageState(ctx);
   }
   const live = await liveAccounts(ctx);
@@ -2584,6 +3094,7 @@ const runningEmailDomain = {
     FAKE_GMAIL_MIGRATION,
     EMAIL_DROP_OLD_DIGEST_MIGRATION,
     EMAIL_RELIABILITY_MIGRATION,
+    EMAIL_SEND_ENVELOPE_MIGRATION,
   ],
   calls: {
     "email.setEnabled": {
@@ -2668,15 +3179,20 @@ const runningEmailDomain = {
     [GATE_JOB]: { run: quietlyIfStale((ctx) => runGateRetry(ctx)), maxAttempts: 2 },
     [PUSH_JOB]: { run: quietlyIfStale((ctx) => runPushRetry(ctx)), maxAttempts: 2 },
     [DRAFTS_JOB]: { run: quietlyIfStale((ctx) => runDraftCleanup(ctx)), maxAttempts: 2 },
+    [WATCH_JOB]: { run: (ctx) => runWatches(ctx), maxAttempts: 3 },
   },
   purge: async (ctx) => {
-    for (const job of OWN_JOBS) ctx.jobs.cancel(job);
+    for (const job of [...OWN_JOBS, WATCH_JOB]) ctx.jobs.cancel(job);
     const addresses = ctx.db.all<{ email: string }>("SELECT email FROM email_accounts");
     for (const { email } of addresses) await indexWatch(ctx, email, false).catch(() => undefined);
     for (const table of [
       ...PROJECTION_TABLES,
       "email_drafts",
       "email_sends",
+      "email_draft_cleanup",
+      "email_gate_claims",
+      "email_gate_holds",
+      "email_watches",
       "email_briefings",
       "email_rules",
       "email_senders",

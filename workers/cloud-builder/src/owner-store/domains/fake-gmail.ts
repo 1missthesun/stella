@@ -215,12 +215,13 @@ const modify = (db: OwnerDb, row: Row, add: string[], remove: string[]): void =>
   db.run("UPDATE email_fake_messages SET labels = ?, history_id = ? WHERE id = ?", JSON.stringify([...labels]), historyId, row.id);
 };
 
-const searchable = (row: Row): { labels: string[]; from: string; to: string; subject: string; text: string } => {
+const searchable = (row: Row): { labels: string[]; from: string; to: string; subject: string; text: string; messageId: string } => {
   const part = parsePart(row.raw);
+  const messageId = headerValue(part, "Message-ID").replace(/^<|>$/gu, "").toLowerCase();
   const from = headerValue(part, "From").toLowerCase();
   const to = `${headerValue(part, "To")} ${headerValue(part, "Cc")}`.toLowerCase();
   const subject = headerValue(part, "Subject").toLowerCase();
-  return { labels: labelsOf(row), from, to, subject, text: `${from} ${to} ${subject} ${plainOf(part).toLowerCase()}` };
+  return { labels: labelsOf(row), from, to, subject, messageId, text: `${from} ${to} ${subject} ${plainOf(part).toLowerCase()}` };
 };
 
 const matches = (row: Row, query: string, now: number): boolean => {
@@ -258,6 +259,9 @@ const matches = (row: Row, query: string, now: number): boolean => {
           break;
         case "subject":
           result = alternatives.some((entry) => fields.subject.includes(entry));
+          break;
+        case "rfc822msgid":
+          result = fields.messageId === value.replace(/^<|>$/gu, "");
           break;
         case "newer_than":
         case "older_than": {

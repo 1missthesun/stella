@@ -14,6 +14,7 @@ import {
   detectLlmRouteFailure,
   type LlmRouteFailureKind,
 } from "@stella/contracts/llm-route-failure";
+import { CHATGPT_PLAN_ERROR_MARK } from "@stella/contracts/chatgpt-siwc";
 import { openDrawer } from "./drawer";
 
 export type ComposerNoticeKind =
@@ -129,6 +130,30 @@ const MODEL_RESTRICTION_MATCHERS = [
   "model is not available",
   "model not found",
   "unknown model",
+  "model_not_found",
+  "does not exist or you do not have access",
+] as const;
+
+// A ChatGPT plan's own refusals (Sign in with ChatGPT); the ChatGPT provider
+// marks its errors with CHATGPT_PLAN_ERROR_MARK.
+const CHATGPT_USAGE_LIMIT_CODES = [
+  "subscription_sharing_usage_limit_exceeded",
+  "subscription_sharing_workplace_individual_usage_limit_exceeded",
+] as const;
+
+const CHATGPT_PLAN_UNAVAILABLE_CODES = [
+  "subscription_sharing_user_not_eligible",
+  "subscription_sharing_route_not_supported",
+  "chatpass_v2_scope_not_authorized",
+  "chatpass_v2_invalid_authorization_context",
+] as const;
+
+const CHATGPT_SIGN_IN_REFUSED_MATCHERS = [
+  "subscription_sharing_invalid_user",
+  "no api key for provider",
+  "incorrect api key",
+  "invalid_api_key",
+  "token_expired",
 ] as const;
 
 const RATE_LIMIT_MATCHERS = [
@@ -194,9 +219,11 @@ const ROUTE_FAILURE_NOTICES: Record<LlmRouteFailureKind, NoticeCopy> = {
 };
 
 const statusCodeOf = (normalized: string): number | null => {
-  const match = normalized.match(
-    /\b(?:http(?: status)?|status(?: code)?|error(?: code)?|code)\s*[:=]?\s*([45]\d{2})\b/i,
-  );
+  const match =
+    normalized.match(/\bapi error \(([45]\d{2})\)/) ??
+    normalized.match(
+      /\b(?:http(?: status)?|status(?: code)?|error(?: code)?|code)\s*[:=]?\s*([45]\d{2})\b/i,
+    );
   if (!match?.[1]) return null;
   const status = Number(match[1]);
   return Number.isFinite(status) ? status : null;
@@ -288,6 +315,7 @@ export function classifyComposerNotice(
   }
   if (
     normalized.includes("chatgpt usage limit") ||
+    includesAny(normalized, CHATGPT_USAGE_LIMIT_CODES) ||
     (/(?:^|\s)codex\s+error\b/.test(normalized) && normalized.includes("usage_limit_reached"))
   ) {
     return {
@@ -295,6 +323,35 @@ export function classifyComposerNotice(
       title: "ChatGPT usage limit reached",
       description:
         "Your ChatGPT plan has reached its usage limit. Choose another model or wait for it to reset.",
+      action: CHOOSE_MODEL_ACTION,
+    };
+  }
+  const onChatGptPlan = normalized.includes(CHATGPT_PLAN_ERROR_MARK);
+  if (
+    includesAny(normalized, CHATGPT_PLAN_UNAVAILABLE_CODES) ||
+    (onChatGptPlan && status === 403)
+  ) {
+    return {
+      kind: "provider",
+      title: "ChatGPT won't run Stella on this account",
+      description:
+        "ChatGPT says this account or workspace can't use its plan in other apps. Connect a ChatGPT account whose plan includes Codex, or choose another model.",
+      action: CHOOSE_MODEL_ACTION,
+    };
+  }
+  if (onChatGptPlan && includesAny(normalized, ["model_not_found", "does not exist or you do not have access"])) {
+    return {
+      kind: "provider",
+      title: "This model isn't on your ChatGPT plan",
+      description: "ChatGPT doesn't offer the selected model to this account. Choose one of your plan's models.",
+      action: CHOOSE_MODEL_ACTION,
+    };
+  }
+  if (onChatGptPlan && (status === 401 || includesAny(normalized, CHATGPT_SIGN_IN_REFUSED_MATCHERS))) {
+    return {
+      kind: "provider",
+      title: "Reconnect ChatGPT",
+      description: "The ChatGPT sign-in on that computer stopped working. Sign in to ChatGPT there again, or choose another model.",
       action: CHOOSE_MODEL_ACTION,
     };
   }

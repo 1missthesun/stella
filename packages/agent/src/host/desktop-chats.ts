@@ -25,6 +25,7 @@ import {
   type AgentMessageSender,
 } from "@stella/contracts/agent-directory";
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
+import { fitChatGptModel } from "@stella/contracts/engine-model-catalog";
 import type { LocalAgentPause } from "@stella/contracts/agent-pause";
 import type { TurnHold } from "@stella/contracts/turn-hold";
 import type { AgentAttemptOutcome } from "@stella/contracts/agent-status";
@@ -1148,6 +1149,36 @@ export function desktopChats(options: DesktopChatsOptions) {
     return route.credentialless === true || Boolean((await route.getApiKey())?.trim());
   };
 
+  /**
+   * The ChatGPT model a turn runs on: the picked one when the signed-in account lists it, else one it does. ChatGPT's
+   * plans offer different models (Free and Go get GPT-6 Luna only), and a model the account lacks fails every turn.
+   * The account's list is read once per access token (it rotates hourly), and nothing changes when it can't be read.
+   */
+  let chatGptListed: { token: string; models: Promise<readonly { id: string }[]> } | undefined;
+  const chatGptModelFor = async (modelId: string): Promise<string> => {
+    const token = (await options.credentials?.oauthToken(CHATGPT_PROVIDER_ID).catch(() => null))?.trim();
+    if (!token) return modelId;
+    if (chatGptListed?.token !== token) {
+      chatGptListed = {
+        token,
+        models: import("@stella/contracts/chatgpt-siwc-flows")
+          .then(({ listChatGptModels }) => listChatGptModels(token, { signal: AbortSignal.timeout(10_000) }))
+          .catch((error: unknown) => {
+            console.warn("[pi-chat] Couldn't read the ChatGPT account's models.", error instanceof Error ? error.message : error);
+            return [];
+          }),
+      };
+    }
+    const fitted = fitChatGptModel(modelId, await chatGptListed.models);
+    if (fitted !== modelId) {
+      console.info("[pi-chat] The picked ChatGPT model isn't on this account's plan; another one answers.", {
+        picked: modelId,
+        fitted,
+      });
+    }
+    return fitted;
+  };
+
   let accountByokModule: Promise<typeof import("../provider/account-byok.ts")> | undefined;
   const loadAccountByok = () => (accountByokModule ??= import("../provider/account-byok.ts"));
   const accountModels = new Map<string, Model<Api>[]>();
@@ -1188,7 +1219,11 @@ export function desktopChats(options: DesktopChatsOptions) {
     if (pick.kind === "direct" && isAccountProviderId(pick.provider) && !(await hasOwnKey(pick.provider, pick.modelId))) {
       return await ensureAccountModel(pick.provider, pick.modelId);
     }
-    const ref = await byok.ensure(pick);
+    const ref = await byok.ensure(
+      pick.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID
+        ? { ...pick, modelId: await chatGptModelFor(pick.modelId) }
+        : pick,
+    );
     if ("error" in ref) throw new Error(ref.error);
     return ref;
   };

@@ -104,6 +104,8 @@ export const TURN_ERROR_KINDS = [
   "billing",
   "capability-required",
   "chatgpt-auth",
+  /** ChatGPT refused plan use for this account or workspace (not eligible, admission or scope refused). */
+  "chatgpt-plan-unavailable",
   "chatgpt-usage-limit",
   "claude-code-login",
   "claude-code-not-installed",
@@ -255,7 +257,12 @@ export const ANONYMOUS_COUNT_LATER_ENGINES: Readonly<
 > = { gemini: "api_key" };
 export const ANONYMOUS_COUNT_LATER_TURN_ERROR_KINDS: Readonly<
   Partial<Record<TurnErrorKind, TurnErrorKind>>
-> = { "gemini-login": "unknown", "gemini-usage-limit": "unknown", "provider-usage-limit": "rate-limit" };
+> = {
+  "chatgpt-plan-unavailable": "provider-access",
+  "gemini-login": "unknown",
+  "gemini-usage-limit": "unknown",
+  "provider-usage-limit": "rate-limit",
+};
 
 export type AnonymousCountRequest =
   | { type: "engine_chosen" }

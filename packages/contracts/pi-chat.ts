@@ -528,13 +528,15 @@ export const piTerminalNotice = (message: {
             (/^\s*\[(?:claude-code\/(?:login-required|keychain-unreachable)|antigravity\/login-required|local-model\/(?:unreachable|missing))\]/.test(message.errorMessage ?? "")
               ? (message.errorMessage ?? "").replace(ENGINE_ERROR_MARK, "").trim()
               : null) ??
-            `Stella couldn't answer: ${message.errorMessage?.replace(ENGINE_ERROR_MARK, "").trim() || "the model request failed."}`,
+            `Stella couldn't answer: ${message.errorMessage?.replace(ENGINE_ERROR_MARK, "").replace(TRAILING_ENGINE_ERROR_MARK, "").trim() || "the model request failed."}`,
         }
       : message.stopReason === "aborted"
         ? { phase: "canceled", notice: "Stopped." }
         : undefined;
 
 const ENGINE_ERROR_MARK = /^\s*\[[a-z-]+\/[a-z-]+\]\s*/;
+// Where a turn ran, marked after the provider's own text (CHATGPT_PLAN_ERROR_MARK).
+const TRAILING_ENGINE_ERROR_MARK = /\s*\[[a-z-]+\/[a-z-]+\]\s*$/;
 const ENGINE_WORKING_TEXT = "Working";
 
 export const PI_REPORT_RE = /^\[(Agent completed|Task failed|Task canceled|Subagent paused)\]/;

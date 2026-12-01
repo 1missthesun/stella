@@ -37,6 +37,7 @@ import {
 import {
   claudeCodeKeychainUnreachableMatcher,
   classifyStellaProviderError,
+  isChatGptPlanError,
   isStellaLimitOrAuthClassification,
   type StellaProviderErrorKind,
 } from './stella-provider-error-classifier'
@@ -136,6 +137,7 @@ export const resolveStellaProviderErrorToast = (
   const t = options.t ?? ((key, params) => i18nFallback.t(key, params))
   const classification = classifyStellaProviderError(reason)
   const message = classification.message
+  const onChatGptPlan = isChatGptPlanError(message)
 
   const routeFailure = detectLlmRouteFailure(message)
   const routeFailureKind = routeFailure?.kind ?? null
@@ -263,11 +265,21 @@ export const resolveStellaProviderErrorToast = (
         action: chooseModelAction,
         secondaryAction: BYOK_TOAST_ACTION,
       }
+    case 'chatgpt-plan-unavailable':
+      return {
+        title: "ChatGPT won't run Stella on this account",
+        description:
+          "ChatGPT says this account or workspace can't use its plan in other apps. Connect a ChatGPT account whose plan includes Codex, or choose another model.",
+        variant: 'error',
+        duration: 12000,
+        action: chooseModelAction,
+        secondaryAction: { label: 'Open AI plans', onClick: openAiSettings },
+      }
     case 'chatgpt-usage-limit':
       return {
         title: 'ChatGPT usage limit reached',
         description:
-          'Your ChatGPT Pro usage limit has been reached. Choose another model now, or try again after it resets.',
+          "Your ChatGPT plan's usage limit has been reached. Choose another model now, or try again after it resets.",
         variant: 'error',
         duration: 10000,
         action: chooseModelAction,
@@ -377,6 +389,16 @@ export const resolveStellaProviderErrorToast = (
         secondaryAction: BYOK_TOAST_ACTION,
       }
     case 'model-restriction':
+      if (onChatGptPlan) {
+        return {
+          title: "This model isn't on your ChatGPT plan",
+          description:
+            "ChatGPT doesn't offer the selected model to this account. Choose one of your plan's models.",
+          variant: 'error',
+          duration: 10000,
+          action: chooseModelAction,
+        }
+      }
       // Any provider's "model not found": never a Stella plan's doing.
       return {
         title: 'Model unavailable',
@@ -443,6 +465,16 @@ export const resolveStellaProviderErrorToast = (
         duration: 7000,
       }
     case 'malformed-request':
+      if (onChatGptPlan) {
+        return {
+          title: "ChatGPT didn't accept that request",
+          description:
+            'ChatGPT refused this request on your plan. Try again, or choose another model.',
+          variant: 'error',
+          duration: 10000,
+          action: chooseModelAction,
+        }
+      }
       return {
         title: 'Stella could not send that request',
         description:
@@ -479,6 +511,7 @@ const COMPOSER_NOTICE_KIND_BY_ERROR: Partial<
   'chatgpt-usage-limit': 'limit',
   'gemini-usage-limit': 'limit',
   'chatgpt-auth': 'provider',
+  'chatgpt-plan-unavailable': 'provider',
   'gemini-login': 'provider',
   'provider-access': 'provider',
 }

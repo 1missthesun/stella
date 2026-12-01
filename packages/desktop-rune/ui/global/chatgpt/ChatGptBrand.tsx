@@ -2,6 +2,7 @@ import { ExternalLink, Press, T, showToast, tx, useInk, type DomEvent } from "..
 import { useChatgptBrand } from "./chatgpt-brand.styles";
 import { CHATGPT_SIWC } from "@stella/contracts/chatgpt-siwc";
 import { openExternalUrl } from "@/platform/desktop/open-external";
+import { translateNow } from "@/shared/i18n/active-translator";
 
 /**
  * Sign in with ChatGPT's approved presentation: the ChatGPT mark, the black
@@ -57,6 +58,24 @@ export const announceChatGptPlanUse = (): void => {
     duration: 12_000,
     action: { label: "Got it", onClick: () => undefined },
     secondaryAction: { label: "Manage usage", onClick: openChatGptUsage },
+  });
+};
+
+/**
+ * A sign-in that didn't grant ChatGPT plan use runs nothing on ChatGPT: say so
+ * where the user connected, instead of switching to a model that will refuse.
+ */
+export const announceChatGptPlanUseOff = (): void => {
+  showToast({
+    title: translateNow("settings.engineAccounts.planUsageOffTitle"),
+    description: translateNow("settings.engineAccounts.planUsageOffBody"),
+    duration: 12_000,
+    action: {
+      label: "Open AI plans",
+      onClick: () => {
+        void import("@/shell/settings-dialog-store").then(({ settingsDialog }) => settingsDialog.openAt("ai"));
+      },
+    },
   });
 };
 

@@ -15,7 +15,7 @@ import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import type { ComposerNotice } from "@/features/chat/composer-notice-store";
 import { useAntigravity } from "@/features/antigravity/use-antigravity";
-import { announceChatGptPlanUse } from "@/features/chatgpt/ChatGptBrand";
+import { announceChatGptPlanUse, announceChatGptPlanUseOff } from "@/features/chatgpt/ChatGptBrand";
 import { useChatGptProfiles } from "@/features/chatgpt/use-chatgpt-profiles";
 import { useClaudeInstallThenSignIn } from "@/features/claude/use-claude-cli-install";
 import { useClaudeLocalAccounts } from "@/features/claude/use-claude-local-accounts";
@@ -233,8 +233,11 @@ export function useConnectPlan({
       setPending("chatgpt");
       try {
         if (chatgpt.available) {
-          const ready = chatgpt.usable || Boolean((await chatgpt.signIn())?.planUsage);
-          if (!ready) return;
+          const profile = chatgpt.usable ? null : await chatgpt.signIn();
+          if (!chatgpt.usable && !profile?.planUsage) {
+            if (profile) announceChatGptPlanUseOff();
+            return;
+          }
           if (!chatgpt.usable) announceChatGptPlanUse();
           if (await switchEngine("codex_cli")) done();
           else setError(t(`${K}.failed`));

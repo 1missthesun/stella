@@ -1,4 +1,5 @@
 import { CAPABILITIES, type Capability } from '@stella/contracts/capabilities'
+import { CHATGPT_PLAN_ERROR_MARK } from '@stella/contracts/chatgpt-siwc'
 import {
   stellaUsageLimitOf,
   stripStellaUsageLimitMark,
@@ -13,6 +14,7 @@ export type StellaProviderErrorKind =
   | 'billing'
   | 'capability-required'
   | 'chatgpt-auth'
+  | 'chatgpt-plan-unavailable'
   | 'chatgpt-usage-limit'
   | 'claude-code-login'
   | 'claude-code-not-installed'
@@ -76,6 +78,44 @@ const extractCapability = (normalized: string): Capability | null => {
 }
 
 const chatGptUsageLimitMatcher = 'you have hit your chatgpt usage limit'
+
+/*
+ * A ChatGPT plan's own refusals (Sign in with ChatGPT,
+ * https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery).
+ * The ChatGPT provider marks every error of a turn on a ChatGPT plan with
+ * CHATGPT_PLAN_ERROR_MARK, so its 401s, 403s and missing models name ChatGPT.
+ */
+const chatGptUsageLimitCodes = [
+  'subscription_sharing_usage_limit_exceeded',
+  'subscription_sharing_workplace_individual_usage_limit_exceeded',
+] as const
+
+// The account or workspace may not use its ChatGPT plan here.
+const chatGptPlanUnavailableCodes = [
+  'subscription_sharing_user_not_eligible',
+  'subscription_sharing_route_not_supported',
+  'chatpass_v2_scope_not_authorized',
+  'chatpass_v2_invalid_authorization_context',
+] as const
+
+const chatGptSignInRefusedMatchers = [
+  'subscription_sharing_invalid_user',
+  'no api key for provider',
+  'incorrect api key',
+  'invalid_api_key',
+] as const
+
+// OpenAI's "The model `x` does not exist or you do not have access to it."
+const modelMissingMatchers = [
+  'model_not_found',
+  'does not exist or you do not have access',
+] as const
+
+export const isChatGptPlanError = (reason: string | null | undefined): boolean =>
+  (reason ?? '').toLowerCase().includes(CHATGPT_PLAN_ERROR_MARK)
+
+export const stripChatGptPlanMark = (message: string): string =>
+  message.split(CHATGPT_PLAN_ERROR_MARK).join('').trim()
 
 // Claude's own plan limit when its `[claude-code/usage-limit]` mark was lost on
 // the way (the runtime's words, see claude-code-session-runtime.ts).
@@ -165,6 +205,7 @@ const modelRestrictionMatchers = [
   'model is not available',
   'model not found',
   'unknown model',
+  ...modelMissingMatchers,
 ] as const
 
 const serviceUnavailableMatchers = [
@@ -252,8 +293,10 @@ const includesAny = (
 ): boolean => matchers.some((matcher) => normalized.includes(matcher))
 
 const statusCodeFromError = (normalized: string): number | null => {
-  // OpenAI-style SDKs report "<status> <message>", with no word before it.
+  // OpenAI-style SDKs report "<status> <message>", with no word before it;
+  // pi's providers report "<provider> API error (<status>): <body>".
   const match =
+    normalized.match(/\bapi error \(([45]\d{2})\)/) ??
     normalized.match(
       /\b(?:http(?: status)?|status(?: code)?|error(?: code)?|code)\s*[:=]?\s*([45]\d{2})\b/i,
     ) ?? normalized.match(/^([45]\d{2})\s/)
@@ -308,7 +351,8 @@ const redactErrorSecrets = (message: string): string =>
 
 const friendlyUnknownErrorDetail = (message: string): string => {
   const extracted = stripStellaUsageLimitMark(
-    extractJsonErrorMessage(message) ?? message,
+    extractJsonErrorMessage(stripChatGptPlanMark(message)) ??
+      stripChatGptPlanMark(message),
   )
   const firstUsefulLine =
     extracted.split(/\n\s*(?:at\s+|caused by:)/i, 1)[0] ?? ''
@@ -391,10 +435,29 @@ export const classifyStellaProviderError = (
   }
   if (
     normalized.includes(chatGptUsageLimitMatcher) ||
+    includesAny(normalized, chatGptUsageLimitCodes) ||
     (isCodexTransportError(normalized) &&
       normalized.includes('usage_limit_reached'))
   ) {
     return { kind: 'chatgpt-usage-limit', message }
+  }
+  if (includesAny(normalized, chatGptPlanUnavailableCodes)) {
+    return { kind: 'chatgpt-plan-unavailable', message }
+  }
+  if (normalized.includes(CHATGPT_PLAN_ERROR_MARK)) {
+    if (includesAny(normalized, modelMissingMatchers)) {
+      return { kind: 'model-restriction', message }
+    }
+    if (
+      statusCode === 401 ||
+      includesAny(normalized, chatGptSignInRefusedMatchers) ||
+      includesAny(normalized, authMatchers)
+    ) {
+      return { kind: 'chatgpt-auth', message }
+    }
+    if (statusCode === 403) {
+      return { kind: 'chatgpt-plan-unavailable', message }
+    }
   }
   if (
     includesAny(normalized, chatGptAuthMatchers) ||
@@ -474,6 +537,7 @@ const LIMIT_OR_AUTH_KINDS = new Set<StellaProviderErrorKind>([
   'billing',
   'capability-required',
   'chatgpt-auth',
+  'chatgpt-plan-unavailable',
   'chatgpt-usage-limit',
   'claude-code-login',
   'claude-code-not-installed',
@@ -494,6 +558,24 @@ export const isStellaLimitOrAuthClassification = (
 // Codes worth telling apart in counts, matched as plain text in an error
 // message. Only these tokens ever leave the device, never the message itself.
 const TURN_ERROR_CAUSE_CODES = [
+  // A ChatGPT plan's own codes first: some contain generic ones ('usage_limit').
+  'subscription_sharing_workplace_individual_usage_limit_exceeded',
+  'subscription_sharing_usage_limit_exceeded',
+  'subscription_sharing_user_not_eligible',
+  'subscription_sharing_usage_unavailable',
+  'subscription_sharing_unsupported_capability',
+  'subscription_sharing_route_not_supported',
+  'subscription_sharing_invalid_user',
+  'subscription_sharing_user_unavailable',
+  'chatpass_v2_scope_not_authorized',
+  'chatpass_v2_invalid_authorization_context',
+  'token_expired',
+  'token_revoked',
+  'no api key for provider',
+  'incorrect api key',
+  // Ahead of 'invalid_request_error', the type OpenAI sends with it.
+  'model_not_found',
+  'does not exist or you do not have access',
   'budget_exhausted',
   'spending budget is exhausted',
   'usage_limit',
@@ -524,7 +606,6 @@ const TURN_ERROR_CAUSE_CODES = [
   'authentication_error',
   'permission_error',
   'not_found_error',
-  'model_not_found',
   'server_error',
   'api_error',
   'econnreset',
@@ -575,6 +656,8 @@ export const turnErrorCause = (reason: string | null | undefined): string => {
   const normalized = (reason ?? '').trim().toLowerCase()
   const source = normalized.includes('[local-model/')
     ? 'local'
+    : normalized.includes(CHATGPT_PLAN_ERROR_MARK)
+    ? 'chatgpt'
     : normalized.includes('session capability exchange')
     ? 'mint'
     : normalized.includes('trial capability')

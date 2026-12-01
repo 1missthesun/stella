@@ -18,6 +18,8 @@ export type DriveFileRecord = {
   updatedAt: number;
 };
 
+export type DriveFinalizeResult = DriveFileRecord & { keptExisting?: true };
+
 export type DriveFileUrl = {
   path: string;
   name: string;
@@ -68,8 +70,13 @@ export type DriveCalls = {
     result: { path: string; uploadId: string; uploadUrl: string; contentType: string; savedToDrive?: false };
   };
   "drive.finalizeUpload": {
-    args: { path: string; uploadId: string; contentType?: string; source?: string };
-    result: DriveFileRecord;
+    /**
+     * ifAbsent: create-only. When the path already holds another file at the
+     * final commit, that file stays, this upload is discarded, and the result
+     * is the kept file with keptExisting true.
+     */
+    args: { path: string; uploadId: string; contentType?: string; source?: string; ifAbsent?: boolean };
+    result: DriveFinalizeResult;
   };
   "drive.fileUrl": {
     args: { path: string };

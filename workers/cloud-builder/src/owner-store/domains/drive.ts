@@ -6,6 +6,7 @@ import {
   type DriveFile,
   type DriveFileRecord,
   type DriveFileUrl,
+  type DriveFinalizeResult,
   type DriveFileVersions,
   type DrivePagePreview,
 } from "@stella/contracts/backend/drive";
@@ -30,7 +31,7 @@ import {
 } from "@stella/contracts/chat-evidence-thumbnails";
 import { copyR2Object, presignR2Url, r2Signer, type R2Signer } from "../../r2-presign.js";
 import { R2_PROXY_MAX_PUT_BYTES } from "../../r2-proxy.js";
-import { sha256Hex } from "../../hash.js";
+import { sha256BytesHex, sha256Hex } from "../../hash.js";
 import { attachmentImageKey, prepareAttachmentImage } from "../../attachment-images.js";
 import { array, boolean, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
@@ -110,6 +111,8 @@ const DELETE_MAX_FILES = 100;
 const READ_MAX_BYTES = 8 * MB;
 const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60_000;
 const TOMBSTONE_PRUNE_EVERY_MS = 24 * 60 * 60_000;
+/** Outlives any agent turn, so every retry of one of its batches finds its receipt. */
+const WRITE_RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000;
 
 const ATTACHMENT_MAX_COUNT = 4;
 /** The Images binding's input bound, so also the largest image sent without saving. */
@@ -335,6 +338,31 @@ export const DRIVE_SINGLE_POOL_MIGRATION = {
     DRIVE_USAGE_MIGRATION.statements[2]!,
     DRIVE_USAGE_MIGRATION.statements[3]!,
     DRIVE_USAGE_MIGRATION.statements[4]!,
+  ],
+};
+
+/**
+ * What one produced-files batch committed for each path it reported, kept
+ * apart from drive_files so a retried batch replays its result instead of
+ * writing again over a file that was deleted, replaced or moved since.
+ */
+export const DRIVE_WRITE_RECEIPTS_MIGRATION = {
+  id: "drive.7-write-receipts",
+  statements: [
+    `CREATE TABLE drive_write_receipts (
+       space TEXT NOT NULL,
+       write_key TEXT NOT NULL,
+       reported_path TEXT NOT NULL,
+       payload TEXT NOT NULL,
+       path TEXT NOT NULL,
+       name TEXT NOT NULL,
+       size_bytes INTEGER NOT NULL,
+       content_type TEXT NOT NULL,
+       updated_at INTEGER NOT NULL,
+       created_at INTEGER NOT NULL,
+       PRIMARY KEY (space, write_key, reported_path)
+     )`,
+    `CREATE INDEX drive_write_receipts_created_at ON drive_write_receipts (created_at)`,
   ],
 };
 
@@ -590,6 +618,21 @@ const recordTombstone = (ctx: OwnerContext, space: string, path: string, deleted
     deletedAt,
   );
   armJob(ctx, DRIVE_PRUNE_JOB, deletedAt + TOMBSTONE_TTL_MS);
+};
+
+/**
+ * The updated_at a write installs at path: later than the version it
+ * replaces and than the path's last deletion, so a version a client read
+ * never compares equal to one it didn't.
+ */
+const nextVersionStamp = (db: OwnerDbReader, space: string, path: string, now: number): number => {
+  const current = getFile(db, space, path)?.updated_at;
+  const deleted = db.one<{ deleted_at: number }>(
+    "SELECT deleted_at FROM drive_deletions WHERE space = ? AND path = ?",
+    space,
+    path,
+  )?.deleted_at;
+  return Math.max(now, current === undefined ? now : current + 1, deleted === undefined ? now : deleted + 1);
 };
 
 const deleteFileRow = (
@@ -872,8 +915,8 @@ const readableFile = async (
 
 const finalizeUpload = async (
   ctx: OwnerContext,
-  args: { path: string; uploadId: string; contentType?: string; source?: string },
-): Promise<DriveFileRecord> => {
+  args: { path: string; uploadId: string; contentType?: string; source?: string; ifAbsent?: boolean },
+): Promise<DriveFinalizeResult> => {
   const path = normalizeDrivePath(args.path);
   const uploadId = args.uploadId.trim();
   if (!uploadId) throw invalid("An upload id is required.");
@@ -881,18 +924,29 @@ const finalizeUpload = async (
   const pendingRow = (): UploadRow | null =>
     ctx.db.one<UploadRow>("SELECT * FROM drive_uploads WHERE upload_id = ?", uploadId);
   const space = spaceOf(ctx);
-  const replayOrMissing = (): DriveFileRecord => {
+  const replayOrMissing = (): DriveFinalizeResult => {
     const installed = getFile(ctx.db, space, path);
     if (installed?.upload_id === uploadId) return fileRecord(installed);
+    if (args.ifAbsent && installed) return { ...fileRecord(installed), keptExisting: true };
     throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", {
       reason: "upload_not_found",
     });
+  };
+  /** A create-only finalize whose path is taken keeps that file and lets this upload go. */
+  const keepExisting = (current: UploadRow, now: number): DriveFinalizeResult | null => {
+    if (!args.ifAbsent) return null;
+    const existing = getFile(ctx.db, space, path);
+    if (!existing || existing.upload_id === uploadId) return null;
+    retirePendingUpload(ctx, current, now);
+    return { ...fileRecord(existing), keptExisting: true };
   };
   const pending = pendingRow();
   if (!pending || pending.status !== "pending") return replayOrMissing();
   if (pending.path !== path || pending.space !== space) {
     throw invalid("Upload id does not belong to that drive path.");
   }
+  const keptBeforeCopy = keepExisting(pending, Date.now());
+  if (keptBeforeCopy) return keptBeforeCopy;
 
   const bucket = bucketOf(ctx);
   const signer = signerOf(ctx);
@@ -934,9 +988,20 @@ const finalizeUpload = async (
     throw new RpcError("UNAVAILABLE", "Storage changed while the upload was being finalized. Retry it.");
   }
 
-  const now = Date.now();
+  const finishedAt = Date.now();
   const current = pendingRow();
-  if (!current || current.status !== "pending") return replayOrMissing();
+  if (!current || current.status !== "pending") {
+    ctx.db.run("UPDATE drive_uploads SET expires_at = ? WHERE upload_id = ?", finishedAt, debtId);
+    armJob(ctx, DRIVE_CLEANUP_JOB, finishedAt);
+    return replayOrMissing();
+  }
+  const kept = keepExisting(current, finishedAt);
+  if (kept) {
+    ctx.db.run("UPDATE drive_uploads SET expires_at = ? WHERE upload_id = ?", finishedAt, debtId);
+    armJob(ctx, DRIVE_CLEANUP_JOB, finishedAt);
+    return kept;
+  }
+  const now = nextVersionStamp(ctx.db, space, path, finishedAt);
   const verdict = partitionWrite({ db: ctx.db, env: ctx.env, now, crew: ctx.crew }, [{ path, sizeBytes: stagedBytes }]);
   if (verdict.accepted.length === 0) {
     refuse(quotaExceeded(verdict.skipped[0]?.reason ?? "Drive quota exceeded."));
@@ -1258,13 +1323,18 @@ const finiteNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
 type NormalizedReport = {
+  /** Where the turn asked to save it; a write may land at its agent-copy path instead. */
+  reportedPath: string;
   path: string;
+  reportedName: string;
   name: string;
   contentType: string;
   sizeBytes: number;
   bytes: Uint8Array | null;
   uploadId: string | null;
   knownUpdatedAt: number | null;
+  /** The bytes' identity: their digest inline, their upload id staged. */
+  payload: string;
 };
 
 type DriveSkip = { path: string; reason: string };
@@ -1277,14 +1347,14 @@ const decodeBase64 = (value: string): Uint8Array => {
   return bytes;
 };
 
-const normalizeReport = (files: unknown): NormalizedReport[] => {
+const normalizeReport = async (files: unknown): Promise<NormalizedReport[]> => {
   if (!Array.isArray(files) || files.length === 0) throw invalid("files must be a non-empty array.");
   if (files.length > DRIVE_MAX_FILES_PER_REPORT) {
     throw invalid(`A produced-files report may carry at most ${DRIVE_MAX_FILES_PER_REPORT} files.`);
   }
   let inlineTotal = 0;
   const seen = new Set<string>();
-  return files.map((entry) => {
+  const normalized = files.map((entry) => {
     const file = record(entry);
     if (typeof file.path !== "string") throw invalid("Every reported file needs a path.");
     const path = normalizeDrivePath(file.path);
@@ -1315,16 +1385,24 @@ const normalizeReport = (files: unknown): NormalizedReport[] => {
     } else if (!uploadId) {
       throw invalid(`${path} carried neither its bytes nor a staged upload.`);
     }
+    const name = normalizeFileName(optionalString(file.name, 10_000), path);
     return {
+      reportedPath: path,
       path,
-      name: normalizeFileName(optionalString(file.name, 10_000), path),
+      reportedName: name,
+      name,
       contentType: normalizeContentType(optionalString(file.contentType, 10_000)),
       sizeBytes: bytes ? bytes.byteLength : normalizeSize(file.sizeBytes ?? 0),
       bytes,
       uploadId,
       knownUpdatedAt: finiteNumber(file.knownUpdatedAt) ?? null,
+      payload: uploadId ? `upload:${uploadId}` : "",
     };
   });
+  for (const file of normalized) {
+    if (file.bytes) file.payload = `sha256:${await sha256BytesHex(file.bytes)}:${file.sizeBytes}`;
+  }
+  return normalized;
 };
 
 const driveWriteKey = (turnId: string, batchKey: unknown): string | undefined => {
@@ -1332,45 +1410,114 @@ const driveWriteKey = (turnId: string, batchKey: unknown): string | undefined =>
   return value ? `${turnId}:${value.slice(0, 64)}` : undefined;
 };
 
-type Baseline = Map<string, { origin: string; writeKey: string | null; updatedAt: number }>;
-
 const renamedReason = (from: string, to: string): string =>
   `${from} is a file you uploaded that this turn did not read, so this version was saved as ${to}.`;
 
-const applyUploadWriteRule = (
-  files: NormalizedReport[],
-  baseline: Baseline,
+type WriteDestination =
+  | { path: string; renamed?: DriveRename }
+  | { skipped: DriveSkip };
+
+/**
+ * Where a turn's file may be saved given the Drive as it stands now: its own
+ * path, unless that holds an upload the turn didn't read, then its agent-copy
+ * path, unless that is an unread upload too or another file of this write.
+ */
+const writeDestination = (
+  db: OwnerDbReader,
+  space: string,
+  file: Pick<NormalizedReport, "reportedPath" | "knownUpdatedAt">,
   writeKey: string | undefined,
-): { files: NormalizedReport[]; renamed: DriveRename[]; skipped: DriveSkip[] } => {
+  claimed: ReadonlySet<string>,
+): WriteDestination => {
   const protectedByUpload = (path: string, knownUpdatedAt: number | null) => {
-    const row = baseline.get(path);
+    const row = getFile(db, space, path);
     return (
-      row !== undefined &&
+      row !== null &&
       row.origin === "upload" &&
-      row.updatedAt !== knownUpdatedAt &&
-      !(writeKey !== undefined && row.writeKey === writeKey)
+      row.updated_at !== knownUpdatedAt &&
+      !(writeKey !== undefined && row.write_key === writeKey)
     );
   };
-  const renamed: DriveRename[] = [];
-  const skipped: DriveSkip[] = [];
-  const resolved: NormalizedReport[] = [];
-  for (const file of files) {
-    if (!protectedByUpload(file.path, file.knownUpdatedAt)) {
-      resolved.push(file);
-      continue;
-    }
-    const to = driveRevisionPath(file.path);
-    if (protectedByUpload(to, null)) {
-      skipped.push({
-        path: file.path,
-        reason: `${file.path} and ${to} are both files you uploaded that this turn did not read, so it was not saved over either.`,
-      });
-      continue;
-    }
-    renamed.push({ from: file.path, to, reason: renamedReason(file.path, to) });
-    resolved.push({ ...file, path: to, name: fileNameFromPath(to) });
+  const from = file.reportedPath;
+  if (!protectedByUpload(from, file.knownUpdatedAt)) return { path: from };
+  const to = driveRevisionPath(from);
+  if (protectedByUpload(to, null)) {
+    return {
+      skipped: {
+        path: from,
+        reason: `${from} and ${to} are both files you uploaded that this turn did not read, so it was not saved over either.`,
+      },
+    };
   }
-  return { files: resolved, renamed, skipped };
+  if (claimed.has(to)) {
+    return {
+      skipped: {
+        path: from,
+        reason: `${from} is a file you uploaded that this turn did not read, and ${to} is another file this turn saved, so it was not saved over either.`,
+      },
+    };
+  }
+  return { path: to, renamed: { from, to, reason: renamedReason(from, to) } };
+};
+
+const atDestination = (file: NormalizedReport, path: string): NormalizedReport =>
+  path === file.reportedPath
+    ? { ...file, path, name: file.reportedName }
+    : { ...file, path, name: fileNameFromPath(path) };
+
+type WriteReceipt = {
+  payload: string;
+  path: string;
+  name: string;
+  size_bytes: number;
+  content_type: string;
+  updated_at: number;
+};
+
+type ReceiptVerdict =
+  | { kind: "none" }
+  | { kind: "replay"; file: DriveFileRecord & { stored: boolean }; renamed?: DriveRename }
+  | { kind: "conflict"; skipped: DriveSkip };
+
+/** What an earlier delivery of this same batch already committed for the file, if anything. */
+const receiptVerdict = (
+  db: OwnerDbReader,
+  space: string,
+  writeKey: string | undefined,
+  file: Pick<NormalizedReport, "reportedPath" | "payload">,
+): ReceiptVerdict => {
+  if (writeKey === undefined) return { kind: "none" };
+  const receipt = db.one<WriteReceipt>(
+    `SELECT payload, path, name, size_bytes, content_type, updated_at FROM drive_write_receipts
+     WHERE space = ? AND write_key = ? AND reported_path = ?`,
+    space,
+    writeKey,
+    file.reportedPath,
+  );
+  if (!receipt) return { kind: "none" };
+  if (receipt.payload !== file.payload) {
+    return {
+      kind: "conflict",
+      skipped: {
+        path: file.reportedPath,
+        reason: `${file.reportedPath} was already saved with different contents by this same write, so this version was not saved.`,
+      },
+    };
+  }
+  return {
+    kind: "replay",
+    file: {
+      path: receipt.path,
+      name: receipt.name,
+      sizeBytes: receipt.size_bytes,
+      contentType: receipt.content_type,
+      updatedAt: receipt.updated_at,
+      stored: true,
+    },
+    ...(receipt.path !== file.reportedPath
+      ? { renamed: { from: file.reportedPath, to: receipt.path, reason: renamedReason(file.reportedPath, receipt.path) } }
+      : {}),
+  };
 };
 
 export type DriveTurnFilesResult = {
@@ -1443,6 +1590,162 @@ const resolveStagedWrites = async (
   return { files: resolved, staged, replayed, renamed, skipped };
 };
 
+type StoredEntry = NormalizedReport & { r2Key: string; debtId: string };
+
+/**
+ * The commit of a turn's stored bytes, with no await anywhere in it: from the
+ * rows as they are after the last storage write, it settles replays from this
+ * batch's receipts, decides each file's destination again, checks the quota
+ * for those destinations, then publishes them with their receipts.
+ */
+const commitTurnWrites = (
+  ctx: OwnerContext,
+  entries: StoredEntry[],
+  options: { writeKey: string | undefined; source: string; hydratesDrive: boolean; batchPaths: ReadonlySet<string> },
+): {
+  written: Array<DriveFileRecord & { stored: boolean }>;
+  replayed: Array<DriveFileRecord & { stored: boolean }>;
+  renamed: DriveRename[];
+  skipped: DriveSkip[];
+  replaced: DriveSkip[];
+  linked: Set<string>;
+} => {
+  const space = spaceOf(ctx);
+  const { writeKey, source } = options;
+  const finishedAt = Date.now();
+  const replayed: Array<DriveFileRecord & { stored: boolean }> = [];
+  const renamed: DriveRename[] = [];
+  const skipped: DriveSkip[] = [];
+  const claimed = new Set(options.batchPaths);
+  const placed: Array<{ entry: StoredEntry; renamed?: DriveRename }> = [];
+  for (const entry of entries) {
+    const receipt = receiptVerdict(ctx.db, space, writeKey, entry);
+    if (receipt.kind === "replay") {
+      replayed.push(receipt.file);
+      if (receipt.renamed) renamed.push(receipt.renamed);
+      continue;
+    }
+    if (receipt.kind === "conflict") {
+      skipped.push(receipt.skipped);
+      continue;
+    }
+    const destination = writeDestination(ctx.db, space, entry, writeKey, claimed);
+    if ("skipped" in destination) {
+      skipped.push(destination.skipped);
+      continue;
+    }
+    claimed.add(destination.path);
+    placed.push({
+      entry: { ...atDestination(entry, destination.path), r2Key: entry.r2Key, debtId: entry.debtId },
+      ...(destination.renamed ? { renamed: destination.renamed } : {}),
+    });
+  }
+
+  const verdict = partitionWrite(
+    { db: ctx.db, env: ctx.env, now: finishedAt, crew: ctx.crew },
+    placed.map(({ entry }) => ({ path: entry.path, sizeBytes: entry.sizeBytes })),
+  );
+  skipped.push(...verdict.skipped);
+  const fits = new Map(verdict.accepted.map((file) => [file.path, file.sizeBytes]));
+  const written: Array<DriveFileRecord & { stored: boolean }> = [];
+  const replaced: DriveSkip[] = [];
+  const linked = new Set<string>();
+  for (const { entry, renamed: rename } of placed) {
+    if (fits.get(entry.path) !== entry.sizeBytes) continue;
+    const existing = getFile(ctx.db, space, entry.path);
+    const knownUpdatedAt = entry.path === entry.reportedPath ? entry.knownUpdatedAt : null;
+    if (
+      options.hydratesDrive &&
+      existing &&
+      existing.origin !== "upload" &&
+      existing.updated_at !== knownUpdatedAt &&
+      !(writeKey !== undefined && existing.write_key === writeKey)
+    ) {
+      replaced.push({
+        path: entry.path,
+        reason: `${entry.path} was already in your drive from an earlier turn, and this turn saved over it without opening it first.`,
+      });
+    }
+    const updatedAt = nextVersionStamp(ctx.db, space, entry.path, finishedAt);
+    if (existing) {
+      ctx.db.run(
+        `UPDATE drive_files SET r2_key = ?, name = ?, size_bytes = ?, content_type = ?, source = ?,
+           origin = ?, write_key = ?, upload_id = ?, updated_at = ?
+         WHERE space = ? AND path = ?`,
+        entry.r2Key,
+        entry.name,
+        entry.sizeBytes,
+        entry.contentType,
+        source,
+        existing.origin,
+        writeKey ?? null,
+        entry.uploadId,
+        updatedAt,
+        space,
+        entry.path,
+      );
+      if (existing.r2_key !== entry.r2Key) {
+        queueCleanup(ctx, { path: entry.path, r2Key: existing.r2_key, notBefore: finishedAt + REPLACEMENT_GRACE_MS });
+      }
+    } else {
+      ctx.db.run(
+        `INSERT INTO drive_files (space, path, r2_key, name, size_bytes, content_type, source, origin,
+           write_key, upload_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        space,
+        entry.path,
+        entry.r2Key,
+        entry.name,
+        entry.sizeBytes,
+        entry.contentType,
+        source,
+        source,
+        writeKey ?? null,
+        entry.uploadId,
+        updatedAt,
+        updatedAt,
+      );
+    }
+    if (writeKey !== undefined) {
+      ctx.db.run(
+        `INSERT INTO drive_write_receipts (space, write_key, reported_path, payload, path, name, size_bytes,
+           content_type, updated_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        space,
+        writeKey,
+        entry.reportedPath,
+        entry.payload,
+        entry.path,
+        entry.name,
+        entry.sizeBytes,
+        entry.contentType,
+        updatedAt,
+        finishedAt,
+      );
+      armJob(ctx, DRIVE_PRUNE_JOB, finishedAt + WRITE_RECEIPT_TTL_MS);
+    }
+    if (rename) renamed.push(rename);
+    linked.add(entry.r2Key);
+    written.push({
+      path: entry.path,
+      name: entry.name,
+      sizeBytes: entry.sizeBytes,
+      contentType: entry.contentType,
+      updatedAt,
+      stored: true,
+    });
+  }
+  for (const entry of entries) {
+    if (linked.has(entry.r2Key)) {
+      ctx.db.run("DELETE FROM drive_uploads WHERE upload_id = ?", entry.debtId);
+    } else {
+      ctx.db.run("UPDATE drive_uploads SET expires_at = ? WHERE upload_id = ?", finishedAt, entry.debtId);
+      armJob(ctx, DRIVE_CLEANUP_JOB, finishedAt);
+    }
+  }
+  return { written, replayed, renamed, skipped, replaced, linked };
+};
+
 const turnFiles = async (ctx: OwnerContext, raw: unknown): Promise<DriveTurnFilesResult> => {
   const input = record(raw);
   const turnId = optionalString(input.turnId, 512)?.trim();
@@ -1451,55 +1754,57 @@ const turnFiles = async (ctx: OwnerContext, raw: unknown): Promise<DriveTurnFile
   const writeKey = driveWriteKey(turnId, input.batchKey);
   const reported = optionalString(input.source, 200)?.trim().slice(0, 40) || "agent";
   const source = reported === "upload" ? "agent" : reported;
-  const stagedWrites = await resolveStagedWrites(ctx, normalizeReport(input.files), writeKey);
-  let files = stagedWrites.files;
-  const { staged } = stagedWrites;
-
   const space = spaceOf(ctx);
-  const baseline: Baseline = new Map();
-  for (const path of new Set(files.flatMap((file) => [file.path, driveRevisionPath(file.path)]))) {
-    const row = getFile(ctx.db, space, path);
-    if (row) {
-      baseline.set(path, { origin: row.origin, writeKey: row.write_key, updatedAt: row.updated_at });
+  const report = await normalizeReport(input.files);
+  const batchPaths = new Set(report.map((file) => file.reportedPath));
+
+  const receiptReplays: Array<DriveFileRecord & { stored: boolean }> = [];
+  const receiptRenames: DriveRename[] = [];
+  const skipped: DriveSkip[] = [];
+  const fresh: NormalizedReport[] = [];
+  for (const file of report) {
+    const receipt = receiptVerdict(ctx.db, space, writeKey, file);
+    if (receipt.kind === "replay") {
+      receiptReplays.push(receipt.file);
+      if (receipt.renamed) receiptRenames.push(receipt.renamed);
+    } else if (receipt.kind === "conflict") {
+      skipped.push(receipt.skipped);
+    } else {
+      fresh.push(file);
     }
   }
-  const rule = applyUploadWriteRule(files, baseline, writeKey);
-  files = rule.files;
-  const skipped: DriveSkip[] = [...stagedWrites.skipped, ...rule.skipped];
-  const preflight = partitionWrite(ctx, files.map(({ path, sizeBytes }) => ({ path, sizeBytes })));
+
+  const stagedWrites = await resolveStagedWrites(ctx, fresh, writeKey);
+  skipped.push(...stagedWrites.skipped);
+  const { staged } = stagedWrites;
+  const planned: NormalizedReport[] = [];
+  const claimed = new Set(batchPaths);
+  for (const file of stagedWrites.files) {
+    const destination = writeDestination(ctx.db, space, file, writeKey, claimed);
+    if ("skipped" in destination) {
+      skipped.push(destination.skipped);
+      continue;
+    }
+    claimed.add(destination.path);
+    planned.push(atDestination(file, destination.path));
+  }
+  const preflight = partitionWrite(ctx, planned.map(({ path, sizeBytes }) => ({ path, sizeBytes })));
   skipped.push(...preflight.skipped);
   const acceptedSize = new Map(preflight.accepted.map((file) => [file.path, file.sizeBytes]));
-  files = files.filter((file) => acceptedSize.get(file.path) === file.sizeBytes);
-
-  const replaced: DriveSkip[] = [];
-  for (const file of hydratesDrive ? files : []) {
-    const row = baseline.get(file.path);
-    if (!row || row.origin === "upload") continue;
-    if (row.updatedAt === file.knownUpdatedAt) continue;
-    if (writeKey !== undefined && row.writeKey === writeKey) continue;
-    replaced.push({
-      path: file.path,
-      reason: `${file.path} was already in your drive from an earlier turn, and this turn saved over it without opening it first.`,
-    });
-  }
+  const files = planned.filter((file) => acceptedSize.get(file.path) === file.sizeBytes);
 
   const prefix = await driveOwnerPrefix(ctx.ownerId);
-  const entries: Array<NormalizedReport & { r2Key: string; debtId?: string }> = [];
+  const entries: StoredEntry[] = [];
   for (const file of files) {
+    const r2Key = `${prefix}writes/${await sha256Hex(crypto.randomUUID())}/${file.reportedPath}`;
     entries.push({
       ...file,
-      r2Key: `${prefix}writes/${await sha256Hex(crypto.randomUUID())}/${file.path}`,
+      r2Key,
+      debtId: queueCleanup(ctx, { path: file.path, r2Key, notBefore: ctx.now + WRITE_DEBT_GRACE_MS }),
     });
   }
   if (entries.length > 0) {
     const bucket = bucketOf(ctx);
-    for (const entry of entries) {
-      entry.debtId = queueCleanup(ctx, {
-        path: entry.path,
-        r2Key: entry.r2Key,
-        notBefore: ctx.now + WRITE_DEBT_GRACE_MS,
-      });
-    }
     try {
       for (const entry of entries) {
         if (entry.bytes) {
@@ -1520,89 +1825,19 @@ const turnFiles = async (ctx: OwnerContext, raw: unknown): Promise<DriveTurnFile
     }
   }
 
-  const now = Date.now();
-  const verdict = partitionWrite(
-    { db: ctx.db, env: ctx.env, now, crew: ctx.crew },
-    entries.map(({ path, sizeBytes }) => ({ path, sizeBytes })),
-  );
-  skipped.push(...verdict.skipped);
-  const fits = new Map(verdict.accepted.map((file) => [file.path, file.sizeBytes]));
-  const written: typeof entries = [];
-  for (const entry of entries) {
-    if (fits.get(entry.path) !== entry.sizeBytes) continue;
-    const existing = getFile(ctx.db, space, entry.path);
-    if (existing) {
-      ctx.db.run(
-        `UPDATE drive_files SET r2_key = ?, name = ?, size_bytes = ?, content_type = ?, source = ?,
-           origin = ?, write_key = ?, upload_id = ?, updated_at = ?
-         WHERE space = ? AND path = ?`,
-        entry.r2Key,
-        entry.name,
-        entry.sizeBytes,
-        entry.contentType,
-        source,
-        existing.origin,
-        writeKey ?? null,
-        entry.uploadId,
-        now,
-        space,
-        entry.path,
-      );
-      if (existing.r2_key !== entry.r2Key) {
-        queueCleanup(ctx, {
-          path: entry.path,
-          r2Key: existing.r2_key,
-          notBefore: now + REPLACEMENT_GRACE_MS,
-        });
-      }
-    } else {
-      ctx.db.run(
-        `INSERT INTO drive_files (space, path, r2_key, name, size_bytes, content_type, source, origin,
-           write_key, upload_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        space,
-        entry.path,
-        entry.r2Key,
-        entry.name,
-        entry.sizeBytes,
-        entry.contentType,
-        source,
-        source,
-        writeKey ?? null,
-        entry.uploadId,
-        now,
-        now,
-      );
-    }
-    written.push(entry);
+  const commit = commitTurnWrites(ctx, entries, { writeKey, source, hydratesDrive, batchPaths });
+  skipped.push(...commit.skipped);
+  const retiredAt = Date.now();
+  for (const pending of staged.values()) {
+    const current = ctx.db.one<UploadRow>("SELECT * FROM drive_uploads WHERE upload_id = ?", pending.upload_id);
+    if (current?.status === "pending") retirePendingUpload(ctx, current, retiredAt);
   }
-  const linked = new Set(written.map((entry) => entry.r2Key));
-  for (const entry of entries) {
-    if (linked.has(entry.r2Key)) {
-      ctx.db.run("DELETE FROM drive_uploads WHERE upload_id = ?", entry.debtId!);
-    } else {
-      ctx.db.run("UPDATE drive_uploads SET expires_at = ? WHERE upload_id = ?", now, entry.debtId!);
-      armJob(ctx, DRIVE_CLEANUP_JOB, now);
-    }
-  }
-  for (const pending of staged.values()) retirePendingUpload(ctx, pending, now);
-  const landed = new Set(written.map((entry) => entry.path));
   return {
     inlineLimitBytes: DRIVE_INLINE_FILE_LIMIT_BYTES,
-    files: [
-      ...stagedWrites.replayed,
-      ...written.map((entry) => ({
-        path: entry.path,
-        name: entry.name,
-        sizeBytes: entry.sizeBytes,
-        contentType: entry.contentType,
-        updatedAt: now,
-        stored: true,
-      })),
-    ],
+    files: [...receiptReplays, ...stagedWrites.replayed, ...commit.replayed, ...commit.written],
     skipped,
-    renamed: [...stagedWrites.renamed, ...rule.renamed],
-    replaced: replaced.filter((entry) => landed.has(entry.path)),
+    renamed: [...receiptRenames, ...stagedWrites.renamed, ...commit.renamed],
+    replaced: commit.replaced,
   };
 };
 
@@ -2139,11 +2374,17 @@ const runCleanup = async (ctx: OwnerContext): Promise<void> => {
 const pruneTombstones = (ctx: OwnerContext): void => {
   const now = ctx.now;
   ctx.db.run("DELETE FROM drive_deletions WHERE deleted_at < ?", now - TOMBSTONE_TTL_MS);
-  const oldest = ctx.db.one<{ at: number | null }>("SELECT MIN(deleted_at) AS at FROM drive_deletions")?.at;
-  if (typeof oldest === "number") {
+  ctx.db.run("DELETE FROM drive_write_receipts WHERE created_at < ?", now - WRITE_RECEIPT_TTL_MS);
+  const oldestTombstone = ctx.db.one<{ at: number | null }>("SELECT MIN(deleted_at) AS at FROM drive_deletions")?.at;
+  const oldestReceipt = ctx.db.one<{ at: number | null }>("SELECT MIN(created_at) AS at FROM drive_write_receipts")?.at;
+  const due = [
+    typeof oldestTombstone === "number" ? oldestTombstone + TOMBSTONE_TTL_MS : null,
+    typeof oldestReceipt === "number" ? oldestReceipt + WRITE_RECEIPT_TTL_MS : null,
+  ].filter((at): at is number => at !== null);
+  if (due.length > 0) {
     ctx.jobs.schedule(
       DRIVE_PRUNE_JOB,
-      Math.max(oldest + TOMBSTONE_TTL_MS, now + TOMBSTONE_PRUNE_EVERY_MS),
+      Math.max(Math.min(...due), now + TOMBSTONE_PRUNE_EVERY_MS),
       null,
       { id: DRIVE_PRUNE_JOB },
     );
@@ -2154,6 +2395,7 @@ const purgeDrive = async (ctx: OwnerContext): Promise<{ pending: boolean }> => {
   ctx.db.run("DELETE FROM drive_files");
   ctx.db.run("DELETE FROM drive_uploads");
   ctx.db.run("DELETE FROM drive_deletions");
+  ctx.db.run("DELETE FROM drive_write_receipts");
   ctx.db.run("DELETE FROM drive_device_files");
   ctx.jobs.cancel(DRIVE_CLEANUP_JOB);
   ctx.jobs.cancel(DRIVE_PRUNE_JOB);
@@ -2176,6 +2418,7 @@ export const driveDomain = {
     DRIVE_USAGE_MIGRATION,
     DRIVE_ATTACHMENTS_MIGRATION,
     DRIVE_SINGLE_POOL_MIGRATION,
+    DRIVE_WRITE_RECEIPTS_MIGRATION,
   ],
   calls: {
     "drive.prepareUpload": {
@@ -2195,6 +2438,7 @@ export const driveDomain = {
         uploadId: string({ min: 1, max: 200 }),
         contentType: optional(string({ max: 1_000 })),
         source: optional(string({ max: 200 })),
+        ifAbsent: optional(boolean()),
       }),
       handler: finalizeUpload,
     },

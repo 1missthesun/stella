@@ -239,8 +239,9 @@ const importViews = async (pass: Pass): Promise<void> => {
 
 /**
  * Each Drive file this account took that it doesn't have at that path, streamed from disk at the
- * version listed: a file changed or replaced since waits for the next pass (a path the account
- * already has keeps the account's file).
+ * version listed: a file changed or replaced since waits for the next pass. A path the account
+ * already has keeps the account's file, including one another device saves there mid-import:
+ * the finalize is create-only, and a kept account file settles the item like an import.
  */
 const importDrive = async (pass: Pass): Promise<void> => {
   const { owner, cloud } = pass;
@@ -276,7 +277,13 @@ const importDrive = async (pass: Pass): Promise<void> => {
           stillCurrent(pass);
           await cloud.call(
             "drive.finalizeUpload",
-            { path: prepared.path, uploadId: prepared.uploadId, contentType: prepared.contentType, source: file.source },
+            {
+              path: prepared.path,
+              uploadId: prepared.uploadId,
+              contentType: prepared.contentType,
+              source: file.source,
+              ifAbsent: true,
+            },
             { signal },
           );
         }

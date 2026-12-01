@@ -587,7 +587,6 @@ export function useFullShellChat({
     noteManualScroll,
     getIsFollowing,
     getShouldFollowSend,
-    getIsEffectivelyAtBottom,
     scrollToBottom,
     releaseFollow,
     followAfterSend,
@@ -641,8 +640,9 @@ export function useFullShellChat({
     return () => cancelAnimationFrame(frame);
   }, [activeConversationId, isPlacingInitialScroll, list.ref, releaseFollow, welcomeOnly]);
   const handleSend = useCallback(async () => {
-    const shouldFollowSend =
-      welcomeOnlyRef.current || getIsEffectivelyAtBottom() || getShouldFollowSend();
+    // Only a reader at or near the end goes down with their send (`shouldFollowSend`); one scrolled up
+    // is reading and stays put.
+    const shouldFollowSend = welcomeOnlyRef.current || getShouldFollowSend();
     const submittedConversationId = activeConversationId;
     const submittedMessage = composerMessageStore.getSnapshot();
     const submittedSelectedText = selectedText;
@@ -703,7 +703,6 @@ export function useFullShellChat({
     chatContext,
     getIsFollowing,
     getShouldFollowSend,
-    getIsEffectivelyAtBottom,
     isStreaming,
     composerMessageStore,
     followAfterSend,

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Press, T, tx } from "../../kit/compat";
 import { useLocalMode } from "./local-mode.styles";
 import { useT } from "@/shared/i18n";
@@ -7,7 +8,7 @@ import { useAuthBootstrapState } from "@/global/auth/BackendAuthProvider";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { accountLabel } from "@/global/auth/hooks/use-account-hint";
 
-export function SessionPausedBanner() {
+export const SessionPausedBanner = memo(function SessionPausedBanner() {
   const s = useLocalMode();
   const t = useT();
   const { storageMode } = useChatStore();
@@ -28,4 +29,4 @@ export function SessionPausedBanner() {
       </Press>
     </row>
   );
-}
+});

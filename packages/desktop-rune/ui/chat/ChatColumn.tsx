@@ -97,10 +97,10 @@ function useComposerAreaReport() {
 }
 
 /** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
-function ScrollToBottomSlot({ flags, hidden, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; onPress: () => void }) {
+const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; onPress: () => void }) {
   const show = useChatScrollFlag(flags, "showScrollButton");
   return show && !hidden ? <ScrollToBottomButton onPress={onPress} /> : null;
-}
+});
 
 function ScrollToBottomButton({ onPress }: { onPress: () => void }) {
   const t = useT();
@@ -313,10 +313,11 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     );
   };
 
+  const jumpToBottom = useCallback(() => scrollToBottom("smooth"), [scrollToBottom]);
   const { visible: replyPeekVisible, previewText: replyPeekText, dismiss: dismissReplyPeek } = assistantReplyPeek;
   const chatReplyPeek = useMemo(
-    () => (replyPeekVisible ? { text: replyPeekText, onJumpToBottom: () => scrollToBottom("smooth"), onDismiss: dismissReplyPeek } : null),
-    [dismissReplyPeek, replyPeekText, replyPeekVisible, scrollToBottom],
+    () => (replyPeekVisible ? { text: replyPeekText, onJumpToBottom: jumpToBottom, onDismiss: dismissReplyPeek } : null),
+    [dismissReplyPeek, jumpToBottom, replyPeekText, replyPeekVisible],
   );
 
   const extraTail = conversation.extraTail;
@@ -356,7 +357,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                   extraTail={chatTail}
                 />
               </MessageReplyContext.Provider>
-              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} onPress={() => scrollToBottom("smooth")} />
+              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} onPress={jumpToBottom} />
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>

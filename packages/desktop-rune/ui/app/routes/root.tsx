@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ChatRuntimeProvider } from "@/context/chat-runtime";
 import { ChatMessageAlerts } from "@/features/chat-alerts/ChatMessageAlerts";
 import { UsageNudges } from "@/features/nudges/UsageNudges";
-import { useChatRuntime } from "@/context/use-chat-runtime";
+import { useChatComposer, useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
 import { OPEN_CONNECT_DIALOG_EVENT } from "@/global/integrations/connect-action";
 import { conversationTabs } from "@/features/chat/services/conversation-tabs-store";
@@ -445,11 +445,23 @@ function ChatCover({ isOnChatRoute, children }: { isOnChatRoute: boolean; childr
   return <CoveredSurface covered={covered && hidden}>{children}</CoveredSurface>;
 }
 
+function RuntimeChatColumn({ conversationId }: { conversationId: string | null }) {
+  const chat = useChatRuntime();
+  return (
+    <ChatColumn
+      conversation={chat.conversation}
+      composer={chat.composer}
+      scroll={chat.scroll}
+      conversationId={conversationId}
+    />
+  );
+}
+
 /** desktop-ui's `RootChrome`: the chat surface and route outlet under the top bar, the stage, and the shell's dialogs. */
 function RootChrome({ conversationId }: { conversationId: string | null }) {
   const navigate = useNavigate();
   const activeDialog = useRouterState({ select: (s) => (s.location.search as { dialog?: "auth" | "connect" }).dialog });
-  const chat = useChatRuntime();
+  const composer = useChatComposer();
 
   const workspaceStageRef = useRef<WorkspaceStageHandle>(null) as RefObject<WorkspaceStageHandle | null>;
 
@@ -529,23 +541,23 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
         : selectedTextContext;
 
       if (hasPrefillText) {
-        chat.composer.setMessage(text);
+        composer.setMessage(text);
       }
       if (hasChatContext || selectedTextContext) {
-        chat.composer.setChatContext(nextChatContext);
+        composer.setChatContext(nextChatContext);
       }
       if (hasSelectedText) {
-        chat.composer.setSelectedText(detail.selectedText ?? null);
+        composer.setSelectedText(detail.selectedText ?? null);
       }
       if (!isOnChatRoute) void navigate({ to: "/chat" });
-      chat.composer.requestFocus?.();
+      composer.requestFocus?.();
     };
 
     window.addEventListener(STELLA_COMPOSE_TEXT_EVENT, handleComposeText);
     return () => {
       window.removeEventListener(STELLA_COMPOSE_TEXT_EVENT, handleComposeText);
     };
-  }, [chat.composer, isOnChatRoute, navigate]);
+  }, [composer, isOnChatRoute, navigate]);
 
   useDisplayPayloadRouting({
     workspaceStageRef,
@@ -567,12 +579,7 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
         <box absolute={{ left: 0, top: 0, right: 0 }} h={SHELL_TOPBAR_HEIGHT} windowDrag />
         <col id="persistent-chat-surface" absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0, bottom: 0 }} hidden={!isOnChatRoute}>
           <ChatCover isOnChatRoute={isOnChatRoute}>
-            <ChatColumn
-              conversation={chat.conversation}
-              composer={chat.composer}
-              scroll={chat.scroll}
-              conversationId={conversationId}
-            />
+            <RuntimeChatColumn conversationId={conversationId} />
           </ChatCover>
         </col>
         <col id="route-outlet-surface" absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0, bottom: 0 }} hidden={isOnChatRoute}>

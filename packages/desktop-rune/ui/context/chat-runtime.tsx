@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 import { useFullShellChat } from "@/shell/use-full-shell-chat";
-import { ChatRuntimeContext } from "@/context/chat-runtime-context";
+import { ChatComposerContext, ChatRuntimeContext } from "@/context/chat-runtime-context";
 import { ChatMessagesContext } from "@/context/chat-messages-context";
 
 type ChatRuntimeProviderProps = {
@@ -21,9 +21,11 @@ export function ChatRuntimeProvider({
 
   return (
     <ChatRuntimeContext.Provider value={runtime}>
-      <ChatMessagesContext.Provider value={messages}>
-        {children}
-      </ChatMessagesContext.Provider>
+      <ChatComposerContext.Provider value={runtime.composer}>
+        <ChatMessagesContext.Provider value={messages}>
+          {children}
+        </ChatMessagesContext.Provider>
+      </ChatComposerContext.Provider>
     </ChatRuntimeContext.Provider>
   );
 }

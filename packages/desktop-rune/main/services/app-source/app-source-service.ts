@@ -2,6 +2,7 @@ import { savedAgeMs, serverNow, steadyNow } from "@stella/contracts/server-clock
 import { friendlyDeviceName } from "@stella/contracts/device-files";
 import {
   LEGACY_UPSTREAM_BRANCH,
+  RUNE_UPSTREAM_BRANCH,
   isMissingRemoteBranch,
   upstreamBranchFromEnv,
   type UpstreamBranch,
@@ -446,10 +447,11 @@ export class AppSourceService {
   private published: string | null = null;
   private syncedFor: string | null = null;
   /**
-   * The upstream branch this install follows (app-source-channel.ts): the one the launcher names, else
-   * main. A namespace without that branch yet is followed on main until it has one.
+   * The upstream branch this install follows (app-source-channel.ts): rune, where every version
+   * without Electron is published. A namespace without that branch yet is followed on main until it
+   * has one.
    */
-  private readonly upstreamBranch: UpstreamBranch = upstreamBranchFromEnv(process.env, LEGACY_UPSTREAM_BRANCH);
+  private readonly upstreamBranch: UpstreamBranch = upstreamBranchFromEnv(process.env, RUNE_UPSTREAM_BRANCH);
   private followedBranch: UpstreamBranch = this.upstreamBranch;
   private readonly releases: ReleaseChannel;
   private forkWatch: { baseUrl: string; stop: () => void } | null = null;

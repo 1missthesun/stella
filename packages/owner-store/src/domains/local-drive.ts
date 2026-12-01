@@ -77,6 +77,33 @@ export const LOCAL_DRIVE_MIGRATION = {
   ],
 };
 
+/**
+ * Each file's creation (`file_id`): kept through new versions of its content, new when a path is used
+ * again after its file was deleted. Which account took a file (`local_owner_imports`, the localImports
+ * domain, which every store with this Drive runs first) follows it and goes when it is deleted.
+ * Claims earlier versions made by path move to the file at that path, unless that file was made after
+ * the claim, when it is another file.
+ */
+export const LOCAL_DRIVE_FILE_IDENTITY_MIGRATION = {
+  id: "localDrive.2-file-identity",
+  statements: [
+    "ALTER TABLE local_drive_files ADD COLUMN file_id TEXT",
+    "UPDATE local_drive_files SET file_id = lower(hex(randomblob(16))) WHERE file_id IS NULL",
+    "CREATE UNIQUE INDEX local_drive_files_file_id ON local_drive_files (file_id)",
+    `INSERT OR IGNORE INTO local_owner_imports (item, subject, mark, updated_at)
+       SELECT 'file:' || f.file_id, c.subject,
+              CASE WHEN c.mark = CAST(f.updated_at AS TEXT) THEN f.blob ELSE c.mark END,
+              c.updated_at
+         FROM local_owner_imports c JOIN local_drive_files f ON c.item = 'drive:' || f.path
+        WHERE f.created_at <= c.updated_at`,
+    "DELETE FROM local_owner_imports WHERE substr(item, 1, 6) = 'drive:'",
+    `CREATE TRIGGER local_drive_files_deleted AFTER DELETE ON local_drive_files
+     BEGIN
+       DELETE FROM local_owner_imports WHERE item = 'file:' || OLD.file_id;
+     END`,
+  ],
+};
+
 type FileRow = {
   path: string;
   blob: string;
@@ -185,7 +212,7 @@ const pathArg = string({ min: 1, max: MAX_PATH_LENGTH * 4 });
 
 export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
   name: "localDrive",
-  migrations: [LOCAL_DRIVE_MIGRATION],
+  migrations: [LOCAL_DRIVE_MIGRATION, LOCAL_DRIVE_FILE_IDENTITY_MIGRATION],
   calls: {
     "drive.prepareUpload": {
       scope: "owner",
@@ -258,11 +285,12 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
             const now = Date.now();
             ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
             ctx.db.run(
-              `INSERT INTO local_drive_files (path, blob, name, size_bytes, content_type, source, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              `INSERT INTO local_drive_files (path, file_id, blob, name, size_bytes, content_type, source, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, name = excluded.name, size_bytes = excluded.size_bytes,
                  content_type = excluded.content_type, source = excluded.source, updated_at = excluded.updated_at`,
               path,
+              crypto.randomUUID(),
               blob,
               nameOf(path),
               staged,

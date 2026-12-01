@@ -15,8 +15,10 @@ import type { Migration } from "./registry.js";
  *    revisions, share links bound to their page): older code sends without receipts, settles edited
  *    schedules, lets a stale refresh overwrite a relinked Google account and changes a page's link by
  *    its file's name.
+ * 2: Stella #64 final review (Gmail sends keyed by their approval): older code keys a send by the
+ *    call's wording and would send a saved draft again that this code recorded as sent.
  */
-export const OWNER_WRITER_GENERATION = 1;
+export const OWNER_WRITER_GENERATION = 2;
 
 /**
  * Migrations that shipped before `Migration.writerFloor` existed, with the generation their semantics

@@ -118,7 +118,7 @@ const PUSH_RETRY_MS = [30_000, 2 * MIN, 8 * MIN, 30 * MIN] as const;
 const DRAFT_DELETE_ATTEMPTS = 3;
 const DRAFT_TOMBSTONE_MS = 14 * DAY;
 const SEND_LEASE_MS = 2 * MIN;
-/** After this long, a handed-over send Gmail doesn't show under its own identity never went out. */
+/** A try handed to Gmail that Gmail still doesn't show after this long is unknown; it is never sent again. */
 const SEND_SETTLE_MS = 10 * MIN;
 const SEND_KEEP_MS = 30 * DAY;
 const QUEUE_PARK_MS = [30 * MIN, 2 * HOUR, 6 * HOUR] as const;
@@ -534,6 +534,27 @@ export const EMAIL_SEND_ENVELOPE_MIGRATION = {
      )`,
     `UPDATE email_accounts SET resync_state = 'needed', resync_baseline = NULL, resync_page_token = NULL,
        history_page_token = NULL WHERE resync_state IS NULL AND history_id IS NOT NULL`,
+  ],
+};
+
+/**
+ * Stella #64 final review. A send is keyed by what was approved (a saved draft by its id, a direct reply by its
+ * envelope), not by the call's wording; older intents of the same draft are found by draft id. Settled intents keep
+ * only their identity and thread, and the draft they sent can't be approved again. Older writers key sends by the
+ * call's wording, would miss these intents and could send a draft twice, so the writer floor goes up.
+ */
+export const EMAIL_SEND_APPROVAL_MIGRATION = {
+  id: "email.12-send-approval",
+  writerFloor: 2,
+  statements: [
+    "CREATE INDEX IF NOT EXISTS email_sends_draft ON email_sends (account, draft_id)",
+    `UPDATE email_sends SET envelope = CASE WHEN json_valid(envelope) THEN json_object(
+       'threadId', COALESCE(json_extract(envelope, '$.envelope.threadId'), ''),
+       'identity', json_extract(envelope, '$.identity')) END
+     WHERE state IN ('sent', 'unknown') AND envelope IS NOT NULL`,
+    `UPDATE email_drafts SET envelope = NULL, body_hash = 'spent'
+     WHERE EXISTS (SELECT 1 FROM email_sends s WHERE s.account = email_drafts.account AND s.draft_id = email_drafts.draft_id
+       AND s.state IN ('sent', 'unknown'))`,
   ],
 };
 
@@ -1982,6 +2003,7 @@ const sweepDurableWork = (ctx: OwnerContext): void => {
   scheduleGateRetry(ctx);
   const push = ctx.db.one<{ at: number | null }>("SELECT MIN(next_at) AS at FROM email_push_outbox WHERE state = 'pending'")?.at;
   if (push) ctx.jobs.schedule(PUSH_JOB, Math.max(push, Date.now() + 1_000), {}, { id: PUSH_JOB });
+  pruneSends(ctx);
   scheduleDraftCleanup(ctx, Date.now() + 1_000);
 };
 
@@ -2551,6 +2573,17 @@ type SendRow = {
 /** The stored plan of one send intent: the approved envelope and the identity every try of it carries. */
 type SendPlan = { envelope: ReplyEnvelope; identity: SendIdentity };
 
+/** What a settled intent keeps: enough to find its send in Gmail later, none of its text or addresses. */
+type SendTrace = { threadId: string; identity: SendIdentity };
+
+/** `email_drafts.body_hash` of a draft whose send settled: it is never approved again. */
+const SPENT_DRAFT = "spent";
+
+/** Rewrites a stored plan (or an older trace) as its trace. */
+const TRACE_SQL = `CASE WHEN json_valid(envelope) THEN json_object(
+    'threadId', COALESCE(json_extract(envelope, '$.envelope.threadId'), json_extract(envelope, '$.threadId'), ''),
+    'identity', json_extract(envelope, '$.identity')) END`;
+
 const sendRow = (db: OwnerDbReader, intentId: string): SendRow | null =>
   db.one<SendRow>("SELECT * FROM email_sends WHERE intent_id = ?", intentId);
 
@@ -2567,22 +2600,40 @@ const parsePlan = (value: string | null): SendPlan | null => {
   }
 };
 
+const parseTrace = (value: string | null): SendTrace | null => {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as { threadId?: unknown; envelope?: { threadId?: unknown }; identity?: Partial<SendIdentity> };
+    const identity = parsed.identity;
+    if (typeof identity?.messageId !== "string" || typeof identity.sendKey !== "string") return null;
+    const threadId =
+      typeof parsed.threadId === "string" ? parsed.threadId : typeof parsed.envelope?.threadId === "string" ? parsed.envelope.threadId : "";
+    return { threadId, identity: { messageId: identity.messageId, sendKey: identity.sendKey } };
+  } catch {
+    return null;
+  }
+};
+
 const UNKNOWN_SEND =
-  "Not sent again: an earlier try of this reply may have gone out and Gmail can't confirm it either way. Check the thread with the user; to send it anyway, draft it again and send that new draft.";
+  "Not sent again: an earlier try of this reply was handed to Gmail and Gmail can't confirm whether it went out (a missing Sent copy doesn't prove it didn't). Check the thread with the user; to send it anyway, draft it again and send that new draft.";
 
 const busySend = (): never => {
   throw new RpcError("CONFLICT", "This reply is being sent right now; it is not sent twice. Check the thread in a minute.");
 };
 
-/** What an existing intent already settles, before anything is read or sent. */
-const settledSend = (row: SendRow | null, account: string, now: number): string | null => {
-  if (!row) return null;
-  if (row.state === "sent") {
-    return `Already sent from ${account} (${new Date(row.finished_at ?? row.started_at).toISOString()}); not sent again.`;
-  }
-  if (row.state === "unknown") return UNKNOWN_SEND;
-  if (now - row.started_at < SEND_LEASE_MS) busySend();
-  return null;
+const alreadySent = (row: SendRow, account: string): string =>
+  `Already sent from ${account} (${new Date(row.finished_at ?? row.started_at).toISOString()}); not sent again.`;
+
+/** A settled send keeps only its trace, and the draft it sent can't be approved again. */
+const trimSettled = (ctx: OwnerContext, intentId: string): void => {
+  ctx.db.run(`UPDATE email_sends SET envelope = ${TRACE_SQL} WHERE intent_id = ? AND state IN ('sent', 'unknown')`, intentId);
+  ctx.db.run(
+    `UPDATE email_drafts SET envelope = NULL, body_hash = ?
+      WHERE EXISTS (SELECT 1 FROM email_sends s WHERE s.intent_id = ? AND s.state IN ('sent', 'unknown')
+        AND s.account = email_drafts.account AND s.draft_id = email_drafts.draft_id)`,
+    SPENT_DRAFT,
+    intentId,
+  );
 };
 
 const settleSend = (ctx: OwnerContext, intentId: string, claim: string, state: "sent" | "unknown", sentId = ""): void => {
@@ -2594,6 +2645,7 @@ const settleSend = (ctx: OwnerContext, intentId: string, claim: string, state: "
     intentId,
     claim,
   );
+  trimSettled(ctx, intentId);
 };
 
 /** Gives the lease back while keeping the intent and its identity, so the next try reconciles at once. */
@@ -2605,28 +2657,87 @@ const releaseSend = (ctx: OwnerContext, intentId: string, claim: string): void =
   ctx.db.run("DELETE FROM email_sends WHERE intent_id = ? AND claim = ? AND state = 'sending'", intentId, claim);
 };
 
+/** Gmail refused the request itself, so it wasn't accepted for delivery. A timeout, a 5xx or a lost answer may have been. */
 const definitelyRejected = (error: unknown): boolean =>
   error instanceof GoogleApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+
+const leased = (row: SendRow, now: number): boolean => row.state === "sending" && row.claim !== null && now - row.started_at < SEND_LEASE_MS;
+
+type Prior = { answer: string } | { resume: SendRow } | null;
+
+/**
+ * What earlier intents of the same approval settle. Sent is final; a try that may have reached Gmail is looked for
+ * again and otherwise stays unknown; a lone intent that is not running is resumed; several open intents of one
+ * approval (left by servers that keyed sends by the call's wording) can't be told apart and become unknown.
+ */
+const priorSend = async (ctx: OwnerContext, get: Fetcher, account: string, rows: SendRow[]): Promise<Prior> => {
+  if (rows.length === 0) return null;
+  const sent = rows.find((row) => row.state === "sent");
+  if (sent) return { answer: alreadySent(sent, account) };
+  const now = Date.now();
+  if (rows.some((row) => leased(row, now))) busySend();
+  const open = rows.filter((row) => row.state === "sending");
+  for (const row of open) {
+    if (row.dispatched_at !== null) continue;
+    ctx.db.run("DELETE FROM email_sends WHERE intent_id = ? AND state = 'sending' AND dispatched_at IS NULL AND claim IS ? AND started_at = ?", row.intent_id, row.claim, row.started_at);
+  }
+  const left = rows.filter((row) => row.state !== "sending" || row.dispatched_at !== null);
+  if (left.length === 0) return null;
+  if (left.length === 1 && left[0]!.state === "sending" && parsePlan(left[0]!.envelope)) return { resume: left[0]! };
+  for (const row of left) {
+    if (row.state !== "sending") continue;
+    ctx.db.run(
+      "UPDATE email_sends SET state = 'unknown', finished_at = ?, claim = NULL WHERE intent_id = ? AND state = 'sending' AND claim IS ? AND started_at = ?",
+      now,
+      row.intent_id,
+      row.claim,
+      row.started_at,
+    );
+    trimSettled(ctx, row.intent_id);
+  }
+  for (const row of left) {
+    const trace = parseTrace(row.envelope);
+    if (!trace) continue;
+    let found: string | null = null;
+    try {
+      found = await gmailFindSent(get, trace.threadId, trace.identity);
+    } catch (error) {
+      log("send_recheck_failed", { owner: ctx.ownerId.slice(0, 12), message: errorText(error) });
+    }
+    if (!found) continue;
+    ctx.db.run(
+      "UPDATE email_sends SET state = 'sent', sent_id = ?, finished_at = ?, claim = NULL WHERE intent_id = ? AND state IN ('unknown', 'sending')",
+      found,
+      Date.now(),
+      row.intent_id,
+    );
+    trimSettled(ctx, row.intent_id);
+    return { answer: `Already sent from ${account}; the earlier try went through, so it was not sent again.` };
+  }
+  return { answer: UNKNOWN_SEND };
+};
 
 type Approval = { envelope: ReplyEnvelope } | { refusal: string };
 
 /**
- * Turns what the user approved into one envelope. A named draft counts only when it is still the exact revision Stella
- * saved with that envelope; a draft saved before envelopes were recorded counts only when its revision, text and
- * Stella's own record of it all still agree, and otherwise needs approving again.
+ * A named draft counts only when it is still the exact revision Stella saved with its envelope. A draft saved before
+ * envelopes were recorded counts only when its revision, text and Stella's own record of it all still agree and Gmail
+ * shows it answering the named message in that message's thread; otherwise it needs approving again.
  */
-const approvedEnvelope = async (
+const approvedDraft = async (
   ctx: OwnerContext,
   get: Fetcher,
   account: string,
-  input: { messageId: string; body: string; bodyHash: string; draftId: string; all: boolean },
+  input: { messageId: string; body: string; bodyHash: string; draftId: string },
 ): Promise<Approval> => {
-  if (!input.draftId) return { envelope: envelopeFor(await replyTarget(get, account, input.messageId, input.all), input.body, input.messageId) };
   const made = ctx.db.one<{ message_id: string; body_hash: string; envelope: string | null }>(
     "SELECT message_id, body_hash, envelope FROM email_drafts WHERE account = ? AND draft_id = ?",
     account,
     input.draftId,
   );
+  if (made?.body_hash === SPENT_DRAFT) {
+    return { refusal: `Nothing was sent: draft ${input.draftId} was already sent by Stella, or may have been. Check the thread with the user.` };
+  }
   const draft = await gmailGetDraft(get, input.draftId);
   if (!draft) {
     return {
@@ -2656,6 +2767,12 @@ const approvedEnvelope = async (
   if (made.message_id !== draft.messageId || made.body_hash !== input.bodyHash || sameText(draft.text) !== sameText(input.body)) return changed();
   const to = addressEntries(draft.to);
   if (to.length === 0) return changed();
+  const target = await replyTarget(get, account, input.messageId, false);
+  if (!target.rfcId || draft.threadId !== target.threadId || draft.inReplyTo.trim() !== target.rfcId) {
+    return {
+      refusal: `Nothing was sent: draft ${input.draftId} was saved before Stella recorded which email a draft answers, and Gmail doesn't show it answering message ${input.messageId}. Draft the reply again and send that draft once the user approves it.`,
+    };
+  }
   return {
     envelope: {
       v: 1,
@@ -2665,64 +2782,87 @@ const approvedEnvelope = async (
       cc: addressEntries(draft.cc),
       subject: draft.subject.trim(),
       body: input.body,
-      inReplyTo: draft.inReplyTo.trim(),
+      inReplyTo: target.rfcId,
       references: draft.references.trim(),
     },
   };
 };
 
 /**
- * One send per approved reply, carrying exactly the approved envelope. The intent stores the envelope and the send's
- * own Message-ID before Gmail is called; the claim is checked right before dispatch; a try that may have gone out is
- * settled by finding that identity in Gmail, never by matching text. Editable drafts are left as they are.
+ * One send per approval. A saved draft is approved once, by its id, whatever else the call says; a reply sent
+ * directly is approved by its exact envelope. The intent stores the envelope and the send's own Message-ID before
+ * Gmail is called, and the claim is checked right before dispatch. A try handed to Gmail is never repeated: it is
+ * settled by finding that identity in Gmail and otherwise stays unknown, unless Gmail refused the request itself.
+ * Editable drafts are left as they are.
  */
 const sendReply = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => {
   const { messageId, body } = replyArgs(args, "send");
   enforceOwnerRateLimit(ctx.db, ctx.now, "email.mail.reply", { count: 30, windowMs: HOUR }, "Too many emails sent. Try again later.");
   const account = await accountFor(ctx, text(args, "account", 320));
   const draftId = text(args, "draft", 128);
-  const all = args.all === true;
   const bodyHash = await sha256Hex(sameText(body));
-  const intentId = await sha256Hex(JSON.stringify([account.email, messageId, draftId, bodyHash, all]));
   const get = await account.get();
-  const settled = settledSend(sendRow(ctx.db, intentId), account.email, Date.now());
-  if (settled) return settled;
 
-  let plan: SendPlan;
-  let claim = crypto.randomUUID();
-  let earlier: number | null = null;
-  const existing = sendRow(ctx.db, intentId);
-  if (existing) {
-    const stored = parsePlan(existing.envelope);
-    if (!stored) {
-      ctx.db.run("UPDATE email_sends SET state = 'unknown', finished_at = ? WHERE intent_id = ? AND state = 'sending'", Date.now(), intentId);
-      return UNKNOWN_SEND;
-    }
-    ctx.db.run(
-      "UPDATE email_sends SET claim = ?, started_at = ? WHERE intent_id = ? AND state = 'sending' AND claim IS ? AND started_at = ?",
-      claim,
-      Date.now(),
-      intentId,
-      existing.claim,
-      existing.started_at,
-    );
-    if (sendRow(ctx.db, intentId)?.claim !== claim) busySend();
-    plan = stored;
-    earlier = existing.dispatched_at;
+  let direct: ReplyEnvelope | null = null;
+  let intentId: string;
+  let priors: () => SendRow[];
+  if (draftId) {
+    intentId = await sha256Hex(JSON.stringify(["draft", account.email, draftId]));
+    priors = () => ctx.db.all<SendRow>("SELECT * FROM email_sends WHERE account = ? AND draft_id = ?", account.email, draftId);
   } else {
-    let approval: Approval;
     try {
-      approval = await approvedEnvelope(ctx, get, account.email, { messageId, body, bodyHash, draftId, all });
+      direct = envelopeFor(await replyTarget(get, account.email, messageId, args.all === true), body, messageId);
     } catch (error) {
       if (error instanceof RpcError) throw error;
       return googleFailure(error);
     }
-    if ("refusal" in approval) return approval.refusal;
-    const raced = settledSend(sendRow(ctx.db, intentId), account.email, Date.now());
-    if (raced) return raced;
-    if (sendRow(ctx.db, intentId)) busySend();
-    plan = { envelope: approval.envelope, identity: sendIdentity() };
-    claim = crypto.randomUUID();
+    intentId = await sha256Hex(JSON.stringify(["reply", account.email, direct]));
+    const worded = await Promise.all([true, false].map((all) => sha256Hex(JSON.stringify([account.email, messageId, "", bodyHash, all]))));
+    priors = () => ctx.db.all<SendRow>("SELECT * FROM email_sends WHERE intent_id IN (?, ?, ?)", intentId, ...worded);
+  }
+
+  const prior = await priorSend(ctx, get, account.email, priors());
+  if (prior && "answer" in prior) return prior.answer;
+
+  let plan: SendPlan;
+  let claim = crypto.randomUUID();
+  let handedOver: number | null = null;
+  if (prior) {
+    const row = prior.resume;
+    ctx.db.run(
+      "UPDATE email_sends SET claim = ?, started_at = ? WHERE intent_id = ? AND state = 'sending' AND claim IS ? AND started_at = ?",
+      claim,
+      Date.now(),
+      row.intent_id,
+      row.claim,
+      row.started_at,
+    );
+    if (sendRow(ctx.db, row.intent_id)?.claim !== claim) busySend();
+    intentId = row.intent_id;
+    plan = parsePlan(row.envelope)!;
+    handedOver = row.dispatched_at;
+  } else {
+    let envelope: ReplyEnvelope;
+    if (direct) {
+      envelope = direct;
+    } else {
+      let approval: Approval;
+      try {
+        approval = await approvedDraft(ctx, get, account.email, { messageId, body, bodyHash, draftId });
+      } catch (error) {
+        if (error instanceof RpcError) throw error;
+        return googleFailure(error);
+      }
+      if ("refusal" in approval) return approval.refusal;
+      envelope = approval.envelope;
+    }
+    const raced = priors();
+    if (raced.length > 0) {
+      const settled = await priorSend(ctx, get, account.email, raced);
+      if (settled && "answer" in settled) return settled.answer;
+      busySend();
+    }
+    plan = { envelope, identity: sendIdentity() };
     ctx.db.run(
       `INSERT INTO email_sends (intent_id, account, message_id, draft_id, state, started_at, envelope, claim)
        VALUES (?, ?, ?, ?, 'sending', ?, ?, ?)`,
@@ -2740,7 +2880,7 @@ const sendReply = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => 
     ? ` Gmail still lists draft ${draftId}; Stella removes it once the Email page lets go of it, unless it was edited in Gmail.`
     : "";
 
-  if (earlier !== null) {
+  if (handedOver !== null) {
     let found: string | null;
     try {
       found = await gmailFindSent(get, plan.envelope.threadId, plan.identity);
@@ -2753,26 +2893,28 @@ const sendReply = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => 
       settleSend(ctx, intentId, claim, "sent", found);
       return `Already sent from ${account.email} to ${recipients}; the earlier try went through, so it was not sent again.${keptDraft}`;
     }
-    if (Date.now() - earlier < SEND_SETTLE_MS) {
+    if (Date.now() - handedOver < SEND_SETTLE_MS) {
       pauseSend(ctx, intentId, claim);
       throw new RpcError(
         "UNAVAILABLE",
         "An earlier try of this reply was handed to Gmail moments ago and Gmail doesn't show it yet; nothing was sent again. Try again in a few minutes.",
       );
     }
+    settleSend(ctx, intentId, claim, "unknown");
+    log("send_unknown", { owner: ctx.ownerId.slice(0, 12) });
+    return UNKNOWN_SEND;
   }
 
   // The fence: nothing awaits between this check, the dispatch stamp and the call to Gmail.
   const current = sendRow(ctx.db, intentId);
-  if (current?.state !== "sending" || current.claim !== claim) busySend();
+  if (current?.state !== "sending" || current.claim !== claim || current.dispatched_at !== null) busySend();
   ctx.db.run("UPDATE email_sends SET dispatched_at = ? WHERE intent_id = ? AND claim = ?", Date.now(), intentId, claim);
   let sentId: string;
   try {
     sentId = (await gmailSendEnvelope(get, plan.envelope, plan.identity)).id;
   } catch (error) {
     if (definitelyRejected(error)) {
-      if (earlier !== null) settleSend(ctx, intentId, claim, "unknown");
-      else releaseSend(ctx, intentId, claim);
+      releaseSend(ctx, intentId, claim);
       return googleFailure(error);
     }
     pauseSend(ctx, intentId, claim);
@@ -2785,6 +2927,42 @@ const sendReply = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => 
   settleSend(ctx, intentId, claim, "sent", sentId);
   log("sent", { owner: ctx.ownerId.slice(0, 12) });
   return `Sent from ${account.email} to ${recipients}, in the thread.${keptDraft}`;
+};
+
+/**
+ * Old intents age out with Stella's record of the draft they sent, so neither can approve a send again; a try
+ * handed to Gmail that nobody came back for becomes unknown. Unsent drafts' envelopes age out the same way.
+ */
+const pruneSends = (ctx: OwnerContext): void => {
+  const now = Date.now();
+  const stale = ctx.db.all<{ intent_id: string }>(
+    `SELECT intent_id FROM email_sends WHERE state = 'sending' AND dispatched_at IS NOT NULL AND dispatched_at < ?
+      AND (claim IS NULL OR started_at < ?)`,
+    now - SEND_SETTLE_MS,
+    now - SEND_LEASE_MS,
+  );
+  for (const { intent_id } of stale) {
+    ctx.db.run("UPDATE email_sends SET state = 'unknown', finished_at = ?, claim = NULL WHERE intent_id = ? AND state = 'sending'", now, intent_id);
+    trimSettled(ctx, intent_id);
+  }
+  ctx.db.run(
+    "DELETE FROM email_sends WHERE state = 'sending' AND dispatched_at IS NULL AND (claim IS NULL OR started_at < ?)",
+    now - SEND_LEASE_MS,
+  );
+  const old = now - SEND_KEEP_MS;
+  ctx.db.run(
+    `DELETE FROM email_drafts WHERE EXISTS (SELECT 1 FROM email_sends s WHERE s.account = email_drafts.account
+       AND s.draft_id = email_drafts.draft_id AND s.state IN ('sent', 'unknown') AND COALESCE(s.finished_at, s.started_at) < ?)`,
+    old,
+  );
+  ctx.db.run("DELETE FROM email_sends WHERE state IN ('sent', 'unknown') AND COALESCE(finished_at, started_at) < ?", old);
+  ctx.db.run(
+    `DELETE FROM email_drafts WHERE created_at < ?
+       AND NOT EXISTS (SELECT 1 FROM email_sends s WHERE s.account = email_drafts.account AND s.draft_id = email_drafts.draft_id)
+       AND NOT EXISTS (SELECT 1 FROM email_draft_cleanup c WHERE c.account = email_drafts.account
+         AND c.draft_id = email_drafts.draft_id AND c.state IN ('pending', 'deleting'))`,
+    old,
+  );
 };
 
 const archive = async (ctx: OwnerContext, args: ToolArgs): Promise<string> => {
@@ -3207,6 +3385,7 @@ const runningEmailDomain = {
     EMAIL_DROP_OLD_DIGEST_MIGRATION,
     EMAIL_RELIABILITY_MIGRATION,
     EMAIL_SEND_ENVELOPE_MIGRATION,
+    EMAIL_SEND_APPROVAL_MIGRATION,
     EMAIL_WRITE_FENCES_MIGRATION,
   ],
   calls: {

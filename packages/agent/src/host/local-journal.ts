@@ -322,7 +322,10 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
     },
     /** The turn a device asked to stop, as this computer knows it. */
     turnOf(conversationId: string, turnId: string) {
-      return [...book(conversationId).turns.values()].find((turn) => turn.turnId === turnId && !turn.ended) ?? null;
+      for (const [localTurnId, turn] of book(conversationId).turns) {
+        if (turn.turnId === turnId && !turn.ended) return { ...turn, localTurnId };
+      }
+      return null;
     },
     subscribe(listener: (change: LocalJournalChange) => void) {
       listeners.add(listener);

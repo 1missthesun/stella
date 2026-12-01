@@ -198,7 +198,8 @@ export type PiChatPlacedResult = {
 
 export type PiChatRequest =
   | { op: "submit"; conversationId: string; requestId: string; text: string; send?: PiChatSend }
-  | { op: "abort"; conversationId: string; dispatchIds?: string[] }
+  /** `localTurnId` stops only that turn of this computer's journal, and nothing once it has ended. */
+  | { op: "abort"; conversationId: string; dispatchIds?: string[]; localTurnId?: string }
   | { op: "watch"; conversationId: string }
   | { op: "unwatch"; conversationId: string }
   | { op: "older"; conversationId: string; beforeEntryId: number }

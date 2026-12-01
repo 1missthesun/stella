@@ -142,7 +142,7 @@ import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { localLogMirror, type DesktopLocalLog, type LocalLogMirror } from "./desktop-local-log.ts";
 import { desktopGatewayAccess, resolveStellaModels } from "./desktop-gateway.ts";
 import { desktopContextSources, desktopBoardSource } from "./desktop-sources.ts";
-import { afterStop, stopStella } from "../stella/stop.ts";
+import { afterStop, stopStella, stopTurn } from "../stella/stop.ts";
 import {
   appendedEntries,
   onConversationChange,
@@ -2420,9 +2420,10 @@ export function desktopChats(options: DesktopChatsOptions) {
    * Stella's reply leaves it queued. An idle conversation with such input starts a run for it, as it would have for
    * the same input arriving just after the stop.
    */
-  const answerKept = async (chat: Pick<Chat, "harness" | "root">): Promise<void> => {
+  /** Answers input still queued once a stop ended the run: what a stop keeps, or with `all`, everything a turn's stop left queued. */
+  const answerKept = async (chat: Pick<Chat, "harness" | "root">, all = false): Promise<void> => {
     const inbox = await chat.harness.snapshot(InboxDoc, chat.root.id, context);
-    if (!inbox?.items.some((item) => item.mode !== "write" && item.onAbort === "keep")) return;
+    if (!inbox?.items.some((item) => item.mode !== "write" && (all || item.onAbort === "keep"))) return;
     if ((await chat.harness.snapshot(LiveDoc, chat.root.id, context))?.run) return;
     await followPickedModel(chat);
     await chat.root.submit({ type: "continue" }, context).catch((error: unknown) => {
@@ -3377,6 +3378,16 @@ export function desktopChats(options: DesktopChatsOptions) {
         case "abort": {
           const chat = await open(request.conversationId);
           await modelsSettled(chat);
+          if (request.localTurnId !== undefined) {
+            const stopped = await stopTurn(chat.harness, chat.root, request.localTurnId, context, () => {
+              const interrupts = cliEngines.map((engine) => engine.rootTurns(request.conversationId));
+              return () => {
+                for (const interrupt of interrupts) interrupt();
+              };
+            });
+            if (stopped && (await brainHost(request.conversationId)) === null) await answerKept(chat, true);
+            return { ok: stopped };
+          }
           for (const engine of cliEngines) engine.abort(request.conversationId);
           await stopStella(chat.harness, chat.root, context);
           if ((await brainHost(request.conversationId)) === null) await answerKept(chat);

@@ -2092,6 +2092,17 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         abortTurn(session.turn, "Stopped.");
       }
     },
+    /** The root turns in flight now, to stop later without reaching a turn started after this. */
+    rootTurns(conversationId: string): () => void {
+      const turns: Turn[] = [];
+      for (const session of sessions.values()) {
+        const ref = session.binding.session;
+        if (ref.conversationId === conversationId && ref.threadId === undefined && session.turn && !session.turn.done) turns.push(session.turn);
+      }
+      return () => {
+        for (const turn of turns) abortTurn(turn, "Stopped.");
+      };
+    },
     stop(conversationId: string, threadId: string) {
       for (const [id, session] of sessions) {
         const ref = session.binding.session;

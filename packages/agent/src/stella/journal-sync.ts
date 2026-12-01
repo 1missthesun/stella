@@ -384,6 +384,13 @@ export const journalSeqOf = (entry: Pick<EntryRecord, "data"> | undefined): numb
   return typeof seq === "number" ? seq : undefined;
 };
 
+/** A prompt written here that opens a turn of this computer's own in the chat's journal. */
+export const startsJournalTurn = (entry: Pick<EntryRecord, "kind" | "model" | "data">): boolean => {
+  const message = entry.model?.[0] as (Message & { source?: string }) | undefined;
+  if (!message || entry.kind !== "pi.user" || message.role !== "user" || message.source === "voice") return false;
+  return (entry.data as { localOnly?: unknown } | undefined)?.localOnly !== true && journalSeqOf(entry) === undefined;
+};
+
 const asWritten = ({ message, hidden, clientMsgId, seq }: JournalMessage): Message => {
   if (message.role !== "user") return message;
   const parts = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;

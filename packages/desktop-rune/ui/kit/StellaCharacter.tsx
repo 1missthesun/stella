@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, type MutableRefObject, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type MutableRefObject, type ReactNode } from "react";
 import type { StellaCharacterShape, StellaCharacterState } from "@/ui/stella-character/rig-model";
 import { GLOW_STOPS } from "./stella-mark/art";
 import { MarkDirector } from "./stella-mark/director";
@@ -84,9 +84,10 @@ function renderNode(node: MarkNode, scene: MarkScene, px: number): ReactNode {
 
 /**
  * The Stella mark drawn by the engine: the rig's motion is laid out ahead as static drawings and
- * short sheets, and engine loops play them, so nothing is redrawn on the host while it moves.
+ * short sheets, and engine loops play them, so nothing is redrawn on the host while it moves. It
+ * renders again only when its own props or scene change, not with the indicator around it.
  */
-export function StellaCharacter({ size, state = "idle", shape = "star", ink = "aurora", eyeColor, glow = false, paused = false, handleRef }: StellaCharacterProps) {
+export const StellaCharacter = memo(function StellaCharacter({ size, state = "idle", shape = "star", ink = "aurora", eyeColor, glow = false, paused = false, handleRef }: StellaCharacterProps) {
   const t = useTokens();
   const px = size ?? 22;
   const eye = resolveVar(eyeColor ?? "var(--stella-mark-bg, #101014)", t.vars);
@@ -147,10 +148,12 @@ export function StellaCharacter({ size, state = "idle", shape = "star", ink = "a
   }, [director, handleRef]);
 
   const scene = director.scene;
+  const layers = useMemo(() => scene.layers.map((node) => renderNode(node, scene, px)), [scene, px]);
+  const burst = useMemo(() => (scene.burst ? renderNode(scene.burst, scene, px) : null), [scene, px]);
   return (
     <box w={px} h={px} shrink={false} inert>
-      {scene.layers.map((node) => renderNode(node, scene, px))}
-      {scene.burst ? renderNode(scene.burst, scene, px) : null}
+      {layers}
+      {burst}
     </box>
   );
-}
+});

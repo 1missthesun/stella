@@ -327,6 +327,37 @@ export class MarkSim {
     return c;
   }
 
+  /**
+   * A copy whose clock reads 0 now, its other times kept relative to now to a thousandth of a
+   * millisecond: the same motion from the same place then draws the same, wherever the clock
+   * happened to stand (each freshly mounted mark draws the same strip).
+   */
+  rebased(): MarkSim {
+    const c = this.clone();
+    const t0 = this.time;
+    const r = (v: number) => Math.round((v - t0) * 1000) / 1000;
+    c.time = 0;
+    c.activityStart = r(this.activityStart);
+    c.prevActivityStart = r(this.prevActivityStart);
+    c.ambientStart = r(this.ambientStart);
+    if (this.bounceStart !== null) c.bounceStart = r(this.bounceStart);
+    if (this.release) c.release = { ...this.release, at: r(this.release.at) };
+    c.eyes = { ...this.eyes, at: r(this.eyes.at), loopAt: r(this.eyes.loopAt) };
+    return c;
+  }
+
+  /** Everything `look` reads, for a sim at time 0 (`rebased`): two sims with the same one draw the same. */
+  signature(): string {
+    const shapeName = (shape: typeof this.shape) => Object.keys(SHAPES).find((k) => SHAPES[k as StellaCharacterShape] === shape) ?? "";
+    const spring = (s: Spring) => [s.x, s.v, s.t];
+    return JSON.stringify([
+      this.time, this.state, this.shapeName, shapeName(this.shape), shapeName(this.shapeFrom), this.size, this.stepMs,
+      spring(this.env), spring(this.fade), spring(this.shapeMix), spring(this.blink),
+      this.activity, this.prevActivity, this.activityStart, this.prevActivityStart, this.ambientStart, this.bounceStart, this.release,
+      this.eyes.from, this.eyes.at, this.eyes.loopAt,
+    ]);
+  }
+
   advance(to: number) {
     const dt = to - this.time;
     if (dt <= 0) return;

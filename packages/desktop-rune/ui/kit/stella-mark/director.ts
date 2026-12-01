@@ -42,7 +42,7 @@ export class MarkDirector {
     if (paused || reduced) this.showStill();
     else if (this.sim.activity) {
       this.sim.enter(t);
-      this.showTransition();
+      this.showTransition(t);
     } else this.showSteady();
   }
 
@@ -105,11 +105,10 @@ export class MarkDirector {
     this.scene = { layers: stillLayers(this.cfg, this.sim, ++this.epoch), eyes: null, burst: this.scene.burst };
   }
 
-  private showTransition() {
+  private showTransition(t = this.now()) {
     this.steady = false;
     this.cancel(this.eyeTimer);
     this.eyeTimer = null;
-    const t = this.now();
     this.sim.advance(t);
     this.settleAt = t + TRANSITION_MS;
     this.sim.eyes = { ...this.sim.eyes, loopAt: this.settleAt };

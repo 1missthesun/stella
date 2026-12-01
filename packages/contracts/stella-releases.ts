@@ -66,7 +66,6 @@ export const stellaReleases: readonly StellaRelease[] = [
       "Views Stella makes show as a card under its reply, tables read better, and links inside a view open.",
       "Dictation keeps the last word you said before you stop or send.",
       "A message that couldn't be sent says so, with Retry.",
-      "Liquid glass is back in the dock, and chat emotes like :catJAM: and :monkaS: show up again.",
     ],
     more: [
       "A task that sets up a follow-up comes back with its report when the follow-up runs.",

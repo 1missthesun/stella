@@ -418,6 +418,8 @@ export type RemoteAgentHost = {
       model?: string;
       parentThreadId?: string;
       workspace?: AgentWorkspaceSize;
+      /** The id the agent takes, when its starter already named it (a scheduled task the account follows). */
+      threadId?: string;
     },
     context: Context,
   ): Promise<{ threadId: string; waiting?: boolean; note?: string }>;
@@ -3134,9 +3136,17 @@ export function stellaAgents(host: StellaAgentsHost) {
     context: Context,
   ): Promise<{ threadId: string; existing: boolean }> => {
     const root = await harness.root(context);
+    const rootAgent = await root.agent(context);
+    // Like spawn_agent: where this conversation's model starts its agents on an engine of their own (Claude Code in
+    // the cloud runs them as agent threads in containers), an agent the host starts goes there too.
+    const requested = args.model ? undefined : host.defaultAgentModel?.(rootAgent);
+    const choice = requested ? await chooseAgentModel(requested, rootAgent, undefined, context) : undefined;
+    if (requested && choice && "engine" in choice) {
+      return await startOnEngine(harness, root.id, { ...args, model: requested, engine: choice.engine }, context);
+    }
     const runsOn: RunsOn = args.model
       ? { model: args.model, ...(args.thinkingLevel ? { thinkingLevel: args.thinkingLevel } : {}) }
-      : childRun(await root.agent(context));
+      : childRun(rootAgent);
     if (args.model) await host.ensureModel?.(args.model, context);
     return await harness.commit(async (tx) => {
       const created = await createAgent(tx, {
@@ -3156,6 +3166,48 @@ export function stellaAgents(host: StellaAgentsHost) {
         if (record) record.catchUp = true;
       }
       return created;
+    }, context);
+  };
+
+  const startOnEngine = async (
+    harness: Harness,
+    rootId: ConversationId,
+    args: { key: string; description: string; prompt: string; threadId?: string; origin?: AgentOrigin; model: string; engine: string },
+    context: Context,
+  ): Promise<{ threadId: string; existing: boolean }> => {
+    const callKey = `host:${args.key}`;
+    const prior = await harness.commit(async (tx) => (await tx.doc(StellaAgentsDoc, rootId)).calls[callKey], context);
+    if (prior) return { threadId: prior.threadId, existing: true };
+    const engineHost = host.engine?.(args.engine);
+    if (!engineHost) throw new Error(`"${args.model}" runs on ${args.engine}, which this host cannot start agents on.`);
+    const description = args.description.trim() || "agent";
+    const { threadId } = await engineHost.start(
+      {
+        key: callKey,
+        description,
+        prompt: args.prompt,
+        model: args.model,
+        ...(args.threadId ? { threadId: args.threadId } : {}),
+      },
+      context,
+    );
+    const placement = host.rootPlacement;
+    return await harness.commit(async (tx) => {
+      const state = await tx.doc(StellaAgentsDoc, rootId);
+      const known = state.calls[callKey];
+      if (known) return { threadId: known.threadId, existing: true };
+      state.agents[threadId] = {
+        conversationId: -1,
+        description,
+        placement: { kind: placement.kind, ...(placement.kind === "device" ? { deviceId: placement.deviceId } : {}) },
+        reported: [],
+        engine: args.engine,
+        startedAt: Date.now(),
+        ...(args.origin ? { origin: args.origin } : {}),
+      };
+      state.calls[callKey] = { threadId, reporter: -1 };
+      noteRemote(state, threadId, { kind: "started" });
+      return { threadId, existing: false };
     }, context);
   };
 

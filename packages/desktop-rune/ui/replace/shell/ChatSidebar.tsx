@@ -8,7 +8,7 @@ import { SafeguardChatCard } from "@/features/chat/SafeguardChatCard";
 import { useChatScrollManagement } from "@/shell/use-chat-scroll-management";
 import { ConnectorConnectCard } from "@/app/chat/ConnectorConnectCard";
 import { ComposerNotice } from "@/app/chat/ComposerNotice";
-import { Composer } from "../../chat/Composer";
+import { Composer, COMPOSER_CAPPED_PAD_X } from "../../chat/Composer";
 import { setSelectionHideZone } from "../../shell/selection/AskStellaSelectionChip";
 import { useRetainedSurfaceActive } from "../../kit";
 import type { Layout } from "../../../host/rune-jsx/props";
@@ -23,6 +23,7 @@ import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import { useCapturedChatContext } from "@/shell/use-captured-chat-context";
 import { UnderGlassContext, type LegendContentStyle } from "../../chat/ChatTimeline";
+import { ComposerLeadRow } from "../../chat/ComposerLeadRow";
 import { useFileDrop } from "../../chat/use-file-drop";
 import { useViewport } from "../../kit/viewport";
 
@@ -254,6 +255,11 @@ function AccountScopedChatPanelTab({
           />
         </UnderGlassContext.Provider>
         <col absolute={{ left: 0, right: 0, bottom: 0 }} raise={2} onLayout={(r) => setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h))}>
+          {replyPeek ? (
+            <row w="full" h={0} px={wideLayout ? COMPOSER_CAPPED_PAD_X : narrowWindow ? 6 : 12} justify="center">
+              <ComposerLeadRow replyPeek={replyPeek} />
+            </row>
+          ) : null}
           <col id="chat-sidebar-composer" w="full" shrink={false} align="center" gap={6} px={wideLayout ? 24 : narrowWindow ? 6 : 12}>
             <ConnectorConnectCard compact conversationId={conversationId} />
             <CloudBrowserInterventionCard compact conversationId={conversationId} />
@@ -272,7 +278,6 @@ function AccountScopedChatPanelTab({
             onSend={() => void sendCurrentMessage()}
             onStop={requestStop}
             isDragOver={isDragOver}
-            replyPeek={replyPeek}
             suggestionsActive={false}
             variant={wideLayout ? "sidebar-wide" : "sidebar"}
           />

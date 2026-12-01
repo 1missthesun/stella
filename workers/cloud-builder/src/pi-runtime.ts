@@ -254,6 +254,7 @@ export type PiThreadAgents = {
       prompt: string;
       model: string;
       workspace?: import("@stella/contracts/turn-plane/turn-start").AgentWorkspaceSize;
+      threadId?: string;
     },
     authority: PiAuthority,
     parentTurnId: string,

@@ -41,6 +41,7 @@ import type { HostElement } from "../../host/reconciler";
 import type { ChatScrollThumb, ChatScrollThumbHandle } from "./use-chat-scroll-management";
 import { useStaticHomeLook } from "./static-home";
 import { ComposerActivityRow } from "./ComposerActivityRow";
+import { ComposerStackPeek } from "./ComposerLeadRow";
 import { DockActionButtons } from "../shell/dock/BottomDock";
 
 export type { ChatColumnProps };
@@ -507,6 +508,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             onLayout={onComposerStackLayout}
           >
             <col w="full" onLayout={composerArea.chatAbove}>
+              <ComposerStackPeek replyPeek={chatReplyPeek} />
               <AboveComposerCards conversationId={conversationId} />
               {onPhone() ? null : (
                 <ComposerActivityRow
@@ -518,7 +520,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
               )}
             </col>
             <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
-              {renderComposer(chatReplyPeek)}
+              {renderComposer(null)}
             </col>
           </col>
         </col>

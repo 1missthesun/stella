@@ -259,8 +259,9 @@ function readyImports(src: string): string {
  * `appPaths: false` (the web page) leaves a module's own location (`import.meta.url`,
  * `__dirname`) to the browser, where it is the chunk's URL, instead of the app folder's files.
  */
-export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: boolean } = {}): BunPlugin {
+export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: boolean; lazyProse?: boolean } = {}): BunPlugin {
   const appPaths = options.appPaths ?? true;
+  const lazyProseOn = options.lazyProse ?? appPaths;
   return {
     name: "stella-vite-compat",
     setup(build) {
@@ -297,7 +298,7 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
 
       build.onLoad({ filter: SOURCE }, (args) => {
         const src = readFileSync(args.path, "utf8");
-        const lazyProse = appPaths ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
+        const lazyProse = lazyProseOn ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
         const stub = lazyProse ? lazyProseStub(args.path, src, lazyProse.eager ?? []) : null;
         if (stub !== null) return { contents: stub, loader: "js" };
         const ownPaths = appPaths && MODULE_PATHS.test(src);

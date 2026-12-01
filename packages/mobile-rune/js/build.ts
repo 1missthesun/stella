@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { webBuildEnv } from "../../desktop/electron/source/build-web";
-import { replacementFor, resolveSpecifier, viteCompat } from "../../desktop-rune/host/vite-compat";
+import { replacementFor, resolveSpecifier, viteCompatPlugin } from "../../desktop-rune/host/vite-compat";
 
 const MOBILE = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(MOBILE, "../..");
@@ -258,7 +258,8 @@ const result = await Bun.build({
   naming: { entry: "app.[ext]" },
   // STELLA_JS_NODE_ENV=development builds React's development bundle, whose errors and warnings name the component.
   define: { "process.env.NODE_ENV": JSON.stringify(process.env.STELLA_JS_NODE_ENV ?? "production"), "process.env.STELLA_EAS_PROJECT_ID": JSON.stringify(easProjectId), "import.meta.hot": "undefined", "import.meta.dir": "__native.env.resources", "import.meta.dirname": "__native.env.resources", "import.meta.url": JSON.stringify("file:///app/app.js") },
-  plugins: [computerChats, namespaceFix, mobilePlugin, viteCompat],
+  // A phone has no app folder to load a lazy prose module from (Legal, the AI consent sheet), so they are bundled.
+  plugins: [computerChats, namespaceFix, mobilePlugin, viteCompatPlugin({ lazyProse: false })],
   throw: false,
 });
 if (!result.success) {

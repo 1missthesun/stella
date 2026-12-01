@@ -268,6 +268,26 @@ export const resolveStellaProviderErrorToast = (
         action: chooseModelAction,
         secondaryAction: BYOK_TOAST_ACTION,
       }
+    case 'gemini-usage-limit':
+      return {
+        title: 'Gemini usage limit reached',
+        description:
+          "Your Google account's Gemini quota or AI credits ran out. Choose another model now, or try again after Google resets it.",
+        variant: 'error',
+        duration: 10000,
+        action: chooseModelAction,
+        secondaryAction: BYOK_TOAST_ACTION,
+      }
+    case 'gemini-login':
+      return {
+        title: 'Gemini is signed out on this computer',
+        description:
+          'Sign in with Google under Settings › AI plans, or choose another model.',
+        variant: 'error',
+        duration: 10000,
+        action: { label: 'Open AI plans', onClick: openAiSettings },
+        secondaryAction: chooseModelAction,
+      }
     case 'capability-required': {
       const precise = resolveCapabilityToast(classification.capability, options)
       if (precise) return precise
@@ -440,7 +460,9 @@ const COMPOSER_NOTICE_KIND_BY_ERROR: Partial<
   'model-restriction': 'upgrade',
   'rate-limit': 'limit',
   'chatgpt-usage-limit': 'limit',
+  'gemini-usage-limit': 'limit',
   'chatgpt-auth': 'provider',
+  'gemini-login': 'provider',
   'provider-access': 'provider',
 }
 

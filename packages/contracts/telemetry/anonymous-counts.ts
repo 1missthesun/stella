@@ -13,10 +13,16 @@ export const ANONYMOUS_COUNTS_ENDPOINTS = {
   production: "https://stella-v2-telemetry.fromyou.workers.dev/v1/counts",
 } as const;
 
+/**
+ * The model engine a count was sent from: Stella's own AI, a Claude, ChatGPT
+ * or Gemini plan (Gemini runs through Google Antigravity), the user's own API
+ * key for any other provider, a local model, or none chosen yet.
+ */
 export const ANONYMOUS_COUNT_ENGINES = [
   "stella",
   "claude_code",
   "chatgpt",
+  "gemini",
   "api_key",
   "local",
   "none",
@@ -106,6 +112,10 @@ export const TURN_ERROR_KINDS = [
   "content-blocked",
   "context-limit",
   "free-allowance-exhausted",
+  /** The Gemini plan (Antigravity) is signed out on this computer. */
+  "gemini-login",
+  /** The Google account's own Gemini quota or AI credits ran out. */
+  "gemini-usage-limit",
   "local-model-missing",
   "local-model-unreachable",
   "malformed-request",
@@ -117,6 +127,7 @@ export const TURN_ERROR_KINDS = [
   "sign-in-required",
   "timeout",
   "unknown",
+  /** A Claude plan's usage limit paused the turn until it resets (Claude Code only). */
   "usage-limit-paused",
   "login-required",
   "no-engine",
@@ -232,6 +243,17 @@ export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type
   "setup_outcome",
   "signed_in",
 ]);
+
+/**
+ * Values an older telemetry worker refuses, each with the value it took for
+ * them before: a refused batch is resent with these swapped in.
+ */
+export const ANONYMOUS_COUNT_LATER_ENGINES: Readonly<
+  Partial<Record<AnonymousCountEngine, AnonymousCountEngine>>
+> = { gemini: "api_key" };
+export const ANONYMOUS_COUNT_LATER_TURN_ERROR_KINDS: Readonly<
+  Partial<Record<TurnErrorKind, TurnErrorKind>>
+> = { "gemini-login": "unknown", "gemini-usage-limit": "unknown" };
 
 export type AnonymousCountRequest =
   | { type: "engine_chosen" }

@@ -28,6 +28,7 @@ import {
   claimAntigravityRemovalNotice,
   currentAntigravitySignIn,
   isAntigravityAuthRequired,
+  isAntigravityUsageLimit,
   noteAntigravityModels,
   noteAntigravitySignIn,
   refreshAntigravitySignIn,
@@ -76,6 +77,8 @@ const CLI_RESTARTED =
   "[Stella] The Antigravity CLI process behind this conversation restarted, so a notice after this message may say your subagents and background tasks were stopped due to a server restart. That notice is about the CLI's own internal tasks, which Stella doesn't use. It says nothing about Stella's agents, shells or schedules: agent_status shows what is running.";
 
 export const ANTIGRAVITY_LOGIN_REQUIRED = "ANTIGRAVITY_CLI_LOGIN_REQUIRED";
+/** The Google account's Gemini quota or AI credits ran out (`isAntigravityUsageLimit`); the message is Google's own. */
+export const ANTIGRAVITY_USAGE_LIMIT = "ANTIGRAVITY_CLI_USAGE_LIMIT";
 export const ANTIGRAVITY_SIGN_IN_NEEDED =
   "This computer isn't signed in to Gemini. Sign in with Google in Settings › AI plans.";
 
@@ -637,7 +640,11 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
           if (!waiting) continue;
           pending.delete(message.id);
           if (message.error) {
-            waiting.reject(errorWith(String(message.error.code ?? "ACP_ERROR"), String(message.error.message ?? "Gemini failed.")));
+            waiting.reject(
+              Object.assign(errorWith(String(message.error.code ?? "ACP_ERROR"), String(message.error.message ?? "Gemini failed.")), {
+                ...(message.error.data !== undefined ? { data: message.error.data } : {}),
+              }),
+            );
           } else waiting.resolve(message.result);
         } else if (message.method === "session/update") {
           onUpdate(proc, message.params?.update ?? {});
@@ -950,6 +957,9 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
         kill(live, "Signed out.");
         await refreshAntigravitySignIn(config.home(), antigravityCliExecutable);
         throw errorWith(ANTIGRAVITY_LOGIN_REQUIRED, ANTIGRAVITY_SIGN_IN_NEEDED);
+      }
+      if (isAntigravityUsageLimit(error)) {
+        throw errorWith(ANTIGRAVITY_USAGE_LIMIT, error instanceof Error ? error.message : String(error));
       }
       throw error;
     } finally {

@@ -148,6 +148,12 @@ export type PiChatEvent =
       text: string;
       until?: number;
       paused?: import("./claude-usage-limit.js").UsageLimitSummary;
+      /**
+       * This computer's own engine just hit the limit (a new pause, not one
+       * shown again or held by the cloud or another computer): only this
+       * event counts the paused turn, once, on the computer that ran it.
+       */
+      here?: true;
     }
   | { type: "engine_status"; state: "usage-limit-end"; text: string; resumed: boolean }
   | { type: "engine_status"; state: "login-required"; text: string; email?: string; cause?: "keychain" }
@@ -512,11 +518,14 @@ export const piTerminalNotice = (message: {
           phase: "failed",
           notice:
             (isSafeguardBlock(message) ? SAFEGUARD_TERMINAL_NOTICE : null) ??
+            (message.errorMessage?.trimStart().startsWith("[antigravity/usage-limit]")
+              ? `Stella couldn't answer: your Google account reached its Gemini usage limit (${message.errorMessage.replace(ENGINE_ERROR_MARK, "").trim().replace(/\.$/, "")}).`
+              : null) ??
             stellaUsageLimitText(message.errorMessage) ??
             (message.errorMessage?.trimStart().startsWith("[claude-code/not-installed]")
               ? "Stella couldn't answer: Claude Code isn't installed on this computer."
               : null) ??
-            (/^\s*\[(?:claude-code\/(?:login-required|keychain-unreachable)|local-model\/(?:unreachable|missing))\]/.test(message.errorMessage ?? "")
+            (/^\s*\[(?:claude-code\/(?:login-required|keychain-unreachable)|antigravity\/login-required|local-model\/(?:unreachable|missing))\]/.test(message.errorMessage ?? "")
               ? (message.errorMessage ?? "").replace(ENGINE_ERROR_MARK, "").trim()
               : null) ??
             `Stella couldn't answer: ${message.errorMessage?.replace(ENGINE_ERROR_MARK, "").trim() || "the model request failed."}`,

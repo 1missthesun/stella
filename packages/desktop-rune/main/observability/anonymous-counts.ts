@@ -6,7 +6,9 @@ import {
   ANONYMOUS_COUNTS_ENDPOINTS,
   ANONYMOUS_COUNTS_MAX_EVENTS,
   ANONYMOUS_COUNTS_SCHEMA_VERSION,
+  ANONYMOUS_COUNT_LATER_ENGINES,
   ANONYMOUS_COUNT_LATER_EVENTS,
+  ANONYMOUS_COUNT_LATER_TURN_ERROR_KINDS,
   ANONYMOUS_COUNT_PLATFORMS,
   DAY1_MESSAGE_CAP,
   LINUX_DESKTOPS,
@@ -134,6 +136,23 @@ const withoutNewerFields = (
   return changed ? { ...batch, events } : null;
 };
 
+/**
+ * The batch with the engine and failure values an older telemetry worker
+ * refuses swapped for the ones it took before ("gemini" was "api_key").
+ */
+const withOlderValues = (batch: AnonymousCountsBatch): AnonymousCountsBatch | null => {
+  let changed = false;
+  const events = batch.events.map((item) => {
+    const event = item.event;
+    const engine = "engine" in event ? ANONYMOUS_COUNT_LATER_ENGINES[event.engine] : undefined;
+    const kind = "kind" in event ? ANONYMOUS_COUNT_LATER_TURN_ERROR_KINDS[event.kind] : undefined;
+    if (!engine && !kind) return item;
+    changed = true;
+    return { ...item, event: { ...event, ...(engine ? { engine } : {}), ...(kind ? { kind } : {}) } as AnonymousCountEvent };
+  });
+  return changed ? { ...batch, events } : null;
+};
+
 /** The batch without the events an older telemetry worker refuses. */
 const withoutLaterEvents = (batch: AnonymousCountsBatch): AnonymousCountsBatch | null => {
   const events = batch.events.filter((item) => !ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type));
@@ -214,6 +233,7 @@ export const classifyAnonymousCountEngine = (
   const provider = prefs.modelOverrides?.orchestrator?.split("/")[0]?.trim();
   if (provider === "local") return "local";
   if (provider === "chatgpt") return "chatgpt";
+  if (provider === "antigravity") return "gemini";
   if (provider && provider !== "stella") return "api_key";
   return signedIn ? "stella" : "none";
 };
@@ -464,13 +484,18 @@ export class AnonymousCounts {
           events,
         };
         let outcome = await this.send(batch);
+        // An older telemetry worker refuses newer engine and failure values:
+        // send them as it knew them (the same events, under the same IDs).
+        const asOlder = outcome === "drop" ? withOlderValues(batch) : null;
+        if (asOlder) outcome = await this.send(asOlder);
+        const sent = asOlder ?? batch;
         // An older telemetry worker refuses the newer events: send the rest,
         // and keep those for a later flush, once the worker knows them.
-        if (outcome === "drop" && batch.events.every((item) => ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type))) return;
-        const older = outcome === "drop" ? withoutLaterEvents(batch) : null;
+        if (outcome === "drop" && sent.events.every((item) => ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type))) return;
+        const older = outcome === "drop" ? withoutLaterEvents(sent) : null;
         if (older) outcome = await this.send(older);
         for (const keep of ["session", "none"] as const) {
-          const stripped = outcome === "drop" ? withoutNewerFields(older ?? batch, keep) : null;
+          const stripped = outcome === "drop" ? withoutNewerFields(older ?? sent, keep) : null;
           if (stripped) outcome = await this.send(stripped);
         }
         if (outcome === "retry") return;

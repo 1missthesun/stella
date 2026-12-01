@@ -752,9 +752,10 @@ export function desktopChats(options: DesktopChatsOptions) {
       paused,
     };
   };
-  const emitUsageLimit = (conversationId: string, ended?: { text: string; resumed: boolean }) => {
+  const emitUsageLimit = (conversationId: string, ended?: { text: string; resumed: boolean }, here?: true) => {
+    const held = usageLimitEvent(conversationId);
     const event: PiChatEvent | undefined =
-      usageLimitEvent(conversationId) ??
+      (held && here && held.type === "engine_status" && held.state === "usage-limit" ? { ...held, here } : held) ??
       (ended ? { type: "engine_status", state: "usage-limit-end", text: ended.text, resumed: ended.resumed } : undefined);
     if (event) options.emit({ conversationId, events: [event] });
     publishReplyHold(conversationId);
@@ -795,6 +796,8 @@ export function desktopChats(options: DesktopChatsOptions) {
     threadId: string | undefined,
     status: Extract<ClaudeCodeStatus, { state: "usage-limit" | "usage-limit-end" }>,
   ) => {
+    // A new pause by this computer's own engine, not the same one reported again.
+    const fresh = status.state === "usage-limit" && !(threadId ? heldThreads.has(threadId) : heldRepliesHere.has(conversationId));
     if (threadId) {
       if (status.state === "usage-limit") heldThreads.add(threadId);
       else heldThreads.delete(threadId);
@@ -828,7 +831,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         ...(status.until !== undefined ? { until: status.until } : {}),
         ...(status.monthly ? { monthly: true as const } : {}),
       });
-      emitUsageLimit(conversationId);
+      emitUsageLimit(conversationId, undefined, fresh ? true : undefined);
       return;
     }
     if (!pauses.held.has(key)) return;

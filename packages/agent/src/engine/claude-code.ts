@@ -375,6 +375,8 @@ const markedError = (error: unknown): string => {
   if (code === "CLAUDE_CODE_USAGE_LIMIT") return `[claude-code/usage-limit] ${message}`;
   if (/Claude Code CLI executable was not found/i.test(message)) return `[claude-code/not-installed] ${message}`;
   if (code === "CLAUDE_CODE_CLI_UNUSABLE") return `[claude-code/cli-unusable] ${message}`;
+  if (code === "ANTIGRAVITY_CLI_LOGIN_REQUIRED") return `[antigravity/login-required] ${message}`;
+  if (code === "ANTIGRAVITY_CLI_USAGE_LIMIT") return `[antigravity/usage-limit] ${message}`;
   if (code === "CLAUDE_CODE_SAFEGUARD_BLOCK" || isSafeguardBlockText(message)) return markSafeguardBlock("claude-code", message);
   return message;
 };

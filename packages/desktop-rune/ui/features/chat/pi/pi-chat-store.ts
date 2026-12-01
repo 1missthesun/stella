@@ -169,7 +169,8 @@ const presentEvents = (conversationId: string, events: readonly PiChatEvent[]) =
       continue;
     }
     if (event.type === "engine_status" && (event.state === "usage-limit" || event.state === "usage-limit-end")) {
-      if (event.state === "usage-limit") recordAnonymousCount({ type: "turn_error", kind: "usage-limit-paused" });
+      // Counted once, on the computer whose engine was paused: every open desktop shows the pause.
+      if (event.state === "usage-limit" && event.here) recordAnonymousCount({ type: "turn_error", kind: "usage-limit-paused" });
       presentUsageLimit(conversationId, event);
       continue;
     }

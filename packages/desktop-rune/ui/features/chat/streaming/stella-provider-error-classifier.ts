@@ -22,6 +22,8 @@ export type StellaProviderErrorKind =
   | 'content-blocked'
   | 'context-limit'
   | 'free-allowance-exhausted'
+  | 'gemini-login'
+  | 'gemini-usage-limit'
   | 'local-model-missing'
   | 'local-model-unreachable'
   | 'malformed-request'
@@ -138,6 +140,9 @@ const claudeCodeUsageLimitMatcher = '[claude-code/usage-limit]'
 const claudeCodeNotInstalledMatcher = '[claude-code/not-installed]'
 const claudeCodeUnusableMatcher = '[claude-code/cli-unusable]'
 export const claudeCodeKeychainUnreachableMatcher = '[claude-code/keychain-unreachable]'
+// The Gemini plan (Google Antigravity), marked where the engine runs.
+const antigravityLoginRequiredMatcher = '[antigravity/login-required]'
+const antigravityUsageLimitMatcher = '[antigravity/usage-limit]'
 
 const modelRestrictionMatchers = [
   'unsupported stella model selection',
@@ -339,6 +344,12 @@ export const classifyStellaProviderError = (
   ) {
     return { kind: 'claude-code-unusable', message }
   }
+  if (normalized.includes(antigravityLoginRequiredMatcher)) {
+    return { kind: 'gemini-login', message }
+  }
+  if (normalized.includes(antigravityUsageLimitMatcher)) {
+    return { kind: 'gemini-usage-limit', message }
+  }
   if (normalized.includes(LOCAL_MODEL_UNREACHABLE_MARK)) {
     return { kind: 'local-model-unreachable', message }
   }
@@ -450,6 +461,8 @@ const LIMIT_OR_AUTH_KINDS = new Set<StellaProviderErrorKind>([
   'claude-code-not-installed',
   'claude-code-usage-limit',
   'free-allowance-exhausted',
+  'gemini-login',
+  'gemini-usage-limit',
   'provider-access',
   'rate-limit',
   'sign-in-required',
@@ -522,6 +535,13 @@ const TURN_ERROR_CAUSE_CODES = [
   'could not be verified',
   'is not signed in',
   'not configured',
+  // Google's own Gemini limits (the Antigravity CLI's words).
+  'exhausted your quota',
+  'individual quota',
+  'credits balance',
+  'prepaid balance',
+  'payment required',
+  'resource_exhausted',
 ] as const
 
 const causeToken = (value: string): string =>
@@ -542,6 +562,8 @@ export const turnErrorCause = (reason: string | null | undefined): string => {
       ? 'trial'
       : normalized.includes('[claude-code/')
         ? 'claude_code'
+        : normalized.includes('[antigravity/')
+          ? 'antigravity'
         : isCodexTransportError(normalized)
           ? 'codex'
           : normalized.includes('stella model gateway') || normalized.includes('capability')

@@ -3267,6 +3267,10 @@
         "title": "Przełączono na model zapasowy",
         "description": "Wybrany model był niedostępny, więc Stella użyła innego."
       },
+      "cutOff": {
+        "title": "Odpowiedź Stelli urwała się na limicie wyjścia modelu",
+        "continue": "Kontynuuj"
+      },
       "loadFailed": {
         "activity": "Nie udało się wczytać aktywności",
         "chatActivity": "Nie udało się wczytać aktywności czatu",

@@ -492,28 +492,33 @@ export const piMessageText = (message: PiMessage | undefined): string => {
   return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
 };
 
+/** The answer stands as far as it got; the turn completed, but not the answer. */
+export const OUTPUT_LIMIT_NOTICE = "Stella's answer was cut off at the model's output limit.";
+
 export const piTerminalNotice = (message: {
   stopReason?: string;
   errorMessage?: string;
   rawStopReason?: string;
-}): { phase: "failed" | "canceled"; notice: string } | undefined =>
-  message.stopReason === "error"
-    ? {
-        phase: "failed",
-        notice:
-          (isSafeguardBlock(message) ? SAFEGUARD_TERMINAL_NOTICE : null) ??
-          stellaUsageLimitText(message.errorMessage) ??
-          (message.errorMessage?.trimStart().startsWith("[claude-code/not-installed]")
-            ? "Stella couldn't answer: Claude Code isn't installed on this computer."
-            : null) ??
-          (/^\s*\[(?:claude-code\/(?:login-required|keychain-unreachable)|local-model\/(?:unreachable|missing))\]/.test(message.errorMessage ?? "")
-            ? (message.errorMessage ?? "").replace(ENGINE_ERROR_MARK, "").trim()
-            : null) ??
-          `Stella couldn't answer: ${message.errorMessage?.replace(ENGINE_ERROR_MARK, "").trim() || "the model request failed."}`,
-      }
-    : message.stopReason === "aborted"
-      ? { phase: "canceled", notice: "Stopped." }
-      : undefined;
+}): { phase: "completed" | "failed" | "canceled"; notice: string } | undefined =>
+  message.stopReason === "length"
+    ? { phase: "completed", notice: OUTPUT_LIMIT_NOTICE }
+    : message.stopReason === "error"
+      ? {
+          phase: "failed",
+          notice:
+            (isSafeguardBlock(message) ? SAFEGUARD_TERMINAL_NOTICE : null) ??
+            stellaUsageLimitText(message.errorMessage) ??
+            (message.errorMessage?.trimStart().startsWith("[claude-code/not-installed]")
+              ? "Stella couldn't answer: Claude Code isn't installed on this computer."
+              : null) ??
+            (/^\s*\[(?:claude-code\/(?:login-required|keychain-unreachable)|local-model\/(?:unreachable|missing))\]/.test(message.errorMessage ?? "")
+              ? (message.errorMessage ?? "").replace(ENGINE_ERROR_MARK, "").trim()
+              : null) ??
+            `Stella couldn't answer: ${message.errorMessage?.replace(ENGINE_ERROR_MARK, "").trim() || "the model request failed."}`,
+        }
+      : message.stopReason === "aborted"
+        ? { phase: "canceled", notice: "Stopped." }
+        : undefined;
 
 const ENGINE_ERROR_MARK = /^\s*\[[a-z-]+\/[a-z-]+\]\s*/;
 const ENGINE_WORKING_TEXT = "Working";

@@ -3249,6 +3249,10 @@
         "title": "Passato a un modello di riserva",
         "description": "Il modello che hai scelto non era disponibile, quindi Stella ne ha usato un altro."
       },
+      "cutOff": {
+        "title": "La risposta di Stella si è interrotta al limite di output del modello",
+        "continue": "Continua"
+      },
       "loadFailed": {
         "activity": "Impossibile caricare l’attività",
         "chatActivity": "Impossibile caricare l’attività della chat",

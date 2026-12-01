@@ -3211,6 +3211,10 @@
         "title": "已切换到备用模型",
         "description": "你选择的模型不可用，所以 Stella 改用了另一个模型。"
       },
+      "cutOff": {
+        "title": "Stella 的回答在模型输出上限处被截断",
+        "continue": "继续"
+      },
       "loadFailed": {
         "activity": "无法加载活动",
         "chatActivity": "无法加载聊天活动",

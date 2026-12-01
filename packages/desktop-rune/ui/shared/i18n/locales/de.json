@@ -3231,6 +3231,10 @@
         "title": "Auf ein Ersatzmodell gewechselt",
         "description": "Das gewählte Modell war nicht verfügbar, daher hat Stella ein anderes verwendet."
       },
+      "cutOff": {
+        "title": "Stellas Antwort wurde am Ausgabelimit des Modells abgeschnitten",
+        "continue": "Fortsetzen"
+      },
       "loadFailed": {
         "activity": "Aktivität konnte nicht geladen werden",
         "chatActivity": "Chat-Aktivität konnte nicht geladen werden",

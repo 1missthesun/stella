@@ -3211,6 +3211,10 @@
         "title": "대체 모델로 전환됨",
         "description": "선택한 모델을 사용할 수 없어 Stella가 다른 모델을 사용했습니다."
       },
+      "cutOff": {
+        "title": "Stella의 답변이 모델의 출력 한도에서 잘렸습니다",
+        "continue": "계속"
+      },
       "loadFailed": {
         "activity": "활동을 불러올 수 없음",
         "chatActivity": "채팅 활동을 불러올 수 없음",

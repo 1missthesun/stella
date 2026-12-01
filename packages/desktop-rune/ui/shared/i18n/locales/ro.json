@@ -3249,6 +3249,10 @@
         "title": "S-a trecut la un model de rezervă",
         "description": "Modelul ales nu era disponibil, așa că Stella a folosit altul."
       },
+      "cutOff": {
+        "title": "Răspunsul Stellei s-a oprit la limita de ieșire a modelului",
+        "continue": "Continuă"
+      },
       "loadFailed": {
         "activity": "Activitatea nu s-a putut încărca",
         "chatActivity": "Activitatea chatului nu s-a putut încărca",

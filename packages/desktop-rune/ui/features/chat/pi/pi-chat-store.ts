@@ -23,8 +23,11 @@ import { FOUND_VIA_NOTICE_ID, noteStellaReply } from "@/features/nudges/usage-nu
 import { isSafeguardBlock, type SafeguardAction } from "@stella/contracts/safeguard-block";
 import {
   clearComposerNotices,
+  dismissComposerNotice,
+  showComposerNotice,
   VOICE_FAILURE_NOTICE_ID,
 } from "@/features/chat/composer-notice-store";
+import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/shared/lib/stella-send-message";
 import {
   emptyPiChat,
   reducePiChat,
@@ -133,6 +136,27 @@ const resolveSafeguard = async (conversationId: string, action: SafeguardAction)
   await chat.request({ op: "safeguard", conversationId, action });
 };
 
+// Continuing is the person's call: the cut-off text stays as it is, and nothing is sent until they ask.
+const presentCutOff = (conversationId: string) => {
+  const id = `cut-off:${conversationId}`;
+  const label = translateNow("shell.notifications.cutOff.continue");
+  showComposerNotice({
+    id,
+    conversationId,
+    kind: "limit",
+    title: translateNow("shell.notifications.cutOff.title"),
+    action: {
+      label,
+      onClick: () => {
+        dismissComposerNotice(id);
+        window.dispatchEvent(
+          new CustomEvent<StellaSendMessageDetail>(STELLA_SEND_MESSAGE_EVENT, { detail: { text: label } }),
+        );
+      },
+    },
+  });
+};
+
 const presentEvents = (conversationId: string, events: readonly PiChatEvent[]) => {
   for (const event of events) {
     if (event.type === "model_picked") {
@@ -183,6 +207,7 @@ const presentEvents = (conversationId: string, events: readonly PiChatEvent[]) =
     } else if (message.stopReason !== "aborted") {
       if (message.stopReason === "stop") noteStellaReply();
       clearStaleNotices(conversationId, { keepVoiceFailure: true });
+      if (message.stopReason === "length") presentCutOff(conversationId);
     }
   }
 };

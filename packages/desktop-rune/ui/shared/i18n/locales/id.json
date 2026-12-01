@@ -3211,6 +3211,10 @@
         "title": "Beralih ke model cadangan",
         "description": "Model yang kamu pilih tidak tersedia, jadi Stella memakai model lain."
       },
+      "cutOff": {
+        "title": "Jawaban Stella terpotong di batas keluaran model",
+        "continue": "Lanjutkan"
+      },
       "loadFailed": {
         "activity": "Tidak dapat memuat aktivitas",
         "chatActivity": "Tidak dapat memuat aktivitas chat",

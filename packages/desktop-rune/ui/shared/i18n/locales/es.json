@@ -3249,6 +3249,10 @@
         "title": "Se cambió a un modelo alternativo",
         "description": "El modelo que elegiste no estaba disponible, así que Stella usó otro."
       },
+      "cutOff": {
+        "title": "La respuesta de Stella se cortó en el límite de salida del modelo",
+        "continue": "Continuar"
+      },
       "loadFailed": {
         "activity": "No se pudo cargar la actividad",
         "chatActivity": "No se pudo cargar la actividad del chat",

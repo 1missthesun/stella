@@ -3231,6 +3231,10 @@
         "title": "Vaihdettiin varamalliin",
         "description": "Valitsemasi malli ei ollut käytettävissä, joten Stella käytti toista."
       },
+      "cutOff": {
+        "title": "Stellan vastaus katkesi mallin tulosterajaan",
+        "continue": "Jatka"
+      },
       "loadFailed": {
         "activity": "Toimintaa ei voitu ladata",
         "chatActivity": "Keskustelun toimintaa ei voitu ladata",

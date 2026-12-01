@@ -3211,6 +3211,10 @@
         "title": "Đã chuyển sang mô hình dự phòng",
         "description": "Mô hình bạn chọn không khả dụng, nên Stella đã dùng mô hình khác."
       },
+      "cutOff": {
+        "title": "Câu trả lời của Stella bị cắt ở giới hạn đầu ra của mô hình",
+        "continue": "Tiếp tục"
+      },
       "loadFailed": {
         "activity": "Không tải được hoạt động",
         "chatActivity": "Không tải được hoạt động trò chuyện",

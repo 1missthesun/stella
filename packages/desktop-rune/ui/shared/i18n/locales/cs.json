@@ -3267,6 +3267,10 @@
         "title": "Přepnuto na záložní model",
         "description": "Vybraný model nebyl k dispozici, a tak Stella použila jiný."
       },
+      "cutOff": {
+        "title": "Odpověď Stelly se přerušila na limitu výstupu modelu",
+        "continue": "Pokračovat"
+      },
       "loadFailed": {
         "activity": "Aktivitu se nepodařilo načíst",
         "chatActivity": "Aktivitu chatu se nepodařilo načíst",

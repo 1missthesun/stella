@@ -65,7 +65,11 @@ export const applyWindowsIdentity = (options: { isInstalledProduct: boolean }) =
       : STELLA_WINDOWS_DEV_APP_USER_MODEL_ID,
   );
   // Left unset, Electron registers a new random one under HKCU\Software\Classes
-  // on every launch.
-  app.setToastActivatorCLSID(STELLA_WINDOWS_TOAST_ACTIVATOR_CLSID);
+  // on every launch. Only where `app` has it: a runtime standing in for
+  // Electron that lacks it (Rune's, before it had one) must not stop Stella
+  // from starting over a notification setting.
+  if (typeof app.setToastActivatorCLSID === "function") {
+    app.setToastActivatorCLSID(STELLA_WINDOWS_TOAST_ACTIVATOR_CLSID);
+  }
   keepElectronShortcutOut();
 };

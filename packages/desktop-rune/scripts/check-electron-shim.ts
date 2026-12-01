@@ -32,6 +32,8 @@ const files = (dir: string): string[] =>
   });
 
 type Use = { exportName: string; member?: string; where: string };
+/** Electron types that name the one object an export is (`App` is the type of `app`). */
+const INSTANCE_TYPES: Record<string, string> = { App: "app", Screen: "screen", PowerMonitor: "powerMonitor", NativeTheme: "nativeTheme" };
 const uses: Use[] = [];
 
 const guarded = (node: ts.Node): boolean => {
@@ -50,22 +52,46 @@ for (const file of ROOTS.flatMap((root) => files(path.join(REPO, root)))) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const named = new Map<string, string>();
   const namespaces = new Set<string>();
+  /** Local type name → the export whose instance it types (`import type { App }` → app). */
+  const types = new Map<string, string>();
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
     if (!ELECTRON.test(statement.moduleSpecifier.text)) continue;
     const clause = statement.importClause;
-    if (!clause || clause.isTypeOnly) continue;
-    if (clause.name) namespaces.add(clause.name.text);
+    if (!clause) continue;
     const bindings = clause.namedBindings;
-    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
     if (bindings && ts.isNamedImports(bindings)) {
       for (const element of bindings.elements) {
-        if (element.isTypeOnly) continue;
-        named.set(element.name.text, (element.propertyName ?? element.name).text);
-        uses.push({ exportName: (element.propertyName ?? element.name).text, where: rel(file, source, element) });
+        const imported = (element.propertyName ?? element.name).text;
+        if (clause.isTypeOnly || element.isTypeOnly) {
+          if (INSTANCE_TYPES[imported]) types.set(element.name.text, INSTANCE_TYPES[imported]);
+          continue;
+        }
+        named.set(element.name.text, imported);
+        uses.push({ exportName: imported, where: rel(file, source, element) });
       }
     }
+    if (clause.isTypeOnly) continue;
+    if (clause.name) namespaces.add(clause.name.text);
+    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
   }
+  // `app` handed in as a parameter or kept in a variable (`(app: App) => app.getPath(...)`,
+  // `app: Electron.App`) is the same object as the export: its members are checked too.
+  const typedAs = (type: ts.TypeNode | undefined): string | undefined => {
+    if (!type || !ts.isTypeReferenceNode(type)) return undefined;
+    const name = type.typeName;
+    if (ts.isIdentifier(name)) return types.get(name.text);
+    if (ts.isIdentifier(name.left) && name.left.text === "Electron") return INSTANCE_TYPES[name.right.text];
+    return undefined;
+  };
+  const collectTyped = (node: ts.Node) => {
+    if ((ts.isParameter(node) || ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node)) && ts.isIdentifier(node.name)) {
+      const exportName = typedAs(node.type);
+      if (exportName && !named.has(node.name.text)) named.set(node.name.text, exportName);
+    }
+    ts.forEachChild(node, collectTyped);
+  };
+  collectTyped(source);
   if (named.size === 0 && namespaces.size === 0) continue;
   const visit = (node: ts.Node) => {
     if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {

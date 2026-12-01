@@ -82,18 +82,26 @@ const RETURNED_FROM_REF = "refs/stella/returned-from";
 const exists = (file: string) => access(file).then(() => true, () => false);
 
 /**
- * Whether the launcher went back from a version whose new stella-engine
- * couldn't start, and Stella is still behind it: <root>/engine-fallback lists
- * the trees it left ("<tree> <engine>"), refs/stella/returned-from is the
- * version it left, and an update past that version ends the fallback.
+ * Whether the launcher healed a start that failed and Stella still runs the
+ * result: it went back from a version that couldn't start and Stella is still
+ * behind it (<root>/engine-fallback lists the trees it left, "<tree>
+ * <engine|electron>"; refs/stella/returned-from is the version it left, and an
+ * update past that version ends the fallback), or it runs a version
+ * stella-engine couldn't start on Electron (<root>/electron-fallback names its
+ * tree, until HEAD moves on).
  */
 const onEngineFallback = async (appDir: string | null | undefined): Promise<boolean> => {
   const root = process.env.STELLA_LAUNCHER_DATA_DIR?.trim();
   if (!root || !appDir) return false;
-  const list = await readFile(path.join(root, "engine-fallback"), "utf8").catch(() => "");
-  if (!list.trim()) return false;
   const git = (args: string[]) =>
     gitRaw(appDir, args, { background: true, timeoutMs: 10_000 }).catch(() => null);
+  const onElectron = (await readFile(path.join(root, "electron-fallback"), "utf8").catch(() => "")).trim();
+  if (onElectron && process.versions.electron) {
+    const head = await git(["rev-parse", "HEAD^{tree}"]);
+    if (head?.code === 0 && head.stdout.trim() === onElectron) return true;
+  }
+  const list = await readFile(path.join(root, "engine-fallback"), "utf8").catch(() => "");
+  if (!list.trim()) return false;
   const left = await git(["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{tree}`]);
   const tree = left?.code === 0 ? left.stdout.trim() : "";
   if (!tree || !list.split("\n").some((line) => line.split(" ")[0] === tree)) return false;

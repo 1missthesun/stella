@@ -167,8 +167,9 @@ export type AppEngine = (typeof APP_ENGINES)[number];
 
 /**
  * Why that engine ran, when it isn't simply the default: `fallback` (the
- * launcher went back to the last working version after a new stella-engine
- * couldn't start), and for Electron `old_launcher` (a launcher from before
+ * launcher healed a start that failed: it went back to the last working
+ * version, or runs a version stella-engine couldn't start on Electron), and
+ * for Electron `old_launcher` (a launcher from before
  * Rune), `x11` (Linux without Wayland, which Rune needs), `chosen` (picked by
  * hand), `no_launcher` (started without one) or `other` (the engine or its
  * libraries are missing).

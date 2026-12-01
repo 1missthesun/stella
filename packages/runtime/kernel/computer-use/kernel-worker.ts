@@ -420,8 +420,18 @@ const nodeReplWorkerMain = async (
 
   const callTool = (
     toolName: string,
-    args: Record<string, unknown> = {},
+    given: unknown = {},
   ): Promise<unknown> => {
+    // One string (or another non-object) is what many models pass a single-field tool; the parent fits it to
+    // the tool's schema or explains the shape.
+    const args: Record<string, unknown> =
+      given === undefined || given === null
+        ? {}
+        : typeof given === "object" && !Array.isArray(given)
+          ? (given as Record<string, unknown>)
+          : toolName.startsWith("$")
+            ? (given as Record<string, unknown>)
+            : { $positional: given };
     if (activeEvaluationId === null) {
       return Promise.reject(
         new Error("tools may only be called during code evaluation."),
@@ -488,7 +498,7 @@ const nodeReplWorkerMain = async (
   };
   const toolFunctions = new Map<
     string,
-    (args?: Record<string, unknown>) => Promise<unknown>
+    (args?: unknown) => Promise<unknown>
   >();
   const refreshToolNames = (toolNames: readonly unknown[]) => {
     const next = new Set<string>();
@@ -508,9 +518,7 @@ const nodeReplWorkerMain = async (
       if (!toolFunctions.has(toolName)) {
         toolFunctions.set(
           toolName,
-          Object.freeze((args: Record<string, unknown> = {}) =>
-            callTool(toolName, args),
-          ),
+          Object.freeze((args: unknown = {}) => callTool(toolName, args)),
         );
       }
     }
@@ -591,39 +599,6 @@ const nodeReplWorkerMain = async (
           : typeof property === "string"
             ? toolFunctions.get(property)
             : undefined;
-  const comparableToolName = (name: string) =>
-    name.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const toolNameDistance = (left: string, right: string): number => {
-    let previous = Array.from({ length: right.length + 1 }, (_, i) => i);
-    for (let i = 1; i <= left.length; i++) {
-      const current = [i];
-      for (let j = 1; j <= right.length; j++) {
-        current[j] = Math.min(
-          current[j - 1]! + 1,
-          previous[j]! + 1,
-          previous[j - 1]! + (left[i - 1] === right[j - 1] ? 0 : 1),
-        );
-      }
-      previous = current;
-    }
-    return previous[right.length]!;
-  };
-  const toolNameAliases: Record<string, readonly string[]> = {
-    bash: ["Bash"],
-    shell: ["Bash"],
-    sh: ["Bash"],
-    terminal: ["Bash"],
-    exec: ["Bash"],
-    exec_command: ["Bash"],
-    run: ["Bash"],
-    websearch: ["web"],
-    webfetch: ["web"],
-    fetch: ["web"],
-    search: ["$search", "Grep"],
-    glob: ["Grep"],
-    multiedit: ["Edit"],
-    str_replace: ["Edit"],
-  };
   const PASSTHROUGH_TOOL_PROPERTIES = new Set([
     "then",
     "catch",
@@ -636,51 +611,16 @@ const nodeReplWorkerMain = async (
     "nodeType",
     "@@__IMMUTABLE_ITERABLE__@@",
   ]);
-  const unknownToolError = (property: string): Error => {
-    const names = [
-      "$search",
-      "$describe",
-      "$list",
-      ...[...toolFunctions.keys()].sort(),
-    ];
-    const wanted = comparableToolName(property);
-    const scored = names
-      .map((name) => {
-        const comparable = comparableToolName(name);
-        const distance =
-          comparable === wanted
-            ? 0
-            : wanted &&
-                comparable &&
-                (comparable.includes(wanted) || wanted.includes(comparable))
-              ? 1
-              : toolNameDistance(comparable, wanted) + 1;
-        return { name, distance };
-      })
-      .filter(
-        ({ distance }) => distance <= Math.max(2, Math.ceil(wanted.length / 3)),
-      )
-      .sort(
-        (left, right) =>
-          left.distance - right.distance || left.name.localeCompare(right.name),
-      )
-      .map(({ name }) => name);
-    const aliased = (toolNameAliases[wanted] ?? []).filter(
-      (name) => name.startsWith("$") || toolFunctions.has(name),
-    );
-    const close = [...new Set([...aliased, ...scored])].slice(0, 5);
-    let message = `${toolAccess(property)} does not exist.`;
-    if (close.length > 0) {
-      message += ` Did you mean ${close.map(toolAccess).join(", ")}?`;
-      const firstTool = close.find((name) => !name.startsWith("$"));
-      if (firstTool) {
-        message += ` Run await tools.$describe(${JSON.stringify(firstTool)}) for its argument shape.`;
-      }
-    } else if (toolFunctions.size <= 20) {
-      message += ` Available: ${[...toolFunctions.keys()].sort().join(", ") || "(none)"}.`;
+  // A name that isn't a tool is still callable: the parent runs it as the tool it clearly means (another
+  // harness's name for it) or fails with the nearest real tools and their signatures, and logs the guess.
+  const guessedTools = new Map<string, (args?: unknown) => Promise<unknown>>();
+  const guessedTool = (property: string) => {
+    let call = guessedTools.get(property);
+    if (!call) {
+      call = Object.freeze((args: unknown = {}) => callTool(property, args));
+      guessedTools.set(property, call);
     }
-    message += ` tools.$list() lists every callable tool; await tools.$search({ query }) finds tools by capability. Probe with ${JSON.stringify(property)} in tools.`;
-    return new TypeError(message);
+    return call;
   };
   // The Proxy target stays EXTENSIBLE on purpose: JS Proxy invariants forbid
   // a non-extensible target from reporting own keys it does not have, which
@@ -700,7 +640,7 @@ const nodeReplWorkerMain = async (
       ) {
         return value;
       }
-      throw unknownToolError(property);
+      return guessedTool(property);
     },
     has: (_target, property) => lookupTool(property) !== undefined,
     ownKeys: () => ["$search", "$describe", "$list", ...toolFunctions.keys()],
@@ -1033,6 +973,31 @@ const nodeReplWorkerMain = async (
       enumerable: true,
       writable: false,
       configurable: false,
+    },
+    // What models trained on other harnesses write: OpenAI's functions.<name>, Gemini's default_api.<name>,
+    // Codex's text() and ALL_TOOLS. Writable, so a cell may still bind these names itself.
+    ...Object.fromEntries(
+      ["functions", "default_api"].map((name) => [
+        name,
+        { value: tools, enumerable: false, writable: true, configurable: true },
+      ]),
+    ),
+    text: {
+      value: consoleWrite,
+      enumerable: false,
+      writable: true,
+      configurable: true,
+    },
+    print: {
+      value: consoleWrite,
+      enumerable: false,
+      writable: true,
+      configurable: true,
+    },
+    ALL_TOOLS: {
+      get: () => listTools(),
+      enumerable: false,
+      configurable: true,
     },
     console: {
       value: Object.freeze({

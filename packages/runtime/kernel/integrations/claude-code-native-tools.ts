@@ -1,4 +1,5 @@
 import type { StepOp } from "@stella/contracts/backend/activity";
+import { codeAllToolsEnabled } from "@stella/contracts/code-nested-tools";
 
 export type ClaudeCodeNativeToolRole = "orchestrator" | "worker";
 
@@ -87,8 +88,12 @@ export const resolveClaudeCodeNativeTools = (
   role: ClaudeCodeNativeToolRole,
   toolsAllowlist?: readonly string[],
 ): readonly string[] => {
-  const roleTools =
-    role === "orchestrator"
+  const roleTools = codeAllToolsEnabled()
+    ? // All tools in `code`: Stella's own Read/Edit/Bash/... run there; Claude keeps only its step checklist.
+      role === "orchestrator"
+      ? []
+      : CLAUDE_CODE_TASK_TOOLS
+    : role === "orchestrator"
       ? CLAUDE_CODE_ORCHESTRATOR_NATIVE_TOOLS
       : CLAUDE_CODE_WORKER_NATIVE_TOOLS;
   if (!Array.isArray(toolsAllowlist) || toolsAllowlist.length === 0) {

@@ -14,6 +14,29 @@ export const ORCHESTRATOR_CODE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "view",
 ]);
 
+/**
+ * Prototype switch (`STELLA_CODE_ALL_TOOLS=1`): every tool except `code`, the agent harness's own (messages,
+ * agents) and ones needing explicit approval is reached only inside `code`, as OpenCode's all-tools codemode.
+ * Coding tools (Bash, Read, Edit, Write, Grep, Glob, web) move there too, and Claude Code keeps none of its
+ * built-ins but its step checklist.
+ */
+export const codeAllToolsEnabled = (): boolean =>
+  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+    ?.STELLA_CODE_ALL_TOOLS === "1";
+
+/** Tools the `code` catalog always lists in full, before every other tool, when all tools are in `code`. */
+export const CODE_PINNED_TOOLS: readonly string[] = [
+  "Bash",
+  "exec_command",
+  "Read",
+  "Edit",
+  "apply_patch",
+  "Write",
+  "Grep",
+  "Glob",
+  "web",
+];
+
 /** Tools whose call the chat shows (an image, a canvas, a view). A call to one inside `code` shows as its own call. */
 export const CHAT_SHOWN_TOOLS: ReadonlySet<string> = new Set(["html", "image_gen", "video_gen", "view"]);
 

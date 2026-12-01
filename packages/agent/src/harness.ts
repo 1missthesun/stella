@@ -24,7 +24,8 @@ import {
   type StellaAgentRecord,
   type StellaAgentsHost,
 } from "./stella/agents.ts";
-import { STELLA_CODING_EXTENSION, StellaCoding, StellaCodingFiles } from "./stella/coding.ts";
+import { codeAllToolsEnabled } from "@stella/contracts/code-nested-tools";
+import { STELLA_CODING_EXTENSION, StellaCoding, StellaCodingFiles, StellaCodingInCode } from "./stella/coding.ts";
 import type { StellaContextSources } from "./stella/context.ts";
 import { STELLA_AGENT_TOOLS, stellaToolExtensions, type StellaToolHost } from "./stella/host-tools.ts";
 import { stellaHandoffExtension } from "./stella/handoff.ts";
@@ -146,7 +147,7 @@ export async function openStellaHarness(options: StellaHarnessOptions, context: 
   const agents = stellaAgents(options.agents);
   registry.install(agents.extension);
   registry.install(agents.waitingExtension);
-  registry.install(options.hostShell ? StellaCodingFiles : StellaCoding);
+  registry.install(codeAllToolsEnabled() ? StellaCodingInCode : options.hostShell ? StellaCodingFiles : StellaCoding);
   const runningCommands = options.agents.runningCommands?.bind(options.agents);
   const report = options.onReport ?? ((error: unknown) => console.error("[stella-agent]", error));
   const handoff = stellaHandoffExtension({

@@ -1,3 +1,4 @@
+import { codeWrongCallLogPath } from "./code-call-guide.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { AGENT_IDS, getAgentDefinition } from "@stella/contracts/agent-runtime";
@@ -395,6 +396,8 @@ export const createToolHost = ({
       const result = await queryCodeHistory(args, context);
       return view ? historyReadView(result, view) : result;
     },
+    toolParameters: (name) => toolCatalog.get(name)?.parameters,
+    ...(stellaDataDir ? { wrongCallLogPath: codeWrongCallLogPath(stellaDataDir) } : {}),
     describeTool: async (name, context, cursor) => {
       const tool =
         collectReplSearchableTools(toolCatalog.values(), context).find(

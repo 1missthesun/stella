@@ -1,5 +1,5 @@
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
-import { ORCHESTRATOR_CODE_ONLY_TOOLS } from "@stella/contracts/code-nested-tools";
+import { codeAllToolsEnabled, ORCHESTRATOR_CODE_ONLY_TOOLS } from "@stella/contracts/code-nested-tools";
 import {
   collectVisibleDemotedTools,
   executeModelToolCall,
@@ -74,16 +74,24 @@ const offeredTools = (
   );
   return catalog.filter(
     (tool) =>
-      !HARNESS_TOOL_NAMES.has(tool.name) &&
+      !harnessOwned(tool.name) &&
       !(agentType === "general" && tool.name === "Read" && !runnable) &&
       (demoted.has(tool.name) || (!tool.demoted && allowed.has(tool.name))),
   );
 };
 
+/** Coding tools the harness offers on its own, which move into `code` when all tools are there. */
+const HARNESS_CODING_TOOL_NAMES = new Set(["exec_command", "apply_patch", "Write", "Edit", "Grep"]);
+
+const harnessOwned = (name: string): boolean =>
+  HARNESS_TOOL_NAMES.has(name) && !(codeAllToolsEnabled() && HARNESS_CODING_TOOL_NAMES.has(name));
+
 const runIdFor = (owner: string) => `pi-${owner.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
 const codeOnly = (agentType: PiToolAgentType, tool: ToolMetadata): boolean =>
-  Boolean(tool.demoted || (agentType === "orchestrator" && ORCHESTRATOR_CODE_ONLY_TOOLS.has(tool.name))) &&
+  tool.name !== CODE_TOOL_NAME &&
+  (codeAllToolsEnabled() ||
+    Boolean(tool.demoted || (agentType === "orchestrator" && ORCHESTRATOR_CODE_ONLY_TOOLS.has(tool.name)))) &&
   !toolRequiresExplicitApproval(tool.approval);
 
 export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => ({
@@ -117,7 +125,7 @@ export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => ({
       name: tool.name,
       description:
         tool.name === CODE_TOOL_NAME
-          ? `${agentType === "orchestrator" ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION : tool.description}${buildDemotedCodeSuffix(inCode)}`
+          ? `${agentType === "orchestrator" ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION : tool.description}${buildDemotedCodeSuffix(inCode, { allTools: codeAllToolsEnabled() })}`
           : tool.description,
       parameters: tool.parameters,
       ...(tool.replay ? { replay: tool.replay } : {}),

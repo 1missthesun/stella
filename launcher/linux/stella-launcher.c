@@ -3460,6 +3460,7 @@ typedef struct {
     int reaped;
     int status;
     double kill_at;
+    int engine;
 } Electron;
 
 static Electron *volatile g_current;
@@ -3575,6 +3576,7 @@ static Electron *electron_spawn(const char *executable, char **err) {
     sl_push(&argv, executable);
     if (g_engine_bin && !strcmp(executable, g_engine_bin)) {
         char *rune_root = xasprintf("%s/packages/desktop-rune", P.app);
+        e->engine = 1;
         env_set(&env, "STELLA_LAUNCHER_ENGINE", "rune");
         env_set(&env, "STELLA_RUNE_SERVICES", "1");
         env_set(&env, "STELLA_RUNE_ROOT", rune_root);
@@ -3640,6 +3642,73 @@ static void electron_terminate(Electron *e) {
     if (e->reaped) return;
     kill(e->pid, SIGTERM);
     if (e->kill_at == 0) e->kill_at = now_seconds() + 8;
+}
+
+/* Reads a process's state, parent and process group from /proc/<pid>/stat; 0 when it is gone. */
+static int proc_stat(pid_t pid, char *state, pid_t *ppid, pid_t *pgrp) {
+    char path[64], buf[512], *close_paren;
+    long parent, group;
+    FILE *f;
+    size_t n;
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    f = fopen(path, "re");
+    if (!f) return 0;
+    n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    close_paren = strrchr(buf, ')');
+    if (!close_paren || sscanf(close_paren + 1, " %c %ld %ld", state, &parent, &group) != 3) return 0;
+    if (ppid) *ppid = (pid_t)parent;
+    if (pgrp) *pgrp = (pid_t)group;
+    return 1;
+}
+
+/* Waits until pid is in one of states, or gone. */
+static int wait_for_state(pid_t pid, const char *states, double seconds) {
+    double until = now_seconds() + seconds;
+    char state;
+    do {
+        if (!proc_stat(pid, &state, NULL, NULL) || strchr(states, state)) return 1;
+        usleep(10 * 1000);
+    } while (now_seconds() < until);
+    return 0;
+}
+
+/*
+ * The engine runs its TS host as the leader of a process group of its own, and only the engine
+ * ends that group (TERM, a grace, then KILL). Killing the engine first would orphan a stalled host
+ * with its runtime socket still open, so its group is ended here first. The engine is stopped
+ * while that happens: a stopped engine can't reap the host, so the host's pid, which is also its
+ * group's id, can't be reused under us. The runtime worker has a session of its own and is left to
+ * notice the closed socket.
+ */
+static void engine_hard_stop(Electron *e) {
+    char state;
+    pid_t ppid, pgrp, host = 0;
+    DIR *proc;
+    struct dirent *entry;
+    if (kill(e->pid, SIGSTOP) != 0 || !wait_for_state(e->pid, "TtZ", 1.0)) {
+        LOG("supervisor: stella-engine could not be held still; its host group is left to it");
+        kill(e->pid, SIGKILL);
+        return;
+    }
+    proc = opendir("/proc");
+    while (proc && (entry = readdir(proc))) {
+        pid_t pid;
+        if (!isdigit((unsigned char)entry->d_name[0])) continue;
+        pid = (pid_t)atol(entry->d_name);
+        if (proc_stat(pid, &state, &ppid, &pgrp) && ppid == e->pid && pgrp == pid) {
+            host = pid;
+            break;
+        }
+    }
+    if (proc) closedir(proc);
+    if (host > 0) {
+        LOG("supervisor: ending stella-engine's host group %d", (int)host);
+        kill(-host, SIGKILL);
+        if (!wait_for_state(host, "Z", 2.0)) LOG("supervisor: host %d had not ended 2s after SIGKILL", (int)host);
+    }
+    kill(e->pid, SIGKILL);
 }
 
 static void electron_free(Electron *e) {
@@ -3908,7 +3977,8 @@ static Outcome supervise(const char *electron_bin) {
             }
         }
         if (e->kill_at && now > e->kill_at && !e->reaped) {
-            kill(e->pid, SIGKILL);
+            if (e->engine) engine_hard_stop(e);
+            else kill(e->pid, SIGKILL);
             e->kill_at = 0;
             result.teardown_forced = 1;
         }

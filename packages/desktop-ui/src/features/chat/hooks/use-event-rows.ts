@@ -313,6 +313,24 @@ export const dedupeAgentCompletionRows = (
   });
 };
 
+const assistantTexts = new WeakMap<
+  MessageRecord,
+  { text: string; linkedFiles: ConversationFileEntry[] }
+>();
+
+/** An assistant message's shown text and the files it links, read once per message. */
+const assistantTextOf = (
+  message: MessageRecord,
+): { text: string; linkedFiles: ConversationFileEntry[] } => {
+  let read = assistantTexts.get(message);
+  if (!read) {
+    const text = getDisplayMessageText(message);
+    read = { text, linkedFiles: deriveLinkedFiles(text, message.timestamp) };
+    assistantTexts.set(message, read);
+  }
+  return read;
+};
+
 export const deriveLinkedFiles = (
   text: string,
   timestamp: number,
@@ -736,7 +754,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
           );
         }
       } else if (isAssistantMessage(message)) {
-        const text = getDisplayMessageText(message);
+        const { text, linkedFiles } = assistantTextOf(message);
         const payload = getMessagePayload(message);
         const replyToUserMessageId = assistantReplyId;
         const runtimeMetadata = (
@@ -787,7 +805,6 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
           toolEvents,
           lifecycleIndex,
         );
-        const linkedFiles = deriveLinkedFiles(text, message.timestamp);
         const isIntraTurn = isIntraTurnAssistantRuntime(runtimeMetadata);
         const row: AssistantRowViewModel = {
           kind: "assistant",

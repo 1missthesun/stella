@@ -133,7 +133,33 @@ const cardTitle = (
   );
 };
 
+const completions = new WeakMap<
+  EventRecord,
+  { state: BackgroundTaskCardState; section: AgentCompletionSection | undefined }
+>();
+
+/** The completion section of a terminal event, the same object while its card's identity and title stay the same. */
 const completionFor = (
+  event: EventRecord,
+  state: BackgroundTaskCardState,
+): AgentCompletionSection | undefined => {
+  const cached = completions.get(event);
+  if (
+    cached &&
+    cached.state.agentId === state.agentId &&
+    cached.state.title === state.title &&
+    cached.state.agentType === state.agentType &&
+    cached.state.startEventId === state.startEventId &&
+    cached.state.rootRunId === state.rootRunId
+  ) {
+    return cached.section;
+  }
+  const section = readCompletion(event, state);
+  completions.set(event, { state: { ...state }, section });
+  return section;
+};
+
+const readCompletion = (
   event: EventRecord,
   state: BackgroundTaskCardState,
 ): AgentCompletionSection | undefined => {

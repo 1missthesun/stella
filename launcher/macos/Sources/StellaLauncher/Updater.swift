@@ -162,7 +162,19 @@ final class LauncherUpdater {
 
     func startedSuccessfully() {
         queue.async { [self] in
-            guard stagedVersion == nil, FileManager.default.fileExists(atPath: previousDir.path) else { return }
+            guard stagedVersion == nil else { return }
+            // An update staging stopped part way leaves a hidden bundle beside the installed one
+            // (stage): the installed launcher is whole either way, so the leftover goes.
+            let bundle = Bundle.main.bundleURL
+            let prefix = ".\(bundle.deletingPathExtension().lastPathComponent)-update-"
+            let folder = bundle.deletingLastPathComponent()
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            where name.hasPrefix(prefix) && name.hasSuffix(".app") {
+                if (try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))) != nil {
+                    log("update: removed \(name), left by an update that stopped part way")
+                }
+            }
+            guard FileManager.default.fileExists(atPath: previousDir.path) else { return }
             do {
                 try FileManager.default.removeItem(at: previousDir)
                 log("update: removed the previous launcher")
@@ -296,30 +308,47 @@ final class LauncherUpdater {
         let description: String
     }
 
+    /// Puts the verified update at the installed bundle's path without that path ever being empty:
+    /// the update is first moved next to the bundle (same folder, so same volume), then one
+    /// renamex_np(RENAME_SWAP) exchanges the two, and only then is the old bundle (now at the staging
+    /// name) moved away. A launcher stopped at any point leaves a whole launcher at the installed
+    /// path, old or new. Where the volume can't swap, the installed bundle is left alone and the
+    /// update isn't staged: no remove-then-move.
     private func stage(_ app: URL, version: Int, at bundle: URL) throws {
         let fm = FileManager.default
         lock.lock()
         defer { lock.unlock() }
-        let aside: URL
+        let beside = bundle.deletingLastPathComponent()
+            .appendingPathComponent(".\(bundle.deletingPathExtension().lastPathComponent)-update-\(version).app")
+        try? fm.removeItem(at: beside)
+        do {
+            try fm.moveItem(at: app, to: beside)
+        } catch {
+            throw StageRefused(description: "could not put the update beside \(bundle.path): \(error.localizedDescription)")
+        }
+        let swapped = beside.withUnsafeFileSystemRepresentation { from in
+            bundle.withUnsafeFileSystemRepresentation { to in
+                guard let from, let to else { return Int32(-1) }
+                return renamex_np(from, to, UInt32(RENAME_SWAP))
+            }
+        }
+        if swapped != 0 {
+            let reason = String(cString: strerror(errno))
+            try? fm.removeItem(at: beside)
+            throw StageRefused(description: "could not swap the update into \(bundle.path) (\(reason)); the installed launcher stays")
+        }
+        // `beside` now holds the launcher that was installed: kept as the previous one (the first
+        // stage of this run) or dropped (a later one replaced an update this run staged).
         if staged == nil {
             try? fm.removeItem(at: previousDir)
-            try fm.createDirectory(at: previousDir, withIntermediateDirectories: true)
-            aside = previousDir.appendingPathComponent("Stella.app")
-        } else {
-            aside = work.appendingPathComponent("replaced.app")
-        }
-        do {
-            try fm.moveItem(at: bundle, to: aside)
-        } catch {
-            throw StageRefused(description: "could not move \(bundle.path) aside: \(error.localizedDescription)")
-        }
-        do {
-            try fm.moveItem(at: app, to: bundle)
-        } catch {
-            if (try? fm.moveItem(at: aside, to: bundle)) == nil {
-                log("update: could not put \(aside.path) back at \(bundle.path)")
+            let aside = previousDir.appendingPathComponent("Stella.app")
+            if (try? fm.createDirectory(at: previousDir, withIntermediateDirectories: true)) == nil ||
+                (try? fm.moveItem(at: beside, to: aside)) == nil {
+                log("update: could not keep the previous launcher in \(previousDir.path); removing it")
+                try? fm.removeItem(at: beside)
             }
-            throw LauncherError("could not move the update into \(bundle.path): \(error.localizedDescription)")
+        } else {
+            try? fm.removeItem(at: beside)
         }
         staged = version
     }

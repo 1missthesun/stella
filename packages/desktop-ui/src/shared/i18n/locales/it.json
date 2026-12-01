@@ -4147,7 +4147,8 @@
       "copy": "Copia codice",
       "shortLabel": "Codice di abbinamento breve",
       "useOffline": "Usa codice offline",
-      "noShort": "I codici brevi richiedono Internet. Incolla invece questo codice sull’altro computer."
+      "noShort": "I codici brevi richiedono Internet. Incolla invece questo codice sull’altro computer.",
+      "finishing": "In attesa che {name} completi la connessione…"
     },
     "enter": {
       "title": "Usa la Stella di un altro computer",
@@ -4249,7 +4250,9 @@
       "shortMismatchNew": "Il codice non corrisponde. Controllalo e riprova con un nuovo codice dal computer.",
       "shortMismatch": "Il codice non corrisponde. Controllalo e riprova.",
       "linkNotRunning": "Il collegamento tra dispositivi non è attivo.",
-      "pairingUnfinished": "L’abbinamento non è stato completato."
+      "pairingUnfinished": "L’abbinamento non è stato completato.",
+      "saveFailed": "Impossibile salvarlo su questo dispositivo. Riprova.",
+      "readFailed": "Impossibile leggere gli abbinamenti di questo dispositivo. Riprova."
     }
   }
 }

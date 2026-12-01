@@ -4090,7 +4090,8 @@
       "copy": "Kód másolása",
       "shortLabel": "Rövid párosítási kód",
       "useOffline": "Offline kód használata",
-      "noShort": "A rövid kódokhoz internet kell. Inkább illeszd be ezt a kódot a másik számítógépen."
+      "noShort": "A rövid kódokhoz internet kell. Inkább illeszd be ezt a kódot a másik számítógépen.",
+      "finishing": "Várakozás, hogy {name} befejezze a csatlakozást…"
     },
     "enter": {
       "title": "Másik számítógép Stellájának használata",
@@ -4190,7 +4191,9 @@
       "shortMismatchNew": "A kód nem egyezik. Ellenőrizd, és próbáld újra egy új kóddal a számítógépről.",
       "shortMismatch": "A kód nem egyezik. Ellenőrizd, és próbáld újra.",
       "linkNotRunning": "Az eszközkapcsolat nem fut.",
-      "pairingUnfinished": "A párosítás nem fejeződött be."
+      "pairingUnfinished": "A párosítás nem fejeződött be.",
+      "saveFailed": "Ezt nem sikerült menteni ezen az eszközön. Próbáld újra.",
+      "readFailed": "Nem sikerült beolvasni az eszköz párosításait. Próbáld újra."
     }
   }
 }

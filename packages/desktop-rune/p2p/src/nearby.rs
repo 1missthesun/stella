@@ -229,11 +229,11 @@ pub async fn host_confirm(inner: Arc<Inner>, conn: Connection, mut send: SendStr
                     let Some(answer) = wire::read(&mut recv).await? else { return Ok("cancelled") };
                     if answer.get("t").and_then(|t| t.as_str()) == Some("confirm") && keys.check("device", &unb64(&answer, "proof")) {
                         succeeded(&inner);
-                        let device = host::keep_device(&inner, &device.to_string(), &hello)?;
+                        // `accepted` now; `paired` once it connects as a paired device (host::keep_device).
+                        host::keep_device(&inner, &device.to_string(), &hello)?;
                         let name = lock(&inner.name).clone();
                         wire::write(&mut send, &json!({ "ok": true, "name": name, "platform": inner.platform })).await?;
                         let _ = send.finish();
-                        (inner.emit)(json!({ "kind": "device", "id": device.id, "state": "paired", "device": device }));
                         return Ok::<&str, String>("paired");
                     }
                     let paused = failed(&inner);

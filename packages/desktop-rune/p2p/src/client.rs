@@ -2,6 +2,7 @@
 //! its own while the computer sleeps or moves networks), requests to it and its events.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use data_encoding::BASE64URL_NOPAD;
@@ -80,12 +81,15 @@ pub async fn preview(inner: &Arc<Inner>, code: &str) -> Result<Value, String> {
 pub(crate) fn saved(inner: &Arc<Inner>, host: EndpointId, reply: &Value, relay: Option<String>, addrs: Vec<String>) -> Result<Value, String> {
     let text = |k: &str, fallback: &str| reply.get(k).and_then(|x| x.as_str()).map(|x| x.chars().take(80).collect::<String>()).filter(|x| !x.is_empty()).unwrap_or_else(|| fallback.to_owned());
     let computer = Computer { id: host.to_string(), name: text("name", "Computer"), platform: text("platform", "unknown"), paired_at: now_ms(), relay, addrs, last_seen_at: Some(now_ms()) };
-    {
+    let rev = {
         let mut store = lock(&inner.store);
-        store.put_computer(computer.clone());
-        store.save()?;
-    }
-    (inner.emit)(json!({ "kind": "computer", "id": computer.id, "state": "paired", "computer": computer }));
+        store.commit(|peers| {
+            peers.computers.retain(|c| c.id != computer.id);
+            peers.computers.push(computer.clone());
+        })?;
+        crate::next_rev(inner)
+    };
+    (inner.emit)(json!({ "kind": "computer", "id": computer.id, "state": "paired", "computer": computer, "rev": rev }));
     // Pairing again (after an unpair, say) starts over rather than reusing the link that ended.
     disconnect(inner, &computer.id)?;
     connect(inner, &computer.id)?;
@@ -109,9 +113,10 @@ pub fn connect(inner: &Arc<Inner>, id: &str) -> Result<Value, String> {
     let (stop, stopped) = watch::channel(false);
     let retry = Arc::new(Notify::new());
     let state = json!({ "state": "connecting" });
-    links.insert(id.to_owned(), ComputerLink { stop, retry: retry.clone(), conn: None, state: state.clone() });
+    let generation = inner.next_link.fetch_add(1, Ordering::Relaxed);
+    links.insert(id.to_owned(), ComputerLink { generation, stop, retry: retry.clone(), conn: None, state: state.clone() });
     drop(links);
-    tokio::spawn(link(inner.clone(), host, stopped, retry));
+    tokio::spawn(link(inner.clone(), host, generation, stopped, retry));
     Ok(state)
 }
 
@@ -125,22 +130,28 @@ pub fn disconnect(inner: &Inner, id: &str) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-pub fn forget(inner: &Inner, id: &str) -> Result<Value, String> {
+/// Forgets a computer: true once it is gone from `peers.json`, false when it wasn't paired. The
+/// link stops first; the list without it is written and only then goes live, so a failed write is
+/// an error with the computer still kept (in memory and on disk alike), its link started again,
+/// and trying again writes it again.
+pub fn forget(inner: &Arc<Inner>, id: &str) -> Result<Value, String> {
     disconnect(inner, id)?;
-    let removed = {
+    let rev = {
         let mut store = lock(&inner.store);
-        let before = store.peers.computers.len();
-        store.peers.computers.retain(|c| c.id != id);
-        let removed = store.peers.computers.len() < before;
-        if removed {
-            store.save()?;
+        if store.computer(id).is_none() {
+            None
+        } else if let Err(error) = store.commit(|peers| peers.computers.retain(|c| c.id != id)) {
+            drop(store);
+            let _ = connect(inner, id);
+            return Err(error);
+        } else {
+            Some(crate::next_rev(inner))
         }
-        removed
     };
-    if removed {
-        (inner.emit)(json!({ "kind": "computer", "id": id, "state": "forgotten" }));
+    if let Some(rev) = rev {
+        (inner.emit)(json!({ "kind": "computer", "id": id, "state": "forgotten", "rev": rev }));
     }
-    Ok(json!(removed))
+    Ok(json!(rev.is_some()))
 }
 
 pub fn retry(inner: &Inner, id: Option<&str>) {
@@ -167,9 +178,20 @@ pub async fn request(inner: &Inner, id: &str, body: Value, timeout: Duration) ->
     }
 }
 
-fn set_state(inner: &Inner, id: &str, state: Value, conn: Option<Option<Connection>>) {
+/// Whether `generation` is the link task installed for this computer now.
+fn current(inner: &Inner, id: &str, generation: u64) -> bool {
+    lock(&inner.computers).get(id).is_some_and(|l| l.generation == generation)
+}
+
+/// A link task's new state (and connection, when `conn` is given). Only the task installed now
+/// writes: one that was replaced (pairing again starts a new one) may still be winding down, and
+/// its closing connection must not clear the replacement's.
+fn set_state(inner: &Inner, id: &str, generation: u64, state: Value, conn: Option<Option<Connection>>) {
     let mut links = lock(&inner.computers);
     let Some(link) = links.get_mut(id) else { return };
+    if link.generation != generation {
+        return;
+    }
     if let Some(conn) = conn {
         link.conn = conn;
     }
@@ -177,8 +199,9 @@ fn set_state(inner: &Inner, id: &str, state: Value, conn: Option<Option<Connecti
         return;
     }
     link.state = state.clone();
+    let rev = crate::next_rev(inner);
     drop(links);
-    let mut event = json!({ "kind": "computer", "id": id });
+    let mut event = json!({ "kind": "computer", "id": id, "rev": rev });
     if let (Some(e), Some(s)) = (event.as_object_mut(), state.as_object()) {
         e.extend(s.clone());
     }
@@ -201,14 +224,14 @@ fn ending(error: &ConnectionError) -> Option<&'static str> {
     }
 }
 
-async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<bool>, retry: Arc<Notify>) {
+async fn link(inner: Arc<Inner>, host: EndpointId, generation: u64, mut stopped: watch::Receiver<bool>, retry: Arc<Notify>) {
     let id = host.to_string();
     let mut backoff = Duration::from_millis(500);
-    while !*stopped.borrow() {
+    while !*stopped.borrow() && current(&inner, &id, generation) {
         let Some(computer) = lock(&inner.store).computer(&id).cloned() else { break };
         let offline = lock(&inner.computers).get(&id).is_some_and(|l| l.state.get("state").and_then(|s| s.as_str()) == Some("offline"));
         if !offline {
-            set_state(&inner, &id, json!({ "state": "connecting" }), None);
+            set_state(&inner, &id, generation, json!({ "state": "connecting" }), None);
         }
         let addr = pairing::endpoint_addr(host, computer.relay.as_deref(), &computer.addrs);
         let attempt = async {
@@ -235,7 +258,7 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                 outcome = &mut attempt => break outcome,
                 _ = &mut slow, if !waited => {
                     waited = true;
-                    set_state(&inner, &id, json!({ "state": "offline", "since": now_ms(), "reason": "unreachable" }), None);
+                    set_state(&inner, &id, generation, json!({ "state": "offline", "since": now_ms(), "reason": "unreachable" }), None);
                 }
                 _ = stopped.changed() => return,
             }
@@ -245,7 +268,7 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                 backoff = Duration::from_millis(500);
                 {
                     let mut store = lock(&inner.store);
-                    if let Some(mut computer) = store.computer(&id).cloned() {
+                    if let Some(mut computer) = store.computer(&id).cloned().filter(|_| current(&inner, &id, generation)) {
                         if let Some(name) = hello.get("name").and_then(|n| n.as_str()).filter(|n| !n.is_empty()) {
                             computer.name = name.to_owned();
                         }
@@ -264,7 +287,7 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                     }
                 }
                 let name = hello.get("name").cloned().unwrap_or(Value::Null);
-                set_state(&inner, &id, json!({ "state": "online", "name": name, "path": crate::host::path_of(&conn) }), Some(Some(conn.clone())));
+                set_state(&inner, &id, generation, json!({ "state": "online", "name": name, "path": crate::host::path_of(&conn) }), Some(Some(conn.clone())));
                 let mut watch = tokio::time::interval(WATCH_EVERY);
                 let mut heard = (conn.stats().udp_rx.datagrams, Instant::now());
                 let mut last_watch = Instant::now();
@@ -273,7 +296,7 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                 // frame's length and its body would lose the length and misread the body as one).
                 let events = async {
                     while let Ok(Some(frame)) = wire::read(&mut recv).await {
-                        if frame.get("t").and_then(|t| t.as_str()) == Some("event") {
+                        if frame.get("t").and_then(|t| t.as_str()) == Some("event") && current(&inner, &id, generation) {
                             (inner.emit)(json!({ "kind": "event", "from": id, "body": frame.get("body").cloned().unwrap_or(Value::Null) }));
                         }
                     }
@@ -293,7 +316,7 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                                 break None;
                             }
                             last_watch = Instant::now();
-                            set_state(&inner, &id, json!({ "state": "online", "name": name, "path": crate::host::path_of(&conn) }), None);
+                            set_state(&inner, &id, generation, json!({ "state": "online", "name": name, "path": crate::host::path_of(&conn) }), None);
                         }
                         error = conn.closed() => break Some(error),
                         _ = stopped.changed() => {
@@ -304,19 +327,19 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                 };
                 match ended.as_ref().and_then(ending) {
                     Some(reason @ ("revoked" | "not_paired")) => {
-                        set_state(&inner, &id, json!({ "state": reason }), Some(None));
+                        set_state(&inner, &id, generation, json!({ "state": reason }), Some(None));
                         return;
                     }
-                    _ => set_state(&inner, &id, json!({ "state": "offline", "since": now_ms() }), Some(None)),
+                    _ => set_state(&inner, &id, generation, json!({ "state": "offline", "since": now_ms() }), Some(None)),
                 }
             }
             Err(reason) if reason == "revoked" || reason == "not_paired" => {
-                set_state(&inner, &id, json!({ "state": reason }), Some(None));
+                set_state(&inner, &id, generation, json!({ "state": reason }), Some(None));
                 return;
             }
             Err(reason) => {
                 let since = lock(&inner.computers).get(&id).and_then(|l| l.state.get("since").cloned()).unwrap_or(json!(now_ms()));
-                set_state(&inner, &id, json!({ "state": "offline", "since": since, "reason": reason }), Some(None));
+                set_state(&inner, &id, generation, json!({ "state": "offline", "since": since, "reason": reason }), Some(None));
             }
         }
         tokio::select! {

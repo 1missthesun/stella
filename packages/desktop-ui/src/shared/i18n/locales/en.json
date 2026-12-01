@@ -4090,7 +4090,8 @@
       "copy": "Copy code",
       "shortLabel": "Short pairing code",
       "useOffline": "Use offline code",
-      "noShort": "Short codes need the internet. Paste this code on the other computer instead."
+      "noShort": "Short codes need the internet. Paste this code on the other computer instead.",
+      "finishing": "Waiting for {name} to finish connecting…"
     },
     "enter": {
       "title": "Use another computer's Stella",
@@ -4190,7 +4191,9 @@
       "shortMismatchNew": "That code doesn't match. Check it and try again, with a new code from the computer.",
       "shortMismatch": "That code doesn't match. Check it and try again.",
       "linkNotRunning": "The device link isn't running.",
-      "pairingUnfinished": "Pairing didn't finish."
+      "pairingUnfinished": "Pairing didn't finish.",
+      "saveFailed": "Couldn't save that on this device. Try again.",
+      "readFailed": "Couldn't read this device's pairings. Try again."
     }
   }
 }

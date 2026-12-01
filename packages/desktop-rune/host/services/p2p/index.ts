@@ -31,6 +31,9 @@ let chats: ComputerLink | null = null;
 let nearby: ReturnType<typeof createNearbyStore> | null = null;
 let confirms: ReturnType<typeof createConfirmStore> | null = null;
 const pairedListeners = new Set<(device: P2pDevice) => void>();
+const acceptedListeners = new Set<(device: P2pDevice) => void>();
+/** The last pairing dialog's owner: each new one is newer, across restarts of this process too. */
+let lastPairingOwner = 0;
 const shortEndedListeners = new Set<(reason: string) => void>();
 const nearbyEndedListeners = new Set<(id: string, reason: string) => void>();
 const localListeners = new Set<() => void>();
@@ -147,6 +150,7 @@ export function startP2p(api: ElectronApi): void {
     },
     inboxDir: join(p2pDataDir(), "inbox"),
     stagingDir: join(p2pDataDir(), "incoming"),
+    ledgerFile: join(p2pDataDir(), "inbox-owed.json"),
     owner: { ...localOwnerApi(), driveFile: localDriveFile },
   });
 
@@ -154,6 +158,9 @@ export function startP2p(api: ElectronApi): void {
     if (event.kind === "device" && event.state === "paired" && event.device) {
       const device = { ...event.device, connected: false };
       for (const listener of pairedListeners) listener(device);
+    } else if (event.kind === "device" && event.state === "accepted" && event.device) {
+      const device = { ...event.device, connected: false };
+      for (const listener of acceptedListeners) listener(device);
     } else if (event.kind === "pairing" && event.state === "short_ended") {
       for (const listener of shortEndedListeners) listener(event.reason);
     } else if (event.kind === "nearby" && event.state === "ended" && event.reason !== "paired") {
@@ -169,6 +176,8 @@ export function startP2p(api: ElectronApi): void {
         for (const computer of store!.get().computers) void transport.command("computer.connect", { id: computer.id }).catch(() => undefined);
       })
       .catch((error: unknown) => console.error("[p2p] the device link didn't start:", error));
+  } else {
+    store.noneToLoad();
   }
 }
 
@@ -203,17 +212,24 @@ export function p2pApi(): P2pApi {
     status: () => engineTransport.command<P2pStatus>("status"),
     peers: () => store?.get() ?? NO_PEERS,
     subscribe: (listener) => store?.subscribe(listener) ?? (() => {}),
-    createPairing: () => engineTransport.command<P2pPairing>("pairing.create"),
-    cancelPairing: () => engineTransport.command<void>("pairing.cancel"),
+    createPairing: (owner) => engineTransport.command<P2pPairing>("pairing.create", owner === undefined ? {} : { owner }),
+    cancelPairing: (owner) => engineTransport.command<void>("pairing.cancel", owner === undefined ? {} : { owner }),
+    pairingOwner: () => (lastPairingOwner = Math.max(Date.now(), lastPairingOwner + 1)),
+    onAccepted: (listener) => listen(acceptedListeners, listener),
     onPaired(listener) {
       pairedListeners.add(listener);
       return () => pairedListeners.delete(listener);
     },
+    // The engine writes the list without the device before it lets go of it: a failed write
+    // throws here (the device stays paired, and trying again writes it again).
     revokeDevice: async (id) => {
-      await engineTransport.command("device.revoke", { id });
-      await store?.refresh();
+      try {
+        await engineTransport.command("device.revoke", { id });
+      } finally {
+        await store?.refresh();
+      }
     },
-    createShortCode: () => engineTransport.command<P2pShortCode>("pairing.short"),
+    createShortCode: (owner) => engineTransport.command<P2pShortCode>("pairing.short", owner === undefined ? {} : { owner }),
     onShortCodeEnded: (listener) => listen(shortEndedListeners, listener),
     async pair(code) {
       const short = isShortCode(code);
@@ -254,9 +270,13 @@ export function p2pApi(): P2pApi {
     },
     async forgetComputer(id) {
       const { store, chats } = live();
-      await engineTransport.command("computer.forget", { id });
-      await chats.forget(id);
-      await store.refresh();
+      try {
+        // Throws when the list without it couldn't be written: it stays paired, here and on disk.
+        await engineTransport.command("computer.forget", { id });
+        await chats.forget(id);
+      } finally {
+        await store.refresh();
+      }
     },
     async conversationFor(computerId) {
       const { store, chats } = live();

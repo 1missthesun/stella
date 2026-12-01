@@ -5,8 +5,8 @@
 // (views, their data and storage) with the account backend's calls and live views.
 
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readdir, realpath, rename, rm, stat } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
+import { mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join, sep } from "node:path";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
 import { PAGE_PREVIEW_SHAPES, type PagePreviewShape } from "@stella/contracts/page-preview";
 import { serveJournalChannel, type JournalChannelSession, type JournalHubHead } from "@stella/contracts/conversation-channel";
@@ -43,6 +43,11 @@ export type ComputerDeps = {
   inboxDir: string;
   /** Where files still arriving are written (`<id>.part`), on the same disk as the inbox; nothing else is kept here, so whatever is left at start is an upload cut short. */
   stagingDir: string;
+  /**
+   * Which inbox files no turn has taken yet, kept across restarts (outside both folders): a file
+   * that arrived whole but whose turn never started is collected, one a turn may have taken is kept.
+   */
+  ledgerFile: string;
   /** This computer's own store (services/local-owner), served while no one is signed in here. */
   owner?: {
     call(name: string, args: unknown): Promise<RpcResponse>;
@@ -72,12 +77,27 @@ const ACCOUNT_OWNS: BackendError = {
   reason: NEEDS_ACCOUNT,
 };
 
+/**
+ * An inbox file no turn owns yet. `arrived`: whole, waiting for its turn. `claiming`: offered to
+ * a turn whose outcome isn't known here yet; the chat may hold it, so it stays until the chat says.
+ */
+type Owed =
+  | { device: string; state: "arrived" }
+  | { device: string; state: "claiming"; conversationId: string; clientMsgId: string };
+
 export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const channels = new Map<string, Channel>();
-  /** Files arriving, by device and upload id; each is written to `staging` until its last chunk, then moved to `path` in the inbox. */
-  const uploads = new Map<string, { device: string; path: string; staging: string; size: number }>();
-  /** Files that arrived whole and no turn has taken yet, and the device that sent each. */
-  const arrived = new Map<string, string>();
+  /**
+   * Files arriving, by device and upload id; each is written to `staging` until its last chunk,
+   * then moved to `path` in the inbox. `attempt` is the device's link when it began: a file whose
+   * link ended meanwhile is never published.
+   */
+  const uploads = new Map<string, { device: string; path: string; staging: string; size: number; attempt: number }>();
+  /** The device's current link, counting up each time one ends (`attempt` above). */
+  const attempts = new Map<string, number>();
+  const attemptOf = (device: string) => attempts.get(device) ?? 0;
+  /** Inbox files no turn has taken yet, by path (kept in `deps.ledgerFile`). */
+  const owed = new Map<string, Owed>();
   /** Live views devices watch on this computer's store, by device and the device's id for each. */
   const lives = new Map<string, { device: string; id: string; stop: () => void }>();
 
@@ -151,18 +171,86 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
 
   const removeFile = (path: string) => void rm(path, { force: true }).catch(() => undefined);
 
+  /** Removes an inbox file this link published, with the folder of its own it was published in. */
+  const removeInboxFile = async (path: string) => {
+    await rm(path, { force: true }).catch(() => undefined);
+    // Each upload has a folder of its own under the device's (`<device>/<upload>/<name>`).
+    if (dirname(dirname(path)) !== deps.inboxDir) await rmdir(dirname(path)).catch(() => undefined);
+  };
+
+  let ledgerWrite: Promise<void> = Promise.resolve();
+  /** Writes `owed` to the ledger, after every earlier write; resolves once this state is on disk. */
+  const saveLedger = (): Promise<void> => {
+    const files = Object.fromEntries(owed);
+    ledgerWrite = ledgerWrite
+      .catch(() => undefined)
+      .then(async () => {
+        await mkdir(dirname(deps.ledgerFile), { recursive: true, mode: 0o700 });
+        const temp = `${deps.ledgerFile}.${process.pid}.tmp`;
+        await writeFile(temp, JSON.stringify({ v: 1, files }), { mode: 0o600 });
+        await rename(temp, deps.ledgerFile);
+      });
+    return ledgerWrite;
+  };
+
+  /** Lets go of files no turn will take; `remove` false when a chat (maybe) holds them. */
+  const release = async (paths: Iterable<string>, remove: boolean) => {
+    const gone = [...paths].filter((path) => owed.delete(path));
+    if (!gone.length) return;
+    await saveLedger().catch(() => undefined);
+    if (remove) for (const path of gone) await removeInboxFile(path);
+  };
+
+  /** A turn offered with these files: kept if the chat holds the message, else collected. */
+  const settleClaim = async (paths: string[], conversationId: string, clientMsgId: string) => {
+    const kept = (await deps.piChat({ op: "journaled", conversationId, requestId: clientMsgId })) as { journaled?: boolean };
+    await release(paths, !kept.journaled);
+  };
+
+  /**
+   * What the ledger says no turn took before this computer last stopped: files that only arrived
+   * are collected (the device sends them again with its message), files offered to a turn stay
+   * if that chat holds the message. Inbox files the ledger doesn't name are never touched.
+   */
+  const reconcile = async () => {
+    const claims = new Map<string, string[]>();
+    for (const [path, entry] of owed) {
+      if (entry.state !== "claiming") continue;
+      const claim = `${entry.conversationId}\0${entry.clientMsgId}`;
+      claims.set(claim, [...(claims.get(claim) ?? []), path]);
+    }
+    for (const [claim, paths] of claims) {
+      const [conversationId, clientMsgId] = claim.split("\0") as [string, string];
+      // The runtime may not be up yet: these stay until it can say (onRuntimeReady tries again).
+      await settleClaim(paths, conversationId, clientMsgId).catch(() => undefined);
+    }
+  };
+
+  /** Uploads and turns wait for this: what the last run left owed is known first. */
+  const ledgerReady = readFile(deps.ledgerFile, "utf8")
+    .then((text) => JSON.parse(text) as { files?: Record<string, Owed> })
+    .catch(() => ({ files: {} as Record<string, Owed> }))
+    .then(async (saved) => {
+      const stale: string[] = [];
+      for (const [path, entry] of Object.entries(saved.files ?? {})) {
+        if (!entry || typeof entry.device !== "string" || !path.startsWith(deps.inboxDir + sep)) continue;
+        owed.set(path, entry);
+        if (entry.state === "arrived") stale.push(path);
+      }
+      await release(stale, true);
+    });
+  void ledgerReady.then(reconcile).catch(() => undefined);
+
   /** What a device was sending when it went away, and what it sent that no turn took, goes: it sends again when it's back. */
   const dropUploads = (device: string) => {
+    attempts.set(device, attemptOf(device) + 1);
     for (const [uploadKey, upload] of [...uploads]) {
       if (upload.device !== device) continue;
       uploads.delete(uploadKey);
       removeFile(upload.staging);
     }
-    for (const [path, from] of [...arrived]) {
-      if (from !== device) continue;
-      arrived.delete(path);
-      removeFile(path);
-    }
+    const unclaimed = [...owed].filter(([, entry]) => entry.device === device && entry.state === "arrived").map(([path]) => path);
+    void release(unclaimed, true);
   };
 
   const readable = async (device: string, path: string): Promise<string | null> => {
@@ -216,10 +304,27 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
 
   const startTurn = async (device: string, body: Extract<P2pRequest, { m: "turn.start" }>): Promise<P2pTurnStarted> => {
     if (!reachable(body.conversationId)) throw new Error("Only this computer's private chats are reachable.");
+    await ledgerReady;
     const turn = body.turn;
-    // The files this turn takes are the chat's now (it reads them where they are), so they stay.
-    const taken = (turn.attachments ?? []).map((file) => file.path).filter((path) => arrived.get(path) === device);
-    for (const path of taken) arrived.delete(path);
+    const conversationId = body.conversationId;
+    // The files this turn takes are the chat's once it holds the message (it reads them where
+    // they are). Until it says, they're claimed by this message, on disk: a restart in between
+    // asks the chat rather than guessing.
+    const taken = (turn.attachments ?? [])
+      .map((file) => file.path)
+      .filter((path) => {
+        const entry = owed.get(path);
+        return entry?.device === device && entry.state === "arrived";
+      });
+    if (taken.length) {
+      for (const path of taken) owed.set(path, { device, state: "claiming", conversationId, clientMsgId: turn.clientMsgId });
+      try {
+        await saveLedger();
+      } catch (error) {
+        for (const path of taken) owed.set(path, { device, state: "arrived" });
+        throw error;
+      }
+    }
     const inbox = await realpath(inboxOf(device)).catch(() => inboxOf(device));
     const attachments = await Promise.all(
       (turn.attachments ?? []).map(async (file) => {
@@ -240,7 +345,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     const started = (await deps
       .piChat({
         op: "journal.turn",
-        conversationId: body.conversationId,
+        conversationId,
         clientMsgId: turn.clientMsgId,
         prompt: typeof turn.prompt === "string" ? turn.prompt : "",
         ...(attachments.length ? { attachments } : {}),
@@ -249,15 +354,14 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         ...(turn.timezone ? { timezone: turn.timezone } : {}),
       })
       .catch(async (error: unknown) => {
-        // Not taken: the files go unless the chat kept the message after all (or can't say, when they stay).
-        const kept = (await deps
-          .piChat({ op: "journaled", conversationId: body.conversationId, requestId: turn.clientMsgId })
-          .catch(() => ({ journaled: true }))) as { journaled?: boolean };
-        if (!kept.journaled) for (const path of taken) removeFile(path);
+        // Not taken: the files go unless the chat kept the message after all. When it can't say,
+        // they stay claimed, and the ledger asks again once the runtime is back.
+        await settleClaim(taken, conversationId, turn.clientMsgId).catch(() => undefined);
         throw error;
       })) as P2pTurnStarted;
-    // Offered again: the chat already holds this message with the files it came with the first time.
-    if (started.replayed) for (const path of taken) removeFile(path);
+    // Offered again: the chat already holds this message with the files it came with the first
+    // time, so these copies go. Otherwise the chat holds them now.
+    await release(taken, Boolean(started.replayed));
     return started;
   };
 
@@ -329,6 +433,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       }
       case "file.put": {
         if (typeof body.upload !== "string" || !/^[\w-]{8,64}$/.test(body.upload)) throw new Error("Bad upload.");
+        await ledgerReady;
         const uploadKey = `${device}:${body.upload}`;
         const data = Buffer.from(typeof body.data === "string" ? body.data : "", "base64");
         if (data.length > P2P_FILE_CHUNK * 2) throw new Error("Upload chunk too large.");
@@ -337,24 +442,65 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
           if (upload) removeFile(upload.staging);
           const id = randomUUID();
           await mkdir(deps.stagingDir, { recursive: true, mode: 0o700 });
-          upload = { device, path: join(inboxOf(device), `${id.slice(0, 8)}-${safeName(body.name)}`), staging: join(deps.stagingDir, `${id}.part`), size: 0 };
+          upload = { device, path: "", staging: join(deps.stagingDir, `${id}.part`), size: 0, attempt: attemptOf(device) };
           uploads.set(uploadKey, upload);
           await (await open(upload.staging, "w", 0o600)).close();
         }
-        if (body.offset !== upload.size) throw new Error("Upload out of order.");
-        const file = await open(upload.staging, "a");
+        const current = upload;
+        /** The device's link ended (or a new start replaced this upload) while this chunk waited. */
+        const abandoned = () => current.attempt !== attemptOf(device) || uploads.get(uploadKey) !== current;
+        if (body.offset !== current.size) throw new Error("Upload out of order.");
+        const file = await open(current.staging, "a");
         try {
           await file.write(data);
         } finally {
           await file.close();
         }
-        upload.size += data.length;
-        if (!body.done) return { received: upload.size };
-        uploads.delete(uploadKey);
+        if (abandoned()) {
+          removeFile(current.staging);
+          throw new Error("That upload ended.");
+        }
+        current.size += data.length;
+        if (!body.done) return { received: current.size };
+        // Published under a folder of its own, made here and now (an existing one fails, never
+        // replaced): two files of the same name never share a path, and a path a turn holds
+        // always reads the bytes it held. The name the person gave it stays its name.
         await mkdir(inboxOf(device), { recursive: true, mode: 0o700 });
-        await rename(upload.staging, upload.path);
-        arrived.set(upload.path, device);
-        return { path: upload.path };
+        let folder = "";
+        for (let tries = 0; !folder; tries += 1) {
+          const candidate = join(inboxOf(device), randomUUID());
+          try {
+            await mkdir(candidate, { mode: 0o700 });
+            folder = candidate;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries >= 8) throw error;
+          }
+        }
+        current.path = join(folder, safeName(body.name));
+        // On the ledger before it's in the inbox: a restart from here on finds it and collects it.
+        owed.set(current.path, { device, state: "arrived" });
+        await saveLedger();
+        if (abandoned()) {
+          await release([current.path], true);
+          removeFile(current.staging);
+          throw new Error("That upload ended.");
+        }
+        uploads.delete(uploadKey);
+        try {
+          await rename(current.staging, current.path);
+        } catch (error) {
+          removeFile(current.staging);
+          await release([current.path], true);
+          throw error;
+        }
+        // The link may have ended during the move (and let go of the file before it was there):
+        // its device sends the file again.
+        if (current.attempt !== attemptOf(device)) {
+          await release([current.path], true);
+          await removeInboxFile(current.path);
+          throw new Error("That upload ended.");
+        }
+        return { path: current.path };
       }
       case "rpc": {
         if (typeof body.name !== "string" || !body.name) throw new Error("Bad call.");
@@ -400,6 +546,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     }),
     deps.onRuntimeReady(() => {
       for (const channel of [...channels.values()]) closeChannel(channel, CLOSE_RESTART);
+      void ledgerReady.then(reconcile).catch(() => undefined);
     }),
   ];
 

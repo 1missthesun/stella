@@ -148,14 +148,22 @@ export type P2pApi = {
   status(): Promise<P2pStatus>;
   peers(): P2pPeers;
   subscribe(listener: () => void): () => void;
-  /** A one-time code for this computer, good for 10 minutes; a new one withdraws the last. */
-  createPairing(): Promise<P2pPairing>;
-  cancelPairing(): Promise<void>;
-  /** Fires when a device pairs with the code on screen. */
+  /**
+   * A one-time code for this computer, good for 10 minutes; a new one withdraws the last. `owner`
+   * (from `pairingOwner()`, one per dialog) keeps a dialog that closed from replacing or
+   * withdrawing the code a newer one shows.
+   */
+  createPairing(owner?: number): Promise<P2pPairing>;
+  cancelPairing(owner?: number): Promise<void>;
+  /** A new owner for one pairing dialog's codes, newer than every one before. */
+  pairingOwner?(): number;
+  /** Fires when a device redeemed the code on screen; it isn't connected until `onPaired`. */
+  onAccepted?(listener: (device: P2pDevice) => void): () => void;
+  /** Fires when a device that paired with the code on screen saved this computer and connected. */
   onPaired(listener: (device: P2pDevice) => void): () => void;
   revokeDevice(id: string): Promise<void>;
   /** A short code for the code on screen (making one if none is), good for 5 minutes. */
-  createShortCode(): Promise<P2pShortCode>;
+  createShortCode(owner?: number): Promise<P2pShortCode>;
   /** Fires when the short code on screen stops working: a wrong guess spent it, or it expired. */
   onShortCodeEnded(listener: (reason: string) => void): () => void;
   /** Pairs this device to the computer whose code (full or short) this is; resolves with its chat. */
@@ -208,8 +216,9 @@ export type P2pConversations = {
 export type P2pNodeEvent =
   | { kind: "request"; req: number; from: string; body: unknown }
   | { kind: "event"; from: string; body: unknown }
-  | { kind: "device"; id: string; state: "paired" | "connected" | "disconnected" | "revoked" | "rejected"; device?: Omit<P2pDevice, "connected"> }
-  | ({ kind: "computer"; id: string; name?: string } & (P2pComputerState | { state: "paired" | "forgotten" }))
+  // `rev` orders peer changes against `peers` snapshots (engines from before it leave it out).
+  | { kind: "device"; id: string; state: "accepted" | "paired" | "connected" | "disconnected" | "revoked" | "rejected"; device?: Omit<P2pDevice, "connected">; rev?: number }
+  | ({ kind: "computer"; id: string; name?: string; rev?: number } & (P2pComputerState | { state: "paired" | "forgotten" }))
   | { kind: "pairing"; state: "used" | "expired" | "withdrawn" }
   | { kind: "pairing"; state: "short_ended"; reason: string }
   | ({ kind: "pairing"; state: "confirm" } & P2pConfirmRequest)

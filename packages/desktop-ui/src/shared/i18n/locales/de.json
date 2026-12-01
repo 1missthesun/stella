@@ -4090,7 +4090,8 @@
       "copy": "Code kopieren",
       "shortLabel": "Kurzer Kopplungscode",
       "useOffline": "Offline-Code verwenden",
-      "noShort": "Kurze Codes brauchen Internet. Füge stattdessen diesen Code auf dem anderen Computer ein."
+      "noShort": "Kurze Codes brauchen Internet. Füge stattdessen diesen Code auf dem anderen Computer ein.",
+      "finishing": "Warten, bis {name} die Verbindung abschließt…"
     },
     "enter": {
       "title": "Stella eines anderen Computers nutzen",
@@ -4190,7 +4191,9 @@
       "shortMismatchNew": "Dieser Code stimmt nicht. Prüfe ihn und versuch es mit einem neuen Code vom Computer erneut.",
       "shortMismatch": "Dieser Code stimmt nicht. Prüfe ihn und versuch es erneut.",
       "linkNotRunning": "Die Geräteverbindung läuft nicht.",
-      "pairingUnfinished": "Die Kopplung wurde nicht abgeschlossen."
+      "pairingUnfinished": "Die Kopplung wurde nicht abgeschlossen.",
+      "saveFailed": "Das konnte auf diesem Gerät nicht gespeichert werden. Versuch es noch einmal.",
+      "readFailed": "Die Kopplungen dieses Geräts konnten nicht gelesen werden. Versuch es noch einmal."
     }
   }
 }

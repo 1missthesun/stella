@@ -4090,7 +4090,8 @@
       "copy": "Kopioi koodi",
       "shortLabel": "Lyhyt pariliitoskoodi",
       "useOffline": "Käytä offline-koodia",
-      "noShort": "Lyhyet koodit tarvitsevat internetyhteyden. Liitä sen sijaan tämä koodi toisella tietokoneella."
+      "noShort": "Lyhyet koodit tarvitsevat internetyhteyden. Liitä sen sijaan tämä koodi toisella tietokoneella.",
+      "finishing": "Odotetaan, että {name} viimeistelee yhteyden…"
     },
     "enter": {
       "title": "Käytä toisen tietokoneen Stellaa",
@@ -4190,7 +4191,9 @@
       "shortMismatchNew": "Koodi ei täsmää. Tarkista se ja yritä uudelleen tietokoneen uudella koodilla.",
       "shortMismatch": "Koodi ei täsmää. Tarkista se ja yritä uudelleen.",
       "linkNotRunning": "Laiteyhteys ei ole käynnissä.",
-      "pairingUnfinished": "Pariliitos ei valmistunut."
+      "pairingUnfinished": "Pariliitos ei valmistunut.",
+      "saveFailed": "Tallentaminen tälle laitteelle epäonnistui. Yritä uudelleen.",
+      "readFailed": "Tämän laitteen paritusten lukeminen epäonnistui. Yritä uudelleen."
     }
   }
 }

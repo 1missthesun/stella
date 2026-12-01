@@ -458,7 +458,8 @@ export const acceptAgentTurn = async (
     turn.agentRole !== "orchestrator" &&
     !pinnedContainerId &&
     !(await host.ctx.storage.get("turn"));
-  const spareContainerId = claimsSpare ? await claimAgentSpare(host, turn) : null;
+  const spareClaim = claimsSpare ? await claimAgentSpare(host, turn) : null;
+  const spareContainerId = spareClaim?.sandboxId ?? null;
   const agentContainerId = turn.threadId
     ? (orchestratorContainerId ??
       pinnedContainerId ??
@@ -593,7 +594,7 @@ export const acceptAgentTurn = async (
     settleAgentSpareClaim(
       host,
       turn.ownerId,
-      spareContainerId,
+      spareClaim,
       Boolean(spareContainerId) &&
         "kind" in admission &&
         admission.kind === "start" &&

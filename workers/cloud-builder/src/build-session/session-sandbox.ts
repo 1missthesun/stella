@@ -40,6 +40,7 @@ import {
   AGENT_THREAD_SANDBOX_KEY,
   agentExecutionMarkerKey,
   BUILD_SESSION_CONTAINER_SIZE_KEYS,
+  errorMessage,
   exactTurnIdentityMatches,
   json,
   log,
@@ -47,6 +48,7 @@ import {
 } from "./shared/keys.js";
 import type { AgentExecutionMarker, TurnRequest } from "./shared/types.js";
 import { ownerGateStub } from "../rpc-release.js";
+import type { AgentSpareClaim, AgentSpareReturnDisposition } from "../owner-gate/types.js";
 import { conversationWorldName } from "../slack/scope.js";
 
 export type SessionSandboxHost = Pick<
@@ -298,7 +300,7 @@ export const claimOrchestratorSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
   turn: Pick<TurnRequest, "ownerId" | "threadId" | "conversationId" | "originConversationId"> & { turnId?: string },
   current: string,
-): Promise<string | null> => {
+): Promise<AgentSpareClaim | null> => {
   if (host.env.AGENT_SPARES !== "1") return null;
   if (!(await turnWorkIsSpareWorld(host.env, turn))) {
     log("info", "orchestrator_spare_skipped", { threadId: turn.threadId, reason: "other_world" });
@@ -318,7 +320,7 @@ export const claimOrchestratorSpare = async (
   const checkMs = Math.round(performance.now() - checked);
   if (running) return null;
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
-    .claimAgentSpare()
+    .claimAgentSpareLease()
     .catch(() => null);
   // Only a real turn (one with a turn id) counts as owner activity; a composer prewarm that woke an asleep
   // orchestrator must not keep the next spare going on its own.
@@ -333,7 +335,7 @@ export const claimOrchestratorSpare = async (
     ...(turn.turnId ? { turnId: turn.turnId } : {}),
     threadId: turn.threadId,
     checkMs,
-    ...(claimed ? { sandbox: claimed.slice(0, 16) } : {}),
+    ...(claimed ? { sandbox: claimed.sandboxId.slice(0, 16) } : {}),
   });
   return claimed;
 };
@@ -359,7 +361,7 @@ export const orchestratorContainer = (
     const pinned = await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY);
     const current = pinned ?? (await agentSandboxId(turn.ownerId, turn.threadId));
     const spare = await claimOrchestratorSpare(host, turn, current);
-    if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare))) return spare;
+    if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare.sandboxId))) return spare.sandboxId;
     if (spare) await returnAgentSpare(host.env, turn.ownerId, spare);
     return (await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)) ?? current;
   })().finally(() => orchestratorContainerClaims.delete(key));
@@ -386,7 +388,7 @@ export const pinThreadToSpare = async (
 export const claimAgentSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
   turn: TurnRequest,
-): Promise<string | null> => {
+): Promise<AgentSpareClaim | null> => {
   if (
     host.env.AGENT_SPARES !== "1" ||
     !turn.threadId ||
@@ -412,13 +414,13 @@ export const claimAgentSpare = async (
     return null;
   }
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
-    .claimAgentSpare()
+    .claimAgentSpareLease()
     .catch(() => null);
   if (claimed) {
     log("info", "agent_spare_claimed", {
       turnId: turn.turnId,
       threadId: turn.threadId,
-      sandbox: claimed.slice(0, 16),
+      sandbox: claimed.sandboxId.slice(0, 16),
     });
   }
   return claimed;
@@ -431,7 +433,7 @@ export const claimAgentSpare = async (
 export const settleAgentSpareClaim = (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
   ownerId: string,
-  claimed: string | null,
+  claimed: AgentSpareClaim | null,
   used: boolean,
 ): void => {
   host.ctx.waitUntil(
@@ -442,14 +444,29 @@ export const settleAgentSpareClaim = (
   );
 };
 
-/** Hands an unused claimed spare back to the owner, or stops it when a newer spare took its place. */
-export const returnAgentSpare = async (env: Env, ownerId: string, sandboxId: string): Promise<void> => {
-  const kept = await ownerGateStub(env.OWNER_GATES, ownerId)
-    .returnAgentSpare({ sandboxId })
-    .catch(() => false);
-  log("info", "agent_spare_returned", { sandbox: sandboxId.slice(0, 16), kept });
-  if (kept) return;
-  await sandboxClient(env.Sandbox, sandboxId, { size: initialInstanceSize({}), workload: "world" })
+const AGENT_SPARE_RETURN_ATTEMPTS = 4;
+const AGENT_SPARE_RETURN_RETRY_MS = 1_000;
+
+/**
+ * Hands an unused claimed spare back to the owner, or stops it when a newer spare took its place. Only the gate's
+ * answer can stop it: a return whose answer was lost may already have made it the owner's spare, which another
+ * thread can be running in, so an unanswered return leaves the container to sleep on its idle timeout.
+ */
+export const returnAgentSpare = async (env: Env, ownerId: string, spare: AgentSpareClaim): Promise<void> => {
+  const sandbox = spare.sandboxId.slice(0, 16);
+  let disposition: AgentSpareReturnDisposition | undefined;
+  for (let attempt = 1; attempt <= AGENT_SPARE_RETURN_ATTEMPTS && !disposition; attempt += 1) {
+    if (attempt > 1) await scheduler.wait(AGENT_SPARE_RETURN_RETRY_MS * 2 ** (attempt - 2));
+    disposition = await ownerGateStub(env.OWNER_GATES, ownerId)
+      .returnAgentSpareLease(spare)
+      .catch((error: unknown) => {
+        log("error", "agent_spare_return_failed", { sandbox, attempt, message: errorMessage(error) });
+        return undefined;
+      });
+  }
+  log(disposition ? "info" : "error", "agent_spare_returned", { sandbox, disposition: disposition ?? "unanswered" });
+  if (disposition !== "displaced") return;
+  await sandboxClient(env.Sandbox, spare.sandboxId, { size: initialInstanceSize({}), workload: "world" })
     .destroy({ keepSnapshot: true })
     .catch(() => undefined);
 };

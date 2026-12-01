@@ -232,6 +232,30 @@ export const BILLING_CHECKOUT_MIGRATION = {
   ],
 };
 
+/**
+ * What Stripe has said about each credit payment's refunds and dispute, kept apart from the
+ * purchase: Stripe doesn't order its events, so a refund or dispute can arrive before the
+ * checkout is posted (it is applied when the purchase is), and a closed dispute stays closed
+ * when an older "created" event arrives after it.
+ */
+export const BILLING_PAYMENT_ADJUSTMENT_MIGRATION = {
+  id: "billing.8-payment-adjustments",
+  statements: [
+    `CREATE TABLE billing_payment_adjustments (
+       payment_intent TEXT PRIMARY KEY,
+       checkout_session_id TEXT NOT NULL,
+       charge_amount INTEGER,
+       refunded INTEGER NOT NULL DEFAULT 0,
+       dispute_id TEXT,
+       dispute_amount INTEGER,
+       dispute_state TEXT,
+       dispute_applied TEXT,
+       updated_at INTEGER NOT NULL
+     )`,
+    "CREATE INDEX billing_payment_adjustments_session ON billing_payment_adjustments (checkout_session_id)",
+  ],
+};
+
 type AccountRow = {
   plan: string;
   usage_mode: string;
@@ -1269,8 +1293,12 @@ type StripeCheckoutSession = {
 const CHECKOUT_LIFETIME_MS = 2 * 60 * 60 * 1000;
 /** A completed checkout the webhook hasn't posted by then is read back from Stripe. */
 const CHECKOUT_REPAIR_DELAY_MS = 15 * 60 * 1000;
-/** Delayed payment methods can settle days after the session completes. */
+/**
+ * Delayed payment methods can settle days after the session completes. A checkout still open
+ * after this is read back less often, but stays open until Stripe gives a final answer.
+ */
 const CHECKOUT_REPAIR_HORIZON_MS = 8 * 24 * 60 * 60 * 1000;
+const CHECKOUT_SLOW_REPAIR_DELAY_MS = 6 * 60 * 60 * 1000;
 
 const idOf = (value: unknown): string | null =>
   typeof value === "string"
@@ -1341,6 +1369,7 @@ const fulfillCredit = (ctx: OwnerContext, session: StripeCheckoutSession): void 
       );
     }
     resolveCheckout(ctx, session.id, "fulfilled");
+    reconcilePaymentAdjustments(ctx, session.id);
     return;
   }
   const amount = cents * 1_000_000;
@@ -1358,6 +1387,8 @@ const fulfillCredit = (ctx: OwnerContext, session: StripeCheckoutSession): void 
     updated_at: ctx.now,
   });
   resolveCheckout(ctx, session.id, "fulfilled");
+  // A refund or dispute Stripe reported before this purchase was posted applies now.
+  reconcilePaymentAdjustments(ctx, session.id);
   scheduleCostExport(ctx);
 };
 
@@ -1384,14 +1415,34 @@ const settleCheckoutSession = async (ctx: OwnerContext, session: StripeCheckoutS
   }
 };
 
-/** Reads every open checkout back from Stripe; reschedules itself while any is still open. */
+/**
+ * A credit checkout Stripe calls complete but unpaid is waiting on a delayed payment; its
+ * PaymentIntent says whether that payment failed for good. Paid ones are posted by the session.
+ */
+const closeFailedCreditPayment = async (ctx: OwnerContext, session: StripeCheckoutSession): Promise<void> => {
+  const metadata = session.metadata ?? {};
+  if (session.mode !== "payment" || metadata.purpose !== "usage_credit") return;
+  if (session.status !== "complete" || session.payment_status === "paid") return;
+  const paymentIntent = idOf(session.payment_intent);
+  if (!paymentIntent) return;
+  const { stripeRequest } = await loadStripe();
+  const intent = await stripeRequest<{ status?: string }>(
+    ctx.env,
+    "GET",
+    `/payment_intents/${encodeURIComponent(paymentIntent)}`,
+  );
+  if (intent.status === "canceled" || intent.status === "requires_payment_method") {
+    resolveCheckout(ctx, session.id, "expired");
+  }
+};
+
+/**
+ * Reads every open checkout back from Stripe and settles it from Stripe's answer; a checkout is
+ * never closed from its age alone. Reschedules itself while any is still open, less often once
+ * all of them are past the horizon.
+ */
 const repairCheckouts = (ctx: OwnerContext): Promise<void> =>
   inStripeOrder(ctx, async () => {
-    ctx.db.run(
-      "UPDATE billing_checkouts SET state = 'expired', url = NULL, resolved_at = ? WHERE state = 'open' AND created_at < ?",
-      ctx.now,
-      ctx.now - CHECKOUT_REPAIR_HORIZON_MS,
-    );
     const open = ctx.db.all<CheckoutRow>(
       "SELECT * FROM billing_checkouts WHERE state = 'open' ORDER BY created_at LIMIT 25",
     );
@@ -1408,10 +1459,15 @@ const repairCheckouts = (ctx: OwnerContext): Promise<void> =>
         throw error;
       }
       await settleCheckoutSession(ctx, session);
+      await closeFailedCreditPayment(ctx, session);
     }
-    const left = ctx.db.one<{ count: number }>("SELECT COUNT(*) AS count FROM billing_checkouts WHERE state = 'open'");
+    const left = ctx.db.one<{ count: number; newest: number | null }>(
+      "SELECT COUNT(*) AS count, MAX(created_at) AS newest FROM billing_checkouts WHERE state = 'open'",
+    );
     if ((left?.count ?? 0) > 0) {
-      ctx.jobs.schedule(CHECKOUT_REPAIR_JOB, ctx.now + CHECKOUT_REPAIR_DELAY_MS, null, { id: CHECKOUT_REPAIR_JOB });
+      const recent = (left?.newest ?? 0) >= ctx.now - CHECKOUT_REPAIR_HORIZON_MS;
+      const delay = recent ? CHECKOUT_REPAIR_DELAY_MS : CHECKOUT_SLOW_REPAIR_DELAY_MS;
+      ctx.jobs.schedule(CHECKOUT_REPAIR_JOB, ctx.now + delay, null, { id: CHECKOUT_REPAIR_JOB });
     }
   });
 
@@ -1742,35 +1798,92 @@ type CreditPurchaseRow = {
   unrecovered: number;
 };
 
-/** The credit purchase a payment funded: by its PaymentIntent, else via the Checkout Session that took it. */
-const creditPurchaseForPayment = async (
+type DisputeState = "open" | "won" | "lost";
+
+type PaymentAdjustmentRow = {
+  payment_intent: string;
+  checkout_session_id: string;
+  /** The charge in cents; refunds and disputes take back that share of the purchase. */
+  charge_amount: number | null;
+  /** Stripe's cumulative `amount_refunded`, in cents; only ever grows. */
+  refunded: number;
+  dispute_id: string | null;
+  dispute_amount: number | null;
+  /** What Stripe last said about the dispute; once won or lost it never changes back. */
+  dispute_state: DisputeState | null;
+  /** How much of the dispute the purchase reflects: nothing yet, held, or closed as won or lost. */
+  dispute_applied: "held" | DisputeState | null;
+};
+
+/**
+ * The credit checkout a payment paid for, and its posted purchase if there is one yet: by its
+ * PaymentIntent, else via the Checkout Session Stripe has for it. A payment that isn't one of
+ * this owner's credit checkouts (a subscription invoice) is null.
+ */
+const creditPaymentFor = async (
   ctx: OwnerContext,
   paymentIntent: string | null,
-): Promise<CreditPurchaseRow | null> => {
+): Promise<{ sessionId: string; purchase: CreditPurchaseRow | null } | null> => {
   if (!paymentIntent) return null;
   const direct = ctx.db.one<CreditPurchaseRow>(
     "SELECT * FROM billing_credit_purchases WHERE payment_intent = ?",
     paymentIntent,
   );
-  if (direct) return direct;
-  const { stripeRequest } = await loadStripe();
-  const list = await stripeRequest<{ data?: Array<{ id?: string }> }>(ctx.env, "GET", "/checkout/sessions", {
-    payment_intent: paymentIntent,
-    limit: 1,
-  });
-  const sessionId = list.data?.[0]?.id;
-  if (!sessionId) return null;
-  const row = ctx.db.one<CreditPurchaseRow>(
+  if (direct) return { sessionId: direct.checkout_session_id, purchase: direct };
+  const known = ctx.db.one<{ checkout_session_id: string }>(
+    "SELECT checkout_session_id FROM billing_payment_adjustments WHERE payment_intent = ?",
+    paymentIntent,
+  );
+  let sessionId = known?.checkout_session_id ?? null;
+  if (!sessionId) {
+    const { stripeRequest } = await loadStripe();
+    const list = await stripeRequest<{ data?: StripeCheckoutSession[] }>(ctx.env, "GET", "/checkout/sessions", {
+      payment_intent: paymentIntent,
+      limit: 1,
+    });
+    const session = list.data?.[0];
+    if (!session?.id) return null;
+    const metadata = session.metadata ?? {};
+    const ours =
+      ctx.db.one("SELECT 1 AS found FROM billing_credit_purchases WHERE checkout_session_id = ?", session.id) ||
+      ctx.db.one("SELECT 1 AS found FROM billing_checkouts WHERE session_id = ? AND kind = 'credit'", session.id) ||
+      (session.mode === "payment" && metadata.purpose === "usage_credit" && metadata.ownerId === ctx.ownerId);
+    if (!ours) return null;
+    sessionId = session.id;
+  }
+  const purchase = ctx.db.one<CreditPurchaseRow>(
     "SELECT * FROM billing_credit_purchases WHERE checkout_session_id = ?",
     sessionId,
   );
-  if (!row) return null;
+  if (purchase && !purchase.payment_intent) {
+    ctx.db.run(
+      "UPDATE billing_credit_purchases SET payment_intent = ? WHERE checkout_session_id = ?",
+      paymentIntent,
+      sessionId,
+    );
+  }
+  return { sessionId, purchase: purchase ? { ...purchase, payment_intent: paymentIntent } : null };
+};
+
+/** The payment's adjustment row, created on first sight; a hold placed before it existed is carried over. */
+const ensurePaymentAdjustment = (
+  ctx: OwnerContext,
+  paymentIntent: string,
+  payment: { sessionId: string; purchase: CreditPurchaseRow | null },
+): PaymentAdjustmentRow => {
   ctx.db.run(
-    "UPDATE billing_credit_purchases SET payment_intent = ? WHERE checkout_session_id = ?",
+    `INSERT INTO billing_payment_adjustments (payment_intent, checkout_session_id, dispute_applied, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(payment_intent) DO NOTHING`,
     paymentIntent,
-    sessionId,
+    payment.sessionId,
+    payment.purchase && payment.purchase.disputed > 0 ? "held" : null,
+    ctx.now,
   );
-  return { ...row, payment_intent: paymentIntent };
+  return ctx.db.one<PaymentAdjustmentRow>(
+    "SELECT * FROM billing_payment_adjustments WHERE payment_intent = ?",
+    paymentIntent,
+  )!;
 };
 
 /**
@@ -1814,29 +1927,129 @@ const reduceCreditPurchased = (ctx: OwnerContext, amount: number): void => {
   updateAccount(ctx.db, { credit_purchased: Math.max(0, row.credit_purchased - amount), updated_at: ctx.now });
 };
 
-/** A refunded credit purchase gives back its share of credit once; `amount_refunded` is cumulative. */
-const reverseRefundedCredit = async (ctx: OwnerContext, charge: Record<string, unknown>): Promise<void> => {
-  const purchase = await creditPurchaseForPayment(ctx, idOf(charge.payment_intent));
-  if (!purchase) return;
-  const paid = Number(charge.amount);
-  const refunded = Number(charge.amount_refunded);
-  if (!Number.isFinite(paid) || paid <= 0 || !Number.isFinite(refunded) || refunded <= 0) return;
-  const target = Math.min(purchase.amount, Math.floor((purchase.amount * Math.min(refunded, paid)) / paid));
-  const delta = target - purchase.reversed;
-  if (delta <= 0) return;
-  ctx.db.run(
-    "UPDATE billing_credit_purchases SET reversed = reversed + ? WHERE checkout_session_id = ?",
-    delta,
-    purchase.checkout_session_id,
+const readPurchase = (ctx: OwnerContext, sessionId: string): CreditPurchaseRow | null =>
+  ctx.db.one<CreditPurchaseRow>("SELECT * FROM billing_credit_purchases WHERE checkout_session_id = ?", sessionId);
+
+/** The part of a purchase that `cents` of its charge paid for; all of it when the charge is unknown. */
+const shareOf = (purchase: CreditPurchaseRow, cents: number | null, chargeAmount: number | null): number =>
+  chargeAmount && chargeAmount > 0 && cents !== null && cents > 0
+    ? Math.min(purchase.amount, Math.floor((purchase.amount * Math.min(cents, chargeAmount)) / chargeAmount))
+    : purchase.amount;
+
+/**
+ * Brings a posted purchase in line with everything Stripe has said about its payment. Each
+ * step applies once however often this runs, in whatever order the events came: a refund
+ * reverses its share once, an open dispute holds its share once, and a closed dispute
+ * returns or reverses the hold (or, closed before it was ever held, reverses a lost share).
+ */
+const reconcilePaymentAdjustments = (ctx: OwnerContext, sessionId: string): void => {
+  const adjustment = ctx.db.one<PaymentAdjustmentRow>(
+    "SELECT * FROM billing_payment_adjustments WHERE checkout_session_id = ?",
+    sessionId,
   );
-  takeBackCredit(ctx, purchase, delta, "refund");
-  reduceCreditPurchased(ctx, delta);
+  let purchase = readPurchase(ctx, sessionId);
+  if (!adjustment || !purchase) return;
+
+  if (adjustment.refunded > 0 && adjustment.charge_amount) {
+    const target = shareOf(purchase, adjustment.refunded, adjustment.charge_amount);
+    const delta = target - purchase.reversed;
+    if (delta > 0) {
+      ctx.db.run(
+        "UPDATE billing_credit_purchases SET reversed = reversed + ? WHERE checkout_session_id = ?",
+        delta,
+        sessionId,
+      );
+      takeBackCredit(ctx, purchase, delta, "refund");
+      reduceCreditPurchased(ctx, delta);
+      purchase = readPurchase(ctx, sessionId)!;
+    }
+  }
+
+  const state = adjustment.dispute_state;
+  const applied = state === "open" ? "held" : state;
+  if (!state || adjustment.dispute_applied === applied) return;
+  const share = shareOf(purchase, adjustment.dispute_amount, adjustment.charge_amount);
+  if (state === "open") {
+    if (adjustment.dispute_applied !== null) return;
+    const held = Math.max(0, Math.min(share, purchase.amount - purchase.reversed));
+    const taken = held > 0 ? takeBackCredit(ctx, purchase, held, "dispute") : 0;
+    ctx.db.run(
+      "UPDATE billing_credit_purchases SET disputed = ?, dispute_taken = ? WHERE checkout_session_id = ?",
+      held,
+      taken,
+      sessionId,
+    );
+  } else if (adjustment.dispute_applied === "held") {
+    if (state === "won") {
+      const row = ensureAccount(ctx.db, ctx.now);
+      updateAccount(ctx.db, { credit_balance: row.credit_balance + purchase.dispute_taken, updated_at: ctx.now });
+      ctx.db.run(
+        `UPDATE billing_credit_purchases
+            SET unrecovered = MAX(0, unrecovered - ?), disputed = 0, dispute_taken = 0
+          WHERE checkout_session_id = ?`,
+        purchase.disputed - purchase.dispute_taken,
+        sessionId,
+      );
+    } else {
+      ctx.db.run(
+        "UPDATE billing_credit_purchases SET reversed = reversed + disputed, disputed = 0, dispute_taken = 0 WHERE checkout_session_id = ?",
+        sessionId,
+      );
+      reduceCreditPurchased(ctx, purchase.disputed);
+    }
+    scheduleCostExport(ctx);
+  } else if (state === "lost") {
+    // Closed as lost before any hold was placed: reverse the disputed share directly.
+    const lost = Math.max(0, Math.min(share, purchase.amount - purchase.reversed));
+    if (lost > 0) {
+      ctx.db.run(
+        "UPDATE billing_credit_purchases SET reversed = reversed + ? WHERE checkout_session_id = ?",
+        lost,
+        sessionId,
+      );
+      takeBackCredit(ctx, purchase, lost, "dispute");
+      reduceCreditPurchased(ctx, lost);
+    }
+  }
+  ctx.db.run(
+    "UPDATE billing_payment_adjustments SET dispute_applied = ?, updated_at = ? WHERE payment_intent = ?",
+    applied,
+    ctx.now,
+    adjustment.payment_intent,
+  );
 };
 
-const disputedPurchase = async (
+/** Records a charge's cumulative refund on its credit payment and applies it if the purchase is posted. */
+const recordRefund = async (ctx: OwnerContext, charge: Record<string, unknown>): Promise<void> => {
+  const paymentIntent = idOf(charge.payment_intent);
+  const paid = Number(charge.amount);
+  const refunded = Number(charge.amount_refunded);
+  if (!paymentIntent || !Number.isFinite(paid) || paid <= 0 || !Number.isFinite(refunded) || refunded <= 0) return;
+  const payment = await creditPaymentFor(ctx, paymentIntent);
+  if (!payment) return;
+  ensurePaymentAdjustment(ctx, paymentIntent, payment);
+  ctx.db.run(
+    `UPDATE billing_payment_adjustments
+        SET refunded = MAX(refunded, ?), charge_amount = COALESCE(charge_amount, ?), updated_at = ?
+      WHERE payment_intent = ?`,
+    Math.floor(refunded),
+    Math.floor(paid),
+    ctx.now,
+    paymentIntent,
+  );
+  reconcilePaymentAdjustments(ctx, payment.sessionId);
+};
+
+/**
+ * Records what a dispute event says on its credit payment and applies it if the purchase is
+ * posted. A closed event wins over any open one, whichever arrives first: Stripe doesn't
+ * order its events, and an older "created" must not hold credit for a dispute already closed.
+ */
+const recordDispute = async (
   ctx: OwnerContext,
   dispute: Record<string, unknown>,
-): Promise<{ purchase: CreditPurchaseRow; chargeAmount: number | null } | null> => {
+  closed: boolean,
+): Promise<void> => {
   let paymentIntent = idOf(dispute.payment_intent);
   let chargeAmount: number | null = null;
   const chargeId = idOf(dispute.charge);
@@ -1850,57 +2063,42 @@ const disputedPurchase = async (
     chargeAmount = typeof charge.amount === "number" && charge.amount > 0 ? charge.amount : null;
     paymentIntent ??= idOf(charge.payment_intent);
   }
-  const purchase = await creditPurchaseForPayment(ctx, paymentIntent);
-  return purchase ? { purchase, chargeAmount } : null;
-};
-
-/** An open dispute holds back the disputed share of the purchase's credit while it is decided. */
-const holdDisputedCredit = async (ctx: OwnerContext, dispute: Record<string, unknown>): Promise<void> => {
-  const found = await disputedPurchase(ctx, dispute);
-  if (!found || found.purchase.disputed > 0) return;
-  const { purchase, chargeAmount } = found;
-  const disputedCents = Number(dispute.amount);
-  const share =
-    chargeAmount && Number.isFinite(disputedCents) && disputedCents > 0
-      ? Math.floor((purchase.amount * Math.min(disputedCents, chargeAmount)) / chargeAmount)
-      : purchase.amount;
-  const held = Math.min(share, purchase.amount - purchase.reversed);
-  if (held <= 0) return;
-  const taken = takeBackCredit(ctx, purchase, held, "dispute");
-  ctx.db.run(
-    "UPDATE billing_credit_purchases SET disputed = ?, dispute_taken = ? WHERE checkout_session_id = ?",
-    held,
-    taken,
-    purchase.checkout_session_id,
-  );
-};
-
-/** A won dispute returns what it held; a lost one makes the hold a reversal. */
-const closeDisputedCredit = async (ctx: OwnerContext, dispute: Record<string, unknown>): Promise<void> => {
-  const found = await disputedPurchase(ctx, dispute);
-  if (!found || found.purchase.disputed <= 0) return;
-  const { purchase } = found;
-  const won = dispute.status === "won" || dispute.status === "warning_closed";
-  if (won) {
-    const row = ensureAccount(ctx.db, ctx.now);
-    updateAccount(ctx.db, { credit_balance: row.credit_balance + purchase.dispute_taken, updated_at: ctx.now });
-    ctx.db.run(
-      `UPDATE billing_credit_purchases
-          SET unrecovered = MAX(0, unrecovered - ?), disputed = 0, dispute_taken = 0
-        WHERE checkout_session_id = ?`,
-      purchase.disputed - purchase.dispute_taken,
-      purchase.checkout_session_id,
+  if (!paymentIntent) return;
+  const payment = await creditPaymentFor(ctx, paymentIntent);
+  if (!payment) return;
+  const adjustment = ensurePaymentAdjustment(ctx, paymentIntent, payment);
+  const disputeId = typeof dispute.id === "string" ? dispute.id : null;
+  if (adjustment.dispute_id && disputeId && adjustment.dispute_id !== disputeId) {
+    // A charge has at most one dispute; another id is logged rather than mixed into this one.
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "billing_second_dispute",
+        ownerId: ctx.ownerId,
+        paymentIntent,
+        disputeId,
+        knownDisputeId: adjustment.dispute_id,
+      }),
     );
-    scheduleCostExport(ctx);
     return;
   }
-  if (dispute.status !== "lost") return;
+  const status = String(dispute.status ?? "");
+  const said: DisputeState = status === "lost" ? "lost" : closed || status === "won" || status === "warning_closed" ? "won" : "open";
+  const terminal = adjustment.dispute_state === "won" || adjustment.dispute_state === "lost";
+  const amount = Number(dispute.amount);
   ctx.db.run(
-    "UPDATE billing_credit_purchases SET reversed = reversed + disputed, disputed = 0, dispute_taken = 0 WHERE checkout_session_id = ?",
-    purchase.checkout_session_id,
+    `UPDATE billing_payment_adjustments
+        SET dispute_id = COALESCE(dispute_id, ?), dispute_amount = COALESCE(?, dispute_amount),
+            charge_amount = COALESCE(charge_amount, ?), dispute_state = ?, updated_at = ?
+      WHERE payment_intent = ?`,
+    disputeId,
+    Number.isFinite(amount) && amount > 0 ? Math.floor(amount) : null,
+    chargeAmount,
+    terminal ? adjustment.dispute_state : said,
+    ctx.now,
+    paymentIntent,
   );
-  reduceCreditPurchased(ctx, purchase.disputed);
-  scheduleCostExport(ctx);
+  reconcilePaymentAdjustments(ctx, payment.sessionId);
 };
 
 const applyStripeEventInOrder = async (ctx: OwnerContext, event: StripeEvent): Promise<void> => {
@@ -1927,15 +2125,19 @@ const applyStripeEventInOrder = async (ctx: OwnerContext, event: StripeEvent): P
       }
       break;
     }
+    case "checkout.session.async_payment_failed":
+      // Stripe's final word on a delayed payment: the checkout took no money.
+      resolveCheckout(ctx, String(object.id), "expired");
+      break;
     case "charge.refunded":
-      await reverseRefundedCredit(ctx, object);
+      await recordRefund(ctx, object);
       break;
     case "charge.dispute.created":
     case "charge.dispute.funds_withdrawn":
-      await holdDisputedCredit(ctx, object);
+      await recordDispute(ctx, object, false);
       break;
     case "charge.dispute.closed":
-      await closeDisputedCredit(ctx, object);
+      await recordDispute(ctx, object, true);
       break;
     case "customer.subscription.created":
     case "customer.subscription.updated":
@@ -2074,6 +2276,7 @@ export const billingDomain = {
     BILLING_GRANT_HOLDER_MIGRATION,
     BILLING_SUBSCRIPTION_REFRESH_MIGRATION,
     BILLING_CHECKOUT_MIGRATION,
+    BILLING_PAYMENT_ADJUSTMENT_MIGRATION,
   ],
   calls: {
     "billing.checkout": {

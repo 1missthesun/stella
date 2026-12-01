@@ -189,7 +189,8 @@ export type P2pApi = {
 export type P2pConversations = {
   owns(conversationId: string | null | undefined): boolean;
   channel(conversationId: string): ConversationChannelOpener;
-  startTurn(conversationId: string, turn: ComputerTurn): Promise<P2pTurnStarted>;
+  /** Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet. */
+  startTurn(conversationId: string, turn: ComputerTurn, signal?: AbortSignal): Promise<P2pTurnStarted>;
   /** A copy on this device of a file the computer's chat links to (an image it made), or null. */
   localCopy(conversationId: string, path: string): Promise<string | null>;
   /** The store of the computer a chat is on (its views' data and saved values), and the chat's id there. */

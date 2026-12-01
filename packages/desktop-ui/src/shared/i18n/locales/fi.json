@@ -4108,6 +4108,7 @@
     "chat": {
       "offline": "{name} on lepotilassa tai offline-tilassa. Yhdistää automaattisesti uudelleen.",
       "held": "{name} on lepotilassa tai offline-tilassa. Viestisi lähtee, kun se palaa.",
+      "dontSend": "Älä lähetä",
       "connecting": "Yhdistetään: {name}…",
       "unpaired": "{name} poisti pariliitoksen tähän laitteeseen.",
       "back": "Takaisin tähän tietokoneeseen",

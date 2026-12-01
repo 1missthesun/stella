@@ -4049,6 +4049,7 @@
     "chat": {
       "offline": "{name} sedang tidur atau offline. Akan terhubung lagi otomatis.",
       "held": "{name} sedang tidur atau offline. Pesan Anda terkirim saat ia kembali.",
+      "dontSend": "Jangan kirim",
       "connecting": "Menghubungkan ke {name}…",
       "unpaired": "{name} memutuskan pasangan perangkat ini.",
       "back": "Kembali ke komputer ini",

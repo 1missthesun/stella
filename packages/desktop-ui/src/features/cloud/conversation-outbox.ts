@@ -816,7 +816,9 @@ const createPendingPrompts = (
         return true;
       }
       try {
-        const hydrated = cloudConversationOutbox
+        // This factory's own outbox: the computer chats' outbox is a separate one, and activating
+        // the cloud account's under their authority would delete the account's pending sends.
+        const hydrated = outbox
           .activate(authority)
           .map((entry) => {
             const resumed = resumedOnActivation(entry.send);
@@ -964,3 +966,30 @@ export const REMOTE_OUTBOX_AUTHORITY: CloudConversationOutboxAuthority = Object.
 });
 
 export const remotePendingPrompts = createPendingPrompts(createCloudConversationOutbox(remoteStorage), () => true);
+
+/** Sends to a paired computer still waiting for it to come back, by clientMsgId: aborting one withdraws it. */
+export const remoteSendStops = new Map<string, AbortController>();
+
+/**
+ * Withdraws a send to a paired computer that hasn't reached it yet: one still queued goes at once,
+ * one waiting for the computer is stopped and goes when its wait ends. One the computer took runs on.
+ */
+export const withdrawRemoteSend = (clientMsgId: string): boolean => {
+  const entry = remotePendingPrompts.find(REMOTE_OUTBOX_AUTHORITY, clientMsgId);
+  if (!entry) return false;
+  if (entry.send.kind === "queued") {
+    remotePendingPrompts.drop(REMOTE_OUTBOX_AUTHORITY, clientMsgId);
+    return true;
+  }
+  remotePendingPrompts.transition(REMOTE_OUTBOX_AUTHORITY, clientMsgId, { type: "cancel_requested" });
+  remoteSendStops.get(clientMsgId)?.abort();
+  return true;
+};
+
+/** Withdraws every message held for this chat's computer. */
+export const withdrawHeldRemoteSends = (conversationId: string): void => {
+  for (const entry of remotePendingPrompts.getSnapshot()) {
+    if (entry.conversationId !== conversationId) continue;
+    if (entry.send.kind === "queued" || entry.send.kind === "admitting") withdrawRemoteSend(entry.clientMsgId);
+  }
+};

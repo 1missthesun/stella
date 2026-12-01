@@ -256,6 +256,20 @@ export function useChatScrollManagement({
     [scrollId, setFollow],
   );
 
+  // The viewport grew taller (the composer below it shrank: dictation's bar went away, an attachment was
+  // removed, the window grew) and the engine left the offset past the content's new end, showing a blank band
+  // above the composer. Nothing else moves it back, so it glides to the end, as a reply landing would.
+  const settleOverscrolledEnd = useCallback(
+    (prev: Metrics, next: Metrics) => {
+      if (next.viewport <= prev.viewport + 0.5 || next.y <= next.maxY + 0.5) return;
+      if (isUserScrollingRef.current) return;
+      setFollow(true);
+      programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+      void engine().scroll.to(scrollId, "end", { animate: true });
+    },
+    [scrollId, setFollow],
+  );
+
   const handleScroll = useCallback(
     (pos?: ScrollPos) => {
       if (!pos) return;
@@ -272,7 +286,9 @@ export function useChatScrollManagement({
         const moved = next.y - prev.y;
         const shifted = next.maxY - prev.maxY;
         const byContent = Math.abs(moved - shifted) < 0.5 && shifted !== 0;
-        const byUser = !byContent && Math.abs(moved) > 0.5 && performance.now() > programmaticUntilRef.current;
+        // A viewport that changed height (the composer below it grew or shrank) moved it, not the hand.
+        const resized = Math.abs(next.viewport - prev.viewport) > 0.5;
+        const byUser = !byContent && !resized && Math.abs(moved) > 0.5 && performance.now() > programmaticUntilRef.current;
         if (moved !== 0 || shifted !== 0) updateThumb(next);
         if (byUser) {
           noteManualScroll();
@@ -295,8 +311,9 @@ export function useChatScrollManagement({
       }
       if (!followRearmBlockedRef.current && (atEnd || distFromEnd <= FOLLOW_REARM_THRESHOLD_PX)) setFollow(true);
       if (prev) pullToEndIfNear(prev, next);
+      if (prev) settleOverscrolledEnd(prev, next);
     },
-    [attemptHistoryLoad, flags, noteManualScroll, pullToEndIfNear, setFollow, updateThumb],
+    [attemptHistoryLoad, flags, noteManualScroll, pullToEndIfNear, setFollow, settleOverscrolledEnd, updateThumb],
   );
 
   const markProgrammatic = () => {

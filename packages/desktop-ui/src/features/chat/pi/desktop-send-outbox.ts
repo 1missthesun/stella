@@ -17,7 +17,9 @@ const PREFIX = "stella:desktop-send-outbox:v1:";
 const MAX_ENTRY_CHARS = 1_000_000;
 const MAX_QUEUED = 64;
 const RETRY_MS = [1_000, 2_000, 4_000, 8_000];
-// A send the runtime hasn't taken by then (unreachable, restarting or not answering) shows as not sent.
+// A send the runtime hasn't taken this long after it was first offered to it (unreachable, restarting
+// or not answering) shows as not sent. The clock starts at the first attempt, never before: a send
+// still waiting its turn hasn't failed.
 const GIVE_UP_MS = 30_000;
 const NOT_TAKEN = "Stella's runtime on this computer isn't responding.";
 
@@ -79,7 +81,6 @@ const load = () => {
     if (entry && key === PREFIX + entry.requestId) found.push(entry);
   }
   entries = found.sort(inSendOrder);
-  for (const entry of entries) if (!entry.failed) armDeadline(entry.requestId);
 };
 
 const inSendOrder = (a: QueuedSend, b: QueuedSend): number =>
@@ -117,6 +118,11 @@ const armDeadline = (requestId: string) => {
   );
 };
 
+/** A send is being offered to the runtime: its deadline starts now, unless an earlier attempt started it. */
+const attempting = (requestId: string) => {
+  if (!deadlines.has(requestId) && isWaiting(requestId)) armDeadline(requestId);
+};
+
 const isWaiting = (requestId: string) =>
   entries.some((entry) => entry.requestId === requestId && !entry.failed);
 
@@ -146,8 +152,14 @@ const scheduleRetry = () => {
   attempt += 1;
   retryTimer = setTimeout(() => {
     retryTimer = undefined;
-    if (active) void desktopSendOutbox.flush(active);
+    if (active) flushAll();
   }, delay);
+};
+
+/** Every chat's waiting sends, each chat's in order: a send queued in a chat that isn't open goes too (after a restart, say). */
+const flushAll = () => {
+  const chats = new Set(entries.filter((entry) => !entry.failed).map((entry) => entry.conversationId));
+  for (const conversationId of chats) void desktopSendOutbox.flush(conversationId);
 };
 
 export const desktopSendOutbox = {
@@ -164,11 +176,14 @@ export const desktopSendOutbox = {
     deliver = next;
   },
   setActive(conversationId: string | null): void {
+    load();
     active = conversationId;
-    if (conversationId) void this.flush(conversationId);
+    if (conversationId) flushAll();
   },
+  /** The caller is offering this send to the runtime itself. */
   claim(requestId: string): void {
     delivering.add(requestId);
+    attempting(requestId);
   },
   release(requestId: string): void {
     delivering.delete(requestId);
@@ -181,7 +196,6 @@ export const desktopSendOutbox = {
     if (entries.some((queued) => queued.requestId === send.requestId)) return true;
     const entry = { ...send, order: nextOrder() };
     if (entries.length >= MAX_QUEUED || !write(entry)) return false;
-    armDeadline(entry.requestId);
     emit([...entries, entry]);
     return true;
   },
@@ -209,7 +223,8 @@ export const desktopSendOutbox = {
     if (!entry) return;
     const { failed: _failed, ...rest } = entry;
     write(rest);
-    armDeadline(requestId);
+    // A fresh deadline once it is offered again.
+    disarmDeadline(requestId);
     emit(entries.map((queued) => (queued.requestId === requestId ? rest : queued)));
     attempt = 0;
     void this.flush(entry.conversationId);
@@ -222,6 +237,7 @@ export const desktopSendOutbox = {
       if (!isWaiting(entry.requestId)) continue;
       if (delivering.has(entry.requestId)) return;
       delivering.add(entry.requestId);
+      attempting(entry.requestId);
       try {
         await send(entry);
         attempt = 0;

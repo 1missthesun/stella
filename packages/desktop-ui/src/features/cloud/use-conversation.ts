@@ -505,7 +505,11 @@ export const useConversation = (
     } finally {
       if (remoteSendStops.get(clientMsgId) === stop) remoteSendStops.delete(clientMsgId);
       done();
-      if (remoteSendChains.get(chainKey) === chained) remoteSendChains.delete(chainKey);
+      // The chain's tail goes only once everything before it settled too: a stopped send finishing
+      // ahead of the one it waited on mustn't let a newer message start before that one.
+      void chained.then(() => {
+        if (remoteSendChains.get(chainKey) === chained) remoteSendChains.delete(chainKey);
+      });
       remotePendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
     }
   }, []);

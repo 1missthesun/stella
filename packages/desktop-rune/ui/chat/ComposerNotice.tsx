@@ -190,7 +190,14 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
       alignStart={inline}
       pad={inline ? { y: 9, compactY: 7 } : undefined}
       label={notice.title}
-      dismiss={{ label: t("common.close"), onPress: () => dismissComposerNotice(notice.id), inset: inline ? (compact ? 4 : 6) : compact ? 6 : 8 }}
+      dismiss={{
+        label: t("common.close"),
+        onPress: () => {
+          dismissComposerNotice(notice.id);
+          notice.onClose?.();
+        },
+        inset: inline ? (compact ? 4 : 6) : compact ? 6 : 8,
+      }}
     >
       <NoticeTile icon={KIND_ICON[notice.kind]} compact={compact} color={inline ? tokens.colors.warning : undefined} />
       <col grow={1} minW={0}>

@@ -20,6 +20,14 @@ export type ComposerNotice = {
   claudeSignIn?: { email?: string; place?: "cloud"; continues?: boolean; dismissKey?: string };
   connectPlan?: ConnectPlanNoticeState;
   foundVia?: true;
+  /**
+   * Standing state with an action of its own (a paused turn's Resume): a newer notice in the
+   * conversation shows over it instead of replacing it, and closing that one shows it again. It
+   * leaves only by its own id (dismissed, or replaced by a notice with the same id).
+   */
+  sticky?: true;
+  /** The person closed it (its close button): what it was holding for them is let go. Not called when an action or the app dismisses it. */
+  onClose?: () => void;
 };
 
 export type ComposerNoticeInput = Omit<ComposerNotice, "id"> & {
@@ -49,8 +57,12 @@ const getSnapshot = () => notices;
 export const showComposerNotice = (input: ComposerNoticeInput): string => {
   const id = input.id ?? `composer-notice-${++nextId}`;
   const next: ComposerNotice = { ...input, id };
+  // A conversation shows one notice at a time: a new one replaces the others there, except sticky
+  // ones, which wait under it.
   notices = [
-    ...notices.filter((entry) => entry.conversationId !== input.conversationId),
+    ...notices.filter(
+      (entry) => entry.id !== id && (entry.sticky || entry.conversationId !== input.conversationId),
+    ),
     next,
   ];
   emitChange();
@@ -82,11 +94,12 @@ export const selectComposerNotice = (
   entries: readonly ComposerNotice[],
   conversationId: string | null | undefined,
 ): ComposerNotice | null => {
+  // The newest shows; an older sticky one shows again once the notices over it close.
   const scoped = conversationId
-    ? entries.find((entry) => entry.conversationId === conversationId)
+    ? entries.findLast((entry) => entry.conversationId === conversationId)
     : undefined;
   if (scoped) return scoped;
-  return entries.find((entry) => entry.conversationId === null) ?? null;
+  return entries.findLast((entry) => entry.conversationId === null) ?? null;
 };
 
 export const useComposerNotice = (

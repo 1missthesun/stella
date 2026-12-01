@@ -64,6 +64,11 @@ export type SandboxBoot = {
   idleTimeoutMs?: number;
   world?: string;
   owner?: string;
+  /**
+   * Boots a world container ahead of the owner's next agent thread, unmetered. The first call that names an owner
+   * adopts it: the owner's meter opens then, and a code bundle a deploy replaced in between is installed again.
+   */
+  spare?: true;
 };
 
 export type SandboxExecRequest = {
@@ -131,6 +136,7 @@ const LAST_ACTIVE_WRITE_EVERY_MS = 15_000;
 const RELEASE_DUE_KEY = "releaseDueAt";
 const STOP_PENDING_KEY = "stopPending";
 const DEPENDENCY_BASELINE_KEY = "dependencyBaseline";
+const SPARE_KEY = "spare";
 const STOP_DUE_KEY = "stopDueAt";
 const STOP_GENERATION_KEY = "stopGeneration";
 const SESSION_GENERATION_KEY = "sessionGeneration";
@@ -344,6 +350,7 @@ const waitOut = async (current: () => Promise<unknown> | null): Promise<void> =>
 
 export class Sandbox extends DurableObject<Env> {
   #booting: Promise<void> | null = null;
+  #bootingSpare: Promise<void> | null = null;
   #stopping: Promise<void> | null = null;
   #files?: Files;
   #dependencies?: { world: string; backups: DirectoryBackup };
@@ -681,7 +688,12 @@ export class Sandbox extends DurableObject<Env> {
       const booting = this.#booting;
       if (!booting || booting === joined) break;
       joined = booting;
-      await booting;
+      // A spare that failed to boot is no reason to fail the owner's own start.
+      if (booting === this.#bootingSpare && !boot.spare) await booting.catch(() => undefined);
+      else await booting;
+    }
+    if (this.#container.running && !boot.spare && boot.owner && this.ctx.storage.kv.get<string>(SPARE_KEY) !== undefined) {
+      await this.#adoptSpare(boot);
     }
     if (this.#container.running) {
       if (!joined) await touchContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
@@ -691,6 +703,7 @@ export class Sandbox extends DurableObject<Env> {
     const sandbox = this.ctx.id.toString();
     const world = this.#withWorld(boot);
     const booting: Promise<void> = (async () => {
+      this.ctx.storage.kv.delete(SPARE_KEY);
       await this.#openMeter(world);
       try {
         await admitContainerStart(this.env, sandbox);
@@ -700,12 +713,55 @@ export class Sandbox extends DurableObject<Env> {
         await this.#closeMeter(Date.now(), undefined, "failed");
         throw error;
       }
+      if (world.spare) this.ctx.storage.kv.put(SPARE_KEY, sandboxCode().sha256);
       await this.#meterBaseline().catch(() => undefined);
     })().finally(() => {
       if (this.#booting === booting) this.#booting = null;
+      if (this.#bootingSpare === booting) this.#bootingSpare = null;
     });
     this.#booting = booting;
+    if (world.spare) this.#bootingSpare = booting;
     await booting;
+  }
+
+  // Hands a running spare to the owner whose agent turn named it. It shares the boot slot, so every other call waits
+  // until the owner's meter is open; a failure stops the container rather than leave it running unmetered.
+  async #adoptSpare(boot: SandboxBoot): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    const installed = kv.get<string>(SPARE_KEY);
+    kv.delete(SPARE_KEY);
+    const adopting: Promise<void> = (async () => {
+      const stored = kv.get<SandboxBoot>("boot");
+      const owned = { ...this.#withWorld(boot), size: stored?.size ?? boot.size };
+      const idleTimeoutMs = Math.max(
+        resolvedIdleTimeoutMs(owned),
+        stored ? resolvedIdleTimeoutMs(stored) : 0,
+      );
+      kv.put("boot", { ...owned, idleTimeoutMs });
+      try {
+        await this.#container.setInactivityTimeout(idleTimeoutMs);
+        const reinstalled = installed !== sandboxCode().sha256 ? await this.#installCode(owned) : null;
+        await this.#openMeter(owned);
+        await this.#meterBaseline().catch(() => undefined);
+        console.log(
+          JSON.stringify({
+            level: "info",
+            event: "sandbox_spare_adopted",
+            sandbox: this.ctx.id.toString().slice(0, 12),
+            ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
+            instanceSize: owned.size,
+            ...(reinstalled ? { codeReinstalled: true, codeInstallMs: reinstalled.installMs } : {}),
+          }),
+        );
+      } catch (error) {
+        await this.#container.destroy().catch(() => undefined);
+        throw error;
+      }
+    })().finally(() => {
+      if (this.#booting === adopting) this.#booting = null;
+    });
+    this.#booting = adopting;
+    await adopting;
   }
 
   #withWorld(input: SandboxBoot): SandboxBoot {
@@ -713,7 +769,7 @@ export class Sandbox extends DurableObject<Env> {
     let boot = input;
     if (boot.owner) {
       if (kv.get<string>(OWNER_KEY) !== boot.owner) kv.put(OWNER_KEY, boot.owner);
-    } else {
+    } else if (!boot.spare) {
       const owner = kv.get<string>(OWNER_KEY);
       if (owner) boot = { ...boot, owner };
     }

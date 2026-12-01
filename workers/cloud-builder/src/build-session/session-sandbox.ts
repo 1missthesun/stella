@@ -178,6 +178,77 @@ export const retireSandboxInstance = async (
   return json({ ok: true, target });
 };
 
+const DEFAULT_AGENT_SPARE_IDLE_TIMEOUT_MS = 3 * 60_000;
+
+const agentSpareSleepAfterMs = (env: Pick<Env, "AGENT_SPARE_IDLE_TIMEOUT_MS">): number => {
+  const configured = Number(env.AGENT_SPARE_IDLE_TIMEOUT_MS);
+  return Number.isSafeInteger(configured) && configured > 0
+    ? configured
+    : DEFAULT_AGENT_SPARE_IDLE_TIMEOUT_MS;
+};
+
+/**
+ * Boots (or keeps awake) the owner's spare agent container, so the next new agent thread starts in a running one
+ * instead of waiting for Cloudflare to place, pull and boot a container. It runs unmetered until a thread adopts it.
+ */
+export const prepareAgentSpare = async (env: Env, ownerId: string): Promise<void> => {
+  if (env.AGENT_SPARES !== "1") return;
+  const reserved = await ownerGateStub(env.OWNER_GATES, ownerId)
+    .reserveAgentSpare({ candidate: await agentSandboxId(ownerId, `spare:${crypto.randomUUID()}`) })
+    .catch(() => null);
+  if (!reserved) return;
+  const spare = sandboxClient(env.Sandbox, reserved.sandboxId, {
+    size: initialInstanceSize({}),
+    workload: "world",
+    idleTimeoutMs: agentSpareSleepAfterMs(env),
+    world: await worldName(ownerId),
+    spare: true,
+  });
+  const started = performance.now();
+  const alreadyRunning = (await spare.getState().catch(() => null))?.status === "running";
+  try {
+    await withInfrastructureDeadline(spare.exec("true"), 120_000, "The spare agent container did not start.");
+  } catch (error) {
+    log("error", "agent_spare_prepare_failed", {
+      sandbox: reserved.sandboxId.slice(0, 16),
+      ...sandboxLifecycleFailureFields(error),
+    });
+    return;
+  }
+  if (!alreadyRunning) await spare.exec(SANDBOX_PAGE_CACHE_WARM_COMMAND).catch(() => undefined);
+  log("info", "agent_spare_prepared", {
+    sandbox: reserved.sandboxId.slice(0, 16),
+    alreadyRunning,
+    startMs: Math.round(performance.now() - started),
+  });
+};
+
+/** The owner's spare for a new agent thread's first turn, when one fits it. The next spare starts booting. */
+export const claimAgentSpare = async (
+  host: Pick<SessionSandboxHost, "ctx" | "env">,
+  turn: TurnRequest,
+): Promise<string | null> => {
+  if (
+    host.env.AGENT_SPARES !== "1" ||
+    turn.agentRole === "orchestrator" ||
+    initialInstanceSize({ workspace: turn.workspace }) !== initialInstanceSize({})
+  ) {
+    return null;
+  }
+  const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
+    .claimAgentSpare()
+    .catch(() => null);
+  host.ctx.waitUntil(prepareAgentSpare(host.env, turn.ownerId).catch(() => undefined));
+  if (claimed) {
+    log("info", "agent_spare_claimed", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      sandbox: claimed.slice(0, 16),
+    });
+  }
+  return claimed;
+};
+
 export const prewarmOrchestratorContainer = async (
   host: SessionSandboxHost,
   request: Request,
@@ -206,6 +277,7 @@ export const prewarmOrchestratorContainer = async (
   if (!snapshot || !snapshotAllowsCloudSandbox(snapshot)) {
     return json({ prewarmed: false, reason: "subscription_required" }, 403);
   }
+  host.ctx.waitUntil(prepareAgentSpare(host.env, ownerId).catch(() => undefined));
   const size = await agentContainerSize(
     host.ctx.storage,
     BUILD_SESSION_CONTAINER_SIZE_KEYS,

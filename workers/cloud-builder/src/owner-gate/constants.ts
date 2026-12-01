@@ -14,6 +14,10 @@ export const HEADER_DEVICE_REQUEST_METHOD = "x-stella-device-request-method";
 export const OWNER_GATE_RUNNING_GRACE_MS = 60_000;
 export const HOSTING_DAY_KEY = "hostingDay";
 export const CODE_RESTART_KEY = "codeRestartedAt";
+export const AGENT_SPARE_KEY = "agentSpare";
+export const AGENT_CONTAINER_USED_KEY = "agentContainerUsedAt";
+/** Only an owner who ran a cloud agent container this recently gets a spare booted ahead of the next one. */
+export const AGENT_SPARE_RECENT_USE_MS = 14 * 24 * 60 * 60_000;
 /** An owner gate that finds its code outdated restarts at most this often. */
 export const CODE_RESTART_EVERY_MS = 10 * 60_000;
 export const HOSTING_DAILY_REQUEST_CAP = 1_000_000;

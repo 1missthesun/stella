@@ -5,6 +5,8 @@
 //
 //   bun .agents/skills/verify-stella/scripts/latency-task.mjs [--runs 3]
 //     [--engine anthropic --model claude-sonnet-4-6] [--out results.jsonl] [--label x]
+//     [--email agent-x@test.stella.local]   (one owner for every run: an owner's
+//     spare agent container only exists once it has run a cloud task)
 //
 // Prints one JSON line per run, in ms from pressing send: accepted, the
 // orchestrator's first reply (the acknowledgement), and report (the code word
@@ -26,6 +28,7 @@ const execution = { engine, provider: flag("--provider", engine), model: flag("-
 const out = flag("--out");
 const label = flag("--label", "");
 const timeoutMs = Number(flag("--timeout-ms", "300000"));
+const fixedEmail = flag("--email");
 
 const textOf = (value) => {
   const found = [];
@@ -40,7 +43,7 @@ const textOf = (value) => {
 };
 
 for (let run = 0; run < runs; run += 1) {
-  const email = `agent-latency-task-${randomUUID().slice(0, 8)}@test.stella.local`;
+  const email = fixedEmail ?? `agent-latency-task-${randomUUID().slice(0, 8)}@test.stella.local`;
   const session = await (
     await fetch(`${builderUrl}/api/admin/test-accounts/session`, {
       method: "POST",

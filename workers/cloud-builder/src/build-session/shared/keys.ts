@@ -21,6 +21,9 @@ export const AGENT_CONTAINER_LARGE_KEY = "agentContainerLarge";
 
 export const AGENT_CONTAINER_SIZE_KEY = "agentContainerSize";
 
+/** The container a thread adopted as its owner's spare; every later turn of the thread runs there too. */
+export const AGENT_THREAD_SANDBOX_KEY = "agentThreadSandbox";
+
 export const CONTAINER_OOM_BASELINE_KEY = "containerOomBaseline";
 
 export const BUILD_SESSION_CONTAINER_SIZE_KEYS = {

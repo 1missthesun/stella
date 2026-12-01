@@ -25,10 +25,12 @@ import {
   type TurnExecutionContext,
 } from "../turn-cancellation.js";
 import { agentSandboxId } from "../workspace.js";
+import { claimAgentSpare } from "./session-sandbox.js";
 import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnAuthorityLostError } from "./shared/errors.js";
 import {
   AGENT_RECOVERY_PENDING_KEY,
+  AGENT_THREAD_SANDBOX_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
   agentRecoveryIdentity,
@@ -433,8 +435,17 @@ export const acceptAgentTurn = async (
         orphan?: PendingTerminal;
         orphanTurn?: TurnRequest;
       };
+  const pinnedContainerId = turn.threadId
+    ? await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)
+    : undefined;
+  const spareContainerId =
+    turn.threadId && !pinnedContainerId && !(await host.ctx.storage.get("turn"))
+      ? await claimAgentSpare(host, turn)
+      : null;
   const agentContainerId = turn.threadId
-    ? await agentSandboxId(turn.ownerId, turn.threadId)
+    ? (pinnedContainerId ??
+      spareContainerId ??
+      (await agentSandboxId(turn.ownerId, turn.threadId)))
     : undefined;
   const admission = await host.ctx.blockConcurrencyWhile(
     async (): Promise<Admission> => {
@@ -519,7 +530,8 @@ export const acceptAgentTurn = async (
           ownsStorage,
         };
       }
-      const sandboxId = agentContainerId;
+      const pinned = await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY);
+      const sandboxId = pinned ?? agentContainerId;
       const orphan =
         await host.ctx.storage.get<PendingTerminal>("pendingTerminal");
       const orphanTurn = orphan
@@ -537,6 +549,9 @@ export const acceptAgentTurn = async (
       }
       await host.ctx.storage.put({
         ...(sandboxId ? { sandboxId } : {}),
+        ...(!pinned && spareContainerId && sandboxId === spareContainerId
+          ? { [AGENT_THREAD_SANDBOX_KEY]: spareContainerId }
+          : {}),
         turn: durableTurnRecord(turn),
         turnId: turn.turnId,
         terminal: false,

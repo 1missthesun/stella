@@ -201,6 +201,9 @@ import {
   HOSTING_DAILY_REQUEST_CAP,
   HOSTING_DAY_KEY,
   CODE_RESTART_KEY,
+  AGENT_SPARE_KEY,
+  AGENT_CONTAINER_USED_KEY,
+  AGENT_SPARE_RECENT_USE_MS,
   CODE_RESTART_EVERY_MS,
   OWNER_GATE_RUNNING_GRACE_MS,
   SNAPSHOT_TTL_MS,
@@ -256,6 +259,8 @@ export {
 const turnGrantId = (turnId: string): string => `turn:${turnId}`;
 
 const CONVERSATION_SOCKET_REVOKE_TIMEOUT_MS = 5_000;
+
+type AgentSpare = { sandboxId: string; reservedAt: number };
 
 export class OwnerGate extends OwnerGateCloudDispatch {
   private testClaudeChecked = false;
@@ -1426,6 +1431,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       now,
       input.holder?.trim() || null,
     );
+    this.ctx.storage.kv.put(AGENT_CONTAINER_USED_KEY, now);
     return {
       ok: true,
       running: held ? running : running + 1,
@@ -1458,10 +1464,41 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   async agentContainers(): Promise<string[]> {
     this.ensureSchema();
-    return this.ctx.storage.sql
+    const held = this.ctx.storage.sql
       .exec<{ sandbox_id: string }>(`SELECT sandbox_id FROM agent_containers`)
       .toArray()
       .map((row) => row.sandbox_id);
+    const spare = this.ctx.storage.kv.get<AgentSpare>(AGENT_SPARE_KEY)?.sandboxId;
+    return spare && !held.includes(spare) ? [...held, spare] : held;
+  }
+
+  /**
+   * Names the owner's one spare agent container, booted ahead of its next agent thread: the one already named, else
+   * `candidate`. Null for an owner whose plan has no cloud containers or who has not run one lately.
+   */
+  async reserveAgentSpare(input: { candidate: string; now?: number }): Promise<{ sandboxId: string } | null> {
+    this.ensureSchema();
+    const now = input.now ?? Date.now();
+    const candidate = input.candidate?.trim() ?? "";
+    if (!candidate) throw new TypeError("reserveAgentSpare needs a sandbox id.");
+    const kv = this.ctx.storage.kv;
+    const usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
+    if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) return null;
+    if (!PLAN_CATALOG[billingPlan(this.ownerStore().context(null, now)).plan].cloudContainers) return null;
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (current) return { sandboxId: current.sandboxId };
+    kv.put(AGENT_SPARE_KEY, { sandboxId: candidate, reservedAt: now } satisfies AgentSpare);
+    return { sandboxId: candidate };
+  }
+
+  /** Takes the owner's spare for a new agent thread; the caller boots the next one. */
+  async claimAgentSpare(): Promise<string | null> {
+    this.ensureSchema();
+    const kv = this.ctx.storage.kv;
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (!current) return null;
+    kv.delete(AGENT_SPARE_KEY);
+    return current.sandboxId;
   }
 
   async status(now = Date.now()): Promise<{

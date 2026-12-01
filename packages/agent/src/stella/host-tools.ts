@@ -19,6 +19,7 @@ import {
   needsProviderToolSchemaNormalization,
   normalizeProviderToolInputSchema,
 } from "@stella/runtime/kernel/tools/provider-tool-schema";
+import { getToolArgumentPreparer } from "@stella/runtime/kernel/tools/argument-preparers";
 import { toolCallHoldDetails, type ToolCallHold } from "@stella/contracts/long-tool-call";
 import { watchToolCallAbandonment } from "../engine/abandoned-calls.ts";
 import { StellaAgentDoc } from "./agent-doc.ts";
@@ -120,14 +121,20 @@ type ToolSchema = ToolRegistration["parameters"];
 const providerSchema = (
   spec: StellaToolSpec,
 ): Pick<ToolRegistration, "parameters" | "prepareArguments"> => {
+  // The tool's own repair of arguments models commonly get wrong (Bash's `command` for `cmd`),
+  // run before the call is checked against its schema.
+  const repair = getToolArgumentPreparer(spec.name);
   if (!needsProviderToolSchemaNormalization(spec.parameters)) {
-    return { parameters: spec.parameters as unknown as ToolSchema };
+    return {
+      parameters: spec.parameters as unknown as ToolSchema,
+      ...(repair ? { prepareArguments: (args: unknown) => repair(args) as never } : {}),
+    };
   }
   const original = { name: spec.name, description: spec.description, parameters: spec.parameters as unknown as ToolSchema };
   return {
     parameters: normalizeProviderToolInputSchema(spec.parameters) as unknown as ToolSchema,
     prepareArguments: (args) =>
-      validateToolArguments(original, { type: "toolCall", id: "", name: spec.name, arguments: (args ?? {}) as Parameters<typeof validateToolArguments>[1]["arguments"] }),
+      validateToolArguments(original, { type: "toolCall", id: "", name: spec.name, arguments: ((repair ? repair(args) : args) ?? {}) as Parameters<typeof validateToolArguments>[1]["arguments"] }),
   };
 };
 

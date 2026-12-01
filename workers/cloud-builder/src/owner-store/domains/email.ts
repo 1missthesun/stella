@@ -537,6 +537,26 @@ export const EMAIL_SEND_ENVELOPE_MIGRATION = {
   ],
 };
 
+/**
+ * Round 4 write fences. Bootstrap is a durable per-generation marker instead of "no page and no mail yet", which
+ * deleted a committed queue and reset cursors; owners whose page or mail exists are bootstrapped already. Own-key
+ * decisions count against their own daily cap apart from Stella's. A wake marks a try in flight before it dispatches,
+ * so a crash after dispatch is reconciled under the same key. A push records which attempt owns it.
+ */
+export const EMAIL_WRITE_FENCES_MIGRATION = {
+  id: "email.13-write-fences",
+  writerFloor: 1,
+  statements: [
+    "ALTER TABLE email_state ADD COLUMN bootstrapped_generation INTEGER",
+    `UPDATE email_state SET bootstrapped_generation = generation
+      WHERE EXISTS (SELECT 1 FROM email_page WHERE id = 1) OR EXISTS (SELECT 1 FROM email_mail)`,
+    "ALTER TABLE email_state ADD COLUMN own_sort_day TEXT",
+    "ALTER TABLE email_state ADD COLUMN own_sorted_today INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE email_wakes ADD COLUMN dispatching INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE email_push_outbox ADD COLUMN unknown TEXT NOT NULL DEFAULT '[]'",
+  ],
+};
+
 type StateRow = {
   enabled: number;
   note: string;
@@ -546,6 +566,8 @@ type StateRow = {
   month_line_usd: number;
   sort_day: string | null;
   sorted_today: number;
+  own_sort_day?: string | null;
+  own_sorted_today?: number;
   plan: string | null;
   month_own_usd?: number;
   own_key_refused_at?: number | null;
@@ -610,8 +632,8 @@ type Reader = { db: OwnerDbReader; env: unknown; now: number };
 
 const stateOf = (db: OwnerDbReader): StateRow | null =>
   db.one<StateRow>(
-    `SELECT enabled, note, month, month_sorted, month_tokens, month_line_usd, sort_day, sorted_today, plan,
-            month_own_usd, own_key_refused_at, own_key_error, next_read_at, wake_day, wakes_today
+    `SELECT enabled, note, month, month_sorted, month_tokens, month_line_usd, sort_day, sorted_today, own_sort_day,
+            own_sorted_today, plan, month_own_usd, own_key_refused_at, own_key_error, next_read_at, wake_day, wakes_today
        FROM email_state WHERE id = 1`,
   );
 
@@ -772,8 +794,9 @@ type Payer = "stella" | "own_key" | "server";
 const payerClass = (payer: Payer): "stella" | "own" => (payer === "stella" ? "stella" : "own");
 
 /**
- * Decisions already under way hold their share of the caps, in their own payer's budget period, until they settle or
- * their lease lapses; the decision being admitted counts too, so the cap is never crossed by its own cost.
+ * Decisions already under way hold their share of the caps, in their own payer's budget and periods (today's count,
+ * this month's tokens), until they settle or their lease lapses; the decision being admitted counts too, so the cap
+ * is never crossed by its own cost. Each payer's settled count is its own.
  */
 const gateCapped = (ctx: Reader, plan: "free" | "paid", zone: string, at: number, prospectiveTokens: number): boolean => {
   const state = stateOf(ctx.db);
@@ -781,11 +804,12 @@ const gateCapped = (ctx: Reader, plan: "free" | "paid", zone: string, at: number
   const sameMonth = state?.month === month;
   const own = payerClass(payerOf(ctx)) === "own";
   const held = ctx.db.one<{ count: number; tokens: number }>(
-    `SELECT COUNT(*) AS count, COALESCE(SUM(CASE WHEN month = ? THEN est_tokens ELSE 0 END), 0) AS tokens
-       FROM email_gate_holds WHERE lease_until > ? AND day = ? AND (payer = 'stella') = ?`,
+    `SELECT COALESCE(SUM(CASE WHEN day = ? THEN 1 ELSE 0 END), 0) AS count,
+            COALESCE(SUM(CASE WHEN month = ? THEN est_tokens ELSE 0 END), 0) AS tokens
+       FROM email_gate_holds WHERE lease_until > ? AND (payer = 'stella') = ?`,
+    day,
     month,
     at,
-    day,
     own ? 0 : 1,
   ) ?? { count: 0, tokens: 0 };
   const costUsd = own
@@ -793,7 +817,10 @@ const gateCapped = (ctx: Reader, plan: "free" | "paid", zone: string, at: number
     : (((sameMonth ? state.month_tokens : 0) + held.tokens + prospectiveTokens) / 1_000_000) * DECISION_INPUT_USD_PER_M +
       (sameMonth ? state.month_line_usd : 0);
   const caps = own ? { perDay: OWN_KEY_PER_DAY, usdPerMonth: Number.POSITIVE_INFINITY } : CAPS[plan];
-  const today = (state?.sort_day === day ? state.sorted_today : 0) + held.count + 1;
+  const settledToday = own
+    ? (state?.own_sort_day === day ? (state.own_sorted_today ?? 0) : 0)
+    : (state?.sort_day === day ? state.sorted_today : 0);
+  const today = settledToday + held.count + 1;
   return costUsd > caps.usdPerMonth || today > caps.perDay;
 };
 
@@ -836,6 +863,18 @@ const recordGate = (ctx: OwnerContext, hold: GateHold, inputTokens: number): voi
     ctx.now,
     month,
   );
+  if (own) {
+    ctx.db.run(
+      `UPDATE email_state SET own_sorted_today = CASE WHEN own_sort_day = ? THEN own_sorted_today + 1 ELSE 1 END,
+         own_sort_day = ?, updated_at = ?
+        WHERE id = 1 AND (own_sort_day IS NULL OR own_sort_day <= ?)`,
+      day,
+      day,
+      ctx.now,
+      day,
+    );
+    return;
+  }
   ctx.db.run(
     `UPDATE email_state SET sorted_today = CASE WHEN sort_day = ? THEN sorted_today + 1 ELSE 1 END, sort_day = ?, updated_at = ?
       WHERE id = 1 AND (sort_day IS NULL OR sort_day <= ?)`,
@@ -1110,6 +1149,7 @@ type WakeRow = {
   prompt: string | null;
   title: string | null;
   uncertain: number;
+  dispatching: number;
 };
 
 const idList = (json: string): string[] => {
@@ -1156,6 +1196,7 @@ const openWake = (ctx: OwnerContext, plan: "free" | "paid", zone: string): WakeR
     prompt: null,
     title: null,
     uncertain: 0,
+    dispatching: 0,
   };
   ctx.db.run(
     "INSERT INTO email_wakes (wake_id, client_msg_id, rule_ids, wake_day, attempts, next_at, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)",
@@ -1249,6 +1290,15 @@ const runWake = async (ctx: OwnerContext): Promise<void> => {
     batch = ctx.db.one<WakeRow>("SELECT * FROM email_wakes WHERE wake_id = ?", batch.wake_id);
     if (!batch?.prompt || !batch.conversation_id) return;
   }
+  // A try is marked in flight before it dispatches: one interrupted before its answer was saved counts as unanswered,
+  // so the next try reconciles under the same key instead of proving nothing ran and rotating it.
+  const unanswered = batch.uncertain === 1 || batch.dispatching === 1;
+  ctx.db.run(
+    "UPDATE email_wakes SET dispatching = 1, uncertain = ? WHERE wake_id = ? AND client_msg_id = ?",
+    unanswered ? 1 : 0,
+    batch.wake_id,
+    batch.client_msg_id,
+  );
   const outcome = await startStellaTurn(ctx, {
     clientMsgId: batch.client_msg_id,
     title: batch.title ?? "Email",
@@ -1285,7 +1335,7 @@ const runWake = async (ctx: OwnerContext): Promise<void> => {
   if (rotate) {
     ctx.db.run(
       `UPDATE email_wakes SET attempts = ?, next_at = ?, client_msg_id = ?, conversation_id = NULL, target_device_id = NULL,
-         prompt = NULL, title = NULL, uncertain = 0 WHERE wake_id = ? AND client_msg_id = ?`,
+         prompt = NULL, title = NULL, uncertain = 0, dispatching = 0 WHERE wake_id = ? AND client_msg_id = ?`,
       attempts,
       nextAt,
       `email-wake:${current.wake_id}:${attempts}`,
@@ -1294,7 +1344,7 @@ const runWake = async (ctx: OwnerContext): Promise<void> => {
     );
   } else {
     ctx.db.run(
-      "UPDATE email_wakes SET attempts = ?, next_at = ?, uncertain = ? WHERE wake_id = ? AND client_msg_id = ?",
+      "UPDATE email_wakes SET attempts = ?, next_at = ?, uncertain = ?, dispatching = 0 WHERE wake_id = ? AND client_msg_id = ?",
       attempts,
       nextAt,
       uncertain ? 1 : 0,
@@ -1854,7 +1904,8 @@ const reconcileAccounts = async (ctx: OwnerContext, fence: Fence, options: { bac
   hold(ctx, fence);
   for (const account of live) {
     const row = known.find((entry) => entry.email === account.email);
-    if (!row) {
+    // A join that didn't finish (no sent-people pass yet) runs again; every step of it is idempotent.
+    if (!row || row.people_at === null) {
       hold(ctx, fence);
       ctx.db.run("INSERT INTO email_accounts (email, created_at) VALUES (?, ?) ON CONFLICT (email) DO NOTHING", account.email, ctx.now);
       try {
@@ -1906,6 +1957,11 @@ const scheduleTick = (ctx: OwnerContext, delay?: number): void => {
 
 const pageNeverWritten = (db: OwnerDbReader): boolean => !db.one("SELECT 1 AS present FROM email_page WHERE id = 1");
 
+/** Whether this generation's first tick has finished: written with the first page, never inferred from empty tables. */
+const bootstrapped = (db: OwnerDbReader, fence: Fence): boolean =>
+  db.one<{ generation: number | null }>("SELECT bootstrapped_generation AS generation FROM email_state WHERE id = 1")
+    ?.generation === fence.generation;
+
 /**
  * Every tick re-arms the durable work whose own job may have been lost to an interruption or an exhausted job budget:
  * parked or waiting sync messages, gate retries, pending pushes and draft deletions. Parked messages too old for
@@ -1934,11 +1990,7 @@ const runTick = async (ctx: OwnerContext): Promise<void> => {
   if (!fence) return;
   try {
     for (const job of RETIRED_JOBS) ctx.jobs.cancel(job);
-    const first = pageNeverWritten(ctx.db) && !ctx.db.one("SELECT 1 AS present FROM email_mail LIMIT 1");
-    if (first) {
-      ctx.db.run("DELETE FROM email_accounts");
-      ctx.db.run("DELETE FROM email_sync_queue");
-    }
+    const first = !bootstrapped(ctx.db, fence);
     await reconcileAccounts(ctx, fence, { backfill: first });
     hold(ctx, fence);
     ctx.db.run("DELETE FROM email_mail WHERE received_at < ?", ctx.now - MAIL_RETENTION_MS);
@@ -1950,6 +2002,7 @@ const runTick = async (ctx: OwnerContext): Promise<void> => {
     const state = stateOf(ctx.db);
     if (first) {
       writePage(ctx, readPage(ctx.db, ctx.now));
+      ctx.db.run("UPDATE email_state SET bootstrapped_generation = ?, updated_at = ? WHERE id = 1", fence.generation, ctx.now);
       ctx.jobs.schedule(READ_JOB, ctx.now + 2_000, {}, { id: READ_JOB });
     } else if (!state?.next_read_at || state.next_read_at < ctx.now - HOUR) {
       const snapshot = await ctx.host.snapshot();
@@ -1994,12 +2047,17 @@ type PushRow = {
   title: string;
   body: string;
   accepted: string;
+  unknown: string;
   state: string;
   attempts: number;
   next_at: number;
 };
 
-type PushState = "pending" | "accepted" | "no_phone" | "failed" | "canceled" | "disabled";
+/**
+ * `accepted`: the push service holds a ticket for at least one phone (not proof the phone showed it); `unknown`: a
+ * send got no answer, so it may have reached a phone, and none holds a ticket.
+ */
+type PushState = "pending" | "accepted" | "unknown" | "no_phone" | "failed" | "canceled" | "disabled";
 
 /**
  * Recorded with the page change that made the item urgent, and armed in the same synchronous step, so an
@@ -2022,16 +2080,39 @@ const queueUrgentPush = (ctx: OwnerContext, item: EmailPageItem): string => {
   return pushId;
 };
 
-const settlePush = (ctx: OwnerContext, pushId: string, state: PushState, accepted: readonly string[], attempts: number, nextAt: number): void => {
+const mergeIds = (...lists: readonly (readonly string[])[]): string[] => [...new Set(lists.flat())];
+
+/**
+ * Settles what attempt `attempt` learned. Tokens a ticket was issued for are merged into the row whatever happened
+ * meanwhile; the state, schedule and the tokens left unanswered change only while this attempt still owns the row,
+ * so a late answer can't overwrite a newer attempt's.
+ */
+const settlePush = (
+  ctx: OwnerContext,
+  pushId: string,
+  attempt: number,
+  outcome: { state: PushState; accepted: readonly string[]; unknown: readonly string[]; nextAt: number },
+): PushState | null => {
+  const current = ctx.db.one<PushRow>("SELECT * FROM email_push_outbox WHERE push_id = ?", pushId);
+  if (!current) return null;
+  const accepted = mergeIds(idList(current.accepted), outcome.accepted);
+  if (current.attempts !== attempt || current.state !== "pending") {
+    ctx.db.run("UPDATE email_push_outbox SET accepted = ?, updated_at = ? WHERE push_id = ?", JSON.stringify(accepted), Date.now(), pushId);
+    return null;
+  }
+  const unknown = outcome.unknown.filter((token) => !accepted.includes(token));
+  const state = outcome.state === "unknown" && unknown.length === 0 ? (accepted.length > 0 ? "accepted" : "failed") : outcome.state;
   ctx.db.run(
-    "UPDATE email_push_outbox SET state = ?, accepted = ?, attempts = ?, next_at = ?, updated_at = ? WHERE push_id = ?",
+    "UPDATE email_push_outbox SET state = ?, accepted = ?, unknown = ?, next_at = ?, updated_at = ? WHERE push_id = ? AND attempts = ?",
     state,
     JSON.stringify(accepted),
-    attempts,
-    nextAt,
+    JSON.stringify(unknown),
+    outcome.nextAt,
     Date.now(),
     pushId,
+    attempt,
   );
+  return state;
 };
 
 const deliverPush = async (ctx: OwnerContext, pushId: string): Promise<PushState> => {
@@ -2040,24 +2121,31 @@ const deliverPush = async (ctx: OwnerContext, pushId: string): Promise<PushState
   if (row.state !== "pending") return row.state as PushState;
   if (row.next_at > Date.now()) return "pending";
   const accepted = idList(row.accepted);
+  const unanswered = idList(row.unknown);
   const item = readPage(ctx.db, ctx.now).items.find((entry) => entry.id === row.item_id);
   if (!item?.urgent) {
-    settlePush(ctx, pushId, "canceled", accepted, row.attempts, row.next_at);
-    return "canceled";
+    return settlePush(ctx, pushId, row.attempts, { state: "canceled", accepted: [], unknown: unanswered, nextAt: row.next_at }) ?? "canceled";
   }
   const tokens = livePushTokens(ctx).filter((token) => !accepted.includes(token.token));
   if (tokens.length === 0) {
-    const state: PushState = accepted.length > 0 ? "accepted" : "no_phone";
-    settlePush(ctx, pushId, state, accepted, row.attempts, row.next_at);
-    return state;
+    const state: PushState = accepted.length > 0 ? "accepted" : unanswered.length > 0 ? "unknown" : "no_phone";
+    return settlePush(ctx, pushId, row.attempts, { state, accepted: [], unknown: unanswered, nextAt: row.next_at }) ?? state;
   }
   const conversationId = readMainConversationId(ctx.db);
   const data: EmailPushData = { kind: EMAIL_PUSH_KIND, itemId: row.item_id, ...(conversationId ? { conversationId } : {}) };
   const collapse = `email:${row.item_id}`.slice(0, 64);
+  const attempt = row.attempts + 1;
   const leaseUntil = Date.now() + (PUSH_RETRY_MS[row.attempts] ?? 30 * MIN);
-  settlePush(ctx, pushId, "pending", accepted, row.attempts + 1, leaseUntil);
+  ctx.db.run(
+    "UPDATE email_push_outbox SET attempts = ?, next_at = ?, updated_at = ? WHERE push_id = ? AND attempts = ? AND state = 'pending'",
+    attempt,
+    leaseUntil,
+    Date.now(),
+    pushId,
+    row.attempts,
+  );
   ctx.jobs.schedule(PUSH_JOB, leaseUntil, {}, { id: PUSH_JOB });
-  const { outcomes } = await sendPushTickets(
+  const sent = await sendPushTickets(
     ctx,
     tokens,
     tokens.map((token) => ({
@@ -2072,23 +2160,33 @@ const deliverPush = async (ctx: OwnerContext, pushId: string): Promise<PushState
         : { threadId: "stella-email", collapseId: collapse, interruptionLevel: "time-sensitive" }),
     })),
   );
-  const nowAccepted = [...accepted, ...tokens.filter((_token, index) => outcomes[index] === "accepted").map((token) => token.token)];
+  const outcomes = sent.outcomes;
+  const ticketed = tokens.filter((_token, index) => outcomes[index] === "accepted").map((token) => token.token);
+  const lost = sent.replyLost
+    ? tokens.filter((_token, index) => outcomes[index] !== "accepted").map((token) => token.token)
+    : [];
+  const unknown = mergeIds(unanswered.filter((token) => !ticketed.includes(token)), lost);
   if (outcomes.includes("misconfigured")) log("push_misconfigured", { owner: ctx.ownerId.slice(0, 12) });
-  const retrying = outcomes.some((outcome) => outcome === "failed" || outcome === "misconfigured");
-  const attempts = row.attempts + 1;
+  // A batch the service answered without readable tickets was taken: sending it again would only repeat it.
+  const taken = sent.replyLost === true && sent.delivered;
+  const retrying = !taken && outcomes.some((outcome) => outcome === "failed" || outcome === "misconfigured");
   const delay = PUSH_RETRY_MS[row.attempts];
+  const anyTicket = accepted.length + ticketed.length > 0;
   const state: PushState = outcomes.every((outcome) => outcome === "disabled")
     ? "disabled"
     : retrying && delay !== undefined
       ? "pending"
-      : nowAccepted.length > 0
+      : anyTicket
         ? "accepted"
-        : "failed";
+        : unknown.length > 0
+          ? "unknown"
+          : "failed";
   const nextAt = Date.now() + (delay ?? 0);
-  settlePush(ctx, pushId, state, nowAccepted, attempts, nextAt);
-  if (state === "pending") ctx.jobs.schedule(PUSH_JOB, nextAt, {}, { id: PUSH_JOB });
-  if (state === "failed") log("push_failed", { owner: ctx.ownerId.slice(0, 12), attempts });
-  return state;
+  const settled = settlePush(ctx, pushId, attempt, { state, accepted: ticketed, unknown, nextAt });
+  if (settled === null) return "pending";
+  if (settled === "pending") ctx.jobs.schedule(PUSH_JOB, nextAt, {}, { id: PUSH_JOB });
+  if (settled === "failed") log("push_failed", { owner: ctx.ownerId.slice(0, 12), attempts: attempt });
+  return settled;
 };
 
 const runPushRetry = async (ctx: OwnerContext): Promise<void> => {
@@ -2897,7 +2995,8 @@ const pushLine = (states: PushState[]): string => {
   if (states.length === 0) return "";
   const count = (state: PushState) => states.filter((entry) => entry === state).length;
   const parts = [
-    count("accepted") ? `${count("accepted")} urgent sent to their phone` : "",
+    count("accepted") ? `${count("accepted")} urgent handed to their phone's notification service` : "",
+    count("unknown") ? `${count("unknown")} urgent may have reached their phone (the notification service didn't answer)` : "",
     count("pending") ? `${count("pending")} urgent not delivered to their phone yet (retrying)` : "",
     count("no_phone") ? `${count("no_phone")} urgent not sent: no phone has notifications on` : "",
     count("failed") ? `${count("failed")} urgent couldn't be sent to their phone` : "",
@@ -3095,6 +3194,7 @@ const runningEmailDomain = {
     EMAIL_DROP_OLD_DIGEST_MIGRATION,
     EMAIL_RELIABILITY_MIGRATION,
     EMAIL_SEND_ENVELOPE_MIGRATION,
+    EMAIL_WRITE_FENCES_MIGRATION,
   ],
   calls: {
     "email.setEnabled": {

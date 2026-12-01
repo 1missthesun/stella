@@ -36,7 +36,15 @@ export type AgentStopResult = {
   missed?: AgentStopMiss[];
 };
 
-export type AgentStopMiss = { threadId: string; sent: "no" | "refused" | "unconfirmed"; detail?: string };
+/**
+ * `superseded`: a newer message or move took it over before its stop landed, so it runs on. `pending`: its stop was
+ * recorded but has no outcome yet. Older readers show any kind they don't know as "may still be running".
+ */
+export type AgentStopMiss = {
+  threadId: string;
+  sent: "no" | "refused" | "unconfirmed" | "superseded" | "pending";
+  detail?: string;
+};
 
 export const agentStopMissText = (missed: readonly AgentStopMiss[]): string =>
   missed.length === 0
@@ -49,7 +57,11 @@ export const agentStopMissText = (missed: readonly AgentStopMiss[]): string =>
                 ? "its stop was never sent"
                 : miss.sent === "refused"
                   ? "its stop was refused"
-                  : "its stop got no answer, so it may still be running"
+                  : miss.sent === "superseded"
+                    ? "a newer message or move took it over before its stop landed, so it runs on"
+                    : miss.sent === "pending"
+                      ? "its stop is recorded but not yet carried out"
+                      : "its stop got no answer, so it may still be running"
             }${miss.detail ? `: ${miss.detail}` : ""})`,
         )
         .join("; ")}. Check agent_status, then stop it again.`;

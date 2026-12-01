@@ -4216,19 +4216,37 @@ const stopTree = async (
   ctx: OwnerContext,
   input: Omit<ControlInput, "kind">,
 ): Promise<{ result: AgentControlResult }> => {
+  ctx.db.run("DELETE FROM agent_stop_members WHERE created_at < ?", ctx.now - COMMAND_TTL_MS);
   for (const child of stoppableDescendants(ctx.db, input.thread.thread_id)) {
+    const commandId = `${input.commandId}>${child.thread_id}`;
+    // A member before its stop is sent: whatever becomes of the stop, the subtree's answer (and every replay of it)
+    // names this child, read from its member row and its own command, never found by its command id's prefix.
+    ctx.db.run(
+      `INSERT INTO agent_stop_members (stop_id, thread_id, parent_thread_id, command_id, state, detail, created_at)
+       VALUES (?, ?, ?, ?, 'sent', NULL, ?) ON CONFLICT (stop_id, thread_id) DO NOTHING`,
+      input.commandId,
+      child.thread_id,
+      child.parent_thread_id,
+      commandId,
+      ctx.now,
+    );
     try {
-      // Its outcome is read back from its command row (stopsBelow), the same for the first answer and a replay.
       await controlAgent(ctx, {
         ...input,
         kind: "stop",
-        commandId: `${input.commandId}>${child.thread_id}`,
+        commandId,
         thread: child,
         detail: { ...input.detail, under: input.thread.thread_id },
       });
     } catch (error) {
-      logCommand(ctx, child.thread_id, "command_dropped", `command_dropped:${input.commandId}>${child.thread_id}`, input.source, {
-        commandId: `${input.commandId}>${child.thread_id}`,
+      ctx.db.run(
+        "UPDATE agent_stop_members SET state = 'refused', detail = ? WHERE stop_id = ? AND thread_id = ?",
+        error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+        input.commandId,
+        child.thread_id,
+      );
+      logCommand(ctx, child.thread_id, "command_dropped", `command_dropped:${commandId}`, input.source, {
+        commandId,
         command: "stop",
         reason: errorReason(error),
       });
@@ -4309,39 +4327,70 @@ const stopResult = (result: AgentControlResult): StopResult => ({
 });
 
 /**
- * What became of the stops a subtree stop sent its descendants, read from their own command rows (keyed under the
- * stop's id), so a first answer and every replay of it report the same agents, each as it stands now.
+ * What became of the stops a subtree stop sent its descendants, read from its member rows (agent_stop_members) joined
+ * to each member's own stop command, so a first answer and every replay report the same agents, each as it stands
+ * now: one whose stop a newer message or move took over, or whose stop has no outcome, is reported as such, never left
+ * out. Stops older than the member table that have no backfilled member read their dropped children from the log,
+ * by command kind.
  */
 const stopsBelow = (db: OwnerDbReader, commandId: string): Pick<StopResult, "descendants" | "missed"> => {
-  // Every descendant's command id is `${commandId}>${threadId}`: the range holds exactly those ('?' follows '>').
-  const rows = db.all<CommandRow>(
-    "SELECT * FROM agent_commands WHERE command_id > ? AND command_id < ? ORDER BY created_at, command_id",
-    `${commandId}>`,
-    `${commandId}?`,
+  const members = db.all<{
+    thread_id: string;
+    state: string;
+    detail: string | null;
+    command_state: CommandRow["state"] | null;
+    result_json: string | null;
+  }>(
+    `SELECT m.thread_id, m.state, m.detail, c.state AS command_state, c.result_json
+       FROM agent_stop_members m
+       LEFT JOIN agent_commands c ON c.command_id = m.command_id AND c.kind = 'stop' AND c.thread_id = m.thread_id
+      WHERE m.stop_id = ?
+      ORDER BY m.created_at, m.thread_id`,
+    commandId,
   );
   const descendants: NonNullable<StopResult["descendants"]> = [];
   const missed: NonNullable<StopResult["missed"]> = [];
-  for (const row of rows) {
-    if (row.kind !== "stop" || row.state === "superseded") continue;
-    const recorded = row.result_json ? stopResult(JSON.parse(row.result_json) as AgentControlResult) : undefined;
+  for (const member of members) {
+    const recorded = member.result_json ? stopResult(JSON.parse(member.result_json) as AgentControlResult) : undefined;
     const where = recorded?.where ?? "in Stella's cloud";
-    if (row.state === "failed" || row.state === "dropped") {
-      missed.push({ threadId: row.thread_id, sent: "refused" });
-    } else if (row.state === "delivered") {
-      descendants.push({ threadId: row.thread_id, outcome: recorded?.outcome === "not_running" ? "not_running" : "stopped", where });
-    } else {
-      descendants.push({ threadId: row.thread_id, outcome: recorded?.outcome === "stopped" ? "stopped" : "held", where });
+    switch (member.command_state) {
+      case null:
+        missed.push(
+          member.state === "refused"
+            ? { threadId: member.thread_id, sent: "refused", ...(member.detail ? { detail: member.detail } : {}) }
+            : { threadId: member.thread_id, sent: "pending" },
+        );
+        break;
+      case "superseded":
+        missed.push({ threadId: member.thread_id, sent: "superseded" });
+        break;
+      case "failed":
+      case "dropped":
+        missed.push({ threadId: member.thread_id, sent: "refused" });
+        break;
+      case "delivered":
+        descendants.push({ threadId: member.thread_id, outcome: recorded?.outcome === "not_running" ? "not_running" : "stopped", where });
+        break;
+      case "pending":
+      case "offered":
+        descendants.push({ threadId: member.thread_id, outcome: recorded?.outcome === "stopped" ? "stopped" : "held", where });
+        break;
     }
   }
-  const failedBefore = db.all<{ thread_id: string }>(
-    `SELECT DISTINCT thread_id FROM agent_events WHERE event_key > ? AND event_key < ? AND thread_id NOT IN
-       (SELECT thread_id FROM agent_commands WHERE command_id > ? AND command_id < ?)`,
+  const known = new Set(members.map((member) => member.thread_id));
+  const droppedBefore = db.all<{ thread_id: string; detail: string | null }>(
+    "SELECT thread_id, detail FROM agent_events WHERE event_key > ? AND event_key < ? AND kind = 'command_dropped'",
     `command_dropped:${commandId}>`,
     `command_dropped:${commandId}?`,
-    `${commandId}>`,
-    `${commandId}?`,
   );
-  for (const row of failedBefore) missed.push({ threadId: row.thread_id, sent: "refused" });
+  for (const row of droppedBefore) {
+    if (known.has(row.thread_id)) continue;
+    const detail = row.detail ? (JSON.parse(row.detail) as { command?: unknown; commandId?: unknown }) : {};
+    // Only a child's own stop: a wake or message sent under the stop's id (`<stop>>wake`) is not a member.
+    if (detail.command !== "stop" || detail.commandId !== `${commandId}>${row.thread_id}`) continue;
+    known.add(row.thread_id);
+    missed.push({ threadId: row.thread_id, sent: "refused" });
+  }
   return { ...(descendants.length ? { descendants } : {}), ...(missed.length ? { missed } : {}) };
 };
 
@@ -6301,6 +6350,28 @@ export const agentThreadsDomain = {
            created_at INTEGER NOT NULL
          )`,
         "CREATE INDEX agent_move_fences_created ON agent_move_fences (created_at)",
+      ],
+    },
+    {
+      // Who a subtree stop sent a stop to, by (stop, child), with the child's parent and its own command: a replay
+      // reads members from here, never by command-id prefix. Stops sent before this keep their command rows, which
+      // the backfill turns into members (only rows of kind 'stop': a wake or message under the stop's id is no member).
+      id: "agent-threads.22-stop-members",
+      statements: [
+        `CREATE TABLE agent_stop_members (
+           stop_id TEXT NOT NULL,
+           thread_id TEXT NOT NULL,
+           parent_thread_id TEXT,
+           command_id TEXT NOT NULL,
+           state TEXT NOT NULL,
+           detail TEXT,
+           created_at INTEGER NOT NULL,
+           PRIMARY KEY (stop_id, thread_id)
+         )`,
+        `INSERT OR IGNORE INTO agent_stop_members (stop_id, thread_id, parent_thread_id, command_id, state, detail, created_at)
+           SELECT substr(c.command_id, 1, instr(c.command_id, '>') - 1), c.thread_id, t.parent_thread_id, c.command_id, 'sent', NULL, c.created_at
+             FROM agent_commands c LEFT JOIN agent_threads t ON t.thread_id = c.thread_id
+            WHERE c.kind = 'stop' AND instr(c.command_id, '>') > 0`,
       ],
     },
   ],

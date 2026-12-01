@@ -154,7 +154,7 @@ const PRICING_MD = `${header(
   "Free on your own AI plan. Paid plans give you a smarter Stella and more usage.",
 )}
 ## Plans
-${PLAN_ORDER.map((id) => `- **${PLAN_CATALOG[id].label}** — ${planPriceLabel(id)}, ${id === "free" ? "free with the ChatGPT, Claude or Gemini plan you already have; new accounts get a one-time free trial of Stella's models (~30 replies or ~10 min live voice)" : PLAN_CATALOG[id].tagline.toLowerCase()}. Includes: ${PLAN_CATALOG[id].includes.join("; ")}.`).join("\n")}
+${PLAN_ORDER.map((id) => `- **${PLAN_CATALOG[id].label}** — ${planPriceLabel(id)}, ${id === "free" ? "free with the ChatGPT, Claude or Gemini plan you already have; new accounts get a one-time free trial of Stella's models, with about 10 minutes of live voice" : PLAN_CATALOG[id].tagline.toLowerCase()}. Includes: ${PLAN_CATALOG[id].includes.join("; ")}.`).join("\n")}
 
 ## What the usage budget pays for
 One budget pays for everything Stella runs for you:

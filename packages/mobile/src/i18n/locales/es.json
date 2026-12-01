@@ -101,9 +101,9 @@
         "media": "Imagen, vídeo, música y 3D",
         "voice": "Dictado y lectura en voz alta",
         "byok": "Usa tus propios modelos y claves",
-        "plusReach": "~550 replies or ~300 min live voice a month",
-        "proReach": "~1,500 replies or ~800 min live voice a month",
-        "maxReach": "~3,200 replies or ~1,700 min live voice a month",
+        "plusReach": "~300 min live voice a month",
+        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
+        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {

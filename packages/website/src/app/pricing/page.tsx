@@ -45,7 +45,7 @@ const INCLUDED_ICONS: Record<(typeof INCLUDED_IN_EVERY_PLAN)[number], LucideIcon
 const QUESTIONS = [
   {
     q: "What's the difference between Plus, Pro and Max?",
-    a: "All three give you the same smarter Stella: GPT-6.1 Terra in your main chat and DeepSeek V4.1 Flash in tasks. They differ in how much use they include: about 550 replies or 300 minutes of live voice a month on Plus, about 1,500 replies or 800 minutes on Pro, which also lets you run many tasks at once, and about 3,200 replies or 1,700 minutes on Max.",
+    a: "All three give you the same smarter Stella: GPT-6.1 Terra in your main chat and DeepSeek V4.1 Flash in tasks. They differ in how much use they include: Pro gives over 2.5 times Plus's usage and lets you run many tasks at once, and Max gives over 5 times. Live voice comes to about 300, 800 and 1,700 minutes a month.",
   },
   {
     q: "What does the usage budget pay for?",

@@ -25,6 +25,11 @@ export type ContainerMeter = {
   lastSeenAt: number;
   /** A spare nobody has adopted yet: Stella pays for it, recorded on the owner's ledger as `container_spare`. */
   absorbed?: true;
+  /**
+   * "reserved": the allowance is held but no container has started, so closing it charges nothing. Chargeable time
+   * starts when the container's start begins (absent on records written before phases existed: running).
+   */
+  phase?: "reserved";
 };
 
 export const meterReservationId = (meter: Pick<ContainerMeter, "run">): string => `container:${meter.run}`;

@@ -486,14 +486,10 @@ export const runAlarm = async (
     attemptGeneration: turn.attemptGeneration!,
     kind: "failed",
     payload: {
-      message: stalled
-        ? `${stalledText(turn, null).threadError} Try again.`
-        : "The agent couldn't get started, so Stella stopped it. Try again.",
+      message: "The agent couldn't get started, so Stella stopped it. Try again.",
       reason: "timeout",
     },
-    threadError: stalled
-      ? stalledText(turn, null).threadError
-      : "The agent couldn't get started.",
+    threadError: "The agent couldn't get started.",
     terminateSandbox: true,
   };
   if (!(await host.claimTerminalDecision(turn, timeoutPending))) {

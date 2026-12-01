@@ -970,13 +970,16 @@ final class Launcher {
     private var loggedElectronFallback: String?
 
     /// Whether this install follows rune, whose versions have no Electron (UpstreamChannel): only
-    /// where a version without Electron starts on Rune. Electron chosen by hand, a version that fell
-    /// back to Electron after stella-engine couldn't start it, or a source whose launcher.json has no
-    /// engine for this Mac keeps main, whose last version still runs on Electron. A source already
-    /// without Electron keeps rune: main has nothing newer for it.
+    /// where a version without Electron starts on Rune. Electron chosen by hand or a source whose
+    /// launcher.json has no engine for this Mac keeps main, whose last version still runs on
+    /// Electron. A source already without Electron keeps rune: main has nothing newer for it.
+    /// A version on the Electron fallback (onElectronFallback) still follows rune: the fallback
+    /// chooses the engine for that one tree only, and main may never move again, so following it
+    /// would leave that version in place for good. A rune version that can't start here either goes
+    /// back to the last working version and is kept out by returned-from until a newer one is published.
     var followsRune: Bool {
         if sourceIsRuneOnly { return true }
-        if electronForced || onElectronFallback { return false }
+        if electronForced { return false }
         if FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path) {
             return Install.engineAvailable(paths: paths)
         }

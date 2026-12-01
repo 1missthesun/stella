@@ -3043,15 +3043,19 @@ static void note_rune_branch_missing(void) {
 
 /* Whether this install follows rune, whose versions have no Electron: only where this launcher
  * would start a version without Electron on Rune. Elsewhere (an X11 session, no WebKitGTK 4.1,
- * no engine for this computer, Electron chosen by hand, or a version that fell back to Electron
- * after stella-engine couldn't start it) it follows main, whose last version still runs on
- * Electron, so no update leaves it on a version that can't start here. A source already without
- * Electron keeps following rune: main has nothing newer for it. */
+ * no engine for this computer, or Electron chosen by hand) it follows main, whose last version
+ * still runs on Electron, so no update leaves it on a version that can't start here. A source
+ * already without Electron keeps following rune: main has nothing newer for it.
+ * A version on the Electron fallback (on_electron_fallback) still follows rune: the fallback
+ * chooses the engine for that one tree only, and main may never move again, so following it
+ * would leave that version in place for good. A rune version that can't start here either
+ * goes back to the last working version and is kept out by RETURNED_FROM_REF until a newer one
+ * is published. */
 static int follows_rune(void) {
     char *git_dir;
     int has_source;
     if (source_is_rune_only()) return 1;
-    if (electron_forced() || on_electron_fallback()) return 0;
+    if (electron_forced()) return 0;
     git_dir = xasprintf("%s/.git", P.app);
     has_source = file_exists(git_dir);
     free(git_dir);

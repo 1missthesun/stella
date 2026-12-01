@@ -336,7 +336,7 @@ export const UserMessageRow = memo(
         w="full"
         gap={PART_GAP}
         hoverGroup
-
+        onContextMenu={userMenu}
       >
         {chips.length > 0 ? <UserContextChips chips={chips} /> : null}
         <AttachmentTileRow items={tiles} align="end" maxW="85%" />

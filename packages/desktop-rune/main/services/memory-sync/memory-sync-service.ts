@@ -21,6 +21,7 @@ import type {
   MemorySyncStatus,
 } from "@stella/contracts/desktop/memory-sync";
 import {
+  MEMORY_MERGE_AGENT_PREFIX,
   MEMORY_SYNC_MAX_BYTES,
   isSyncedMemoryPath,
   memorySyncTooLargeMessage,
@@ -65,6 +66,11 @@ const UNLISTED_COPY_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 const STATE_BACKUP_FILE = "state.prev.json";
 /** Beside each saved copy, in its stamp folder: the account and memory epoch the copy was taken in. */
 const ORIGIN_FILE = ".origin.json";
+/** In a stamp folder: the merged file each agent writes, and the account's version it was given to merge with. */
+const MERGED_DIR = "merged";
+const BASE_DIR = "base";
+/** An ended job's agent is asked to stop after this long, until it is confirmed to have ended. */
+const RUNNER_SETTLE_MS = 60 * 60_000;
 const REFUSED_RETRY_MS = 6 * 60 * 60_000;
 
 type Refusal = { sha: string; at: number; reason: string };
@@ -77,11 +83,22 @@ type Origin = { owner: string | null; epoch: string | null };
 
 /**
  * One saved copy of an edit and the job of merging it. The copy is the job's identity and its receipt: the merge agent
- * deletes it when merged, and until then the job stays listed, dispatched again when an attempt ends without merging.
- * `runner` is the agent last dispatched for it, stopped when the job is retired.
+ * writes the merged file beside it and then deletes it, and until then the job stays listed, dispatched again when an
+ * attempt ends without merging. The app itself puts the merged file in place, only while the job's account and epoch
+ * are current and the live file still holds the version the agent was given (`base`).
+ *
+ * `runners` names every agent dispatched for the job, chosen and saved before each dispatch, so each can be stopped.
  */
 type PendingMerge = MemoryMerge &
-  Origin & { dispatchedAt: number | null; attempts?: number; runner?: string | null };
+  Origin & {
+    dispatchedAt: number | null;
+    attempts?: number;
+    runners: string[];
+    base?: string | null;
+  };
+
+/** An agent dispatched for a job that has ended, kept until it is known not to be running. */
+type RunnerDebt = { id: string; at: number };
 
 type SyncState = {
   version: 1;
@@ -97,6 +114,7 @@ type SyncState = {
   refused: Record<string, string>;
   refusals?: Record<string, Omit<Refusal, "sha">>;
   merges: PendingMerge[];
+  runnerDebt: RunnerDebt[];
   lastSyncedAt: number | null;
 };
 
@@ -109,6 +127,7 @@ const emptyState = (): SyncState => ({
   refused: {},
   refusals: {},
   merges: [],
+  runnerDebt: [],
   lastSyncedAt: null,
 });
 
@@ -178,7 +197,15 @@ const parseState = (raw: string): SyncState => {
                 : typeof value.epoch === "string"
                   ? value.epoch
                   : null,
-          runner: typeof merge.runner === "string" ? merge.runner : null,
+          runners: [
+            ...(Array.isArray(merge.runners)
+              ? merge.runners.filter((id): id is string => typeof id === "string")
+              : []),
+            ...(typeof (merge as { runner?: unknown }).runner === "string"
+              ? [(merge as { runner?: string }).runner!]
+              : []),
+          ],
+          ...(typeof merge.base === "string" || merge.base === null ? { base: merge.base } : {}),
           dispatchedAt: typeof merge.dispatchedAt === "number" ? merge.dispatchedAt : null,
           attempts:
             typeof merge.attempts === "number"
@@ -187,6 +214,11 @@ const parseState = (raw: string): SyncState => {
                 ? 1
                 : 0,
         }))
+      : [],
+    runnerDebt: Array.isArray(value.runnerDebt)
+      ? value.runnerDebt.filter(
+          (debt): debt is RunnerDebt => typeof debt?.id === "string" && typeof debt.at === "number",
+        )
       : [],
     lastSyncedAt:
       typeof value.lastSyncedAt === "number" ? value.lastSyncedAt : null,
@@ -295,7 +327,9 @@ export type MemorySyncServiceOptions = {
   getBackendUrl: () => string | null;
   getAuthToken: () => Promise<string | null>;
   hasConnectedAccount: () => boolean;
+  /** Starts the agent as `threadId`, chosen and saved here first; starting the same id again starts nothing new. */
   dispatchAgentBrief: (brief: {
+    threadId: string;
     description: string;
     prompt: string;
   }) => Promise<{ threadId: string } | void>;
@@ -341,7 +375,14 @@ export class MemorySyncService {
       async (relative, bytes) => {
         const origin = { ...this.passOrigin };
         const copy = await this.saveConflictCopy(relative, bytes, origin);
-        this.preserved.push({ path: relative, copy, ...origin, dispatchedAt: null, attempts: 0 });
+        this.preserved.push({
+          path: relative,
+          copy,
+          ...origin,
+          dispatchedAt: null,
+          attempts: 0,
+          runners: [],
+        });
         this.log("memory_sync.conflict", { path: relative, displaced: true });
       },
     );
@@ -426,10 +467,12 @@ export class MemorySyncService {
     }
     const work = (async () => {
       const state = await this.loadState();
-      // Merges in flight end first: a merge agent left running could write erased facts back after the erase.
-      const runners = new Set(
-        [...state.merges, ...this.preserved].flatMap((merge) => (merge.runner ? [merge.runner] : [])),
-      );
+      // Every merge agent ever dispatched and not known to have ended is stopped first: one left running could
+      // carry erased facts into a later merge.
+      const runners = new Set([
+        ...[...state.merges, ...this.preserved].flatMap((merge) => merge.runners),
+        ...state.runnerDebt.map((debt) => debt.id),
+      ]);
       for (const runner of runners) {
         const stopped = await this.options.stopAgent(runner).catch(() => false);
         if (!stopped) {
@@ -690,6 +733,7 @@ export class MemorySyncService {
         owner: subject,
         lastSyncedAt: state.lastSyncedAt,
         merges: state.merges,
+        runnerDebt: state.runnerDebt,
       };
     }
     this.passOrigin = { owner: subject, epoch: listing.memoryEpoch };
@@ -836,14 +880,15 @@ export class MemorySyncService {
       memoriesRoot,
       refused,
       refusals,
-      merges: await this.handOffMerges(merges, {
-        owner: subject,
-        epoch: listing.memoryEpoch,
-        importing,
-      }),
+      merges,
       lastSyncedAt:
         settled && failed.length === 0 ? Date.now() : state.lastSyncedAt,
     };
+    state = await this.handOffMerges(state, {
+      owner: subject,
+      epoch: listing.memoryEpoch,
+      importing,
+    });
     await this.saveState(state);
     if (failed.length > 0) {
       throw new PassFailed(
@@ -1049,6 +1094,7 @@ export class MemorySyncService {
           ...origin,
           dispatchedAt: null,
           attempts: 0,
+          runners: [],
         };
         context.merges.push(merge);
         await context.journal();
@@ -1089,7 +1135,14 @@ export class MemorySyncService {
     if (sha256Hex(remoteBytes) !== sha256Hex(current)) {
       const origin = { owner: this.passOrigin.owner, epoch: context.epoch };
       const copy = await this.saveConflictCopy(newPath, remoteBytes, origin);
-      context.merges.push({ path: newPath, copy, ...origin, dispatchedAt: null, attempts: 0 });
+      context.merges.push({
+        path: newPath,
+        copy,
+        ...origin,
+        dispatchedAt: null,
+        attempts: 0,
+        runners: [],
+      });
       await context.journal();
     }
     const outcome = await this.callCloud(() =>
@@ -1134,10 +1187,41 @@ export class MemorySyncService {
     }
   }
 
-  private stampOf(copy: string): string {
+  /** The stamp folder a copy was saved in, directly under conflicts/; null for a path that isn't one. */
+  private stampOf(copy: string): string | null {
     const root = path.join(this.stateDir, CONFLICTS_DIR);
-    const [stamp] = path.relative(root, copy).split(path.sep);
-    return path.join(root, stamp ?? "");
+    const relative = path.relative(root, copy);
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    const [stamp] = relative.split(path.sep);
+    return stamp ? path.join(root, stamp) : null;
+  }
+
+  private async removeStamp(merge: PendingMerge): Promise<void> {
+    const stamp = this.stampOf(merge.copy);
+    await fs.rm(stamp ?? merge.copy, { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  /** Where `runner` writes the merged file for `merge`, and where it reads the account's version it merges with. */
+  private mergeFiles(merge: PendingMerge, runner: string): { output: string; base: string } | null {
+    const stamp = this.stampOf(merge.copy);
+    if (stamp === null) return null;
+    const parts = merge.path.split("/");
+    return {
+      output: path.join(stamp, MERGED_DIR, runner, ...parts),
+      base: path.join(stamp, BASE_DIR, runner, ...parts),
+    };
+  }
+
+  /** The merged file the newest of the job's agents wrote, if any: a plain file, never a link. */
+  private async mergedOutput(merge: PendingMerge): Promise<Uint8Array | null> {
+    for (const runner of [...merge.runners].reverse()) {
+      const files = this.mergeFiles(merge, runner);
+      if (files === null) return null;
+      const stat = await fs.lstat(files.output).catch(() => null);
+      if (!stat?.isFile()) continue;
+      return new Uint8Array(await fs.readFile(files.output));
+    }
+    return null;
   }
 
   /**
@@ -1150,92 +1234,98 @@ export class MemorySyncService {
     owner: string,
   ): Promise<PendingMerge[]> {
     const listed = new Set(merges.map((merge) => merge.copy));
-    const root = path.join(this.stateDir, CONFLICTS_DIR);
     const found: PendingMerge[] = [];
     const now = Date.now();
-    let stamps;
-    try {
-      stamps = await fs.readdir(root, { withFileTypes: true });
-    } catch {
-      return found;
-    }
-    for (const stamp of stamps) {
-      if (!stamp.isDirectory()) continue;
-      const origin = await this.originOf(path.join(root, stamp.name));
-      const copies: string[] = [];
-      const walk = async (relativeDir: string): Promise<void> => {
-        const entries = await fs
-          .readdir(path.join(root, stamp.name, ...relativeDir.split("/").filter(Boolean)), {
-            withFileTypes: true,
-          })
-          .catch(() => []);
-        for (const entry of entries) {
-          const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
-          if (entry.isDirectory()) {
-            await walk(relative);
-            continue;
-          }
-          if (!entry.isFile() || !isSyncedMemoryPath(relative)) continue;
-          copies.push(relative);
-          const copy = path.join(root, stamp.name, ...relative.split("/"));
-          if (listed.has(copy) || origin?.owner !== owner) continue;
-          const stat = await fs.stat(copy).catch(() => null);
-          if (!stat || now - stat.mtimeMs > UNLISTED_COPY_MAX_AGE_MS) continue;
-          found.push({ path: relative, copy, ...origin, dispatchedAt: null, attempts: 0 });
-        }
-      };
-      await walk("");
-      // A stamp whose copies were all merged holds only its origin now.
-      if (copies.length === 0) {
-        await fs.rm(path.join(root, stamp.name), { recursive: true, force: true }).catch(() => undefined);
+    for (const { stamp, origin, copies } of await this.stamps()) {
+      if (origin?.owner !== owner) continue;
+      for (const relative of copies) {
+        const copy = path.join(stamp, ...relative.split("/"));
+        if (listed.has(copy)) continue;
+        const stat = await fs.stat(copy).catch(() => null);
+        if (!stat || now - stat.mtimeMs > UNLISTED_COPY_MAX_AGE_MS) continue;
+        found.push({ path: relative, copy, ...origin, dispatchedAt: null, attempts: 0, runners: [] });
       }
     }
     return found;
   }
 
-  /**
-   * Ends a job that may no longer be merged: its copy goes, and the agent dispatched for it is stopped. Another
-   * account's copy is left where it is, unmerged; it isn't this account's to delete.
-   */
-  private async retireMerge(merge: PendingMerge, reason: "other_account" | "erased"): Promise<void> {
-    if (merge.runner) {
-      const stopped = await this.options.stopAgent(merge.runner).catch(() => false);
-      if (!stopped) this.log("memory_sync.merge_runner_not_stopped", { path: merge.path });
+  /** Every stamp folder under conflicts/, with its saved origin and the copies it holds. */
+  private async stamps(): Promise<Array<{ stamp: string; origin: Origin | null; copies: string[] }>> {
+    const root = path.join(this.stateDir, CONFLICTS_DIR);
+    let entries;
+    try {
+      entries = await fs.readdir(root, { withFileTypes: true });
+    } catch {
+      return [];
     }
-    if (reason === "erased") await fs.rm(merge.copy, { force: true }).catch(() => undefined);
-    this.log("memory_sync.merge_retired", { path: merge.path, reason });
+    const found = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const stamp = path.join(root, entry.name);
+      const copies: string[] = [];
+      const walk = async (relativeDir: string): Promise<void> => {
+        const children = await fs
+          .readdir(path.join(stamp, ...relativeDir.split("/").filter(Boolean)), { withFileTypes: true })
+          .catch(() => []);
+        for (const child of children) {
+          const relative = relativeDir ? `${relativeDir}/${child.name}` : child.name;
+          if (child.isDirectory()) await walk(relative);
+          else if (child.isFile() && isSyncedMemoryPath(relative)) copies.push(relative);
+        }
+      };
+      await walk("");
+      found.push({ stamp, origin: await this.originOf(stamp), copies });
+    }
+    return found;
   }
 
+  /** Stops agents best-effort, keeping each one not confirmed stopped as debt. */
+  private async stopRunners(runners: readonly string[], debt: RunnerDebt[], now: number): Promise<void> {
+    for (const id of runners) {
+      const stopped = await this.options.stopAgent(id).catch(() => false);
+      const owed = debt.findIndex((entry) => entry.id === id);
+      if (stopped && owed !== -1) debt.splice(owed, 1);
+      if (!stopped && owed === -1) debt.push({ id, at: now });
+    }
+  }
+
+  /**
+   * Settles the merge jobs after a pass: retires those that may no longer be merged, puts finished merges in place,
+   * and dispatches the rest. A job is merged only for its own account, in its own epoch unless this computer's memory
+   * is being imported into a new one; an erased epoch's copies go and their agents are stopped. The merged file is
+   * written by this service, never by the agent, so an agent that outlives its job or its epoch changes nothing.
+   */
   private async handOffMerges(
-    merges: PendingMerge[],
+    state: SyncState,
     fence: { owner: string; epoch: string; importing: boolean },
-  ): Promise<PendingMerge[]> {
+  ): Promise<SyncState> {
     const now = Date.now();
+    const debt = [...state.runnerDebt];
+    const owe = (runners: readonly string[]) => {
+      for (const id of runners) if (!debt.some((entry) => entry.id === id)) debt.push({ id, at: now });
+    };
     const live: PendingMerge[] = [];
-    for (const candidate of [...merges, ...(await this.unlistedCopies(merges, fence.owner))]) {
+    for (const candidate of [...state.merges, ...(await this.unlistedCopies(state.merges, fence.owner))]) {
       let merge = candidate;
-      const exists = await fs
-        .stat(merge.copy)
-        .then(() => true)
-        .catch(() => false);
-      if (!exists) continue;
       if (merge.owner !== fence.owner) {
-        await this.retireMerge(merge, "other_account");
+        // Another account's copy stays where it is, unmerged; its agents are stopped.
+        await this.stopRunners(merge.runners, debt, now);
+        this.log("memory_sync.merge_retired", { path: merge.path, reason: "other_account" });
         continue;
       }
       if (merge.epoch !== fence.epoch) {
         if (!fence.importing) {
-          await this.retireMerge(merge, "erased");
+          await this.stopRunners(merge.runners, debt, now);
+          await this.removeStamp(merge);
+          this.log("memory_sync.merge_retired", { path: merge.path, reason: "erased" });
           continue;
         }
         // This computer's memory is being imported into the account's new epoch, and its unmerged edits with it.
         const origin = { owner: fence.owner, epoch: fence.epoch };
+        const stamp = this.stampOf(merge.copy);
         try {
-          await writeDurably(
-            path.join(this.stampOf(merge.copy), ORIGIN_FILE),
-            `${JSON.stringify(origin)}\n`,
-            true,
-          );
+          if (stamp === null) throw new Error("The saved copy isn't in a stamp folder.");
+          await writeDurably(path.join(stamp, ORIGIN_FILE), `${JSON.stringify(origin)}\n`, true);
         } catch (error) {
           this.log("memory_sync.merge_restamp_failed", {
             path: merge.path,
@@ -1245,36 +1335,119 @@ export class MemorySyncService {
         }
         merge = { ...merge, ...origin };
       }
+      const copyExists = await fs
+        .stat(merge.copy)
+        .then(() => true)
+        .catch(() => false);
+      if (copyExists) {
+        live.push(merge);
+        continue;
+      }
+      // The agent's receipt: its copy is gone. A merged file it wrote goes in place only over the version it was given.
+      const merged = await this.mergedOutput(merge).catch(() => null);
+      owe(merge.runners);
+      if (merged !== null && merge.base !== undefined) {
+        const wrote = await this.local.write(merge.path, merged, merge.base);
+        if (wrote.status === "moved") {
+          // The live file changed while the agent merged: what it wrote is merged again with the new version.
+          const origin = { owner: fence.owner, epoch: fence.epoch };
+          const copy = await this.saveConflictCopy(merge.path, merged, origin);
+          live.push({ path: merge.path, copy, ...origin, dispatchedAt: null, attempts: 0, runners: [] });
+          this.log("memory_sync.merge_rebased", { path: merge.path });
+        } else {
+          this.log("memory_sync.merged", { path: merge.path });
+          this.request("local", 0);
+        }
+      }
+      await this.removeStamp(merge);
+    }
+
+    for (const merge of live) {
       const attempts = merge.attempts ?? (merge.dispatchedAt === null ? 0 : 1);
+      merge.attempts = attempts;
       if (
         merge.dispatchedAt !== null &&
         savedAgeMs(merge.dispatchedAt, now) > MERGE_SHOWN_MS &&
         attempts < MERGE_ATTEMPTS
       ) {
         this.log("memory_sync.merge_unfinished", { path: merge.path, attempts });
-        live.push({ ...merge, attempts, dispatchedAt: null });
+        // The earlier attempt is stopped before another starts; one that won't confirm stays owed.
+        await this.stopRunners(merge.runners, debt, now);
+        merge.dispatchedAt = null;
+      }
+    }
+
+    // Agents of ended jobs that a stop hasn't confirmed: settled once they have had time to finish on their own.
+    const due = debt.filter((entry) => savedAgeMs(entry.at, now) > RUNNER_SETTLE_MS).map((entry) => entry.id);
+    if (due.length > 0) {
+      const stillOwed = debt.filter((entry) => !due.includes(entry.id));
+      const retried: RunnerDebt[] = [];
+      await this.stopRunners(due, retried, now);
+      debt.splice(0, debt.length, ...stillOwed, ...retried);
+    }
+
+    const referenced = new Set(live.flatMap((merge) => this.stampOf(merge.copy) ?? []));
+    for (const { stamp, copies } of await this.stamps()) {
+      // A stamp whose copy was merged, or erased, holds nothing a job still needs.
+      if (copies.length === 0 && !referenced.has(stamp)) {
+        await fs.rm(stamp, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+
+    let next: SyncState = { ...state, merges: live, runnerDebt: debt };
+    const waiting = live.filter((merge) => merge.dispatchedAt === null);
+    if (waiting.length === 0) return next;
+    const runner = `${MEMORY_MERGE_AGENT_PREFIX}${randomUUID()}`;
+    const ready: Array<PendingMerge & { output: string; base: string }> = [];
+    for (const merge of waiting) {
+      const files = this.mergeFiles(merge, runner);
+      const current = await this.local.read(merge.path).catch(() => null);
+      if (files === null || current === null) {
+        this.log("memory_sync.merge_target_missing", { path: merge.path });
         continue;
       }
-      live.push({ ...merge, attempts });
-    }
-    const waiting = live.filter((merge) => merge.dispatchedAt === null);
-    if (waiting.length === 0) return live;
-    try {
-      const dispatched = await this.options.dispatchAgentBrief(
-        memoryMergeBrief(this.options.stellaDataDir, waiting),
-      );
-      for (const merge of waiting) {
-        merge.dispatchedAt = now;
-        merge.attempts = (merge.attempts ?? 0) + 1;
-        merge.runner = dispatched?.threadId ?? null;
+      try {
+        await fs.mkdir(path.dirname(files.base), { recursive: true });
+        await writeDurably(files.base, current);
+      } catch (error) {
+        this.log("memory_sync.merge_base_failed", {
+          path: merge.path,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        continue;
       }
-      this.log("memory_sync.merge_dispatched", { files: waiting.length });
+      merge.base = sha256Hex(current);
+      merge.runners = [...merge.runners, runner];
+      merge.dispatchedAt = now;
+      merge.attempts = (merge.attempts ?? 0) + 1;
+      ready.push({ ...merge, ...files });
+    }
+    if (ready.length === 0) return next;
+    // The agent's identity is saved before it is started, so it can always be stopped.
+    next = { ...next, merges: live };
+    await this.saveState(next);
+    try {
+      const dispatched = await this.options.dispatchAgentBrief({
+        threadId: runner,
+        ...memoryMergeBrief(ready),
+      });
+      if (dispatched && dispatched.threadId !== runner) {
+        for (const merge of waiting) {
+          if (merge.runners.includes(runner)) merge.runners.push(dispatched.threadId);
+        }
+      }
+      this.log("memory_sync.merge_dispatched", { files: ready.length });
     } catch (error) {
+      for (const merge of waiting) {
+        if (!merge.runners.includes(runner)) continue;
+        merge.dispatchedAt = null;
+        merge.attempts = Math.max(0, (merge.attempts ?? 1) - 1);
+      }
       this.log("memory_sync.merge_dispatch_failed", {
         message: error instanceof Error ? error.message : String(error),
       });
     }
-    return live;
+    return next;
   }
 
   /**

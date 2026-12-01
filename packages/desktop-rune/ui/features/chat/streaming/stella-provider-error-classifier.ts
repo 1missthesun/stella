@@ -1,9 +1,8 @@
+import { CAPABILITIES, type Capability } from '@stella/contracts/capabilities'
 import {
-  CAPABILITIES,
-  CAPABILITY_DENIED_CODE,
-  type Capability,
-} from '@stella/contracts/capabilities'
-import { stellaUsageLimitOf } from '@stella/contracts/stella-usage-limit'
+  stellaUsageLimitOf,
+  stripStellaUsageLimitMark,
+} from '@stella/contracts/stella-usage-limit'
 import {
   LOCAL_MODEL_MISSING_MARK,
   LOCAL_MODEL_UNREACHABLE_MARK,
@@ -30,6 +29,7 @@ export type StellaProviderErrorKind =
   | 'model-restriction'
   | 'network'
   | 'provider-access'
+  | 'provider-usage-limit'
   | 'rate-limit'
   | 'service-unavailable'
   | 'sign-in-required'
@@ -50,21 +50,17 @@ const signInRequiredMatchers = [
 
 const signInRequiredCodePattern = /(?<!engine_)sign_in_required/
 
-const freeAllowanceMatchers = [
-  'free_allowance_exhausted',
-  'lifetime_limit_reached',
-  'free allowance',
-  'lifetime allowance',
-  'lifetime usage limit',
-] as const
-
-const capabilityRequiredMatchers = [
-  CAPABILITY_DENIED_CODE.toLowerCase(),
-  'capability_not_available',
-  'capability_denied',
-  'paid_plan_required',
-  'requires a stella subscription',
-] as const
+/*
+ * The one rule for Stella's own plan offers ('billing', 'free-allowance-exhausted'
+ * and 'capability-required', the only kinds whose toast offers a Stella plan):
+ * each comes only from a mark Stella's own hosted path adds, `[stella/…]` when
+ * Stella's own model gateway or backend refused a turn on Stella's own model
+ * for Stella's own plan (packages/contracts/stella-usage-limit.ts), and
+ * `[capability/…]` for a paid Stella feature (packages/contracts/capabilities.ts).
+ * No wording ("usage limit", "quota", "credits"), status (402, 429) or code of a
+ * Claude, ChatGPT or Gemini plan, an own API key or a local model can reach them:
+ * those name that provider's limit and offer "Choose model".
+ */
 
 const capabilityMarkerPattern = /\[capability\/([a-z0-9_]+)\]/
 
@@ -79,12 +75,30 @@ const extractCapability = (normalized: string): Capability | null => {
   )
 }
 
-const billingMatchers = [
-  'usage limit reached',
-  'managed-model limits reached',
+const chatGptUsageLimitMatcher = 'you have hit your chatgpt usage limit'
+
+// Claude's own plan limit when its `[claude-code/usage-limit]` mark was lost on
+// the way (the runtime's words, see claude-code-session-runtime.ts).
+const claudeUsageLimitMatchers = [
+  'claude usage limit reached',
+  'claude ai usage limit reached',
 ] as const
 
-const chatGptUsageLimitMatcher = 'you have hit your chatgpt usage limit'
+// Another provider's own limit (an own key's quota or credits, a plan's usage
+// limit): named as the model's limit, with "Choose model".
+const providerUsageLimitMatchers = [
+  'usage limit reached',
+  'usage_limit_reached',
+  'hit your usage limit',
+  'insufficient_quota',
+  'exceeded your current quota',
+  'quota exceeded',
+  'exhausted your quota',
+  'resource_exhausted',
+  'credit balance is too low',
+  'insufficient credits',
+  'insufficient balance',
+] as const
 
 const chatGptAuthMatchers = [
   'token_expired',
@@ -293,7 +307,9 @@ const redactErrorSecrets = (message: string): string =>
     )
 
 const friendlyUnknownErrorDetail = (message: string): string => {
-  const extracted = extractJsonErrorMessage(message) ?? message
+  const extracted = stripStellaUsageLimitMark(
+    extractJsonErrorMessage(message) ?? message,
+  )
   const firstUsefulLine =
     extracted.split(/\n\s*(?:at\s+|caused by:)/i, 1)[0] ?? ''
   const cleaned = redactErrorSecrets(firstUsefulLine)
@@ -327,6 +343,14 @@ export const classifyStellaProviderError = (
 ): StellaProviderErrorClassification => {
   const message = (reason ?? '').trim()
   const normalized = message.toLowerCase()
+  // Read before anything else: only Stella's own hosted path marks a limit.
+  const usageLimit = stellaUsageLimitOf(normalized)
+  if (usageLimit === 'free_allowance') {
+    return { kind: 'free-allowance-exhausted', message }
+  }
+  if (usageLimit === 'plan_limit') {
+    return { kind: 'billing', message }
+  }
   const statusCode = statusCodeFromError(normalized)
 
   if (normalized.includes(claudeCodeLoginRequiredMatcher)) {
@@ -356,12 +380,8 @@ export const classifyStellaProviderError = (
   if (normalized.includes(LOCAL_MODEL_MISSING_MARK)) {
     return { kind: 'local-model-missing', message }
   }
-  const usageLimit = stellaUsageLimitOf(normalized)
-  if (usageLimit === 'free_allowance') {
-    return { kind: 'free-allowance-exhausted', message }
-  }
-  if (usageLimit === 'plan_limit') {
-    return { kind: 'billing', message }
+  if (includesAny(normalized, claudeUsageLimitMatchers)) {
+    return { kind: 'claude-code-usage-limit', message }
   }
   if (
     includesAny(normalized, signInRequiredMatchers) ||
@@ -369,7 +389,11 @@ export const classifyStellaProviderError = (
   ) {
     return { kind: 'sign-in-required', message }
   }
-  if (normalized.includes(chatGptUsageLimitMatcher)) {
+  if (
+    normalized.includes(chatGptUsageLimitMatcher) ||
+    (isCodexTransportError(normalized) &&
+      normalized.includes('usage_limit_reached'))
+  ) {
     return { kind: 'chatgpt-usage-limit', message }
   }
   if (
@@ -379,13 +403,7 @@ export const classifyStellaProviderError = (
   ) {
     return { kind: 'chatgpt-auth', message }
   }
-  if (includesAny(normalized, freeAllowanceMatchers)) {
-    return { kind: 'free-allowance-exhausted', message }
-  }
-  if (
-    capabilityMarkerPattern.test(normalized) ||
-    includesAny(normalized, capabilityRequiredMatchers)
-  ) {
+  if (capabilityMarkerPattern.test(normalized)) {
     const capability = extractCapability(normalized)
     return {
       kind: 'capability-required',
@@ -393,8 +411,8 @@ export const classifyStellaProviderError = (
       ...(capability ? { capability } : {}),
     }
   }
-  if (includesAny(normalized, billingMatchers)) {
-    return { kind: 'billing', message }
+  if (includesAny(normalized, providerUsageLimitMatchers)) {
+    return { kind: 'provider-usage-limit', message }
   }
   if (includesAny(normalized, stellaRateLimitMatchers)) {
     return { kind: 'rate-limit', message, detail: STELLA_RATE_LIMIT_DETAIL }
@@ -464,6 +482,7 @@ const LIMIT_OR_AUTH_KINDS = new Set<StellaProviderErrorKind>([
   'gemini-login',
   'gemini-usage-limit',
   'provider-access',
+  'provider-usage-limit',
   'rate-limit',
   'sign-in-required',
 ])

@@ -1,3 +1,4 @@
+import { stripStellaUsageLimitMark } from "@stella/contracts/stella-usage-limit";
 import { codeShownCalls } from "@stella/contracts/code-nested-tools";
 import { safeguardCardLabel } from "@stella/contracts/safeguard-block";
 import { SAFEGUARD_ENTRY_KIND, type SafeguardEntryData } from "../stella/safeguard.ts";
@@ -431,7 +432,7 @@ export async function localLogMirror(args: {
               await log.write({
                 key: `${key}:notice`,
                 role: "assistant",
-                text: terminal.notice,
+                text: stripStellaUsageLimitMark(terminal.notice),
                 timestamp: message.timestamp + calls.length + 1,
                 ...(replyTo ? { replyTo } : {}),
                 notice: true,

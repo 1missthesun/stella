@@ -122,6 +122,8 @@ export const TURN_ERROR_KINDS = [
   "model-restriction",
   "network",
   "provider-access",
+  /** Another provider's own plan, quota or credits ran out (an own key, a Claude or ChatGPT plan whose mark was lost). */
+  "provider-usage-limit",
   "rate-limit",
   "service-unavailable",
   "sign-in-required",
@@ -253,7 +255,7 @@ export const ANONYMOUS_COUNT_LATER_ENGINES: Readonly<
 > = { gemini: "api_key" };
 export const ANONYMOUS_COUNT_LATER_TURN_ERROR_KINDS: Readonly<
   Partial<Record<TurnErrorKind, TurnErrorKind>>
-> = { "gemini-login": "unknown", "gemini-usage-limit": "unknown" };
+> = { "gemini-login": "unknown", "gemini-usage-limit": "unknown", "provider-usage-limit": "rate-limit" };
 
 export type AnonymousCountRequest =
   | { type: "engine_chosen" }

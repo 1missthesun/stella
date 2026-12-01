@@ -1,3 +1,4 @@
+import { markStellaGatewayRefusal } from "@stella/contracts/stella-usage-limit";
 import { steadyNow } from "@stella/contracts/server-clock";
 import {
   GATEWAY_REQUEST_ID_HEADER,
@@ -146,7 +147,12 @@ export function desktopGatewayAccess(options: DesktopGatewayOptions): StellaGate
       if (!capability) throw new Error("Stella is not signed in.");
       return capability;
     },
-    fetch: (input, init) => relayFetch(input, init),
+    // Stella's own plan refusals carry its mark from here on (see markStellaGatewayRefusal).
+    fetch: async (input, init) =>
+      markStellaGatewayRefusal(
+        await relayFetch(input, init),
+        typeof input === "string" || input instanceof URL ? input.toString() : input.url,
+      ),
   };
 }
 

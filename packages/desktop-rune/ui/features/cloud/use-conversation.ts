@@ -1,3 +1,4 @@
+import { stellaRefusalText } from "@stella/contracts/stella-usage-limit";
 import { isSafeguardBlockText } from "@stella/contracts/safeguard-block";
 import { notePairedSendAccepted } from "@/features/anonymous-counts/answered-sends";
 import { useChatStorageMode } from "@/features/chat/services/chat-storage-preference";
@@ -710,15 +711,17 @@ export const useConversation = (
           ) {
             pendingPrompts.drop(sendAuthority, clientMsgId);
           } else if (settled.dispatch.state === "failed") {
+            // Stella's own plan refusal is known by its code alone, never by its words.
+            const failure = stellaRefusalText(
+              settled.dispatch.errorCode,
+              settled.dispatch.errorMessage,
+            );
             pendingPrompts.transition(sendAuthority, clientMsgId, {
               type: "failed",
               reason: "turn_failed",
-              message: settled.dispatch.errorMessage || "That cloud turn failed.",
+              message: failure || "That cloud turn failed.",
             });
-            presentCloudUsageLimit(
-              settled.dispatch.errorMessage,
-              settled.dispatch.conversationId || null,
-            );
+            presentCloudUsageLimit(failure, settled.dispatch.conversationId || null);
           }
         }
       } catch (error) {

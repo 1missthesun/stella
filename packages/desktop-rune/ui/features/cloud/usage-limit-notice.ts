@@ -1,5 +1,5 @@
 import { serverNow } from "@stella/contracts/server-clock";
-import { stellaUsageLimitOf } from "@stella/contracts/stella-usage-limit";
+import { stellaLimitNoticeOfTurn, stellaUsageLimitOf } from "@stella/contracts/stella-usage-limit";
 import type { JournalRecord } from "@stella/contracts/conversation-protocol";
 import { presentStellaProviderError } from "@/features/chat/streaming/stella-provider-error-toast";
 import { presentAllowanceConnectPlan } from "@/features/chat/connect-plan/connect-plan";
@@ -48,7 +48,7 @@ export const presentLatestTurnUsageLimit = (
   if (latest.createdAtMs < serverNow() - RECENT_MS) return;
   const key = `${conversationId}:${latest.seq}`;
   if (presented.has(key)) return;
-  if (presentCloudUsageLimit(latest.notice, conversationId)) presented.add(key);
+  if (presentCloudUsageLimit(stellaLimitNoticeOfTurn(latest), conversationId)) presented.add(key);
 };
 
 const shownPauses = new Map<string, string>();

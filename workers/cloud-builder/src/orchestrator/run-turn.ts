@@ -805,8 +805,13 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
               subscriptionLimitNotice = nativeSubscriptionLimitNotice(
                 response.headers.get(GATEWAY_SUBSCRIPTION_LIMIT_HEADER),
               );
-              gatewayRefusal =
-                (await gatewayPlanRefusalOf(response)) ?? gatewayRefusal;
+              // Only a turn on Stella's own model can be refused by Stella's
+              // plan; a Claude, ChatGPT or Gemini plan or an own key's refusal
+              // is that provider's, and never offers a Stella plan.
+              if (executionSelection.engine === "stella") {
+                gatewayRefusal =
+                  (await gatewayPlanRefusalOf(response)) ?? gatewayRefusal;
+              }
             }
             return activeGrant
               ? releaseOwnerModelGrantAfterBody(response, activeGrant.release)
@@ -893,6 +898,9 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
           terminalNotice,
           undefined,
           safeguard,
+          // Stella's own plan refused this turn on Stella's own model: every
+          // client knows it for one by this field, never by the notice's words.
+          planNotice?.code === STELLA_USAGE_LIMIT_CODE ? planNotice.reason : undefined,
         );
         await this.deliverTerminal(turn, failedOwed);
       }

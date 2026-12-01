@@ -1,3 +1,4 @@
+import type { StellaUsageLimitReason } from "@stella/contracts/stella-usage-limit";
 import type { SafeguardBlockInfo } from "@stella/contracts/safeguard-block";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@stella/runtime/kernel/agent-core/types.js";
@@ -444,6 +445,7 @@ export abstract class OrchestratorTurnLifecycle extends OrchestratorOwner {
     notice?: string,
     wallClockMs?: number,
     safeguard?: SafeguardBlockInfo,
+    stellaLimit?: StellaUsageLimitReason,
   ): void {
     try {
       const now = Date.now();
@@ -457,6 +459,7 @@ export abstract class OrchestratorTurnLifecycle extends OrchestratorOwner {
         notice,
         wallClockMs,
         ...(safeguard ? { safeguard } : {}),
+        ...(stellaLimit ? { stellaLimit } : {}),
         createdAt: now,
       });
       this.journal.setTurnSpan(turn.turnId, row.seq);

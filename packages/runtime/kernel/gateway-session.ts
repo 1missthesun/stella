@@ -1,3 +1,9 @@
+import {
+  markStellaUsageLimit,
+  STELLA_USAGE_LIMIT_MESSAGES,
+  STELLA_GATEWAY_LIMIT_CODES,
+  stellaUsageLimitReasonOfRefusal,
+} from "@stella/contracts/stella-usage-limit";
 import { steadyNow } from "@stella/contracts/server-clock";
 import { REQUEST_BUDGET_MS, withDeadline } from "@stella/contracts/request-deadline";
 import {
@@ -313,8 +319,18 @@ export class GatewaySessionExchangeError extends Error {
   readonly code?: string;
 
   constructor(status: number, code?: string, message?: string) {
+    // A Stella plan limit refused here is marked as one (the only way it is ever recognised).
+    const reason =
+      code && STELLA_GATEWAY_LIMIT_CODES.has(code)
+        ? code === "tier_paused"
+          ? "plan_limit"
+          : stellaUsageLimitReasonOfRefusal(message)
+        : null;
+    const shown = reason
+      ? markStellaUsageLimit(reason, message?.trim() || STELLA_USAGE_LIMIT_MESSAGES[reason])
+      : message;
     super(
-      `Stella model gateway refused the session capability exchange (HTTP ${status}${code ? ` ${code}` : ""}${message ? `: ${message}` : ""})`,
+      `Stella model gateway refused the session capability exchange (HTTP ${status}${code ? ` ${code}` : ""}${shown ? `: ${shown}` : ""})`,
     );
     this.name = "GatewaySessionExchangeError";
     this.status = status;

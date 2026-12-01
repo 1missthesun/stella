@@ -99,6 +99,9 @@ const chooseLocalModelAction = {
   onClick: () => openModelPickerAt('local'),
 }
 
+// Only for the kinds a Stella mark alone produces ('billing',
+// 'free-allowance-exhausted', 'capability-required'): see the rule in
+// stella-provider-error-classifier.ts.
 const upgradeAction = {
   label: 'Upgrade',
   onClick: openBilling,
@@ -230,6 +233,8 @@ export const resolveStellaProviderErrorToast = (
           'Your Claude plan reached its usage limit. Try again after it resets.',
         variant: 'error',
         duration: 10000,
+        action: chooseModelAction,
+        secondaryAction: { label: 'Open AI plans', onClick: openAiSettings },
       }
     case 'sign-in-required':
       return {
@@ -328,6 +333,16 @@ export const resolveStellaProviderErrorToast = (
         action: upgradeAction,
         secondaryAction: BYOK_TOAST_ACTION,
       }
+    case 'provider-usage-limit':
+      return {
+        title: "Your model provider's limit was reached",
+        description:
+          "The selected model's provider says your plan, quota or credits ran out. Choose another model, or check that account.",
+        variant: 'error',
+        duration: 10000,
+        action: chooseModelAction,
+        secondaryAction: { label: 'Open AI plans', onClick: openAiSettings },
+      }
     case 'rate-limit':
       return {
         title: classification.detail
@@ -362,13 +377,14 @@ export const resolveStellaProviderErrorToast = (
         secondaryAction: BYOK_TOAST_ACTION,
       }
     case 'model-restriction':
+      // Any provider's "model not found": never a Stella plan's doing.
       return {
-        title: 'Model not available on your plan',
+        title: 'Model unavailable',
         description:
-          'Stella will use the recommended model for your current plan. Upgrade to switch models, or use your own provider key.',
+          "Stella couldn't use the selected model with its provider. Choose another model to continue.",
         variant: 'error',
         duration: 8000,
-        action: upgradeAction,
+        action: chooseModelAction,
         secondaryAction: BYOK_TOAST_ACTION,
       }
     case 'context-limit':
@@ -457,8 +473,9 @@ const COMPOSER_NOTICE_KIND_BY_ERROR: Partial<
   billing: 'upgrade',
   'free-allowance-exhausted': 'upgrade',
   'capability-required': 'upgrade',
-  'model-restriction': 'upgrade',
+  'model-restriction': 'provider',
   'rate-limit': 'limit',
+  'provider-usage-limit': 'limit',
   'chatgpt-usage-limit': 'limit',
   'gemini-usage-limit': 'limit',
   'chatgpt-auth': 'provider',

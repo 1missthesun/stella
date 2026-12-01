@@ -1,3 +1,4 @@
+import { markStellaGatewayRefusal } from "@stella/contracts/stella-usage-limit";
 import { steadyNow } from "@stella/contracts/server-clock";
 import { fetchWithInactivity, REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import {
@@ -531,7 +532,12 @@ const sessionCapabilityFetch = (
     }
     return retried;
   };
-  return relayFetch;
+  // Stella's own plan refusals carry its mark from here on (see markStellaGatewayRefusal).
+  return async (input, init) =>
+    markStellaGatewayRefusal(
+      await relayFetch(input, init),
+      typeof input === "string" || input instanceof URL ? input.toString() : input.url,
+    );
 };
 
 const STELLA_PROTOCOLS = new Set<string>([

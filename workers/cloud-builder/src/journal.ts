@@ -1,3 +1,7 @@
+import {
+  isStellaUsageLimitReason,
+  type StellaUsageLimitReason,
+} from "@stella/contracts/stella-usage-limit";
 import type { OwnerKeks } from "./secret-rotation.js";
 import type { AgentMessage } from "@stella/runtime/kernel/agent-core/types.js";
 import { formatMessageRefTag } from "@stella/contracts/reply-refs";
@@ -431,6 +435,8 @@ export type AppendTurnInput = {
   promptSeq?: number;
   wallClockMs?: number;
   safeguard?: SafeguardBlockInfo;
+  /** A turn Stella's own plan refused (see JournalTurnRecord.stellaLimit). */
+  stellaLimit?: StellaUsageLimitReason;
   createdAt?: number;
 };
 
@@ -1426,6 +1432,7 @@ export class Journal {
     if (input.promptSeq !== undefined) detail.promptSeq = input.promptSeq;
     if (input.wallClockMs !== undefined) detail.wallClockMs = input.wallClockMs;
     if (input.safeguard && input.phase === "failed") detail.safeguard = input.safeguard;
+    if (input.stellaLimit && input.phase === "failed") detail.stellaLimit = input.stellaLimit;
     const payloadJson = JSON.stringify(detail);
     const { seq, inserted } = this.insert(
       {
@@ -1471,6 +1478,7 @@ export class Journal {
           ? { wallClockMs: input.wallClockMs }
           : {}),
         ...(detail.safeguard ? { safeguard: input.safeguard } : {}),
+        ...(detail.stellaLimit ? { stellaLimit: input.stellaLimit } : {}),
       },
     };
   }
@@ -2088,9 +2096,14 @@ export class Journal {
         promptSeq?: number;
         wallClockMs?: number;
         safeguard?: unknown;
+        stellaLimit?: unknown;
       };
       const safeguard =
         row.phase === "failed" ? parseSafeguardBlockInfo(detail.safeguard) : null;
+      const stellaLimit =
+        row.phase === "failed" && isStellaUsageLimitReason(detail.stellaLimit)
+          ? detail.stellaLimit
+          : null;
       return {
         seq: row.seq,
         kind: "turn",
@@ -2107,6 +2120,7 @@ export class Journal {
           ? { wallClockMs: detail.wallClockMs }
           : {}),
         ...(safeguard ? { safeguard } : {}),
+        ...(stellaLimit ? { stellaLimit } : {}),
       };
     }
     if (row.kind === "card") {

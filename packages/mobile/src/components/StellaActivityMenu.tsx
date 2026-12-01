@@ -406,13 +406,18 @@ export function StellaActivityMenu({
 
 const makeStyles = (colors: Colors) =>
   StyleSheet.create({
+    // The sheet and its list shrink to the TopSheet's max height (views keep their content's height
+    // unless told to), so a long board scrolls inside the list instead of running off the sheet.
     sheet: {
+      flexShrink: 1,
+      minHeight: 0,
       gap: 10,
       paddingBottom: 18,
       paddingHorizontal: 18,
     },
     list: {
       flexGrow: 0,
+      flexShrink: 1,
     },
     listContent: {
       gap: 14,

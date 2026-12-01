@@ -89,6 +89,7 @@ const CAPTURE_STARTED_TIMEOUT_MS = 10_000;
 const CAPTURE_ABANDON_TIMEOUT_MS = 90_000;
 const CAPTURE_RESULT_TIMEOUT_MS = 60_000;
 const CAPTURE_STATUS_RPC_TIMEOUT_MS = 10_000;
+const UNBOUNDED_STATUS_FAILURES_MAX = 12;
 
 const terminalProcessStatus = (
   status: Process["status"],
@@ -107,6 +108,36 @@ const positiveDuration = (
   typeof value === "number" && Number.isFinite(value) && value > 0
     ? value
     : fallback;
+
+const withAbort = <T>(
+  operation: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> =>
+  runToolEffect(
+    Effect.tryPromise({
+      try: (effectSignal) =>
+        Promise.resolve().then(() => {
+          if (signal?.aborted) {
+            throw signal.reason instanceof Error
+              ? signal.reason
+              : new Error("Captured session process was canceled.");
+          }
+          effectSignal.throwIfAborted();
+          return operation();
+        }),
+      catch: (error) => error,
+    }).pipe(
+      Effect.raceFirst(
+        Effect.forever(
+          sleepWithAbortEffect(60 * 60_000, signal, (activeSignal) =>
+            activeSignal.reason instanceof Error
+              ? activeSignal.reason
+              : new Error("Captured session process was canceled."),
+          ),
+        ),
+      ),
+    ),
+  );
 
 const withLocalDeadline = <T>(
   operation: () => Promise<T>,
@@ -155,10 +186,11 @@ const trustedProcessCommand = (argv: readonly string[]): string => {
   return argv.map(quoteShellArg).join(" ");
 };
 
+/** A null timeoutMs runs the process with no command deadline; its caller bounds it. */
 export const capturedSessionExec = async (
   session: CapturedSession,
   argv: readonly string[],
-  timeoutMs: number,
+  timeoutMs: number | null,
   options: CapturedSessionExecOptions = {},
 ): Promise<Pick<ExecResult, "success" | "exitCode" | "stdout" | "stderr">> => {
   const startTimeoutMs = positiveDuration(
@@ -177,7 +209,8 @@ export const capturedSessionExec = async (
     options.abandonTimeoutMs,
     CAPTURE_ABANDON_TIMEOUT_MS,
   );
-  const commandTimeoutMs = positiveDuration(timeoutMs, 1);
+  const commandTimeoutMs =
+    timeoutMs === null ? null : positiveDuration(timeoutMs, 1);
   const processId =
     options.processId?.trim() || `stella-captured-${crypto.randomUUID()}`;
 
@@ -218,7 +251,7 @@ export const capturedSessionExec = async (
       () =>
         session.startProcess(trustedProcessCommand(argv), {
           processId,
-          timeout: commandTimeoutMs,
+          ...(commandTimeoutMs === null ? {} : { timeout: commandTimeoutMs }),
           ...(options.cwd ? { cwd: options.cwd } : {}),
           ...(options.env ? { env: options.env } : {}),
         }),
@@ -257,8 +290,12 @@ export const capturedSessionExec = async (
   try {
     const statusObservation = session.getProcess
       ? (async (): Promise<TerminalObservation> => {
-          const deadlineAt = Date.now() + commandTimeoutMs;
+          const deadlineAt =
+            commandTimeoutMs === null
+              ? Number.POSITIVE_INFINITY
+              : Date.now() + commandTimeoutMs;
           let pollDelayMs = 100;
+          let statusFailures = 0;
           while (true) {
             const remainingMs = deadlineAt - Date.now();
             if (remainingMs <= 0) {
@@ -267,12 +304,24 @@ export const capturedSessionExec = async (
               );
             }
             // Cloudflare's process-info RPC can stay pending for the lifetime of a running process.
-            const observed = await withLocalDeadline(
-              () => session.getProcess!(processId),
-              Math.min(CAPTURE_STATUS_RPC_TIMEOUT_MS, remainingMs),
-              "Captured session process status did not settle.",
-              options.signal,
-            );
+            let observed: Process | null | undefined;
+            try {
+              observed = await withLocalDeadline(
+                () => session.getProcess!(processId),
+                Math.min(CAPTURE_STATUS_RPC_TIMEOUT_MS, remainingMs),
+                "Captured session process status did not settle.",
+                options.signal,
+              );
+              statusFailures = 0;
+            } catch (error) {
+              if (
+                commandTimeoutMs !== null ||
+                options.signal?.aborted ||
+                ++statusFailures >= UNBOUNDED_STATUS_FAILURES_MAX
+              ) {
+                throw error;
+              }
+            }
             if (observed && terminalProcessStatus(observed.status)) {
               return {
                 process: observed,
@@ -298,18 +347,25 @@ export const capturedSessionExec = async (
       : Promise.reject(
           new Error("Durable process status observation is unavailable."),
         );
+    // Without a command deadline the exit stream may give up first; status polling still observes the exit.
     const exitStreamObservation = process
-      .waitForExit(commandTimeoutMs)
+      .waitForExit(commandTimeoutMs ?? undefined)
       .then<TerminalObservation>((exit) => ({
         process,
         exitCode: exit.exitCode,
       }));
-    terminal = await withLocalDeadline(
-      () => Promise.any([statusObservation, exitStreamObservation]),
-      commandTimeoutMs,
-      "Captured session process exceeded its local command deadline.",
-      options.signal,
-    );
+    terminal =
+      commandTimeoutMs === null
+        ? await withAbort(
+            () => Promise.any([statusObservation, exitStreamObservation]),
+            options.signal,
+          )
+        : await withLocalDeadline(
+            () => Promise.any([statusObservation, exitStreamObservation]),
+            commandTimeoutMs,
+            "Captured session process exceeded its local command deadline.",
+            options.signal,
+          );
   } catch (error) {
     return await abandon("process_unsettled", error);
   }

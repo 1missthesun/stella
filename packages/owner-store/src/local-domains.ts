@@ -1,6 +1,7 @@
 // The domains a computer's own store runs (no account): the cloud's own code for each, without the
 // hooks only the cloud has (share links). Everything else needs a Stella account.
 import type { CoreDomain } from "./core.js";
+import { createActivityDomain } from "./domains/activity.js";
 import { createViewIndex } from "./domains/view-index.js";
 import { viewStorageDomain } from "./domains/view-storage.js";
 import { createLocalDrive, type LocalDriveBlobs } from "./domains/local-drive.js";
@@ -35,6 +36,7 @@ export const localOwnerDomains = (options: { drive?: LocalDriveBlobs; memory?: L
   localChatsDomain,
   createViewIndex().domain,
   viewStorageDomain,
+  createActivityDomain(),
   ...(options.drive ? [createLocalDrive(options.drive)] : []),
   ...(options.memory ? [createLocalMemory(options.memory)] : []),
   ...(options.engines ? [createLocalEngines(options.engines)] : []),

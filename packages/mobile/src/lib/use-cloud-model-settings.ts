@@ -6,6 +6,7 @@ import {
   antigravityModelInUse,
   antigravityModelName,
   antigravityModelOptions,
+  CLAUDE_CODE_ALIAS_LABELS,
   ENGINE_MODEL_CATALOG,
   type EngineModelCatalog,
   type EngineModelOption,
@@ -113,6 +114,10 @@ type LoadedState = {
   engineModels: EngineModelCatalog;
   connectedProviders: string[];
   providers: AccountProvider[];
+  /** A computer's own Gemini models (its sign-in), or null when the account's devices say them. */
+  computerAntigravity: string[] | null;
+  /** A computer from before computers served their providers and engine sign-ins. */
+  olderComputer: boolean;
 };
 
 const engineModelList = (
@@ -135,7 +140,8 @@ const defaultModelFor = (
       (engine === "anthropic" ? "default" : DEFAULT_CODEX_MODEL));
 
 /** A paired computer whose own chat model this picker shows and sets, through its store over the device link. */
-export type ModelComputer = { key: string; client: BackendClient };
+/** A paired computer whose own model a chat sets; `name` is what the phone calls it. */
+export type ModelComputer = { key: string; client: BackendClient; name: string };
 
 /** The computer's `engines.get`, live; null until it arrives. */
 const useComputerEngines = (computer: ModelComputer | null, active: boolean): EngineSettings | null => {
@@ -187,6 +193,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
   const engineModels = loaded?.engineModels ?? EMPTY_ENGINE_MODELS;
   const connectedProviders = loaded?.connectedProviders;
   const providers = loaded?.providers;
+  const computerAntigravity = loaded?.computerAntigravity ?? null;
 
   const refresh = useCallback(async () => {
     if (!scope || !active || writePending.current || (!computer && !owner)) return;
@@ -219,6 +226,8 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
               ? { ...ENGINE_MODEL_CATALOG, chatgpt: chatgptModels.models }
               : ENGINE_MODEL_CATALOG,
             catalog,
+            computerAntigravity: null,
+            olderComputer: false,
           };
         },
       });
@@ -242,8 +251,16 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
     "devices.list",
     active && scope && !computer ? {} : "skip",
   );
+  const computerName = computer?.name;
   const computerSignIns = useMemo(() => {
     const signedIn: Record<string, string[]> = {};
+    // A computer's chat runs only there: its own Gemini sign-in is the one that counts.
+    if (computerName !== undefined) {
+      if (computerAntigravity !== null) {
+        for (const { provider } of COMPUTER_BRAINS) signedIn[provider] = [computerName];
+      }
+      return signedIn;
+    }
     for (const device of devices?.devices ?? []) {
       if (!device.online) continue;
       for (const { provider } of COMPUTER_BRAINS) {
@@ -252,30 +269,31 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       }
     }
     return signedIn;
-  }, [devices]);
+  }, [computerAntigravity, computerName, devices]);
   const antigravityModels = useMemo(
     () =>
+      computerAntigravity ??
       (devices?.devices ?? []).flatMap((device) =>
         device.online && device.availability?.capabilities.includes("antigravity")
           ? (device.availability.antigravityModels ?? [])
           : [],
       ),
-    [devices],
+    [computerAntigravity, devices],
   );
   useEffect(() => {
     if (!liveEngines || writePending.current) return;
     const liveExecution = liveEngines.selection ?? liveEngines.execution;
-    const liveConnected = liveEngines.connections
-      .filter(isEngineConnectionUsable)
-      .map((row) => row.provider);
-    setState((current) =>
-      current?.scope !== scope ||
-      (JSON.stringify(current.execution) === JSON.stringify(liveExecution) &&
-        JSON.stringify(current.connectedProviders) === JSON.stringify(liveConnected))
+    setState((current) => {
+      if (current?.scope !== scope) return current;
+      const liveConnected = computer
+        ? computerEngineSignIns(liveEngines, current.olderComputer)
+        : connectedEngines(liveEngines, false);
+      return JSON.stringify(current.execution) === JSON.stringify(liveExecution) &&
+        JSON.stringify(current.connectedProviders) === JSON.stringify(liveConnected)
         ? current
-        : { ...current, execution: liveExecution, connectedProviders: liveConnected },
-    );
-  }, [liveEngines, scope]);
+        : { ...current, execution: liveExecution, connectedProviders: liveConnected };
+    });
+  }, [computer, liveEngines, scope]);
 
   const apply = useCallback((next: CloudExecutionSelection) => {
     if (!active || !scope || !loaded || (!computer && !owner)) return;
@@ -415,10 +433,14 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
     [apply, execution],
   );
 
+  const onComputer = Boolean(computer);
   const brains = useMemo((): Brain[] => {
-    const managed = currentServerFeatures().managedModels;
-    const builtIn: Brain[] = MODEL_ENGINE_OPTIONS.filter(
-      (option) => managed || option.id !== "stella",
+    // A computer offers the engines it is signed in to and its Gemini sign-in; it runs no Stella models signed out.
+    const managed = !onComputer && currentServerFeatures().managedModels;
+    const builtIn: Brain[] = MODEL_ENGINE_OPTIONS.filter((option) =>
+      onComputer
+        ? option.id !== "stella" && (connectedProviders ?? []).includes(option.id)
+        : managed || option.id !== "stella",
     ).map((option) => ({
       id: option.id,
       kind: "engine",
@@ -426,7 +448,9 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       label: option.label,
       mark: ENGINE_MARKS[option.id],
     }));
-    const computer: Brain[] = COMPUTER_BRAINS.map((brain) => ({
+    const computer: Brain[] = COMPUTER_BRAINS.filter(
+      (brain) => !onComputer || computerAntigravity !== null,
+    ).map((brain) => ({
       id: providerBrainId(brain.provider),
       kind: "computer",
       provider: brain.provider,
@@ -441,7 +465,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       mark: provider.id,
     }));
     return [...builtIn, ...computer, ...accounts];
-  }, [providers]);
+  }, [computerAntigravity, connectedProviders, onComputer, providers]);
 
   const providerModelState = useCallback(
     (provider: string): ProviderModelsState | undefined => providerModels[provider],
@@ -524,10 +548,18 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       return name;
     }
     if (execution.engine === "stella") return stellaModelLabel(catalog, execution.model);
-    const name =
+    if (execution.engine === "anthropic") {
+      const name =
+        CLAUDE_CODE_ALIAS_LABELS[execution.model] ??
+        engineModelList(engineModels, execution.engine).find((model) => model.id === execution.model)
+          ?.name ??
+        execution.model;
+      return `Claude Code · ${name}`;
+    }
+    return (
       engineModelList(engineModels, execution.engine).find((model) => model.id === execution.model)
-        ?.name ?? execution.model;
-    return execution.engine === "anthropic" ? `Claude Code · ${name}` : name;
+        ?.name ?? execution.model
+    );
   }, [antigravityModels, catalog, engineModels, execution, providerModels]);
 
   const models = useMemo(
@@ -544,8 +576,12 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
             : undefined;
         })()
       : undefined;
+  const isStellaDefault =
+    execution?.engine === "stella" &&
+    (!execution.model || execution.model === "stella/default");
   const supportsEffortSelection = Boolean(
     execution &&
+      !isStellaDefault &&
       (execution.engine !== "provider" || currentProviderModel?.reasoning !== false),
   );
 
@@ -566,6 +602,8 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       supportsEffortSelection,
       connectedProviders,
       computerSignIns,
+      /** Set in a computer's chat: its sign-ins and keys are managed on that computer, not here. */
+      onComputer,
       computerDefaultModel: computerDefaultModel(antigravityModels),
       models,
       modelsFor,
@@ -587,6 +625,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       supportsEffortSelection,
       connectedProviders,
       computerSignIns,
+      onComputer,
       antigravityModels,
       effort,
       engine,
@@ -605,19 +644,67 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
 
 export type ModelSettings = ReturnType<typeof useCloudModelSettings>;
 
-/** A computer's chat model, from its own store; it holds no Stella catalog or account providers. */
+/**
+ * The engines signed in where the model runs. The account's Claude Code counts once it can run in
+ * the cloud; a computer's engines are its own sign-ins, active on it.
+ */
+const connectedEngines = (settings: EngineSettings, computer: boolean): string[] =>
+  settings.connections
+    .filter((row) => (computer ? row.active : isEngineConnectionUsable(row)))
+    .map((row) => row.provider);
+
+/**
+ * The engines a computer is signed in to. An older computer lists none: the engine it runs now is
+ * the one known to be signed in there.
+ */
+const computerEngineSignIns = (settings: EngineSettings, older: boolean): string[] => {
+  const connected = connectedEngines(settings, true);
+  const engine = (settings.selection ?? settings.execution).engine;
+  if (older && (engine === "anthropic" || engine === "chatgpt") && !connected.includes(engine)) connected.push(engine);
+  return connected;
+};
+
+/**
+ * A computer's chat model and what it can run, from its own store: the engines it is signed in to
+ * and their models, its providers, and its Gemini models. It holds no Stella catalog.
+ */
 const readComputerModels = async (client: BackendClient): Promise<Omit<LoadedState, "scope">> => {
-  const [settings, chatgptModels] = await Promise.all([
+  const [settings, providerSettings] = await Promise.all([
     client.read("engines.get", {}, { timeoutMs: 15_000 }),
-    client.call("engines.listModels", { provider: "chatgpt" }).catch(() => null),
+    client.read("providers.get", {}, { timeoutMs: 15_000 }).catch(() => null),
+  ]);
+  // Serving no providers marks a computer from before it served them (or its engine sign-ins).
+  const olderComputer = !providerSettings;
+  const connected = computerEngineSignIns(settings, olderComputer);
+  const signedInProviders = (providerSettings?.providers ?? []).filter(
+    (provider) => provider.connection?.status === "ok",
+  );
+  const engineModels = (provider: "anthropic" | "chatgpt") =>
+    connected.includes(provider)
+      ? client.call("engines.listModels", { provider }).then(
+          (result) => result?.models ?? [],
+          // An older computer can't list its engines' models: the built-in catalog's are the ones it knows.
+          () => [...(provider === "anthropic" ? ENGINE_MODEL_CATALOG.claude : ENGINE_MODEL_CATALOG.chatgpt)],
+        )
+      : Promise.resolve([]);
+  const [claude, chatgpt, antigravity] = await Promise.all([
+    engineModels("anthropic"),
+    engineModels("chatgpt"),
+    signedInProviders.some((provider) => isComputerOnlyProviderId(provider.id))
+      ? client
+          .call("providers.listModels", { provider: "antigravity" })
+          .then((result) => result.models.map((model) => model.id), () => [])
+      : Promise.resolve(null),
   ]);
   return {
     execution: settings.selection ?? settings.execution,
-    providers: [],
-    connectedProviders: settings.connections.filter(isEngineConnectionUsable).map((row) => row.provider),
-    engineModels: chatgptModels?.models.length
-      ? { ...ENGINE_MODEL_CATALOG, chatgpt: chatgptModels.models }
-      : ENGINE_MODEL_CATALOG,
+    providers: signedInProviders.filter(
+      (provider) => !ENGINE_OWNED_PROVIDERS.has(provider.id) && !isComputerOnlyProviderId(provider.id),
+    ),
+    connectedProviders: connected,
+    engineModels: { claude, chatgpt },
     catalog: EMPTY_CATALOG,
+    computerAntigravity: antigravity,
+    olderComputer,
   };
 };

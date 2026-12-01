@@ -40,6 +40,8 @@ import type { Layout } from "../../host/rune-jsx/props";
 import type { HostElement } from "../../host/reconciler";
 import type { ChatScrollThumb, ChatScrollThumbHandle } from "./use-chat-scroll-management";
 import { useStaticHomeLook } from "./static-home";
+import { ComposerActivityRow } from "./ComposerActivityRow";
+import { DockActionButtons } from "../shell/dock/BottomDock";
 
 export type { ChatColumnProps };
 
@@ -65,6 +67,7 @@ const reportColumn = (r: Layout) => {
 const COMPOSER_OVERLAP = 12;
 /** How close to its end the chat counts as showing its latest message when the composer grows. */
 const KEEP_END_PX = 24;
+const COMPOSER_BOTTOM = 10;
 const SCROLL_BUTTON_SIZE = 32;
 const SCROLL_BUTTON_BOTTOM = 28;
 const SCROLLBAR_W = 10;
@@ -81,9 +84,9 @@ const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, su
   );
 });
 
-const AboveComposerCards = memo(function AboveComposerCards({ conversationId, onLayout }: { conversationId: string | null; onLayout: (r: Layout) => void }) {
+const AboveComposerCards = memo(function AboveComposerCards({ conversationId }: { conversationId: string | null }) {
   return (
-    <col w="full" onLayout={onLayout}>
+    <col w="full">
       <ComputerLinkNotice conversationId={conversationId} />
       <SavedLoginsChatCards conversationId={conversationId} />
       <ConnectorConnectCard conversationId={conversationId} />
@@ -365,7 +368,9 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     ],
   );
   const composerArea = useComposerAreaReport();
-  const [composerStackH, setComposerStackH] = useState(0);
+  const [composerStackH, setComposerStackH] = useState(onPhone() ? 0 : 64);
+  // The desktop's composer stack floats this far over the window's bottom edge; the phone's sits on its bar.
+  const composerBottom = onPhone() ? 0 : COMPOSER_BOTTOM;
   // The composer growing (more lines, the dictation bar, a card above it) while the chat shows its
   // latest message keeps that message above it, as the keyboard rising does: packages/mobile's
   // list pads by the footer's height and stays on its end.
@@ -389,7 +394,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     scrollToBottom("instant");
   }, [composerStackH, scrollToBottom]);
   // packages/mobile's chat list sits 12 pt from the screen's sides (CHAT_HORIZONTAL_INSET).
-  const contentStyle = useMemo<LegendContentStyle>(() => ({ ...FULL_CHAT_CONTENT_STYLE, ...(onPhone() ? { paddingLeft: 12, paddingRight: 12 } : {}), paddingBottom: CONTENT_PAD_BOTTOM + composerStackH - COMPOSER_OVERLAP }), [composerStackH]);
+  const contentStyle = useMemo<LegendContentStyle>(() => ({ ...FULL_CHAT_CONTENT_STYLE, ...(onPhone() ? { paddingLeft: 12, paddingRight: 12 } : {}), paddingBottom: CONTENT_PAD_BOTTOM + composerStackH + composerBottom - COMPOSER_OVERLAP }), [composerStackH, composerBottom]);
   const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext, conversationId });
 
   const replyComposerRef = useRef(composer);
@@ -472,7 +477,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                     messages={messages}
                     conversationId={conversationId}
                     pendingUserMessageId={conversation.streaming.pendingUserMessageId}
-                    indicator={indicatorProps}
+                    indicator={onPhone() ? indicatorProps : undefined}
                     hasOlderMessages={conversation.history.hasOlderMessages}
                     isLoadingOlder={conversation.history.isLoadingOlder}
                     isLoadingHistory={conversation.history.isInitialLoading}
@@ -485,12 +490,12 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                   />
                 </UnderGlassContext.Provider>
               </MessageReplyContext.Provider>
-              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} bottom={composerStackH} onPress={() => scrollToBottom("smooth")} />
+              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} bottom={composerStackH + composerBottom} onPress={() => scrollToBottom("smooth")} />
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>
           <col
-            absolute={{ left: 0, right: 0, bottom: overViewer ? barBase : 0 }}
+            absolute={{ left: 0, right: 0, bottom: overViewer ? barBase : composerBottom }}
             fixed={overViewer}
             keyboard={overViewer ? { lift: barBase } : undefined}
             raise={overViewer ? PHONE_VIEWER_COMPOSER_RAISE : 2}
@@ -499,7 +504,17 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             inert={viewerImmersive}
             onLayout={onComposerStackLayout}
           >
-            <AboveComposerCards conversationId={conversationId} onLayout={composerArea.chatAbove} />
+            <col w="full" onLayout={composerArea.chatAbove}>
+              <AboveComposerCards conversationId={conversationId} />
+              {onPhone() ? null : (
+                <ComposerActivityRow
+                  indicator={indicatorProps}
+                  surface="glass"
+                  align="start"
+                  trailing={<DockActionButtons popoverAlign="end" />}
+                />
+              )}
+            </col>
             <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
               {renderComposer(chatReplyPeek)}
             </col>

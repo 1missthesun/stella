@@ -1,4 +1,13 @@
-import type { Api, AuthContext, Credential, CredentialStore, Model } from "@earendil-works/pi-ai";
+import {
+  createAssistantMessageEventStream,
+  type Api,
+  type AssistantMessage,
+  type AssistantMessageEventStream,
+  type AuthContext,
+  type Credential,
+  type CredentialStore,
+  type Model,
+} from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -6,6 +15,11 @@ import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.l
 import { createProvider, type MutableModels, type Provider } from "@earendil-works/pi-ai/models";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { modelForUnlistedId } from "@stella/contracts/provider-live-models";
+import {
+  DEFAULT_LOCAL_MODEL_BASE_URL,
+  LOCAL_MODEL_PROVIDER_ID,
+  describeLocalModelFailure,
+} from "@stella/contracts/local-model";
 import { loadUpstreamProvider } from "./lazy-upstream.ts";
 import { STELLA_PROVIDER_ID } from "./stella.ts";
 
@@ -17,8 +31,8 @@ export type ModelPick =
   | { kind: "local"; raw: string; modelId: string; baseUrl: string }
   | { kind: "engine"; engine: string; modelId: string };
 
-export const LOCAL_PROVIDER_ID = "local";
-const DEFAULT_LOCAL_BASE_URL = "http://127.0.0.1:11434/v1";
+export const LOCAL_PROVIDER_ID = LOCAL_MODEL_PROVIDER_ID;
+const DEFAULT_LOCAL_BASE_URL = DEFAULT_LOCAL_MODEL_BASE_URL;
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 /** A local server often takes no key, but the OpenAI client always sends one. */
 const LOCAL_PLACEHOLDER_KEY = "stella-local";
@@ -131,6 +145,36 @@ export function byokModels(models: MutableModels, resolveDirect?: DirectModelRes
   const localNames = new Map<string, string>();
   const completions = openAICompletionsApi();
   const asNamed = <M extends Model<Api>>(model: M): M => ({ ...model, id: localNames.get(model.id) ?? model.id });
+  // A local server that isn't running, or doesn't have the model, fails with a raw transport error;
+  // say which server it was and what to do instead.
+  const explained = (model: Model<Api>, inner: AssistantMessageEventStream): AssistantMessageEventStream => {
+    const target = { baseUrl: model.baseUrl, model: localNames.get(model.id) ?? model.id };
+    const explain = (message: AssistantMessage): AssistantMessage => {
+      if (message.stopReason !== "error") return message;
+      const errorMessage = describeLocalModelFailure(message.errorMessage, target);
+      return errorMessage ? { ...message, errorMessage } : message;
+    };
+    const out = createAssistantMessageEventStream();
+    void (async () => {
+      for await (const event of inner) {
+        out.push(event.type === "error" ? { ...event, error: explain(event.error) } : event);
+      }
+      out.end(explain(await inner.result()));
+    })().catch(async (error: unknown) => {
+      out.end(explain(await inner.result().catch(() => ({
+        role: "assistant",
+        content: [],
+        api: model.api,
+        provider: model.provider,
+        model: target.model,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: "error",
+        errorMessage: error instanceof Error ? error.message : String(error),
+        timestamp: Date.now(),
+      } as AssistantMessage))));
+    });
+    return out;
+  };
   const registerLocal = () =>
     models.setProvider(
       createProvider({
@@ -149,8 +193,9 @@ export function byokModels(models: MutableModels, resolveDirect?: DirectModelRes
         models: [...local.values()],
         api: {
           "openai-completions": {
-            stream: (model, context, options) => completions.stream(asNamed(model), context, options),
-            streamSimple: (model, context, options) => completions.streamSimple(asNamed(model), context, options),
+            stream: (model, context, options) => explained(model, completions.stream(asNamed(model), context, options)),
+            streamSimple: (model, context, options) =>
+              explained(model, completions.streamSimple(asNamed(model), context, options)),
           },
         },
       }),

@@ -18,7 +18,10 @@ import {
   STELLA_USAGE_LIMIT_MESSAGES,
   type StellaUsageLimit,
 } from "@stella/contracts/stella-usage-limit";
-import { normalizeBillingPlan } from "@stella/contracts/billing-plans";
+import {
+  LIGHTER_MODEL_AT_USED_SHARE,
+  normalizeBillingPlan,
+} from "@stella/contracts/billing-plans";
 import {
   FIXED_INFRA_TARIFF,
   TARIFF_VERSION,
@@ -164,6 +167,14 @@ export const BILLING_COST_LEDGER_MIGRATION = {
 export const BILLING_CREDIT_NOTE_MIGRATION = {
   id: "billing.3-credit-note",
   statements: ["ALTER TABLE billing_credit_purchases ADD COLUMN note TEXT"],
+};
+
+export const BILLING_COST_CREDIT_MIGRATION = {
+  id: "billing.4-cost-credit",
+  statements: [
+    "ALTER TABLE billing_cost_ledger ADD COLUMN from_credit INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE billing_cost_daily ADD COLUMN from_credit INTEGER NOT NULL DEFAULT 0",
+  ],
 };
 
 type AccountRow = {
@@ -365,6 +376,23 @@ const includedHeadroom = (snapshot: UsageSnapshot): number =>
     ),
   );
 
+/**
+ * Paid plans past LIGHTER_MODEL_AT_USED_SHARE of a limit: new conversations use
+ * the lighter model until every limit past it resets. Credit and unlimited
+ * accounts never switch.
+ */
+const lighterModelUntil = (
+  current: BillingPlan,
+  snapshot: UsageSnapshot,
+  row: AccountRow,
+): number | null => {
+  if (current === "free" || row.usage_mode === "unlimited" || row.credit_balance > 0) return null;
+  const near = [snapshot.rolling, snapshot.weekly, snapshot.monthly].filter(
+    (window) => window.limit > 0 && window.used >= window.limit * LIGHTER_MODEL_AT_USED_SHARE,
+  );
+  return near.length > 0 ? Math.max(...near.map((window) => window.resetAt)) : null;
+};
+
 export type BillingAccess = {
   plan: BillingPlan;
   identityLevel: IdentityLevel;
@@ -378,6 +406,7 @@ export type BillingAccess = {
   availableMicroCents: number | null;
   reservedMicroCents: number;
   usageLimit?: StellaUsageLimit;
+  lighterModelUntil: number | null;
 };
 
 const audienceFor = (current: BillingPlan): ManagedModelAudience => current;
@@ -387,6 +416,7 @@ const accessFor = (
   row: AccountRow,
   now: number,
   reserved: number,
+  floorMicroCents = 0,
 ): BillingAccess => {
   const current = config.enabled ? plan(row) : "max";
   const unlimited = row.usage_mode === "unlimited" || !config.enabled;
@@ -400,8 +430,12 @@ const accessFor = (
     remainingMicroCents: unlimited ? null : remaining,
     availableMicroCents: unlimited ? null : Math.max(0, remaining - reserved),
     reservedMicroCents: reserved,
+    lighterModelUntil: unlimited ? null : lighterModelUntil(current, snapshot, row),
   };
-  const blocks = (window: Window) => Math.max(0, window.limit - window.used) + credit <= 0;
+  const blocks = (window: Window) => {
+    const left = Math.max(0, window.limit - window.used) + credit;
+    return left <= 0 || left < floorMicroCents;
+  };
   const blocking = unlimited
     ? null
     : snapshot.lifetime && blocks(snapshot.lifetime)
@@ -487,6 +521,21 @@ export const billingPlan = (ctx: {
 export const billingAccess = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): BillingAccess =>
   accessFor(billingConfig(ctx.env), readAccount(ctx.db, ctx.now), ctx.now, reservedGrants(ctx.db, ctx.now));
 
+/**
+ * Access to Stella's models. What can't pay for one smallest model request
+ * counts as used up: a session capability sized from it is refused by the
+ * gateway's first reservation (budget_exhausted), so the desktop re-minted in
+ * a loop and showed an unexplained error instead of the usage-limit notice.
+ */
+const modelAccess = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): BillingAccess =>
+  accessFor(
+    billingConfig(ctx.env),
+    readAccount(ctx.db, ctx.now),
+    ctx.now,
+    reservedGrants(ctx.db, ctx.now),
+    MIN_MODEL_HOLD_MICRO_CENTS,
+  );
+
 const subscribedPlan = (row: AccountRow): BillingPlan =>
   plan(row) !== "free" && ACTIVE_SUBSCRIPTION_STATUSES.has(row.subscription_status) ? plan(row) : "free";
 
@@ -508,7 +557,7 @@ export const cloudSandboxAccess = (ctx: {
 };
 
 export const turnAllowance = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }) => {
-  const access = billingAccess(ctx);
+  const access = modelAccess(ctx);
   return {
     plan: access.plan,
     identityLevel: access.identityLevel,
@@ -516,6 +565,7 @@ export const turnAllowance = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now
     allowance: {
       audience: access.audience,
       budgetMicroCents: capabilityBudget(access, reservedGrants(ctx.db, ctx.now)),
+      ...(access.lighterModelUntil !== null ? { lighterUntil: access.lighterModelUntil } : {}),
     },
   };
 };
@@ -529,7 +579,7 @@ export const reserveSessionGrant = (
     GRANT_SETTLEMENT_GRACE_MS,
     ctx.now,
   );
-  const access = billingAccess(ctx);
+  const access = modelAccess(ctx);
   const budgetMicroCents = capabilityBudget(access, reservedGrants(ctx.db, ctx.now));
   if (budgetMicroCents !== GATEWAY_BUDGET_UNLIMITED) {
     ctx.db.run(
@@ -606,7 +656,8 @@ export const releaseSpend = (ctx: OwnerContext, id: string): void => {
   ctx.db.run("DELETE FROM billing_grants WHERE jti = ?", id);
 };
 
-const charge = (ctx: OwnerContext, costMicroCents: number): void => {
+/** Charges the account and returns the part of it paid from prepaid credit. */
+const charge = (ctx: OwnerContext, costMicroCents: number): number => {
   const cost = Math.max(0, Math.floor(costMicroCents));
   const row = ensureAccount(ctx.db, ctx.now);
   const snapshot = usageSnapshot(billingConfig(ctx.env), row, ctx.now);
@@ -625,6 +676,7 @@ const charge = (ctx: OwnerContext, costMicroCents: number): void => {
     credit_consumed: row.credit_consumed + fromCredit,
     updated_at: ctx.now,
   });
+  return fromCredit;
 };
 
 const utcDay = (at: number): string => new Date(at).toISOString().slice(0, 10);
@@ -641,17 +693,20 @@ const rollUp = (
     failed: boolean;
     providerCost: number;
     charged: number;
+    fromCredit: number;
   },
 ): void => {
   ctx.db.run(
     `INSERT INTO billing_cost_daily
-       (day, category, provider, sku, basis, plan, tariff_version, attempts, failures, provider_cost, charged, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+       (day, category, provider, sku, basis, plan, tariff_version, attempts, failures, provider_cost, charged,
+        from_credit, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
      ON CONFLICT(day, category, provider, sku, basis, plan, tariff_version) DO UPDATE SET
        attempts = attempts + 1,
        failures = failures + excluded.failures,
        provider_cost = provider_cost + excluded.provider_cost,
        charged = charged + excluded.charged,
+       from_credit = from_credit + excluded.from_credit,
        updated_at = MAX(excluded.updated_at, updated_at + 1)`,
     utcDay(ctx.now),
     entry.category,
@@ -663,6 +718,7 @@ const rollUp = (
     entry.failed ? 1 : 0,
     entry.providerCost,
     entry.charged,
+    entry.fromCredit,
     ctx.now,
   );
 };
@@ -694,22 +750,29 @@ const allocateFixedInfra = (ctx: OwnerContext, currentPlan: string, level: numbe
     failed: false,
     providerCost: cost,
     charged: 0,
+    fromCredit: 0,
   });
 };
 
-export const recordCost = (ctx: OwnerContext, entry: CostEntry, chargedMicroCents: number): boolean => {
+export const recordCost = (
+  ctx: OwnerContext,
+  entry: CostEntry,
+  chargedMicroCents: number,
+  fromCreditMicroCents = 0,
+): boolean => {
   const row = ensureAccount(ctx.db, ctx.now);
   const currentPlan = plan(row);
   const level = identityLevel(row);
   const providerCost = Math.max(0, Math.round(entry.providerCostMicroCents));
   const charged = Math.max(0, Math.floor(chargedMicroCents));
+  const fromCredit = Math.min(charged, Math.max(0, Math.floor(fromCreditMicroCents)));
   const tariffVersion = entry.tariffVersion ?? TARIFF_VERSION;
   if (ctx.db.one("SELECT 1 AS seen FROM billing_cost_ledger WHERE id = ?", entry.id)) return false;
   ctx.db.run(
     `INSERT INTO billing_cost_ledger
        (id, at, category, provider, sku, quantity_json, provider_cost, basis, outcome, attempt, request_id,
-        charged, tariff_version, plan, identity_level)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        charged, from_credit, tariff_version, plan, identity_level)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     entry.id,
     ctx.now,
     entry.category,
@@ -722,6 +785,7 @@ export const recordCost = (ctx: OwnerContext, entry: CostEntry, chargedMicroCent
     entry.attempt ?? 1,
     entry.requestId ?? null,
     charged,
+    fromCredit,
     tariffVersion,
     currentPlan,
     level,
@@ -736,6 +800,7 @@ export const recordCost = (ctx: OwnerContext, entry: CostEntry, chargedMicroCent
     failed: entry.outcome !== "succeeded",
     providerCost,
     charged,
+    fromCredit,
   });
   allocateFixedInfra(ctx, currentPlan, level);
   scheduleCostExport(ctx);
@@ -759,11 +824,11 @@ export const settleSpend = (
   const amount = Math.max(0, Math.floor(input.chargeMicroCents));
   const fresh = claimReceipt(ctx, input.receiptId, amount);
   if (fresh) {
-    if (amount > 0) charge(ctx, amount);
+    const fromCredit = amount > 0 ? charge(ctx, amount) : 0;
     if (input.reservationId && amount > 0) {
       ctx.db.run("UPDATE billing_grants SET settled = settled + ? WHERE jti = ?", amount, input.reservationId);
     }
-    if (input.cost) recordCost(ctx, input.cost, amount);
+    if (input.cost) recordCost(ctx, input.cost, amount, fromCredit);
   }
   if (input.reservationId && input.release) releaseSpend(ctx, input.reservationId);
   return { charged: fresh };
@@ -811,7 +876,7 @@ export const applyGatewayUsage = (ctx: OwnerContext, events: GatewayUsageEvent[]
     if (event.kind === "turn" && event.turnId) {
       ctx.db.run("UPDATE billing_grants SET settled = settled + ? WHERE jti = ?", charged, `turn:${event.turnId}`);
     }
-    if (charged > 0) charge(ctx, charged);
+    const fromCredit = charged > 0 ? charge(ctx, charged) : 0;
     const providerCost = event.providerCostMicroCents ?? event.usage.costMicroCents ?? event.chargedMicroCents;
     if (event.billable || providerCost > 0) {
       recordCost(
@@ -837,6 +902,7 @@ export const applyGatewayUsage = (ctx: OwnerContext, events: GatewayUsageEvent[]
           ...(event.tariffVersion ? { tariffVersion: event.tariffVersion } : {}),
         },
         charged,
+        fromCredit,
       );
     }
     result.accepted.push(event.requestId);
@@ -851,6 +917,8 @@ export const setAdminPlan = (
     usageMode?: "default" | "unlimited";
     resetUsage?: boolean;
     spendAllowance?: boolean;
+    /** Dev test accounts: 90% of the 5-hour limit used, past the lighter-model share. */
+    nearLimit?: boolean;
     complimentary?: boolean;
   },
 ): void => {
@@ -879,11 +947,21 @@ export const setAdminPlan = (
           credit_balance: 0,
         }
       : {}),
+    ...(input.nearLimit
+      ? {
+          ...resetWindows(ctx.now, anchor),
+          rolling_used: Math.round(billingConfig(ctx.env).plans[nextPlan].rollingLimitUsd * 0.9 * MICRO_CENTS_PER_USD),
+          credit_balance: 0,
+        }
+      : {}),
     ...(input.complimentary
       ? { stripe_subscription_id: null, stripe_price_id: null, subscription_status: nextPlan === "free" ? "none" : "complimentary" }
       : {}),
     updated_at: ctx.now,
   });
+  // A test account jumped to 90% would otherwise keep its earlier sessions'
+  // reservations and get a zero budget; release them as real use would have.
+  if (input.nearLimit) ctx.db.run("UPDATE billing_grants SET settled = budget");
 };
 
 export const grantAdminCredit = (
@@ -908,6 +986,7 @@ export const grantAdminCredit = (
     credit_purchased: row.credit_purchased + amount,
     updated_at: ctx.now,
   });
+  scheduleCostExport(ctx);
   return { granted: true };
 };
 
@@ -1266,6 +1345,7 @@ const applyStripeEventInOrder = async (ctx: OwnerContext, event: StripeEvent): P
           credit_purchased: row.credit_purchased + amount,
           updated_at: ctx.now,
         });
+        scheduleCostExport(ctx);
         break;
       }
       const subscriptionId = subscriptionIdOf(object);
@@ -1347,7 +1427,7 @@ const status = (ctx: {
   const config = billingConfig(ctx.env);
   const row = readAccount(ctx.db, ctx.now);
   const snapshot = usageSnapshot(config, row, ctx.now);
-  const access = accessFor(config, row, ctx.now, reservedGrants(ctx.db, ctx.now));
+  const access = accessFor(config, row, ctx.now, reservedGrants(ctx.db, ctx.now), MIN_MODEL_HOLD_MICRO_CENTS);
   return {
     authenticated: true,
     isAnonymous: false,
@@ -1372,6 +1452,7 @@ const status = (ctx: {
       monthlyResetsAt: snapshot.monthly.resetAt,
       reservedUsd: usd(access.reservedMicroCents),
       availableUsd: access.availableMicroCents === null ? null : usd(access.availableMicroCents),
+      lighterModelUntil: access.lighterModelUntil,
     },
     usagePolicy: { kind: "managed_cost" },
     plans: config.plans,
@@ -1394,7 +1475,12 @@ const returnUrlArg = string({ min: 1, max: 2_048 });
 
 export const billingDomain = {
   name: "billing",
-  migrations: [BILLING_MIGRATION, BILLING_COST_LEDGER_MIGRATION, BILLING_CREDIT_NOTE_MIGRATION],
+  migrations: [
+    BILLING_MIGRATION,
+    BILLING_COST_LEDGER_MIGRATION,
+    BILLING_CREDIT_NOTE_MIGRATION,
+    BILLING_COST_CREDIT_MIGRATION,
+  ],
   calls: {
     "billing.checkout": {
       scope: "owner",

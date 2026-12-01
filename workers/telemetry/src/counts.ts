@@ -2,6 +2,7 @@ import {
   ANONYMOUS_COUNTS_MAX_BODY_BYTES,
   anonymousCountDetail,
   anonymousCountEngineDetail,
+  anonymousCountValue,
   isAnonymousCountsBatch,
 } from "@stella/contracts/telemetry/anonymous-counts";
 import { createPseudonymizer } from "./pseudonym.js";
@@ -60,6 +61,11 @@ const readSmallBody = async (request: Request): Promise<string | null> => {
     offset += chunk.byteLength;
   }
   return new TextDecoder("utf-8", { fatal: false, ignoreBOM: false }).decode(bytes);
+};
+
+const valueOf = (event: Parameters<typeof anonymousCountValue>[0]): number[] => {
+  const value = anonymousCountValue(event);
+  return value === null ? [] : [value];
 };
 
 export const handleCounts = async (
@@ -125,7 +131,7 @@ export const handleCounts = async (
         item.eventId,
         anonymousCountEngineDetail(item.event),
       ],
-      doubles: [item.occurredAtMs],
+      doubles: [item.occurredAtMs, ...valueOf(item.event)],
     });
   }
   console.log({

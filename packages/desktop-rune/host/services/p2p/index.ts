@@ -11,6 +11,7 @@ import type { PiChatEventsPayload, PiChatRequest, PiJournalRequest } from "@stel
 import { parseRemoteConversationId, peerTag, type P2pApi, type P2pDevice, type P2pPairing, type P2pPairResult, type P2pPeers, type P2pShortCode, type P2pStatus } from "@stella/contracts/p2p";
 import { createComputerLink, createPeerStore, type ComputerLink, type PeerStore } from "@stella/contracts/p2p-device";
 import { mainContext } from "../main-context";
+import { connectedRunner } from "../stella-runner";
 import type { ElectronApi } from "../renderer-api";
 import { serveDevices } from "./computer";
 import { addLocalOwnerRoute, localDriveFile, localOwnerApi, localOwnerBaseUrl } from "../local-owner";
@@ -18,42 +19,11 @@ import { linkDrive } from "./link-drive";
 import { computerName, engineTransport, hasPairedPeers, linkStarted, localNetworkSetting, p2pDataDir, saveLocalNetworkSetting, startLink } from "./link";
 import { createConfirmStore, createNearbyStore } from "./nearby";
 
-type Runner = {
-  piChat(request: PiChatRequest | PiJournalRequest): Promise<unknown>;
-  waitUntilConnected(ms: number): Promise<unknown>;
-};
-
-type RunnerBindings = { onRunnerChanged(listener: (runner: Runner | null) => void): () => void };
-
-const runner = () => (mainContext()?.state.stellaHostRunner as Runner | null | undefined) ?? null;
 const services = () => mainContext()?.services ?? {};
-
-/** The runner, waiting for startup to create it: a paired device's request can arrive first. */
-const runnerWithin = async (timeoutMs: number): Promise<Runner> => {
-  const current = runner();
-  if (current) return current;
-  const bindings = (mainContext() as { lifecycle?: RunnerBindings } | null)?.lifecycle;
-  if (!bindings) throw new Error("Stella runtime not available");
-  return await new Promise<Runner>((resolve, reject) => {
-    const off = bindings.onRunnerChanged((next) => {
-      if (!next) return;
-      clearTimeout(timer);
-      off();
-      resolve(next);
-    });
-    const timer = setTimeout(() => {
-      off();
-      reject(new Error("Stella runtime not available"));
-    }, timeoutMs);
-  });
-};
 
 const runHere = async (request: PiChatRequest | PiJournalRequest) => {
   const timeoutMs = request.op === "submit" || request.op === "journal.turn" || request.op === "journal.head" ? 30_000 : 5_000;
-  const started = Date.now();
-  const current = await runnerWithin(timeoutMs);
-  await current.waitUntilConnected(Math.max(1, timeoutMs - (Date.now() - started)));
-  return await current.piChat(request);
+  return await (await connectedRunner(timeoutMs)).piChat(request);
 };
 
 let store: PeerStore | null = null;
@@ -129,7 +99,7 @@ export function startP2p(api: ElectronApi): void {
   const transport = engineTransport;
   store = createPeerStore(transport);
   const chatsFile = join(p2pDataDir(), "chats.json");
-  const drives = linkDrive(localOwnerBaseUrl, (computerId, path, offset, length) => chats!.readDrive(computerId, path, offset, length));
+  const drives = linkDrive(localOwnerBaseUrl, (computerId, path, offset, length, preview) => chats!.readDrive(computerId, path, offset, length, preview));
   addLocalOwnerRoute(drives.handle);
   chats = createComputerLink(transport, store, {
     remembered: {
@@ -143,6 +113,7 @@ export function startP2p(api: ElectronApi): void {
     },
     readFile: readLocalChunk,
     driveUrl: drives.url,
+    drivePreviewUrl: drives.previewUrl,
   });
   nearby = createNearbyStore(transport);
   confirms = createConfirmStore(transport);

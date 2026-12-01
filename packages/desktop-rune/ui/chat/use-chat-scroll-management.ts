@@ -47,11 +47,13 @@ const PHONE_THUMB_FADE_MS = 500;
 const MANUAL_SCROLL_SETTLE_MS = 140;
 const FOLLOW_REARM_THRESHOLD_PX = 24;
 /**
- * A reader this close to the end when something lands below (a message, a card, an image laid out late)
- * is pulled down to it on a glide; farther up, nothing moves. The engine only follows a viewport that sits
- * on its very end, so without this a reader a few points short of it was left behind.
+ * Near the end means a reader only a touch short of it, as if nudged up by accident: the latest message's last
+ * line or two hidden (the column's 28 pt bottom padding plus about a line and a half). When something lands
+ * below, that reader is pulled down to it on a glide. Anyone farther up is reading and nothing moves. A fixed
+ * distance, not a share of the window or the message, so a tall reply never widens it. The engine only
+ * follows a viewport that sits on its very end, so without this a reader a few points short was left behind.
  */
-const NEAR_END_PULL_PX = 160;
+const NEAR_END_PULL_PX = 64;
 const GESTURE_IDLE_MS = 160;
 const PROGRAMMATIC_MS = 700;
 /** packages/mobile's POST_SEND_REANCHOR_WINDOW_MS: how long a sent message is kept placed above the composer as its row settles. */

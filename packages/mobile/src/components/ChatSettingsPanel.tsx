@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { Text } from "./Text";
 import Animated, {
@@ -14,7 +14,7 @@ import {
   ThinkingRow,
   accountsEngine,
 } from "./chat-settings/BrainSection";
-import { Hairline, KIT, SectionLabel } from "./chat-settings/kit";
+import { Hairline, KIT, Note, SectionLabel } from "./chat-settings/kit";
 import { PlaceSwitcher } from "./chat-settings/PlaceSwitcher";
 import { BrainPage, ProvidersPage } from "./chat-settings/ProviderPages";
 import { DrawerScrollView } from "./sidebar/DrawerStage";
@@ -26,11 +26,15 @@ import {
   SidebarTopFade,
 } from "./sidebar/SidebarPanel";
 import { authClient } from "../lib/auth-client";
+import { useBackendView } from "../lib/backend";
 import { useDrawerOpen, useDrawerSide } from "../lib/drawer";
 import { tapLight } from "../lib/haptics";
 import { useComputerControl } from "../lib/main-shell-store";
+import type { ModelSettings } from "../lib/use-cloud-model-settings";
 import { takeChatSettingsBrainRequest } from "../lib/connect-plan";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
+import { lighterModelLine } from "@stella/contracts/billing-usage-copy";
+import { UsageLimitBars } from "./UsageLimitBars";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { useColors } from "../theme/theme-context";
@@ -41,9 +45,21 @@ type Route =
   | { name: "accounts" }
   | { name: "brain"; id: string; from: "home" | "providers" };
 
-export function ChatSettingsPanel({ width }: { width: number }) {
+/**
+ * The chat's settings: where it runs, its model and reasoning, and the engine's account. A paired
+ * computer's own chat passes `computer`: its model is that computer's, and where it runs and its
+ * sign-ins are that computer's own, so those rows give way to what the chat adds (`extra`).
+ */
+export function ChatSettingsPanel({
+  width,
+  computer: computerChat,
+}: {
+  width: number;
+  computer?: { settings: ModelSettings; extra?: ReactNode };
+}) {
   const colors = useColors();
   const t = useT();
+  const locale = useLocale();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const session = authClient.useSession();
@@ -51,7 +67,8 @@ export function ChatSettingsPanel({ width }: { width: number }) {
   const open = useDrawerOpen();
   const active = useDrawerSide() === "end" && open;
   const signedIn = Boolean(session.data?.user);
-  const showDestinations = computer !== null || signedIn;
+  const billingStatus = useBackendView("billing.status", signedIn ? {} : "skip").value;
+  const showDestinations = !computerChat && (computer !== null || signedIn);
   const contentWidth = width - KIT.gutter * 2;
   const [route, setRoute] = useState<Route>({ name: "home" });
   const [forward, setForward] = useState(true);
@@ -84,8 +101,19 @@ export function ChatSettingsPanel({ width }: { width: number }) {
     }
   };
 
-  const settings = computer?.model?.settings;
-  const accountsFor = settings ? accountsEngine(settings) : null;
+  const settings = computerChat ? computerChat.settings : computer?.model?.settings;
+  const accountsFor = settings && !computerChat ? accountsEngine(settings) : null;
+  const stellaUsage = useMemo(() => {
+    if (!signedIn || settings?.engine !== "stella" || !billingStatus) return null;
+    const usage = billingStatus.usage;
+    if (!usage || billingStatus.usagePolicy.kind !== "managed_cost") return null;
+    const oneTime = usage.lifetimeLimitUsd !== null;
+    return {
+      status: billingStatus,
+      lighterText: lighterModelLine(billingStatus, Date.now(), locale, t),
+      pacingText: oneTime ? null : t("billing.v3.usage.pacingNote"),
+    };
+  }, [billingStatus, locale, settings?.engine, signedIn, t]);
   const title = t("mobile.nav.chatSettingsLabel");
   let i = 0;
 
@@ -135,6 +163,21 @@ export function ChatSettingsPanel({ width }: { width: number }) {
               />
             </Rise>
 
+            {stellaUsage ? (
+              <Rise i={i++}>
+                <Hairline space={14} />
+                <SectionLabel>{t("billing.v3.usage.title")}</SectionLabel>
+                <View style={styles.usageBlock}>
+                  <UsageLimitBars status={stellaUsage.status} compact />
+                  {stellaUsage.lighterText ? (
+                    <Note>{stellaUsage.lighterText}</Note>
+                  ) : stellaUsage.pacingText ? (
+                    <Note>{stellaUsage.pacingText}</Note>
+                  ) : null}
+                </View>
+              </Rise>
+            ) : null}
+
             {settings.supportsEffortSelection ? (
               <Rise i={i++}>
                 <Hairline space={14} />
@@ -152,6 +195,13 @@ export function ChatSettingsPanel({ width }: { width: number }) {
               </Rise>
             ) : null}
           </>
+        ) : null}
+
+        {computerChat?.extra ? (
+          <Rise i={i++}>
+            <Hairline space={14} />
+            {computerChat.extra}
+          </Rise>
         ) : null}
       </>
     ) : (
@@ -259,5 +309,8 @@ const makeStyles = (colors: Colors) =>
       fontFamily: fonts.display.semiBold,
       fontSize: 27,
       letterSpacing: -0.6,
+    },
+    usageBlock: {
+      gap: 4,
     },
   });

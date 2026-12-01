@@ -42,7 +42,6 @@ import { MessageAttachments } from "@/app/chat/evidence/MessageAttachments";
 import {
   isBrowserUploadId,
   SendFailedMark,
-  SendPendingMark,
   UploadFailedMark,
 } from "@/app/chat/SendFailureMarks";
 import {
@@ -61,6 +60,7 @@ import { AppPreviewCard } from "@/features/cloud/AppPreviewCard";
 import { extractStellaAppLinkSlugs } from "@stella/contracts/workspace-apps";
 import { VoiceSessionCard } from "@/app/chat/VoiceSessionCard";
 import { ReminderFireCard } from "@/features/reminders/ReminderFireCard";
+import { ConnectPlanChoices } from "@/features/chat/connect-plan/ConnectPlanChoices";
 import { WelcomeMessage } from "@/features/welcome/WelcomeMessage";
 import { ScheduleNotices } from "@/features/schedule/ScheduleNotices";
 import { ReplyPreview } from "@/app/chat/ReplyPreview";
@@ -612,11 +612,6 @@ export const UserMessageRow = memo(
         )}
         {row.sendFailed ? (
           <SendFailedMark clientMsgId={row.id} reason={row.sendFailed} />
-        ) : row.sendPending ? (
-          <SendPendingMark
-            state={row.sendPending}
-            sinceMs={row.timestampMs ?? null}
-          />
         ) : null}
       </div>
     );
@@ -830,7 +825,7 @@ export const AssistantMessageRow = memo(
             <div className="message-line message-line--assistant">
               <div className="assistant-message-text chat-bubble-text">
                 {row.welcome ? (
-                  <WelcomeMessage />
+                  <WelcomeMessage mark={row.welcome} conversationId={conversationId ?? null} />
                 ) : (
                   <ReplyTextWithViews text={bodyText} cacheKey={row.cacheKey} hiddenFilePaths={hiddenFileKeys} />
                 )}
@@ -896,6 +891,13 @@ export const AssistantMessageRow = memo(
           {hasMapArtifacts && row.mapArtifacts && (
             <MapRouteCards cards={row.mapArtifacts} />
           )}
+          {row.connectPlan ? (
+            <ConnectPlanChoices
+              conversationId={conversationId ?? null}
+              {...(row.connectPlan.recommended ? { recommended: row.connectPlan.recommended } : {})}
+              continueAfter
+            />
+          ) : null}
           {row.officePreviewRef && (
             <OfficePreviewCard previewRef={row.officePreviewRef} />
           )}

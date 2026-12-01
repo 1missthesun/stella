@@ -117,7 +117,7 @@ declare module "@stella/view" {
       src: string;
       alt?: string;
       fit?: "cover" | "contain";
-      /** Opens full size on press, with pinch and scroll zoom. */
+      /** Opens full size on press, with pinch and scroll zoom. On by default, except inside a Pressable or below 96 pt; `false` turns it off. */
       zoomable?: boolean;
     }
   >;
@@ -125,8 +125,16 @@ declare module "@stella/view" {
   export const Icon: HostComponent<{ key?: Key; name: IconName; size?: number; color?: Color }>;
   /** Source code, monospaced and selectable. */
   export const Code: HostComponent<{ key?: Key; children: string; language?: string }>;
-  export const Video: HostComponent<Pick<BoxProps, "key" | "width" | "height" | "aspect" | "radius"> & { src: string; autoplay?: boolean; loop?: boolean; muted?: boolean; fit?: "cover" | "contain" }>;
-  export const Audio: HostComponent<{ key?: Key; src: string; autoplay?: boolean; loop?: boolean; title?: string }>;
+  /**
+   * A video player with the controls every browser has, built in: play/pause, a timeline to
+   * scrub, time, volume and mute, full screen, keys (Space/K, ←/→ 5 s, J/L 10 s, ↑/↓ volume,
+   * M, F, 0–9) and a press on the picture to play or pause. 16:9 unless `aspect` or `height`.
+   * `autoplay` always starts muted (the viewer unmutes). `controls={false}` is a bare picture
+   * for a decorative clip (pair it with `autoplay muted loop`).
+   */
+  export const Video: HostComponent<Pick<BoxProps, "key" | "width" | "height" | "aspect" | "radius"> & { src: string; autoplay?: boolean; loop?: boolean; muted?: boolean; fit?: "cover" | "contain"; controls?: boolean }>;
+  /** An audio player: play/pause, a timeline to scrub, time, volume and mute, keys. Sound never starts by itself: `autoplay` is ignored. */
+  export const Audio: HostComponent<{ key?: Key; src: string; autoplay?: boolean; loop?: boolean; muted?: boolean; title?: string }>;
   /** A progress bar; leave out `value` for an ongoing activity. */
   export const Progress: HostComponent<{ key?: Key; value?: number; color?: Color; width?: Size }>;
 
@@ -202,7 +210,11 @@ declare module "@stella/view" {
     key: keyof Row & string;
     title: string;
     align?: "start" | "center" | "end";
-    /** Points, or a share of the free width ("2fr"). */
+    /**
+     * Points, or a share of the free width ("2fr"). Usually best left out: columns fit their values.
+     * A column of short values (numbers, amounts, ranges with units, or `align` end or center) is
+     * never narrower than its values on one line, whatever width it is given.
+     */
     width?: number | `${number}fr`;
     format?: "number" | "currency" | "percent" | "date";
     /** ISO 4217 code for `format: "currency"` ("EUR", "JPY"); the user's local currency when left out. */

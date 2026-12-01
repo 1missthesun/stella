@@ -147,13 +147,15 @@ const loadPublicJwksDirect = async (env: Cloudflare.Env): Promise<{ keys: unknow
   return keys.length > 0 ? { keys } : null;
 };
 
+export const loadPublicJwks = async (env: Cloudflare.Env): Promise<unknown> => {
+  const direct = await loadPublicJwksDirect(env).catch(() => null);
+  if (direct) return direct;
+  const { createAuth } = await import("./auth/auth.js");
+  return await createAuth(env).api.getJwks();
+};
+
 const loadUserKeys = async (env: Cloudflare.Env): Promise<UserKeys> => {
-  const load = (async () => {
-    const direct = await loadPublicJwksDirect(env).catch(() => null);
-    if (direct) return importUserKeys(direct);
-    const { createAuth } = await import("./auth/auth.js");
-    return importUserKeys(await createAuth(env).api.getJwks());
-  })();
+  const load = (async () => importUserKeys(await loadPublicJwks(env)))();
   const loaded = await withInfrastructureDeadline(load, USER_KEYS_LOAD_TIMEOUT_MS, "jwks_load_timeout");
   userKeys = loaded;
   return loaded;

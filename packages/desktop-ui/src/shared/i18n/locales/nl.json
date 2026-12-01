@@ -262,7 +262,8 @@
         "reasoningUpdateFailed": "Redeneerinspanning bijwerken mislukt.",
         "triggerLabel": "Model: {model}",
         "unavailable": "Niet beschikbaar",
-        "updateFailedTitle": "Kon modelinstellingen niet bijwerken"
+        "updateFailedTitle": "Kon modelinstellingen niet bijwerken",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Engines",
@@ -580,14 +581,14 @@
         "oneTimeNote": "Eenmalig, wordt niet gereset",
         "used": "Gebruikt",
         "held": "Gereserveerd door lopend werk",
-        "rolling": "Komende {hours} uur",
-        "weekly": "Deze week",
+        "rolling": "Limiet van {hours} uur",
+        "weekly": "Weeklimiet",
         "resets": "Reset: {date}",
         "startsNext": "Begint bij je volgende gebruik",
         "credit": "Extra tegoed",
         "creditHint": "Gebruikt zodra het budget van je abonnement op is.",
         "outTitle": "Je gebruik is voorlopig op",
-        "outBody": "Je budget wordt gereset: {date}. Voeg tegoed toe of upgrade om nu door te gaan.",
+        "outBody": "Hij wordt {date} gereset. Voeg tegoed toe of upgrade om nu verder te gaan.",
         "outBodyNoDate": "Voeg tegoed toe of upgrade om nu door te gaan.",
         "freeOutTitle": "Je hebt je gratis gebruik opgebruikt",
         "freeOutBody": "Kies een abonnement of voeg tegoed toe om door te gaan.",
@@ -598,7 +599,18 @@
         "usedMonth": "gebruikt deze maand",
         "usedOneTime": "van je gratis gebruik gebruikt",
         "rollingNote": "Spreidt je gebruik zodat één drukke periode niet de hele week opmaakt.",
-        "weeklyNote": "Spreidt je gebruik zodat één week niet de hele maand opmaakt."
+        "weeklyNote": "Spreidt je gebruik zodat één week niet de hele maand opmaakt.",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Je hebt {percent} van je limiet van {hours} uur gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model.",
+          "weekly": "Je hebt {percent} van je weeklimiet gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model.",
+          "monthly": "Je hebt {percent} van het tegoed van deze maand gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model."
+        },
+        "outLimit": {
+          "rolling": "Je hebt je hele limiet van {hours} uur gebruikt",
+          "weekly": "Je hebt je hele weeklimiet gebruikt",
+          "monthly": "Je hebt het hele tegoed van deze maand gebruikt"
+        }
       },
       "plan": {
         "title": "Abonnement",
@@ -625,7 +637,14 @@
         "media": "Afbeelding, video, muziek en 3D",
         "voice": "Dicteren en voorlezen",
         "drive": "{size} Drive-opslag",
-        "byok": "Gebruik je eigen modellen en sleutels"
+        "byok": "Gebruik je eigen modellen en sleutels",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Extra tegoed",
@@ -706,7 +725,12 @@
       "bubble": "Je gratis Stella-gebruik is op. Koppel je ChatGPT-, Claude- of Gemini-abonnement om gratis verder te gaan, of neem Stella Plus.",
       "pillLead": "Heb je Claude, ChatGPT of Gemini?",
       "pillLeadChatGpt": "Heb je ChatGPT?",
-      "pillAction": "Koppel je abonnement"
+      "pillAction": "Koppel je abonnement",
+      "continue": "Ik heb {plan} gekoppeld. Ga verder.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…"
     }
   },
   "cloudBrowser": {
@@ -2435,6 +2459,7 @@
       "local": {
         "hint": "Elke lokale OpenAI-compatibele server, zoals Ollama.",
         "modelNameAriaLabel": "Naam lokaal model",
+        "none": "Er draait geen modelserver op deze computer. Open Ollama of LM Studio met een gedownload model, of voeg je server toe onder Aangepast.",
         "serverUrlAriaLabel": "URL lokale server"
       },
       "openRouter": {
@@ -2842,9 +2867,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Volledig scherm sluiten",
+      "fullScreen": "Volledig scherm",
+      "mute": "Dempen",
       "pause": "Pauzeren",
       "play": "Afspelen",
-      "seek": "Zoeken"
+      "seek": "Zoeken",
+      "unmute": "Dempen opheffen",
+      "video": "Video",
+      "volume": "Volume"
     },
     "browser": {
       "connected": "Browser verbonden",

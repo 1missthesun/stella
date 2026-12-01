@@ -39,6 +39,7 @@ export function legibleGlass(t: Tokens, shadows: Material["shadows"], veil = t.d
         veil,
         adapt: 0.2,
         tint,
+        interactive: false,
       },
     },
   };

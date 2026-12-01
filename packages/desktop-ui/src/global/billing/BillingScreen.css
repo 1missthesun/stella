@@ -194,7 +194,7 @@
 }
 
 .billing-meter-used[data-full] {
-  background: var(--destructive);
+  background: var(--billing-ink);
 }
 
 .billing-meter-held {

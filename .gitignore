@@ -31,6 +31,8 @@ DEV-CONTEXT.md
 /packages/desktop/.dev-electron-bundle-fingerprint.json
 /packages/desktop/.electron-dev-app.pid
 /packages/desktop/dist-electron/
+# Its new name on the branch that removes Electron; ignored ahead of it so undoing that update leaves no untracked folder.
+/packages/desktop/dist/
 /packages/desktop/release/
 /packages/desktop/resources/bun/current/
 /packages/desktop/resources/git/current/

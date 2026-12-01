@@ -1,14 +1,19 @@
 // Files of a paired computer's own Drive, read on this device: the computer's `drive.fileUrl` names
 // its own loopback, so the device link hands this device a URL on its own loopback instead, and
-// answers it (ranges included) with the computer's file read chunk by chunk over the link.
+// answers it (ranges included) with the computer's file read chunk by chunk over the link. A web
+// page's preview (`drive.pagePreview`) comes the same way, whole.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { DriveFileUrl } from "@stella/contracts/backend/drive";
+import type { DriveFileUrl, DrivePagePreview } from "@stella/contracts/backend/drive";
 import type { P2pFileChunk } from "@stella/contracts/p2p";
+import { PAGE_PREVIEW_CONTENT_TYPE, PAGE_PREVIEW_MAX_BYTES, PAGE_PREVIEW_SHAPES, type PagePreviewShape } from "@stella/contracts/page-preview";
 
 const PATH = "/link/drive";
 
-type ReadDrive = (computerId: string, path: string, offset: number, length: number) => Promise<P2pFileChunk>;
+type ReadDrive = (computerId: string, path: string, offset: number, length: number, preview?: PagePreviewShape) => Promise<P2pFileChunk>;
+
+/** A preview can be a PNG where the computer couldn't make a JPEG: four times a JPEG's room. */
+const PREVIEW_MAX_BYTES = PAGE_PREVIEW_MAX_BYTES * 4;
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -21,13 +26,33 @@ const safeHeaderName = (name: string) => name.replace(/[^\w .()-]/g, "_").slice(
 export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
   const key = randomBytes(32);
   const sign = (parts: string[]) => createHmac("sha256", key).update(parts.join("\n")).digest("base64url");
-  const fields = ["c", "p", "n", "t", "z", "e"] as const;
+  const fields = ["c", "p", "n", "t", "z", "e", "v"] as const;
 
-  const url = (computerId: string, file: DriveFileUrl): string => {
-    const values = [computerId, file.path, file.name, file.contentType, String(file.sizeBytes), String(file.expiresAt)];
+  const signedUrl = (values: string[]): string => {
     const query = new URLSearchParams(fields.map((field, index) => [field, values[index]!]));
     query.set("s", sign(values));
     return `${baseUrl()}${PATH}?${query}`;
+  };
+
+  const url = (computerId: string, file: DriveFileUrl): string =>
+    signedUrl([computerId, file.path, file.name, file.contentType, String(file.sizeBytes), String(file.expiresAt), ""]);
+
+  const previewUrl = (computerId: string, preview: DrivePagePreview, shape: PagePreviewShape): string =>
+    signedUrl([computerId, preview.path, `${preview.path.split("/").pop() || "page"}.jpg`, PAGE_PREVIEW_CONTENT_TYPE, "", String(preview.expiresAt), shape]);
+
+  /** A page's preview, read whole (its size is known only once the computer has drawn it). */
+  const previewBytes = async (computerId: string, path: string, shape: PagePreviewShape): Promise<{ bytes: Buffer; mimeType?: string }> => {
+    const parts: Buffer[] = [];
+    let mimeType: string | undefined;
+    for (let offset = 0; ; ) {
+      const chunk = await readDrive(computerId, path, offset, PREVIEW_MAX_BYTES - offset, shape);
+      const bytes = Buffer.from(chunk.data, "base64");
+      parts.push(bytes);
+      offset += bytes.length;
+      mimeType ??= chunk.mimeType;
+      if (chunk.done) return { bytes: Buffer.concat(parts), ...(mimeType ? { mimeType } : {}) };
+      if (bytes.length === 0 || offset >= PREVIEW_MAX_BYTES) throw new Error("The page preview stopped coming.");
+    }
   };
 
   const stream = (computerId: string, path: string, start: number, end: number) => {
@@ -60,7 +85,22 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
     if (expected.length !== given.length || !timingSafeEqual(expected, given) || !(Number(values[5]) > Date.now())) {
       return Promise.resolve(new Response("Forbidden", { status: 403, headers: CORS }));
     }
-    const [computerId, path, name, contentType, sizeText] = values as [string, string, string, string, string];
+    const [computerId, path, name, contentType, sizeText, , previewText] = values as [string, string, string, string, string, string, string];
+    const shape = PAGE_PREVIEW_SHAPES.find((entry) => entry === previewText);
+    if (shape) {
+      return previewBytes(computerId, path, shape).then(
+        ({ bytes, mimeType }) =>
+          new Response(request.method === "HEAD" ? null : new Uint8Array(bytes), {
+            headers: {
+              ...CORS,
+              "content-type": mimeType || contentType,
+              "content-length": String(bytes.length),
+              "cache-control": "private, max-age=3600",
+            },
+          }),
+        () => new Response("Not found", { status: 404, headers: CORS }),
+      );
+    }
     const size = Number(sizeText);
     const headers = {
       ...CORS,
@@ -87,5 +127,5 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
     return Promise.resolve(new Response(body, { status, headers: { ...headers, ...extra } }));
   };
 
-  return { url, handle };
+  return { url, previewUrl, handle };
 }

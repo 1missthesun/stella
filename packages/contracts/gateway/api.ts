@@ -153,6 +153,7 @@ export type GatewayErrorCode =
   | "tier_paused"
   | "owner_suspended"
   | "challenge_required"
+  | "account_resetting"
   | "dpop_invalid"
   | "engine_sign_in_required"
   | "body_too_large"

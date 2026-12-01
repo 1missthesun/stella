@@ -212,6 +212,9 @@ const PLAN_TTL_MS = 10 * 60_000;
 const APPLY_ANNOUNCE_TIMEOUT_MS = 8_000;
 const ACCESS_ATTEMPTS = 5;
 
+const isRetryableUnavailable = (error: unknown): error is BackendRequestError =>
+  error instanceof BackendRequestError && error.code === "UNAVAILABLE" && error.retryable === true;
+
 const NO_UPSTREAM: AppSourceState["upstream"] = {
   status: "none",
   count: 0,
@@ -345,6 +348,8 @@ export class AppSourceService {
   private syncWanted = false;
   private syncNotBefore = 0;
   private syncFailures = 0;
+  /** Syncs that found the account's fork still being made; spaces out the next look. */
+  private forkWaits = 0;
   private syncTimer: NodeJS.Timeout | null = null;
   private published: string | null = null;
   private syncedFor: string | null = null;
@@ -358,6 +363,8 @@ export class AppSourceService {
   private timers: NodeJS.Timeout[] = [];
   private backend: { baseUrl: string; lease: BackendClientLease } | null = null;
   private access: SourceAccess | null = null;
+  /** The backend at this URL predates appSource.remotes, so appSource.access (which always makes a fork) is used. */
+  private remotesUnsupported: string | null = null;
   private forkBranch: string | null = null;
   private forkUnrelated = false;
   private shares = new Map<string, Share>();
@@ -1951,7 +1958,7 @@ export class AppSourceService {
     this.fetchingResult = sha;
     const cwd = this.options.stellaAppDir;
     try {
-      const fork = (await this.sourceAccess())?.fork;
+      const fork = (await this.sourceAccess({ lookForFork: true }))?.fork;
       if (!fork) return;
       await git(
         cwd,
@@ -2132,7 +2139,7 @@ export class AppSourceService {
           this.options.log("app-source.update-share-superseded", { version: version.slice(0, 12) });
           return true;
         }
-        const fork = (await this.sourceAccess())?.fork;
+        const fork = await this.forkAccess();
         if (!fork) throw new Error("No fork to share the merged version through.");
         await git(
           this.options.stellaAppDir,
@@ -2952,6 +2959,7 @@ export class AppSourceService {
   private forgetAccount() {
     this.options.log("app-source.account-changed", {});
     this.access = null;
+    this.forkWaits = 0;
     this.forkBranch = null;
     this.forkUnrelated = false;
     this.shares.clear();
@@ -2984,6 +2992,8 @@ export class AppSourceService {
 
   private onForkPush(pushedAt: number | null) {
     if (pushedAt === null || pushedAt === this.forkPushSeen) return;
+    // Another computer made the account's fork since this one last asked: ask again so the next sync reads it.
+    if (this.access && this.access.owner !== null && !this.access.fork) this.access = null;
     const first = this.forkPushSeen === null;
     this.forkPushSeen = pushedAt;
     if (first) {
@@ -3025,6 +3035,7 @@ export class AppSourceService {
     const cwd = this.options.stellaAppDir;
     const target = this.published;
     let outcome: "done" | "deferred" | "failed" = "failed";
+    let forkWait: number | null = null;
     try {
       const worktrees = await listWorktrees(cwd);
       if (worktrees.some((tree) => tree.branch?.startsWith(DRAFT_REF_PREFIX))) {
@@ -3039,14 +3050,35 @@ export class AppSourceService {
         outcome = "done";
         return;
       }
-      if (access.fork) {
-        await this.syncWithFork(cwd, access.fork).catch((error) => {
-          this.options.log("app-source.fork-sync-failed", {
-            message: errorMessage(error),
-          });
+      // Published Stella first: whether this computer has changes of its own (and so needs a fork) is read against it.
+      const upstreamFailure = await this.fetchUpstream(cwd, access.upstream).then(
+        () => null,
+        (error: unknown) => error ?? new Error("Update check failed."),
+      );
+      await (async () => {
+        let fork = access.fork;
+        if (!fork && (await this.hasOwnChanges(cwd))) {
+          try {
+            fork = await this.forkAccess(1);
+          } catch (error) {
+            // Making a fork takes Artifacts minutes and can fail for a while: look again later, backing off, rather
+            // than holding this sync (updates from published Stella carry on meanwhile).
+            const hint = isRetryableUnavailable(error) ? (error.retryAfterMs ?? 0) : 0;
+            forkWait = Math.min(SYNC_RETRY_MAX_MS, Math.max(hint, SYNC_RETRY_MS) * 2 ** this.forkWaits);
+            this.forkWaits += 1;
+            throw error;
+          }
+        }
+        if (!fork) return;
+        this.forkWaits = 0;
+        await this.syncWithFork(cwd, fork);
+      })().catch((error) => {
+        this.options.log("app-source.fork-sync-failed", {
+          message: errorMessage(error),
+          ...(forkWait === null ? {} : { retryInMs: forkWait }),
         });
-      }
-      await this.fetchUpstream(cwd, access.upstream);
+      });
+      if (upstreamFailure) throw upstreamFailure;
       outcome = "done";
     } catch (error) {
       this.options.log("app-source.sync-failed", {
@@ -3057,6 +3089,11 @@ export class AppSourceService {
       if (outcome === "done") {
         this.syncFailures = 0;
         this.syncedFor = target;
+        if (forkWait !== null && !this.syncWanted) {
+          this.syncWanted = true;
+          this.syncReason = "fork-preparing";
+          this.syncNotBefore = steadyNow() + forkWait;
+        }
       } else if (outcome === "failed") {
         this.syncWanted = true;
         this.syncReason = "retry";
@@ -3126,7 +3163,18 @@ export class AppSourceService {
   }
 
   private pushToFork() {
-    if (!this.forkBranch) return;
+    if (!this.forkBranch) {
+      // No fork yet (most accounts never change Stella): the first change of this computer's own makes one.
+      const access = this.access;
+      if (access && access.owner !== null && !access.fork) {
+        void this.hasOwnChanges(this.options.stellaAppDir)
+          .then((own) => {
+            if (own && !this.disposed) this.wantSync("changes");
+          })
+          .catch(() => undefined);
+      }
+      return;
+    }
     void (async () => {
       const fork = (await this.sourceAccess())?.fork;
       if (fork) await this.pushIfAhead(this.options.stellaAppDir, fork);
@@ -3148,7 +3196,28 @@ export class AppSourceService {
       this.notShared = null;
       if (forkTip === head) this.forkCurrent(cwd);
     } else if (!(await isAncestor(cwd, forkTip, head))) {
-      this.shareLater(cwd, fork);
+      if (await this.onlyPublished(cwd, forkTip)) {
+        // The fork holds nothing but published Stella (made just now, from a newer version than this computer's),
+        // so this computer's changes replace it instead of being merged with an update first. The lease keeps a
+        // push another computer made in between.
+        this.notShared = null;
+        await git(
+          cwd,
+          [
+            "push",
+            "--quiet",
+            `--force-with-lease=refs/heads/${fork.branch}:${forkTip}`,
+            fork.remote,
+            `HEAD:refs/heads/${fork.branch}`,
+          ],
+          { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
+        );
+        await git(cwd, ["update-ref", ref, head]);
+        pushed = true;
+        this.forkCurrent(cwd);
+      } else {
+        this.shareLater(cwd, fork);
+      }
     } else {
       this.notShared = null;
       await git(
@@ -3338,7 +3407,34 @@ export class AppSourceService {
     return true;
   }
 
-  private async sourceAccess(): Promise<SourceAccess | null> {
+  /** HEAD holds commits published Stella doesn't: the only time a computer needs a fork to push to. */
+  private async hasOwnChanges(cwd: string) {
+    if (!this.upstreamTracked) return false;
+    const ahead = await gitRaw(cwd, ["rev-list", "--count", "--max-count=1", `${UPSTREAM_REF}..HEAD`]);
+    return ahead.code === 0 && Number(ahead.stdout.trim()) > 0;
+  }
+
+  private async onlyPublished(cwd: string, commit: string) {
+    return this.upstreamTracked && (await isAncestor(cwd, commit, UPSTREAM_REF));
+  }
+
+  /** The account's fork, made now if there is none. Only a computer with changes of its own to push asks for it. */
+  private async forkAccess(attempts = ACCESS_ATTEMPTS): Promise<ForkAccess | null> {
+    const access = await this.sourceAccess();
+    if (!access || access.owner === null) return null;
+    if (access.fork) return access.fork;
+    const baseUrl = this.backendUrl();
+    if (!baseUrl) return null;
+    const made = await this.callAccess(baseUrl, "appSource.access", attempts);
+    if (this.access !== access) {
+      throw new Error("The account changed while checking for updates.");
+    }
+    this.access = { owner: access.owner, ...made };
+    this.options.log("app-source.fork-made", {});
+    return this.access.fork;
+  }
+
+  private async sourceAccess(options: { lookForFork?: boolean } = {}): Promise<SourceAccess | null> {
     await this.checkLinkedCheckout();
     const baseUrl = this.backendUrl();
     if (!baseUrl) return null;
@@ -3348,6 +3444,7 @@ export class AppSourceService {
     if (
       cached &&
       cached.owner === owner &&
+      !(options.lookForFork && owner !== null && !cached.fork) &&
       Math.min(cached.upstream.expiresAt, cached.fork?.expiresAt ?? Infinity) -
         60_000 >
         serverNow()
@@ -3406,30 +3503,46 @@ export class AppSourceService {
   private async accountAccess(
     baseUrl: string,
   ): Promise<Omit<SourceAccess, "owner">> {
+    if (this.remotesUnsupported !== baseUrl) {
+      try {
+        return await this.callAccess(baseUrl, "appSource.remotes");
+      } catch (error) {
+        const older =
+          error instanceof BackendRequestError &&
+          error.code === "NOT_FOUND" &&
+          error.message.startsWith("Unknown function");
+        if (!older) throw error;
+        this.remotesUnsupported = baseUrl;
+      }
+    }
+    return await this.callAccess(baseUrl, "appSource.access");
+  }
+
+  private async callAccess(
+    baseUrl: string,
+    name: "appSource.remotes" | "appSource.access",
+    attempts = ACCESS_ATTEMPTS,
+  ): Promise<Omit<SourceAccess, "owner">> {
     const client = this.backendClient(baseUrl);
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const { fork, upstream } = await client.call(
-          "appSource.access",
-          {},
-        );
+        const { fork, upstream } =
+          name === "appSource.access"
+            ? await client.call("appSource.access", {})
+            : await client.call("appSource.remotes", {});
         return {
-          fork: {
-            remote: fork.remote,
-            branch: fork.defaultBranch,
-            token: fork.token,
-            expiresAt: fork.expiresAt,
-          },
+          fork: fork
+            ? {
+                remote: fork.remote,
+                branch: fork.defaultBranch,
+                token: fork.token,
+                expiresAt: fork.expiresAt,
+              }
+            : null,
           upstream,
         };
       } catch (error) {
-        if (
-          attempt < ACCESS_ATTEMPTS &&
-          error instanceof BackendRequestError &&
-          error.code === "UNAVAILABLE" &&
-          error.retryable &&
-          !this.disposed
-        ) {
+        if (attempt < attempts && isRetryableUnavailable(error) && !this.disposed) {
           await delay(error.retryAfterMs ?? 2_000);
           continue;
         }

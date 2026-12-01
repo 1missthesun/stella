@@ -59,6 +59,13 @@
   "analytics_engine_datasets": [
     { "binding": "COUNTS", "dataset": "stella_anonymous_counts_dev" }
   ],
+  "services": [
+    {
+      "binding": "AUTH_KEYS",
+      "service": "stella-v2-cloud-builder-dev",
+      "entrypoint": "AuthKeys"
+    }
+  ],
   "env": {
     "production": {
       "name": "stella-v2-telemetry",
@@ -100,6 +107,13 @@
       ],
       "analytics_engine_datasets": [
         { "binding": "COUNTS", "dataset": "stella_anonymous_counts" }
+      ],
+      "services": [
+        {
+          "binding": "AUTH_KEYS",
+          "service": "stella-v2-cloud-builder-prod",
+          "entrypoint": "AuthKeys"
+        }
       ]
     }
   }

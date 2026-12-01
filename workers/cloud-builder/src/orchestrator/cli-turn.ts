@@ -32,7 +32,11 @@ import {
   LOCAL_TURN_LEASE_KEY,
 } from "./constants.js";
 import type { ComposerPrewarmRequest } from "@stella/contracts/composer-prewarm";
-import { cloudTurnRefusal, snapshotAdmissionRefusal } from "../owner-gate/support.js";
+import {
+  cloudTurnRefusal,
+  snapshotAdmissionRefusal,
+  snapshotAllowsCloudSandbox,
+} from "../owner-gate/support.js";
 import { json, log, previewArgs } from "./support.js";
 import { OrchestratorTools } from "./tools.js";
 import { ownerGateStub } from "../rpc-release.js";
@@ -75,6 +79,9 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
           conversationId: binding.authority.conversationId,
           audience: binding.authority.audience,
           budgetMicroCents: binding.authority.budgetMicroCents,
+          ...(binding.authority.lighterUntil !== undefined
+            ? { lighterUntil: binding.authority.lighterUntil }
+            : {}),
           execution,
         };
       },
@@ -184,14 +191,17 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
     const ownerId = this.journal.ownerId();
     const conversationId = this.conversationId();
     if (!ownerId || !conversationId) return;
+    if (request.execution && request.execution.engine !== "anthropic" && !this.agentSpareMayBeEligible()) {
+      return;
+    }
     this.composerPrewarmCheckedAt = now;
     this.ctx.waitUntil(
-      this.composerPrewarmSkipReason(ownerId, request)
-        .then((skip) => {
-          if (skip) {
+      this.composerPrewarmPlan(ownerId, request)
+        .then((plan) => {
+          if (plan.kind === "skip") {
             log("info", "orchestrator_composer_prewarm_skipped", {
               conversationId,
-              reason: skip,
+              reason: plan.reason,
             });
             return;
           }
@@ -199,30 +209,42 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
           log("info", "orchestrator_composer_prewarm", {
             conversationId,
             target: request.target ?? null,
+            ...(plan.kind === "agent_spare" ? { agentSpareOnly: true } : {}),
           });
-          this.prewarmCliContainer(ownerId, conversationId);
+          if (plan.kind === "agent_spare") {
+            this.prepareAgentSpareFor(ownerId, conversationId, "pi_composer");
+          } else {
+            this.prewarmCliContainer(ownerId, conversationId);
+          }
         })
         .catch(() => undefined),
     );
   }
 
-  private async composerPrewarmSkipReason(
+  /**
+   * What typing in this chat should wake: a Claude Code orchestrator's container (which also boots the owner's
+   * spare), only the owner's spare for an orchestrator that runs here (pi), or nothing.
+   */
+  private async composerPrewarmPlan(
     ownerId: string,
     request: ComposerPrewarmRequest,
-  ): Promise<string | null> {
-    if (this.claudeUsageLimitHeldHere()) return "claude_usage_limit";
+  ): Promise<{ kind: "orchestrator" | "agent_spare" } | { kind: "skip"; reason: string }> {
     const snapshot = await this.ownerGateSnapshot(ownerId);
     const held = snapshotAdmissionRefusal(snapshot);
-    if (held) return held.code;
+    if (held) return { kind: "skip", reason: held.code };
     const execution = request.execution ?? snapshot.execution;
-    if (execution.engine !== "anthropic") return "not_claude_code";
+    const claudeCode = execution.engine === "anthropic";
+    if (claudeCode && this.claudeUsageLimitHeldHere()) return { kind: "skip", reason: "claude_usage_limit" };
+    if (!claudeCode && !snapshotAllowsCloudSandbox(snapshot)) {
+      return { kind: "skip", reason: "subscription_required" };
+    }
     const refusal = cloudTurnRefusal(snapshot, execution, "chat");
-    if (refusal) return refusal.code;
-    if (snapshot.cloudClaudeLoginEnded) return "claude_login_ended";
-    if (request.target === "cloud") return null;
-    return (await this.piBrainPlacesChat(ownerId))
-      ? "computer_holds_conversation"
-      : null;
+    if (refusal) return { kind: "skip", reason: refusal.code };
+    if (claudeCode && snapshot.cloudClaudeLoginEnded) return { kind: "skip", reason: "claude_login_ended" };
+    if (request.target !== "cloud" && (await this.piBrainPlacesChat(ownerId))) {
+      return { kind: "skip", reason: "computer_holds_conversation" };
+    }
+    return { kind: claudeCode ? "orchestrator" : "agent_spare" };
   }
 
   private claudeUsageLimitHeldHere(): boolean {

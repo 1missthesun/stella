@@ -1,5 +1,5 @@
 import { useNavigate, useRouterState } from "../../app/route-store";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useWindowKeys } from "../window-keys";
 
 const TAB_CHORDS = ["mod+t", ...Array.from({ length: 9 }, (_, i) => `mod+${i + 1}`)];
@@ -33,15 +33,14 @@ const SECTION_ICON: Record<string, IconData> = {
 const CHAT_FULL_GAP = 2;
 const TAB_GAP = 2;
 const TAB_MAX = 152;
-const TAB_TIGHT = 104;
 const TAB_COMPACT = 84;
 const TAB_MIN = 40;
 const STRIP_PAD_RIGHT = 0;
 const STRIP_OVERHANG = 0;
 const NEW_TAB_WIDTH = 26;
 const TAB_LEAD = 10 + 18 + 6;
+/** Room kept clear at a tab's right end for its close button, which stands there at every width, never on the left (like Chrome). */
 const TAB_TRAIL = 26;
-const TAB_TRAIL_TIGHT = 10;
 const SEGMENT_H = 26;
 const SEGMENT_R = SEGMENT_H / 2;
 const SETTLE_MS = 170;
@@ -51,7 +50,7 @@ const PILL_MOTION = { dur: 0.34, bounce: 0.18 };
 
 const LABEL = look(fontSize.sm, 500, { lh: 26 / fontSize.sm });
 
-const labelRoom = (width: number) => width - TAB_LEAD - (width < TAB_TIGHT ? TAB_TRAIL_TIGHT : TAB_TRAIL);
+const labelRoom = (width: number) => width - TAB_LEAD - TAB_TRAIL;
 
 const leaveStageViewer = () => {
   if (fileViewer.getSnapshot().mode === "stage") fileViewer.close();
@@ -103,7 +102,7 @@ function tabLook(t: Tokens) {
 type Drag = { id: string; from: number; target: number; dx: number; slots: { x: number; w: number }[]; settling: boolean };
 
 /** desktop-ui's `ShellTopBarTabs` as segments of one glass capsule: pinned Chat, the open tabs (the shown one on a tinted pill that slides from tab to tab), reorder by drag, and + to open more. */
-export function ShellTopBarTabs({ room }: { room: number }) {
+export const ShellTopBarTabs = memo(function ShellTopBarTabs({ room }: { room: number }) {
   const tk = useTokens();
   const l = tabLook(tk);
   const tabs = useSidebarOpenTabs();
@@ -120,13 +119,12 @@ export function ShellTopBarTabs({ room }: { room: number }) {
   const isOpenElsewhere = (tab: SidebarTab) => isDocumentTab(tab) && (viewer.fileId === tab.location || viewer.detached.some((entry) => entry.fileId === tab.location));
   const [menuOpen, setMenuOpenState] = useState(false);
   const emailUnseen = useEmailUnseenCount();
-  const setMenuOpen = (next: boolean) => {
+  const setMenuOpen = useCallback((next: boolean) => {
     setMenuOpenState(next);
     if (next) displaySearchStore.open();
     else displaySearchStore.close();
-  };
+  }, []);
   const widths = useRef(new Map<string, { x: number; w: number }>());
-  const [sizes, setSizes] = useState<Record<string, number>>({});
   const [labelWidths, setLabelWidths] = useState<Record<string, number>>({});
   const [drag, setDrag] = useState<Drag | null>(null);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -202,7 +200,7 @@ export function ShellTopBarTabs({ room }: { room: number }) {
   const showChat = () => {
     leaveStageViewer();
     displayTabs.setPanelOpen(false);
-    if (!onChatRoute) void navigate({ to: "/chat" as never });
+    if (!onChatRoute) void navigate({ to: "/chat" });
   };
 
   const onTabDrag = (tab: SidebarTab, index: number, d: { phase: "start" | "move" | "end"; dx: number }) => {
@@ -257,7 +255,10 @@ export function ShellTopBarTabs({ room }: { room: number }) {
   };
 
   const emailTabOpen = tabs.some((tab) => tab.kind === "email");
-  const dot = (key: string) => <box key={key} absolute={{ top: -3, right: -4 }} w={6} h={6} radius={3} fill={tk.c.primary} shadows={[{ spread: 1.5, color: tk.c.background }]} inert />;
+  const dot = useCallback(
+    (key: string) => <box key={key} absolute={{ top: -3, right: -4 }} w={6} h={6} radius={3} fill={tk.c.primary} shadows={[{ spread: 1.5, color: tk.c.background }]} inert />,
+    [tk],
+  );
 
   return (
     <row id="topbar-tabs" h="full" align="center" gap={TAB_GAP} minW={0} shrink>
@@ -302,15 +303,14 @@ export function ShellTopBarTabs({ room }: { room: number }) {
           {tabs.map((tab, index) => {
             const active = tab.id === shownTabId;
             const title = titles.get(tab.id) ?? "";
-            const width = sizes[tab.id] ?? TAB_MAX;
-            const compact = !naturalFits && width < TAB_COMPACT;
-            const tight = !compact && !naturalFits && width < TAB_TIGHT;
+            const compact = !naturalFits && tabWidth < TAB_COMPACT;
             const dragging = drag?.id === tab.id;
             const viewing = !active && isOpenElsewhere(tab);
             const color = active || viewing || dragging ? l.strong : l.rest;
-            const closeAlways = active && !compact && !tight && !drag;
+            const closeAlways = active && !compact && !drag;
             const closeOnHover = !drag && (!compact || active);
-            const iconSwaps = !drag && ((compact && active) || tight);
+            // A compact tab is too narrow for icon and close side by side, so its close button takes the icon's place on hover.
+            const iconSwaps = !drag && compact && active;
             const unreadDot = tab.unread || (tab.kind === "email" && !active && emailUnseen > 0);
             return (
               <row
@@ -327,7 +327,6 @@ export function ShellTopBarTabs({ room }: { room: number }) {
                 instant={!(drag && !(dragging && !drag.settling))}
                 onLayout={(r) => {
                   widths.current.set(tab.id, { x: r.x, w: r.w });
-                  setSizes((s) => (Math.abs((s[tab.id] ?? -1) - r.w) < 0.5 ? s : { ...s, [tab.id]: r.w }));
                 }}
               >
                 {active ? (
@@ -355,7 +354,7 @@ export function ShellTopBarTabs({ room }: { room: number }) {
                   minW={0}
                   h={26}
                   pl={compact ? 0 : 10}
-                  pr={compact ? 0 : tight ? TAB_TRAIL_TIGHT : TAB_TRAIL}
+                  pr={compact ? 0 : TAB_TRAIL}
                   gap={6}
                   align="center"
                   justify={compact ? "center" : "start"}
@@ -375,7 +374,7 @@ export function ShellTopBarTabs({ room }: { room: number }) {
                   role="button"
                   label={`Close ${title}`}
                   title={`Close ${title}`}
-                  absolute={compact ? { top: 5, left: width / 2 - 8 } : tight ? { top: 5, left: 9 } : { top: 5, right: 5 }}
+                  absolute={{ top: 5, right: 5 }}
                   w={16}
                   h={16}
                   radius={8}
@@ -396,4 +395,4 @@ export function ShellTopBarTabs({ room }: { room: number }) {
       <NewTabMenu open={menuOpen} onOpenChange={setMenuOpen} anchorFill={l} emailDot={!emailTabOpen && emailUnseen > 0} dot={dot} />
     </row>
   );
-}
+});

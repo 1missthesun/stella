@@ -56,14 +56,20 @@ import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot"
 import {
   cancelClaudeCloudLogin,
   claudeCloudAccountKey,
-  deleteClaudeCloudLoginBackup,
   finishClaudeCloudLogin,
   newClaudeCloudLoginId,
   signOutClaudeCloudAccount,
   startClaudeCloudLogin,
-  type ClaudeCloudLoginHealth,
 } from "../../claude-cloud-login.js";
-import { isCloudClaudeAccountKey } from "@stella/contracts/cloud-native-state";
+import {
+  CLAUDE_CLOUD_LOGIN_FILES_MIGRATION,
+  claudeCloudLoginHealth,
+  claudeCloudLoginsDebug,
+  purgeClaudeCloudLogins,
+  serveClaudeCloudLogin,
+  storeClaudeCloudSignIn,
+  takeClaudeCloudSignOut,
+} from "./claude-cloud-logins.js";
 import { TEST_CLAUDE_EMAIL } from "../../test-claude.js";
 import { array, boolean, empty, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
@@ -848,12 +854,10 @@ const loginEndOf = (row: { login_ends_at: number | null; login_ended: number }) 
   ...(row.login_ended === 1 ? { loginEnded: true } : {}),
 });
 
-const noteClaudeCloudLogins = async (
-  ctx: OwnerContext,
-  logins: readonly ClaudeCloudLoginHealth[],
-): Promise<void> => {
-  if (logins.length === 0) return;
-  const byKey = new Map(logins.map((login) => [login.key, login]));
+/** The cloud place's login end, from the copies the owner's store keeps. */
+const noteClaudeCloudLogins = async (ctx: OwnerContext): Promise<void> => {
+  const health = claudeCloudLoginHealth(ctx.db);
+  if (health.size === 0) return;
   const rows = ctx.db.all<{ account_id: string; email: string | null }>(
     `SELECT a.account_id AS account_id, a.email AS email
        FROM engine_claude_places p JOIN engine_accounts a ON a.account_id = p.account_id
@@ -862,7 +866,7 @@ const noteClaudeCloudLogins = async (
   );
   for (const row of rows) {
     if (!row.email) continue;
-    const login = byKey.get(await claudeCloudAccountKey(row.email));
+    const login = health.get(await claudeCloudAccountKey(row.email));
     if (!login) continue;
     ctx.db.run(
       `UPDATE engine_claude_places SET login_ends_at = ?, login_ended = ?
@@ -873,21 +877,6 @@ const noteClaudeCloudLogins = async (
       CLOUD_PLACE,
     );
   }
-};
-
-const parseCloudLoginHealth = (raw: unknown): ClaudeCloudLoginHealth[] => {
-  const logins = raw && typeof raw === "object" ? (raw as { logins?: unknown }).logins : undefined;
-  if (!Array.isArray(logins)) throw badRequest("Invalid sign-in report.");
-  return logins.slice(0, MAX_ACCOUNTS_PER_PROVIDER * 2).flatMap((entry): ClaudeCloudLoginHealth[] => {
-    if (!entry || typeof entry !== "object") return [];
-    const login = entry as Record<string, unknown>;
-    if (typeof login.key !== "string" || !isCloudClaudeAccountKey(login.key)) return [];
-    const endsAt =
-      typeof login.endsAt === "number" && Number.isSafeInteger(login.endsAt) && login.endsAt > 0
-        ? login.endsAt
-        : null;
-    return [{ key: login.key, endsAt, ended: login.ended === true }];
-  });
 };
 
 const chosenClaudeAccount = (db: OwnerDbReader): string | null =>
@@ -1156,6 +1145,7 @@ const finishClaudeCloud = async (
   ctx.db.run("DELETE FROM engine_claude_logins WHERE login_id = ?", args.loginId);
   const finished = await finishClaudeCloudLogin(ctx.env, ctx.ownerId, args.loginId, args.code.trim());
   if (!finished.ok) throw badRequest(finished.error);
+  await storeClaudeCloudSignIn(ctx, finished.key, finished.credentials);
   const accountId = ensureClaudeAccount(ctx, {
     email: finished.email,
     ...(finished.plan ? { plan: finished.plan } : {}),
@@ -1172,7 +1162,7 @@ const finishClaudeCloud = async (
     accountId,
     CLOUD_PLACE,
   );
-  if (finished.logins) await noteClaudeCloudLogins(ctx, finished.logins);
+  await noteClaudeCloudLogins(ctx);
   return { accountId, email: finished.email };
 };
 
@@ -1215,7 +1205,10 @@ const claudeAccount = (db: OwnerDbReader, accountId: string): AccountRow | null 
 
 const signOutClaudeCloudRow = async (ctx: OwnerContext, row: AccountRow): Promise<void> => {
   if (row.email) {
-    await signOutClaudeCloudAccount(ctx.env, ctx.ownerId, await claudeCloudAccountKey(row.email));
+    const credentials = await takeClaudeCloudSignOut(ctx, await claudeCloudAccountKey(row.email));
+    if (credentials) {
+      await signOutClaudeCloudAccount(ctx.env, ctx.ownerId, credentials).catch(() => undefined);
+    }
   }
   ctx.db.run(
     "DELETE FROM engine_claude_places WHERE account_id = ? AND place = ?",
@@ -1885,6 +1878,7 @@ export const enginesDomain = {
     ENGINE_CLAUDE_LOGIN_END_MIGRATION,
     ENGINE_PLAN_PICKS_MIGRATION,
     ENGINE_CHATGPT_GPT_6_2_MIGRATION,
+    CLAUDE_CLOUD_LOGIN_FILES_MIGRATION,
   ],
   views: {
     "engines.get": {
@@ -2030,16 +2024,50 @@ export const enginesDomain = {
   },
   credentials: {
     chatgpt: engineAccess,
+    claude: async (ctx, raw) => {
+      const answer = await serveClaudeCloudLogin(ctx, raw);
+      const renewed = (raw as { action?: unknown }).action === "commit";
+      if (renewed || (!answer.ok && answer.reason === "ended")) await noteClaudeCloudLogins(ctx);
+      return answer;
+    },
   },
   internal: {
     "engines.claudeCloudAccount": (ctx) => claudeCloudAccount(ctx),
-    "engines.noteClaudeCloudLogins": async (ctx, raw) => {
-      await noteClaudeCloudLogins(ctx, parseCloudLoginHealth(raw));
-      return null;
+    "engines.claudeCloudLoginsDebug": async (ctx, raw) => {
+      const args = (raw && typeof raw === "object" ? raw : {}) as { action?: unknown; email?: unknown };
+      if (args.action !== "plant") return await claudeCloudLoginsDebug(ctx, raw);
+      // A second cloud account with a stand-in login (no real token), so a
+      // test can sign it out and show the other logins untouched.
+      const email = typeof args.email === "string" ? args.email.trim().toLowerCase() : "";
+      if (!email.endsWith("@test.stella.local") || email === TEST_CLAUDE_EMAIL) {
+        throw badRequest("Only a @test.stella.local stand-in can be planted.");
+      }
+      const accountId = ensureClaudeAccount(ctx, { email, plan: "test" });
+      ctx.db.run(
+        `INSERT INTO engine_claude_places (account_id, place, device_name, updated_at) VALUES (?, ?, NULL, ?)
+         ON CONFLICT (account_id, place) DO UPDATE SET updated_at = excluded.updated_at`,
+        accountId,
+        CLOUD_PLACE,
+        Date.now(),
+      );
+      const standIn = "stella-test-stand-in";
+      await storeClaudeCloudSignIn(
+        ctx,
+        await claudeCloudAccountKey(email),
+        JSON.stringify({
+          claudeAiOauth: {
+            accessToken: standIn,
+            refreshToken: standIn,
+            expiresAt: Date.now() + 8 * 3_600_000,
+            scopes: ["user:inference"],
+          },
+        }),
+      );
+      return { accountId, key: await claudeCloudAccountKey(email) };
     },
   },
   purge: async (ctx) => {
-    await deleteClaudeCloudLoginBackup(ctx.env, ctx.ownerId);
+    await purgeClaudeCloudLogins(ctx);
     ctx.db.run("DELETE FROM engine_accounts");
     ctx.db.run("DELETE FROM engine_claude_places");
     ctx.db.run("DELETE FROM engine_claude_choices");

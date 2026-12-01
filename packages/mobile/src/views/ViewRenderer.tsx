@@ -67,6 +67,8 @@ type Dispatch = (handler: number, value?: unknown) => void;
 type Ctx = { dispatch: Dispatch; colors: Colors; paint: Paint; dark: boolean; modals: boolean };
 const RenderCtx = createContext<Ctx | null>(null);
 const InRow = createContext(false);
+/** True inside a Pressable: there its press wins, so an Image doesn't open full size by default. */
+const InPressable = createContext(false);
 
 const useRender = () => useContext(RenderCtx)!;
 
@@ -214,13 +216,9 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
         </View>
       );
     case "Video":
-      return (
-        <View style={[{ width: "100%", aspectRatio: 16 / 9, overflow: "hidden" }, boxStyle({ ...p, padding: undefined }, colors, paint, inRow)]}>
-          <VideoPlayerView uri={String(p.src ?? "")} posterUri={null} colors={colors} />
-        </View>
-      );
+      return <ViewVideo p={p} inRow={inRow} />;
     case "Audio":
-      return <AudioPlayerView uri={String(p.src ?? "")} />;
+      return <ViewAudio p={p} />;
     case "Progress":
       return <ViewProgress p={p} inRow={inRow} />;
     case "Button":
@@ -364,7 +362,9 @@ function ViewPressable({ node, fire }: { node: ViewNode; fire: (name: string) =>
       accessibilityLabel={typeof p.tooltip === "string" ? p.tooltip : undefined}
       style={({ pressed }) => [base, pressed && pressFill ? { backgroundColor: pressFill } : null, disabled ? { opacity: 0.5 } : null]}
     >
-      <Kids node={node} />
+      <InPressable.Provider value={true}>
+        <Kids node={node} />
+      </InPressable.Provider>
     </Pressable>
   );
   if (!drag || disabled) return body;
@@ -457,8 +457,56 @@ function ViewText({ node }: { node: ViewNode }) {
 
 // ------------------------------------------------------------------ media
 
+/** Images open full size on press unless they sit in a Pressable, are icon-sized, or say `zoomable={false}`. */
+const ZOOM_MIN = 96;
+const zoomsByDefault = (p: Record<string, unknown>, inPressable: boolean) =>
+  !inPressable && !["width", "height", "maxWidth", "maxHeight"].some((k) => typeof p[k] === "number" && (p[k] as number) < ZOOM_MIN);
+
+/** A Video or Audio source, with photos and clips a view kept in Drive (`stella://drive/…`) through a signed URL. */
+function useMediaSrc(given: string): string {
+  const drivePath = driveImagePath(given);
+  const drive = useCloudDriveFileUri(drivePath);
+  return drivePath ? (drive.uri ?? "") : given;
+}
+
+/**
+ * `<Video>`: the system player in a page, with its native controls (play, scrub, time, full
+ * screen, AirPlay) unless `controls={false}`. Autoplay always starts muted.
+ */
+function ViewVideo({ p, inRow }: { p: Record<string, unknown>; inRow: boolean }) {
+  const { colors, paint } = useRender();
+  const src = useMediaSrc(String(p.src ?? ""));
+  return (
+    <View style={[{ width: "100%", aspectRatio: 16 / 9, overflow: "hidden" }, boxStyle({ ...p, padding: undefined }, colors, paint, inRow)]}>
+      {src ? (
+        <VideoPlayerView
+          key={src}
+          uri={src}
+          posterUri={null}
+          colors={colors}
+          playback={{
+            autoplay: Boolean(p.autoplay),
+            muted: Boolean(p.autoplay || p.muted),
+            loop: Boolean(p.loop),
+            controls: p.controls !== false,
+            fit: p.fit === "cover" ? "cover" : "contain",
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** `<Audio>`: play and pause, scrub, skip. Sound never starts by itself. */
+function ViewAudio({ p }: { p: Record<string, unknown> }) {
+  const src = useMediaSrc(String(p.src ?? ""));
+  return src ? <AudioPlayerView key={src} uri={src} inline loop={Boolean(p.loop)} {...(typeof p.title === "string" && p.title ? { title: p.title } : {})} /> : null;
+}
+
 function ViewImage({ p }: { p: Record<string, unknown> }) {
   const { colors } = useRender();
+  const inPressable = useContext(InPressable);
+  const zoomable = typeof p.zoomable === "boolean" ? p.zoomable : zoomsByDefault(p, inPressable);
   const [open, setOpen] = useState(false);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const given = String(p.src ?? "");
@@ -488,7 +536,7 @@ function ViewImage({ p }: { p: Record<string, unknown> }) {
       onLoad={(e) => (e.source.width > 0 && e.source.height > 0 ? setNatural({ w: e.source.width, h: e.source.height }) : undefined)}
     />
   );
-  if (!p.zoomable) return image;
+  if (!zoomable) return image;
   return (
     <>
       <Pressable onPress={() => setOpen(true)} accessibilityRole="imagebutton">

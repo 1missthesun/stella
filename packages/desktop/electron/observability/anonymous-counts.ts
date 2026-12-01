@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   ANONYMOUS_COUNTS_ENABLED,
   ANONYMOUS_COUNTS_ENDPOINTS,
   ANONYMOUS_COUNTS_MAX_EVENTS,
   ANONYMOUS_COUNTS_SCHEMA_VERSION,
+  ANONYMOUS_COUNT_LATER_EVENTS,
   ANONYMOUS_COUNT_PLATFORMS,
   DAY1_MESSAGE_CAP,
   LINUX_DESKTOPS,
@@ -13,9 +14,13 @@ import {
   TURN_ERRORS_PER_DAY,
   isAnonymousCountsInstallId,
   isFoundViaChoice,
+  isInstallSourcePlan,
   isSetupStep,
+  isTurnErrorCause,
   isTurnErrorKind,
   type AnonymousCountEngine,
+  type AppEngine,
+  type AppEngineReason,
   type AnonymousCountEvent,
   type AnonymousCountItem,
   type AnonymousCountPlatform,
@@ -24,12 +29,14 @@ import {
   type LinuxDesktop,
   type LinuxSessionType,
 } from "@stella/contracts/telemetry/anonymous-counts";
+import { isInstallGuideId, type InstallSourcePlan } from "@stella/contracts/install-source";
 import {
   getAnonymousCountsEnabled,
   getOnboardingCompleted,
   loadLocalPreferences,
   setAnonymousCountsEnabled,
 } from "@stella/node-shared/preferences/local-preferences";
+import { gitRaw } from "@stella/node-shared/app-source/git.js";
 import { releaseLabel } from "./release-info.js";
 
 type CountsState = {
@@ -68,15 +75,87 @@ const linuxSession = (): { session: LinuxSessionType; desktop: LinuxDesktop } | 
   return { session, desktop };
 };
 
-/** The batch without the session fields an older telemetry worker refuses. */
-const withoutSession = (batch: AnonymousCountsBatch): AnonymousCountsBatch | null => {
-  if (!batch.events.some((item) => item.event.type === "active_day" && item.event.session)) return null;
-  return {
-    ...batch,
-    events: batch.events.map((item) =>
-      item.event.type === "active_day" ? { ...item, event: { type: "active_day" } } : item,
-    ),
+/** The first launcher that starts Rune when the source pins a stella-engine. */
+const FIRST_RUNE_LAUNCHER = 127;
+const RETURNED_FROM_REF = "refs/stella/returned-from";
+
+const exists = (file: string) => access(file).then(() => true, () => false);
+
+/**
+ * Whether the launcher went back from a version whose new stella-engine
+ * couldn't start, and Stella is still behind it: <root>/engine-fallback lists
+ * the trees it left ("<tree> <engine>"), refs/stella/returned-from is the
+ * version it left, and an update past that version ends the fallback.
+ */
+const onEngineFallback = async (appDir: string | null | undefined): Promise<boolean> => {
+  const root = process.env.STELLA_LAUNCHER_DATA_DIR?.trim();
+  if (!root || !appDir) return false;
+  const list = await readFile(path.join(root, "engine-fallback"), "utf8").catch(() => "");
+  if (!list.trim()) return false;
+  const git = (args: string[]) =>
+    gitRaw(appDir, args, { background: true, timeoutMs: 10_000 }).catch(() => null);
+  const left = await git(["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{tree}`]);
+  const tree = left?.code === 0 ? left.stdout.trim() : "";
+  if (!tree || !list.split("\n").some((line) => line.split(" ")[0] === tree)) return false;
+  const passed = await git(["merge-base", "--is-ancestor", RETURNED_FROM_REF, "HEAD"]);
+  return passed?.code === 1;
+};
+
+/** Which app engine is running this process, and why when it isn't the default. */
+const appEngine = async (
+  appDir: string | null | undefined,
+): Promise<{ appEngine: AppEngine; appEngineReason?: AppEngineReason }> => {
+  const fallback = await onEngineFallback(appDir);
+  if (!process.versions.electron)
+    return fallback ? { appEngine: "rune", appEngineReason: "fallback" } : { appEngine: "rune" };
+  const env = process.env;
+  const root = env.STELLA_LAUNCHER_DATA_DIR?.trim();
+  const launcher = Number(env.STELLA_LAUNCHER_VERSION?.trim() || NaN);
+  const reason: AppEngineReason =
+    env.STELLA_LAUNCHER !== "1"
+      ? "no_launcher"
+      : fallback
+        ? "fallback"
+        : env.STELLA_LAUNCHER_ENGINE?.trim() === "electron" ||
+            (root ? await exists(path.join(root, "electron-engine")) : false)
+          ? "chosen"
+          : !(launcher >= FIRST_RUNE_LAUNCHER)
+            ? "old_launcher"
+            : process.platform === "linux" && !env.WAYLAND_DISPLAY?.trim()
+              ? "x11"
+              : "other";
+  return { appEngine: "electron", appEngineReason: reason };
+};
+
+/**
+ * The batch with the `active_day` fields an older telemetry worker refuses
+ * left out: first the app engine, then the Linux session too.
+ */
+const withoutNewerFields = (
+  batch: AnonymousCountsBatch,
+  keep: "session" | "none",
+): AnonymousCountsBatch | null => {
+  const strip = (event: AnonymousCountEvent): AnonymousCountEvent => {
+    if (event.type !== "active_day") return event;
+    return keep === "session" && event.session
+      ? { type: "active_day", session: event.session, ...(event.desktop ? { desktop: event.desktop } : {}) }
+      : { type: "active_day" };
   };
+  let changed = false;
+  const events = batch.events.map((item) => {
+    const event = strip(item.event);
+    if (Object.keys(event).length === Object.keys(item.event).length) return item;
+    changed = true;
+    return { ...item, event };
+  });
+  return changed ? { ...batch, events } : null;
+};
+
+/** The batch without the events an older telemetry worker refuses. */
+const withoutLaterEvents = (batch: AnonymousCountsBatch): AnonymousCountsBatch | null => {
+  const events = batch.events.filter((item) => !ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type));
+  if (events.length === batch.events.length) return null;
+  return events.length > 0 ? { ...batch, events } : null;
 };
 
 const onceKey = (event: AnonymousCountEvent): string | null => {
@@ -85,9 +164,12 @@ const onceKey = (event: AnonymousCountEvent): string | null => {
     case "engine_chosen":
     case "first_reply":
     case "found_via":
+    case "install_source":
       return event.type;
     case "setup_step":
       return `setup_step:${event.step}`;
+    case "plan_connected":
+      return `plan_connected:${event.plan}`;
     default:
       return null;
   }
@@ -148,6 +230,17 @@ export const classifyAnonymousCountEngine = (
   if (provider === "chatgpt") return "chatgpt";
   if (provider && provider !== "stella") return "api_key";
   return signedIn ? "stella" : "none";
+};
+
+/** The Claude, ChatGPT or Gemini plan this computer's assistant runs on, if any. */
+const connectedPlan = (stellaDataDir: string): InstallSourcePlan | null => {
+  const prefs = loadLocalPreferences(stellaDataDir);
+  if (prefs.agentRuntimeEngine === "claude_code_local") return "claude";
+  if (prefs.agentRuntimeEngine === "codex_cli") return "chatgpt";
+  const provider = prefs.modelOverrides?.orchestrator?.split("/")[0]?.trim();
+  if (provider === "chatgpt") return "chatgpt";
+  if (provider === "antigravity") return "gemini";
+  return null;
 };
 
 export class AnonymousCounts {
@@ -213,9 +306,33 @@ export class AnonymousCounts {
   async record(request: AnonymousCountRequest): Promise<void> {
     if (!this.active()) return;
     await this.ensureFirstRun();
+    const planQueued = await this.notePlan();
     const queued = await this.resolve(request);
-    if (!queued) return;
+    if (!queued && !planQueued) return;
     void this.flush();
+  }
+
+  /** A new install's first Claude, ChatGPT or Gemini plan, however it was connected. */
+  private notePlan(): Promise<boolean> {
+    const plan = connectedPlan(this.options.stellaDataDirPath);
+    return plan ? this.planConnected(plan) : Promise.resolve(false);
+  }
+
+  /** Counted for installs whose first run was counted, so updating installs that already had a plan don't show up. */
+  private planConnected(plan: InstallSourcePlan): Promise<boolean> {
+    return this.enqueueWhen((state) => {
+      const key = `plan_connected:${plan}`;
+      if (state.firstRunAtMs === undefined || state.recorded[key]) return null;
+      state.recorded[key] = true;
+      return { type: "plan_connected", plan };
+    });
+  }
+
+  /** The stella.sh guide this install was downloaded from, once. */
+  async recordInstallSource(guide: string): Promise<void> {
+    if (!this.active() || !isInstallGuideId(guide)) return;
+    await this.ensureFirstRun();
+    if (await this.enqueueOnce({ type: "install_source", guide })) void this.flush();
   }
 
   private async engine(): Promise<AnonymousCountEngine> {
@@ -238,6 +355,8 @@ export class AnonymousCounts {
         return isSetupStep(request.step)
           ? await this.enqueueOnce({ type: "setup_step", step: request.step })
           : false;
+      case "plan_connected":
+        return isInstallSourcePlan(request.plan) ? await this.planConnected(request.plan) : false;
       case "message_sent": {
         const engine = await this.engine();
         return await this.enqueueWhen((state) => {
@@ -253,7 +372,7 @@ export class AnonymousCounts {
         if (!isTurnErrorKind(request.kind)) return false;
         const kind = request.kind;
         const engine = await this.engine();
-        return await this.enqueueWhen((state) => {
+        const counted = await this.enqueueWhen((state) => {
           const today = localDay();
           const count = state.turnErrorDay === today ? (state.turnErrorsThatDay ?? 0) : 0;
           if (count >= TURN_ERRORS_PER_DAY) return null;
@@ -261,6 +380,11 @@ export class AnonymousCounts {
           state.turnErrorsThatDay = count + 1;
           return { type: "turn_error", kind, engine };
         });
+        if (counted && isTurnErrorCause(request.cause)) {
+          const cause = request.cause;
+          await this.enqueueWhen(() => ({ type: "turn_error_cause", kind, cause, engine }));
+        }
+        return counted;
       }
       default:
         return false;
@@ -277,11 +401,14 @@ export class AnonymousCounts {
   private async tick(): Promise<void> {
     if (!this.active()) return;
     await this.ensureFirstRun();
+    await this.notePlan();
+    const recorded = (await this.serial(() => this.load())).lastActiveDay === localDay();
+    const engine = recorded ? {} : await appEngine(this.options.getStellaAppDir?.());
     await this.enqueueWhen((state) => {
       const today = localDay();
       if (state.lastActiveDay === today) return null;
       state.lastActiveDay = today;
-      return { type: "active_day", ...linuxSession() };
+      return { type: "active_day", ...linuxSession(), ...engine };
     });
     await this.flush();
   }
@@ -332,15 +459,23 @@ export class AnonymousCounts {
           events,
         };
         let outcome = await this.send(batch);
-        const plain = outcome === "drop" ? withoutSession(batch) : null;
-        if (plain) outcome = await this.send(plain);
+        // An older telemetry worker refuses the newer events: send the rest,
+        // and keep those for a later flush, once the worker knows them.
+        if (outcome === "drop" && batch.events.every((item) => ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type))) return;
+        const older = outcome === "drop" ? withoutLaterEvents(batch) : null;
+        if (older) outcome = await this.send(older);
+        for (const keep of ["session", "none"] as const) {
+          const stripped = outcome === "drop" ? withoutNewerFields(older ?? batch, keep) : null;
+          if (stripped) outcome = await this.send(stripped);
+        }
         if (outcome === "retry") return;
-        const done = new Set(events.map((item) => item.eventId));
+        const done = new Set((older && outcome === "sent" ? older : batch).events.map((item) => item.eventId));
         await this.serial(async () => {
           const latest = await this.load();
           latest.queue = latest.queue.filter((item) => !done.has(item.eventId));
           await this.save(latest);
         });
+        if (older && outcome === "sent") return;
       }
     } finally {
       this.sending = false;

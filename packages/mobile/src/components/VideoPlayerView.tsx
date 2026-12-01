@@ -17,6 +17,7 @@ const escapeAttribute = (value: string): string =>
 const PLAYER_SCRIPT = String.raw`
 (() => {
   const video = document.getElementById("v");
+  const autoplay = video.dataset.autoplay === "1";
   const post = (state) => {
     if (window.ReactNativeWebView) {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: "stella:video", state }));
@@ -30,23 +31,41 @@ const PLAYER_SCRIPT = String.raw`
       attempt.catch(() => post("blocked"));
     }
   };
-  if (video.readyState >= 2) start();
-  else video.addEventListener("canplay", start, { once: true });
+  const ready = () => {
+    post("ready");
+    if (autoplay) start();
+  };
+  if (video.readyState >= 2) ready();
+  else video.addEventListener("loadeddata", ready, { once: true });
 })();
 `;
 
-const playerHtml = (colors: Colors, uri: string, posterUri: string | null) =>
+/** How the page's `<video>` behaves; Stella's own viewers autoplay with controls, Views pass their props. */
+export type VideoPlayback = {
+  autoplay?: boolean;
+  muted?: boolean;
+  loop?: boolean;
+  /** The native controls (play, scrub, time, full screen, AirPlay); default true. */
+  controls?: boolean;
+  fit?: "cover" | "contain";
+};
+
+/** A clip that waits for a press shows its first frame: iOS paints nothing before play unless the source names a start time. */
+const firstFrameUri = (uri: string, playback: VideoPlayback) =>
+  playback.autoplay === false && !uri.includes("#") ? `${uri}#t=0.001` : uri;
+
+const playerHtml = (colors: Colors, uri: string, posterUri: string | null, playback: VideoPlayback) =>
   `<!doctype html>
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <style>
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: ${colors.background}; }
-video { position: fixed; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; background: ${colors.background}; }
+video { position: fixed; inset: 0; display: block; width: 100%; height: 100%; object-fit: ${playback.fit === "cover" ? "cover" : "contain"}; background: ${colors.background}; }
 </style>
 </head>
 <body>
-<video id="v" src="${escapeAttribute(uri)}"${posterUri ? ` poster="${escapeAttribute(posterUri)}"` : ""} autoplay playsinline controls preload="auto"></video>
+<video id="v" src="${escapeAttribute(firstFrameUri(uri, playback))}"${posterUri ? ` poster="${escapeAttribute(posterUri)}"` : ""}${playback.autoplay !== false ? ` autoplay data-autoplay="1"` : ""}${playback.muted ? " muted" : ""}${playback.loop ? " loop" : ""}${playback.controls !== false ? " controls" : ""} playsinline preload="auto"></video>
 <script>${PLAYER_SCRIPT}</script>
 </body>
 </html>`;
@@ -61,10 +80,12 @@ export function VideoPlayerView({
   uri,
   posterUri,
   colors,
+  playback = {},
 }: {
   uri: string;
   posterUri: string | null;
   colors: Colors;
+  playback?: VideoPlayback;
 }) {
   const [generatedPoster, setGeneratedPoster] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
@@ -102,7 +123,7 @@ export function VideoPlayerView({
     );
     try {
       file.create({ overwrite: true, intermediates: true });
-      file.write(playerHtml(colors, uri, posterUri));
+      file.write(playerHtml(colors, uri, posterUri, playback));
       return file;
     } catch {
       return null;

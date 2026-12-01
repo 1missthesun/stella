@@ -408,7 +408,7 @@ type RecordedWait = { waitingFor?: string; wakers?: string[]; key: string };
  * What a task waits on now: its last turn ended waiting, or (a cloud task whose one attempt stays
  * open across its waits) its last turn ended idle within the current attempt. `key` names this wait.
  */
-const waitOf = (row: ThreadRow): RecordedWait | undefined => {
+export const waitOf = (row: ThreadRow): RecordedWait | undefined => {
   if (endedWaiting(row)) {
     const waitingFor = resultWaitingFor(row.result_json);
     const wakers = resultWakers(row.result_json);

@@ -47,6 +47,7 @@ import {
   exactAgentExecutionMarker,
   interruptAgentForBuilderFallback,
   quiesceCurrentAgentSession,
+  runAdoptedAgentTurn,
   runAgentAttempt,
   runContainerAgentTurn,
 } from "./container-turn.js";
@@ -360,6 +361,11 @@ export interface BuildSessionInternals {
     sandboxId: string,
     execution: TurnExecutionContext,
   ): Promise<void>;
+  runAdoptedAgentTurn(
+    turn: TurnRequest,
+    marker: AgentExecutionMarker,
+    execution: TurnExecutionContext,
+  ): Promise<void>;
   attachAgentWorld(args: {
     turn: TurnRequest;
     execution: TurnExecutionContext;
@@ -486,6 +492,7 @@ export const createBuildSessionHost = (
     agentTurnAccepted: bound(agentTurnAccepted),
     runAgentTurn: bound(runAgentTurn),
     runContainerAgentTurn: bound(runContainerAgentTurn),
+    runAdoptedAgentTurn: bound(runAdoptedAgentTurn),
     attachAgentWorld: bound(attachAgentWorld),
     runAgentAttempt: bound(runAgentAttempt),
   };

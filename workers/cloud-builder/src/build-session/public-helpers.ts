@@ -63,6 +63,7 @@ export const parseAgentExecutorResult = (
     "finalText",
     "error",
     "waitingFor",
+    "finished",
     "waitingReply",
     "usage",
     "checkpointPolicy",
@@ -82,6 +83,7 @@ export const parseAgentExecutorResult = (
     (result.error !== undefined && !boundedOutput(result.error)) ||
     (result.waitingFor !== undefined &&
       (typeof result.waitingFor !== "string" || result.waitingFor.length > WAITING_FOR_MAX_CHARS)) ||
+    (result.finished !== undefined && result.finished !== true) ||
     (result.usage !== undefined &&
       (!result.usage ||
         typeof result.usage !== "object" ||

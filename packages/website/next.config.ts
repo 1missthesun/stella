@@ -63,6 +63,7 @@ const nextConfig: NextConfig = {
       { source: "/agents.md", destination: "/one-chat.md", permanent: true },
       { source: "/go", destination: "/pricing", statusCode: 301 },
       { source: "/slack", destination: "/crew", permanent: true },
+      { source: "/dmca", destination: "/copyright", permanent: true },
       ...Object.entries(MOVED_ANSWER_SLUGS).flatMap(([from, to]) => [
         { source: `/ai/${from}`, destination: `/ai/${to}`, permanent: true },
         { source: `/ai/${from}.md`, destination: `/ai/${to}.md`, permanent: true },
@@ -79,6 +80,7 @@ const nextConfig: NextConfig = {
       { source: "/ai/:slug([a-z0-9-]+).md", destination: "/ai-md/:slug" },
       { source: "/docs/:topic([a-z0-9-]+).md", destination: "/docs-md/:topic" },
       { source: "/how/:niche([a-z0-9-]+)/:problem([a-z0-9-]+).md", destination: "/how-md/:niche/:problem" },
+      { source: "/how/:niche([a-z0-9-]+)/:problem([a-z0-9-]+)/start.json", destination: "/how-start/:niche/:problem" },
       { source: "/how/:niche([a-z0-9-]+).md", destination: "/how-md/:niche" },
       ...(stellaBackendUrl
         ? [

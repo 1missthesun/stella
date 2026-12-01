@@ -160,3 +160,93 @@ export function tableColumns(value: unknown): TableColumnSpec[] {
   }
   return columns;
 }
+
+/** A `<Table>` cell's text as every platform draws it. */
+export function tableCellText(row: Record<string, unknown>, column: TableColumnSpec, compact = false): string {
+  const text = formatValue(row[column.key], column.format, { currency: column.currency });
+  // A value and its unit are one thing: "480 ms" never ends a line after "480".
+  return compact ? text.replace(/(\d) (?=[^\s\d])/gu, "$1\u00a0") : text;
+}
+
+/**
+ * A `<Table>` column as laid out: `w` is its natural width in points (what its values need, or the
+ * `width` the view gave), `min` how far it may narrow when the table is narrower than its columns,
+ * `grow` its share of spare width (`fr` columns, or else the first text column), and `compact` whether
+ * it holds short values (numbers, amounts, ranges with units) that read on one line.
+ */
+export type TableColumnLayout = { w: number; min: number; grow: number; compact: boolean };
+
+/** Horizontal padding inside a cell (12 each side): what the renderers draw. */
+export const TABLE_CELL_PAD_X = 12;
+
+const SHARE_MIN = 48;
+const blank = (v: unknown) => v === null || v === undefined || (typeof v === "string" && /^[\s\-–—/.?]*$|^n\/?a$/iu.test(v.trim()));
+// A number with an optional sign or symbol before it and a short unit, range or suffix after it:
+// "3–39 s", "$1,204.50", "−4%", "~85 ms", "2026-11-30", "1.2k".
+const numericText = (v: string) => v.length <= 24 && /^[^\p{L}\d]{0,3}\d/u.test(v.trim()) && (v.match(/\p{L}/gu)?.length ?? 0) <= 6;
+// Where a line may break: after spaces (not the no-break space between a value and its unit) and after dashes and slashes.
+const pieces = (text: string) => text.replace(/([-–—/])/gu, "$1\n").split(/[ \t\n]+/u);
+
+/**
+ * Lays out a `<Table>`'s columns from their values, the same on every platform. Short values
+ * (end- or center-aligned columns, numbers, amounts, ranges with units) get the width to sit on one
+ * line, even past a `width` the view gave (a model's guess, usually too tight). Text columns keep a
+ * given `width`. `head` and `body` are the header and cell font sizes in points.
+ */
+export function tableLayout(columns: TableColumnSpec[], rows: Record<string, unknown>[], sizes: { head: number; body: number }): TableColumnLayout[] {
+  const sample = rows.slice(0, 200);
+  const pad = TABLE_CELL_PAD_X * 2;
+  const compact = columns.map((column) => {
+    if (column.align === "end" || column.align === "center") return true;
+    const values = sample.map((row) => row[column.key]).filter((v) => !blank(v));
+    return values.length > 0 && values.every((v) => typeof v === "number" || (typeof v === "string" && numericText(v)));
+  });
+  const anyShare = columns.some((column) => typeof column.width === "string" && column.width.endsWith("fr"));
+  // The first text column sized by its values takes the spare width; with none, the first column sized by its values.
+  const text = columns.findIndex((column, c) => column.width === undefined && !compact[c]);
+  const flexible = anyShare ? -1 : text >= 0 ? text : columns.findIndex((column) => column.width === undefined);
+  return columns.map((column, c): TableColumnLayout => {
+    const head = estimateTextWidth(column.title, sizes.head) + (column.sortable ? 18 : 0);
+    if (typeof column.width === "string" && column.width.endsWith("fr")) return { w: SHARE_MIN, min: SHARE_MIN, grow: Number.parseFloat(column.width) || 1, compact: compact[c]! };
+    let widest = head;
+    let piece = head;
+    for (const row of sample) {
+      const value = tableCellText(row, column, compact[c]);
+      // A per-character guess runs up to a tenth narrower than the real font; a short value is set on one line, so give it that.
+      widest = Math.max(widest, estimateTextWidth(value, sizes.body) * (compact[c] ? 1.1 : 1));
+      for (const part of pieces(value)) piece = Math.max(piece, estimateTextWidth(part, sizes.body) * (compact[c] ? 1.1 : 1));
+    }
+    const fit = Math.min(320, Math.max(48, Math.ceil(widest) + pad));
+    const given = typeof column.width === "number" && column.width > 0 ? column.width : undefined;
+    const w = given === undefined ? fit : compact[c] ? Math.max(given, fit) : given;
+    // A text column narrows to its longest word (120–200 points); a short value to its longest unbreakable part.
+    const min = given !== undefined && !compact[c] ? w : Math.min(w, compact[c] ? Math.max(48, Math.ceil(piece) + pad) : Math.max(120, Math.min(200, Math.ceil(piece) + pad)));
+    return { w, min, grow: c === flexible ? 1 : 0, compact: compact[c]! };
+  });
+}
+
+/**
+ * Each column's width when the table has `room` points: spare width goes to the growing columns;
+ * when there is too little, text columns narrow (wrapping) first and short values only after them,
+ * so a value never breaks while a text column has room. Below every column's minimum the table
+ * scrolls sideways. Without a measured `room` (0), columns keep their natural widths.
+ */
+export function tableColumnWidths(layout: TableColumnLayout[], room: number): number[] {
+  const widths = layout.map((column) => column.w);
+  if (room <= 0) return widths;
+  let spare = room - widths.reduce((a, b) => a + b, 0);
+  if (spare >= 0) {
+    const shares = layout.reduce((sum, column) => sum + column.grow, 0);
+    return shares > 0 ? widths.map((w, c) => w + (spare * layout[c]!.grow) / shares) : widths;
+  }
+  for (const compactTurn of [false, true]) {
+    const give = layout.map((column, c) => (column.compact === compactTurn ? widths[c]! - column.min : 0));
+    const total = give.reduce((a, b) => a + b, 0);
+    if (total <= 0) continue;
+    const take = Math.min(-spare, total);
+    for (let c = 0; c < widths.length; c++) widths[c] = widths[c]! - (take * give[c]!) / total;
+    spare += take;
+    if (spare >= 0) break;
+  }
+  return widths;
+}

@@ -35,7 +35,7 @@ try {
 // Under Rune (the Rune host sets STELLA_LAUNCHER_ENGINE) Electron's main and preload never run
 // and its install has no esbuild: the check builds the Rune host's bundle instead, with Bun, the
 // way the host builds itself at start (packages/desktop-rune/host/services/host-bundle.ts).
-const runsOnRune = () => process.env.STELLA_LAUNCHER_ENGINE === "rune";
+export const runsOnRune = () => process.env.STELLA_LAUNCHER_ENGINE === "rune";
 const RUNE_HOST_BUILDER = path.join("packages", "desktop-rune", "host", "services", "host-bundle-build.ts");
 const RUNE_HOST_BUILD = path.join("packages", "desktop-rune", ".cache", "host", "current.json");
 

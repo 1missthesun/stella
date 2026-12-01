@@ -4,7 +4,11 @@ import {
   type ManagedGatewayProvider,
   type ManagedProtocol,
 } from "./managed-gateway";
-import { MANAGED_MODEL_OPENROUTER_ROUTING } from "./model";
+import {
+  MANAGED_MODEL_OPENROUTER_ROUTING,
+  META_NATIVE_MODEL_IDS,
+  type OpenRouterProviderRouting,
+} from "./model";
 import {
   REASONING_EFFORT_LEVELS,
   nearestReasoningEffortLevel,
@@ -23,6 +27,12 @@ export type RelayRequestShape = NativeRelayRequest & {
   resolvedModel: string;
   serviceTier?: string;
   managedReasoningEffort?: string;
+  /**
+   * The plan's own model (stella/default): its catalog effort wins over the one
+   * the client sends, since the plan sets the effort per role.
+   */
+  planEffort?: boolean;
+  openRouterRouting?: OpenRouterProviderRouting;
   maxOutputTokens?: number;
 };
 
@@ -39,6 +49,7 @@ export function toProviderNativeModel(
   model: string,
   provider: ManagedGatewayProvider,
 ): string {
+  if (provider === "meta" && META_NATIVE_MODEL_IDS[model]) return META_NATIVE_MODEL_IDS[model];
   const prefix = providerModelPrefix[provider];
   const stripped =
     prefix && model.startsWith(prefix) ? model.slice(prefix.length) : model;
@@ -482,9 +493,12 @@ const applyManagedReasoningEffort = (
   model: string,
   catalogEffort: string | undefined,
   maxOutputTokens: number | undefined,
+  planEffort = false,
 ): void => {
-  const asked =
-    requestedReasoningEffort(body) ?? parseReasoningEffortLevel(catalogEffort);
+  const catalog = parseReasoningEffortLevel(catalogEffort);
+  const asked = planEffort
+    ? (catalog ?? requestedReasoningEffort(body))
+    : (requestedReasoningEffort(body) ?? catalog);
   stripManagedReasoningControls(body);
   if (!asked) return;
   const requested =
@@ -630,6 +644,38 @@ export const normalizeChatCompletionsBody = (
   delete body.text;
 };
 
+/**
+ * OpenRouter returns reasoning as `reasoning_details`, and an encrypted entry
+ * can only be read by the provider that made it (its `format` starts with that
+ * provider's slug, e.g. "openai-responses-v1", "google-vertex-meta-responses-v1").
+ * A conversation that changes model (trial to signed in, a plan change, a new
+ * conversation near a limit) carries the old provider's entries, and with
+ * fallbacks off OpenRouter refuses the whole request. Drops entries no allowed
+ * provider made; leaves them when routing isn't pinned.
+ */
+const dropForeignReasoning = (
+  body: Record<string, unknown>,
+  routing: OpenRouterProviderRouting,
+): void => {
+  const providers = [...(routing.only ?? []), ...(routing.order ?? [])];
+  if (routing.allow_fallbacks !== false || providers.length === 0) return;
+  if (!Array.isArray(body.messages)) return;
+  const prefixes = providers.map((provider) => `${provider.split("/")[0]}-`);
+  const readable = (entry: unknown): boolean => {
+    if (!entry || typeof entry !== "object") return true;
+    const format = (entry as { format?: unknown }).format;
+    return typeof format !== "string" || prefixes.some((prefix) => format.startsWith(prefix));
+  };
+  body.messages = body.messages.map((message: unknown) => {
+    if (!message || typeof message !== "object") return message;
+    const details = (message as { reasoning_details?: unknown }).reasoning_details;
+    if (!Array.isArray(details) || details.every(readable)) return message;
+    const kept = details.filter(readable);
+    const { reasoning_details: _dropped, ...rest } = message as Record<string, unknown>;
+    return kept.length > 0 ? { ...rest, reasoning_details: kept } : rest;
+  });
+};
+
 export const bodyForUpstream = (
   authorized: RelayRequestShape,
   provider: ManagedGatewayProvider,
@@ -648,7 +694,7 @@ export const bodyForUpstream = (
   };
   const openRouterRouting =
     provider === "openrouter"
-      ? MANAGED_MODEL_OPENROUTER_ROUTING[authorized.resolvedModel]
+      ? (authorized.openRouterRouting ?? MANAGED_MODEL_OPENROUTER_ROUTING[authorized.resolvedModel])
       : undefined;
   if (openRouterRouting) {
     body.provider = {
@@ -656,6 +702,7 @@ export const bodyForUpstream = (
       ...(openRouterRouting.only ? { only: [...openRouterRouting.only] } : {}),
       allow_fallbacks: openRouterRouting.allow_fallbacks,
     };
+    dropForeignReasoning(body, openRouterRouting);
   }
   delete (body as Record<string, unknown>).agentType;
   delete body.service_tier;
@@ -671,6 +718,7 @@ export const bodyForUpstream = (
     authorized.resolvedModel,
     authorized.managedReasoningEffort,
     authorized.maxOutputTokens,
+    authorized.planEffort,
   );
   if (isResponsesRequest(provider, request)) {
     normalizeResponsesBody(body);
@@ -702,7 +750,7 @@ export const bodyForUpstream = (
     // OpenRouter routes by `prompt_cache_key` to the replica that holds the
     const promptCacheKey = body.prompt_cache_key;
     normalizeChatCompletionsBody(body);
-    if (provider === "openrouter" && typeof promptCacheKey === "string") {
+    if ((provider === "openrouter" || provider === "meta") && typeof promptCacheKey === "string") {
       body.prompt_cache_key = promptCacheKey;
     }
     if (provider === "meta" || provider === "xai" || provider === "openai") {

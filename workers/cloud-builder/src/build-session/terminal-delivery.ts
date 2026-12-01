@@ -1,4 +1,4 @@
-import { doneResultJson } from "@stella/contracts/agent-messaging";
+import { doneResultJson, finishedAgainResultJson } from "@stella/contracts/agent-messaging";
 import { waitingResultJson } from "@stella/contracts/agent-waiting";
 import { isAgentStopReason } from "@stella/contracts/agent-status";
 import { agentAttemptOutcomeOf } from "@stella/contracts/agent-status";
@@ -172,8 +172,9 @@ export const deliverTerminal = async (
         pending.kind === "completed"
           ? waitingFor
             ? waitingResultJson(finalText, waitingFor)
-            :
-              doneResultJson(finalText)
+            : pending.payload.finished === true
+              ? finishedAgainResultJson()
+              : doneResultJson(finalText)
           : undefined;
       const errorMessage =
         pending.kind === "completed"

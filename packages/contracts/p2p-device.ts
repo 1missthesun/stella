@@ -5,7 +5,8 @@
 
 import { BackendClient, type BackendLiveTransport } from "./backend/client.js";
 import { RPC_PATH_PREFIX, rpcErrorStatus, type RpcResponse } from "./backend/protocol.js";
-import type { DriveFileUrl } from "./backend/drive.js";
+import type { DriveFileUrl, DrivePagePreview } from "./backend/drive.js";
+import { PAGE_PREVIEW_SHAPES, type PagePreviewShape } from "./page-preview.js";
 import {
   CHANNEL_CLOSED,
   CHANNEL_CONNECTING,
@@ -117,6 +118,8 @@ export type ComputerLinkOptions = {
    * its own loopback). Without it, Drive files of a computer don't open on this device.
    */
   driveUrl?: (computerId: string, file: DriveFileUrl) => string;
+  /** The same for a web page's preview in a shape (the computer's `drive.pagePreview`). */
+  drivePreviewUrl?: (computerId: string, preview: DrivePagePreview, shape: PagePreviewShape) => string;
 };
 
 /** The computer's stream ended under the device: ConversationSocket opens it again. */
@@ -330,19 +333,41 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     }
   };
 
-  /** One chunk of a file of a computer's own Drive, by its Drive path. */
-  const readDrive = async (computerId: string, path: string, offset: number, length = P2P_FILE_CHUNK): Promise<P2pFileChunk> => {
+  /** One chunk of a file of a computer's own Drive, by its Drive path (or of that page's `preview`). */
+  const readDrive = async (
+    computerId: string,
+    path: string,
+    offset: number,
+    length = P2P_FILE_CHUNK,
+    preview?: PagePreviewShape,
+  ): Promise<P2pFileChunk> => {
     if (!online(computerId)) throw new Error("That computer is away.");
-    return await request<P2pFileChunk>(computerId, { m: "file.read", drive: path, offset, length: Math.min(length, P2P_FILE_CHUNK) });
+    return await request<P2pFileChunk>(computerId, {
+      m: "file.read",
+      drive: path,
+      ...(preview ? { preview } : {}),
+      offset,
+      length: Math.min(length, P2P_FILE_CHUNK),
+    });
   };
 
   const subscribeLive = (live: { computerId: string; id: string; view: string; args: unknown }) =>
     void request(live.computerId, { m: "live.sub", id: live.id, view: live.view, args: live.args }, 15_000).catch(() => undefined);
 
-  const readableDriveUrl = (computerId: string, body: RpcResponse): RpcResponse => {
-    if (!body.ok || !options.driveUrl) return body;
-    const file = body.value as DriveFileUrl;
-    return { ok: true, value: { ...file, url: options.driveUrl(computerId, file) } };
+  /** The computer's Drive URLs name its own loopback: this device reads them over the link instead. */
+  const readableDriveUrl = (computerId: string, name: string, args: unknown, body: RpcResponse): RpcResponse => {
+    if (!body.ok) return body;
+    if (name === "drive.fileUrl" && options.driveUrl) {
+      const file = body.value as DriveFileUrl;
+      return { ok: true, value: { ...file, url: options.driveUrl(computerId, file) } };
+    }
+    if (name === "drive.pagePreview" && options.drivePreviewUrl) {
+      const wanted = (args as { shape?: unknown } | null)?.shape;
+      const shape = PAGE_PREVIEW_SHAPES.find((entry) => entry === wanted) ?? "card";
+      const preview = body.value as DrivePagePreview;
+      return { ok: true, value: { ...preview, url: options.drivePreviewUrl(computerId, preview, shape) } };
+    }
+    return body;
   };
 
   /** A computer's own store, as a backend for this device: the account backend's calls and live views, over the link. */
@@ -380,7 +405,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
         const signal = init.signal;
         if (signal?.aborted) throw signal.reason ?? new Error("The call was stopped.");
         const answer = request<RpcResponse>(computerId, { m: "rpc", name, args }, 60_000)
-          .then((body) => (name === "drive.fileUrl" ? readableDriveUrl(computerId, body) : body))
+          .then((body) => readableDriveUrl(computerId, name, args, body))
           .then(rpcAnswer, away);
         if (!signal) return await answer;
         return await new Promise<Response>((done, fail) => {

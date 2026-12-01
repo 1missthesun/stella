@@ -55,18 +55,33 @@
     },
     "v3": {
       "usage": {
+        "title": "Utilizzo",
         "oneTimeNote": "Una tantum, non si rinnova",
+        "rolling": "Limite di {hours} ore",
+        "weekly": "Limite settimanale",
         "resets": "Si azzera: {date}",
+        "startsNext": "Inizia al tuo prossimo utilizzo",
         "credit": "Credito extra",
         "outTitle": "Per ora hai esaurito l'utilizzo",
-        "outBody": "Il tuo budget si azzera: {date}. Aggiungi credito o passa a un piano superiore per continuare subito.",
+        "outBody": "Si azzera {date}. Aggiungi credito o passa a un piano superiore per continuare subito.",
         "outBodyNoDate": "Aggiungi credito o passa a un piano superiore per continuare subito.",
         "freeOutTitle": "Hai usato il tuo utilizzo gratuito",
         "freeOutBody": "Scegli un piano o aggiungi credito per continuare.",
         "creditTitle": "In uso il credito extra",
         "creditBody": "Il limite del tuo piano è esaurito fino a {date}. Il credito copre ciò che fa Stella fino ad allora.",
         "upgradeTo": "Passa a {plan}",
-        "percentUsed": "{percent} usato"
+        "percentUsed": "{percent} usato",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Hai usato il {percent} del limite di {hours} ore, quindi le nuove chat usano il modello più leggero fino a {date}.",
+          "weekly": "Hai usato il {percent} del limite settimanale, quindi le nuove chat usano il modello più leggero fino a {date}.",
+          "monthly": "Hai usato il {percent} della quota di questo mese, quindi le nuove chat usano il modello più leggero fino a {date}."
+        },
+        "outLimit": {
+          "rolling": "Hai usato tutto il limite di {hours} ore",
+          "weekly": "Hai usato tutto il limite settimanale",
+          "monthly": "Hai usato tutta la quota di questo mese"
+        }
       },
       "plan": {
         "lede": "Lo stesso Stella in ogni piano. I piani più grandi danno più utilizzo.",
@@ -81,7 +96,14 @@
       "includes": {
         "media": "Immagini, video, musica e 3D",
         "voice": "Dettatura e lettura ad alta voce",
-        "byok": "Usa i tuoi modelli e le tue chiavi"
+        "byok": "Usa i tuoi modelli e le tue chiavi",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "Questo mese",

@@ -17,6 +17,7 @@ import { useLocale, useT } from "@/shared/i18n";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { openExternalUrl } from "@/platform/electron/open-external";
 import { planUsageDialog } from "./plan-usage-dialog-store";
+import { lighterModelLine, outLimitCopy } from "@stella/contracts/billing-usage-copy";
 import { getBillingReturnUrl } from "./billing-return-url";
 import {
   connectPlanActionLabel,
@@ -79,8 +80,22 @@ export const planTagline = (plan: BillingPlan, t: Translate): string => t(`billi
 export const planIncludesLines = (plan: BillingPlan, t: Translate): string[] => {
   const def = PLAN_CATALOG[plan];
   const drive = t("billing.v3.includes.drive", { size: formatStorageSize(def.limits.driveBytes) });
-  if (!def.interval) return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok"), drive];
-  return [...(def.mediaGeneration ? [t("billing.v3.includes.media")] : []), drive];
+  if (plan === "free") {
+    return [t("billing.v3.includes.freeReach"), t("billing.v3.includes.voice"), t("billing.v3.includes.byok"), drive];
+  }
+  if (plan === "plus") {
+    return [t("billing.v3.includes.plusReach"), t("billing.v3.includes.smarterChat"), t("billing.v3.includes.media"), drive];
+  }
+  if (plan === "pro") {
+    return [
+      t("billing.v3.includes.proReach"),
+      t("billing.v3.includes.smarterEverywhere"),
+      t("billing.v3.includes.manyTasks"),
+      t("billing.v3.includes.media"),
+      drive,
+    ];
+  }
+  return [t("billing.v3.includes.maxReach"), t("billing.v3.includes.smarterEverywhere"), t("billing.v3.includes.media"), drive];
 };
 
 function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
@@ -272,6 +287,7 @@ function UsageSection({
   onCheckout: (plan: PaidBillingPlan) => void;
   onPortal: () => void;
 }) {
+  const locale = useLocale();
   const usage = status.usage;
   if (!usage || status.usagePolicy.kind !== "managed_cost") return null;
 
@@ -283,18 +299,13 @@ function UsageSection({
   const reserved = Number.isFinite(usage.reservedUsd) ? usage.reservedUsd : 0;
   const available: number | null | undefined = usage.availableUsd;
   const blocked = typeof available === "number" && available <= 0.0001;
-  const exceeded = oneTime
-    ? []
-    : [
-        { used: usage.rollingUsedUsd, limit: usage.rollingLimitUsd, at: usage.rollingResetsAt },
-        { used: usage.weeklyUsedUsd, limit: usage.weeklyLimitUsd, at: usage.weeklyResetsAt },
-        { used: usage.monthlyUsedUsd, limit: usage.monthlyLimitUsd, at: usage.monthlyResetsAt },
-      ].filter((w) => w.limit > 0 && w.used >= w.limit && typeof w.at === "number");
-  const resumesAt = exceeded.length ? Math.max(...exceeded.map((w) => w.at)) : null;
   const next = nextPlanUp(plan);
   const resets = (at: number | undefined) =>
     typeof at === "number" && at > 0 ? t("billing.v3.usage.resets", { date: f.when(at, now) }) : "";
   const resetText = oneTime ? t("billing.v3.usage.oneTimeNote") : resets(usage.monthlyResetsAt);
+  const lighterText = blocked ? null : lighterModelLine(status, now, locale, t);
+  const out = oneTime ? null : outLimitCopy(status, t);
+  const resumesAt = out?.resetsAt ?? null;
 
   return (
     <section className="billing-section billing-section--usage">
@@ -329,10 +340,18 @@ function UsageSection({
         </div>
       ) : null}
 
-      {blocked ? (
-        <div className="billing-callout" data-tone="warning" role="status">
+      {lighterText ? (
+        <div className="billing-callout" role="status">
           <div>
-            <strong>{oneTime ? t("billing.v3.usage.freeOutTitle") : t("billing.v3.usage.outTitle")}</strong>
+            <span>{lighterText}</span>
+          </div>
+        </div>
+      ) : null}
+
+      {blocked ? (
+        <div className="billing-callout" role="status">
+          <div>
+            <strong>{oneTime ? t("billing.v3.usage.freeOutTitle") : (out?.title ?? t("billing.v3.usage.outTitle"))}</strong>
             <span>
               {oneTime
                 ? connectPlanOfferEnabled()
@@ -344,28 +363,26 @@ function UsageSection({
             </span>
           </div>
           <div className="billing-callout-actions">
-            {oneTime && connectPlanOfferEnabled() ? (
-              <button
-                type="button"
-                className="billing-btn billing-btn--primary"
-                onClick={() => {
-                  planUsageDialog.close();
-                  openConnectPlan({ conversationId: null, reason: "allowance" });
-                }}
-              >
-                {connectPlanActionLabel()}
-              </button>
-            ) : null}
             {next ? (
               <button
                 type="button"
-                className={
-                  oneTime && connectPlanOfferEnabled() ? "billing-btn" : "billing-btn billing-btn--primary"
-                }
+                className="billing-btn billing-btn--primary"
                 disabled={busy !== null}
                 onClick={() => (plan === "free" ? onCheckout(next) : onPortal())}
               >
                 {t("billing.v3.usage.upgradeTo", { plan: PLAN_CATALOG[next].label })}
+              </button>
+            ) : null}
+            {oneTime && connectPlanOfferEnabled() ? (
+              <button
+                type="button"
+                className="billing-btn"
+                onClick={() => {
+                  planUsageDialog.close();
+                  openConnectPlan({ conversationId: null, reason: "no-engine" });
+                }}
+              >
+                {connectPlanActionLabel()}
               </button>
             ) : null}
           </div>
@@ -380,44 +397,47 @@ function UsageSection({
       ) : null}
 
       {oneTime ? null : (
-        <div className="billing-windows">
-          <div className="billing-window">
-            <div className="billing-window-head">
-              <span className="billing-window-label">
-                {t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours })}
-              </span>
-              <span className="billing-window-meta">
-                <span>{t("billing.v3.usage.percentUsed", { percent: f.percent(usage.rollingUsedUsd, usage.rollingLimitUsd) })}</span>
-                <span className="billing-muted">
-                  {usage.rollingUsedUsd > 0 ? resets(usage.rollingResetsAt) : t("billing.v3.usage.startsNext")}
+        <>
+          <div className="billing-windows">
+            <div className="billing-window">
+              <div className="billing-window-head">
+                <span className="billing-window-label">
+                  {t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours })}
                 </span>
-              </span>
-            </div>
-            <MeterTrack
-              compact
-              label={t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours })}
-              used={usage.rollingUsedUsd}
-              limit={usage.rollingLimitUsd}
-            />
-          </div>
-          <div className="billing-window">
-            <div className="billing-window-head">
-              <span className="billing-window-label">{t("billing.v3.usage.weekly")}</span>
-              <span className="billing-window-meta">
-                <span>{t("billing.v3.usage.percentUsed", { percent: f.percent(usage.weeklyUsedUsd, usage.weeklyLimitUsd) })}</span>
-                <span className="billing-muted">
-                  {usage.weeklyUsedUsd > 0 ? resets(usage.weeklyResetsAt) : t("billing.v3.usage.startsNext")}
+                <span className="billing-window-meta">
+                  <span>{t("billing.v3.usage.percentUsed", { percent: f.percent(usage.rollingUsedUsd, usage.rollingLimitUsd) })}</span>
+                  <span className="billing-muted">
+                    {usage.rollingUsedUsd > 0 ? resets(usage.rollingResetsAt) : t("billing.v3.usage.startsNext")}
+                  </span>
                 </span>
-              </span>
+              </div>
+              <MeterTrack
+                compact
+                label={t("billing.v3.usage.rolling", { hours: def.budget.rollingWindowHours })}
+                used={usage.rollingUsedUsd}
+                limit={usage.rollingLimitUsd}
+              />
             </div>
-            <MeterTrack
-              compact
-              label={t("billing.v3.usage.weekly")}
-              used={usage.weeklyUsedUsd}
-              limit={usage.weeklyLimitUsd}
-            />
+            <div className="billing-window">
+              <div className="billing-window-head">
+                <span className="billing-window-label">{t("billing.v3.usage.weekly")}</span>
+                <span className="billing-window-meta">
+                  <span>{t("billing.v3.usage.percentUsed", { percent: f.percent(usage.weeklyUsedUsd, usage.weeklyLimitUsd) })}</span>
+                  <span className="billing-muted">
+                    {usage.weeklyUsedUsd > 0 ? resets(usage.weeklyResetsAt) : t("billing.v3.usage.startsNext")}
+                  </span>
+                </span>
+              </div>
+              <MeterTrack
+                compact
+                label={t("billing.v3.usage.weekly")}
+                used={usage.weeklyUsedUsd}
+                limit={usage.weeklyLimitUsd}
+              />
+            </div>
           </div>
-        </div>
+          <p className="billing-plans-note">{t("billing.v3.usage.pacingNote")}</p>
+        </>
       )}
     </section>
   );

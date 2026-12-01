@@ -262,7 +262,8 @@
         "reasoningUpdateFailed": "Denkaufwand konnte nicht aktualisiert werden.",
         "triggerLabel": "Modell: {model}",
         "unavailable": "Nicht verfügbar",
-        "updateFailedTitle": "Modelleinstellungen konnten nicht aktualisiert werden"
+        "updateFailedTitle": "Modelleinstellungen konnten nicht aktualisiert werden",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Engines",
@@ -580,14 +581,14 @@
         "oneTimeNote": "Einmalig, wird nicht zurückgesetzt",
         "used": "Verbraucht",
         "held": "Für laufende Arbeit reserviert",
-        "rolling": "Nächste {hours} Stunden",
-        "weekly": "Diese Woche",
+        "rolling": "{hours}-Stunden-Limit",
+        "weekly": "Wochenlimit",
         "resets": "Wird zurückgesetzt: {date}",
         "startsNext": "Beginnt mit deiner nächsten Nutzung",
         "credit": "Zusatzguthaben",
         "creditHint": "Wird genutzt, wenn das Budget deines Plans aufgebraucht ist.",
         "outTitle": "Dein Nutzungsbudget ist vorerst aufgebraucht",
-        "outBody": "Dein Budget wird zurückgesetzt: {date}. Lade Guthaben auf oder upgrade, um sofort weiterzumachen.",
+        "outBody": "Es wird {date} zurückgesetzt. Füge Guthaben hinzu oder führe ein Upgrade durch, um jetzt weiterzumachen.",
         "outBodyNoDate": "Lade Guthaben auf oder upgrade, um sofort weiterzumachen.",
         "freeOutTitle": "Du hast deine kostenlose Nutzung aufgebraucht",
         "freeOutBody": "Wähle einen Plan oder lade Guthaben auf, um weiterzumachen.",
@@ -598,7 +599,18 @@
         "usedMonth": "diesen Monat verbraucht",
         "usedOneTime": "deiner Gratis-Nutzung verbraucht",
         "rollingNote": "Verteilt deine Nutzung, damit eine intensive Phase nicht die ganze Woche aufbraucht.",
-        "weeklyNote": "Verteilt deine Nutzung, damit eine Woche nicht den ganzen Monat aufbraucht."
+        "weeklyNote": "Verteilt deine Nutzung, damit eine Woche nicht den ganzen Monat aufbraucht.",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Du hast {percent} deines {hours}-Stunden-Limits genutzt, daher nutzen neue Chats bis {date} das leichtere Modell.",
+          "weekly": "Du hast {percent} deines Wochenlimits genutzt, daher nutzen neue Chats bis {date} das leichtere Modell.",
+          "monthly": "Du hast {percent} deines Monatskontingents genutzt, daher nutzen neue Chats bis {date} das leichtere Modell."
+        },
+        "outLimit": {
+          "rolling": "Du hast dein {hours}-Stunden-Limit aufgebraucht",
+          "weekly": "Du hast dein Wochenlimit aufgebraucht",
+          "monthly": "Du hast dein Monatskontingent aufgebraucht"
+        }
       },
       "plan": {
         "title": "Plan",
@@ -625,7 +637,14 @@
         "media": "Bild, Video, Musik und 3D",
         "voice": "Diktieren und Vorlesen",
         "drive": "{size} Drive-Speicher",
-        "byok": "Eigene Modelle und Schlüssel nutzen"
+        "byok": "Eigene Modelle und Schlüssel nutzen",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Zusatzguthaben",
@@ -706,7 +725,12 @@
       "bubble": "Dein kostenloses Stella-Kontingent ist aufgebraucht. Verbinde dein ChatGPT-, Claude- oder Gemini-Abo, um kostenlos weiterzumachen, oder hol dir Stella Plus.",
       "pillLead": "Du hast Claude, ChatGPT oder Gemini?",
       "pillLeadChatGpt": "Du hast ChatGPT?",
-      "pillAction": "Verbinde dein Abo"
+      "pillAction": "Verbinde dein Abo",
+      "continue": "Ich habe {plan} verbunden. Mach weiter.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…"
     }
   },
   "cloudBrowser": {
@@ -2435,6 +2459,7 @@
       "local": {
         "hint": "Jeder lokale OpenAI-kompatible Server, z. B. Ollama.",
         "modelNameAriaLabel": "Name des lokalen Modells",
+        "none": "Auf diesem Computer läuft kein Modellserver. Öffne Ollama oder LM Studio mit einem heruntergeladenen Modell oder füge deinen Server unter Benutzerdefiniert hinzu.",
         "serverUrlAriaLabel": "URL des lokalen Servers"
       },
       "openRouter": {
@@ -2842,9 +2867,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Vollbild beenden",
+      "fullScreen": "Vollbild",
+      "mute": "Stummschalten",
       "pause": "Pause",
       "play": "Abspielen",
-      "seek": "Spulen"
+      "seek": "Spulen",
+      "unmute": "Ton einschalten",
+      "video": "Video",
+      "volume": "Lautstärke"
     },
     "browser": {
       "connected": "Browser verbunden",

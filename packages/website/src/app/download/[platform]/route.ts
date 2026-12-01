@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { INSTALL_GUIDE_PATTERN } from "@stella/contracts/install-source";
 import { RELEASE_ASSETS } from "@/lib/downloads";
 
 const ASSETS: Record<string, string> = {
@@ -20,5 +21,13 @@ export async function GET(
     return NextResponse.redirect(new URL("/download", request.url), 302);
   }
 
+  // The guide the visitor was reading rides on the launcher's URL; the browser
+  // records that URL on the downloaded file, and the app reads it at first run.
+  const from = new URL(request.url).searchParams.get("from")?.trim().toLowerCase();
+  if (from && INSTALL_GUIDE_PATTERN.test(from)) {
+    const url = new URL(target);
+    url.searchParams.set("from", from);
+    return NextResponse.redirect(url, 302);
+  }
   return NextResponse.redirect(target, 302);
 }

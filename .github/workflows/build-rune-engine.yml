@@ -224,7 +224,10 @@ jobs:
           out="$RUNNER_TEMP/launch"
           export BIN="$RUNNER_TEMP/engine/stella-engine-linux-x64"
           trap '"$BUN" scripts/session.ts stop || true; cp /tmp/sr-ci/host.log "$out/services-host.log" 2>/dev/null || true' EXIT
-          "$BUN" scripts/session.ts start --account signed-out | tail -n 5
+          # The copy plays and records through the runner's Pulse (null sink, ci_mic = its monitor): the
+          # harness's muting and stand-in microphone protect a developer's machine, and would leave the
+          # voice loop below nothing to hear.
+          "$BUN" scripts/session.ts start --account signed-out --audible --mic real | tail -n 5
           audio='const a = new Audio("/sounds/message-chime.mp3"); a.volume = 0.5; const t0 = performance.now();
             const ended = new Promise((resolve, reject) => { a.onended = () => resolve(performance.now() - t0); a.onerror = () => reject(new Error(a.error?.message ?? "error")); setTimeout(() => reject(new Error("no ended in 15 s")), 15000); });
             await a.play(); const playingMs = performance.now() - t0; const endedMs = await ended;
@@ -233,6 +236,8 @@ jobs:
           "$BUN" scripts/session.ts eval "$audio" | tee "$out/audio.json"
           jq -r '"audio: playing after \(.value.playingMs|floor) ms, ended after \(.value.endedMs|floor) ms (message-chime.mp3 is 0.68 s); devices \(.value.devices)"' "$out/audio.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -e '.ok and .value.endedMs > 600' "$out/audio.json" >/dev/null
+          # The engine plays on silently when it cannot open an output; that is a failure here.
+          if grep -m1 "audio output unavailable" /tmp/sr-ci/host.log; then echo "engine audio output unavailable" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
           media='const m = stella.host.media; const t0 = performance.now(); const release = await m.use(); const readyMs = performance.now() - t0; const caps = m.caps;
             let mic; try { const got = await m.invoke("acquireSharedMicrophone"); await m.invoke("releaseMicrophone", [got.lease, { immediate: true }]); mic = "granted"; } catch (error) { mic = String(error && error.message || error); }
             release(); return { readyMs, caps, mic };'
@@ -317,10 +322,11 @@ jobs:
           mkdir -p "$out"
           export BIN="$RUNNER_TEMP/engine/stella-engine-win-x64.exe"
           run_dir=$(cygpath -u "$("$BUN" scripts/session.ts dir)")
-          ev() { echo "== $(date +%T) eval $2" >&2; timeout 300 "$BUN" scripts/session.ts eval "$1"; }
+          # Each eval gets the step's 300 s bound; the harness's own 30 s default cuts off the capture check (22 to 45 s here).
+          ev() { echo "== $(date +%T) eval $2" >&2; EVAL_TIMEOUT_MS=290000 timeout 300 "$BUN" scripts/session.ts eval "$1"; }
           trap 'echo "== $(date +%T) stop" >&2; timeout 120 "$BUN" scripts/session.ts stop || echo "session stop failed or timed out" | tee -a "$GITHUB_STEP_SUMMARY"; cp "$run_dir/host.log" "$out/services-host.log" 2>/dev/null || true; cp "$run_dir/metrics.jsonl" "$out/metrics.jsonl" 2>/dev/null || true; find "$run_dir" -name "runtime.log*" -exec cp {} "$out/" \; 2>/dev/null || true' EXIT
           echo "== $(date +%T) start" >&2
-          timeout 300 "$BUN" scripts/session.ts start --account signed-out | tee "$out/start.json"
+          timeout 300 "$BUN" scripts/session.ts start --account signed-out --audible --mic real | tee "$out/start.json"
           jq -e '.ready' "$out/start.json" >/dev/null || { echo "session did not get ready"; tail -n 120 "$run_dir/host.log"; exit 1; }
           sleep 3
           grep -m1 '"first_content_frame"' "$run_dir/metrics.jsonl" | tee -a "$GITHUB_STEP_SUMMARY" || true

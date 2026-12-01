@@ -100,6 +100,15 @@ final class Launcher {
     private var crashTimes: [Date] = []
     private var outsideChanges: OutsideChanges?
     private(set) var current: ElectronProcess?
+    /// How a new install's setup ends, for Stella's anonymous counts.
+    private lazy var setup = SetupReport(paths: paths, selfHosted: { [weak self] in
+        guard let self else { return false }
+        return self.paths.server != nil && self.options.backend == nil
+    })
+    /// Set while a launcher whose Stella quit finishes hydrating; Stella opened again meanwhile starts it again.
+    private let finishLock = NSLock()
+    private var finishingSetup = false
+    private var reopenedDuringSetup = false
 
     init(options: Options, paths: LauncherPaths) {
         self.options = options
@@ -124,6 +133,7 @@ final class Launcher {
         ui.onCommand = { [commands] in commands.post($0) }
         ui.onShutdown = { [weak self] in self?.current?.events.post(.timer("shutdown")) }
         updater.start()
+        setup.noteAbandoned()
         let facts = installFacts()
         // Opening Stella starts it: the window stays hidden unless there is something to show
         // (a first install, an update or install step, a failure), or --recovery asks for it.
@@ -145,6 +155,8 @@ final class Launcher {
         while let command = commands.next(until: nil) {
             switch command {
             case .close:
+                if setup.active(.install) { setup.end(.install, "abandoned") }
+                setup.flush()
                 return closeCode
             case .start:
                 if firstStart || !options.startNow || recoveryCount > 0 {
@@ -168,18 +180,37 @@ final class Launcher {
                 do { try reinstall() } catch { log("recovery: reinstall failed: \(error)") }
             }
             guard var failure = launch() else {
+                if finishSetupBeforeExit() {
+                    firstStart = true
+                    commands.post(.start)
+                    continue
+                }
                 log("launcher: Stella quit; exiting")
+                if setup.active(.install) { setup.end(.install, "abandoned") }
+                setup.flush()
                 return 0
             }
             // A version that can't start can't update itself: a newer published version is
             // tried before anything is asked.
+            var quit = false
             while failure.kind == .start, pullForwardAfterFailure() {
                 crashTimes = []
                 guard let next = launch() else {
-                    log("launcher: Stella quit; exiting")
-                    return 0
+                    quit = true
+                    break
                 }
                 failure = next
+            }
+            if quit {
+                if finishSetupBeforeExit() {
+                    firstStart = true
+                    commands.post(.start)
+                    continue
+                }
+                log("launcher: Stella quit; exiting")
+                if setup.active(.install) { setup.end(.install, "abandoned") }
+                setup.flush()
+                return 0
             }
             if failure.kind == .outsideChanges, let changes = outsideChanges {
                 closeCode = options.selfTest ? 1 : 0
@@ -187,6 +218,10 @@ final class Launcher {
                 continue
             }
             closeCode = 1
+            if setup.active(.install) {
+                setup.end(.install, "failed", failure: failure.reason + " " + (failure.output.last ?? ""))
+                setup.flushLater()
+            }
             recover(reason: failure.reason, output: failure.output, kind: failure.kind,
                     title: repaired && failure.kind == .start ? "Stella still couldn’t start" : "")
             firstStart = false
@@ -199,6 +234,14 @@ final class Launcher {
     /// also asked to open its window, as Linux and Windows do; a Stella that doesn't answer
     /// within 1.5s gets this window instead.
     func reopened() {
+        finishLock.lock()
+        if finishingSetup {
+            reopenedDuringSetup = true
+            finishLock.unlock()
+            log("launcher: Stella was opened again while its setup finishes")
+            return
+        }
+        finishLock.unlock()
         let process = current
         ui.reopen {
             // Holding Option opens the launcher's own window (Shut down, recovery) instead.
@@ -363,7 +406,12 @@ final class Launcher {
                     return nil
                 case .quitBeforeReady:
                     log("launcher: Stella quit before it finished starting.")
-                    guard fallBackFromEngine() || pullForwardAfterFailure() else { return nil }
+                    guard fallBackFromEngine() || pullForwardAfterFailure() else {
+                        if setup.active(.install) {
+                            setup.end(.install, "failed", failure: "Stella quit before it finished starting.")
+                        }
+                        return nil
+                    }
                     crashTimes = []
                 case .relaunch:
                     log("launcher: relaunch requested")
@@ -452,7 +500,20 @@ final class Launcher {
         let fm = FileManager.default
         followServerFile()
         let gitDir = paths.app.appendingPathComponent(".git")
+        // Hydration moves its checkout into place, then signs it and only then forgets the
+        // bundle's commit: a launcher stopped in between (killed, logged out, shut down) leaves a
+        // checkout it never signed, which would read as changed outside Stella. Hydration sets
+        // it up again instead.
+        if state.current.bundleCommit != nil, !hydrationStarted, fm.fileExists(atPath: gitDir.path),
+           fm.fileExists(atPath: paths.app.path) {
+            log("hydrate: an earlier hydration stopped before signing its checkout; hydrating again")
+            try? fm.removeItem(at: gitDir)
+        }
         let firstInstall = !fm.fileExists(atPath: gitDir.path)
+        // A first install, or trying one again after it failed: counted until Stella is ready.
+        if firstInstall && (!fm.fileExists(atPath: paths.app.path) || setup.installFailed) {
+            setup.begin(.install, step: "bootstrap")
+        }
         if firstInstall {
             try fm.createDirectory(at: paths.runtimes, withIntermediateDirectories: true)
             try fm.createDirectory(at: paths.logs, withIntermediateDirectories: true)
@@ -463,6 +524,7 @@ final class Launcher {
             // A first install: from the app bundle when there is one.
             var manifest = Options.nonEmpty("STELLA_LAUNCHER_BUNDLE_MANIFEST")
             if manifest == nil && options.source == nil {
+                setup.step("bootstrap")
                 do {
                     manifest = try Install.bootstrapAccess(backend: backend).bundleManifest
                 } catch {
@@ -470,6 +532,7 @@ final class Launcher {
                 }
             }
             if let manifest {
+                setup.step("bundle")
                 do {
                     let bundle = try Install.installBundle(
                         paths: paths, manifest: manifest, prefetchEngine: options.engineBin == nil, progress: status)
@@ -493,10 +556,13 @@ final class Launcher {
             if signer == nil { signer = try TreeSigner(paths: paths) }
             if engineRequested {
                 // Rune opens from the bundle; hydration follows once it is up.
+                setup.step("bun")
                 let bun = try Install.ensureBun(paths: paths, baseEnv: baseEnvironment(), localBun: options.localBun, progress: status)
                 self.bun = bun
+                setup.step("engine")
                 let engine = try Install.ensureEngine(paths: paths, localBin: options.engineBin, progress: status)
                 self.engine = engine
+                setup.step("start")
                 bundleStage = true
                 if !hydrationStarted {
                     hydrationStepName = "pending"
@@ -508,6 +574,7 @@ final class Launcher {
             // Electron needs the packages: hydrate before the window.
             log("install: Electron starts here; hydrating the app bundle first")
             status("Installing Stella's dependencies…")
+            setup.step("bun")
             self.bun = try Install.ensureBun(paths: paths, baseEnv: baseEnvironment(), localBun: options.localBun, progress: status)
             try hydrate(rune: false)
         }
@@ -516,11 +583,14 @@ final class Launcher {
         // installing them beside it.
         while hydrationRunning { Thread.sleep(forTimeInterval: 0.25) }
 
+        setup.step("git")
         let (git, signer) = try tools()
         let env = baseEnvironment()
 
         if !fm.fileExists(atPath: gitDir.path) {
+            setup.step("source")
             try Install.cloneSource(paths: paths, git: git, source: source, progress: status)
+            setup.step("sign")
             try signer.signHead(git: git, app: paths.app, expected: nil)
             var fresh = LauncherState()
             fresh.installedAt = ISO8601DateFormatter().string(from: Date())
@@ -535,28 +605,34 @@ final class Launcher {
         }
         log("verify: HEAD signed and clean")
         do { try healReturnedVersion(git: git, signer: signer) } catch { log("heal: \(error)") }
+        takePublishedEngineVersion(git: git, signer: signer)
         let rune = engineRequested
         if rune && options.engineBin == nil { Install.prefetchEngine(paths: paths) }
 
+        setup.step("bun")
         let (bun, bunVersion) = try Install.ensureBun(
             paths: paths, baseEnv: env, localBun: options.localBun, progress: status)
         self.bun = (bun, bunVersion)
         let runtimes = Runtimes(bunBin: bun, bunVersion: bunVersion, git: git)
         self.runtimes = runtimes
+        setup.step("packages")
         let electron = try Prepare.run(paths: paths, runtimes: runtimes, env: baseEnvironment(),
                                        rune: rune, state: state, progress: status)
         engine = nil
         if rune {
+            setup.step("engine")
             let engine = try Install.ensureEngine(paths: paths, localBin: options.engineBin, progress: status)
             log("launcher: starting stella-engine \(engine.version) (\(engine.bin.path)) instead of Electron")
             self.engine = engine
         }
+        setup.step("start")
         return electron
     }
 
     /// Electron chosen by hand (engineRequested's flag, environment or <root>/electron-engine):
     /// a first install then clones, since the app bundle is for Rune.
     private var electronForced: Bool {
+        if sourceIsRuneOnly { return false }
         if let engine = options.engine { return engine != "rune" }
         if options.engineBin != nil { return false }
         return FileManager.default.fileExists(atPath: paths.root.appendingPathComponent("electron-engine").path)
@@ -578,6 +654,38 @@ final class Launcher {
         return hydrating
     }
 
+    /// Self-tests: Stella quits as soon as it is ready, hydration or not
+    /// (STELLA_LAUNCHER_TEST_QUIT_DURING_SETUP=1), to prove the launcher finishes it.
+    private var quitDuringSetupTest: Bool {
+        options.selfTest && ProcessInfo.processInfo.environment["STELLA_LAUNCHER_TEST_QUIT_DURING_SETUP"] == "1"
+    }
+
+    /// Stella quit while hydration still runs: finish it before exiting, so a short first session
+    /// doesn't leave the install half set up (and set up again from the start next time). True
+    /// when Stella was opened again meanwhile.
+    private func finishSetupBeforeExit() -> Bool {
+        guard hydrationRunning else { return false }
+        log("launcher: Stella quit during its first-install setup; finishing that before exiting")
+        finishLock.lock()
+        finishingSetup = true
+        reopenedDuringSetup = false
+        finishLock.unlock()
+        var reopened = false
+        while hydrationRunning && !reopened {
+            Thread.sleep(forTimeInterval: 0.2)
+            finishLock.lock()
+            reopened = reopenedDuringSetup
+            finishLock.unlock()
+        }
+        finishLock.lock()
+        finishingSetup = false
+        reopenedDuringSetup = false
+        finishLock.unlock()
+        log(reopened ? "launcher: Stella was opened again while setup finished; starting it"
+                     : "launcher: first-install setup finished; exiting")
+        return reopened
+    }
+
     private var hydrationRunning: Bool {
         hydrationLock.lock()
         defer { hydrationLock.unlock() }
@@ -593,6 +701,7 @@ final class Launcher {
     }
 
     private func hydrationStep(_ step: String) {
+        setup.step(step)
         hydrationStepName = step
         writeHydration("running")
         log("hydrate: \(step)")
@@ -609,15 +718,19 @@ final class Launcher {
         hydrationLock.unlock()
         let thread = Thread { [self] in
             let started = Date()
+            setup.begin(.hydrate, step: "git")
             do {
                 try hydrate(rune: true)
                 hydrationStepName = "done"
                 writeHydration("done")
                 log("hydrate: done in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
+                setup.end(.hydrate, "done")
             } catch {
                 log("hydrate: failed at \(hydrationStepName): \(error)")
                 writeHydration("failed", error: "\(error)")
+                setup.end(.hydrate, "failed", failure: "\(error)")
             }
+            setup.flush()
             hydrationLock.lock()
             hydrationFinished = true
             hydrationLock.unlock()
@@ -778,9 +891,18 @@ final class Launcher {
         }
     }
 
+    /// A source without the Electron app (its entry packages/desktop/electron/start.mjs is gone) and
+    /// with the Rune app starts only on the Rune engine, whatever the flags or <root>/electron-engine say.
+    private var sourceIsRuneOnly: Bool {
+        let fm = FileManager.default
+        return !fm.fileExists(atPath: paths.app.appendingPathComponent("packages/desktop/electron/start.mjs").path)
+            && fm.fileExists(atPath: paths.app.appendingPathComponent("packages/desktop-rune/host/main.tsx").path)
+    }
+
     /// Rune is the engine wherever the source supports it; --engine, the environment and the files
-    /// <root>/electron-engine and <root>/rune-engine choose one by hand.
+    /// <root>/electron-engine and <root>/rune-engine choose one by hand, for sources that still have Electron.
     private var engineRequested: Bool {
+        if sourceIsRuneOnly { return true }
         if let engine = options.engine { return engine == "rune" }
         if options.engineBin != nil { return true }
         let fm = FileManager.default
@@ -952,6 +1074,11 @@ final class Launcher {
                     guard readyAt == nil else { break }
                     readyAt = Date()
                     log("supervisor: ready")
+                    // Not a ready after the ready timeout gave up on it: that install failed.
+                    if pending == nil, setup.active(.install) {
+                        setup.end(.install, "done")
+                        setup.flushLater()
+                    }
                     if bundleStage { startHydration() }
                     hold.hide(after: 0.25)
                     ui.update(show: .hide) {
@@ -1005,7 +1132,7 @@ final class Launcher {
                     } catch {
                         log("supervisor: could not mark known-good: \(error)")
                     }
-                case "self-test-quit" where hydrationRunning:
+                case "self-test-quit" where hydrationRunning && !quitDuringSetupTest:
                     // A self-test proves the whole install, hydration included.
                     process.after(0.5, "self-test-quit")
                 case "self-test-quit", "shutdown":
@@ -1253,6 +1380,43 @@ final class Launcher {
     }
 
     /// The stella-engine version a commit's launcher.json pins, or nil.
+    /// A version from before Stella pinned a stella-engine (Electron only) moves on through its
+    /// own Electron-era update code, and on some computers that never applies a version that pins
+    /// one: those installs sat on the last Electron version for days while their launcher kept
+    /// updating. At start, when HEAD pins no engine and the published version does, move to it the
+    /// way a failed start does (pullForwardAfterFailure). If it can't start, the engine fallback
+    /// brings this version back, and the version Stella went back from isn't taken again.
+    private func takePublishedEngineVersion(git: GitTool, signer: TreeSigner) {
+        let app = paths.app
+        guard options.engine == nil, options.engineBin == nil,
+              FileManager.default.fileExists(atPath: app.appendingPathComponent(".git").path),
+              pinnedEngine(git, "HEAD") == nil else { return }
+        do {
+            guard try signer.changedFiles(git: git, app: app).isEmpty else {
+                log("engine-version: this version pins no engine, but the checkout has uncommitted changes; not moving it")
+                return
+            }
+            let head = try git.run(["rev-parse", "HEAD"], cwd: app)
+            let tip = try fetchPublished(git)
+            if isAncestor(git, tip, of: head) { return }
+            guard let tipEngine = pinnedEngine(git, tip) else { return }
+            if let fled = refCommit(git, Launcher.returnedFromRef), isAncestor(git, tip, of: fled) {
+                log("engine-version: the published \(tip.prefix(12)) is the version Stella went back from; not taking it again")
+                return
+            }
+            guard let to = try ontoPublished(git, head: head, onto: tip) else {
+                log("engine-version: \(head.prefix(12)) and the published \(tip.prefix(12)) don't merge cleanly; leaving it")
+                return
+            }
+            status("Updating Stella…")
+            try git.run(["merge", "--ff-only", "--quiet", to], cwd: app)
+            try signer.signHead(git: git, app: app, expected: to)
+            log("engine-version: this version pins no engine and the published \(tip.prefix(12)) pins \(tipEngine); moved \(head.prefix(12)) to \(to.prefix(12))")
+        } catch {
+            log("engine-version: couldn't move to the published version: \(error)")
+        }
+    }
+
     private func pinnedEngine(_ git: GitTool, _ rev: String) -> String? {
         guard let text = try? git.run(["show", "\(rev):packages/desktop/launcher.json"], cwd: paths.app),
               let json = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],

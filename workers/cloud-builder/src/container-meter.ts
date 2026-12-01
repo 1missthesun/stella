@@ -23,6 +23,8 @@ export type ContainerMeter = {
   seq: number;
   cpuUsec?: number;
   lastSeenAt: number;
+  /** A spare nobody has adopted yet: Stella pays for it, recorded on the owner's ledger as `container_spare`. */
+  absorbed?: true;
 };
 
 export const meterReservationId = (meter: Pick<ContainerMeter, "run">): string => `container:${meter.run}`;
@@ -61,10 +63,10 @@ export const meterInterval = (
   const receiptId = `${meterReservationId(meter)}:${meter.seq}`;
   return {
     receiptId,
-    chargeMicroCents: microCents,
+    chargeMicroCents: meter.absorbed ? 0 : microCents,
     cost: {
       id: receiptId,
-      category: "container",
+      category: meter.absorbed ? "container_spare" : "container",
       provider: "cloudflare",
       sku: INSTANCE_TIERS[meter.size].instanceType,
       quantity: {

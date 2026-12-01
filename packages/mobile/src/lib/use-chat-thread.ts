@@ -1327,6 +1327,8 @@ export function useChatThread(opts: {
     [],
   );
 
+  // The newest submit, for a send that waited on AI consent to go once it's given.
+  const submitRef = useRef<((suppliedPrompt?: string) => unknown) | null>(null);
   const submit = useCallback(
     (suppliedPrompt?: string): { userMessageId: string } | null => {
       if (!storageLoaded || !admissionEnabledRef.current) return null;
@@ -1395,7 +1397,8 @@ export function useChatThread(opts: {
       }
 
       if (!hasAiConsent()) {
-        requestAiConsent();
+        // The draft stays in the composer and goes as soon as consent is given.
+        requestAiConsent(() => void submitRef.current?.(suppliedPrompt));
         return null;
       }
 
@@ -1505,6 +1508,8 @@ export function useChatThread(opts: {
       updateMessages,
     ],
   );
+
+  submitRef.current = submit;
 
   const send = useCallback(() => submit(), [submit]);
   const sendPrompt = useCallback((prompt: string) => submit(prompt), [submit]);

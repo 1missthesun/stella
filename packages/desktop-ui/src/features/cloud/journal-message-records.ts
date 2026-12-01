@@ -7,7 +7,7 @@ import type {
 } from "@stella/contracts/local-chat";
 import { isPiAgentText, isPiAskFirstText, piEntryOf } from "@stella/contracts/pi-chat";
 import { parseReminderCard, reminderMarkOf } from "@stella/contracts/reminders";
-import { parseWelcomeCard, WELCOME_TEXT, welcomeMarkOf } from "@stella/contracts/welcome-message";
+import { parseWelcomeCard, welcomeMarkOf, welcomeText } from "@stella/contracts/welcome-message";
 import { parseScheduleNoticeCard } from "@stella/contracts/schedule-notice";
 import { parseEmailCard } from "@stella/contracts/email-card";
 import { parseViewCard, viewCardQuiet, viewCardToolEvents } from "@stella/contracts/view-card";
@@ -359,7 +359,7 @@ export const journalRecordsToMessageRecords = (
           timestamp: record.createdAtMs,
           sequence: record.seq,
           type: "assistant_message",
-          payload: { text: WELCOME_TEXT, metadata: { welcome: welcomeMarkOf(welcome) } },
+          payload: { text: welcomeText(welcomeMarkOf(welcome)), metadata: { welcome: welcomeMarkOf(welcome) } },
         });
         continue;
       }

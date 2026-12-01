@@ -8,17 +8,24 @@ export const MENU_GLASS_RADIUS = 22;
 export const POPOVER_GLASS_RADIUS = 18;
 
 /**
- * Liquid Glass for menus and popovers (`legibleGlass`): one glass element per menu. An anchored one
- * grows out of its trigger (`morph`: `morphFrom` the anchor) and goes back into it; anything else,
- * and a solid menu under Reduce Transparency, opens by scaling (`enter`).
+ * Liquid Glass for menus and popovers (`legibleGlass`): one glass element per menu.
+ * - `morph` (`morphUnified: false`): for triggers inside grouped multi-button capsules (top-bar groups,
+ *   5-places capsule) where sibling buttons must stay visible and 1-tap switchable; panel grows out
+ *   of the clicked button adjacent to the capsule and shrinks back into it.
+ * - `morphReplace` (`morphUnified: true`): Apple's in-place bubble morph (WWDC25 219/284) for
+ *   standalone single buttons (e.g. Stella `[✦ ⌃]` pill, composer `+` button); anchor on the trigger's
+ *   own position (`gap = -triggerHeight`) so the button expands in place into the menu and reforms on close.
  */
 export function menuGlass(t: Tokens) {
   return derive(t, "menu-glass", (t) => {
     const m = legibleGlass(t, t.dark ? [{ x: 0, y: 12, blur: 36, spread: -6, color: "rgba(0,0,0,0.5)" }] : [{ x: 0, y: 10, blur: 30, spread: -6, color: "rgba(0,0,0,0.14)" }]);
+    const glass = m.fx ? (m.fx as { glass: Glass }).glass : undefined;
     return {
       ...m,
-      /** `fx` growing out of the element's anchor: a menu's or popover's own entrance, with no `enter`. */
-      morph: m.fx ? ({ glass: { ...((m.fx as { glass: Glass }).glass), morphFrom: true } } satisfies FxLayer) : undefined,
+      /** `fx` growing out of the element's anchor without hiding the trigger: for grouped multi-button capsules. */
+      morph: glass ? ({ glass: { ...glass, morphFrom: true, morphUnified: false } } satisfies FxLayer) : undefined,
+      /** Apple in-place replace-morph (`morphUnified: true`): for standalone single buttons anchored on their own spot. */
+      morphReplace: glass ? ({ glass: { ...glass, morphFrom: true, morphUnified: true } } satisfies FxLayer) : undefined,
       enter: GLASS_ENTER,
       /** The hover and selection pill, as the top bar's shown tab. */
       pill: mixOklch(t.c.foreground, t.dark ? 12 : 8, "transparent"),

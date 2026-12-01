@@ -2,8 +2,10 @@ import { CLOUD_AGENT_MOVE_PATH } from "@stella/executor-cloud/cloud-agent-move-p
 import { CLOUD_AGENT_MESSAGE_PATH } from "@stella/executor-cloud/cloud-agent-message-protocol";
 import { CLOUD_VIEW_PATH } from "@stella/executor-cloud/cloud-view-protocol";
 import { CLOUD_ACTIVITY_PATH } from "@stella/executor-cloud/cloud-activity-protocol";
+import { CLOUD_WORLD_CAPABILITY_PATH } from "@stella/executor-cloud/cloud-world-capability-protocol";
 import { CLOUD_CODE_CONNECT_PATH } from "@stella/executor-cloud/cloud-code-connect-protocol";
 import { CLOUD_BROWSER_BROKER_PATH } from "@stella/executor-cloud/cloud-browser-broker-protocol";
+import { CLOUD_CLAUDE_LOGIN_BROKER_PATH } from "@stella/executor-cloud/claude-login-protocol";
 import {
   TURN_BROKER_AUTH_SCHEME,
   TURN_BROKER_HEADERS,
@@ -58,13 +60,21 @@ export const TURN_BROKER_CODE_CONNECT_PATH = CLOUD_CODE_CONNECT_PATH;
 
 export const TURN_BROKER_CLOUD_BROWSER_PATH = CLOUD_BROWSER_BROKER_PATH;
 
+export const TURN_BROKER_CLAUDE_LOGIN_PATH = CLOUD_CLAUDE_LOGIN_BROKER_PATH;
+
+export const TURN_BROKER_WORLD_CAPABILITY_PATH = CLOUD_WORLD_CAPABILITY_PATH;
+
 export type TurnBrokerRecord = TurnBrokerIdentity & {
   version: typeof TURN_BROKER_VERSION;
   capabilityHash: string;
   createdAt: number;
+  /** The last renewal; the TTL bound runs from here. */
+  renewedAt?: number;
   expiresAt: number;
   nextSequence: number;
   requestCount: number;
+  /** requestCount at the last renewal: the request limit applies per renewal window. */
+  windowRequestBase?: number;
   state: "active" | "revoked";
   revokedAt?: number;
   lastClaim?: {
@@ -98,7 +108,9 @@ export type TurnBrokerTarget = {
     | "code-connect"
     | "cloud-browser"
     | "orchestrator-tool"
-    | "orchestrator-events";
+    | "orchestrator-events"
+    | "claude-login"
+    | "world-capability";
   method: "POST";
   path: string;
   maxBodyBytes: number;
@@ -181,14 +193,22 @@ const validRecord = (record: TurnBrokerRecord): boolean => {
     /^[0-9a-f]{64}$/.test(record.capabilityHash) &&
     Number.isSafeInteger(record.createdAt) &&
     record.createdAt >= 0 &&
+    (record.renewedAt === undefined ||
+      (Number.isSafeInteger(record.renewedAt) &&
+        record.renewedAt >= record.createdAt)) &&
     Number.isSafeInteger(record.expiresAt) &&
-    record.expiresAt > record.createdAt &&
-    record.expiresAt - record.createdAt <= TURN_BROKER_MAX_TTL_MS &&
+    record.expiresAt > (record.renewedAt ?? record.createdAt) &&
+    record.expiresAt - (record.renewedAt ?? record.createdAt) <=
+      TURN_BROKER_MAX_TTL_MS &&
     Number.isSafeInteger(record.nextSequence) &&
     record.nextSequence > 0 &&
     Number.isSafeInteger(record.requestCount) &&
     record.requestCount >= 0 &&
     record.nextSequence === record.requestCount + 1 &&
+    (record.windowRequestBase === undefined ||
+      (Number.isSafeInteger(record.windowRequestBase) &&
+        record.windowRequestBase >= 0 &&
+        record.windowRequestBase <= record.requestCount)) &&
     ((record.state === "active" && record.revokedAt === undefined) ||
       (record.state === "revoked" &&
         Number.isSafeInteger(record.revokedAt) &&
@@ -312,6 +332,35 @@ export const revokeTurnBrokerCredential = (
     ...record,
     state: "revoked",
     revokedAt: Math.max(record.createdAt, now),
+  };
+};
+
+/**
+ * Extends a live credential by a fresh bounded window instead of issuing one long
+ * lifetime. An expired or revoked credential is never revived.
+ */
+export const renewTurnBrokerCredential = (
+  record: TurnBrokerRecord,
+  now: number,
+  ttlMs: number,
+): TurnBrokerRecord | null => {
+  if (
+    !validRecord(record) ||
+    record.state !== "active" ||
+    !Number.isSafeInteger(now) ||
+    now < record.createdAt ||
+    now >= record.expiresAt ||
+    !Number.isSafeInteger(ttlMs) ||
+    ttlMs <= 0 ||
+    ttlMs > TURN_BROKER_MAX_TTL_MS
+  ) {
+    return null;
+  }
+  return {
+    ...record,
+    renewedAt: now,
+    expiresAt: Math.max(record.expiresAt, now + ttlMs),
+    windowRequestBase: record.requestCount,
   };
 };
 
@@ -445,6 +494,22 @@ export const validateTurnBrokerTarget = (
       maxBodyBytes: MAX_CALLBACK_BODY_BYTES,
     };
   }
+  if (parsed.pathname === TURN_BROKER_CLAUDE_LOGIN_PATH) {
+    return {
+      kind: "claude-login",
+      method: "POST",
+      path: parsed.pathname,
+      maxBodyBytes: MAX_CONTROL_BODY_BYTES,
+    };
+  }
+  if (parsed.pathname === TURN_BROKER_WORLD_CAPABILITY_PATH) {
+    return {
+      kind: "world-capability",
+      method: "POST",
+      path: parsed.pathname,
+      maxBodyBytes: MAX_CONTROL_BODY_BYTES,
+    };
+  }
   if (parsed.pathname === TURN_BROKER_CODE_CONNECT_PATH) {
     return {
       kind: "code-connect",
@@ -486,7 +551,8 @@ export const turnBrokerTargetMatchesEngine = (
 ): boolean => {
   if (
     target.kind === "orchestrator-tool" ||
-    target.kind === "orchestrator-events"
+    target.kind === "orchestrator-events" ||
+    target.kind === "claude-login"
   ) {
     return engine === "anthropic";
   }
@@ -636,7 +702,10 @@ export const claimTurnBrokerRequest = async (args: {
       : failure(409, "replay");
   }
   if (sequence > record.nextSequence) return failure(409, "out_of_order");
-  if (record.requestCount >= TURN_BROKER_MAX_REQUESTS) {
+  if (
+    record.requestCount - (record.windowRequestBase ?? 0) >=
+    TURN_BROKER_MAX_REQUESTS
+  ) {
     return failure(429, "limit_exceeded");
   }
 

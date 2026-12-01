@@ -196,6 +196,8 @@ export const IPC_PI_CHAT_EVENTS = "piChat:events" as const;
 export const IPC_RUNTIME_AVAILABILITY = "runtime:availability" as const;
 export const IPC_PREFERENCES_MODELS_UPDATED =
   "preferences:modelsUpdated" as const;
+export const IPC_PREFERENCES_LOCAL_MODELS_CHANGED =
+  "preferences:localModelsChanged" as const;
 
 export const IPC_DEVICE_GET_ID = "device:getId" as const;
 export const IPC_AUTH_GET_CHALLENGE_TOKEN = "auth:getChallengeToken" as const;
@@ -260,6 +262,7 @@ export const IPC_ANONYMOUS_COUNTS_GET = "anonymousCounts:get" as const;
 export const IPC_ANONYMOUS_COUNTS_SET = "anonymousCounts:set" as const;
 export const IPC_ANONYMOUS_COUNTS_RECORD = "anonymousCounts:record" as const;
 export const IPC_APP_RELEASE_INFO = "app:releaseInfo" as const;
+export const IPC_INSTALL_SOURCE_GUIDE = "installSource:guide" as const;
 export const IPC_PREFERENCES_GET_READ_ALOUD =
   "preferences:getReadAloud" as const;
 export const IPC_PREFERENCES_SET_READ_ALOUD =

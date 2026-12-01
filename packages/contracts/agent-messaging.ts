@@ -1,5 +1,5 @@
 import { STELLA_MESSAGE_TARGET } from "./agent-directory.js";
-import { waitingResultJson } from "./agent-waiting.js";
+import { starterMessageSender, transcriptMessageText, waitingResultJson } from "./agent-waiting.js";
 
 export const SEND_MESSAGE_DONE_PARAMETER = "done";
 
@@ -19,7 +19,7 @@ export const idleWaitingFor = (wakers: readonly string[] | undefined): string =>
 
 export const IDLE_STOP_NUDGE_MARK = "[Not delivered]";
 
-export const IDLE_STOP_NUDGE = `${IDLE_STOP_NUDGE_MARK} Your plain text isn't delivered to Stella or whoever started you. If it holds a finished report or an answer they are waiting for, send that now with send_message (done: true for a finished report). If nothing needs sending (you only acknowledged, or there is nothing new), stop now without sending anything.`;
+export const IDLE_STOP_NUDGE = `${IDLE_STOP_NUDGE_MARK} Your plain text isn't delivered to anyone: not Stella, not whoever started you, not the user. If it holds results, a finished report or an answer someone is waiting for, send that now with send_message (done: true for a finished report). If nothing needs sending (you only acknowledged, or you are waiting on something that will wake you), stop now without sending anything.`;
 
 export const isIdleStopNudge = (text: string): boolean => text.trimStart().startsWith(IDLE_STOP_NUDGE_MARK);
 
@@ -52,6 +52,42 @@ export const resultFinishedAgain = (resultJson: string | null | undefined): bool
   } catch {
     return false;
   }
+};
+
+// Inputs that come from neither the task's starter nor the user: a teammate's note, a schedule's message, a wake,
+// a helper's report or wait, a reminder. They leave a finished task finished, as on its computer.
+const OTHER_INPUT_RE =
+  /^\s*(?:<agent-message from="[^"\n]*" thread_id="[^"\n]*"(?: relation="(?!started you")[^"\n]*")?>|\[wake:|\[Agent |\[Task |\[Subagent |\[Your helper is waiting on you\]|\[Not delivered\]|Your helper "[^"\n]*" \(thread_id: [^)\n]*\) was stopped)/u;
+
+/**
+ * Whether a task had already finished before what it is doing now, read from its transcript (newest message first,
+ * this run's included): its finished report was accepted, or it was reminded and still sent nothing (so it was
+ * reported as having ended without reporting), and nothing has come from its starter or the user since. The
+ * computer keeps this as the task's `finished` flag; the cloud reads it from the history it is given.
+ */
+export const finishedBefore = (newestFirst: Iterable<unknown>): boolean => {
+  const accepted = new Set<string>();
+  let sentSince = false;
+  for (const raw of newestFirst) {
+    const message = raw as { role?: string; content?: unknown; toolCallId?: unknown } | undefined;
+    if (message?.role === "toolResult") {
+      if (typeof message.toolCallId === "string" && transcriptMessageText(message).trim() === DONE_ACCEPTED_TEXT) accepted.add(message.toolCallId);
+      continue;
+    }
+    if (message?.role === "user") {
+      const text = transcriptMessageText(message);
+      if (isIdleStopNudge(text)) return !sentSince;
+      if (starterMessageSender([text]) !== undefined || !OTHER_INPUT_RE.test(text)) return false;
+      continue;
+    }
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const part of message.content as Array<{ type?: string; id?: unknown; name?: string; arguments?: unknown }>) {
+      if (part.type !== "toolCall" || part.name !== "send_message") continue;
+      if ((part.arguments as { done?: unknown } | undefined)?.done === true && typeof part.id === "string" && accepted.has(part.id)) return true;
+      sentSince = true;
+    }
+  }
+  return false;
 };
 
 /** The result of a completed attempt's end: its wait, its finished report, a finished task's quiet turn, or plain text. */
@@ -105,7 +141,7 @@ export const agentIdentityText = (agent: {
   return [
     `Your thread_id is ${agent.threadId}.`,
     starter,
-    'Every message from Stella or another agent arrives as `<agent-message from="…" thread_id="…">`, marked `relation="started you"` when it is from whoever started you; answer it with send_message to that thread_id.',
+    'Your brief, the first message in this thread, is from whoever started you; every later message from Stella or another agent arrives as `<agent-message from="…" thread_id="…">`, marked `relation="started you"` when it is from whoever started you; answer it with send_message to that thread_id.',
   ].join(" ");
 };
 

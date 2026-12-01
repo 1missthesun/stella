@@ -57,6 +57,19 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-11-30",
+    title: "Connect your plan right when you need it",
+    summary: "When a job needs Claude, ChatGPT or Gemini, Stella says so and puts the connect buttons right in the chat.",
+    tags: ["New"],
+    highlights: [
+      "Tap one, sign in, and the same request carries on with your plan.",
+      "Download Stella from a guide on stella.sh, and its first message starts on that job.",
+      "Before you sign in, Stella can search the web and keep its board, and a message it couldn't send yet is still in the box after a restart.",
+      "Long chats load their history much faster, and the phone reads back past 3,000 messages.",
+      "A long board scrolls in the activity menu, Delete data starts fresh without errors, and Stella says plainly when its free allowance is used up.",
+    ],
+  },
+  {
+    date: "2026-11-30",
     title: "Stella on Wayland",
     summary: "On Linux, Stella now draws straight to your Wayland desktop.",
     tags: ["New"],

@@ -1,0 +1,122 @@
+name: Windows launcher self-test
+
+# Fresh-install self-tests of this ref's Windows launcher on a clean Windows
+# runner, for when no Windows computer is at hand: a normal install, Stella
+# quitting during its background setup, a launcher killed mid-setup and started
+# again, and an install that can't reach Stella's servers. Each runs against prod
+# in its own test root; the launcher's anonymous counts (setup_outcome) go to the
+# development telemetry worker, as for any unpublished launcher. Runs on demand,
+# or for a branch pushed as launcher-self-test/<anything>.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["launcher-self-test/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: sudo apt-get update -q && sudo apt-get install -y -q g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+      - run: launcher/windows/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: built-launcher
+          path: launcher/windows/build/Stella.exe
+
+  self-test:
+    needs: [build]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: built-launcher
+          path: ${{ runner.temp }}\built
+      - name: Scenarios
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $exe = "$env:RUNNER_TEMP\built\Stella.exe"
+          $runs = "$env:RUNNER_TEMP\runs"
+          $failed = @()
+          function Lines($root, $pattern) {
+            $log = "$root\logs\launcher.log"
+            if (Test-Path $log) { Select-String -Path $log -Pattern $pattern | ForEach-Object { $_.Line } }
+          }
+          function Start-Run($name, [string[]]$extra = @(), [hashtable]$envs = @{}) {
+            $root = "$runs\$name"
+            New-Item -ItemType Directory -Force $root | Out-Null
+            $env:STELLA_LAUNCHER_ROOT = $root
+            foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
+            $p = Start-Process -FilePath $exe -ArgumentList (@("--self-test") + $extra) -PassThru
+            foreach ($k in $envs.Keys) { Remove-Item "env:$k" }
+            return $p
+          }
+          function Finish($name, $p, $minutes = 15) {
+            if (-not $p.WaitForExit($minutes * 60000)) { Stop-Process -Id $p.Id -Force; return 124 }
+            return $p.ExitCode
+          }
+          function Expect($name, $ok, $what) {
+            if ($ok) { Write-Host "PASS ${name}: $what" } else { Write-Host "FAIL ${name}: $what"; $script:failed += "${name}: $what" }
+          }
+
+          # A: a normal fresh install.
+          $p = Start-Run A; $rc = Finish A $p
+          Write-Host "== A rc=$rc"; Lines "$runs\A" "counts:|hydrate: done|supervisor: ready|launcher: exit"
+          Expect A ($rc -eq 0) "exit 0"
+          Expect A ([bool](Lines "$runs\A" "counts: setup install done")) "install done counted"
+          Expect A ([bool](Lines "$runs\A" "counts: setup hydrate done")) "hydrate done counted"
+          Expect A ([bool](Lines "$runs\A" "HTTP 202")) "the telemetry worker took them"
+
+          # C: Stella quits as soon as it is ready; the launcher finishes the setup first.
+          $p = Start-Run C @() @{ STELLA_LAUNCHER_TEST_QUIT_DURING_SETUP = "1" }; $rc = Finish C $p
+          Write-Host "== C rc=$rc"; Lines "$runs\C" "counts:|hydrate: |supervisor: ready|launcher: "
+          Expect C ($rc -eq 0) "exit 0"
+          Expect C ([bool](Lines "$runs\C" "finishing that before exiting")) "finished setup after Stella quit"
+          Expect C ((Get-Content "$runs\C\hydration.json" -Raw) -match '"done"') "hydration.json done"
+          Expect C (Test-Path "$runs\C\app\.git") "checkout in place"
+
+          # D: the launcher is killed during hydration's sign step, then started again.
+          $p = Start-Run D
+          for ($i = 0; $i -lt 3000; $i++) { if (Lines "$runs\D" "hydrate: sign") { break }; Start-Sleep -Milliseconds 100 }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "killed launcher $($p.Id)"
+          $engine = Lines "$runs\D" "spawned stella-engine pid" | Select-Object -Last 1
+          if ($engine -match 'pid (\d+)') { Stop-Process -Id ([int]$Matches[1]) -Force -ErrorAction SilentlyContinue; Write-Host "stopped stella-engine $($Matches[1])" }
+          Start-Sleep 3
+          $p = Start-Run D; $rc = Finish D $p
+          Write-Host "== D rc=$rc"; Lines "$runs\D" "counts:|hydrate: (an|done)|launcher: (start|exit)"
+          Expect D ($rc -eq 0) "second run exit 0"
+          Expect D ([bool](Lines "$runs\D" "counts: setup hydrate abandoned")) "abandoned hydration counted"
+
+          # E: no server: the install fails, and says why.
+          $p = Start-Run E @("--backend", "http://127.0.0.1:9"); $rc = Finish E $p 5
+          Write-Host "== E rc=$rc"; Lines "$runs\E" "counts:|failure"
+          Expect E ($rc -ne 0) "self-test fails"
+          Expect E ([bool](Lines "$runs\E" "counts: setup install failed at .* network")) "install failed counted as network"
+
+          if ($failed.Count) { Write-Host "Failed: $($failed -join '; ')"; exit 1 }
+      - name: Collect logs
+        if: always()
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\evidence"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Get-ChildItem "$env:RUNNER_TEMP\runs" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            New-Item -ItemType Directory -Force "$out\$($_.Name)" | Out-Null
+            Copy-Item "$($_.FullName)\logs\*.log" "$out\$($_.Name)\" -ErrorAction SilentlyContinue
+            Copy-Item "$($_.FullName)\*.json*" "$out\$($_.Name)\" -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-launcher-self-test
+          path: ${{ runner.temp }}\evidence

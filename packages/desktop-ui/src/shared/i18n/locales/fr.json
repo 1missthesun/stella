@@ -268,7 +268,8 @@
         "reasoningUpdateFailed": "Échec de la mise à jour de l’effort de raisonnement.",
         "triggerLabel": "Modèle : {model}",
         "unavailable": "Indisponible",
-        "updateFailedTitle": "Impossible de mettre à jour les réglages de modèle"
+        "updateFailedTitle": "Impossible de mettre à jour les réglages de modèle",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Moteurs",
@@ -586,14 +587,14 @@
         "oneTimeNote": "Unique, ne se renouvelle pas",
         "used": "Utilisé",
         "held": "Réservé par le travail en cours",
-        "rolling": "{hours} prochaines heures",
-        "weekly": "Cette semaine",
+        "rolling": "Limite de {hours} heures",
+        "weekly": "Limite hebdomadaire",
         "resets": "Réinitialisation : {date}",
         "startsNext": "Commence à ta prochaine utilisation",
         "credit": "Crédit supplémentaire",
         "creditHint": "Utilisé une fois le budget de ton forfait épuisé.",
         "outTitle": "Tu n'as plus d'utilisation pour l'instant",
-        "outBody": "Ton budget se réinitialise : {date}. Ajoute du crédit ou passe à un forfait supérieur pour continuer maintenant.",
+        "outBody": "Elle se réinitialise {date}. Ajoutez du crédit ou passez à une offre supérieure pour continuer maintenant.",
         "outBodyNoDate": "Ajoute du crédit ou passe à un forfait supérieur pour continuer maintenant.",
         "freeOutTitle": "Tu as utilisé ton utilisation gratuite",
         "freeOutBody": "Choisis un forfait ou ajoute du crédit pour continuer.",
@@ -604,7 +605,18 @@
         "usedMonth": "utilisé ce mois-ci",
         "usedOneTime": "de votre utilisation gratuite utilisé",
         "rollingNote": "Répartit votre utilisation pour qu'une période chargée n'épuise pas la semaine.",
-        "weeklyNote": "Répartit votre utilisation pour qu'une semaine n'épuise pas le mois."
+        "weeklyNote": "Répartit votre utilisation pour qu'une semaine n'épuise pas le mois.",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Vous avez utilisé {percent} de votre limite de {hours} heures, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}.",
+          "weekly": "Vous avez utilisé {percent} de votre limite hebdomadaire, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}.",
+          "monthly": "Vous avez utilisé {percent} de l'allocation de ce mois, donc les nouvelles conversations utilisent le modèle plus léger jusqu'à {date}."
+        },
+        "outLimit": {
+          "rolling": "Vous avez utilisé toute votre limite de {hours} heures",
+          "weekly": "Vous avez utilisé toute votre limite hebdomadaire",
+          "monthly": "Vous avez utilisé toute l'allocation de ce mois"
+        }
       },
       "plan": {
         "title": "Forfait",
@@ -631,7 +643,14 @@
         "media": "Image, vidéo, musique et 3D",
         "voice": "Dictée et lecture à voix haute",
         "drive": "{size} de stockage Drive",
-        "byok": "Vos propres modèles et clés"
+        "byok": "Vos propres modèles et clés",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Crédit supplémentaire",
@@ -712,7 +731,12 @@
       "bubble": "Tu as utilisé ton usage gratuit de Stella. Connecte ton abonnement ChatGPT, Claude ou Gemini pour continuer gratuitement, ou prends Stella Plus.",
       "pillLead": "Vous avez Claude, ChatGPT ou Gemini ?",
       "pillLeadChatGpt": "Vous avez ChatGPT ?",
-      "pillAction": "Connectez votre forfait"
+      "pillAction": "Connectez votre forfait",
+      "continue": "J'ai connecté {plan}. Vas-y.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…"
     }
   },
   "cloudBrowser": {
@@ -2445,6 +2469,7 @@
       "local": {
         "hint": "Tout serveur local compatible OpenAI, comme Ollama.",
         "modelNameAriaLabel": "Nom du modèle local",
+        "none": "Aucun serveur de modèles ne tourne sur cet ordinateur. Ouvrez Ollama ou LM Studio avec un modèle téléchargé, ou ajoutez votre serveur dans Personnalisé.",
         "serverUrlAriaLabel": "URL du serveur local"
       },
       "openRouter": {
@@ -2853,9 +2878,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Quitter le plein écran",
+      "fullScreen": "Plein écran",
+      "mute": "Couper le son",
       "pause": "Pause",
       "play": "Lire",
-      "seek": "Parcourir"
+      "seek": "Parcourir",
+      "unmute": "Réactiver le son",
+      "video": "Vidéo",
+      "volume": "Volume"
     },
     "browser": {
       "connected": "Navigateur connecté",

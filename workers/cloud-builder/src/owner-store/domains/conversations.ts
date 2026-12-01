@@ -30,6 +30,7 @@ import {
 import { empty, json, literal, number, object, optional, string } from "../args.js";
 import { assertOwnViewPath, boundedViewTime, recordViewVersion } from "./view-index.js";
 import { RpcError } from "../errors.js";
+import { accountResettingError, readOwnerState } from "./account.js";
 import {
   CONVERSATION_PURGE_JOB,
   conversationPurgeJob,
@@ -577,6 +578,9 @@ export const conversationsDomain = {
       ctx: OwnerContext,
       args: ConversationCalls["conversations.bootstrap"]["args"],
     ) => {
+      // A conversation made while a reset runs would be deleted by the reset's next pass, leaving the
+      // client holding an id that no longer exists; the client retries until the reset is done.
+      if (readOwnerState(ctx.db).purge?.mode === "reset") throw accountResettingError();
       const identity = await ownerIdentity(ctx);
       const conversationId = resolveMainConversation(ctx, args.preferConversationId);
       await settleWelcome(ctx, conversationId);

@@ -622,6 +622,7 @@ pub fn video(n: u32, p: &Props) -> El {
         }
     });
     player.set_muted(p.muted);
+    player.set_volume(p.volume.unwrap_or(1.0).clamp(0.0, 1.0));
     player.set_looping(p.loop_media);
     el().video(&player, fit(p))
 }
@@ -652,6 +653,7 @@ pub fn audio(n: u32, p: &Props) -> El {
         }
     });
     player.set_muted(p.muted);
+    player.set_volume(p.volume.unwrap_or(1.0).clamp(0.0, 1.0));
     player.set_looping(p.loop_media);
     el()
 }

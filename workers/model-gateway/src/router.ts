@@ -25,6 +25,10 @@ import {
 } from "@stella/contracts/gateway/dpop";
 import { managedModelDescriptor } from "@stella/model-catalog/gateway-resolution";
 import { sessionIssuerFor, verifyUserToken } from "./auth-jwt.js";
+import {
+  bindingJwksSource,
+  publicUrlJwksSource,
+} from "../../shared/user-jwks.js";
 import { issuePreviewSessionCapability } from "./preview-session.js";
 import {
   authenticateCapability,
@@ -189,8 +193,9 @@ const handleSessionCapability = async (
   );
   const verified = await verifyUserToken(
     token,
-    sessionIssuer.issuer,
-    deps.fetch,
+    sessionIssuer.preview
+      ? publicUrlJwksSource(sessionIssuer.issuer, deps.fetch)
+      : bindingJwksSource(sessionIssuer.issuer, env.AUTH_KEYS),
   );
   if (!verified.ok) {
     if (verified.retryable) {
@@ -317,6 +322,14 @@ const handleSessionCapability = async (
           "Complete the verification challenge and try again.",
         );
       }
+      if (result.code === "account_resetting") {
+        throw new GatewayError(
+          503,
+          "account_resetting",
+          "Stella is still deleting this account's data. Try again in a moment.",
+          { retryable: true },
+        );
+      }
       if (result.status === 403 && result.code === "sign_in_required") {
         throw new GatewayError(
           403,
@@ -424,6 +437,7 @@ const handleRelay = async (
 ): Promise<Response> => {
   const timing = new RelayTiming();
   let status: number | undefined;
+  let refusal: { code: string; quotaScope?: string } | undefined;
   let lane = "unknown";
   let forwarded = false;
   let ledgerScope: "owner-relay-v2" | "capability" | undefined;
@@ -554,6 +568,7 @@ const handleRelay = async (
       error.code === "budget_exhausted"
     ) {
       status = 402;
+      refusal = { code: STELLA_USAGE_LIMIT_CODE, quotaScope: "owner" };
       throw new GatewayError(
         402,
         STELLA_USAGE_LIMIT_CODE,
@@ -561,7 +576,12 @@ const handleRelay = async (
         { retryable: false, quota: { scope: "owner" } },
       );
     }
-    status = toGatewayError(error).status;
+    const gatewayError = toGatewayError(error);
+    status = gatewayError.status;
+    refusal = {
+      code: gatewayError.code,
+      ...(gatewayError.quota ? { quotaScope: gatewayError.quota.scope } : {}),
+    };
     throw error;
   } finally {
     if (cancellationKey) localOwner?.cancellation?.release(cancellationKey);
@@ -576,6 +596,7 @@ const handleRelay = async (
         lane,
         ledgerScope,
         status,
+        ...refusal,
         ...turn,
         ...timing.snapshot(),
       }),
@@ -618,7 +639,22 @@ export const handleRequest = async (
     if (url.pathname === GATEWAY_SESSION_CAPABILITY_PATH) {
       if (request.method !== "POST")
         throw new GatewayError(405, "bad_request", "Method not allowed.");
-      return await handleSessionCapability(request, env, deps, traceId);
+      try {
+        return await handleSessionCapability(request, env, deps, traceId);
+      } catch (error) {
+        const refused = toGatewayError(error);
+        console.warn(
+          JSON.stringify({
+            event: "gateway_session_mint_refused",
+            traceId,
+            status: refused.status,
+            code: refused.code,
+            message: refused.message,
+            ...(refused.quota ? { quotaScope: refused.quota.scope } : {}),
+          }),
+        );
+        throw error;
+      }
     }
     if (
       url.pathname === GATEWAY_RESOLVE_PATH ||

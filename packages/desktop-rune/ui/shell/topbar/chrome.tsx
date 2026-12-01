@@ -6,13 +6,13 @@ import { notePhoneMoment } from "../phone";
 import { DismissLayer } from "../../kit/dismiss-layer";
 import { withStroke, type IconData } from "../../kit";
 
-/** Colours of `.shell-topbar-full__right` controls: muted at rest, 5% / 9% foreground fills. */
+/** Colours of top-bar capsule controls: muted at rest, concentric pill fills on hover/active. */
 export function topbarLook(t: Tokens) {
   return derive(t, "topbar:controls", (t) => ({
     rest: t.c.textBase,
     strong: t.c.textStrong,
-    hover: mixOklch(t.c.foreground, 5, "transparent"),
-    open: mixOklch(t.c.foreground, 9, "transparent"),
+    hover: mixOklch(t.c.foreground, t.dark ? 8 : 5.5, "transparent"),
+    open: mixOklch(t.c.foreground, t.dark ? 13 : 9.5, "transparent"),
     iconHover: mixOklch(t.c.foreground, 8, "transparent"),
   }));
 }
@@ -23,14 +23,15 @@ type TopbarButtonProps = {
   title?: string;
   active?: boolean;
   icon?: boolean;
+  roomy?: boolean;
   disabled?: boolean;
   onPress?: () => void;
   onHover?: (inside: boolean) => void;
   children: (color: string) => ReactNode;
 };
 
-/** `.shell-topbar-icon-btn` / `.sidebar-footer-button` in the top bar's right group (26pt, 7pt radius). */
-export function TopbarButton({ id, label, title, active = false, icon = true, disabled, onPress, onHover, children }: TopbarButtonProps) {
+/** Concentric pill button inside the 32pt (`radius: 16`) top-bar capsules: 26pt tall, 3pt inset, `radius: 13`. */
+export function TopbarButton({ id, label, title, active = false, icon = true, roomy = false, disabled, onPress, onHover, children }: TopbarButtonProps) {
   const t = useTokens();
   const l = topbarLook(t);
   return (
@@ -44,16 +45,16 @@ export function TopbarButton({ id, label, title, active = false, icon = true, di
       disabled={disabled}
       noWindowDrag
       h={26}
-      w={icon ? 26 : undefined}
-      px={icon ? 0 : 8}
+      w={icon ? (roomy ? 34 : 26) : undefined}
+      px={icon ? 0 : 10}
       gap={6}
       align="center"
       justify="center"
-      radius={7}
+      radius={13}
       fill={active ? l.open : undefined}
       hover={active ? l.open : l.hover}
       hoverGroup
-      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 7 }}
+      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 13 }}
       motion={{ dur: 0.12 }}
       onPress={disabled ? undefined : onPress}
       onHover={onHover}
@@ -79,6 +80,8 @@ export type PanelProps = {
   modal?: boolean;
   /** Focus the panel itself on open rather than its first control (desktop-ui's `onOpenAutoFocus` focusing the content). */
   focusSelf?: boolean;
+  /** Unified replace-morph (`morphUnified: true`): standalone single button transforms in place into the panel. */
+  replace?: boolean;
   radius?: number;
   children: ReactNode;
 };
@@ -93,8 +96,9 @@ export function Panel(props: PanelProps) {
   );
 }
 
-function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, radius: r = POPOVER_GLASS_RADIUS, children }: PanelProps) {
+function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, children }: PanelProps) {
   const g = menuGlass(useTokens());
+  const fx = replace ? g.morphReplace : g.morph;
   // Mounted while open: its opening and its closing are sheet moments on the phone's lag recorder.
   useLayoutEffect(() => {
     notePhoneMoment("sheet", 0.6);
@@ -122,9 +126,9 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         maxH={maxH}
         radius={r}
         border={g.border}
-        fx={g.morph}
+        fx={fx}
         fill={g.fill}
-        enter={g.morph ? undefined : g.enter}
+        enter={fx ? undefined : g.enter}
         shadows={g.shadows}
         pad={1}
       >

@@ -262,7 +262,8 @@
         "reasoningUpdateFailed": "Päättelyn tason päivitys epäonnistui.",
         "triggerLabel": "Malli: {model}",
         "unavailable": "Ei käytettävissä",
-        "updateFailedTitle": "Malliasetuksia ei voitu päivittää"
+        "updateFailedTitle": "Malliasetuksia ei voitu päivittää",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Moottorit",
@@ -580,14 +581,14 @@
         "oneTimeNote": "Kertaluonteinen, ei nollaudu",
         "used": "Käytetty",
         "held": "Käynnissä olevan työn varaama",
-        "rolling": "Seuraavat {hours} tuntia",
-        "weekly": "Tämä viikko",
+        "rolling": "{hours} tunnin raja",
+        "weekly": "Viikkoraja",
         "resets": "Nollautuu {date}",
         "startsNext": "Alkaa seuraavasta käytöstä",
         "credit": "Lisäsaldo",
         "creditHint": "Käytetään, kun tilauksesi budjetti loppuu.",
         "outTitle": "Käyttösi on toistaiseksi lopussa",
-        "outBody": "Budjettisi nollautuu {date}. Lisää saldoa tai päivitä tilaus jatkaaksesi heti.",
+        "outBody": "Se nollautuu {date}. Lisää saldoa tai päivitä tilaus jatkaaksesi heti.",
         "outBodyNoDate": "Lisää saldoa tai päivitä tilaus jatkaaksesi heti.",
         "freeOutTitle": "Olet käyttänyt ilmaisen käyttösi",
         "freeOutBody": "Valitse tilaus tai lisää saldoa jatkaaksesi.",
@@ -598,7 +599,18 @@
         "usedMonth": "käytetty tässä kuussa",
         "usedOneTime": "ilmaisesta käytöstäsi käytetty",
         "rollingNote": "Jakaa käyttösi, jotta yksi kiireinen jakso ei kuluta koko viikkoa.",
-        "weeklyNote": "Jakaa käyttösi, jotta yksi viikko ei kuluta koko kuukautta."
+        "weeklyNote": "Jakaa käyttösi, jotta yksi viikko ei kuluta koko kuukautta.",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Olet käyttänyt {percent} {hours} tunnin rajastasi, joten uudet keskustelut käyttävät kevyempää mallia {date} asti.",
+          "weekly": "Olet käyttänyt {percent} viikkorajastasi, joten uudet keskustelut käyttävät kevyempää mallia {date} asti.",
+          "monthly": "Olet käyttänyt {percent} tämän kuun käyttövarastasi, joten uudet keskustelut käyttävät kevyempää mallia {date} asti."
+        },
+        "outLimit": {
+          "rolling": "Olet käyttänyt koko {hours} tunnin rajasi",
+          "weekly": "Olet käyttänyt koko viikkorajasi",
+          "monthly": "Olet käyttänyt koko tämän kuun käyttövarasi"
+        }
       },
       "plan": {
         "title": "Tilaus",
@@ -625,7 +637,14 @@
         "media": "Kuvat, video, musiikki ja 3D",
         "voice": "Sanelu ja ääneen luku",
         "drive": "{size} Drive-tallennustilaa",
-        "byok": "Omat mallit ja avaimet"
+        "byok": "Omat mallit ja avaimet",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Lisäsaldo",
@@ -706,7 +725,12 @@
       "bubble": "Ilmainen Stella-käyttösi on käytetty. Yhdistä ChatGPT-, Claude- tai Gemini-tilauksesi jatkaaksesi ilmaiseksi, tai hanki Stella Plus.",
       "pillLead": "Onko sinulla Claude, ChatGPT tai Gemini?",
       "pillLeadChatGpt": "Onko sinulla ChatGPT?",
-      "pillAction": "Yhdistä tilauksesi"
+      "pillAction": "Yhdistä tilauksesi",
+      "continue": "Yhdistin {plan}. Jatka.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…"
     }
   },
   "cloudBrowser": {
@@ -2435,6 +2459,7 @@
       "local": {
         "hint": "Mikä tahansa paikallinen OpenAI-yhteensopiva palvelin, kuten Ollama.",
         "modelNameAriaLabel": "Paikallisen mallin nimi",
+        "none": "Tällä tietokoneella ei ole käynnissä mallipalvelinta. Avaa Ollama tai LM Studio, jossa on ladattu malli, tai lisää palvelimesi kohdassa Mukautettu.",
         "serverUrlAriaLabel": "Paikallisen palvelimen osoite"
       },
       "openRouter": {
@@ -2842,9 +2867,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Poistu koko näytöstä",
+      "fullScreen": "Koko näyttö",
+      "mute": "Mykistä",
       "pause": "Keskeytä",
       "play": "Toista",
-      "seek": "Siirry"
+      "seek": "Siirry",
+      "unmute": "Poista mykistys",
+      "video": "Video",
+      "volume": "Äänenvoimakkuus"
     },
     "browser": {
       "connected": "Selain yhdistetty",

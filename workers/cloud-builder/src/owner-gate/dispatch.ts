@@ -83,6 +83,19 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     this.send(socket, { type: "dispatch", dispatch: dispatchSummary(row) });
   }
 
+  /**
+   * The computer that placed a dispatch hears every change on its presence
+   * socket, so it can watch without polling (`connected.dispatchUpdates`).
+   */
+  protected notifyRequester(row: DispatchRow, executorNotified: boolean): void {
+    const deviceId = row.requesting_device_id;
+    if (!deviceId) return;
+    if (executorNotified && deviceId === row.executor_device_id) return;
+    const socket = this.connectedSocket(deviceId);
+    if (!socket) return;
+    this.send(socket, { type: "dispatch", dispatch: dispatchSummary(row) });
+  }
+
   protected async transitionDispatch(
     row: DispatchRow,
     to: DispatchState,
@@ -127,7 +140,9 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       });
       return { applied: false, row: current };
     }
-    if (options.notifyExecutor !== false) this.notifyExecutor(next);
+    const executorNotified = options.notifyExecutor !== false;
+    if (executorNotified) this.notifyExecutor(next);
+    this.notifyRequester(next, executorNotified);
     if (!isTerminalDispatchState(from) && isTerminalDispatchState(to)) {
       await this.reportDeviceAgentSettled(next);
       await this.reportScheduledRunSettled(next, from);
@@ -882,6 +897,13 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
         },
         now,
       );
+      if (row.started_at === null) {
+        log("info", "dispatch_computer_started", {
+          dispatchId: row.dispatch_id,
+          ingress: row.ingress,
+          sinceSubmitMs: now - row.created_at,
+        });
+      }
       return;
     }
     if (frame.type === "renew") {
@@ -1078,6 +1100,11 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       attachment.deviceId,
     );
     this.withdrawOffers(row.dispatch_id, attachment.deviceId, "claimed", now);
+    log("info", "dispatch_computer_claimed", {
+      dispatchId: row.dispatch_id,
+      ingress: row.ingress,
+      sinceSubmitMs: now - row.created_at,
+    });
     this.send(socket, {
       type: "claimed",
       dispatchId: row.dispatch_id,

@@ -31,6 +31,7 @@ import { EMAIL_FEATURE_ENABLED } from "@stella/contracts/email-feature";
 import { createEmailTool } from "./email-tool.js";
 import { createScriptDraftTool } from "./script-draft.js";
 import { createConnectorStatusTool } from "./connector-status.js";
+import { connectPlanTool } from "./connect-plan.js";
 import { createWebTool } from "./web.js";
 import { writeTool } from "./write.js";
 import { createWriteStdinTool } from "./write-stdin.js";
@@ -156,10 +157,11 @@ export const buildBuiltinTools = (
       }),
     );
   }
-  // A task's step checklist and the orchestrator's board live in the account, so every device shows them.
+  // A task's step checklist and the orchestrator's board live in the account, so every device shows
+  // them; with no one signed in, in this computer's own store, which its UI reads.
+  const activityAuth = options.getOwnerBackendAuth ?? options.getCloudBackendAuth;
   const activityWriter =
-    options.activityWriter ??
-    (options.getCloudBackendAuth ? cloudSessionActivityWriter(options.getCloudBackendAuth) : undefined);
+    options.activityWriter ?? (activityAuth ? cloudSessionActivityWriter(activityAuth) : undefined);
   if (activityWriter) {
     tools.push(createStepsTool(activityWriter));
     tools.push(createBoardTool(activityWriter));
@@ -207,6 +209,8 @@ export const buildBuiltinTools = (
         : {}),
     }),
   );
+
+  tools.push(connectPlanTool);
 
   // The Drive is the account's while signed in, else this computer's own (its local owner store).
   const driveAuth = options.getOwnerBackendAuth ?? options.getCloudBackendAuth;

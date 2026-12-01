@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
-import { estimateTextWidth, formatValue, tableColumns, type TableColumnSpec as Column } from "@stella/views/format";
+import { TABLE_CELL_PAD_X, tableCellText, tableColumnWidths, tableColumns, tableLayout } from "@stella/views/format";
 import { SideScroller } from "../components/SideScroller";
 import { Text } from "../components/Text";
 import type { Colors } from "../theme/colors";
@@ -10,8 +10,6 @@ import { ViewIcon } from "./ViewIcon";
 import { mix, sizeOf, type Paint } from "./view-style";
 
 
-
-const cellText = (row: Record<string, unknown>, column: Column) => formatValue(row[column.key], column.format, { currency: column.currency });
 
 export function ViewTable({ node, colors, paint, onRowPress, renderSlot }: { node: ViewNode; colors: Colors; paint: Paint; onRowPress?: (v: unknown) => void; renderSlot: (nodes: ViewChild[]) => ReactNode }) {
   const p = node.p ?? {};
@@ -34,22 +32,10 @@ export function ViewTable({ node, colors, paint, onRowPress, renderSlot }: { nod
     });
   }, [rows, sort]);
 
-  // Columns fit their longest value; fr columns, or else the first text column, share what is left of the width.
-  const widths = useMemo(() => {
-    const fit = columns.map((column) => {
-      if (typeof column.width === "number") return column.width;
-      let widest = estimateTextWidth(column.title, 13) + (column.sortable ? 18 : 0);
-      for (const row of rows.slice(0, 200)) widest = Math.max(widest, estimateTextWidth(cellText(row, column), 15));
-      return Math.min(320, Math.max(48, Math.ceil(widest) + 28));
-    });
-    const fr = columns.map((column) => (typeof column.width === "string" && column.width.endsWith("fr") ? Number.parseFloat(column.width) || 1 : 0));
-    const anyFr = fr.some((share) => share > 0);
-    const flexible = anyFr ? -1 : Math.max(0, columns.findIndex((column) => column.width === undefined && column.align !== "end" && rows.every((row) => typeof row[column.key] !== "number")));
-    const fixed = fit.reduce((sum, w, i) => sum + (fr[i]! > 0 ? 48 : w), 0);
-    const spare = Math.max(0, room - fixed);
-    const shares = anyFr ? fr.reduce((a, b) => a + b, 0) : 1;
-    return fit.map((w, i) => (anyFr ? (fr[i]! > 0 ? 48 + (spare * fr[i]!) / shares : w) : i === flexible ? w + spare : w));
-  }, [columns, rows, room]);
+  // Short values (numbers, amounts, ranges with units) get the width to sit on one line. Spare width goes to fr
+  // columns or the first text column; when the table is narrow, text columns wrap first, then short values.
+  const layout = useMemo(() => tableLayout(columns, rows, { head: 13, body: 15 }), [columns, rows]);
+  const widths = useMemo(() => tableColumnWidths(layout, room), [layout, room]);
 
   const stripe = mix(colors.text, 3, "transparent");
   const justify = (a?: string): ViewStyle["justifyContent"] => (a === "end" ? "flex-end" : a === "center" ? "center" : "flex-start");
@@ -60,7 +46,7 @@ export function ViewTable({ node, colors, paint, onRowPress, renderSlot }: { nod
         const active = sort?.key === column.key;
         const press = column.sortable ? () => setSort(active ? (sort!.direction === "asc" ? { key: column.key, direction: "desc" } : null) : { key: column.key, direction: "asc" }) : undefined;
         return (
-          <Pressable key={column.key} disabled={!press} onPress={press} style={{ width: widths[c], paddingHorizontal: 12, paddingVertical: 9, flexDirection: "row", alignItems: "center", gap: 4, justifyContent: justify(column.align) }}>
+          <Pressable key={column.key} disabled={!press} onPress={press} style={{ width: widths[c], paddingHorizontal: TABLE_CELL_PAD_X, paddingVertical: 9, flexDirection: "row", alignItems: "center", gap: 4, justifyContent: justify(column.align) }}>
             <Text style={{ fontFamily: fonts.sans.semiBold, fontSize: 13, color: colors.textMuted }} numberOfLines={1}>
               {column.title}
             </Text>
@@ -92,12 +78,23 @@ export function ViewTable({ node, colors, paint, onRowPress, renderSlot }: { nod
         {columns.map((column, c) => {
           const custom = cells?.[r]?.[c];
           return (
-            <View key={column.key} style={{ width: widths[c], paddingHorizontal: 12, paddingVertical: 9, flexDirection: "row", alignItems: "center", justifyContent: justify(column.align) }}>
+            <View key={column.key} style={{ width: widths[c], paddingHorizontal: TABLE_CELL_PAD_X, paddingVertical: 9, flexDirection: "row", alignItems: "center", justifyContent: justify(column.align) }}>
               {custom ? (
                 renderSlot(custom)
               ) : (
-                <Text style={{ fontFamily: fonts.sans.regular, fontSize: 15, lineHeight: 21, color: paint("text"), ...(column.align === "end" || typeof row[column.key] === "number" ? { fontVariant: ["tabular-nums"] as const } : {}) }} numberOfLines={2}>
-                  {cellText(row, column)}
+                <Text
+                  style={{
+                    flexShrink: 1,
+                    fontFamily: fonts.sans.regular,
+                    fontSize: 15,
+                    lineHeight: 21,
+                    color: paint("text"),
+                    textAlign: column.align === "end" ? "right" : column.align === "center" ? "center" : "left",
+                    ...(column.align === "end" || typeof row[column.key] === "number" ? { fontVariant: ["tabular-nums"] as const } : {}),
+                  }}
+                  numberOfLines={layout[c]!.compact ? 2 : 5}
+                >
+                  {tableCellText(row, column, layout[c]!.compact)}
                 </Text>
               )}
             </View>
@@ -109,7 +106,7 @@ export function ViewTable({ node, colors, paint, onRowPress, renderSlot }: { nod
 
   const maxHeight = sizeOf(p.maxHeight);
   return (
-    <View style={{ alignSelf: "stretch", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, overflow: "hidden" }} onLayout={(e) => setRoom(Math.floor(e.nativeEvent.layout.width))}>
+    <View style={{ alignSelf: "stretch", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, overflow: "hidden" }} onLayout={(e) => setRoom(Math.floor(e.nativeEvent.layout.width - 2 * StyleSheet.hairlineWidth))}>
       <SideScroller>
         <View>
           {header}

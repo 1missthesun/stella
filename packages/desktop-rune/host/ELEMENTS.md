@@ -347,6 +347,9 @@ Text inside is lit with the surface it sits on.
 
 ### image, icon, video
 
+- `image`, `video`, `audio` take `referrer="none"`: the web host loads them with no Referer
+  (a View's media, which sites such as twimg refuse to serve to another site's pages). The engine
+  never sends one.
 - `image`: `src`, `fit` (`cover` | `contain` | `stretch`), `tint`, and any box paint (border,
   radius, shadows). Without `w` and `h` it takes the image's natural size (1 image px = 1 pt; an
   SVG's own size) once it has decoded, like `<img>`. It shrinks with the ratio kept to fit the
@@ -365,7 +368,7 @@ Text inside is lit with the surface it sits on.
   Or pass `svg`, a whole `<svg>` document with gradients, `clipPath` and transforms. It is
   rasterized at 2x into the element's own pixels on each change and replaced in place. A
   72 pt rig at 60 Hz costs about 2 ms of frame CPU at p95.
-- `video` / `audio`: `src`, `fit`, `autoplay`, `muted`, `loopMedia`. Commands:
+- `video` / `audio`: `src`, `fit`, `autoplay`, `muted`, `loopMedia`, `volume` (0–1). Commands:
   `engine.media.play / pause / seek / state`.
 
 ### surface

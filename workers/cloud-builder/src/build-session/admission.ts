@@ -21,15 +21,20 @@ import {
 } from "../owner-gate.js";
 import {
   startTurnExecution,
+  type TurnExecution,
   type TurnExecutionContext,
 } from "../turn-cancellation.js";
 import { agentSandboxId } from "../workspace.js";
+import { claimAgentSpare, orchestratorContainer } from "./session-sandbox.js";
 import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnAuthorityLostError } from "./shared/errors.js";
 import {
   AGENT_RECOVERY_PENDING_KEY,
+  AGENT_THREAD_SANDBOX_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
+  agentLivenessWindowMs,
+  agentRecoveryIdentity,
   CLOUD_TURN_SOURCES,
   OWNER_GATE_REFUSAL_STATUS,
   agentExecutionMarkerKey,
@@ -61,6 +66,7 @@ export type AdmissionHost = Pick<
   | "deleteTurnStoragePreservingExactCancellations"
   | "deliverTerminal"
   | "deliverOwnerEventsDurable"
+  | "exactAgentExecutionMarker"
   | "mutateExactTurn"
   | "ownerEventBase"
   | "ownerGateFor"
@@ -68,6 +74,7 @@ export type AdmissionHost = Pick<
   | "quiesceCurrentAgentSession"
   | "redeliverOrphan"
   | "releaseOwnerGate"
+  | "runAdoptedAgentTurn"
   | "runAgentTurn"
   | "runContainerAgentTurn"
   | "startAgentTurn"
@@ -116,16 +123,28 @@ export const startAgentTurn = (
   if (existing) return existing.settled;
   const execution = startTurnExecution({
     work: (context) => host.runAgentTurn(turn, sandboxId, context),
-    onInterrupt: () =>
-      host.builderFallbackRecoveries.has(turn.turnId)
-        ? host.quiesceCurrentAgentSession(turn)
-        : host.terminateCurrentAgentSession(turn),
-    // createSession() may ignore AbortSignal and resolve after the immediate destroy.
-    afterInterrupt: () =>
-      host.builderFallbackRecoveries.has(turn.turnId)
-        ? host.quiesceCurrentAgentSession(turn)
-        : host.terminateCurrentAgentSession(turn),
+    ...executionHooks(host, turn),
   });
+  return trackAgentExecution(host, turn, execution);
+};
+
+const executionHooks = (host: AdmissionHost, turn: TurnRequest) => ({
+  onInterrupt: () =>
+    host.builderFallbackRecoveries.has(turn.turnId)
+      ? host.quiesceCurrentAgentSession(turn)
+      : host.terminateCurrentAgentSession(turn),
+  // createSession() may ignore AbortSignal and resolve after the immediate destroy.
+  afterInterrupt: () =>
+    host.builderFallbackRecoveries.has(turn.turnId)
+      ? host.quiesceCurrentAgentSession(turn)
+      : host.terminateCurrentAgentSession(turn),
+});
+
+const trackAgentExecution = (
+  host: AdmissionHost,
+  turn: TurnRequest,
+  execution: TurnExecution<void>,
+): Promise<void> => {
   host.agentTurnExecutions.set(turn.turnId, execution);
   const tracked = host.trackTurn(turn.turnId, execution.settled);
   const clear = () => {
@@ -135,6 +154,80 @@ export const startAgentTurn = (
   };
   void tracked.then(clear, clear);
   return tracked;
+};
+
+/**
+ * A fresh instance (a deploy, or a reset) holds no in-memory execution for a turn
+ * whose executor may still be running in its container. It takes that executor
+ * back before serving anything, so the executor's broker calls stay answered and
+ * the turn finishes through the same result path. Runs inside the constructor's
+ * blockConcurrencyWhile: storage reads only, no remote calls.
+ */
+export const adoptRunningAgentTurn = async (
+  host: AdmissionHost,
+): Promise<void> => {
+  const [turn, terminal, pendingTerminal, recoveryPending] = await Promise.all([
+    host.ctx.storage.get<TurnRequest>("turn"),
+    host.ctx.storage.get<boolean>("terminal"),
+    host.ctx.storage.get<PendingTerminal>("pendingTerminal"),
+    host.ctx.storage.get<string>(AGENT_RECOVERY_PENDING_KEY),
+  ]);
+  if (
+    !turn ||
+    turn.kind !== "agent" ||
+    !turn.threadId ||
+    !turn.turnBrokerRoute ||
+    !Number.isSafeInteger(turn.attemptGeneration) ||
+    terminal === true ||
+    pendingTerminal ||
+    recoveryPending === agentRecoveryIdentity(turn) ||
+    (turn.agentRole !== "orchestrator" && turn.execution?.engine === "stella") ||
+    host.agentTurnExecutions.has(turn.turnId)
+  ) {
+    return;
+  }
+  const [marker, fallbackJournal] = await Promise.all([
+    host.exactAgentExecutionMarker(turn).catch(() => undefined),
+    host.ctx.storage.get<BuilderFallbackTranscript>(
+      builderFallbackTranscriptKey(turn.turnId, turn.attemptGeneration!),
+    ),
+  ]);
+  if (fallbackJournal) return;
+  if (!marker) {
+    const [sandboxId, watchdogDeadlineAt] = await Promise.all([
+      host.ctx.storage.get<string>("sandboxId"),
+      host.ctx.storage.get<number>(AGENT_WATCHDOG_DEADLINE_KEY),
+    ]);
+    if (
+      !sandboxId ||
+      typeof watchdogDeadlineAt !== "number" ||
+      watchdogDeadlineAt <= Date.now()
+    ) {
+      return;
+    }
+    // The executor never started, so no model work ran: set the turn up again.
+    log("info", "agent_turn_setup_restarted", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      attemptGeneration: turn.attemptGeneration,
+    });
+    host.ctx.waitUntil(
+      host.startAgentTurn(turn, sandboxId).catch(() => undefined),
+    );
+    return;
+  }
+  log("info", "agent_turn_adoption_started", {
+    turnId: turn.turnId,
+    threadId: turn.threadId,
+    attemptGeneration: turn.attemptGeneration,
+  });
+  const execution = startTurnExecution({
+    work: (context) => host.runAdoptedAgentTurn(turn, marker, context),
+    ...executionHooks(host, turn),
+  });
+  host.ctx.waitUntil(
+    trackAgentExecution(host, turn, execution).catch(() => undefined),
+  );
 };
 
 export const admitAgentTurnThroughOwnerGate = async (
@@ -343,8 +436,27 @@ export const acceptAgentTurn = async (
         orphan?: PendingTerminal;
         orphanTurn?: TurnRequest;
       };
+  const pinnedContainerId = turn.threadId
+    ? await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)
+    : undefined;
+  // An orchestrator whose container is asleep pins the owner's spare first; a
+  // new agent thread's first turn claims it below.
+  const orchestratorContainerId =
+    turn.threadId && turn.agentRole === "orchestrator"
+      ? await orchestratorContainer(host, { ...turn, threadId: turn.threadId })
+      : undefined;
+  const spareContainerId =
+    turn.threadId &&
+    turn.agentRole !== "orchestrator" &&
+    !pinnedContainerId &&
+    !(await host.ctx.storage.get("turn"))
+      ? await claimAgentSpare(host, turn)
+      : null;
   const agentContainerId = turn.threadId
-    ? await agentSandboxId(turn.ownerId, turn.threadId)
+    ? (orchestratorContainerId ??
+      pinnedContainerId ??
+      spareContainerId ??
+      (await agentSandboxId(turn.ownerId, turn.threadId)))
     : undefined;
   const admission = await host.ctx.blockConcurrencyWhile(
     async (): Promise<Admission> => {
@@ -429,7 +541,8 @@ export const acceptAgentTurn = async (
           ownsStorage,
         };
       }
-      const sandboxId = agentContainerId;
+      const pinned = await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY);
+      const sandboxId = pinned ?? agentContainerId;
       const orphan =
         await host.ctx.storage.get<PendingTerminal>("pendingTerminal");
       const orphanTurn = orphan
@@ -447,6 +560,9 @@ export const acceptAgentTurn = async (
       }
       await host.ctx.storage.put({
         ...(sandboxId ? { sandboxId } : {}),
+        ...(!pinned && spareContainerId && sandboxId === spareContainerId
+          ? { [AGENT_THREAD_SANDBOX_KEY]: spareContainerId }
+          : {}),
         turn: durableTurnRecord(turn),
         turnId: turn.turnId,
         terminal: false,
@@ -524,7 +640,7 @@ export const acceptAgentTurn = async (
     );
   }
   const watchdogDeadlineAt =
-    Date.now() + Math.max(1_000, turn.watchdogMs ?? 15 * 60_000);
+    Date.now() + agentLivenessWindowMs(turn);
   await host.mutateExactTurn(turn, async (txn) => {
     await txn.put(AGENT_WATCHDOG_DEADLINE_KEY, watchdogDeadlineAt);
     await txn.setAlarm(

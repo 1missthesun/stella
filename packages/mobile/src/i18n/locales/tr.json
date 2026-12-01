@@ -54,18 +54,33 @@
     },
     "v3": {
       "usage": {
+        "title": "Kullanım",
         "oneTimeNote": "Tek seferlik, sıfırlanmaz",
+        "rolling": "{hours} saatlik limit",
+        "weekly": "Haftalık limit",
         "resets": "Sıfırlanma: {date}",
+        "startsNext": "Bir sonraki kullanımınla başlar",
         "credit": "Ek kredi",
         "outTitle": "Şimdilik kullanımın bitti",
-        "outBody": "Bütçen sıfırlanma tarihi: {date}. Hemen devam etmek için kredi ekle veya yükselt.",
+        "outBody": "{date} sıfırlanır. Hemen devam etmek için kredi ekleyin veya planınızı yükseltin.",
         "outBodyNoDate": "Hemen devam etmek için kredi ekle veya yükselt.",
         "freeOutTitle": "Ücretsiz kullanımını bitirdin",
         "freeOutBody": "Devam etmek için bir plan seç veya kredi ekle.",
         "creditTitle": "Ek krediyle çalışıyor",
         "creditBody": "Planının sınırı {date} tarihine kadar doldu. O zamana kadar Stella'nın yaptıklarını kredi karşılar.",
         "upgradeTo": "{plan} planına yükselt",
-        "percentUsed": "{percent} kullanıldı"
+        "percentUsed": "{percent} kullanıldı",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "{hours} saatlik limitinizin {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır.",
+          "weekly": "Haftalık limitinizin {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır.",
+          "monthly": "Bu ayki kullanım hakkınızın {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır."
+        },
+        "outLimit": {
+          "rolling": "{hours} saatlik limitinizin tamamını kullandınız",
+          "weekly": "Haftalık limitinizin tamamını kullandınız",
+          "monthly": "Bu ayki kullanım hakkınızın tamamını kullandınız"
+        }
       },
       "plan": {
         "lede": "Her planda aynı Stella. Büyük planlar daha fazla kullanım sunar.",
@@ -80,7 +95,14 @@
       "includes": {
         "media": "Görsel, video, müzik ve 3D",
         "voice": "Dikte ve sesli okuma",
-        "byok": "Kendi modellerinizi ve anahtarlarınızı kullanın"
+        "byok": "Kendi modellerinizi ve anahtarlarınızı kullanın",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "Bu ay",

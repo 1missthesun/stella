@@ -32,6 +32,7 @@ mod metrics;
 mod mic;
 mod props;
 mod protocol;
+mod pump;
 mod services;
 mod style;
 mod surface;

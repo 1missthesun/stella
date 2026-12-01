@@ -530,7 +530,7 @@ export function ViewCanvas({
       {/* A canvas drawn frame by frame straight to its vector (subscribeCanvas) isn't still. */}
       <vector ref={vecRef} w={w * scale} h={h * scale} viewBox={[w, h]} paths={scene.paths} cache={still && !usedDirect.current} inert />
       {scene.overlays.map((o, i) => {
-        if (o.kind === "image") return <image key={i} src={o.src} absolute={{ left: o.x * scale, top: o.y * scale }} w={o.w * scale} h={o.h * scale} fit="cover" opacity={o.alpha} inert />;
+        if (o.kind === "image") return <image key={i} src={o.src} referrer="none" absolute={{ left: o.x * scale, top: o.y * scale }} w={o.w * scale} h={o.h * scale} fit="cover" opacity={o.alpha} inert />;
         const size = (typeof o.style.size === "number" ? o.style.size : 13) * scale;
         const align = o.style.align;
         const box = 400 * scale;

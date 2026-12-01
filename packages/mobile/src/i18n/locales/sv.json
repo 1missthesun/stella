@@ -54,18 +54,33 @@
     },
     "v3": {
       "usage": {
+        "title": "Användning",
         "oneTimeNote": "Engångs, återställs inte",
+        "rolling": "{hours}-timmarsgräns",
+        "weekly": "Veckogräns",
         "resets": "Återställs {date}",
+        "startsNext": "Börjar vid din nästa användning",
         "credit": "Extra saldo",
         "outTitle": "Din användning är slut för tillfället",
-        "outBody": "Din budget återställs {date}. Fyll på saldo eller uppgradera för att fortsätta nu.",
+        "outBody": "Den återställs {date}. Lägg till kredit eller uppgradera för att fortsätta nu.",
         "outBodyNoDate": "Fyll på saldo eller uppgradera för att fortsätta nu.",
         "freeOutTitle": "Du har använt din gratisanvändning",
         "freeOutBody": "Välj en plan eller fyll på saldo för att fortsätta.",
         "creditTitle": "Kör på extra saldo",
         "creditBody": "Din plans gräns är förbrukad till {date}. Saldot täcker det Stella gör fram till dess.",
         "upgradeTo": "Uppgradera till {plan}",
-        "percentUsed": "{percent} använt"
+        "percentUsed": "{percent} använt",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Du har använt {percent} av din {hours}-timmarsgräns, så nya chattar använder den lättare modellen till {date}.",
+          "weekly": "Du har använt {percent} av din veckogräns, så nya chattar använder den lättare modellen till {date}.",
+          "monthly": "Du har använt {percent} av månadens utrymme, så nya chattar använder den lättare modellen till {date}."
+        },
+        "outLimit": {
+          "rolling": "Du har använt hela din {hours}-timmarsgräns",
+          "weekly": "Du har använt hela din veckogräns",
+          "monthly": "Du har använt hela månadens utrymme"
+        }
       },
       "plan": {
         "lede": "Samma Stella i alla abonnemang. Större abonnemang ger mer användning.",
@@ -80,7 +95,14 @@
       "includes": {
         "media": "Bild, video, musik och 3D",
         "voice": "Diktering och uppläsning",
-        "byok": "Använd egna modeller och nycklar"
+        "byok": "Använd egna modeller och nycklar",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "Den här månaden",

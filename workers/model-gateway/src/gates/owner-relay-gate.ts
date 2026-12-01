@@ -159,7 +159,19 @@ const SCHEMA = [
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     initialized INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS smart_conversations (
+    key TEXT PRIMARY KEY,
+    last_seen INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS smart_conversations_seen
+    ON smart_conversations(last_seen)`,
 ];
+
+/** How long a conversation stays on the plan's model after its last request. */
+const SMART_CONVERSATION_TTL_MS = 24 * HOUR_MS;
+const SMART_CONVERSATIONS_MAX = 2_000;
+
+export type ConversationModel = "plan" | "lighter";
 
 const ownerLedgerJti = (generation: string, jti: string): string =>
   JSON.stringify([generation, jti]);
@@ -657,6 +669,45 @@ export class OwnerRelayGate extends DurableObject<Env> {
     if (!active) return;
     active.references -= 1;
     if (active.references === 0) this.managedControllers.delete(key);
+  }
+
+  /**
+   * Keeps a conversation on one model so its prompt cache holds. Conversations
+   * seen on the plan's model stay there; near a limit (`lighterUntil` ahead),
+   * conversations not seen yet start on the lighter model.
+   */
+  async conversationModel(args: {
+    key: string;
+    lighterUntil?: number;
+    now: number;
+  }): Promise<ConversationModel> {
+    const sql = this.ctx.storage.sql;
+    const near = args.lighterUntil !== undefined && args.lighterUntil > args.now;
+    const known =
+      sql
+        .exec<CountRow>(
+          "SELECT COUNT(*) AS count FROM smart_conversations WHERE key = ? AND last_seen > ?",
+          args.key,
+          args.now - SMART_CONVERSATION_TTL_MS,
+        )
+        .one().count > 0;
+    if (near && !known) return "lighter";
+    sql.exec(
+      `INSERT INTO smart_conversations (key, last_seen) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET last_seen = excluded.last_seen`,
+      args.key,
+      args.now,
+    );
+    if (!known) {
+      sql.exec("DELETE FROM smart_conversations WHERE last_seen <= ?", args.now - SMART_CONVERSATION_TTL_MS);
+      sql.exec(
+        `DELETE FROM smart_conversations WHERE key IN (
+           SELECT key FROM smart_conversations ORDER BY last_seen DESC LIMIT -1 OFFSET ?
+         )`,
+        SMART_CONVERSATIONS_MAX,
+      );
+    }
+    return "plan";
   }
 
   async releaseRelay(requestId: string): Promise<void> {

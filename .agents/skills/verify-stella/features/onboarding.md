@@ -23,5 +23,5 @@ A signed-out desktop always opens a local chat (`local_…`) with Sign in at the
 
 - Onboarding-complete is per install, not per account.
 - Trigger the nudges without many real turns: edit `stella:usage-nudges` in the run's `data/ui-state.json` (`replies`, `days`), which the app picks up live.
-- Anonymous counts from a test copy go to the dev dataset (`stella_anonymous_counts_dev`); `node scripts/awareness/weekly-counts.mjs --dev` summarises the setup funnel, day-1 messages and failed replies.
+- Anonymous counts from a test copy go to the dev dataset (`stella_anonymous_counts_dev`); check that yours arrived with the metrics CLI (private repo `1missthesun/metrics`, checkout `~/Projects/metrics` on omarchy): `node bin/metrics.mjs stella events --dev --today` lists the newest installs' raw events.
 - Phone pairing has no codes or QR any more: the phone signs in to the same account (see [mobile account](./mobile-account-pairing.md)).

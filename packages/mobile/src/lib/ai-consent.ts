@@ -6,6 +6,8 @@ const CONSENT_KEY = isSelfHostedLaunch
   : "stella-mobile_ai-data-consent-v5";
 
 let cached: boolean | null = null;
+/** What was waiting on consent (a send), done once it is given. */
+let afterGrant: (() => void) | null = null;
 
 type Listener = () => void;
 const requestListeners = new Set<Listener>();
@@ -20,13 +22,23 @@ export async function loadAiConsent(): Promise<boolean> {
 export async function grantAiConsent(): Promise<void> {
   cached = true;
   await SecureStore.setItemAsync(CONSENT_KEY, "1");
+  const next = afterGrant;
+  afterGrant = null;
+  next?.();
+}
+
+/** Consent was declined: what was waiting on it doesn't happen. */
+export function declineAiConsent(): void {
+  afterGrant = null;
 }
 
 export function hasAiConsent(): boolean {
   return cached === true;
 }
 
-export function requestAiConsent(): void {
+/** Asks for consent; `then` runs once it is given (a declined or newer request drops it). */
+export function requestAiConsent(then?: () => void): void {
+  afterGrant = then ?? null;
   for (const listener of requestListeners) listener();
 }
 
@@ -39,5 +51,6 @@ export function subscribeAiConsentRequested(listener: Listener): () => void {
 
 export function clearAiConsent(): void {
   cached = false;
+  afterGrant = null;
   void SecureStore.deleteItemAsync(CONSENT_KEY);
 }

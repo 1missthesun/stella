@@ -39,6 +39,52 @@ export type WorldSyncAccess = Readonly<{
   capability: string;
 }>;
 
+const WORLD_CAPABILITY_RENEW_MARGIN_MS = 10 * 60_000;
+
+const worldCapabilityExpiresAt = (capability: string): number | null => {
+  const payload = capability.split(".")[1];
+  if (!payload) return null;
+  try {
+    const claims = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8"),
+    ) as { e?: unknown };
+    return Number.isSafeInteger(claims.e) ? Number(claims.e) : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * World access for a turn with no fixed length: its capability is short-lived,
+ * so a sync that runs near or past its expiry first asks the turn broker for a
+ * fresh one.
+ */
+export const renewableWorldAccess = (
+  initial: WorldSyncAccess,
+  renew: () => Promise<string>,
+): { fresh(): Promise<WorldSyncAccess> } => {
+  let current = initial;
+  return {
+    async fresh() {
+      const expiresAt = worldCapabilityExpiresAt(current.capability);
+      if (
+        expiresAt !== null &&
+        expiresAt - Date.now() > WORLD_CAPABILITY_RENEW_MARGIN_MS
+      ) {
+        return current;
+      }
+      try {
+        current = { ...current, capability: await renew() };
+      } catch (error) {
+        console.error(
+          `world capability renewal failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return current;
+    },
+  };
+};
+
 export type WorldMarker = Readonly<{
   manifestId: string;
   revision: number;

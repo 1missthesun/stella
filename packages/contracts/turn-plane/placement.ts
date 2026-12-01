@@ -318,7 +318,13 @@ export type DevicePresenceServerFrame =
       pingIntervalMs: number;
       staleAfterMs: number;
     }
-  | { type: "connected"; presenceSessionId: string; serverTimeMs: number }
+  | {
+      type: "connected";
+      presenceSessionId: string;
+      serverTimeMs: number;
+      /** Every change to a dispatch this device placed arrives as a `dispatch` frame. */
+      dispatchUpdates?: true;
+    }
   | {
       type: "offer";
       dispatch: DispatchSummary;

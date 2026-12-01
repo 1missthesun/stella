@@ -73,26 +73,43 @@ export const DeviceWorkOfferLayer = () => {
       devices?.some((device) => device.deviceId !== deviceId),
   );
 
+  // Opens only in a calm moment: the window shown and focused, nothing modal open (another
+  // dialog, a menu), and no input for a few seconds. Input comes from the engine, which sees every
+  // key, press and wheel in Stella's windows; an engine without `input.last` leaves the input the
+  // UI hears (keys, presses and edits on its elements).
   useEffect(() => {
     if (!eligible || open) return;
-    let lastInputAt = steadyNow();
-    const input = () => {
-      lastInputAt = steadyNow();
+    const since = steadyNow();
+    let heardAt = since;
+    const offHeard = stella.on("ev", (e) => {
+      if (e.input) heardAt = steadyNow();
+    });
+    let checking = false;
+    const idleFor = async () => {
+      const sinceEligible = steadyNow() - since;
+      try {
+        const sinceInput = await stella.engine.sinceInput();
+        return Math.min(sinceInput ?? Infinity, sinceEligible);
+      } catch {
+        return steadyNow() - heardAt;
+      }
     };
-    window.addEventListener("keydown", input, true);
-    window.addEventListener("pointerdown", input, true);
     const timer = window.setInterval(() => {
-      const calm =
-        document.visibilityState === "visible" &&
-        document.hasFocus() &&
-        !document.querySelector('[data-slot="dialog-content"]') &&
-        steadyNow() - lastInputAt >= CALM_IDLE_MS;
-      if (calm) setOpen(true);
+      if (checking) return;
+      checking = true;
+      void idleFor().then((idle) => {
+        checking = false;
+        const calm =
+          document.visibilityState === "visible" &&
+          document.hasFocus() &&
+          !stella.modalOpen?.() &&
+          idle >= CALM_IDLE_MS;
+        if (calm) setOpen(true);
+      });
     }, CALM_POLL_MS);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener("keydown", input, true);
-      window.removeEventListener("pointerdown", input, true);
+      offHeard();
     };
   }, [eligible, open]);
 

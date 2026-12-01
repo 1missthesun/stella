@@ -1500,8 +1500,8 @@ export const buildClaudeCodeNativeToolRuntimePrompt = (
   return [
     systemPrompt?.trim() ?? "",
     enabled.length > 0
-      ? `Your Claude Code built-in tools for this session are ${enabled.join(", ")}; use them for ${nativeToolUses(enabled)}. Other built-ins are disabled. Use the available Stella tools for everything else and answer the user normally when finished.`
-      : "Claude Code built-in tools are disabled for this session. Use the available Stella tools when needed and answer the user normally when finished.",
+      ? `Your Claude Code built-in tools for this session are ${enabled.join(", ")}; use them for ${nativeToolUses(enabled)}. Other built-ins are disabled. Use the available Stella tools for everything else.`
+      : "Claude Code built-in tools are disabled for this session. Use the available Stella tools when needed.",
     "Never mention MCP, missing Claude tools, or the raw tool protocol to the user.",
   ]
     .filter((section) => section.trim().length > 0)

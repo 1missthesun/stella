@@ -1,4 +1,5 @@
 import { Button, T } from "../../kit/compat";
+import { useDismissLayer } from "../../kit/dismiss-layer";
 import { useEnginePlace } from "./engine-place.styles";
 import type { ReactNode } from "react";
 import type { DeviceEngine } from "@stella/contracts/execution-context";
@@ -37,6 +38,7 @@ export function EnginePlace({
 }) {
   const s = useEnginePlace();
   const t = useT();
+  const dismiss = useDismissLayer();
   if (destination.kind === "here" || planSignedInAt(destination, plan) !== false) {
     return <>{children}</>;
   }
@@ -55,8 +57,15 @@ export function EnginePlace({
                     })
               }`.trim()}
         </T>
-        {plan === "antigravity" || (plan === "chatgpt" && !inCloud) ? null : (
-          <Button variant="ghost" className="pill-btn" onClick={openAccounts}>
+        {plan === "antigravity" || (plan === "chatgpt" && !inCloud) || destination.linked ? null : (
+          <Button
+            variant="ghost"
+            className="pill-btn"
+            onClick={() => {
+              dismiss?.();
+              openAccounts();
+            }}
+          >
             {t(`${K}.signIn`)}
           </Button>
         )}

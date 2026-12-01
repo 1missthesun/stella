@@ -11,6 +11,7 @@ import {
 import { PersistentAppsHost } from "../../src/components/PersistentAppsHost";
 import { AiConsentModal } from "../../src/components/AiConsentModal";
 import {
+  declineAiConsent,
   grantAiConsent,
   hasAiConsent,
   subscribeAiConsentRequested,
@@ -148,6 +149,7 @@ export default function MainLayout() {
   }, []);
 
   const onConsentDecline = useCallback(() => {
+    declineAiConsent();
     setConsentVisible(false);
     void (async () => {
       try {

@@ -9,7 +9,7 @@ import type { HomeCalls, HomeViews } from "./home.js";
 import type { DriveCalls, DriveViews } from "./drive.js";
 import type { ScheduleCalls, ScheduleViews } from "./schedules.js";
 import type { PreferenceCalls, PreferenceViews } from "./preferences.js";
-import type { AccountCalls } from "./account.js";
+import type { AccountCalls, AccountViews } from "./account.js";
 import type { ShareCalls, ShareViews } from "./shares.js";
 import type { SearchCalls } from "./search.js";
 import type { MediaCalls, MediaViews } from "./media.js";
@@ -66,6 +66,7 @@ export type BackendCalls = SystemCalls &
   ViewIndexCalls &
   ActivityCalls;
 export type BackendViews = ConversationViews &
+  AccountViews &
   AppSourceViews &
   AgentThreadViews &
   AgentEventViews &

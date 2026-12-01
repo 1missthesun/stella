@@ -20,6 +20,7 @@ import {
 } from "@/features/chat/hooks/use-composer-message-state";
 import { takePendingComposerDraft } from "@/global/onboarding/chat/pending-handoff";
 import { useFirstRunWelcome } from "@/features/welcome/first-run";
+import { useComposerPrewarm } from "@/features/cloud/use-composer-prewarm";
 import { useStreamingChat } from "@/features/chat/hooks/use-streaming-chat";
 import { useThreadActivity } from "@/features/chat/hooks/use-thread-activity";
 import { buildActivityTasks } from "@/features/chat/lib/event-transforms";
@@ -116,15 +117,18 @@ export function useFullShellChat({
   } = useCloudConversationSession();
   const { store: composerMessageStore, setMessage } =
     useComposerMessageStore();
+  const composing = useComposerMessageSelector(
+    composerMessageStore,
+    (message) => message.trim().length > 0,
+  );
   const [composerFocusRequestId, setComposerFocusRequestId] = useState(0);
   const { chatContext, setChatContext, selectedText, setSelectedText } =
     useCapturedChatContext();
   useShowStellaRecordings();
   const activeConversationIdRef = useRef(activeConversationId);
   activeConversationIdRef.current = activeConversationId;
-  const previousComposerConversationIdRef = useRef<string | null>(
-    activeConversationId,
-  );
+  // Null at first, so the open chat's kept draft comes back when Stella starts.
+  const previousComposerConversationIdRef = useRef<string | null>(null);
   const pendingAutoSendTextRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (sessionIsLoading) return;
@@ -182,6 +186,7 @@ export function useFullShellChat({
         setChatContext(remembered?.chatContext ?? null);
         setSelectedText(remembered?.selectedText ?? null);
       }
+      composerTabMemory.keepText(activeConversationId, composerMessageStore.getSnapshot());
     }
     previousComposerConversationIdRef.current = activeConversationId;
   }, [
@@ -193,6 +198,13 @@ export function useFullShellChat({
     setMessage,
     setSelectedText,
   ]);
+  useEffect(() => {
+    if (!activeConversationId) return;
+    return composerMessageStore.subscribe(() => {
+      if (previousComposerConversationIdRef.current !== activeConversationId) return;
+      composerTabMemory.keepText(activeConversationId, composerMessageStore.getSnapshot());
+    });
+  }, [activeConversationId, composerMessageStore]);
   useEffect(
     () =>
       conversationTabs.subscribe(() => {
@@ -238,6 +250,11 @@ export function useFullShellChat({
     localActivities,
     localFiles: localPersistedFiles,
     localTasks,
+  });
+  useComposerPrewarm({
+    conversationId: activeConversationId,
+    composing,
+    enabled: cloudChatShown,
   });
   const isPrivateChat = storageMode === "local" && !remoteChat;
   const journalState = cloudChat.conversation.state;

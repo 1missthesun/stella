@@ -50,8 +50,10 @@ const cloudClaudeLoginMissing = (engines: EngineSettings): boolean => {
   return places.some((place) => place.active && place.loginEnded);
 };
 
-// What the phone already knows would keep the turn out of a Cloud Claude Code
-// container. Unknown state is not a block: the server makes the final call.
+// What the phone already knows would keep the turn out of Cloud. With Claude Code
+// the server wakes the chat's container; with any other engine only the owner's
+// spare task container. Unknown state is not a block: the server makes the
+// final call.
 export const composerPrewarmBlock = (args: {
   billing: BillingStatus | undefined;
   claudeReplyHeld: boolean;
@@ -61,9 +63,9 @@ export const composerPrewarmBlock = (args: {
   const { billing, claudeReplyHeld, execution, engines } = args;
   if (billing?.cloudSandbox?.enabled === false) return "plan";
   if (billing?.usageLimit) return "usage_limit";
+  if (execution && execution.engine !== "anthropic") return null;
   if (claudeReplyHeld) return "claude_usage_limit";
   if (!execution) return null;
-  if (execution.engine !== "anthropic") return "not_claude_code";
   return engines && cloudClaudeLoginMissing(engines) ? "claude_login" : null;
 };
 

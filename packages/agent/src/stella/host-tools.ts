@@ -14,6 +14,7 @@ import { watchToolCallAbandonment } from "../engine/abandoned-calls.ts";
 import { StellaAgentDoc } from "./agent-doc.ts";
 import { ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_PROVIDER_ID } from "../engine/selection.ts";
 import { CHATGPT_PROVIDER_ID } from "../provider/chatgpt.ts";
+import { STELLA_PROVIDER_ID } from "../provider/stella.ts";
 import { CLAUDE_CODE_TASK_TOOLS, claudeTaskStepOps } from "@stella/runtime/kernel/integrations/claude-code-native-tools";
 
 const WITHHELD_BY_PROVIDER: Readonly<Record<string, readonly string[]>> = {
@@ -21,6 +22,9 @@ const WITHHELD_BY_PROVIDER: Readonly<Record<string, readonly string[]>> = {
   [ANTIGRAVITY_CLI_PROVIDER_ID]: ["web"],
   [CHATGPT_PROVIDER_ID]: ["web"],
 };
+
+/** Tools that only mean something while the conversation runs on Stella's own models. */
+const STELLA_MODEL_ONLY_TOOLS: ReadonlySet<string> = new Set(["connect_plan"]);
 
 export const STELLA_ORCHESTRATOR_TOOLS = "stella-tools-orchestrator";
 export const STELLA_AGENT_TOOLS = "stella-tools-agent";
@@ -117,9 +121,15 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
   async execute(args, api, context) {
     const agent = role === "general" ? await api.snapshot(StellaAgentDoc, api.conversationId, context) : undefined;
     const provider =
-      spec.name === STELLA_CODE_TOOL_NAME
+      spec.name === STELLA_CODE_TOOL_NAME || STELLA_MODEL_ONLY_TOOLS.has(spec.name)
         ? (await api.snapshot(AgentDoc, api.conversationId, context).catch(() => undefined))?.model?.provider
         : undefined;
+    if (STELLA_MODEL_ONLY_TOOLS.has(spec.name) && provider && provider !== STELLA_PROVIDER_ID) {
+      return {
+        output: [{ type: "text", text: "You already run on the user's own AI plan; there is nothing to connect." }],
+        isError: true,
+      };
+    }
     const withheld = provider ? WITHHELD_BY_PROVIDER[provider] : undefined;
     // pi-durable cancels a call's context when the call ends. Work a tool
     // leaves running (a code cell that yielded) must outlive the call, so the

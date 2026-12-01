@@ -5,7 +5,7 @@ import type { ChatContext } from "@/shared/types/electron";
 import { useT } from "@/shared/i18n";
 import { DropdownMenu, Icons, MenuItem, withStroke } from "../kit";
 import { useTokens } from "../theme";
-import { ComposerAddButton } from "./ComposerPrimitives";
+import { COMPOSER_INSET_ADD_SIZE, ComposerAddButton } from "./ComposerPrimitives";
 import { attachPathsToContext } from "./attach-paths";
 import { rune } from "./engine";
 
@@ -15,6 +15,8 @@ type ComposerAddMenuProps = {
   conversationId?: string | null;
   title?: string;
   allowCapture?: boolean;
+  /** Raised concentric Liquid Glass bead inside the main composer; flat button in sidebar/compact contexts. */
+  insetGlass?: boolean;
   /** Only the hidden file input: desktop-ui keeps a second add menu whose button its layout hides. */
   buttonHidden?: boolean;
 };
@@ -38,7 +40,7 @@ function ComposerFileInput({ onPick }: { onPick: () => void }) {
   return <box role="button" label="Choose Files" focusable absolute={{ left: 0, top: 0 }} w={1} h={1} focusRing={{ width: 0, color: "transparent" }} onPress={onPick} />;
 }
 
-export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, conversationId, title, allowCapture = true, buttonHidden = false }: ComposerAddMenuProps) {
+export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, conversationId, title, allowCapture = true, insetGlass = false, buttonHidden = false }: ComposerAddMenuProps) {
   const t = useT();
   const tokens = useTokens();
   const id = `composer-add:${useId()}`;
@@ -71,10 +73,11 @@ export const ComposerAddMenu = memo(function ComposerAddMenu({ setChatContext, c
         onOpenChange={setMenuOpen}
         side="top"
         align="start"
-        sideOffset={6}
+        sideOffset={insetGlass ? -COMPOSER_INSET_ADD_SIZE : -32}
+        replace
         minW={220}
         maxW={280}
-        trigger={(trigger) => <ComposerAddButton id={trigger.id} title={title ?? t("app.chat.addMenu.add")} onPress={trigger.toggle} />}
+        trigger={(trigger) => <ComposerAddButton id={trigger.id} insetGlass={insetGlass} title={title ?? t("app.chat.addMenu.add")} onPress={trigger.toggle} />}
       >
         <MenuItem icon={withStroke(Icons.stella.Paperclip, 1.75)} onSelect={() => void attachFiles()}>
           {t("app.chat.addMenu.attachFiles")}

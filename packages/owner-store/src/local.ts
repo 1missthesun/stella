@@ -7,7 +7,7 @@ import type { BackendError, RpcResponse } from "@stella/contracts/backend/protoc
 import { NEEDS_ACCOUNT } from "@stella/contracts/backend/protocol";
 import type { CallName, ViewName } from "@stella/contracts/backend/api";
 import type { CoreCallDef, CoreDomain, CoreViewDef, OwnerCaller, OwnerCoreContext, OwnerCoreViewContext, OwnerDb, OwnerJobs, SqlValue } from "./core.js";
-import { RpcError, toBackendError } from "./errors.js";
+import { RpcError, toBackendError, unknownOperation } from "./errors.js";
 import { RATE_LIMIT_MIGRATION } from "./rate-limit.js";
 
 /** The SQLite both bun:sqlite's Database and node:sqlite's DatabaseSync are. */
@@ -231,7 +231,7 @@ export class LocalOwnerStore {
   /** Runs an operation the computer itself makes (never a device's), as the cloud's internal calls. */
   async internal(name: string, args: unknown): Promise<unknown> {
     const def = this.internals.get(name);
-    if (!def) throw new RpcError("NOT_FOUND", `Unknown internal operation ${name}.`);
+    if (!def) throw unknownOperation(name);
     return await def(this.context(), args ?? {});
   }
 

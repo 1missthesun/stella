@@ -26,15 +26,16 @@ export const connectPlanCopy = (
       description: translateNow(chatGptOnly ? `${K}.nearBodyChatGpt` : `${K}.nearBody`),
     };
   }
-  if (reason === "no-engine") {
+  if (reason === "no-engine" || reason === "stronger-model") {
     return {
       title: translateNow(`${K}.chooseTitle`),
       description: translateNow(`${K}.chooseBodyNoResend`),
     };
   }
+  // The plans and the "connect a plan you already have" row below say the rest.
   return {
     title: translateNow(`${K}.outTitle`),
-    description: translateNow(chatGptOnly ? `${K}.outBodyChatGpt` : `${K}.outBody`),
+    description: chatGptOnly ? translateNow(`${K}.outBodyChatGpt`) : "",
   };
 };
 
@@ -67,22 +68,26 @@ export const openConnectPlan = (input: OpenConnectPlanInput): void => {
   const fallback: ToastOptions = {
     title,
     description,
-    variant: input.reason === "allowance-near" ? "default" : "error",
+    variant: "default",
     duration: 10000,
-    action: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback },
-    ...(input.reason === "no-engine"
+    action:
+      input.reason === "no-engine" || input.reason === "stronger-model"
+        ? { label: connectPlanActionLabel(), onClick: openEngineConnectFallback }
+        : { label: translateNow(`${K}.plans`), onClick: openPlans },
+    ...(input.reason === "no-engine" || input.reason === "stronger-model"
       ? {}
-      : { secondaryAction: { label: translateNow(`${K}.plans`), onClick: openPlans } }),
+      : { secondaryAction: { label: connectPlanActionLabel(), onClick: openEngineConnectFallback } }),
   };
   presentComposerNotice(
     {
       conversationId: input.conversationId,
-      kind: input.reason === "no-engine" ? "provider" : "upgrade",
+      kind: input.reason === "no-engine" || input.reason === "stronger-model" ? "provider" : "upgrade",
       title,
       description,
       connectPlan: {
         reason: input.reason,
         ...(input.resend ? { resend: input.resend } : {}),
+        ...(input.autoRun ? { autoRun: input.autoRun } : {}),
       },
     },
     fallback,

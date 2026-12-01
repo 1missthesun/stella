@@ -66,6 +66,7 @@ import {
 } from "@stella/runtime/kernel/integrations/claude-code-session-runtime.js";
 import { resolveExternalCliPath } from "@stella/node-shared/integrations/external-cli-resolution.js";
 import { prepareCloudClaudeCli } from "./claude-cli.js";
+import { openCloudClaudeLoginSync, type CloudClaudeLoginPost } from "./claude-login-sync.js";
 import {
   CLOUD_HOST_STATE,
   CLOUD_TOOL_PROCESS_IDENTITY,
@@ -99,7 +100,7 @@ import {
 import type { AgentInbox } from "./agent-inbox.js";
 import type { CloudAgentHandoff } from "./cloud-agent-handoff.js";
 import { isContextHandoffText } from "@stella/contracts/context-handoff";
-import type { ClaudeKeeperClient } from "./claude-keeper-client.js";
+import { claudeKeeperSocketPath, type ClaudeKeeperClient } from "./claude-keeper-client.js";
 import type { ClaudeKeeperState } from "./claude-keeper-protocol.js";
 import type { ClaudeCodeToolMcpHost } from "@stella/runtime/kernel/integrations/claude-code-tool-mcp-host.js";
 import { NATIVE_STATE_ATTESTATION_FILE } from "./native-state-integrity.js";
@@ -165,7 +166,7 @@ export type CloudClaudeToolHost = Pick<
 
 export type CloudClaudeQuietEnd = {
   done: () => boolean;
-  nudge: (live: boolean) => string | undefined;
+  nudge: (live: boolean) => Promise<string | undefined> | string | undefined;
 };
 
 const CLOUD_CLAUDE_BACKGROUND_HOLD_LIMIT_MS = 11 * 60_000;
@@ -526,7 +527,8 @@ export const cloudClaudeRoleProfile = (args: {
         autoCompactWindowTokens: CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW,
       };
 
-export type CloudClaudeAccountInput = { key: string; email: string };
+/** `seeded`: a dev test login the Worker writes into the container itself; the owner's store doesn't keep it. */
+export type CloudClaudeAccountInput = { key: string; email: string; seeded?: true };
 
 export const parseCloudClaudeAccountInput = (
   value: unknown,
@@ -537,7 +539,7 @@ export const parseCloudClaudeAccountInput = (
     typeof row.email === "string" &&
     row.email.length > 0 &&
     row.email.length <= 320
-    ? { key: row.key, email: row.email }
+    ? { key: row.key, email: row.email, ...(row.seeded === true ? { seeded: true as const } : {}) }
     : null;
 };
 
@@ -883,19 +885,19 @@ export const runCloudClaude = async (options: {
   let keeperReused = false;
   if (options.keeper && inbox) {
     const env = stringEnv(childEnv);
+    const keyParts = {
+      threadId: options.keeper.threadId,
+      command: realpathSync(claudeCommand),
+      account: options.claudeAccount,
+      toolCatalogHash: options.keeper.toolCatalogHash,
+      args: argsFor(false),
+      env,
+      cwd: profile.cwd,
+    };
     const key = createHash("sha256")
-      .update(
-        JSON.stringify({
-          threadId: options.keeper.threadId,
-          command: realpathSync(claudeCommand),
-          account: options.claudeAccount,
-          toolCatalogHash: options.keeper.toolCatalogHash,
-          args: argsFor(false),
-          env,
-          cwd: profile.cwd,
-        }),
-      )
+      .update(JSON.stringify(keyParts))
       .digest("hex");
+    await markChangedKeeperKeyParts(options.keeper.threadId, keyParts);
     const state: ClaudeKeeperState | null = options.keeper.sealedMac
       ? {
           mac: options.keeper.sealedMac,
@@ -974,6 +976,7 @@ export const runCloudClaude = async (options: {
     const endInput = (): void => {
       if (inputEnded) return;
       inputEnded = true;
+      markTurnStep("claudeInputEnded");
       endBackgroundHold();
       inboxPoll?.interruptUnsafe();
       stdin?.end();
@@ -982,7 +985,7 @@ export const runCloudClaude = async (options: {
       if (inputEnded || !inbox) return;
       const late = await inbox.close();
       if (late.length === 0 && injected.size === 0) {
-        const nudge = options.quietEnd?.nudge(false);
+        const nudge = await options.quietEnd?.nudge(false);
         if (!nudge) {
           endInput();
           return;
@@ -1005,7 +1008,7 @@ export const runCloudClaude = async (options: {
             writeMessages(pending);
             return;
           }
-          const nudge = options.quietEnd?.nudge(true);
+          const nudge = await options.quietEnd?.nudge(true);
           if (nudge) {
             markTurnStep("claudeQuietNudged");
             writeMessages([nudge]);
@@ -1101,16 +1104,15 @@ export const runCloudClaude = async (options: {
       backgroundHoldTimer?.interruptUnsafe();
       backgroundHoldTimer = undefined;
     };
-    const backgroundHoldUntil = performance.timeOrigin + CLOUD_CLAUDE_BACKGROUND_HOLD_LIMIT_MS;
     const backgroundHoldable = (): boolean =>
       options.quietEnd !== undefined &&
       !options.quietEnd.done() &&
-      liveBackgroundTasks > 0 &&
-      Date.now() < backgroundHoldUntil;
+      liveBackgroundTasks > 0;
     const holdForBackground = (): boolean => {
-      const until = backgroundHoldUntil;
       if (!backgroundHoldable()) return false;
       if (heldForBackground) return true;
+      // A hold is silent toward the broker, so it must end well inside the session's liveness window.
+      const until = Date.now() + CLOUD_CLAUDE_BACKGROUND_HOLD_LIMIT_MS;
       heldForBackground = true;
       markTurnStep("claudeHeldForBackground");
       backgroundHoldTimer = Effect.runFork(
@@ -1380,6 +1382,7 @@ export const runCloudClaude = async (options: {
           cancellation,
           onJson,
         }).finally(endInput);
+    markTurnStep("claudeExited");
     toolsWait?.interruptUnsafe();
     if (keeper && "parked" in result && result.parked) {
       const client = keeper;
@@ -1576,7 +1579,30 @@ const writeHistorySession = async (args: {
   return sessionId;
 };
 
-export const runNativeAgentTurn = async (options: {
+type NativeAgentTurnOptions = Parameters<typeof runNativeAgentTurnSignedIn>[0] & {
+  /** The turn broker, through which this container keeps its copy of the Claude login current. */
+  claudeLogin?: CloudClaudeLoginPost;
+};
+
+export const runNativeAgentTurn = async (
+  options: NativeAgentTurnOptions,
+): Promise<NativeAgentTurnResult> => {
+  const login =
+    options.claudeLogin && !options.claudeAccount.seeded
+      ? await openCloudClaudeLoginSync({
+          key: options.claudeAccount.key,
+          turnId: options.turnId,
+          post: options.claudeLogin,
+        })
+      : undefined;
+  try {
+    return await runNativeAgentTurnSignedIn(options);
+  } finally {
+    await login?.close();
+  }
+};
+
+const runNativeAgentTurnSignedIn = async (options: {
   profile: CloudClaudeRoleProfile;
   prompt: string;
   systemPrompt: string;
@@ -1810,6 +1836,7 @@ export const runNativeAgentTurn = async (options: {
     });
   const kept = result.kept;
   await restoreNativeStateOwner(stateRoot);
+  markTurnStep("nativeStateOwnerRestored");
   let checkpoint: Awaited<ReturnType<typeof sealNativeState>>;
   try {
     if (!result.sessionId) {
@@ -1827,6 +1854,7 @@ export const runNativeAgentTurn = async (options: {
       cursor: nativeHistoryCursorFromMessages(options.turnId, messages),
       integrityKey: options.stateIntegrityKey,
     });
+    markTurnStep("nativeStateSealed");
   } catch (error) {
     await kept?.discard().catch(() => undefined);
     throw error;
@@ -1853,4 +1881,41 @@ export const runNativeAgentTurn = async (options: {
       mac: checkpoint.mac,
     },
   };
+};
+
+// Which part of a kept Claude's key changed since the thread's last turn
+// (claudeKeyChanged<Part> in the turn's timings), so a fresh process that
+// could have been a reuse can be traced. Only digests are kept, in the
+// keeper's root-only folder.
+const markChangedKeeperKeyParts = async (
+  threadId: string,
+  parts: Record<string, unknown>,
+): Promise<void> => {
+  const digest = (value: unknown): string =>
+    createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+  const digests: Record<string, string> = {};
+  for (const [name, value] of Object.entries(parts)) {
+    if (name === "args" && Array.isArray(value)) {
+      value.forEach((arg, index) => {
+        const flag = index > 0 && String(value[index - 1]).startsWith("--") ? String(value[index - 1]) : `arg${index}`;
+        digests[`args${flag.replace(/[^A-Za-z0-9]/gu, "")}`] = digest(arg);
+      });
+    } else if (name === "env" && value && typeof value === "object") {
+      for (const [variable, setting] of Object.entries(value)) {
+        digests[`env${variable.replace(/[^A-Za-z0-9]/gu, "")}`] = digest(setting);
+      }
+    } else {
+      digests[name] = digest(value);
+    }
+  }
+  const file = `${claudeKeeperSocketPath(threadId)}.parts.json`;
+  try {
+    const previous = JSON.parse(await readFile(file, "utf8")) as Record<string, string>;
+    for (const name of new Set([...Object.keys(previous), ...Object.keys(digests)])) {
+      if (previous[name] !== digests[name]) {
+        markTurnStep(`claudeKeyChanged${name[0]!.toUpperCase()}${name.slice(1)}`);
+      }
+    }
+  } catch {}
+  await writeFile(file, JSON.stringify(digests), { mode: 0o600 }).catch(() => undefined);
 };

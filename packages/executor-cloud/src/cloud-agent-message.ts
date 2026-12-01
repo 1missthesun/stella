@@ -34,11 +34,15 @@ export type CloudAgentMessenger = {
   report: () => string | undefined;
   sentToStarter: () => boolean;
   sent: () => readonly string[];
+  /** What can still wake this task: its helpers, schedules aimed at it, and these unanswered teammates while still at work. */
+  wakers: (teammates: readonly string[]) => Promise<string[]>;
 };
 
 export const createCloudAgentMessenger = (
   post: (route: string, body: unknown) => Promise<Response>,
   turnId: string,
+  /** This turn's transcript in order: each message sent to an agent other than the starter is added as its call. */
+  turnLog?: unknown[],
 ): CloudAgentMessenger => {
   let report: string | undefined;
   let toStarter = false;
@@ -65,6 +69,7 @@ export const createCloudAgentMessenger = (
         return { error: body?.error ?? `Your message could not be sent (${response.status}). Try again.` };
       }
       if (body.starter) toStarter = true;
+      else if (!done) turnLog?.push({ role: "assistant", content: [{ type: "toolCall", name: CLOUD_AGENT_MESSAGE_TOOL, arguments: { thread_id: to } }] });
       sent.push(message);
       if (done) {
         report = report === undefined || report === message ? message : `${report}\n\n${message}`;
@@ -75,5 +80,11 @@ export const createCloudAgentMessenger = (
     report: () => report,
     sentToStarter: () => toStarter,
     sent: () => sent,
+    wakers: async (teammates) => {
+      const request: CloudAgentMessageRequest = { turnId, wakers: true, teammates: teammates.slice(0, 16) };
+      const response = await post(CLOUD_AGENT_MESSAGE_PATH, request).catch(() => undefined);
+      const body = (await response?.json().catch(() => null)) as CloudAgentMessageResponse | null | undefined;
+      return body?.ok && Array.isArray(body.wakers) ? body.wakers.filter((waker) => typeof waker === "string") : [];
+    },
   };
 };

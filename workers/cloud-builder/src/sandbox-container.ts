@@ -64,6 +64,12 @@ export type SandboxBoot = {
   idleTimeoutMs?: number;
   world?: string;
   owner?: string;
+  /**
+   * Boots a world container ahead of `owner`'s next agent thread. Until adopted it runs on Stella's own meter (no charge
+   * to the owner). The first call that names an owner adopts it: the owner's meter opens then, and a code bundle a
+   * deploy replaced in between is installed again.
+   */
+  spare?: true;
 };
 
 export type SandboxExecRequest = {
@@ -131,9 +137,16 @@ const LAST_ACTIVE_WRITE_EVERY_MS = 15_000;
 const RELEASE_DUE_KEY = "releaseDueAt";
 const STOP_PENDING_KEY = "stopPending";
 const DEPENDENCY_BASELINE_KEY = "dependencyBaseline";
+const SPARE_KEY = "spare";
 const STOP_DUE_KEY = "stopDueAt";
 const STOP_GENERATION_KEY = "stopGeneration";
 const SESSION_GENERATION_KEY = "sessionGeneration";
+const RELEASE_ATTEMPTS_KEY = "releaseAttempts";
+const STOP_ATTEMPTS_KEY = "stopAttempts";
+// Delay before each retry of a release step that never finished (the object was reset or
+// redeployed during it). After the last one the step is dropped; the meter's idle check still
+// stops the container.
+const RELEASE_STEP_RETRY_MS = [30_000, 2 * 60_000, 5 * 60_000] as const;
 const RELEASE_DELAY_MS = 2_000;
 const WARM_WINDOW_MS = 45_000;
 const DEFAULT_CWD = "/workspace";
@@ -325,8 +338,20 @@ const errorText = (error: unknown): string =>
 
 type DependencyBaseline = Pick<StoredDependencyBackup, "mark" | "fingerprint">;
 
+// Waits until `current()` holds no promise. Each pass waits on a different promise, so a settled
+// promise left behind ends the wait instead of spinning on microtasks until the platform resets
+// the object for CPU.
+const waitOut = async (current: () => Promise<unknown> | null): Promise<void> => {
+  let seen: Promise<unknown> | null = null;
+  for (let next = current(); next && next !== seen; next = current()) {
+    seen = next;
+    await next.catch(() => undefined);
+  }
+};
+
 export class Sandbox extends DurableObject<Env> {
   #booting: Promise<void> | null = null;
+  #bootingSpare: Promise<void> | null = null;
   #stopping: Promise<void> | null = null;
   #files?: Files;
   #dependencies?: { world: string; backups: DirectoryBackup };
@@ -464,6 +489,7 @@ export class Sandbox extends DurableObject<Env> {
         : null;
     const snapshot = stored?.image === image ? stored : undefined;
     const startedAt = Date.now();
+    let bootMs = 0;
     let restored = false;
     if (snapshot) {
       try {
@@ -483,6 +509,7 @@ export class Sandbox extends DurableObject<Env> {
       }
     }
     if (!restored) await this.#boot(boot, { image });
+    bootMs = Date.now() - startedAt;
     this.ctx.storage.kv.delete(DEPENDENCY_BASELINE_KEY);
     const installing = this.#installCode(boot).then(
       (code) => ({ code }),
@@ -502,6 +529,7 @@ export class Sandbox extends DurableObject<Env> {
     } else if (boot.workload === "world" && boot.world) {
       await this.#restoreDependencies(boot.world, boot.size);
     }
+    const preparedMs = Date.now() - startedAt;
     const installed = await installing;
     if ("error" in installed) {
       await this.#container.destroy().catch(() => undefined);
@@ -541,6 +569,8 @@ export class Sandbox extends DurableObject<Env> {
           ? {
               snapshotFrom:
                 snapshot!.sandbox === this.ctx.id.toString() ? "self" : "owner",
+              snapshotBytes: snapshot!.size,
+              snapshotAgeMs: startedAt - snapshot!.takenAt,
             }
           : {}),
         ...(stored && !snapshot ? { snapshotSkipped: "image_changed" } : {}),
@@ -552,6 +582,8 @@ export class Sandbox extends DurableObject<Env> {
               codeInstallMs: code.installMs,
             }
           : {}),
+        bootMs,
+        preparedMs,
         readyMs: Date.now() - startedAt,
       }),
     );
@@ -651,22 +683,28 @@ export class Sandbox extends DurableObject<Env> {
 
   async #ensure(boot: SandboxBoot): Promise<void> {
     if (this.ctx.storage.kv.get<boolean>(STOP_PENDING_KEY)) this.#clearPendingStop();
-    while (this.#stopping) await this.#stopping.catch(() => undefined);
-    if (this.#booting) {
-      await this.#booting;
-      if (this.#container.running) {
-        await this.#extendIdleTimeout(boot);
-        return;
-      }
+    let joined: Promise<void> | null = null;
+    while (true) {
+      await waitOut(() => this.#stopping);
+      const booting = this.#booting;
+      if (!booting || booting === joined) break;
+      joined = booting;
+      // A spare that failed to boot is no reason to fail the owner's own start.
+      if (booting === this.#bootingSpare && !boot.spare) await booting.catch(() => undefined);
+      else await booting;
+    }
+    if (this.#container.running && !boot.spare && boot.owner && this.ctx.storage.kv.get<string>(SPARE_KEY) !== undefined) {
+      await this.#adoptSpare(boot);
     }
     if (this.#container.running) {
-      await touchContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
+      if (!joined) await touchContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
       await this.#extendIdleTimeout(boot);
       return;
     }
     const sandbox = this.ctx.id.toString();
     const world = this.#withWorld(boot);
-    this.#booting = (async () => {
+    const booting: Promise<void> = (async () => {
+      this.ctx.storage.kv.delete(SPARE_KEY);
       await this.#openMeter(world);
       try {
         await admitContainerStart(this.env, sandbox);
@@ -676,17 +714,64 @@ export class Sandbox extends DurableObject<Env> {
         await this.#closeMeter(Date.now(), undefined, "failed");
         throw error;
       }
+      if (world.spare) this.ctx.storage.kv.put(SPARE_KEY, sandboxCode().sha256);
       await this.#meterBaseline().catch(() => undefined);
     })().finally(() => {
-      this.#booting = null;
+      if (this.#booting === booting) this.#booting = null;
+      if (this.#bootingSpare === booting) this.#bootingSpare = null;
     });
-    await this.#booting;
+    this.#booting = booting;
+    if (world.spare) this.#bootingSpare = booting;
+    await booting;
+  }
+
+  // Hands a running spare to the owner whose agent turn named it. It shares the boot slot, so every other call waits
+  // until the owner's meter is open; a failure stops the container rather than leave it running unmetered.
+  async #adoptSpare(boot: SandboxBoot): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    const installed = kv.get<string>(SPARE_KEY);
+    kv.delete(SPARE_KEY);
+    const adopting: Promise<void> = (async () => {
+      const stored = kv.get<SandboxBoot>("boot");
+      const owned = { ...this.#withWorld(boot), size: stored?.size ?? boot.size };
+      const idleTimeoutMs = Math.max(
+        resolvedIdleTimeoutMs(owned),
+        stored ? resolvedIdleTimeoutMs(stored) : 0,
+      );
+      kv.put("boot", { ...owned, idleTimeoutMs });
+      try {
+        await this.#container.setInactivityTimeout(idleTimeoutMs);
+        await this.#closeMeter(Date.now(), await this.#readCpu(), "succeeded");
+        const reinstalled = installed !== sandboxCode().sha256 ? await this.#installCode(owned) : null;
+        await this.#openMeter(owned);
+        await this.#meterBaseline().catch(() => undefined);
+        console.log(
+          JSON.stringify({
+            level: "info",
+            event: "sandbox_spare_adopted",
+            sandbox: this.ctx.id.toString().slice(0, 12),
+            ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
+            instanceSize: owned.size,
+            ...(reinstalled ? { codeReinstalled: true, codeInstallMs: reinstalled.installMs } : {}),
+          }),
+        );
+      } catch (error) {
+        await this.#container.destroy().catch(() => undefined);
+        throw error;
+      }
+    })().finally(() => {
+      if (this.#booting === adopting) this.#booting = null;
+    });
+    this.#booting = adopting;
+    await adopting;
   }
 
   #withWorld(input: SandboxBoot): SandboxBoot {
     const kv = this.ctx.storage.kv;
     let boot = input;
-    if (boot.owner) {
+    if (boot.spare) {
+      // The spare's owner is not billed until adoption, so later calls must not inherit it.
+    } else if (boot.owner) {
       if (kv.get<string>(OWNER_KEY) !== boot.owner) kv.put(OWNER_KEY, boot.owner);
     } else {
       const owner = kv.get<string>(OWNER_KEY);
@@ -737,9 +822,8 @@ export class Sandbox extends DurableObject<Env> {
   // The platform has no snapshot delete; an unreferenced one expires in 30 days.
   async destroy(options: { keepSnapshot?: boolean } = {}): Promise<void> {
     if (!options.keepSnapshot) {
-      this.ctx.storage.kv.delete(RELEASE_DUE_KEY);
-      this.ctx.storage.kv.delete(STOP_PENDING_KEY);
-      this.ctx.storage.kv.delete(STOP_DUE_KEY);
+      this.#clearPendingRelease();
+      this.#clearPendingStop();
       await this.#world(this.ctx.storage.kv.get<SandboxBoot>("boot"))
         ?.forgetContainerSnapshot({ sandbox: this.ctx.id.toString() })
         .catch(() => undefined);
@@ -771,8 +855,9 @@ export class Sandbox extends DurableObject<Env> {
         : Number.isSafeInteger(options.warmMs) && options.warmMs! >= 0
           ? Math.min(options.warmMs!, MAX_IDLE_TIMEOUT_MS)
           : WARM_WINDOW_MS;
+    kv.delete(STOP_ATTEMPTS_KEY);
     if (options.snapshot === false) {
-      kv.delete(RELEASE_DUE_KEY);
+      this.#clearPendingRelease();
       kv.put(STOP_DUE_KEY, Date.now() + warmMs);
       kv.put(STOP_PENDING_KEY, true);
       kv.put(STOP_GENERATION_KEY, generation);
@@ -780,6 +865,7 @@ export class Sandbox extends DurableObject<Env> {
       return;
     }
     const snapshotDue = Date.now() + RELEASE_DELAY_MS;
+    kv.delete(RELEASE_ATTEMPTS_KEY);
     kv.put(RELEASE_DUE_KEY, snapshotDue);
     kv.put(STOP_DUE_KEY, snapshotDue + warmMs);
     kv.put(STOP_PENDING_KEY, true);
@@ -800,13 +886,54 @@ export class Sandbox extends DurableObject<Env> {
     kv.delete(STOP_PENDING_KEY);
     kv.delete(STOP_DUE_KEY);
     kv.delete(STOP_GENERATION_KEY);
+    kv.delete(STOP_ATTEMPTS_KEY);
+  }
+
+  #clearPendingRelease(): void {
+    const kv = this.ctx.storage.kv;
+    kv.delete(RELEASE_DUE_KEY);
+    kv.delete(RELEASE_ATTEMPTS_KEY);
+  }
+
+  // Marks an attempt at a release step durably before it runs and moves its due time to the next
+  // retry, so an attempt the platform cuts short (a reset or a deploy) is retried after a growing
+  // delay instead of being forgotten or rerun at once. Returns the retry time it set, or null once
+  // the step's retries are used up.
+  async #beginReleaseStep(step: "snapshot" | "stop"): Promise<number | null> {
+    const kv = this.ctx.storage.kv;
+    const [dueKey, attemptsKey] =
+      step === "snapshot" ? [RELEASE_DUE_KEY, RELEASE_ATTEMPTS_KEY] : [STOP_DUE_KEY, STOP_ATTEMPTS_KEY];
+    const attempt = kv.get<number>(attemptsKey) ?? 0;
+    if (attempt > 0) {
+      console.log(
+        JSON.stringify({
+          level: attempt >= RELEASE_STEP_RETRY_MS.length ? "error" : "warn",
+          event: attempt >= RELEASE_STEP_RETRY_MS.length ? "sandbox_release_step_abandoned" : "sandbox_release_step_retried",
+          sandbox: this.ctx.id.toString().slice(0, 12),
+          step,
+          interrupted: attempt,
+        }),
+      );
+    }
+    if (attempt >= RELEASE_STEP_RETRY_MS.length) {
+      if (step === "snapshot") this.#clearPendingRelease();
+      else this.#clearPendingStop();
+      return null;
+    }
+    const retryAt = Date.now() + RELEASE_STEP_RETRY_MS[attempt]!;
+    kv.put(attemptsKey, attempt + 1);
+    kv.put(dueKey, retryAt);
+    await this.ctx.storage.sync();
+    return retryAt;
   }
 
   async #armAlarm(): Promise<void> {
     const kv = this.ctx.storage.kv;
+    const releaseDue = kv.get<number>(RELEASE_DUE_KEY);
+    const stopDue = kv.get<boolean>(STOP_PENDING_KEY) ? kv.get<number>(STOP_DUE_KEY) : undefined;
     const steps = [
-      kv.get<number>(RELEASE_DUE_KEY),
-      kv.get<boolean>(STOP_PENDING_KEY) ? kv.get<number>(STOP_DUE_KEY) : undefined,
+      releaseDue,
+      stopDue === undefined ? undefined : Math.max(stopDue, releaseDue ?? stopDue),
       kv.get<ContainerMeter>(METER_KEY) || kv.get<unknown[]>(METER_CLOSING_KEY)?.length
         ? kv.get<number>(METER_DUE_KEY) ?? Date.now() + METER_TICK_MS
         : undefined,
@@ -820,8 +947,11 @@ export class Sandbox extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const kv = this.ctx.storage.kv;
     const snapshotDue = kv.get<number>(RELEASE_DUE_KEY);
-    if (snapshotDue !== undefined && snapshotDue <= Date.now()) {
-      kv.delete(RELEASE_DUE_KEY);
+    const snapshotStep =
+      snapshotDue !== undefined && snapshotDue <= Date.now() && this.ctx.container?.running
+        ? await this.#beginReleaseStep("snapshot")
+        : null;
+    if (snapshotStep !== null) {
       await this.#snapshotReleased().catch((error: unknown) => {
         console.log(
           JSON.stringify({
@@ -832,14 +962,21 @@ export class Sandbox extends DurableObject<Env> {
           }),
         );
       });
+      // A release that landed meanwhile set its own due time and keeps it.
+      if (kv.get<number>(RELEASE_DUE_KEY) === snapshotStep) this.#clearPendingRelease();
     }
     const stopDue = kv.get<number>(STOP_DUE_KEY);
-    if (stopDue !== undefined && stopDue <= Date.now()) {
-      kv.delete(STOP_DUE_KEY);
-      if (kv.get<boolean>(STOP_PENDING_KEY)) {
-        const generation = kv.get<number>(STOP_GENERATION_KEY) ?? 0;
+    // A stop waits for a snapshot still owed a retry, so it never discards what that would save.
+    if (stopDue !== undefined && stopDue <= Date.now() && kv.get<number>(RELEASE_DUE_KEY) === undefined) {
+      const generation = kv.get<number>(STOP_GENERATION_KEY) ?? 0;
+      if (!kv.get<boolean>(STOP_PENDING_KEY) || !this.ctx.container?.running || this.#newerSession(generation)) {
         this.#clearPendingStop();
-        if (!this.#newerSession(generation)) await this.#stopReleased();
+      } else {
+        const stopStep = await this.#beginReleaseStep("stop");
+        if (stopStep !== null) {
+          await this.#stopReleased();
+          if (kv.get<number>(STOP_DUE_KEY) === stopStep && !this.ctx.container?.running) this.#clearPendingStop();
+        }
       }
     }
     const meterDue = kv.get<number>(METER_DUE_KEY);
@@ -857,7 +994,7 @@ export class Sandbox extends DurableObject<Env> {
       });
     }
     if (!this.ctx.container?.running) {
-      kv.delete(RELEASE_DUE_KEY);
+      this.#clearPendingRelease();
       this.#clearPendingStop();
     }
     await this.#armAlarm();
@@ -931,7 +1068,14 @@ export class Sandbox extends DurableObject<Env> {
       settledThrough: now,
       seq: 0,
       lastSeenAt: now,
+      ...(boot.spare ? { absorbed: true as const } : {}),
     };
+    if (meter.absorbed) {
+      kv.put(METER_KEY, meter);
+      kv.put(METER_DUE_KEY, now + METER_TICK_MS);
+      await this.#armAlarm();
+      return;
+    }
     const hold = await this.#gate(boot.owner).reserveSpend({
       id: meterReservationId(meter),
       ...containerHold(boot.size, now),
@@ -995,13 +1139,12 @@ export class Sandbox extends DurableObject<Env> {
     for (const entry of closing) {
       const interval = meterInterval(entry.meter, entry.until, entry.cpuUsec, entry.outcome);
       try {
-        await this.#gate(entry.meter.owner).settleSpend({
-          ...interval,
-          reservationId: meterReservationId(entry.meter),
-          release: true,
-        });
+        await this.#gate(entry.meter.owner).settleSpend(
+          entry.meter.absorbed ? interval : { ...interval, reservationId: meterReservationId(entry.meter), release: true },
+        );
         this.#meterLog("container_meter_closed", {
           run: entry.meter.run,
+          ...(entry.meter.absorbed ? { absorbed: true } : {}),
           instanceType: interval.cost.sku,
           ranSeconds: Math.round((entry.until - entry.meter.startedAt) / 1000),
           intervalSeconds: interval.cost.quantity?.seconds,
@@ -1048,23 +1191,25 @@ export class Sandbox extends DurableObject<Env> {
       const cpuUsec = await this.#readCpu();
       const interval = meterInterval(meter, now, cpuUsec, "succeeded");
       const gate = this.#gate(meter.owner);
-      await gate.settleSpend({ ...interval, reservationId: meterReservationId(meter) });
+      await gate.settleSpend(meter.absorbed ? interval : { ...interval, reservationId: meterReservationId(meter) });
       if (!this.#meterLive(meter)) return;
       const { cpuUsec: _previous, ...rest } = current;
       current = { ...rest, settledThrough: now, seq: meter.seq + 1, ...(cpuUsec === undefined ? {} : { cpuUsec }) };
       kv.put(METER_KEY, current);
-      const hold = await gate.reserveSpend({
-        id: meterReservationId(meter),
-        ...containerHold(meter.size, now),
-        requireCloudSandbox: true,
-      });
-      if (!this.#meterLive(current)) return;
-      if (!hold.reserved) {
-        kv.put(BUDGET_STOP_KEY, refusalMessage(hold));
-        this.#meterLog("container_budget_stop", { run: meter.run, plan: hold.plan, message: refusalMessage(hold) });
-        await this.#snapshotReleased().catch(() => undefined);
-        await this.#stopReleased("budget");
-        return;
+      if (!current.absorbed) {
+        const hold = await gate.reserveSpend({
+          id: meterReservationId(meter),
+          ...containerHold(meter.size, now),
+          requireCloudSandbox: true,
+        });
+        if (!this.#meterLive(current)) return;
+        if (!hold.reserved) {
+          kv.put(BUDGET_STOP_KEY, refusalMessage(hold));
+          this.#meterLog("container_budget_stop", { run: meter.run, plan: hold.plan, message: refusalMessage(hold) });
+          await this.#snapshotReleased().catch(() => undefined);
+          await this.#stopReleased("budget");
+          return;
+        }
       }
     } else {
       kv.put(METER_KEY, current);
@@ -1109,13 +1254,16 @@ export class Sandbox extends DurableObject<Env> {
   }
 
   async #stopReleased(reason: "released" | "idle" | "budget" = "released"): Promise<void> {
-    while (this.#booting) await this.#booting.catch(() => undefined);
+    await waitOut(() => this.#booting);
     if (this.#stopping) return await this.#stopping;
     if (!this.ctx.container?.running) return;
-    this.#stopping = this.#stopContainer(reason).finally(() => {
-      this.#stopping = null;
+    // Work that arrived while a boot finished took the container back from a released stop.
+    if (reason === "released" && !this.ctx.storage.kv.get<boolean>(STOP_PENDING_KEY)) return;
+    const stopping: Promise<void> = this.#stopContainer(reason).finally(() => {
+      if (this.#stopping === stopping) this.#stopping = null;
     });
-    await this.#stopping;
+    this.#stopping = stopping;
+    await stopping;
   }
 
   async #stopContainer(reason: "released" | "idle" | "budget"): Promise<void> {
@@ -1304,7 +1452,7 @@ export class Sandbox extends DurableObject<Env> {
   }
 
   async putSession(config: SandboxSessionConfig): Promise<void> {
-    while (this.#stopping) await this.#stopping.catch(() => undefined);
+    await waitOut(() => this.#stopping);
     const kv = this.ctx.storage.kv;
     const generation = (kv.get<number>(SESSION_GENERATION_KEY) ?? 0) + 1;
     kv.put(SESSION_GENERATION_KEY, generation);

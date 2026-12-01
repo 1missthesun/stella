@@ -3,6 +3,7 @@ import { registerAll } from "./dom/files";
 import { popupMenu } from "./dom/menu";
 import { loadHostedHtml } from "./dom/hosted-html";
 import { elementOf } from "./dom/registry";
+import type { FramedMediaHost } from "./dom/elements";
 import { downloadPath } from "./downloads";
 import { createEngineViews } from "./views/wasm-vm";
 import { viewOpenableUrl } from "@stella/views/links";
@@ -38,7 +39,11 @@ function target(id: string): HTMLElement | undefined {
 }
 
 const fieldOf = (id: string) => target(id) as HTMLInputElement | HTMLTextAreaElement | undefined;
-const mediaOf = (id: string) => elementOf(id) as HTMLMediaElement | undefined;
+/** The media element for an id: the element itself, or the one a `referrer="none"` frame holds. */
+const mediaOf = (id: string) => {
+  const el = elementOf(id) as FramedMediaHost | undefined;
+  return el?.__runeMedia ?? (el as HTMLMediaElement | undefined);
+};
 const frameOf = (id: string) => elementOf(id) as HTMLIFrameElement | undefined;
 
 type Pinnable = HTMLElement & { __runePin?: () => void; __runeUnpin?: () => void; __runeGlideToEnd?: () => void };
@@ -106,6 +111,14 @@ const requests: Record<string, (a: Record<string, any>) => unknown> = {
   },
   "selection.lookUp": () => false,
 };
+
+/** When the page last took a key, pointer, wheel or touch (`performance.now()`), as the engine's `input.last`. */
+let lastInput: number | null = null;
+if (typeof window !== "undefined") {
+  for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
+    window.addEventListener(type, () => { lastInput = performance.now(); }, { capture: true, passive: true });
+  }
+}
 
 export const webEngine: Engine = {
   request: (<T>(cmd: string, args: Record<string, unknown> = {}) => {
@@ -186,6 +199,7 @@ export const webEngine: Engine = {
     cursorPoint: () => unsupported("screen.cursorPoint"),
   },
   appearance: { get: async () => appearance() },
+  sinceInput: async () => (lastInput === null ? null : Math.round(performance.now() - lastInput)),
   capture: { sources: async () => [], start: () => unsupported("capture"), stop: () => unsupported("capture") },
   audio: { play: () => unsupported("audio"), control: () => unsupported("audio"), devices: async () => [] },
   mic: { start: () => {}, stop: () => {} },

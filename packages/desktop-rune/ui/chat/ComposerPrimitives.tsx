@@ -3,6 +3,7 @@ import { useT } from "@/shared/i18n";
 import type { InputKeyEvent } from "../../host/rune-jsx/props";
 import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { APP_TRACKING } from "../kit/compat";
+import { chromeGlass, GlassSheen } from "../shell/glass";
 import { derive, fontSize, mix, mixOklch, useTokens } from "../theme";
 import { onPhone } from "../shell/phone";
 
@@ -71,12 +72,53 @@ function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, fil
   );
 }
 
-export function ComposerAddButton({ children, ...props }: ButtonBase) {
+/** Concentric 34×34 r17 raised Liquid Glass bead nested 6px inside the 46px r23 composer pill. */
+export const COMPOSER_INSET_ADD_SIZE = 34;
+
+export function ComposerAddButton({ children, insetGlass = false, ...props }: ButtonBase & { insetGlass?: boolean }) {
   const tokens = useTokens();
   const look = primitiveLook(tokens);
   const t = useT();
+  const label = props.label ?? props.title ?? t("app.chat.composer.add");
+  const disabled = props.disabled ?? !props.onPress;
+  if (insetGlass) {
+    const m = chromeGlass(tokens).composerInset;
+    const size = COMPOSER_INSET_ADD_SIZE;
+    const r = size / 2;
+    return (
+      <box
+        id={props.id}
+        role="button"
+        focusable={!disabled}
+        disabled={disabled}
+        title={props.title}
+        label={label}
+        shrink={false}
+        w={size}
+        h={size}
+        center
+        radius={r}
+        fx={m.fx}
+        fill={m.fill}
+        border={m.border}
+        shadows={m.shadows}
+        opacity={disabled ? 0.45 : 1}
+        hoverGroup
+        cursor={disabled ? "notAllowed" : "default"}
+        focusRing={{ color: tokens.c.ring, width: 2, offset: 0, radius: r }}
+        onPress={disabled ? undefined : props.onPress}
+        onHover={props.onHover}
+        onFocus={props.onFocus}
+      >
+        <GlassSheen radius={r} />
+        <box hoverColor={disabled ? undefined : tokens.c.textStrong} center>
+          {children ?? <Icon icon={withStroke(Icons.stella.Plus, 1.75)} size={16} color={tokens.c.textBase} />}
+        </box>
+      </box>
+    );
+  }
   return (
-    <IconButton {...props} label={props.label ?? props.title ?? t("app.chat.composer.add")} disabled={props.disabled ?? !props.onPress} fill={look.addFill} hoverFill={look.addHover} hoverColor={tokens.c.textBase}>
+    <IconButton {...props} label={label} disabled={disabled} fill={look.addFill} hoverFill={look.addHover} hoverColor={tokens.c.textBase}>
       {children ?? <Icon icon={withStroke(Icons.stella.Plus, phoneIcons().plusStroke)} size={phoneIcons().plus} color={tokens.c.textWeak} />}
     </IconButton>
   );

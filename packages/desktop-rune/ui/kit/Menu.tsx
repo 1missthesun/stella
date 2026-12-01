@@ -15,9 +15,10 @@ const MenuClose = createContext<() => void>(() => {});
 export const useMenuClose = () => useContext(MenuClose);
 
 /** desktop-ui's dropdown chrome (`[data-component="dropdown-menu-content"]`) as Liquid Glass (`menuGlass`). */
-export function menuSurface(t: Tokens) {
+export function menuSurface(t: Tokens, replace = false) {
   const g = menuGlass(t);
-  return { radius: MENU_GLASS_RADIUS, border: g.border, fx: g.morph, fill: g.fill, shadows: g.shadows, enter: g.morph ? undefined : g.enter } as const;
+  const fx = replace ? g.morphReplace : g.morph;
+  return { radius: MENU_GLASS_RADIUS, border: g.border, fx, fill: g.fill, shadows: g.shadows, enter: fx ? undefined : g.enter } as const;
 }
 
 /**
@@ -48,11 +49,13 @@ export type DropdownMenuProps = {
   anchorTo?: string;
   /** Web pages under it stay live (a page's own menu, opened over it) rather than shown as a still. */
   livePages?: boolean;
+  /** Unified replace-morph (`morphUnified: true`): standalone single button transforms in place into the menu. */
+  replace?: boolean;
   children: ReactNode;
 };
 
 /** desktop-ui's `DropdownMenu` (Radix): a trigger and an anchored, modal menu that closes on choice, Escape or outside click. Radix lays menu content left to right unless a DirectionProvider says otherwise, and desktop-ui has none. */
-export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom", align = "start", sideOffset = 4, minW = 180, maxW, maxH, matchTriggerWidth, returnFocus, anchorTo, livePages, children }: DropdownMenuProps) {
+export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom", align = "start", sideOffset = 4, minW = 180, maxW, maxH, matchTriggerWidth, returnFocus, anchorTo, livePages, replace, children }: DropdownMenuProps) {
   const triggerId = `${id}-trigger`;
   const close = () => onOpenChange(false);
   return (
@@ -60,7 +63,7 @@ export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom",
       {trigger({ id: triggerId, open, toggle: () => onOpenChange(!open) })}
       {open ? (
         <MenuClose.Provider value={close}>
-          <MenuPanel id={id} triggerId={anchorTo ?? triggerId} side={side} align={align} sideOffset={sideOffset} minW={minW} maxW={maxW} maxH={maxH} matchTriggerWidth={matchTriggerWidth} returnFocus={returnFocus} livePages={livePages} close={close}>
+          <MenuPanel id={id} triggerId={anchorTo ?? triggerId} side={side} align={align} sideOffset={sideOffset} minW={minW} maxW={maxW} maxH={maxH} matchTriggerWidth={matchTriggerWidth} returnFocus={returnFocus} livePages={livePages} replace={replace} close={close}>
             {children}
           </MenuPanel>
         </MenuClose.Provider>
@@ -79,7 +82,7 @@ function MenuPanel(props: MenuPanelProps) {
   );
 }
 
-function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, maxH, matchTriggerWidth, returnFocus, livePages, close, children }: MenuPanelProps) {
+function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, maxH, matchTriggerWidth, returnFocus, livePages, replace, close, children }: MenuPanelProps) {
   const t = useTokens();
   const entry = useMenuEntryFocus();
   return (
@@ -97,7 +100,7 @@ function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, ma
       maxW={maxW}
       maxH={maxH}
       pad={6 + 1}
-      {...menuSurface(t)}
+      {...menuSurface(t, replace)}
     >
       <col w="full" minH={0} shrink scrollY>
         <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>

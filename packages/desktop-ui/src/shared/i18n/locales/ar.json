@@ -286,7 +286,8 @@
         "reasoningUpdateFailed": "تعذّر تحديث مستوى التفكير.",
         "triggerLabel": "النموذج: {model}",
         "unavailable": "غير متاح",
-        "updateFailedTitle": "تعذّر تحديث إعدادات النموذج"
+        "updateFailedTitle": "تعذّر تحديث إعدادات النموذج",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "المحرّكات",
@@ -604,14 +605,14 @@
         "oneTimeNote": "لمرة واحدة، لا تتجدد",
         "used": "المستخدَم",
         "held": "محجوز للعمل الجاري",
-        "rolling": "الساعات الـ{hours} القادمة",
-        "weekly": "هذا الأسبوع",
+        "rolling": "حد {hours} ساعات",
+        "weekly": "الحد الأسبوعي",
         "resets": "تتجدد {date}",
         "startsNext": "تبدأ مع استخدامك التالي",
         "credit": "رصيد إضافي",
         "creditHint": "يُستخدم عند نفاد ميزانية خطتك.",
         "outTitle": "نفد استخدامك حاليًا",
-        "outBody": "تتجدد ميزانيتك {date}. أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
+        "outBody": "يُعاد ضبطه {date}. أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
         "outBodyNoDate": "أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
         "freeOutTitle": "لقد استخدمت استخدامك المجاني",
         "freeOutBody": "اختر خطة أو أضف رصيدًا للمتابعة.",
@@ -622,7 +623,18 @@
         "usedMonth": "مستخدم هذا الشهر",
         "usedOneTime": "من استخدامك المجاني مستخدم",
         "rollingNote": "يوزّع استخدامك حتى لا تستهلك فترة مزدحمة واحدة الأسبوع كله.",
-        "weeklyNote": "يوزّع استخدامك حتى لا يستهلك أسبوع واحد الشهر كله."
+        "weeklyNote": "يوزّع استخدامك حتى لا يستهلك أسبوع واحد الشهر كله.",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "استخدمت {percent} من حد {hours} ساعات، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}.",
+          "weekly": "استخدمت {percent} من حدك الأسبوعي، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}.",
+          "monthly": "استخدمت {percent} من رصيد هذا الشهر، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}."
+        },
+        "outLimit": {
+          "rolling": "استخدمت حد {hours} ساعات بالكامل",
+          "weekly": "استخدمت حدك الأسبوعي بالكامل",
+          "monthly": "استخدمت رصيد هذا الشهر بالكامل"
+        }
       },
       "plan": {
         "title": "الخطة",
@@ -649,7 +661,14 @@
         "media": "صور وفيديو وموسيقى وثلاثي الأبعاد",
         "voice": "الإملاء والقراءة بصوت عالٍ",
         "drive": "{size} من مساحة Drive",
-        "byok": "استخدم نماذجك ومفاتيحك الخاصة"
+        "byok": "استخدم نماذجك ومفاتيحك الخاصة",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "رصيد إضافي",
@@ -730,7 +749,12 @@
       "bubble": "لقد استخدمت استخدامك المجاني في Stella. اربط اشتراكك في ChatGPT أو Claude أو Gemini لتتابع مجانًا، أو احصل على Stella Plus.",
       "pillLead": "لديك Claude أو ChatGPT أو Gemini؟",
       "pillLeadChatGpt": "لديك ChatGPT؟",
-      "pillAction": "اربط خطتك"
+      "pillAction": "اربط خطتك",
+      "continue": "وصّلت {plan}. تابع.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…"
     }
   },
   "cloudBrowser": {
@@ -2475,6 +2499,7 @@
       "local": {
         "hint": "أي خادم محلي متوافق مع OpenAI، مثل Ollama.",
         "modelNameAriaLabel": "اسم النموذج المحلي",
+        "none": "لا يعمل أي خادم نماذج على هذا الكمبيوتر. افتح Ollama أو LM Studio مع نموذج تم تنزيله، أو أضف خادمك ضمن مخصص.",
         "serverUrlAriaLabel": "عنوان الخادم المحلي"
       },
       "openRouter": {
@@ -2886,9 +2911,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "الخروج من ملء الشاشة",
+      "fullScreen": "ملء الشاشة",
+      "mute": "كتم الصوت",
       "pause": "إيقاف مؤقت",
       "play": "تشغيل",
-      "seek": "تقديم/ترجيع"
+      "seek": "تقديم/ترجيع",
+      "unmute": "إلغاء كتم الصوت",
+      "video": "فيديو",
+      "volume": "مستوى الصوت"
     },
     "browser": {
       "connected": "المتصفح متصل",

@@ -1,10 +1,12 @@
 import {
   UPDATE_PREPARER_STALE_MS,
   type AppSourceCalls,
+  type AppSourceForkRemote,
   type AppSourceRemote,
   type AppSourceUpdate,
   type AppSourceViews,
 } from "@stella/contracts/backend/app-source";
+import { log } from "../../build-session/shared/keys.js";
 import { array, empty, nullable, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
@@ -13,6 +15,8 @@ import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 const UPSTREAM_REPO = "upstream";
 const TOKEN_TTL_SECONDS = 60 * 60;
 const FORK_RETRY_MS = 2_000;
+// Artifacts takes minutes to make a fork (2-4 seen in prod), so asking again every couple of seconds only adds load.
+const FORK_PREPARING_RETRY_MS = 15_000;
 
 export const APP_SOURCE_MIGRATION = {
   id: "app-source.1-fork",
@@ -91,8 +95,11 @@ const forkName = async (ownerId: string): Promise<string> => {
   return `u-${[...digest.slice(0, 12)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 };
 
-const unavailable = (message: string) =>
-  new RpcError("UNAVAILABLE", message, { retryable: true, retryAfterMs: FORK_RETRY_MS });
+const unavailable = (message: string, retryAfterMs = FORK_RETRY_MS) =>
+  new RpcError("UNAVAILABLE", message, { retryable: true, retryAfterMs });
+
+const preparing = () =>
+  unavailable("Your copy of Stella's source is still being prepared.", FORK_PREPARING_RETRY_MS);
 
 const withRepo = async <T>(artifacts: Artifacts, name: string, work: (repo: ArtifactsRepo) => Promise<T>): Promise<T> => {
   let repo: ArtifactsRepo;
@@ -100,9 +107,7 @@ const withRepo = async <T>(artifacts: Artifacts, name: string, work: (repo: Arti
     repo = await artifacts.get(name);
   } catch (error) {
     const code = artifactsCode(error);
-    if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") {
-      throw unavailable("Your copy of Stella's source is still being prepared.");
-    }
+    if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") throw preparing();
     if (code === "NOT_FOUND" && name === UPSTREAM_REPO) {
       throw unavailable("Stella's source has not been published yet.");
     }
@@ -123,24 +128,43 @@ const mintToken = async (repo: ArtifactsRepo, scope: "read" | "write") => {
 const readFork = (db: OwnerDbReader): ForkRow | null =>
   db.one<ForkRow>("SELECT name, remote, default_branch FROM app_source_fork WHERE id = 1");
 
-const ensureFork = async (ctx: OwnerContext): Promise<ForkRow> => {
+// The owner's fork row, making the fork first when there is none (`fresh`: made by this call).
+const ensureFork = async (ctx: OwnerContext): Promise<{ row: ForkRow; fresh: boolean }> => {
   const existing = readFork(ctx.db);
-  if (existing) return existing;
+  if (existing) return { row: existing, fresh: false };
   const artifacts = ctx.env.ARTIFACTS;
   const name = await forkName(ctx.ownerId);
   let fork: ForkRow;
+  let createdToken: string | null = null;
   try {
     const created = await withRepo(artifacts, UPSTREAM_REPO, (upstream) =>
       upstream.fork(name, { defaultBranchOnly: true, readOnly: false }),
     );
     fork = { name: created.name, remote: created.remote, default_branch: created.defaultBranch };
-    await withRepo(artifacts, name, (repo) => repo.revokeToken(created.token));
+    createdToken = created.token;
   } catch (error) {
     const code = artifactsCode(error);
-    if (code === "FORK_IN_PROGRESS") throw unavailable("Your copy of Stella's source is still being prepared.");
-    if (code !== "ALREADY_EXISTS") throw error;
-    const info = await withRepo(artifacts, name, (repo) => repo.info());
+    if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") throw preparing();
+    if (code !== "ALREADY_EXISTS") {
+      log("error", "app_source_fork_failed", { code, message: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+    // Made by an earlier call that didn't get to record it. Right after a delete of the same name it can answer
+    // not found for a moment; the device's retry finds it.
+    const info = await withRepo(artifacts, name, (repo) => repo.info()).catch(() => null);
+    if (!info) throw preparing();
     fork = { name: info.name, remote: info.remote, default_branch: info.defaultBranch };
+  }
+  if (createdToken) {
+    // The token a fork comes with is never handed out. Revoking it is tidiness, not something to fail the fork
+    // over: a fork made seconds after its name was deleted can answer not found here for a moment.
+    const token = createdToken;
+    await withRepo(artifacts, name, (repo) => repo.revokeToken(token)).catch((error: unknown) =>
+      log("info", "app_source_fork_token_revoke_failed", {
+        fork: name,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    );
   }
   ctx.db.run(
     "INSERT OR IGNORE INTO app_source_fork (id, name, remote, default_branch, created_at) VALUES (1, ?, ?, ?, ?)",
@@ -149,27 +173,63 @@ const ensureFork = async (ctx: OwnerContext): Promise<ForkRow> => {
     fork.default_branch,
     ctx.now,
   );
-  return readFork(ctx.db) ?? fork;
+  return { row: readFork(ctx.db) ?? fork, fresh: true };
 };
 
-const access = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.access"]["result"]> => {
-  enforceOwnerRateLimit(ctx.db, ctx.now, "appSource.access", { count: 60, windowMs: 60_000 }, "Too many source requests. Please wait a moment.");
-  const artifacts = ctx.env.ARTIFACTS;
-  const fork = await ensureFork(ctx);
-  const forkToken = await withRepo(artifacts, fork.name, (repo) => mintToken(repo, "write"));
-  const upstream: AppSourceRemote = await withRepo(artifacts, UPSTREAM_REPO, async (repo) => ({
+const upstreamRemote = (artifacts: Artifacts): Promise<AppSourceRemote> =>
+  withRepo(artifacts, UPSTREAM_REPO, async (repo) => ({
     remote: (await repo.info()).remote,
     ...(await mintToken(repo, "read")),
   }));
-  return {
-    fork: {
-      name: fork.name,
-      remote: fork.remote,
-      defaultBranch: fork.default_branch,
-      ...forkToken,
-    },
-    upstream,
-  };
+
+// A write token for the owner's fork, or null when its repo is gone (deleted by a cleanup, or out of band). With
+// `dropMissing` the row goes too, so the next device that needs a fork makes a fresh one instead of every call
+// failing NOT_FOUND.
+const forkToken = async (ctx: OwnerContext, fork: ForkRow, dropMissing: boolean) => {
+  try {
+    return await withRepo(ctx.env.ARTIFACTS, fork.name, (repo) => mintToken(repo, "write"));
+  } catch (error) {
+    if (artifactsCode(error) !== "NOT_FOUND") throw error;
+    if (dropMissing) {
+      log("info", "app_source_fork_missing", { fork: fork.name });
+      ctx.db.run("DELETE FROM app_source_fork WHERE id = 1 AND name = ?", fork.name);
+    }
+    return null;
+  }
+};
+
+const forkRemote = async (ctx: OwnerContext, create: boolean): Promise<AppSourceForkRemote | null> => {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const existing = readFork(ctx.db);
+    const fork = create ? await ensureFork(ctx) : existing && { row: existing, fresh: false };
+    if (!fork) return null;
+    const { row } = fork;
+    // A fork made just now that can't be read yet is still settling, not gone: the device retries.
+    const token = fork.fresh ? await forkToken(ctx, row, false).catch(() => null) : await forkToken(ctx, row, true);
+    if (token) return { name: row.name, remote: row.remote, defaultBranch: row.default_branch, ...token };
+    if (!create) return null;
+    if (fork.fresh) break;
+  }
+  throw preparing();
+};
+
+const limitAccess = (ctx: OwnerContext) =>
+  enforceOwnerRateLimit(ctx.db, ctx.now, "appSource.access", { count: 60, windowMs: 60_000 }, "Too many source requests. Please wait a moment.");
+
+// Makes the owner's fork when there is none: a device calls this only when it has changes of its own to push (and
+// desktops from before appSource.remotes call it on every update check, so they keep getting the fork they expect).
+const access = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.access"]["result"]> => {
+  limitAccess(ctx);
+  const fork = await forkRemote(ctx, true);
+  if (!fork) throw preparing();
+  return { fork, upstream: await upstreamRemote(ctx.env.ARTIFACTS) };
+};
+
+// What a device reads: published Stella, and the owner's fork only if one exists. Most owners never change Stella,
+// and every fork is billed as a full copy of the source, so reading never makes one.
+const remotes = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.remotes"]["result"]> => {
+  limitAccess(ctx);
+  return { fork: await forkRemote(ctx, false), upstream: await upstreamRemote(ctx.env.ARTIFACTS) };
 };
 
 const forkNameOf = (db: OwnerDbReader) =>
@@ -402,15 +462,22 @@ export const appSourceDomain = {
     "appSource.recordWebRenderer": recordWebRenderer,
   },
   purge: async (ctx: OwnerContext) => {
-    const fork = forkNameOf(ctx.db);
+    // The fork's name follows from the owner, so a fork whose row never landed is found (and deleted) too.
+    const fork = forkNameOf(ctx.db) ?? (await forkName(ctx.ownerId));
     ctx.db.run("DELETE FROM web_renderer");
     ctx.db.run("DELETE FROM app_source_fork_push");
     ctx.db.run("DELETE FROM app_source_update");
-    if (!fork) return { pending: false };
     const bucket = ctx.env.APP_BUILDS;
     const listing = await bucket.list({ prefix: webRendererPrefix(fork), limit: 1000 });
     if (listing.objects.length > 0) await bucket.delete(listing.objects.map((entry) => entry.key));
-    return { pending: listing.truncated };
+    if (listing.truncated) return { pending: true };
+    try {
+      await ctx.env.ARTIFACTS.delete(fork);
+    } catch (error) {
+      if (artifactsCode(error) !== "NOT_FOUND") throw error;
+    }
+    ctx.db.run("DELETE FROM app_source_fork");
+    return { pending: false };
   },
   calls: {
     "appSource.webRenderer": {
@@ -422,6 +489,11 @@ export const appSourceDomain = {
       scope: "owner",
       parse: empty(),
       handler: (ctx: OwnerContext) => access(ctx),
+    },
+    "appSource.remotes": {
+      scope: "owner",
+      parse: empty(),
+      handler: (ctx: OwnerContext) => remotes(ctx),
     },
     "appSource.forkPushed": {
       scope: "owner",

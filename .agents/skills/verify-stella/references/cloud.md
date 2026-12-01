@@ -78,6 +78,22 @@ teardown) is faster to drive headless:
   `engines.startClaudeCloudLogin` / `engines.finishClaudeCloudLogin` through
   `scripts/backend-call.mjs`, with the code collected by
   `request_secure_input` and passed with `use_secure_value`, never in chat.
+- A real cloud Claude login lives once, sealed, in the owner's store
+  (`owner-store/domains/claude-cloud-logins.ts`). Turn containers get it with
+  no refresh token; near the access token's end one container takes the
+  account's lease, runs the unmodified Claude Code on the full file, and hands
+  back what Claude Code wrote. Each turn's steps (`claudeLogin*` in
+  `agent_turn_timing`) and the store's `claude_cloud_login_*` events show it.
+  On dev, `POST /api/admin/test-accounts/claude-cloud-logins` (test owners only)
+  with `action` `inspect` (fingerprints, no tokens), `age` (`key`,
+  `expiresInMs`: make the stored access token end soon), `snapshot` and
+  `offerSnapshot` (offer an older copy back; it must not win), `failNext`
+  (`count`, `as` `outdated` or `error`: the next login requests fail the way
+  a store still on pre-deploy code or restarting does; the turn must retry and
+  answer, with `claudeLoginUseRetry` and `claudeLoginUseRecovered` in its
+  steps) and `resetToArchive` (`key`, `expiresInMs`: move every stored login
+  into an old-style R2 archive and clear the store, so the next turn imports
+  it the way the first turn after the deploy did).
 - A test account's API JWT lasts 15 minutes. `cloud-turn.mjs` renews it from
   the session before then and on a 401, and `backend-call.mjs` mints one per
   call. A hand-rolled `curl` loop that starts failing with 401 "Your sign-in

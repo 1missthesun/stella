@@ -54,18 +54,33 @@
     },
     "v3": {
       "usage": {
+        "title": "Nutzung",
         "oneTimeNote": "Einmalig, wird nicht zurückgesetzt",
+        "rolling": "{hours}-Stunden-Limit",
+        "weekly": "Wochenlimit",
         "resets": "Wird zurückgesetzt: {date}",
+        "startsNext": "Beginnt mit deiner nächsten Nutzung",
         "credit": "Zusatzguthaben",
         "outTitle": "Dein Nutzungsbudget ist vorerst aufgebraucht",
-        "outBody": "Dein Budget wird zurückgesetzt: {date}. Lade Guthaben auf oder upgrade, um sofort weiterzumachen.",
+        "outBody": "Es wird {date} zurückgesetzt. Füge Guthaben hinzu oder führe ein Upgrade durch, um jetzt weiterzumachen.",
         "outBodyNoDate": "Lade Guthaben auf oder upgrade, um sofort weiterzumachen.",
         "freeOutTitle": "Du hast deine kostenlose Nutzung aufgebraucht",
         "freeOutBody": "Wähle einen Plan oder lade Guthaben auf, um weiterzumachen.",
         "creditTitle": "Läuft mit Zusatzguthaben",
         "creditBody": "Das Limit deines Plans ist bis {date} aufgebraucht. Bis dahin deckt dein Guthaben, was Stella tut.",
         "upgradeTo": "Upgrade auf {plan}",
-        "percentUsed": "{percent} verbraucht"
+        "percentUsed": "{percent} verbraucht",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Du hast {percent} deines {hours}-Stunden-Limits genutzt, daher nutzen neue Chats bis {date} das leichtere Modell.",
+          "weekly": "Du hast {percent} deines Wochenlimits genutzt, daher nutzen neue Chats bis {date} das leichtere Modell.",
+          "monthly": "Du hast {percent} deines Monatskontingents genutzt, daher nutzen neue Chats bis {date} das leichtere Modell."
+        },
+        "outLimit": {
+          "rolling": "Du hast dein {hours}-Stunden-Limit aufgebraucht",
+          "weekly": "Du hast dein Wochenlimit aufgebraucht",
+          "monthly": "Du hast dein Monatskontingent aufgebraucht"
+        }
       },
       "plan": {
         "lede": "Dieselbe Stella in jedem Plan. Größere Pläne geben dir mehr Nutzung.",
@@ -80,7 +95,14 @@
       "includes": {
         "media": "Bild, Video, Musik und 3D",
         "voice": "Diktieren und Vorlesen",
-        "byok": "Eigene Modelle und Schlüssel nutzen"
+        "byok": "Eigene Modelle und Schlüssel nutzen",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "Diesen Monat",

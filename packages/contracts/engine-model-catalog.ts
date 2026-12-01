@@ -37,6 +37,22 @@ export const CLAUDE_ENGINE_MODELS: readonly EngineModelOption[] = [
   },
 ];
 
+/**
+ * The short name of each Claude Code alias, for a model pill. A computer's own catalog names an alias
+ * after the model it last ran ("Haiku · Haiku 5.5"); a pill shows only the alias.
+ */
+export const CLAUDE_CODE_ALIAS_LABELS: Readonly<Record<string, string>> = {
+  default: "Default",
+  best: "Best",
+  fable: "Fable",
+  opus: "Opus",
+  sonnet: "Sonnet",
+  haiku: "Haiku",
+  opusplan: "Opus Plan",
+  "sonnet[1m]": "Sonnet · 1M",
+  "opus[1m]": "Opus · 1M",
+};
+
 export const CHATGPT_ENGINE_MODELS: readonly EngineModelOption[] = [
   {
     id: "gpt-6.2-sol",

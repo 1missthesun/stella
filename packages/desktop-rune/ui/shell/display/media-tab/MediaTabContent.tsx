@@ -332,7 +332,7 @@ function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) 
         <VideoPlayer
           id={id}
           src={remote ?? filePath}
-          radius={phoneViewer ? 0 : 8}
+          frame={phoneViewer ? { grow: 1, minH: 0, w: "full" } : undefined}
           chromeHidden={phoneViewer ? insets.chromeHidden : false}
           onTapSurface={phoneViewer ? insets.onToggleChrome : undefined}
           onFullSize={() => fileViewer.expand()}

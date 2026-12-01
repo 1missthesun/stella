@@ -26,6 +26,7 @@ export type Env = Pick<
     Pick<
       Cloudflare.Env,
       | "AGENT_HOME"
+      | "AGENT_SPARES"
       | "BACKUP_BUCKET"
       | "CONVERSATION_ARCHIVE"
       | "MODEL_GATEWAY"
@@ -53,6 +54,8 @@ export type ChatTurnRequest = {
   execution: CloudExecutionSelection;
   audience: ManagedModelAudience;
   budgetMicroCents: number;
+  /** Near a paid limit: new conversations use the lighter model until then (ms). */
+  lighterUntil?: number;
   lane: CloudTurnLane;
   source?: CloudTurnSource;
   title?: string;

@@ -53,18 +53,33 @@
     },
     "v3": {
       "usage": {
+        "title": "การใช้งาน",
         "oneTimeNote": "ครั้งเดียว ไม่รีเซ็ต",
+        "rolling": "ขีดจำกัด {hours} ชั่วโมง",
+        "weekly": "ขีดจำกัดรายสัปดาห์",
         "resets": "รีเซ็ต {date}",
+        "startsNext": "เริ่มเมื่อคุณใช้งานครั้งถัดไป",
         "credit": "เครดิตเพิ่มเติม",
         "outTitle": "การใช้งานของคุณหมดแล้วในตอนนี้",
-        "outBody": "งบของคุณจะรีเซ็ต {date} เติมเครดิตหรืออัปเกรดเพื่อใช้งานต่อทันที",
+        "outBody": "จะรีเซ็ต {date} เพิ่มเครดิตหรืออัปเกรดเพื่อใช้งานต่อทันที",
         "outBodyNoDate": "เติมเครดิตหรืออัปเกรดเพื่อใช้งานต่อทันที",
         "freeOutTitle": "คุณใช้การใช้งานฟรีหมดแล้ว",
         "freeOutBody": "เลือกแพ็กเกจหรือเติมเครดิตเพื่อใช้งานต่อ",
         "creditTitle": "กำลังใช้เครดิตเพิ่มเติม",
         "creditBody": "ขีดจำกัดของแพ็กเกจหมดจนถึง {date} เครดิตจะครอบคลุมงานของ Stella จนถึงตอนนั้น",
         "upgradeTo": "อัปเกรดเป็น {plan}",
-        "percentUsed": "ใช้ไป {percent}"
+        "percentUsed": "ใช้ไป {percent}",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "คุณใช้ไป {percent} ของขีดจำกัด {hours} ชั่วโมงแล้ว แชทใหม่จึงใช้โมเดลที่เบากว่าจนถึง {date}",
+          "weekly": "คุณใช้ไป {percent} ของขีดจำกัดรายสัปดาห์แล้ว แชทใหม่จึงใช้โมเดลที่เบากว่าจนถึง {date}",
+          "monthly": "คุณใช้ไป {percent} ของโควตาเดือนนี้แล้ว แชทใหม่จึงใช้โมเดลที่เบากว่าจนถึง {date}"
+        },
+        "outLimit": {
+          "rolling": "คุณใช้ขีดจำกัด {hours} ชั่วโมงหมดแล้ว",
+          "weekly": "คุณใช้ขีดจำกัดรายสัปดาห์หมดแล้ว",
+          "monthly": "คุณใช้โควตาเดือนนี้หมดแล้ว"
+        }
       },
       "plan": {
         "lede": "Stella เดียวกันในทุกแพ็กเกจ แพ็กเกจที่ใหญ่กว่าให้การใช้งานมากขึ้น",
@@ -79,7 +94,14 @@
       "includes": {
         "media": "ภาพ วิดีโอ เพลง และ 3D",
         "voice": "การป้อนด้วยเสียงและการอ่านออกเสียง",
-        "byok": "ใช้โมเดลและคีย์ของคุณเอง"
+        "byok": "ใช้โมเดลและคีย์ของคุณเอง",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "เดือนนี้",

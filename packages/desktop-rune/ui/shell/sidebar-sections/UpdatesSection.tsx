@@ -5,6 +5,7 @@ import { appSourceApi, useAppSourceState, useAutoUpdate } from "@/features/app-s
 import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { addOffer, ago, describeChange, deviceLabel, useAppSourceAction, useNow } from "@/features/app-source/AppSourceCards";
 import { EmptyState, Icon, Icons, Switch } from "../../kit";
+import { useDismissLayer } from "../../kit/dismiss-layer";
 import { useTopInset } from "../top-inset";
 import { fontSize, look, mixOklch, useTokens } from "../../theme";
 
@@ -158,9 +159,25 @@ function AutoUpdateRow() {
 function WhatsNewLink() {
   const t = useT();
   const tk = useTokens();
+  const dismiss = useDismissLayer();
   const label = t("shell.whatsNew.title");
   return (
-    <box id="updates-whats-new" role="button" label={label} focusable mt={10} mb={4} px={4} radius={6} hoverGroup focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 6 }} onPress={() => whatsNewDialog.open()}>
+    <box
+      id="updates-whats-new"
+      role="button"
+      label={label}
+      focusable
+      mt={10}
+      mb={4}
+      px={4}
+      radius={6}
+      hoverGroup
+      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 6 }}
+      onPress={() => {
+        dismiss?.();
+        whatsNewDialog.open();
+      }}
+    >
       <text {...look(fontSize.xs, 400)} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
         {label}
       </text>

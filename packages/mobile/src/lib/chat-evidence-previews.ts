@@ -33,6 +33,8 @@ import {
 } from "./linked-device-files";
 import type { StoredPhoneAccess } from "./phone-access";
 import { evidenceBasename } from "./chat-evidence-sources";
+import { computerDrive } from "./computer-drive-scope";
+import { computerLink } from "./p2p/link";
 
 const CACHE_SCHEMA = "v1";
 const CACHE_DIRNAME = "chat-evidence";
@@ -278,10 +280,61 @@ const callPagePreview = async (drivePath: string, shape: PagePreviewShape) => {
   }
 };
 
+/** A preview may be a PNG where its computer couldn't make a JPEG: four times a JPEG's room. */
+const COMPUTER_PREVIEW_MAX_BYTES = PAGE_PREVIEW_MAX_BYTES * 4;
+
+const bytesOf = (data: string): Uint8Array => {
+  const binary = globalThis.atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at);
+  return bytes;
+};
+
+/**
+ * A page of a paired computer's own Drive, while its chat is open: the computer draws the preview
+ * (`drive.pagePreview`, as the account's cloud does) and it comes over the device link once per version.
+ */
+const computerPagePreviewFor = async (
+  conversationId: string,
+  drivePath: string,
+  shape: PagePreviewShape,
+): Promise<EvidencePreview> => {
+  const owner = computerLink.ownerFor(conversationId);
+  if (!owner) throw new Error("That computer isn't paired.");
+  const preview = await owner.client.call("drive.pagePreview", { path: drivePath, shape });
+  const identity = `${CACHE_SCHEMA}:computer-page:${owner.computerId}:${shape}:${preview.path}:${preview.version}`;
+  const cached = readManifest(identity);
+  if (cached?.kind === "page") return cached;
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const chunk = await computerLink.readDrive(owner.computerId, preview.path, size, undefined, shape);
+    const bytes = bytesOf(chunk.data);
+    parts.push(bytes);
+    size += bytes.length;
+    if (chunk.done) break;
+    if (bytes.length === 0 || size > COMPUTER_PREVIEW_MAX_BYTES) throw new Error("This page has no preview.");
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  const target = new File(directoryFor("page"), `${stableKey(identity)}.jpg`);
+  target.create({ overwrite: true, intermediates: true });
+  target.write(all);
+  const page: EvidencePreview = { kind: "page", uri: target.uri };
+  writeManifest(identity, page);
+  return page;
+};
+
 const drivePagePreviewFor = async (
   drivePath: string,
   wanted: PagePreviewShape = "card",
 ): Promise<EvidencePreview> => {
+  const computer = computerDrive();
+  if (computer) return await computerPagePreviewFor(computer.conversationId, drivePath, wanted);
   const { shape, preview } = await callPagePreview(drivePath, wanted);
   const identity = `${CACHE_SCHEMA}:page:${shape === "card" ? "" : `${shape}:`}${preview.path}:${preview.version}`;
   const cached = readManifest(identity);

@@ -60,7 +60,10 @@ import {
   WORLD_ROOT,
   worldName,
 } from "../workspace.js";
-import { issueWorldCapability } from "../world-capability.js";
+import {
+  issueWorldCapability,
+  WORLD_CAPABILITY_TTL_MS,
+} from "../world-capability.js";
 import { conversationWorldName } from "../slack/scope.js";
 import {
   SANDBOX_EXECUTOR,
@@ -69,10 +72,7 @@ import {
 import type { BuildSessionInternals } from "./host.js";
 import type { Env } from "./shared/env.js";
 import {
-  backupClaudeCloudLogins,
-  restoreClaudeCloudLogins,
   seedTestClaudeLogin,
-  type ClaudeCloudLoginHealth,
 } from "../claude-cloud-login.js";
 import { TEST_CLAUDE_EMAIL, testClaudeConfigured } from "../test-claude.js";
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
@@ -83,6 +83,7 @@ import {
 import {
   AgentTurnAuthorityLostError,
   AgentTurnError,
+  OwnerFenceUnavailableError,
   OwnerPurgeFenceError,
   TurnStateRegistryBookkeepingError,
   isTurnStateAuthorityError,
@@ -92,6 +93,7 @@ import {
   AGENT_RECOVERY_PENDING_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
+  agentLivenessWindowMs,
   agentExecutionMarkerKey,
   BUILD_SESSION_CONTAINER_SIZE_KEYS,
   agentRecoveryIdentity,
@@ -152,6 +154,7 @@ export type ContainerTurnHost = Pick<
   | "appendThreadTranscript"
   | "assertAgentExecutionActive"
   | "assertAgentTurnIdentity"
+  | "assertTurnWritable"
   | "attachAgentWorld"
   | "claimTerminalDecision"
   | "cleanupOwnerPurgedTurnStorage"
@@ -165,6 +168,7 @@ export type ContainerTurnHost = Pick<
   | "mutateExactTurn"
   | "ownsExactTurn"
   | "publishAgentTurnWorkspace"
+  | "registerTurn"
   | "quiesceCurrentAgentSession"
   | "reconcileAgentCheckpointAfterQuiescence"
   | "releaseAgentSessionResources"
@@ -695,7 +699,7 @@ export const runContainerAgentTurn = async (
       execution.assertActive();
       await host.assertAgentExecutionActive(turn, execution);
       const watchdogDeadlineAt =
-        Date.now() + Math.max(1_000, turn.watchdogMs ?? 15 * 60_000);
+        Date.now() + agentLivenessWindowMs(turn);
       await host.ctx.storage.put(
         AGENT_WATCHDOG_DEADLINE_KEY,
         watchdogDeadlineAt,
@@ -741,274 +745,68 @@ export const runContainerAgentTurn = async (
       });
       execution.assertActive();
     }
-    const { coldContainerStartMs, restoreMs } = attempt;
-    if (attempt.result.timings) {
-      log("info", "agent_turn_timing", {
-        turnId: turn.turnId,
-        threadId: turn.threadId,
-        turnStartedAt,
-        executor: attempt.result.timings,
-      });
-    }
-    let result = attempt.result;
-    if (
-      !(await host.ownsExactTurn(turn)) ||
-      (await host.ctx.storage.get<boolean>("terminal"))
-    ) {
-      await host
-        .releaseAgentSessionResources({
-          sandboxId,
-          size,
-          workload: "world",
-          sessionId,
-          daemonDirectory,
-        })
-        .catch(() => undefined);
-      log("info", "agent_turn_superseded", {
-        turnId: turn.turnId,
-        threadId: turn.threadId,
-      });
-      return;
-    }
+    await completeAgentTurn(host, {
+      turn,
+      execution,
+      attempt,
+      sandbox,
+      size,
+      sandboxId,
+      sessionId,
+      daemonDirectory,
+      requestStarted,
+      turnStartedAt,
+    });
+  } catch (error) {
+    await prewarmed;
+    await failAgentTurn(host, turn, error);
+  } finally {
+    await host.unregisterTurn(turn);
+  }
+};
 
-    const pressure =
-      turn.agentRole === "orchestrator"
-        ? undefined
-        : await probeAgentContainerPressure({
-            sandbox,
-            size,
-            storage: host.ctx.storage,
-            keys: BUILD_SESSION_CONTAINER_SIZE_KEYS,
-            log,
-            fields: { turnId: turn.turnId, threadId: turn.threadId },
-          }).catch(() => undefined);
+type AgentTurnCompletion = {
+  turn: TurnRequest;
+  execution: TurnExecutionContext;
+  attempt: AgentAttemptOutcome;
+  sandbox: ReturnType<BuildSessionInternals["sandbox"]>;
+  size: InstanceSize;
+  sandboxId: string;
+  sessionId: string;
+  daemonDirectory: string;
+  requestStarted: number;
+  turnStartedAt: number;
+};
 
-    if (result.checkpointPolicy === "builder_fallback") {
-      try {
-        const marker = await host.exactAgentExecutionMarker(turn);
-        if (!marker) {
-          throw new Error("Agent execution recovery marker was missing.");
-        }
-        await host.quiesceCurrentAgentSession(turn);
-        const fallbackReceipt =
-          await host.reconcileAgentCheckpointAfterQuiescence(
-            turn,
-            marker,
-            result.error ??
-              "The agent stopped unexpectedly after making workspace changes.",
-            result.builderFallback,
-          );
-        result = {
-          ...result,
-          checkpointPolicy: undefined,
-          turnStateCheckpoint: fallbackReceipt,
-        };
-      } catch (error) {
-        if (
-          error instanceof TurnStateRegistryBookkeepingError &&
-          result.builderFallback
-        ) {
-          await host.appendThreadTranscript(
-            turn,
-            result.builderFallback.messages,
-          );
-          const canonicalRows = host.fetchCanonicalAgentHistory(turn, {
-            excludeCurrentTurn: false,
-            signal: execution.signal,
-          });
-          if (
-            (await nativeHistoryCursorFromRows(canonicalRows)) !==
-            result.builderFallback.historyCursor
-          ) {
-            throw new Error(
-              "Builder fallback transcript was not canonical after registry bookkeeping failed.",
-            );
-          }
-          log("error", "turn_state_publish_failed", {
-            turnId: turn.turnId,
-            threadId: turn.threadId,
-            phase: "checkpoint_registry",
-            historyCursor: error.historyCursor,
-            manifestId: error.manifestId,
-            message: errorMessage(error.cause),
-          });
-          result = {
-            ...result,
-            checkpointPolicy: "preserve_prior",
-            builderFallback: undefined,
-          };
-        } else {
-          log("error", "agent_builder_fallback_deferred", {
-            turnId: turn.turnId,
-            threadId: turn.threadId,
-            message: errorMessage(error),
-          });
-          await host.setExactTurnAlarm(turn, Date.now() + 1_000);
-          return;
-        }
-      }
-    }
-
-    const checkpointMs =
-      Number.isSafeInteger(result.checkpointMs) && result.checkpointMs! >= 0
-        ? result.checkpointMs!
-        : 0;
-    let checkpointError: string | undefined;
-    const checkpoint = result.turnStateCheckpoint;
-    if (result.checkpointPolicy !== "preserve_prior") {
-      if (!validTurnStateCheckpointReceipt(checkpoint)) {
-        checkpointError =
-          "The executor did not return a valid turn-state receipt.";
-      } else {
-        try {
-          await host.assertAgentExecutionActive(turn, execution);
-          const canonicalRows = host.fetchCanonicalAgentHistory(turn, {
-            excludeCurrentTurn: false,
-            signal: execution.signal,
-          });
-          execution.assertActive();
-          if (
-            (await nativeHistoryCursorFromRows(canonicalRows)) !==
-            checkpoint.historyCursor
-          ) {
-            throw new Error(
-              "The checkpoint transcript was not canonical in cloud history.",
-            );
-          }
-          await host.publishAgentTurnWorkspace(
-            turn,
-            checkpoint.historyCursor,
-            checkpoint.operationId,
-          );
-          execution.assertActive();
-          const published = await host.resolveAgentTurnState(
-            turn,
-            checkpoint.historyCursor,
-          );
-          if (
-            published.workspacePublication ||
-            (checkpoint.manifestId !== undefined && !published.workspace) ||
-            !published.restore ||
-            published.restore.workspace?.manifestId !== checkpoint.manifestId
-          ) {
-            throw new Error(
-              "The canonical turn state did not match its checkpoint receipt.",
-            );
-          }
-        } catch (error) {
-          if (!isTurnStateAuthorityError(error)) {
-            log("error", "turn_state_publish_failed", {
-              turnId: turn.turnId,
-              threadId: turn.threadId,
-              historyCursor: checkpoint.historyCursor,
-              manifestId: checkpoint.manifestId,
-              message: errorMessage(error),
-            });
-          } else {
-            checkpointError = errorMessage(error);
-          }
-        }
-      }
-    }
-    if (
-      !(await host.ownsExactTurn(turn)) ||
-      (await host.ctx.storage.get<boolean>("terminal"))
-    ) {
-      await host
-        .releaseAgentSessionResources({
-          sandboxId,
-          size,
-          workload: "world",
-          sessionId,
-          daemonDirectory,
-        })
-        .catch(() => undefined);
-      return;
-    }
-    if (checkpointError) {
-      log("error", "agent_turn_state_invalid", {
-        turnId: turn.turnId,
-        threadId: turn.threadId,
-        message: checkpointError,
-      });
-      await host
-        .event(
-          turn,
-          "auto",
-          "checkpoint_failed",
-          {
-            message:
-              "Stella could not validate the durable workspace receipt for this turn.",
-          },
-          false,
-          execution.signal,
-        )
-        .catch(() => undefined);
-      execution.assertActive();
-      if (result.ok) {
-        result = {
-          ...result,
-          ok: false,
-          error:
-            "Stella could not validate the durable workspace receipt for this turn. Please retry before continuing this agent.",
-          finalText:
-            `${result.finalText ?? ""}\n\nHeads up: Stella could not validate the durable workspace receipt for this turn. Please retry before continuing this agent.`.trim(),
-        };
-      }
-    }
-
-    const wallClockMs = Math.round(performance.now() - requestStarted);
-    let pending: PendingTerminal;
-    if (result.ok) {
-      pending = {
-        turnId: turn.turnId,
-        attemptGeneration: turn.attemptGeneration!,
-        kind: "completed",
-        payload: {
-          finalText: result.finalText ?? "",
-          ...(result.waitingFor ? { waitingFor: result.waitingFor } : {}),
-          usage: result.usage,
-          coldContainerStartMs,
-          restoreMs,
-          checkpointMs,
-          wallClockMs,
-          instanceType: INSTANCE_TIERS[size].instanceType,
-        },
-      };
-      if (pressure) {
-        pending.payload = {
-          ...pending.payload,
-          finalText: `${result.finalText ?? ""}\n\n${pressure.note}`.trim(),
-        };
-      }
-    } else {
-      let message = result.error ?? "The agent failed.";
-      if (pressure) message = `${message}\n\n${pressure.note}`;
-      if (checkpointError) {
-        message = `${message} Do not continue this agent until the turn is retried.`;
-      }
-      pending = {
-        turnId: turn.turnId,
-        attemptGeneration: turn.attemptGeneration!,
-        kind: "failed",
-        payload: { message },
-        threadError: message,
-      };
-    }
-    if (result.ok && turn.agentRole !== "orchestrator") {
-      const move = await takeAgentMove(host.ctx.storage, host.env, turn);
-      if (move && "failed" in move && pending.kind === "completed") {
-        const finalText = (pending.payload as { finalText?: string }).finalText ?? "";
-        pending = {
-          ...pending,
-          payload: {
-            ...(pending.payload as Record<string, unknown>),
-            finalText: `${finalText}\n\n[switch_to: the move did not happen: ${move.failed} The agent still runs in the cloud; message it to carry on there.]`.trim(),
-          },
-        } as PendingTerminal;
-      }
-    }
-    const delivered = await host.deliverTerminal(turn, pending);
+const completeAgentTurn = async (
+  host: ContainerTurnHost,
+  {
+    turn,
+    execution,
+    attempt,
+    sandbox,
+    size,
+    sandboxId,
+    sessionId,
+    daemonDirectory,
+    requestStarted,
+    turnStartedAt,
+  }: AgentTurnCompletion,
+): Promise<void> => {
+  const { coldContainerStartMs, restoreMs } = attempt;
+  if (attempt.result.timings) {
+    log("info", "agent_turn_timing", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      turnStartedAt,
+      executor: attempt.result.timings,
+    });
+  }
+  let result = attempt.result;
+  if (
+    !(await host.ownsExactTurn(turn)) ||
+    (await host.ctx.storage.get<boolean>("terminal"))
+  ) {
     await host
       .releaseAgentSessionResources({
         sandboxId,
@@ -1016,160 +814,689 @@ export const runContainerAgentTurn = async (
         workload: "world",
         sessionId,
         daemonDirectory,
-        ...(pressure?.resizedTo ? { warm: false } : {}),
       })
       .catch(() => undefined);
-    if (delivered && (await host.ownsExactTurn(turn))) {
-      if (await host.settleTerminalTransientWrites(turn)) {
-        await host.deleteTurnStoragePreservingExactCancellations(turn, true);
-      } else {
-        await host.setExactTurnAlarm(turn, Date.now() + 30_000);
+    log("info", "agent_turn_superseded", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+    });
+    return;
+  }
+
+  const pressure =
+    turn.agentRole === "orchestrator"
+      ? undefined
+      : await probeAgentContainerPressure({
+          sandbox,
+          size,
+          storage: host.ctx.storage,
+          keys: BUILD_SESSION_CONTAINER_SIZE_KEYS,
+          log,
+          fields: { turnId: turn.turnId, threadId: turn.threadId },
+        }).catch(() => undefined);
+
+  if (result.checkpointPolicy === "builder_fallback") {
+    try {
+      const marker = await host.exactAgentExecutionMarker(turn);
+      if (!marker) {
+        throw new Error("Agent execution recovery marker was missing.");
       }
-    }
-    log("info", "agent_turn_finished", {
-      turnId: turn.turnId,
-      threadId: turn.threadId,
-      ok: result.ok,
-      wallClockMs,
-    });
-    emitCloudTurnTelemetry(host.ctx, host.env, turn, {
-      type: "cloud.turn",
-      workload: "agent",
-      phase: result.ok ? "completed" : "failed",
-      wallClockMs,
-      coldContainerStartMs,
-      restoreMs,
-      checkpointMs,
-      ...(typeof result.usage?.inputTokens === "number"
-        ? { inputTokens: result.usage.inputTokens }
-        : {}),
-      ...(typeof result.usage?.outputTokens === "number"
-        ? { outputTokens: result.usage.outputTokens }
-        : {}),
-      ...(typeof result.usage?.llmCalls === "number"
-        ? { llmCalls: result.usage.llmCalls }
-        : {}),
-      instanceType: INSTANCE_TIERS[size].instanceType,
-    });
-  } catch (error) {
-    await prewarmed;
-    const message = errorMessage(error);
-    if (host.builderFallbackRecoveries.has(turn.turnId)) {
-      log("info", "agent_turn_yielded_to_builder_fallback", {
-        turnId: turn.turnId,
-        threadId: turn.threadId,
-        message,
-      });
-      return;
-    }
-    let executionMarker: AgentExecutionMarker | undefined;
-    try {
-      executionMarker = await host.exactAgentExecutionMarker(turn);
-    } catch (markerError) {
-      log("error", "agent_recovery_marker_invalid", {
-        turnId: turn.turnId,
-        threadId: turn.threadId,
-        message: errorMessage(markerError),
-      });
-      await host.setExactTurnAlarm(turn, Date.now() + 30_000);
-      return;
-    }
-    if (
-      executionMarker &&
-      !(
-        error instanceof CapturedSessionAbandonedError &&
-        error.disposition === "compute_released"
-      ) &&
-      !(error instanceof AgentTurnAuthorityLostError) &&
-      !(error instanceof OwnerPurgeFenceError) &&
-      (await host.ownsExactTurn(turn)) &&
-      !(await host.ctx.storage.get<boolean>("terminal"))
-    ) {
-      log("error", "agent_turn_recovery_scheduled", {
-        turnId: turn.turnId,
-        threadId: turn.threadId,
-        message,
-      });
-      await host.mutateExactTurn(turn, async (txn) => {
-        await txn.put(AGENT_RECOVERY_PENDING_KEY, agentRecoveryIdentity(turn));
-        await txn.setAlarm(Date.now() + 1_000);
-      });
-      return;
-    }
-    if (await host.ctx.storage.get<boolean>("terminal")) return;
-    try {
-      await host.terminateCurrentAgentSession(turn);
-    } catch (releaseError) {
-      log("error", "agent_session_release_deferred", {
-        turnId: turn.turnId,
-        threadId: turn.threadId,
-        message: errorMessage(releaseError),
-      });
-      await host.claimTerminalDecision(
-        turn,
-        {
-          turnId: turn.turnId,
-          attemptGeneration: turn.attemptGeneration!,
-          kind: "failed",
-          payload: {
-            message: "The agent hit a problem and stopped. Try again.",
-          },
-          threadError: "The agent hit a problem and stopped. Try again.",
-          terminateSandbox: true,
-        },
-        Date.now() + 30_000,
-      );
-      return;
-    }
-    const failureCode = classifyAgentFailureDiagnostic(message);
-    log("error", "agent_turn_failed", {
-      turnId: turn.turnId,
-      threadId: turn.threadId,
-      message,
-      failureCode,
-    });
-    if (error instanceof AgentTurnAuthorityLostError) {
-      log("info", "agent_turn_authority_lost", {
-        turnId: turn.turnId,
-        threadId: turn.threadId,
-        attemptGeneration: turn.attemptGeneration,
-      });
-      return;
-    }
-    if (!(await host.ownsExactTurn(turn))) return;
-    if (await host.ctx.storage.get<boolean>("terminal")) return;
-    if (error instanceof OwnerPurgeFenceError) {
-      try {
-        await host.cleanupOwnerPurgedTurnStorage(turn);
-      } catch (cleanupError) {
-        log("error", "owner_purge_agent_cleanup_failed", {
-          turnId: turn.turnId,
-          message: errorMessage(cleanupError),
+      await host.quiesceCurrentAgentSession(turn);
+      const fallbackReceipt =
+        await host.reconcileAgentCheckpointAfterQuiescence(
+          turn,
+          marker,
+          result.error ??
+            "The agent stopped unexpectedly after making workspace changes.",
+          result.builderFallback,
+        );
+      result = {
+        ...result,
+        checkpointPolicy: undefined,
+        turnStateCheckpoint: fallbackReceipt,
+      };
+    } catch (error) {
+      if (
+        error instanceof TurnStateRegistryBookkeepingError &&
+        result.builderFallback
+      ) {
+        await host.appendThreadTranscript(
+          turn,
+          result.builderFallback.messages,
+        );
+        const canonicalRows = host.fetchCanonicalAgentHistory(turn, {
+          excludeCurrentTurn: false,
+          signal: execution.signal,
         });
+        if (
+          (await nativeHistoryCursorFromRows(canonicalRows)) !==
+          result.builderFallback.historyCursor
+        ) {
+          throw new Error(
+            "Builder fallback transcript was not canonical after registry bookkeeping failed.",
+          );
+        }
+        log("error", "turn_state_publish_failed", {
+          turnId: turn.turnId,
+          threadId: turn.threadId,
+          phase: "checkpoint_registry",
+          historyCursor: error.historyCursor,
+          manifestId: error.manifestId,
+          message: errorMessage(error.cause),
+        });
+        result = {
+          ...result,
+          checkpointPolicy: "preserve_prior",
+          builderFallback: undefined,
+        };
+      } else {
+        log("error", "agent_builder_fallback_deferred", {
+          turnId: turn.turnId,
+          threadId: turn.threadId,
+          message: errorMessage(error),
+        });
+        await host.setExactTurnAlarm(turn, Date.now() + 1_000);
+        return;
       }
-      return;
     }
-    const friendly =
-      error instanceof AgentTurnError
-        ? error.userMessage
-        : containerBudgetMessage(error) ??
-          (devAcceptanceProbesEnabled(host.env)
-          ? `${agentFailureMessage(failureCode, turn.turnId, message)} [diagnostic: turn.${failureCode}]`
-          : agentFailureMessage(failureCode, turn.turnId, message));
-    const delivered = await host.deliverTerminal(turn, {
+  }
+
+  const checkpointMs =
+    Number.isSafeInteger(result.checkpointMs) && result.checkpointMs! >= 0
+      ? result.checkpointMs!
+      : 0;
+  let checkpointError: string | undefined;
+  const checkpoint = result.turnStateCheckpoint;
+  if (result.checkpointPolicy !== "preserve_prior") {
+    if (!validTurnStateCheckpointReceipt(checkpoint)) {
+      checkpointError =
+        "The executor did not return a valid turn-state receipt.";
+    } else {
+      try {
+        await host.assertAgentExecutionActive(turn, execution);
+        const canonicalRows = host.fetchCanonicalAgentHistory(turn, {
+          excludeCurrentTurn: false,
+          signal: execution.signal,
+        });
+        execution.assertActive();
+        if (
+          (await nativeHistoryCursorFromRows(canonicalRows)) !==
+          checkpoint.historyCursor
+        ) {
+          throw new Error(
+            "The checkpoint transcript was not canonical in cloud history.",
+          );
+        }
+        await host.publishAgentTurnWorkspace(
+          turn,
+          checkpoint.historyCursor,
+          checkpoint.operationId,
+        );
+        execution.assertActive();
+        const published = await host.resolveAgentTurnState(
+          turn,
+          checkpoint.historyCursor,
+        );
+        if (
+          published.workspacePublication ||
+          (checkpoint.manifestId !== undefined && !published.workspace) ||
+          !published.restore ||
+          published.restore.workspace?.manifestId !== checkpoint.manifestId
+        ) {
+          throw new Error(
+            "The canonical turn state did not match its checkpoint receipt.",
+          );
+        }
+      } catch (error) {
+        if (!isTurnStateAuthorityError(error)) {
+          log("error", "turn_state_publish_failed", {
+            turnId: turn.turnId,
+            threadId: turn.threadId,
+            historyCursor: checkpoint.historyCursor,
+            manifestId: checkpoint.manifestId,
+            message: errorMessage(error),
+          });
+        } else {
+          checkpointError = errorMessage(error);
+        }
+      }
+    }
+  }
+  if (
+    !(await host.ownsExactTurn(turn)) ||
+    (await host.ctx.storage.get<boolean>("terminal"))
+  ) {
+    await host
+      .releaseAgentSessionResources({
+        sandboxId,
+        size,
+        workload: "world",
+        sessionId,
+        daemonDirectory,
+      })
+      .catch(() => undefined);
+    return;
+  }
+  if (checkpointError) {
+    log("error", "agent_turn_state_invalid", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      message: checkpointError,
+    });
+    await host
+      .event(
+        turn,
+        "auto",
+        "checkpoint_failed",
+        {
+          message:
+            "Stella could not validate the durable workspace receipt for this turn.",
+        },
+        false,
+        execution.signal,
+      )
+      .catch(() => undefined);
+    execution.assertActive();
+    if (result.ok) {
+      result = {
+        ...result,
+        ok: false,
+        error:
+          "Stella could not validate the durable workspace receipt for this turn. Please retry before continuing this agent.",
+        finalText:
+          `${result.finalText ?? ""}\n\nHeads up: Stella could not validate the durable workspace receipt for this turn. Please retry before continuing this agent.`.trim(),
+      };
+    }
+  }
+
+  const wallClockMs = Math.round(performance.now() - requestStarted);
+  let pending: PendingTerminal;
+  if (result.ok) {
+    pending = {
+      turnId: turn.turnId,
+      attemptGeneration: turn.attemptGeneration!,
+      kind: "completed",
+      payload: {
+        finalText: result.finalText ?? "",
+        ...(result.waitingFor ? { waitingFor: result.waitingFor } : {}),
+        ...(result.finished === true && !result.waitingFor ? { finished: true } : {}),
+        usage: result.usage,
+        coldContainerStartMs,
+        restoreMs,
+        checkpointMs,
+        wallClockMs,
+        instanceType: INSTANCE_TIERS[size].instanceType,
+      },
+    };
+    if (pressure) {
+      pending.payload = {
+        ...pending.payload,
+        finalText: `${result.finalText ?? ""}\n\n${pressure.note}`.trim(),
+      };
+    }
+  } else {
+    let message = result.error ?? "The agent failed.";
+    if (pressure) message = `${message}\n\n${pressure.note}`;
+    if (checkpointError) {
+      message = `${message} Do not continue this agent until the turn is retried.`;
+    }
+    pending = {
       turnId: turn.turnId,
       attemptGeneration: turn.attemptGeneration!,
       kind: "failed",
-      payload: { message: friendly },
-      threadError: friendly,
+      payload: { message },
+      threadError: message,
+    };
+  }
+  if (result.ok && turn.agentRole !== "orchestrator") {
+    const move = await takeAgentMove(host.ctx.storage, host.env, turn);
+    if (move && "failed" in move && pending.kind === "completed") {
+      const finalText = (pending.payload as { finalText?: string }).finalText ?? "";
+      pending = {
+        ...pending,
+        payload: {
+          ...(pending.payload as Record<string, unknown>),
+          finalText: `${finalText}\n\n[switch_to: the move did not happen: ${move.failed} The agent still runs in the cloud; message it to carry on there.]`.trim(),
+        },
+      } as PendingTerminal;
+    }
+  }
+  const delivered = await host.deliverTerminal(turn, pending);
+  await host
+    .releaseAgentSessionResources({
+      sandboxId,
+      size,
+      workload: "world",
+      sessionId,
+      daemonDirectory,
+      ...(pressure?.resizedTo ? { warm: false } : {}),
+    })
+    .catch(() => undefined);
+  if (delivered && (await host.ownsExactTurn(turn))) {
+    if (await host.settleTerminalTransientWrites(turn)) {
+      await host.deleteTurnStoragePreservingExactCancellations(turn, true);
+    } else {
+      await host.setExactTurnAlarm(turn, Date.now() + 30_000);
+    }
+  }
+  log("info", "agent_turn_finished", {
+    turnId: turn.turnId,
+    threadId: turn.threadId,
+    ok: result.ok,
+    wallClockMs,
+  });
+  emitCloudTurnTelemetry(host.ctx, host.env, turn, {
+    type: "cloud.turn",
+    workload: "agent",
+    phase: result.ok ? "completed" : "failed",
+    wallClockMs,
+    coldContainerStartMs,
+    restoreMs,
+    checkpointMs,
+    ...(typeof result.usage?.inputTokens === "number"
+      ? { inputTokens: result.usage.inputTokens }
+      : {}),
+    ...(typeof result.usage?.outputTokens === "number"
+      ? { outputTokens: result.usage.outputTokens }
+      : {}),
+    ...(typeof result.usage?.llmCalls === "number"
+      ? { llmCalls: result.usage.llmCalls }
+      : {}),
+    instanceType: INSTANCE_TIERS[size].instanceType,
+  });
+};
+
+const failAgentTurn = async (
+  host: ContainerTurnHost,
+  turn: TurnRequest,
+  error: unknown,
+): Promise<void> => {
+  const message = errorMessage(error);
+  if (host.builderFallbackRecoveries.has(turn.turnId)) {
+    log("info", "agent_turn_yielded_to_builder_fallback", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      message,
     });
-    if (delivered && (await host.ownsExactTurn(turn))) {
-      if (await host.settleTerminalTransientWrites(turn)) {
-        await host.deleteTurnStoragePreservingExactCancellations(turn, true);
-      } else {
-        await host.setExactTurnAlarm(turn, Date.now() + 30_000);
+    return;
+  }
+  let executionMarker: AgentExecutionMarker | undefined;
+  try {
+    executionMarker = await host.exactAgentExecutionMarker(turn);
+  } catch (markerError) {
+    log("error", "agent_recovery_marker_invalid", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      message: errorMessage(markerError),
+    });
+    await host.setExactTurnAlarm(turn, Date.now() + 30_000);
+    return;
+  }
+  if (
+    executionMarker &&
+    !(
+      error instanceof CapturedSessionAbandonedError &&
+      error.disposition === "compute_released"
+    ) &&
+    !(error instanceof AgentTurnAuthorityLostError) &&
+    !(error instanceof OwnerPurgeFenceError) &&
+    (await host.ownsExactTurn(turn)) &&
+    !(await host.ctx.storage.get<boolean>("terminal"))
+  ) {
+    log("error", "agent_turn_recovery_scheduled", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      message,
+    });
+    await host.mutateExactTurn(turn, async (txn) => {
+      await txn.put(AGENT_RECOVERY_PENDING_KEY, agentRecoveryIdentity(turn));
+      await txn.setAlarm(Date.now() + 1_000);
+    });
+    return;
+  }
+  if (await host.ctx.storage.get<boolean>("terminal")) return;
+  try {
+    await host.terminateCurrentAgentSession(turn);
+  } catch (releaseError) {
+    log("error", "agent_session_release_deferred", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      message: errorMessage(releaseError),
+    });
+    await host.claimTerminalDecision(
+      turn,
+      {
+        turnId: turn.turnId,
+        attemptGeneration: turn.attemptGeneration!,
+        kind: "failed",
+        payload: {
+          message: "The agent hit a problem and stopped. Try again.",
+        },
+        threadError: "The agent hit a problem and stopped. Try again.",
+        terminateSandbox: true,
+      },
+      Date.now() + 30_000,
+    );
+    return;
+  }
+  const failureCode = classifyAgentFailureDiagnostic(message);
+  log("error", "agent_turn_failed", {
+    turnId: turn.turnId,
+    threadId: turn.threadId,
+    message,
+    failureCode,
+  });
+  if (error instanceof AgentTurnAuthorityLostError) {
+    log("info", "agent_turn_authority_lost", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      attemptGeneration: turn.attemptGeneration,
+    });
+    return;
+  }
+  if (!(await host.ownsExactTurn(turn))) return;
+  if (await host.ctx.storage.get<boolean>("terminal")) return;
+  if (error instanceof OwnerPurgeFenceError) {
+    try {
+      await host.cleanupOwnerPurgedTurnStorage(turn);
+    } catch (cleanupError) {
+      log("error", "owner_purge_agent_cleanup_failed", {
+        turnId: turn.turnId,
+        message: errorMessage(cleanupError),
+      });
+    }
+    return;
+  }
+  const friendly =
+    error instanceof AgentTurnError
+      ? error.userMessage
+      : containerBudgetMessage(error) ??
+        (devAcceptanceProbesEnabled(host.env)
+        ? `${agentFailureMessage(failureCode, turn.turnId, message)} [diagnostic: turn.${failureCode}]`
+        : agentFailureMessage(failureCode, turn.turnId, message));
+  const delivered = await host.deliverTerminal(turn, {
+    turnId: turn.turnId,
+    attemptGeneration: turn.attemptGeneration!,
+    kind: "failed",
+    payload: { message: friendly },
+    threadError: friendly,
+  });
+  if (delivered && (await host.ownsExactTurn(turn))) {
+    if (await host.settleTerminalTransientWrites(turn)) {
+      await host.deleteTurnStoragePreservingExactCancellations(turn, true);
+    } else {
+      await host.setExactTurnAlarm(turn, Date.now() + 30_000);
+    }
+  }
+};
+
+const EXECUTOR_ADOPTION_POLL_MS = 2_000;
+const EXECUTOR_ADOPTION_MAX_UNOBSERVED = 30;
+const OWNER_FENCE_ADOPTION_RETRY_MS = 5_000;
+
+const adoptionSleep = async (
+  milliseconds: number,
+  execution: TurnExecutionContext,
+): Promise<void> => {
+  await sleepWithAbort(milliseconds, execution.signal, (signal) =>
+    signal.reason instanceof Error
+      ? signal.reason
+      : new Error("Agent executor adoption was canceled."),
+  );
+  execution.assertActive();
+};
+
+const observeAdoptedAgentAttempt = async (
+  host: ContainerTurnHost,
+  {
+    turn,
+    execution: turnExecution,
+    sandbox,
+    size,
+  }: {
+    turn: TurnRequest;
+    execution: TurnExecutionContext;
+    sandbox: ReturnType<BuildSessionInternals["sandbox"]>;
+    size: InstanceSize;
+  },
+): Promise<AgentAttemptOutcome> => {
+  const executorProcessId = sessionName(
+    `agent-executor-${turn.turnId}-${turn.attemptGeneration}`,
+  );
+  const attemptPaths = cloudTurnAttemptPaths(
+    await nativeStateThreadHash(turn),
+    turn.attemptGeneration!,
+  );
+  const brokerCredentialsPath = turnBrokerCredentialsPath(
+    attemptPaths.directory,
+  );
+  const brokerRecordKey = turnBrokerStorageKey({
+    turnId: turn.turnId,
+    attemptGeneration: turn.attemptGeneration!,
+  });
+  const endPhase: Record<string, unknown> = { adoptedAt: Date.now() };
+  let execution: Execution | undefined;
+  let capturedExecutionError: unknown;
+  let recordedExecutorResultText: string | undefined;
+  let recordedResultProcessQuiesced = false;
+  let containerRunning = true;
+  const exitedExecution = async (process: {
+    exitCode?: number;
+    status: string;
+    getLogs(): Promise<{ stdout: string; stderr: string }>;
+  }): Promise<Execution> => {
+    const logs = await withInfrastructureDeadline(
+      process.getLogs(),
+      60_000,
+      "Adopted agent executor output exceeded its transfer deadline.",
+    );
+    const exitCode = Number.isSafeInteger(process.exitCode)
+      ? process.exitCode!
+      : process.status === "completed"
+        ? 0
+        : 1;
+    return {
+      success: exitCode === 0,
+      exitCode,
+      stdout: logs.stdout,
+      stderr: logs.stderr,
+    };
+  };
+  try {
+    // A container read can fail transiently; only repeated failures to observe the
+    // executor mean it is gone, since declaring it lost discards its live work.
+    let unobserved = 0;
+    while (true) {
+      turnExecution.assertActive();
+      let process: Awaited<ReturnType<typeof sandbox.getProcess>> | undefined;
+      if (await host.sandboxContainerRunning(sandbox)) {
+        process = await withInfrastructureDeadline(
+          sandbox.getProcess(executorProcessId),
+          20_000,
+          "Adopted agent executor status did not settle.",
+        ).catch((error: unknown) => {
+          log("error", "agent_executor_adoption_status_failed", {
+            turnId: turn.turnId,
+            message: errorMessage(error),
+          });
+          return undefined;
+        });
+      }
+      if (process === undefined) {
+        unobserved += 1;
+        if (unobserved >= EXECUTOR_ADOPTION_MAX_UNOBSERVED) {
+          containerRunning = await host.sandboxContainerRunning(sandbox);
+          throw new Error(
+            "The agent's executor could not be observed after its session restarted.",
+          );
+        }
+        await adoptionSleep(EXECUTOR_ADOPTION_POLL_MS, turnExecution);
+        continue;
+      }
+      unobserved = 0;
+      if (process === null) {
+        throw new Error(
+          "The agent's executor was gone when its session restarted.",
+        );
+      }
+      if (
+        process.status === "completed" ||
+        process.status === "failed" ||
+        process.status === "killed" ||
+        process.status === "error"
+      ) {
+        endPhase.first = "execution";
+        endPhase.firstAt = Date.now();
+        execution = await exitedExecution(process);
+        recordedResultProcessQuiesced = true;
+        break;
+      }
+      const resultText = await readCloudAgentTurnResultText(
+        sandbox,
+        attemptPaths.result,
+      );
+      if (resultText !== undefined) {
+        parsePublishedExecutorResult(resultText);
+        endPhase.first = "result_file";
+        endPhase.firstAt = Date.now();
+        recordedExecutorResultText = resultText;
+        await adoptionSleep(1_000, turnExecution);
+        const settled = await withInfrastructureDeadline(
+          sandbox.getProcess(executorProcessId),
+          20_000,
+          "Adopted agent executor status did not settle.",
+        ).catch(() => undefined);
+        if (
+          settled &&
+          (settled.status === "completed" ||
+            settled.status === "failed" ||
+            settled.status === "killed" ||
+            settled.status === "error")
+        ) {
+          execution = await exitedExecution(settled);
+        } else {
+          await withInfrastructureDeadline(
+            sandbox.killProcess(executorProcessId, "SIGKILL"),
+            10_000,
+            "Completed agent executor could not be quiesced.",
+          );
+        }
+        recordedResultProcessQuiesced = true;
+        break;
+      }
+      await adoptionSleep(EXECUTOR_ADOPTION_POLL_MS, turnExecution);
+    }
+    turnExecution.assertActive();
+  } catch (error) {
+    capturedExecutionError = error;
+  } finally {
+    endPhase.quiescedAt = Date.now();
+    // Any call into a stopped container starts a fresh one, which holds none of this attempt.
+    if (containerRunning && (await host.sandboxContainerRunning(sandbox))) {
+      recordedExecutorResultText ??= await readCloudAgentTurnResultText(
+        sandbox,
+        attemptPaths.result,
+      ).catch((error: unknown) => {
+        capturedExecutionError ??= error;
+        return undefined;
+      });
+      await sandbox.deleteFile(brokerCredentialsPath).catch(() => undefined);
+      await sandbox
+        .exec(`rm -rf ${attemptPaths.directory}`)
+        .catch(() => undefined);
+    }
+    await host.ctx.storage.transaction(async (txn) => {
+      const current = await txn.get<TurnBrokerRecord>(brokerRecordKey);
+      if (current?.state === "active") {
+        await txn.put(
+          brokerRecordKey,
+          revokeTurnBrokerCredential(current, Date.now()),
+        );
+      }
+    });
+  }
+  return agentAttemptOutcome(host, {
+    turn,
+    size,
+    aborted: turnExecution.signal.aborted,
+    recordedExecutorResultText,
+    recordedResultProcessQuiesced,
+    capturedExecutionError,
+    execution,
+    endPhase,
+    coldContainerStartMs: 0,
+    restoreMs: 0,
+  });
+};
+
+export const runAdoptedAgentTurn = async (
+  host: ContainerTurnHost,
+  turn: TurnRequest,
+  marker: AgentExecutionMarker,
+  execution: TurnExecutionContext,
+): Promise<void> => {
+  const turnStartedAt = Math.min(Date.now(), marker.startedAt);
+  const requestStarted = performance.now() - (Date.now() - turnStartedAt);
+  const sessionId = agentTurnSessionId(turn.turnId);
+  const daemonDirectory = attachedToolPaths({
+    turnId: turn.turnId,
+    attemptGeneration: turn.attemptGeneration!,
+  }).directory;
+  const { sandboxId, size } = marker;
+  try {
+    while (true) {
+      try {
+        turn.ownerPurgeGeneration = await host.registerTurn(turn);
+        await host.assertTurnWritable(turn);
+        break;
+      } catch (error) {
+        if (!(error instanceof OwnerFenceUnavailableError)) throw error;
+        log("error", "agent_turn_adoption_fence_deferred", {
+          turnId: turn.turnId,
+          threadId: turn.threadId,
+          message: errorMessage(error.cause ?? error),
+        });
+        await adoptionSleep(OWNER_FENCE_ADOPTION_RETRY_MS, execution);
       }
     }
+    host.assertAgentTurnIdentity(turn);
+    execution.assertActive();
+    const sandbox = host.sandbox(
+      sandboxId,
+      size,
+      "world",
+      await turnWorldName(host.env, turn),
+      turnSleepAfterMs(host.env, turn),
+      turn.ownerId,
+    );
+    log("info", "agent_turn_adopted", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      attemptGeneration: turn.attemptGeneration,
+      sandbox: sandboxId.slice(0, 16),
+      executorStartedAt: marker.startedAt,
+    });
+    const attempt = await observeAdoptedAgentAttempt(host, {
+      turn,
+      execution,
+      sandbox,
+      size,
+    });
+    execution.assertActive();
+    await completeAgentTurn(host, {
+      turn,
+      execution,
+      attempt,
+      sandbox,
+      size,
+      sandboxId,
+      sessionId,
+      daemonDirectory,
+      requestStarted,
+      turnStartedAt,
+    });
+  } catch (error) {
+    await failAgentTurn(host, turn, error);
   } finally {
     await host.unregisterTurn(turn);
   }
@@ -1416,17 +1743,17 @@ export const runAgentAttempt = async (
     const started = performance.now();
     const account = await claudeCloudAccountFor(host.env, turn);
     const accountAt = performance.now();
-    await restoreClaudeCloudLogins(host.env, turn.ownerId, sandbox);
-    const restoredAt = performance.now();
-    if (account.email === TEST_CLAUDE_EMAIL && testClaudeConfigured(host.env)) {
-      await seedTestClaudeLogin(host.env, turn.ownerId, sandbox);
-    }
+    // Every other login's copy reaches the container through its executor,
+    // from the owner's store; only the dev test login is written from here.
+    const seeded =
+      account.email === TEST_CLAUDE_EMAIL &&
+      testClaudeConfigured(host.env) &&
+      (await seedTestClaudeLogin(host.env, turn.ownerId, sandbox));
     claudeLoginsMs = {
       account: Math.round(accountAt - started),
-      restore: Math.round(restoredAt - accountAt),
-      testSeed: Math.round(performance.now() - restoredAt),
+      testSeed: Math.round(performance.now() - accountAt),
     };
-    return account;
+    return seeded ? { ...account, seeded: true as const } : account;
   })();
   claudeLogins.catch(() => undefined);
   let skillsMs: number | undefined;
@@ -1481,7 +1808,7 @@ export const runAgentAttempt = async (
     identity: brokerIdentity,
     endpoint: turn.turnBrokerRoute.endpoint,
     now: Date.now(),
-    ttlMs: Math.max(1, Math.min(TURN_BROKER_MAX_TTL_MS, args.commandTimeoutMs)),
+    ttlMs: TURN_BROKER_MAX_TTL_MS,
   });
   const brokerRecordKey = turnBrokerStorageKey(brokerIdentity);
   await host.ctx.storage.put(brokerRecordKey, issuedBroker.record);
@@ -1498,6 +1825,7 @@ export const runAgentAttempt = async (
   let execution: Execution | undefined;
   let capturedExecutionError: unknown;
   let recordedExecutorResultText: string | undefined;
+  const endPhase: { first?: string; firstAt?: number; quiescedAt?: number } = {};
   let recordedResultProcessQuiesced = false;
   try {
     const createdAttemptDirectory = await session.exec(
@@ -1607,7 +1935,7 @@ export const runAgentAttempt = async (
             turnId: turn.turnId,
             attemptGeneration: turn.attemptGeneration!,
             now: Date.now(),
-            ttlMs: Math.max(1, Math.min(30 * 60_000, args.commandTimeoutMs)),
+            ttlMs: WORLD_CAPABILITY_TTL_MS,
           }),
         },
         ...(claudeAccount ? { claudeAccount } : {}),
@@ -1646,7 +1974,8 @@ export const runAgentAttempt = async (
         CLOUD_TURN_ATTEMPT_DIRECTORY_FLAG,
         attemptPaths.directory,
       ],
-      args.commandTimeoutMs,
+      // No fixed length: the session's liveness watchdog ends a turn that stops making progress.
+      null,
       {
         cwd: "/opt/stella",
         env: executorSessionEnvironment(),
@@ -1764,6 +2093,8 @@ export const runAgentAttempt = async (
       captureOutcome,
       resultFileOutcome,
     ]);
+    endPhase.first = firstOutcome.kind;
+    endPhase.firstAt = Date.now();
     resultPollCancellation.abort(
       new Error("Agent process observation already settled."),
     );
@@ -1808,6 +2139,7 @@ export const runAgentAttempt = async (
   } catch (error) {
     capturedExecutionError = error;
   } finally {
+    endPhase.quiescedAt = Date.now();
     recordedExecutorResultText ??= await readCloudAgentTurnResultText(
       session,
       attemptPaths.result,
@@ -1822,14 +2154,6 @@ export const runAgentAttempt = async (
     await session
       .exec(`rm -rf ${attemptPaths.directory}`)
       .catch(() => undefined);
-    if (turn.execution?.engine === "anthropic") {
-      const logins = await backupClaudeCloudLogins(host.env, turn.ownerId, sandbox, {
-        merge: true,
-      }).catch(() => null);
-      if (logins?.length) {
-        await noteClaudeCloudLogins(host.env, turn, logins).catch(() => undefined);
-      }
-    }
     await host.ctx.storage.transaction(async (txn) => {
       const current = await txn.get<TurnBrokerRecord>(brokerRecordKey);
       if (
@@ -1843,6 +2167,54 @@ export const runAgentAttempt = async (
       }
     });
   }
+  return agentAttemptOutcome(host, {
+    turn,
+    size: args.size,
+    aborted: turnExecution.signal.aborted,
+    recordedExecutorResultText,
+    recordedResultProcessQuiesced,
+    capturedExecutionError,
+    execution,
+    endPhase,
+    coldContainerStartMs,
+    restoreMs,
+  });
+};
+
+type AgentAttemptOutcome = {
+  result: AgentExecutorResult;
+  oom: boolean;
+  coldContainerStartMs: number;
+  restoreMs: number;
+};
+
+const agentAttemptOutcome = (
+  host: Pick<ContainerTurnHost, "env">,
+  {
+    turn,
+    size,
+    aborted,
+    recordedExecutorResultText,
+    recordedResultProcessQuiesced,
+    capturedExecutionError: capturedError,
+    execution,
+    endPhase,
+    coldContainerStartMs,
+    restoreMs,
+  }: {
+    turn: TurnRequest;
+    size: InstanceSize;
+    aborted: boolean;
+    recordedExecutorResultText: string | undefined;
+    recordedResultProcessQuiesced: boolean;
+    capturedExecutionError: unknown;
+    execution: Execution | undefined;
+    endPhase: Record<string, unknown>;
+    coldContainerStartMs: number;
+    restoreMs: number;
+  },
+): AgentAttemptOutcome => {
+  let capturedExecutionError = capturedError;
   let recordedExecutorResult: AgentExecutorResult | null = null;
   if (recordedExecutorResultText) {
     try {
@@ -1856,11 +2228,12 @@ export const runAgentAttempt = async (
   if (
     recordedExecutorResult &&
     recordedResultProcessQuiesced &&
-    !turnExecution.signal.aborted
+    !aborted
   ) {
     log("info", "agent_executor_result_file_recovered", {
       turnId: turn.turnId,
       threadId: turn.threadId,
+      endPhase: { ...endPhase, cleanedAt: Date.now() },
     });
     return {
       result: recordedExecutorResult,
@@ -1914,7 +2287,7 @@ export const runAgentAttempt = async (
     turnId: turn.turnId,
     threadId: turn.threadId,
     oom,
-    instanceType: INSTANCE_TIERS[args.size].instanceType,
+    instanceType: INSTANCE_TIERS[size].instanceType,
     failureCode,
   });
   return {
@@ -1931,18 +2304,6 @@ export const runAgentAttempt = async (
     coldContainerStartMs,
     restoreMs,
   };
-};
-
-const noteClaudeCloudLogins = async (
-  env: Env,
-  turn: TurnRequest,
-  logins: readonly ClaudeCloudLoginHealth[],
-): Promise<void> => {
-  await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
-    name: "engines.noteClaudeCloudLogins",
-    args: { logins },
-    ownerGeneration: turn.ownerGeneration,
-  });
 };
 
 const claudeCloudAccountFor = async (

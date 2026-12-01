@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { markTurnStep } from "./turn-timing.js";
 import {
   CLOUD_CLI_NATIVE_RESULT_MAX_CHARS,
   CLOUD_CLI_SESSION_LOST_MARK,
@@ -46,6 +47,7 @@ import {
   type ClaudeStreamJsonEvent,
 } from "./native-agent-turn.js";
 import { openAgentInbox, type AgentInbox } from "./agent-inbox.js";
+import { openClaudeKeeper } from "./claude-keeper-client.js";
 import { createNativeTurnCancellation } from "./turn-cancellation.js";
 import type { TurnCredentialBrokerClient } from "./turn-credential-broker.js";
 
@@ -737,6 +739,13 @@ export const runOrchestratorTurn = async (args: {
     }
   }
 
+  // The chat's Claude Code waits parked in this warm container between turns,
+  // as an agent thread's does, and the next turn continues in it when its
+  // spawn, sealed state, files and login are all unchanged.
+  const keeperClient = inbox
+    ? await openClaudeKeeper(input.threadId)
+    : undefined;
+
   let finalText = "";
   let error: string | undefined;
   let usage: Usage = EMPTY_USAGE;
@@ -765,6 +774,7 @@ export const runOrchestratorTurn = async (args: {
           : buildClaudeCodeNativeToolRuntimePrompt(spec.systemPrompt, nativeTools),
         execution,
         claudeAccount,
+        claudeLogin: (route, body) => broker.postJson(route, body),
         threadId: input.threadId,
         turnId: input.turnId,
         authoritativeHistoryCursor: nativeHistoryCursorFromRows(
@@ -788,6 +798,14 @@ export const runOrchestratorTurn = async (args: {
         claudeToolHost: mcpHost,
         cancellation: turnCancellation,
         ...(inbox ? { inbox } : {}),
+        ...(keeperClient
+          ? {
+              keeper: {
+                client: keeperClient,
+                toolCatalogHash: mcpHost.toolCatalogHash,
+              },
+            }
+          : {}),
         ...(spec.quiet ? { quiet: true } : {}),
         onStreamEvent: (event) => {
           correlator.observeStreamEvent(event);
@@ -823,6 +841,7 @@ export const runOrchestratorTurn = async (args: {
       } catch (readyError) {
         error = asError(readyError).message;
       }
+      markTurnStep("orchestratorToolsSettled");
     }
     finalText = native.finalText.trim();
     error = native.error ?? error;
@@ -842,6 +861,7 @@ export const runOrchestratorTurn = async (args: {
       payloadJson: JSON.stringify(message),
     }));
   } finally {
+    keeperClient?.close();
     await inbox?.close().catch(() => []);
     await mcpHost.close().catch((closeError) => {
       console.error(
@@ -850,9 +870,11 @@ export const runOrchestratorTurn = async (args: {
     });
   }
 
+  markTurnStep("orchestratorToolsClosed");
   assembler.close();
   lane.emit({ type: "usage", ...usage });
   await lane.flush();
+  markTurnStep("orchestratorLaneFlushed");
   if (lane.failure && !error) error = lane.failure.message;
 
   let checkpointMs = 0;
@@ -880,6 +902,7 @@ export const runOrchestratorTurn = async (args: {
       },
     });
     checkpointMs = Math.round(performance.now() - started);
+    markTurnStep("orchestratorCheckpointed");
     return {
       ok: !error,
       finalText,

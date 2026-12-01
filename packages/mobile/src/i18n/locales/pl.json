@@ -56,18 +56,33 @@
     },
     "v3": {
       "usage": {
+        "title": "Wykorzystanie",
         "oneTimeNote": "Jednorazowo, nie odnawia się",
+        "rolling": "Limit {hours}-godzinny",
+        "weekly": "Limit tygodniowy",
         "resets": "Odnowienie: {date}",
+        "startsNext": "Zaczyna się przy następnym użyciu",
         "credit": "Dodatkowe środki",
         "outTitle": "Na razie wykorzystano cały limit",
-        "outBody": "Twój budżet odnowi się: {date}. Dodaj środki lub zmień plan na wyższy, aby kontynuować teraz.",
+        "outBody": "Odnowi się {date}. Dodaj środki lub przejdź na wyższy plan, aby kontynuować teraz.",
         "outBodyNoDate": "Dodaj środki lub zmień plan na wyższy, aby kontynuować teraz.",
         "freeOutTitle": "Wykorzystano darmowy limit",
         "freeOutBody": "Wybierz plan lub dodaj środki, aby kontynuować.",
         "creditTitle": "Korzystasz z dodatkowych środków",
         "creditBody": "Limit Twojego planu jest wyczerpany do {date}. Do tego czasu środki pokrywają pracę Stelli.",
         "upgradeTo": "Przejdź na {plan}",
-        "percentUsed": "Wykorzystano {percent}"
+        "percentUsed": "Wykorzystano {percent}",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Wykorzystano {percent} limitu {hours}-godzinnego, więc nowe czaty używają lżejszego modelu do {date}.",
+          "weekly": "Wykorzystano {percent} limitu tygodniowego, więc nowe czaty używają lżejszego modelu do {date}.",
+          "monthly": "Wykorzystano {percent} puli na ten miesiąc, więc nowe czaty używają lżejszego modelu do {date}."
+        },
+        "outLimit": {
+          "rolling": "Wykorzystano cały limit {hours}-godzinny",
+          "weekly": "Wykorzystano cały limit tygodniowy",
+          "monthly": "Wykorzystano całą pulę na ten miesiąc"
+        }
       },
       "plan": {
         "lede": "Ta sama Stella w każdym planie. Większe plany dają więcej użycia.",
@@ -82,7 +97,14 @@
       "includes": {
         "media": "Obrazy, wideo, muzyka i 3D",
         "voice": "Dyktowanie i czytanie na głos",
-        "byok": "Własne modele i klucze"
+        "byok": "Własne modele i klucze",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "Ten miesiąc",

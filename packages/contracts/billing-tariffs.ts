@@ -80,6 +80,7 @@ export const COST_CATEGORIES = [
   "search",
   "maps",
   "container",
+  "container_spare",
   "browser",
   "hosting",
   "infra_fixed",

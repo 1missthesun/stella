@@ -6,6 +6,7 @@ import { isStellaModelId } from "@/global/settings/lib/engine-model-routing";
 import { isSelfHostedServer } from "@/platform/backend/server-discovery";
 import { uiState } from "@/platform/ui-state";
 import { useT } from "@/shared/i18n";
+import { useConnectChoicesShown } from "./choices-shown";
 import { connectPlanChatGptOnly, openConnectPlan } from "./connect-plan";
 
 const DISMISSED_KEY = "stella.connectPlan.pillDismissed";
@@ -47,15 +48,21 @@ function useLocalOnStella(enabled: boolean): boolean | null {
  * composer while the chat runs on Stella's own AI. Dismissing it is permanent;
  * connecting a plan hides it on its own.
  */
+/** Whether the assistant runs on Stella's own AI: this computer's choice, or the account's in a browser. */
+export function useOnStellaModel(enabled: boolean): boolean {
+  const local = hasLocalPreferences();
+  const localOnStella = useLocalOnStella(enabled && local);
+  const { isAuthenticated } = useAuthState();
+  const engines = useCloudEngines(enabled && !local && isAuthenticated);
+  return local ? localOnStella === true : engines?.execution.engine === "stella";
+}
+
 export function useConnectPlanPill(conversationId: string | null) {
   const t = useT();
   const [dismissed, setDismissed] = useState(() => Boolean(uiState.getItem(DISMISSED_KEY)));
   const offered = CONNECT_PLAN_OFFER_ENABLED && !dismissed && !isSelfHostedServer();
-  const local = hasLocalPreferences();
-  const localOnStella = useLocalOnStella(offered && local);
-  const { isAuthenticated } = useAuthState();
-  const engines = useCloudEngines(offered && !local && isAuthenticated);
-  const onStella = local ? localOnStella === true : engines?.execution.engine === "stella";
+  const onStella = useOnStellaModel(offered);
+  const choicesShown = useConnectChoicesShown(conversationId);
 
   const dismiss = useCallback(() => {
     uiState.setItem(DISMISSED_KEY, "1");
@@ -65,7 +72,7 @@ export function useConnectPlanPill(conversationId: string | null) {
     openConnectPlan({ conversationId, reason: "no-engine" });
   }, [conversationId]);
 
-  if (!offered || !onStella) return null;
+  if (!offered || !onStella || choicesShown) return null;
   return {
     lead: t(connectPlanChatGptOnly() ? "chat.connectPlan.pillLeadChatGpt" : "chat.connectPlan.pillLead"),
     action: t("chat.connectPlan.pillAction"),

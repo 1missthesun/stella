@@ -323,6 +323,7 @@ export type ImageProps = BoxProps & {
   src: string;
   fit?: "cover" | "contain" | "stretch";
   tint?: Color;
+  /** `"none"`: fetched with no Referer, for media a site hotlinks (web; the desktop engine never sends one). */ referrer?: "none";
 };
 
 /** One SVG path of a `<vector>`. Transforms and gradients aren't drawn: bake transforms into `d`. */
@@ -388,7 +389,7 @@ export type MarkdownProps = BoxProps & {
   onImage?: (e: { src: string; alt: string }) => void;
 };
 
-export type MediaProps = BoxProps & { src: string; fit?: "cover" | "contain"; autoplay?: boolean; muted?: boolean; loopMedia?: boolean };
+export type MediaProps = BoxProps & { src: string; fit?: "cover" | "contain"; autoplay?: boolean; muted?: boolean; loopMedia?: boolean; /** 0–1, default 1. */ volume?: number; /** `"none"`: fetched with no Referer, for media a site hotlinks (web; the desktop engine never sends one). */ referrer?: "none" };
 
 export type LinkPaint = { color?: string; bg?: string; underline?: string; ring?: [string, number] };
 export type LinkStyle = { prefix: string; color?: string; weight?: number; bg?: string; pad?: number; underline?: string; ring?: [string, number]; hover?: LinkPaint; help?: string };

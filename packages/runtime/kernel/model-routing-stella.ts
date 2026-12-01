@@ -5,6 +5,7 @@ import {
   STELLA_DEFAULT_UPSTREAM_MODEL,
 } from "@stella/contracts/stella-api";
 import { Buffer } from "node:buffer";
+import * as Effect from "effect/Effect";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { StellaGatewayAccess } from "@stella/agent/provider/stella";
 import { REASONING_EFFORT_PASSTHROUGH } from "@stella/contracts/reasoning-effort";
@@ -351,6 +352,46 @@ const capabilityExhausted = async (response: Response): Promise<boolean> => {
   }
 };
 
+const errorCodeOf = async (response: Response): Promise<unknown> => {
+  try {
+    const payload = (await response.clone().json()) as unknown;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
+    const error = (payload as Record<string, unknown>).error;
+    if (!error || typeof error !== "object" || Array.isArray(error)) return undefined;
+    return (error as Record<string, unknown>).code;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * A fresh capability can still be short of one request's reservation while
+ * sibling requests (helpers, parallel tools) hold the rest of its budget, or
+ * while the backend has not yet heard what the last one spent. Those holds
+ * settle within seconds, so a short wait and a newer capability usually go
+ * through. An owner who really is out gets `usage_limit` instead.
+ */
+const BUDGET_RETRY_DELAYS_MS = [750, 2_000, 4_000] as const;
+
+const capabilityBudgetShort = async (response: Response): Promise<boolean> =>
+  response.status === 402 && (await errorCodeOf(response)) === "budget_exhausted";
+
+const waitFor = async (ms: number, signal: AbortSignal | null): Promise<void> => {
+  await Effect.runPromise(
+    Effect.raceFirst(
+      Effect.sleep(ms),
+      Effect.callback<void>((resume) => {
+        if (!signal) return;
+        const done = () => resume(Effect.void);
+        if (signal.aborted) return done();
+        signal.addEventListener("abort", done, { once: true });
+        return Effect.sync(() => signal.removeEventListener("abort", done));
+      }),
+    ),
+  );
+  signal?.throwIfAborted();
+};
+
 const isDpopInvalid = async (response: Response): Promise<boolean> => {
   if (response.status !== 400 && response.status !== 401) return false;
   try {
@@ -442,16 +483,31 @@ const sessionCapabilityFetch = (
       retryRequest && method !== "GET" && method !== "HEAD"
         ? await retryRequest.arrayBuffer()
         : undefined;
-    const retried = await send(retryRequest?.url ?? requestUrl, {
-      ...init,
-      ...(retryRequest ? { method: retryRequest.method } : {}),
-      ...(init?.body === undefined && retryBody !== undefined
-        ? { body: retryBody }
-        : {}),
-      headers: await proofHeaders(capability),
-    });
-    if (await isDpopInvalid(retried)) {
-      throw gatewayDeviceVerificationError(requestUrl);
+    const resend = async (with_: string): Promise<Response> => {
+      const retried = await send(retryRequest?.url ?? requestUrl, {
+        ...init,
+        ...(retryRequest ? { method: retryRequest.method } : {}),
+        ...(init?.body === undefined && retryBody !== undefined
+          ? { body: retryBody.slice(0) }
+          : {}),
+        headers: await proofHeaders(with_),
+      });
+      if (await isDpopInvalid(retried)) {
+        throw gatewayDeviceVerificationError(requestUrl);
+      }
+      return retried;
+    };
+    let current: string = capability;
+    let retried = await resend(current);
+    // A small capability can run short mid-turn; the owner's next one may
+    // still have room, so wait briefly and re-mint before giving up.
+    for (const delayMs of BUDGET_RETRY_DELAYS_MS) {
+      if (!(await capabilityBudgetShort(retried))) break;
+      await waitFor(delayMs, callerSignal);
+      const next: string | undefined = (await session.refreshCapability(current))?.trim();
+      if (!next) break;
+      current = next;
+      retried = await resend(current);
     }
     return retried;
   };

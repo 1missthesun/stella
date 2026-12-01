@@ -74,8 +74,11 @@ validator. Do not weaken the Worker or add an arbitrary payload field.
 
 ### Worker returns 401 or 503 authentication errors
 
-Check issuer/JWKS health or the service credential in the Worker. Do not bypass
-authentication by enabling the Stream HTTP endpoint.
+A 503 `jwks_unavailable` means the Worker could not load the sign-in keys from
+cloud-builder's `AuthKeys` entrypoint (service binding `AUTH_KEYS`) and held no
+last good keys younger than six hours. The Worker logs the cause as
+`user_jwks_refresh_failed`. A 401 is a bad token or service credential. Do not
+bypass authentication by enabling the Stream HTTP endpoint.
 
 ### Billing ledger and lake totals differ
 

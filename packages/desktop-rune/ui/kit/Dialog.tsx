@@ -111,10 +111,10 @@ export function DialogCloseButton({ id, onPress }: { id?: string; onPress: () =>
   return <IconButton id={id} icon={Icons.stella.X} label={t("common.close")} size={24} iconSize={16} onPress={onPress} />;
 }
 
-export type ImageLightboxProps = { id: string; open: boolean; onOpenChange: (open: boolean) => void; src: string; alt?: string };
+export type ImageLightboxProps = { id: string; open: boolean; onOpenChange: (open: boolean) => void; src: string; alt?: string; referrer?: "none" };
 
 /** desktop-ui's `ImageLightbox`: the image at its size (window minus 80pt at most) over a darker scrim, a round close button on its corner. */
-export function ImageLightbox({ id, open, onOpenChange, src, alt }: ImageLightboxProps) {
+export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: ImageLightboxProps) {
   const tk = useTokens();
   const t = useT();
   if (!open) return null;
@@ -135,7 +135,7 @@ export function ImageLightbox({ id, open, onOpenChange, src, alt }: ImageLightbo
           exit={{ opacity: 0, scale: 0.96, dur: 0.15 }}
           onPress={() => {}}
         >
-          <image id={`${id}-image`} src={src} fit="contain" radius={radius["2xl"]} border={tk.c.borderWeak} shadows={tk.shadow.xl} />
+          <image id={`${id}-image`} src={src} {...(referrer ? { referrer } : {})} fit="contain" radius={radius["2xl"]} border={tk.c.borderWeak} shadows={tk.shadow.xl} />
           <box
             id={`${id}-close`}
             role="button"

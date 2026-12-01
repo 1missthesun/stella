@@ -1,4 +1,5 @@
 const TOKEN_PREFIX = "wc1";
+export const WORLD_CAPABILITY_TTL_MS = 30 * 60_000;
 const TOKEN_DOMAIN = "stella.world-attach.v1";
 const WORLD_NAME = /^[0-9a-f]{64}:[0-9a-f]{64}$/u;
 
@@ -69,7 +70,7 @@ export const issueWorldCapability = async (args: {
     args.attemptGeneration < 1 ||
     !Number.isSafeInteger(args.ttlMs) ||
     args.ttlMs < 1 ||
-    args.ttlMs > 30 * 60_000
+    args.ttlMs > WORLD_CAPABILITY_TTL_MS
   ) {
     throw new Error("World capability identity is invalid.");
   }

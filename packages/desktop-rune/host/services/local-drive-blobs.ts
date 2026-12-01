@@ -1,12 +1,18 @@
 // The bytes of this computer's own Drive (`@stella/owner-store/domains/local-drive`): one file per
 // version under `<local-owner>/drive/files`, uploads staged under `drive/uploads` until finalized.
+// A web page's previews sit beside its version (`<version>-card`, `<version>-page`) and leave with it.
 // The local owner server (services/local-owner.ts) takes uploads and serves reads at short-lived
 // URLs it signs here, as the cloud signs its storage URLs.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, promises as fs, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { PagePreviewShape } from "@stella/contracts/page-preview";
+import { PAGE_PREVIEW_SHAPES } from "@stella/contracts/page-preview";
 import type { LocalDriveBlobs } from "@stella/owner-store/domains/local-drive";
+
+/** Draws a web page's first screen in a preview shape as a JPEG, or null when it can't. */
+export type PageDrawer = (page: { html: string; path: string }, shape: PagePreviewShape) => Promise<Uint8Array | null>;
 
 const ID = /^[\w-]{8,64}$/;
 const UPLOAD_PATH = "/drive/upload/";
@@ -29,7 +35,7 @@ export type LocalDriveServer = LocalDriveBlobs & {
   handle(request: Request, url: URL): Promise<Response> | null;
 };
 
-export function localDriveBlobs(dir: string, baseUrl: () => string): LocalDriveServer {
+export function localDriveBlobs(dir: string, baseUrl: () => string, drawPage?: PageDrawer): LocalDriveServer {
   const uploads = join(dir, "uploads");
   const files = join(dir, "files");
   mkdirSync(uploads, { recursive: true, mode: 0o700 });
@@ -43,6 +49,23 @@ export function localDriveBlobs(dir: string, baseUrl: () => string): LocalDriveS
     return expected.length === actual.length && timingSafeEqual(expected, actual);
   };
   const live = (expires: string | null) => Number(expires) > Date.now();
+  const drawing = new Map<string, Promise<string | null>>();
+
+  const drawPreview = async (blob: string, path: string, shape: PagePreviewShape, preview: string): Promise<string | null> => {
+    const html = await fs.readFile(join(files, blob), "utf8").catch(() => null);
+    if (html === null || !drawPage) return null;
+    const jpeg = await drawPage({ html, path }, shape).catch(() => null);
+    if (!jpeg?.byteLength) return null;
+    const staged = join(files, `${preview}.drawing`);
+    await fs.writeFile(staged, jpeg, { mode: 0o600 });
+    await fs.rename(staged, join(files, preview));
+    // The page was replaced or deleted while it was drawn: its picture goes with it.
+    if (!existsSync(join(files, blob))) {
+      rmSync(join(files, preview), { force: true });
+      return null;
+    }
+    return preview;
+  };
 
   const receive = async (request: Request, uploadId: string): Promise<Response> => {
     const target = join(uploads, uploadId);
@@ -105,7 +128,19 @@ export function localDriveBlobs(dir: string, baseUrl: () => string): LocalDriveS
       if (ID.test(uploadId)) rmSync(join(uploads, uploadId), { force: true });
     },
     remove(blob) {
-      if (ID.test(blob)) rmSync(join(files, blob), { force: true });
+      if (!ID.test(blob)) return;
+      rmSync(join(files, blob), { force: true });
+      for (const shape of PAGE_PREVIEW_SHAPES) rmSync(join(files, `${blob}-${shape}`), { force: true });
+    },
+    pagePreview(blob, page, shape) {
+      if (!ID.test(blob)) return Promise.resolve(null);
+      const preview = `${blob}-${shape}`;
+      if (existsSync(join(files, preview))) return Promise.resolve(preview);
+      const pending = drawing.get(preview);
+      if (pending) return pending;
+      const work = drawPreview(blob, page.path, shape, preview).finally(() => drawing.delete(preview));
+      drawing.set(preview, work);
+      return work;
     },
     readUrl(blob, file, expiresAt) {
       const exp = String(expiresAt);

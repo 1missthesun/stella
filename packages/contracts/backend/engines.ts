@@ -155,9 +155,10 @@ export type EngineCalls = {
     args: { execution: CloudExecutionSelection };
     result: null;
   };
+  /** The models an engine offers: the account's ChatGPT plan, or (from a computer's own store) that computer's ChatGPT or Claude Code. */
   "engines.listModels": {
-    args: { provider: "chatgpt" };
-    result: { models: Array<{ id: string; name: string }> } | null;
+    args: { provider: "chatgpt" | "anthropic" };
+    result: { models: Array<{ id: string; name: string; description?: string }> } | null;
   };
 };
 

@@ -5,9 +5,17 @@ import {
   type ManagedGatewayProvider,
   type ManagedProtocol,
 } from "@stella/model-catalog/managed-gateway";
-import type { ModelConfig } from "@stella/model-catalog/model";
+import {
+  getModeConfig,
+  LIGHTER_MODEL_MODE,
+  type ModelConfig,
+} from "@stella/model-catalog/model";
 import { resolveRequestedStellaModel } from "@stella/model-catalog/request-estimate";
-import { isListedStellaModel, isStellaModel } from "@stella/model-catalog/aliases";
+import {
+  isListedStellaModel,
+  isStellaModel,
+  STELLA_DEFAULT_MODEL,
+} from "@stella/model-catalog/aliases";
 import {
   resolveCloudManagedProtocol,
   toProviderNativeModel,
@@ -48,6 +56,36 @@ export const assertAgentTypeAllowed = (
       `This capability may not act as agent type "${agentType}".`,
     );
   }
+};
+
+/**
+ * The plan's lighter model for a stella/default route, or null when the route
+ * isn't stella/default or already runs it.
+ */
+export const lighterManagedRoute = (
+  route: ManagedRoute,
+  audience: GatewayCapabilityClaims["audience"],
+): ManagedRoute | null => {
+  if (route.requestedModel !== STELLA_DEFAULT_MODEL) return null;
+  const config = getModeConfig(LIGHTER_MODEL_MODE, audience);
+  if (config.model === route.config.model) return null;
+  const provider = resolveManagedGatewayProvider({
+    model: config.model,
+    configuredProvider: config.managedGatewayProvider,
+  });
+  return {
+    requestedModel: route.requestedModel,
+    resolvedModel: config.model,
+    upstreamModel: toProviderNativeModel(config.model, provider),
+    provider,
+    protocol: resolveCloudManagedProtocol({ relayProvider: provider, configuredApi: config.api }),
+    config: {
+      ...config,
+      fallback: undefined,
+      fallbackManagedGatewayProvider: undefined,
+      fallbackProviderOptions: undefined,
+    },
+  };
 };
 
 export const resolveManagedRoute = (args: {

@@ -10,6 +10,7 @@ import type { BackendError } from "./backend/protocol.js";
 import type { CloudTurnContext } from "./turn-plane/turn-start.js";
 import type { ConversationChannelOpener } from "./conversation-channel.js";
 import type { ComputerTurn } from "./p2p-device.js";
+import type { PagePreviewShape } from "./page-preview.js";
 
 export const P2P_PROTOCOL_VERSION = 2;
 
@@ -57,8 +58,9 @@ export type P2pRequest =
   | { m: "conv.close"; ch: string }
   | { m: "turn.start"; conversationId: string; turn: P2pTurnStart }
   | { m: "file.read"; path: string; offset: number; length: number }
-  // A file in the computer's own Drive (while no one is signed in there), by its Drive path.
-  | { m: "file.read"; drive: string; offset: number; length: number }
+  // A file in the computer's own Drive (while no one is signed in there), by its Drive path; with
+  // `preview`, the picture of that web page in that shape instead (what `drive.pagePreview` names).
+  | { m: "file.read"; drive: string; preview?: PagePreviewShape; offset: number; length: number }
   | { m: "file.put"; upload: string; name: string; mimeType?: string; offset: number; data: string; done: boolean }
   // The computer's own store, while no one is signed in there: the account backend's calls and live
   // views (`@stella/contracts/backend`), answered as its `/api/rpc` and live socket would.

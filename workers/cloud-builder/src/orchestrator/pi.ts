@@ -146,11 +146,86 @@ import {
 import { crewScopeForConversation } from "../slack/scope.js";
 import { OrchestratorCloudAgents } from "./cloud-agents.js";
 import { resolveCloudSpawnExecution } from "../cloud-spawn-model.js";
+import { prepareOrchestratorAgentSpare } from "../orchestrator-cli-turn.js";
+
+const AGENT_SPARE_PREPARE_INTERVAL_MS = 60_000;
+const AGENT_SPARE_INELIGIBLE_RECHECK_MS = 10 * 60_000;
 
 const WAKE_SCHEDULE_LIST_MS = 15_000;
 
 export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   protected abstract claudeCodeTransport(): import("./claude-code-transport.js").CloudClaudeCodeTransport;
+
+  private agentSparePreparedAt = 0;
+  private agentSpareIneligibleUntil = 0;
+
+  /** False while the owner's last ask showed they may not have a spare agent container (plan, or no recent agent). */
+  protected agentSpareMayBeEligible(): boolean {
+    return Date.now() >= this.agentSpareIneligibleUntil;
+  }
+
+  /**
+   * Boots the owner's spare agent container for an orchestrator that runs here without a container of its own
+   * (pi), so its next cloud task starts in a running container, as a Claude Code orchestrator's prewarm does.
+   * At most once a minute (the spare stays awake for minutes after each), and an owner who may not have one is
+   * asked again only after a while. `force` follows a claim: the next spare starts booting at once.
+   */
+  protected prepareAgentSpareFor(
+    ownerId: string,
+    conversationId: string,
+    source: "pi_composer" | "pi_turn" | "pi_claim",
+    options: { force?: boolean } = {},
+  ): void {
+    const now = Date.now();
+    if (!conversationId) return;
+    if (!options.force) {
+      if (!this.agentSpareMayBeEligible()) return;
+      if (now - this.agentSparePreparedAt < AGENT_SPARE_PREPARE_INTERVAL_MS) return;
+    }
+    this.agentSparePreparedAt = now;
+    const startedAt = performance.now();
+    this.ctx.waitUntil(
+      prepareOrchestratorAgentSpare({ env: this.env, ownerId, conversationId, source }).then((result) => {
+        if (result.eligible === false || result.status === 403 || result.status === 409) {
+          this.agentSpareIneligibleUntil = Date.now() + AGENT_SPARE_INELIGIBLE_RECHECK_MS;
+        } else if (!result.ok) {
+          this.agentSparePreparedAt = 0;
+        }
+        log("info", "orchestrator_agent_spare_requested", {
+          conversationId,
+          source,
+          ok: result.ok,
+          status: result.status ?? null,
+          eligible: result.eligible ?? null,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        });
+      }),
+    );
+  }
+
+  /**
+   * A new pi agent thread's first container: the owner's spare when one is reserved (the owner gate hands it out
+   * once), and the next one starts booting.
+   */
+  protected async claimPiAgentSpare(
+    owner: import("../pi-agent-compute.js").PiComputeOwner,
+    threadId: string,
+  ): Promise<string | null> {
+    if (this.env.AGENT_SPARES !== "1") return null;
+    const claimed = await this.ownerGate(owner.ownerId)
+      .claimAgentSpare()
+      .catch(() => null);
+    if (claimed) {
+      this.prepareAgentSpareFor(owner.ownerId, owner.conversationId, "pi_claim", { force: true });
+      log("info", "agent_spare_claimed", {
+        conversationId: owner.conversationId,
+        threadId,
+        sandbox: claimed.slice(0, 16),
+        orchestrator: "pi",
+      });
+    }
+    return claimed;
+  }
 
   protected async acquireOwnerModelGrant(
     expected: LocalOwnerModelGrantExpectation,
@@ -321,6 +396,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
               );
             }
           },
+          claimAgentSpare: (owner, threadId) => this.claimPiAgentSpare(owner, threadId),
           agentStarted: (event) =>
             this.publishAgentLifecycleCard(event.turnId, Date.now(), {
               type: "agent-lifecycle",
@@ -928,6 +1004,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           conversationId: input.conversationId,
           audience: input.audience,
           budgetMicroCents: input.budgetMicroCents,
+          ...(input.lighterUntil !== undefined ? { lighterUntil: input.lighterUntil } : {}),
           execution: input.execution,
         },
         ...(input.execution.engine === "stella"

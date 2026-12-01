@@ -11,7 +11,7 @@ import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility"
 import { coerceRealtimeVoiceProvider, resolveReadAloudProvider, type ReadAloudVoiceProvider, type RealtimeVoicePreferences, type RealtimeVoiceUnderlyingProvider, } from "@stella/contracts/local-preferences";
 import { useStellaModelsSignIn } from "@/global/auth/hooks/use-stella-models-sign-in";
 import { saveModelSelection } from "@/global/settings/lib/save-model-selection";
-import { useModelCatalog } from "@/global/settings/hooks/use-model-catalog";
+import { rediscoverLocalModels, useModelCatalog } from "@/global/settings/hooks/use-model-catalog";
 import { useClaudeCodeModelCatalog } from "@/global/settings/hooks/use-claude-code-model-catalog";
 import { getStellaResolvedModelName } from "@/global/settings/lib/model-catalog";
 import { buildModelDefaultsMap, buildResolvedModelDefaultsMap, getConfigurableAgents, getDefaultModelOptionLabel, getModelPickerDisplayLabel, getLocalModelDefaults, normalizeModelOverrides, } from "@/global/settings/lib/model-defaults";
@@ -31,6 +31,7 @@ import { isWebsiteHost } from "@/platform/capabilities";
 import { WebsiteModelPicker } from "./WebsiteModelPicker";
 import { settingsPlace } from "@/global/settings/settings-place";
 import { modelPreferences } from "./model-preferences";
+import { useChatComputerLabel, useChatComputerModels } from "@/features/execution-placement/chat-computer";
 
 type ImageGenerationProvider = "stella" | "openai" | "openrouter" | "fal";
 type ImageGenerationPreferences = {
@@ -155,6 +156,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
     const voiceProviderOptions = useByokProviderOptions(VOICE_PROVIDER_OPTIONS);
     const voiceVisible = useRealtimeVoiceVisible();
     const { allModels, defaults: stellaDefaultModels, groups, refresh, refreshing, audience, error: catalogError, } = useModelCatalog();
+    useEffect(() => rediscoverLocalModels(), []);
     const [preferences, setPreferencesRaw] = useState<LocalModelPreferences | null>(() => cachedLocalPreferences);
     const [pendingAgent, setPendingAgent] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -162,16 +164,28 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
     const committedEngine = preferences?.agentRuntimeEngine ?? "default";
     const chatGptProfiles = useChatGptProfiles();
     const { signIn: signInChatGpt, cancelSignIn: cancelChatGptSignIn } = chatGptProfiles;
-    const chatGptConnection: "checking" | "connected" | "disconnected" = !chatGptProfiles.loaded
-        ? "checking"
-        : chatGptProfiles.usable
-            ? "connected"
-            : "disconnected";
-    const [chatGptAccountModels, setChatGptAccountModels] = useState<Array<{ id: string; name: string }> | null>(null);
+    // In another computer's chat, ChatGPT is that computer's sign-in and its models.
+    const onComputer = useChatComputerLabel() !== null;
+    const computerModels = useChatComputerModels();
+    const chatGptConnection: "checking" | "connected" | "disconnected" = onComputer
+        ? !computerModels
+            ? "checking"
+            : computerModels.signedIn.includes("chatgpt")
+                ? "connected"
+                : "disconnected"
+        : !chatGptProfiles.loaded
+            ? "checking"
+            : chatGptProfiles.usable
+                ? "connected"
+                : "disconnected";
+    const [ownChatGptAccountModels, setChatGptAccountModels] = useState<Array<{ id: string; name: string }> | null>(null);
+    const chatGptAccountModels = onComputer
+        ? computerModels?.chatGpt.length ? computerModels.chatGpt : null
+        : ownChatGptAccountModels;
     const activeChatGptProfileId = chatGptProfiles.profiles.find((profile) => profile.active)?.id ?? null;
     useEffect(() => {
         setChatGptAccountModels(null);
-        if (chatGptConnection !== "connected")
+        if (onComputer || chatGptConnection !== "connected")
             return;
         let cancelled = false;
         void window.electronAPI?.system?.listChatGptModels?.()
@@ -183,7 +197,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
         return () => {
             cancelled = true;
         };
-    }, [activeChatGptProfileId, chatGptConnection]);
+    }, [activeChatGptProfileId, chatGptConnection, onComputer]);
     const [chatGptRoutedNotice, setChatGptRoutedNotice] = useState<string | null>(null);
     const setPreferences = useCallback((updater: LocalModelPreferences | null | ((previous: LocalModelPreferences | null) => LocalModelPreferences | null)) => {
         setPreferencesRaw((current) => {
@@ -275,6 +289,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
     }, [cancelChatGptSignIn]);
     useEffect(() => {
         if (!preferences ||
+            onComputer ||
             pendingAgent !== null ||
             preferences.agentRuntimeEngine !== "codex_cli" ||
             chatGptConnection !== "connected" ||
@@ -314,6 +329,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
     }, [
         chatGptConnection,
         chatGptModels,
+        onComputer,
         pendingAgent,
         preferences,
         selectedChatGptModel,

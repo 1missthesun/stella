@@ -53,18 +53,33 @@
     },
     "v3": {
       "usage": {
+        "title": "Penggunaan",
         "oneTimeNote": "Sekali saja, tidak direset",
+        "rolling": "Batas {hours} jam",
+        "weekly": "Batas mingguan",
         "resets": "Direset {date}",
+        "startsNext": "Dimulai saat kamu menggunakan lagi",
         "credit": "Kredit tambahan",
         "outTitle": "Penggunaanmu habis untuk sementara",
-        "outBody": "Anggaranmu direset {date}. Tambahkan kredit atau upgrade untuk lanjut sekarang.",
+        "outBody": "Batas direset {date}. Tambah kredit atau tingkatkan paket untuk lanjut sekarang.",
         "outBodyNoDate": "Tambahkan kredit atau upgrade untuk lanjut sekarang.",
         "freeOutTitle": "Penggunaan gratismu sudah habis",
         "freeOutBody": "Pilih paket atau tambahkan kredit untuk melanjutkan.",
         "creditTitle": "Berjalan dengan kredit tambahan",
         "creditBody": "Batas paketmu habis sampai {date}. Kredit menanggung pekerjaan Stella sampai saat itu.",
         "upgradeTo": "Upgrade ke {plan}",
-        "percentUsed": "{percent} terpakai"
+        "percentUsed": "{percent} terpakai",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Kamu sudah memakai {percent} dari batas {hours} jam, jadi chat baru memakai model yang lebih ringan sampai {date}.",
+          "weekly": "Kamu sudah memakai {percent} dari batas mingguan, jadi chat baru memakai model yang lebih ringan sampai {date}.",
+          "monthly": "Kamu sudah memakai {percent} dari jatah bulan ini, jadi chat baru memakai model yang lebih ringan sampai {date}."
+        },
+        "outLimit": {
+          "rolling": "Kamu sudah memakai seluruh batas {hours} jam",
+          "weekly": "Kamu sudah memakai seluruh batas mingguan",
+          "monthly": "Kamu sudah memakai seluruh jatah bulan ini"
+        }
       },
       "plan": {
         "lede": "Stella yang sama di setiap paket. Paket lebih besar memberi lebih banyak penggunaan.",
@@ -79,7 +94,14 @@
       "includes": {
         "media": "Gambar, video, musik, dan 3D",
         "voice": "Dikte dan bacakan",
-        "byok": "Gunakan model dan kunci Anda sendiri"
+        "byok": "Gunakan model dan kunci Anda sendiri",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "mobile": {
         "usageRow": "Bulan ini",

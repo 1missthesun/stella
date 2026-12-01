@@ -18,7 +18,7 @@ import type {
   OwnerPurgeMode,
 } from "./owner-store/registry.js";
 import { createGateHost } from "./owner-store/gate-host.js";
-import { RpcError, toBackendError } from "./owner-store/errors.js";
+import { isUnknownOperation, RpcError, toBackendError } from "./owner-store/errors.js";
 import { crewRefusal } from "./owner-store/crew-scope.js";
 import type { OwnerCrewScope } from "./owner-store/registry.js";
 import { applyOwnerEventsToStore } from "./owner-store/owner-events.js";
@@ -200,6 +200,11 @@ import {
   HOSTING_CAP_MESSAGE,
   HOSTING_DAILY_REQUEST_CAP,
   HOSTING_DAY_KEY,
+  CODE_RESTART_KEY,
+  AGENT_SPARE_KEY,
+  AGENT_CONTAINER_USED_KEY,
+  AGENT_SPARE_RECENT_USE_MS,
+  CODE_RESTART_EVERY_MS,
   OWNER_GATE_RUNNING_GRACE_MS,
   SNAPSHOT_TTL_MS,
   STEER_ACK_TIMEOUT_MS,
@@ -254,6 +259,8 @@ export {
 const turnGrantId = (turnId: string): string => `turn:${turnId}`;
 
 const CONVERSATION_SOCKET_REVOKE_TIMEOUT_MS = 5_000;
+
+type AgentSpare = { sandboxId: string; reservedAt: number };
 
 export class OwnerGate extends OwnerGateCloudDispatch {
   private testClaudeChecked = false;
@@ -629,8 +636,28 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       };
     }
     const response = await run();
+    if (!response.ok && isUnknownOperation(response.error)) await this.#restartOnNewerCode(name);
     await this.scheduleAlarm(Date.now());
     return response;
+  }
+
+  /**
+   * A caller asked for an operation this gate's code doesn't have, so a deploy
+   * hasn't reached this instance yet; it would keep the old code until it next
+   * sleeps. Restarting puts it on the deployed code and the caller's retry
+   * lands there. Rate-limited, so a caller that is simply wrong can't keep the
+   * owner restarting.
+   */
+  async #restartOnNewerCode(name: string): Promise<void> {
+    const last = this.ctx.storage.kv.get<number>(CODE_RESTART_KEY) ?? 0;
+    if (Date.now() - last < CODE_RESTART_EVERY_MS) return;
+    this.ctx.storage.kv.put(CODE_RESTART_KEY, Date.now());
+    await this.ctx.storage.sync();
+    log("error", "owner_gate_code_outdated", {
+      name,
+      version: (this.env as { CF_VERSION_METADATA?: WorkerVersionMetadata }).CF_VERSION_METADATA?.id ?? null,
+    });
+    this.ctx.abort("This owner's code was superseded by a deploy.");
   }
 
   async homeControl(input: {
@@ -705,9 +732,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         gen: ownerGeneration,
         dpk: request.deviceKeyHash,
         kind: "session",
+        ledgerScope: "owner-relay-v2",
         audience: grant.audience,
         budgetMicroCents: grant.budgetMicroCents,
         ...(grant.usageLimit ? { usageLimit: grant.usageLimit.reason } : {}),
+        ...(grant.lighterModelUntil !== null ? { lighterUntil: grant.lighterModelUntil } : {}),
       },
       await capabilitySigningKey(this.env),
       { ttlMs: GATEWAY_SESSION_CAPABILITY_TTL_MS, now },
@@ -849,6 +878,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     usageMode?: "default" | "unlimited";
     resetUsage?: boolean;
     spendAllowance?: boolean;
+    nearLimit?: boolean;
     complimentary?: boolean;
   }): Promise<void> {
     await this.billingWrite((ctx) => setAdminPlan(ctx, input));
@@ -1113,6 +1143,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         ownerId: this.ownerId(),
         ownerGeneration: state.generation,
         writable: state.writable && enforcement?.status !== "suspended",
+        ...(state.purge?.mode === "reset" ? { resetting: true as const } : {}),
         isAnonymous: false,
         identityLevel: state.identityLevel,
         ...(enforcement ? { enforcement } : {}),
@@ -1400,6 +1431,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       now,
       input.holder?.trim() || null,
     );
+    this.ctx.storage.kv.put(AGENT_CONTAINER_USED_KEY, now);
     return {
       ok: true,
       running: held ? running : running + 1,
@@ -1432,10 +1464,41 @@ export class OwnerGate extends OwnerGateCloudDispatch {
 
   async agentContainers(): Promise<string[]> {
     this.ensureSchema();
-    return this.ctx.storage.sql
+    const held = this.ctx.storage.sql
       .exec<{ sandbox_id: string }>(`SELECT sandbox_id FROM agent_containers`)
       .toArray()
       .map((row) => row.sandbox_id);
+    const spare = this.ctx.storage.kv.get<AgentSpare>(AGENT_SPARE_KEY)?.sandboxId;
+    return spare && !held.includes(spare) ? [...held, spare] : held;
+  }
+
+  /**
+   * Names the owner's one spare agent container, booted ahead of its next agent thread: the one already named, else
+   * `candidate`. Null for an owner whose plan has no cloud containers or who has not run one lately.
+   */
+  async reserveAgentSpare(input: { candidate: string; now?: number }): Promise<{ sandboxId: string } | null> {
+    this.ensureSchema();
+    const now = input.now ?? Date.now();
+    const candidate = input.candidate?.trim() ?? "";
+    if (!candidate) throw new TypeError("reserveAgentSpare needs a sandbox id.");
+    const kv = this.ctx.storage.kv;
+    const usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
+    if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) return null;
+    if (!PLAN_CATALOG[billingPlan(this.ownerStore().context(null, now)).plan].cloudContainers) return null;
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (current) return { sandboxId: current.sandboxId };
+    kv.put(AGENT_SPARE_KEY, { sandboxId: candidate, reservedAt: now } satisfies AgentSpare);
+    return { sandboxId: candidate };
+  }
+
+  /** Takes the owner's spare for a new agent thread; the caller boots the next one. */
+  async claimAgentSpare(): Promise<string | null> {
+    this.ensureSchema();
+    const kv = this.ctx.storage.kv;
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (!current) return null;
+    kv.delete(AGENT_SPARE_KEY);
+    return current.sandboxId;
   }
 
   async status(now = Date.now()): Promise<{
@@ -2428,6 +2491,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         preserveExisting: false,
         afterAlarm: true,
       });
+      this.ioProbe.report();
     }
   }
 }

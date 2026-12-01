@@ -4,6 +4,7 @@ import { serveAgentMessageRequest } from "./agent-message.js";
 import { serveAgentViewRequest } from "./agent-view.js";
 import { serveAgentActivityRequest } from "./agent-activity.js";
 import { serveAgentCodeConnectRequest } from "./agent-connect.js";
+import { serveAgentClaudeLoginRequest } from "./agent-claude-login.js";
 import { serveAgentBrowserRequest } from "./agent-browser.js";
 import {
   validNativeStateCheckpointMac,
@@ -31,6 +32,7 @@ import { uploadTurnStateArchive } from "../turn-state-archive.js";
 import {
   parseTurnStateCheckpointRequest,
   publicTurnStateCheckpointReceipt,
+  releaseTurnStateArchiveSession,
   replaceTurnStateArchiveSession,
 } from "../turn-state-checkpoint.js";
 import type {
@@ -40,9 +42,17 @@ import type {
   TurnStateWorkspaceHead,
 } from "../turn-state-registry.js";
 import { worldName } from "../workspace.js";
+import {
+  issueWorldCapability,
+  WORLD_CAPABILITY_TTL_MS,
+} from "../world-capability.js";
+import { builderServiceSecret } from "../secret-rotation.js";
+import type { CloudWorldCapabilityResponse } from "@stella/executor-cloud/cloud-world-capability-protocol";
 import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnAuthorityLostError, OwnerPurgeFenceError, TurnStateOwnerCallError, TurnStateRegistryBookkeepingError, isTurnStateAuthorityError } from "./shared/errors.js";
 import {
+  AGENT_WATCHDOG_DEADLINE_KEY,
+  agentLivenessWindowMs,
   callOrchestratorCliTurnRoute,
   errorMessage,
   exactTurnIdentityMatches,
@@ -411,6 +421,11 @@ export const executeTurnStateCheckpoint = async (
   },
 ): Promise<TurnBrokerTurnStateCheckpointReceipt> => {
   const { turn, operationKey, operation } = args;
+  const startedAt = performance.now();
+  const stepsMs: Record<string, number> = {};
+  const step = (name: string): void => {
+    stepsMs[name] = Math.round(performance.now() - startedAt);
+  };
   await host.assertTurnWritable(turn);
   host.assertAgentTurnIdentity(turn);
   const nativeOnly = turn.agentRole === "orchestrator";
@@ -461,6 +476,7 @@ export const executeTurnStateCheckpoint = async (
       new Error("Turn state preparation receipt was invalid."),
     );
   }
+  step("prepared");
   await host.ctx.storage.transaction(async (transaction) => {
     const current =
       await transaction.get<TurnStateCheckpointOperation>(operationKey);
@@ -492,11 +508,13 @@ export const executeTurnStateCheckpoint = async (
   const archiveSessionId = sessionName(
     `turn-state-${turn.turnId}-${operation.requestId}`,
   );
+  step("writableChecked");
   const session = await replaceTurnStateArchiveSession({
     sandbox,
     sessionId: archiveSessionId,
     commandTimeoutMs: Number(host.env.TURN_TIMEOUT_MS),
   });
+  step("sessionReady");
   try {
     let nativeUpload:
       | Awaited<ReturnType<typeof uploadTurnStateArchive>>
@@ -510,7 +528,13 @@ export const executeTurnStateCheckpoint = async (
           kind: "native",
           threadHash: await nativeStateThreadHash(turn),
         },
+        onStep: (name) => {
+          const [label, detail] = name.split(":");
+          step(`upload.${label}`);
+          if (detail) stepsMs.archiveBytes = Number(detail);
+        },
       });
+      step("nativeUploaded");
       await host.assertTurnWritable(turn);
       host.assertAgentTurnIdentity(turn);
       const archive = nativeUpload.archive;
@@ -523,6 +547,7 @@ export const executeTurnStateCheckpoint = async (
             archive,
           }),
       );
+      step("uploadMarked");
     }
 
     await host.assertTurnWritable(turn);
@@ -537,6 +562,7 @@ export const executeTurnStateCheckpoint = async (
           replayed: boolean;
         }>(turn, "commit", { operationId: prepared.operationId }),
     );
+    step("committed");
     const candidate = committed?.candidate;
     const workspaceHead = committed?.workspaceHead;
     if (
@@ -590,9 +616,20 @@ export const executeTurnStateCheckpoint = async (
         receipt,
       } satisfies TurnStateCheckpointOperation);
     });
+    step("recorded");
     return receipt;
   } finally {
-    await sandbox.deleteSession(session.id).catch(() => undefined);
+    // Answered before the session is gone; the delete finishes in the
+    // background and a replay of this request waits for it.
+    void releaseTurnStateArchiveSession({
+      sandbox,
+      sessionId: archiveSessionId,
+    });
+    log("info", "turn_state_checkpoint_timing", {
+      turnId: turn.turnId,
+      role: turn.agentRole ?? "agent",
+      stepsMs,
+    });
   }
 };
 
@@ -938,6 +975,29 @@ const serveThreadHistoryRequest = (sql: SqlStorage, body: Record<string, unknown
   }
 };
 
+const LIVENESS_WRITE_SLACK_MS = 60_000;
+
+/**
+ * Model output and tool activity reaching the broker are the turn's progress:
+ * each moves its liveness deadline a full window out (written at most once a
+ * minute). A Claude login renewal runs on a timer, so it is not progress.
+ */
+const livenessWrite = (
+  turn: TurnRequest,
+  target: TurnBrokerTarget,
+  current: number | undefined,
+): Record<string, number> => {
+  if (target.kind === "claude-login" || target.kind === "world-capability") {
+    return {};
+  }
+  const next = Date.now() + agentLivenessWindowMs(turn);
+  return typeof current === "number" &&
+    Number.isFinite(current) &&
+    current >= next - LIVENESS_WRITE_SLACK_MS
+    ? {}
+    : { [AGENT_WATCHDOG_DEADLINE_KEY]: next };
+};
+
 const handleBrokerLocalRequest = async (
   host: TurnBrokerHost,
   turn: TurnRequest,
@@ -985,6 +1045,27 @@ const handleBrokerLocalRequest = async (
     }
     if (target.kind === "code-connect") {
       return await serveAgentCodeConnectRequest(host.env, turn, body);
+    }
+    if (target.kind === "claude-login") {
+      return await serveAgentClaudeLoginRequest(host.env, turn, body);
+    }
+    if (target.kind === "world-capability") {
+      const name = await conversationWorldName(
+        host.env,
+        turn.ownerId,
+        turn.conversationId ?? turn.originConversationId,
+        worldName,
+      );
+      return Response.json({
+        capability: await issueWorldCapability({
+          secret: builderServiceSecret(host.env),
+          worldName: name,
+          turnId: turn.turnId,
+          attemptGeneration: turn.attemptGeneration!,
+          now: Date.now(),
+          ttlMs: WORLD_CAPABILITY_TTL_MS,
+        }),
+      } satisfies CloudWorldCapabilityResponse);
     }
     if (target.kind === "cloud-browser") {
       return await serveAgentBrowserRequest(
@@ -1144,7 +1225,7 @@ export const handleTurnBroker = async (
   const payload = parseTurnStateCheckpointRequest(decoded);
 
   const admission = await host.ctx.blockConcurrencyWhile(async () => {
-    const [current, storedRecord, terminal, cancellation, sandboxId] =
+    const [current, storedRecord, terminal, cancellation, sandboxId, livenessDeadline] =
       await Promise.all([
         host.ctx.storage.get<TurnRequest>("turn"),
         host.ctx.storage.get<TurnBrokerRecord>(recordKey),
@@ -1156,6 +1237,7 @@ export const handleTurnBroker = async (
           attemptGeneration: turn.attemptGeneration,
         }),
         host.ctx.storage.get<string>("sandboxId"),
+        host.ctx.storage.get<number>(AGENT_WATCHDOG_DEADLINE_KEY),
       ]);
     if (!storedRecord) return { kind: "missing" as const };
     const running = host.agentTurnExecutions.get(turn.turnId);
@@ -1181,6 +1263,7 @@ export const handleTurnBroker = async (
       bodySha256: requestFingerprint,
     });
     if (!claimed.ok) return { kind: "denied" as const, claimed };
+    const progress = livenessWrite(turn, claimed.target, livenessDeadline);
     if (claimed.disposition === "replay") {
       return {
         kind: "replay" as const,
@@ -1203,10 +1286,12 @@ export const handleTurnBroker = async (
       claimed.target.kind === "agent-message" ||
       claimed.target.kind === "code-connect" ||
       claimed.target.kind === "cloud-browser" ||
+      claimed.target.kind === "claude-login" ||
+      claimed.target.kind === "world-capability" ||
       claimed.target.kind === "orchestrator-tool" ||
       claimed.target.kind === "orchestrator-events"
     ) {
-      await host.ctx.storage.put(recordKey, claimed.record);
+      await host.ctx.storage.put({ [recordKey]: claimed.record, ...progress });
       return {
         kind: "local" as const,
         target: claimed.target,
@@ -1214,7 +1299,7 @@ export const handleTurnBroker = async (
       };
     }
     if (claimed.target.kind !== "builder-callback") {
-      await host.ctx.storage.put(recordKey, claimed.record);
+      await host.ctx.storage.put({ [recordKey]: claimed.record, ...progress });
       return { kind: "unsupported" as const };
     }
     const operation: Extract<
@@ -1232,6 +1317,7 @@ export const handleTurnBroker = async (
     await host.ctx.storage.put({
       [recordKey]: claimed.record,
       [operationKey]: operation,
+      ...progress,
     });
     return { kind: "checkpoint" as const, operation };
   });

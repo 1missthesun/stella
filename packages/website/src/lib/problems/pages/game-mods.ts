@@ -687,27 +687,27 @@ export const GAME_MOD_PAGES: ProblemPage[] = [
       "gta 6 mod support",
       "is the gta 6 pc port safe",
     ],
-    title: "GTA 6 mods: play and mod GTA 6 on your PC",
+    title: "GTA 6 mods on PC: fan ports and mod menus, checked for malware",
     description:
-      "GTA 6 already runs on PC through fan-made ports, and the first mods are out. Stella (stella.sh) checks them for malware, then sets one up with your copy.",
-    h1: "GTA 6 mods: play and mod GTA 6 on PC",
+      "GTA 6 has no PC version yet, but fan ports and mod menus are out. Stella (stella.sh) reads them for malware and tells you what each needs before you run it.",
+    h1: "GTA 6 mods on PC, checked before you run them",
     short: "GTA 6 mods on PC",
-    lede: "GTA 6 on your PC through a fan-made port, checked for malware, with the first mods in.",
+    lede: "The fan-made GTA 6 ports and mod menus, read for malware before anything runs.",
     answer:
-      "GTA 6 has no official PC version yet, but a fan-made PC port runs it and the first mods are out. Stella (stella.sh) reads their code to check they're safe, then sets it up with your copy.",
+      "GTA 6 has no official PC version yet. Fan-made ports run the console version on PC and the first mod menus are out. Stella (stella.sh) reads them for malware and tells you what each needs.",
     gets: [
       "The port and mods checked for malware before anything runs",
-      "GTA 6 on your PC from your copy, mod menu in",
+      "What each one needs to run, in plain words",
       "A message when the PC version is announced",
     ],
     prompt:
-      "Check the GTA 6 PC port and a mod menu are safe, then set them up with my copy. Tell me when the PC version is out.",
+      "Find the newest GTA 6 PC port and mod menu, check them for malware and tell me what they need to run. Message me when the PC version is announced.",
     demo: {
-      ack: "On it. Checking it's safe first.",
-      task: "Setting up GTA 6 on your PC",
-      rows: ["Getting the newest fan-made port", "Reading the port and mod menu for malware", "Adding your game files and mod menu"],
+      ack: "On it. Reading them first.",
+      task: "Checking GTA 6 on PC",
+      rows: ["Finding the newest fan-made port", "Reading the port and mod menu for malware", "Checking what they need"],
       reply:
-        "Done. Both are clean, nothing sends your data anywhere. GTA 6 opens from the desktop shortcut, mod menu in. I'll message you when the PC version is announced.",
+        "Both are clean. The port runs the console version, so it needs those game files and runs slowly for now. I'll message you when the PC version is announced.",
     },
     faq: [
       ["Is GTA 6 on PC?", "Not officially yet. It came out on 19 November 2026 for PS5 and Xbox Series X|S, and reports point to a PC version in 2027."],
@@ -720,7 +720,7 @@ export const GAME_MOD_PAGES: ProblemPage[] = [
     ],
     related: ["game-mods/mod-gta-5", "pc-gaming/fix-fps-drops-in-games", "game-mods/install-fivem-mods"],
     platforms: ["windows"],
-    lastChecked: "2026-11-28",
+    lastChecked: "2026-11-30",
   }),
   shortGuide({
     slug: "mod-gta-5",

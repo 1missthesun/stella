@@ -61,6 +61,11 @@ const KEEP_ALIVE_MS = 60_000;
 const CARD_VIEWPORT = { width: 606, height: 460 };
 /** A frame the engine doesn't answer in time (an engine without `views.frame`) comes from a timer. */
 const FRAME_FALLBACK_MS = 100;
+/**
+ * The engine answers `views.start` within milliseconds. Past this, the view's status says why it
+ * hasn't started (the `view` tool waits 3 s and reports it) and the log says so.
+ */
+const ENGINE_START_WARN_MS = 1500;
 const nativeSetTimeout = globalThis.setTimeout;
 const nativeClearTimeout = globalThis.clearTimeout;
 /** The Rune renderer (ui/views/ViewRenderer.tsx) draws every optional feature. */
@@ -494,6 +499,10 @@ type Entry = {
   liveOff: (() => void) | null;
   /** The data file's time when live data last went into it, so an edit here since then isn't overwritten by older data. */
   liveWrittenAt: number;
+  /** Why its run hasn't started (the engine hasn't answered), for the status file and the `view` tool. */
+  waiting?: string | null;
+  /** Its status file (`statusWriter`): `write` what the session has now, `picked` a new source read from the file. */
+  status?: ReturnType<typeof statusWriter>;
 };
 
 /** The data a view with no file here runs with: the newer of its version's and the account's live data. */
@@ -511,26 +520,45 @@ const elsewhere = new Set<string>();
 /**
  * Keeps the view's status file current while it is open, so the agent tool that wrote the source
  * can tell whether it rendered (and how fast) or what broke, without a channel to this process.
+ * `picked` marks a new source read from the file: it shows as loading until the session has
+ * something of its own (a first tree or a swap, a problem, an end), not the old run's.
  */
-function statusWriter(entry: { filePath: string; sourceHash: string; refs: number }) {
+function statusWriter(entry: { filePath: string; sourceHash: string; refs: number; waiting?: string | null }) {
   const file = viewStatusPath(entry.filePath);
+  let pending: { hash: string; first: number | null; swap: number | null; problem: unknown } | null = null;
   let last = "";
   let lastSource = "";
   let lastStatus = "";
   let lastProblem: unknown = undefined;
   let lastRenderMs: number | null = null;
   let lastShown = false;
+  let lastWaiting: string | null = null;
   let ready = false;
-  return (snapshot: ViewSnapshot) => {
+  let failed = false;
+  const write = (current: ViewSnapshot) => {
+    let snapshot = current;
+    if (pending && pending.hash !== entry.sourceHash) pending = null;
+    if (pending) {
+      const settled =
+        snapshot.status === "failed" ||
+        snapshot.status === "stopped" ||
+        snapshot.problem !== pending.problem ||
+        snapshot.firstRenderMs !== pending.first ||
+        snapshot.swapMs !== pending.swap;
+      if (settled) pending = null;
+      else snapshot = { ...snapshot, status: "loading", problem: null, firstRenderMs: null, swapMs: null };
+    }
     const shown = entry.refs > 0;
     const renderMs = snapshot.swapMs ?? snapshot.firstRenderMs;
+    const waiting = snapshot.status === "loading" ? (entry.waiting ?? null) : null;
     if (
       !entry.sourceHash ||
       (entry.sourceHash === lastSource &&
         snapshot.status === lastStatus &&
         snapshot.problem === lastProblem &&
         renderMs === lastRenderMs &&
-        shown === lastShown)
+        shown === lastShown &&
+        waiting === lastWaiting)
     ) {
       return;
     }
@@ -539,6 +567,7 @@ function statusWriter(entry: { filePath: string; sourceHash: string; refs: numbe
     lastProblem = snapshot.problem;
     lastRenderMs = renderMs;
     lastShown = shown;
+    lastWaiting = waiting;
     const status: Omit<ViewStatusFile, "at"> = {
       filePath: entry.filePath,
       source: entry.sourceHash,
@@ -546,6 +575,7 @@ function statusWriter(entry: { filePath: string; sourceHash: string; refs: numbe
       problem: snapshot.problem,
       renderMs,
       shown,
+      ...(waiting ? { waiting } : {}),
     };
     const text = JSON.stringify(status);
     if (text === last) return;
@@ -556,10 +586,18 @@ function statusWriter(entry: { filePath: string; sourceHash: string; refs: numbe
       const tmp = `${file}.${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify({ ...status, at: Date.now() } satisfies ViewStatusFile));
       renameSync(tmp, file);
-    } catch {
-      // Status is a convenience for the agent; the view runs without it.
+      failed = false;
+    } catch (error) {
+      // The view runs without it, but the `view` tool can't tell what happened: say so once.
+      if (!failed) console.error(`[views] can't write the status of ${basename(entry.filePath)} (${file}):`, error instanceof Error ? error.message : error);
+      failed = true;
     }
   };
+  const picked = (current: ViewSnapshot) => {
+    pending = { hash: entry.sourceHash, first: current.firstRenderMs, swap: current.swapMs, problem: current.problem };
+    write(current);
+  };
+  return { write, picked };
 }
 
 type Message = { toolEvents?: readonly ViewToolEvent[] };
@@ -643,6 +681,39 @@ export function createViewsHost(engine: Engine, on: On) {
     watchLive(entry);
   };
   const vm = engineVm(engine, on);
+  /**
+   * The engine's runs for one entry: a start the engine doesn't answer in time is logged and put in
+   * the view's status, so the `view` tool reports it rather than a bare timeout.
+   */
+  const vmFor = (entry: () => Entry | null): ViewVm => ({
+    async start(program, input, events, limits) {
+      const began = performance.now();
+      let late = false;
+      const name = () => basename(entry()?.filePath ?? "view");
+      const timer = nativeSetTimeout(() => {
+        late = true;
+        console.error(`[views] ${name()}: Stella's engine hasn't started it after ${ENGINE_START_WARN_MS / 1000} s (no answer to views.start)`);
+        const current = entry();
+        if (!current) return;
+        current.waiting = `Stella's window engine didn't start it (no answer in ${ENGINE_START_WARN_MS / 1000} s)`;
+        current.status?.write(current.session.current);
+      }, ENGINE_START_WARN_MS);
+      try {
+        return await vm.start(program, input, events, limits);
+      } catch (error) {
+        console.error(`[views] ${name()}: the engine couldn't start it:`, error instanceof Error ? error.message : error);
+        throw error;
+      } finally {
+        nativeClearTimeout(timer);
+        const current = entry();
+        if (late) console.error(`[views] ${name()}: the engine started it after ${Math.round(performance.now() - began)} ms`);
+        if (current?.waiting) {
+          current.waiting = null;
+          current.status?.write(current.session.current);
+        }
+      }
+    },
+  });
   const noticeListeners = new Set<(notice: ViewNotice) => void>();
   const caps = capabilities(engine, (viewId, kind) => {
     const entry = [...entries.values()].find((e) => e.session.id === viewId);
@@ -696,6 +767,8 @@ export function createViewsHost(engine: Engine, on: On) {
     if (source === entry.lastSource) return;
     entry.lastSource = source;
     entry.sourceHash = viewSourceHash(source);
+    // Picked up: the `view` tool can tell this from a host that never saw the file.
+    entry.status?.picked(entry.session.current);
     if (entry.viewId) identities.remember(entry.filePath, entry.viewId, source);
     const latest = history.latest(entry.filePath);
     const restoring = entry.restoring === source || (latest?.by.kind === "restore" && latest.source === source);
@@ -747,10 +820,11 @@ export function createViewsHost(engine: Engine, on: On) {
     const viewId = identities.lookup(filePath, source);
     const storage = new MovableViewStorage(viewId ? sync.storage(viewId, async () => readLegacy(filePath)) : fileStorage(filePath));
     if (viewId) identities.remember(filePath, viewId, source);
+    let self: Entry | null = null;
     const session = new ViewSession({
       id: hash(filePath),
       title: titleFor(filePath),
-      vm,
+      vm: vmFor(() => (self && entries.get(filePath) === self ? self : null)),
       features: FEATURES,
       storage,
       capabilities: caps,
@@ -764,8 +838,11 @@ export function createViewsHost(engine: Engine, on: On) {
       },
     });
     const entry: Entry = { session, filePath, storage, viewId, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: data === null ? null : JSON.stringify(data), sourceHash: "", remote, live: null, liveOff: null, liveWrittenAt: 0 };
+    self = entry;
     session.setVisible(false);
-    session.subscribe(statusWriter(entry), { passive: true });
+    const status = statusWriter(entry);
+    entry.status = status;
+    session.subscribe(status.write, { passive: true });
     if (process.env.STELLA_VIEWS_LOG === "1") {
       let seen = { first: null as number | null, swap: null as number | null, problem: null as string | null };
       session.subscribe((s) => {
@@ -886,7 +963,12 @@ export function createViewsHost(engine: Engine, on: On) {
   try {
     mkdirSync(outputs, { recursive: true });
     watch(outputs, { recursive: true }, (_event, name) => {
-      if (name) preOpen(String(name));
+      if (!name) return;
+      try {
+        preOpen(String(name));
+      } catch (error) {
+        console.error(`[views] couldn't open ${String(name)}:`, error);
+      }
     });
     const marker = viewHostMarkerPath(dataDir());
     mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });

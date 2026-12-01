@@ -26,11 +26,13 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
   const panelW = useViewport((w) => Math.min(380, w * 0.92), open);
   const panelH = useViewport((_, h) => Math.min(560, h * 0.72), open);
   const conversationId = useUiState().state.conversationId;
-  const computerId = useChatComputer(conversationId)?.id ?? null;
+  const computer = useChatComputer(conversationId);
+  const computerId = computer?.id ?? null;
+  const computerName = computer?.name ?? "";
 
   useEffect(() => {
-    followModelChat(computerId ? conversationId : null);
-  }, [conversationId, computerId]);
+    followModelChat(computerId ? conversationId : null, computerName);
+  }, [conversationId, computerId, computerName]);
 
   useEffect(() => {
     if (visible && open) preloadModelsPicker();

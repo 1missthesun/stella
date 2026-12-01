@@ -37,6 +37,21 @@ export const composerTabMemory = {
       if (!(id in kept)) contexts.delete(id);
     }
   },
+  /** Keeps the open chat's unsent text, so a draft (or a message held back unsent) survives a restart. */
+  keepText(conversationId: string, message: string) {
+    const known = texts.get()[conversationId];
+    if (!message) {
+      if (known && !known.selectedText) composerTabMemory.take(conversationId);
+      else if (known?.message) texts.set((all) => ({ ...all, [conversationId]: { ...known, message: "" } }));
+      return;
+    }
+    if (known?.message === message) return;
+    composerTabMemory.set(conversationId, {
+      message,
+      selectedText: known?.selectedText ?? null,
+      chatContext: contexts.get(conversationId) ?? null,
+    });
+  },
   take(conversationId: string): TabComposerMemory | undefined {
     const memory = composerTabMemory.get(conversationId);
     if (!memory) return undefined;

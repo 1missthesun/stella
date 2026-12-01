@@ -262,7 +262,8 @@
         "reasoningUpdateFailed": "Kunne ikke oppdatere resonneringsnivået.",
         "triggerLabel": "Modell: {model}",
         "unavailable": "Utilgjengelig",
-        "updateFailedTitle": "Kunne ikke oppdatere modellinnstillingene"
+        "updateFailedTitle": "Kunne ikke oppdatere modellinnstillingene",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Motorer",
@@ -580,14 +581,14 @@
         "oneTimeNote": "Engangs, tilbakestilles ikke",
         "used": "Brukt",
         "held": "Reservert av pågående arbeid",
-        "rolling": "Neste {hours} timer",
-        "weekly": "Denne uken",
+        "rolling": "{hours}-timersgrense",
+        "weekly": "Ukentlig grense",
         "resets": "Tilbakestilles {date}",
         "startsNext": "Starter ved neste bruk",
         "credit": "Ekstra kreditt",
         "creditHint": "Brukes når budsjettet i abonnementet ditt er brukt opp.",
         "outTitle": "Bruken din er oppbrukt for nå",
-        "outBody": "Budsjettet ditt tilbakestilles {date}. Legg til kreditt eller oppgrader for å fortsette nå.",
+        "outBody": "Den nullstilles {date}. Legg til kreditt eller oppgrader for å fortsette nå.",
         "outBodyNoDate": "Legg til kreditt eller oppgrader for å fortsette nå.",
         "freeOutTitle": "Du har brukt opp gratisbruken din",
         "freeOutBody": "Velg et abonnement eller legg til kreditt for å fortsette.",
@@ -598,7 +599,18 @@
         "usedMonth": "brukt denne måneden",
         "usedOneTime": "av gratisbruken din brukt",
         "rollingNote": "Fordeler bruken din så én travel periode ikke bruker opp uken.",
-        "weeklyNote": "Fordeler bruken din så én uke ikke bruker opp måneden."
+        "weeklyNote": "Fordeler bruken din så én uke ikke bruker opp måneden.",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Du har brukt {percent} av {hours}-timersgrensen din, så nye chatter bruker den lettere modellen til {date}.",
+          "weekly": "Du har brukt {percent} av den ukentlige grensen din, så nye chatter bruker den lettere modellen til {date}.",
+          "monthly": "Du har brukt {percent} av denne månedens kvote, så nye chatter bruker den lettere modellen til {date}."
+        },
+        "outLimit": {
+          "rolling": "Du har brukt hele {hours}-timersgrensen din",
+          "weekly": "Du har brukt hele den ukentlige grensen din",
+          "monthly": "Du har brukt hele denne månedens kvote"
+        }
       },
       "plan": {
         "title": "Abonnement",
@@ -625,7 +637,14 @@
         "media": "Bilde, video, musikk og 3D",
         "voice": "Diktering og opplesing",
         "drive": "{size} Drive-lagring",
-        "byok": "Bruk egne modeller og nøkler"
+        "byok": "Bruk egne modeller og nøkler",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Ekstra kreditt",
@@ -706,7 +725,12 @@
       "bubble": "Du har brukt opp gratisbruken din av Stella. Koble til ChatGPT-, Claude- eller Gemini-abonnementet ditt for å fortsette gratis, eller få Stella Plus.",
       "pillLead": "Har du Claude, ChatGPT eller Gemini?",
       "pillLeadChatGpt": "Har du ChatGPT?",
-      "pillAction": "Koble til abonnementet ditt"
+      "pillAction": "Koble til abonnementet ditt",
+      "continue": "Jeg har koblet til {plan}. Fortsett.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…"
     }
   },
   "cloudBrowser": {
@@ -2435,6 +2459,7 @@
       "local": {
         "hint": "Enhver lokal OpenAI-kompatibel server, som Ollama.",
         "modelNameAriaLabel": "Navn på lokal modell",
+        "none": "Ingen modellserver kjører på denne datamaskinen. Åpne Ollama eller LM Studio med en nedlastet modell, eller legg til serveren din under Egendefinert.",
         "serverUrlAriaLabel": "URL til lokal server"
       },
       "openRouter": {
@@ -2842,9 +2867,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Avslutt fullskjerm",
+      "fullScreen": "Fullskjerm",
+      "mute": "Demp",
       "pause": "Pause",
       "play": "Spill av",
-      "seek": "Spol"
+      "seek": "Spol",
+      "unmute": "Slå på lyd",
+      "video": "Video",
+      "volume": "Volum"
     },
     "browser": {
       "connected": "Nettleser tilkoblet",

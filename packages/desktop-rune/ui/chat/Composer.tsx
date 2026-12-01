@@ -296,16 +296,18 @@ function ComposerImpl({
   const mentionMarks = useMentionMarks(message, tokens);
   const capped = !(viewer || variant === "sidebar" || (variant === "full" && narrow));
   const shellMaxW = capped ? COMPOSER_MAX_W : undefined;
+  const phone = onPhone();
   const column = viewer
     ? { gap: 6, pt: 0, pb: 0, px: 8 }
     : sidebar
       ? { gap: 6, pt: 4, pb: 8, px: capped ? COMPOSER_CAPPED_PAD_X : narrowWindow ? 6 : 12 }
-      : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 10, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
+      : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: phone ? 10 : 4, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
   // packages/mobile's pill is 56 pt tall (formPill: minHeight 56, 11 pt above and below its 32 pt controls).
-  const phone = onPhone();
   const pillH = phone ? PHONE_PILL_H : MIN_COMPOSER_SHELL_HEIGHT;
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : pillH / 2;
-  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} conversationId={conversationId} />;
+  // The desktop's + is a raised glass droplet inside the pill; the phone's keeps the pill's own glass.
+  const insetGlassAdd = !sidebar && !viewer && !phone;
+  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} conversationId={conversationId} insetGlass={insetGlassAdd} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} conversationId={conversationId} buttonHidden />;
   const field = (
     <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
@@ -405,7 +407,15 @@ function ComposerImpl({
             toolbar fade out where they were (below a shell that has already shrunk to the pill)
             while their new copies fade in. */}
         <col w="full" gap={isExpanded ? 8 : 0} role="form" label="chat-composer" instant={phone}>
-          <row w="full" align="center" gap={8} minH={isExpanded ? undefined : pillH - 2} py={isExpanded ? 0 : onPhone() ? 11 : 6} px={isExpanded ? 0 : sidebar ? 6 : 8}>
+          <row
+            w="full"
+            align="center"
+            gap={8}
+            minH={isExpanded ? undefined : pillH - 2}
+            py={isExpanded ? 0 : phone ? 11 : insetGlassAdd ? 5 : 6}
+            pl={isExpanded ? 0 : insetGlassAdd ? 5 : sidebar ? 6 : 8}
+            pr={isExpanded ? 0 : sidebar ? 6 : 8}
+          >
             {isExpanded ? hiddenFileInput : <box key="add">{addMenu}</box>}
             {field}
             {isExpanded ? null : hiddenFileInput}

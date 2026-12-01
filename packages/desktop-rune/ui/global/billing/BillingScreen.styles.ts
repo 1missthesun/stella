@@ -41,7 +41,7 @@ export const useBillingScreen = sheet((c) => {
     billingMeterTrack: { w: "full", h: 6, radius: 999, clip: 3, fill: track },
     billingMeterTrackCompact: { h: 4, clip: 2 },
     billingMeterUsed: { h: "full", fill: c.textStrong, motion: { dur: 0.35 } },
-    billingMeterUsedFull: { fill: c.destructive },
+    billingMeterUsedFull: { fill: c.textStrong },
     billingMeterHeld: { h: "full", clip: 0 },
     billingMeterCaption: { w: "full", wrap: true, justify: "between", rowGap: 2, gap: 12, mt: 6 },
     billingLegend: { align: "center", gap: 5 },

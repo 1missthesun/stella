@@ -256,7 +256,8 @@
         "reasoningUpdateFailed": "Không cập nhật được mức độ suy luận.",
         "triggerLabel": "Mô hình: {model}",
         "unavailable": "Không khả dụng",
-        "updateFailedTitle": "Không cập nhật được cài đặt mô hình"
+        "updateFailedTitle": "Không cập nhật được cài đặt mô hình",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Engine",
@@ -574,14 +575,14 @@
         "oneTimeNote": "Một lần, không đặt lại",
         "used": "Đã dùng",
         "held": "Giữ cho công việc đang chạy",
-        "rolling": "{hours} giờ tới",
-        "weekly": "Tuần này",
+        "rolling": "Giới hạn {hours} giờ",
+        "weekly": "Giới hạn hằng tuần",
         "resets": "Đặt lại {date}",
         "startsNext": "Bắt đầu khi bạn dùng lần tới",
         "credit": "Tín dụng bổ sung",
         "creditHint": "Được dùng khi ngân sách của gói hết.",
         "outTitle": "Tạm thời bạn đã hết mức sử dụng",
-        "outBody": "Ngân sách của bạn đặt lại {date}. Thêm tín dụng hoặc nâng cấp để tiếp tục ngay.",
+        "outBody": "Giới hạn sẽ đặt lại {date}. Thêm tín dụng hoặc nâng cấp để tiếp tục ngay.",
         "outBodyNoDate": "Thêm tín dụng hoặc nâng cấp để tiếp tục ngay.",
         "freeOutTitle": "Bạn đã dùng hết mức miễn phí",
         "freeOutBody": "Chọn một gói hoặc thêm tín dụng để tiếp tục.",
@@ -592,7 +593,18 @@
         "usedMonth": "đã dùng tháng này",
         "usedOneTime": "mức dùng miễn phí đã dùng",
         "rollingNote": "Phân bổ mức dùng để một lúc bận rộn không dùng hết cả tuần.",
-        "weeklyNote": "Phân bổ mức dùng để một tuần không dùng hết cả tháng."
+        "weeklyNote": "Phân bổ mức dùng để một tuần không dùng hết cả tháng.",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Bạn đã dùng {percent} giới hạn {hours} giờ, nên các cuộc trò chuyện mới dùng mô hình nhẹ hơn đến {date}.",
+          "weekly": "Bạn đã dùng {percent} giới hạn hằng tuần, nên các cuộc trò chuyện mới dùng mô hình nhẹ hơn đến {date}.",
+          "monthly": "Bạn đã dùng {percent} hạn mức tháng này, nên các cuộc trò chuyện mới dùng mô hình nhẹ hơn đến {date}."
+        },
+        "outLimit": {
+          "rolling": "Bạn đã dùng hết giới hạn {hours} giờ",
+          "weekly": "Bạn đã dùng hết giới hạn hằng tuần",
+          "monthly": "Bạn đã dùng hết hạn mức tháng này"
+        }
       },
       "plan": {
         "title": "Gói",
@@ -619,7 +631,14 @@
         "media": "Hình ảnh, video, nhạc và 3D",
         "voice": "Đọc chính tả và đọc to",
         "drive": "{size} dung lượng Drive",
-        "byok": "Dùng mô hình và khóa của riêng bạn"
+        "byok": "Dùng mô hình và khóa của riêng bạn",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Tín dụng bổ sung",
@@ -700,7 +719,12 @@
       "bubble": "Bạn đã dùng hết lượt Stella miễn phí. Kết nối gói ChatGPT, Claude hoặc Gemini để tiếp tục miễn phí, hoặc dùng Stella Plus.",
       "pillLead": "Bạn có Claude, ChatGPT hoặc Gemini?",
       "pillLeadChatGpt": "Bạn có ChatGPT?",
-      "pillAction": "Kết nối gói của bạn"
+      "pillAction": "Kết nối gói của bạn",
+      "continue": "Mình đã kết nối {plan}. Tiếp tục nhé.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…"
     }
   },
   "cloudBrowser": {
@@ -2425,6 +2449,7 @@
       "local": {
         "hint": "Bất kỳ máy chủ cục bộ tương thích OpenAI nào, như Ollama.",
         "modelNameAriaLabel": "Tên mô hình cục bộ",
+        "none": "Không có máy chủ mô hình nào đang chạy trên máy tính này. Hãy mở Ollama hoặc LM Studio với một mô hình đã tải xuống, hoặc thêm máy chủ của bạn trong mục Tùy chỉnh.",
         "serverUrlAriaLabel": "URL máy chủ cục bộ"
       },
       "openRouter": {
@@ -2831,9 +2856,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Thoát toàn màn hình",
+      "fullScreen": "Toàn màn hình",
+      "mute": "Tắt tiếng",
       "pause": "Tạm dừng",
       "play": "Phát",
-      "seek": "Tua"
+      "seek": "Tua",
+      "unmute": "Bật tiếng",
+      "video": "Video",
+      "volume": "Âm lượng"
     },
     "browser": {
       "connected": "Trình duyệt đã kết nối",

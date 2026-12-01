@@ -262,11 +262,7 @@ export const piPendingRows = (args: {
     if (!journal) {
       const before = nextRecordedRow(projection.turns, turn, recordedRowOf);
       if (before) beforeIds.set(message._id, before);
-      messages.push(
-        message.type === "user_message"
-          ? { ...message, payload: { ...message.payload, sendPending: "unsynced" } }
-          : message,
-      );
+      messages.push(message);
       continue;
     }
     if (message.type === "user_message") continue;

@@ -805,6 +805,8 @@ pub struct Props {
     pub muted: bool,
     #[serde(rename = "loopMedia")]
     pub loop_media: bool,
+    /// 0–1; left out is full volume.
+    pub volume: Option<f32>,
 
     // List
     pub estimate: Option<f32>,

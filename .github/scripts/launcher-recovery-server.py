@@ -11,6 +11,7 @@ import http.server
 import json
 import os
 import sys
+import time
 
 port, published, channel = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 
@@ -28,7 +29,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if length:
             self.rfile.read(length)
         if self.path.split("?")[0] == "/api/app-source/bootstrap":
-            body = {"upstream": {"remote": published, "token": "recovery-check"}}
+            # expiresAt as the real backend sends it: Stella's own update check (from before the
+            # launchers fetched for themselves) refuses an answer without it.
+            expires = int(time.time() * 1000) + 3600 * 1000
+            body = {"upstream": {"remote": published, "token": "recovery-check", "expiresAt": expires}}
             self.reply(200, json.dumps(body).encode(), "application/json")
         else:
             self.reply(404)

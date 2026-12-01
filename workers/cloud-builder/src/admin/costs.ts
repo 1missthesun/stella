@@ -39,12 +39,27 @@ type Row = {
   failures: number;
   provider_cost: number;
   charged: number;
+  from_credit: number;
+};
+
+type BillingState = {
+  owner_id: string;
+  plan: string;
+  usage_mode: string;
+  subscription_status: string;
+  credit_balance: number;
+  credit_purchased: number;
+  credit_granted: number;
+  credit_consumed: number;
+  updated_at: number;
 };
 
 type Totals = {
   variableCost: number;
   fixedInfraCost: number;
   charged: number;
+  creditFunded: number;
+  creditRevenue: number;
   attempts: number;
   failures: number;
   estimatedCost: number;
@@ -54,12 +69,20 @@ const emptyTotals = (): Totals => ({
   variableCost: 0,
   fixedInfraCost: 0,
   charged: 0,
+  creditFunded: 0,
+  creditRevenue: 0,
   attempts: 0,
   failures: 0,
   estimatedCost: 0,
 });
 
-const add = (totals: Totals, row: Row) => {
+/** Share of an owner's credit that was paid for rather than granted by an admin. */
+const paidCreditShare = (state: BillingState | undefined): number =>
+  state && state.credit_purchased > 0
+    ? Math.max(0, state.credit_purchased - state.credit_granted) / state.credit_purchased
+    : 1;
+
+const add = (totals: Totals, row: Row, paidShare: number) => {
   if (row.category === "infra_fixed") totals.fixedInfraCost += row.provider_cost;
   else {
     totals.variableCost += row.provider_cost;
@@ -68,6 +91,8 @@ const add = (totals: Totals, row: Row) => {
     if (row.basis === "estimated") totals.estimatedCost += row.provider_cost;
   }
   totals.charged += row.charged;
+  totals.creditFunded += row.from_credit;
+  totals.creditRevenue += row.from_credit * paidShare;
 };
 
 const totalsUsd = (totals: Totals) => ({
@@ -75,6 +100,7 @@ const totalsUsd = (totals: Totals) => ({
   fixedInfraCostUsd: usd(totals.fixedInfraCost),
   allInCostUsd: usd(totals.variableCost + totals.fixedInfraCost),
   chargedUsd: usd(totals.charged),
+  creditFundedUsd: usd(totals.creditFunded),
   attempts: totals.attempts,
   failures: totals.failures,
   estimatedShare: totals.variableCost > 0 ? Number((totals.estimatedCost / totals.variableCost).toFixed(3)) : 0,
@@ -115,7 +141,7 @@ export const costsReport = async (url: URL, database: D1Database): Promise<Respo
     .prepare(
       `SELECT owner_id, plan, category, basis, COUNT(DISTINCT day) AS days,
               SUM(attempts) AS attempts, SUM(failures) AS failures,
-              SUM(provider_cost) AS provider_cost, SUM(charged) AS charged
+              SUM(provider_cost) AS provider_cost, SUM(charged) AS charged, SUM(from_credit) AS from_credit
        FROM owner_cost_daily WHERE day >= ? AND day <= ?
        GROUP BY owner_id, plan, category, basis`,
     )
@@ -128,6 +154,14 @@ export const costsReport = async (url: URL, database: D1Database): Promise<Respo
     )
     .bind(range.from, range.to)
     .all<{ owner_id: string; plan: string; days: number }>();
+  const { results: billingStates } = await database
+    .prepare(
+      `SELECT * FROM owner_billing_state WHERE owner_id IN
+         (SELECT DISTINCT owner_id FROM owner_cost_daily WHERE day >= ? AND day <= ?)`,
+    )
+    .bind(range.from, range.to)
+    .all<BillingState>();
+  const billing = new Map(billingStates.map((state) => [state.owner_id, state]));
 
   const rows = results
     .map((row) => ({ ...row, plan: normalizeBillingPlan(row.plan) }))
@@ -149,10 +183,11 @@ export const costsReport = async (url: URL, database: D1Database): Promise<Respo
   const overall = emptyTotals();
   const owners = new Map<string, Map<string, OwnerPlan>>();
   for (const row of rows) {
-    add(overall, row);
+    const paidShare = paidCreditShare(billing.get(row.owner_id));
+    add(overall, row, paidShare);
     const plans = owners.get(row.owner_id) ?? new Map<string, OwnerPlan>();
     const entry = plans.get(row.plan) ?? { totals: emptyTotals() };
-    add(entry.totals, row);
+    add(entry.totals, row, paidShare);
     plans.set(row.plan, entry);
     owners.set(row.owner_id, plans);
   }
@@ -164,21 +199,55 @@ export const costsReport = async (url: URL, database: D1Database): Promise<Respo
     for (const plan of plans.keys()) overallRevenueCents += revenueCents(ownerId, plan);
   }
 
-  const margin = (revenue: number, totals: Totals) => ({
-    revenueEstimateUsd: Number((revenue / 100).toFixed(2)),
-    marginAfterVariableUsd: Number((revenue / 100 - usd(totals.variableCost)).toFixed(4)),
-    marginAllInUsd: Number((revenue / 100 - usd(totals.variableCost + totals.fixedInfraCost)).toFixed(4)),
-  });
+  const margin = (planRevenueCents: number, totals: Totals) => {
+    const revenueUsd = planRevenueCents / 100 + usd(totals.creditRevenue);
+    return {
+      revenueEstimateUsd: Number(revenueUsd.toFixed(2)),
+      creditRevenueUsd: Number(usd(totals.creditRevenue).toFixed(2)),
+      marginAfterVariableUsd: Number((revenueUsd - usd(totals.variableCost)).toFixed(4)),
+      marginAllInUsd: Number((revenueUsd - usd(totals.variableCost + totals.fixedInfraCost)).toFixed(4)),
+    };
+  };
+  const creditSummary = (ownerIds: Iterable<string>) => {
+    let purchased = 0;
+    let granted = 0;
+    let consumed = 0;
+    let balance = 0;
+    let unlimited = 0;
+    for (const ownerId of new Set(ownerIds)) {
+      const state = billing.get(ownerId);
+      if (!state) continue;
+      purchased += state.credit_purchased;
+      granted += state.credit_granted;
+      consumed += state.credit_consumed;
+      balance += Math.max(0, state.credit_balance);
+      if (state.usage_mode === "unlimited") unlimited += 1;
+    }
+    return {
+      unlimitedOwners: unlimited,
+      lifetimeCredit: {
+        purchasedUsd: usd(purchased - granted),
+        grantedUsd: usd(granted),
+        consumedUsd: usd(consumed),
+        balanceUsd: usd(balance),
+      },
+    };
+  };
 
   let groups: unknown[];
   if (groupBy === "plan") {
-    const byPlan = new Map<string, { totals: Totals; revenue: number; ownerCosts: number[] }>();
+    const byPlan = new Map<
+      string,
+      { totals: Totals; revenue: number; ownerCosts: number[]; creditOwners: number; owners: string[] }
+    >();
     for (const [ownerId, plans] of owners) {
       for (const [plan, entry] of plans) {
-        const group = byPlan.get(plan) ?? { totals: emptyTotals(), revenue: 0, ownerCosts: [] };
+        const group = byPlan.get(plan) ?? { totals: emptyTotals(), revenue: 0, ownerCosts: [], creditOwners: 0, owners: [] };
         for (const key of Object.keys(group.totals) as Array<keyof Totals>) group.totals[key] += entry.totals[key];
         group.revenue += revenueCents(ownerId, plan);
         group.ownerCosts.push(entry.totals.variableCost + entry.totals.fixedInfraCost);
+        if (entry.totals.creditFunded > 0) group.creditOwners += 1;
+        group.owners.push(ownerId);
         byPlan.set(plan, group);
       }
     }
@@ -190,13 +259,15 @@ export const costsReport = async (url: URL, database: D1Database): Promise<Respo
         monthlyBudgetUsd: PLAN_CATALOG[normalizeBillingPlan(plan)].budget.monthlyUsd,
         ...totalsUsd(group.totals),
         ...margin(group.revenue, group.totals),
+        ownersSpendingCredit: group.creditOwners,
+        unlimitedOwners: creditSummary(group.owners).unlimitedOwners,
         perOwnerAllInCost: distribution(group.ownerCosts),
       }));
   } else if (groupBy === "category") {
     const byCategory = new Map<string, { totals: Totals; owners: Set<string>; basis: Map<string, number> }>();
     for (const row of rows) {
       const group = byCategory.get(row.category) ?? { totals: emptyTotals(), owners: new Set(), basis: new Map() };
-      add(group.totals, row);
+      add(group.totals, row, paidCreditShare(billing.get(row.owner_id)));
       group.owners.add(row.owner_id);
       group.basis.set(row.basis, (group.basis.get(row.basis) ?? 0) + row.provider_cost);
       byCategory.set(row.category, group);
@@ -207,6 +278,7 @@ export const costsReport = async (url: URL, database: D1Database): Promise<Respo
         owners: group.owners.size,
         providerCostUsd: usd(group.totals.variableCost + group.totals.fixedInfraCost),
         chargedUsd: usd(group.totals.charged),
+        creditFundedUsd: usd(group.totals.creditFunded),
         attempts: group.totals.attempts,
         failures: group.totals.failures,
         costByBasisUsd: Object.fromEntries([...group.basis].map(([basis, cost]) => [basis, usd(cost)])),
@@ -227,19 +299,33 @@ export const costsReport = async (url: URL, database: D1Database): Promise<Respo
       })
       .sort((a, b) => b.totals.variableCost + b.totals.fixedInfraCost - (a.totals.variableCost + a.totals.fixedInfraCost))
       .slice(0, limit)
-      .map((owner) => ({
-        ownerId: owner.ownerId,
-        plans: owner.plans,
-        ...totalsUsd(owner.totals),
-        ...margin(owner.revenue, owner.totals),
-      }));
+      .map((owner) => {
+        const state = billing.get(owner.ownerId);
+        return {
+          ownerId: owner.ownerId,
+          plans: owner.plans,
+          usageMode: state?.usage_mode ?? null,
+          subscriptionStatus: state?.subscription_status ?? null,
+          ...totalsUsd(owner.totals),
+          ...margin(owner.revenue, owner.totals),
+          lifetimeCredit: state
+            ? {
+                purchasedUsd: usd(state.credit_purchased - state.credit_granted),
+                grantedUsd: usd(state.credit_granted),
+                consumedUsd: usd(state.credit_consumed),
+                balanceUsd: usd(Math.max(0, state.credit_balance)),
+              }
+            : null,
+          billingStateAt: state ? new Date(state.updated_at).toISOString() : null,
+        };
+      });
   }
 
   return json({
     range,
     groupBy,
     ...(planFilter ? { plan: planFilter } : {}),
-    totals: { ...totalsUsd(overall), ...margin(overallRevenueCents, overall) },
+    totals: { ...totalsUsd(overall), ...margin(overallRevenueCents, overall), ...creditSummary(owners.keys()) },
     fixedInfra: {
       costUsd: usd(overall.fixedInfraCost),
       ownerDays: rows.filter((row) => row.category === "infra_fixed").reduce((total, row) => total + row.days, 0),

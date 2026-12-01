@@ -1,3 +1,9 @@
+import {
+  INSTALL_SOURCE_PLANS,
+  isInstallGuideId,
+  type InstallSourcePlan,
+} from "../install-source.js";
+
 export const ANONYMOUS_COUNTS_ENABLED: boolean = true;
 
 export const ANONYMOUS_COUNTS_SCHEMA_VERSION = 1 as const;
@@ -33,6 +39,53 @@ export type FoundViaChoice = FoundViaAnswer | "skipped";
 export const SETUP_STEPS = ["signin", "extras", "chat"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 
+/**
+ * How a launcher's setup of a new install ended, sent by the launcher itself:
+ * `install` is everything before Stella's first window (downloading the app
+ * bundle, Bun and the engine, or cloning), `hydrate` the background setup
+ * after it (git, the checkout's signature, the packages).
+ */
+export const SETUP_OUTCOME_STAGES = ["install", "hydrate"] as const;
+export type SetupOutcomeStage = (typeof SETUP_OUTCOME_STAGES)[number];
+
+/**
+ * `abandoned`: the launcher stopped mid-stage (quit, killed, the computer shut
+ * down), counted by the next launch.
+ */
+export const SETUP_OUTCOMES = ["done", "failed", "abandoned"] as const;
+export type SetupOutcome = (typeof SETUP_OUTCOMES)[number];
+
+/** The step a setup stage was on when it failed or was abandoned. */
+export const SETUP_OUTCOME_STEPS = [
+  "bootstrap",
+  "bundle",
+  "bun",
+  "engine",
+  "git",
+  "source",
+  "sign",
+  "packages",
+  "start",
+  "other",
+] as const;
+export type SetupOutcomeStep = (typeof SETUP_OUTCOME_STEPS)[number];
+
+/** Why a setup stage failed, from its error: a class, never its text. */
+export const SETUP_FAILURE_CAUSES = [
+  "network",
+  "checksum",
+  "disk",
+  "access",
+  "timeout",
+  "tool",
+  "crash",
+  "other",
+] as const;
+export type SetupFailureCause = (typeof SETUP_FAILURE_CAUSES)[number];
+
+/** A stage's seconds are capped at a week. */
+export const SETUP_OUTCOME_MAX_SECONDS = 7 * 24 * 60 * 60;
+
 export const DAY1_MESSAGE_CAP = 30;
 export const TURN_ERRORS_PER_DAY = 10;
 
@@ -49,6 +102,8 @@ export const TURN_ERROR_KINDS = [
   "content-blocked",
   "context-limit",
   "free-allowance-exhausted",
+  "local-model-missing",
+  "local-model-unreachable",
   "malformed-request",
   "model-restriction",
   "network",
@@ -63,6 +118,16 @@ export const TURN_ERROR_KINDS = [
   "no-engine",
 ] as const;
 export type TurnErrorKind = (typeof TURN_ERROR_KINDS)[number];
+
+/**
+ * What a turn error's message says about where it came from, without any of
+ * its text: up to three lowercase tokens joined by ":", e.g.
+ * "mint:429:rate_limited" or "relay:402:budget_exhausted" or "none:none:none".
+ */
+const TURN_ERROR_CAUSE = /^[a-z0-9_]{1,24}(?::[a-z0-9_]{1,40}){0,2}$/;
+
+export const isTurnErrorCause = (value: unknown): value is string =>
+  typeof value === "string" && TURN_ERROR_CAUSE.test(value);
 
 export const ANONYMOUS_COUNT_PLATFORMS = ["darwin", "win32", "linux"] as const;
 export type AnonymousCountPlatform = (typeof ANONYMOUS_COUNT_PLATFORMS)[number];
@@ -96,15 +161,66 @@ export const LINUX_DESKTOPS = [
 ] as const;
 export type LinuxDesktop = (typeof LINUX_DESKTOPS)[number];
 
+/** The desktop app engine that ran on an `active_day`: Rune or Electron. */
+export const APP_ENGINES = ["rune", "electron"] as const;
+export type AppEngine = (typeof APP_ENGINES)[number];
+
+/**
+ * Why that engine ran, when it isn't simply the default: `fallback` (the
+ * launcher went back to the last working version after a new stella-engine
+ * couldn't start), and for Electron `old_launcher` (a launcher from before
+ * Rune), `x11` (Linux without Wayland, which Rune needs), `chosen` (picked by
+ * hand), `no_launcher` (started without one) or `other` (the engine or its
+ * libraries are missing).
+ */
+export const APP_ENGINE_REASONS = [
+  "fallback",
+  "old_launcher",
+  "x11",
+  "chosen",
+  "no_launcher",
+  "other",
+] as const;
+export type AppEngineReason = (typeof APP_ENGINE_REASONS)[number];
+
 export type AnonymousCountEvent =
   | { type: "first_run"; existingInstall: boolean }
   | { type: "engine_chosen"; engine: AnonymousCountEngine }
   | { type: "first_reply"; engine: AnonymousCountEngine }
-  | { type: "active_day"; session?: LinuxSessionType; desktop?: LinuxDesktop }
+  | {
+      type: "active_day";
+      session?: LinuxSessionType;
+      desktop?: LinuxDesktop;
+      appEngine?: AppEngine;
+      appEngineReason?: AppEngineReason;
+    }
   | { type: "found_via"; answer: FoundViaChoice }
   | { type: "setup_step"; step: SetupStep }
   | { type: "day1_message"; n: number; engine: AnonymousCountEngine }
-  | { type: "turn_error"; kind: TurnErrorKind; engine: AnonymousCountEngine };
+  | { type: "turn_error"; kind: TurnErrorKind; engine: AnonymousCountEngine }
+  /** Sent with each counted `turn_error`: its kind and coarse cause. */
+  | { type: "turn_error_cause"; kind: TurnErrorKind; cause: string; engine: AnonymousCountEngine }
+  /** The stella.sh guide the download came from (`niche/slug`), once per install. */
+  | { type: "install_source"; guide: string }
+  /** A Claude, ChatGPT or Gemini plan connected inside Stella, once per plan. */
+  | { type: "plan_connected"; plan: InstallSourcePlan }
+  /** How a launcher's setup stage ended and how long it ran (launchers send it, not the app). */
+  | {
+      type: "setup_outcome";
+      stage: SetupOutcomeStage;
+      outcome: SetupOutcome;
+      step?: SetupOutcomeStep;
+      cause?: SetupFailureCause;
+      seconds: number;
+    };
+
+/** Events an older telemetry worker refuses; a refused batch is resent without them. */
+export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type"]> = new Set([
+  "install_source",
+  "plan_connected",
+  "turn_error_cause",
+  "setup_outcome",
+]);
 
 export type AnonymousCountRequest =
   | { type: "engine_chosen" }
@@ -112,7 +228,8 @@ export type AnonymousCountRequest =
   | { type: "found_via"; answer: FoundViaChoice }
   | { type: "setup_step"; step: SetupStep }
   | { type: "message_sent" }
-  | { type: "turn_error"; kind: TurnErrorKind };
+  | { type: "turn_error"; kind: TurnErrorKind; cause?: string }
+  | { type: "plan_connected"; plan: InstallSourcePlan };
 
 export type AnonymousCountItem = {
   eventId: string;
@@ -159,6 +276,9 @@ export const isSetupStep = (value: unknown): value is SetupStep =>
 export const isTurnErrorKind = (value: unknown): value is TurnErrorKind =>
   isOneOf(value, TURN_ERROR_KINDS);
 
+export const isInstallSourcePlan = (value: unknown): value is InstallSourcePlan =>
+  isOneOf(value, INSTALL_SOURCE_PLANS);
+
 const isEvent = (value: unknown): value is AnonymousCountEvent => {
   if (!isRecord(value)) return false;
   switch (value.type) {
@@ -175,9 +295,12 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
       );
     case "active_day":
       return (
-        hasOnlyKeys(value, ["type", "session", "desktop"]) &&
+        hasOnlyKeys(value, ["type", "session", "desktop", "appEngine", "appEngineReason"]) &&
         (value.session === undefined || isOneOf(value.session, LINUX_SESSION_TYPES)) &&
-        (value.desktop === undefined || isOneOf(value.desktop, LINUX_DESKTOPS))
+        (value.desktop === undefined || isOneOf(value.desktop, LINUX_DESKTOPS)) &&
+        (value.appEngine === undefined || isOneOf(value.appEngine, APP_ENGINES)) &&
+        (value.appEngineReason === undefined ||
+          (value.appEngine !== undefined && isOneOf(value.appEngineReason, APP_ENGINE_REASONS)))
       );
     case "found_via":
       return hasOnlyKeys(value, ["type", "answer"]) && isFoundViaChoice(value.answer);
@@ -197,6 +320,30 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
         hasOnlyKeys(value, ["type", "kind", "engine"]) &&
         isTurnErrorKind(value.kind) &&
         isOneOf(value.engine, ANONYMOUS_COUNT_ENGINES)
+      );
+    case "turn_error_cause":
+      return (
+        hasOnlyKeys(value, ["type", "kind", "cause", "engine"]) &&
+        isTurnErrorKind(value.kind) &&
+        isTurnErrorCause(value.cause) &&
+        isOneOf(value.engine, ANONYMOUS_COUNT_ENGINES)
+      );
+    case "install_source":
+      return hasOnlyKeys(value, ["type", "guide"]) && isInstallGuideId(value.guide);
+    case "plan_connected":
+      return hasOnlyKeys(value, ["type", "plan"]) && isInstallSourcePlan(value.plan);
+    case "setup_outcome":
+      return (
+        hasOnlyKeys(value, ["type", "stage", "outcome", "step", "cause", "seconds"]) &&
+        isOneOf(value.stage, SETUP_OUTCOME_STAGES) &&
+        isOneOf(value.outcome, SETUP_OUTCOMES) &&
+        (value.step === undefined || isOneOf(value.step, SETUP_OUTCOME_STEPS)) &&
+        (value.cause === undefined ||
+          (value.outcome === "failed" && isOneOf(value.cause, SETUP_FAILURE_CAUSES))) &&
+        typeof value.seconds === "number" &&
+        Number.isInteger(value.seconds) &&
+        value.seconds >= 0 &&
+        value.seconds <= SETUP_OUTCOME_MAX_SECONDS
       );
     default:
       return false;
@@ -252,8 +399,30 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
       return String(event.n);
     case "turn_error":
       return event.kind;
+    case "turn_error_cause":
+      return `${event.kind}/${event.cause}`;
+    case "install_source":
+      return event.guide;
+    case "plan_connected":
+      return event.plan;
+    case "setup_outcome":
+      return [event.stage, event.outcome, event.step, event.cause].filter(Boolean).join(":");
   }
 };
 
-export const anonymousCountEngineDetail = (event: AnonymousCountEvent): string =>
-  event.type === "day1_message" || event.type === "turn_error" ? event.engine : "";
+/** The event's number beside its time: a setup stage's seconds. */
+export const anonymousCountValue = (event: AnonymousCountEvent): number | null =>
+  event.type === "setup_outcome" ? event.seconds : null;
+
+/**
+ * The event's engine column: the model engine for `day1_message` and
+ * `turn_error`; for `active_day`, the app engine that ran ("rune",
+ * "electron", or with its reason, "electron:x11").
+ */
+export const anonymousCountEngineDetail = (event: AnonymousCountEvent): string => {
+  if (event.type === "day1_message" || event.type === "turn_error" || event.type === "turn_error_cause")
+    return event.engine;
+  if (event.type === "active_day" && event.appEngine)
+    return event.appEngineReason ? `${event.appEngine}:${event.appEngineReason}` : event.appEngine;
+  return "";
+};

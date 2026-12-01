@@ -25,11 +25,22 @@ export const updateResultTag = (version: string) =>
 
 export const UPDATE_PREPARER_STALE_MS = 90 * 60_000;
 
+export type AppSourceForkRemote = AppSourceRemote & { name: string; defaultBranch: string };
+
 export type AppSourceCalls = {
+  /** The owner's fork (made now if there is none) with a write token, and published Stella with a read token. */
   "appSource.access": {
     args: Record<string, never>;
     result: {
-      fork: AppSourceRemote & { name: string; defaultBranch: string };
+      fork: AppSourceForkRemote;
+      upstream: AppSourceRemote;
+    };
+  };
+  /** As appSource.access, but never makes a fork: `fork` is null until a device has changes of its own to push. */
+  "appSource.remotes": {
+    args: Record<string, never>;
+    result: {
+      fork: AppSourceForkRemote | null;
       upstream: AppSourceRemote;
     };
   };

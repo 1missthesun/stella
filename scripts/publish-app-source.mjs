@@ -44,6 +44,10 @@ const outDir = option("out", "");
 // so they're opt-in: --deps-seed builds them, uploads them unless --out is
 // given, and points the tree's packages/desktop/deps-seed.json at them.
 const depsSeed = args.includes("--deps-seed");
+// The release number ("--release 60") goes into the published commit as a
+// Stella-Release trailer, so counts can name the release an install runs.
+const releaseNumber = option("release", "");
+if (releaseNumber && !/^\d{1,6}$/.test(releaseNumber)) throw new Error(`--release must be a number, got ${releaseNumber}`);
 const depsSeedBaseUrl = option("deps-seed-base-url", "");
 
 const NAMESPACE_BACKENDS = {
@@ -278,7 +282,14 @@ try {
     console.log(`Upstream already matches ${sourceSha.slice(0, 12)}; nothing to publish.`);
     publishedTip = git(["rev-parse", "HEAD"]);
   } else {
-    git(["commit", "-q", "-m", `Stella ${sourceSha.slice(0, 12)}`, "-m", `Stella-Source: ${sourceSha}`]);
+    git([
+      "commit",
+      "-q",
+      "-m",
+      `Stella ${sourceSha.slice(0, 12)}`,
+      "-m",
+      [`Stella-Source: ${sourceSha}`, ...(releaseNumber ? [`Stella-Release: ${releaseNumber}`] : [])].join("\n"),
+    ]);
     git(["push", "-q", remote, "HEAD:refs/heads/main"]);
     publishedTip = git(["rev-parse", "HEAD"]);
     console.log(`Published ${sourceSha.slice(0, 12)} to ${namespace}/${UPSTREAM_REPO} as ${publishedTip}.`);

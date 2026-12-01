@@ -17,7 +17,15 @@ import { responseLanguageSection } from "@stella/runtime/kernel/runner/locale-pr
 import { StellaAgentDoc, type StellaAgentRole } from "./agent-doc.ts";
 import { messageIdsHook } from "./message-ids.ts";
 import { processableImagesHook } from "./processable-images.ts";
-import { ENGINE_MODEL_SECTION, engineModelText, residentContextHook, runsOn } from "./resident-context.ts";
+import {
+  BUILT_IN_MODEL_SECTION,
+  BUILT_IN_MODEL_TEXT,
+  ENGINE_MODEL_SECTION,
+  engineModelText,
+  isBuiltInStellaModel,
+  residentContextHook,
+  runsOn,
+} from "./resident-context.ts";
 import type { StellaAgentPromptId, StellaContextSources } from "./context.ts";
 import { rulesDoc, standingRulesSection, startupDoc } from "./standing-rules.ts";
 
@@ -174,6 +182,16 @@ export function stellaPromptExtension(sources: StellaContextSources, imageBudget
     }),
     section(ENGINE_MODEL_SECTION, async (input) =>
       input.agent.model ? engineModelText(runsOn(input.agent.model.provider, input.agent.model.modelId, input.agent.thinkingLevel)) : undefined,
+    ),
+    section(
+      BUILT_IN_MODEL_SECTION,
+      orchestratorOnly(async (input) =>
+        input.agent.model &&
+        isBuiltInStellaModel(input.agent.model.provider, input.agent.model.modelId) &&
+        input.agent.tools.some((tool) => tool.name === "connect_plan")
+          ? BUILT_IN_MODEL_TEXT
+          : undefined,
+      ),
     ),
     section("working-directory", async (input, context) =>
       sources.env === "cloud" ? undefined : workingDirectory(input, context, sources.homeFolders),

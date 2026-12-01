@@ -31,6 +31,8 @@ export type ModelConfig = {
   fallbackServiceTier?: string;
   providerOptions?: Record<string, Record<string, JSONValue>>;
   fallbackProviderOptions?: Record<string, Record<string, JSONValue>>;
+  /** OpenRouter endpoints for this config, in place of the model's default routing. */
+  openRouterRouting?: OpenRouterProviderRouting;
 };
 
 export const getManagedReasoningEffort = (
@@ -66,31 +68,7 @@ type ModeConfig = RoutedModelConfig & {
   fallbackConfig?: RoutedModelConfig;
 };
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const clone = <T>(value: T): T => structuredClone(value);
-
-const deepMerge = <T>(base: T, patch?: Partial<T>): T => {
-  if (!patch) return clone(base);
-
-  if (!isPlainObject(base) || !isPlainObject(patch)) {
-    return clone((patch as T | undefined) ?? base);
-  }
-
-  const output = clone(base) as Record<string, unknown>;
-  for (const [key, patchValue] of Object.entries(patch)) {
-    if (patchValue === undefined) continue;
-
-    const baseValue = output[key];
-    output[key] =
-      isPlainObject(baseValue) && isPlainObject(patchValue)
-        ? deepMerge(baseValue, patchValue)
-        : clone(patchValue);
-  }
-
-  return output as T;
-};
 
 export const DEEPSEEK_V4_FLASH_FIREWORKS_MODEL =
   "accounts/fireworks/models/deepseek-v4-flash-0731";
@@ -133,14 +111,58 @@ export const MUSE_EMBER_MAX_OUTPUT_TOKENS = 131_072;
  */
 export const MUSE_EMBER_OPENROUTER_PROVIDERS = ["google-vertex/global", "meta"] as const;
 
+/**
+ * Max is Muse Ember's top effort (Artificial Analysis Intelligence Index 36.1 at
+ * max, 34.2 at xhigh). On Stella's short, heavily cached steps it reasons
+ * ~100-250 tokens a call, so max costs ~18% more per call than medium.
+ */
 const MUSE_EMBER_MODEL_CONFIG: ModeConfig = {
   model: MUSE_EMBER_MODEL,
   managedGatewayProvider: "openrouter",
   api: "openai-completions",
   maxOutputTokens: MUSE_EMBER_MAX_OUTPUT_TOKENS,
-  // High is Meta's top level for Muse Ember.
-  providerOptions: { openai: { reasoningEffort: "high" } },
+  providerOptions: { openai: { reasoningEffort: "max" } },
 };
+
+export const GPT_6_1_TERRA_MODEL = "openai/gpt-6.1-terra";
+export const GPT_6_1_TERRA_MAX_OUTPUT_TOKENS = 128_000;
+
+/**
+ * OpenAI's own endpoint, then Azure; never Vertex or the flex/fast tiers.
+ * Prompt caching is per endpoint, so one conversation stays on one of them.
+ */
+export const GPT_6_1_TERRA_OPENROUTER_PROVIDERS = ["openai", "azure"] as const;
+
+/**
+ * High: Intelligence Index 42.5 vs 38.1 at medium and Terminal-Bench 0.43 vs
+ * 0.32, while on Stella's steps Terra reasons only 4-56 tokens a call, so the
+ * cost over medium is ~1% (dev measurements 2026-11-30).
+ */
+export const GPT_6_1_TERRA_PROVIDER_OPTIONS = { openai: { reasoningEffort: "high" } };
+
+/** OpenAI's half-price flex tier: same model, slower to start. */
+export const GPT_6_1_TERRA_FLEX_ROUTING: OpenRouterProviderRouting = {
+  order: ["openai/flex"],
+  allow_fallbacks: false,
+};
+
+/**
+ * Pro and Max tasks (not the main chat) on Terra's flex tier. Off: the plans
+ * that pay most get standard start times until this trade is chosen.
+ */
+export const PAID_TASKS_ON_TERRA_FLEX = false;
+
+const GPT_6_1_TERRA_MODEL_CONFIG: ModeConfig = {
+  model: GPT_6_1_TERRA_MODEL,
+  managedGatewayProvider: "openrouter",
+  api: "openai-completions",
+  maxOutputTokens: GPT_6_1_TERRA_MAX_OUTPUT_TOKENS,
+  providerOptions: GPT_6_1_TERRA_PROVIDER_OPTIONS,
+};
+
+const GPT_6_1_TERRA_TASK_CONFIG: ModeConfig = PAID_TASKS_ON_TERRA_FLEX
+  ? { ...GPT_6_1_TERRA_MODEL_CONFIG, openRouterRouting: GPT_6_1_TERRA_FLEX_ROUTING }
+  : GPT_6_1_TERRA_MODEL_CONFIG;
 
 export type OpenRouterProviderRouting = {
   order?: readonly string[];
@@ -152,6 +174,31 @@ export type OpenRouterProviderRouting = {
 export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRouterProviderRouting>> = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: { only: ["inference-net"], allow_fallbacks: false },
   [MUSE_EMBER_MODEL]: { order: MUSE_EMBER_OPENROUTER_PROVIDERS, allow_fallbacks: false },
+  [GPT_6_1_TERRA_MODEL]: { order: GPT_6_1_TERRA_OPENROUTER_PROVIDERS, allow_fallbacks: false },
+};
+
+/**
+ * Another provider serving the same model at the same price, tried in order when the model's
+ * own provider still refuses (429, a passing 5xx, or no connection) after the gateway's
+ * retries. `longContext` is a provider billing a whole request at `multiplier` times its
+ * listed price once the request's input passes `aboveInputTokens`.
+ */
+export type ManagedModelFallback = {
+  provider: ManagedGatewayProvider;
+  longContext?: { aboveInputTokens: number; multiplier: number };
+};
+
+/** The model's id on Meta's own Model API, which names versions where OpenRouter doesn't. */
+export const META_NATIVE_MODEL_IDS: Readonly<Record<string, string>> = {
+  [MUSE_EMBER_MODEL]: "muse-ember-1.0",
+};
+
+export const MANAGED_MODEL_FALLBACKS: Readonly<Record<string, readonly ManagedModelFallback[]>> = {
+  // Meta's Model API: $0.10 input, $0.004 cached input, $0.50 output per million, no
+  // cache-write charge, 3x for a request over 200K input. Its own team rate limit.
+  [MUSE_EMBER_MODEL]: [
+    { provider: "meta", longContext: { aboveInputTokens: 200_000, multiplier: 3 } },
+  ],
 };
 
 export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
@@ -160,6 +207,7 @@ export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openrouter",
   [GPT_6_LUNA_MODEL]: "openrouter",
   [MUSE_EMBER_MODEL]: "openrouter",
+  [GPT_6_1_TERRA_MODEL]: "openrouter",
 };
 
 export const MANAGED_MODEL_API_OVERRIDES: Readonly<
@@ -168,6 +216,7 @@ export const MANAGED_MODEL_API_OVERRIDES: Readonly<
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openai-completions",
   [GPT_6_LUNA_MODEL]: "openai-completions",
   [MUSE_EMBER_MODEL]: "openai-completions",
+  [GPT_6_1_TERRA_MODEL]: "openai-completions",
 };
 
 export const GEMINI_3_1_FLASH_LITE_MODEL = "google/gemini-3.1-flash-lite";
@@ -205,6 +254,7 @@ const GEMINI_3_8_FLASH_OFFLINE_RESPONDER_CONFIG: ModelConfig = {
 export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   [MUSE_EMBER_MODEL]: effectiveContextWindow(MUSE_EMBER_MODEL, 1_048_576),
   [GPT_6_LUNA_MODEL]: effectiveContextWindow(GPT_6_LUNA_MODEL, 1_050_000),
+  [GPT_6_1_TERRA_MODEL]: effectiveContextWindow(GPT_6_1_TERRA_MODEL, 1_050_000),
   [DEEPSEEK_V4_1_FLASH_MODEL]: 1_040_000,
   [GEMINI_3_8_FLASH_OFFLINE_RESPONDER_MODEL]: 1_048_576,
   [GEMINI_3_1_FLASH_LITE_MODEL]: 1_048_576,
@@ -213,6 +263,7 @@ export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
 export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {
   [MUSE_EMBER_MODEL]: MUSE_EMBER_MAX_OUTPUT_TOKENS,
   [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MAX_OUTPUT_TOKENS,
+  [GPT_6_1_TERRA_MODEL]: GPT_6_1_TERRA_MAX_OUTPUT_TOKENS,
   [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS,
   [GEMINI_3_8_FLASH_OFFLINE_RESPONDER_MODEL]: 65_536,
 };
@@ -235,29 +286,41 @@ const BASE_MODE_CONFIGS: Record<ModelMode, ModeConfig> = {
   max: MUSE_EMBER_MODEL_CONFIG,
 };
 
+/**
+ * Paid plans' smarter model is the "standard" mode; "builder" is the same model
+ * for tasks (where the flex tier can apply). "light" stays Muse Ember everywhere:
+ * Free runs on it, and paid plans start new conversations on it near a limit.
+ */
+const PAID_MODE_OVERRIDES: Partial<Record<ModelMode, ModeConfig>> = {
+  standard: GPT_6_1_TERRA_MODEL_CONFIG,
+  builder: GPT_6_1_TERRA_TASK_CONFIG,
+};
+
 const AUDIENCE_MODE_OVERRIDES: Record<
   ManagedModelAudience,
-  Partial<Record<ModelMode, Partial<ModeConfig>>>
+  Partial<Record<ModelMode, ModeConfig>>
 > = {
   free: {},
-  plus: {},
-  pro: {},
-  max: {},
+  plus: PAID_MODE_OVERRIDES,
+  pro: PAID_MODE_OVERRIDES,
+  max: PAID_MODE_OVERRIDES,
 };
 
-const DEFAULT_AGENT_OVERRIDES: Partial<Record<string, TaskModelSelection>> = {
-  [AGENT_IDS.ORCHESTRATOR]: "light",
-  [AGENT_IDS.GENERAL]: "light",
-};
-
+/**
+ * The main chat and the tasks it starts, per plan: Free on Muse Ember; Plus
+ * with a Terra main chat over Ember tasks; Pro and Max on Terra for both.
+ */
 const AUDIENCE_AGENT_MODE_OVERRIDES: Partial<
   Record<ManagedModelAudience, Partial<Record<string, TaskModelSelection>>>
 > = {
-  free: DEFAULT_AGENT_OVERRIDES,
-  plus: DEFAULT_AGENT_OVERRIDES,
-  pro: DEFAULT_AGENT_OVERRIDES,
-  max: DEFAULT_AGENT_OVERRIDES,
+  free: { [AGENT_IDS.ORCHESTRATOR]: "light", [AGENT_IDS.GENERAL]: "light" },
+  plus: { [AGENT_IDS.ORCHESTRATOR]: "standard", [AGENT_IDS.GENERAL]: "light" },
+  pro: { [AGENT_IDS.ORCHESTRATOR]: "standard", [AGENT_IDS.GENERAL]: "builder" },
+  max: { [AGENT_IDS.ORCHESTRATOR]: "standard", [AGENT_IDS.GENERAL]: "builder" },
 };
+
+/** The model a plan's conversation falls back to near a limit (and Free's). */
+export const LIGHTER_MODEL_MODE: ModelMode = "light";
 
 export const canOverrideStellaModel = (
   audience: ManagedModelAudience,
@@ -280,6 +343,7 @@ const PRO_ALLOWED_STELLA_MODEL_IDS: ReadonlySet<string> = new Set<string>([
   `stella/${DEEPSEEK_V4_1_FLASH_MODEL}`,
   `stella/${GPT_6_LUNA_MODEL}`,
   `stella/${MUSE_EMBER_MODEL}`,
+  `stella/${GPT_6_1_TERRA_MODEL}`,
 ]);
 
 export const resolveManagedModelRouteAlias = (model: string): string =>
@@ -347,6 +411,7 @@ const buildResolvedConfig = (config: ModeConfig): ModelConfig => {
     maxOutputTokens: config.maxOutputTokens,
     serviceTier: config.serviceTier,
     fallbackServiceTier: fallbackConfig?.serviceTier,
+    ...(config.openRouterRouting ? { openRouterRouting: clone(config.openRouterRouting) } : {}),
     providerOptions: config.providerOptions
       ? clone(config.providerOptions)
       : undefined,
@@ -362,10 +427,8 @@ const buildAudienceRawModeCatalog = (
   const rawModeCatalog = {} as Record<ModelMode, ModeConfig>;
 
   for (const mode of MODEL_MODES) {
-    rawModeCatalog[mode] = deepMerge(
-      BASE_MODE_CONFIGS[mode],
-      AUDIENCE_MODE_OVERRIDES[audience][mode],
-    );
+    rawModeCatalog[mode] =
+      AUDIENCE_MODE_OVERRIDES[audience][mode] ?? clone(BASE_MODE_CONFIGS[mode]);
   }
 
   return rawModeCatalog;
@@ -448,7 +511,7 @@ export function isModelMode(value: string): value is ModelMode {
   return Object.prototype.hasOwnProperty.call(BASE_MODE_CONFIGS, value);
 }
 
-export const ADDITIONAL_MANAGED_MODEL_IDS = [] as const;
+export const ADDITIONAL_MANAGED_MODEL_IDS = [GPT_6_1_TERRA_MODEL] as const;
 
 export function listManagedModelIds(): string[] {
   const modelIds = new Set<string>();

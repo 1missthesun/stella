@@ -40,7 +40,7 @@ import {
   type AgentInputSender,
   type AgentStanding,
 } from "@stella/contracts/agent-rules";
-import { helperStoppedText, isUnlistedWaker, starterMessageSender, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
+import { helperStoppedText, helperWaker, isUnlistedWaker, starterMessageSender, teammateWaker, unansweredTeammates, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
 import { AGENT_REPORT_MAX_CHARS, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import {
   DONE_ACCEPTED_TEXT,
@@ -1797,7 +1797,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   const spawnAgent = defineTool({
     name: "spawn_agent",
     description:
-      "Start a background agent. It sees your brief and the user's standing rules, never this conversation. Returns its thread_id at once; its final report arrives later as [Agent completed].",
+      "Start a background agent. It sees your brief and the user's standing rules, never this conversation. Returns its thread_id at once; its final report arrives as a new message after your turn ends, never during it.",
     parameters: obj({
       description: str({
         description: "The agent's name: its area (\"Finance\") or, for a one-off, the work. Distinguishing words first.",
@@ -2934,7 +2934,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   const agentStatus = defineTool({
     name: "agent_status",
     description:
-      "Read-only; for when the user asks how work is going or you need a failure's detail. Without thread_id: everyone you can reach, one line each (thread_id · status · where, when not this computer · last active — name): your agents, teammates, other Stella sessions and cloud sessions; the newest are listed, and older ones stay resumable by a thread_id from history. With thread_id: its status, where it runs, who started it, a short preview of its latest message (not its result) and its latest tool call. A running agent on one call past every time limit says so (status and `long_call`, with that call's latest output): it may be stuck, and stop_agent ends it. An agent's full report arrives on its own as [Agent completed]. reachable: false means neither send_message nor stop_agent can reach it from here.",
+      "Read-only; for when the user asks how work is going or you need a failure's detail. Without thread_id: everyone you can reach, one line each (thread_id · status · where, when not this computer · last active — name): your agents, teammates, other Stella sessions and cloud sessions; the newest are listed, and older ones stay resumable by a thread_id from history. With thread_id: its status, where it runs, who started it, a short preview of its latest message (not its result) and its latest tool call. A running agent on one call past every time limit says so (status and `long_call`, with that call's latest output): it may be stuck, and stop_agent ends it. An agent's full report arrives on its own, as a new message after your turn ends. reachable: false means neither send_message nor stop_agent can reach it from here.",
     parameters: obj({
       thread_id: opt(str({ description: "Optional: the agent to inspect." })),
     }),
@@ -3893,6 +3893,27 @@ export function stellaAgents(host: StellaAgentsHost) {
       return false;
     }, context);
 
+  /** From the task's recent transcript: the agents it messaged (other than its starter) that have not sent it anything since. */
+  const recentTeammates = async (
+    store: { commit<T>(change: (tx: Tx) => Promise<T>, context: Context): Promise<T> },
+    agentConversationId: ConversationId,
+    role: StellaAgentRole,
+    context: Context,
+  ): Promise<string[]> =>
+    store.commit(async (tx) => {
+      const newestFirst: unknown[] = [];
+      let cursor: Parameters<Tx["scanEntries"]>[2];
+      for (let pages = 0; pages < 8; pages += 1) {
+        const page = await tx.scanEntries({ conversationId: agentConversationId, order: "descending" }, 50, cursor);
+        for (const entry of page.items) {
+          if (entry.kind === "pi.user" || entry.kind === "pi.assistant") newestFirst.push(entry.model?.[0]);
+        }
+        cursor = page.next;
+        if (cursor === undefined) break;
+      }
+      return unansweredTeammates(newestFirst, role.startedBy?.threadId);
+    }, context);
+
   type ElsewhereWaitingOnYou = HelperWaitingOnYou & { updatedAt: number };
 
   /**
@@ -3947,6 +3968,35 @@ export function stellaAgents(host: StellaAgentsHost) {
       const asked = await askedStarter(store, agentConversationId, role, context).catch(() => false as const);
       if (asked === "messaged") found.push(STARTER_REPLY_WAKER);
       else if (asked === "asked") found.push(QUESTION_ASKED_WAKER);
+    }
+    // When nothing above can wake it, ask the directory, which knows every agent wherever it runs: a helper whose
+    // record here can't tell (one it started before moving here, say), and a teammate it messaged that is still at
+    // work and can still answer.
+    if (host.directory && found.length === 0) {
+      const directory = host.directory;
+      const unanswered = await recentTeammates(store, agentConversationId, role, context).catch(() => [] as string[]);
+      const helperIds = working.map(([threadId]) => threadId);
+      const teammates = unanswered.filter((threadId) => !(threadId in (helpers?.agents ?? {})));
+      const ids = [...new Set([...helperIds, ...teammates])].slice(0, DIRECTORY_THREAD_IDS_MAX);
+      const lists = await Promise.all([
+        ids.length > 0 ? directory.list(context, { threadIds: ids }).catch(() => undefined) : undefined,
+        directory.list(context).catch(() => undefined),
+      ]);
+      const rows = new Map<string, AgentDirectoryAgentRow>();
+      for (const listed of lists) for (const row of listed && !listed.unavailable ? listed.agents : []) rows.set(row.threadId, row);
+      for (const row of rows.values()) {
+        if (row.threadId === role.threadId) continue;
+        const atWork = isLiveAgentStatus(row.status) && row.status !== "waiting";
+        if (row.parentThreadId === role.threadId || helperIds.includes(row.threadId)) {
+          if (atWork) found.push(helperWaker(row.description));
+          else if (row.status === "waiting" && row.waitingFor) {
+            const wait = helperWait({ waitingFor: row.waitingFor, ...(row.wakers ? { wakers: row.wakers } : {}) });
+            if (wait.live) found.push(helperWaker(row.description, row.waitingFor));
+          }
+        } else if (teammates.includes(row.threadId) && atWork) {
+          found.push(teammateWaker(row.description));
+        }
+      }
     }
     found.push(...(await host.wakeSources(role.threadId).catch(() => [UNLISTED_WORK_WAKER])));
     return { wakers: found, elsewhereWaitingOnYou };

@@ -570,6 +570,9 @@ export const admitSession = async (
   const { snapshot } = input;
   const enforcement = readEnforcement(ctx).enforcement;
   if (enforcement.status === "suspended") return refuse("owner_suspended", 403);
+  if (snapshot.resetting) {
+    return { ok: false, status: 503, code: "account_resetting", retryable: true };
+  }
   if (!snapshot.writable) return refuse(null, 404);
   const identityLevel: IdentityLevel = input.paying
     ? 3

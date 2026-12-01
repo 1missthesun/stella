@@ -458,3 +458,41 @@ export const prewarmOrchestratorCli = async (args: {
     return { ok: false };
   }
 };
+
+/**
+ * Asks the conversation's build session to boot the owner's spare agent container, for an orchestrator that runs
+ * without a container of its own. `eligible: false` when the owner may not have a spare (plan, or no recent cloud
+ * agent).
+ */
+export const prepareOrchestratorAgentSpare = async (args: {
+  env: BuildSessionEnv;
+  ownerId: string;
+  conversationId: string;
+  source: "pi_composer" | "pi_turn" | "pi_claim";
+}): Promise<{ ok: boolean; status?: number; eligible?: boolean }> => {
+  const threadId = orchestratorCliThreadId(args.conversationId);
+  try {
+    const response = await buildSession(args.env, threadId).fetch(
+      "https://build-session/agent-spare/prepare",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-stella-build-session-name": threadId,
+        },
+        body: JSON.stringify({ ownerId: args.ownerId, threadId, source: args.source }),
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    const body = (await response.json().catch(() => null)) as unknown;
+    return {
+      ok: response.ok,
+      status: response.status,
+      ...(isRecord(body) && typeof body.eligible === "boolean"
+        ? { eligible: body.eligible }
+        : {}),
+    };
+  } catch {
+    return { ok: false };
+  }
+};

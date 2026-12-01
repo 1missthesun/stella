@@ -40,13 +40,14 @@ import { ReplyBody } from "./ReplyBody";
 import { hasInlineViews, stripInlineViews } from "./inline-views";
 import { MessageActions } from "./MessageActions";
 import { UserMessageBody } from "./UserMessageBody";
-import { isBrowserUploadId, SendFailedMark, SendPendingMark, UploadFailedMark } from "./SendFailureMarks";
+import { isBrowserUploadId, SendFailedMark, UploadFailedMark } from "./SendFailureMarks";
 import { ReplyPreview } from "./ReplyPreview";
 import { UserAskRecordCard } from "./UserAskRecordCard";
 import { VoiceSessionCard } from "./VoiceSessionCard";
 import { ScheduleNotices } from "./cards/ScheduleNotices";
 import { ReminderFireCard } from "./cards/ReminderFireCard";
 import { WelcomeMessage } from "../features/welcome/WelcomeMessage";
+import { ConnectPlanChoices } from "../features/connect-plan/ConnectPlanChoices";
 import { MessageAttachments } from "./evidence/MessageAttachments";
 import { FilePills } from "./FilePills";
 import { AppPreviewCard } from "./cards/AppPreviewCard";
@@ -323,12 +324,12 @@ export const UserMessageRow = memo(
     });
     const reaction = row.reaction;
     const freshReaction = Boolean(reaction && row.reactionAt && serverNow() - row.reactionAt < 10_000);
+    const userMenu = contextMenu(messageMenu({ text, messageKey: row.id, copyAttachment, onReply: reply, sendFailed: Boolean(row.sendFailed) }));
     return (
       <col
         w="full"
         gap={PART_GAP}
         hoverGroup
-        onContextMenu={onPhone() ? undefined : contextMenu(messageMenu({ text, messageKey: row.id, copyAttachment, onReply: reply, sendFailed: Boolean(row.sendFailed) }))}
       >
         {chips.length > 0 ? <UserContextChips chips={chips} /> : null}
         <AttachmentTileRow items={tiles} align="end" maxW="85%" />
@@ -338,7 +339,7 @@ export const UserMessageRow = memo(
             {text.trim() ? (
               <HeldBubble
                 message={{ role: "user", messageKey: row.id, text, shown: text, onReply: reply, readAloud: false }}
-                bubble={{ maxW: surface.user.maxW, minW: 0, w: "fit", mt: reaction ? 14 : 0, py: surface.user.py, px: surface.user.px, radius: surface.user.radius, fill: tokens.c.chatUserBubbleFill, loop: pop.loop }}
+                bubble={{ maxW: surface.user.maxW, minW: 0, w: "fit", mt: reaction ? 14 : 0, py: surface.user.py, px: surface.user.px, radius: surface.user.radius, fill: tokens.c.chatUserBubbleFill, loop: pop.loop, onContextMenu: onPhone() ? undefined : userMenu }}
               >
                 {(lifted) => (
                   <>
@@ -375,7 +376,7 @@ export const UserMessageRow = memo(
             ) : null}
           </row>
         ) : null}
-        {row.sendFailed ? <SendFailedMark clientMsgId={row.id} reason={row.sendFailed} /> : row.sendPending ? <SendPendingMark state={row.sendPending} sinceMs={row.timestampMs ?? null} /> : null}
+        {row.sendFailed ? <SendFailedMark clientMsgId={row.id} reason={row.sendFailed} /> : null}
       </col>
     );
   },
@@ -532,7 +533,7 @@ export const AssistantMessageRow = memo(
     const menu = contextMenu(messageMenu({ text: hasBody ? copyText : "", messageKey: row.id, renderedText: () => (!hasBody ? null : shouldUseBoundedMarkdownPlaintext(prose.length) ? prose : markdownPlainText(prose)), onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }));
     const phone = onPhone();
     return (
-      <col w="full" hoverGroup onContextMenu={phone ? undefined : menu}>
+      <col w="full" hoverGroup>
         <col w="full" gap={PART_GAP} loop={pop.loop}>
           {row.voiceSession ? <VoiceSessionCard durationMs={row.voiceSession.durationMs} /> : null}
           {conversationId && (pillRefs.length > 0 || pillCompletions.length > 0) ? <ReplyPreview refs={pillRefs} completions={pillCompletions} conversationId={conversationId} /> : null}
@@ -548,11 +549,11 @@ export const AssistantMessageRow = memo(
             <row w="full" minW={0} align="start" gap={4} onSize={tableWidth.onSize}>
               <HeldBubble
                 message={{ role: "assistant", messageKey: row.id, text: copyText, shown: prose, onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }}
-                bubble={{ w: widgets ? "full" : "fit", maxW: surface.assistant.maxW, minW: 0, py: surface.assistant.py, px: surface.assistant.px, radius: surface.assistant.radius, fill: tokens.c.chatAssistantBubbleFillTop, gradient: tokens.gradient.assistantBubble }}
+                bubble={{ w: widgets ? "full" : "fit", maxW: surface.assistant.maxW, minW: 0, py: surface.assistant.py, px: surface.assistant.px, radius: surface.assistant.radius, fill: tokens.c.chatAssistantBubbleFillTop, gradient: tokens.gradient.assistantBubble, onContextMenu: phone ? undefined : menu }}
               >
                 {(lifted) => (
                   <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
-                    {row.welcome ? <WelcomeMessage /> : <ReplyBody text={bodyText} messageKey={row.sourceMessageId ?? row.id} cacheKey={lifted ? `${row.cacheKey ?? row.id}:held` : row.cacheKey} hiddenFilePaths={hiddenFileKeys} onContextMenu={phone ? undefined : menu} textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
+                    {row.welcome ? <WelcomeMessage mark={row.welcome} conversationId={conversationId ?? null} /> : <ReplyBody text={bodyText} messageKey={row.sourceMessageId ?? row.id} cacheKey={lifted ? `${row.cacheKey ?? row.id}:held` : row.cacheKey} hiddenFilePaths={hiddenFileKeys} onContextMenu={phone ? undefined : menu} textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
                     {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" /> : null}
                     {replyFiles.length > 0 ? <FilePills files={replyFiles} variant="bubble" /> : null}
                   </ChatTextColor.Provider>
@@ -581,6 +582,7 @@ export const AssistantMessageRow = memo(
           {hasText ? extractStellaAppLinkSlugs(text).map((slug) => <AppPreviewCard key={`app:${slug}`} slug={slug} />) : null}
           {row.agentCompletion?.sections.map((section) => <AgentUpdateCard key={`update:${section.agentId}`} agentId={section.agentId} />)}
           {hasMapArtifacts && row.mapArtifacts ? <MapRouteCards cards={row.mapArtifacts} /> : null}
+          {row.connectPlan ? <ConnectPlanChoices conversationId={conversationId ?? null} {...(row.connectPlan.recommended ? { recommended: row.connectPlan.recommended } : {})} continueAfter /> : null}
           {row.officePreviewRef ? <OfficePreviewCard previewRef={row.officePreviewRef} /> : null}
           {hasBody ? null : inlineImageStrip}
           {row.sourceDiffPayloads && row.sourceDiffPayloads.length > 0 ? <SourceDiffEndResource batchId={row.id} payloads={row.sourceDiffPayloads} /> : null}

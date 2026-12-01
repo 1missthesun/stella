@@ -7,6 +7,7 @@ import {
   DownloadButton,
   isPhonePlatform,
   PLAY_STORE_URL,
+  useDownloadHref,
   usePlatform,
   type Platform,
 } from "@/components/download-button";
@@ -24,7 +25,8 @@ type Row = {
   action: React.ReactNode;
 };
 
-function DesktopLink({ href, label, phone }: { href: string; label: string; phone: boolean }) {
+function DesktopLink({ href: path, label, phone }: { href: string; label: string; phone: boolean }) {
+  const href = useDownloadHref(path);
   if (phone) return <span className={d.later}>On your computer</span>;
   return (
     <a

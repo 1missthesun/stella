@@ -76,6 +76,11 @@ const AGENT_RUN_RETRY_MS = 3_000;
 const AGENT_RUN_RETRY_MAX_MS = 60_000;
 export const AGENT_RUN_INTERRUPTED_ERROR_CODE = "LOCAL_RUN_INTERRUPTED";
 const DISPATCH_WATCH_POLL_MS = 750;
+// While the gate pushes every change to a dispatch this device placed, a watch
+// only re-reads it this often (in case a frame was lost) and once after each
+// reconnect; without pushes it polls every DISPATCH_WATCH_POLL_MS.
+const DISPATCH_WATCH_PUSHED_POLL_MS = 30_000;
+const UNWATCHED_DISPATCHES_KEPT = 32;
 const DEVICE_PRESENCE_SILENCE_MS = 3 * DEVICE_PRESENCE_PING_INTERVAL_MS + 2_000;
 const DEVICE_PRESENCE_PROBE_MS = 5_000;
 
@@ -363,6 +368,10 @@ export class ExecutionPlacementBridge {
   private lifecycleEpoch = 0;
   private socket: ExecutionPlacementSocket | null = null;
   private socketProven = false;
+  /** When the current socket was proven with `dispatchUpdates`; null without them. */
+  private dispatchUpdatesAt: number | null = null;
+  /** Latest status heard for dispatches nobody watches yet, replayed when a watch starts. */
+  private readonly unwatchedDispatches = new Map<string, DispatchSummary>();
   private pendingConsent: boolean | null = null;
   private socketPingTimer: HostTimerHandle | null = null;
   private socketProbeTimer: HostTimerHandle | null = null;
@@ -605,8 +614,24 @@ export class ExecutionPlacementBridge {
     };
     listeners.add(listener);
     this.dispatchWatchers.set(dispatchId, listeners);
+    const heard = this.unwatchedDispatches.get(dispatchId);
+    if (heard) {
+      this.unwatchedDispatches.delete(dispatchId);
+      queueMicrotask(() => listener(heard));
+    }
+    let readAt = this.steady();
     const poll = forkInterval(DISPATCH_WATCH_POLL_MS, () => {
       if (!active) return;
+      const now = this.steady();
+      const pushedSince = this.socketProven ? this.dispatchUpdatesAt : null;
+      if (
+        pushedSince !== null &&
+        readAt >= pushedSince &&
+        now - readAt < DISPATCH_WATCH_PUSHED_POLL_MS
+      ) {
+        return;
+      }
+      readAt = now;
       void this.getDispatchStatus(dispatchId)
         .then((dispatch) => {
           if (dispatch && isTerminalState(dispatch.state)) handle.unsubscribe();
@@ -630,7 +655,15 @@ export class ExecutionPlacementBridge {
 
   private notifyDispatchWatchers(dispatch: DispatchSummary) {
     const listeners = this.dispatchWatchers.get(dispatch.dispatchId);
-    if (!listeners) return;
+    if (!listeners) {
+      this.unwatchedDispatches.delete(dispatch.dispatchId);
+      this.unwatchedDispatches.set(dispatch.dispatchId, dispatch);
+      if (this.unwatchedDispatches.size > UNWATCHED_DISPATCHES_KEPT) {
+        const oldest = this.unwatchedDispatches.keys().next().value;
+        if (oldest !== undefined) this.unwatchedDispatches.delete(oldest);
+      }
+      return;
+    }
     for (const listener of [...listeners]) {
       try {
         listener(dispatch);
@@ -913,8 +946,9 @@ export class ExecutionPlacementBridge {
   }
 
   private readonly serverFrameHandlers: ServerFrameHandlers = {
-    connected: async () => {
+    connected: async (frame) => {
       this.socketProven = true;
+      this.dispatchUpdatesAt = frame.dispatchUpdates === true ? this.steady() : null;
       this.leases.resetReconnectBackoff();
       this.sendKeepalive();
       this.sendPendingConsent();

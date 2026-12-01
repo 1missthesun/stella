@@ -16,6 +16,7 @@ import type {
 } from "../index.js";
 import type { ReasoningEffortLevel } from "../reasoning-effort.js";
 import type { AnonymousCountRequest } from "../telemetry/anonymous-counts.js";
+import type { InstallGuide } from "../install-source.js";
 import type {
   ShowStellaBuildResult,
   ShowStellaInk,
@@ -396,6 +397,7 @@ import {
   IPC_PREFERENCES_LIST_CLAUDE_CODE_MODELS,
   IPC_PREFERENCES_LIST_MODELS,
   IPC_PREFERENCES_MODELS_UPDATED,
+  IPC_PREFERENCES_LOCAL_MODELS_CHANGED,
   IPC_PREFERENCES_READ_ALOUD_CHANGED,
   IPC_PREFERENCES_SET_LOCKED_COMPUTER_USE,
   IPC_PREFERENCES_SET_MODELS,
@@ -410,6 +412,7 @@ import {
   IPC_ANONYMOUS_COUNTS_SET,
   IPC_ANONYMOUS_COUNTS_RECORD,
   IPC_APP_RELEASE_INFO,
+  IPC_INSTALL_SOURCE_GUIDE,
   IPC_PREFERENCES_SET_WAKE_WORD,
   IPC_PREFERENCES_WAKE_WORD_CHANGED,
   IPC_PROMPT_PRESETS_DELETE,
@@ -1213,6 +1216,7 @@ export type IpcInvokeContract = {
   >;
   [IPC_ANONYMOUS_COUNTS_RECORD]: Invoke<[request: AnonymousCountRequest], void>;
   [IPC_APP_RELEASE_INFO]: Invoke<[], { appVersion: string; platform: string }>;
+  [IPC_INSTALL_SOURCE_GUIDE]: Invoke<[], InstallGuide | null>;
   [IPC_PREFERENCES_GET_READ_ALOUD]: Invoke<[], boolean>;
   [IPC_PREFERENCES_SET_READ_ALOUD]: Invoke<
     [enabled: boolean],
@@ -1299,7 +1303,7 @@ export type IpcInvokeContract = {
     }
   >;
   [IPC_PREFERENCES_LIST_MODELS]: Invoke<
-    [options?: { forceRefresh?: boolean }],
+    [options?: { forceRefresh?: boolean; discoverLocalModels?: boolean }],
     RuntimeModelCatalogSnapshot
   >;
 
@@ -1801,6 +1805,7 @@ export type IpcEventContract = {
   [IPC_PREFERENCES_READ_ALOUD_CHANGED]: boolean;
   [IPC_PREFERENCES_WAKE_WORD_CHANGED]: boolean;
   [IPC_PREFERENCES_MODELS_UPDATED]: RuntimeModelCatalogSnapshot;
+  [IPC_PREFERENCES_LOCAL_MODELS_CHANGED]: void;
   [IPC_CLAUDE_ACCOUNTS_CHANGED]: void;
   [IPC_ANTIGRAVITY_SIGN_IN_PROGRESS]: AntigravitySignInProgress;
   [IPC_CLAUDE_ACCOUNTS_INSTALL_PROGRESS]: ClaudeCliInstallProgress;

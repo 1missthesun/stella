@@ -101,7 +101,7 @@ export default async function ProblemPageRoute({ params }: Params) {
             <BackLink href={nichePath(niche)}>{niche.name}</BackLink>
             <HowTitle text={page.h1} />
             <p className={h.sub}>{page.lede}</p>
-            <HeroCta />
+            <HeroCta guide={`${niche.slug}/${page.slug}`} />
             {niche.needsTopModel ? (
               <PlanCallout recommended={niche.recommended} body={niche.planBody} className={h.plan} />
             ) : niche.recommended ? (

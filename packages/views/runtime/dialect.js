@@ -1251,6 +1251,9 @@ function themeColor(kind, color) {
         if (!src) for (const c of children) if (isElement(c) && c.type === "source" && c.props.src) { src = c.props.src; break; }
         const out = { src: String(src || "") };
         for (const k of ["autoplay", "autoPlay", "loop", "muted"]) if (props[k]) out[k === "autoPlay" ? "autoplay" : k] = true;
+        // Players have controls by default; only an explicit `controls={false}` takes them away.
+        if (props.controls === false) out.controls = false;
+        if (tag === "audio" && typeof props.title === "string") out.title = props.title;
         el = h(tag === "video" ? api.Video : api.Audio, withKey(out, key));
         break;
       }

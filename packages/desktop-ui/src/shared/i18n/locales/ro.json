@@ -268,7 +268,8 @@
         "reasoningUpdateFailed": "Actualizarea efortului de raționare a eșuat.",
         "triggerLabel": "Model: {model}",
         "unavailable": "Indisponibil",
-        "updateFailedTitle": "Nu s-au putut actualiza setările de model"
+        "updateFailedTitle": "Nu s-au putut actualiza setările de model",
+        "planSuffix": "plan"
       },
       "modelMention": {
         "enginesLabel": "Motoare",
@@ -586,14 +587,14 @@
         "oneTimeNote": "O singură dată, nu se resetează",
         "used": "Folosit",
         "held": "Rezervat de lucrul în desfășurare",
-        "rolling": "Următoarele {hours} ore",
-        "weekly": "Săptămâna aceasta",
+        "rolling": "Limită de {hours} ore",
+        "weekly": "Limită săptămânală",
         "resets": "Se resetează {date}",
         "startsNext": "Începe la următoarea utilizare",
         "credit": "Credit suplimentar",
         "creditHint": "Folosit când bugetul planului tău se termină.",
         "outTitle": "Ai epuizat utilizarea deocamdată",
-        "outBody": "Bugetul tău se resetează {date}. Adaugă credit sau treci la un plan superior ca să continui acum.",
+        "outBody": "Se resetează {date}. Adaugă credit sau fă upgrade ca să continui acum.",
         "outBodyNoDate": "Adaugă credit sau treci la un plan superior ca să continui acum.",
         "freeOutTitle": "Ai folosit utilizarea gratuită",
         "freeOutBody": "Alege un plan sau adaugă credit ca să continui.",
@@ -604,7 +605,18 @@
         "usedMonth": "folosit luna aceasta",
         "usedOneTime": "din utilizarea gratuită folosit",
         "rollingNote": "Îți împarte utilizarea ca o perioadă aglomerată să nu consume toată săptămâna.",
-        "weeklyNote": "Îți împarte utilizarea ca o săptămână să nu consume toată luna."
+        "weeklyNote": "Îți împarte utilizarea ca o săptămână să nu consume toată luna.",
+        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
+        "lighterModel": {
+          "rolling": "Ai folosit {percent} din limita de {hours} ore, așa că chaturile noi folosesc modelul mai ușor până la {date}.",
+          "weekly": "Ai folosit {percent} din limita săptămânală, așa că chaturile noi folosesc modelul mai ușor până la {date}.",
+          "monthly": "Ai folosit {percent} din alocarea acestei luni, așa că chaturile noi folosesc modelul mai ușor până la {date}."
+        },
+        "outLimit": {
+          "rolling": "Ai folosit toată limita de {hours} ore",
+          "weekly": "Ai folosit toată limita săptămânală",
+          "monthly": "Ai folosit toată alocarea acestei luni"
+        }
       },
       "plan": {
         "title": "Plan",
@@ -631,7 +643,14 @@
         "media": "Imagine, video, muzică și 3D",
         "voice": "Dictare și citire cu voce tare",
         "drive": "{size} spațiu Drive",
-        "byok": "Folosește propriile modele și chei"
+        "byok": "Folosește propriile modele și chei",
+        "freeReach": "~45 replies or ~10 min live voice (one-time)",
+        "plusReach": "~500 replies or ~300 min live voice a month",
+        "proReach": "~450 smarter replies or ~800 min live voice a month",
+        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "smarterChat": "Smarter model in chat",
+        "smarterEverywhere": "Smarter model in chat and every task",
+        "manyTasks": "Run many tasks at once"
       },
       "credit": {
         "title": "Credit suplimentar",
@@ -712,7 +731,12 @@
       "bubble": "Ai folosit utilizarea gratuită Stella. Conectează abonamentul ChatGPT, Claude sau Gemini ca să continui gratuit, sau ia Stella Plus.",
       "pillLead": "Ai Claude, ChatGPT sau Gemini?",
       "pillLeadChatGpt": "Ai ChatGPT?",
-      "pillAction": "Conectează-ți planul"
+      "pillAction": "Conectează-ți planul",
+      "continue": "Am conectat {plan}. Continuă.",
+      "orConnect": "Or connect a plan you already have",
+      "orConnectChatGpt": "Or connect your ChatGPT plan",
+      "planReady": "Your {plan} plan is active.",
+      "planSending": "Your {plan} plan is active. Sending your message…"
     }
   },
   "cloudBrowser": {
@@ -2445,6 +2469,7 @@
       "local": {
         "hint": "Orice server local compatibil cu OpenAI, precum Ollama.",
         "modelNameAriaLabel": "Nume model local",
+        "none": "Pe acest computer nu rulează niciun server de modele. Deschide Ollama sau LM Studio cu un model descărcat sau adaugă serverul tău la Personalizat.",
         "serverUrlAriaLabel": "URL server local"
       },
       "openRouter": {
@@ -2853,9 +2878,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Ieși din ecran complet",
+      "fullScreen": "Ecran complet",
+      "mute": "Dezactivează sunetul",
       "pause": "Pauză",
       "play": "Redă",
-      "seek": "Derulează"
+      "seek": "Derulează",
+      "unmute": "Activează sunetul",
+      "video": "Videoclip",
+      "volume": "Volum"
     },
     "browser": {
       "connected": "Browser conectat",

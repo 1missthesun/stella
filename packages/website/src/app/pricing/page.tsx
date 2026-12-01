@@ -44,12 +44,16 @@ const INCLUDED_ICONS: Record<(typeof INCLUDED_IN_EVERY_PLAN)[number], LucideIcon
 
 const QUESTIONS = [
   {
-    q: "What does the usage budget pay for?",
-    a: "Everything Stella runs for you on its own servers: its models, the tasks it works on, image, video, music and 3D, voice, web search, maps, the cloud browser, and hosted apps. It all draws from one budget, so you spend it on whatever you use most.",
+    q: "What's the difference between Plus, Pro and Max?",
+    a: "Plus uses a smarter model for your main chat (about 500 replies or 300 minutes of live voice a month). Pro uses that smarter model everywhere — in chat and in every task — with more budget and voice (about 450 smarter replies or 800 minutes of live voice) and lets you run many tasks at once. Max gives you the same smarter model everywhere with more than twice the budget (about 950 smarter replies or 1,700 minutes of live voice).",
   },
   {
-    q: "What happens when I run out?",
-    a: "Stella pauses until your usage resets. Add extra credit to keep going right away, or move to a bigger plan. Shorter limits spread your usage across the month, so one busy day can't use it all up.",
+    q: "What does the usage budget pay for?",
+    a: "Everything Stella runs for you on its own servers: its models, the tasks it works on, image, video, music and 3D, live voice, web search, maps, the cloud browser, and hosted apps. Replies and voice share one budget, so you spend it on whatever you use most.",
+  },
+  {
+    q: "What happens when I get close to a limit?",
+    a: "5-hour and weekly limits pace your usage across the month. Near a limit, new chats and tasks start on a lighter model until it resets, while conversations already running keep their model. If you hit 100%, Stella pauses until the reset — add extra credit or move to a bigger plan to keep going right away.",
   },
   {
     q: "Do my own models count against it?",
@@ -123,7 +127,7 @@ export default function Pricing() {
           <h2 id="pace-title" className={pg.h2}>
             Paced to last the month
           </h2>
-          <p>Short limits reset in hours, not weeks. Extra credit covers the gap.</p>
+          <p>5-hour and weekly limits reset quickly. Near a limit, new chats use a lighter model until it resets; extra credit covers the gap.</p>
         </div>
         <div className={pr.stage}>
           <PaceVisual />

@@ -26,6 +26,8 @@ import { panelSurface } from "./surfaces";
 import { isViewFile } from "../views/ViewTabContent";
 import { viewLiveKey } from "@stella/views/paths";
 import { ChatRowIndexContext, ChatRowVisibilityContext, createRowVisibilityStore } from "./row-visibility";
+import { hasPendingContextMenu } from "./context-menu";
+import { minimizedTray } from "../shell/dock/minimized-tray-store";
 
 type LegendSummedPadding = "padding" | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft";
 
@@ -496,6 +498,14 @@ export const ChatTimeline = memo(function ChatTimeline({
   // border-box `max-width` does, so the rows keep their width once the padding moves to the viewport.
   const column = { w: "full", maxW: maxW === undefined ? undefined : Math.max(0, maxW - padding.pl - padding.pr), selfAlign: "center" } as const;
 
+  const onEmptyCanvasContextMenu = useCallback(() => {
+    if (surfaceVariant === "sidebar") return;
+    setTimeout(() => {
+      if (hasPendingContextMenu()) return;
+      minimizedTray.toggleLast();
+    }, 0);
+  }, [surfaceVariant]);
+
   const fallback = (children: ReactNode, status?: { role: "status"; label: string }) => (
     <col
       id={scrollId}
@@ -507,6 +517,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       align="center"
       {...status}
       onSize={mainChat ? (r) => { chatFit.view = r.h; chatFit.content = 0; } : undefined}
+      onContextMenu={onEmptyCanvasContextMenu}
       onLayout={() => {
         laidOutRef.current = true;
         markReady();
@@ -527,6 +538,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       scrollFade={underGlass ? undefined : { top: { size: SESSION_TOP_FADE, linear: true }, ...(padding.pb > 0 ? { bottom: { size: padding.pb, stops: SESSION_END_FADE_STOPS } } : {}) }}
       onScroll={list?.onScroll}
       onSize={mainChat ? (r) => { chatFit.view = r.h; } : undefined}
+      onContextMenu={onEmptyCanvasContextMenu}
       onLayout={() => {
         laidOutRef.current = true;
         markReady();

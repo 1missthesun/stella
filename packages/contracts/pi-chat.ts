@@ -1,3 +1,4 @@
+import type { InstallGuide } from "./install-source.js";
 import type { AgentStatus } from "./agent-status.js";
 import type { LocalAgentPause } from "./agent-pause.js";
 import type { ChatContext } from "./index.js";
@@ -217,7 +218,7 @@ export type PiChatRequest =
     }
   | { op: "move"; conversationId: string; target: PiChatMoveTarget }
   | { op: "importLocal"; conversationId: string; fromConversationId: string }
-  | { op: "welcome"; conversationId: string };
+  | { op: "welcome"; conversationId: string; guide?: InstallGuide };
 
 /** A chat kept on this computer, read as a journal (what the device link serves a paired device). */
 export type PiJournalRequest =
@@ -504,7 +505,7 @@ export const piTerminalNotice = (message: {
           (message.errorMessage?.trimStart().startsWith("[claude-code/not-installed]")
             ? "Stella couldn't answer: Claude Code isn't installed on this computer."
             : null) ??
-          (/^\s*\[claude-code\/(?:login-required|keychain-unreachable)\]/.test(message.errorMessage ?? "")
+          (/^\s*\[(?:claude-code\/(?:login-required|keychain-unreachable)|local-model\/(?:unreachable|missing))\]/.test(message.errorMessage ?? "")
             ? (message.errorMessage ?? "").replace(ENGINE_ERROR_MARK, "").trim()
             : null) ??
           `Stella couldn't answer: ${message.errorMessage?.replace(ENGINE_ERROR_MARK, "").trim() || "the model request failed."}`,

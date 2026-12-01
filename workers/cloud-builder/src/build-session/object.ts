@@ -13,6 +13,7 @@ import {
 } from "../turn-start-request.js";
 import {
   acceptAgentTurn,
+  adoptRunningAgentTurn,
   admitAgentTurnThroughOwnerGate,
   turnRequestFromAgentStart,
 } from "./admission.js";
@@ -22,6 +23,7 @@ import { createBuildSessionHost, type BuildSessionInternals } from "./host.js";
 import { retryOwnerFenceLeaseRetirements } from "./owner-fence-leases.js";
 import { retryOwnerEventDebt } from "./session-core.js";
 import {
+  prepareOwnerAgentSpare,
   prewarmOrchestratorContainer,
   retryDueSandboxDestroyDebts,
 } from "./session-sandbox.js";
@@ -33,9 +35,11 @@ import {
 } from "./shared/errors.js";
 import {
   builderFallbackTranscriptKey,
+  errorMessage,
   HEADER_BUILD_SESSION_NAME,
   HEADER_TURN_BROKER_ENDPOINT,
   json,
+  log,
   turnDispatchIdentity,
 } from "./shared/keys.js";
 import type {
@@ -54,14 +58,24 @@ import { handleTurnBroker } from "./turn-broker.js";
 
 export class BuildSessionObject extends DurableObject<Env> {
   private readonly host: BuildSessionInternals;
+  private readonly adoption: Promise<void>;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     configureThreadTranscriptCrypto(ctx.storage.sql, storageKeks(env));
     this.host = createBuildSessionHost(ctx, env);
+    this.adoption = adoptRunningAgentTurn(this.host).catch((error) => {
+      log("error", "agent_turn_adoption_check_failed", {
+        message: errorMessage(error),
+      });
+    });
+    // Measured on dev: the alarm that wakes a restarted instance can run before the
+    // constructor's blockConcurrencyWhile callback, so every entry point also awaits it.
+    void ctx.blockConcurrencyWhile(() => this.adoption);
   }
 
   async alarm(): Promise<void> {
+    await this.adoption;
     await retryDueSandboxDestroyDebts(this.host);
     await retryOwnerFenceLeaseRetirements(this.host);
     await retryOwnerEventDebt(this.host);
@@ -73,6 +87,7 @@ export class BuildSessionObject extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    await this.adoption;
     const url = new URL(request.url);
     if (url.pathname === "/turn-broker") {
       return await handleTurnBroker(this.host, request);
@@ -94,6 +109,9 @@ export class BuildSessionObject extends DurableObject<Env> {
     }
     if (url.pathname === "/orchestrator-turn/prewarm") {
       return await prewarmOrchestratorContainer(this.host, request);
+    }
+    if (url.pathname === "/agent-spare/prepare") {
+      return await prepareOwnerAgentSpare(this.host, request);
     }
     if (url.pathname === "/steer") {
       return await steerContainerAgent(this.host, request);

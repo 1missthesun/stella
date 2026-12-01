@@ -13,6 +13,8 @@ import {
   takeOrphanedAgentProcesses,
 } from "../kernel/shared/agent-process-registry.js";
 import { closeRuntimeTelemetry } from "../observability/runtime-telemetry.js";
+import { applyStellaNodeCompileCache } from "@stella/node-shared/shared/compile-cache.js";
+import { startCompileCacheUpkeep } from "../kernel/upkeep/compile-cache.js";
 import type { JsonRpcPeer } from "@stella/contracts/protocol/rpc-peer";
 import { STELLA_RUNTIME_CLIENT_PROTOCOL_VERSION } from "@stella/contracts/protocol/runtime-client";
 import { sleepMs } from "./effect-runtime.js";
@@ -73,6 +75,8 @@ const parseEntryArgs = (argv: string[]): ParsedArgs => {
 const SHUTDOWN_DEADLINE_MS = 5_000;
 
 const main = async () => {
+  // Every shell, agent and CLI the worker starts inherits this: their Bun and Node keep bytecode on disk, not in /tmp.
+  applyStellaNodeCompileCache(process.env);
   const cliArgs = parseEntryArgs(process.argv.slice(2));
   const transportResult = parseWorkerListenUrl(cliArgs.listenUrl);
   if (!transportResult.ok) {
@@ -187,6 +191,7 @@ const main = async () => {
       });
     }
     configureAgentProcessRegistry(agentRegistryFile);
+    finalizers.push(startCompileCacheUpkeep((event, data) => logger.process(event, data)));
     authKey = await ensureRuntimeAuthKey(lifecycle.paths.authKeyFile);
     serverIdentity = createRuntimeServerIdentity({
       rootHash: lifecycle.paths.rootHash,

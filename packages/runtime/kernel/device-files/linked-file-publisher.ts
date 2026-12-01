@@ -4,6 +4,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { BackendClient } from "@stella/contracts/backend/client";
 import type { DeviceFileRecordInput } from "@stella/contracts/backend/drive";
+import { uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import { isCloudWorkspacePath } from "@stella/contracts/cloud-world-paths";
 import {
   DEVICE_FILE_COPY_LIMITS,
@@ -231,27 +232,24 @@ export const createLinkedFilePublisher = (deps: {
     bytes: Uint8Array,
     contentType: string,
   ) => {
-    const prepared = await client.call("drive.prepareUpload", {
-      path: drivePath,
-      sizeBytes: bytes.byteLength,
-      contentType,
-    });
-    const response = await putSignedUpload({
-      url: prepared.uploadUrl,
-      contentType: prepared.contentType,
-      body: bytes,
-      label: `Publishing ${drivePath}`,
-      ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
-    });
-    if (!response.ok) {
-      throw new Error(`Drive upload failed (${response.status}).`);
-    }
-    return await client.call("drive.finalizeUpload", {
-      path: prepared.path,
-      uploadId: prepared.uploadId,
-      contentType: prepared.contentType,
-      source: "agent",
-    });
+    // The path is this device's copy of one of its files: what it publishes there is its latest.
+    return await uploadDriveFile(
+      client,
+      { path: drivePath, sizeBytes: bytes.byteLength, contentType, source: "agent" },
+      async (prepared) => {
+        const response = await putSignedUpload({
+          url: prepared.uploadUrl,
+          contentType: prepared.contentType,
+          body: bytes,
+          label: `Publishing ${drivePath}`,
+          ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+        });
+        if (!response.ok) {
+          throw new Error(`Drive upload failed (${response.status}).`);
+        }
+      },
+      "replace",
+    );
   };
 
   const publishThumbnail = async (

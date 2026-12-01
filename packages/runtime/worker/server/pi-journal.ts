@@ -6,6 +6,7 @@ import { promises as fs } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { DesktopJournal, JournalReadRecord, RelayedMessage } from "@stella/agent/host/desktop-journal";
 import { BackendClient } from "@stella/contracts/backend/client";
+import { uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
 import type { OpenSession } from "./sessions.js";
 import { JOURNAL_CHECKPOINT_PATH, type JournalCheckpointPublish } from "@stella/contracts/journal-checkpoint";
@@ -83,25 +84,27 @@ const uploadRelayed = async (auth: () => SiteAuth | null, message: RelayedMessag
       if (item.bytes.byteLength <= 0 || item.bytes.byteLength > RELAY_ATTACHMENT_MAX_BYTES) {
         throw new Error(`${item.name} is too large to send on to where Stella runs.`);
       }
-      const prepared = await client.call("drive.prepareUpload", {
-        path: `Chat Attachments/relayed/${message.clientMsgId}/${String(index + 1).padStart(2, "0")}-${safeName(item.name)}`,
-        sizeBytes: item.bytes.byteLength,
-        contentType: item.contentType,
-        sendWithoutSavingIfFull: true,
-      });
-      const response = await putSignedUpload({
-        url: prepared.uploadUrl,
-        contentType: prepared.contentType,
-        body: item.bytes,
-        label: `Uploading ${item.name}`,
-      });
-      if (!response.ok) throw new Error(`Uploading ${item.name} failed (${response.status}).`);
-      const record = await client.call("drive.finalizeUpload", {
-        path: prepared.path,
-        uploadId: prepared.uploadId,
-        contentType: prepared.contentType,
-        source: "desktop-relay",
-      });
+      // The path is this message's attachment slot: a retry of the message publishes it again there.
+      const record = await uploadDriveFile(
+        client,
+        {
+          path: `Chat Attachments/relayed/${message.clientMsgId}/${String(index + 1).padStart(2, "0")}-${safeName(item.name)}`,
+          sizeBytes: item.bytes.byteLength,
+          contentType: item.contentType,
+          sendWithoutSavingIfFull: true,
+          source: "desktop-relay",
+        },
+        async (prepared) => {
+          const response = await putSignedUpload({
+            url: prepared.uploadUrl,
+            contentType: prepared.contentType,
+            body: item.bytes,
+            label: `Uploading ${item.name}`,
+          });
+          if (!response.ok) throw new Error(`Uploading ${item.name} failed (${response.status}).`);
+        },
+        "replace",
+      );
       uploaded.push({ path: record.path, contentType: record.contentType });
     }
     return uploaded;

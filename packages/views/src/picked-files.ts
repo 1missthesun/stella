@@ -6,6 +6,7 @@ import { DRIVE_LINK_SCHEME, driveLinkPath, safeDriveRelativePath } from "@stella
 import type { BackendClient } from "@stella/contracts/backend/client";
 import { VIEW_DRIVE_ROOT, viewDrivePath } from "@stella/contracts/backend/views";
 import { putSignedUpload } from "@stella/contracts/request-deadline";
+import { uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 
 export const VIEW_FILE_LIMITS = {
   /** Text files are read up to this much (`file.text`). */
@@ -372,10 +373,16 @@ export async function keepInDrive(
   const size = file.body instanceof Uint8Array ? file.body.byteLength : file.body.size;
   if (size > VIEW_FILE_LIMITS.keepBytes) throw new Error(`keepFile takes files up to ${VIEW_FILE_LIMITS.keepBytes / 1024 / 1024} MB`);
   const type = file.type || "application/octet-stream";
-  const prepared = await client.call("drive.prepareUpload", { path: keptFilePath(file.viewTitle, file.name, type), sizeBytes: size, contentType: type });
-  const put = await putSignedUpload({ url: prepared.uploadUrl, body: file.body, contentType: prepared.contentType });
-  if (!put.ok) throw new Error(`The upload to your Drive failed (${put.status})`);
-  const done = await client.call("drive.finalizeUpload", { path: prepared.path, uploadId: prepared.uploadId, contentType: type, source: "view" });
+  // Each kept file is a new one: a path taken meanwhile means another name, never the other file.
+  const done = await uploadDriveFile(
+    client,
+    { path: keptFilePath(file.viewTitle, file.name, type), sizeBytes: size, contentType: type, finalizeContentType: type, source: "view" },
+    async (prepared) => {
+      const put = await putSignedUpload({ url: prepared.uploadUrl, body: file.body, contentType: prepared.contentType });
+      if (!put.ok) throw new Error(`The upload to your Drive failed (${put.status})`);
+    },
+    { nextPath: () => keptFilePath(file.viewTitle, file.name, type) },
+  );
   const name = done.path.slice(done.path.lastIndexOf("/") + 1);
   return {
     src: keptFileSrc(done.path),

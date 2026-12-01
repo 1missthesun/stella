@@ -10,6 +10,7 @@ import {
   CHAT_IMAGE_PASSTHROUGH_TYPES,
 } from "@stella/contracts/chat-image-limits";
 import { backendClient } from "@/platform/backend/backend-client";
+import { numberedDrivePath, uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import type { CloudAttachment } from "./cloud-composer-store";
 import {
   RequestTimeoutError,
@@ -301,24 +302,20 @@ const uploadOne = async (
       error: null,
       path,
     });
-    const prepared = await backendClient.call("drive.prepareUpload", {
-      path,
-      sizeBytes: file.size,
-      contentType,
-      sendWithoutSavingIfFull: true,
-    });
-    await putWithProgress(
-      preparedUpload,
-      prepared.uploadUrl,
-      prepared.contentType,
+    // The attachment is a new file: a path taken meanwhile means the next name, never that file.
+    const finalized = await uploadDriveFile(
+      backendClient,
+      { path, sizeBytes: file.size, contentType, finalizeContentType: contentType, sendWithoutSavingIfFull: true, source: "web-chat" },
+      async (prepared) => {
+        await putWithProgress(
+          preparedUpload,
+          prepared.uploadUrl,
+          prepared.contentType,
+        );
+        replace(upload.id, { status: "finalizing", progress: 0.99 });
+      },
+      { nextPath: (attempt) => numberedDrivePath(path, attempt + 1) },
     );
-    replace(upload.id, { status: "finalizing", progress: 0.99 });
-    const finalized = await backendClient.call("drive.finalizeUpload", {
-      path: prepared.path,
-      uploadId: prepared.uploadId,
-      contentType,
-      source: "web-chat",
-    });
     replace(upload.id, {
       status: "ready",
       path: finalized.path,

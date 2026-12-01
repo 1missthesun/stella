@@ -3,6 +3,7 @@ import { attachmentContentType } from "@stella/contracts/attachment-content-type
 import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
 import { pickDeviceFileLocation } from "@stella/contracts/device-files";
 import { putSignedUpload } from "@stella/contracts/request-deadline";
+import { uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 
 const isControlCharacter = (char: string): boolean => {
   const code = char.charCodeAt(0);
@@ -28,23 +29,20 @@ const drivePathFor = async (filePath: string, blob: Blob | null): Promise<string
   if (!blob) throw new Error("This file isn't in your Drive yet.");
   const name = nameOf(filePath);
   const contentType = attachmentContentType({ declared: blob.type, name });
-  const prepared = await backendClient.call("drive.prepareUpload", {
-    path: sharedDrivePath(name),
-    sizeBytes: blob.size,
-    contentType,
-  });
-  const put = await putSignedUpload({
-    url: prepared.uploadUrl,
-    body: blob,
-    contentType: prepared.contentType,
-  });
-  if (!put.ok) throw new Error(`Upload failed (${put.status}).`);
-  const finalized = await backendClient.call("drive.finalizeUpload", {
-    path: prepared.path,
-    uploadId: prepared.uploadId,
-    contentType,
-    source: "share",
-  });
+  // A new copy to share: a path taken meanwhile means another one, never sharing that other file.
+  const finalized = await uploadDriveFile(
+    backendClient,
+    { path: sharedDrivePath(name), sizeBytes: blob.size, contentType, finalizeContentType: contentType, source: "share" },
+    async (prepared) => {
+      const put = await putSignedUpload({
+        url: prepared.uploadUrl,
+        body: blob,
+        contentType: prepared.contentType,
+      });
+      if (!put.ok) throw new Error(`Upload failed (${put.status}).`);
+    },
+    { nextPath: () => sharedDrivePath(name) },
+  );
   return finalized.path;
 };
 

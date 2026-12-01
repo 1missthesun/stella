@@ -2,6 +2,7 @@ import { deviceEngineOfModel } from "@stella/contracts/execution-context";
 import { getAgentRuntimeEngine, getModelOverride } from "@stella/node-shared/preferences/local-preferences.js";
 import { steadyNow } from "@stella/contracts/server-clock";
 import { putSignedUpload } from "@stella/contracts/request-deadline";
+import { uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
@@ -1346,30 +1347,32 @@ export class StellaRuntimeHost {
         ? rawExtension
         : "";
       const drivePath = `execution-attachments/${scope}/${String(index + 1).padStart(2, "0")}${extension}`;
-      const prepared = await drive.call("drive.prepareUpload", {
-        path: drivePath,
-        sizeBytes: attachment.bytes.byteLength,
-        contentType: attachment.contentType,
-        sendWithoutSavingIfFull: true,
-      });
-      const response = await putSignedUpload({
-        url: prepared.uploadUrl,
-        contentType: prepared.contentType,
-        body: attachment.bytes,
-        label: "Uploading an attachment for your other device",
-      });
-      if (!response.ok) {
-        throw new Error(
-          `Remote attachment upload failed (${response.status}).`,
-        );
-      }
-      await drive.call("drive.finalizeUpload", {
-        path: prepared.path,
-        uploadId: prepared.uploadId,
-        contentType: prepared.contentType,
-        source: "execution-placement",
-      });
-      uploaded.push(prepared.path);
+      // The path is this dispatch's attachment slot: a retry of the dispatch publishes it again there.
+      const record = await uploadDriveFile(
+        drive,
+        {
+          path: drivePath,
+          sizeBytes: attachment.bytes.byteLength,
+          contentType: attachment.contentType,
+          sendWithoutSavingIfFull: true,
+          source: "execution-placement",
+        },
+        async (prepared) => {
+          const response = await putSignedUpload({
+            url: prepared.uploadUrl,
+            contentType: prepared.contentType,
+            body: attachment.bytes,
+            label: "Uploading an attachment for your other device",
+          });
+          if (!response.ok) {
+            throw new Error(
+              `Remote attachment upload failed (${response.status}).`,
+            );
+          }
+        },
+        "replace",
+      );
+      uploaded.push(record.path);
     }
     return uploaded;
   }

@@ -81,6 +81,7 @@ const readPreferences = (db: OwnerDbReader, emotesAvailable = false): Preference
     locale: isLocale(locale) ? locale : null,
     preferredBrowser: isBrowser(browser) ? browser : null,
     telemetryEnabled: values.get(TELEMETRY_ENABLED_KEY) !== "0",
+    telemetrySet: values.has(TELEMETRY_ENABLED_KEY),
     emotesEnabled: emotesAvailable && values.get(EMOTES_ENABLED_KEY) === "1",
     emotesAvailable,
     supportAccessUntil:

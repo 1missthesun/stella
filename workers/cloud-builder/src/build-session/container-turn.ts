@@ -424,7 +424,7 @@ export const steerContainerAgent = async (
   }
   try {
     await withInfrastructureDeadline(
-      sandbox.writeFile(staged, JSON.stringify({ text })),
+      sandbox.writeFile(staged, JSON.stringify({ text, messageId })),
       20_000,
       "Agent message staging did not settle.",
     );

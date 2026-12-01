@@ -92,9 +92,9 @@ import type {
 import { TURN_ATTACHMENTS_MAX, type AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
 import { parseCloudExecutionSelection } from "../../turn-start-request.js";
 import { normalizeDrivePath } from "./drive.js";
-import { appendAgentEvent, endedKind, recordAgentChange, startedKind } from "./agent-events.js";
+import { type AgentChangeApplied, agentChangeHooks, appendAgentEvent, endedKind, recordAgentChange, startedKind } from "./agent-events.js";
 import { agentInvariants } from "./agent-invariants.js";
-import { boundReportText, deriveAgentReport, endedWaiting, fileEarlierAttemptReport, HELD_WHILE_STOPPED, liveDescendants, queueAgentNote, queueStellaNote, resultTextOf, waitOf } from "./agent-reports.js";
+import { boundReportText, deriveAgentReport, endedWaiting, fileEarlierAttemptReport, HELD_WHILE_STOPPED, liveDescendants, queueAgentNote, queueStellaNote, reportCommandSettled, resultTextOf, waitOf } from "./agent-reports.js";
 import {
   WAITING_FOR_MAX_CHARS,
   helperStoppedText,
@@ -252,6 +252,10 @@ const COMMAND_WAIT_MS: Record<AgentControlCommand["kind"], number> = {
   stop: DEVICE_AVAILABILITY_WAIT_MS,
 };
 const COMMAND_TTL_MS = 8 * 24 * 60 * 60_000;
+/** The source of a command that carries a report or note to an agent (agent-reports' outbox). */
+const REPORT_OUTBOX_SOURCE = "owner:report-outbox";
+/** A report still waiting past the usual week: its computer's reconnect delivers it at once; this only backs that up. */
+const OVERDUE_REPORT_RETRY_MS = 60 * 60_000;
 const TERMINAL_STATUSES = new Set(["completed", "failed", "canceled"]);
 type TerminalStatus = "completed" | "failed" | "canceled";
 
@@ -2415,8 +2419,13 @@ type CommandRow = {
   text: string;
   next_json: string | null;
   source: string;
-  state: "pending" | "delivered" | "failed" | "dropped" | "superseded";
+  /**
+   * offered: handed to a running cloud attempt that has not yet admitted it into its model's input. The obligation stays
+   * here until that attempt's receipt (agentThreads.admitted) or, failing that, its end, which offers it again.
+   */
+  state: "pending" | "offered" | "delivered" | "failed" | "dropped" | "superseded";
   outcome: string | null;
+  offered_attempt: number | null;
   result_json: string | null;
   attempts: number;
   created_at: number;
@@ -2442,7 +2451,7 @@ type ControlInput = {
 type CommandHold = "unreachable" | "timeout" | "between_runs" | "stopped";
 
 type Routed =
-  | { outcome: AgentControlOutcome; note?: string; waitingForDevice?: true }
+  | { outcome: AgentControlOutcome; note?: string; waitingForDevice?: true; offeredAttempt?: number }
   | { hold: CommandHold };
 
 const controlAgent = async (
@@ -2498,18 +2507,21 @@ const controlAgent = async (
   if ("hold" in routed) {
     holdCommand(ctx, input, deviceId, routed.hold);
   }
+  const state = "hold" in routed ? "pending" : routed.offeredAttempt !== undefined ? "offered" : "delivered";
   ctx.db.run(
     `UPDATE agent_commands SET state = CASE WHEN state = 'superseded' THEN state ELSE ? END, outcome = ?, result_json = ?,
-       updated_at = ?, delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END
+       offered_attempt = ?, updated_at = ?, delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END
      WHERE command_id = ?`,
-    "hold" in routed ? "pending" : "delivered",
+    state,
     "hold" in routed && routed.hold === "stopped" ? STOP_HELD : result.outcome,
     JSON.stringify(result),
+    "hold" in routed ? null : (routed.offeredAttempt ?? null),
     ctx.now,
-    "hold" in routed ? "pending" : "delivered",
+    state,
     ctx.now,
     input.commandId,
   );
+  commandSettled(ctx, input.commandId);
   logCommand(ctx, input.thread.thread_id, "command_routed", `command_routed:${input.commandId}:${prior ? prior.attempts + 1 : 0}`, input.source, {
     commandId: input.commandId,
     command: input.kind,
@@ -2524,6 +2536,11 @@ const controlAgent = async (
   };
 };
 
+/**
+ * Hands a report (or note) to the agent it is for, as a message command. The command, not this call, owns delivery from
+ * here: held while the agent's computer is offline or the agent is between runs, offered to a cloud attempt until it
+ * takes it in. The report is settled with the command (agent-reports' reportCommandSettled), never on this return.
+ */
 export const deliverReportToAgent = async (
   ctx: OwnerContext,
   args: { reportId: string; parentThreadId: string; ownerGeneration: string; text: string; fromThreadId: string },
@@ -2536,7 +2553,7 @@ export const deliverReportToAgent = async (
     thread,
     ownerGeneration: args.ownerGeneration,
     text: args.text,
-    source: "owner:report-outbox",
+    source: REPORT_OUTBOX_SOURCE,
     detail: { from: args.fromThreadId, reportId: args.reportId },
     next: { clientMsgId: agentReportReceipt(args.reportId), fingerprint: "agent-report" },
   });
@@ -2544,6 +2561,101 @@ export const deliverReportToAgent = async (
 
 const readCommand = (db: OwnerDbReader, commandId: string): CommandRow | null =>
   db.one<CommandRow>("SELECT * FROM agent_commands WHERE command_id = ?", commandId);
+
+/** Where a report's message command stands: what agent-reports settles the report from. */
+export const reportCommandState = (
+  db: OwnerDbReader,
+  commandId: string,
+): { state: CommandRow["state"]; outcome: string | null } | null => {
+  const row = readCommand(db, commandId);
+  return row && row.source === REPORT_OUTBOX_SOURCE ? { state: row.state, outcome: row.outcome } : null;
+};
+
+/** A report's command reached an end (or an offer): its report follows, in the same write. */
+const commandSettled = (ctx: OwnerContext, commandId: string): void => {
+  const command = reportCommandState(ctx.db, commandId);
+  if (command) reportCommandSettled(ctx, commandId, command);
+};
+
+const offerCommand = (ctx: OwnerContext, commandId: string, outcome: AgentControlOutcome, attemptGeneration: number): void => {
+  ctx.db.run(
+    `UPDATE agent_commands SET state = 'offered', outcome = ?, offered_attempt = ?, updated_at = ?
+      WHERE command_id = ? AND state = 'pending'`,
+    outcome,
+    attemptGeneration,
+    ctx.now,
+    commandId,
+  );
+  commandSettled(ctx, commandId);
+};
+
+/**
+ * A cloud attempt took these messages into its model's input (its receipt, sent as each one is admitted and again with
+ * its result). Each is delivered now; one this attempt never admitted is offered again when the attempt ends.
+ */
+const admitCommands = (ctx: OwnerContext, raw: unknown): { admitted: number } => {
+  const args = object({
+    threadId: id(),
+    attemptGeneration: number({ int: true, min: 1 }),
+    messageIds: array(string({ min: 1, max: 256 }), { max: 200 }),
+  })(raw);
+  let admitted = 0;
+  for (const messageId of new Set(args.messageIds)) {
+    const row = ctx.db.one<CommandRow>(
+      "SELECT * FROM agent_commands WHERE command_id = ? AND thread_id = ? AND state = 'offered'",
+      messageId,
+      args.threadId,
+    );
+    if (!row || (row.offered_attempt !== null && row.offered_attempt !== args.attemptGeneration)) continue;
+    settleCommand(ctx, row.command_id, "delivered", row.outcome ?? "steered");
+    logCommand(ctx, row.thread_id, "command_delivered", `command_delivered:${row.command_id}`, "owner:command-outbox", {
+      commandId: row.command_id,
+      command: row.kind,
+      executor: row.executor,
+      outcome: row.outcome ?? "steered",
+      admittedBy: args.attemptGeneration,
+    });
+    admitted += 1;
+  }
+  return { admitted };
+};
+
+/**
+ * An attempt that ended (or gave way to a newer one) without admitting a message offered to it never gave it to its
+ * model: its container may have stopped between taking it from the inbox and writing it to the model. The message is
+ * owed again, so it goes back to the outbox, which steers it into the next attempt or starts one with it.
+ */
+const reofferUnadmitted = (db: OwnerDb, threadId: string, now: number, applied: AgentChangeApplied): void => {
+  const before = applied.threadBefore as Pick<ThreadRow, "status" | "attempt_generation"> | null;
+  const thread = applied.thread as Pick<ThreadRow, "status" | "attempt_generation"> | null;
+  if (!before || !ACTIVE_STATUSES.has(before.status)) return;
+  if (thread && ACTIVE_STATUSES.has(thread.status) && thread.attempt_generation === before.attempt_generation) return;
+  const offered = db.all<{ command_id: string }>(
+    `SELECT command_id FROM agent_commands
+      WHERE thread_id = ? AND state = 'offered' AND (offered_attempt IS NULL OR offered_attempt <= ?)
+      ORDER BY created_at ASC`,
+    threadId,
+    before.attempt_generation,
+  );
+  offered.forEach((row, index) => {
+    db.run(
+      `UPDATE agent_commands SET state = 'pending', outcome = NULL, offered_attempt = NULL, updated_at = ?
+        WHERE command_id = ? AND state = 'offered'`,
+      now,
+      row.command_id,
+    );
+    db.run(
+      `INSERT INTO owner_jobs (id, kind, run_at, payload, attempts) VALUES (?, ?, ?, ?, 0)
+       ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, run_at = excluded.run_at, payload = excluded.payload, attempts = 0`,
+      commandJobId(row.command_id),
+      COMMAND_JOB,
+      now + index,
+      JSON.stringify({ messageId: row.command_id }),
+    );
+  });
+};
+
+agentChangeHooks.push(reofferUnadmitted);
 
 const executorDevice = (ctx: OwnerContext, executor: ThreadExecutor): string | null =>
   (executor.kind === "dispatch" || executor.kind === "local") && executor.deviceId
@@ -2556,7 +2668,7 @@ const recordCommand = (
   executor: AgentControlExecutor,
   deviceId: string | null,
 ): void => {
-  ctx.db.run("DELETE FROM agent_commands WHERE created_at < ? AND state <> 'pending'", ctx.now - COMMAND_TTL_MS);
+  ctx.db.run("DELETE FROM agent_commands WHERE created_at < ? AND state NOT IN ('pending', 'offered')", ctx.now - COMMAND_TTL_MS);
   ctx.db.run(
     `INSERT INTO agent_commands
        (command_id, thread_id, kind, executor, device_id, owner_generation, text, next_json, source,
@@ -2615,6 +2727,7 @@ const settleCommand = (
     ctx.now,
     commandId,
   );
+  commandSettled(ctx, commandId);
 };
 
 const errorReason = (error: unknown): string =>
@@ -2923,7 +3036,11 @@ const routeInput = async (
             executor: "cloud",
             ...input.detail,
           });
-          return { outcome: "steered" };
+          // A container agent took it into its attempt's inbox, not yet into its model's input: it stays owed until
+          // that attempt's receipt, and is offered again if the attempt ends without one.
+          return steered.awaitsAdmission
+            ? { outcome: "steered", offeredAttempt: steered.attemptGeneration }
+            : { outcome: "steered" };
         }
         const queued = ctx.db.one<{ turn_id: string }>(
           `SELECT t.turn_id FROM agent_turns t JOIN agent_dispatch_prompts p ON p.turn_id = t.turn_id
@@ -3205,7 +3322,7 @@ const coveredScheduleFire = async (
         ctx.db.one<{ command_id: string }>(
           `SELECT command_id FROM agent_commands
             WHERE thread_id = ? AND source = ? AND command_id <> ? AND created_at >= ?
-              AND state IN ('pending', 'delivered') LIMIT 1`,
+              AND state IN ('pending', 'offered', 'delivered') LIMIT 1`,
           thread.thread_id,
           input.source,
           input.commandId,
@@ -3230,10 +3347,14 @@ const runCommand = async (ctx: OwnerContext, payload: { messageId?: unknown }): 
     payload.messageId,
   );
   if (!row) return;
-  if (ctx.now - row.created_at >= COMMAND_WAIT_MS[row.kind]) {
+  // A report or note for an agent never expires: it reaches the agent whenever its computer is back, however long
+  // that takes, or is dropped with its report only when the agent itself is gone.
+  const carriesReport = row.source === REPORT_OUTBOX_SOURCE;
+  if (!carriesReport && ctx.now - row.created_at >= COMMAND_WAIT_MS[row.kind]) {
     dropCommand(ctx, row, "expired");
     return;
   }
+  const overdue = ctx.now - row.created_at >= COMMAND_WAIT_MS[row.kind];
   const thread = readThread(ctx.db, row.thread_id);
   if (!thread || (thread.owner_generation !== null && thread.owner_generation !== row.owner_generation)) {
     dropCommand(ctx, row, "not_found");
@@ -3263,7 +3384,7 @@ const runCommand = async (ctx: OwnerContext, payload: { messageId?: unknown }): 
     if (RETRY_REASONS.has(reason) || (error instanceof RpcError && error.code === "UNAVAILABLE")) {
       ctx.jobs.schedule(
         COMMAND_JOB,
-        ctx.now + commandRetryDelay(reason === "device_unreachable" ? "unreachable" : "between_runs", row.attempts),
+        ctx.now + (overdue ? OVERDUE_REPORT_RETRY_MS : commandRetryDelay(reason === "device_unreachable" ? "unreachable" : "between_runs", row.attempts)),
         { messageId: row.command_id },
         { id: commandJobId(row.command_id) },
       );
@@ -3279,10 +3400,14 @@ const runCommand = async (ctx: OwnerContext, payload: { messageId?: unknown }): 
     }
     ctx.jobs.schedule(
       COMMAND_JOB,
-      ctx.now + commandRetryDelay(routed.hold, row.attempts),
+      ctx.now + (overdue ? OVERDUE_REPORT_RETRY_MS : commandRetryDelay(routed.hold, row.attempts)),
       { messageId: row.command_id },
       { id: commandJobId(row.command_id) },
     );
+    return;
+  }
+  if (routed.offeredAttempt !== undefined) {
+    offerCommand(ctx, row.command_id, routed.outcome, routed.offeredAttempt);
     return;
   }
   settleCommand(ctx, row.command_id, "delivered", routed.outcome);
@@ -3796,7 +3921,7 @@ const stoppableDescendants = (db: OwnerDbReader, threadId: string): ThreadRow[] 
           WHERE tree.depth < 16
        )
        SELECT t.*, EXISTS (SELECT 1 FROM agent_commands c
-                            WHERE c.thread_id = t.thread_id AND c.state = 'pending' AND c.kind IN ('message', 'resume')) AS pending_input
+                            WHERE c.thread_id = t.thread_id AND c.state IN ('pending', 'offered') AND c.kind IN ('message', 'resume')) AS pending_input
          FROM agent_threads t
          JOIN (SELECT thread_id, MAX(depth) AS depth FROM tree GROUP BY thread_id) below ON below.thread_id = t.thread_id
         ORDER BY below.depth DESC`,
@@ -5844,6 +5969,13 @@ export const agentThreadsDomain = {
            WHERE placement = 'computer' AND executor_device_id IS NULL AND status = 'running'`,
       ],
     },
+    {
+      id: "agent-threads.20-command-offers",
+      statements: [
+        "ALTER TABLE agent_commands ADD COLUMN offered_attempt INTEGER",
+        "CREATE INDEX agent_commands_offered ON agent_commands (thread_id) WHERE state = 'offered'",
+      ],
+    },
   ],
   calls: {
     "agentThreads.directory": {
@@ -6088,6 +6220,7 @@ export const agentThreadsDomain = {
     "agentThreads.continueOnDevice": continueDeviceForCloud,
     "agentThreads.cancelOnDevice": cancelDeviceForCloud,
     "agentThreads.deviceSettled": deviceSettled,
+    "agentThreads.admitted": admitCommands,
     "agentThreads.switchOwnModel": switchOwnModel,
     "agentThreads.invariants": (ctx, raw) =>
       agentInvariants(ctx.db, ctx.now, object({ days: optional(number({ int: true, min: 1, max: 90 })) })(raw ?? {}).days ?? 7),

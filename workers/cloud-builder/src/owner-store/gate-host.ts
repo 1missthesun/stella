@@ -174,7 +174,9 @@ export const createGateHost = (deps: GateHostDependencies): OwnerHost => ({
         { retryable: true, reason: "thread_busy" },
       );
     }
-    return steered.accepted;
+    return steered.accepted
+      ? { attemptGeneration: steered.attemptGeneration, awaitsAdmission: steered.via === "container" }
+      : null;
   },
 
   async controlHarnessAgent(input) {

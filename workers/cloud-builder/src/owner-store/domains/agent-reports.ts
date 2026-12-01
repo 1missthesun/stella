@@ -21,7 +21,7 @@ import {
 import { runsAsPiAgent } from "../../cloud-agent-dispatch.js";
 import { parseCloudExecutionSelection } from "../../turn-start-request.js";
 import { type AgentChangeApplied, agentChangeHooks, appendAgentEvent } from "./agent-events.js";
-import { deliverReportToAgent } from "./agent-threads.js";
+import { deliverReportToAgent, reportCommandState } from "./agent-threads.js";
 import { resolveCurrentDeviceId } from "./devices.js";
 import { object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
@@ -160,7 +160,7 @@ export const liveDescendants = (db: OwnerDbReader, threadId: string): string[] =
        SELECT DISTINCT t.thread_id FROM tree CROSS JOIN agent_threads t ON t.thread_id = tree.thread_id
         WHERE t.status IN ${WORKING_STATUSES_SQL}
            OR EXISTS (SELECT 1 FROM agent_commands c
-                       WHERE c.thread_id = t.thread_id AND c.state = 'pending' AND c.kind IN ('message', 'resume')
+                       WHERE c.thread_id = t.thread_id AND c.state IN ('pending', 'offered') AND c.kind IN ('message', 'resume')
                          AND COALESCE(c.outcome, '') <> '${HELD_WHILE_STOPPED}')
            OR EXISTS (SELECT 1 FROM agent_report_outbox o
                        WHERE o.requester_kind = 'agent' AND o.requester_id = t.thread_id
@@ -496,7 +496,7 @@ const leadIdle = (db: OwnerDbReader, lead: ThreadRow): boolean => {
     return false;
   }
   return !db.one(
-    `SELECT 1 AS found WHERE EXISTS (SELECT 1 FROM agent_commands WHERE thread_id = ? AND state = 'pending' AND kind IN ('message', 'resume')
+    `SELECT 1 AS found WHERE EXISTS (SELECT 1 FROM agent_commands WHERE thread_id = ? AND state IN ('pending', 'offered') AND kind IN ('message', 'resume')
                                       AND COALESCE(outcome, '') <> '${HELD_WHILE_STOPPED}')
         OR EXISTS (SELECT 1 FROM agent_report_outbox WHERE requester_kind = 'agent' AND requester_id = ? AND state IN ('pending', 'offered'))`,
     lead.thread_id,
@@ -873,6 +873,53 @@ const deliverToConversation = async (
   settle(ctx, row, "delivered", "cloud");
 };
 
+/**
+ * The message command carrying a report or note to an agent moved: the report follows it. Delivered when the agent has
+ * it, dropped (and so audited, and surfaced to Stella) when the command was dropped, and otherwise offered: the
+ * command outbox owns delivery from there, through any absence, and this outbox no longer retries on its own.
+ */
+export const reportCommandSettled = (
+  ctx: OwnerContext,
+  reportId: string,
+  command: { state: string; outcome: string | null },
+): void => {
+  const row = readOutbox(ctx.db, reportId);
+  if (!row || row.requester_kind !== "agent" || (row.state !== "pending" && row.state !== "offered")) return;
+  switch (command.state) {
+    case "delivered":
+      settle(ctx, row, "delivered", `agent:${row.requester_id}`);
+      return;
+    case "dropped":
+    case "superseded":
+      settle(ctx, row, "dropped", "owner:command-outbox", { reason: `not delivered to ${row.requester_id}: ${command.outcome ?? command.state}` });
+      return;
+    case "pending":
+    case "offered":
+      if (row.state === "pending") {
+        ctx.db.run(
+          "UPDATE agent_report_outbox SET state = 'offered', target_device_id = NULL, attempts = attempts + 1, updated_at = ? WHERE report_id = ? AND state = 'pending'",
+          ctx.now,
+          row.report_id,
+        );
+        appendAgentEvent(ctx.db, {
+          key: `report_offered:${row.report_id}:agent`,
+          kind: "report_offered",
+          source: "owner:command-outbox",
+          threadId: row.kind === "report" ? row.thread_id : null,
+          conversationId: row.conversation_id,
+          attemptGeneration: row.kind === "report" ? row.attempt_generation : null,
+          detail: { reportId: row.report_id, kind: row.kind, requester: row.requester_id, command: command.state },
+          createdAt: ctx.now,
+        });
+      }
+      ctx.jobs.cancel(deliveryJobId(row.report_id));
+      return;
+    default:
+      // failed: routing threw, and deliver() retries it.
+      return;
+  }
+};
+
 const route = async (ctx: OwnerContext, row: OutboxRow): Promise<void> => {
   const thread =
     row.kind === "report" ? readThread(ctx.db, row.thread_id) : null;
@@ -893,7 +940,11 @@ const route = async (ctx: OwnerContext, row: OutboxRow): Promise<void> => {
           : `${reportHeading(row.outcome)} ${row.description.trim() || row.thread_id} (thread ${row.thread_id})\n\n${row.text}`,
       fromThreadId: row.thread_id,
     });
-    settle(ctx, row, "delivered", `agent:${parent.thread_id}`);
+    // Delivered only once the agent has it: a command held for an offline computer or offered to a cloud attempt
+    // keeps the report offered, and settles it when it lands or is dropped (reportCommandSettled).
+    const command = reportCommandState(ctx.db, row.report_id);
+    if (!command) throw new Error(`The message carrying ${row.report_id} to ${parent.thread_id} was not recorded.`);
+    reportCommandSettled(ctx, row.report_id, command);
     return;
   }
   await deliverToConversation(ctx, row, thread);
@@ -958,10 +1009,12 @@ const missingReportNote = (
     detail: { reason },
     createdAt: ctx.now,
   });
-  if (requester.kind !== "conversation" || !conversationExists(ctx.db, requester.conversationId)) return;
+  // A report for an agent that could not take it goes to the chat's Stella instead, so it is never lost unseen.
+  const conversationId = requester.kind === "conversation" ? requester.conversationId : conversationOf(thread);
+  if (!conversationExists(ctx.db, conversationId)) return;
   queueStellaNote(ctx, {
     noteId: `missing:${agentReportReceipt(agentReportId(thread.thread_id, thread.attempt_generation))}`,
-    conversationId: requester.conversationId,
+    conversationId,
     ownerGeneration: thread.owner_generation ?? "",
     fromThreadId: thread.thread_id,
     text: [
@@ -969,7 +1022,9 @@ const missingReportNote = (
       `description: ${thread.description}`,
       `thread_id: ${thread.thread_id}`,
       `status: ${thread.status}`,
-      `problem: it finished, but its report could not be delivered (${reason}).`,
+      requester.kind === "agent"
+        ? `problem: it finished, but its report could not be delivered to ${requester.threadId}, the agent that started it (${reason}).`
+        : `problem: it finished, but its report could not be delivered (${reason}).`,
       `${report.outcome === "completed" ? "result" : "error"}: ${report.text}`,
     ].join("\n"),
   });

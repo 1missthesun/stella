@@ -662,7 +662,13 @@ export type PiHarnessAgentControlResult =
   | "not_found";
 
 export type CloudAgentSteerResult =
-  | Readonly<{ accepted: true; turnId: string; attemptGeneration: number }>
+  | Readonly<{
+      accepted: true;
+      turnId: string;
+      attemptGeneration: number;
+      /** pi records it in the thread's own run; a container only takes it into its attempt's inbox. */
+      via?: "pi" | "container";
+    }>
   | Readonly<{ accepted: false; reason: "not_running" | "busy" }>;
 
 export const steerContainerAgent = async (
@@ -709,11 +715,12 @@ export const steerCloudAgent = async (
     messageId: args.messageId,
     text: args.text,
   });
-  if (steered.accepted) return steered;
+  if (steered.accepted) return { ...steered, via: "pi" };
   if (steered.reason === "not_running") {
     return { accepted: false, reason: "not_running" };
   }
-  return await steerContainerAgent(args);
+  const contained = await steerContainerAgent(args);
+  return contained.accepted ? { ...contained, via: "container" } : contained;
 };
 
 export const cancelCloudAgentAttempt = async (args: {

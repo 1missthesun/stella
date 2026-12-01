@@ -34,6 +34,11 @@ import {
   type ToolUpdateCallback,
 } from "@stella/runtime/kernel/tools/types.js";
 import { openAgentInbox } from "./agent-inbox.js";
+import {
+  CLOUD_AGENT_MESSAGE_PATH,
+  type CloudAgentMessageRequest,
+  type CloudAgentMessageResponse,
+} from "./cloud-agent-message-protocol.js";
 import { createCloudUserAskHost } from "./cloud-user-ask.js";
 import { createCloudSecureValueStore } from "./cloud-secure-values.js";
 import { ensureFingerprints, storeFingerprints } from "./secure-value-fingerprints.js";
@@ -813,6 +818,26 @@ export const runAgentTurn = (
       );
 
       markTurnStep("inboxOpened");
+      // Receipts for messages the model took in: the owner holds each steered message until its receipt, and offers it
+      // again if this attempt ends without one. Each is sent as it lands and all are confirmed before the result.
+      const admitted = new Set<string>();
+      const unconfirmed = new Set<string>();
+      let receipt: Promise<void> = Promise.resolve();
+      const sendReceipts = (): Promise<void> => {
+        receipt = receipt.then(async () => {
+          const messageIds = [...unconfirmed];
+          if (messageIds.length === 0) return;
+          const request: CloudAgentMessageRequest = { turnId: input.turnId, admitted: messageIds };
+          try {
+            const response = await postJson(CLOUD_AGENT_MESSAGE_PATH, request);
+            const body = (await response.json().catch(() => null)) as CloudAgentMessageResponse | null;
+            if (response.ok && body?.ok) for (const id of messageIds) unconfirmed.delete(id);
+          } catch (error) {
+            console.error(`agent message receipt failed: ${asError(error).message}`);
+          }
+        });
+        return receipt;
+      };
       let llmCalls = 0;
       let inputTokens = 0;
       let outputTokens = 0;
@@ -871,17 +896,23 @@ export const runAgentTurn = (
               inbox: {
                 take: async () => {
                   const taken = await inbox.take();
-                  turnInputs.push(...taken);
-                  turnLog.push(...taken.map((text) => ({ role: "user", content: text })));
+                  turnInputs.push(...taken.map(({ text }) => text));
+                  turnLog.push(...taken.map(({ text }) => ({ role: "user", content: text })));
                   return taken;
                 },
                 close: async () => {
                   const late = await inbox.close();
-                  turnInputs.push(...late);
-                  turnLog.push(...late.map((text) => ({ role: "user", content: text })));
+                  turnInputs.push(...late.map(({ text }) => text));
+                  turnLog.push(...late.map(({ text }) => ({ role: "user", content: text })));
                   return late;
                 },
                 reopen: () => inbox.reopen(),
+                admit: ({ messageId }) => {
+                  if (!messageId || admitted.has(messageId)) return;
+                  admitted.add(messageId);
+                  unconfirmed.add(messageId);
+                  void sendReceipts();
+                },
               },
               quietEnd: {
                 done: () => messenger.report() !== undefined,
@@ -969,7 +1000,14 @@ export const runAgentTurn = (
         produced = native.messages;
         nativeStateCheckpoint = native.nativeStateCheckpoint;
       }
+      // Messages still in the inbox were never given to the model: without a receipt the owner offers them again.
       yield* Effect.promise(() => inbox.close().catch(() => []));
+      yield* Effect.promise(async () => {
+        // A receipt that failed is retried once; one still missing makes the owner offer that message again, which
+        // can repeat it but never loses it.
+        await sendReceipts();
+        if (unconfirmed.size > 0) await sendReceipts();
+      });
       markTurnStep("worldPushStarted");
       const executorBoundaryPushFailure = yield* Effect.promise(async () => {
         try {

@@ -7,6 +7,8 @@
 //     [--engine anthropic --model claude-sonnet-4-6] [--out results.jsonl] [--label x]
 //     [--email agent-x@test.stella.local]   (one owner for every run: an owner's
 //     spare agent container only exists once it has run a cloud task)
+//     [--conversation <id>]   (every run in this conversation, as a user's one long chat)
+//     [--prewarm-ms 15000]    (send the composer prewarm this long before the message, as typing does)
 //
 // Prints one JSON line per run, in ms from pressing send: accepted, the
 // orchestrator's first reply (the acknowledgement), and report (the code word
@@ -29,6 +31,8 @@ const out = flag("--out");
 const label = flag("--label", "");
 const timeoutMs = Number(flag("--timeout-ms", "300000"));
 const fixedEmail = flag("--email");
+const fixedConversation = flag("--conversation");
+const prewarmMs = Number(flag("--prewarm-ms", "0"));
 
 const textOf = (value) => {
   const found = [];
@@ -52,7 +56,7 @@ for (let run = 0; run < runs; run += 1) {
     })
   ).json();
   const jwt = (await (await fetch(`${builderUrl}/api/auth/token`, { headers: { authorization: `Bearer ${session.sessionToken}` } })).json()).token;
-  const conversationId = randomUUID();
+  const conversationId = fixedConversation ?? randomUUID();
   const word = `BLUEBIRD${Math.floor(Math.random() * 9000 + 1000)}`;
   const prompt = `Start one background task now with spawn_agent. Its whole brief: "Reply with exactly the word ${word} and nothing else." Don't answer it yourself. After starting it, reply with just: started`;
   const marks = {};
@@ -96,6 +100,15 @@ for (let run = 0; run < runs; run += 1) {
     headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
     body: JSON.stringify({ args: { execution } }),
   });
+  if (prewarmMs > 0) {
+    const prewarm = await fetch(`${builderUrl}/conversations/${conversationId}/prewarm`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
+      body: JSON.stringify({ target: "cloud", execution }),
+    });
+    await prewarm.arrayBuffer();
+    await new Promise((resolve) => setTimeout(resolve, prewarmMs));
+  }
   t0 = performance.now();
   const response = await fetch(`${builderUrl}/conversations/${conversationId}/turns`, {
     method: "POST",

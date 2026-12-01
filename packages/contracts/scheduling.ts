@@ -100,8 +100,27 @@ export type LocalCronJobRecord = {
   runsOn?: 'computer'
   waitingSinceMs?: number
   failureToldAtMs?: number
+  /** The firing in progress, kept until it reaches a final outcome so a retry or restart repeats it, never doubles it. */
+  occurrence?: LocalCronOccurrence
+  /** The last occurrence key handed out; keys only grow, so two firings never share one. */
+  lastOccurrenceKey?: number
   createdAt: number
   updatedAt: number
+}
+
+/**
+ * One firing of a computer's schedule. Its key is saved before anything crosses to the worker and every request
+ * for the firing is named from it (`schedule:<jobId>:<key>`), so a retry or a recovery after a restart is
+ * recognised by whoever already took it in.
+ */
+export type LocalCronOccurrence = {
+  key: number
+  dueAtMs: number
+  /** Tries that ended without an answer (the worker went away or could not start). */
+  attempts: number
+  retryAtMs?: number
+  /** A watch's check is running: its baseline was saved first and is put back if no finding was recorded. */
+  checkingSinceMs?: number
 }
 
 export type LocalHeartbeatConfigRecord = {

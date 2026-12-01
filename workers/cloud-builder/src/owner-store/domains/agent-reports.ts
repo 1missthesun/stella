@@ -33,6 +33,8 @@ import type {
 } from "../registry.js";
 
 export const AGENT_REPORT_JOB = "agentReports.deliver";
+export const TEAMMATE_WAITERS_JOB = "agentReports.wakeTeammateWaiters";
+export const TEAMMATE_WAITS_INDEX_JOB = "agentReports.indexTeammateWaits";
 export const AGENT_REPORT_AUDIT_JOB = "agentReports.audit";
 const REPORT_AUDIT_FIRST_MS = 3 * 60_000;
 const REPORT_AUDIT_MAX_MS = 60 * 60_000;
@@ -561,7 +563,105 @@ const teammateWait = (row: ThreadRow): { key: string; teammates: string[] } | un
   return { key: wait.key, teammates: [...new Set(teammates as string[])] };
 };
 
-const TEAMMATE_WAIT_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
+const TEAMMATE_WAITERS_PAGE = 50;
+const TEAMMATE_WAITS_INDEX_PAGE = 200;
+
+/** Records the teammates a task's wait depends on, so the last one leaving work finds every task waiting on it. */
+const indexTeammateWait = (db: OwnerDb, threadId: string, thread: ThreadRow | null): void => {
+  db.run("DELETE FROM agent_teammate_waits WHERE waiter_thread_id = ?", threadId);
+  const wait = thread ? teammateWait(thread) : undefined;
+  if (!wait) return;
+  for (const teammate of wait.teammates) {
+    db.run(
+      "INSERT OR IGNORE INTO agent_teammate_waits (teammate_thread_id, waiter_thread_id, wait_key) VALUES (?, ?, ?)",
+      teammate,
+      threadId,
+      wait.key,
+    );
+  }
+};
+
+const scheduleOnce = (db: OwnerDb, id: string, kind: string, payload: unknown, runAt: number): void => {
+  db.run(
+    `INSERT INTO owner_jobs (id, kind, run_at, payload, attempts) VALUES (?, ?, ?, ?, 0)
+     ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, run_at = excluded.run_at,
+       payload = excluded.payload, attempts = 0`,
+    id,
+    kind,
+    Math.max(0, Math.floor(runAt)),
+    JSON.stringify(payload),
+  );
+};
+
+/** One page of the tasks whose wait names this teammate, after `after`; a full page queues the next. */
+const wakeTeammateWaiters = (db: OwnerDb, teammateThreadId: string, after: string, now: number): void => {
+  const page = db.all<{ waiter_thread_id: string }>(
+    `SELECT waiter_thread_id FROM agent_teammate_waits
+      WHERE teammate_thread_id = ? AND waiter_thread_id > ?
+      ORDER BY waiter_thread_id LIMIT ?`,
+    teammateThreadId,
+    after,
+    TEAMMATE_WAITERS_PAGE,
+  );
+  for (const { waiter_thread_id } of page) {
+    const waiter = readThread(db, waiter_thread_id);
+    if (waiter) wakeIfNoTeammateAtWork(db, waiter, now);
+    else db.run("DELETE FROM agent_teammate_waits WHERE waiter_thread_id = ?", waiter_thread_id);
+  }
+  if (page.length === TEAMMATE_WAITERS_PAGE) {
+    scheduleOnce(
+      db,
+      `teammate-waiters:${teammateThreadId}`,
+      TEAMMATE_WAITERS_JOB,
+      { teammateThreadId, after: page[page.length - 1]!.waiter_thread_id },
+      now,
+    );
+  }
+};
+
+const runTeammateWaiters = (ctx: OwnerContext, payload: unknown): void => {
+  const { teammateThreadId, after } = (payload ?? {}) as { teammateThreadId?: unknown; after?: unknown };
+  if (typeof teammateThreadId !== "string" || !teammateThreadId || typeof after !== "string") return;
+  wakeTeammateWaiters(ctx.db, teammateThreadId, after, ctx.now);
+};
+
+/**
+ * Indexes the waits recorded before the index existed, a page at a time. A wait whose teammates have all left work
+ * already is woken here, as it would have been had the index existed when the last of them left.
+ */
+const runTeammateWaitsIndex = (ctx: OwnerContext, payload: unknown): void => {
+  const after = typeof (payload as { after?: unknown } | null)?.after === "string" ? (payload as { after: string }).after : "";
+  const rows = ctx.db.all<ThreadRow>(
+    "SELECT * FROM agent_threads WHERE thread_id > ? ORDER BY thread_id LIMIT ?",
+    after,
+    TEAMMATE_WAITS_INDEX_PAGE,
+  );
+  for (const row of rows) {
+    indexTeammateWait(ctx.db, row.thread_id, row);
+    wakeIfNoTeammateAtWork(ctx.db, row, ctx.now);
+  }
+  if (rows.length === TEAMMATE_WAITS_INDEX_PAGE) {
+    scheduleOnce(ctx.db, TEAMMATE_WAITS_INDEX_JOB_ID, TEAMMATE_WAITS_INDEX_JOB, { after: rows[rows.length - 1]!.thread_id }, ctx.now);
+  }
+};
+
+const TEAMMATE_WAITS_INDEX_JOB_ID = "agent-teammate-waits:index";
+
+export const AGENT_REPORTS_TEAMMATE_WAITS_MIGRATION = {
+  id: "agent-reports.4-teammate-waits",
+  statements: [
+    `CREATE TABLE agent_teammate_waits (
+       teammate_thread_id TEXT NOT NULL,
+       waiter_thread_id TEXT NOT NULL,
+       wait_key TEXT NOT NULL,
+       PRIMARY KEY (teammate_thread_id, waiter_thread_id)
+     )`,
+    "CREATE INDEX agent_teammate_waits_waiter ON agent_teammate_waits (waiter_thread_id)",
+    `INSERT INTO owner_jobs (id, kind, run_at, payload, attempts)
+       VALUES ('${TEAMMATE_WAITS_INDEX_JOB_ID}', '${TEAMMATE_WAITS_INDEX_JOB}', 0, json_object('after', ''), 0)
+       ON CONFLICT (id) DO NOTHING`,
+  ],
+};
 
 const wakeIfNoTeammateAtWork = (db: OwnerDb, waiter: ThreadRow, now: number): void => {
   const wait = teammateWait(waiter);
@@ -591,25 +691,12 @@ const wakeIfNoTeammateAtWork = (db: OwnerDb, waiter: ThreadRow, now: number): vo
  */
 const wakeTasksPastTheirTeammates = (db: OwnerDb, threadId: string, now: number, applied: AgentChangeApplied): void => {
   const thread = readThread(db, threadId);
+  indexTeammateWait(db, threadId, thread);
   if (!thread) return;
   wakeIfNoTeammateAtWork(db, thread, now);
   const before = applied.threadBefore as ThreadRow | null;
   if (!before || !atWork(before) || atWork(thread)) return;
-  // It just left work: tasks waiting on its reply. Their wakers name its thread. instr, not LIKE: the owner store's
-  // SQLite refuses LIKE patterns over 50 bytes ("pattern too complex"), which would roll back this thread's change.
-  const named = `(thread_id: ${threadId})`;
-  for (const waiter of db.all<ThreadRow>(
-    `SELECT * FROM agent_threads
-      WHERE updated_at >= ? AND thread_id <> ?
-        AND ((status = 'completed' AND instr(result_json, ?) > 0) OR (status = 'running' AND instr(idle_json, ?) > 0))
-      LIMIT 50`,
-    now - TEAMMATE_WAIT_LOOKBACK_MS,
-    threadId,
-    named,
-    named,
-  )) {
-    if (teammateWait(waiter)?.teammates.includes(threadId)) wakeIfNoTeammateAtWork(db, waiter, now);
-  }
+  wakeTeammateWaiters(db, threadId, "", now);
 };
 
 agentChangeHooks.push(wakeTasksPastTheirTeammates);
@@ -1044,6 +1131,13 @@ export const deleteConversationAgentReports = (
     jobs.cancel(deliveryJobId(report_id));
     db.run("DELETE FROM agent_report_outbox WHERE report_id = ?", report_id);
   }
+  db.run(
+    `DELETE FROM agent_teammate_waits
+      WHERE waiter_thread_id IN (SELECT thread_id FROM agent_threads WHERE conversation_id = ?)
+         OR teammate_thread_id IN (SELECT thread_id FROM agent_threads WHERE conversation_id = ?)`,
+    conversationId,
+    conversationId,
+  );
 };
 
 const id = (max = 256) => string({ min: 1, max });
@@ -1098,7 +1192,12 @@ export const AGENT_REPORTS_CARRY_MIGRATION = {
 
 export const agentReportsDomain = {
   name: "agent-reports",
-  migrations: [AGENT_REPORTS_MIGRATION, AGENT_REPORTS_STOP_MIGRATION, AGENT_REPORTS_CARRY_MIGRATION],
+  migrations: [
+    AGENT_REPORTS_MIGRATION,
+    AGENT_REPORTS_STOP_MIGRATION,
+    AGENT_REPORTS_CARRY_MIGRATION,
+    AGENT_REPORTS_TEAMMATE_WAITS_MIGRATION,
+  ],
   calls: {
     "agentReports.note": {
       scope: "owner",
@@ -1133,5 +1232,7 @@ export const agentReportsDomain = {
       run: auditReport,
       maxAttempts: 3,
     },
+    [TEAMMATE_WAITERS_JOB]: { run: runTeammateWaiters },
+    [TEAMMATE_WAITS_INDEX_JOB]: { run: runTeammateWaitsIndex },
   },
 } satisfies OwnerDomain;

@@ -65,6 +65,7 @@ const INITIAL_NON_VIEW_TABLES = [
   "agent_dispatch_prompts",
   "agent_cancel_receipts",
   "agent_message_receipts",
+  "agent_teammate_waits",
   "drive_uploads",
 ] as const;
 

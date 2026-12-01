@@ -171,6 +171,7 @@ type WorkerRequestOptions = {
   ensureWorker: boolean;
   recordActivity: boolean;
   retryOnceOnDisconnect?: boolean;
+  admitsTurn?: boolean;
   rpc?: Parameters<JsonRpcPeer["request"]>[2];
 };
 type PlacedChatPayload = RuntimeChatPayload & {
@@ -1251,6 +1252,7 @@ export class StellaRuntimeHost {
     const inproc = this.workerMode === "inproc";
     const stopped = await this.workerController.stop("restart", {
       retire: inproc,
+      deferWhileAdmitting: true,
       stillIdle: async () =>
         this.canRestartWorkerNow(
           await this.getWorkerHealth({ ensureWorker: false }),
@@ -1802,7 +1804,7 @@ export class StellaRuntimeHost {
         await this.requestWorker(
           METHOD_NAMES.INTERNAL_WORKER_PI_CHAT,
           { ...request, send: { ...send, followSender: true } },
-          { ensureWorker: true, recordActivity: true },
+          { ensureWorker: true, recordActivity: true, admitsTurn: true },
         );
         return;
       }
@@ -1810,7 +1812,7 @@ export class StellaRuntimeHost {
         const tookOver = await this.requestWorker(
           METHOD_NAMES.INTERNAL_WORKER_PI_CHAT,
           { ...request, send: { ...send, followSender: true, failover: true } },
-          { ensureWorker: true, recordActivity: true },
+          { ensureWorker: true, recordActivity: true, admitsTurn: true },
         ).then(
           () => true,
           (error: unknown) => {
@@ -1929,6 +1931,7 @@ export class StellaRuntimeHost {
       {
         ensureWorker: true,
         recordActivity: request?.op === "submit",
+        admitsTurn: request?.op === "submit",
       },
     );
   }

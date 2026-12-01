@@ -77,6 +77,9 @@ export type GatewayCapabilityCloseRequest = {
   jti: string;
   budgetMicroCents: number;
   expiresAt: number;
+  /** The owner and generation it was minted for: a capability the owner's relay gate accounts is closed there. */
+  ownerId?: string;
+  generation?: string;
 };
 
 /** What the closed capability had spent and still holds for requests in flight. */

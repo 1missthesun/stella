@@ -728,7 +728,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         Math.ceil(GATEWAY_SESSION_CAPABILITY_TTL_MS / 1000)) *
       1000;
     const holder = request.deviceKeyHash;
-    const replaced = await this.closeReplacedCapabilities(holder, now);
+    const replaced = await this.closeReplacedCapabilities(holder, ownerGeneration, now);
     const grant = await this.billingWrite((ctx) => {
       recordBillingIdentity(ctx, { identityLevel });
       return reserveSessionGrant(ctx, { jti, expiresAt, holder, replaced });
@@ -767,7 +767,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
    * their unspent grants can be released for the one being minted. A grant
    * the gateway didn't confirm closed keeps its reservation.
    */
-  private async closeReplacedCapabilities(holder: string, now: number): Promise<ReplacedGrant[]> {
+  private async closeReplacedCapabilities(
+    holder: string,
+    generation: string,
+    now: number,
+  ): Promise<ReplacedGrant[]> {
     const control = this.env.MODEL_GATEWAY_CONTROL as unknown as
       | { closeSessionCapability(args: GatewayCapabilityCloseRequest): Promise<GatewayCapabilityCloseResult> }
       | undefined;
@@ -782,6 +786,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
             jti: grant.jti,
             budgetMicroCents: grant.budget,
             expiresAt: grant.expiresAt,
+            ownerId: this.ownerId(),
+            generation,
           }),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error("timed out")), CLOSE_CAPABILITY_TIMEOUT_MS);

@@ -44,9 +44,29 @@ export class ModelGatewayControl extends WorkerEntrypoint<Env> {
     ) {
       throw new GatewayError(400, "bad_request", "The capability close request is invalid.");
     }
-    return await this.env.CAPABILITY_LEDGER.get(
-      this.env.CAPABILITY_LEDGER.idFromName(args.jti),
-    ).close(args);
+    if (
+      (args.ownerId !== undefined && (typeof args.ownerId !== "string" || !args.ownerId || args.ownerId.length > 512)) ||
+      (args.generation !== undefined && (typeof args.generation !== "string" || !args.generation || args.generation.length > 512))
+    ) {
+      throw new GatewayError(400, "bad_request", "The capability close request is invalid.");
+    }
+    // A session capability is accounted either in its own ledger or, when it
+    // carries the owner relay scope, in the owner's relay gate; close it in both.
+    const closed = await Promise.all([
+      this.env.CAPABILITY_LEDGER.get(this.env.CAPABILITY_LEDGER.idFromName(args.jti)).close(args),
+      ...(args.ownerId && args.generation
+        ? [
+            this.env.OWNER_RELAY_GATE.get(this.env.OWNER_RELAY_GATE.idFromName(args.ownerId)).closeCapability({
+              ...args,
+              generation: args.generation,
+            }),
+          ]
+        : []),
+    ]);
+    return {
+      spentMicroCents: closed.reduce((sum, result) => sum + result.spentMicroCents, 0),
+      reservedMicroCents: closed.reduce((sum, result) => sum + result.reservedMicroCents, 0),
+    };
   }
 
   async applyOwnerEnforcement(input: unknown): Promise<void> {

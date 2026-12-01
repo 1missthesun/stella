@@ -68,6 +68,8 @@ export type CloudPiAgentRequest = {
   op: "start";
   threadId: string;
   description?: string;
+  /** A built-in upkeep task: admitted only when the turn runs on the user's own Claude or ChatGPT plan. */
+  ownPlan?: true;
 };
 
 export const PI_AGENT_THREAD_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;

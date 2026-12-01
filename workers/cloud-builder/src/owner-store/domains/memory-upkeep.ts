@@ -2,6 +2,7 @@
 // and no sooner than once a day, Stella tidies the account's memory in one quiet task on the user's own plan.
 import { MEMORY_UPKEEP_DESCRIPTION } from "@stella/contracts/upkeep";
 import type { MemoryFileInfo } from "@stella/node-shared/memory/memory-client.js";
+import { runsOnOwnAccountPlan } from "@stella/contracts/agent-engine";
 import type { Migration, OwnerContext } from "../registry.js";
 import { readMainConversationId } from "./conversations.js";
 import { resolveCurrentDeviceId } from "./devices.js";
@@ -119,7 +120,7 @@ const placeUpkeep = async (
     const device = (await ctx.host.deviceDestinations()).find((candidate) => candidate.deviceId === deviceId);
     if (device?.online && device.availability?.capabilities?.includes("upkeep")) return { kind: "device", deviceId };
   }
-  if (snapshot.execution.engine === "anthropic" || snapshot.execution.engine === "chatgpt") return { kind: "cloud" };
+  if (runsOnOwnAccountPlan(snapshot.execution)) return { kind: "cloud" };
   return { skipped: target?.kind === "device" ? "stella_computer_not_on_own_plan" : "not_on_own_plan" };
 };
 

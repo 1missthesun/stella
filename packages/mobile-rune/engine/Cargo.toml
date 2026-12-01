@@ -25,7 +25,7 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Stella Views: view programs run in PsychoScript live runs (the desktop's src/views.rs, included
 # by path). No GPU canvases (the default `widget-gpu` feature): views draw through Rune.
-psychoscript-mobile = { git = "https://github.com/anomalyco/psychoscript", rev = "9952eede6a9b199629099d064aed600dc7123ad8", default-features = false }
+psychoscript-mobile = { git = "https://github.com/1missthesun/psychoscript", rev = "69e40da9f68bc412ceceb6349bd1c786dc967312", default-features = false }
 # Direct device link (Iroh): the desktop engine's crate, so a phone pairs with a computer's Stella
 # without an account (the desktop's src/p2p.rs, included by path).
 stella-p2p = { path = "../../desktop-rune/p2p" }

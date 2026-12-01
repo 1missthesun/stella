@@ -294,6 +294,31 @@ export const claimOrchestratorSpare = async (
   return claimed;
 };
 
+const orchestratorContainerClaims = new Map<string, Promise<string>>();
+
+/**
+ * The container an orchestrator's next turn runs in: its pinned (or default) one when that is running, else the
+ * owner's spare, pinned to the thread. The turn-start prewarm and the turn's admission ask at the same moment, so one
+ * claim runs per session at a time and the later caller takes what it pinned.
+ */
+export const orchestratorContainer = (
+  host: Pick<SessionSandboxHost, "ctx" | "env">,
+  turn: Pick<TurnRequest, "ownerId"> & { threadId: string; turnId?: string },
+): Promise<string> => {
+  const key = host.ctx.id.toString();
+  const pending = orchestratorContainerClaims.get(key);
+  if (pending) return pending;
+  const claim = (async () => {
+    const pinned = await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY);
+    const current = pinned ?? (await agentSandboxId(turn.ownerId, turn.threadId));
+    const spare = await claimOrchestratorSpare(host, turn, current);
+    if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare))) return spare;
+    return (await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)) ?? current;
+  })().finally(() => orchestratorContainerClaims.delete(key));
+  orchestratorContainerClaims.set(key, claim);
+  return claim;
+};
+
 /** Pins the thread to the spare it claimed, unless another claim pinned it to a different container meanwhile. */
 export const pinThreadToSpare = async (
   storage: DurableObjectStorage,
@@ -398,10 +423,7 @@ export const prewarmOrchestratorContainer = async (
   host.ctx.waitUntil(
     prepareAgentSpare(host.env, ownerId, "orchestrator_prewarm").catch(() => undefined),
   );
-  const pinned = await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY);
-  let sandboxId = pinned ?? (await agentSandboxId(ownerId, threadId));
-  const spare = await claimOrchestratorSpare(host, { ownerId, threadId }, sandboxId);
-  if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare))) sandboxId = spare;
+  const sandboxId = await orchestratorContainer(host, { ownerId, threadId });
   const size = await agentContainerSize(
     host.ctx.storage,
     BUILD_SESSION_CONTAINER_SIZE_KEYS,

@@ -257,9 +257,10 @@ export const SCHEDULES_REVISION_MIGRATION = {
 /**
  * Each fire owns the revision and the deadline it was claimed for (`claim_fire_id`, `fire_revision`,
  * `claim_due_at`), and a same-fire or run-level retry owns the deadline it was armed for. Rows from before
- * this pass carry claims no fire was bound to: a firing row whose deadline moved past its claim, or that is no
- * longer active, was edited while out (its revision is pushed behind so it settles without moving the edit);
- * an armed retry whose deadline is not the one its failure set was edited (it is dropped and the schedule fires
+ * this pass carry claims no fire was bound to. A firing row stamped with the revision it was claimed at is bound
+ * to that revision; one claimed before rows carried revisions stays unbound, so it drains on its deadline alone
+ * and never arms a same-fire retry. An armed retry whose deadline is not the one its failure set, or that was
+ * armed with no revision, was edited or cannot be shown not to have been (it is dropped and the schedule fires
  * fresh on its own timeline). Active or firing schedules with no fire job get one.
  */
 export const SCHEDULES_FIRE_CLAIMS_MIGRATION = {
@@ -270,15 +271,11 @@ export const SCHEDULES_FIRE_CLAIMS_MIGRATION = {
     `ALTER TABLE schedules ADD COLUMN claim_fire_id TEXT`,
     `ALTER TABLE schedules ADD COLUMN claim_due_at INTEGER`,
     `ALTER TABLE schedule_runs ADD COLUMN revision INTEGER`,
-    `UPDATE schedules SET claim_fire_id = active_fire_id, claim_due_at = next_run_at,
-       fire_revision = CASE
-         WHEN fire_revision IS NOT NULL THEN fire_revision
-         WHEN status = 'active' AND next_run_at <= COALESCE(fire_started_at, 0) THEN revision
-         ELSE revision - 1 END
-      WHERE run_state = 'firing' AND active_fire_id IS NOT NULL`,
+    `UPDATE schedules SET claim_fire_id = active_fire_id, claim_due_at = next_run_at
+      WHERE run_state = 'firing' AND active_fire_id IS NOT NULL AND fire_revision IS NOT NULL`,
     `UPDATE schedules SET active_fire_id = NULL, failure_count = 0
       WHERE run_state = 'armed' AND active_fire_id IS NOT NULL
-        AND NOT (status = 'active' AND (fire_revision IS NULL OR fire_revision = revision)
+        AND NOT (status = 'active' AND fire_revision IS revision
                  AND last_error_at IS NOT NULL AND next_run_at = last_error_at + ${FIRE_RETRY_DELAY_MS})`,
     `UPDATE schedules SET claim_fire_id = active_fire_id, claim_due_at = next_run_at, fire_revision = revision
       WHERE run_state = 'armed' AND active_fire_id IS NOT NULL`,
@@ -1743,9 +1740,14 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
   }
   const failureCount = row.failure_count + 1;
   const retryAt = ctx.now + FIRE_RETRY_DELAY_MS;
+  const sameFire = outcome.retry?.sameFire === true;
   const retry =
-    !pause && outcome.retry !== undefined && failureCount <= MAX_FIRE_RETRIES && (last || retryAt < upcoming);
-  const moved = transitionRun(ctx, scheduleId, run, armed(retry && outcome.retry?.sameFire ? fireId : null), {
+    !pause &&
+    outcome.retry !== undefined &&
+    (!sameFire || row.claim_fire_id === fireId) &&
+    failureCount <= MAX_FIRE_RETRIES &&
+    (last || retryAt < upcoming);
+  const moved = transitionRun(ctx, scheduleId, run, armed(retry && sameFire ? fireId : null), {
     status: pause ? "paused" : retry || !last ? row.status : "done",
     next_run_at: retry ? retryAt : upcoming,
     last_error: error.slice(0, MAX_ERROR_CHARS),

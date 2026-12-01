@@ -62,11 +62,18 @@ export const nextCronRunAfter = (cron: CronLike, afterMs: number, zone: string |
   return null;
 };
 
+export type WallClock = {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  millisecond: number;
+};
+
 /** The wall-clock fields of an instant in a zone (the host's own when none is named). */
-export const wallClockOf = (
-  atMs: number,
-  zone: string | undefined,
-): { year: number; month: number; day: number; hour: number; minute: number } => {
+export const wallClockOf = (atMs: number, zone: string | undefined): WallClock => {
   const shifted = new Date(atMs + zoneOffsetMs(atMs, zone));
   return {
     year: shifted.getUTCFullYear(),
@@ -74,15 +81,36 @@ export const wallClockOf = (
     day: shifted.getUTCDate(),
     hour: shifted.getUTCHours(),
     minute: shifted.getUTCMinutes(),
+    second: shifted.getUTCSeconds(),
+    millisecond: shifted.getUTCMilliseconds(),
   };
 };
 
-/** The instant a wall-clock time names in a zone; a time a transition skips or repeats lands next to it. */
-export const instantOfWallClock = (
-  wall: { year: number; month: number; day: number; hour: number; minute: number },
-  zone: string | undefined,
-): number => {
-  const naive = Date.UTC(wall.year, wall.month, wall.day, wall.hour, wall.minute);
-  const first = naive - zoneOffsetMs(naive, zone);
-  return naive - zoneOffsetMs(first, zone);
+const OFFSET_PROBE_MS = 18 * 60 * MINUTE_MS;
+
+/**
+ * The instant a wall-clock time names in a zone. A time a fall-back overlap repeats is its first occurrence; a time
+ * a spring-forward gap skips does not exist, and resolves to the first instant after the gap.
+ */
+export const instantOfWallClock = (wall: WallClock, zone: string | undefined): number => {
+  const naive = Date.UTC(wall.year, wall.month, wall.day, wall.hour, wall.minute, wall.second, wall.millisecond);
+  const offsets = new Set(
+    [naive - OFFSET_PROBE_MS, naive, naive + OFFSET_PROBE_MS].map((probe) => zoneOffsetMs(probe, zone)),
+  );
+  let first: number | null = null;
+  for (const offset of offsets) {
+    const candidate = naive - offset;
+    if (zoneOffsetMs(candidate, zone) === offset && (first === null || candidate < first)) first = candidate;
+  }
+  if (first !== null) return first;
+  const sorted = [...offsets].sort((a, b) => a - b);
+  let before = naive - sorted[sorted.length - 1]!;
+  let after = naive - sorted[0]!;
+  const offsetBefore = zoneOffsetMs(before, zone);
+  while (after - before > 1) {
+    const middle = before + Math.floor((after - before) / 2);
+    if (zoneOffsetMs(middle, zone) === offsetBefore) before = middle;
+    else after = middle;
+  }
+  return after;
 };
